@@ -2415,7 +2415,11 @@ MANDEL_ITER = 64
         final vectorField = res?.lastVectorField;
         final graph = res?.lastGraph;
         final form = res?.lastForm;
-        final plot = res?.lastPlot;
+        final plots =
+            res?.outputs.whereType<QudsPlot2DOutput>().toList() ?? const [];
+        final surfaces3d =
+            res?.outputs.whereType<QudsSurface3DOutput>().toList() ?? const [];
+        final plot = plots.isNotEmpty ? plots.first : null;
         final animSpec = res?.animationSpec;
         final images =
             res?.outputs.whereType<QudsImageOutput>().toList() ?? const [];
@@ -2424,11 +2428,11 @@ MANDEL_ITER = 64
         final readings = scene?.readings ?? const <QudsTelemetryReading>[];
         final interactiveInputs = <QudsInteractiveInput>[
           ...?scene?.interactiveInputs,
-          ...?surface3d?.interactiveInputs,
+          for (final s3 in surfaces3d) ...s3.interactiveInputs,
           ...?vectorField?.interactiveInputs,
           ...?graph?.interactiveInputs,
           ...?form?.interactiveInputs,
-          ...?plot?.interactiveInputs,
+          for (final p in plots) ...p.interactiveInputs,
         ];
 
         final elapsedText = res == null
@@ -2442,6 +2446,7 @@ MANDEL_ITER = 64
         // 1. Primary interactive canvas (geometry, 3D surface, vector field, graph, or standalone plot)
         Widget? primaryCanvas;
         bool plotUsedAsPrimary = false;
+        bool surfaceUsedAsPrimary = false;
         if (scene != null) {
           primaryCanvas = QudsGeometryCanvas(
             scene: scene,
@@ -2459,6 +2464,7 @@ MANDEL_ITER = 64
             }),
           );
         } else if (surface3d != null && vectorField != null) {
+          surfaceUsedAsPrimary = true;
           primaryCanvas = Column(
             children: [
               Expanded(
@@ -2473,7 +2479,8 @@ MANDEL_ITER = 64
               ),
             ],
           );
-        } else if (surface3d != null) {
+        } else if (surface3d != null && surfaces3d.length == 1) {
+          surfaceUsedAsPrimary = true;
           primaryCanvas =
               QudsSurface3DCanvas(surface: surface3d, isDark: _isDark);
         } else if (vectorField != null) {
@@ -2481,7 +2488,11 @@ MANDEL_ITER = 64
               QudsVectorFieldCanvas(field: vectorField, isDark: _isDark);
         } else if (graph != null) {
           primaryCanvas = QudsGraphCanvas(graph: graph, isDark: _isDark);
-        } else if (plot != null && form == null && images.isEmpty) {
+        } else if (plot != null &&
+            plots.length == 1 &&
+            surfaces3d.isEmpty &&
+            form == null &&
+            images.isEmpty) {
           plotUsedAsPrimary = true;
           primaryCanvas = QudsPlotCanvas(
             plot: plot,
@@ -2491,12 +2502,21 @@ MANDEL_ITER = 64
         }
 
         // 2. Rich secondary & card outputs (NEVER dropped when combined with a canvas or plot!)
+        final extraSurfaces =
+            surfaceUsedAsPrimary ? const <QudsSurface3DOutput>[] : surfaces3d;
+        final extraPlots =
+            plotUsedAsPrimary ? const <QudsPlot2DOutput>[] : plots;
         final secondaryWidgets = <Widget>[
-          if (plot != null && !plotUsedAsPrimary)
+          for (final s3 in extraSurfaces)
             SizedBox(
-              height: isCompact ? 230 : 250,
+              height: isCompact ? 300 : 340,
+              child: QudsSurface3DCanvas(surface: s3, isDark: _isDark),
+            ),
+          for (final p in extraPlots)
+            SizedBox(
+              height: isCompact ? 260 : 285,
               child: QudsPlotCanvas(
-                plot: plot,
+                plot: p,
                 isDark: _isDark,
                 lineStyle: _lineStyle,
               ),

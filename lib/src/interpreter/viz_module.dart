@@ -947,21 +947,37 @@ QudsHostModule buildQudsVizModule({
           ctx.span,
         );
       }
+      final kind = (named['kind'] as String?) ?? 'line';
       final out = QudsPlot2DOutput(
         interactiveInputs: List.unmodifiable(interactiveRegistry.values),
         animation: activeAnimation,
         title: named['title'] as String?,
+        subtitle: named['subtitle'] as String?,
         xLabel: named['xLabel'] as String?,
         yLabel: named['yLabel'] as String?,
         showGrid: (named['grid'] as bool?) ?? true,
         showLegend: (named['legend'] as bool?) ?? true,
+        style: _parseChartStyle(named, ctx.span),
         series: [
           QudsPlotSeries(
             xs: xs,
             ys: ys,
             name: (named['name'] as String?) ?? '',
-            kind: (named['kind'] as String?) ?? 'line',
+            kind: kind,
             color: (named['color'] as String?) ?? '#2563EB',
+            secondaryColor: named['secondaryColor'] as String?,
+            strokeWidth:
+                _optDouble(named['width'] ?? named['strokeWidth']) ?? 2.4,
+            dash: (named['dash'] as String?) ?? 'solid',
+            smooth: (named['smooth'] as bool?) ?? false,
+            fillArea: (named['fill'] as bool?) ?? (kind == 'area'),
+            fillOpacity:
+                _optDouble(named['fillOpacity'] ?? named['opacity']) ?? 0.28,
+            marker: (named['marker'] as String?) ??
+                (kind == 'scatter' ? 'circle' : 'none'),
+            markerSize: _optDouble(named['markerSize'] ?? named['size']) ?? 4.2,
+            showValues: (named['showValues'] as bool?) ?? false,
+            barRadius: _optDouble(named['radius'] ?? named['barRadius']) ?? 6.0,
           ),
         ],
       );
@@ -969,8 +985,284 @@ QudsHostModule buildQudsVizModule({
       return out;
     },
     signature:
-        'plot(xs: List<num>, ys: List<num>, title: String?, xLabel: String?, yLabel: String?, kind: String = "line", color: String?)',
-    documentation: 'Emits a structured 2D plot (line, scatter, bar, or area).',
+        'plot(xs: List<num>, ys: List<num>, title: String?, xLabel: String?, yLabel: String?, kind: String = "line", color: String?, theme: String?, interactive: bool = true, animate: bool = false)',
+    documentation:
+        'Emits a customizable 2D plot (line, area, bar, scatter, step) with optional animation and interactivity.',
+  );
+
+  // Full customizable 2D chart builder: viz.chart(title: ..., theme: ..., interactive: ..., animate: ...)
+  builder.function(
+    'chart',
+    (pos, named, ctx) {
+      var title =
+          (named['title'] as String?) ?? (pos.isNotEmpty ? '${pos[0]}' : null);
+      var subtitle = named['subtitle'] as String?;
+      var xLabel = named['xLabel'] as String?;
+      var yLabel = named['yLabel'] as String?;
+      var showGrid = (named['grid'] as bool?) ?? true;
+      var showLegend = (named['legend'] as bool?) ?? true;
+      var style = _parseChartStyle(named, ctx.span);
+      final seriesList = <QudsPlotSeries>[];
+      final annotations = <QudsPlotAnnotation>[];
+      const palette = <String>[
+        '#38BDF8',
+        '#8B5CF6',
+        '#10B981',
+        '#F59E0B',
+        '#F43F5E',
+        '#06B6D4',
+        '#EC4899',
+        '#A3E635',
+      ];
+      String nextColor(Map<String, Object?> n) =>
+          (n['color'] as String?) ??
+          palette[seriesList.length % palette.length];
+
+      late QudsNamespace chartObj;
+      chartObj = QudsNamespace('QudsChart2D', {
+        'style': QudsNativeFunction('chart.style', (p, n, c) {
+          style = _parseChartStyle(n, c.span, base: style);
+          if (n.containsKey('title')) title = n['title'] as String?;
+          if (n.containsKey('subtitle')) subtitle = n['subtitle'] as String?;
+          if (n.containsKey('grid')) {
+            showGrid = (n['grid'] as bool?) ?? showGrid;
+          }
+          if (n.containsKey('legend')) {
+            showLegend = (n['legend'] as bool?) ?? showLegend;
+          }
+          return chartObj;
+        }),
+        'axes': QudsNativeFunction('chart.axes', (p, n, c) {
+          if (n.containsKey('xLabel')) xLabel = n['xLabel'] as String?;
+          if (n.containsKey('yLabel')) yLabel = n['yLabel'] as String?;
+          if (n.containsKey('grid')) {
+            showGrid = (n['grid'] as bool?) ?? showGrid;
+          }
+          style = _parseChartStyle(n, c.span, base: style);
+          return chartObj;
+        }),
+        'line': QudsNativeFunction('chart.line', (p, n, c) {
+          final xs = _toDoubleList(p[0], c.span);
+          final ys = _toDoubleList(p[1], c.span);
+          seriesList.add(QudsPlotSeries(
+            xs: xs,
+            ys: ys,
+            name: (n['name'] as String?) ?? 'S${seriesList.length + 1}',
+            kind: 'line',
+            color: nextColor(n),
+            secondaryColor: n['secondaryColor'] as String?,
+            strokeWidth: _optDouble(n['width'] ?? n['strokeWidth']) ?? 2.5,
+            dash: (n['dash'] as String?) ?? 'solid',
+            smooth: (n['smooth'] as bool?) ?? true,
+            fillArea: (n['fill'] as bool?) ?? false,
+            fillOpacity: _optDouble(n['fillOpacity'] ?? n['opacity']) ?? 0.24,
+            marker: (n['marker'] as String?) ?? 'none',
+            markerSize: _optDouble(n['markerSize'] ?? n['size']) ?? 4.2,
+            showValues: (n['showValues'] as bool?) ?? false,
+          ));
+          return chartObj;
+        }),
+        'area': QudsNativeFunction('chart.area', (p, n, c) {
+          final xs = _toDoubleList(p[0], c.span);
+          final ys = _toDoubleList(p[1], c.span);
+          seriesList.add(QudsPlotSeries(
+            xs: xs,
+            ys: ys,
+            name: (n['name'] as String?) ?? 'Area ${seriesList.length + 1}',
+            kind: 'area',
+            color: nextColor(n),
+            secondaryColor: n['secondaryColor'] as String?,
+            strokeWidth: _optDouble(n['width'] ?? n['strokeWidth']) ?? 2.4,
+            dash: (n['dash'] as String?) ?? 'solid',
+            smooth: (n['smooth'] as bool?) ?? true,
+            fillArea: true,
+            fillOpacity: _optDouble(n['opacity'] ?? n['fillOpacity']) ?? 0.34,
+            marker: (n['marker'] as String?) ?? 'none',
+            markerSize: _optDouble(n['markerSize'] ?? n['size']) ?? 4.0,
+            showValues: (n['showValues'] as bool?) ?? false,
+          ));
+          return chartObj;
+        }),
+        'step': QudsNativeFunction('chart.step', (p, n, c) {
+          final xs = _toDoubleList(p[0], c.span);
+          final ys = _toDoubleList(p[1], c.span);
+          seriesList.add(QudsPlotSeries(
+            xs: xs,
+            ys: ys,
+            name: (n['name'] as String?) ?? 'Step ${seriesList.length + 1}',
+            kind: 'step',
+            color: nextColor(n),
+            strokeWidth: _optDouble(n['width'] ?? n['strokeWidth']) ?? 2.4,
+            fillArea: (n['fill'] as bool?) ?? false,
+            fillOpacity: _optDouble(n['opacity'] ?? n['fillOpacity']) ?? 0.22,
+            marker: (n['marker'] as String?) ?? 'none',
+          ));
+          return chartObj;
+        }),
+        'bar': QudsNativeFunction('chart.bar', (p, n, c) {
+          final rawX = p[0];
+          final ys = _toDoubleList(p[1], c.span);
+          late List<double> xs;
+          var labels = <String>[];
+          if (rawX is Iterable && rawX.isNotEmpty && rawX.first is String) {
+            labels = [for (final item in rawX) '$item'];
+            xs = [for (var i = 0; i < ys.length; i++) i.toDouble()];
+          } else {
+            xs = _toDoubleList(rawX, c.span);
+            if (n['labels'] is Iterable) {
+              labels = [for (final item in (n['labels'] as Iterable)) '$item'];
+            }
+          }
+          final colors = n['colors'] is Iterable
+              ? [for (final col in (n['colors'] as Iterable)) '$col']
+              : const <String>[];
+          seriesList.add(QudsPlotSeries(
+            xs: xs,
+            ys: ys,
+            labels: labels,
+            colors: colors,
+            name: (n['name'] as String?) ?? 'Bar ${seriesList.length + 1}',
+            kind: 'bar',
+            color: nextColor(n),
+            secondaryColor: n['secondaryColor'] as String?,
+            showValues: (n['showValues'] as bool?) ?? false,
+            barRadius: _optDouble(n['radius'] ?? n['barRadius']) ?? 7.0,
+          ));
+          return chartObj;
+        }),
+        'scatter': QudsNativeFunction('chart.scatter', (p, n, c) {
+          final xs = _toDoubleList(p[0], c.span);
+          final ys = _toDoubleList(p[1], c.span);
+          final sizes = n['sizes'] is Iterable
+              ? _toDoubleList(n['sizes'], c.span)
+              : const <double>[];
+          final labels = n['labels'] is Iterable
+              ? [for (final item in (n['labels'] as Iterable)) '$item']
+              : const <String>[];
+          final colors = n['colors'] is Iterable
+              ? [for (final col in (n['colors'] as Iterable)) '$col']
+              : const <String>[];
+          seriesList.add(QudsPlotSeries(
+            xs: xs,
+            ys: ys,
+            sizes: sizes,
+            labels: labels,
+            colors: colors,
+            name: (n['name'] as String?) ?? 'Scatter ${seriesList.length + 1}',
+            kind: sizes.isNotEmpty ? 'bubble' : 'scatter',
+            color: nextColor(n),
+            marker: (n['marker'] as String?) ?? 'circle',
+            markerSize: _optDouble(n['size'] ?? n['markerSize']) ?? 5.5,
+            showValues: (n['showValues'] as bool?) ?? false,
+          ));
+          return chartObj;
+        }),
+        'pie': QudsNativeFunction('chart.pie', (p, n, c) {
+          final labels = [for (final item in (p[0] as Iterable)) '$item'];
+          final ys = _toDoubleList(p[1], c.span);
+          final xs = [for (var i = 0; i < ys.length; i++) i.toDouble()];
+          final donut = (n['donut'] as bool?) ?? false;
+          final donutRatio =
+              _optDouble(n['donutRatio']) ?? (donut ? 0.56 : style.donutRatio);
+          if (donutRatio > 0 || n.containsKey('centerText')) {
+            style = _parseChartStyle(
+              {
+                'donutRatio': donutRatio,
+                if (n.containsKey('centerText')) 'centerText': n['centerText'],
+              },
+              c.span,
+              base: style,
+            );
+          }
+          final colors = n['colors'] is Iterable
+              ? [for (final col in (n['colors'] as Iterable)) '$col']
+              : const <String>[];
+          seriesList.add(QudsPlotSeries(
+            xs: xs,
+            ys: ys,
+            labels: labels,
+            colors: colors,
+            name: (n['name'] as String?) ?? '',
+            kind: donut || donutRatio > 0.05 ? 'donut' : 'pie',
+            color: nextColor(n),
+            showValues: (n['showValues'] as bool?) ?? true,
+          ));
+          return chartObj;
+        }),
+        'radar': QudsNativeFunction('chart.radar', (p, n, c) {
+          final labels = [for (final item in (p[0] as Iterable)) '$item'];
+          final ys = _toDoubleList(p[1], c.span);
+          final xs = [for (var i = 0; i < ys.length; i++) i.toDouble()];
+          seriesList.add(QudsPlotSeries(
+            xs: xs,
+            ys: ys,
+            labels: labels,
+            name: (n['name'] as String?) ?? 'Radar ${seriesList.length + 1}',
+            kind: 'radar',
+            color: nextColor(n),
+            strokeWidth: _optDouble(n['width'] ?? n['strokeWidth']) ?? 2.4,
+            fillOpacity: _optDouble(n['opacity'] ?? n['fillOpacity']) ?? 0.28,
+            marker: (n['marker'] as String?) ?? 'circle',
+            markerSize: _optDouble(n['markerSize']) ?? 4.0,
+          ));
+          return chartObj;
+        }),
+        'hline': QudsNativeFunction('chart.hline', (p, n, c) {
+          annotations.add(QudsPlotAnnotation(
+            kind: 'hline',
+            y: _toDouble(p[0], c.span),
+            text: (n['text'] as String?) ?? (n['label'] as String?) ?? '',
+            color: (n['color'] as String?) ?? '#F59E0B',
+            dashed: (n['dashed'] as bool?) ?? true,
+          ));
+          return chartObj;
+        }),
+        'vline': QudsNativeFunction('chart.vline', (p, n, c) {
+          annotations.add(QudsPlotAnnotation(
+            kind: 'vline',
+            x: _toDouble(p[0], c.span),
+            text: (n['text'] as String?) ?? (n['label'] as String?) ?? '',
+            color: (n['color'] as String?) ?? '#38BDF8',
+            dashed: (n['dashed'] as bool?) ?? true,
+          ));
+          return chartObj;
+        }),
+        'callout': QudsNativeFunction('chart.callout', (p, n, c) {
+          annotations.add(QudsPlotAnnotation(
+            kind: 'callout',
+            x: _toDouble(p[0], c.span),
+            y: _toDouble(p[1], c.span),
+            text: p.length > 2 ? '${p[2]}' : ((n['text'] as String?) ?? ''),
+            color: (n['color'] as String?) ?? '#F43F5E',
+            dashed: (n['dashed'] as bool?) ?? false,
+          ));
+          return chartObj;
+        }),
+        'render': QudsNativeFunction('chart.render', (p, n, c) {
+          checkOutputQuota(c.span);
+          final out = QudsPlot2DOutput(
+            series: List.unmodifiable(seriesList),
+            annotations: List.unmodifiable(annotations),
+            interactiveInputs: List.unmodifiable(interactiveRegistry.values),
+            animation: activeAnimation,
+            title: title,
+            subtitle: subtitle,
+            xLabel: xLabel,
+            yLabel: yLabel,
+            showGrid: showGrid,
+            showLegend: showLegend,
+            style: style,
+          );
+          c.emitOutput(out);
+          return out;
+        }),
+      });
+      return chartObj;
+    },
+    signature:
+        'chart(title: String?, subtitle: String?, theme: String = "auto", interactive: bool = true, animate: bool = false, animateMs: int = 1200, animateStyle: String = "reveal")',
+    documentation:
+        'Creates a fully customizable 2D chart builder supporting line, area, bar, scatter, bubble, step, pie/donut, radar, annotations, static/interactive modes, and draw-on animation.',
   );
 
   // 3D Surface plot: viz.surface3d(fn_or_grid, xMin: -3, xMax: 3, yMin: -3, yMax: 3, steps: 20)
@@ -989,63 +1281,51 @@ QudsHostModule buildQudsVizModule({
       final pitch = _toDouble(named['pitch'] ?? 0.54, ctx.span);
       final title = named['title'] as String?;
 
-      late List<double> xs;
-      late List<double> ys;
-      late List<List<double>> zs;
-
-      if (source is QudsCallable) {
-        final steps = ((named['steps'] ?? 18) as num).toInt().clamp(2, 60);
-        if (maxPrimitives != null &&
-            (steps + 1) * (steps + 1) > maxPrimitives) {
-          throw QudsPolicyViolationException(
-            QudsPolicyViolationKind.primitiveLimit,
-            '3D surface resolution exceeded maximum primitive limit ($maxPrimitives).',
-            ctx.span,
-          );
-        }
-        xs = [
-          for (var i = 0; i <= steps; i++) xMin + (xMax - xMin) * (i / steps)
-        ];
-        ys = [
-          for (var j = 0; j <= steps; j++) yMin + (yMax - yMin) * (j / steps)
-        ];
-        zs = <List<double>>[];
-        for (final y in ys) {
-          final row = <double>[];
-          for (final x in xs) {
-            final res = await ctx.invokeCallable(source, [x, y], {}, ctx.span);
-            row.add(_toDouble(res, ctx.span));
-          }
-          zs.add(row);
-        }
-      } else if (source is Iterable) {
-        zs = [for (final row in source) _toDoubleList(row, ctx.span)];
-        final rows = zs.length;
-        final cols = rows == 0 ? 0 : zs.first.length;
-        xs = [
-          for (var i = 0; i < cols; i++)
-            cols <= 1 ? xMin : xMin + (xMax - xMin) * (i / (cols - 1))
-        ];
-        ys = [
-          for (var j = 0; j < rows; j++)
-            rows <= 1 ? yMin : yMin + (yMax - yMin) * (j / (rows - 1))
-        ];
-      } else {
-        throw QudsRuntimeException(
-          'viz.surface3d expects a function (x, y) -> num or a 2D numeric grid.',
-          ctx.span,
-        );
-      }
+      final sampled = await _sampleSurface3D(
+        source: source,
+        xMin: xMin,
+        xMax: xMax,
+        yMin: yMin,
+        yMax: yMax,
+        steps: ((named['steps'] ?? 18) as num).toInt().clamp(2, 60),
+        maxPrimitives: maxPrimitives,
+        ctx: ctx,
+      );
 
       final out = QudsSurface3DOutput(
-        xs: xs,
-        ys: ys,
-        zs: zs,
+        xs: sampled.$1,
+        ys: sampled.$2,
+        zs: sampled.$3,
         title: title,
+        subtitle: named['subtitle'] as String?,
+        xLabel: (named['xLabel'] as String?) ?? 'X',
+        yLabel: (named['yLabel'] as String?) ?? 'Y',
+        zLabel: (named['zLabel'] as String?) ?? 'Z',
         colorMap: colorMap,
         wireframe: wireframe,
+        wireframeColor: named['wireframeColor'] as String?,
+        wireframeWidth: _optDouble(named['wireframeWidth']) ?? 0.7,
+        shading: (named['shading'] as String?) ?? 'lit',
+        lighting: _optDouble(named['lighting']) ?? 0.75,
+        opacity: _optDouble(named['opacity']) ?? 0.92,
+        theme: (named['theme'] as String?) ?? 'auto',
+        background: named['background'] as String?,
+        axisColor: named['axisColor'] as String?,
+        gridColor: named['gridColor'] as String?,
+        textColor: named['textColor'] as String?,
+        projection: (named['projection'] as String?) ?? 'perspective',
         yaw: yaw,
         pitch: pitch,
+        zoom: _optDouble(named['zoom']) ?? 1.0,
+        showAxes: (named['showAxes'] as bool?) ?? true,
+        showColorBar: (named['showColorBar'] as bool?) ?? true,
+        showFloorGrid: (named['showFloorGrid'] as bool?) ?? true,
+        interactive: (named['interactive'] as bool?) ?? true,
+        autoRotate: (named['autoRotate'] as bool?) ?? false,
+        autoRotateSpeed: _optDouble(named['autoRotateSpeed']) ?? 0.45,
+        animate: (named['animate'] as bool?) ?? false,
+        animateMs: (named['animateMs'] as num?)?.toInt() ?? 1500,
+        animateStyle: (named['animateStyle'] as String?) ?? 'rise',
         interactiveInputs: List.unmodifiable(interactiveRegistry.values),
         animation: activeAnimation,
       );
@@ -1053,9 +1333,267 @@ QudsHostModule buildQudsVizModule({
       return out;
     },
     signature:
-        'surface3d(fnOrGrid, xMin: double = -3.0, xMax: double = 3.0, yMin: double = -3.0, yMax: double = 3.0, steps: int = 18, title: String?, colorMap: String = "viridis", wireframe: bool = true)',
+        'surface3d(fnOrGrid, xMin: double = -3.0, xMax: double = 3.0, yMin: double = -3.0, yMax: double = 3.0, steps: int = 18, title: String?, colorMap: String = "viridis", wireframe: bool = true, interactive: bool = true, autoRotate: bool = false, animate: bool = false)',
     documentation:
-        'Emits an interactive 3D surface mesh z = f(x, y) supporting touch/mouse rotation and SVG export.',
+        'Emits a customizable 3D surface mesh z = f(x, y) supporting lighting, axes, color bar, static/interactive orbit, auto-rotate, draw-on animation, and SVG export.',
+  );
+
+  // Full customizable 3D chart builder: viz.chart3d(title: ..., theme: ..., interactive: ..., autoRotate: ..., animate: ...)
+  builder.function(
+    'chart3d',
+    (pos, named, ctx) {
+      var title =
+          (named['title'] as String?) ?? (pos.isNotEmpty ? '${pos[0]}' : null);
+      var subtitle = named['subtitle'] as String?;
+      var xLabel = (named['xLabel'] as String?) ?? 'X';
+      var yLabel = (named['yLabel'] as String?) ?? 'Y';
+      var zLabel = (named['zLabel'] as String?) ?? 'Z';
+      var colorMap = (named['colorMap'] as String?) ?? 'viridis';
+      var wireframe = (named['wireframe'] as bool?) ?? true;
+      var wireframeColor = named['wireframeColor'] as String?;
+      var wireframeWidth = _optDouble(named['wireframeWidth']) ?? 0.7;
+      var shading = (named['shading'] as String?) ?? 'lit';
+      var lighting = _optDouble(named['lighting']) ?? 0.75;
+      var opacity = _optDouble(named['opacity']) ?? 0.92;
+      var theme = (named['theme'] as String?) ?? 'auto';
+      var background = named['background'] as String?;
+      var axisColor = named['axisColor'] as String?;
+      var gridColor = named['gridColor'] as String?;
+      var textColor = named['textColor'] as String?;
+      var projection = (named['projection'] as String?) ?? 'perspective';
+      var yaw = _optDouble(named['yaw']) ?? 0.68;
+      var pitch = _optDouble(named['pitch']) ?? 0.54;
+      var zoom = _optDouble(named['zoom']) ?? 1.0;
+      var showAxes = (named['showAxes'] as bool?) ?? true;
+      var showColorBar = (named['showColorBar'] as bool?) ?? true;
+      var showFloorGrid = (named['showFloorGrid'] as bool?) ?? true;
+      var interactive = (named['interactive'] as bool?) ?? true;
+      var autoRotate = (named['autoRotate'] as bool?) ?? false;
+      var autoRotateSpeed = _optDouble(named['autoRotateSpeed']) ?? 0.45;
+      var animate = (named['animate'] as bool?) ?? false;
+      var animateMs = (named['animateMs'] as num?)?.toInt() ?? 1500;
+      var animateStyle = (named['animateStyle'] as String?) ?? 'rise';
+
+      var surfXs = <double>[];
+      var surfYs = <double>[];
+      var surfZs = <List<double>>[];
+      final curves = <QudsCurve3D>[];
+      final scatters = <QudsScatter3D>[];
+      final bars = <QudsBar3D>[];
+      var xLabels = <String>[];
+      var yLabels = <String>[];
+
+      late QudsNamespace chart3dObj;
+      chart3dObj = QudsNamespace('QudsChart3D', {
+        'style': QudsNativeFunction('chart3d.style', (p, n, c) {
+          if (n.containsKey('title')) title = n['title'] as String?;
+          if (n.containsKey('subtitle')) subtitle = n['subtitle'] as String?;
+          if (n.containsKey('colorMap')) colorMap = '${n['colorMap']}';
+          if (n.containsKey('wireframe')) wireframe = n['wireframe'] as bool;
+          if (n.containsKey('wireframeColor')) {
+            wireframeColor = n['wireframeColor'] as String?;
+          }
+          if (n.containsKey('wireframeWidth')) {
+            wireframeWidth = _toDouble(n['wireframeWidth'], c.span);
+          }
+          if (n.containsKey('shading')) shading = '${n['shading']}';
+          if (n.containsKey('lighting')) {
+            lighting = _toDouble(n['lighting'], c.span);
+          }
+          if (n.containsKey('opacity')) {
+            opacity = _toDouble(n['opacity'], c.span);
+          }
+          if (n.containsKey('theme')) theme = '${n['theme']}';
+          if (n.containsKey('background')) {
+            background = n['background'] as String?;
+          }
+          if (n.containsKey('axisColor')) axisColor = n['axisColor'] as String?;
+          if (n.containsKey('gridColor')) gridColor = n['gridColor'] as String?;
+          if (n.containsKey('textColor')) textColor = n['textColor'] as String?;
+          if (n.containsKey('projection')) projection = '${n['projection']}';
+          if (n.containsKey('showAxes')) showAxes = n['showAxes'] as bool;
+          if (n.containsKey('showColorBar')) {
+            showColorBar = n['showColorBar'] as bool;
+          }
+          if (n.containsKey('showFloorGrid')) {
+            showFloorGrid = n['showFloorGrid'] as bool;
+          }
+          if (n.containsKey('interactive')) {
+            interactive = n['interactive'] as bool;
+          }
+          if (n.containsKey('autoRotate')) autoRotate = n['autoRotate'] as bool;
+          if (n.containsKey('autoRotateSpeed')) {
+            autoRotateSpeed = _toDouble(n['autoRotateSpeed'], c.span);
+          }
+          if (n.containsKey('animate')) animate = n['animate'] as bool;
+          if (n.containsKey('animateMs')) {
+            animateMs = (n['animateMs'] as num).toInt();
+          }
+          if (n.containsKey('animateStyle')) {
+            animateStyle = '${n['animateStyle']}';
+          }
+          return chart3dObj;
+        }),
+        'camera': QudsNativeFunction('chart3d.camera', (p, n, c) {
+          if (n.containsKey('yaw')) yaw = _toDouble(n['yaw'], c.span);
+          if (n.containsKey('pitch')) pitch = _toDouble(n['pitch'], c.span);
+          if (n.containsKey('zoom')) zoom = _toDouble(n['zoom'], c.span);
+          if (n.containsKey('projection')) projection = '${n['projection']}';
+          return chart3dObj;
+        }),
+        'axes': QudsNativeFunction('chart3d.axes', (p, n, c) {
+          if (n.containsKey('xLabel')) xLabel = '${n['xLabel']}';
+          if (n.containsKey('yLabel')) yLabel = '${n['yLabel']}';
+          if (n.containsKey('zLabel')) zLabel = '${n['zLabel']}';
+          if (n.containsKey('showAxes')) showAxes = n['showAxes'] as bool;
+          if (n.containsKey('showFloorGrid')) {
+            showFloorGrid = n['showFloorGrid'] as bool;
+          }
+          if (n.containsKey('showColorBar')) {
+            showColorBar = n['showColorBar'] as bool;
+          }
+          return chart3dObj;
+        }),
+        'surface': QudsNativeFunction('chart3d.surface', (p, n, c) async {
+          final sampled = await _sampleSurface3D(
+            source: p[0],
+            xMin: _toDouble(n['xMin'] ?? -3.0, c.span),
+            xMax: _toDouble(n['xMax'] ?? 3.0, c.span),
+            yMin: _toDouble(n['yMin'] ?? -3.0, c.span),
+            yMax: _toDouble(n['yMax'] ?? 3.0, c.span),
+            steps: ((n['steps'] ?? 20) as num).toInt().clamp(2, 60),
+            maxPrimitives: maxPrimitives,
+            ctx: c,
+          );
+          surfXs = sampled.$1;
+          surfYs = sampled.$2;
+          surfZs = sampled.$3;
+          if (n.containsKey('colorMap')) colorMap = '${n['colorMap']}';
+          if (n.containsKey('wireframe')) wireframe = n['wireframe'] as bool;
+          return chart3dObj;
+        }),
+        'curve': QudsNativeFunction('chart3d.curve', (p, n, c) {
+          curves.add(QudsCurve3D(
+            xs: _toDoubleList(p[0], c.span),
+            ys: _toDoubleList(p[1], c.span),
+            zs: _toDoubleList(p[2], c.span),
+            name: (n['name'] as String?) ?? 'Curve ${curves.length + 1}',
+            color: (n['color'] as String?) ?? '#38BDF8',
+            gradientColor: n['gradientColor'] as String?,
+            strokeWidth: _optDouble(n['width'] ?? n['strokeWidth']) ?? 2.6,
+            glow: (n['glow'] as bool?) ?? true,
+          ));
+          return chart3dObj;
+        }),
+        'scatter': QudsNativeFunction('chart3d.scatter', (p, n, c) {
+          final sizes = n['sizes'] is Iterable
+              ? _toDoubleList(n['sizes'], c.span)
+              : const <double>[];
+          scatters.add(QudsScatter3D(
+            xs: _toDoubleList(p[0], c.span),
+            ys: _toDoubleList(p[1], c.span),
+            zs: _toDoubleList(p[2], c.span),
+            name: (n['name'] as String?) ?? 'Scatter ${scatters.length + 1}',
+            color: (n['color'] as String?) ?? '#F59E0B',
+            size: _optDouble(n['size']) ?? 5.5,
+            sizes: sizes,
+            dropLines: (n['dropLines'] as bool?) ?? false,
+            colorByZ: (n['colorByZ'] as bool?) ?? true,
+          ));
+          return chart3dObj;
+        }),
+        'bars': QudsNativeFunction('chart3d.bars', (p, n, c) {
+          final grid = p[0];
+          if (n['xLabels'] is Iterable) {
+            xLabels = [for (final v in (n['xLabels'] as Iterable)) '$v'];
+          }
+          if (n['yLabels'] is Iterable) {
+            yLabels = [for (final v in (n['yLabels'] as Iterable)) '$v'];
+          }
+          if (n.containsKey('colorMap')) colorMap = '${n['colorMap']}';
+          if (grid is Iterable) {
+            var r = 0;
+            for (final row in grid) {
+              if (row is Iterable) {
+                var col = 0;
+                for (final val in row) {
+                  bars.add(QudsBar3D(
+                    x: col.toDouble(),
+                    y: r.toDouble(),
+                    value: _toDouble(val, c.span),
+                  ));
+                  col++;
+                }
+              }
+              r++;
+            }
+          }
+          return chart3dObj;
+        }),
+        'bar': QudsNativeFunction('chart3d.bar', (p, n, c) {
+          bars.add(QudsBar3D(
+            x: _toDouble(p[0], c.span),
+            y: _toDouble(p[1], c.span),
+            value: _toDouble(p[2], c.span),
+            color: n['color'] as String?,
+            label: (n['label'] as String?) ?? '',
+          ));
+          return chart3dObj;
+        }),
+        'render': QudsNativeFunction('chart3d.render', (p, n, c) {
+          checkOutputQuota(c.span);
+          final out = QudsSurface3DOutput(
+            xs: surfXs,
+            ys: surfYs,
+            zs: surfZs,
+            title: title,
+            subtitle: subtitle,
+            xLabel: xLabel,
+            yLabel: yLabel,
+            zLabel: zLabel,
+            colorMap: colorMap,
+            wireframe: wireframe,
+            wireframeColor: wireframeColor,
+            wireframeWidth: wireframeWidth,
+            shading: shading,
+            lighting: lighting,
+            opacity: opacity,
+            theme: theme,
+            background: background,
+            axisColor: axisColor,
+            gridColor: gridColor,
+            textColor: textColor,
+            projection: projection,
+            yaw: yaw,
+            pitch: pitch,
+            zoom: zoom,
+            showAxes: showAxes,
+            showColorBar: showColorBar,
+            showFloorGrid: showFloorGrid,
+            interactive: interactive,
+            autoRotate: autoRotate,
+            autoRotateSpeed: autoRotateSpeed,
+            animate: animate,
+            animateMs: animateMs,
+            animateStyle: animateStyle,
+            curves: List.unmodifiable(curves),
+            scatters: List.unmodifiable(scatters),
+            bars: List.unmodifiable(bars),
+            xLabels: List.unmodifiable(xLabels),
+            yLabels: List.unmodifiable(yLabels),
+            interactiveInputs: List.unmodifiable(interactiveRegistry.values),
+            animation: activeAnimation,
+          );
+          c.emitOutput(out);
+          return out;
+        }),
+      });
+      return chart3dObj;
+    },
+    signature:
+        'chart3d(title: String?, subtitle: String?, theme: String = "auto", colorMap: String = "viridis", interactive: bool = true, autoRotate: bool = false, animate: bool = false)',
+    documentation:
+        'Creates a fully customizable 3D chart builder supporting lit surfaces, 3D parametric curves, 3D scatter clouds, 3D bar prisms, axes, color bar, static/interactive orbit, auto-rotate, and draw-on animation.',
   );
 
   // 2D Vector / Slope Field: viz.vectorField(fn, xMin: -4, xMax: 4, yMin: -4, yMax: 4, steps: 11)
@@ -1831,4 +2369,111 @@ String _hslToHex(double hDeg, double s, double l) {
   return '#${ri.toRadixString(16).padLeft(2, '0').toUpperCase()}'
       '${gi.toRadixString(16).padLeft(2, '0').toUpperCase()}'
       '${bi.toRadixString(16).padLeft(2, '0').toUpperCase()}';
+}
+
+double? _optDouble(Object? value) => value is num ? value.toDouble() : null;
+
+QudsChartStyle _parseChartStyle(
+  Map<String, Object?> named,
+  SourceSpan span, {
+  QudsChartStyle base = const QudsChartStyle(),
+}) {
+  return QudsChartStyle(
+    theme: (named['theme'] as String?) ?? base.theme,
+    background: named.containsKey('background')
+        ? named['background'] as String?
+        : base.background,
+    plotBackground: named.containsKey('plotBackground')
+        ? named['plotBackground'] as String?
+        : base.plotBackground,
+    gridColor: named.containsKey('gridColor')
+        ? named['gridColor'] as String?
+        : base.gridColor,
+    gridStyle: (named['gridStyle'] as String?) ?? base.gridStyle,
+    axisColor: named.containsKey('axisColor')
+        ? named['axisColor'] as String?
+        : base.axisColor,
+    textColor: named.containsKey('textColor')
+        ? named['textColor'] as String?
+        : base.textColor,
+    titleColor: named.containsKey('titleColor')
+        ? named['titleColor'] as String?
+        : base.titleColor,
+    fontSize: _optDouble(named['fontSize']) ?? base.fontSize,
+    titleSize: _optDouble(named['titleSize']) ?? base.titleSize,
+    borderRadius: _optDouble(named['borderRadius']) ?? base.borderRadius,
+    legendPosition: (named['legendPosition'] as String?) ?? base.legendPosition,
+    xMin: named.containsKey('xMin') ? _optDouble(named['xMin']) : base.xMin,
+    xMax: named.containsKey('xMax') ? _optDouble(named['xMax']) : base.xMax,
+    yMin: named.containsKey('yMin') ? _optDouble(named['yMin']) : base.yMin,
+    yMax: named.containsKey('yMax') ? _optDouble(named['yMax']) : base.yMax,
+    xTicks: (named['xTicks'] as num?)?.toInt() ?? base.xTicks,
+    yTicks: (named['yTicks'] as num?)?.toInt() ?? base.yTicks,
+    interactive: (named['interactive'] as bool?) ?? base.interactive,
+    showCrosshair: (named['crosshair'] as bool?) ??
+        (named['showCrosshair'] as bool?) ??
+        base.showCrosshair,
+    animate: (named['animate'] as bool?) ?? base.animate,
+    animateMs: (named['animateMs'] as num?)?.toInt() ?? base.animateMs,
+    animateStyle: (named['animateStyle'] as String?) ?? base.animateStyle,
+    donutRatio: _optDouble(named['donutRatio']) ?? base.donutRatio,
+    centerText: named.containsKey('centerText')
+        ? named['centerText'] as String?
+        : base.centerText,
+    stacked: (named['stacked'] as bool?) ?? base.stacked,
+  );
+}
+
+Future<(List<double>, List<double>, List<List<double>>)> _sampleSurface3D({
+  required Object? source,
+  required double xMin,
+  required double xMax,
+  required double yMin,
+  required double yMax,
+  required int steps,
+  required int? maxPrimitives,
+  required QudsCallContext ctx,
+}) async {
+  if (source is QudsCallable) {
+    if (maxPrimitives != null && (steps + 1) * (steps + 1) > maxPrimitives) {
+      throw QudsPolicyViolationException(
+        QudsPolicyViolationKind.primitiveLimit,
+        '3D surface resolution exceeded maximum primitive limit ($maxPrimitives).',
+        ctx.span,
+      );
+    }
+    final xs = [
+      for (var i = 0; i <= steps; i++) xMin + (xMax - xMin) * (i / steps)
+    ];
+    final ys = [
+      for (var j = 0; j <= steps; j++) yMin + (yMax - yMin) * (j / steps)
+    ];
+    final zs = <List<double>>[];
+    for (final y in ys) {
+      final row = <double>[];
+      for (final x in xs) {
+        final res = await ctx.invokeCallable(source, [x, y], {}, ctx.span);
+        row.add(_toDouble(res, ctx.span));
+      }
+      zs.add(row);
+    }
+    return (xs, ys, zs);
+  } else if (source is Iterable) {
+    final zs = [for (final row in source) _toDoubleList(row, ctx.span)];
+    final rows = zs.length;
+    final cols = rows == 0 ? 0 : zs.first.length;
+    final xs = [
+      for (var i = 0; i < cols; i++)
+        cols <= 1 ? xMin : xMin + (xMax - xMin) * (i / (cols - 1))
+    ];
+    final ys = [
+      for (var j = 0; j < rows; j++)
+        rows <= 1 ? yMin : yMin + (yMax - yMin) * (j / (rows - 1))
+    ];
+    return (xs, ys, zs);
+  }
+  throw QudsRuntimeException(
+    '3D surface expects a function (x, y) -> num or a 2D numeric grid.',
+    ctx.span,
+  );
 }

@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
 
 import 'ai_agent_lab.dart';
+import 'projects_charts_studio.dart';
 import 'projects_engineering.dart';
 import 'projects_games_apps.dart';
 import 'projects_standalone_apps.dart';
@@ -815,6 +816,7 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
     builder: buildAiAgentSandboxProject,
     usesSystemBridgePolicy: true,
   ),
+  ...chartsStudioProjectTemplates,
   ...standaloneMultiScreenAppTemplates,
   ...interactiveGamesAndAppsTemplates,
   ...engineeringProjectTemplates,

@@ -12,6 +12,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
 
+import 'charts_pro_widgets.dart';
+
 /// Quick rendering quality presets for curves, plots, and geometry strokes.
 enum QudsLineRenderPreset {
   crisp,
@@ -1356,139 +1358,12 @@ class QudsPlotCanvas extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      key: const Key('quds_plot_canvas'),
-      painter: _PlotPainter(plot: plot, isDark: isDark, lineStyle: lineStyle),
-      child: const SizedBox.expand(),
+    return QudsProChart2DCanvas(
+      plot: plot,
+      isDark: isDark,
+      lineStyle: lineStyle,
     );
   }
-}
-
-class _PlotPainter extends CustomPainter {
-  const _PlotPainter({
-    required this.plot,
-    required this.isDark,
-    required this.lineStyle,
-  });
-  final QudsPlot2DOutput plot;
-  final bool isDark;
-  final QudsLineStyleSettings lineStyle;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(10)),
-      Paint()
-        ..color = isDark ? const Color(0xFF0B1120) : const Color(0xFFF8FAFC),
-    );
-    var minX = double.infinity;
-    var maxX = double.negativeInfinity;
-    var minY = double.infinity;
-    var maxY = double.negativeInfinity;
-    for (final s in plot.series) {
-      for (final x in s.xs) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-      }
-      for (final y in s.ys) {
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-    }
-    if (!minX.isFinite) return;
-    if ((maxX - minX).abs() < 1e-9) {
-      minX -= 1;
-      maxX += 1;
-    }
-    if ((maxY - minY).abs() < 1e-9) {
-      minY -= 1;
-      maxY += 1;
-    }
-
-    const padL = 48.0;
-    const padR = 20.0;
-    const padT = 34.0;
-    const padB = 34.0;
-    final w = math.max(size.width - padL - padR, 20.0);
-    final h = math.max(size.height - padT - padB, 20.0);
-    double sx(double x) => padL + ((x - minX) / (maxX - minX)) * w;
-    double sy(double y) => padT + h - ((y - minY) / (maxY - minY)) * h;
-
-    final gridPaint = Paint()
-      ..color = isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0)
-      ..strokeWidth = 1;
-    for (var i = 0; i <= 4; i++) {
-      final gx = padL + w * i / 4;
-      final gy = padT + h * i / 4;
-      canvas.drawLine(Offset(gx, padT), Offset(gx, padT + h), gridPaint);
-      canvas.drawLine(Offset(padL, gy), Offset(padL + w, gy), gridPaint);
-    }
-
-    canvas.drawRect(
-      Rect.fromLTWH(padL, padT, w, h),
-      Paint()
-        ..color = isDark ? const Color(0xFF475569) : const Color(0xFF94A3B8)
-        ..style = PaintingStyle.stroke,
-    );
-
-    final strokeW = (2.2 * lineStyle.strokeScale).clamp(0.8, 6.0);
-    for (final s in plot.series) {
-      final n = math.min(s.xs.length, s.ys.length);
-      if (n < 2) continue;
-      final pts = <Offset>[
-        for (var i = 0; i < n; i++) Offset(sx(s.xs[i]), sy(s.ys[i])),
-      ];
-      final path = _buildSmoothPath(pts, lineStyle.smoothness);
-      final baseColor = _parseColor(s.color);
-      if (lineStyle.glowIntensity > 0.05) {
-        canvas.drawPath(
-          path,
-          Paint()
-            ..isAntiAlias = lineStyle.antiAlias
-            ..color =
-                baseColor.withValues(alpha: 0.25 * lineStyle.glowIntensity)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = strokeW * (1.5 + 0.8 * lineStyle.glowIntensity)
-            ..strokeCap = StrokeCap.round
-            ..strokeJoin = StrokeJoin.round
-            ..maskFilter = MaskFilter.blur(
-              BlurStyle.normal,
-              1.4 + 2.4 * lineStyle.glowIntensity,
-            ),
-        );
-      }
-      canvas.drawPath(
-        path,
-        Paint()
-          ..isAntiAlias = lineStyle.antiAlias
-          ..color = baseColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeW
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
-    }
-
-    if (plot.title != null && plot.title!.isNotEmpty) {
-      final tp = TextPainter(
-        text: TextSpan(
-          text: plot.title!,
-          style: TextStyle(
-            color: isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A),
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            fontFamily: 'IBMPlexSansArabic',
-          ),
-        ),
-        textDirection: TextDirection.rtl,
-      )..layout();
-      tp.paint(canvas, Offset(padL, 10));
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _PlotPainter old) =>
-      old.plot != plot || old.isDark != isDark || old.lineStyle != lineStyle;
 }
 
 /// Interactive controls bar auto-generated from `viz.slider`, `viz.toggle`,

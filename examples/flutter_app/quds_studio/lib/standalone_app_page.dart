@@ -397,7 +397,10 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
               final vectorField = res?.lastVectorField;
               final graph = res?.lastGraph;
               final form = res?.lastForm;
-              final plot = res?.lastPlot;
+              final plots =
+                  res?.outputs.whereType<QudsPlot2DOutput>().toList() ??
+                      const [];
+              final plot = plots.isNotEmpty ? plots.first : null;
               final animSpec = res?.animationSpec;
               final images =
                   res?.outputs.whereType<QudsImageOutput>().toList() ??
@@ -416,7 +419,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                 vectorField?.interactiveInputs,
                 graph?.interactiveInputs,
                 form?.interactiveInputs,
-                plot?.interactiveInputs,
+                for (final p in plots) p.interactiveInputs,
               ]) {
                 if (list == null) continue;
                 for (final item in list) {
@@ -709,11 +712,13 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                                               ),
                                               const SizedBox(height: 10),
                                             ],
-                                            if (plot != null) ...[
+                                            for (final p in plots) ...[
                                               SizedBox(
-                                                height: 250,
+                                                height: plots.length == 1
+                                                    ? 340
+                                                    : 270,
                                                 child: QudsPlotCanvas(
-                                                  plot: plot,
+                                                  plot: p,
                                                   isDark: widget.isDark,
                                                   lineStyle: widget.lineStyle,
                                                 ),

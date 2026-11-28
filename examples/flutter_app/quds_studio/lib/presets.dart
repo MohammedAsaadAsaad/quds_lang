@@ -3,6 +3,7 @@ library;
 
 import 'presets_apps.dart';
 import 'presets_benchmarks.dart';
+import 'presets_charts.dart';
 import 'presets_cs_science.dart';
 import 'presets_domains.dart';
 import 'presets_extra.dart';
@@ -262,6 +263,7 @@ enum StudioPolicyMode {
 
 final List<StudioPreset> studioPresets = <StudioPreset>[
   ..._baseStudioPresets,
+  ...studioChartPresets,
   ...extraAnimatedPresets,
   ...studioPenPresets,
   ...studioAppPresets,

@@ -83,6 +83,169 @@ class QudsMatrixOutput extends QudsOutput {
       };
 }
 
+/// Reference line or callout annotation inside a [QudsPlot2DOutput].
+class QudsPlotAnnotation {
+  const QudsPlotAnnotation({
+    required this.kind,
+    this.x,
+    this.y,
+    this.text = '',
+    this.color = '#F59E0B',
+    this.dashed = true,
+  });
+
+  /// `'hline' | 'vline' | 'callout'`
+  final String kind;
+  final double? x;
+  final double? y;
+  final String text;
+  final String color;
+  final bool dashed;
+
+  Map<String, Object?> toJson() => {
+        'kind': kind,
+        if (x != null) 'x': x,
+        if (y != null) 'y': y,
+        'text': text,
+        'color': color,
+        'dashed': dashed,
+      };
+
+  static QudsPlotAnnotation fromJson(Map<String, Object?> json) =>
+      QudsPlotAnnotation(
+        kind: (json['kind'] as String?) ?? 'callout',
+        x: (json['x'] as num?)?.toDouble(),
+        y: (json['y'] as num?)?.toDouble(),
+        text: (json['text'] as String?) ?? '',
+        color: (json['color'] as String?) ?? '#F59E0B',
+        dashed: (json['dashed'] as bool?) ?? true,
+      );
+}
+
+/// Complete visual, layout, interactivity, and animation styling for [QudsPlot2DOutput].
+class QudsChartStyle {
+  const QudsChartStyle({
+    this.theme = 'auto',
+    this.background,
+    this.plotBackground,
+    this.gridColor,
+    this.gridStyle = 'dashed',
+    this.axisColor,
+    this.textColor,
+    this.titleColor,
+    this.fontSize = 11.0,
+    this.titleSize = 14.5,
+    this.borderRadius = 12.0,
+    this.legendPosition = 'top',
+    this.xMin,
+    this.xMax,
+    this.yMin,
+    this.yMax,
+    this.xTicks = 5,
+    this.yTicks = 5,
+    this.interactive = true,
+    this.showCrosshair = true,
+    this.animate = false,
+    this.animateMs = 1200,
+    this.animateStyle = 'reveal',
+    this.donutRatio = 0.0,
+    this.centerText,
+    this.stacked = false,
+  });
+
+  /// `'auto' | 'dark' | 'light' | 'scientific' | 'neon' | 'paper' | 'midnight' | 'ocean'`
+  final String theme;
+  final String? background;
+  final String? plotBackground;
+  final String? gridColor;
+
+  /// `'solid' | 'dashed' | 'dotted' | 'none'`
+  final String gridStyle;
+  final String? axisColor;
+  final String? textColor;
+  final String? titleColor;
+  final double fontSize;
+  final double titleSize;
+  final double borderRadius;
+
+  /// `'top' | 'bottom' | 'right' | 'inside' | 'none'`
+  final String legendPosition;
+  final double? xMin;
+  final double? xMax;
+  final double? yMin;
+  final double? yMax;
+  final int xTicks;
+  final int yTicks;
+  final bool interactive;
+  final bool showCrosshair;
+  final bool animate;
+  final int animateMs;
+
+  /// `'reveal' | 'grow' | 'wave'`
+  final String animateStyle;
+  final double donutRatio;
+  final String? centerText;
+  final bool stacked;
+
+  Map<String, Object?> toJson() => {
+        'theme': theme,
+        if (background != null) 'background': background,
+        if (plotBackground != null) 'plotBackground': plotBackground,
+        if (gridColor != null) 'gridColor': gridColor,
+        'gridStyle': gridStyle,
+        if (axisColor != null) 'axisColor': axisColor,
+        if (textColor != null) 'textColor': textColor,
+        if (titleColor != null) 'titleColor': titleColor,
+        'fontSize': fontSize,
+        'titleSize': titleSize,
+        'borderRadius': borderRadius,
+        'legendPosition': legendPosition,
+        if (xMin != null) 'xMin': xMin,
+        if (xMax != null) 'xMax': xMax,
+        if (yMin != null) 'yMin': yMin,
+        if (yMax != null) 'yMax': yMax,
+        'xTicks': xTicks,
+        'yTicks': yTicks,
+        'interactive': interactive,
+        'showCrosshair': showCrosshair,
+        'animate': animate,
+        'animateMs': animateMs,
+        'animateStyle': animateStyle,
+        'donutRatio': donutRatio,
+        if (centerText != null) 'centerText': centerText,
+        'stacked': stacked,
+      };
+
+  static QudsChartStyle fromJson(Map<String, Object?> json) => QudsChartStyle(
+        theme: (json['theme'] as String?) ?? 'auto',
+        background: json['background'] as String?,
+        plotBackground: json['plotBackground'] as String?,
+        gridColor: json['gridColor'] as String?,
+        gridStyle: (json['gridStyle'] as String?) ?? 'dashed',
+        axisColor: json['axisColor'] as String?,
+        textColor: json['textColor'] as String?,
+        titleColor: json['titleColor'] as String?,
+        fontSize: (json['fontSize'] as num?)?.toDouble() ?? 11.0,
+        titleSize: (json['titleSize'] as num?)?.toDouble() ?? 14.5,
+        borderRadius: (json['borderRadius'] as num?)?.toDouble() ?? 12.0,
+        legendPosition: (json['legendPosition'] as String?) ?? 'top',
+        xMin: (json['xMin'] as num?)?.toDouble(),
+        xMax: (json['xMax'] as num?)?.toDouble(),
+        yMin: (json['yMin'] as num?)?.toDouble(),
+        yMax: (json['yMax'] as num?)?.toDouble(),
+        xTicks: (json['xTicks'] as num?)?.toInt() ?? 5,
+        yTicks: (json['yTicks'] as num?)?.toInt() ?? 5,
+        interactive: (json['interactive'] as bool?) ?? true,
+        showCrosshair: (json['showCrosshair'] as bool?) ?? true,
+        animate: (json['animate'] as bool?) ?? false,
+        animateMs: (json['animateMs'] as num?)?.toInt() ?? 1200,
+        animateStyle: (json['animateStyle'] as String?) ?? 'reveal',
+        donutRatio: (json['donutRatio'] as num?)?.toDouble() ?? 0.0,
+        centerText: json['centerText'] as String?,
+        stacked: (json['stacked'] as bool?) ?? false,
+      );
+}
+
 /// One data series inside a [QudsPlot2DOutput].
 class QudsPlotSeries {
   const QudsPlotSeries({
@@ -91,44 +254,125 @@ class QudsPlotSeries {
     this.name = '',
     this.kind = 'line',
     this.color = '#2563EB',
+    this.secondaryColor,
+    this.labels = const [],
+    this.sizes = const [],
+    this.colors = const [],
+    this.strokeWidth = 2.4,
+    this.dash = 'solid',
+    this.smooth = false,
+    this.fillArea = false,
+    this.fillOpacity = 0.28,
+    this.marker = 'none',
+    this.markerSize = 4.2,
+    this.showValues = false,
+    this.barRadius = 6.0,
   });
 
   final List<double> xs;
   final List<double> ys;
   final String name;
-  final String kind; // 'line' | 'scatter' | 'bar' | 'area'
+
+  /// `'line' | 'area' | 'bar' | 'scatter' | 'bubble' | 'step' | 'pie' | 'donut' | 'radar'`
+  final String kind;
   final String color;
+  final String? secondaryColor;
+  final List<String> labels;
+  final List<double> sizes;
+  final List<String> colors;
+  final double strokeWidth;
+
+  /// `'solid' | 'dashed' | 'dotted'`
+  final String dash;
+  final bool smooth;
+  final bool fillArea;
+  final double fillOpacity;
+
+  /// `'none' | 'circle' | 'square' | 'diamond' | 'triangle' | 'star' | 'ring'`
+  final String marker;
+  final double markerSize;
+  final bool showValues;
+  final double barRadius;
 
   Map<String, Object?> toJson() => {
         'name': name,
         'kind': kind,
         'color': color,
+        if (secondaryColor != null) 'secondaryColor': secondaryColor,
         'xs': xs,
         'ys': ys,
+        if (labels.isNotEmpty) 'labels': labels,
+        if (sizes.isNotEmpty) 'sizes': sizes,
+        if (colors.isNotEmpty) 'colors': colors,
+        'strokeWidth': strokeWidth,
+        'dash': dash,
+        'smooth': smooth,
+        'fillArea': fillArea,
+        'fillOpacity': fillOpacity,
+        'marker': marker,
+        'markerSize': markerSize,
+        'showValues': showValues,
+        'barRadius': barRadius,
       };
+
+  static QudsPlotSeries fromJson(Map<String, Object?> json) => QudsPlotSeries(
+        name: (json['name'] as String?) ?? '',
+        kind: (json['kind'] as String?) ?? 'line',
+        color: (json['color'] as String?) ?? '#2563EB',
+        secondaryColor: json['secondaryColor'] as String?,
+        xs: [
+          for (final v in (json['xs'] as List? ?? const []))
+            (v as num).toDouble()
+        ],
+        ys: [
+          for (final v in (json['ys'] as List? ?? const []))
+            (v as num).toDouble()
+        ],
+        labels: [for (final v in (json['labels'] as List? ?? const [])) '$v'],
+        sizes: [
+          for (final v in (json['sizes'] as List? ?? const []))
+            (v as num).toDouble()
+        ],
+        colors: [for (final v in (json['colors'] as List? ?? const [])) '$v'],
+        strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 2.4,
+        dash: (json['dash'] as String?) ?? 'solid',
+        smooth: (json['smooth'] as bool?) ?? false,
+        fillArea: (json['fillArea'] as bool?) ?? false,
+        fillOpacity: (json['fillOpacity'] as num?)?.toDouble() ?? 0.28,
+        marker: (json['marker'] as String?) ?? 'none',
+        markerSize: (json['markerSize'] as num?)?.toDouble() ?? 4.2,
+        showValues: (json['showValues'] as bool?) ?? false,
+        barRadius: (json['barRadius'] as num?)?.toDouble() ?? 6.0,
+      );
 }
 
-/// Structured 2D scientific plot output with built-in SVG export.
+/// Structured 2D publication-grade plot output with full customization and SVG export.
 class QudsPlot2DOutput extends QudsOutput {
   const QudsPlot2DOutput({
     required this.series,
     this.interactiveInputs = const [],
     this.animation,
     this.title,
+    this.subtitle,
     this.xLabel,
     this.yLabel,
     this.showGrid = true,
     this.showLegend = true,
+    this.annotations = const [],
+    this.style = const QudsChartStyle(),
   });
 
   final List<QudsPlotSeries> series;
   final List<QudsInteractiveInput> interactiveInputs;
   final QudsAnimationSpec? animation;
   final String? title;
+  final String? subtitle;
   final String? xLabel;
   final String? yLabel;
   final bool showGrid;
   final bool showLegend;
+  final List<QudsPlotAnnotation> annotations;
+  final QudsChartStyle style;
 
   @override
   String get kind => 'plot2d';
@@ -137,32 +381,132 @@ class QudsPlot2DOutput extends QudsOutput {
   Map<String, Object?> toJson() => {
         'kind': kind,
         if (title != null) 'title': title,
+        if (subtitle != null) 'subtitle': subtitle,
         if (xLabel != null) 'xLabel': xLabel,
         if (yLabel != null) 'yLabel': yLabel,
         'showGrid': showGrid,
         'showLegend': showLegend,
+        'style': style.toJson(),
+        if (annotations.isNotEmpty)
+          'annotations': [for (final a in annotations) a.toJson()],
         if (animation != null) 'animation': animation!.toJson(),
         'interactiveInputs': [for (final i in interactiveInputs) i.toJson()],
         'series': [for (final s in series) s.toJson()],
       };
 
+  static QudsPlot2DOutput fromJson(Map<String, Object?> json) =>
+      QudsPlot2DOutput(
+        title: json['title'] as String?,
+        subtitle: json['subtitle'] as String?,
+        xLabel: json['xLabel'] as String?,
+        yLabel: json['yLabel'] as String?,
+        showGrid: (json['showGrid'] as bool?) ?? true,
+        showLegend: (json['showLegend'] as bool?) ?? true,
+        style: json['style'] is Map
+            ? QudsChartStyle.fromJson(
+                (json['style'] as Map).cast<String, Object?>())
+            : const QudsChartStyle(),
+        annotations: [
+          for (final raw in (json['annotations'] as List? ?? const []))
+            QudsPlotAnnotation.fromJson((raw as Map).cast<String, Object?>()),
+        ],
+        animation: json['animation'] is Map
+            ? QudsAnimationSpec.fromJson(
+                (json['animation'] as Map).cast<String, Object?>())
+            : null,
+        interactiveInputs: [
+          for (final raw in (json['interactiveInputs'] as List? ?? const []))
+            QudsInteractiveInput.fromJson((raw as Map).cast<String, Object?>()),
+        ],
+        series: [
+          for (final raw in (json['series'] as List? ?? const []))
+            QudsPlotSeries.fromJson((raw as Map).cast<String, Object?>()),
+        ],
+      );
+
   /// Renders a clean standalone SVG representation of this 2D plot.
-  String toSvg({int width = 640, int height = 400}) {
-    var minX = double.infinity;
-    var maxX = double.negativeInfinity;
-    var minY = double.infinity;
-    var maxY = double.negativeInfinity;
-    for (final s in series) {
-      for (final x in s.xs) {
-        if (x.isFinite) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
+  String toSvg({int width = 680, int height = 420}) {
+    final bg = style.background ??
+        (style.theme == 'light' || style.theme == 'paper'
+            ? '#FFFFFF'
+            : '#0F172A');
+    final fg = style.textColor ??
+        (style.theme == 'light' || style.theme == 'paper'
+            ? '#0F172A'
+            : '#F8FAFC');
+    final gridHex = style.gridColor ??
+        (style.theme == 'light' || style.theme == 'paper'
+            ? '#E2E8F0'
+            : '#1E293B');
+
+    final buf = StringBuffer()
+      ..writeln(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="$width" height="$height" viewBox="0 0 $width $height">')
+      ..writeln('<rect width="100%" height="100%" fill="${_esc(bg)}"/>');
+    if (title != null && title!.isNotEmpty) {
+      buf.writeln(
+          '<text x="${width / 2}" y="24" text-anchor="middle" fill="${_esc(style.titleColor ?? fg)}" font-family="sans-serif" font-size="14" font-weight="600">${_esc(title!)}</text>');
+    }
+
+    if (series.isNotEmpty &&
+        (series.first.kind == 'pie' || series.first.kind == 'donut')) {
+      final s = series.first;
+      final total = s.ys.fold<double>(0.0, (a, b) => a + b.abs());
+      if (total > 0) {
+        final cx = width * 0.5;
+        final cy = height * 0.54;
+        final r = math.min(width, height) * 0.34;
+        var angle = -math.pi / 2;
+        const defaults = [
+          '#38BDF8',
+          '#8B5CF6',
+          '#10B981',
+          '#F59E0B',
+          '#F43F5E',
+          '#06B6D4',
+        ];
+        for (var i = 0; i < s.ys.length; i++) {
+          final sweep = (s.ys[i].abs() / total) * math.pi * 2;
+          final x1 = cx + r * math.cos(angle);
+          final y1 = cy + r * math.sin(angle);
+          final x2 = cx + r * math.cos(angle + sweep);
+          final y2 = cy + r * math.sin(angle + sweep);
+          final large = sweep > math.pi ? 1 : 0;
+          final c =
+              i < s.colors.length ? s.colors[i] : defaults[i % defaults.length];
+          buf.writeln(
+              '<path d="M ${cx.toStringAsFixed(1)} ${cy.toStringAsFixed(1)} L ${x1.toStringAsFixed(1)} ${y1.toStringAsFixed(1)} A ${r.toStringAsFixed(1)} ${r.toStringAsFixed(1)} 0 $large 1 ${x2.toStringAsFixed(1)} ${y2.toStringAsFixed(1)} Z" fill="${_esc(c)}"/>');
+          angle += sweep;
+        }
+        if (s.kind == 'donut' || style.donutRatio > 0.05) {
+          final ir = r * (style.donutRatio > 0.05 ? style.donutRatio : 0.55);
+          buf.writeln(
+              '<circle cx="${cx.toStringAsFixed(1)}" cy="${cy.toStringAsFixed(1)}" r="${ir.toStringAsFixed(1)}" fill="${_esc(bg)}"/>');
         }
       }
-      for (final y in s.ys) {
-        if (y.isFinite) {
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
+      buf.writeln('</svg>');
+      return buf.toString();
+    }
+
+    var minX = style.xMin ?? double.infinity;
+    var maxX = style.xMax ?? double.negativeInfinity;
+    var minY = style.yMin ?? double.infinity;
+    var maxY = style.yMax ?? double.negativeInfinity;
+    for (final s in series) {
+      if (style.xMin == null || style.xMax == null) {
+        for (final x in s.xs) {
+          if (x.isFinite) {
+            if (style.xMin == null && x < minX) minX = x;
+            if (style.xMax == null && x > maxX) maxX = x;
+          }
+        }
+      }
+      if (style.yMin == null || style.yMax == null) {
+        for (final y in s.ys) {
+          if (y.isFinite) {
+            if (style.yMin == null && y < minY) minY = y;
+            if (style.yMax == null && y > maxY) maxY = y;
+          }
         }
       }
     }
@@ -183,58 +527,75 @@ class QudsPlot2DOutput extends QudsOutput {
 
     const padL = 56.0;
     const padR = 24.0;
-    const padT = 36.0;
-    const padB = 44.0;
+    const padT = 40.0;
+    const padB = 46.0;
     final plotW = width - padL - padR;
     final plotH = height - padT - padB;
     double sx(double x) => padL + ((x - minX) / (maxX - minX)) * plotW;
     double sy(double y) => padT + plotH - ((y - minY) / (maxY - minY)) * plotH;
 
-    final buf = StringBuffer()
-      ..writeln(
-          '<svg xmlns="http://www.w3.org/2000/svg" width="$width" height="$height" viewBox="0 0 $width $height">')
-      ..writeln('<rect width="100%" height="100%" fill="#0F172A"/>');
-    if (title != null && title!.isNotEmpty) {
-      buf.writeln(
-          '<text x="${width / 2}" y="22" text-anchor="middle" fill="#F8FAFC" font-family="sans-serif" font-size="14" font-weight="600">${_esc(title!)}</text>');
-    }
-    if (showGrid) {
+    if (showGrid && style.gridStyle != 'none') {
+      final dashAttr = style.gridStyle == 'dashed'
+          ? ' stroke-dasharray="4 4"'
+          : style.gridStyle == 'dotted'
+              ? ' stroke-dasharray="2 3"'
+              : '';
       for (var i = 0; i <= 4; i++) {
         final gx = padL + (plotW * i / 4);
         final gy = padT + (plotH * i / 4);
         buf.writeln(
-            '<line x1="${gx.toStringAsFixed(1)}" y1="$padT" x2="${gx.toStringAsFixed(1)}" y2="${padT + plotH}" stroke="#1E293B" stroke-width="1"/>');
+            '<line x1="${gx.toStringAsFixed(1)}" y1="$padT" x2="${gx.toStringAsFixed(1)}" y2="${padT + plotH}" stroke="${_esc(gridHex)}" stroke-width="1"$dashAttr/>');
         buf.writeln(
-            '<line x1="$padL" y1="${gy.toStringAsFixed(1)}" x2="${padL + plotW}" y2="${gy.toStringAsFixed(1)}" stroke="#1E293B" stroke-width="1"/>');
+            '<line x1="$padL" y1="${gy.toStringAsFixed(1)}" x2="${padL + plotW}" y2="${gy.toStringAsFixed(1)}" stroke="${_esc(gridHex)}" stroke-width="1"$dashAttr/>');
       }
     }
     buf.writeln(
-        '<rect x="$padL" y="$padT" width="$plotW" height="$plotH" fill="none" stroke="#475569" stroke-width="1"/>');
+        '<rect x="$padL" y="$padT" width="$plotW" height="$plotH" fill="none" stroke="${_esc(style.axisColor ?? '#475569')}" stroke-width="1"/>');
 
     for (final s in series) {
       final n = math.min(s.xs.length, s.ys.length);
       if (n == 0) continue;
-      if (s.kind == 'scatter') {
+      if (s.kind == 'scatter' || s.kind == 'bubble') {
         for (var i = 0; i < n; i++) {
+          final r = i < s.sizes.length ? s.sizes[i] : s.markerSize;
           buf.writeln(
-              '<circle cx="${sx(s.xs[i]).toStringAsFixed(2)}" cy="${sy(s.ys[i]).toStringAsFixed(2)}" r="3.5" fill="${_esc(s.color)}"/>');
+              '<circle cx="${sx(s.xs[i]).toStringAsFixed(2)}" cy="${sy(s.ys[i]).toStringAsFixed(2)}" r="${r.toStringAsFixed(1)}" fill="${_esc(s.color)}"/>');
+        }
+      } else if (s.kind == 'bar') {
+        final bw = (plotW / math.max(n, 1)) * 0.56;
+        final baseY = sy(minY < 0 && maxY > 0 ? 0.0 : minY);
+        for (var i = 0; i < n; i++) {
+          final bx = sx(s.xs[i]) - bw / 2;
+          final by = sy(s.ys[i]);
+          final top = math.min(by, baseY);
+          final h = (baseY - by).abs();
+          final c = i < s.colors.length ? s.colors[i] : s.color;
+          buf.writeln(
+              '<rect x="${bx.toStringAsFixed(1)}" y="${top.toStringAsFixed(1)}" width="${bw.toStringAsFixed(1)}" height="${h.toStringAsFixed(1)}" rx="${s.barRadius.toStringAsFixed(1)}" fill="${_esc(c)}"/>');
         }
       } else {
         final pts = [
           for (var i = 0; i < n; i++)
             '${sx(s.xs[i]).toStringAsFixed(2)},${sy(s.ys[i]).toStringAsFixed(2)}'
         ].join(' ');
+        if (s.kind == 'area' || s.fillArea) {
+          final baseY = sy(minY).toStringAsFixed(2);
+          final areaPts =
+              '${sx(s.xs.first).toStringAsFixed(2)},$baseY $pts ${sx(s.xs[n - 1]).toStringAsFixed(2)},$baseY';
+          buf.writeln(
+              '<polygon fill="${_esc(s.color)}" fill-opacity="${s.fillOpacity.toStringAsFixed(2)}" points="$areaPts"/>');
+        }
         buf.writeln(
-            '<polyline fill="none" stroke="${_esc(s.color)}" stroke-width="2" points="$pts"/>');
+            '<polyline fill="none" stroke="${_esc(s.color)}" stroke-width="${s.strokeWidth.toStringAsFixed(1)}" points="$pts"/>');
       }
     }
     if (xLabel != null && xLabel!.isNotEmpty) {
       buf.writeln(
-          '<text x="${padL + plotW / 2}" y="${height - 10}" text-anchor="middle" fill="#CBD5E1" font-family="sans-serif" font-size="12">${_esc(xLabel!)}</text>');
+          '<text x="${padL + plotW / 2}" y="${height - 10}" text-anchor="middle" fill="${_esc(fg)}" font-family="sans-serif" font-size="12">${_esc(xLabel!)}</text>');
     }
     if (yLabel != null && yLabel!.isNotEmpty) {
       buf.writeln(
-          '<text x="16" y="${padT + plotH / 2}" text-anchor="middle" fill="#CBD5E1" font-family="sans-serif" font-size="12" transform="rotate(-90 16 ${padT + plotH / 2})">${_esc(yLabel!)}</text>');
+          '<text x="16" y="${padT + plotH / 2}" text-anchor="middle" fill="${_esc(fg)}" font-family="sans-serif" font-size="12" transform="rotate(-90 16 ${padT + plotH / 2})">${_esc(yLabel!)}</text>');
     }
     buf.writeln('</svg>');
     return buf.toString();
@@ -1184,17 +1545,196 @@ class QudsAnimationSpec {
       );
 }
 
-/// 3D surface grid output `z = f(x, y)` with camera angles, colormap, and SVG export.
+/// One 3D parametric curve or trajectory inside a [QudsSurface3DOutput].
+class QudsCurve3D {
+  const QudsCurve3D({
+    required this.xs,
+    required this.ys,
+    required this.zs,
+    this.name = '',
+    this.color = '#38BDF8',
+    this.gradientColor,
+    this.strokeWidth = 2.6,
+    this.glow = true,
+  });
+
+  final List<double> xs;
+  final List<double> ys;
+  final List<double> zs;
+  final String name;
+  final String color;
+  final String? gradientColor;
+  final double strokeWidth;
+  final bool glow;
+
+  Map<String, Object?> toJson() => {
+        'name': name,
+        'color': color,
+        if (gradientColor != null) 'gradientColor': gradientColor,
+        'strokeWidth': strokeWidth,
+        'glow': glow,
+        'xs': xs,
+        'ys': ys,
+        'zs': zs,
+      };
+
+  static QudsCurve3D fromJson(Map<String, Object?> json) => QudsCurve3D(
+        name: (json['name'] as String?) ?? '',
+        color: (json['color'] as String?) ?? '#38BDF8',
+        gradientColor: json['gradientColor'] as String?,
+        strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 2.6,
+        glow: (json['glow'] as bool?) ?? true,
+        xs: [
+          for (final v in (json['xs'] as List? ?? const []))
+            (v as num).toDouble()
+        ],
+        ys: [
+          for (final v in (json['ys'] as List? ?? const []))
+            (v as num).toDouble()
+        ],
+        zs: [
+          for (final v in (json['zs'] as List? ?? const []))
+            (v as num).toDouble()
+        ],
+      );
+}
+
+/// One 3D scatter / bubble point cloud inside a [QudsSurface3DOutput].
+class QudsScatter3D {
+  const QudsScatter3D({
+    required this.xs,
+    required this.ys,
+    required this.zs,
+    this.name = '',
+    this.color = '#F59E0B',
+    this.size = 5.0,
+    this.sizes = const [],
+    this.dropLines = false,
+    this.colorByZ = true,
+  });
+
+  final List<double> xs;
+  final List<double> ys;
+  final List<double> zs;
+  final String name;
+  final String color;
+  final double size;
+  final List<double> sizes;
+  final bool dropLines;
+  final bool colorByZ;
+
+  Map<String, Object?> toJson() => {
+        'name': name,
+        'color': color,
+        'size': size,
+        if (sizes.isNotEmpty) 'sizes': sizes,
+        'dropLines': dropLines,
+        'colorByZ': colorByZ,
+        'xs': xs,
+        'ys': ys,
+        'zs': zs,
+      };
+
+  static QudsScatter3D fromJson(Map<String, Object?> json) => QudsScatter3D(
+        name: (json['name'] as String?) ?? '',
+        color: (json['color'] as String?) ?? '#F59E0B',
+        size: (json['size'] as num?)?.toDouble() ?? 5.0,
+        sizes: [
+          for (final v in (json['sizes'] as List? ?? const []))
+            (v as num).toDouble()
+        ],
+        dropLines: (json['dropLines'] as bool?) ?? false,
+        colorByZ: (json['colorByZ'] as bool?) ?? true,
+        xs: [
+          for (final v in (json['xs'] as List? ?? const []))
+            (v as num).toDouble()
+        ],
+        ys: [
+          for (final v in (json['ys'] as List? ?? const []))
+            (v as num).toDouble()
+        ],
+        zs: [
+          for (final v in (json['zs'] as List? ?? const []))
+            (v as num).toDouble()
+        ],
+      );
+}
+
+/// One 3D bar prism inside a [QudsSurface3DOutput].
+class QudsBar3D {
+  const QudsBar3D({
+    required this.x,
+    required this.y,
+    required this.value,
+    this.color,
+    this.label = '',
+  });
+
+  final double x;
+  final double y;
+  final double value;
+  final String? color;
+  final String label;
+
+  Map<String, Object?> toJson() => {
+        'x': x,
+        'y': y,
+        'value': value,
+        if (color != null) 'color': color,
+        'label': label,
+      };
+
+  static QudsBar3D fromJson(Map<String, Object?> json) => QudsBar3D(
+        x: (json['x'] as num).toDouble(),
+        y: (json['y'] as num).toDouble(),
+        value: (json['value'] as num).toDouble(),
+        color: json['color'] as String?,
+        label: (json['label'] as String?) ?? '',
+      );
+}
+
+/// 3D chart/surface output supporting heightmap surfaces, 3D parametric curves,
+/// 3D scatter clouds, 3D bar prisms, full styling, lighting, interactivity, and animation.
 class QudsSurface3DOutput extends QudsOutput {
   const QudsSurface3DOutput({
     required this.xs,
     required this.ys,
     required this.zs,
     this.title,
+    this.subtitle,
+    this.xLabel = 'X',
+    this.yLabel = 'Y',
+    this.zLabel = 'Z',
     this.colorMap = 'viridis',
     this.wireframe = true,
+    this.wireframeColor,
+    this.wireframeWidth = 0.7,
+    this.shading = 'lit',
+    this.lighting = 0.75,
+    this.opacity = 0.92,
+    this.theme = 'auto',
+    this.background,
+    this.axisColor,
+    this.gridColor,
+    this.textColor,
+    this.projection = 'perspective',
     this.yaw = 0.68,
     this.pitch = 0.54,
+    this.zoom = 1.0,
+    this.showAxes = true,
+    this.showColorBar = true,
+    this.showFloorGrid = true,
+    this.interactive = true,
+    this.autoRotate = false,
+    this.autoRotateSpeed = 0.45,
+    this.animate = false,
+    this.animateMs = 1500,
+    this.animateStyle = 'rise',
+    this.curves = const [],
+    this.scatters = const [],
+    this.bars = const [],
+    this.xLabels = const [],
+    this.yLabels = const [],
     this.interactiveInputs = const [],
     this.animation,
   });
@@ -1203,10 +1743,48 @@ class QudsSurface3DOutput extends QudsOutput {
   final List<double> ys;
   final List<List<double>> zs;
   final String? title;
+  final String? subtitle;
+  final String xLabel;
+  final String yLabel;
+  final String zLabel;
   final String colorMap;
   final bool wireframe;
+  final String? wireframeColor;
+  final double wireframeWidth;
+
+  /// `'lit' | 'flat' | 'contour' | 'wireframe'`
+  final String shading;
+  final double lighting;
+  final double opacity;
+
+  /// `'auto' | 'dark' | 'light' | 'scientific' | 'neon' | 'paper' | 'midnight' | 'ocean'`
+  final String theme;
+  final String? background;
+  final String? axisColor;
+  final String? gridColor;
+  final String? textColor;
+
+  /// `'perspective' | 'orthographic'`
+  final String projection;
   final double yaw;
   final double pitch;
+  final double zoom;
+  final bool showAxes;
+  final bool showColorBar;
+  final bool showFloorGrid;
+  final bool interactive;
+  final bool autoRotate;
+  final double autoRotateSpeed;
+  final bool animate;
+  final int animateMs;
+
+  /// `'rise' | 'sweep' | 'build'`
+  final String animateStyle;
+  final List<QudsCurve3D> curves;
+  final List<QudsScatter3D> scatters;
+  final List<QudsBar3D> bars;
+  final List<String> xLabels;
+  final List<String> yLabels;
   final List<QudsInteractiveInput> interactiveInputs;
   final QudsAnimationSpec? animation;
 
@@ -1217,13 +1795,44 @@ class QudsSurface3DOutput extends QudsOutput {
   Map<String, Object?> toJson() => {
         'kind': kind,
         if (title != null) 'title': title,
+        if (subtitle != null) 'subtitle': subtitle,
+        'xLabel': xLabel,
+        'yLabel': yLabel,
+        'zLabel': zLabel,
         'colorMap': colorMap,
         'wireframe': wireframe,
+        if (wireframeColor != null) 'wireframeColor': wireframeColor,
+        'wireframeWidth': wireframeWidth,
+        'shading': shading,
+        'lighting': lighting,
+        'opacity': opacity,
+        'theme': theme,
+        if (background != null) 'background': background,
+        if (axisColor != null) 'axisColor': axisColor,
+        if (gridColor != null) 'gridColor': gridColor,
+        if (textColor != null) 'textColor': textColor,
+        'projection': projection,
         'yaw': yaw,
         'pitch': pitch,
+        'zoom': zoom,
+        'showAxes': showAxes,
+        'showColorBar': showColorBar,
+        'showFloorGrid': showFloorGrid,
+        'interactive': interactive,
+        'autoRotate': autoRotate,
+        'autoRotateSpeed': autoRotateSpeed,
+        'animate': animate,
+        'animateMs': animateMs,
+        'animateStyle': animateStyle,
         'xs': xs,
         'ys': ys,
         'zs': zs,
+        if (curves.isNotEmpty) 'curves': [for (final c in curves) c.toJson()],
+        if (scatters.isNotEmpty)
+          'scatters': [for (final s in scatters) s.toJson()],
+        if (bars.isNotEmpty) 'bars': [for (final b in bars) b.toJson()],
+        if (xLabels.isNotEmpty) 'xLabels': xLabels,
+        if (yLabels.isNotEmpty) 'yLabels': yLabels,
         if (animation != null) 'animation': animation!.toJson(),
         'interactiveInputs': [for (final i in interactiveInputs) i.toJson()],
       };
@@ -1231,16 +1840,61 @@ class QudsSurface3DOutput extends QudsOutput {
   static QudsSurface3DOutput fromJson(Map<String, Object?> json) =>
       QudsSurface3DOutput(
         title: json['title'] as String?,
+        subtitle: json['subtitle'] as String?,
+        xLabel: (json['xLabel'] as String?) ?? 'X',
+        yLabel: (json['yLabel'] as String?) ?? 'Y',
+        zLabel: (json['zLabel'] as String?) ?? 'Z',
         colorMap: (json['colorMap'] as String?) ?? 'viridis',
         wireframe: (json['wireframe'] as bool?) ?? true,
+        wireframeColor: json['wireframeColor'] as String?,
+        wireframeWidth: (json['wireframeWidth'] as num?)?.toDouble() ?? 0.7,
+        shading: (json['shading'] as String?) ?? 'lit',
+        lighting: (json['lighting'] as num?)?.toDouble() ?? 0.75,
+        opacity: (json['opacity'] as num?)?.toDouble() ?? 0.92,
+        theme: (json['theme'] as String?) ?? 'auto',
+        background: json['background'] as String?,
+        axisColor: json['axisColor'] as String?,
+        gridColor: json['gridColor'] as String?,
+        textColor: json['textColor'] as String?,
+        projection: (json['projection'] as String?) ?? 'perspective',
         yaw: (json['yaw'] as num?)?.toDouble() ?? 0.68,
         pitch: (json['pitch'] as num?)?.toDouble() ?? 0.54,
-        xs: [for (final v in (json['xs'] as List)) (v as num).toDouble()],
-        ys: [for (final v in (json['ys'] as List)) (v as num).toDouble()],
+        zoom: (json['zoom'] as num?)?.toDouble() ?? 1.0,
+        showAxes: (json['showAxes'] as bool?) ?? true,
+        showColorBar: (json['showColorBar'] as bool?) ?? true,
+        showFloorGrid: (json['showFloorGrid'] as bool?) ?? true,
+        interactive: (json['interactive'] as bool?) ?? true,
+        autoRotate: (json['autoRotate'] as bool?) ?? false,
+        autoRotateSpeed: (json['autoRotateSpeed'] as num?)?.toDouble() ?? 0.45,
+        animate: (json['animate'] as bool?) ?? false,
+        animateMs: (json['animateMs'] as num?)?.toInt() ?? 1500,
+        animateStyle: (json['animateStyle'] as String?) ?? 'rise',
+        xs: [
+          for (final v in (json['xs'] as List? ?? const []))
+            (v as num).toDouble()
+        ],
+        ys: [
+          for (final v in (json['ys'] as List? ?? const []))
+            (v as num).toDouble()
+        ],
         zs: [
-          for (final row in (json['zs'] as List))
+          for (final row in (json['zs'] as List? ?? const []))
             [for (final v in (row as List)) (v as num).toDouble()]
         ],
+        curves: [
+          for (final raw in (json['curves'] as List? ?? const []))
+            QudsCurve3D.fromJson((raw as Map).cast<String, Object?>()),
+        ],
+        scatters: [
+          for (final raw in (json['scatters'] as List? ?? const []))
+            QudsScatter3D.fromJson((raw as Map).cast<String, Object?>()),
+        ],
+        bars: [
+          for (final raw in (json['bars'] as List? ?? const []))
+            QudsBar3D.fromJson((raw as Map).cast<String, Object?>()),
+        ],
+        xLabels: [for (final v in (json['xLabels'] as List? ?? const [])) '$v'],
+        yLabels: [for (final v in (json['yLabels'] as List? ?? const [])) '$v'],
         animation: json['animation'] is Map
             ? QudsAnimationSpec.fromJson(
                 (json['animation'] as Map).cast<String, Object?>())
@@ -1251,17 +1905,21 @@ class QudsSurface3DOutput extends QudsOutput {
         ],
       );
 
-  /// Renders a clean isometric-projected 3D surface mesh as standalone SVG.
+  /// Renders a clean projected 3D surface mesh as standalone SVG.
   String toSvg({int width = 640, int height = 420}) {
     final rows = zs.length;
     final cols = rows == 0 ? 0 : zs.first.length;
+    final bg = background ??
+        (theme == 'light' || theme == 'paper' ? '#FFFFFF' : '#0F172A');
+    final fg = textColor ??
+        (theme == 'light' || theme == 'paper' ? '#0F172A' : '#F8FAFC');
     final buf = StringBuffer()
       ..writeln(
           '<svg xmlns="http://www.w3.org/2000/svg" width="$width" height="$height" viewBox="0 0 $width $height">')
-      ..writeln('<rect width="100%" height="100%" fill="#0F172A"/>');
+      ..writeln('<rect width="100%" height="100%" fill="${_esc(bg)}"/>');
     if (title != null && title!.isNotEmpty) {
       buf.writeln(
-          '<text x="${width / 2}" y="24" text-anchor="middle" fill="#F8FAFC" font-family="sans-serif" font-size="14" font-weight="600">${_esc(title!)}</text>');
+          '<text x="${width / 2}" y="24" text-anchor="middle" fill="${_esc(fg)}" font-family="sans-serif" font-size="14" font-weight="600">${_esc(title!)}</text>');
     }
     if (rows < 2 || cols < 2) {
       buf.writeln('</svg>');
@@ -1291,7 +1949,7 @@ class QudsSurface3DOutput extends QudsOutput {
     final sinY = math.sin(yaw);
     final cosP = math.cos(pitch);
     final sinP = math.sin(pitch);
-    final scale = math.min(width, height) * 0.32;
+    final scale = math.min(width, height) * 0.32 * zoom;
 
     (double, double, double) project(int r, int c) {
       final nx = ((xs[c] - minX) / (maxX - minX)) * 2 - 1;
@@ -1325,9 +1983,9 @@ class QudsSurface3DOutput extends QudsOutput {
     quads.sort((a, b) => a.$1.compareTo(b.$1));
     for (final q in quads) {
       final fill = _colorMapHex(colorMap, q.$3);
-      final stroke = wireframe ? '#0F172A' : fill;
+      final stroke = wireframe ? (wireframeColor ?? '#0F172A') : fill;
       buf.writeln(
-          '<polygon points="${q.$2}" fill="$fill" fill-opacity="0.88" stroke="$stroke" stroke-width="0.7"/>');
+          '<polygon points="${q.$2}" fill="$fill" fill-opacity="${opacity.toStringAsFixed(2)}" stroke="${_esc(stroke)}" stroke-width="${wireframeWidth.toStringAsFixed(1)}"/>');
     }
     buf.writeln('</svg>');
     return buf.toString();
@@ -1845,19 +2503,43 @@ class QudsAppOutput extends QudsOutput {
 String _colorMapHex(String mapName, double t) {
   final v = t.clamp(0.0, 1.0);
   int r, g, b;
-  if (mapName == 'plasma') {
-    r = (50 + 205 * v).round();
-    g = (20 + 180 * math.sin(v * math.pi * 0.85)).round();
-    b = (165 * (1 - v) + 40).round();
-  } else if (mapName == 'emerald') {
-    r = (16 + 110 * v).round();
-    g = (90 + 150 * v).round();
-    b = (95 + 75 * (1 - v)).round();
-  } else {
-    // viridis-inspired perceptually uniform gradient
-    r = (68 + 185 * math.pow(v, 1.6)).round();
-    g = (30 + 200 * math.pow(v, 0.75)).round();
-    b = (110 + 100 * math.sin(v * math.pi) - 65 * v).round();
+  switch (mapName) {
+    case 'plasma':
+      r = (50 + 205 * v).round();
+      g = (20 + 185 * math.sin(v * math.pi * 0.85)).round();
+      b = (175 * (1 - v) + 45).round();
+    case 'inferno':
+      r = (15 + 240 * math.pow(v, 0.7)).round();
+      g = (10 + 230 * math.pow(v, 1.6)).round();
+      b = (60 + 110 * math.sin(v * math.pi) - 40 * v).round();
+    case 'turbo':
+      r = (34 + 221 * math.sin(v * math.pi * 0.92)).round();
+      g = (50 + 205 * math.sin(v * math.pi)).round();
+      b = (230 * (1 - v) + 25).round();
+    case 'coolwarm':
+      r = (59 + 185 * v).round();
+      g = (110 + 125 * math.sin(v * math.pi)).round();
+      b = (225 - 170 * v).round();
+    case 'ocean':
+      r = (8 + 80 * math.pow(v, 1.8)).round();
+      g = (55 + 175 * v).round();
+      b = (120 + 135 * math.pow(v, 0.6)).round();
+    case 'emerald':
+      r = (16 + 110 * v).round();
+      g = (90 + 150 * v).round();
+      b = (95 + 75 * (1 - v)).round();
+    case 'sunset':
+      r = (95 + 160 * math.pow(v, 0.65)).round();
+      g = (35 + 185 * math.pow(v, 1.2)).round();
+      b = (135 * (1 - v) + 40).round();
+    case 'neon':
+      r = (20 + 230 * math.pow(v, 1.3)).round();
+      g = (210 * math.sin(v * math.pi * 0.9) + 40).round();
+      b = (255 - 120 * v).round();
+    default: // viridis
+      r = (68 + 185 * math.pow(v, 1.6)).round();
+      g = (30 + 200 * math.pow(v, 0.75)).round();
+      b = (110 + 100 * math.sin(v * math.pi) - 65 * v).round();
   }
   String hex(int c) => c.clamp(0, 255).toRadixString(16).padLeft(2, '0');
   return '#${hex(r)}${hex(g)}${hex(b)}';

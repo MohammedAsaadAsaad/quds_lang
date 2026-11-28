@@ -200,5 +200,133 @@ fee
       expect(ruleRes.value, 30.0);
       expect(ruleRes.printedLines, ['fee=30.0']);
     });
+
+    test(
+        'viz.chart builds fully customizable 2D charts (bar, line, area, donut, radar, annotations, static/interactive, animated) with JSON & SVG round-trip',
+        () async {
+      final session = QudsSession(policy: QudsExecutionPolicy.scientific());
+      final r1 = await session.run('''
+use quds:viz as viz
+c = viz.chart(
+  title: "Q2 Report",
+  subtitle: "Static print vs animated",
+  theme: "paper",
+  interactive: false,
+  animate: true,
+  animateMs: 900,
+  animateStyle: "grow"
+)
+c.axes(xLabel: "Month", yLabel: "Revenue", gridStyle: "dotted", yMin: 0.0, yMax: 120.0)
+c.bar(["Jan", "Feb", "Mar"], [45.0, 72.0, 96.0], name: "Sales", color: "#38BDF8", secondaryColor: "#4F46E5", showValues: true)
+c.line([0, 1, 2], [40.0, 68.0, 92.0], name: "Target", color: "#F59E0B", dash: "dashed", marker: "diamond")
+c.hline(80.0, text: "Goal", color: "#10B981")
+c.callout(2.0, 96.0, "Peak", color: "#F43F5E")
+c.render()
+''');
+      expect(r1.succeeded, isTrue, reason: '${r1.error}');
+      final plot = r1.lastPlot;
+      expect(plot, isNotNull);
+      expect(plot!.title, 'Q2 Report');
+      expect(plot.subtitle, 'Static print vs animated');
+      expect(plot.style.theme, 'paper');
+      expect(plot.style.interactive, isFalse);
+      expect(plot.style.animate, isTrue);
+      expect(plot.style.animateMs, 900);
+      expect(plot.style.gridStyle, 'dotted');
+      expect(plot.series, hasLength(2));
+      expect(plot.series[0].kind, 'bar');
+      expect(plot.series[0].labels, ['Jan', 'Feb', 'Mar']);
+      expect(plot.series[1].dash, 'dashed');
+      expect(plot.annotations, hasLength(2));
+
+      final restored = QudsPlot2DOutput.fromJson(plot.toJson());
+      expect(restored.style.theme, 'paper');
+      expect(restored.style.interactive, isFalse);
+      expect(restored.annotations.length, 2);
+      expect(plot.toSvg(), contains('<rect'));
+
+      final r2 = await session.run('''
+use quds:viz as viz
+c = viz.chart(title: "Donut", theme: "midnight", animate: true)
+c.pie(["A", "B", "C"], [50.0, 30.0, 20.0], donut: true, centerText: "100%")
+c.render()
+''');
+      expect(r2.succeeded, isTrue, reason: '${r2.error}');
+      expect(r2.lastPlot!.series.first.kind, 'donut');
+      expect(r2.lastPlot!.style.centerText, '100%');
+      expect(r2.lastPlot!.toSvg(), contains('<circle'));
+
+      final r3 = await session.run('''
+use quds:viz as viz
+c = viz.chart(title: "AI Radar", theme: "neon")
+c.radar(["Speed", "Accuracy", "Safety", "Memory"], [92.0, 95.0, 90.0, 86.0], name: "Quds")
+c.render()
+''');
+      expect(r3.succeeded, isTrue, reason: '${r3.error}');
+      expect(r3.lastPlot!.series.first.kind, 'radar');
+      expect(r3.lastPlot!.series.first.labels, hasLength(4));
+
+      await session.dispose();
+    });
+
+    test(
+        'viz.chart3d builds customizable 3D surfaces, glowing curves, scatter clouds & bar prisms with lighting, projection, static/interactive & animation',
+        () async {
+      final session = QudsSession(policy: QudsExecutionPolicy.scientific());
+      final r = await session.run('''
+use quds:math as math
+use quds:viz as viz
+
+wave(x: double, y: double) -> double:
+    return math.sin(x) * math.cos(y)
+
+c3 = viz.chart3d(
+  title: "3D Hybrid Lab",
+  subtitle: "Surface + Curve + Scatter + Bars",
+  theme: "midnight",
+  colorMap: "turbo",
+  shading: "contour",
+  projection: "orthographic",
+  lighting: 0.9,
+  interactive: false,
+  autoRotate: true,
+  animate: true,
+  animateMs: 1400,
+  animateStyle: "build"
+)
+c3.camera(yaw: 0.9, pitch: 0.6, zoom: 1.2)
+c3.axes(xLabel: "X", yLabel: "Y", zLabel: "Z")
+c3.surface(wave, xMin: -2.0, xMax: 2.0, yMin: -2.0, yMax: 2.0, steps: 6)
+c3.curve([0.0, 1.0, 2.0], [0.0, 0.5, 1.0], [0.1, 0.8, 0.4], name: "Path", color: "#38BDF8", gradientColor: "#F43F5E")
+c3.scatter([0.0, 1.0], [0.0, 1.0], [0.5, 0.9], dropLines: true, size: 6.0)
+c3.bars([[10.0, 20.0], [30.0, 40.0]])
+c3.render()
+''');
+      expect(r.succeeded, isTrue, reason: '${r.error}');
+      final s3 = r.lastSurface3D;
+      expect(s3, isNotNull);
+      expect(s3!.title, '3D Hybrid Lab');
+      expect(s3.colorMap, 'turbo');
+      expect(s3.shading, 'contour');
+      expect(s3.projection, 'orthographic');
+      expect(s3.interactive, isFalse);
+      expect(s3.autoRotate, isTrue);
+      expect(s3.animate, isTrue);
+      expect(s3.animateStyle, 'build');
+      expect(s3.zoom, closeTo(1.2, 1e-9));
+      expect(s3.zs.length, 7);
+      expect(s3.curves, hasLength(1));
+      expect(s3.scatters, hasLength(1));
+      expect(s3.scatters.first.dropLines, isTrue);
+      expect(s3.bars, hasLength(4));
+
+      final restored = QudsSurface3DOutput.fromJson(s3.toJson());
+      expect(restored.curves, hasLength(1));
+      expect(restored.bars, hasLength(4));
+      expect(restored.interactive, isFalse);
+      expect(s3.toSvg(), contains('<polygon'));
+
+      await session.dispose();
+    });
   });
 }

@@ -12,11 +12,13 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
 
+import 'charts_pro_widgets.dart';
+
 // ---------------------------------------------------------------------------
-// 1. Touch-Rotatable 3D Surface Canvas
+// 1. Touch-Rotatable / Static / Animated 3D Chart & Surface Canvas
 // ---------------------------------------------------------------------------
 
-class QudsSurface3DCanvas extends StatefulWidget {
+class QudsSurface3DCanvas extends StatelessWidget {
   const QudsSurface3DCanvas({
     super.key,
     required this.surface,
@@ -27,209 +29,12 @@ class QudsSurface3DCanvas extends StatefulWidget {
   final bool isDark;
 
   @override
-  State<QudsSurface3DCanvas> createState() => _QudsSurface3DCanvasState();
-}
-
-class _QudsSurface3DCanvasState extends State<QudsSurface3DCanvas> {
-  late double _yaw;
-  late double _pitch;
-
-  @override
-  void initState() {
-    super.initState();
-    _yaw = widget.surface.yaw;
-    _pitch = widget.surface.pitch;
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return Container(
-      key: const Key('quds_surface3d_canvas'),
-      decoration: BoxDecoration(
-        color:
-            widget.isDark ? const Color(0xFF0B1120) : const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color:
-              widget.isDark ? const Color(0xFF1E293B) : const Color(0xFFCBD5E1),
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          GestureDetector(
-            onPanUpdate: (details) {
-              setState(() {
-                _yaw += details.delta.dx * 0.012;
-                _pitch = (_pitch + details.delta.dy * 0.012).clamp(0.15, 1.45);
-              });
-            },
-            child: CustomPaint(
-              painter: _Surface3DPainter(
-                surface: widget.surface,
-                yaw: _yaw,
-                pitch: _pitch,
-                isDark: widget.isDark,
-              ),
-              size: Size.infinite,
-            ),
-          ),
-          Positioned(
-            top: 8,
-            right: 8,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: const Text(
-                    '3D · اسحب للتدوير',
-                    style: TextStyle(color: Colors.white70, fontSize: 10.5),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                IconButton.filledTonal(
-                  onPressed: () => setState(() {
-                    _yaw = widget.surface.yaw;
-                    _pitch = widget.surface.pitch;
-                  }),
-                  icon: const Icon(Icons.refresh_rounded, size: 15),
-                  visualDensity: VisualDensity.compact,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+    return QudsProChart3DCanvas(
+      surface: surface,
+      isDark: isDark,
     );
   }
-}
-
-class _Surface3DPainter extends CustomPainter {
-  const _Surface3DPainter({
-    required this.surface,
-    required this.yaw,
-    required this.pitch,
-    required this.isDark,
-  });
-
-  final QudsSurface3DOutput surface;
-  final double yaw;
-  final double pitch;
-  final bool isDark;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rows = surface.zs.length;
-    final cols = rows == 0 ? 0 : surface.zs.first.length;
-    if (rows < 2 || cols < 2) return;
-
-    if (surface.title != null && surface.title!.isNotEmpty) {
-      final tp = TextPainter(
-        text: TextSpan(
-          text: surface.title!,
-          style: TextStyle(
-            color: isDark ? Colors.white : const Color(0xFF0F172A),
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        textDirection: TextDirection.rtl,
-      )..layout(maxWidth: size.width - 24);
-      tp.paint(canvas, Offset(12, 10));
-    }
-
-    var minZ = double.infinity;
-    var maxZ = double.negativeInfinity;
-    for (final r in surface.zs) {
-      for (final z in r) {
-        if (z.isFinite) {
-          if (z < minZ) minZ = z;
-          if (z > maxZ) maxZ = z;
-        }
-      }
-    }
-    if (!minZ.isFinite || (maxZ - minZ).abs() < 1e-12) {
-      minZ = -1;
-      maxZ = 1;
-    }
-
-    final minX = surface.xs.first;
-    final maxX = surface.xs.last == minX ? minX + 1 : surface.xs.last;
-    final minY = surface.ys.first;
-    final maxY = surface.ys.last == minY ? minY + 1 : surface.ys.last;
-    final cosY = math.cos(yaw);
-    final sinY = math.sin(yaw);
-    final cosP = math.cos(pitch);
-    final sinP = math.sin(pitch);
-    final scale = math.min(size.width, size.height) * 0.34;
-
-    (Offset, double) project(int r, int c) {
-      final nx = ((surface.xs[c] - minX) / (maxX - minX)) * 2 - 1;
-      final ny = ((surface.ys[r] - minY) / (maxY - minY)) * 2 - 1;
-      final nz = ((surface.zs[r][c] - minZ) / (maxZ - minZ)) * 1.3 - 0.65;
-      final rx = nx * cosY - ny * sinY;
-      final ry = nx * sinY + ny * cosY;
-      final py = ry * cosP - nz * sinP;
-      final pz = ry * sinP + nz * cosP;
-      return (
-        Offset(size.width * 0.5 + rx * scale, size.height * 0.56 - py * scale),
-        pz,
-      );
-    }
-
-    final quads = <(double depth, List<Offset> pts, double t)>[];
-    for (var r = 0; r < rows - 1; r++) {
-      for (var c = 0; c < cols - 1; c++) {
-        final p0 = project(r, c);
-        final p1 = project(r, c + 1);
-        final p2 = project(r + 1, c + 1);
-        final p3 = project(r + 1, c);
-        final depth = (p0.$2 + p1.$2 + p2.$2 + p3.$2) * 0.25;
-        final avgZ = (surface.zs[r][c] +
-                surface.zs[r][c + 1] +
-                surface.zs[r + 1][c + 1] +
-                surface.zs[r + 1][c]) *
-            0.25;
-        final t = ((avgZ - minZ) / (maxZ - minZ)).clamp(0.0, 1.0);
-        quads.add((depth, [p0.$1, p1.$1, p2.$1, p3.$1], t));
-      }
-    }
-    quads.sort((a, b) => a.$1.compareTo(b.$1));
-
-    final wirePaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.7
-      ..color = isDark ? const Color(0x660F172A) : const Color(0x44334155);
-
-    for (final q in quads) {
-      final path = Path()
-        ..moveTo(q.$2[0].dx, q.$2[0].dy)
-        ..lineTo(q.$2[1].dx, q.$2[1].dy)
-        ..lineTo(q.$2[2].dx, q.$2[2].dy)
-        ..lineTo(q.$2[3].dx, q.$2[3].dy)
-        ..close();
-      final fillPaint = Paint()
-        ..style = PaintingStyle.fill
-        ..color = _gradientColor(surface.colorMap, q.$3).withValues(alpha: 0.9);
-      canvas.drawPath(path, fillPaint);
-      if (surface.wireframe) {
-        canvas.drawPath(path, wirePaint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _Surface3DPainter old) =>
-      old.surface != surface ||
-      old.yaw != yaw ||
-      old.pitch != pitch ||
-      old.isDark != isDark;
 }
 
 // ---------------------------------------------------------------------------

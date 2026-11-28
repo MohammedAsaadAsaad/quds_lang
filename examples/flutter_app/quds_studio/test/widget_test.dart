@@ -4,6 +4,8 @@ import 'package:quds/interpreter.dart';
 import 'package:quds_studio/main.dart';
 import 'package:quds_studio/presets.dart';
 import 'package:quds_studio/project_templates.dart';
+import 'package:quds_studio/projects_charts_studio.dart';
+import 'package:quds_studio/viz2_widgets.dart';
 import 'package:quds_studio/viz_widgets.dart';
 
 void main() {
@@ -365,13 +367,17 @@ void main() {
         expect(f.succeeded, isTrue,
             reason: 'Preset ${preset.id} failed on frame $i: ${f.error}');
         final scene = f.lastGeometryScene;
-        expect(scene, isNotNull,
-            reason: 'Preset ${preset.id} missing geometry scene on frame $i');
-        expect(scene!.animation, isNotNull,
+        final plot = f.lastPlot;
+        final s3 = f.lastSurface3D;
+        expect(scene != null || plot != null || s3 != null, isTrue,
+            reason: 'Preset ${preset.id} missing visual output on frame $i');
+        expect(f.animationSpec, isNotNull,
             reason: 'Preset ${preset.id} missing animation spec on frame $i');
-        expect(scene.readings, isNotEmpty,
-            reason:
-                'Preset ${preset.id} missing telemetry readings on frame $i');
+        if (scene != null) {
+          expect(scene.readings, isNotEmpty,
+              reason:
+                  'Preset ${preset.id} missing telemetry readings on frame $i');
+        }
       }
     }
   });
@@ -1094,5 +1100,228 @@ MANDEL_ITER = 20
     await tester.tap(find.byKey(const Key('btn_exit_standalone_app')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('quds_standalone_app_page')), findsNothing);
+  });
+
+  test(
+      '2D & 3D Pro Chart Studio projects execute cleanly across all chart views and styling options',
+      () async {
+    // 1. 2D Pro Charts Studio: test all 5 views (multi-chart dashboard, combo, donut, radar, static paper)
+    final ws2d = buildCharts2DStudioProject();
+    final session2d = QudsSession(
+      policy: QudsExecutionPolicy.scientific(
+        maxSteps: 1000000,
+        timeout: const Duration(seconds: 5),
+      ),
+    );
+    session2d.attachWorkspace(ws2d);
+    for (final view in [
+      'لوحة متكاملة',
+      'أعمدة + خط',
+      'دونات',
+      'رادار AI',
+      'تقرير علمي صامت',
+    ]) {
+      final res = await session2d.runProject(
+        interactiveInputs: {'view': view},
+      );
+      expect(res.succeeded, isTrue,
+          reason: '2D Studio view "$view" failed: ${res.error}');
+      final plots = res.outputs.whereType<QudsPlot2DOutput>().toList();
+      expect(plots, isNotEmpty,
+          reason: '2D Studio view "$view" must emit at least one 2D chart');
+      if (view == 'لوحة متكاملة') {
+        expect(plots.length, 3);
+      } else if (view == 'تقرير علمي صامت') {
+        expect(plots.first.style.interactive, isFalse);
+        expect(plots.first.style.animate, isFalse);
+        expect(plots.first.style.theme, 'paper');
+      }
+    }
+    await session2d.dispose();
+
+    // 2. 3D Pro Charts Lab: test all 5 3D models (wave, lorenz, bars, DNA+scatter, static saddle)
+    final ws3d = buildCharts3DStudioProject();
+    final session3d = QudsSession(
+      policy: QudsExecutionPolicy.scientific(
+        maxSteps: 1000000,
+        timeout: const Duration(seconds: 5),
+      ),
+    );
+    session3d.attachWorkspace(ws3d);
+    for (final model in [
+      'سطح موجي كمومي',
+      'جاذب لورينز 3D',
+      'أعمدة إيرادات 3D',
+      'حلزون DNA + نقاط',
+      'سرج صامت للطباعة',
+    ]) {
+      final res = await session3d.runProject(
+        interactiveInputs: {'model': model},
+      );
+      expect(res.succeeded, isTrue,
+          reason: '3D Lab model "$model" failed: ${res.error}');
+      final s3 = res.lastSurface3D;
+      expect(s3, isNotNull,
+          reason: '3D Lab model "$model" must emit a 3D chart output');
+      if (model == 'جاذب لورينز 3D') {
+        expect(s3!.curves, hasLength(1));
+      } else if (model == 'أعمدة إيرادات 3D') {
+        expect(s3!.bars.length, 20);
+      } else if (model == 'حلزون DNA + نقاط') {
+        expect(s3!.curves.length, 2);
+        expect(s3.scatters, hasLength(1));
+      } else if (model == 'سرج صامت للطباعة') {
+        expect(s3!.interactive, isFalse);
+        expect(s3.animate, isFalse);
+      }
+    }
+    await session3d.dispose();
+  });
+
+  testWidgets(
+      'QudsPlotCanvas & QudsSurface3DCanvas render static vs interactive and one-shot vs animated charts cleanly',
+      (tester) async {
+    // 1. Static 2D paper chart -> displays "2D · ثابت" and no replay button
+    const staticPlot = QudsPlot2DOutput(
+      title: 'Static Paper',
+      style: QudsChartStyle(
+        theme: 'paper',
+        interactive: false,
+        animate: false,
+      ),
+      series: [
+        QudsPlotSeries(
+          xs: [0, 1, 2, 3],
+          ys: [10, 24, 18, 35],
+          name: 'Signal',
+          kind: 'area',
+          color: '#1D4ED8',
+          smooth: true,
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 420,
+          height: 300,
+          child: QudsPlotCanvas(plot: staticPlot, isDark: true),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('2D · ثابت'), findsOneWidget);
+    expect(find.byKey(const Key('btn_chart2d_replay')), findsNothing);
+
+    // 2. Interactive Animated 2D combo chart -> displays "2D · تفاعلي" + replay button
+    const animatedPlot = QudsPlot2DOutput(
+      title: 'Interactive Combo',
+      style: QudsChartStyle(
+        theme: 'midnight',
+        interactive: true,
+        animate: true,
+        animateMs: 300,
+      ),
+      annotations: [
+        QudsPlotAnnotation(kind: 'hline', y: 20, text: 'Target'),
+      ],
+      series: [
+        QudsPlotSeries(
+          xs: [0, 1, 2],
+          ys: [12, 26, 34],
+          labels: ['Q1', 'Q2', 'Q3'],
+          name: 'Rev',
+          kind: 'bar',
+          color: '#38BDF8',
+          showValues: true,
+        ),
+      ],
+    );
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 420,
+          height: 300,
+          child: QudsPlotCanvas(plot: animatedPlot, isDark: true),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('2D · تفاعلي'), findsOneWidget);
+    expect(find.byKey(const Key('btn_chart2d_replay')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('btn_chart2d_replay')));
+    await tester.pumpAndSettle();
+
+    // 3. Static 3D chart -> displays "3D · ثابت"
+    const static3d = QudsSurface3DOutput(
+      xs: [0, 1],
+      ys: [0, 1],
+      zs: [
+        [0, 1],
+        [1, 2],
+      ],
+      title: 'Static 3D',
+      interactive: false,
+      animate: false,
+    );
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 420,
+          height: 320,
+          child: QudsSurface3DCanvas(surface: static3d, isDark: true),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('3D · ثابت'), findsOneWidget);
+
+    // 4. Interactive Animated 3D chart with curve, scatter, bars & auto-rotate toggle
+    const interactive3d = QudsSurface3DOutput(
+      xs: [],
+      ys: [],
+      zs: [],
+      title: 'Interactive 3D',
+      interactive: true,
+      animate: true,
+      animateMs: 300,
+      curves: [
+        QudsCurve3D(
+          xs: [0, 1, 2],
+          ys: [0, 1, 0],
+          zs: [0, 1, 2],
+          color: '#38BDF8',
+          gradientColor: '#F43F5E',
+        ),
+      ],
+      scatters: [
+        QudsScatter3D(
+            xs: [0.5, 1.5], ys: [0.5, 0.5], zs: [0.6, 1.4], dropLines: true),
+      ],
+      bars: [
+        QudsBar3D(x: 0, y: 0, value: 1.5),
+        QudsBar3D(x: 1, y: 0, value: 2.2),
+      ],
+    );
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 420,
+          height: 320,
+          child: QudsSurface3DCanvas(surface: interactive3d, isDark: true),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('3D · اسحب للتدوير'), findsOneWidget);
+    expect(find.byKey(const Key('btn_chart3d_replay')), findsOneWidget);
+    expect(find.byKey(const Key('btn_chart3d_autorotate')), findsOneWidget);
+
+    // Toggle auto-rotate ON, step a frame, then turn OFF cleanly
+    await tester.tap(find.byKey(const Key('btn_chart3d_autorotate')));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.tap(find.byKey(const Key('btn_chart3d_autorotate')));
+    await tester.pumpAndSettle();
   });
 }

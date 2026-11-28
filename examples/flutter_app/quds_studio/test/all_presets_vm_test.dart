@@ -73,9 +73,9 @@ void main() {
   );
 
   test(
-    'All 20 multi-folder Quds projects with assets/ execute cleanly on Register VM and round-trip .qproj v2 JSON',
+    'All 22 multi-folder Quds projects with assets/ execute cleanly on Register VM and round-trip .qproj v2 JSON',
     () async {
-      expect(studioProjectTemplates, hasLength(20));
+      expect(studioProjectTemplates, hasLength(22));
 
       const multiScreenAppIds = {
         'quds_smart_store_app',

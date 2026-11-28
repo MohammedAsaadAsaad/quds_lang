@@ -22,6 +22,7 @@ export 'src/interpreter/universal_vm.dart'
         QudsUniversalVm;
 export 'src/interpreter/assets_module.dart'
     show buildQudsAssetsModule, encodeQudsBmp24;
+export 'src/interpreter/audio_module.dart' show buildQudsAudioModule;
 export 'src/interpreter/data_module.dart' show buildQudsDataModule;
 export 'src/interpreter/debugger.dart'
     show
@@ -68,6 +69,8 @@ export 'src/interpreter/notebook.dart'
 export 'src/interpreter/outputs.dart'
     show
         QudsAnimationSpec,
+        QudsAppOutput,
+        QudsAudioOutput,
         QudsFormOutput,
         QudsGeoAngle,
         QudsGeoArc,

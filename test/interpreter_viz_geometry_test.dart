@@ -218,5 +218,76 @@ s.render()
       session.resetAnimation();
       expect(session.interactiveInputs.containsKey('__quds_pointer'), isFalse);
     });
+
+    test(
+        'quds:audio emits procedural sfx, tone, and state-reactive hum commands',
+        () async {
+      final session = QudsSession(policy: QudsExecutionPolicy.scientific());
+      final res = await session.run('''
+use quds:audio as audio
+audio.sfx("brick", volume: 0.8, pitch: 1.25)
+audio.tone(880.0, ms: 60, wave: "sine", volume: 0.5)
+audio.hum("v4_engine", freq: 112.0, volume: 0.22, wave: "saw")
+''');
+      expect(res.succeeded, isTrue, reason: '${res.error}');
+      expect(res.audioOutputs, hasLength(3));
+      expect(res.audioOutputs[0].action, equals('sfx'));
+      expect(res.audioOutputs[0].name, equals('brick'));
+      expect(res.audioOutputs[0].pitch, closeTo(1.25, 1e-6));
+      expect(res.audioOutputs[1].action, equals('tone'));
+      expect(res.audioOutputs[1].freq, closeTo(880.0, 1e-6));
+      expect(res.audioOutputs[2].action, equals('hum'));
+      expect(res.audioOutputs[2].name, equals('v4_engine'));
+      expect(res.audioOutputs[2].wave, equals('saw'));
+    });
+
+    test(
+        'viz.app multi-screen router navigates across screens, preserves back stack, and handles events',
+        () async {
+      final session = QudsSession(policy: QudsExecutionPolicy.scientific());
+      const appCode = '''
+use quds:viz as viz
+route = viz.route("home")
+param = viz.routeParam()
+app = viz.app(title: "Demo App", route: route, accent: "#10B981")
+app.section("Screen: " + route + ":" + param)
+app.render()
+''';
+      final r1 = await session.run(appCode);
+      expect(r1.succeeded, isTrue, reason: '${r1.error}');
+      expect(r1.lastAppScreen!.route, equals('home'));
+      expect(r1.lastAppScreen!.canBack, isFalse);
+
+      // Push detail screen with param
+      final r2 = await session.updateInteractiveInputs({
+        '__quds_ui_event': {
+          'id': 'card_1',
+          'action': 'card_tap',
+          'navTo': 'detail',
+          'navParam': 'item_42',
+          'isBack': false,
+          'isTab': false,
+          'seq': 1,
+        },
+      }, source: appCode);
+      expect(r2.succeeded, isTrue, reason: '${r2.error}');
+      expect(r2.lastAppScreen!.route, equals('detail'));
+      expect(r2.lastAppScreen!.routeParam, equals('item_42'));
+      expect(r2.lastAppScreen!.canBack, isTrue);
+
+      // Pop back to home
+      final r3 = await session.updateInteractiveInputs({
+        '__quds_ui_event': {
+          'id': '__back',
+          'action': 'back',
+          'isBack': true,
+          'isTab': false,
+          'seq': 2,
+        },
+      }, source: appCode);
+      expect(r3.succeeded, isTrue, reason: '${r3.error}');
+      expect(r3.lastAppScreen!.route, equals('home'));
+      expect(r3.lastAppScreen!.canBack, isFalse);
+    });
   });
 }

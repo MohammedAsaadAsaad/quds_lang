@@ -73,9 +73,14 @@ void main() {
   );
 
   test(
-    'All 18 multi-folder Quds projects with assets/ execute cleanly on Register VM and round-trip .qproj v2 JSON',
+    'All 20 multi-folder Quds projects with assets/ execute cleanly on Register VM and round-trip .qproj v2 JSON',
     () async {
-      expect(studioProjectTemplates, hasLength(18));
+      expect(studioProjectTemplates, hasLength(20));
+
+      const multiScreenAppIds = {
+        'quds_smart_store_app',
+        'quds_smart_clinic_app',
+      };
 
       const touchGameIds = {
         'neon_brick_breaker',
@@ -127,7 +132,50 @@ void main() {
         expect(res.outputs.isNotEmpty || res.printedLines.isNotEmpty, isTrue,
             reason: 'Project ${tpl.id} produced no outputs or stdout');
 
-        if (tpl.id == 'heavy_vm_lab') {
+        if (multiScreenAppIds.contains(tpl.id)) {
+          expect(res.lastAppScreen, isNotNull,
+              reason: '${tpl.id} must emit QudsAppOutput');
+          expect(res.lastAppScreen!.tabs.length, greaterThanOrEqualTo(4));
+          final secondTabId = '${res.lastAppScreen!.tabs[1]['id']}';
+          final navRes = await session.runProject(
+            interactiveInputs: {
+              '__quds_ui_event': {
+                'id': 'tab_$secondTabId',
+                'action': 'tab',
+                'navTo': secondTabId,
+                'isTab': true,
+                'isBack': false,
+                'seq': 1,
+              },
+            },
+            preferBytecode: true,
+          );
+          expect(navRes.succeeded, isTrue,
+              reason: '${tpl.id} tab nav failed: ${navRes.error}');
+          expect(navRes.lastAppScreen!.route, equals(secondTabId));
+          expect(navRes.audioOutputs, isNotEmpty,
+              reason: '${tpl.id} must emit audio SFX on navigation');
+          if (tpl.id == 'quds_smart_store_app') {
+            final prodRes = await session.runProject(
+              interactiveInputs: {
+                '__quds_ui_event': {
+                  'id': 'cat_p1',
+                  'action': 'card_tap',
+                  'navTo': 'product',
+                  'navParam': 'p1',
+                  'isTab': false,
+                  'isBack': false,
+                  'seq': 2,
+                },
+              },
+              preferBytecode: true,
+            );
+            expect(prodRes.succeeded, isTrue,
+                reason: 'product screen failed: ${prodRes.error}');
+            expect(prodRes.lastAppScreen!.route, equals('product'));
+            expect(prodRes.lastAppScreen!.canBack, isTrue);
+          }
+        } else if (tpl.id == 'heavy_vm_lab') {
           expect(res.outputs.whereType<QudsTableOutput>(), hasLength(1));
         } else if (tpl.id == 'ai_agent_sandbox') {
           expect(res.outputs.whereType<QudsTableOutput>(), hasLength(1));
@@ -197,6 +245,13 @@ void main() {
               reason: '${tpl.id} must emit 60fps animation spec');
           expect(res.outputs.whereType<QudsImageOutput>(), hasLength(1),
               reason: '${tpl.id} must render its BMP blueprint asset');
+          if (tpl.id == 'v4_turbo_engine' || tpl.id == 'jet_turbine_cfd') {
+            expect(
+              res.audioOutputs.any((a) => a.action == 'hum'),
+              isTrue,
+              reason: '${tpl.id} must emit continuous reactive audio.hum',
+            );
+          }
         } else if (tpl.id == 'quds_shop_pos') {
           expect(restored.hasAnyFile('assets/last_receipt.json'), isTrue);
           expect(res.outputs.whereType<QudsImageOutput>(), hasLength(1));

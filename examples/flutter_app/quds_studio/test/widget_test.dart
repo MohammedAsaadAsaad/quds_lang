@@ -1024,4 +1024,75 @@ MANDEL_ITER = 20
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('quds_standalone_app_page')), findsNothing);
   });
+
+  testWidgets(
+      'Multi-screen Quds Smart Store app navigates across Home, Catalog, Product Detail, Cart, Checkout & Receipt with Sound toggle',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(const QudsStudioApp(
+      key: ValueKey('multiscreen_store_app_test'),
+      autoRunInitial: false,
+    ));
+    await tester.pumpAndSettle();
+
+    // Launch Quds Smart Store directly in Full-Screen Standalone App Mode
+    await tester.tap(find.byKey(const Key('btn_open_workspaces_tree')));
+    await tester.pumpAndSettle();
+    final storeFullBtn = find.byKey(
+      const Key('tree_workspace_fullscreen_quds_smart_store_app'),
+    );
+    await tester.ensureVisible(storeFullBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(storeFullBtn);
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+
+    expect(find.byKey(const Key('quds_standalone_app_page')), findsOneWidget);
+    expect(find.byKey(const Key('quds_multiscreen_app_view')), findsOneWidget);
+    expect(find.byKey(const Key('quds_app_bottom_nav')), findsOneWidget);
+
+    // Toggle Sound OFF and back ON via top bar
+    await tester.tap(find.byKey(const Key('btn_standalone_sound_toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('btn_standalone_sound_toggle')));
+    await tester.pumpAndSettle();
+
+    // Screen 1 -> Screen 2 (Catalog tab)
+    await tester.tap(find.byKey(const Key('app_tab_catalog')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('app_card_cat_p1')), findsOneWidget);
+
+    // Screen 2 -> Screen 3 (Product Detail deep screen + Back button!)
+    await tester.tap(find.byKey(const Key('app_card_cat_p1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('app_nav_back_btn')), findsOneWidget);
+
+    // Pop back to Catalog
+    await tester.tap(find.byKey(const Key('app_nav_back_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('app_card_cat_p1')), findsOneWidget);
+
+    // Screen 4 (Cart tab) -> Screen 5 (Checkout) -> Screen 6 (Receipt!)
+    await tester.tap(find.byKey(const Key('app_tab_cart')));
+    await tester.pumpAndSettle();
+    final checkoutBtn = find.byKey(const Key('app_btn_proceed_checkout'));
+    await tester.ensureVisible(checkoutBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(checkoutBtn);
+    await tester.pumpAndSettle();
+
+    final confirmBtn = find.byKey(const Key('app_btn_confirm_order'));
+    await tester.ensureVisible(confirmBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(confirmBtn);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('QDS-1001'), findsWidgets);
+
+    // Exit standalone full-screen app cleanly
+    await tester.tap(find.byKey(const Key('btn_exit_standalone_app')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('quds_standalone_app_page')), findsNothing);
+  });
 }

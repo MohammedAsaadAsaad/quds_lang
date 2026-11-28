@@ -1,10 +1,11 @@
 /// Full-screen standalone app & game runner for Quds projects and presets.
 ///
-/// Launches any multi-folder Quds [QudsWorkspace] (or single-file script) in an
-/// immersive edge-to-edge full-screen runtime with 60fps VSync ticker, 0ms
-/// finger/touch pointer streaming (`viz.pointer()`), live HUD telemetry,
-/// thumb-friendly action buttons, and a collapsible controls sheet — hiding all
-/// IDE editor/console chrome so every Quds project feels like a native app.
+/// Supports BOTH:
+/// 1. **Complete Multi-Screen Native Applications** (`viz.app(...)` -> [QudsAppOutput])
+///    with Bottom NavigationBar, route stack, Back navigation, cards, BMP assets,
+///    inputs, toggles, chips, and reactive sound effects driven 100% by Quds!
+/// 2. **60FPS Finger/Touch Interactive Games & Machine Simulations** (`viz.scene` +
+///    `viz.pointer()` + `quds:audio`) running edge-to-edge on Register VM.
 library;
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:quds/interpreter.dart';
 
 import 'ai_agent_lab.dart' show buildAiToolsHostModule;
+import 'app_screen_renderer.dart';
+import 'audio_engine.dart';
 import 'viz2_widgets.dart';
 import 'viz_widgets.dart';
 
@@ -59,6 +62,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
   bool _updating = false;
   bool _showControlsPanel = false;
   double _measuredFps = 0.0;
+  int _uiEventSeq = 0;
   Map<String, Object?>? _pendingPatch;
 
   @override
@@ -71,6 +75,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
   @override
   void dispose() {
     _stopTicker();
+    QudsAudioEngine.instance.stopAllHums();
     _session.stop();
     _session.dispose();
     _result.dispose();
@@ -126,10 +131,18 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
 
   String _execFile() => widget.workspace?.entryPoint ?? widget.fileName;
 
+  void _dispatchAudio(QudsRunResult res) {
+    if (res.succeeded && res.audioOutputs.isNotEmpty) {
+      QudsAudioEngine.instance.processOutputs(res.audioOutputs);
+    }
+  }
+
   Future<void> _launch() async {
     if (_running) return;
     _stopTicker();
+    QudsAudioEngine.instance.stopAllHums();
     _session.resetAnimation();
+    _uiEventSeq = 0;
     setState(() => _running = true);
     try {
       if (widget.workspace != null) {
@@ -144,6 +157,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
             );
       if (!mounted) return;
       _result.value = res;
+      _dispatchAudio(res);
       final anim = res.animationSpec;
       if (res.succeeded && anim != null && anim.autoPlay) {
         _startTicker(targetFps: anim.fps);
@@ -198,19 +212,42 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
       );
       if (!mounted) return;
       _result.value = res;
+      _dispatchAudio(res);
     } finally {
       _updating = false;
     }
   }
 
   void _handlePointerEvent(Map<String, Object?> pointerState) {
-    // When running at 60fps, patch pointer state in-place for zero-lag pickup
-    // on the very next VSync frame without queuing extra interpreter passes.
     if (_animPlaying) {
       _session.patchInteractiveInputs({'__quds_pointer': pointerState});
       return;
     }
     _updateInteractive({'__quds_pointer': pointerState});
+  }
+
+  void _dispatchMultiScreenEvent({
+    required String id,
+    required String action,
+    Object? value,
+    String? navTo,
+    String? navParam,
+    bool isBack = false,
+    bool isTab = false,
+  }) {
+    _uiEventSeq++;
+    _updateInteractive({
+      '__quds_ui_event': {
+        'id': id,
+        'action': action,
+        'value': value,
+        if (navTo != null) 'navTo': navTo,
+        if (navParam != null) 'navParam': navParam,
+        'isBack': isBack,
+        'isTab': isTab,
+        'seq': _uiEventSeq,
+      },
+    });
   }
 
   Future<void> _updateInteractive(Map<String, Object?> patch) async {
@@ -234,6 +271,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
               );
         if (!mounted) return;
         _result.value = res;
+        _dispatchAudio(res);
       }
     } finally {
       _updating = false;
@@ -242,12 +280,14 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
 
   Future<void> _restartApp() async {
     _stopTicker();
+    QudsAudioEngine.instance.stopAllHums();
     _pendingPatch = null;
     await _launch();
   }
 
   void _togglePlayPause() {
     if (_animPlaying) {
+      QudsAudioEngine.instance.stopAllHums();
       setState(_stopTicker);
     } else {
       _startTicker(targetFps: _result.value?.animationSpec?.fps);
@@ -351,6 +391,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
           child: ValueListenableBuilder<QudsRunResult?>(
             valueListenable: _result,
             builder: (context, res, _) {
+              final appScreen = res?.lastAppScreen;
               final scene = res?.lastGeometryScene;
               final surface3d = res?.lastSurface3D;
               final vectorField = res?.lastVectorField;
@@ -395,14 +436,12 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                   form != null ||
                   tables.isNotEmpty;
 
-              // Immersive canvas mode: when there is a geometry/game scene,
-              // 3D surface, vector field, or graph, dedicate the FULL screen
-              // to the interactive canvas and tuck secondary reports into a
-              // 1-tap bottom sheet.
               final isImmersiveCanvas = scene != null ||
                   surface3d != null ||
                   vectorField != null ||
                   graph != null;
+
+              final activeTitle = appScreen?.title ?? widget.title;
 
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -423,15 +462,13 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                           key: const Key('btn_exit_standalone_app'),
                           visualDensity: VisualDensity.compact,
                           tooltip: widget.isArabic
-                              ? 'العودة إلى استوديو قدس'
-                              : 'Back to Quds Studio',
-                          icon: Icon(
-                            widget.isArabic
-                                ? Icons.arrow_forward_rounded
-                                : Icons.arrow_back_rounded,
-                            size: 20,
-                          ),
-                          onPressed: () => Navigator.of(context).pop(),
+                              ? 'إغلاق التطبيق والعودة للاستوديو'
+                              : 'Close App & Return to Studio',
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                          onPressed: () {
+                            QudsAudioEngine.instance.stopAllHums();
+                            Navigator.of(context).pop();
+                          },
                         ),
                         Container(
                           width: 26,
@@ -449,7 +486,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            widget.title,
+                            activeTitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -483,6 +520,29 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                               ),
                             ),
                           ),
+                        // Global User-Togglable Sound ON/OFF Control
+                        ValueListenableBuilder<bool>(
+                          valueListenable: QudsAudioEngine.instance.enabled,
+                          builder: (_, soundOn, __) => IconButton(
+                            key: const Key('btn_standalone_sound_toggle'),
+                            visualDensity: VisualDensity.compact,
+                            tooltip: soundOn
+                                ? (widget.isArabic ? 'كتم الصوت' : 'Mute Sound')
+                                : (widget.isArabic
+                                    ? 'تفعيل الصوت'
+                                    : 'Enable Sound'),
+                            icon: Icon(
+                              soundOn
+                                  ? Icons.volume_up_rounded
+                                  : Icons.volume_off_rounded,
+                              size: 19,
+                              color: soundOn
+                                  ? const Color(0xFF10B981)
+                                  : const Color(0xFF94A3B8),
+                            ),
+                            onPressed: QudsAudioEngine.instance.toggleEnabled,
+                          ),
+                        ),
                         if (animSpec != null)
                           IconButton(
                             key: const Key('btn_standalone_play_pause'),
@@ -549,7 +609,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                   ),
 
                   // Live Telemetry HUD Strip (Score, Lives, Speed, BPM, etc.)
-                  if (readings.isNotEmpty)
+                  if (readings.isNotEmpty && appScreen == null)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(8, 6, 8, 2),
                       child: QudsTelemetryHudBar(
@@ -611,70 +671,80 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                                   ),
                                 ),
                               )
-                            : isImmersiveCanvas
-                                ? Padding(
-                                    padding: const EdgeInsets.all(6),
-                                    child: _buildImmersiveCanvas(
-                                      scene: scene,
-                                      surface3d: surface3d,
-                                      vectorField: vectorField,
-                                      graph: graph,
-                                    ),
+                            : appScreen != null
+                                // TRUE MULTI-SCREEN INTERPRETER-DRIVEN APP!
+                                ? QudsMultiScreenAppView(
+                                    screen: appScreen,
+                                    isDark: widget.isDark,
+                                    isArabic: widget.isArabic,
+                                    workspace: widget.workspace,
+                                    onEvent: _dispatchMultiScreenEvent,
                                   )
-                                : SingleChildScrollView(
-                                    key: const Key('standalone_app_scroll'),
-                                    physics:
-                                        const AlwaysScrollableScrollPhysics(),
-                                    padding: const EdgeInsets.all(10),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        if (nonButtonInputs.isNotEmpty &&
-                                            !_showControlsPanel) ...[
-                                          QudsInteractiveControlsBar(
-                                            inputs: nonButtonInputs,
-                                            onChanged: (id, val) =>
-                                                _updateInteractive({id: val}),
-                                          ),
-                                          const SizedBox(height: 10),
-                                        ],
-                                        if (plot != null) ...[
-                                          SizedBox(
-                                            height: 250,
-                                            child: QudsPlotCanvas(
-                                              plot: plot,
-                                              isDark: widget.isDark,
-                                              lineStyle: widget.lineStyle,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 10),
-                                        ],
-                                        for (final img in images) ...[
-                                          QudsImageOutputCard(
-                                            image: img,
-                                            isDark: widget.isDark,
-                                          ),
-                                          const SizedBox(height: 10),
-                                        ],
-                                        if (form != null) ...[
-                                          QudsFormOutputCard(
-                                            form: form,
-                                            isDark: widget.isDark,
-                                          ),
-                                          const SizedBox(height: 10),
-                                        ],
-                                        for (final tbl in tables) ...[
-                                          QudsTableCard(table: tbl),
-                                          const SizedBox(height: 10),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
+                                : isImmersiveCanvas
+                                    ? Padding(
+                                        padding: const EdgeInsets.all(6),
+                                        child: _buildImmersiveCanvas(
+                                          scene: scene,
+                                          surface3d: surface3d,
+                                          vectorField: vectorField,
+                                          graph: graph,
+                                        ),
+                                      )
+                                    : SingleChildScrollView(
+                                        key: const Key('standalone_app_scroll'),
+                                        physics:
+                                            const AlwaysScrollableScrollPhysics(),
+                                        padding: const EdgeInsets.all(10),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            if (nonButtonInputs.isNotEmpty &&
+                                                !_showControlsPanel) ...[
+                                              QudsInteractiveControlsBar(
+                                                inputs: nonButtonInputs,
+                                                onChanged: (id, val) =>
+                                                    _updateInteractive(
+                                                        {id: val}),
+                                              ),
+                                              const SizedBox(height: 10),
+                                            ],
+                                            if (plot != null) ...[
+                                              SizedBox(
+                                                height: 250,
+                                                child: QudsPlotCanvas(
+                                                  plot: plot,
+                                                  isDark: widget.isDark,
+                                                  lineStyle: widget.lineStyle,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 10),
+                                            ],
+                                            for (final img in images) ...[
+                                              QudsImageOutputCard(
+                                                image: img,
+                                                isDark: widget.isDark,
+                                              ),
+                                              const SizedBox(height: 10),
+                                            ],
+                                            if (form != null) ...[
+                                              QudsFormOutputCard(
+                                                form: form,
+                                                isDark: widget.isDark,
+                                              ),
+                                              const SizedBox(height: 10),
+                                            ],
+                                            for (final tbl in tables) ...[
+                                              QudsTableCard(table: tbl),
+                                              const SizedBox(height: 10),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
                   ),
 
-                  // Bottom Thumb-Reach Action Buttons (e.g. Clear / Undo / Next Level / Boost)
-                  if (buttonInputs.isNotEmpty)
+                  // Bottom Thumb-Reach Action Buttons (for games/tools)
+                  if (buttonInputs.isNotEmpty && appScreen == null)
                     Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 10, vertical: 6),

@@ -328,6 +328,7 @@ buildDynoSweep(boostPsi: double, compRatio: double) -> Map:
 use dart:math as m
 use quds:assets as assets
 use quds:viz as viz
+use quds:audio as audio
 use core.thermo.otto_cycle show thermalEfficiency, instantTorqueNm, horsepower, chamberTempC
 use mechanics.index show pistonY, strokePhaseIndex, strokeLabelAr, strokeColor
 use telemetry.dyno_curve show buildDynoSweep
@@ -337,6 +338,7 @@ clk = viz.animate(fps: 60, duration: 12.0, loop: true)
 rpm = viz.slider("rpm", min: 1000.0, max: 7000.0, value: 3600.0, step: 200.0, label: "سرعة الدوران (RPM)")
 boostPsi = viz.slider("boost", min: 0.0, max: 24.0, value: 14.0, step: 1.0, label: "ضغط التيربو (PSI)")
 compRatio = viz.slider("comp", min: 8.5, max: 12.5, value: 10.5, step: 0.5, label: "نسبة الانضغاط")
+audio.hum("v4_engine", freq: 38.0 + (rpm / 7000.0) * 145.0, volume: 0.14 + (boostPsi / 24.0) * 0.14, wave: "saw")
 
 # Kinematics scaled to canvas coordinates
 r = 1.15
@@ -644,6 +646,7 @@ computeJetPerformance(throttlePct: double, altKm: double, mach: double) -> Map:
 use dart:math as m
 use quds:assets as assets
 use quds:viz as viz
+use quds:audio as audio
 use aero.brayton show computeJetPerformance
 
 atm = assets.readJson("assets/atmosphere.json")
@@ -654,6 +657,7 @@ mach = viz.slider("mach", min: 0.0, max: 0.92, value: 0.78, step: 0.04, label: "
 
 perf = computeJetPerformance(throttle, altKm, mach)
 tFrac = throttle / 100.0
+audio.hum("jet_turbine", freq: 140.0 + throttle * 4.0 + mach * 85.0, volume: 0.10 + tFrac * 0.16, wave: "triangle")
 
 s = viz.scene(title: "✈️ {atm['engineModel']} — دفع {perf['thrustKn'].toStringAsFixed(1)} kN", grid: false, axes: false, bounds: [-5.2, 6.2, -3.0, 3.0])
 
@@ -932,6 +936,7 @@ classifyRhythm(bpm: double, stShift: double) -> Map:
 use quds:assets as assets
 use quds:math show fftReal, mean, stddev
 use quds:viz as viz
+use quds:audio as audio
 use bio.ecg_synth show ecgSample
 use clinical.triage show classifyRhythm
 
@@ -944,6 +949,12 @@ noiseAmp = viz.slider("noise", min: 0.0, max: 0.15, value: 0.02, step: 0.01, lab
 triage = classifyRhythm(bpm, stShift)
 traceCol = triage["color"].toString()
 beatsPerSec = bpm / 60.0
+var lastBeatIdx = viz.state("lastBeatIdx", -1)
+beatIdx = (clk.t * beatsPerSec).floor()
+if clk.frame > 0 and beatIdx > lastBeatIdx:
+  lastBeatIdx = beatIdx
+  audio.sfx("heartbeat", volume: 0.65, pitch: 0.9 + (bpm - 45.0) / 180.0)
+viz.setState("lastBeatIdx", lastBeatIdx)
 
 s = viz.scene(title: "❤️ {patient['device']} — {triage['status']}", grid: true, axes: false, bounds: [0.0, 4.0, -0.8, 1.9])
 

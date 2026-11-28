@@ -12,6 +12,7 @@ import '../ast.dart';
 import '../lexer.dart';
 import '../parser.dart';
 import 'assets_module.dart';
+import 'audio_module.dart';
 import 'bytecode_vm.dart';
 import 'universal_vm.dart';
 import 'dart_stdlib_bridge.dart';
@@ -124,6 +125,21 @@ class QudsRunResult {
     }
     return null;
   }
+
+  /// Convenience getter for the last emitted [QudsAppOutput] (multi-screen app), if any.
+  QudsAppOutput? get lastAppScreen {
+    for (var i = outputs.length - 1; i >= 0; i--) {
+      final out = outputs[i];
+      if (out is QudsAppOutput) return out;
+    }
+    return null;
+  }
+
+  /// All procedural audio commands emitted by `quds:audio` during this run.
+  List<QudsAudioOutput> get audioOutputs => [
+        for (final out in outputs)
+          if (out is QudsAudioOutput) out,
+      ];
 
   /// Active animation specification attached to any output in this run, if any.
   QudsAnimationSpec? get animationSpec {
@@ -599,6 +615,9 @@ class QudsSession {
     );
     _hostModules[assetsMod.uri] = assetsMod;
     _moduleLoader.registerVirtualModule(assetsMod.uri, assetsMod.exports);
+    final audioMod = buildQudsAudioModule(maxOutputs: policy.maxOutputCount);
+    _hostModules[audioMod.uri] = audioMod;
+    _moduleLoader.registerVirtualModule(audioMod.uri, audioMod.exports);
   }
 
   Future<void> _handleImport(
@@ -1121,6 +1140,7 @@ class QudsSession {
   void resetAnimation() {
     _simulationState.clear();
     _interactiveInputs.remove('__quds_pointer');
+    _interactiveInputs.remove('__quds_ui_event');
     _interactiveInputs['__quds_anim_t'] = 0.0;
     _interactiveInputs['__quds_anim_dt'] = 1.0 / 60.0;
     _interactiveInputs['__quds_anim_frame'] = 0;

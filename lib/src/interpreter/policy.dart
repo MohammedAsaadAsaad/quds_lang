@@ -286,6 +286,7 @@ class QudsExecutionPolicy {
       'quds:async',
       'quds:ext',
       'quds:viz',
+      'quds:audio',
       'quds:pen',
       'quds:data',
       'quds:assets',

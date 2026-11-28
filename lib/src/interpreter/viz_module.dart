@@ -1331,6 +1331,336 @@ QudsHostModule buildQudsVizModule({
     documentation: 'Emits a formatted Markdown block.',
   );
 
+  // -------------------------------------------------------------------------
+  // Multi-Screen Native App Router & Declarative Screen Builder (`viz.app`)
+  // -------------------------------------------------------------------------
+
+  Map<String, Object?>? readUiEvent(QudsCallContext ctx) {
+    final raw = ctx.interactiveInputs['__quds_ui_event'];
+    if (raw is Map) return raw.cast<String, Object?>();
+    return null;
+  }
+
+  void syncNavFromEvent(QudsCallContext ctx, String defaultRoute) {
+    simState.putIfAbsent('__nav_route', () => defaultRoute);
+    simState.putIfAbsent('__nav_param', () => '');
+    simState.putIfAbsent('__nav_stack', () => <List<String>>[]);
+
+    final evt = readUiEvent(ctx);
+    if (evt == null) return;
+    final seq = (evt['seq'] as num?)?.toInt() ?? 0;
+    final lastNavSeq = (simState['__nav_last_seq'] as num?)?.toInt() ?? 0;
+    if (seq <= lastNavSeq) return;
+    simState['__nav_last_seq'] = seq;
+
+    final stack = (simState['__nav_stack'] as List).cast<List<String>>();
+    final isBack = evt['isBack'] == true;
+    final isTab = evt['isTab'] == true;
+    final navTo = evt['navTo'] as String?;
+    final navParam = (evt['navParam'] ?? '').toString();
+
+    if (isBack) {
+      if (stack.isNotEmpty) {
+        final prev = stack.removeLast();
+        simState['__nav_route'] = prev[0];
+        simState['__nav_param'] = prev[1];
+      }
+      return;
+    }
+
+    if (navTo != null && navTo.isNotEmpty) {
+      final curRoute = (simState['__nav_route'] as String?) ?? defaultRoute;
+      final curParam = (simState['__nav_param'] as String?) ?? '';
+      if (isTab) {
+        stack.clear();
+        simState['__nav_route'] = navTo;
+        simState['__nav_param'] = navParam;
+      } else if (navTo != curRoute || navParam != curParam) {
+        stack.add([curRoute, curParam]);
+        simState['__nav_route'] = navTo;
+        simState['__nav_param'] = navParam;
+      }
+    }
+  }
+
+  builder.function(
+    'route',
+    (pos, named, ctx) {
+      final defaultRoute = pos.isNotEmpty
+          ? '${pos[0]}'
+          : (named['initial']?.toString() ?? 'home');
+      syncNavFromEvent(ctx, defaultRoute);
+      return (simState['__nav_route'] as String?) ?? defaultRoute;
+    },
+    signature: 'route(initial: String = "home") -> String',
+    documentation:
+        'Returns the active multi-screen application route ID, processing any pending tab/navigation/back event automatically.',
+  );
+
+  builder.function(
+    'routeParam',
+    (pos, named, ctx) {
+      syncNavFromEvent(ctx, 'home');
+      return (simState['__nav_param'] as String?) ?? '';
+    },
+    signature: 'routeParam() -> String',
+    documentation:
+        'Returns the optional string parameter passed to the current screen route.',
+  );
+
+  builder.function(
+    'canBack',
+    (pos, named, ctx) {
+      syncNavFromEvent(ctx, 'home');
+      final stack = simState['__nav_stack'];
+      return stack is List && stack.isNotEmpty;
+    },
+    signature: 'canBack() -> bool',
+    documentation:
+        'Returns true if the multi-screen navigation back stack is non-empty.',
+  );
+
+  builder.function(
+    'navigate',
+    (pos, named, ctx) {
+      final target = pos.isNotEmpty ? '${pos[0]}' : 'home';
+      final param =
+          (named['param'] ?? (pos.length > 1 ? pos[1] : '')).toString();
+      final replace = (named['replace'] as bool?) ?? false;
+      final clearStack = (named['clearStack'] as bool?) ?? false;
+      simState.putIfAbsent('__nav_stack', () => <List<String>>[]);
+      final stack = (simState['__nav_stack'] as List).cast<List<String>>();
+      final curRoute = (simState['__nav_route'] as String?) ?? 'home';
+      final curParam = (simState['__nav_param'] as String?) ?? '';
+      if (clearStack) {
+        stack.clear();
+      } else if (!replace && (curRoute != target || curParam != param)) {
+        stack.add([curRoute, curParam]);
+      }
+      simState['__nav_route'] = target;
+      simState['__nav_param'] = param;
+      return target;
+    },
+    signature:
+        'navigate(route: String, param: String = "", replace: bool = false, clearStack: bool = false) -> String',
+    documentation:
+        'Programmatically transitions the standalone multi-screen app to another screen.',
+  );
+
+  builder.function(
+    'pop',
+    (pos, named, ctx) {
+      final stack = simState['__nav_stack'];
+      if (stack is List && stack.isNotEmpty) {
+        final prev = (stack.removeLast() as List).cast<String>();
+        simState['__nav_route'] = prev[0];
+        simState['__nav_param'] = prev[1];
+        return prev[0];
+      }
+      return (simState['__nav_route'] as String?) ?? 'home';
+    },
+    signature: 'pop() -> String',
+    documentation: 'Pops the current screen back to the previous route.',
+  );
+
+  builder.function(
+    'event',
+    (pos, named, ctx) {
+      final evt = readUiEvent(ctx);
+      return QudsNamespace('UiEvent', {
+        'id': evt?['id']?.toString() ?? '',
+        'action': evt?['action']?.toString() ?? '',
+        'value': evt?['value'],
+        'seq': (evt?['seq'] as num?)?.toInt() ?? 0,
+      });
+    },
+    signature: 'event() -> UiEvent {id, action, value, seq}',
+    documentation:
+        'Reads the latest UI button, chip, input, toggle, or card interaction event.',
+  );
+
+  Map<String, Object?> normalizeMap(Object? raw) {
+    if (raw is Map) {
+      return {
+        for (final e in raw.entries) '${e.key}': e.value,
+      };
+    }
+    return const {};
+  }
+
+  builder.function(
+    'app',
+    (pos, named, ctx) {
+      final title =
+          (named['title'] as String?) ?? (pos.isNotEmpty ? '${pos[0]}' : 'App');
+      final route = (named['route'] as String?) ??
+          (simState['__nav_route'] as String?) ??
+          'home';
+      final routeParam = (named['routeParam'] as String?) ??
+          (simState['__nav_param'] as String?) ??
+          '';
+      final accent = (named['accent'] as String?) ?? '#38BDF8';
+      final stack = simState['__nav_stack'];
+      final canBack =
+          (named['canBack'] as bool?) ?? (stack is List && stack.isNotEmpty);
+      final tabs = <Map<String, Object?>>[
+        if (named['tabs'] is Iterable)
+          for (final t in (named['tabs'] as Iterable)) normalizeMap(t),
+      ];
+      final blocks = <Map<String, Object?>>[];
+
+      late QudsNamespace appObj;
+      appObj = QudsNamespace('QudsAppScreen', {
+        'hero': QudsNativeFunction('app.hero', (p, n, c) {
+          blocks.add({
+            'type': 'hero',
+            'title': p.isNotEmpty ? '${p[0]}' : (n['title']?.toString() ?? ''),
+            'subtitle':
+                p.length > 1 ? '${p[1]}' : (n['subtitle']?.toString() ?? ''),
+            if (n['badge'] != null) 'badge': '${n['badge']}',
+            'color': (n['color'] as String?) ?? accent,
+            if (n['actionId'] != null) 'actionId': '${n['actionId']}',
+            if (n['actionLabel'] != null) 'actionLabel': '${n['actionLabel']}',
+            if (n['navTo'] != null) 'navTo': '${n['navTo']}',
+            if (n['navParam'] != null) 'navParam': '${n['navParam']}',
+            if (n['imageAsset'] != null) 'imageAsset': '${n['imageAsset']}',
+          });
+          return appObj;
+        }),
+        'stats': QudsNativeFunction('app.stats', (p, n, c) {
+          final items = <Map<String, Object?>>[
+            if (p.isNotEmpty && p[0] is Iterable)
+              for (final item in (p[0] as Iterable)) normalizeMap(item),
+          ];
+          blocks.add({'type': 'stats', 'items': items});
+          return appObj;
+        }),
+        'section': QudsNativeFunction('app.section', (p, n, c) {
+          blocks.add({
+            'type': 'section',
+            'title': p.isNotEmpty ? '${p[0]}' : (n['title']?.toString() ?? ''),
+            if (n['subtitle'] != null) 'subtitle': '${n['subtitle']}',
+          });
+          return appObj;
+        }),
+        'card': QudsNativeFunction('app.card', (p, n, c) {
+          blocks.add({
+            'type': 'card',
+            'id': p.isNotEmpty ? '${p[0]}' : (n['id']?.toString() ?? ''),
+            'title': p.length > 1 ? '${p[1]}' : (n['title']?.toString() ?? ''),
+            if (n['subtitle'] != null) 'subtitle': '${n['subtitle']}',
+            if (n['trailing'] != null) 'trailing': '${n['trailing']}',
+            if (n['badge'] != null) 'badge': '${n['badge']}',
+            'color': (n['color'] as String?) ?? accent,
+            if (n['imageAsset'] != null) 'imageAsset': '${n['imageAsset']}',
+            if (n['actionId'] != null) 'actionId': '${n['actionId']}',
+            if (n['actionLabel'] != null) 'actionLabel': '${n['actionLabel']}',
+            if (n['navTo'] != null) 'navTo': '${n['navTo']}',
+            if (n['navParam'] != null) 'navParam': '${n['navParam']}',
+          });
+          return appObj;
+        }),
+        'button': QudsNativeFunction('app.button', (p, n, c) {
+          blocks.add({
+            'type': 'button',
+            'id': p.isNotEmpty ? '${p[0]}' : (n['id']?.toString() ?? ''),
+            'label': p.length > 1 ? '${p[1]}' : (n['label']?.toString() ?? ''),
+            'style': (n['style'] as String?) ?? 'primary',
+            if (n['icon'] != null) 'icon': '${n['icon']}',
+            if (n['navTo'] != null) 'navTo': '${n['navTo']}',
+            if (n['navParam'] != null) 'navParam': '${n['navParam']}',
+          });
+          return appObj;
+        }),
+        'rowButtons': QudsNativeFunction('app.rowButtons', (p, n, c) {
+          final items = <Map<String, Object?>>[
+            if (p.isNotEmpty && p[0] is Iterable)
+              for (final item in (p[0] as Iterable)) normalizeMap(item),
+          ];
+          blocks.add({'type': 'rowButtons', 'items': items});
+          return appObj;
+        }),
+        'chips': QudsNativeFunction('app.chips', (p, n, c) {
+          final options = <String>[
+            if (p.length > 1 && p[1] is Iterable)
+              for (final o in (p[1] as Iterable)) '$o',
+          ];
+          blocks.add({
+            'type': 'chips',
+            'id': p.isNotEmpty ? '${p[0]}' : (n['id']?.toString() ?? ''),
+            'options': options,
+            'selected': (n['selected'] ?? '').toString(),
+          });
+          return appObj;
+        }),
+        'input': QudsNativeFunction('app.input', (p, n, c) {
+          blocks.add({
+            'type': 'input',
+            'id': p.isNotEmpty ? '${p[0]}' : (n['id']?.toString() ?? ''),
+            'label': p.length > 1 ? '${p[1]}' : (n['label']?.toString() ?? ''),
+            'value': (n['value'] ?? '').toString(),
+            if (n['placeholder'] != null) 'placeholder': '${n['placeholder']}',
+          });
+          return appObj;
+        }),
+        'toggle': QudsNativeFunction('app.toggle', (p, n, c) {
+          blocks.add({
+            'type': 'toggle',
+            'id': p.isNotEmpty ? '${p[0]}' : (n['id']?.toString() ?? ''),
+            'label': p.length > 1 ? '${p[1]}' : (n['label']?.toString() ?? ''),
+            'value': (n['value'] as bool?) ?? false,
+            if (n['subtitle'] != null) 'subtitle': '${n['subtitle']}',
+          });
+          return appObj;
+        }),
+        'progress': QudsNativeFunction('app.progress', (p, n, c) {
+          blocks.add({
+            'type': 'progress',
+            'label': p.isNotEmpty ? '${p[0]}' : (n['label']?.toString() ?? ''),
+            'value': ((p.length > 1 ? p[1] : n['value']) as num?)
+                    ?.toDouble()
+                    .clamp(0.0, 1.0) ??
+                0.0,
+            if (n['trailing'] != null) 'trailing': '${n['trailing']}',
+            'color': (n['color'] as String?) ?? accent,
+          });
+          return appObj;
+        }),
+        'alert': QudsNativeFunction('app.alert', (p, n, c) {
+          blocks.add({
+            'type': 'alert',
+            'text': p.isNotEmpty ? '${p[0]}' : (n['text']?.toString() ?? ''),
+            'tone': (n['tone'] as String?) ?? 'info',
+          });
+          return appObj;
+        }),
+        'divider': QudsNativeFunction('app.divider', (p, n, c) {
+          blocks.add({'type': 'divider'});
+          return appObj;
+        }),
+        'render': QudsNativeFunction('app.render', (p, n, c) {
+          checkOutputQuota(c.span);
+          final out = QudsAppOutput(
+            title: title,
+            route: route,
+            routeParam: routeParam,
+            accentColor: accent,
+            canBack: canBack,
+            tabs: List.unmodifiable(tabs),
+            blocks: List.unmodifiable(blocks),
+          );
+          c.emitOutput(out);
+          return out;
+        }),
+      });
+      return appObj;
+    },
+    signature:
+        'app(title: String, route: String?, accent: String = "#38BDF8", tabs: List<Map>?, canBack: bool?) -> QudsAppScreen',
+    documentation:
+        'Creates a declarative multi-screen standalone application view rendered natively with tabs, cards, inputs, toggles, buttons, and navigation.',
+  );
+
   return builder.build();
 }
 

@@ -1735,6 +1735,113 @@ class QudsImageOutput extends QudsOutput {
       };
 }
 
+/// Structured audio command emitted by `quds:audio` (`sfx`, `tone`, `hum`,
+/// `stop`, `stopAll`) for cross-platform host synthesizers like `flutter_soloud`.
+class QudsAudioOutput extends QudsOutput {
+  const QudsAudioOutput({
+    required this.action,
+    this.name,
+    this.freq,
+    this.durationMs,
+    this.wave = 'sine',
+    this.volume = 0.7,
+    this.pitch = 1.0,
+    this.active = true,
+  });
+
+  final String action;
+  final String? name;
+  final double? freq;
+  final int? durationMs;
+  final String wave;
+  final double volume;
+  final double pitch;
+  final bool active;
+
+  @override
+  String get kind => 'audio';
+
+  @override
+  Map<String, Object?> toJson() => {
+        'kind': kind,
+        'action': action,
+        if (name != null) 'name': name,
+        if (freq != null) 'freq': freq,
+        if (durationMs != null) 'durationMs': durationMs,
+        'wave': wave,
+        'volume': volume,
+        'pitch': pitch,
+        'active': active,
+      };
+
+  static QudsAudioOutput fromJson(Map<String, Object?> json) => QudsAudioOutput(
+        action: (json['action'] as String?) ?? 'sfx',
+        name: json['name'] as String?,
+        freq: (json['freq'] as num?)?.toDouble(),
+        durationMs: (json['durationMs'] as num?)?.toInt(),
+        wave: (json['wave'] as String?) ?? 'sine',
+        volume: (json['volume'] as num?)?.toDouble() ?? 0.7,
+        pitch: (json['pitch'] as num?)?.toDouble() ?? 1.0,
+        active: (json['active'] as bool?) ?? true,
+      );
+}
+
+/// Declarative multi-screen native application output emitted by `viz.app(...)`.
+///
+/// Allows a Quds workspace running inside the interpreter to drive a full
+/// multi-screen mobile/desktop application with bottom tabs, navigation stack,
+/// native cards, BMP images, inputs, toggles, chips, buttons, and sound effects.
+class QudsAppOutput extends QudsOutput {
+  const QudsAppOutput({
+    required this.title,
+    required this.route,
+    required this.blocks,
+    this.routeParam = '',
+    this.accentColor = '#38BDF8',
+    this.canBack = false,
+    this.tabs = const [],
+  });
+
+  final String title;
+  final String route;
+  final String routeParam;
+  final String accentColor;
+  final bool canBack;
+  final List<Map<String, Object?>> tabs;
+  final List<Map<String, Object?>> blocks;
+
+  @override
+  String get kind => 'app_screen';
+
+  @override
+  Map<String, Object?> toJson() => {
+        'kind': kind,
+        'title': title,
+        'route': route,
+        'routeParam': routeParam,
+        'accentColor': accentColor,
+        'canBack': canBack,
+        'tabs': tabs,
+        'blocks': blocks,
+      };
+
+  static QudsAppOutput fromJson(Map<String, Object?> json) => QudsAppOutput(
+        title: (json['title'] as String?) ?? 'Quds App',
+        route: (json['route'] as String?) ?? 'home',
+        routeParam: (json['routeParam'] as String?) ?? '',
+        accentColor: (json['accentColor'] as String?) ?? '#38BDF8',
+        canBack: (json['canBack'] as bool?) ?? false,
+        tabs: [
+          for (final t in (json['tabs'] as List? ?? const []))
+            if (t is Map) t.cast<String, Object?>(),
+        ],
+        blocks: [
+          for (final b in (json['blocks'] as List? ?? const []))
+            if (b is Map) b.cast<String, Object?>(),
+        ],
+      );
+}
+
 String _colorMapHex(String mapName, double t) {
   final v = t.clamp(0.0, 1.0);
   int r, g, b;

@@ -231,6 +231,7 @@ rectPoly(cx: double, cy: double, w: double, h: double) -> List:
 ''',
       'main.quds': '''use dart:math as m
 use quds:viz as viz
+use quds:audio as audio
 use quds:assets as assets
 use levels.bricks as lvl
 use game.physics as phys
@@ -340,6 +341,7 @@ else:
             bvx = offset * 6.8
             by = -4.62
             combo = 0
+            audio.sfx("paddle", volume: 0.65)
 
         # Brick collisions (4 rows x 6 cols)
         var aliveCount = 0
@@ -362,6 +364,7 @@ else:
                         sparkX = cx
                         sparkY = cy
                         sparkLife = 1.0
+                        audio.sfx("brick", volume: 0.72, pitch: 0.9 + combo * 0.1)
                     if bricks[idx] > 0:
                         aliveCount = aliveCount + 1
                 c = c + 1
@@ -372,6 +375,7 @@ else:
             stage = stage + 1
             score = score + 500
             bricks = lvl.buildLevel(stage)
+            audio.sfx("levelup", volume: 0.8)
             launched = false
             bx = px
             by = -4.35
@@ -379,6 +383,7 @@ else:
         # Missed ball
         if by < -6.3:
             lives = lives - 1
+            audio.sfx("crash", volume: 0.7)
             combo = 0
             if lives <= 0:
                 gameOver = true
@@ -497,6 +502,7 @@ pillarPoly(x: double, yBot: double, yTop: double, halfW: double) -> List:
 ''',
       'main.quds': '''use dart:math as m
 use quds:viz as viz
+use quds:audio as audio
 use quds:assets as assets
 use game.flight_physics as fl
 use world.obstacles as obs
@@ -560,6 +566,7 @@ if ptr.taps > lastTaps:
         started = true
         jvy = 7.8
         flame = 1.0
+        audio.sfx("boost", volume: 0.55)
 
 var dt = clk.dt
 if dt > 0.04:
@@ -592,9 +599,11 @@ if started and not crashed:
     if not p1s and p1x < -2.4:
         p1s = true
         score = score + 1
+        audio.sfx("coin", volume: 0.65)
     if not p2s and p2x < -2.4:
         p2s = true
         score = score + 1
+        audio.sfx("coin", volume: 0.65)
     if score > best:
         best = score
 
@@ -602,12 +611,15 @@ if started and not crashed:
     halfGap = gapSize * 0.5
     if jy < -5.3 or jy > 5.5:
         crashed = true
+        audio.sfx("crash", volume: 0.75)
     if (p1x - (-2.4)).abs() < 0.92:
         if jy > p1g + halfGap - 0.35 or jy < p1g - halfGap + 0.35:
             crashed = true
+            audio.sfx("crash", volume: 0.75)
     if (p2x - (-2.4)).abs() < 0.92:
         if jy > p2g + halfGap - 0.35 or jy < p2g - halfGap + 0.35:
             crashed = true
+            audio.sfx("crash", volume: 0.75)
 else:
     if not started:
         jy = 0.4 + m.sin(clk.t * 3.5) * 0.45
@@ -717,6 +729,7 @@ spawnEnemyX(slot: int, wave: double) -> double:
 ''',
       'main.quds': '''use dart:math as m
 use quds:viz as viz
+use quds:audio as audio
 use quds:assets as assets
 use game.combat as cmb
 use game.waves as wv
@@ -793,6 +806,8 @@ if shield > 0:
     fireCd = fireCd - dt
     if fireCd <= 0.0 and (ptr.down or not ptr.active):
         fireCd = 0.16
+        if ptr.down:
+            audio.sfx("laser", volume: 0.42)
         if overdrive:
             bxList.add(sx - 0.38)
             byList.add(sy + 0.55)
@@ -818,6 +833,7 @@ if shield > 0:
                 boomY = ey[ei]
                 boomT = 1.0
                 score = score + 50
+                audio.sfx("explosion", volume: 0.68)
                 wave = 1 + (score / 400).floor()
                 ex[ei] = wv.spawnEnemyX(ei, wave + score * 0.03)
                 ey[ei] = 6.6 + (ei % 3) * 1.1
@@ -842,6 +858,7 @@ if shield > 0:
         # Collision with player
         if (ex[ei2] - sx).abs() < 0.88 and (ey[ei2] - sy).abs() < 0.88:
             shield = shield - 25
+            audio.sfx("alarm", volume: 0.7)
             if shield < 0:
                 shield = 0
             boomX = sx
@@ -965,6 +982,7 @@ blockPoly(cx: double, cy: double, w: double, h: double) -> List:
 ''',
       'main.quds': '''use dart:math as m
 use quds:viz as viz
+use quds:audio as audio
 use quds:assets as assets
 use physics.trajectory as traj
 use levels.fortress as fort
@@ -1037,6 +1055,7 @@ if not flying and shots > 0:
                 orbVy = pullY * 6.4
                 flying = true
                 shots = shots - 1
+                audio.sfx("launch", volume: 0.75)
             else:
                 orbX = anchorX
                 orbY = anchorY
@@ -1052,6 +1071,8 @@ if flying:
     # Ground bounce
     if orbY < -3.95:
         orbY = -3.95
+        if orbVy.abs() > 1.5:
+            audio.sfx("paddle", volume: 0.5)
         orbVy = -orbVy * 0.52
         orbVx = orbVx * 0.78
 
@@ -1068,6 +1089,7 @@ if flying:
                 hitY = ty
                 hitT = 1.0
                 orbVx = orbVx * 0.65
+                audio.sfx("explosion", volume: 0.78)
                 orbVy = orbVy * 0.65
         ti = ti + 1
 
@@ -1194,6 +1216,7 @@ rotateY(x: double, y: double, ang: double) -> double:
 ''',
       'main.quds': '''use dart:math as m
 use quds:viz as viz
+use quds:audio as audio
 use quds:assets as assets
 use brush.symmetry as sym
 use palette.themes as th
@@ -1292,6 +1315,8 @@ if ptr.down:
             x2s.add(ptr.x)
             y2s.add(ptr.y)
             cols.add(segColor)
+            rad = m.sqrt(ptr.x * ptr.x + ptr.y * ptr.y)
+            audio.tone(260.0 + rad * 78.0, ms: 75, wave: "sine", volume: 0.32)
             prevX = ptr.x
             prevY = ptr.y
     else:
@@ -1421,6 +1446,7 @@ slicePolygon(startAng: double, endAng: double, innerR: double, outerR: double) -
 ''',
       'main.quds': '''use dart:math as m
 use quds:viz as viz
+use quds:audio as audio
 use quds:assets as assets
 use finance.compound as comp
 use finance.budget_engine as bud

@@ -3880,11 +3880,12 @@ class _RegFnCompiler {
 
     if (expr is IndexExpression) {
       final target = _compileExpr(expr.object);
-      final idx = _coerce(
-        _compileExpr(expr.index, desired: _RegKind.intT),
-        _RegKind.intT,
-        line,
-      );
+      final rawIdx = _compileExpr(expr.index, desired: _RegKind.intT);
+      if (rawIdx.kind != _RegKind.intT && rawIdx.kind != _RegKind.doubleT) {
+        // Non-numeric keys (e.g., Map["id"]) belong on the Universal VM.
+        throw const _UnsupportedBytecode();
+      }
+      final idx = _coerce(rawIdx, _RegKind.intT, line);
       if (target.kind == _RegKind.listIntT) {
         final dst = _allocI();
         _emit(QudsOp.intListGet, dst, target.reg, idx.reg, line);

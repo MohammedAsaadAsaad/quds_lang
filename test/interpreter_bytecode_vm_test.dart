@@ -400,5 +400,34 @@ print bad.length
       await astSess.dispose();
       await vmSess.dispose();
     });
+
+    test(
+        'Map string-key indexing inside loops falls back safely from Tier-1 to Universal VM',
+        () async {
+      const src = '''
+findById(items: List, target: String) -> Object:
+  var i = 0
+  while i < items.length:
+    row = items[i]
+    if row["id"] == target:
+      return row
+    i = i + 1
+  return items[0]
+
+m1 = map:
+  "id": "p1"
+  "price": 100
+m2 = map:
+  "id": "p2"
+  "price": 250
+found = findById([m1, m2], "p2")
+print found["price"]
+''';
+      final sess = QudsSession();
+      final res = await sess.run(src, preferBytecode: true);
+      expect(res.succeeded, isTrue, reason: '${res.error}');
+      expect(res.stdout, equals('250'));
+      await sess.dispose();
+    });
   });
 }

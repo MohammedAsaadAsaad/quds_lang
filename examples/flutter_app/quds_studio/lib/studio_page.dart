@@ -14,6 +14,8 @@ import 'package:quds/editor_engine.dart';
 import 'package:quds/interpreter.dart';
 
 import 'ai_agent_lab.dart';
+import 'app_screen_renderer.dart';
+import 'audio_engine.dart';
 import 'benchmark_card.dart';
 import 'compile_lab_panel.dart';
 import 'editor_widget.dart';
@@ -331,6 +333,7 @@ class _QudsStudioPageState extends State<QudsStudioPage>
       _recordBenchmarkRun(res);
     }
     final hasVisual = isBench ||
+        res.lastAppScreen != null ||
         res.lastGeometryScene != null ||
         res.lastPlot != null ||
         res.lastSurface3D != null ||
@@ -351,6 +354,9 @@ class _QudsStudioPageState extends State<QudsStudioPage>
       }
     });
     _visualResult.value = res;
+    if (res.succeeded && res.audioOutputs.isNotEmpty) {
+      QudsAudioEngine.instance.processOutputs(res.audioOutputs);
+    }
     _reanalyze();
     final anim = res.lastGeometryScene?.animation ??
         res.lastPlot?.animation ??
@@ -1022,12 +1028,15 @@ MANDEL_ITER = 64
     });
   }
 
+  int _studioUiEventSeq = 0;
+
   void _stopAnimTimer() {
     _animTicker?.stop();
     _animTicker?.dispose();
     _animTicker = null;
     _lastTickElapsed = null;
     _animPlaying = false;
+    QudsAudioEngine.instance.stopAllHums();
   }
 
   void _startAnimTimer() {
@@ -1084,6 +1093,9 @@ MANDEL_ITER = 64
       if (!mounted) return;
       _lastResult = res;
       _visualResult.value = res;
+      if (res.succeeded && res.audioOutputs.isNotEmpty) {
+        QudsAudioEngine.instance.processOutputs(res.audioOutputs);
+      }
     } finally {
       _updatingInteractive = false;
     }
@@ -1109,6 +1121,7 @@ MANDEL_ITER = 64
   Future<void> _resetAnim() async {
     _stopAnimTimer();
     _session.resetAnimation();
+    _studioUiEventSeq = 0;
     final res = await _session.updateInteractiveInputs(
       {},
       source: _activeExecutionSource(),
@@ -1117,6 +1130,30 @@ MANDEL_ITER = 64
     if (!mounted) return;
     setState(() => _lastResult = res);
     _visualResult.value = res;
+  }
+
+  void _dispatchStudioUiEvent({
+    required String id,
+    required String action,
+    Object? value,
+    String? navTo,
+    String? navParam,
+    bool isBack = false,
+    bool isTab = false,
+  }) {
+    _studioUiEventSeq++;
+    _updateInteractive({
+      '__quds_ui_event': {
+        'id': id,
+        'action': action,
+        'value': value,
+        if (navTo != null) 'navTo': navTo,
+        if (navParam != null) 'navParam': navParam,
+        'isBack': isBack,
+        'isTab': isTab,
+        'seq': _studioUiEventSeq,
+      },
+    });
   }
 
   Future<void> _updateInteractive(Map<String, Object?> patch) async {
@@ -1148,6 +1185,9 @@ MANDEL_ITER = 64
         _lastResult = res;
         // Update ONLY the visual canvas & sliders via ValueNotifier (no editor rebuild!)
         _visualResult.value = res;
+        if (res.succeeded && res.audioOutputs.isNotEmpty) {
+          QudsAudioEngine.instance.processOutputs(res.audioOutputs);
+        }
       }
     } finally {
       _updatingInteractive = false;
@@ -2557,7 +2597,46 @@ MANDEL_ITER = 64
                 ),
               ),
             ],
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
+            ValueListenableBuilder<bool>(
+              valueListenable: QudsAudioEngine.instance.enabled,
+              builder: (_, soundOn, __) => InkWell(
+                key: const Key('btn_studio_sound_toggle'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: QudsAudioEngine.instance.toggleEnabled,
+                child: Tooltip(
+                  message: soundOn
+                      ? (_isArabic ? 'كتم الصوت' : 'Mute Sound')
+                      : (_isArabic ? 'تفعيل الصوت' : 'Enable Sound'),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: soundOn
+                          ? const Color(0xFF10B981).withValues(alpha: 0.16)
+                          : (_isDark
+                              ? const Color(0xFF1E293B)
+                              : const Color(0xFFE2E8F0)),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: soundOn
+                            ? const Color(0xFF10B981).withValues(alpha: 0.45)
+                            : theme.dividerColor.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: Icon(
+                      soundOn
+                          ? Icons.volume_up_rounded
+                          : Icons.volume_off_rounded,
+                      size: 13,
+                      color:
+                          soundOn ? const Color(0xFF10B981) : theme.hintColor,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 5),
             InkWell(
               key: const Key('btn_launch_standalone_app'),
               borderRadius: BorderRadius.circular(8),
@@ -2667,6 +2746,40 @@ MANDEL_ITER = 64
                 onSpeedChanged: (s) => setState(() => _animSpeed = s),
                 onSeekTime: _seekAnimTime,
               );
+
+        final appScreen = res?.lastAppScreen;
+        if (appScreen != null) {
+          return Container(
+            padding: EdgeInsets.all(isCompact ? 8 : 10),
+            decoration: BoxDecoration(
+              color: surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: theme.dividerColor.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                headerRow,
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: QudsMultiScreenAppView(
+                      screen: appScreen,
+                      isDark: _isDark,
+                      isArabic: _isArabic,
+                      workspace: _workspaceMode ? _projectWorkspace : null,
+                      embeddedInStudio: true,
+                      onEvent: _dispatchStudioUiEvent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
 
         // Use smooth scrollable stage whenever compact (mobile), when Line Quality
         // is open, or whenever multiple rich cards/canvases are stacked together.

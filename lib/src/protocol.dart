@@ -15,6 +15,8 @@ import 'navigate.dart';
 import 'parser.dart';
 import 'sdk.dart';
 import 'source_index.dart';
+import 'web/qhtml_formatter.dart';
+import 'web/qhtml_lsp.dart';
 
 /// One LSP or DAP message with a `Content-Length` header.
 String encodeFrame(Object? message) {
@@ -180,6 +182,10 @@ class LspSession {
         _OpenDocument(uri, (document['version'] as num?)?.toInt() ?? 0, text);
     _documents[uri] = opened;
     if (background) {
+      if (isQhtmlFile(uri)) {
+        emit?.call(_publish(opened));
+        return const LspExchange();
+      }
       _kick(opened, immediate: true);
       return const LspExchange();
     }
@@ -206,6 +212,10 @@ class LspSession {
     }
     if (version != null) opened.version = version;
     if (background) {
+      if (isQhtmlFile(uri)) {
+        emit?.call(_publish(opened));
+        return const LspExchange();
+      }
       _kick(opened);
       return const LspExchange();
     }
@@ -383,18 +393,26 @@ class LspSession {
     if (opened == null) {
       return LspExchange(_error(id, -32602, 'No open document'));
     }
-    try {
-      Parser(Lexer().tokenize(opened.text, file: opened.file)).parse();
-    } on CompilerException {
-      opened.rebuild();
-      return LspExchange(_result(id, const []), [_publish(opened)]);
-    }
     final options = _map(params['options']);
     final indent = (options['tabSize'] as num?)?.toInt() ?? 2;
     final width = (options['lineWidth'] as num?)?.toInt() ?? 80;
     final singleLineIf = options['singleLineIf'] is bool
         ? options['singleLineIf'] as bool
         : true;
+    if (isQhtmlFile(opened.uri)) {
+      return LspExchange(_result(
+          id,
+          _edits(
+              opened.text,
+              formatQhtml(opened.text,
+                  indent: indent, width: width, singleLineIf: singleLineIf))));
+    }
+    try {
+      Parser(Lexer().tokenize(opened.text, file: opened.file)).parse();
+    } on CompilerException {
+      opened.rebuild();
+      return LspExchange(_result(id, const []), [_publish(opened)]);
+    }
     return LspExchange(_result(
         id,
         _edits(
@@ -415,6 +433,12 @@ class LspSession {
     final character = (position['character'] as num?)?.toInt() ?? 0;
     final opened = _document(params);
     if (opened != null) {
+      if (isQhtmlFile(opened.uri)) {
+        return {
+          'isIncomplete': false,
+          'items': qhtmlCompletions(opened.text, line, character),
+        };
+      }
       return {
         'isIncomplete': opened.live && !opened.isCurrent,
         'items': completeAt(
@@ -463,6 +487,9 @@ class LspSession {
     final character = (position['character'] as num?)?.toInt() ?? 0;
     final opened = _document(params);
     if (opened != null) {
+      if (isQhtmlFile(opened.uri)) {
+        return qhtmlHover(opened.text, line, character);
+      }
       final keyword = keywordHoverAt(opened.text, line, character);
       if (keyword != null) return keyword;
     }
@@ -670,6 +697,18 @@ class LspSession {
 
   Map<String, dynamic> _publish(_OpenDocument document,
       {bool complete = true}) {
+    if (isQhtmlFile(document.uri)) {
+      return {
+        'jsonrpc': '2.0',
+        'method': 'textDocument/publishDiagnostics',
+        'params': {
+          'uri': document.uri,
+          'version': document.version,
+          'qudsAnalysisComplete': true,
+          'diagnostics': qhtmlDiagnostics(document.text, file: document.file),
+        },
+      };
+    }
     final positions = SourceIndex(document.text);
     final diagnostics = document.diagnostics().map((error) {
       return {

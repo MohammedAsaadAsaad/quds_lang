@@ -4,6 +4,7 @@
 /// 100% pure Dart (zero `dart:io` imports).
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -86,6 +87,7 @@ class QudsWebRequest {
     Map<String, String>? formFields,
     Object? jsonBody,
     this.remoteAddress = '127.0.0.1',
+    Map<String, Object?>? locals,
   })  : method = method.toUpperCase(),
         routeParams = Map.unmodifiable(routeParams),
         queryParams = Map.unmodifiable(queryParams),
@@ -107,7 +109,8 @@ class QudsWebRequest {
             _autoParseJson(
               headers['content-type'] ?? headers['Content-Type'] ?? '',
               rawBody,
-            );
+            ),
+        locals = locals ?? <String, Object?>{};
 
   final String method;
   final String path;
@@ -121,10 +124,24 @@ class QudsWebRequest {
   final Object? jsonBody;
   final String remoteAddress;
 
+  /// Request-scoped mutable state shared across `_middleware.quds`, `_guard.quds`,
+  /// route/page execution, and all nested `_layout.qhtml` wrappers.
+  final Map<String, Object?> locals;
+
   String? header(String name) => headers[name.toLowerCase()];
 
   bool get isJson =>
       (header('content-type') ?? '').toLowerCase().contains('application/json');
+
+  /// Whether this request originated from Quds Live partial reactivity (`q-get`/`q-post`/`q-boost`).
+  bool get isPartial =>
+      header('x-quds-partial') == '1' || header('x-quds-fragment') == '1';
+
+  /// Whether the client explicitly asked for a layout-free HTML fragment (`X-Quds-Fragment: 1`).
+  bool get isFragmentOnly => header('x-quds-fragment') == '1';
+
+  /// Optional DOM selector requested by the client (`X-Quds-Target`).
+  String? get partialTarget => header('x-quds-target');
 
   QudsWebRequest withRouteParams(Map<String, String> params) => QudsWebRequest(
         method: method,
@@ -138,6 +155,7 @@ class QudsWebRequest {
         formFields: formFields,
         jsonBody: jsonBody,
         remoteAddress: remoteAddress,
+        locals: locals,
       );
 
   static Map<String, String> parseCookieHeader(String? header) {
@@ -216,6 +234,19 @@ class QudsWebResponse {
   bool hasExplicitBody = false;
   bool aborted = false;
 
+  /// Optional per-response override for injecting `/_quds/live.js`
+  /// (`null` inherits `config.reactivity`, `false` disables for this response).
+  bool? reactivityOverride;
+
+  /// Optional real-time upgrade directive (SSE stream or WebSocket channel).
+  QudsWebRealtimeSpec? realtimeSpec;
+
+  /// Optional explicit chunks for chunked Streaming SSR (`res.writeChunk(...)`).
+  final List<String> streamedChunks = [];
+
+  /// Whether this response should be flushed incrementally using HTTP chunked transfer.
+  bool get isStreaming => streamedChunks.isNotEmpty;
+
   String get bodyText =>
       binaryBody != null ? utf8.decode(binaryBody!) : bodyBuffer.toString();
 
@@ -236,6 +267,123 @@ class QudsWebResponse {
     binaryBody = bytes;
     this.contentType = contentType;
     hasExplicitBody = true;
+  }
+}
+
+/// Real-time transport kind requested by a route (`res.sse(...)` or `res.websocket(...)`).
+enum QudsWebRealtimeKind { sse, webSocket }
+
+/// Declarative real-time upgrade specification attached to [QudsWebResponse].
+class QudsWebRealtimeSpec {
+  const QudsWebRealtimeSpec({
+    required this.kind,
+    required this.channel,
+    this.initialEvent,
+    this.initialData,
+    this.heartbeatSeconds = 15,
+  });
+
+  final QudsWebRealtimeKind kind;
+  final String channel;
+  final String? initialEvent;
+  final String? initialData;
+  final int heartbeatSeconds;
+}
+
+/// Single event published through [QudsWebEventBus].
+class QudsWebRealtimeEvent {
+  const QudsWebRealtimeEvent({
+    required this.channel,
+    required this.event,
+    required this.data,
+    required this.id,
+  });
+
+  final String channel;
+  final String event;
+  final String data;
+  final int id;
+
+  /// Formats this event according to the Server-Sent Events (SSE) wire protocol.
+  String toSseFrame() {
+    final buf = StringBuffer('id: $id\n');
+    if (event.isNotEmpty && event != 'message') {
+      buf.writeln('event: $event');
+    }
+    for (final line in data.replaceAll('\r\n', '\n').split('\n')) {
+      buf.writeln('data: $line');
+    }
+    buf.writeln();
+    return buf.toString();
+  }
+}
+
+/// Pure-Dart in-process pub/sub event bus powering SSE streams and WebSocket
+/// rooms across Quds Web routes and plugins.
+class QudsWebEventBus {
+  final Map<String, List<StreamController<QudsWebRealtimeEvent>>> _channels =
+      {};
+  int _nextId = 1;
+
+  /// Publishes [data] under [event] to every active subscriber on [channel].
+  int publish(String channel, String event, Object? data) {
+    final subs = _channels[channel];
+    final payload =
+        data is String ? data : (data == null ? '' : jsonEncode(data));
+    final ev = QudsWebRealtimeEvent(
+      channel: channel,
+      event: event,
+      data: payload,
+      id: _nextId++,
+    );
+    if (subs == null || subs.isEmpty) return 0;
+    var delivered = 0;
+    for (final ctrl
+        in List<StreamController<QudsWebRealtimeEvent>>.from(subs)) {
+      if (!ctrl.isClosed) {
+        ctrl.add(ev);
+        delivered++;
+      }
+    }
+    return delivered;
+  }
+
+  /// Subscribes to live events on [channel]. Cancel the subscription to clean up.
+  Stream<QudsWebRealtimeEvent> subscribe(String channel) {
+    late final StreamController<QudsWebRealtimeEvent> ctrl;
+    ctrl = StreamController<QudsWebRealtimeEvent>(
+      onCancel: () {
+        final list = _channels[channel];
+        list?.remove(ctrl);
+        if (list != null && list.isEmpty) {
+          _channels.remove(channel);
+        }
+      },
+    );
+    _channels.putIfAbsent(channel, () => []).add(ctrl);
+    return ctrl.stream;
+  }
+
+  /// Number of active subscribers on [channel] (or across all channels when null).
+  int subscriberCount([String? channel]) {
+    if (channel != null) return _channels[channel]?.length ?? 0;
+    var total = 0;
+    for (final list in _channels.values) {
+      total += list.length;
+    }
+    return total;
+  }
+
+  /// Closes all active channels cleanly during server shutdown.
+  Future<void> closeAll() async {
+    final all = <StreamController<QudsWebRealtimeEvent>>[];
+    for (final list in _channels.values) {
+      all.addAll(list);
+    }
+    _channels.clear();
+    for (final ctrl in all) {
+      if (!ctrl.isClosed) await ctrl.close();
+    }
   }
 }
 

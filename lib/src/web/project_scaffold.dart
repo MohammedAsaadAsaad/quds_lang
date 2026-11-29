@@ -74,6 +74,7 @@ QUDS_CORS=*
 # QUDS_RATE_LIMIT=0               # Requests/min per IP (0 = unlimited; 429 above)
 # QUDS_GZIP=true                  # Automatic Gzip compression
 # QUDS_GZIP_MIN_BYTES=1024        # Min bytes before compressing
+# QUDS_REACTIVITY=true            # Inject lightweight /_quds/live.js (set false for pure SSR)
 # QUDS_SECURITY_HEADERS=false     # Auto-enabled with QUDS_PROD=true
 # QUDS_TRUST_PROXY=false          # Trust X-Forwarded-For / X-Real-IP
 # QUDS_HEALTH_ENDPOINTS=true      # /_quds/health, /_quds/ready, /_quds/metrics
@@ -89,6 +90,7 @@ host: 127.0.0.1
 port: 8080
 cache_version: v1
 cors: "*"
+reactivity: true   # Set false to disable /_quds/live.js and stay 100% pure SSR
 
 # Optional: declarative native FFI libraries (zero Dart code needed!)
 # native:
@@ -194,10 +196,51 @@ Future<QudsWebPluginAddResult> addPubPluginToProject(
   final dir = Directory(projectDir).absolute;
   dir.createSync(recursive: true);
   final sep = Platform.pathSeparator;
-  final safePkg = packageName.trim().replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_');
+  final rawKey = packageName.trim().toLowerCase();
+  final safePkg = rawKey.replaceAll(RegExp(r'[^a-z0-9_]'), '_');
   if (safePkg.isEmpty) {
     throw ArgumentError('Invalid package name "$packageName".');
   }
+
+  // Built-in zero-external-dep Auth starter (`qweb add auth`)
+  if (safePkg == 'auth') {
+    final authMiddleware = File('${dir.path}${sep}app${sep}_middleware.quds');
+    authMiddleware.parent.createSync(recursive: true);
+    if (!authMiddleware.existsSync()) {
+      authMiddleware.writeAsStringSync(_defaultAuthMiddlewareTemplate());
+    }
+    final loginPage = File('${dir.path}${sep}app${sep}login.qhtml');
+    if (!loginPage.existsSync()) {
+      loginPage.writeAsStringSync(_defaultLoginPageTemplate());
+    }
+    final logoutRoute = File('${dir.path}${sep}app${sep}logout.quds');
+    if (!logoutRoute.existsSync()) {
+      logoutRoute.writeAsStringSync('''
+use quds:web as web
+
+onPost(req: Object, res: Object):
+    web.logout()
+    res.redirect("/login")
+
+onGet(req: Object, res: Object):
+    web.logout()
+    res.redirect("/login")
+''');
+    }
+    return QudsWebPluginAddResult(
+      pubspecPath: '${dir.path}${sep}quds_web.yaml',
+      pluginFilePath: authMiddleware.path,
+      pubGetExitCode: 0,
+    );
+  }
+
+  // Friendly aliases: `qweb add sqlite` -> `sqlite3`, `qweb add postgres` -> `postgres`
+  final pubPkg = safePkg == 'sqlite' ? 'sqlite3' : safePkg;
+  final effectiveConstraint = versionConstraint != 'any'
+      ? versionConstraint
+      : (pubPkg == 'sqlite3'
+          ? '^2.4.0'
+          : (pubPkg == 'postgres' ? '^3.5.0' : 'any'));
 
   final pubspecFile = File('${dir.path}${sep}pubspec.yaml');
   if (!pubspecFile.existsSync()) {
@@ -209,7 +252,7 @@ Future<QudsWebPluginAddResult> addPubPluginToProject(
         .replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_');
     final qudsDep = qudsSdkPath != null
         ? '  quds:\n    path: $qudsSdkPath'
-        : '  quds: ^0.1.0-alpha.3';
+        : '  quds: ^0.1.0-alpha.5';
     pubspecFile.writeAsStringSync('''
 name: $projName
 description: Quds Web application with external pub plugins.
@@ -218,20 +261,20 @@ environment:
   sdk: '>=3.3.0 <4.0.0'
 dependencies:
 $qudsDep
-  $safePkg: $versionConstraint
+  $pubPkg: $effectiveConstraint
 ''');
   } else {
     var content = pubspecFile.readAsStringSync();
     final hasDep =
-        RegExp('^\\s+$safePkg\\s*:', multiLine: true).hasMatch(content);
+        RegExp('^\\s+$pubPkg\\s*:', multiLine: true).hasMatch(content);
     if (!hasDep) {
       if (RegExp(r'^dependencies\s*:', multiLine: true).hasMatch(content)) {
         content = content.replaceFirstMapped(
           RegExp(r'^dependencies\s*:\s*$', multiLine: true),
-          (m) => '${m.group(0)}\n  $safePkg: $versionConstraint',
+          (m) => '${m.group(0)}\n  $pubPkg: $effectiveConstraint',
         );
       } else {
-        content = '$content\ndependencies:\n  $safePkg: $versionConstraint\n';
+        content = '$content\ndependencies:\n  $pubPkg: $effectiveConstraint\n';
       }
       pubspecFile.writeAsStringSync(content);
     }
@@ -242,6 +285,23 @@ $qudsDep
   final pluginFile = File('${pluginDir.path}$sep${safePkg}_plugin.dart');
   if (!pluginFile.existsSync()) {
     pluginFile.writeAsStringSync(_defaultPluginTemplate(safePkg));
+  }
+
+  // For sqlite / postgres, also scaffold the pure-Quds fluent Query Builder
+  // (`lib/db.quds`) and starter SQL migration (`migrations/001_init.sql`).
+  if (safePkg == 'sqlite' || safePkg == 'sqlite3' || safePkg == 'postgres') {
+    final qbFile = File('${dir.path}${sep}lib${sep}db.quds');
+    qbFile.parent.createSync(recursive: true);
+    if (!qbFile.existsSync()) {
+      qbFile.writeAsStringSync(_defaultQudsQueryBuilderTemplate());
+    }
+    final migFile = File('${dir.path}${sep}migrations${sep}001_init.sql');
+    migFile.parent.createSync(recursive: true);
+    if (!migFile.existsSync()) {
+      migFile.writeAsStringSync(_defaultMigrationSqlTemplate(
+        isPostgres: safePkg == 'postgres',
+      ));
+    }
   }
 
   var code = 0;
@@ -272,6 +332,231 @@ $qudsDep
 }
 
 String _defaultPluginTemplate(String pkg) {
+  if (pkg == 'sqlite' || pkg == 'sqlite3') {
+    return '''
+/// Auto-generated Quds Web SQLite plugin (`host:db`) with parameterized queries
+/// and automatic SQL migrations from `migrations/*.sql`.
+///
+/// Usage in any `.quds` / `.qhtml` file:
+///   use host:db as rawDb
+///   use lib.db as db   # fluent Query Builder!
+library;
+
+import 'dart:io';
+import 'package:sqlite3/sqlite3.dart';
+import 'package:quds/interpreter.dart';
+import 'package:quds/web.dart';
+
+QudsWebPlugin createPlugin() {
+  final dbPath = Platform.environment['DATABASE_PATH'] ?? 'data/app.db';
+  Database? handle;
+
+  Database ensureOpen() {
+    if (handle != null) return handle!;
+    final f = File(dbPath);
+    f.parent.createSync(recursive: true);
+    final db = sqlite3.open(f.path);
+    db.execute('PRAGMA journal_mode = WAL;');
+    db.execute('PRAGMA foreign_keys = ON;');
+    db.execute(
+      'CREATE TABLE IF NOT EXISTS _quds_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);',
+    );
+    handle = db;
+    return db;
+  }
+
+  int runMigrations([String migrationsDir = 'migrations']) {
+    final db = ensureOpen();
+    final dir = Directory(migrationsDir);
+    if (!dir.existsSync()) return 0;
+    final applied = {
+      for (final r in db.select('SELECT name FROM _quds_migrations'))
+        '\${r['name']}',
+    };
+    final files = dir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.toLowerCase().endsWith('.sql'))
+        .toList()
+      ..sort((a, b) => a.path.compareTo(b.path));
+    var count = 0;
+    for (final f in files) {
+      final name = f.uri.pathSegments.last;
+      if (applied.contains(name)) continue;
+      db.execute(f.readAsStringSync());
+      db.execute(
+        'INSERT INTO _quds_migrations (name, applied_at) VALUES (?, ?)',
+        [name, DateTime.now().toUtc().toIso8601String()],
+      );
+      count++;
+    }
+    return count;
+  }
+
+  List<Object?> normalizeParams(Object? raw) =>
+      raw is List ? raw.cast<Object?>() : const <Object?>[];
+
+  return QudsWebPlugin(
+    name: 'sqlite',
+    onStart: () => runMigrations(),
+    onStop: () {
+      handle?.dispose();
+      handle = null;
+    },
+    modules: [
+      QudsHostModule.builder('host:db',
+              description: 'SQLite database with parameterized SQL & migrations.')
+          .function('query', (pos, named, ctx) {
+            final sql = pos.isNotEmpty ? '\${pos[0]}' : '';
+            final params = normalizeParams(pos.length > 1 ? pos[1] : named['params']);
+            final rs = ensureOpen().select(sql, params);
+            return [
+              for (final row in rs)
+                {for (final col in rs.columnNames) col: row[col]},
+            ];
+          })
+          .function('queryOne', (pos, named, ctx) {
+            final sql = pos.isNotEmpty ? '\${pos[0]}' : '';
+            final params = normalizeParams(pos.length > 1 ? pos[1] : named['params']);
+            final rs = ensureOpen().select(sql, params);
+            if (rs.isEmpty) return null;
+            final row = rs.first;
+            return {for (final col in rs.columnNames) col: row[col]};
+          })
+          .function('execute', (pos, named, ctx) {
+            final sql = pos.isNotEmpty ? '\${pos[0]}' : '';
+            final params = normalizeParams(pos.length > 1 ? pos[1] : named['params']);
+            final db = ensureOpen();
+            db.execute(sql, params);
+            return {
+              'changes': db.updatedRows,
+              'lastInsertId': db.lastInsertRowId,
+            };
+          })
+          .function('migrate', (pos, named, ctx) {
+            final dir = pos.isNotEmpty ? '\${pos[0]}' : 'migrations';
+            return runMigrations(dir);
+          })
+          .build(),
+    ],
+  );
+}
+''';
+  }
+  if (pkg == 'postgres') {
+    return '''
+/// Auto-generated Quds Web PostgreSQL plugin (`host:db`) with parameterized
+/// queries and SQL migrations from `migrations/*.sql`.
+///
+/// Configure `DATABASE_URL=postgres://user:pass@localhost:5432/mydb` in `.env`.
+library;
+
+import 'dart:io';
+import 'package:postgres/postgres.dart';
+import 'package:quds/interpreter.dart';
+import 'package:quds/web.dart';
+
+QudsWebPlugin createPlugin() {
+  Connection? conn;
+
+  Future<Connection> ensureOpen() async {
+    if (conn != null && conn!.isOpen) return conn!;
+    final rawUrl = Platform.environment['DATABASE_URL'] ??
+        'postgres://postgres:postgres@127.0.0.1:5432/quds';
+    final uri = Uri.parse(rawUrl);
+    final userInfo = uri.userInfo.split(':');
+    final endpoint = Endpoint(
+      host: uri.host.isEmpty ? '127.0.0.1' : uri.host,
+      port: uri.hasPort ? uri.port : 5432,
+      database: uri.pathSegments.isNotEmpty ? uri.pathSegments.first : 'quds',
+      username: userInfo.isNotEmpty && userInfo.first.isNotEmpty ? userInfo.first : 'postgres',
+      password: userInfo.length > 1 ? userInfo[1] : '',
+    );
+    conn = await Connection.open(
+      endpoint,
+      settings: const ConnectionSettings(sslMode: SslMode.disable),
+    );
+    await conn!.execute(
+      'CREATE TABLE IF NOT EXISTS _quds_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);',
+    );
+    return conn!;
+  }
+
+  /// Rewrites portable `?` placeholders into PostgreSQL `\$1, \$2, ...`.
+  String rewritePlaceholders(String sql) {
+    var idx = 0;
+    return sql.replaceAllMapped(RegExp(r'\\?'), (_) => '\\\$\${++idx}');
+  }
+
+  Future<int> runMigrations([String migrationsDir = 'migrations']) async {
+    final db = await ensureOpen();
+    final dir = Directory(migrationsDir);
+    if (!dir.existsSync()) return 0;
+    final existing = await db.execute('SELECT name FROM _quds_migrations');
+    final applied = {for (final r in existing) '\${r.first}'};
+    final files = dir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.toLowerCase().endsWith('.sql'))
+        .toList()
+      ..sort((a, b) => a.path.compareTo(b.path));
+    var count = 0;
+    for (final f in files) {
+      final name = f.uri.pathSegments.last;
+      if (applied.contains(name)) continue;
+      await db.execute(f.readAsStringSync());
+      await db.execute(
+        Sql.indexed('INSERT INTO _quds_migrations (name, applied_at) VALUES (\\\$1, \\\$2)'),
+        parameters: [name, DateTime.now().toUtc().toIso8601String()],
+      );
+      count++;
+    }
+    return count;
+  }
+
+  return QudsWebPlugin(
+    name: 'postgres',
+    onStart: () async {
+      await runMigrations();
+    },
+    onStop: () async {
+      await conn?.close();
+      conn = null;
+    },
+    modules: [
+      QudsHostModule.builder('host:db',
+              description: 'PostgreSQL database with parameterized SQL & migrations.')
+          .function('query', (pos, named, ctx) async {
+            final sql = rewritePlaceholders(pos.isNotEmpty ? '\${pos[0]}' : '');
+            final params = pos.length > 1 && pos[1] is List ? pos[1] as List : const [];
+            final db = await ensureOpen();
+            final res = await db.execute(Sql.indexed(sql), parameters: params);
+            return [for (final row in res) row.toColumnMap()];
+          })
+          .function('queryOne', (pos, named, ctx) async {
+            final sql = rewritePlaceholders(pos.isNotEmpty ? '\${pos[0]}' : '');
+            final params = pos.length > 1 && pos[1] is List ? pos[1] as List : const [];
+            final db = await ensureOpen();
+            final res = await db.execute(Sql.indexed(sql), parameters: params);
+            return res.isEmpty ? null : res.first.toColumnMap();
+          })
+          .function('execute', (pos, named, ctx) async {
+            final sql = rewritePlaceholders(pos.isNotEmpty ? '\${pos[0]}' : '');
+            final params = pos.length > 1 && pos[1] is List ? pos[1] as List : const [];
+            final db = await ensureOpen();
+            final res = await db.execute(Sql.indexed(sql), parameters: params);
+            return {'changes': res.affectedRows};
+          })
+          .function('migrate', (pos, named, ctx) async {
+            final dir = pos.isNotEmpty ? '\${pos[0]}' : 'migrations';
+            return await runMigrations(dir);
+          })
+          .build(),
+    ],
+  );
+}
+''';
+  }
   if (pkg == 'crypto') {
     return '''
 /// Auto-generated Quds Web plugin for `package:crypto`.
@@ -322,6 +607,181 @@ QudsWebPlugin createPlugin() => QudsWebPlugin(
     );
 ''';
 }
+
+String _defaultQudsQueryBuilderTemplate() => '''
+# Fluent Pure-Quds SQL Query Builder powered by `host:db` (SQLite or PostgreSQL).
+# Example:
+#   use lib.db as db
+#   admins = db.table("users").where("role", "=", "admin").orderBy("id", "desc").limit(20).get()
+use host:db as rawDb
+
+class QueryBuilder:
+    var _table: String
+    var _columns: String = "*"
+    var _wheres: List<String> = []
+    var _params: List<Object?> = []
+    var _orderBy: String = ""
+    var _limitVal: int = 0
+    var _offsetVal: int = 0
+
+    init(tableName: String):
+        _table = tableName
+
+    select(cols: String) -> QueryBuilder:
+        _columns = cols
+        return this
+
+    where(column: String, op: String, value: Object?) -> QueryBuilder:
+        _wheres.add("{column} {op} ?")
+        _params.add(value)
+        return this
+
+    orderBy(column: String, direction: String = "asc") -> QueryBuilder:
+        var dir = "ASC"
+        if direction.toUpperCase() == "DESC":
+            dir = "DESC"
+        _orderBy = " ORDER BY {column} {dir}"
+        return this
+
+    limit(n: int) -> QueryBuilder:
+        _limitVal = n
+        return this
+
+    offset(n: int) -> QueryBuilder:
+        _offsetVal = n
+        return this
+
+    _whereSql() -> String:
+        if _wheres.isEmpty:
+            return ""
+        return " WHERE " + _wheres.join(" AND ")
+
+    get() -> Object?:
+        var sql = "SELECT {_columns} FROM {_table}" + _whereSql() + _orderBy
+        if _limitVal > 0:
+            sql = sql + " LIMIT {_limitVal}"
+        if _offsetVal > 0:
+            sql = sql + " OFFSET {_offsetVal}"
+        return rawDb.query(sql, _params)
+
+    first() -> Object?:
+        _limitVal = 1
+        var sql = "SELECT {_columns} FROM {_table}" + _whereSql() + _orderBy + " LIMIT 1"
+        return rawDb.queryOne(sql, _params)
+
+    count() -> int:
+        sql = "SELECT COUNT(*) AS cnt FROM {_table}" + _whereSql()
+        row = rawDb.queryOne(sql, _params)
+        if row == null:
+            return 0
+        return row["cnt"]
+
+    insert(values: Map<String, Object?>) -> Object?:
+        keys = values.keys.toList()
+        var placeholders: List<String> = []
+        var vals: List<Object?> = []
+        for k in keys:
+            placeholders.add("?")
+            vals.add(values[k])
+        cols = keys.join(", ")
+        qs = placeholders.join(", ")
+        return rawDb.execute("INSERT INTO {_table} ({cols}) VALUES ({qs})", vals)
+
+    update(values: Map<String, Object?>) -> Object?:
+        var sets: List<String> = []
+        var vals: List<Object?> = []
+        for k in values.keys:
+            sets.add("{k} = ?")
+            vals.add(values[k])
+        for p in _params:
+            vals.add(p)
+        setSql = sets.join(", ")
+        return rawDb.execute("UPDATE {_table} SET {setSql}" + _whereSql(), vals)
+
+    delete() -> Object?:
+        return rawDb.execute("DELETE FROM {_table}" + _whereSql(), _params)
+
+table(name: String) -> QueryBuilder:
+    return QueryBuilder(name)
+
+migrate(dir: String = "migrations") -> Object?:
+    return rawDb.migrate(dir)
+''';
+
+String _defaultMigrationSqlTemplate({required bool isPostgres}) => isPostgres
+    ? '''
+-- Initial Quds Web PostgreSQL Migration
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  email TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'user',
+  password_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+'''
+    : '''
+-- Initial Quds Web SQLite Migration
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'user',
+  password_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+''';
+
+String _defaultAuthMiddlewareTemplate() => '''
+# Folder-level Auth Middleware (`app/_middleware.quds`).
+# Runs automatically before every page/route in this folder and subfolders.
+use quds:web as web
+
+onRequest(req: Object, res: Object):
+    path = req.path()
+    # Public routes that do not require authentication
+    if path == "/login" || path == "/health" || path.startsWith("/css/") || path.startsWith("/_quds/"):
+        return true
+    user = web.user()
+    if user != null:
+        req.set("user", user)
+        return true
+    # Uncomment the line below to require login for all routes in this folder:
+    # web.requireAuth(redirectTo: "/login")
+    return true
+''';
+
+String _defaultLoginPageTemplate() => '''
+---
+use quds:web as web
+
+var errorMsg = ""
+if req.method() == "POST":
+    email = req.input("email", "")
+    password = req.input("password", "")
+    if email != "" && password != "":
+        user = map:
+            "email": email
+            "role": "admin"
+        web.login(user)
+        res.redirect("/")
+    else:
+        errorMsg = "يرجى إدخال البريد الإلكتروني وكلمة المرور"
+---
+<section style="max-width:420px;margin:40px auto">
+  <h1>تسجيل الدخول</h1>
+  {% if errorMsg != "" %}
+    <p style="color:#f43f5e">{{ errorMsg }}</p>
+  {% endif %}
+  <form method="POST" action="/login">
+    <label>البريد الإلكتروني</label>
+    <input type="email" name="email" required style="width:100%;margin:8px 0;padding:10px"/>
+    <label>كلمة المرور</label>
+    <input type="password" name="password" required style="width:100%;margin:8px 0;padding:10px"/>
+    <button type="submit" style="width:100%;padding:10px;margin-top:8px">دخول</button>
+  </form>
+</section>
+''';
 
 /// Discovers `plugins/*_plugin.dart` files inside [projectDir].
 List<String> discoverPluginFiles(String projectDir) {
@@ -382,6 +842,7 @@ Future<void> main(List<String> args) async {
   String? tlsKey;
   int? maxConcurrent;
   int? maxMemoryMb;
+  bool? reactivity;
   var registerControl = false;
 
   for (var i = 0; i < args.length; i++) {
@@ -429,6 +890,10 @@ Future<void> main(List<String> args) async {
       maxConcurrent = int.tryParse(args[++i]);
     } else if (a == '--max-memory-mb' && i + 1 < args.length) {
       maxMemoryMb = int.tryParse(args[++i]);
+    } else if (a == '--reactivity') {
+      reactivity = true;
+    } else if (a == '--no-reactivity') {
+      reactivity = false;
     }
   }
 
@@ -453,6 +918,7 @@ Future<void> main(List<String> args) async {
       tlsKeyPath: tlsKey,
       maxConcurrentRequests: maxConcurrent,
       maxMemoryMb: maxMemoryMb,
+      reactivity: reactivity,
       plugins: [
 $pluginList      ],
       logRequests: true,

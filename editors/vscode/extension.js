@@ -161,7 +161,7 @@ function activate(context) {
         return formatQhtmlDocument(document, options);
       },
     }),
-    vscode.languages.registerHoverProvider(languageId, {
+    vscode.languages.registerHoverProvider([languageId, qhtmlLanguageId], {
       provideHover(document, position, token) {
         return client.hover(document, position, token);
       },
@@ -190,7 +190,7 @@ function activate(context) {
       },
     }),
     vscode.languages.registerCompletionItemProvider(
-      languageId,
+      [languageId, qhtmlLanguageId],
       {
         provideCompletionItems(document, position, token) {
           return client.complete(document, position, token);
@@ -199,6 +199,7 @@ function activate(context) {
       '.',
       ':',
       '/',
+      '-',
     ),
     vscode.languages.registerSignatureHelpProvider(languageId, {
       provideSignatureHelp(document, position, token) {
@@ -1295,13 +1296,13 @@ class QudsClient {
   }
 
   open(document) {
-    if (document.languageId !== languageId) return;
+    if (document.languageId !== languageId && document.languageId !== qhtmlLanguageId) return;
     this.documents.set(document.uri.toString(), document);
     if (this.ready) this.sendOpen(document);
   }
 
   change(document) {
-    if (document.languageId !== languageId) return;
+    if (document.languageId !== languageId && document.languageId !== qhtmlLanguageId) return;
     this.documents.set(document.uri.toString(), document);
     const uri = document.uri.toString();
     const previous = this.timers.get(uri);
@@ -1322,7 +1323,7 @@ class QudsClient {
   }
 
   close(document) {
-    if (document.languageId !== languageId) return;
+    if (document.languageId !== languageId && document.languageId !== qhtmlLanguageId) return;
     const uri = document.uri.toString();
     this.documents.delete(uri);
     this.synced.delete(uri);
@@ -1546,7 +1547,7 @@ class QudsClient {
     this.notify('textDocument/didOpen', {
       textDocument: {
         uri: document.uri.toString(),
-        languageId,
+        languageId: document.languageId,
         version: document.version,
         text: document.getText(),
       },

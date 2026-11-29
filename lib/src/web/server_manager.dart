@@ -571,6 +571,7 @@ class QudsWebServerRegistry {
     String? tlsKeyPath,
     int? maxConcurrentRequests,
     int? maxMemoryMb,
+    bool? reactivity,
     Duration startupTimeout = const Duration(seconds: 20),
   }) async {
     final absProject = Directory(projectDir).absolute.path;
@@ -612,6 +613,8 @@ class QudsWebServerRegistry {
         '$maxConcurrentRequests'
       ],
       if (maxMemoryMb != null) ...['--max-memory-mb', '$maxMemoryMb'],
+      if (reactivity == true) '--reactivity',
+      if (reactivity == false) '--no-reactivity',
     ];
 
     final pluginFiles = discoverPluginFiles(absProject);

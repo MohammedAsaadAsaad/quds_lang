@@ -7,6 +7,8 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import '../interpreter/exceptions.dart';
 import '../interpreter/host_bridge.dart';
@@ -133,6 +135,7 @@ QudsHostModule buildQudsWebModule({
   String slotContent = '',
   Map<String, Object?> templateData = const {},
   bool enforceEnvCapability = false,
+  QudsWebEventBus? eventBus,
 }) {
   final envCap = enforceEnvCapability ? 'sys.env' : null;
 
@@ -357,6 +360,22 @@ QudsHostModule buildQudsWebModule({
   final reqNamespace = QudsNamespace('QudsWebRequest', {
     'method': QudsNativeFunction('req.method', (p, n, c) => request.method),
     'path': QudsNativeFunction('req.path', (p, n, c) => request.path),
+    'isPartial':
+        QudsNativeFunction('req.isPartial', (p, n, c) => request.isPartial),
+    'isFragment': QudsNativeFunction(
+        'req.isFragment', (p, n, c) => request.isFragmentOnly),
+    'partialTarget': QudsNativeFunction(
+        'req.partialTarget', (p, n, c) => request.partialTarget),
+    'set': QudsNativeFunction('req.set', (p, n, c) {
+      if (p.length >= 2) request.locals['${p[0]}'] = p[1];
+      return null;
+    }),
+    'get': QudsNativeFunction('req.get', (p, n, c) {
+      final k = p.isNotEmpty ? '${p[0]}' : '';
+      return request.locals.containsKey(k)
+          ? request.locals[k]
+          : (p.length > 1 ? p[1] : null);
+    }),
     'param': QudsNativeFunction('req.param', (p, n, c) {
       final k = p.isNotEmpty ? '${p[0]}' : '';
       return request.routeParams[k] ?? (p.length > 1 ? p[1] : null);
@@ -533,6 +552,63 @@ QudsHostModule buildQudsWebModule({
       response.statusCode = code;
       response.aborted = true;
       throw QudsWebAbortSignal(statusCode: code, message: msg);
+    }),
+    'reactivity': QudsNativeFunction('res.reactivity', (p, n, c) {
+      final enabled = p.isNotEmpty ? p[0] == true : true;
+      response.reactivityOverride = enabled;
+      return null;
+    }),
+    'writeChunk': QudsNativeFunction('res.writeChunk', (p, n, c) {
+      if (p.isNotEmpty && p[0] != null) {
+        final chunk = '${p[0]}';
+        response.streamedChunks.add(chunk);
+        response.bodyBuffer.write(chunk);
+        response.hasExplicitBody = true;
+      }
+      return null;
+    }),
+    'flush': QudsNativeFunction('res.flush', (p, n, c) {
+      final buffered = response.bodyBuffer.toString();
+      if (buffered.isNotEmpty) {
+        final already = response.streamedChunks.fold<int>(
+          0,
+          (sum, s) => sum + s.length,
+        );
+        if (buffered.length > already) {
+          response.streamedChunks.add(buffered.substring(already));
+        }
+      }
+      return null;
+    }),
+    'sse': QudsNativeFunction('res.sse', (p, n, c) {
+      final channel =
+          '${n['channel'] ?? (p.isNotEmpty ? p[0] : request.path)}'.trim();
+      final initEvent = n['initialEvent']?.toString();
+      final initRaw = n['initialData'];
+      final initData = initRaw == null
+          ? null
+          : (initRaw is String ? initRaw : jsonEncode(_toJsonSafe(initRaw)));
+      final hb = (n['heartbeatSec'] as num?)?.toInt() ?? 15;
+      response.realtimeSpec = QudsWebRealtimeSpec(
+        kind: QudsWebRealtimeKind.sse,
+        channel: channel.isEmpty ? 'default' : channel,
+        initialEvent: initEvent,
+        initialData: initData,
+        heartbeatSeconds: hb.clamp(1, 120),
+      );
+      response.contentType = 'text/event-stream; charset=utf-8';
+      response.hasExplicitBody = true;
+      return null;
+    }),
+    'websocket': QudsNativeFunction('res.websocket', (p, n, c) {
+      final channel =
+          '${n['channel'] ?? (p.isNotEmpty ? p[0] : request.path)}'.trim();
+      response.realtimeSpec = QudsWebRealtimeSpec(
+        kind: QudsWebRealtimeKind.webSocket,
+        channel: channel.isEmpty ? 'default' : channel,
+      );
+      response.hasExplicitBody = true;
+      return null;
     }),
   });
 
@@ -752,7 +828,328 @@ QudsHostModule buildQudsWebModule({
     return makeRouterNamespace(prefix);
   });
 
+  // Request locals, partial reactivity & real-time pub/sub helpers
+  b.function('isPartial', (p, n, c) => request.isPartial);
+  b.function('isFragment', (p, n, c) => request.isFragmentOnly);
+  b.function('partialTarget', (p, n, c) => request.partialTarget);
+  b.function('reactivity', (p, n, c) {
+    response.reactivityOverride = p.isNotEmpty ? p[0] == true : true;
+    return null;
+  });
+  b.function('setLocal', (p, n, c) {
+    if (p.length >= 2) request.locals['${p[0]}'] = p[1];
+    return null;
+  });
+  b.function('local', (p, n, c) {
+    final k = p.isNotEmpty ? '${p[0]}' : '';
+    return request.locals.containsKey(k)
+        ? request.locals[k]
+        : (p.length > 1 ? p[1] : null);
+  });
+  b.function('publish', (p, n, c) {
+    if (eventBus == null) return 0;
+    final channel =
+        '${n['channel'] ?? (p.isNotEmpty ? p[0] : 'default')}'.trim();
+    final event = '${n['event'] ?? (p.length > 1 ? p[1] : 'message')}'.trim();
+    final rawData =
+        n.containsKey('data') ? n['data'] : (p.length > 2 ? p[2] : '');
+    final payload = rawData is String ? rawData : _toJsonSafe(rawData);
+    return eventBus.publish(channel, event, payload);
+  });
+
+  // Built-in pure-Dart Auth & salted SHA-256 password helpers
+  b.function('hashPassword', (p, n, c) {
+    final password = p.isNotEmpty ? '${p[0]}' : '';
+    final rounds = (n['rounds'] as num?)?.toInt() ?? 10000;
+    return hashQudsPassword(password, rounds: rounds);
+  });
+  b.function('verifyPassword', (p, n, c) {
+    if (p.length < 2) return false;
+    return verifyQudsPassword('${p[0]}', '${p[1]}');
+  });
+  b.function('login', (p, n, c) {
+    final userVal = p.isNotEmpty ? _toJsonSafe(p[0]) : <String, Object?>{};
+    sessionData.values['__quds_auth_user'] = userVal;
+    sessionData.dirty = true;
+    request.locals['user'] = userVal;
+    return userVal;
+  });
+  b.function('logout', (p, n, c) {
+    sessionData.values.remove('__quds_auth_user');
+    sessionData.dirty = true;
+    request.locals.remove('user');
+    return null;
+  });
+  b.function('user', (p, n, c) {
+    return request.locals['user'] ?? sessionData.values['__quds_auth_user'];
+  });
+  b.function('isAuthenticated', (p, n, c) {
+    return (request.locals['user'] ?? sessionData.values['__quds_auth_user']) !=
+        null;
+  });
+  b.function('requireAuth', (p, n, c) {
+    final current =
+        request.locals['user'] ?? sessionData.values['__quds_auth_user'];
+    if (current != null) return current;
+    final redirectTo = n['redirectTo']?.toString() ??
+        (p.isNotEmpty && p[0] != null ? '${p[0]}' : null);
+    if (redirectTo != null &&
+        redirectTo.isNotEmpty &&
+        !request.isJson &&
+        !request.isPartial) {
+      response.statusCode = 302;
+      response.headers['location'] = redirectTo;
+      response.setBodyText('', contentType: 'text/plain; charset=utf-8');
+      response.aborted = true;
+      throw QudsWebAbortSignal(
+          statusCode: 302, message: 'Redirect to $redirectTo');
+    }
+    response.statusCode = 401;
+    response.aborted = true;
+    throw const QudsWebAbortSignal(
+      statusCode: 401,
+      message: 'Authentication required.',
+      jsonPayload: {'error': 'Authentication required.', 'status': 401},
+    );
+  });
+  b.function('requireRole', (p, n, c) {
+    final requiredRole = p.isNotEmpty ? '${p[0]}' : '';
+    final current =
+        request.locals['user'] ?? sessionData.values['__quds_auth_user'];
+    if (current == null) {
+      response.statusCode = 401;
+      response.aborted = true;
+      throw const QudsWebAbortSignal(
+        statusCode: 401,
+        message: 'Authentication required.',
+        jsonPayload: {'error': 'Authentication required.', 'status': 401},
+      );
+    }
+    var allowed = false;
+    if (current is Map) {
+      final single = current['role']?.toString();
+      if (single == requiredRole) allowed = true;
+      final roles = current['roles'];
+      if (roles is List && roles.any((r) => '$r' == requiredRole)) {
+        allowed = true;
+      }
+    }
+    if (!allowed) {
+      response.statusCode = 403;
+      response.aborted = true;
+      throw QudsWebAbortSignal(
+        statusCode: 403,
+        message: 'Forbidden: requires role "$requiredRole".',
+        jsonPayload: {
+          'error': 'Forbidden: requires role "$requiredRole".',
+          'status': 403,
+        },
+      );
+    }
+    return current;
+  });
+
   return b.build();
+}
+
+/// Hashes [password] with a 16-byte random salt and iterated pure-Dart SHA-256.
+/// Format: `qpw$sha256$<rounds>$<saltHex>$<digestHex>`.
+String hashQudsPassword(String password, {int rounds = 10000}) {
+  final safeRounds = rounds.clamp(1000, 200000);
+  final rng = math.Random.secure();
+  final saltBytes = Uint8List.fromList(
+    List<int>.generate(16, (_) => rng.nextInt(256)),
+  );
+  final saltHex = _bytesToHex(saltBytes);
+  final digestHex = _iteratedSha256Hex(password, saltBytes, safeRounds);
+  return 'qpw\$sha256\$$safeRounds\$$saltHex\$$digestHex';
+}
+
+/// Verifies [password] against a [storedHash] created by [hashQudsPassword]
+/// using constant-time byte comparison.
+bool verifyQudsPassword(String password, String storedHash) {
+  final parts = storedHash.split(r'$');
+  if (parts.length != 5 || parts[0] != 'qpw' || parts[1] != 'sha256') {
+    return false;
+  }
+  final rounds = int.tryParse(parts[2]);
+  if (rounds == null || rounds < 1) return false;
+  final saltBytes = _hexToBytes(parts[3]);
+  if (saltBytes == null) return false;
+  final expected = parts[4];
+  final actual = _iteratedSha256Hex(password, saltBytes, rounds);
+  if (actual.length != expected.length) return false;
+  var diff = 0;
+  for (var i = 0; i < actual.length; i++) {
+    diff |= actual.codeUnitAt(i) ^ expected.codeUnitAt(i);
+  }
+  return diff == 0;
+}
+
+String _iteratedSha256Hex(String password, Uint8List salt, int rounds) {
+  final passBytes = utf8.encode(password);
+  var state = _sha256(Uint8List.fromList([...salt, ...passBytes]));
+  for (var i = 1; i < rounds; i++) {
+    state = _sha256(Uint8List.fromList([...state, ...salt, ...passBytes]));
+  }
+  return _bytesToHex(state);
+}
+
+String _bytesToHex(List<int> bytes) {
+  final sb = StringBuffer();
+  for (final b in bytes) {
+    sb.write(b.toRadixString(16).padLeft(2, '0'));
+  }
+  return sb.toString();
+}
+
+Uint8List? _hexToBytes(String hex) {
+  if (hex.length.isOdd) return null;
+  final out = Uint8List(hex.length ~/ 2);
+  for (var i = 0; i < out.length; i++) {
+    final v = int.tryParse(hex.substring(i * 2, i * 2 + 2), radix: 16);
+    if (v == null) return null;
+    out[i] = v;
+  }
+  return out;
+}
+
+/// Pure-Dart FIPS 180-4 SHA-256 (zero external package dependencies).
+Uint8List _sha256(Uint8List input) {
+  const k = <int>[
+    0x428a2f98,
+    0x71374491,
+    0xb5c0fbcf,
+    0xe9b5dba5,
+    0x3956c25b,
+    0x59f111f1,
+    0x923f82a4,
+    0xab1c5ed5,
+    0xd807aa98,
+    0x12835b01,
+    0x243185be,
+    0x550c7dc3,
+    0x72be5d74,
+    0x80deb1fe,
+    0x9bdc06a7,
+    0xc19bf174,
+    0xe49b69c1,
+    0xefbe4786,
+    0x0fc19dc6,
+    0x240ca1cc,
+    0x2de92c6f,
+    0x4a7484aa,
+    0x5cb0a9dc,
+    0x76f988da,
+    0x983e5152,
+    0xa831c66d,
+    0xb00327c8,
+    0xbf597fc7,
+    0xc6e00bf3,
+    0xd5a79147,
+    0x06ca6351,
+    0x14292967,
+    0x27b70a85,
+    0x2e1b2138,
+    0x4d2c6dfc,
+    0x53380d13,
+    0x650a7354,
+    0x766a0abb,
+    0x81c2c92e,
+    0x92722c85,
+    0xa2bfe8a1,
+    0xa81a664b,
+    0xc24b8b70,
+    0xc76c51a3,
+    0xd192e819,
+    0xd6990624,
+    0xf40e3585,
+    0x106aa070,
+    0x19a4c116,
+    0x1e376c08,
+    0x2748774c,
+    0x34b0bcb5,
+    0x391c0cb3,
+    0x4ed8aa4a,
+    0x5b9cca4f,
+    0x682e6ff3,
+    0x748f82ee,
+    0x78a5636f,
+    0x84c87814,
+    0x8cc70208,
+    0x90befffa,
+    0xa4506ceb,
+    0xbef9a3f7,
+    0xc67178f2,
+  ];
+  var h0 = 0x6a09e667;
+  var h1 = 0xbb67ae85;
+  var h2 = 0x3c6ef372;
+  var h3 = 0xa54ff53a;
+  var h4 = 0x510e527f;
+  var h5 = 0x9b05688c;
+  var h6 = 0x1f83d9ab;
+  var h7 = 0x5be0cd19;
+
+  final bitLen = input.length * 8;
+  final padLen = ((input.length + 9 + 63) ~/ 64) * 64;
+  final data = Uint8List(padLen);
+  data.setAll(0, input);
+  data[input.length] = 0x80;
+  final bd = ByteData.sublistView(data);
+  bd.setUint32(padLen - 8, (bitLen ~/ 0x100000000) & 0xffffffff);
+  bd.setUint32(padLen - 4, bitLen & 0xffffffff);
+
+  final w = Uint32List(64);
+  int rotr(int x, int n) => ((x >>> n) | (x << (32 - n))) & 0xffffffff;
+
+  for (var offset = 0; offset < padLen; offset += 64) {
+    for (var i = 0; i < 16; i++) {
+      w[i] = bd.getUint32(offset + i * 4);
+    }
+    for (var i = 16; i < 64; i++) {
+      final s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      final s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & 0xffffffff;
+    }
+    var a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (var i = 0; i < 64; i++) {
+      final s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      final ch = (e & f) ^ ((~e & 0xffffffff) & g);
+      final temp1 = (h + s1 + ch + k[i] + w[i]) & 0xffffffff;
+      final s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      final maj = (a & b) ^ (a & c) ^ (b & c);
+      final temp2 = (s0 + maj) & 0xffffffff;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) & 0xffffffff;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) & 0xffffffff;
+    }
+    h0 = (h0 + a) & 0xffffffff;
+    h1 = (h1 + b) & 0xffffffff;
+    h2 = (h2 + c) & 0xffffffff;
+    h3 = (h3 + d) & 0xffffffff;
+    h4 = (h4 + e) & 0xffffffff;
+    h5 = (h5 + f) & 0xffffffff;
+    h6 = (h6 + g) & 0xffffffff;
+    h7 = (h7 + h) & 0xffffffff;
+  }
+
+  final out = Uint8List(32);
+  final outBd = ByteData.sublistView(out);
+  outBd.setUint32(0, h0);
+  outBd.setUint32(4, h1);
+  outBd.setUint32(8, h2);
+  outBd.setUint32(12, h3);
+  outBd.setUint32(16, h4);
+  outBd.setUint32(20, h5);
+  outBd.setUint32(24, h6);
+  outBd.setUint32(28, h7);
+  return out;
 }
 
 /// Converts Quds runtime values into JSON-encodable Dart structures.

@@ -67,12 +67,10 @@ class QudsWebRouter {
       apiOnly: config.mode == QudsWebMode.apiOnly,
     );
     if (routeMatch != null) {
-      final guards = _collectAncestors(
+      final guards = _collectMiddlewareAndGuards(
         routeMatch.filePath,
         routesRoot,
-        '_guard.quds',
         files,
-        rootToLeaf: true,
       );
       final layouts = config.mode == QudsWebMode.apiOnly
           ? const <String>[]
@@ -253,6 +251,31 @@ class QudsWebRouter {
 
     if (pattern.length != input.length) return null;
     return (params: params, score: score);
+  }
+
+  /// Collects `_middleware.quds` and `_guard.quds` per folder in root-to-leaf order.
+  static List<String> _collectMiddlewareAndGuards(
+    String filePath,
+    String routesRoot,
+    QudsWebFileSource files,
+  ) {
+    final found = <String>[];
+    final parts = filePath.split('/');
+    final dirs = <String>[];
+    for (var len = parts.length - 1; len >= 0; len--) {
+      final dir = parts.sublist(0, len).join('/');
+      dirs.add(dir);
+      if (dir == routesRoot) break;
+    }
+    for (final dir in dirs.reversed) {
+      for (final name in const ['_middleware.quds', '_guard.quds']) {
+        final candidate = dir.isEmpty ? name : '$dir/$name';
+        if (files.exists(candidate)) {
+          found.add(candidate);
+        }
+      }
+    }
+    return found;
   }
 
   static List<String> _collectAncestors(

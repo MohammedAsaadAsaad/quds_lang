@@ -147,6 +147,7 @@ class QudsWebConfig {
     this.vmMaxCollectionLength = 50000,
     this.vmMaxStringLength = 2000000,
     this.vmMaxCallDepth = 128,
+    this.reactivity = true,
   });
 
   final QudsWebMode mode;
@@ -179,6 +180,12 @@ class QudsWebConfig {
 
   /// Per-request execution timeout in milliseconds (`504 Gateway Timeout` on expiry).
   final int requestTimeoutMs;
+
+  /// Whether lightweight client-side partial reactivity (`/_quds/live.js`) is
+  /// auto-injected on HTML responses by default (`true`). Set `reactivity: false`
+  /// in `quds_web.yaml`, `QUDS_REACTIVITY=false` in `.env`, or `res.reactivity(false)`
+  /// per page to stay 100% pure SSR with zero client runtime script.
+  final bool reactivity;
 
   /// Trust `X-Forwarded-For` / `X-Real-IP` headers from reverse proxies (Nginx/Caddy/Cloudflare).
   final bool trustProxy;
@@ -278,6 +285,7 @@ class QudsWebConfig {
     int? vmMaxCollectionLength,
     int? vmMaxStringLength,
     int? vmMaxCallDepth,
+    bool? reactivity,
   }) =>
       QudsWebConfig(
         mode: mode ?? this.mode,
@@ -318,6 +326,7 @@ class QudsWebConfig {
             vmMaxCollectionLength ?? this.vmMaxCollectionLength,
         vmMaxStringLength: vmMaxStringLength ?? this.vmMaxStringLength,
         vmMaxCallDepth: vmMaxCallDepth ?? this.vmMaxCallDepth,
+        reactivity: reactivity ?? this.reactivity,
       );
 
   /// Parses `quds_web.yaml` (if present) and layers `.env` defaults on top.
@@ -355,6 +364,7 @@ class QudsWebConfig {
     int? vmMaxCollectionLengthOverride,
     int? vmMaxStringLengthOverride,
     int? vmMaxCallDepthOverride,
+    bool? reactivityOverride,
   }) {
     final yaml =
         yamlSource != null ? _parseSimpleYaml(yamlSource) : <String, Object?>{};
@@ -605,6 +615,11 @@ class QudsWebConfig {
             ? parseInt(env!.getInternal('QUDS_VM_MAX_CALL_DEPTH'), 128)
             : parseInt(yaml['vm_max_call_depth'], 128));
 
+    final reactivity = reactivityOverride ??
+        (env?.getInternal('QUDS_REACTIVITY') != null
+            ? parseBool(env!.getInternal('QUDS_REACTIVITY'), true)
+            : parseBool(yaml['reactivity'], true));
+
     return QudsWebConfig(
       mode: mode,
       host: host,
@@ -652,6 +667,7 @@ class QudsWebConfig {
           vmMaxCollectionLength <= 0 ? 50000 : vmMaxCollectionLength,
       vmMaxStringLength: vmMaxStringLength <= 0 ? 2000000 : vmMaxStringLength,
       vmMaxCallDepth: vmMaxCallDepth <= 0 ? 128 : vmMaxCallDepth,
+      reactivity: reactivity,
     );
   }
 }

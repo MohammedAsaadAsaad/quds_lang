@@ -30,6 +30,7 @@ import '../interpreter/session.dart';
 import '../interpreter/values.dart';
 import '../interpreter/workspace.dart';
 import 'env_loader.dart';
+import 'live_runtime.dart';
 import 'qhtml_transpiler.dart';
 import 'web_config.dart';
 import 'web_module.dart';
@@ -76,6 +77,7 @@ class QudsWebEngine {
     List<QudsHostModule> hostModules = const [],
     List<QudsWebPlugin> plugins = const [],
     QudsSessionStore? sessionStore,
+    QudsWebEventBus? eventBus,
     QudsExecutionPolicy? policy,
     this.modeOverride,
     this.hostOverride,
@@ -108,9 +110,11 @@ class QudsWebEngine {
     this.vmMaxCollectionLengthOverride,
     this.vmMaxStringLengthOverride,
     this.vmMaxCallDepthOverride,
+    this.reactivityOverride,
   })  : _systemEnv = Map.unmodifiable(systemEnv),
         _explicitConfig = config,
         _sessionStore = sessionStore ?? QudsSessionStore(),
+        eventBus = eventBus ?? QudsWebEventBus(),
         _explicitPolicy = policy {
     _hostModules.addAll(hostModules);
     for (final p in plugins) {
@@ -125,6 +129,7 @@ class QudsWebEngine {
   final Map<String, String> _systemEnv;
   final QudsWebConfig? _explicitConfig;
   final QudsSessionStore _sessionStore;
+  final QudsWebEventBus eventBus;
   final QudsExecutionPolicy? _explicitPolicy;
 
   final QudsWebMode? modeOverride;
@@ -158,6 +163,7 @@ class QudsWebEngine {
   final int? vmMaxCollectionLengthOverride;
   final int? vmMaxStringLengthOverride;
   final int? vmMaxCallDepthOverride;
+  final bool? reactivityOverride;
 
   final List<QudsHostModule> _hostModules = [];
   final List<QudsWebPlugin> _plugins = [];
@@ -282,6 +288,12 @@ class QudsWebEngine {
         response.setBodyText('', contentType: 'text/plain; charset=utf-8');
         return response;
       }
+    }
+
+    // Built-in lightweight client reactivity runtime (/_quds/live.js)
+    if (request.path == '/_quds/live.js' &&
+        (request.method == 'GET' || request.method == 'HEAD')) {
+      return _serveLiveRuntime(request, response);
     }
 
     // Strict HTTP protection for .env, quds_web.yaml, plugins/, native/, etc.
@@ -455,6 +467,7 @@ class QudsWebEngine {
         vmMaxCollectionLengthOverride: vmMaxCollectionLengthOverride,
         vmMaxStringLengthOverride: vmMaxStringLengthOverride,
         vmMaxCallDepthOverride: vmMaxCallDepthOverride,
+        reactivityOverride: reactivityOverride,
       );
     }
 
@@ -665,6 +678,7 @@ class QudsWebEngine {
       slotContent: slotContent,
       templateData: templateData,
       enforceEnvCapability: _config.sandbox,
+      eventBus: eventBus,
     );
     session.registerHostModule(webMod);
     for (final mod in _hostModules) {
@@ -901,6 +915,7 @@ class QudsWebEngine {
           data: data,
         ),
         enforceEnvCapability: _config.sandbox,
+        eventBus: eventBus,
       );
 
       execSession.setVariable('__web_handler', liveRoute.handler);
@@ -956,9 +971,15 @@ class QudsWebEngine {
         if (response.aborted) return true;
         throw StateError('Guard error in $guardPath: ${res.error}');
       }
-      // If guard defines `guard(req, res)` function, invoke it automatically.
-      final guardFn = session.getVariable('guard');
-      if (guardFn is QudsCallable) {
+      // Invoke `onRequest(req, res)`, `middleware(req, res)`, or `guard(req, res)` if defined.
+      String? hookName;
+      for (final candidate in const ['onRequest', 'middleware', 'guard']) {
+        if (session.getVariable(candidate) is QudsCallable) {
+          hookName = candidate;
+          break;
+        }
+      }
+      if (hookName != null) {
         final webMod = buildQudsWebModule(
           request: request,
           response: response,
@@ -968,18 +989,20 @@ class QudsWebEngine {
           sessionOutputs: outputs,
           assetResolver: _resolveVersionedAssetUrl,
           enforceEnvCapability: _config.sandbox,
+          eventBus: eventBus,
         );
         session.setVariable('__web_req', webMod.exports['req']);
         session.setVariable('__web_res', webMod.exports['res']);
         final callRes = await session.run(
-          'guard(__web_req, __web_res)',
-          file: '$guardPath::guard',
+          '$hookName(__web_req, __web_res)',
+          file: '$guardPath::$hookName',
           resetVizQuota: false,
         );
         if (!callRes.succeeded) {
           if (callRes.error is QudsWebAbortSignal) throw callRes.error!;
           if (response.aborted) return true;
-          throw StateError('Guard error in $guardPath: ${callRes.error}');
+          throw StateError(
+              'Middleware/guard error in $guardPath: ${callRes.error}');
         }
         if (callRes.value == false) {
           if (!response.hasExplicitBody) {
@@ -1077,6 +1100,7 @@ class QudsWebEngine {
             data: data,
           ),
           enforceEnvCapability: _config.sandbox,
+          eventBus: eventBus,
         );
         session.setVariable('__web_req', webMod.exports['req']);
         session.setVariable('__web_res', webMod.exports['res']);
@@ -1138,9 +1162,12 @@ class QudsWebEngine {
 
     if (response.aborted) return;
 
-    // Wrap page output in layout(s): explicit `web.layout(...)` overrides default
-    // `_layout.qhtml` chain; passing `web.layout("none")` disables layouts.
-    if (response.layoutPath == 'none' || response.layoutPath == '') {
+    // Skip outer layout wrapping when:
+    // - explicitly disabled via `web.layout("none")` / `web.layout("")`
+    // - client requested a layout-free partial fragment (`X-Quds-Fragment: 1`)
+    if (response.layoutPath == 'none' ||
+        response.layoutPath == '' ||
+        request.isFragmentOnly) {
       return;
     }
 
@@ -1202,11 +1229,15 @@ class QudsWebEngine {
         if (runRes.error is QudsWebAbortSignal) throw runRes.error!;
         throw StateError('Template error in $resolved: ${runRes.error}');
       }
-      // Propagate any headers/cache directives set inside layout
+      // Propagate any headers/cache/reactivity directives set inside layout
       parentResponse.headers.addAll(fragRes.headers);
       if (fragRes.cacheDirective != null &&
           parentResponse.cacheDirective == null) {
         parentResponse.cacheDirective = fragRes.cacheDirective;
+      }
+      if (fragRes.reactivityOverride != null &&
+          parentResponse.reactivityOverride == null) {
+        parentResponse.reactivityOverride = fragRes.reactivityOverride;
       }
       return fragRes.bodyText;
     } finally {
@@ -1225,6 +1256,31 @@ class QudsWebEngine {
       return '@framework/$clean';
     }
     return clean;
+  }
+
+  QudsWebResponse _serveLiveRuntime(
+    QudsWebRequest request,
+    QudsWebResponse response,
+  ) {
+    final bytes = Uint8List.fromList(utf8.encode(qudsLiveRuntimeJs));
+    final hash = fnv1aBytesHex(bytes);
+    final etag = 'W/"$activeCacheVersion-live-$hash"';
+    response.etag = etag;
+    response.headers['etag'] = etag;
+    response.headers['x-quds-cache-version'] = activeCacheVersion;
+    response.headers['cache-control'] = 'public, max-age=31536000, immutable';
+    if (_matchesIfNoneMatch(request, etag)) {
+      stats.notModified304++;
+      response.statusCode = 304;
+      response.binaryBody = Uint8List(0);
+      response.bodyBuffer.clear();
+      return response;
+    }
+    response.setBodyBytes(
+      request.method == 'HEAD' ? Uint8List(0) : bytes,
+      contentType: 'application/javascript; charset=utf-8',
+    );
+    return response;
   }
 
   QudsWebResponse _serveStaticAsset(
@@ -1279,6 +1335,26 @@ class QudsWebEngine {
         httpOnly: true,
         sameSite: 'Lax',
       ));
+    }
+
+    // Opt-out client reactivity injection (default: config.reactivity = true).
+    // Disabled cleanly via `reactivity: false`, `QUDS_REACTIVITY=false`,
+    // `res.reactivity(false)`, apiOnly mode, or partial/SSE/WS requests.
+    final effectiveReactivity =
+        response.reactivityOverride ?? _config.reactivity;
+    if (effectiveReactivity &&
+        _config.mode != QudsWebMode.apiOnly &&
+        response.statusCode == 200 &&
+        response.realtimeSpec == null &&
+        !request.isPartial &&
+        response.binaryBody == null &&
+        response.contentType.toLowerCase().contains('text/html')) {
+      final html = response.bodyText;
+      final injected =
+          injectQudsLiveScript(html, cacheVersion: activeCacheVersion);
+      if (injected != html) {
+        response.setBodyText(injected, contentType: response.contentType);
+      }
     }
 
     // Apply client-side versioned HTTP caching (ETag + Cache-Control + 304)

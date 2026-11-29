@@ -6,7 +6,10 @@ library quds.web;
 
 export 'src/web/env_loader.dart'
     show QudsEnvLoader, QudsEnvStore, isProtectedWebPath;
+export 'src/web/live_runtime.dart' show injectQudsLiveScript, qudsLiveRuntimeJs;
 export 'src/web/qhtml_formatter.dart' show formatQhtml;
+export 'src/web/qhtml_lsp.dart'
+    show isQhtmlFile, qhtmlCompletions, qhtmlDiagnostics, qhtmlHover;
 export 'src/web/qhtml_transpiler.dart'
     show QudsQhtmlTranspiler, QudsTranspiledTemplate;
 export 'src/web/web_config.dart'
@@ -21,7 +24,9 @@ export 'src/web/web_module.dart'
         QudsExplicitRouteDef,
         QudsWebAbortSignal,
         QudsWebRouteRegistry,
-        buildQudsWebModule;
+        buildQudsWebModule,
+        hashQudsPassword,
+        verifyQudsPassword;
 export 'src/web/web_plugin.dart' show QudsWebPlugin;
 export 'src/web/web_router.dart'
     show QudsFileMatchKind, QudsFileRouteMatch, QudsWebRouter;
@@ -31,8 +36,12 @@ export 'src/web/web_types.dart'
         QudsCacheDirective,
         QudsSessionStore,
         QudsWebCookie,
+        QudsWebEventBus,
         QudsWebFileEntry,
         QudsWebFileSource,
+        QudsWebRealtimeEvent,
+        QudsWebRealtimeKind,
+        QudsWebRealtimeSpec,
         QudsWebRequest,
         QudsWebResponse,
         QudsWebSessionData,

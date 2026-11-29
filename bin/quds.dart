@@ -4506,6 +4506,7 @@ Future<void> _webServe(List<String> args) async {
   String? tlsKey;
   int? maxConcurrent;
   int? maxMemoryMb;
+  bool? reactivity;
   var foreground = false;
   var isWorker = false;
   final forwardedArgs = <String>[];
@@ -4520,7 +4521,7 @@ Future<void> _webServe(List<String> args) async {
         '[--cache-version v1] [--cors *] [--gzip|--no-gzip] '
         '[--security-headers] [--rate-limit <rpm>] [--max-body-mb <mb>] '
         '[--timeout-ms <ms>] [--trust-proxy] [--tls-cert <pem> --tls-key <pem>] '
-        '[--fg|--foreground] [--sandbox] [--prod]',
+        '[--reactivity|--no-reactivity] [--fg|--foreground] [--sandbox] [--prod]',
       );
       stdout.writeln(
         'All settings also support .env / .env.local (QUDS_WORKERS, '
@@ -4575,6 +4576,12 @@ Future<void> _webServe(List<String> args) async {
     } else if (a == '--no-gzip') {
       gzip = false;
       forwardedArgs.add('--no-gzip');
+    } else if (a == '--reactivity') {
+      reactivity = true;
+      forwardedArgs.add('--reactivity');
+    } else if (a == '--no-reactivity') {
+      reactivity = false;
+      forwardedArgs.add('--no-reactivity');
     } else if (a == '--security-headers') {
       securityHeaders = true;
       forwardedArgs.add('--security-headers');
@@ -4649,6 +4656,7 @@ Future<void> _webServe(List<String> args) async {
       tlsKeyPath: tlsKey,
       maxConcurrentRequests: maxConcurrent,
       maxMemoryMb: maxMemoryMb,
+      reactivity: reactivity,
     );
     final rec = status.record;
     final memLimitStr = status.maxMemoryMb > 0
@@ -4736,6 +4744,7 @@ Future<void> _webServe(List<String> args) async {
       tlsKeyPath: tlsKey,
       maxConcurrentRequests: maxConcurrent,
       maxMemoryMb: maxMemoryMb,
+      reactivity: reactivity,
       logRequests: true,
       logFile: logFile,
     );

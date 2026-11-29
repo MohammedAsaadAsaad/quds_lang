@@ -418,6 +418,7 @@ class QudsHttpServer {
     int? vmMaxCollectionLength,
     int? vmMaxStringLength,
     int? vmMaxCallDepth,
+    bool? reactivity,
     List<QudsHostModule> hostModules = const [],
     List<QudsWebPlugin> plugins = const [],
     this.logRequests = false,
@@ -496,6 +497,7 @@ class QudsHttpServer {
           vmMaxCollectionLengthOverride: vmMaxCollectionLength,
           vmMaxStringLengthOverride: vmMaxStringLength,
           vmMaxCallDepthOverride: vmMaxCallDepth,
+          reactivityOverride: reactivity,
         ) {
     // Automatically load any declarative native FFI libraries from quds_web.yaml
     if (engine.config.nativeLibraries.isNotEmpty) {
@@ -516,6 +518,9 @@ class QudsHttpServer {
   final QudsWebEngine engine;
   final bool logRequests;
   final String? logFile;
+
+  /// Live real-time pub/sub hub backing SSE streams and WebSocket rooms.
+  QudsWebEventBus get eventBus => engine.eventBus;
 
   final bool _hasCustomInMemoryExtensions;
   final QudsWebMode? _modeOverride;
@@ -959,7 +964,8 @@ class QudsHttpServer {
       _siblingWorkers.clear();
     }
 
-    // 2. Stop accepting new connections on this isolate.
+    // 2. Stop accepting new connections and close active real-time streams.
+    await engine.eventBus.closeAll();
     final srv = _server;
     _server = null;
     if (srv != null) {
@@ -1251,6 +1257,47 @@ class QudsHttpServer {
 
       if (webRes.statusCode >= 500) _serverErrors5xx++;
 
+      // Real-time SSE or WebSocket upgrade requested by route handler.
+      final rt = webRes.realtimeSpec;
+      if (rt != null) {
+        if (rt.kind == QudsWebRealtimeKind.sse) {
+          await _serveSse(ioReq, webRes, rt, requestId);
+        } else {
+          await _serveWebSocket(ioReq, webRes, rt, requestId);
+        }
+        return;
+      }
+
+      // Chunked Streaming SSR (`res.writeChunk(...)` / `res.flush()`).
+      if (webRes.isStreaming &&
+          webRes.statusCode != 304 &&
+          webRes.statusCode != 204 &&
+          ioReq.method.toUpperCase() != 'HEAD') {
+        ioReq.response.bufferOutput = false;
+        ioReq.response.statusCode = webRes.statusCode;
+        ioReq.response.headers.set('x-request-id', requestId);
+        ioReq.response.headers.set(
+          HttpHeaders.contentTypeHeader,
+          webRes.contentType,
+        );
+        _applySecurityHeaders(ioReq.response);
+        for (final entry in webRes.headers.entries) {
+          ioReq.response.headers.set(entry.key, entry.value);
+        }
+        for (final cookie in webRes.setCookies) {
+          ioReq.response.headers
+              .add(HttpHeaders.setCookieHeader, cookie.toSetCookieHeader());
+        }
+        for (final chunk in webRes.streamedChunks) {
+          final bytes = utf8.encode(chunk);
+          ioReq.response.add(bytes);
+          _bytesSent += bytes.length;
+          await ioReq.response.flush();
+        }
+        await ioReq.response.close();
+        return;
+      }
+
       ioReq.response.bufferOutput = true;
       ioReq.response.statusCode = webRes.statusCode;
       ioReq.response.headers.set('x-request-id', requestId);
@@ -1358,6 +1405,135 @@ class QudsHttpServer {
       } catch (_) {}
     } finally {
       _activeConnections--;
+    }
+  }
+
+  Future<void> _serveSse(
+    HttpRequest ioReq,
+    QudsWebResponse webRes,
+    QudsWebRealtimeSpec spec,
+    String requestId,
+  ) async {
+    final res = ioReq.response;
+    res.bufferOutput = false;
+    res.statusCode = 200;
+    res.headers.set('x-request-id', requestId);
+    res.headers.set(
+      HttpHeaders.contentTypeHeader,
+      'text/event-stream; charset=utf-8',
+    );
+    res.headers.set('cache-control', 'no-cache, no-transform');
+    res.headers.set('connection', 'keep-alive');
+    res.headers.set('x-accel-buffering', 'no');
+    for (final entry in webRes.headers.entries) {
+      res.headers.set(entry.key, entry.value);
+    }
+    for (final cookie in webRes.setCookies) {
+      res.headers.add(HttpHeaders.setCookieHeader, cookie.toSetCookieHeader());
+    }
+
+    if (spec.initialData != null || spec.initialEvent != null) {
+      final initFrame = QudsWebRealtimeEvent(
+        channel: spec.channel,
+        event: spec.initialEvent ?? 'message',
+        data: spec.initialData ?? '',
+        id: 0,
+      ).toSseFrame();
+      res.add(utf8.encode(initFrame));
+      await res.flush();
+    }
+
+    final closed = Completer<void>();
+    Timer? heartbeat;
+    late final StreamSubscription<QudsWebRealtimeEvent> sub;
+
+    Future<void> cleanup() async {
+      heartbeat?.cancel();
+      heartbeat = null;
+      await sub.cancel();
+      if (!closed.isCompleted) closed.complete();
+    }
+
+    sub = engine.eventBus.subscribe(spec.channel).listen(
+      (ev) async {
+        try {
+          res.add(utf8.encode(ev.toSseFrame()));
+          await res.flush();
+        } catch (_) {
+          unawaited(cleanup());
+        }
+      },
+      onDone: () => unawaited(cleanup()),
+      onError: (_) => unawaited(cleanup()),
+    );
+
+    heartbeat = Timer.periodic(
+      Duration(seconds: spec.heartbeatSeconds),
+      (_) async {
+        try {
+          res.add(utf8.encode(': keepalive\n\n'));
+          await res.flush();
+        } catch (_) {
+          unawaited(cleanup());
+        }
+      },
+    );
+
+    unawaited(res.done.whenComplete(() => cleanup()));
+    await closed.future;
+    try {
+      await res.close();
+    } catch (_) {}
+  }
+
+  Future<void> _serveWebSocket(
+    HttpRequest ioReq,
+    QudsWebResponse webRes,
+    QudsWebRealtimeSpec spec,
+    String requestId,
+  ) async {
+    if (!WebSocketTransformer.isUpgradeRequest(ioReq)) {
+      final res = ioReq.response;
+      res.statusCode = 426;
+      res.headers.set('x-request-id', requestId);
+      res.headers.set('upgrade', 'websocket');
+      res.headers.contentType = ContentType.json;
+      res.write(jsonEncode({
+        'error': 'WebSocket upgrade required.',
+        'status': 426,
+        'channel': spec.channel,
+      }));
+      await res.close();
+      return;
+    }
+
+    final ws = await WebSocketTransformer.upgrade(ioReq);
+    late final StreamSubscription<QudsWebRealtimeEvent> busSub;
+    busSub = engine.eventBus.subscribe(spec.channel).listen(
+      (ev) {
+        if (ws.readyState == WebSocket.open) {
+          ws.add(jsonEncode({
+            'id': ev.id,
+            'channel': ev.channel,
+            'event': ev.event,
+            'data': ev.data,
+          }));
+        }
+      },
+      onDone: () {
+        if (ws.readyState == WebSocket.open) ws.close();
+      },
+    );
+
+    try {
+      await for (final incoming in ws) {
+        engine.eventBus.publish(spec.channel, 'ws_message', incoming);
+      }
+    } finally {
+      await busSub.cancel();
+      try {
+        await ws.close();
+      } catch (_) {}
     }
   }
 

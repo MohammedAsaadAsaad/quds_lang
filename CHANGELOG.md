@@ -2,6 +2,12 @@
 
 All notable changes to the Quds compiler, SDK, and CLI are documented here.
 
+## 0.1.0-alpha.8
+
+Instant `.qhtml` editor save performance and embedded Quds-in-HTML portal showcase:
+- **Instant `.qhtml` Format-on-Save (`quds-lang.quds` 0.1.3)**: Switched `.qhtml` formatting in `editors/vscode/extension.js` from spawning a new Dart CLI process per save to using the in-memory `quds lsp` server (`textDocument/formatting`) with non-blocking cold-start and `800ms` on-save timeout guards.
+- **Embedded Quds-in-HTML Showcase (`example/quds_med_portal`)**: Added `/embedded` (`app/embedded.qhtml`) and live inline diagnostics in `app/settings.qhtml` demonstrating `<?quds ... ?>`, `echo`, `esc`, `<?= ... ?>` (XSS-safe shorthand), and `<?!= ... ?>` (trusted raw HTML) with end-to-end HTTP tests.
+
 ## 0.1.0-alpha.7
 
 Quds Web port-conflict handling, automatic same-project restart, and clean Windows CLI error exits:

@@ -504,7 +504,7 @@ tabItem(routeId: String, title: String, iconName: String, badgeText: String) -> 
 rowBtn(btnId: String, title: String, color: String, primaryFlag: bool) -> Map:
     return map:
         "id": btnId
-        "text": title
+        "label": title
         "color": color
         "primary": primaryFlag
 
@@ -634,7 +634,7 @@ else if route == "case_detail":
         kit.statItem("الأكسجة", chosen["spo2"].toString() + "%", "#38BDF8"),
         kit.statItem("الضغط", chosen["bp"].toString() + " mmHg", "#F59E0B")
     ])
-    app.button(id: "btn_go_triage", text: "فتح حاسبة الإنذار المبكر NEWS2", navTo: "triage", primary: true, color: "#F43F5E")
+    app.button(id: "btn_go_triage", label: "فتح حاسبة الإنذار المبكر NEWS2", navTo: "triage", primary: true, color: "#F43F5E")
 else if route == "triage":
     app.hero(title: "حاسبة الإنذار المبكر NEWS2", subtitle: "تقييم فوري لدرجة الخطورة السريرية", badge: "Score " + news2.toString())
     app.alert(triageText, tone: triageTone)
@@ -661,7 +661,7 @@ else:
         title: "غرفة عمليات الطوارئ (ER Command)",
         subtitle: "نظام فرز وإدارة الحالات الحرجة يعمل 100% بمفسّر قُدس",
         badge: "LIVE ER",
-        imagePath: "assets/er_badge.bmp"
+        imageAsset: "assets/er_badge.bmp"
     )
     if codeBlue:
         app.alert("🚨 إنذار CODE BLUE نشط — توجه فريق الإنعاش للسرير رقم 1!", tone: "error")
@@ -670,8 +670,8 @@ else:
         kit.statItem("الأسرة المتاحة", "5", "#10B981"),
         kit.statItem("NEWS2 الحالي", news2.toString(), "#F59E0B")
     ])
-    app.button(id: "btn_open_patients", text: "عرض قائمة المرضى والفرز", navTo: "patients", primary: true, color: "#38BDF8")
-    app.button(id: "btn_code_blue", text: "تفعيل / إيقاف إنذار CODE BLUE 🚨", primary: false, color: "#F43F5E")
+    app.button(id: "btn_open_patients", label: "عرض قائمة المرضى والفرز", navTo: "patients", primary: true, color: "#38BDF8")
+    app.button(id: "btn_code_blue", label: "تفعيل / إيقاف إنذار CODE BLUE 🚨", primary: false, color: "#F43F5E")
 
 app.render()
 ''',

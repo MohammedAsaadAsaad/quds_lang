@@ -2061,7 +2061,8 @@ QudsHostModule buildQudsVizModule({
             if (n['actionLabel'] != null) 'actionLabel': '${n['actionLabel']}',
             if (n['navTo'] != null) 'navTo': '${n['navTo']}',
             if (n['navParam'] != null) 'navParam': '${n['navParam']}',
-            if (n['imageAsset'] != null) 'imageAsset': '${n['imageAsset']}',
+            if (n['imageAsset'] != null || n['imagePath'] != null)
+              'imageAsset': '${n['imageAsset'] ?? n['imagePath']}',
           });
           return appObj;
         }),
@@ -2089,8 +2090,10 @@ QudsHostModule buildQudsVizModule({
             if (n['subtitle'] != null) 'subtitle': '${n['subtitle']}',
             if (n['trailing'] != null) 'trailing': '${n['trailing']}',
             if (n['badge'] != null) 'badge': '${n['badge']}',
+            if (n['icon'] != null) 'icon': '${n['icon']}',
             'color': (n['color'] as String?) ?? accent,
-            if (n['imageAsset'] != null) 'imageAsset': '${n['imageAsset']}',
+            if (n['imageAsset'] != null || n['imagePath'] != null)
+              'imageAsset': '${n['imageAsset'] ?? n['imagePath']}',
             if (n['actionId'] != null) 'actionId': '${n['actionId']}',
             if (n['actionLabel'] != null) 'actionLabel': '${n['actionLabel']}',
             if (n['navTo'] != null) 'navTo': '${n['navTo']}',
@@ -2099,11 +2102,19 @@ QudsHostModule buildQudsVizModule({
           return appObj;
         }),
         'button': QudsNativeFunction('app.button', (p, n, c) {
+          final resolvedLabel = p.length > 1
+              ? '${p[1]}'
+              : ((n['label'] ?? n['text'] ?? n['title'])?.toString() ?? '');
+          final explicitStyle = n['style'] as String?;
+          final primaryFlag = n['primary'] as bool?;
+          final resolvedStyle =
+              explicitStyle ?? (primaryFlag == false ? 'tonal' : 'primary');
           blocks.add({
             'type': 'button',
             'id': p.isNotEmpty ? '${p[0]}' : (n['id']?.toString() ?? ''),
-            'label': p.length > 1 ? '${p[1]}' : (n['label']?.toString() ?? ''),
-            'style': (n['style'] as String?) ?? 'primary',
+            'label': resolvedLabel,
+            'style': resolvedStyle,
+            if (n['color'] != null) 'color': '${n['color']}',
             if (n['icon'] != null) 'icon': '${n['icon']}',
             if (n['navTo'] != null) 'navTo': '${n['navTo']}',
             if (n['navParam'] != null) 'navParam': '${n['navParam']}',
@@ -2113,7 +2124,18 @@ QudsHostModule buildQudsVizModule({
         'rowButtons': QudsNativeFunction('app.rowButtons', (p, n, c) {
           final items = <Map<String, Object?>>[
             if (p.isNotEmpty && p[0] is Iterable)
-              for (final item in (p[0] as Iterable)) normalizeMap(item),
+              for (final item in (p[0] as Iterable))
+                () {
+                  final m = normalizeMap(item);
+                  final lbl = m['label'] ?? m['text'] ?? m['title'];
+                  if (lbl != null && m['label'] == null) {
+                    m['label'] = '$lbl';
+                  }
+                  if (m['style'] == null && m['primary'] is bool) {
+                    m['style'] = (m['primary'] as bool) ? 'primary' : 'tonal';
+                  }
+                  return m;
+                }(),
           ];
           blocks.add({'type': 'rowButtons', 'items': items});
           return appObj;

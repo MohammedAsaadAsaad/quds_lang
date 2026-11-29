@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/interpreter.dart';
+import 'package:quds_studio/app_screen_renderer.dart';
 import 'package:quds_studio/main.dart';
 import 'package:quds_studio/presets.dart';
 import 'package:quds_studio/project_templates.dart';
@@ -1460,5 +1461,151 @@ MANDEL_ITER = 20
     expect(rTriage.lastAppScreen?.route, 'triage');
     expect(rTriage.outputs.whereType<QudsAudioOutput>(), isNotEmpty);
     await sEr.dispose();
+  });
+
+  testWidgets(
+      'Multi-screen app buttons render human labels (never empty or raw btn_* IDs) on ER Triage & Super-App routes',
+      (tester) async {
+    void assertAllButtonsHaveReadableLabels(
+        QudsAppOutput screen, String contextLabel) {
+      for (final block in screen.blocks) {
+        if (block['type'] == 'button') {
+          final id = '${block['id'] ?? ''}';
+          final lbl = '${block['label'] ?? ''}'.trim();
+          expect(lbl, isNotEmpty,
+              reason: '$contextLabel button "$id" has empty label');
+          expect(lbl, isNot(equals(id)),
+              reason: '$contextLabel button "$id" fell back to raw id');
+        } else if (block['type'] == 'rowButtons') {
+          final items = (block['items'] as List? ?? const []).whereType<Map>();
+          for (final it in items) {
+            final id = '${it['id'] ?? ''}';
+            final lbl = '${it['label'] ?? ''}'.trim();
+            expect(lbl, isNotEmpty,
+                reason: '$contextLabel rowButton "$id" has empty label');
+            expect(lbl, isNot(equals(id)),
+                reason: '$contextLabel rowButton "$id" fell back to raw id');
+          }
+        }
+      }
+    }
+
+    // 1. Verify ER Triage dashboard + triage routes render exact Arabic labels
+    final erWs = buildEmergencyTriageAppProject();
+    final sEr = QudsSession(policy: QudsExecutionPolicy.scientific());
+    sEr.attachWorkspace(erWs);
+    final rDash = await sEr.runProject();
+    expect(rDash.succeeded, isTrue);
+    final dashScreen = rDash.lastAppScreen!;
+    assertAllButtonsHaveReadableLabels(dashScreen, 'ER dashboard');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: Scaffold(
+          body: QudsMultiScreenAppView(
+            screen: dashScreen,
+            isDark: true,
+            isArabic: true,
+            workspace: erWs,
+            onEvent: (
+                {required id,
+                required action,
+                value,
+                navTo,
+                navParam,
+                isBack = false,
+                isTab = false}) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('عرض قائمة المرضى والفرز'), findsOneWidget);
+    expect(find.text('تفعيل / إيقاف إنذار CODE BLUE 🚨'), findsOneWidget);
+
+    final rTriage = await sEr.updateInteractiveInputs({
+      '__quds_ui_event': {
+        'id': 'tab_triage',
+        'action': 'tab',
+        'seq': 1,
+        'navTo': 'triage',
+        'isTab': true,
+      },
+    });
+    expect(rTriage.succeeded, isTrue);
+    final triageScreen = rTriage.lastAppScreen!;
+    assertAllButtonsHaveReadableLabels(triageScreen, 'ER triage');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: Scaffold(
+          body: QudsMultiScreenAppView(
+            screen: triageScreen,
+            isDark: true,
+            isArabic: true,
+            workspace: erWs,
+            onEvent: (
+                {required id,
+                required action,
+                value,
+                navTo,
+                navParam,
+                isBack = false,
+                isTab = false}) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('النبض +10'), findsOneWidget);
+    expect(find.text('النبض -10'), findsOneWidget);
+    expect(find.text('SpO2 +3%'), findsOneWidget);
+    expect(find.text('SpO2 -3%'), findsOneWidget);
+    expect(find.text('btn_hr_up'), findsNothing);
+    expect(find.text('btn_hr_dn'), findsNothing);
+    expect(find.text('btn_o2_up'), findsNothing);
+    expect(find.text('btn_o2_dn'), findsNothing);
+    await sEr.dispose();
+
+    // 2. Verify Super-App CodePush routes have readable button labels
+    final sHub = QudsSession(policy: QudsExecutionPolicy.scientific());
+    sHub.attachWorkspace(buildSuperAppCodePushHubProject());
+    final rHub = await sHub.runProject();
+    expect(rHub.succeeded, isTrue);
+    for (final route in ['offers', 'codepush']) {
+      final r = await sHub.updateInteractiveInputs({
+        '__quds_ui_event': {
+          'id': 'tab_$route',
+          'action': 'tab',
+          'seq': route == 'offers' ? 1 : 2,
+          'navTo': route,
+          'isTab': true,
+        },
+      });
+      expect(r.succeeded, isTrue);
+      assertAllButtonsHaveReadableLabels(r.lastAppScreen!, 'SuperApp $route');
+    }
+    await sHub.dispose();
+
+    // 3. Verify viz.app backward-compatible aliases (`text:`, `primary:`, `imagePath:`)
+    final sAlias = QudsSession(policy: QudsExecutionPolicy.scientific());
+    final rAlias = await sAlias.run(r'''
+use quds:viz as viz
+app = viz.app(title: "Alias Test", route: "home")
+app.button(id: "btn_a", text: "زر نصي", primary: false, color: "#10B981")
+rowItem = map:
+    "id": "btn_r1"
+    "text": "زر صف"
+    "primary": true
+app.rowButtons([rowItem])
+app.render()
+''');
+    expect(rAlias.succeeded, isTrue, reason: '${rAlias.error}');
+    assertAllButtonsHaveReadableLabels(rAlias.lastAppScreen!, 'Alias test');
+    expect(rAlias.lastAppScreen!.blocks[0]['style'], 'tonal');
+    expect(rAlias.lastAppScreen!.blocks[0]['color'], '#10B981');
+    await sAlias.dispose();
   });
 }

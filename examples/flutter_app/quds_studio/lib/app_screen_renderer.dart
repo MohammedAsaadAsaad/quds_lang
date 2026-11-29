@@ -62,6 +62,13 @@ class QudsMultiScreenAppView extends StatelessWidget {
         'receipt' || 'orders' => Icons.receipt_long_rounded,
         'settings' => Icons.settings_rounded,
         'doctor' || 'medical' => Icons.medical_services_rounded,
+        'people' || 'patients' || 'users' => Icons.groups_rounded,
+        'book' || 'protocols' || 'guide' => Icons.menu_book_rounded,
+        'shield' || 'security' => Icons.verified_user_rounded,
+        'rocket' || 'codepush' || 'deploy' => Icons.rocket_launch_rounded,
+        'lab' || 'science' => Icons.biotech_rounded,
+        'pill' || 'pharma' => Icons.medication_rounded,
+        'alert' || 'emergency' => Icons.emergency_rounded,
         'calendar' || 'booking' => Icons.calendar_month_rounded,
         'heart' || 'vitals' => Icons.monitor_heart_rounded,
         'dashboard' => Icons.dashboard_rounded,
@@ -238,13 +245,17 @@ class QudsMultiScreenAppView extends StatelessWidget {
     Color accent, {
     required bool selected,
   }) {
-    final count = badgeVal is num ? badgeVal.toInt() : 0;
+    final badgeText = switch (badgeVal) {
+      num n when n > 0 => '${n.toInt()}',
+      String s when s.trim().isNotEmpty && s.trim() != '0' => s.trim(),
+      _ => '',
+    };
     final iconWidget = Icon(icon, color: selected ? accent : null, size: 22);
-    if (count <= 0) return iconWidget;
+    if (badgeText.isEmpty) return iconWidget;
     return Badge(
       backgroundColor: const Color(0xFFEF4444),
       label: Text(
-        '$count',
+        badgeText,
         style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
       ),
       child: iconWidget,
@@ -583,7 +594,14 @@ class QudsMultiScreenAppView extends StatelessWidget {
 
       case 'button':
         final btnId = '${b['id'] ?? ''}';
-        final style = '${b['style'] ?? 'primary'}';
+        final rawStyle = b['style']?.toString();
+        final style = (rawStyle != null && rawStyle.isNotEmpty)
+            ? rawStyle
+            : (b['primary'] == false ? 'tonal' : 'primary');
+        final btnColor = _parseHex(b['color']?.toString(), accent);
+        final rawLabel = (b['label'] ?? b['text'] ?? b['title'])?.toString();
+        final labelText =
+            (rawLabel != null && rawLabel.trim().isNotEmpty) ? rawLabel : btnId;
         void onPressed() => onEvent(
               id: btnId,
               action: 'tap',
@@ -591,12 +609,17 @@ class QudsMultiScreenAppView extends StatelessWidget {
               navParam: b['navParam']?.toString(),
             );
         final label = Text(
-          '${b['label'] ?? btnId}',
+          labelText,
           style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
         );
         if (style == 'outline') {
           return OutlinedButton(
             key: Key('app_btn_$btnId'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: btnColor,
+              side: BorderSide(color: btnColor.withValues(alpha: 0.7)),
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+            ),
             onPressed: onPressed,
             child: label,
           );
@@ -604,6 +627,11 @@ class QudsMultiScreenAppView extends StatelessWidget {
         if (style == 'tonal') {
           return FilledButton.tonal(
             key: Key('app_btn_$btnId'),
+            style: FilledButton.styleFrom(
+              backgroundColor: btnColor.withValues(alpha: isDark ? 0.22 : 0.14),
+              foregroundColor: isDark ? Colors.white : btnColor,
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+            ),
             onPressed: onPressed,
             child: label,
           );
@@ -612,9 +640,9 @@ class QudsMultiScreenAppView extends StatelessWidget {
           key: Key('app_btn_$btnId'),
           style: FilledButton.styleFrom(
             backgroundColor:
-                style == 'danger' ? const Color(0xFFEF4444) : accent,
+                style == 'danger' ? const Color(0xFFEF4444) : btnColor,
             foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 12),
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
           ),
           onPressed: onPressed,
           child: label,
@@ -627,31 +655,51 @@ class QudsMultiScreenAppView extends StatelessWidget {
             .toList();
         return Wrap(
           spacing: 8,
-          runSpacing: 6,
+          runSpacing: 8,
           children: [
             for (final it in items)
-              FilledButton.tonal(
-                key: Key('app_btn_${it['id']}'),
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  backgroundColor: it['style'] == 'danger'
-                      ? const Color(0xFFEF4444).withValues(alpha: 0.18)
-                      : (it['style'] == 'primary'
-                          ? accent.withValues(alpha: 0.22)
-                          : null),
-                ),
-                onPressed: () => onEvent(
-                  id: '${it['id'] ?? ''}',
-                  action: 'tap',
-                  navTo: it['navTo']?.toString(),
-                  navParam: it['navParam']?.toString(),
-                ),
-                child: Text(
-                  '${it['label'] ?? it['id']}',
-                  style: const TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w700),
-                ),
-              ),
+              () {
+                final itId = '${it['id'] ?? ''}';
+                final rawLbl =
+                    (it['label'] ?? it['text'] ?? it['title'])?.toString();
+                final itLabel = (rawLbl != null && rawLbl.trim().isNotEmpty)
+                    ? rawLbl
+                    : itId;
+                final itColor = _parseHex(it['color']?.toString(), accent);
+                final isDanger = it['style'] == 'danger';
+                final isPrimary =
+                    it['style'] == 'primary' || it['primary'] == true;
+                final bgCol = isDanger
+                    ? const Color(0xFFEF4444).withValues(alpha: 0.20)
+                    : isPrimary
+                        ? itColor.withValues(alpha: isDark ? 0.28 : 0.18)
+                        : itColor.withValues(alpha: isDark ? 0.14 : 0.10);
+                return FilledButton.tonal(
+                  key: Key('app_btn_$itId'),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    backgroundColor: bgCol,
+                    foregroundColor: isDark ? Colors.white : itColor,
+                    side: BorderSide(
+                      color: (isDanger ? const Color(0xFFEF4444) : itColor)
+                          .withValues(alpha: isPrimary ? 0.55 : 0.30),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                  ),
+                  onPressed: () => onEvent(
+                    id: itId,
+                    action: 'tap',
+                    navTo: it['navTo']?.toString(),
+                    navParam: it['navParam']?.toString(),
+                  ),
+                  child: Text(
+                    itLabel,
+                    style: const TextStyle(
+                        fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                );
+              }(),
           ],
         );
 

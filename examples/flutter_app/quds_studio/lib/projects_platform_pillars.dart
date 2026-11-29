@@ -43,7 +43,7 @@ tabItem(routeId: String, title: String, iconName: String, badgeText: String) -> 
 rowBtn(btnId: String, title: String, color: String, primaryFlag: bool) -> Map:
     return map:
         "id": btnId
-        "text": title
+        "label": title
         "color": color
         "primary": primaryFlag
 ''',
@@ -73,8 +73,8 @@ renderOffers(app: Object, cfg: Map, appliedCoupon: bool) -> bool:
     )
     if appliedCoupon:
         app.alert("تم تفعيل الخصم الفوري على السلة بنجاح!", tone: "success")
-    app.button(id: "btn_claim_offer", text: "تفعيل العرض الفوري", primary: true, color: "#10B981")
-    app.button(id: "btn_go_codepush", text: "فتح لوحة تحديث CodePush ⚡", navTo: "codepush", primary: false)
+    app.button(id: "btn_claim_offer", label: "تفعيل العرض الفوري", primary: true, color: "#10B981")
+    app.button(id: "btn_go_codepush", label: "فتح لوحة تحديث CodePush ⚡", navTo: "codepush", primary: false)
     return true
 ''',
       'main.quds': r'''
@@ -150,8 +150,8 @@ else if route == "codepush":
         ui.rowBtn("btn_push_v2", "نشر v2.0 ⚡", "#10B981", true),
         ui.rowBtn("btn_rollback_v1", "تراجع v1.0", "#38BDF8", false)
     ])
-    app.button(id: "btn_sim_broken", text: "اختبار رفض حزمة تالفة (Rollback تلقائي)", color: "#F43F5E", primary: false)
-    app.button(id: "btn_preview_offers", text: "معاينة تطبيق العروض الآن", navTo: "offers", primary: true)
+    app.button(id: "btn_sim_broken", label: "اختبار رفض حزمة تالفة (Rollback تلقائي)", color: "#F43F5E", primary: false)
+    app.button(id: "btn_preview_offers", label: "معاينة تطبيق العروض الآن", navTo: "offers", primary: true)
 else if route == "security":
     app.hero(
         title: "عزل الصلاحيات والتحقق من السلامة",

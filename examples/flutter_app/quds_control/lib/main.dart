@@ -1,14 +1,5 @@
-/// Quds Control — Hardened Multi-Node Flutter Desktop & Mobile Control Plane
-/// Client for `quds web panel` (`qweb panel`).
-///
-/// Features:
-/// - Multi-Node switcher (Production VPS / Staging / Localhost)
-/// - Zero-password QR/Ed25519 device pairing + optional SHA-256 TLS pinning
-/// - Real-time SSE telemetry sparklines (RAM MB, RPS, Cache Hit %, 429/503)
-/// - Server lifecycle actions (Start, Stop, Restart, Bump Cache, Deploy, Templates)
-/// - Live `.env` Hot-Swap editor with write-only secret masking
-/// - Live SSE color-coded log console
-/// - Paired devices & Append-Only Audit Log security center
+/// Quds Control v2.0 — Flagship Multi-Node Flutter Mobile & Desktop Control
+/// Plane for `quds web panel` (`qweb panel`) + Real On-Device Quds Servers.
 library;
 
 import 'dart:async';
@@ -21,14 +12,19 @@ import 'models/panel_node.dart';
 import 'services/local_embedded_node.dart';
 import 'services/node_vault.dart';
 import 'services/panel_api_client.dart';
+import 'theme/quds_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.light,
+    systemNavigationBarColor: QudsColors.sidebar,
+    systemNavigationBarIconBrightness: Brightness.light,
+  ));
   runApp(QudsControlApp());
 }
 
-/// Root widget for Quds Control. Accepts injectable [vault], [apiClient], and
-/// [localNode] for deterministic testing.
 class QudsControlApp extends StatefulWidget {
   QudsControlApp({
     super.key,
@@ -52,38 +48,10 @@ class _QudsControlAppState extends State<QudsControlApp> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF10B981),
-      brightness: Brightness.dark,
-      surface: const Color(0xFF0E1525),
-    );
     return MaterialApp(
       title: 'Quds Control',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        colorScheme: colorScheme,
-        scaffoldBackgroundColor: const Color(0xFF090E19),
-        cardTheme: CardThemeData(
-          color: const Color(0xFF121A2B),
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(color: Colors.blueGrey.withValues(alpha: 0.22)),
-          ),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: const Color(0xFF0B1120),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide:
-                BorderSide(color: Colors.blueGrey.withValues(alpha: 0.3)),
-          ),
-          isDense: true,
-        ),
-      ),
+      theme: buildQudsControlTheme(),
       builder: (context, child) => Directionality(
         textDirection: _isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: child ?? const SizedBox.shrink(),
@@ -131,23 +99,21 @@ class _QudsControlHomeState extends State<QudsControlHome> {
   bool _sseConnected = false;
   String? _errorBanner;
   String? _localNodeId;
+  double? _lastBurstAvgMs;
 
   QudsNodeOverview _overview = const QudsNodeOverview();
   List<QudsManagedServer> _servers = const [];
   List<String> _allowedRoots = const [];
 
-  // Live .env tab state
   String? _envTarget;
   List<QudsEnvEntry> _envEntries = [];
   bool _envLoading = false;
 
-  // Live Logs tab state
   String? _logTarget;
   final List<String> _logLines = [];
   String _logFilter = '';
   bool _logsPaused = false;
 
-  // Security & Audit tab state
   List<Map<String, Object?>> _devices = const [];
   List<Map<String, Object?>> _auditEntries = const [];
 
@@ -155,6 +121,9 @@ class _QudsControlHomeState extends State<QudsControlHome> {
   StreamSubscription<String>? _logSub;
 
   String t(String ar, String en) => widget.isArabic ? ar : en;
+
+  bool get _isSelectedLocal =>
+      widget.localNode.isRunning && _selectedNode?.id == _localNodeId;
 
   @override
   void initState() {
@@ -168,67 +137,6 @@ class _QudsControlHomeState extends State<QudsControlHome> {
     _logSub?.cancel();
     unawaited(widget.localNode.stop());
     super.dispose();
-  }
-
-  Future<void> _startRealLocalNode() async {
-    if (_startingLocalNode) return;
-    setState(() {
-      _startingLocalNode = true;
-      _errorBanner = null;
-    });
-    try {
-      final paired = await widget.localNode.startAndPair(widget.apiClient);
-      if (!mounted) return;
-      final filtered = _nodes.where((n) => n.id != _localNodeId).toList();
-      final updated = [paired, ...filtered];
-      setState(() {
-        _localNodeId = paired.id;
-        _nodes = updated;
-        _startingLocalNode = false;
-      });
-      await _selectNode(paired);
-      _snack(t(
-        'تم تشغيل سيرفر قدس حقيقي على جهازك (${paired.baseUrl}) وربطه بـ Ed25519!',
-        'Real on-device Quds Panel started at ${paired.baseUrl} (Ed25519 paired)!',
-      ));
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _startingLocalNode = false;
-        _errorBanner = e.toString();
-      });
-      _snack(e.toString(), isError: true);
-    }
-  }
-
-  Future<void> _sendRealTrafficBurst() async {
-    if (_sendingTraffic || !widget.localNode.isRunning) return;
-    final live = _servers.where((s) => s.running).toList();
-    if (live.isEmpty) {
-      _snack(t('لا يوجد سيرفر نشط حالياً', 'No running server to test'),
-          isError: true);
-      return;
-    }
-    setState(() => _sendingTraffic = true);
-    try {
-      var totalOk = 0;
-      var totalAvg = 0.0;
-      for (final s in live) {
-        final path = s.mode == 'apiOnly' ? '/status' : '/';
-        final r = await widget.localNode
-            .sendRealHttpBurst(s.port, path: path, count: 10);
-        totalOk += r.succeeded;
-        totalAvg += r.avgMs;
-      }
-      final avgMs = totalAvg / live.length;
-      await _refreshNodeData();
-      _snack(t(
-        'تم إرسال $totalOk طلب HTTP حقيقي (متوسط ${avgMs.toStringAsFixed(1)} ms/طلب)',
-        'Sent $totalOk real HTTP requests (avg ${avgMs.toStringAsFixed(1)} ms/req)',
-      ));
-    } finally {
-      if (mounted) setState(() => _sendingTraffic = false);
-    }
   }
 
   Future<void> _boot() async {
@@ -250,6 +158,67 @@ class _QudsControlHomeState extends State<QudsControlHome> {
       final ok = await widget.apiClient.checkHealth(node);
       if (!mounted) return;
       setState(() => _nodeHealth[node.id] = ok);
+    }
+  }
+
+  Future<void> _startRealLocalNode() async {
+    if (_startingLocalNode) return;
+    setState(() {
+      _startingLocalNode = true;
+      _errorBanner = null;
+    });
+    try {
+      final paired = await widget.localNode.startAndPair(widget.apiClient);
+      if (!mounted) return;
+      final filtered = _nodes.where((n) => n.id != _localNodeId).toList();
+      final updated = [paired, ...filtered];
+      setState(() {
+        _localNodeId = paired.id;
+        _nodes = updated;
+        _startingLocalNode = false;
+      });
+      await _selectNode(paired);
+      _snack(t(
+        'تم تشغيل سيرفر قدس حقيقي على جهازك (${paired.baseUrl})',
+        'Real on-device Quds Panel live at ${paired.baseUrl}',
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _startingLocalNode = false;
+        _errorBanner = e.toString();
+      });
+      _snack(e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _sendRealTrafficBurst() async {
+    if (_sendingTraffic || !widget.localNode.isRunning) return;
+    final live = _servers.where((s) => s.running).toList();
+    if (live.isEmpty) {
+      _snack(t('لا يوجد سيرفر نشط حالياً', 'No running server'), isError: true);
+      return;
+    }
+    setState(() => _sendingTraffic = true);
+    try {
+      var totalOk = 0;
+      var totalAvg = 0.0;
+      for (final s in live) {
+        final path = s.mode == 'apiOnly' ? '/status' : '/';
+        final r = await widget.localNode
+            .sendRealHttpBurst(s.port, path: path, count: 10);
+        totalOk += r.succeeded;
+        totalAvg += r.avgMs;
+      }
+      final avgMs = totalAvg / live.length;
+      if (mounted) setState(() => _lastBurstAvgMs = avgMs);
+      await _refreshNodeData();
+      _snack(t(
+        'تم إرسال $totalOk طلب HTTP حقيقي (${avgMs.toStringAsFixed(1)} ms/طلب)',
+        'Sent $totalOk real HTTP requests (${avgMs.toStringAsFixed(1)} ms/req)',
+      ));
+    } finally {
+      if (mounted) setState(() => _sendingTraffic = false);
     }
   }
 
@@ -389,21 +358,121 @@ class _QudsControlHomeState extends State<QudsControlHome> {
 
   void _snack(String msg, {bool isError = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor:
-            isError ? const Color(0xFFB91C1C) : const Color(0xFF047857),
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor:
+              isError ? const Color(0xFFBE123C) : const Color(0xFF047857),
+        ),
+      );
+  }
+
+  void _onTabChanged(int index) {
+    setState(() => _tabIndex = index);
+    if (index == 2) _loadEnvForSelected();
+    if (index == 3) _connectLogStream();
+    if (index == 4) _loadSecurityTab();
+  }
+
+  // -------------------------------------------------------------------------
+  // Sheets & Dialogs (Node Switcher, QR Pairing, Deploy Site, Templates)
+  // -------------------------------------------------------------------------
+
+  Future<void> _openNodeSwitcherSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: QudsColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: QudsColors.borderGlow,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    t('العقد والسيرفرات المربوطة', 'Paired Panel Nodes'),
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                  TextButton.icon(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      widget.onToggleLang();
+                    },
+                    icon: const Icon(Icons.language, size: 17),
+                    label: Text(widget.isArabic ? 'English' : 'العربية'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              for (final n in _nodes)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: _buildNodeTile(n, onTap: () {
+                    Navigator.of(ctx).pop();
+                    _selectNode(n);
+                  }),
+                ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  if (!widget.localNode.isRunning) ...[
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          _startRealLocalNode();
+                        },
+                        icon: const Icon(Icons.play_circle_filled, size: 18),
+                        label: Text(t('سيرفر محلي', 'Local Node')),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        _openPairDialog();
+                      },
+                      icon: const Icon(Icons.qr_code_2, size: 18),
+                      label: Text(t('ربط سيرفر بعيد', 'Pair Remote')),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 
   Future<void> _openPairDialog() async {
     final qrCtrl = TextEditingController();
-    final urlCtrl = TextEditingController(text: 'http://127.0.0.1:9090');
+    final urlCtrl = TextEditingController(text: 'https://panel.example.com');
     final codeCtrl = TextEditingController();
     final labelCtrl = TextEditingController(text: 'Production VPS');
-    final deviceCtrl = TextEditingController(text: 'Quds Control Desktop');
+    final deviceCtrl = TextEditingController(text: 'Quds Control');
     final pinCtrl = TextEditingController();
     var busy = false;
     String? dialogError;
@@ -412,11 +481,27 @@ class _QudsControlHomeState extends State<QudsControlHome> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: const Color(0xFF121A2B),
-          title: Text(t('ربط سيرفر قدس جديد (QR / Ed25519)',
-              'Pair Quds Panel Node (QR / Ed25519)')),
+          backgroundColor: QudsColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: const BorderSide(color: QudsColors.border),
+          ),
+          title: Row(
+            children: [
+              const Icon(Icons.qr_code_2, color: QudsColors.emerald),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  t('ربط سيرفر قدس جديد (QR / Ed25519)',
+                      'Pair Quds Panel Node (QR / Ed25519)'),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
           content: SizedBox(
-            width: 460,
+            width: 440,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -425,18 +510,18 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                   Text(
                     t(
                       'الصق حمولة QR من لوحة الويب أو أدخل العنوان ورمز الربط المؤقت (90 ثانية). يتم توليد مفتاح Ed25519 محلياً دون إرسال كلمة مرور.',
-                      'Paste the QR JSON payload from the web panel or enter URL + 90s one-time pairing code. An Ed25519 keypair is generated locally (zero password).',
+                      'Paste QR JSON from the web panel or enter URL + 90s pairing code. An Ed25519 keypair is generated locally.',
                     ),
-                    style:
-                        const TextStyle(fontSize: 12.5, color: Colors.white70),
+                    style: const TextStyle(
+                        fontSize: 12.5, color: QudsColors.textSecondary),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: qrCtrl,
                     maxLines: 3,
                     decoration: InputDecoration(
-                      labelText: t('حمولة QR JSON (اختياري — تعبئة تلقائية)',
-                          'QR JSON Payload (optional auto-fill)'),
+                      labelText: t('حمولة QR JSON (تعبئة تلقائية)',
+                          'QR JSON Payload (auto-fill)'),
                     ),
                     onChanged: (raw) {
                       final parsed = QudsPairingPayload.tryParse(raw);
@@ -453,16 +538,13 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                   TextField(
                     controller: urlCtrl,
                     decoration: InputDecoration(
-                      labelText: t('عنوان لوحة التحكم (URL)', 'Panel URL'),
-                    ),
+                        labelText: t('عنوان لوحة التحكم', 'Panel URL')),
                   ),
                   const SizedBox(height: 10),
                   TextField(
                     controller: codeCtrl,
                     decoration: InputDecoration(
-                      labelText:
-                          t('رمز الربط لمرة واحدة', 'One-Time Pairing Code'),
-                    ),
+                        labelText: t('رمز الربط لمرة واحدة', 'Pairing Code')),
                   ),
                   const SizedBox(height: 10),
                   Row(
@@ -471,8 +553,7 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                         child: TextField(
                           controller: labelCtrl,
                           decoration: InputDecoration(
-                            labelText: t('اسم السيرفر', 'Node Label'),
-                          ),
+                              labelText: t('اسم السيرفر', 'Node Label')),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -480,8 +561,7 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                         child: TextField(
                           controller: deviceCtrl,
                           decoration: InputDecoration(
-                            labelText: t('اسم هذا الجهاز', 'Device Name'),
-                          ),
+                              labelText: t('اسم الجهاز', 'Device Name')),
                         ),
                       ),
                     ],
@@ -491,16 +571,14 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                     controller: pinCtrl,
                     decoration: InputDecoration(
                       labelText: t('بصمة شهادة TLS SHA-256 (اختياري)',
-                          'Pinned TLS Cert SHA-256 (optional)'),
+                          'TLS Cert SHA-256 Pin (optional)'),
                     ),
                   ),
                   if (dialogError != null) ...[
                     const SizedBox(height: 10),
-                    Text(
-                      dialogError!,
-                      style: const TextStyle(
-                          color: Color(0xFFFCA5A5), fontSize: 12.5),
-                    ),
+                    Text(dialogError!,
+                        style: const TextStyle(
+                            color: QudsColors.coral, fontSize: 12.5)),
                   ],
                 ],
               ),
@@ -530,14 +608,16 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                               : pinCtrl.text.trim(),
                         );
                         final updated = [..._nodes, node];
-                        await widget.vault.saveNodes(updated);
+                        await widget.vault.saveNodes(
+                          updated.where((n) => n.id != _localNodeId).toList(),
+                        );
                         if (!ctx.mounted) return;
                         Navigator.of(ctx).pop();
                         setState(() => _nodes = updated);
                         await _selectNode(node);
                         _snack(t(
-                          'تم ربط السيرفر بنجاح (${node.fingerprint})',
-                          'Paired node (${node.fingerprint})',
+                          'تم الربط بنجاح (${node.fingerprint})',
+                          'Paired (${node.fingerprint})',
                         ));
                       } catch (e) {
                         setLocal(() {
@@ -549,7 +629,7 @@ class _QudsControlHomeState extends State<QudsControlHome> {
               icon: const Icon(Icons.verified_user, size: 18),
               label: Text(busy
                   ? t('جاري الربط...', 'Pairing...')
-                  : t('ربط آمن الآن', 'Pair Securely')),
+                  : t('ربط آمن', 'Pair')),
             ),
           ],
         ),
@@ -563,119 +643,121 @@ class _QudsControlHomeState extends State<QudsControlHome> {
     final dirCtrl = TextEditingController(
       text: _allowedRoots.isNotEmpty ? _allowedRoots.first : '',
     );
-    final portCtrl = TextEditingController(text: '8080');
-    final workersCtrl = TextEditingController(text: '1');
+    final portCtrl = TextEditingController(text: '8082');
     final memCtrl = TextEditingController(text: '512');
     var mode = 'full';
     var production = true;
 
-    await showDialog<void>(
+    await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      backgroundColor: QudsColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: const Color(0xFF121A2B),
-          title: Text(t('تشغيل موقع قدس جديد', 'Deploy / Start Quds Site')),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: dirCtrl,
-                  decoration: InputDecoration(
-                    labelText: t('مجلد المشروع (ضمن المسارات المسموحة)',
-                        'Project Root Directory'),
+        builder: (ctx, setLocal) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            14,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 22,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: QudsColors.borderGlow,
+                    borderRadius: BorderRadius.circular(99),
                   ),
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: portCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration:
-                            InputDecoration(labelText: t('المنفذ', 'Port')),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: workersCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration:
-                            InputDecoration(labelText: t('العمال', 'Workers')),
-                      ),
-                    ),
-                  ],
+              ),
+              const SizedBox(height: 14),
+              Text(
+                t('تشغيل موقع قدس جديد', 'Deploy / Start Quds Site'),
+                style:
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: dirCtrl,
+                decoration: InputDecoration(
+                  labelText: t('مجلد المشروع (ضمن المسارات المسموحة)',
+                      'Project Root Directory'),
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: mode,
-                        items: const [
-                          DropdownMenuItem(
-                              value: 'full', child: Text('Full Web + API')),
-                          DropdownMenuItem(
-                              value: 'api', child: Text('API Only')),
-                        ],
-                        onChanged: (v) => setLocal(() => mode = v ?? 'full'),
-                        decoration:
-                            InputDecoration(labelText: t('الوضع', 'Mode')),
-                      ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: portCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration:
+                          InputDecoration(labelText: t('المنفذ', 'Port')),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: memCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                            labelText: t('حد الذاكرة MB', 'Max RAM MB')),
-                      ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: memCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                          labelText: t('حد الذاكرة MB', 'Max RAM MB')),
                     ),
-                  ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: mode,
+                items: const [
+                  DropdownMenuItem(
+                      value: 'full', child: Text('Full Web + API')),
+                  DropdownMenuItem(value: 'api', child: Text('API Only')),
+                ],
+                onChanged: (v) => setLocal(() => mode = v ?? 'full'),
+                decoration: InputDecoration(labelText: t('الوضع', 'Mode')),
+              ),
+              SwitchListTile(
+                value: production,
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  t('وضع الإنتاج (Gzip + ترويسات الأمان)', 'Production Mode'),
+                  style: const TextStyle(fontSize: 13),
                 ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  value: production,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(t('وضع الإنتاج (Gzip + Security Headers)',
-                      'Production Mode')),
-                  onChanged: (v) => setLocal(() => production = v),
-                ),
-              ],
-            ),
+                onChanged: (v) => setLocal(() => production = v),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                icon: const Icon(Icons.rocket_launch, size: 18),
+                label: Text(t('تشغيل الموقع الآن', 'Start Server')),
+                onPressed: () async {
+                  try {
+                    await widget.apiClient.startServer(
+                      node,
+                      rootDir: dirCtrl.text.trim(),
+                      port: int.tryParse(portCtrl.text.trim()) ?? 8082,
+                      mode: mode,
+                      production: production,
+                      maxMemoryMb: int.tryParse(memCtrl.text.trim()) ?? 512,
+                    );
+                    if (!ctx.mounted) return;
+                    Navigator.of(ctx).pop();
+                    _snack(t('تم تشغيل الموقع بنجاح', 'Server started'));
+                    await _refreshNodeData();
+                  } catch (e) {
+                    _snack(e.toString(), isError: true);
+                  }
+                },
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(t('إلغاء', 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: () async {
-                try {
-                  await widget.apiClient.startServer(
-                    node,
-                    rootDir: dirCtrl.text.trim(),
-                    port: int.tryParse(portCtrl.text.trim()) ?? 8080,
-                    workers: int.tryParse(workersCtrl.text.trim()) ?? 1,
-                    mode: mode,
-                    production: production,
-                    maxMemoryMb: int.tryParse(memCtrl.text.trim()) ?? 512,
-                  );
-                  if (!ctx.mounted) return;
-                  Navigator.of(ctx).pop();
-                  _snack(t('تم تشغيل الموقع بنجاح', 'Server started'));
-                  await _refreshNodeData();
-                } catch (e) {
-                  _snack(e.toString(), isError: true);
-                }
-              },
-              child: Text(t('تشغيل', 'Start')),
-            ),
-          ],
         ),
       ),
     );
@@ -687,61 +769,65 @@ class _QudsControlHomeState extends State<QudsControlHome> {
     try {
       final tpls = await widget.apiClient.fetchDeployTemplates(node, target);
       if (!mounted) return;
-      await showDialog<void>(
+      await showModalBottomSheet<void>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: const Color(0xFF121A2B),
-          title: Text(t(
-              'قوالب النشر (systemd • Caddy • Nginx)', 'Production Templates')),
-          content: SizedBox(
-            width: 560,
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final entry in tpls.entries) ...[
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          entry.key.toUpperCase(),
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        TextButton.icon(
-                          icon: const Icon(Icons.copy, size: 15),
-                          label: Text(t('نسخ', 'Copy')),
-                          onPressed: () {
-                            Clipboard.setData(ClipboardData(text: entry.value));
-                            _snack(t('تم النسخ', 'Copied'));
-                          },
-                        ),
-                      ],
+        isScrollControlled: true,
+        backgroundColor: QudsColors.surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        builder: (ctx) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.75,
+          maxChildSize: 0.92,
+          builder: (_, scrollCtrl) => ListView(
+            controller: scrollCtrl,
+            padding: const EdgeInsets.all(20),
+            children: [
+              Text(
+                t('قوالب النشر الإنتاجي (systemd • Caddy • Nginx)',
+                    'Production Templates'),
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 14),
+              for (final entry in tpls.entries) ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    QudsStatusPill(
+                      label: entry.key.toUpperCase(),
+                      color: QudsColors.cyan,
                     ),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      margin: const EdgeInsets.only(bottom: 12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF070B13),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: SelectableText(
-                        entry.value,
-                        textDirection: TextDirection.ltr,
-                        style: const TextStyle(
-                            fontFamily: 'monospace', fontSize: 12),
-                      ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.copy_rounded, size: 15),
+                      label: Text(t('نسخ', 'Copy')),
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: entry.value));
+                        _snack(t('تم النسخ', 'Copied'));
+                      },
                     ),
                   ],
-                ],
-              ),
-            ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: QudsColors.bg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: QudsColors.border),
+                  ),
+                  child: SelectableText(
+                    entry.value,
+                    textDirection: TextDirection.ltr,
+                    style: qudsMonoStyle(
+                        size: 11.5, color: QudsColors.emeraldSoft),
+                  ),
+                ),
+              ],
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(t('إغلاق', 'Close')),
-            ),
-          ],
         ),
       );
     } catch (e) {
@@ -749,76 +835,61 @@ class _QudsControlHomeState extends State<QudsControlHome> {
     }
   }
 
-  void _onTabChanged(int index) {
-    setState(() => _tabIndex = index);
-    if (index == 2) _loadEnvForSelected();
-    if (index == 3) _connectLogStream();
-    if (index == 4) _loadSecurityTab();
-  }
+  // -------------------------------------------------------------------------
+  // Main Scaffold
+  // -------------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
-    final isWide = MediaQuery.of(context).size.width >= 860;
+    final isWide = MediaQuery.of(context).size.width >= 880;
     final navItems = [
-      (Icons.dashboard_rounded, t('لوحة القيادة', 'Overview')),
+      (Icons.space_dashboard_rounded, t('القيادة', 'Overview')),
       (Icons.dns_rounded, t('السيرفرات', 'Servers')),
-      (Icons.tune_rounded, t('محرر .env', 'Live .env')),
-      (Icons.terminal_rounded, t('السجلات', 'Live Logs')),
+      (Icons.tune_rounded, t('.env الحي', 'Live .env')),
+      (Icons.terminal_rounded, t('السجلات', 'Logs')),
       (Icons.shield_rounded, t('الأمان', 'Security')),
     ];
 
-    final sidebar = _buildSidebar(navItems);
-
     return Scaffold(
-      drawer: isWide ? null : Drawer(child: sidebar),
-      appBar: isWide
-          ? null
-          : AppBar(
-              backgroundColor: const Color(0xFF0E1525),
-              title: Text(_selectedNode?.label ?? 'Quds Control'),
-              actions: [
-                if (widget.localNode.isRunning &&
-                    _selectedNode?.id == _localNodeId)
-                  IconButton(
-                    tooltip: t('إرسال 20 طلب HTTP حقيقي',
-                        'Send 20 Real HTTP Requests'),
-                    onPressed: _sendingTraffic ? null : _sendRealTrafficBurst,
-                    icon: const Icon(Icons.bolt, color: Color(0xFFFCD34D)),
-                  ),
-                IconButton(
-                  tooltip: t('تحديث', 'Refresh'),
-                  onPressed: _refreshNodeData,
-                  icon: const Icon(Icons.refresh),
-                ),
-                IconButton(
-                  tooltip: t('ربط سيرفر جديد', 'Pair Node'),
-                  onPressed: _openPairDialog,
-                  icon: const Icon(Icons.add_link),
-                ),
-              ],
-            ),
+      appBar: isWide || _selectedNode == null ? null : _buildMobileAppBar(),
+      floatingActionButton: _selectedNode != null &&
+              _tabIndex == 1 &&
+              _selectedNode!.canAtLeast(QudsPanelRole.operator)
+          ? FloatingActionButton.extended(
+              backgroundColor: QudsColors.emerald,
+              foregroundColor: const Color(0xFF04130D),
+              onPressed: _openDeployDialog,
+              icon: const Icon(Icons.rocket_launch_rounded),
+              label: Text(
+                t('تشغيل موقع', 'Deploy'),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            )
+          : null,
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : Row(
               children: [
-                if (isWide) SizedBox(width: 270, child: sidebar),
+                if (isWide)
+                  SizedBox(width: 276, child: _buildSidebar(navItems)),
                 Expanded(
                   child: _selectedNode == null
-                      ? _buildEmptyOnboarding()
+                      ? _buildEmptyOnboarding(isWide: isWide)
                       : Column(
                           children: [
                             if (isWide) _buildDesktopTopbar(),
                             if (_errorBanner != null)
                               Container(
                                 width: double.infinity,
-                                color: const Color(0xFF7F1D1D),
+                                color: QudsColors.coral.withValues(alpha: 0.16),
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 16,
                                   vertical: 8,
                                 ),
                                 child: Text(
                                   _errorBanner!,
-                                  style: const TextStyle(fontSize: 12.5),
+                                  style: const TextStyle(
+                                      fontSize: 12.5, color: QudsColors.coral),
                                 ),
                               ),
                             Expanded(
@@ -840,50 +911,245 @@ class _QudsControlHomeState extends State<QudsControlHome> {
             ),
       bottomNavigationBar: isWide || _selectedNode == null
           ? null
-          : NavigationBar(
-              selectedIndex: _tabIndex,
-              onDestinationSelected: _onTabChanged,
-              destinations: [
-                for (final item in navItems)
-                  NavigationDestination(
-                    icon: Icon(item.$1),
-                    label: item.$2,
-                  ),
-              ],
+          : _buildDockedMobileNav(navItems),
+    );
+  }
+
+  PreferredSizeWidget _buildMobileAppBar() {
+    final node = _selectedNode!;
+    return AppBar(
+      toolbarHeight: 64,
+      backgroundColor: QudsColors.sidebar,
+      shape: const Border(bottom: BorderSide(color: QudsColors.border)),
+      titleSpacing: 14,
+      title: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: _openNodeSwitcherSheet,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              const QudsBrandIcon(size: 36),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            node.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.keyboard_arrow_down_rounded,
+                            size: 18, color: QudsColors.textSecondary),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        QudsPulseDot(
+                          color: _sseConnected
+                              ? QudsColors.emerald
+                              : QudsColors.amber,
+                          size: 6,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          _sseConnected
+                              ? t('بث حي SSE • Ed25519', 'SSE Live • Ed25519')
+                              : t('إعادة الاتصال...', 'Reconnecting...'),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: _sseConnected
+                                ? QudsColors.emeraldSoft
+                                : QudsColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        if (_isSelectedLocal)
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 6),
+            child: IconButton.filledTonal(
+              style: IconButton.styleFrom(
+                backgroundColor: QudsColors.amber.withValues(alpha: 0.16),
+                foregroundColor: QudsColors.amber,
+              ),
+              tooltip: t('إرسال 20 طلب HTTP حقيقي', 'Send 20 Real HTTP Reqs'),
+              onPressed: _sendingTraffic ? null : _sendRealTrafficBurst,
+              icon: _sendingTraffic
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.bolt_rounded, size: 20),
             ),
+          ),
+        Padding(
+          padding: const EdgeInsetsDirectional.only(end: 8),
+          child: IconButton(
+            tooltip: t('تحديث', 'Refresh'),
+            onPressed: _refreshNodeData,
+            icon: const Icon(Icons.refresh_rounded, size: 21),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDockedMobileNav(List<(IconData, String)> items) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: QudsColors.sidebar,
+        border: Border(top: BorderSide(color: QudsColors.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          child: Row(
+            children: [
+              for (var i = 0; i < items.length; i++)
+                Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => _onTabChanged(i),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      padding: const EdgeInsets.symmetric(vertical: 7),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        color: _tabIndex == i
+                            ? QudsColors.emerald.withValues(alpha: 0.16)
+                            : Colors.transparent,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            items[i].$1,
+                            size: 21,
+                            color: _tabIndex == i
+                                ? QudsColors.emeraldSoft
+                                : QudsColors.textMuted,
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            items[i].$2,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: _tabIndex == i
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: _tabIndex == i
+                                  ? QudsColors.emeraldSoft
+                                  : QudsColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNodeTile(QudsControlNode n, {required VoidCallback onTap}) {
+    final selected = _selectedNode?.id == n.id;
+    final healthy = _nodeHealth[n.id];
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          color: selected
+              ? QudsColors.emerald.withValues(alpha: 0.14)
+              : QudsColors.bg,
+          border: Border.all(
+            color: selected
+                ? QudsColors.emerald.withValues(alpha: 0.55)
+                : QudsColors.border,
+          ),
+        ),
+        child: Row(
+          children: [
+            QudsPulseDot(
+              color: healthy == true
+                  ? QudsColors.emerald
+                  : healthy == false
+                      ? QudsColors.coral
+                      : QudsColors.amber,
+              size: 8,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    n.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
+                  Text(
+                    '${n.role.toUpperCase()} • ${n.fingerprint.substring(0, 8)}',
+                    style: qudsMonoStyle(
+                        size: 10.5, color: QudsColors.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            if (selected)
+              const Icon(Icons.check_circle_rounded,
+                  size: 18, color: QudsColors.emerald),
+          ],
+        ),
+      ),
     );
   }
 
   Widget _buildSidebar(List<(IconData, String)> navItems) {
     return Material(
-      color: const Color(0xFF0D1423),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
+      color: QudsColors.sidebar,
+      child: Container(
+        decoration: const BoxDecoration(
+          border: BorderDirectional(end: BorderSide(color: QudsColors.border)),
+        ),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(11),
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF10B981), Color(0xFF38BDF8)],
-                    ),
-                  ),
-                  alignment: Alignment.center,
-                  child: const Text(
-                    'ق',
-                    style: TextStyle(
-                      color: Color(0xFF051319),
-                      fontWeight: FontWeight.w900,
-                      fontSize: 22,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
+                const QudsBrandIcon(size: 42),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -891,156 +1157,98 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                       const Text(
                         'Quds Control',
                         style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 16),
+                            fontWeight: FontWeight.w800, fontSize: 16),
                       ),
                       Text(
-                        t('إدارة متعددة السيرفرات', 'Multi-Node Ed25519'),
+                        t('إدارة سيرفرات قدس', 'Multi-Node Control'),
                         style: const TextStyle(
-                            fontSize: 11.5, color: Colors.white60),
+                            fontSize: 11.5, color: QudsColors.textSecondary),
                       ),
                     ],
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 18),
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Expanded(
                   child: Text(
-                    t('السيرفرات المربوطة', 'PAIRED NODES'),
+                    t('العقد المربوطة', 'PAIRED NODES'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 11.5,
-                      color: Colors.white54,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 11,
+                      color: QudsColors.textMuted,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6,
                     ),
                   ),
                 ),
                 IconButton(
-                  tooltip: t('ربط سيرفر جديد', 'Pair New Node'),
+                  tooltip: t('ربط سيرفر بعيد', 'Pair Remote Node'),
                   onPressed: _openPairDialog,
-                  icon: const Icon(Icons.add_circle_outline, size: 20),
+                  icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
                 ),
               ],
             ),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 185),
+              constraints: const BoxConstraints(maxHeight: 175),
               child: _nodes.isEmpty
                   ? Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Text(
-                        t('لا توجد سيرفرات مربوطة بعد', 'No paired nodes yet'),
+                        t('لا توجد عقد مربوطة بعد', 'No paired nodes yet'),
                         style: const TextStyle(
-                            fontSize: 12, color: Colors.white54),
+                            fontSize: 12, color: QudsColors.textMuted),
                       ),
                     )
                   : ListView.separated(
                       shrinkWrap: true,
                       itemCount: _nodes.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 6),
-                      itemBuilder: (_, idx) {
-                        final n = _nodes[idx];
-                        final selected = _selectedNode?.id == n.id;
-                        final healthy = _nodeHealth[n.id];
-                        return InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () => _selectNode(n),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(10),
-                              color: selected
-                                  ? const Color(0xFF10B981)
-                                      .withValues(alpha: 0.16)
-                                  : const Color(0xFF141E33),
-                              border: Border.all(
-                                color: selected
-                                    ? const Color(0xFF10B981)
-                                        .withValues(alpha: 0.55)
-                                    : Colors.white10,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: healthy == true
-                                        ? const Color(0xFF10B981)
-                                        : healthy == false
-                                            ? const Color(0xFFEF4444)
-                                            : Colors.amber,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        n.label,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                      Text(
-                                        '${n.role} • ${n.fingerprint.substring(0, 8)}',
-                                        style: const TextStyle(
-                                          fontSize: 10.5,
-                                          color: Colors.white54,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
+                      itemBuilder: (_, idx) => _buildNodeTile(
+                        _nodes[idx],
+                        onTap: () => _selectNode(_nodes[idx]),
+                      ),
                     ),
             ),
-            const Divider(height: 24, color: Colors.white12),
+            const Divider(height: 24),
             for (var i = 0; i < navItems.length; i++)
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
                 child: ListTile(
                   dense: true,
                   selected: _tabIndex == i,
-                  selectedTileColor:
-                      const Color(0xFF10B981).withValues(alpha: 0.14),
+                  selectedTileColor: QudsColors.emerald.withValues(alpha: 0.14),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(12)),
+                  leading: Icon(
+                    navItems[i].$1,
+                    size: 20,
+                    color: _tabIndex == i
+                        ? QudsColors.emeraldSoft
+                        : QudsColors.textSecondary,
                   ),
-                  leading: Icon(navItems[i].$1, size: 20),
-                  title: Text(navItems[i].$2,
-                      style: const TextStyle(fontSize: 13.5)),
+                  title: Text(
+                    navItems[i].$2,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight:
+                          _tabIndex == i ? FontWeight.w700 : FontWeight.w500,
+                      color: _tabIndex == i
+                          ? QudsColors.emeraldSoft
+                          : QudsColors.textPrimary,
+                    ),
+                  ),
                   onTap: () => _onTabChanged(i),
                 ),
               ),
             const Spacer(),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: widget.onToggleLang,
-                    icon: const Icon(Icons.language, size: 16),
-                    label: Text(widget.isArabic ? 'English' : 'العربية'),
-                  ),
-                ),
-              ],
+            OutlinedButton.icon(
+              onPressed: widget.onToggleLang,
+              icon: const Icon(Icons.language_rounded, size: 16),
+              label: Text(widget.isArabic ? 'English' : 'العربية'),
             ),
           ],
         ),
@@ -1051,10 +1259,10 @@ class _QudsControlHomeState extends State<QudsControlHome> {
   Widget _buildDesktopTopbar() {
     final node = _selectedNode!;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
       decoration: const BoxDecoration(
-        color: Color(0xFF0E1525),
-        border: Border(bottom: BorderSide(color: Colors.white10)),
+        color: QudsColors.sidebar,
+        border: Border(bottom: BorderSide(color: QudsColors.border)),
       ),
       child: Row(
         children: [
@@ -1065,263 +1273,502 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                 Text(
                   node.label,
                   style: const TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.bold),
+                      fontSize: 18, fontWeight: FontWeight.w800),
                 ),
-                Text(
-                  '${node.baseUrl}  •  ${_sseConnected ? t("● بث حي SSE متصل", "● SSE Connected") : t("○ اتصال غير نشط", "○ Reconnecting")}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: _sseConnected
-                        ? const Color(0xFF6EE7B7)
-                        : Colors.white60,
-                  ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    QudsStatusPill(
+                      label: _sseConnected
+                          ? t('بث حي SSE متصل', 'SSE Connected')
+                          : t('إعادة الاتصال...', 'Reconnecting'),
+                      color:
+                          _sseConnected ? QudsColors.emerald : QudsColors.amber,
+                      pulsing: _sseConnected,
+                    ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Text(
+                        node.baseUrl,
+                        overflow: TextOverflow.ellipsis,
+                        style: qudsMonoStyle(
+                            size: 12, color: QudsColors.textSecondary),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
+          if (_isSelectedLocal) ...[
+            OutlinedButton.icon(
+              onPressed: _sendingTraffic ? null : _sendRealTrafficBurst,
+              icon: const Icon(Icons.bolt_rounded,
+                  size: 18, color: QudsColors.amber),
+              label: Text(_sendingTraffic
+                  ? t('جاري الإرسال...', 'Sending...')
+                  : t('20 طلب HTTP حقيقي', '20 Real HTTP Reqs')),
+            ),
+            const SizedBox(width: 10),
+          ],
           OutlinedButton.icon(
             onPressed: _refreshNodeData,
-            icon: const Icon(Icons.refresh, size: 17),
+            icon: const Icon(Icons.refresh_rounded, size: 18),
             label: Text(t('تحديث', 'Refresh')),
           ),
           const SizedBox(width: 10),
           if (node.canAtLeast(QudsPanelRole.operator))
             FilledButton.icon(
               onPressed: _openDeployDialog,
-              icon: const Icon(Icons.rocket_launch, size: 17),
-              label: Text(t('+ تشغيل موقع', '+ Deploy Site')),
+              icon: const Icon(Icons.rocket_launch_rounded, size: 18),
+              label: Text(t('تشغيل موقع', 'Deploy Site')),
             ),
         ],
       ),
     );
   }
 
-  Widget _buildEmptyOnboarding() {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Card(
-          margin: const EdgeInsets.all(16),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Icon(
-                  Icons.verified_user_rounded,
-                  size: 54,
-                  color: Color(0xFF10B981),
+  // -------------------------------------------------------------------------
+  // Hero Onboarding Screen
+  // -------------------------------------------------------------------------
+
+  Widget _buildEmptyOnboarding({required bool isWide}) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment(0, -0.55),
+          radius: 1.15,
+          colors: [Color(0xFF0E2534), QudsColors.bg],
+        ),
+      ),
+      child: SafeArea(
+        child: Column(
+          children: [
+            if (!isWide)
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Row(
+                      children: [
+                        QudsBrandIcon(size: 32),
+                        SizedBox(width: 8),
+                        Text(
+                          'Quds Control',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w800, fontSize: 15),
+                        ),
+                      ],
+                    ),
+                    TextButton.icon(
+                      onPressed: widget.onToggleLang,
+                      icon: const Icon(Icons.language, size: 16),
+                      label: Text(widget.isArabic ? 'English' : 'العربية'),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 14),
-                Text(
-                  t('مرحباً في Quds Control', 'Welcome to Quds Control'),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      fontSize: 20, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  t(
-                    'شغّل سيرفر قدس ولوحة تحكم حقيقية 100% مباشرة على جهازك الآن، أو اربط سيرفر VPS بعيد عبر رمز QR وتوقيع Ed25519.',
-                    'Start a 100% real Quds Web server & hardened control panel right on this device, or pair a remote VPS node over QR/Ed25519.',
+              ),
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: QudsGlassCard(
+                      padding: const EdgeInsets.all(26),
+                      borderColor: QudsColors.emerald.withValues(alpha: 0.35),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Center(
+                            child: QudsBrandIcon(size: 86, glow: true),
+                          ),
+                          const SizedBox(height: 20),
+                          Text(
+                            t('مرحباً في Quds Control',
+                                'Welcome to Quds Control'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            t(
+                              'مركز قيادة محصّن لإدارة سيرفرات قدس العاملة على جهازك أو على السحابة بربط Ed25519 بدون كلمة مرور وبث حي SSE.',
+                              'Hardened zero-password control cockpit for Quds Web servers — on-device or multi-node VPS over Ed25519 + SSE.',
+                            ),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: QudsColors.textSecondary,
+                              fontSize: 13.5,
+                              height: 1.5,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              QudsStatusPill(
+                                label: 'Ed25519',
+                                color: QudsColors.emerald,
+                                icon: Icons.verified_user_rounded,
+                              ),
+                              QudsStatusPill(
+                                label: 'SSE Live',
+                                color: QudsColors.cyan,
+                                icon: Icons.bolt_rounded,
+                              ),
+                              QudsStatusPill(
+                                label: 'Hot-Swap .env',
+                                color: QudsColors.violet,
+                                icon: Icons.tune_rounded,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 22),
+                          FilledButton.icon(
+                            onPressed:
+                                _startingLocalNode ? null : _startRealLocalNode,
+                            icon: _startingLocalNode
+                                ? const SizedBox(
+                                    width: 17,
+                                    height: 17,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Color(0xFF04130D),
+                                    ),
+                                  )
+                                : const Icon(Icons.play_circle_filled_rounded),
+                            label: Text(
+                              _startingLocalNode
+                                  ? t('جاري تشغيل السيرفر المحلي الحقيقي...',
+                                      'Starting real on-device node...')
+                                  : t('تشغيل سيرفر قدس محلي حقيقي الآن',
+                                      'Start Real On-Device Quds Node'),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: _openPairDialog,
+                            icon: const Icon(Icons.qr_code_2_rounded),
+                            label: Text(t('ربط سيرفر بعيد (QR / Ed25519)',
+                                'Pair Remote Node (QR / Ed25519)')),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white70, fontSize: 13.5),
                 ),
-                const SizedBox(height: 18),
-                FilledButton.icon(
-                  onPressed: _startingLocalNode ? null : _startRealLocalNode,
-                  icon: _startingLocalNode
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.play_circle_filled),
-                  label: Text(
-                    _startingLocalNode
-                        ? t('جاري تشغيل السيرفر المحلي الحقيقي...',
-                            'Starting real on-device node...')
-                        : t('تشغيل سيرفر قدس محلي حقيقي الآن',
-                            'Start Real On-Device Quds Node'),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: _openPairDialog,
-                  icon: const Icon(Icons.qr_code_2),
-                  label: Text(t('ربط سيرفر بعيد (QR / Ed25519)',
-                      'Pair Remote Node (QR / Ed25519)')),
-                ),
-              ],
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
   }
+
+  // -------------------------------------------------------------------------
+  // TAB 1: Overview Cockpit
+  // -------------------------------------------------------------------------
 
   Widget _buildOverviewTab() {
     final ramSeries = _overview.history.map((e) => e.rssMb).toList();
     final rpsSeries = _overview.history.map((e) => e.rps).toList();
+    final healthy = _overview.totalAlerts == 0;
 
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            _kpiCard(
-              t('السيرفرات النشطة', 'Live Servers'),
-              '${_overview.liveServers}',
-              '${_overview.totalWorkers} workers',
-              const Color(0xFF10B981),
-            ),
-            _kpiCard(
-              t('إجمالي الطلبات', 'Total Requests'),
-              '${_overview.totalRequests}',
-              '${_overview.requestsPerSec.toStringAsFixed(1)} req/s',
-              const Color(0xFF38BDF8),
-            ),
-            _kpiCard(
-              t('الذاكرة المستهلكة', 'Total RSS RAM'),
-              '${_overview.totalRssMb.toStringAsFixed(1)} MB',
-              '${_overview.activeConnections} active',
-              const Color(0xFFA78BFA),
-            ),
-            _kpiCard(
-              t('الكاش والحماية', 'Cache & Guards'),
-              '${_overview.cacheHitRatePct.toStringAsFixed(1)}%',
-              _overview.totalAlerts == 0
-                  ? t('سليم 100%', '0 alerts')
-                  : '429:${_overview.rateLimited429} / 503:${_overview.overloaded503 + _overview.memoryShed503}',
-              _overview.totalAlerts == 0
-                  ? const Color(0xFF34D399)
-                  : const Color(0xFFF59E0B),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        LayoutBuilder(
-          builder: (_, constraints) {
-            final twoCol = constraints.maxWidth >= 700;
-            final c1 = _chartCard(
-              t('الذاكرة الحية عبر الزمن (MB)', 'Live RSS Memory (MB)'),
-              '${_overview.totalRssMb.toStringAsFixed(1)} MB',
-              ramSeries,
-              const Color(0xFF10B981),
-            );
-            final c2 = _chartCard(
-              t('معدل الطلبات الحي (Req/s)', 'Live Requests/sec'),
-              '${_overview.requestsPerSec.toStringAsFixed(1)} /s',
-              rpsSeries,
-              const Color(0xFF38BDF8),
-            );
-            return twoCol
-                ? Row(
-                    children: [
-                      Expanded(child: c1),
-                      const SizedBox(width: 12),
-                      Expanded(child: c2),
-                    ],
-                  )
-                : Column(children: [c1, const SizedBox(height: 12), c2]);
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _kpiCard(String title, String value, String sub, Color accent) {
-    return SizedBox(
-      width: 210,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title,
-                  style: const TextStyle(fontSize: 12, color: Colors.white60)),
-              const SizedBox(height: 6),
-              Text(
-                value,
-                style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.bold,
-                  color: accent,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(sub,
-                  style:
-                      const TextStyle(fontSize: 11.5, color: Colors.white54)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _chartCard(
-    String title,
-    String latest,
-    List<double> values,
-    Color strokeColor,
-  ) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(title,
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-                Text(latest,
-                    style: TextStyle(color: strokeColor, fontSize: 12.5)),
+    return RefreshIndicator(
+      onRefresh: _refreshNodeData,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+        children: [
+          // Executive Live Hero Banner
+          QudsGlassCard(
+            gradient: LinearGradient(
+              begin: Alignment.topRight,
+              end: Alignment.bottomLeft,
+              colors: [
+                QudsColors.emerald.withValues(alpha: 0.16),
+                QudsColors.surface,
               ],
             ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 110,
-              child: CustomPaint(
-                painter: _SparklinePainter(values: values, color: strokeColor),
-              ),
+            borderColor: QudsColors.emerald.withValues(alpha: 0.35),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    QudsStatusPill(
+                      label: healthy
+                          ? t('الحالة ممتازة', 'All Systems Healthy')
+                          : t('تنبيهات حماية نشطة', 'Guard Alerts Active'),
+                      color: healthy ? QudsColors.emerald : QudsColors.amber,
+                      pulsing: true,
+                    ),
+                    const Spacer(),
+                    if (_lastBurstAvgMs != null)
+                      QudsStatusPill(
+                        label: '${_lastBurstAvgMs!.toStringAsFixed(1)} ms',
+                        color: QudsColors.cyan,
+                        icon: Icons.speed_rounded,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  t(
+                    '${_overview.liveServers} سيرفر قدس يعمل فعلياً الآن',
+                    '${_overview.liveServers} Live Quds Servers Running',
+                  ),
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  t(
+                    'التواصل مؤمّن بتوقيع Ed25519 • ذاكرة حية ${_overview.totalRssMb.toStringAsFixed(1)} MB • ${_overview.totalRequests} طلب معالج',
+                    'Ed25519 signed • ${_overview.totalRssMb.toStringAsFixed(1)} MB RSS • ${_overview.totalRequests} requests served',
+                  ),
+                  style: const TextStyle(
+                      fontSize: 12.5, color: QudsColors.textSecondary),
+                ),
+                if (_isSelectedLocal) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed:
+                              _sendingTraffic ? null : _sendRealTrafficBurst,
+                          icon: const Icon(Icons.bolt_rounded, size: 18),
+                          label: Text(_sendingTraffic
+                              ? t('جاري الاختبار...', 'Testing...')
+                              : t('اختبار 20 طلب HTTP حقيقي',
+                                  'Send 20 Real HTTP Requests')),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 14),
+
+          // Responsive 2x2 (mobile) / 4x1 (desktop) KPI Grid
+          LayoutBuilder(
+            builder: (_, c) {
+              final cols = c.maxWidth >= 720 ? 4 : 2;
+              return GridView.count(
+                crossAxisCount: cols,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: c.maxWidth >= 720 ? 1.45 : 1.32,
+                children: [
+                  _kpiTile(
+                    icon: Icons.dns_rounded,
+                    color: QudsColors.emerald,
+                    label: t('السيرفرات', 'Live Sites'),
+                    value: '${_overview.liveServers}',
+                    sub: '${_overview.totalWorkers} workers',
+                  ),
+                  _kpiTile(
+                    icon: Icons.swap_vert_rounded,
+                    color: QudsColors.cyan,
+                    label: t('الطلبات', 'Requests'),
+                    value: '${_overview.totalRequests}',
+                    sub: '${_overview.requestsPerSec.toStringAsFixed(1)} req/s',
+                  ),
+                  _kpiTile(
+                    icon: Icons.memory_rounded,
+                    color: QudsColors.violet,
+                    label: t('الذاكرة RSS', 'RSS RAM'),
+                    value: '${_overview.totalRssMb.toStringAsFixed(0)} MB',
+                    sub: '${_overview.activeConnections} active',
+                  ),
+                  _kpiTile(
+                    icon: Icons.bolt_rounded,
+                    color: healthy ? QudsColors.emeraldSoft : QudsColors.amber,
+                    label: t('إصابة الكاش', 'Cache Hit'),
+                    value: '${_overview.cacheHitRatePct.toStringAsFixed(0)}%',
+                    sub: '429/503: ${_overview.totalAlerts}',
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 14),
+
+          // Smooth Area Sparklines
+          LayoutBuilder(
+            builder: (_, c) {
+              final sideBySide = c.maxWidth >= 720;
+              final ramCard = _chartCard(
+                title:
+                    t('الذاكرة الحية عبر الزمن (MB)', 'Live RSS Memory (MB)'),
+                latest: '${_overview.totalRssMb.toStringAsFixed(1)} MB',
+                series: ramSeries,
+                color: QudsColors.emerald,
+              );
+              final rpsCard = _chartCard(
+                title: t('معدل الطلبات الحي (Req/s)', 'Live Requests/sec'),
+                latest: '${_overview.requestsPerSec.toStringAsFixed(1)} /s',
+                series: rpsSeries,
+                color: QudsColors.cyan,
+              );
+              return sideBySide
+                  ? Row(
+                      children: [
+                        Expanded(child: ramCard),
+                        const SizedBox(width: 12),
+                        Expanded(child: rpsCard),
+                      ],
+                    )
+                  : Column(
+                      children: [ramCard, const SizedBox(height: 12), rpsCard]);
+            },
+          ),
+        ],
       ),
     );
   }
+
+  Widget _kpiTile({
+    required IconData icon,
+    required Color color,
+    required String label,
+    required String value,
+    required String sub,
+  }) {
+    return QudsGlassCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(icon, size: 17, color: color),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 12, color: QudsColors.textSecondary),
+                ),
+              ),
+            ],
+          ),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.4,
+            ),
+          ),
+          Text(
+            sub,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: qudsMonoStyle(size: 11, color: QudsColors.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _chartCard({
+    required String title,
+    required String latest,
+    required List<double> series,
+    required Color color,
+  }) {
+    return QudsGlassCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(title,
+                  style: const TextStyle(
+                      fontSize: 13.5, fontWeight: FontWeight.w700)),
+              Text(latest,
+                  style: qudsMonoStyle(
+                      size: 12.5, color: color, weight: FontWeight.w600)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          QudsAreaSparkline(values: series, color: color),
+        ],
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // TAB 2: Flagship Server Control Cards
+  // -------------------------------------------------------------------------
 
   Widget _buildServersTab() {
     final node = _selectedNode!;
     if (_servers.isEmpty) {
       return Center(
         child: Text(
-          t('لا توجد سيرفرات قدس مسجلة على هذه العقدة حالياً.',
-              'No Quds Web servers on this node yet.'),
-          style: const TextStyle(color: Colors.white60),
+          t('لا توجد سيرفرات مسجلة على هذه العقدة حالياً.',
+              'No Quds servers on this node yet.'),
+          style: const TextStyle(color: QudsColors.textSecondary),
         ),
       );
     }
-    return ListView.separated(
-      padding: const EdgeInsets.all(20),
-      itemCount: _servers.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 10),
-      itemBuilder: (_, idx) {
-        final s = _servers[idx];
-        final ramRatio = (s.maxMemoryMb > 0)
-            ? (s.rssMb / s.maxMemoryMb).clamp(0.0, 1.0)
-            : 0.0;
-        return Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+
+    return RefreshIndicator(
+      onRefresh: _refreshNodeData,
+      child: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 92),
+        itemCount: _servers.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 12),
+        itemBuilder: (_, idx) {
+          final s = _servers[idx];
+          final folderName = s.rootDir
+                  .split(RegExp(r'[/\\]'))
+                  .where((p) => p.isNotEmpty)
+                  .lastOrNull ??
+              'site';
+          final ramRatio = (s.maxMemoryMb > 0)
+              ? (s.rssMb / s.maxMemoryMb).clamp(0.0, 1.0)
+              : 0.0;
+          final ramColor = ramRatio > 0.85
+              ? QudsColors.coral
+              : ramRatio > 0.65
+                  ? QudsColors.amber
+                  : QudsColors.emerald;
+
+          return QudsGlassCard(
+            borderColor: s.running
+                ? QudsColors.emerald.withValues(alpha: 0.30)
+                : QudsColors.border,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1329,76 +1776,105 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                   children: [
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
+                          horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(999),
-                        color: s.running
-                            ? const Color(0xFF10B981).withValues(alpha: 0.18)
-                            : Colors.white10,
+                        color: QudsColors.bg,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: QudsColors.borderGlow),
                       ),
                       child: Text(
-                        s.running ? 'LIVE • PID ${s.pid}' : 'STOPPED',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.bold,
-                          color: s.running
-                              ? const Color(0xFF6EE7B7)
-                              : Colors.white60,
+                        ':${s.port}',
+                        style: qudsMonoStyle(
+                          size: 14,
+                          color: QudsColors.cyan,
+                          weight: FontWeight.w700,
                         ),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text(
-                        '${s.host}:${s.port}  (${s.mode})',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            folderName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 15, fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            '${s.mode == 'apiOnly' ? 'REST API' : 'Full Web + API'} • Cache ${s.cacheVersion}',
+                            style: const TextStyle(
+                                fontSize: 11.5,
+                                color: QudsColors.textSecondary),
+                          ),
+                        ],
                       ),
                     ),
-                    Text(
-                      'Cache ${s.cacheVersion}',
-                      style:
-                          const TextStyle(fontSize: 12, color: Colors.white60),
+                    QudsStatusPill(
+                      label: s.running ? 'LIVE' : 'STOPPED',
+                      color:
+                          s.running ? QudsColors.emerald : QudsColors.textMuted,
+                      pulsing: s.running,
                     ),
                   ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  s.rootDir,
-                  style: const TextStyle(fontSize: 12, color: Colors.white60),
                 ),
                 if (s.running) ...[
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 14,
-                    runSpacing: 6,
-                    children: [
-                      Text('Req: ${s.totalRequests}',
-                          style: const TextStyle(fontSize: 12)),
-                      Text('Cache Hit: ${s.cacheHitPct.toStringAsFixed(1)}%',
-                          style: const TextStyle(fontSize: 12)),
-                      Text(
-                          'RAM: ${s.rssMb} / ${s.maxMemoryMb == 0 ? "∞" : s.maxMemoryMb} MB',
-                          style: const TextStyle(fontSize: 12)),
-                      Text(
-                          'Conn: ${s.activeConnections}/${s.maxConcurrentRequests}',
-                          style: const TextStyle(fontSize: 12)),
-                      Text('429/503: ${s.totalProtectionAlerts}',
-                          style: const TextStyle(fontSize: 12)),
-                    ],
-                  ),
-                  if (s.maxMemoryMb > 0) ...[
-                    const SizedBox(height: 8),
-                    LinearProgressIndicator(
-                      value: ramRatio,
-                      minHeight: 5,
-                      borderRadius: BorderRadius.circular(4),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: QudsColors.bg,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: QudsColors.border),
                     ),
-                  ],
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            _miniMetric(
+                                t('الطلبات', 'Reqs'), '${s.totalRequests}'),
+                            _miniMetric(t('إصابة الكاش', 'Cache'),
+                                '${s.cacheHitPct.toStringAsFixed(0)}%'),
+                            _miniMetric('PID', '${s.pid}'),
+                            _miniMetric(
+                                '429/503', '${s.totalProtectionAlerts}'),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              t('استهلاك الذاكرة (RSS)', 'Memory (RSS)'),
+                              style: const TextStyle(
+                                  fontSize: 11,
+                                  color: QudsColors.textSecondary),
+                            ),
+                            Text(
+                              '${s.rssMb.toStringAsFixed(1)} / ${s.maxMemoryMb == 0 ? "∞" : s.maxMemoryMb} MB',
+                              style: qudsMonoStyle(size: 11, color: ramColor),
+                            ),
+                          ],
+                        ),
+                        if (s.maxMemoryMb > 0) ...[
+                          const SizedBox(height: 6),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(99),
+                            child: LinearProgressIndicator(
+                              value: ramRatio,
+                              minHeight: 6,
+                              backgroundColor: QudsColors.surfaceElevated,
+                              valueColor: AlwaysStoppedAnimation(ramColor),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ],
                 const SizedBox(height: 12),
                 Wrap(
@@ -1407,10 +1883,11 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                   children: [
                     if (node.canAtLeast(QudsPanelRole.operator) &&
                         s.running) ...[
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.cached, size: 16),
-                        label: Text(t('تحديث الكاش', 'Bump Cache')),
-                        onPressed: () async {
+                      _actionChip(
+                        icon: Icons.cached_rounded,
+                        label: t('تحديث الكاش', 'Bump Cache'),
+                        color: QudsColors.cyan,
+                        onTap: () async {
                           try {
                             final v =
                                 'v${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
@@ -1423,10 +1900,11 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                           }
                         },
                       ),
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.restart_alt, size: 16),
-                        label: Text(t('إعادة تشغيل', 'Restart')),
-                        onPressed: () async {
+                      _actionChip(
+                        icon: Icons.restart_alt_rounded,
+                        label: t('إعادة تشغيل', 'Restart'),
+                        color: QudsColors.textPrimary,
+                        onTap: () async {
                           try {
                             await widget.apiClient
                                 .restartServer(node, s.targetId);
@@ -1437,13 +1915,11 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                           }
                         },
                       ),
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.stop_circle_outlined, size: 16),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFFCA5A5),
-                        ),
-                        label: Text(t('إيقاف', 'Stop')),
-                        onPressed: () async {
+                      _actionChip(
+                        icon: Icons.stop_circle_outlined,
+                        label: t('إيقاف', 'Stop'),
+                        color: QudsColors.coral,
+                        onTap: () async {
                           try {
                             await widget.apiClient.stopServer(node, s.targetId);
                             _snack(t('تم إيقاف السيرفر', 'Stopped'));
@@ -1455,10 +1931,12 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                       ),
                     ],
                     if (node.canAtLeast(QudsPanelRole.operator) && !s.running)
-                      FilledButton.icon(
-                        icon: const Icon(Icons.play_arrow, size: 16),
-                        label: Text(t('تشغيل', 'Start')),
-                        onPressed: () async {
+                      _actionChip(
+                        icon: Icons.play_arrow_rounded,
+                        label: t('تشغيل الآن', 'Start'),
+                        color: QudsColors.emerald,
+                        filled: true,
+                        onTap: () async {
                           try {
                             await widget.apiClient.startServer(
                               node,
@@ -1476,20 +1954,87 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                           }
                         },
                       ),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.description_outlined, size: 16),
-                      label: const Text('systemd / Nginx'),
-                      onPressed: () => _showTemplatesModal(s.targetId),
+                    if (s.running)
+                      _actionChip(
+                        icon: Icons.terminal_rounded,
+                        label: t('السجلات', 'Logs'),
+                        color: QudsColors.violet,
+                        onTap: () {
+                          setState(() => _logTarget = s.targetId);
+                          _onTabChanged(3);
+                        },
+                      ),
+                    _actionChip(
+                      icon: Icons.description_outlined,
+                      label: 'Nginx/systemd',
+                      color: QudsColors.textSecondary,
+                      onTap: () => _showTemplatesModal(s.targetId),
                     ),
                   ],
                 ),
               ],
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
+
+  Widget _miniMetric(String label, String value) => Column(
+        children: [
+          Text(value,
+              style: qudsMonoStyle(
+                  size: 13,
+                  color: QudsColors.textPrimary,
+                  weight: FontWeight.w700)),
+          Text(label,
+              style:
+                  const TextStyle(fontSize: 10.5, color: QudsColors.textMuted)),
+        ],
+      );
+
+  Widget _actionChip({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+    bool filled = false,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(10),
+          color: filled ? color : color.withValues(alpha: 0.11),
+          border: Border.all(
+            color: filled ? color : color.withValues(alpha: 0.35),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon,
+                size: 15, color: filled ? const Color(0xFF04130D) : color),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: filled ? const Color(0xFF04130D) : color,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // TAB 3: Live .env Hot-Swap Studio
+  // -------------------------------------------------------------------------
 
   Widget _buildEnvTab() {
     final node = _selectedNode!;
@@ -1498,131 +2043,162 @@ class _QudsControlHomeState extends State<QudsControlHome> {
         child: Text(
           t('تعديل ملف .env يتطلب صلاحية Admin.',
               'Admin role is required to manage .env.'),
-          style: const TextStyle(color: Colors.white60),
+          style: const TextStyle(color: QudsColors.textSecondary),
         ),
       );
     }
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+          child: Row(
             children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  SizedBox(
-                    width: 260,
-                    child: DropdownButtonFormField<String>(
-                      initialValue:
-                          _servers.any((s) => s.targetId == _envTarget)
-                              ? _envTarget
-                              : null,
-                      items: [
-                        for (final s in _servers)
-                          DropdownMenuItem(
-                            value: s.targetId,
-                            child: Text(':${s.port} — ${s.rootDir}',
-                                overflow: TextOverflow.ellipsis),
-                          ),
-                      ],
-                      onChanged: (v) {
-                        setState(() => _envTarget = v);
-                        _loadEnvForSelected();
-                      },
-                      decoration:
-                          InputDecoration(labelText: t('الموقع', 'Site')),
-                    ),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => setState(() {
-                      _envEntries
-                          .add(QudsEnvEntry(key: '', value: '', secret: false));
-                    }),
-                    icon: const Icon(Icons.add, size: 17),
-                    label: Text(t('مفتاح جديد', 'Add Key')),
-                  ),
-                  FilledButton.icon(
-                    onPressed: _envTarget == null
-                        ? null
-                        : () async {
-                            final updates = <String, String>{};
-                            for (final e in _envEntries) {
-                              if (e.key.trim().isNotEmpty) {
-                                updates[e.key.trim()] = e.value;
-                              }
-                            }
-                            try {
-                              final changed = await widget.apiClient
-                                  .updateEnv(node, _envTarget!, updates);
-                              _snack(t(
-                                'تم حفظ .env وتطبيقه فوراً (${changed.length})',
-                                'Hot-swapped .env (${changed.length} changes)',
-                              ));
-                              await _loadEnvForSelected();
-                            } catch (e) {
-                              _snack(e.toString(), isError: true);
-                            }
-                          },
-                    icon: const Icon(Icons.save, size: 17),
-                    label: Text(t('حفظ وتطبيق فوري', 'Save Hot-Swap')),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
               Expanded(
-                child: _envLoading
-                    ? const Center(child: CircularProgressIndicator())
-                    : ListView.separated(
-                        itemCount: _envEntries.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (_, idx) {
-                          final entry = _envEntries[idx];
-                          return Row(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final s in _servers)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(end: 8),
+                          child: ChoiceChip(
+                            label: Text(':${s.port}'),
+                            selected: _envTarget == s.targetId,
+                            selectedColor:
+                                QudsColors.emerald.withValues(alpha: 0.22),
+                            onSelected: (_) {
+                              setState(() => _envTarget = s.targetId);
+                              _loadEnvForSelected();
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              IconButton.outlined(
+                tooltip: t('إضافة مفتاح', 'Add Key'),
+                onPressed: () => setState(() {
+                  _envEntries
+                      .add(QudsEnvEntry(key: '', value: '', secret: false));
+                }),
+                icon: const Icon(Icons.add_rounded, size: 20),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _envLoading
+              ? const Center(child: CircularProgressIndicator())
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+                  itemCount: _envEntries.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  itemBuilder: (_, idx) {
+                    final entry = _envEntries[idx];
+                    return QudsGlassCard(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
                             children: [
+                              if (entry.secret)
+                                Padding(
+                                  padding:
+                                      const EdgeInsetsDirectional.only(end: 8),
+                                  child: QudsStatusPill(
+                                    label: t('سر محمي', 'Write-Only'),
+                                    color: QudsColors.amber,
+                                    icon: Icons.lock_rounded,
+                                  ),
+                                ),
                               Expanded(
-                                flex: 2,
                                 child: TextFormField(
+                                  key: ValueKey('k_${_envTarget}_$idx'),
                                   initialValue: entry.key,
+                                  style: qudsMonoStyle(
+                                      size: 12.5, weight: FontWeight.w600),
                                   decoration: const InputDecoration(
                                       hintText: 'QUDS_WEB_...'),
                                   onChanged: (v) => entry.key = v,
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                flex: 3,
-                                child: TextFormField(
-                                  initialValue: entry.value,
-                                  obscureText: entry.secret,
-                                  decoration: InputDecoration(
-                                    hintText:
-                                        entry.secret ? '••••••••' : 'value',
-                                  ),
-                                  onChanged: (v) => entry.value = v,
-                                ),
-                              ),
                               IconButton(
-                                icon: const Icon(Icons.delete_outline,
-                                    color: Color(0xFFFCA5A5)),
+                                icon: const Icon(Icons.delete_outline_rounded,
+                                    color: QudsColors.coral, size: 20),
                                 onPressed: () =>
                                     setState(() => _envEntries.removeAt(idx)),
                               ),
                             ],
-                          );
-                        },
+                          ),
+                          const SizedBox(height: 8),
+                          TextFormField(
+                            key: ValueKey('v_${_envTarget}_$idx'),
+                            initialValue: entry.value,
+                            obscureText: entry.secret,
+                            style: qudsMonoStyle(
+                                size: 12.5, color: QudsColors.emeraldSoft),
+                            decoration: InputDecoration(
+                              hintText: entry.secret
+                                  ? '•••••••• (write-only)'
+                                  : 'value',
+                            ),
+                            onChanged: (v) => entry.value = v,
+                          ),
+                        ],
                       ),
+                    );
+                  },
+                ),
+        ),
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+          decoration: const BoxDecoration(
+            color: QudsColors.sidebar,
+            border: Border(top: BorderSide(color: QudsColors.border)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _envTarget == null
+                      ? null
+                      : () async {
+                          final updates = <String, String>{};
+                          for (final e in _envEntries) {
+                            if (e.key.trim().isNotEmpty) {
+                              updates[e.key.trim()] = e.value;
+                            }
+                          }
+                          try {
+                            final changed = await widget.apiClient
+                                .updateEnv(node, _envTarget!, updates);
+                            _snack(t(
+                              'تم حفظ .env وتطبيقه فورياً (${changed.length} تعديل)',
+                              'Hot-swapped .env (${changed.length} changes)',
+                            ));
+                            await _loadEnvForSelected();
+                          } catch (e) {
+                            _snack(e.toString(), isError: true);
+                          }
+                        },
+                  icon: const Icon(Icons.save_rounded, size: 18),
+                  label: Text(
+                      t('حفظ وتطبيق فوري (Hot-Swap)', 'Save Live Hot-Swap')),
+                ),
               ),
             ],
           ),
         ),
-      ),
+      ],
     );
   }
+
+  // -------------------------------------------------------------------------
+  // TAB 4: Authentic Live SSE Log Terminal
+  // -------------------------------------------------------------------------
 
   Widget _buildLogsTab() {
     final liveServers = _servers.where((s) => s.running).toList();
@@ -1633,324 +2209,440 @@ class _QudsControlHomeState extends State<QudsControlHome> {
             .toList();
 
     return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  SizedBox(
-                    width: 210,
-                    child: DropdownButtonFormField<String>(
-                      initialValue:
-                          liveServers.any((s) => s.targetId == _logTarget)
-                              ? _logTarget
-                              : null,
-                      items: [
-                        for (final s in liveServers)
-                          DropdownMenuItem(
-                            value: s.targetId,
-                            child: Text(':${s.port} (PID ${s.pid})'),
-                          ),
-                      ],
-                      onChanged: (v) {
-                        setState(() => _logTarget = v);
-                        _connectLogStream();
-                      },
-                      decoration:
-                          InputDecoration(labelText: t('السيرفر', 'Server')),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 220,
-                    child: TextField(
-                      decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.search, size: 18),
-                        hintText: t('بحث في السجلات...', 'Filter logs...'),
-                      ),
-                      onChanged: (v) => setState(() => _logFilter = v.trim()),
-                    ),
-                  ),
-                  OutlinedButton(
-                    onPressed: () => setState(() => _logsPaused = !_logsPaused),
-                    child: Text(_logsPaused
-                        ? t('استئناف', 'Resume')
-                        : t('إيقاف مؤقت', 'Pause')),
-                  ),
-                  OutlinedButton(
-                    onPressed: () => setState(() => _logLines.clear()),
-                    child: Text(t('مسح', 'Clear')),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
               Expanded(
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF060A12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: ListView.builder(
-                    itemCount: filtered.length,
-                    itemBuilder: (_, idx) {
-                      final line = filtered[idx];
-                      final color =
-                          RegExp(r'(5\d\d|fatal|error)', caseSensitive: false)
-                                  .hasMatch(line)
-                              ? const Color(0xFFFCA5A5)
-                              : RegExp(r'(429|503|warn)', caseSensitive: false)
-                                      .hasMatch(line)
-                                  ? const Color(0xFFFCD34D)
-                                  : const Color(0xFF93C5FD);
-                      return Text(
-                        line,
-                        textDirection: TextDirection.ltr,
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                          color: color,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final s in liveServers)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(end: 8),
+                          child: ChoiceChip(
+                            label: Text(':${s.port}'),
+                            selected: _logTarget == s.targetId,
+                            selectedColor:
+                                QudsColors.cyan.withValues(alpha: 0.22),
+                            onSelected: (_) {
+                              setState(() => _logTarget = s.targetId);
+                              _connectLogStream();
+                            },
+                          ),
                         ),
-                      );
-                    },
+                    ],
                   ),
                 ),
               ),
+              IconButton.outlined(
+                tooltip: _logsPaused
+                    ? t('استئناف', 'Resume')
+                    : t('إيقاف مؤقت', 'Pause'),
+                onPressed: () => setState(() => _logsPaused = !_logsPaused),
+                icon: Icon(
+                  _logsPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                  size: 19,
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton.outlined(
+                tooltip: t('مسح', 'Clear'),
+                onPressed: () => setState(() => _logLines.clear()),
+                icon: const Icon(Icons.delete_sweep_rounded, size: 19),
+              ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSecurityTab() {
-    final node = _selectedNode!;
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        if (widget.localNode.isRunning &&
-            _selectedNode?.id == _localNodeId) ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
+          const SizedBox(height: 10),
+          TextField(
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
+              hintText: t('فلترة السجلات (مثلاً 200 أو 503)...',
+                  'Filter live logs (e.g. 200, 503)...'),
+            ),
+            onChanged: (v) => setState(() => _logFilter = v.trim()),
+          ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                color: const Color(0xFF050810),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: QudsColors.border),
+              ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    t('لوحة الويب الحقيقية على هذا الجهاز (افتحها في Chrome)',
-                        'Real On-Device Web Panel (Open in Chrome)'),
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold, fontSize: 15),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    decoration: const BoxDecoration(
+                      color: QudsColors.surface,
+                      borderRadius:
+                          BorderRadius.vertical(top: Radius.circular(15)),
+                      border:
+                          Border(bottom: BorderSide(color: QudsColors.border)),
+                    ),
+                    child: Row(
+                      children: [
+                        _termDot(QudsColors.coral),
+                        const SizedBox(width: 6),
+                        _termDot(QudsColors.amber),
+                        const SizedBox(width: 6),
+                        _termDot(QudsColors.emerald),
+                        const SizedBox(width: 12),
+                        Text(
+                          'SSE STREAM  •  :${_logTarget ?? '-'}',
+                          style: qudsMonoStyle(
+                              size: 11, color: QudsColors.textSecondary),
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 8),
-                  SelectableText(
-                    'URL: ${widget.localNode.panelUri}',
-                    textDirection: TextDirection.ltr,
-                    style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 13,
-                        color: Color(0xFF6EE7B7)),
-                  ),
-                  const SizedBox(height: 4),
-                  SelectableText(
-                    'User: ${widget.localNode.adminUsername}  |  Pass: ${widget.localNode.webAdminPassword ?? ''}',
-                    textDirection: TextDirection.ltr,
-                    style: const TextStyle(
-                        fontFamily: 'monospace', fontSize: 12.5),
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.copy, size: 16),
-                    label: Text(t('نسخ رابط لوحة الويب', 'Copy Web Panel URL')),
-                    onPressed: () {
-                      Clipboard.setData(
-                        ClipboardData(text: '${widget.localNode.panelUri}'),
-                      );
-                      _snack(t('تم نسخ الرابط — الصقه في Chrome',
-                          'Copied URL — paste in Chrome'));
-                    },
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? Center(
+                            child: Text(
+                              t('بانتظار تدفّق السجلات الحية...',
+                                  'Waiting for live log lines...'),
+                              style: const TextStyle(
+                                  color: QudsColors.textMuted, fontSize: 12.5),
+                            ),
+                          )
+                        : ListView.builder(
+                            padding: const EdgeInsets.all(12),
+                            itemCount: filtered.length,
+                            itemBuilder: (_, idx) {
+                              final line = filtered[idx];
+                              final color = RegExp(r'(5\d\d|fatal|error)',
+                                          caseSensitive: false)
+                                      .hasMatch(line)
+                                  ? QudsColors.coral
+                                  : RegExp(r'(429|503|warn)',
+                                              caseSensitive: false)
+                                          .hasMatch(line)
+                                      ? QudsColors.amber
+                                      : RegExp(r'\b200\b').hasMatch(line)
+                                          ? QudsColors.emeraldSoft
+                                          : QudsColors.cyan;
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Text(
+                                  line,
+                                  textDirection: TextDirection.ltr,
+                                  style:
+                                      qudsMonoStyle(size: 11.5, color: color),
+                                ),
+                              );
+                            },
+                          ),
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 12),
         ],
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+      ),
+    );
+  }
+
+  Widget _termDot(Color c) => Container(
+        width: 9,
+        height: 9,
+        decoration: BoxDecoration(shape: BoxShape.circle, color: c),
+      );
+
+  // -------------------------------------------------------------------------
+  // TAB 5: Security Vault & Audit Timeline
+  // -------------------------------------------------------------------------
+
+  Widget _buildSecurityTab() {
+    final node = _selectedNode!;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      children: [
+        if (_isSelectedLocal) ...[
+          QudsGlassCard(
+            borderColor: QudsColors.cyan.withValues(alpha: 0.45),
+            gradient: LinearGradient(
+              begin: Alignment.topRight,
+              end: Alignment.bottomLeft,
+              colors: [
+                QudsColors.cyan.withValues(alpha: 0.14),
+                QudsColors.surface,
+              ],
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  t('هوية هذا الجهاز (Ed25519)',
-                      'Local Paired Identity (Ed25519)'),
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 15),
+                Row(
+                  children: [
+                    const Icon(Icons.public_rounded,
+                        color: QudsColors.cyan, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        t('لوحة الويب الحقيقية على هاتفك (افتحها في Chrome)',
+                            'Real On-Device Web Panel (Open in Chrome)'),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 14),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                Text('Device ID: ${node.deviceId}',
-                    style: const TextStyle(fontSize: 12.5)),
-                Text('Fingerprint: ${node.fingerprint}',
-                    style: const TextStyle(
-                        fontSize: 12.5, color: Color(0xFF6EE7B7))),
-                Text('Role: ${node.role}',
-                    style: const TextStyle(fontSize: 12.5)),
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: QudsColors.bg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: QudsColors.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SelectableText(
+                        '${widget.localNode.panelUri}',
+                        textDirection: TextDirection.ltr,
+                        style: qudsMonoStyle(
+                            size: 13,
+                            color: QudsColors.emeraldSoft,
+                            weight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 4),
+                      SelectableText(
+                        'User: ${widget.localNode.adminUsername}   |   Pass: ${widget.localNode.webAdminPassword ?? ''}',
+                        textDirection: TextDirection.ltr,
+                        style: qudsMonoStyle(
+                            size: 11.5, color: QudsColors.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFFCA5A5),
-                  ),
-                  icon: const Icon(Icons.link_off, size: 17),
-                  label: Text(
-                      t('إزالة العقدة من هذا التطبيق', 'Remove Node from App')),
-                  onPressed: () async {
-                    final next = _nodes.where((n) => n.id != node.id).toList();
-                    await widget.vault.saveNodes(next);
-                    setState(() {
-                      _nodes = next;
-                      _selectedNode = next.isNotEmpty ? next.first : null;
-                    });
-                    if (_selectedNode != null) {
-                      await _selectNode(_selectedNode!);
-                    }
+                  icon: const Icon(Icons.copy_rounded, size: 16),
+                  label: Text(t('نسخ رابط لوحة الويب', 'Copy Panel URL')),
+                  onPressed: () {
+                    Clipboard.setData(
+                      ClipboardData(text: '${widget.localNode.panelUri}'),
+                    );
+                    _snack(t('تم نسخ الرابط — افتحه في Chrome',
+                        'Copied — open in Chrome'));
                   },
                 ),
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      t('الأجهزة المربوطة بالسيرفر', 'Paired Devices on Node'),
+          const SizedBox(height: 12),
+        ],
+
+        // Ed25519 Cryptographic Identity Card
+        QudsGlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.verified_user_rounded,
+                      color: QudsColors.emerald, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      t('هوية التوقيع الرقمي (Ed25519)',
+                          'Ed25519 Cryptographic Identity'),
                       style: const TextStyle(
-                          fontWeight: FontWeight.bold, fontSize: 15),
+                          fontWeight: FontWeight.w700, fontSize: 14.5),
                     ),
-                    IconButton(
-                      onPressed: _loadSecurityTab,
-                      icon: const Icon(Icons.refresh, size: 18),
-                    ),
-                  ],
-                ),
-                for (final d in _devices)
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('${d['name']} (${d['role']})'),
-                    subtitle: Text(
-                      'FP: ${d['fingerprint']} • ${d['revoked'] == true ? 'REVOKED' : (d['lastIp'] ?? '-')}',
-                      style: const TextStyle(fontSize: 11.5),
-                    ),
-                    trailing: d['revoked'] == true ||
-                            !node.canAtLeast(QudsPanelRole.admin)
-                        ? null
-                        : TextButton(
-                            onPressed: () async {
-                              try {
-                                await widget.apiClient
-                                    .revokeDevice(node, '${d['id']}');
-                                _snack(t('تم إلغاء الجهاز', 'Device revoked'));
-                                await _loadSecurityTab();
-                              } catch (e) {
-                                _snack(e.toString(), isError: true);
-                              }
-                            },
-                            child: Text(t('إلغاء', 'Revoke')),
-                          ),
                   ),
-              ],
-            ),
+                  QudsStatusPill(
+                    label: node.role.toUpperCase(),
+                    color: QudsColors.emerald,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text('Device ID: ${node.deviceId}',
+                  style: qudsMonoStyle(
+                      size: 11.5, color: QudsColors.textSecondary)),
+              const SizedBox(height: 4),
+              Text('Fingerprint: ${node.fingerprint}',
+                  style: qudsMonoStyle(
+                      size: 12,
+                      color: QudsColors.emeraldSoft,
+                      weight: FontWeight.w600)),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: QudsColors.coral,
+                  side: BorderSide(
+                      color: QudsColors.coral.withValues(alpha: 0.45)),
+                ),
+                icon: const Icon(Icons.link_off_rounded, size: 17),
+                label: Text(t('فصل هذه العقدة', 'Disconnect Node')),
+                onPressed: () async {
+                  final next = _nodes.where((n) => n.id != node.id).toList();
+                  await widget.vault.saveNodes(
+                    next.where((n) => n.id != _localNodeId).toList(),
+                  );
+                  setState(() {
+                    _nodes = next;
+                    _selectedNode = next.isNotEmpty ? next.first : null;
+                  });
+                  if (_selectedNode != null) {
+                    await _selectNode(_selectedNode!);
+                  }
+                },
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  t('سجل التدقيق الأمني (Append-Only Audit Log)',
-                      'Security Audit Trail'),
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 15),
+
+        // Paired Devices
+        QudsGlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    t('الأجهزة المربوطة بالعقدة', 'Paired Devices'),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 14.5),
+                  ),
+                  IconButton(
+                    onPressed: _loadSecurityTab,
+                    icon: const Icon(Icons.refresh_rounded, size: 19),
+                  ),
+                ],
+              ),
+              for (final d in _devices)
+                Container(
+                  margin: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: QudsColors.bg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: QudsColors.border),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.devices_rounded,
+                          size: 20, color: QudsColors.cyan),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${d['name']} (${d['role']})',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w600, fontSize: 13),
+                            ),
+                            Text(
+                              'FP: ${d['fingerprint']} • ${d['revoked'] == true ? 'REVOKED' : (d['lastIp'] ?? '-')}',
+                              style: qudsMonoStyle(
+                                  size: 10.5, color: QudsColors.textMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (d['revoked'] != true &&
+                          node.canAtLeast(QudsPanelRole.admin))
+                        TextButton(
+                          style: TextButton.styleFrom(
+                              foregroundColor: QudsColors.coral),
+                          onPressed: () async {
+                            try {
+                              await widget.apiClient
+                                  .revokeDevice(node, '${d['id']}');
+                              _snack(t('تم إلغاء الجهاز', 'Revoked'));
+                              await _loadSecurityTab();
+                            } catch (e) {
+                              _snack(e.toString(), isError: true);
+                            }
+                          },
+                          child: Text(t('إلغاء', 'Revoke')),
+                        ),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 8),
-                for (final e in _auditEntries.take(25))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Text(
-                      '${e['ok'] == true ? '✓' : '✕'} [${e['timestampIso']}] ${e['event']} — ${e['actor']} (${e['role']}) @ ${e['ip']} ${e['target'] ?? ''}',
-                      textDirection: TextDirection.ltr,
-                      style: const TextStyle(
-                          fontFamily: 'monospace', fontSize: 11.5),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Structured Timeline Audit Log
+        QudsGlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                t('سجل التدقيق الأمني (Append-Only)', 'Security Audit Log'),
+                style: const TextStyle(
+                    fontWeight: FontWeight.w700, fontSize: 14.5),
+              ),
+              const SizedBox(height: 10),
+              for (final e in _auditEntries.take(25))
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: QudsColors.bg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border(
+                      right: BorderSide(
+                        color: e['ok'] == true
+                            ? QudsColors.emerald
+                            : QudsColors.coral,
+                        width: 3,
+                      ),
                     ),
                   ),
-              ],
-            ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '${e['event']}',
+                            style: qudsMonoStyle(
+                              size: 12,
+                              color: e['ok'] == true
+                                  ? QudsColors.emeraldSoft
+                                  : QudsColors.coral,
+                              weight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            '${e['timestampIso']}'
+                                .replaceFirst('T', ' ')
+                                .split('.')
+                                .first,
+                            style: qudsMonoStyle(
+                                size: 10, color: QudsColors.textMuted),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${e['actor']} (${e['role']}) • ${e['ip']} ${e['target'] ?? ''} ${e['detail'] ?? ''}',
+                        style: const TextStyle(
+                            fontSize: 11.5, color: QudsColors.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           ),
         ),
       ],
     );
   }
-}
-
-class _SparklinePainter extends CustomPainter {
-  _SparklinePainter({required this.values, required this.color});
-
-  final List<double> values;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final bgPaint = Paint()..color = const Color(0xFF090E19);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(8)),
-      bgPaint,
-    );
-    if (values.isEmpty) return;
-    final maxVal = values.reduce((a, b) => a > b ? a : b);
-    final ceiling = maxVal <= 0 ? 1.0 : maxVal;
-    final pad = 10.0;
-    final stepX =
-        values.length > 1 ? (size.width - pad * 2) / (values.length - 1) : 0.0;
-
-    final path = Path();
-    for (var i = 0; i < values.length; i++) {
-      final x = pad + i * stepX;
-      final y =
-          size.height - pad - ((values[i] / ceiling) * (size.height - pad * 2));
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-      }
-    }
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 2.4
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _SparklinePainter oldDelegate) =>
-      oldDelegate.values != values || oldDelegate.color != color;
 }

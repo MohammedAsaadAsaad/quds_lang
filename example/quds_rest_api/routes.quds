@@ -1,0 +1,25 @@
+use quds:web as web
+
+createProfile(req: Object, res: Object):
+    body = req.require(["name", "hr", "spo2"])
+    res.status(201)
+    res.cache(maxAge: 0, noStore: true)
+    profile = map:
+        "name": body["name"]
+        "hr": body["hr"]
+        "spo2": body["spo2"]
+    return map:
+        "ok": true
+        "profile": profile
+        "service": req.env("APP_NAME", "Quds API")
+
+getPatient(req: Object, res: Object):
+    res.cache(maxAge: 120, public: true)
+    return map:
+        "id": req.param("id")
+        "service": req.env("APP_NAME", "Quds API")
+        "cache_version": web.cacheVersion()
+
+router = web.router()
+router.post("/patients/create_profile", createProfile)
+router.get("/patients/:id", getPatient)

@@ -1,0 +1,18 @@
+mode: web
+host: 127.0.0.1
+port: 8080
+cache_version: v1
+cors: "*"
+
+# Declarative Native C Library (Zero Dart FFI boilerplate!)
+native:
+  vitals:
+    library:
+      linux: native/libquds_vitals.so
+      macos: native/libquds_vitals.dylib
+      windows: native/quds_vitals.dll
+    functions:
+      engine_version: "int64()"
+      news2_score: "int32(int32, int32, int32)"
+      shock_index: "double(int32, int32)"
+      triage_tier: "utf8(int32)"

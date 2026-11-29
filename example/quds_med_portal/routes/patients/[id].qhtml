@@ -1,0 +1,52 @@
+---
+use native:vitals as vitals
+use host:crypto as crypto
+use host:store as store
+use lib.clinical_format as fmt
+
+pid = req.param("id", "")
+patient = store.findPatient(pid)
+if patient == null:
+    res.abort(404, "Patient not found")
+
+score = vitals.news2_score(patient["hr"], patient["spo2"], patient["bp"])
+si = vitals.shock_index(patient["hr"], patient["bp"])
+tier = vitals.triage_tier(score)
+secret = req.env("SIGNING_SECRET", "dev-secret")
+fullSig = crypto.hmacSha256(secret, fmt.signPayloadText(patient["id"], patient["name"], score))
+res.cache(maxAge: 30, public: true)
+---
+<section class="panel">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+    <div>
+      <h1 style="margin:0">{{ patient["name"] }}</h1>
+      <p style="margin:4px 0 0;color:#94a3b8">{{ patient["department"] }} · {{ patient["complaint"] }}</p>
+    </div>
+    {% include "_partials/badge.qhtml", tier: tier %}
+  </div>
+</section>
+
+<section class="kpis">
+  <div class="kpi" style="--c:#f43f5e">
+    <div class="kpi-label">درجة NEWS2 (محرّك C)</div>
+    <div class="kpi-value">{{ score }}</div>
+  </div>
+  <div class="kpi" style="--c:#f59e0b">
+    <div class="kpi-label">مؤشر الصدمة Shock Index</div>
+    <div class="kpi-value">{{ si }}</div>
+  </div>
+  <div class="kpi" style="--c:#38bdf8">
+    <div class="kpi-label">الأكسجة SpO2</div>
+    <div class="kpi-value">{{ patient["spo2"] }}%</div>
+  </div>
+  <div class="kpi" style="--c:#10b981">
+    <div class="kpi-label">الضغط الانقباضي</div>
+    <div class="kpi-value">{{ patient["bp"] }}</div>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>التحقق والتوقيع الرقمي للسجل (HMAC-SHA256)</h2>
+  <code class="sig">{{ fullSig }}</code>
+  <p style="margin-top:14px"><a href="/" style="color:#38bdf8">العودة إلى لوحة الفرز</a></p>
+</section>

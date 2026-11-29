@@ -1,0 +1,112 @@
+---
+use native:vitals as vitals
+use host:crypto as crypto
+use host:store as store
+use lib.clinical_format as fmt
+
+secret = req.env("SIGNING_SECRET", "dev-secret")
+engineVer = vitals.engine_version()
+rawPatients = store.allPatients()
+
+var enriched = []
+var criticalCount = 0
+for p in rawPatients:
+    score = vitals.news2_score(p["hr"], p["spo2"], p["bp"])
+    si = vitals.shock_index(p["hr"], p["bp"])
+    tier = vitals.triage_tier(score)
+    if tier == "CRITICAL":
+        criticalCount = criticalCount + 1
+    sig = crypto.hmacSha256(secret, fmt.signPayloadText(p["id"], p["name"], score))
+    row = map:
+        "id": p["id"]
+        "name": p["name"]
+        "department": p["department"]
+        "hr": p["hr"]
+        "spo2": p["spo2"]
+        "bp": p["bp"]
+        "complaint": p["complaint"]
+        "news2": score
+        "shockIndex": si
+        "tier": tier
+        "sigShort": sig.substring(0, 14)
+    enriched.add(row)
+
+csrf = web.csrfToken()
+---
+<section class="hero">
+  <h1>نظام الفرز السريري الموحّد — Quds Med Portal</h1>
+  <p>يعمل بمحرّك Quds Web + مكتبة C نيتف لحساب NEWS2 ومؤشر الصدمة (v{{ engineVer }}) + توقيع رقمي HMAC-SHA256 عبر حزمة crypto الخارجية.</p>
+</section>
+
+<section class="kpis">
+  <div class="kpi" style="--c:#38bdf8">
+    <div class="kpi-label">إجمالي الحالات النشطة</div>
+    <div class="kpi-value">{{ enriched.length }}</div>
+    <div class="kpi-sub">مخزن host:store المستقل</div>
+  </div>
+  <div class="kpi" style="--c:#f43f5e">
+    <div class="kpi-label">حالات حرجة (NEWS2 &ge; 7)</div>
+    <div class="kpi-value">{{ criticalCount }}</div>
+    <div class="kpi-sub">تحليل فوري من native:vitals</div>
+  </div>
+  <div class="kpi" style="--c:#10b981">
+    <div class="kpi-label">إصدار محرّك C النيتف</div>
+    <div class="kpi-value">{{ engineVer }}</div>
+    <div class="kpi-sub">libquds_vitals.so via FFI</div>
+  </div>
+  <div class="kpi" style="--c:#f59e0b">
+    <div class="kpi-label">التوقيع الرقمي</div>
+    <div class="kpi-value">HMAC</div>
+    <div class="kpi-sub">package:crypto (SHA-256)</div>
+  </div>
+</section>
+
+<section class="grid-2">
+  <div class="panel">
+    <h2>قائمة المرضى والتقييم السريري الفوري</h2>
+    {% for item in enriched %}
+      <a class="patient-card" href="/patients/{{ item["id"] }}">
+        <div>
+          <strong>{{ item["name"] }}</strong>
+          <div class="patient-meta">{{ item["department"] }} · {{ item["complaint"] }}</div>
+          <div class="patient-meta">
+            النبض {{ item["hr"] }} · الأكسجة {{ item["spo2"] }}% · الضغط {{ item["bp"] }} ·
+            NEWS2 = <strong>{{ item["news2"] }}</strong> · Shock Index = {{ item["shockIndex"] }}
+          </div>
+          <code class="sig">HMAC: {{ item["sigShort"] }}...</code>
+        </div>
+        <div>
+          {% include "_partials/badge.qhtml", tier: item["tier"] %}
+        </div>
+      </a>
+    {% endfor %}
+  </div>
+
+  <div class="panel">
+    <h2>تسجيل ملف مريض جديد</h2>
+    <form method="POST" action="/patients/create_profile">
+      <input type="hidden" name="_csrf" value="{{ csrf }}"/>
+      <label for="name">اسم المريض</label>
+      <input id="name" name="name" required placeholder="مثال: ليلى محمود"/>
+      <label for="department">القسم</label>
+      <input id="department" name="department" value="الطوارئ العامة"/>
+      <label for="complaint">الشكوى السريرية</label>
+      <input id="complaint" name="complaint" placeholder="ألم صدري / حمى / ضيق تنفس"/>
+      <div class="form-row">
+        <div>
+          <label for="hr">النبض</label>
+          <input id="hr" name="hr" type="number" value="96" required/>
+        </div>
+        <div>
+          <label for="spo2">الأكسجة %</label>
+          <input id="spo2" name="spo2" type="number" value="95" required/>
+        </div>
+        <div>
+          <label for="bp">الضغط</label>
+          <input id="bp" name="bp" type="number" value="112" required/>
+        </div>
+      </div>
+      <button class="btn" type="submit">حفظ وتقييم فوري عبر C + HMAC</button>
+    </form>
+  </div>
+</section>

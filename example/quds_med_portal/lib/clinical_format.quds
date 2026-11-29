@@ -1,0 +1,11 @@
+# Shared clinical helper module imported via `use lib.clinical_format as fmt`
+
+tierLabelAr(tier: String) -> String:
+    if tier == "CRITICAL":
+        return "حرج فوري"
+    else if tier == "URGENT":
+        return "عاجل"
+    return "مستقر"
+
+signPayloadText(id: int, name: String, news2: int) -> String:
+    return id.toString() + ":" + name + ":" + news2.toString()

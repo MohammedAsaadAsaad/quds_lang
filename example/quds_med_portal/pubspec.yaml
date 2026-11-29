@@ -1,0 +1,9 @@
+name: quds_med_portal
+description: Full-stack Quds Web medical portal combining a native C FFI library and external pub.dev package:crypto.
+publish_to: none
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+dependencies:
+  quds:
+    path: ../..
+  crypto: ^3.0.7

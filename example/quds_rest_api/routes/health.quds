@@ -1,0 +1,6 @@
+onGet(req: Object, res: Object):
+    res.cache(maxAge: 60, version: "health-v1", public: true)
+    return map:
+        "status": "healthy"
+        "service": req.env("APP_NAME", "Quds API")
+        "mode": "apiOnly"

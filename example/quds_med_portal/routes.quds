@@ -1,0 +1,57 @@
+use quds:web as web
+use native:vitals as vitals
+use host:crypto as crypto
+use host:store as store
+use lib.clinical_format as fmt
+
+listPatients(req: Object, res: Object):
+    secret = req.env("SIGNING_SECRET", "dev-secret")
+    raw = store.allPatients()
+    var items = []
+    for p in raw:
+        score = vitals.news2_score(p["hr"], p["spo2"], p["bp"])
+        tier = vitals.triage_tier(score)
+        entry = map:
+            "id": p["id"]
+            "name": p["name"]
+            "department": p["department"]
+            "news2": score
+            "shock_index": vitals.shock_index(p["hr"], p["bp"])
+            "tier": tier
+            "signature": crypto.hmacSha256(secret, fmt.signPayloadText(p["id"], p["name"], score))
+        items.add(entry)
+    res.cache(maxAge: 30, public: true)
+    return map:
+        "engine_version": vitals.engine_version()
+        "cache_version": web.cacheVersion()
+        "count": items.length
+        "patients": items
+
+getPatient(req: Object, res: Object):
+    p = store.findPatient(req.param("id", ""))
+    if p == null:
+        res.status(404)
+        return map:
+            "error": "Patient not found"
+    score = vitals.news2_score(p["hr"], p["spo2"], p["bp"])
+    secret = req.env("SIGNING_SECRET", "dev-secret")
+    res.cache(maxAge: 30, public: true)
+    return map:
+        "patient": p
+        "news2": score
+        "shock_index": vitals.shock_index(p["hr"], p["bp"])
+        "tier": vitals.triage_tier(score)
+        "signature": crypto.hmacSha256(secret, fmt.signPayloadText(p["id"], p["name"], score))
+
+verifySignature(req: Object, res: Object):
+    body = req.require(["id", "name", "news2", "signature"])
+    secret = req.env("SIGNING_SECRET", "dev-secret")
+    expected = crypto.hmacSha256(secret, body["id"].toString() + ":" + body["name"].toString() + ":" + body["news2"].toString())
+    return map:
+        "valid": expected == body["signature"]
+        "algorithm": "HMAC-SHA256"
+
+router = web.router()
+router.get("/api/patients", listPatients)
+router.get("/api/patients/:id", getPatient)
+router.post("/api/verify-signature", verifySignature)

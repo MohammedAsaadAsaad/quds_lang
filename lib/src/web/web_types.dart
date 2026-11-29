@@ -1,0 +1,428 @@
+/// Pure-Dart HTTP request, response, cookie, session, client cache directive,
+/// and virtual file source types for Quds Web Engine.
+///
+/// 100% pure Dart (zero `dart:io` imports).
+library;
+
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+/// Represents an HTTP `Set-Cookie` directive.
+class QudsWebCookie {
+  const QudsWebCookie({
+    required this.name,
+    required this.value,
+    this.path = '/',
+    this.maxAge,
+    this.httpOnly = true,
+    this.secure = false,
+    this.sameSite = 'Lax',
+  });
+
+  final String name;
+  final String value;
+  final String path;
+  final int? maxAge;
+  final bool httpOnly;
+  final bool secure;
+  final String? sameSite;
+
+  String toSetCookieHeader() {
+    final parts = <String>['$name=$value', 'Path=$path'];
+    if (maxAge != null) parts.add('Max-Age=$maxAge');
+    if (httpOnly) parts.add('HttpOnly');
+    if (secure) parts.add('Secure');
+    if (sameSite != null && sameSite!.isNotEmpty) {
+      parts.add('SameSite=$sameSite');
+    }
+    return parts.join('; ');
+  }
+}
+
+/// Client-side HTTP caching policy attached to a response.
+class QudsCacheDirective {
+  const QudsCacheDirective({
+    this.maxAge = 0,
+    this.staleWhileRevalidate,
+    this.isPublic = true,
+    this.immutable = false,
+    this.noStore = false,
+    this.version,
+  });
+
+  final int maxAge;
+  final int? staleWhileRevalidate;
+  final bool isPublic;
+  final bool immutable;
+  final bool noStore;
+  final String? version;
+
+  String toHeaderValue() {
+    if (noStore) return 'no-store, no-cache, must-revalidate';
+    final parts = <String>[
+      isPublic ? 'public' : 'private',
+      'max-age=$maxAge',
+    ];
+    if (staleWhileRevalidate != null && staleWhileRevalidate! > 0) {
+      parts.add('stale-while-revalidate=$staleWhileRevalidate');
+    }
+    if (immutable) parts.add('immutable');
+    return parts.join(', ');
+  }
+}
+
+/// Immutable incoming HTTP request processed by [QudsWebEngine].
+class QudsWebRequest {
+  QudsWebRequest({
+    required String method,
+    required this.path,
+    Map<String, String> routeParams = const {},
+    Map<String, String> queryParams = const {},
+    Map<String, String> headers = const {},
+    Map<String, String>? cookies,
+    this.rawBody = '',
+    Uint8List? bodyBytes,
+    Map<String, String>? formFields,
+    Object? jsonBody,
+    this.remoteAddress = '127.0.0.1',
+  })  : method = method.toUpperCase(),
+        routeParams = Map.unmodifiable(routeParams),
+        queryParams = Map.unmodifiable(queryParams),
+        headers = Map.unmodifiable({
+          for (final e in headers.entries) e.key.toLowerCase(): e.value,
+        }),
+        cookies = Map.unmodifiable(
+          cookies ?? parseCookieHeader(headers['cookie'] ?? headers['Cookie']),
+        ),
+        bodyBytes = bodyBytes ?? Uint8List.fromList(utf8.encode(rawBody)),
+        formFields = Map.unmodifiable(
+          formFields ??
+              _autoParseForm(
+                headers['content-type'] ?? headers['Content-Type'] ?? '',
+                rawBody,
+              ),
+        ),
+        jsonBody = jsonBody ??
+            _autoParseJson(
+              headers['content-type'] ?? headers['Content-Type'] ?? '',
+              rawBody,
+            );
+
+  final String method;
+  final String path;
+  final Map<String, String> routeParams;
+  final Map<String, String> queryParams;
+  final Map<String, String> headers;
+  final Map<String, String> cookies;
+  final String rawBody;
+  final Uint8List bodyBytes;
+  final Map<String, String> formFields;
+  final Object? jsonBody;
+  final String remoteAddress;
+
+  String? header(String name) => headers[name.toLowerCase()];
+
+  bool get isJson =>
+      (header('content-type') ?? '').toLowerCase().contains('application/json');
+
+  QudsWebRequest withRouteParams(Map<String, String> params) => QudsWebRequest(
+        method: method,
+        path: path,
+        routeParams: params,
+        queryParams: queryParams,
+        headers: headers,
+        cookies: cookies,
+        rawBody: rawBody,
+        bodyBytes: bodyBytes,
+        formFields: formFields,
+        jsonBody: jsonBody,
+        remoteAddress: remoteAddress,
+      );
+
+  static Map<String, String> parseCookieHeader(String? header) {
+    if (header == null || header.trim().isEmpty) return const {};
+    final map = <String, String>{};
+    for (final pair in header.split(';')) {
+      final eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      final k = pair.substring(0, eq).trim();
+      final v = pair.substring(eq + 1).trim();
+      if (k.isNotEmpty) map[k] = v;
+    }
+    return map;
+  }
+
+  static Map<String, String> parseFormUrlEncoded(String raw) {
+    if (raw.trim().isEmpty) return const {};
+    final out = <String, String>{};
+    for (final part in raw.split('&')) {
+      if (part.isEmpty) continue;
+      final eq = part.indexOf('=');
+      if (eq < 0) {
+        out[Uri.decodeQueryComponent(part)] = '';
+      } else {
+        final k = Uri.decodeQueryComponent(part.substring(0, eq));
+        final v = Uri.decodeQueryComponent(part.substring(eq + 1));
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  static Map<String, String> _autoParseForm(String contentType, String body) {
+    if (contentType
+        .toLowerCase()
+        .contains('application/x-www-form-urlencoded')) {
+      return parseFormUrlEncoded(body);
+    }
+    return const {};
+  }
+
+  static Object? _autoParseJson(String contentType, String body) {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) return null;
+    if (contentType.toLowerCase().contains('application/json') ||
+        trimmed.startsWith('{') ||
+        trimmed.startsWith('[')) {
+      try {
+        return jsonDecode(trimmed);
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+/// Mutable HTTP response assembled during request execution.
+class QudsWebResponse {
+  QudsWebResponse({
+    this.statusCode = 200,
+    String? contentType,
+  }) : contentType = contentType ?? 'text/html; charset=utf-8';
+
+  int statusCode;
+  String contentType;
+  final Map<String, String> headers = {};
+  final List<QudsWebCookie> setCookies = [];
+  final StringBuffer bodyBuffer = StringBuffer();
+  Uint8List? binaryBody;
+
+  String? etag;
+  QudsCacheDirective? cacheDirective;
+  String? layoutPath;
+  Map<String, Object?> layoutData = const {};
+  bool hasExplicitBody = false;
+  bool aborted = false;
+
+  String get bodyText =>
+      binaryBody != null ? utf8.decode(binaryBody!) : bodyBuffer.toString();
+
+  Uint8List buildBodyBytes() =>
+      binaryBody ?? Uint8List.fromList(utf8.encode(bodyBuffer.toString()));
+
+  void setBodyText(String text, {String? contentType}) {
+    binaryBody = null;
+    bodyBuffer
+      ..clear()
+      ..write(text);
+    if (contentType != null) this.contentType = contentType;
+    hasExplicitBody = true;
+  }
+
+  void setBodyBytes(Uint8List bytes, {required String contentType}) {
+    bodyBuffer.clear();
+    binaryBody = bytes;
+    this.contentType = contentType;
+    hasExplicitBody = true;
+  }
+}
+
+/// Pure-Dart in-memory session store with TTL, flash messages, and CSRF tokens.
+class QudsSessionStore {
+  QudsSessionStore({this.ttl = const Duration(hours: 24)});
+
+  final Duration ttl;
+  final Map<String, _SessionRecord> _sessions = {};
+  final math.Random _rng = math.Random.secure();
+
+  QudsWebSessionData getOrCreate(String? existingId) {
+    _purgeExpired();
+    if (existingId != null && _sessions.containsKey(existingId)) {
+      final rec = _sessions[existingId]!;
+      rec.lastTouched = DateTime.now();
+      return rec.data;
+    }
+    final id = _randomHex(32);
+    final data = QudsWebSessionData(id: id, csrfToken: _randomHex(24));
+    _sessions[id] = _SessionRecord(data);
+    return data;
+  }
+
+  void destroy(String id) {
+    _sessions.remove(id);
+  }
+
+  void _purgeExpired() {
+    final now = DateTime.now();
+    _sessions.removeWhere((_, r) => now.difference(r.lastTouched) > ttl);
+  }
+
+  String _randomHex(int length) {
+    const hex = '0123456789abcdef';
+    final buf = StringBuffer();
+    for (var i = 0; i < length; i++) {
+      buf.write(hex[_rng.nextInt(16)]);
+    }
+    return buf.toString();
+  }
+}
+
+class _SessionRecord {
+  _SessionRecord(this.data) : lastTouched = DateTime.now();
+  final QudsWebSessionData data;
+  DateTime lastTouched;
+}
+
+class QudsWebSessionData {
+  QudsWebSessionData({
+    required this.id,
+    required this.csrfToken,
+  });
+
+  final String id;
+  final String csrfToken;
+  final Map<String, Object?> values = {};
+  final Map<String, Object?> flash = {};
+  bool isNew = true;
+  bool dirty = false;
+}
+
+/// Snapshot metadata + content of a file served by [QudsWebFileSource].
+class QudsWebFileEntry {
+  const QudsWebFileEntry({
+    required this.relativePath,
+    required this.versionStamp,
+    this.textContent,
+    this.bytes,
+  });
+
+  final String relativePath;
+  final String versionStamp;
+  final String? textContent;
+  final Uint8List? bytes;
+
+  Uint8List get rawBytes =>
+      bytes ?? Uint8List.fromList(utf8.encode(textContent ?? ''));
+
+  String get text => textContent ?? utf8.decode(bytes ?? const []);
+}
+
+/// Abstract virtual filesystem backing [QudsWebEngine] (implemented in memory
+/// for tests/Flutter and over `dart:io` `Directory` for `QudsHttpServer`).
+abstract class QudsWebFileSource {
+  bool exists(String relativePath);
+  QudsWebFileEntry? readFile(String relativePath);
+  List<String> listFiles({String prefix = ''});
+}
+
+/// In-memory [QudsWebFileSource] for unit tests, Flutter previews, and sandboxes.
+class MemoryWebFileSource implements QudsWebFileSource {
+  MemoryWebFileSource([Map<String, String> initialTextFiles = const {}]) {
+    for (final e in initialTextFiles.entries) {
+      writeText(e.key, e.value);
+    }
+  }
+
+  final Map<String, QudsWebFileEntry> _files = {};
+  int _rev = 0;
+
+  static String _norm(String p) =>
+      p.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
+
+  void writeText(String path, String content) {
+    final norm = _norm(path);
+    _rev++;
+    _files[norm] = QudsWebFileEntry(
+      relativePath: norm,
+      versionStamp: 'mem:$_rev:${content.length}:${fnv1aHex(content)}',
+      textContent: content,
+    );
+  }
+
+  void writeBytes(String path, Uint8List bytes) {
+    final norm = _norm(path);
+    _rev++;
+    _files[norm] = QudsWebFileEntry(
+      relativePath: norm,
+      versionStamp: 'mem:$_rev:${bytes.length}:${fnv1aBytesHex(bytes)}',
+      bytes: bytes,
+    );
+  }
+
+  void delete(String path) {
+    _files.remove(_norm(path));
+  }
+
+  @override
+  bool exists(String relativePath) => _files.containsKey(_norm(relativePath));
+
+  @override
+  QudsWebFileEntry? readFile(String relativePath) =>
+      _files[_norm(relativePath)];
+
+  @override
+  List<String> listFiles({String prefix = ''}) {
+    final normPrefix = _norm(prefix);
+    final keys = _files.keys.where((k) {
+      if (normPrefix.isEmpty) return true;
+      return k == normPrefix || k.startsWith('$normPrefix/');
+    }).toList()
+      ..sort();
+    return keys;
+  }
+}
+
+/// Fast deterministic 64-bit-style hex hash (FNV-1a 32x2) for ETags, asset
+/// versioning, and surgical cache stamps — zero external dependencies.
+String fnv1aHex(String text) => fnv1aBytesHex(utf8.encode(text));
+
+String fnv1aBytesHex(List<int> bytes) {
+  var h1 = 0x811c9dc5;
+  var h2 = 0x01000193;
+  for (var i = 0; i < bytes.length; i++) {
+    final b = bytes[i] & 0xff;
+    h1 ^= b;
+    h1 = (h1 * 0x01000193) & 0xffffffff;
+    h2 ^= (b + (i & 0xff)) & 0xff;
+    h2 = (h2 * 0x85ebca6b) & 0xffffffff;
+  }
+  return '${h1.toRadixString(16).padLeft(8, '0')}'
+      '${h2.toRadixString(16).padLeft(8, '0')}';
+}
+
+/// HTML entity escaper used by `{{ expr }}` and `web.escape(...)`.
+String escapeHtml(Object? value) {
+  final s = value?.toString() ?? '';
+  if (s.isEmpty) return '';
+  final buf = StringBuffer();
+  for (var i = 0; i < s.length; i++) {
+    final ch = s[i];
+    switch (ch) {
+      case '&':
+        buf.write('&amp;');
+      case '<':
+        buf.write('&lt;');
+      case '>':
+        buf.write('&gt;');
+      case '"':
+        buf.write('&quot;');
+      case "'":
+        buf.write('&#39;');
+      default:
+        buf.write(ch);
+    }
+  }
+  return buf.toString();
+}

@@ -1,0 +1,4 @@
+.env.local
+.quds_web/
+.dart_tool/
+pubspec.lock

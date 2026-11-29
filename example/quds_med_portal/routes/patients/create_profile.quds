@@ -1,0 +1,28 @@
+use quds:web as web
+use native:vitals as vitals
+use host:crypto as crypto
+use host:store as store
+use lib.clinical_format as fmt
+
+onPost(req: Object, res: Object):
+    body = req.require(["name", "hr", "spo2", "bp"])
+    saved = store.addPatient(body)
+    score = vitals.news2_score(saved["hr"], saved["spo2"], saved["bp"])
+    si = vitals.shock_index(saved["hr"], saved["bp"])
+    tier = vitals.triage_tier(score)
+    secret = req.env("SIGNING_SECRET", "dev-secret")
+    sig = crypto.hmacSha256(secret, fmt.signPayloadText(saved["id"], saved["name"], score))
+
+    if not req.isJson():
+        web.setFlash("notice", "تم تسجيل ملف المريض " + saved["name"] + " بنجاح (NEWS2 = " + score.toString() + ")")
+        res.redirect("/patients/" + saved["id"].toString())
+
+    res.status(201)
+    res.cache(maxAge: 0, noStore: true)
+    return map:
+        "ok": true
+        "patient": saved
+        "news2": score
+        "shock_index": si
+        "tier": tier
+        "signature": sig

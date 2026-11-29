@@ -1,0 +1,35 @@
+---
+use quds:viz as viz
+use native:vitals as vitals
+use host:store as store
+
+patients = store.allPatients()
+var xs = []
+var hrVals = []
+var scoreVals = []
+var idx = 1
+for p in patients:
+    xs.add(idx)
+    hrVals.add(p["hr"])
+    scoreVals.add(vitals.news2_score(p["hr"], p["spo2"], p["bp"]) * 12)
+    idx = idx + 1
+
+viz.plot(
+    xs,
+    hrVals,
+    title: "تحليل المؤشرات السريرية الحية (Server-Rendered SVG)",
+    xLabel: "رقم الحالة",
+    yLabel: "النبض BPM / مؤشر الخطورة ×12",
+    color: "#38BDF8"
+)
+chartSvg = web.vizSvg(width: 760, height: 340)
+res.cache(maxAge: 60, public: true)
+---
+<section class="hero">
+  <h1>التحليلات والرسوم البيانية الخادمية (SVG)</h1>
+  <p>يُرسَم هذا المخطط المتجهي مباشرة على الخادم عبر وحدة quds:viz وبيانات محرّك C النيتف.</p>
+</section>
+
+<section class="panel chart-box">
+  {{{ chartSvg }}}
+</section>

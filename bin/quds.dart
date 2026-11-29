@@ -1,4 +1,5 @@
 import 'package:quds/src/toolchain_update.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -7,6 +8,7 @@ import 'package:yaml_edit/yaml_edit.dart';
 
 import 'package:quds/interpreter.dart';
 import 'package:quds/quds.dart';
+import 'package:quds/web_server.dart';
 import 'package:quds/src/flutter_project.dart';
 import 'package:quds/src/flutter_live.dart';
 import 'package:quds/src/flutter_debug_live.dart';
@@ -131,6 +133,10 @@ Future<void> main(List<String> rawArguments) async {
       await _eval(arguments.skip(1).toList());
     case 'repl':
       await _repl(arguments.skip(1).toList());
+    case 'serve':
+      await _webServe(arguments.skip(1).toList());
+    case 'web':
+      await _webCommand(arguments.skip(1).toList());
     default:
       _usage();
   }
@@ -2600,6 +2606,22 @@ Future<void> _create(List<String> arguments) async {
     await _createPlatforms(arguments.skip(2).toList());
     return;
   }
+  if (arguments.length >= 2 &&
+      (arguments[1] == 'web' || arguments[1] == 'api')) {
+    if (arguments.length != 3) {
+      stderr.writeln('Usage: quds create ${arguments[1]} <directory>');
+      exitCode = 64;
+      return;
+    }
+    final mode = arguments[1] == 'api' ? QudsWebMode.apiOnly : QudsWebMode.full;
+    scaffoldQudsWebProject(arguments[2], mode: mode);
+    stdout.writeln(
+      'Created Quds ${mode == QudsWebMode.apiOnly ? 'REST API' : 'Web'} '
+      'project in ${arguments[2]}',
+    );
+    stdout.writeln('Run: quds serve ${arguments[2]}');
+    return;
+  }
   if (arguments.length >= 2 && arguments[1] == 'flutter') {
     if (arguments.length != 3) {
       stderr.writeln('Usage: quds create --f <name>');
@@ -4286,4 +4308,167 @@ Future<void> _repl(List<String> args) async {
 
   await sub.cancel();
   await session.dispose();
+}
+
+Future<void> _webServe(List<String> args) async {
+  var rootDir = '.';
+  var hasRootArg = false;
+  QudsWebMode? mode;
+  String? host;
+  int? port;
+  String? cacheVersion;
+  String? cors;
+  bool? prod;
+  bool? sandbox;
+  final forwardedArgs = <String>[];
+
+  for (var i = 0; i < args.length; i++) {
+    final a = args[i];
+    if (a == '-h' || a == '--help') {
+      stdout.writeln(
+        'Usage: quds serve [dir] [--host 127.0.0.1] [--port 8080] '
+        '[--mode web|api] [--cache-version v1] [--cors *] [--sandbox] [--prod]',
+      );
+      return;
+    } else if (a == '--mode' && i + 1 < args.length) {
+      final v = args[++i];
+      mode = v == 'api' ? QudsWebMode.apiOnly : QudsWebMode.full;
+      forwardedArgs.addAll(['--mode', v]);
+    } else if (a == '--host' && i + 1 < args.length) {
+      host = args[++i];
+      forwardedArgs.addAll(['--host', host]);
+    } else if (a == '--port' && i + 1 < args.length) {
+      final raw = args[++i];
+      port = int.tryParse(raw);
+      forwardedArgs.addAll(['--port', raw]);
+    } else if (a == '--cache-version' && i + 1 < args.length) {
+      cacheVersion = args[++i];
+      forwardedArgs.addAll(['--cache-version', cacheVersion]);
+    } else if (a == '--cors' && i + 1 < args.length) {
+      cors = args[++i];
+      forwardedArgs.addAll(['--cors', cors]);
+    } else if (a == '--prod') {
+      prod = true;
+      forwardedArgs.add('--prod');
+    } else if (a == '--sandbox') {
+      sandbox = true;
+      forwardedArgs.add('--sandbox');
+    } else if (!a.startsWith('-') && !hasRootArg) {
+      rootDir = a;
+      hasRootArg = true;
+    } else {
+      stderr.writeln('Unknown option for serve: $a');
+      exitCode = 64;
+      return;
+    }
+  }
+
+  final dir = Directory(rootDir).absolute;
+  if (!dir.existsSync()) {
+    stderr.writeln('Directory not found: ${dir.path}');
+    exitCode = 66;
+    return;
+  }
+
+  // If external pub plugins exist in `plugins/*_plugin.dart`, auto-generate
+  // `.quds_web/runner.dart` and boot via the project's pub environment!
+  final pluginFiles = discoverPluginFiles(dir.path);
+  final pubspecFile = File('${dir.path}${Platform.pathSeparator}pubspec.yaml');
+  if (pluginFiles.isNotEmpty && pubspecFile.existsSync()) {
+    final runner = generateAutoPluginRunner(dir.path, pluginFiles);
+    stdout.writeln(
+      'Detected ${pluginFiles.length} plugin(s) in plugins/ -> booting via ${runner.path}',
+    );
+    final proc = await Process.start(
+      _dartExecutable(),
+      ['run', runner.path, ...forwardedArgs],
+      workingDirectory: dir.path,
+      mode: ProcessStartMode.inheritStdio,
+    );
+    exitCode = await proc.exitCode;
+    return;
+  }
+
+  final server = QudsHttpServer(
+    rootDir: dir.path,
+    mode: mode,
+    host: host,
+    port: port,
+    cacheVersion: cacheVersion,
+    corsOrigin: cors,
+    production: prod,
+    sandbox: sandbox,
+    logRequests: true,
+  );
+  await server.start();
+  stdout.writeln(
+    'Quds Web Server running at ${server.uri} '
+    '(mode: ${server.engine.config.mode.name}, '
+    'cache: ${server.engine.activeCacheVersion}, '
+    'native: ${server.engine.config.nativeLibraries.length})',
+  );
+  stdout.writeln(
+      'Press Ctrl+C to stop. File edits take effect on the next request.');
+
+  final completer = Completer<void>();
+  late StreamSubscription<ProcessSignal> sigSub;
+  sigSub = ProcessSignal.sigint.watch().listen((_) async {
+    await sigSub.cancel();
+    await server.close(force: true);
+    if (!completer.isCompleted) completer.complete();
+  });
+  await completer.future;
+}
+
+Future<void> _webCommand(List<String> args) async {
+  if (args.isEmpty || args.first == '-h' || args.first == '--help') {
+    stdout.writeln(
+        'Usage: quds web add <pub_package> [--version ^x.y.z] [--dir .] [--no-pub]');
+    return;
+  }
+  if (args.first != 'add' || args.length < 2) {
+    stderr.writeln(
+        'Usage: quds web add <pub_package> [--version ^x.y.z] [--dir .] [--no-pub]');
+    exitCode = 64;
+    return;
+  }
+
+  final pkg = args[1];
+  var version = 'any';
+  var dir = '.';
+  var runPub = true;
+  for (var i = 2; i < args.length; i++) {
+    final a = args[i];
+    if (a == '--version' && i + 1 < args.length) {
+      version = args[++i];
+    } else if (a == '--dir' && i + 1 < args.length) {
+      dir = args[++i];
+    } else if (a == '--no-pub') {
+      runPub = false;
+    } else {
+      stderr.writeln('Unknown option for web add: $a');
+      exitCode = 64;
+      return;
+    }
+  }
+
+  final sdkRoot = await _compilerRoot();
+  final res = await addPubPluginToProject(
+    dir,
+    pkg,
+    versionConstraint: version,
+    qudsSdkPath: sdkRoot?.path,
+    runPubGet: runPub,
+    dartExecutable: _dartExecutable(),
+  );
+  stdout.writeln('Updated ${res.pubspecPath}');
+  stdout.writeln('Generated plugin ${res.pluginFilePath}');
+  if (runPub && res.pubGetExitCode != 0) {
+    stderr.writeln(
+        'dart pub get exited with ${res.pubGetExitCode}:\n${res.pubGetOutput}');
+    exitCode = res.pubGetExitCode;
+    return;
+  }
+  stdout.writeln('Ready! Import in any route via: use host:$pkg as $pkg');
+  stdout.writeln('Then run: quds serve $dir');
 }

@@ -620,6 +620,29 @@ class QudsWebServerRegistry {
     final List<String> procArgs;
     final String workDir;
     if (pluginFiles.isNotEmpty && pubspec.existsSync()) {
+      final pkgConfig = File(
+        '$absProject${Platform.pathSeparator}.dart_tool${Platform.pathSeparator}package_config.json',
+      );
+      if (!pkgConfig.existsSync()) {
+        var pubRes = await Process.run(
+          dartBin,
+          ['pub', 'get'],
+          workingDirectory: absProject,
+        );
+        if (pubRes.exitCode != 0) {
+          pubRes = await Process.run(
+            dartBin,
+            ['pub', 'get', '--offline'],
+            workingDirectory: absProject,
+          );
+        }
+        if (pubRes.exitCode != 0) {
+          throw StateError(
+            'Failed to resolve plugin dependencies in $absProject (`dart pub get` exited ${pubRes.exitCode}):\n'
+            '${pubRes.stdout}${pubRes.stderr}',
+          );
+        }
+      }
       final runner = generateAutoPluginRunner(absProject, pluginFiles);
       procArgs = ['run', runner.path, ...workerFlags];
       workDir = absProject;
@@ -665,20 +688,41 @@ class QudsWebServerRegistry {
       mode: ProcessStartMode.detached,
     );
 
+    String normalizePath(String p) {
+      var n = p.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+      if (Platform.isWindows) n = n.toLowerCase();
+      return n;
+    }
+
+    final normProject = normalizePath(absProject);
+    final normLogPath = normalizePath(logPath);
     final spawnedPid = proc.pid;
     final deadline = DateTime.now().add(startupTimeout);
 
     while (DateTime.now().isBefore(deadline)) {
       final records = readRawRecords();
       for (final rec in records) {
+        final logMatches =
+            rec.logFile != null && normalizePath(rec.logFile!) == normLogPath;
+        final rootMatches = normalizePath(rec.rootDir) == normProject;
         final matchesSpawn = rec.pid == spawnedPid ||
+            logMatches ||
             (!existingPids.contains(rec.pid) &&
-                rec.rootDir == absProject &&
-                (rec.logFile == logPath ||
-                    (port != null && port != 0 && rec.port == port)));
+                rootMatches &&
+                (port != null && port != 0 && rec.port == port));
         if (matchesSpawn) {
           final status = await pingServer(rec);
           if (status != null) return status;
+        }
+      }
+      final logFileObj = File(logPath);
+      if (logFileObj.existsSync()) {
+        final content = logFileObj.readAsStringSync();
+        if (content.contains('[FATAL]')) {
+          throw StateError(
+            'Detached Quds Web server exited with a startup error.\n'
+            'Log ($logPath):\n$content',
+          );
         }
       }
       await Future<void>.delayed(const Duration(milliseconds: 120));

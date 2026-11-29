@@ -4633,6 +4633,29 @@ Future<void> _webServe(List<String> args) async {
   final pluginFiles = discoverPluginFiles(dir.path);
   final pubspecFile = File('${dir.path}${Platform.pathSeparator}pubspec.yaml');
   if (pluginFiles.isNotEmpty && pubspecFile.existsSync() && !isWorker) {
+    final pkgConfig = File(
+      '${dir.path}${Platform.pathSeparator}.dart_tool${Platform.pathSeparator}package_config.json',
+    );
+    if (!pkgConfig.existsSync()) {
+      stdout.writeln('Resolving plugin dependencies (`dart pub get`)...');
+      var pubRes = await Process.run(
+        _dartExecutable(),
+        ['pub', 'get'],
+        workingDirectory: dir.path,
+      );
+      if (pubRes.exitCode != 0) {
+        pubRes = await Process.run(
+          _dartExecutable(),
+          ['pub', 'get', '--offline'],
+          workingDirectory: dir.path,
+        );
+      }
+      if (pubRes.exitCode != 0) {
+        stderr.write('${pubRes.stdout}${pubRes.stderr}');
+        exitCode = pubRes.exitCode;
+        return;
+      }
+    }
     final runner = generateAutoPluginRunner(dir.path, pluginFiles);
     stdout.writeln(
       'Detected ${pluginFiles.length} plugin(s) in plugins/ -> booting via ${runner.path}',
@@ -4648,42 +4671,57 @@ Future<void> _webServe(List<String> args) async {
   }
 
   // Worker or Foreground direct execution (always registers IPC control channel!)
-  final server = QudsHttpServer(
-    rootDir: dir.path,
-    mode: mode,
-    host: host,
-    port: port,
-    cacheVersion: cacheVersion,
-    corsOrigin: cors,
-    production: prod,
-    sandbox: sandbox,
-    workers: workers,
-    gzip: gzip,
-    securityHeaders: securityHeaders,
-    rateLimitPerMinute: rateLimit,
-    maxBodyBytes: maxBodyMb != null ? maxBodyMb * 1024 * 1024 : null,
-    requestTimeoutMs: timeoutMs,
-    trustProxy: trustProxy,
-    tlsCertPath: tlsCert,
-    tlsKeyPath: tlsKey,
-    maxConcurrentRequests: maxConcurrent,
-    maxMemoryMb: maxMemoryMb,
-    logRequests: true,
-    logFile: logFile,
-  );
-  await server.start();
-
+  late final QudsHttpServer server;
   final completer = Completer<void>();
-  final control = QudsServerControlChannel(
-    server: server,
-    registry: registry,
-    logFile: logFile,
-    onShutdownRequested: () async {
-      await server.close(force: false);
-      if (!completer.isCompleted) completer.complete();
-    },
-  );
-  await control.start();
+  late final QudsServerControlChannel control;
+  try {
+    server = QudsHttpServer(
+      rootDir: dir.path,
+      mode: mode,
+      host: host,
+      port: port,
+      cacheVersion: cacheVersion,
+      corsOrigin: cors,
+      production: prod,
+      sandbox: sandbox,
+      workers: workers,
+      gzip: gzip,
+      securityHeaders: securityHeaders,
+      rateLimitPerMinute: rateLimit,
+      maxBodyBytes: maxBodyMb != null ? maxBodyMb * 1024 * 1024 : null,
+      requestTimeoutMs: timeoutMs,
+      trustProxy: trustProxy,
+      tlsCertPath: tlsCert,
+      tlsKeyPath: tlsKey,
+      maxConcurrentRequests: maxConcurrent,
+      maxMemoryMb: maxMemoryMb,
+      logRequests: true,
+      logFile: logFile,
+    );
+    await server.start();
+
+    control = QudsServerControlChannel(
+      server: server,
+      registry: registry,
+      logFile: logFile,
+      onShutdownRequested: () async {
+        await server.close(force: false);
+        if (!completer.isCompleted) completer.complete();
+      },
+    );
+    await control.start();
+  } on Object catch (error, stack) {
+    final msg = '[FATAL] Failed to start Quds Web server: $error\n$stack\n';
+    if (logFile != null) {
+      File(logFile)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(msg, mode: FileMode.append);
+    } else {
+      stderr.write(msg);
+    }
+    exitCode = 1;
+    return;
+  }
 
   final banner = 'Quds Web Server running at ${server.uri} '
       '(pid: $pid, workers: ${server.workerCount}, '
@@ -4712,13 +4750,19 @@ Future<void> _webServe(List<String> args) async {
   StreamSubscription<ProcessSignal>? sigIntSub;
   StreamSubscription<ProcessSignal>? sigTermSub;
   try {
-    sigIntSub =
-        ProcessSignal.sigint.watch().listen((_) => triggerGracefulShutdown());
+    sigIntSub = ProcessSignal.sigint.watch().listen(
+          (_) => triggerGracefulShutdown(),
+          onError: (_) {},
+        );
   } catch (_) {}
-  try {
-    sigTermSub =
-        ProcessSignal.sigterm.watch().listen((_) => triggerGracefulShutdown());
-  } catch (_) {}
+  if (!Platform.isWindows) {
+    try {
+      sigTermSub = ProcessSignal.sigterm.watch().listen(
+            (_) => triggerGracefulShutdown(),
+            onError: (_) {},
+          );
+    } catch (_) {}
+  }
 
   await completer.future;
   await sigIntSub?.cancel();

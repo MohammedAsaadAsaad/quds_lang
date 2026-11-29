@@ -432,77 +432,99 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  final server = QudsHttpServer(
-    rootDir: Directory.current.path,
-    mode: mode,
-    host: host,
-    port: port,
-    cacheVersion: cacheVersion,
-    corsOrigin: cors,
-    production: prod,
-    sandbox: sandbox,
-    workers: workers,
-    gzip: gzip,
-    securityHeaders: securityHeaders,
-    rateLimitPerMinute: rateLimit,
-    maxBodyBytes: maxBodyMb != null ? maxBodyMb * 1024 * 1024 : null,
-    requestTimeoutMs: timeoutMs,
-    trustProxy: trustProxy,
-    tlsCertPath: tlsCert,
-    tlsKeyPath: tlsKey,
-    maxConcurrentRequests: maxConcurrent,
-    maxMemoryMb: maxMemoryMb,
-    plugins: [
-$pluginList    ],
-    logRequests: true,
-    logFile: logFile,
-  );
-  await server.start();
-
-  final shutdownCompleter = Completer<void>();
-  QudsServerControlChannel? control;
-  if (registerControl) {
-    control = QudsServerControlChannel(
-      server: server,
-      registry: QudsWebServerRegistry(),
+  try {
+    final server = QudsHttpServer(
+      rootDir: Directory.current.path,
+      mode: mode,
+      host: host,
+      port: port,
+      cacheVersion: cacheVersion,
+      corsOrigin: cors,
+      production: prod,
+      sandbox: sandbox,
+      workers: workers,
+      gzip: gzip,
+      securityHeaders: securityHeaders,
+      rateLimitPerMinute: rateLimit,
+      maxBodyBytes: maxBodyMb != null ? maxBodyMb * 1024 * 1024 : null,
+      requestTimeoutMs: timeoutMs,
+      trustProxy: trustProxy,
+      tlsCertPath: tlsCert,
+      tlsKeyPath: tlsKey,
+      maxConcurrentRequests: maxConcurrent,
+      maxMemoryMb: maxMemoryMb,
+      plugins: [
+$pluginList      ],
+      logRequests: true,
       logFile: logFile,
-      onShutdownRequested: () async {
-        await server.close(force: false);
-        if (!shutdownCompleter.isCompleted) shutdownCompleter.complete();
-      },
     );
-    await control.start();
-  }
+    await server.start();
 
-  final banner =
-    'Quds Web Server running at \${server.uri} '
-    '(pid: \$pid, workers: \${server.workerCount}, mode: \${server.engine.config.mode.name}, '
-    'cache: \${server.engine.activeCacheVersion}, '
-    'plugins: ${pluginFiles.length})';
-  if (logFile != null) {
-    File(logFile).writeAsStringSync('\$banner\\n', mode: FileMode.append);
-  } else {
-    stdout.writeln(banner);
-  }
+    final shutdownCompleter = Completer<void>();
+    QudsServerControlChannel? control;
+    if (registerControl) {
+      control = QudsServerControlChannel(
+        server: server,
+        registry: QudsWebServerRegistry(),
+        logFile: logFile,
+        onShutdownRequested: () async {
+          await server.close(force: false);
+          if (!shutdownCompleter.isCompleted) shutdownCompleter.complete();
+        },
+      );
+      await control.start();
+    }
 
-  StreamSubscription<ProcessSignal>? sigIntSub;
-  StreamSubscription<ProcessSignal>? sigTermSub;
-  Future<void> triggerShutdown() async {
-    await control?.close();
-    await server.close(force: false);
-    if (!shutdownCompleter.isCompleted) shutdownCompleter.complete();
-  }
-  try {
-    sigIntSub = ProcessSignal.sigint.watch().listen((_) => triggerShutdown());
-  } catch (_) {}
-  try {
-    sigTermSub = ProcessSignal.sigterm.watch().listen((_) => triggerShutdown());
-  } catch (_) {}
+    final banner =
+      'Quds Web Server running at \${server.uri} '
+      '(pid: \$pid, workers: \${server.workerCount}, mode: \${server.engine.config.mode.name}, '
+      'cache: \${server.engine.activeCacheVersion}, '
+      'plugins: ${pluginFiles.length})';
+    if (logFile != null) {
+      File(logFile)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('\$banner\\n', mode: FileMode.append);
+    } else {
+      stdout.writeln(banner);
+    }
 
-  await shutdownCompleter.future;
-  await sigIntSub?.cancel();
-  await sigTermSub?.cancel();
-  exit(0);
+    StreamSubscription<ProcessSignal>? sigIntSub;
+    StreamSubscription<ProcessSignal>? sigTermSub;
+    Future<void> triggerShutdown() async {
+      await control?.close();
+      await server.close(force: false);
+      if (!shutdownCompleter.isCompleted) shutdownCompleter.complete();
+    }
+    try {
+      sigIntSub = ProcessSignal.sigint.watch().listen(
+        (_) => triggerShutdown(),
+        onError: (_) {},
+      );
+    } catch (_) {}
+    if (!Platform.isWindows) {
+      try {
+        sigTermSub = ProcessSignal.sigterm.watch().listen(
+          (_) => triggerShutdown(),
+          onError: (_) {},
+        );
+      } catch (_) {}
+    }
+
+    await shutdownCompleter.future;
+    await sigIntSub?.cancel();
+    await sigTermSub?.cancel();
+    exit(0);
+  } on Object catch (error, stack) {
+    final msg = '[FATAL] Failed to start Quds Web server: \$error\\n\$stack\\n';
+    if (logFile != null) {
+      File(logFile)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(msg, mode: FileMode.append);
+    } else {
+      stderr.write(msg);
+    }
+    exit(1);
+  }
 }
 ''');
 

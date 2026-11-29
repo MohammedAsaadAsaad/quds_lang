@@ -5,11 +5,11 @@
 [![CI](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml/badge.svg)](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Status: Public Alpha (`0.1.0-alpha.2`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart **and** runs directly inside a pure-Dart **Register Bytecode VM & Embedded Interpreter** — with full Dart/Flutter interop, zero `build_runner` boilerplate, a single-file graphical **Desktop Installer**, an interactive **Quds Studio** playground, and an integrated CLI, LSP server, and debugger.
+> **Status: Public Alpha (`0.1.0-alpha.2`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart, runs inside a pure-Dart **Register Bytecode VM & Embedded Interpreter**, and powers a **multi-core Full-Stack Web & REST API Engine (`Quds Web`)** — with full Dart/Flutter interop, zero `build_runner` boilerplate, a single-file graphical **Desktop Installer**, an interactive **Quds Studio** IDE (with an on-device local web server), and an integrated CLI, LSP server, and debugger.
 
 Quds keeps Dart's type safety, null safety, AOT/JIT/Web/Flutter ecosystem, and zero runtime overhead — while removing braces, semicolons, closing-parenthesis pyramids, and repetitive model boilerplate. The formal language design is version 1.2 in [the specification](docs/QUDS_LANGUAGE_SPECIFICATION.md).
 
-[Install & Desktop Installer](#install-quds) · [Quick Start](#quick-start) · [Why Quds?](#why-quds-side-by-side-with-dart) · [Embedded VM & Benchmarks](#embedded-interpreter-register-bytecode-vm--benchmarks) · [Quds Studio](#quds-studio--interactive-scientific-ide) · [Standard SDK](#built-in-quds-standard-sdk) · [Documentation](#documentation)
+[Install & Desktop Installer](#install-quds) · [Quick Start](#quick-start) · [Why Quds?](#why-quds-side-by-side-with-dart) · [Embedded VM & Benchmarks](#embedded-interpreter-register-bytecode-vm--benchmarks) · [Quds Web & Server](#quds-web-engine--production-server) · [Quds Studio](#quds-studio--interactive-scientific--web-ide) · [Standard SDK](#built-in-quds-standard-sdk) · [Documentation](#documentation)
 
 ---
 
@@ -375,12 +375,89 @@ Pair it with **`package:quds/editor_engine.dart`** for pure-Dart syntax & semant
 
 ---
 
-## Quds Studio — Interactive Scientific IDE
+## Quds Web Engine & Production Server
 
-[**Quds Studio**](examples/flutter_app/quds_studio/README.md) is a full cross-platform Flutter scientific workspace (Android, Linux, macOS, Windows, Web) powered entirely by `package:quds/interpreter.dart` and `package:quds/editor_engine.dart`:
+Build full-stack SSR websites (`.qhtml`), pure JSON REST APIs (`mode: api`), and Laravel-style web frameworks in Quds — served by a **multi-core, fault-isolated `dart:io` HTTP/HTTPS server** with surgical hot-swap and zero external server setup.
 
-- **138 Interactive Presets across 18 Domains:** Euclidean & analytic geometry, 60fps physics simulations, chemistry, fractals, 3D surface plots, vector fields, FFT signal processing, finance, games, and live Register VM benchmarks.
-- **5 Multi-Folder `.qproj` Workspaces with Assets:** Browse nested modules, edit JSON/binary assets, and run full multi-file Quds projects right on your phone or desktop.
+### Quick Start (Web Site or Pure REST API)
+
+```sh
+# 1. Scaffold a responsive full-stack web site (app/ + public/ + .env + quds_web.yaml)
+quds create web my_portal
+quds serve my_portal --port 8080 --workers auto --prod
+
+# 2. Or scaffold a pure JSON REST API (no HTML templates, guaranteed JSON errors + CORS)
+quds create api my_api
+quds serve my_api --port 8090 --mode api --rate-limit 300
+
+# 3. Manage independent background server processes over live IPC
+quds ps
+quds web bump-cache --port 8080 --version v2
+quds stop --port 8080     # or: quds stop --pid <pid> | quds stop --all
+```
+
+### Core Web & Production Capabilities
+
+- **Dual Routing (`app/` + `routes.quds`):** File-based pages and verb handlers under `app/` (`app/index.qhtml`, `app/patients/[id].qhtml`, `app/patients/create_profile.quds` with `onGet`/`onPost`/`onPut`/`onDelete`) **plus** explicit programmatic routes in `routes.quds` (`router.post("/patients/create_profile", handler)`).
+- **`.qhtml` SSR Templates & Layouts:** Auto-escaped `{{ expr }}`, raw `{{{ html }}}`, control blocks (`{% if %}`, `{% for %}`, `{% include %}`), shared `_layout.qhtml` with `{% slot %}`, route guards (`_guard.quds`), cookies/sessions, flash messages, CSRF tokens, and server-rendered SVG charts (`web.vizSvg()`).
+- **Surgical Server Hot-Swap & Versioned Client Caching:** Replace any modified `.qhtml`, `.quds`, `lib/*.quds`, `.env`, or static asset on the server without rebuilding or restarting; unchanged files stay compiled in a cross-request bytecode cache (`QudsSharedCompileCache`). Client HTTP caching supports `ETag`, `304 Not Modified`, content-hashed `web.asset(...)` URLs, and instant invalidation via `quds web bump-cache`.
+- **Zero-Boilerplate Native FFI & `pub.dev` Plugins:**
+  - **Declarative C/Rust FFI (`native:` in `quds_web.yaml`):** Bind `.so` / `.dylib` / `.dll` functions directly (`use native:vitals as vitals`) with zero hand-written Dart FFI glue.
+  - **1-Command External Pub Packages (`quds web add <pkg>`):** Optional decoupled plugin bridge (`plugins/*.dart` -> `use host:<pkg>`) without forcing any database or framework onto core apps.
+  - **Layered `.env` & `.env.local`:** Automatic environment loading with strict HTTP blocking (`.env` / `quds_web.yaml` / `plugins/` / `native/` can never be served over HTTP) and optional sandbox allowlisting (`allowed_env`).
+- **Quds-Authored Web Frameworks & Custom CLI (`quds craft` + `quds:cli`):** Build reusable web frameworks in pure Quds + `.qhtml` components (`@framework/...`) and ship custom CLI code generators (`quds craft make:page`, `make:endpoint`, `make:model`, `make:guard`, `make:component`).
+- **Multi-Core Production Server & Process Isolation (`QudsHttpServer`):**
+  - **Fault Isolation:** Each `quds serve` runs in an independent detached OS process with a private loopback IPC control channel; uncaught exceptions inside a Quds route return HTTP `500` without crashing the server.
+  - **Parallel Multi-Core Workers (`--workers <N|auto>`):** Spawns Dart `Isolate` workers bound to the same port (`shared: true`) with automatic crash self-healing (`Auto-Respawn`), aggregated cluster metrics, and synchronized `bumpCacheVersion` across all cores.
+  - **Production Middleware Built In:** Automatic **Gzip** compression (`--gzip`), native **HTTPS/TLS** (`--tls-cert`/`--tls-key` + HSTS), per-IP token-bucket **Rate Limiting** (`--rate-limit` + `--trust-proxy` -> `429`), **Security Headers** (`--security-headers` / `--prod`), streaming **Max Body Size** (`--max-body-mb` -> `413`), per-request **Timeout** (`--timeout-ms` -> `504`), `X-Request-Id` tracing, built-in **`/_quds/health`**, **`/_quds/ready`**, and **`/_quds/metrics`** (JSON & Prometheus text format), plus zero-downtime **Graceful Shutdown Draining** on `SIGINT`/`SIGTERM`.
+
+```yaml
+# Example production quds_web.yaml
+name: quds_med_portal
+mode: web
+app_dir: app
+public_dir: public
+framework: ../quds_framework_kit
+cache_version: v1
+workers: auto
+gzip: true
+security_headers: true
+rate_limit: 300
+max_body_mb: 20
+request_timeout_ms: 30000
+trust_proxy: true
+health_endpoints: true
+graceful_shutdown_ms: 5000
+
+native:
+  vitals:
+    library:
+      linux: native/libquds_vitals.so
+      macos: native/libquds_vitals.dylib
+      windows: native/quds_vitals.dll
+    functions:
+      news2_score: "int32(int32, int32, int32)"
+      shock_index: "double(int32, int32)"
+```
+
+#### Measured Server Concurrency & Multi-Core Scaling (Zero Errors)
+
+| Scenario | Concurrency | Total Requests | Errors | Throughput | `p95` Latency |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Static Asset (`public/style.css`, 1 worker) | 100 | 1,000 | 0 | **1,208 req/s** | 201 ms |
+| Simple SSR `.qhtml` (1 worker) | 100 | 300 | 0 | **1,042 req/s** | 268 ms |
+| REST API JSON (`GET /health`, 1 worker) | 64 | 400 | 0 | **311 req/s** | 640 ms |
+| REST API JSON (`workers: auto` on 2-core VM) | 100 | 600 | 0 | **634 req/s (2.04×)** | **268 ms** |
+
+---
+
+## Quds Studio — Interactive Scientific & Web IDE
+
+[**Quds Studio**](examples/flutter_app/quds_studio/README.md) is a full cross-platform Flutter IDE (Android, Linux, macOS, Windows, Web) powered entirely by `package:quds/interpreter.dart`, `package:quds/editor_engine.dart`, and `package:quds/web.dart`:
+
+- **152 Interactive Presets across 18 Domains:** Euclidean & analytic geometry, 60fps physics simulations, chemistry, fractals, 3D surface plots, vector fields, FFT signal processing, finance, touch games, and live Register VM benchmarks.
+- **31 Multi-Folder `.qproj` Workspaces with Assets:** Browse nested modules, edit JSON/CSV/binary BMP assets, build multi-screen interactive apps, medical simulations, AI Agent sandboxes, and full-stack websites right on your phone or desktop.
+- **Embedded On-Device Local Quds Web Server (Android & Desktop):** Open the **Live Quds Web Portal (`quds_med_web_server`)** project to launch a real `dart:io` HTTP server directly on your phone (`http://127.0.0.1:8787` + Wi-Fi LAN URL) with 1-tap browser launch, live HTTP request log console, instant hot-swap while editing `app/*.qhtml` / `public/css/` in Studio, and a native Android Foreground Service (`QudsWebForegroundService`) that keeps localhost navigation fast with zero OS background throttling.
 - **Interactive 2D Geometry & Live Telemetry:** Draggable points, reactive sliders, timeline scrubbing, line quality controls (glow, anti-aliasing, sharpness), and live HUD readouts.
 - **Built-in AST Debugger & Policy Sandbox:** Set breakpoints in `.quds` code, inspect stack frames, evaluate live expressions while paused, and switch live between `Scientific`, `Strict Sandbox`, and `System Bridge` policies.
 
@@ -421,13 +498,19 @@ All standard libraries ship embedded in the compiler & interpreter and support s
 | `quds:text` | Full Unicode 15.0 & UAX #29 Extended Grapheme Clusters (Arabic tashkeel, ZWJ emoji, CRLF), spans, line tools, literal escaping, Levenshtein `editDistance` | **11 intrinsics** (with UAX #29 fallback) |
 | `quds:core` | Core data structures (`Stack`, `Queue`, `Deque`, `RingBuffer`) & helpers | Pure Quds |
 | `quds:async` | Structured concurrency (`waitAll`, `withTimeout`, `retryAsync`, `debounce`, `Channel`) | Pure Quds |
-| `quds:viz` | Interactive 2D geometry scenes, plots, draggable handles, reactive sliders, SVG & JSON export | Pure Dart host bridge |
+| `quds:web` | Full-stack HTTP request/response, `.qhtml` SSR, sessions, cookies, CSRF, flash, `ETag`/cache control, `web.asset()`, `web.vizSvg()` | Pure Dart web engine |
+| `quds:cli` | Custom framework CLI generator runtime (`quds craft`) with argument parsing, file scaffolding, and interactive prompts | Pure Dart host bridge |
+| `quds:viz` | Interactive 2D/3D geometry scenes, plots, vector fields, multi-screen apps, draggable handles, reactive sliders, SVG & JSON export | Pure Dart host bridge |
+| `quds:data` / `quds:assets` / `quds:audio` | Structured DataTables, workspace JSON/CSV/binary asset I/O, and procedural audio synthesis | Pure Dart host bridge |
 
 ---
 
 ## Featured Examples
 
-- **[Quds Studio](examples/flutter_app/quds_studio/README.md)**: Cross-platform scientific IDE & visualization playground powered by Quds's embedded Register VM and Editor Engine (138 presets + 5 multi-folder workspaces).
+- **[Quds Med Portal](example/quds_med_portal)**: 10-screen responsive mobile + desktop hospital web portal built with Quds Web (`app/`), declarative native C FFI (`native/libquds_vitals.so` — 7 C functions), external `package:crypto` HMAC-SHA256 plugin, server-rendered `quds:viz` SVG charts, and Quds Framework Kit.
+- **[Quds Framework Kit](example/quds_framework_kit)**: Laravel-style web framework written in Quds + `.qhtml` reusable components with 5 custom `quds craft` CLI generators (`make:page`, `make:endpoint`, `make:model`, `make:guard`, `make:component`).
+- **[Quds REST API](example/quds_rest_api)**: Pure `apiOnly` JSON backend with file-based `app/` routes, explicit `routes.quds`, CORS, `ETag`/`304`, and zero HTML overhead.
+- **[Quds Studio](examples/flutter_app/quds_studio/README.md)**: Cross-platform scientific & web IDE powered by Quds's Register VM, Editor Engine, and embedded on-device local HTTP server (152 presets + 31 multi-folder workspaces).
 - **[Quds Desktop Installer](installer/README.md)**: Single-file graphical installer for Windows, macOS, and Linux written in Flutter + Go launcher.
 - **[Quds Ledger](examples/flutter_app/budget_ledger/README.md)** + **[`quds_ledger`](examples/flutter_app/quds_ledger/README.md)**: Cross-platform personal finance & multi-currency Flutter app written in paren-free Quds block syntax, importing a standalone pure-Quds external package (`package:quds_ledger`) powered by exact `Fraction` arithmetic, `@Json`, `sealed type`, `Result`, and custom `Money` casts.
 - **[Quds Academy](examples/flutter_app/quds_academy/README.md)**: Bilingual Arabic/English interactive learning app written in Quds with animated Flutter screens and `sqlite_plus`.
@@ -449,6 +532,7 @@ The [`editors/vscode`](editors/vscode) extension (also compatible with Cursor, W
 - [Language Specification 1.2](docs/QUDS_LANGUAGE_SPECIFICATION.md)
 - [Embedded Interpreter & Editor Engine Guide](docs/INTERPRETER_AND_EDITOR_GUIDE.md)
 - [Quds Desktop Installer](installer/README.md) & [Quds Studio](examples/flutter_app/quds_studio/README.md)
+- [Quds Web Examples: Med Portal](example/quds_med_portal), [REST API](example/quds_rest_api), & [Framework Kit](example/quds_framework_kit)
 - [Keyword Reference](docs/KEYWORD_REFERENCE.md) & [Loop Context (`$.`)](docs/LOOP_CONTEXT.md)
 - [Project CLI](docs/PROJECT_CLI.md) & [Flutter Live Updates](docs/FLUTTER_LIVE_UPDATES.md)
 - [Standard SDK Guides: `quds:json`](docs/JSON_REFERENCE.md), [`quds:collection`](docs/COLLECTION_REFERENCE.md), [`quds:text`](docs/TEXT_REFERENCE.md), [`quds:async`](docs/ASYNC_REFERENCE.md)

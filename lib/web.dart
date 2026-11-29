@@ -6,6 +6,7 @@ library quds.web;
 
 export 'src/web/env_loader.dart'
     show QudsEnvLoader, QudsEnvStore, isProtectedWebPath;
+export 'src/web/qhtml_formatter.dart' show formatQhtml;
 export 'src/web/qhtml_transpiler.dart'
     show QudsQhtmlTranspiler, QudsTranspiledTemplate;
 export 'src/web/web_config.dart'

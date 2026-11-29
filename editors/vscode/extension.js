@@ -5,6 +5,7 @@ const path = require('path');
 const { URL, fileURLToPath, pathToFileURL } = require('url');
 
 const languageId = 'quds';
+const qhtmlLanguageId = 'qhtml';
 
 const sectionPattern =
   /^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*$/;
@@ -112,7 +113,12 @@ function indentWidth(line) {
 }
 
 function shouldAutoFormatOnSave(event) {
-  if (!event || !event.document || event.document.languageId !== languageId) {
+  if (
+    !event ||
+    !event.document ||
+    (event.document.languageId !== languageId &&
+      event.document.languageId !== qhtmlLanguageId)
+  ) {
     return false;
   }
   const manualReason =
@@ -148,6 +154,11 @@ function activate(context) {
     vscode.languages.registerDocumentFormattingEditProvider(languageId, {
       provideDocumentFormattingEdits(document, options) {
         return client.format(document, options);
+      },
+    }),
+    vscode.languages.registerDocumentFormattingEditProvider(qhtmlLanguageId, {
+      provideDocumentFormattingEdits(document, options) {
+        return formatQhtmlDocument(document, options);
       },
     }),
     vscode.languages.registerHoverProvider(languageId, {
@@ -237,6 +248,9 @@ function activate(context) {
     vscode.commands.registerCommand('quds.hotReload', () => hotUpdate('hotReload')),
     vscode.commands.registerCommand('quds.hotRestart', () => hotUpdate('hotRestart')),
     vscode.commands.registerCommand('quds.showDart', (uri) => showDart(uri)),
+    vscode.commands.registerCommand('quds.webServe', (uri) => runWebCommand('serve', uri)),
+    vscode.commands.registerCommand('quds.webStop', (uri) => runWebCommand('stop', uri)),
+    vscode.commands.registerCommand('quds.webStatus', (uri) => runWebCommand('ps', uri)),
     vscode.commands.registerCommand('quds.profile', (uri) =>
       runTool('benchmark', uri),
     ),
@@ -254,7 +268,9 @@ function activate(context) {
       const tabSize =
         Number.isInteger(rawTabSize) && rawTabSize > 0 ? rawTabSize : 2;
       event.waitUntil(
-        client.format(event.document, { tabSize }, { silent: true }),
+        event.document.languageId === qhtmlLanguageId
+          ? formatQhtmlDocument(event.document, { tabSize })
+          : client.format(event.document, { tabSize }, { silent: true }),
       );
     }),
     vscode.workspace.onDidCloseTextDocument((document) =>
@@ -803,6 +819,182 @@ async function runTool(verb, uriArgument) {
     platform: process.platform,
     shell: terminalShell(terminal),
   }));
+}
+
+function findQudsWebRoot(startPath) {
+  let dir = startPath && fs.existsSync(startPath)
+    ? (fs.statSync(startPath).isDirectory() ? startPath : path.dirname(startPath))
+    : '';
+  const seen = new Set();
+  while (dir && !seen.has(dir)) {
+    seen.add(dir);
+    if (
+      fs.existsSync(path.join(dir, 'quds_web.yaml')) ||
+      fs.existsSync(path.join(dir, 'routes.quds'))
+    ) {
+      return dir;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  for (const folder of folders) {
+    const f = folder.uri.fsPath;
+    if (
+      fs.existsSync(path.join(f, 'quds_web.yaml')) ||
+      fs.existsSync(path.join(f, 'routes.quds')) ||
+      fs.existsSync(path.join(f, 'app'))
+    ) {
+      return f;
+    }
+  }
+  return startPath
+    ? (fs.existsSync(startPath) && fs.statSync(startPath).isDirectory()
+        ? startPath
+        : path.dirname(startPath))
+    : (folders[0] ? folders[0].uri.fsPath : '');
+}
+
+function resolveQwebCommand(startDir) {
+  const dart = resolveDart();
+  const root = startDir ? packageRoot(startDir) : null;
+  if (root && dart) {
+    const qwebScript = path.join(root, 'bin', 'qweb.dart');
+    const qudsScript = path.join(root, 'bin', 'quds.dart');
+    if (fs.existsSync(qwebScript)) {
+      return { base: [dart, 'run', qwebScript], env: toolEnv(dart) };
+    }
+    return { base: [dart, 'run', qudsScript, 'web'], env: toolEnv(dart) };
+  }
+  const pub = pubCacheBin();
+  for (const dir of [...pathDirs(), ...(pub ? [pub] : [])]) {
+    const qweb = namedExecutable(dir, 'qweb');
+    if (qweb) return { base: [qweb], env: dart ? toolEnv(dart) : process.env };
+  }
+  const quds = resolveQuds();
+  if (quds) {
+    return { base: [quds, 'web'], env: dart ? toolEnv(dart) : process.env };
+  }
+  return null;
+}
+
+async function runWebCommand(action, uriArgument) {
+  const active = vscode.window.activeTextEditor;
+  const candidate =
+    (uriArgument && uriArgument.fsPath) ||
+    (active && active.document && active.document.uri.scheme === 'file'
+      ? active.document.uri.fsPath
+      : '');
+  const webRoot = findQudsWebRoot(candidate);
+  if (!webRoot) {
+    vscode.window.showErrorMessage('Open a Quds Web project (.qhtml or quds_web.yaml) first.');
+    return;
+  }
+  if (active && active.document.isDirty &&
+      (active.document.languageId === qhtmlLanguageId || active.document.languageId === languageId)) {
+    await active.document.save();
+  }
+  const resolved = resolveQwebCommand(webRoot);
+  if (!resolved) {
+    vscode.window.showErrorMessage('Quds could not find `qweb`, `quds`, or `dart`.');
+    return;
+  }
+  let args;
+  if (action === 'serve') {
+    args = ['serve', webRoot, '--fg'];
+  } else if (action === 'stop') {
+    args = ['stop', '--all'];
+  } else {
+    args = ['ps'];
+  }
+  let terminal = vscode.window.terminals.find((item) => item.name === 'Quds Web');
+  if (action === 'serve' && terminal) {
+    terminal.dispose();
+    terminal = undefined;
+  }
+  if (!terminal) {
+    terminal = vscode.window.createTerminal({
+      name: 'Quds Web',
+      cwd: webRoot,
+      env: resolved.env,
+    });
+  }
+  terminal.show();
+  terminal.sendText(formatTerminalCommand([...resolved.base, ...args], {
+    platform: process.platform,
+    shell: terminalShell(terminal),
+  }));
+}
+
+function formatQhtmlDocument(document, options) {
+  const text = document.getText();
+  const tabSize =
+    options && Number.isInteger(options.tabSize) && options.tabSize > 0
+      ? options.tabSize
+      : 2;
+  const config = vscode.workspace.getConfiguration(languageId, document.uri);
+  const lineWidth = Number(config.get('format.lineWidth'));
+  const width = Number.isInteger(lineWidth) && lineWidth >= 40 ? lineWidth : 80;
+  const singleLineIf = config.get('format.singleLineIf') !== false;
+
+  const startDir = document.uri.scheme === 'file'
+    ? path.dirname(document.uri.fsPath)
+    : '';
+  const dart = resolveDart();
+  const root = startDir ? packageRoot(startDir) : null;
+  let cmd = null;
+  let cwd = startDir || undefined;
+  let env = dart ? toolEnv(dart) : process.env;
+  const fmtArgs = [
+    'format',
+    '--stdin-qhtml',
+    '--indent',
+    String(tabSize),
+    '--width',
+    String(width),
+    ...(singleLineIf ? [] : ['--no-single-line-if']),
+  ];
+  if (root && dart) {
+    const binary = freshCli(root);
+    if (binary) {
+      cmd = [binary, ...fmtArgs];
+    } else {
+      cmd = [dart, 'run', path.join(root, 'bin', 'quds.dart'), ...fmtArgs];
+    }
+    cwd = root;
+  } else {
+    const quds = resolveQuds();
+    if (quds) {
+      cmd = [quds, ...fmtArgs];
+    }
+  }
+  if (!cmd) return Promise.resolve([]);
+
+  return new Promise((resolve) => {
+    const child = spawnCommand(cmd, { cwd, env });
+    let stdout = '';
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.on('error', () => resolve([]));
+    child.on('exit', (code) => {
+      if (code !== 0 || !stdout || stdout === text) {
+        resolve([]);
+        return;
+      }
+      const lastLine = Math.max(0, document.lineCount - 1);
+      const endPos = document.lineAt(lastLine).range.end;
+      const fullRange = new vscode.Range(new vscode.Position(0, 0), endPos);
+      resolve([vscode.TextEdit.replace(fullRange, stdout)]);
+    });
+    try {
+      child.stdin.write(text, 'utf8');
+      child.stdin.end();
+    } catch (_) {
+      resolve([]);
+    }
+  });
 }
 
 async function hotUpdate(command) {

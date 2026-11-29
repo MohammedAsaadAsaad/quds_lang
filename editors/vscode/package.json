@@ -1,8 +1,8 @@
 {
   "name": "quds",
   "displayName": "Quds",
-  "description": "Syntax highlighting, formatting, LSP intelligence, and live debugging for Quds (.quds) files.",
-  "version": "0.1.0",
+  "description": "Syntax highlighting, formatting, LSP intelligence, Quds Web (.qhtml) support, and live debugging for Quds (.quds / .qhtml) files.",
+  "version": "0.1.1",
   "publisher": "quds-lang",
   "license": "MIT",
   "icon": "icons/quds.png",
@@ -21,6 +21,7 @@
   "categories": ["Programming Languages", "Formatters", "Linters", "Debuggers"],
     "activationEvents": [
       "onLanguage:quds",
+      "onLanguage:qhtml",
       "onDebugResolve:quds",
       "onDebugInitialConfigurations",
       "onDebugDynamicConfigurations"
@@ -37,6 +38,16 @@
           "light": "./icons/quds.png",
           "dark": "./icons/quds.png"
         }
+      },
+      {
+        "id": "qhtml",
+        "aliases": ["Quds HTML", "QHTML", "qhtml"],
+        "extensions": [".qhtml"],
+        "configuration": "./qhtml-language-configuration.json",
+        "icon": {
+          "light": "./icons/quds.png",
+          "dark": "./icons/quds.png"
+        }
       }
     ],
     "grammars": [
@@ -45,6 +56,16 @@
         "scopeName": "source.quds",
         "tokenTypes": { "meta.embedded.expression.quds": "other" },
         "path": "./syntaxes/quds.tmLanguage.json"
+      },
+      {
+        "language": "qhtml",
+        "scopeName": "text.html.qhtml",
+        "path": "./syntaxes/qhtml.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.quds": "quds",
+          "source.css": "css",
+          "source.js": "javascript"
+        }
       }
     ],
     "configurationDefaults": {
@@ -58,6 +79,12 @@
         "editor.acceptSuggestionOnCommitCharacter": true,
         "editor.wordBasedSuggestions": "off",
         "editor.snippetSuggestions": "top"
+      },
+      "[qhtml]": {
+        "editor.defaultFormatter": "quds-lang.quds",
+        "editor.formatOnSave": true,
+        "editor.tabSize": 2,
+        "editor.insertSpaces": true
       }
     },
     "configuration": {
@@ -118,6 +145,21 @@
         "command": "quds.showDart",
         "title": "Quds: Show Generated Dart",
         "icon": "$(diff)"
+      },
+      {
+        "command": "quds.webServe",
+        "title": "Quds Web: Serve Project",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "quds.webStop",
+        "title": "Quds Web: Stop Server",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "quds.webStatus",
+        "title": "Quds Web: Running Servers (ps)",
+        "icon": "$(server-process)"
       }
     ],
     "breakpoints": [
@@ -163,6 +205,18 @@
         "command": "quds.debug",
         "key": "f5",
         "when": "editorLangId == quds && !inDebugMode"
+      },
+      {
+        "command": "quds.webServe",
+        "key": "ctrl+alt+w",
+        "mac": "cmd+alt+w",
+        "when": "editorLangId == qhtml || editorLangId == quds"
+      },
+      {
+        "command": "quds.webStop",
+        "key": "ctrl+alt+shift+w",
+        "mac": "cmd+alt+shift+w",
+        "when": "editorLangId == qhtml || editorLangId == quds"
       }
     ],
     "menus": {
@@ -171,12 +225,37 @@
           "command": "quds.showDart",
           "when": "editorLangId == quds",
           "group": "navigation"
+        },
+        {
+          "command": "quds.webServe",
+          "when": "editorLangId == qhtml || editorLangId == quds",
+          "group": "navigation"
+        },
+        {
+          "command": "quds.webStop",
+          "when": "editorLangId == qhtml",
+          "group": "navigation"
         }
       ],
       "editor/context": [
         {
           "command": "quds.showDart",
           "when": "editorLangId == quds",
+          "group": "navigation"
+        },
+        {
+          "command": "quds.webServe",
+          "when": "editorLangId == qhtml || editorLangId == quds",
+          "group": "navigation"
+        },
+        {
+          "command": "quds.webStop",
+          "when": "editorLangId == qhtml || editorLangId == quds",
+          "group": "navigation"
+        },
+        {
+          "command": "quds.webStatus",
+          "when": "editorLangId == qhtml || editorLangId == quds",
           "group": "navigation"
         }
       ]

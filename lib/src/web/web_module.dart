@@ -636,6 +636,13 @@ QudsHostModule buildQudsWebModule({
     }
     return null;
   });
+  b.function('echo', (p, n, c) {
+    if (p.isNotEmpty && p[0] != null) {
+      response.bodyBuffer.write('${p[0]}');
+      response.hasExplicitBody = true;
+    }
+    return null;
+  });
   b.function('writeEscaped', (p, n, c) {
     if (p.isNotEmpty && p[0] != null) {
       response.bodyBuffer.write(escapeHtml(p[0]));

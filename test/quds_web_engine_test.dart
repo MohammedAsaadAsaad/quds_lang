@@ -467,5 +467,94 @@ onGet(req: Object, res: Object):
       expect(res.contentType, 'image/png');
       expect(res.buildBodyBytes(), equals(fakePng));
     });
+
+    test('PHP-style <?quds ... ?>, <?= ?>, and <?!= ?> render HTML cleanly',
+        () async {
+      final fs = MemoryWebFileSource({
+        'app/php_style.qhtml': '''
+---
+title = "قائمة المرضى"
+unsafe = "<script>alert(1)</script>"
+badge = "<strong>عاجل</strong>"
+items = ["أحمد", "سارة", "عمر"]
+---
+<?xml version="1.0"?>
+<section>
+  <h1><?= title ?></h1>
+  <p><?= unsafe ?></p>
+  <div><?!= badge ?></div>
+  <ul>
+    <?quds
+      for name in items:
+        echo("<li>" + esc(name) + "</li>")
+      echo "<li class='extra'>مرحبا</li>"
+      print "<li class='printed'>تمت الطباعة</li>"
+      marker = "?>"
+      print("<span>" + esc(marker) + "</span>")
+    ?>
+  </ul>
+  {% if items.length > 0 %}
+    <?quds
+      if items.length == 3:
+        echo("<p>Count: 3</p>")
+    ?>
+  {% endif %}
+</section>
+''',
+      });
+
+      final engine = QudsWebEngine(files: fs);
+      final res = await engine
+          .handle(QudsWebRequest(method: 'GET', path: '/php_style'));
+      expect(res.statusCode, 200, reason: res.bodyText);
+      expect(res.bodyText, contains('<?xml version="1.0"?>'));
+      expect(res.bodyText, contains('<h1>قائمة المرضى</h1>'));
+      expect(res.bodyText, contains('&lt;script&gt;alert(1)&lt;/script&gt;'));
+      expect(res.bodyText, contains('<div><strong>عاجل</strong></div>'));
+      expect(res.bodyText, contains('<li>أحمد</li>'));
+      expect(res.bodyText, contains('<li>سارة</li>'));
+      expect(res.bodyText, contains('<li>عمر</li>'));
+      expect(res.bodyText, contains("<li class='extra'>مرحبا</li>"));
+      expect(res.bodyText, contains("<li class='printed'>تمت الطباعة</li>"));
+      expect(res.bodyText, contains('<span>?&gt;</span>'));
+      expect(res.bodyText, contains('<p>Count: 3</p>'));
+    });
+
+    test(
+        'formatQhtml formats hybrid frontmatter, HTML, directives, and <?quds ?> idempotently',
+        () {
+      const messy = '''
+---
+x=1+2
+items=["a","b"]
+---
+<div>
+<ul>
+{% for item in items %}
+<li>{{ item }}</li>
+{% endfor %}
+<?quds
+for name in items:
+    echo("<li>"+name+"</li>")
+?>
+</ul>
+<style>
+.card { color: red; }
+</style>
+</div>
+''';
+      final formatted = formatQhtml(messy, indent: 2);
+      expect(formatted, contains('x = 1 + 2'));
+      expect(formatted, contains('  <ul>\n'));
+      expect(formatted, contains('    {% for item in items %}\n'));
+      expect(formatted, contains('      <li>{{ item }}</li>\n'));
+      expect(formatted, contains('    <?quds\n'));
+      expect(formatted, contains('      for name in items:\n'));
+      expect(formatted, contains('        echo("<li>" + name + "</li>")\n'));
+      expect(formatted, contains('    ?>\n'));
+      expect(formatted, contains('.card { color: red; }'));
+      // Idempotent
+      expect(formatQhtml(formatted, indent: 2), formatted);
+    });
   });
 }

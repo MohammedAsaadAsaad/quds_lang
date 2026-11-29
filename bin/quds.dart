@@ -90,7 +90,7 @@ Future<void> main(List<String> rawArguments) async {
       await _test(arguments);
       await _maybeNotifyCachedUpdate();
     case 'format':
-      _format(arguments);
+      await _format(arguments);
     case 'fix':
       _fix(arguments);
     case 'create':
@@ -554,6 +554,10 @@ Future<void> _doctor(List<String> arguments) async {
   } else {
     lines.add('[ok] quds ($quds)');
   }
+  final qweb = commandOnPath('qweb');
+  if (qweb != null) {
+    lines.add('[ok] qweb ($qweb)');
+  }
   final flutter = commandOnPath('flutter');
   lines.add(flutter == null
       ? '[note] Flutter was not found. Flutter apps need Flutter.'
@@ -836,8 +840,10 @@ const _extensionFiles = [
   'package.json',
   'extension.js',
   'language-configuration.json',
+  'qhtml-language-configuration.json',
   'README.md',
   'syntaxes/quds.tmLanguage.json',
+  'syntaxes/qhtml.tmLanguage.json',
   'icons/quds.png',
 ];
 
@@ -2516,12 +2522,13 @@ Future<int> _runTestFile(
   }
 }
 
-void _format(List<String> arguments) {
+Future<void> _format(List<String> arguments) async {
   var check = false;
   var outputMode = 'write';
   var indent = 2;
   var width = 80;
   var singleLineIf = true;
+  var stdinQhtml = false;
   final targets = <String>[];
 
   int? parsePositiveInt(String flag, String raw) {
@@ -2538,6 +2545,8 @@ void _format(List<String> arguments) {
     final arg = arguments[i];
     if (arg == '--check' || arg == '--set-exit-if-changed') {
       check = true;
+    } else if (arg == '--stdin-qhtml') {
+      stdinQhtml = true;
     } else if (arg == '--stdout') {
       outputMode = 'show';
     } else if (arg == '-o' || arg == '--output') {
@@ -2606,6 +2615,19 @@ void _format(List<String> arguments) {
   final toStdout = outputMode == 'show';
   final dryRun = outputMode == 'none' || check;
 
+  if (stdinQhtml) {
+    final source = await utf8.decoder.bind(stdin).join();
+    final formatted = formatQhtml(
+      source,
+      indent: indent,
+      width: width,
+      singleLineIf: singleLineIf,
+    );
+    stdout.write(formatted);
+    if (check && formatted != source) exitCode = 1;
+    return;
+  }
+
   if (targets.isEmpty) targets.add('.');
 
   final files = <File>[];
@@ -2618,8 +2640,8 @@ void _format(List<String> arguments) {
       return;
     }
     if (type == FileSystemEntityType.file) {
-      if (!target.endsWith('.quds')) {
-        stderr.writeln('Expected a .quds file: $target');
+      if (!target.endsWith('.quds') && !target.endsWith('.qhtml')) {
+        stderr.writeln('Expected a .quds or .qhtml file: $target');
         exitCode = 64;
         return;
       }
@@ -2627,12 +2649,13 @@ void _format(List<String> arguments) {
       final key = file.absolute.path;
       if (seen.add(key)) files.add(file);
     } else if (type == FileSystemEntityType.directory) {
-      _collectQudsFiles(Directory(target), files, seen);
+      _collectQudsFiles(Directory(target), files, seen, includeQhtml: true);
     }
   }
 
   if (toStdout && files.length != 1) {
-    stderr.writeln('--stdout / --output=show requires a single .quds file.');
+    stderr.writeln(
+        '--stdout / --output=show requires a single .quds or .qhtml file.');
     exitCode = 64;
     return;
   }
@@ -2652,13 +2675,23 @@ void _format(List<String> arguments) {
     }
     try {
       final source = input.readAsStringSync();
-      Parser(Lexer().tokenize(source, file: input.path)).parse();
-      final formatted = formatQuds(
-        source,
-        indent: indent,
-        width: width,
-        singleLineIf: singleLineIf,
-      );
+      final String formatted;
+      if (input.path.endsWith('.qhtml')) {
+        formatted = formatQhtml(
+          source,
+          indent: indent,
+          width: width,
+          singleLineIf: singleLineIf,
+        );
+      } else {
+        Parser(Lexer().tokenize(source, file: input.path)).parse();
+        formatted = formatQuds(
+          source,
+          indent: indent,
+          width: width,
+          singleLineIf: singleLineIf,
+        );
+      }
       if (toStdout) {
         stdout.write(formatted);
         if (check && formatted != source) exitCode = 1;
@@ -2712,11 +2745,17 @@ void _format(List<String> arguments) {
   }
 }
 
-void _collectQudsFiles(Directory dir, List<File> out, Set<String> seen) {
+void _collectQudsFiles(
+  Directory dir,
+  List<File> out,
+  Set<String> seen, {
+  bool includeQhtml = false,
+}) {
   const skipped = {
     '.git',
     '.dart_tool',
     '.quds_backup',
+    '.quds_web',
     'build',
     'node_modules',
   };
@@ -2726,8 +2765,10 @@ void _collectQudsFiles(Directory dir, List<File> out, Set<String> seen) {
         .lastOrNull;
     if (entity is Directory) {
       if (name != null && skipped.contains(name)) continue;
-      _collectQudsFiles(entity, out, seen);
-    } else if (entity is File && entity.path.endsWith('.quds')) {
+      _collectQudsFiles(entity, out, seen, includeQhtml: includeQhtml);
+    } else if (entity is File &&
+        (entity.path.endsWith('.quds') ||
+            (includeQhtml && entity.path.endsWith('.qhtml')))) {
       final key = entity.absolute.path;
       if (seen.add(key)) out.add(entity);
     }

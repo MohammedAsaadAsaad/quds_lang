@@ -8,8 +8,8 @@ import 'system_analyzer.dart';
 /// back to the UI so the user always sees what is running.
 class InstallerEngine {
   InstallerEngine({CommandRunner? runner, DesktopOs? osOverride})
-    : _runner = runner ?? const SystemCommandRunner(),
-      _os = osOverride ?? _detectOs();
+      : _runner = runner ?? const SystemCommandRunner(),
+        _os = osOverride ?? _detectOs();
 
   final CommandRunner _runner;
   final DesktopOs _os;
@@ -37,11 +37,11 @@ class InstallerEngine {
       InstallStepProgress(
         id: 'activate',
         titleAr: plan.source == InstallSource.pubDev
-            ? 'تثبيت وتفعيل Quds CLI (${plan.qudsVersion}) من pub.dev'
-            : 'تفعيل Quds CLI من المسار المحلي',
+            ? 'تثبيت وتفعيل Quds CLI & Quds Web (quds / qweb ${plan.qudsVersion}) من pub.dev'
+            : 'تفعيل Quds CLI & Quds Web (quds / qweb) من المسار المحلي',
         titleEn: plan.source == InstallSource.pubDev
-            ? 'Install & activate Quds CLI (${plan.qudsVersion}) from pub.dev'
-            : 'Activate Quds CLI from local repository',
+            ? 'Install & activate Quds CLI & Quds Web (quds / qweb ${plan.qudsVersion}) from pub.dev'
+            : 'Activate Quds CLI & Quds Web (quds / qweb) from local repository',
         state: StepRunState.pending,
       ),
     );
@@ -60,8 +60,9 @@ class InstallerEngine {
         const InstallStepProgress(
           id: 'editors',
           titleAr:
-              'تثبيت إضافات المحررات (VS Code / Cursor / JetBrains / Claude)',
-          titleEn: 'Install editor extensions & IDE support',
+              'تثبيت إضافات المحررات ودعم .quds / .qhtml وQuds Web (VS Code / Cursor / JetBrains / Claude)',
+          titleEn:
+              'Install editor extensions (.quds, .qhtml & Quds Web shortcuts)',
           state: StepRunState.pending,
         ),
       );
@@ -312,8 +313,7 @@ class InstallerEngine {
     try {
       if (_os == DesktopOs.windows) {
         final escaped = binDir.replaceAll("'", "''");
-        final script =
-            '''
+        final script = '''
 \$bin = '$escaped'
 \$user = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (\$user -split ';' -notcontains \$bin) {

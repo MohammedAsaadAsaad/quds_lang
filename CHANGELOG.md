@@ -2,6 +2,25 @@
 
 All notable changes to the Quds compiler, SDK, and CLI are documented here.
 
+## 0.1.0-alpha.5
+
+Quds Web developer experience, `.qhtml` hybrid editor & PHP-style code blocks, `qweb` CLI shortcut, Windows server fixes, and self-updating CLI:
+
+### `.qhtml` PHP-Style Embedded Quds & Formatter
+- Added PHP-style inline Quds blocks inside `.qhtml` templates: `<?quds ... ?>` (supporting `echo(...)`, paren-free `echo "..."`, `print`, `raw(...)`, `echoEscaped(...)`, `esc(...)`, and `web.write(...)`), `<?= expr ?>` (HTML-escaped shorthand), and `<?!= expr ?>` (raw HTML shorthand), while preserving `<?xml ... ?>` and string literals containing `?>`.
+- Added `formatQhtml(...)` (`lib/web.dart`) and `.qhtml` support in `quds format` (including `--stdin-qhtml` for live editor formatting), formatting hybrid Quds frontmatter, `<?quds ... ?>` blocks, HTML nesting, and `{% ... %}` directives idempotently.
+
+### Editor Extensions & Desktop Installer (`quds-lang.quds` 0.1.1)
+- Added full `.qhtml` hybrid TextMate syntax highlighting (`editors/vscode/syntaxes/qhtml.tmLanguage.json`), language configuration, and auto-format-on-save for VS Code, Cursor, Antigravity IDE, JetBrains IDEs (Android Studio / IntelliJ), and Claude Code.
+- Added Quds Web commands, editor title bar buttons, and keyboard shortcuts (`Ctrl+Alt+W` / `Cmd+Alt+W` to serve, `Ctrl+Alt+Shift+W` to stop, plus `Quds Web: Running Servers (ps)`).
+- Updated the GUI Desktop Installer (`installer/`) to target `0.1.0-alpha.5` and reflect `quds` / `qweb` and `.qhtml` editor support.
+
+### `quds web`, `qweb`, `quds update`, and Windows Reliability
+- Unified all web commands under `quds web <serve|ps|list|stop|logs|bump-cache|add|craft>` and added the standalone `qweb` executable (`qweb serve`, `qweb ps`, `qweb stop`, `qweb craft`, etc.), while keeping `quds serve`, `quds ps`, `quds stop`, and `quds craft` aliases.
+- Added `quds update [--check] [--no-editors] [--pre]` and cached non-blocking pub.dev update notifications on `quds --version`, `quds doctor`, `quds install`, and interactive CLI runs.
+- Simplified `quds install` output by clearing progress lines before status output and hiding noisy editor CLI warnings unless `--verbose` is passed.
+- Fixed Windows Quds Web detached serving: guarded unsupported `SIGTERM` listeners on Windows, normalized registry paths, fixed `.snapshot` detached launches, auto-ran `dart pub get` for plugin projects, logged fatal startup errors for immediate fail-fast reporting, and added Windows `quds_vitals.dll` support for `example/quds_med_portal`.
+
 ## 0.1.0-alpha.4
 
 Major release introducing the Quds Web Engine, production multi-core HTTP server, pure-Dart embedded runtime pillars (CodePush Mini-Apps, Plugin Host, AI CodeAct/Skills, BI Report Engine), interactive charting & audio modules, and VM caching improvements:

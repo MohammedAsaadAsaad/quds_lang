@@ -1,0 +1,46 @@
+{
+  "comments": {
+    "blockComment": ["<!--", "-->"]
+  },
+  "brackets": [
+    ["<!--", "-->"],
+    ["<", ">"],
+    ["{{", "}}"],
+    ["{{{", "}}}"],
+    ["{%", "%}"],
+    ["{#", "#}"],
+    ["<?quds", "?>"],
+    ["<?=", "?>"],
+    ["<?!=", "?>"],
+    ["{", "}"],
+    ["(", ")"],
+    ["[", "]"]
+  ],
+  "autoClosingPairs": [
+    { "open": "{{", "close": "}}" },
+    { "open": "{%", "close": "%}" },
+    { "open": "{#", "close": "#}" },
+    { "open": "<?quds ", "close": " ?>" },
+    { "open": "<?= ", "close": " ?>" },
+    { "open": "<!--", "close": "-->" },
+    { "open": "{", "close": "}" },
+    { "open": "[", "close": "]" },
+    { "open": "(", "close": ")" },
+    { "open": "\"", "close": "\"", "notIn": ["string"] },
+    { "open": "'", "close": "'", "notIn": ["string"] }
+  ],
+  "surroundingPairs": [
+    ["\"", "\""],
+    ["'", "'"],
+    ["<", ">"],
+    ["{", "}"],
+    ["(", ")"],
+    ["[", "]"]
+  ],
+  "folding": {
+    "markers": {
+      "start": "^\\s*(<!--\\s*#?region\\b|\\{%\\s*(if|for|while)\\b|<\\?quds\\b)",
+      "end": "^\\s*(<!--\\s*#?endregion\\b|\\{%\\s*(endif|endfor|endwhile|end)\\b|\\?>)"
+    }
+  }
+}

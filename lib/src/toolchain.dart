@@ -70,7 +70,8 @@ Future<int> installToolchain({
   ui.clearProgress();
   if (failed) return 1;
   stdout.writeln('Extension id: $extensionId');
-  stdout.writeln('Reload each editor and open a .quds file.');
+  stdout.writeln(
+      'Reload each editor and open a .quds or .qhtml file (Ctrl+Alt+W serves Quds Web).');
   ui.done('Quds toolchain installation complete', elapsed: totalWatch.elapsed);
   return activation.ok ? 0 : 1;
 }
@@ -422,7 +423,7 @@ void _installJetBrains(String home, String bundle, {required CliUi ui}) {
             xml.existsSync() ? xml.readAsStringSync() : null, payload));
     _printStatus(
       ui,
-      '[ok] Registered Quds highlighting in ${ide.label} (restart IDE to apply).',
+      '[ok] Registered Quds (.quds & .qhtml) highlighting in ${ide.label} (restart IDE to apply).',
     );
   }
 }

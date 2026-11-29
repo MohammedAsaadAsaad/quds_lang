@@ -986,6 +986,8 @@ class QudsFnBytecodeVm {
     var pc = startPc;
     final checkExt = runtime.hasExtensionOperators;
     final checkPrimExt = runtime.hasPrimitiveExtensionOperators;
+    final arg1 = List<Object?>.filled(1, null);
+    final arg2 = List<Object?>.filled(2, null);
 
     while (pc < len) {
       final op = code[pc];
@@ -1310,8 +1312,10 @@ class QudsFnBytecodeVm {
           if (v != null && v is! QudsMissing) pc = a;
 
         case QudsFnOp.makeList:
-          final out =
-              List<Object?>.generate(b, (i) => regs[a + i], growable: true);
+          final out = List<Object?>.filled(b, null, growable: true);
+          for (var i = 0; i < b; i++) {
+            out[i] = regs[a + i];
+          }
           runtime.vmCheckCollectionSize(b, spans[spanIdx]);
           regs[dst] = out;
 
@@ -1518,13 +1522,14 @@ class QudsFnBytecodeVm {
 
         case QudsFnOp.call1:
           final callee = regs[a];
-          final pos1 = <Object?>[regs[b]];
           final FutureOr<Object?> res;
           if (callee is QudsNativeFunction && callee.isSync) {
-            res = runtime.vmInvokeSyncNative(callee, pos1, spans[spanIdx]);
+            arg1[0] = regs[b];
+            res = runtime.vmInvokeSyncNative(callee, arg1, spans[spanIdx]);
+            arg1[0] = null;
           } else {
-            res = runtime.vmInvokeCallable(
-                callee, pos1, const <String, Object?>{}, spans[spanIdx]);
+            res = runtime.vmInvokeCallable(callee, <Object?>[regs[b]],
+                const <String, Object?>{}, spans[spanIdx]);
           }
           if (res is Future<Object?>) {
             return _resumeAssign(
@@ -1534,13 +1539,19 @@ class QudsFnBytecodeVm {
 
         case QudsFnOp.call2:
           final callee = regs[a];
-          final pos2 = <Object?>[regs[b], regs[b + 1]];
           final FutureOr<Object?> res;
           if (callee is QudsNativeFunction && callee.isSync) {
-            res = runtime.vmInvokeSyncNative(callee, pos2, spans[spanIdx]);
+            arg2[0] = regs[b];
+            arg2[1] = regs[b + 1];
+            res = runtime.vmInvokeSyncNative(callee, arg2, spans[spanIdx]);
+            arg2[0] = null;
+            arg2[1] = null;
           } else {
             res = runtime.vmInvokeCallable(
-                callee, pos2, const <String, Object?>{}, spans[spanIdx]);
+                callee,
+                <Object?>[regs[b], regs[b + 1]],
+                const <String, Object?>{},
+                spans[spanIdx]);
           }
           if (res is Future<Object?>) {
             return _resumeAssign(

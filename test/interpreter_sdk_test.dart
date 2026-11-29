@@ -257,6 +257,21 @@ bad = parseJson("\{not-json")
 print bad.isError
 wrongRoot = parseJsonList("\{\"a\":1\}")
 print wrongRoot.isError
+
+# Fast byte-buffer encoder edge cases: Arabic/Unicode, escapes, negative ints, NaN
+uni = map:
+  "city": "القدس"
+  "quote": "a\"b\\c\nd"
+  "neg": -42
+  "zero": 0
+  "empty": []
+uniEnc = encodeJson(uni)
+uniDec = parseJsonObject(uniEnc).unwrap()
+print jsonEquals(uni, uniDec)
+print uniDec["city"]
+print uniDec["neg"]
+nanRes = tryEncodeJson(0.0 / 0.0)
+print nanRes.isError
 ''');
       expect(res.succeeded, isTrue, reason: '${res.error}');
       expect(res.printedLines, [
@@ -267,6 +282,10 @@ print wrongRoot.isError
         'true',
         'true',
         'true',
+        'true',
+        'true',
+        'القدس',
+        '-42',
         'true',
       ]);
       await session.dispose();

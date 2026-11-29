@@ -304,7 +304,7 @@ String? _helpText(String? topic) {
     'get':
         'quds get\n    Forward to native pub get (Flutter in Flutter projects).\n',
     'add':
-        'quds add <package>\n    Forward to native pub add (Flutter in Flutter projects).\n',
+        'quds add <package>[:^x.y.z]\n    Forward to native pub add (Flutter in Flutter projects). Supports version constraints like `quds add http:^1.2.0`.\n',
     'remove':
         'quds remove <package>\n    Forward to native pub remove (Flutter in Flutter projects).\n',
     'upgrade': 'quds upgrade [arguments]\n    Forward to native pub upgrade.\n',
@@ -322,7 +322,7 @@ String? _helpText(String? topic) {
         '    --check checks for a newer release without installing.\n'
         '    --no-editors skips refreshing VS Code / JetBrains / Claude extensions.\n'
         '    --pre includes prerelease versions even when on a stable release.\n',
-    'web': 'quds web <serve|ps|list|stop|logs|bump-cache|add|craft> [options]\n'
+    'web': 'quds web <serve|ps|list|stop|logs|bump-cache|add|remove|craft> [options]\n'
         '    Manage Quds Web servers, plugins, and framework generators (shorthand: `qweb <subcommand>`).\n'
         '    Top-level aliases `quds serve`, `quds ps`, `quds stop`, and `quds craft` remain available.\n',
     'info': 'quds info [arguments]\n'
@@ -3524,7 +3524,18 @@ String? _flutterExecutable() {
 }
 
 Future<void> _pub(String command, List<String> arguments) async {
-  await _pubCommand([command, ...arguments.skip(1)]);
+  var rest = arguments.skip(1).toList();
+  if (command == 'add') {
+    final atSpec = RegExp(r'^([a-zA-Z][a-zA-Z0-9_]*)@(.+)$');
+    rest = [
+      for (final arg in rest)
+        if (!arg.startsWith('-') && !arg.contains(':') && atSpec.hasMatch(arg))
+          '${atSpec.firstMatch(arg)!.group(1)}:${atSpec.firstMatch(arg)!.group(2)}'
+        else
+          arg,
+    ];
+  }
+  await _pubCommand([command, ...rest]);
 }
 
 Future<void> _flutterCommand(List<String> arguments) async {
@@ -4915,7 +4926,9 @@ Future<void> _webCommand(List<String> args) async {
     sink.writeln('  quds web logs <pid-or-port>');
     sink.writeln('  quds web bump-cache <pid-or-port> <new_version>');
     sink.writeln(
-        '  quds web add <pub_package> [--version ^x.y.z] [--dir .] [--no-pub]');
+        '  quds web add <pkg[:^x.y.z|@^x.y.z]> [--version ^x.y.z] [--dir .] [--no-pub]');
+    sink.writeln(
+        '  quds web remove <pkg> [pkg2 ...] [--dir .] [--keep-plugin] [--no-pub]');
     sink.writeln('  quds web craft [command] [args]');
   }
 
@@ -4986,56 +4999,181 @@ Future<void> _webCommand(List<String> args) async {
     stdout.write(f.existsSync() ? f.readAsStringSync() : '(empty log)\n');
     return;
   }
+  if (sub == 'remove' || sub == 'rm' || sub == 'uninstall') {
+    final packages = <String>[];
+    var dir = '.';
+    var keepPlugin = false;
+    var runPub = true;
+    for (var i = 1; i < args.length; i++) {
+      final a = args[i];
+      if (a == '-h' || a == '--help') {
+        stdout.writeln(
+          'Usage: quds web remove <pkg> [pkg2 ...] [--dir .] [--keep-plugin] [--no-pub]',
+        );
+        return;
+      } else if (a == '--dir' && i + 1 < args.length) {
+        dir = args[++i];
+      } else if (a.startsWith('--dir=')) {
+        dir = a.substring('--dir='.length);
+      } else if (a == '--keep-plugin') {
+        keepPlugin = true;
+      } else if (a == '--no-pub') {
+        runPub = false;
+      } else if (a.startsWith('-')) {
+        stderr.writeln('Unknown option for web remove: $a');
+        exitCode = 64;
+        return;
+      } else {
+        packages.add(a);
+      }
+    }
+    if (packages.isEmpty) {
+      stderr.writeln(
+        'Usage: quds web remove <pkg> [pkg2 ...] [--dir .] [--keep-plugin] [--no-pub]',
+      );
+      exitCode = 64;
+      return;
+    }
+
+    var anyMissing = false;
+    for (var i = 0; i < packages.length; i++) {
+      final pkg = packages[i];
+      final isLast = i == packages.length - 1;
+      try {
+        final res = await removePubPluginFromProject(
+          dir,
+          pkg,
+          removePluginFile: !keepPlugin,
+          runPubGet: runPub && isLast,
+          dartExecutable: _dartExecutable(),
+        );
+        if (!res.changed) {
+          stderr.writeln('Package "$pkg" was not found in $dir.');
+          anyMissing = true;
+          continue;
+        }
+        if (res.removedFromPubspec) {
+          stdout.writeln('Removed ${res.packageName} from ${res.pubspecPath}');
+        }
+        for (final f in res.removedFiles) {
+          stdout.writeln('Removed $f');
+        }
+        if (runPub && isLast && res.pubGetExitCode != 0) {
+          stderr.writeln(
+            'dart pub get exited with ${res.pubGetExitCode}:\n${res.pubGetOutput}',
+          );
+          exitCode = res.pubGetExitCode;
+          return;
+        }
+      } on ArgumentError catch (e) {
+        stderr.writeln(e.message ?? e.toString());
+        exitCode = 64;
+        return;
+      }
+    }
+    if (anyMissing) {
+      exitCode = 1;
+    }
+    return;
+  }
+
   if (sub != 'add') {
     stderr.writeln('Unknown `quds web` subcommand: $sub');
     printWebUsage(stderr);
     exitCode = 64;
     return;
   }
-  if (args.length < 2) {
+
+  final packages = <String>[];
+  var version = 'any';
+  var dir = '.';
+  var runPub = true;
+  for (var i = 1; i < args.length; i++) {
+    final a = args[i];
+    if (a == '-h' || a == '--help') {
+      stdout.writeln(
+        'Usage: quds web add <pkg[:^x.y.z|@^x.y.z]> [--version ^x.y.z] [--dir .] [--no-pub]',
+      );
+      return;
+    } else if (a == '--version' && i + 1 < args.length) {
+      version = args[++i];
+    } else if (a.startsWith('--version=')) {
+      version = a.substring('--version='.length);
+    } else if (a == '--dir' && i + 1 < args.length) {
+      dir = args[++i];
+    } else if (a.startsWith('--dir=')) {
+      dir = a.substring('--dir='.length);
+    } else if (a == '--no-pub') {
+      runPub = false;
+    } else if (a.startsWith('-')) {
+      stderr.writeln('Unknown option for web add: $a');
+      exitCode = 64;
+      return;
+    } else {
+      packages.add(a);
+    }
+  }
+  if (packages.isEmpty) {
     stderr.writeln(
-        'Usage: quds web add <pub_package> [--version ^x.y.z] [--dir .] [--no-pub]');
+      'Usage: quds web add <pkg[:^x.y.z|@^x.y.z]> [--version ^x.y.z] [--dir .] [--no-pub]',
+    );
+    exitCode = 64;
+    return;
+  }
+  if (packages.length > 1 && version != 'any') {
+    stderr.writeln(
+      'Cannot use --version with multiple packages; specify inline versions instead (e.g. `qweb add crypto:^3.0.7 http:^1.2.0`).',
+    );
     exitCode = 64;
     return;
   }
 
-  final pkg = args[1];
-  var version = 'any';
-  var dir = '.';
-  var runPub = true;
-  for (var i = 2; i < args.length; i++) {
-    final a = args[i];
-    if (a == '--version' && i + 1 < args.length) {
-      version = args[++i];
-    } else if (a == '--dir' && i + 1 < args.length) {
-      dir = args[++i];
-    } else if (a == '--no-pub') {
-      runPub = false;
-    } else {
-      stderr.writeln('Unknown option for web add: $a');
+  final sdkRoot = await _compilerRoot();
+  for (var i = 0; i < packages.length; i++) {
+    final rawPkg = packages[i];
+    final isLast = i == packages.length - 1;
+    try {
+      final res = await addPubPluginToProject(
+        dir,
+        rawPkg,
+        versionConstraint: version,
+        qudsSdkPath: sdkRoot?.path,
+        runPubGet: runPub && isLast,
+        dartExecutable: _dartExecutable(),
+      );
+      if (res.packageName == 'auth') {
+        stdout.writeln(
+          'Scaffolded built-in auth middleware and routes (${res.pluginFilePath})',
+        );
+        continue;
+      }
+      final verb = res.updatedExisting ? 'Updated' : 'Added';
+      stdout.writeln(
+        '$verb ${res.packageName} (${res.versionConstraint}) in ${res.pubspecPath}',
+      );
+      stdout.writeln('Generated plugin ${res.pluginFilePath}');
+      if (runPub && isLast && res.pubGetExitCode != 0) {
+        stderr.writeln(
+          'dart pub get exited with ${res.pubGetExitCode}:\n${res.pubGetOutput}',
+        );
+        exitCode = res.pubGetExitCode;
+        return;
+      }
+      final parsedName = parsePackageVersionSpec(rawPkg).name.toLowerCase();
+      final hostAlias = (parsedName == 'sqlite' ||
+              parsedName == 'sqlite3' ||
+              parsedName == 'postgres')
+          ? 'db'
+          : parsedName.replaceAll(RegExp(r'[^a-z0-9_]'), '_');
+      stdout.writeln(
+        'Ready! Import in any route via: use host:$hostAlias as $hostAlias',
+      );
+    } on ArgumentError catch (e) {
+      stderr.writeln(e.message ?? e.toString());
       exitCode = 64;
       return;
     }
   }
-
-  final sdkRoot = await _compilerRoot();
-  final res = await addPubPluginToProject(
-    dir,
-    pkg,
-    versionConstraint: version,
-    qudsSdkPath: sdkRoot?.path,
-    runPubGet: runPub,
-    dartExecutable: _dartExecutable(),
-  );
-  stdout.writeln('Updated ${res.pubspecPath}');
-  stdout.writeln('Generated plugin ${res.pluginFilePath}');
-  if (runPub && res.pubGetExitCode != 0) {
-    stderr.writeln(
-        'dart pub get exited with ${res.pubGetExitCode}:\n${res.pubGetOutput}');
-    exitCode = res.pubGetExitCode;
-    return;
-  }
-  stdout.writeln('Ready! Import in any route via: use host:$pkg as $pkg');
   stdout.writeln('Then run: quds web serve $dir (or `qweb serve $dir`)');
 }
 

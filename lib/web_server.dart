@@ -19,7 +19,10 @@ export 'src/web/server_manager.dart'
 export 'src/web/project_scaffold.dart'
     show
         QudsWebPluginAddResult,
+        QudsWebPluginRemoveResult,
         addPubPluginToProject,
         discoverPluginFiles,
         generateAutoPluginRunner,
+        parsePackageVersionSpec,
+        removePubPluginFromProject,
         scaffoldQudsWebProject;

@@ -456,4 +456,256 @@ patientName = "أحمد"
       expect('${(diags.first as Map)['code']}', 'E809');
     });
   });
+
+  group('6. Package Version Specification, Version Updates, and Removal', () {
+    test('parsePackageVersionSpec parses plain, colon, and at-sign specs', () {
+      expect(
+        parsePackageVersionSpec('crypto'),
+        (name: 'crypto', version: null),
+      );
+      expect(
+        parsePackageVersionSpec('crypto:^3.0.7'),
+        (name: 'crypto', version: '^3.0.7'),
+      );
+      expect(
+        parsePackageVersionSpec('crypto@^3.0.7'),
+        (name: 'crypto', version: '^3.0.7'),
+      );
+      expect(
+        parsePackageVersionSpec('sqlite:>=2.4.0 <3.0.0'),
+        (name: 'sqlite', version: '>=2.4.0 <3.0.0'),
+      );
+      expect(
+        parsePackageVersionSpec('http:'),
+        (name: 'http', version: null),
+      );
+    });
+
+    test(
+        'adds with inline/flag versions, updates versions, and removes cleanly',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('quds_web_pkg_mgr_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      final appDir = '${tmp.path}/app';
+
+      // 1. Add with inline `pkg:ver`
+      final r1 = await addPubPluginToProject(
+        appDir,
+        'crypto:^3.0.7',
+        runPubGet: false,
+      );
+      expect(r1.packageName, 'crypto');
+      expect(r1.versionConstraint, '^3.0.7');
+      expect(r1.updatedExisting, isFalse);
+      expect(
+        File(r1.pubspecPath).readAsStringSync(),
+        contains('  crypto: ^3.0.7'),
+      );
+      expect(File('$appDir/plugins/crypto_plugin.dart').existsSync(), isTrue);
+
+      // 2. Add another package with `@` syntax and range constraint requiring YAML quotes
+      final r2 = await addPubPluginToProject(
+        appDir,
+        'http@^1.2.0',
+        runPubGet: false,
+      );
+      expect(r2.packageName, 'http');
+      expect(r2.versionConstraint, '^1.2.0');
+      final rRange = await addPubPluginToProject(
+        appDir,
+        'path:>=1.8.0 <2.0.0',
+        runPubGet: false,
+      );
+      expect(rRange.versionConstraint, '>=1.8.0 <2.0.0');
+      expect(
+        File(rRange.pubspecPath).readAsStringSync(),
+        contains("  path: '>=1.8.0 <2.0.0'"),
+      );
+
+      // 3. Updating an existing package with an explicit version updates pubspec.yaml
+      final rUpdate = await addPubPluginToProject(
+        appDir,
+        'crypto:^3.1.0',
+        runPubGet: false,
+      );
+      expect(rUpdate.updatedExisting, isTrue);
+      final pubAfterUpdate = File(rUpdate.pubspecPath).readAsStringSync();
+      expect(pubAfterUpdate, contains('  crypto: ^3.1.0'));
+      expect(pubAfterUpdate, isNot(contains('  crypto: ^3.0.7')));
+
+      // 4. Re-adding without explicit version preserves existing pinned constraint
+      final rKeepVer = await addPubPluginToProject(
+        appDir,
+        'crypto',
+        runPubGet: false,
+      );
+      expect(rKeepVer.updatedExisting, isFalse);
+      expect(
+        File(rKeepVer.pubspecPath).readAsStringSync(),
+        contains('  crypto: ^3.1.0'),
+      );
+
+      // 5. Create stale runner to verify removal cleans it up
+      final staleRunner = File('$appDir/.quds_web/runner.dart')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('// stale');
+
+      // 6. Remove `crypto` completely (pubspec + plugin + stale runner)
+      final rmCrypto = await removePubPluginFromProject(
+        appDir,
+        'crypto',
+        runPubGet: false,
+      );
+      expect(rmCrypto.changed, isTrue);
+      expect(rmCrypto.removedFromPubspec, isTrue);
+      expect(rmCrypto.removedFiles, isNotEmpty);
+      expect(
+        File('$appDir/pubspec.yaml').readAsStringSync(),
+        isNot(contains('crypto:')),
+      );
+      expect(File('$appDir/plugins/crypto_plugin.dart').existsSync(), isFalse);
+      expect(staleRunner.existsSync(), isFalse);
+
+      // 7. Remove `http` with `removePluginFile: false` keeps plugin file
+      final rmHttp = await removePubPluginFromProject(
+        appDir,
+        'http',
+        removePluginFile: false,
+        runPubGet: false,
+      );
+      expect(rmHttp.removedFromPubspec, isTrue);
+      expect(rmHttp.removedFiles, isEmpty);
+      expect(
+        File('$appDir/pubspec.yaml').readAsStringSync(),
+        isNot(contains('http:')),
+      );
+      expect(File('$appDir/plugins/http_plugin.dart').existsSync(), isTrue);
+
+      // 8. Removing sqlite removes sqlite3 from pubspec & sqlite_plugin.dart,
+      //    while keeping user migrations and lib/db.quds intact
+      await addPubPluginToProject(appDir, 'sqlite:^2.5.0', runPubGet: false);
+      expect(
+        File('$appDir/pubspec.yaml').readAsStringSync(),
+        contains('  sqlite3: ^2.5.0'),
+      );
+      final rmSqlite = await removePubPluginFromProject(
+        appDir,
+        'sqlite',
+        runPubGet: false,
+      );
+      expect(rmSqlite.packageName, 'sqlite3');
+      expect(rmSqlite.removedFromPubspec, isTrue);
+      expect(
+        File('$appDir/pubspec.yaml').readAsStringSync(),
+        isNot(contains('sqlite3:')),
+      );
+      expect(File('$appDir/plugins/sqlite_plugin.dart').existsSync(), isFalse);
+      expect(File('$appDir/lib/db.quds').existsSync(), isTrue);
+      expect(File('$appDir/migrations/001_init.sql').existsSync(), isTrue);
+
+      // 9. Removing auth removes auth starter files
+      await addPubPluginToProject(appDir, 'auth', runPubGet: false);
+      final rmAuth = await removePubPluginFromProject(
+        appDir,
+        'auth',
+        runPubGet: false,
+      );
+      expect(rmAuth.changed, isTrue);
+      expect(rmAuth.removedFiles.length, 3);
+      expect(File('$appDir/app/_middleware.quds').existsSync(), isFalse);
+      expect(File('$appDir/app/login.qhtml').existsSync(), isFalse);
+      expect(File('$appDir/app/logout.quds').existsSync(), isFalse);
+
+      // 10. Guardrails: removing `quds` throws, removing missing pkg returns changed=false
+      expect(
+        () => removePubPluginFromProject(appDir, 'quds', runPubGet: false),
+        throwsArgumentError,
+      );
+      final rmMissing = await removePubPluginFromProject(
+        appDir,
+        'nonexistent_pkg',
+        runPubGet: false,
+      );
+      expect(rmMissing.changed, isFalse);
+    });
+
+    test('qweb CLI supports add with version syntax and remove/rm subcommands',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('quds_qweb_cli_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      Future<ProcessResult> runQweb(List<String> args) {
+        return Process.run(
+          Platform.resolvedExecutable,
+          ['bin/qweb.dart', ...args],
+          stdoutEncoding: utf8,
+          stderrEncoding: utf8,
+        );
+      }
+
+      // Multi-package add with `:` and `@` inline versions
+      final addMulti = await runQweb(
+        ['add', 'crypto:^3.0.7', 'http@^1.2.0', '--dir', tmp.path, '--no-pub'],
+      );
+      expect(addMulti.exitCode, 0,
+          reason: '${addMulti.stdout}\n${addMulti.stderr}');
+      expect('${addMulti.stdout}', contains('Added crypto (^3.0.7)'));
+      expect('${addMulti.stdout}', contains('Added http (^1.2.0)'));
+      final pub1 = File('${tmp.path}/pubspec.yaml').readAsStringSync();
+      expect(pub1, contains('  crypto: ^3.0.7'));
+      expect(pub1, contains('  http: ^1.2.0'));
+
+      // Update version via `--version`
+      final addUpdate = await runQweb(
+        [
+          'add',
+          'crypto',
+          '--version',
+          '^3.1.0',
+          '--dir=${tmp.path}',
+          '--no-pub'
+        ],
+      );
+      expect(addUpdate.exitCode, 0,
+          reason: '${addUpdate.stdout}\n${addUpdate.stderr}');
+      expect('${addUpdate.stdout}', contains('Updated crypto (^3.1.0)'));
+      expect(
+        File('${tmp.path}/pubspec.yaml').readAsStringSync(),
+        contains('  crypto: ^3.1.0'),
+      );
+
+      // Remove `crypto` completely, and remove `http` via `rm --keep-plugin`
+      final rm1 = await runQweb(
+        ['remove', 'crypto', '--dir', tmp.path, '--no-pub'],
+      );
+      expect(rm1.exitCode, 0, reason: '${rm1.stdout}\n${rm1.stderr}');
+      expect('${rm1.stdout}', contains('Removed crypto'));
+      expect(
+        File('${tmp.path}/pubspec.yaml').readAsStringSync(),
+        isNot(contains('crypto:')),
+      );
+      expect(
+        File('${tmp.path}/plugins/crypto_plugin.dart').existsSync(),
+        isFalse,
+      );
+
+      final rm2 = await runQweb(
+        ['rm', 'http', '--keep-plugin', '--dir', tmp.path, '--no-pub'],
+      );
+      expect(rm2.exitCode, 0, reason: '${rm2.stdout}\n${rm2.stderr}');
+      expect(
+        File('${tmp.path}/pubspec.yaml').readAsStringSync(),
+        isNot(contains('http:')),
+      );
+      expect(
+        File('${tmp.path}/plugins/http_plugin.dart').existsSync(),
+        isTrue,
+      );
+    }, timeout: const Timeout(Duration(seconds: 60)));
+  });
 }

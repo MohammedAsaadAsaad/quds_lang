@@ -167,6 +167,184 @@ res.cache(maxAge: 60, public: true)
   }
 }
 
+/// Parses a package specifier with an optional inline version constraint.
+///
+/// Supported forms:
+/// - `crypto` -> `(name: 'crypto', version: null)`
+/// - `crypto:^3.0.7` -> `(name: 'crypto', version: '^3.0.7')`
+/// - `crypto@^3.0.7` -> `(name: 'crypto', version: '^3.0.7')`
+/// - `crypto:>=3.0.0 <4.0.0` -> `(name: 'crypto', version: '>=3.0.0 <4.0.0')`
+({String name, String? version}) parsePackageVersionSpec(String raw) {
+  final trimmed = raw.trim();
+  final colonIdx = trimmed.indexOf(':');
+  final atIdx = trimmed.indexOf('@');
+  var splitIdx = -1;
+  if (colonIdx >= 0 && atIdx >= 0) {
+    splitIdx = colonIdx < atIdx ? colonIdx : atIdx;
+  } else if (colonIdx >= 0) {
+    splitIdx = colonIdx;
+  } else if (atIdx >= 0) {
+    splitIdx = atIdx;
+  }
+  if (splitIdx < 0) {
+    return (name: trimmed, version: null);
+  }
+  final name = trimmed.substring(0, splitIdx).trim();
+  final version = trimmed.substring(splitIdx + 1).trim();
+  return (name: name, version: version.isEmpty ? null : version);
+}
+
+String _formatYamlConstraint(String constraint) {
+  final c = constraint.trim();
+  if (c.isEmpty) return 'any';
+  if ((c.startsWith("'") && c.endsWith("'")) ||
+      (c.startsWith('"') && c.endsWith('"'))) {
+    return c;
+  }
+  final needsQuotes = c.contains(' ') ||
+      c.contains(':') ||
+      c.contains('#') ||
+      RegExp(r'^[><=\[\]{}*&!%@`]').hasMatch(c);
+  if (needsQuotes) {
+    return "'${c.replaceAll("'", "''")}'";
+  }
+  return c;
+}
+
+({int start, int end, String indent})? _findPubspecDependencyRange(
+  List<String> lines,
+  String depName,
+) {
+  var depsIdx = -1;
+  for (var i = 0; i < lines.length; i++) {
+    if (RegExp(r'^dependencies\s*:\s*(#.*)?$').hasMatch(lines[i])) {
+      depsIdx = i;
+      break;
+    }
+  }
+  if (depsIdx < 0) return null;
+
+  var sectionEnd = lines.length;
+  for (var i = depsIdx + 1; i < lines.length; i++) {
+    final line = lines[i];
+    if (line.trim().isEmpty || line.trimLeft().startsWith('#')) continue;
+    if (!line.startsWith(' ') && !line.startsWith('\t')) {
+      sectionEnd = i;
+      break;
+    }
+  }
+
+  // Determine the indentation level of direct children of `dependencies:`.
+  int? directIndent;
+  for (var i = depsIdx + 1; i < sectionEnd; i++) {
+    final line = lines[i];
+    if (line.trim().isEmpty || line.trimLeft().startsWith('#')) continue;
+    final indent = line.length - line.trimLeft().length;
+    if (directIndent == null || indent < directIndent) {
+      directIndent = indent;
+    }
+  }
+  if (directIndent == null || directIndent == 0) return null;
+
+  final depPattern = RegExp('^(\\s+)${RegExp.escape(depName)}\\s*:');
+  for (var i = depsIdx + 1; i < sectionEnd; i++) {
+    final line = lines[i];
+    final m = depPattern.firstMatch(line);
+    if (m == null) continue;
+    final indentStr = m.group(1)!;
+    if (indentStr.length != directIndent) continue;
+
+    var end = i + 1;
+    var lastChild = i;
+    while (end < sectionEnd) {
+      final next = lines[end];
+      if (next.trim().isEmpty) {
+        end++;
+        continue;
+      }
+      final nextIndent = next.length - next.trimLeft().length;
+      if (nextIndent > directIndent) {
+        lastChild = end;
+        end++;
+      } else {
+        break;
+      }
+    }
+    return (start: i, end: lastChild + 1, indent: indentStr);
+  }
+  return null;
+}
+
+({String content, bool updated, bool added}) _upsertPubspecDependency(
+  String content,
+  String depName,
+  String constraint, {
+  required bool updateIfPresent,
+}) {
+  final eol = content.contains('\r\n') ? '\r\n' : '\n';
+  final hadTrailingNewline = content.endsWith('\n');
+  final normalized = content.replaceAll('\r\n', '\n');
+  final lines = normalized.split('\n');
+  if (hadTrailingNewline && lines.isNotEmpty && lines.last.isEmpty) {
+    lines.removeLast();
+  }
+
+  final formattedConstraint = _formatYamlConstraint(constraint);
+  final existing = _findPubspecDependencyRange(lines, depName);
+  if (existing != null) {
+    if (!updateIfPresent) {
+      return (content: content, updated: false, added: false);
+    }
+    lines.replaceRange(
+      existing.start,
+      existing.end,
+      ['${existing.indent}$depName: $formattedConstraint'],
+    );
+    final out = lines.join(eol) + (hadTrailingNewline ? eol : '');
+    return (content: out, updated: true, added: false);
+  }
+
+  var depsIdx = -1;
+  for (var i = 0; i < lines.length; i++) {
+    if (RegExp(r'^dependencies\s*:\s*(#.*)?$').hasMatch(lines[i])) {
+      depsIdx = i;
+      break;
+    }
+  }
+  if (depsIdx >= 0) {
+    lines.insert(depsIdx + 1, '  $depName: $formattedConstraint');
+  } else {
+    if (lines.isNotEmpty && lines.last.trim().isNotEmpty) {
+      lines.add('');
+    }
+    lines.add('dependencies:');
+    lines.add('  $depName: $formattedConstraint');
+  }
+  final out = lines.join(eol) + eol;
+  return (content: out, updated: false, added: true);
+}
+
+({String content, bool removed}) _removePubspecDependency(
+  String content,
+  String depName,
+) {
+  final eol = content.contains('\r\n') ? '\r\n' : '\n';
+  final hadTrailingNewline = content.endsWith('\n');
+  final normalized = content.replaceAll('\r\n', '\n');
+  final lines = normalized.split('\n');
+  if (hadTrailingNewline && lines.isNotEmpty && lines.last.isEmpty) {
+    lines.removeLast();
+  }
+
+  final existing = _findPubspecDependencyRange(lines, depName);
+  if (existing == null) {
+    return (content: content, removed: false);
+  }
+  lines.removeRange(existing.start, existing.end);
+  final out = lines.join(eol) + (hadTrailingNewline ? eol : '');
+  return (content: out, removed: true);
+}
+
 /// Result of [addPubPluginToProject].
 class QudsWebPluginAddResult {
   const QudsWebPluginAddResult({
@@ -174,17 +352,49 @@ class QudsWebPluginAddResult {
     required this.pluginFilePath,
     required this.pubGetExitCode,
     this.pubGetOutput = '',
+    this.packageName = '',
+    this.versionConstraint = '',
+    this.updatedExisting = false,
   });
 
   final String pubspecPath;
   final String pluginFilePath;
   final int pubGetExitCode;
   final String pubGetOutput;
+  final String packageName;
+  final String versionConstraint;
+  final bool updatedExisting;
+}
+
+/// Result of [removePubPluginFromProject].
+class QudsWebPluginRemoveResult {
+  const QudsWebPluginRemoveResult({
+    required this.packageName,
+    required this.pubspecPath,
+    required this.removedFromPubspec,
+    required this.removedFiles,
+    required this.pubGetExitCode,
+    this.pubGetOutput = '',
+  });
+
+  final String packageName;
+  final String pubspecPath;
+  final bool removedFromPubspec;
+  final List<String> removedFiles;
+  final int pubGetExitCode;
+  final String pubGetOutput;
+
+  bool get changed => removedFromPubspec || removedFiles.isNotEmpty;
 }
 
 /// Adds an external `pub` package to [projectDir]'s `pubspec.yaml`, generates a
 /// ready-to-use `plugins/<pkg>_plugin.dart` scaffold, and optionally runs
 /// `dart pub get` (falling back to `--offline` if network is restricted).
+///
+/// [packageName] may include an inline version constraint such as
+/// `crypto:^3.0.7` or `crypto@^3.0.7`. If the dependency already exists in
+/// `pubspec.yaml` and a version constraint is explicitly supplied (either
+/// inline or via [versionConstraint]), its constraint is updated in place.
 Future<QudsWebPluginAddResult> addPubPluginToProject(
   String projectDir,
   String packageName, {
@@ -196,11 +406,19 @@ Future<QudsWebPluginAddResult> addPubPluginToProject(
   final dir = Directory(projectDir).absolute;
   dir.createSync(recursive: true);
   final sep = Platform.pathSeparator;
-  final rawKey = packageName.trim().toLowerCase();
+  final parsedSpec = parsePackageVersionSpec(packageName);
+  final rawKey = parsedSpec.name.toLowerCase();
   final safePkg = rawKey.replaceAll(RegExp(r'[^a-z0-9_]'), '_');
   if (safePkg.isEmpty) {
     throw ArgumentError('Invalid package name "$packageName".');
   }
+
+  final explicitFlagVersion =
+      versionConstraint.trim().isNotEmpty && versionConstraint.trim() != 'any';
+  final explicitVersion = explicitFlagVersion || parsedSpec.version != null;
+  final requestedVersion = explicitFlagVersion
+      ? versionConstraint.trim()
+      : (parsedSpec.version ?? 'any');
 
   // Built-in zero-external-dep Auth starter (`qweb add auth`)
   if (safePkg == 'auth') {
@@ -231,17 +449,21 @@ onGet(req: Object, res: Object):
       pubspecPath: '${dir.path}${sep}quds_web.yaml',
       pluginFilePath: authMiddleware.path,
       pubGetExitCode: 0,
+      packageName: 'auth',
+      versionConstraint: 'built-in',
     );
   }
 
   // Friendly aliases: `qweb add sqlite` -> `sqlite3`, `qweb add postgres` -> `postgres`
   final pubPkg = safePkg == 'sqlite' ? 'sqlite3' : safePkg;
-  final effectiveConstraint = versionConstraint != 'any'
-      ? versionConstraint
+  final effectiveConstraint = explicitVersion
+      ? requestedVersion
       : (pubPkg == 'sqlite3'
           ? '^2.4.0'
           : (pubPkg == 'postgres' ? '^3.5.0' : 'any'));
+  final formattedConstraint = _formatYamlConstraint(effectiveConstraint);
 
+  var updatedExisting = false;
   final pubspecFile = File('${dir.path}${sep}pubspec.yaml');
   if (!pubspecFile.existsSync()) {
     final projName = dir.uri.pathSegments
@@ -261,22 +483,19 @@ environment:
   sdk: '>=3.3.0 <4.0.0'
 dependencies:
 $qudsDep
-  $pubPkg: $effectiveConstraint
+  $pubPkg: $formattedConstraint
 ''');
   } else {
-    var content = pubspecFile.readAsStringSync();
-    final hasDep =
-        RegExp('^\\s+$pubPkg\\s*:', multiLine: true).hasMatch(content);
-    if (!hasDep) {
-      if (RegExp(r'^dependencies\s*:', multiLine: true).hasMatch(content)) {
-        content = content.replaceFirstMapped(
-          RegExp(r'^dependencies\s*:\s*$', multiLine: true),
-          (m) => '${m.group(0)}\n  $pubPkg: $effectiveConstraint',
-        );
-      } else {
-        content = '$content\ndependencies:\n  $pubPkg: $effectiveConstraint\n';
-      }
-      pubspecFile.writeAsStringSync(content);
+    final content = pubspecFile.readAsStringSync();
+    final edit = _upsertPubspecDependency(
+      content,
+      pubPkg,
+      effectiveConstraint,
+      updateIfPresent: explicitVersion,
+    );
+    updatedExisting = edit.updated;
+    if (edit.added || edit.updated) {
+      pubspecFile.writeAsStringSync(edit.content);
     }
   }
 
@@ -326,6 +545,127 @@ $qudsDep
   return QudsWebPluginAddResult(
     pubspecPath: pubspecFile.path,
     pluginFilePath: pluginFile.path,
+    pubGetExitCode: code,
+    pubGetOutput: output,
+    packageName: pubPkg,
+    versionConstraint: effectiveConstraint,
+    updatedExisting: updatedExisting,
+  );
+}
+
+/// Removes an external `pub` package (or built-in `auth` starter) from
+/// [projectDir]: removes its dependency from `pubspec.yaml`, deletes the
+/// generated `plugins/<pkg>_plugin.dart` (unless [removePluginFile] is false),
+/// cleans up any stale `.quds_web/runner.dart`, and optionally runs
+/// `dart pub get`.
+Future<QudsWebPluginRemoveResult> removePubPluginFromProject(
+  String projectDir,
+  String packageName, {
+  bool removePluginFile = true,
+  bool runPubGet = true,
+  String dartExecutable = 'dart',
+}) async {
+  final dir = Directory(projectDir).absolute;
+  final sep = Platform.pathSeparator;
+  final parsedSpec = parsePackageVersionSpec(packageName);
+  final rawKey = parsedSpec.name.toLowerCase();
+  final safePkg = rawKey.replaceAll(RegExp(r'[^a-z0-9_]'), '_');
+  if (safePkg.isEmpty) {
+    throw ArgumentError('Invalid package name "$packageName".');
+  }
+  if (safePkg == 'quds') {
+    throw ArgumentError(
+      'Cannot remove core runtime package "quds" from a Quds Web project.',
+    );
+  }
+
+  // Built-in Auth starter (`qweb remove auth`)
+  if (safePkg == 'auth') {
+    final removedFiles = <String>[];
+    if (removePluginFile) {
+      for (final rel in const [
+        'app/_middleware.quds',
+        'app/login.qhtml',
+        'app/logout.quds',
+      ]) {
+        final f = File('${dir.path}$sep${rel.replaceAll('/', sep)}');
+        if (f.existsSync()) {
+          f.deleteSync();
+          removedFiles.add(f.path);
+        }
+      }
+    }
+    return QudsWebPluginRemoveResult(
+      packageName: 'auth',
+      pubspecPath: '${dir.path}${sep}quds_web.yaml',
+      removedFromPubspec: false,
+      removedFiles: removedFiles,
+      pubGetExitCode: 0,
+    );
+  }
+
+  final pubPkg = safePkg == 'sqlite' ? 'sqlite3' : safePkg;
+  final pubspecFile = File('${dir.path}${sep}pubspec.yaml');
+  var removedFromPubspec = false;
+  if (pubspecFile.existsSync()) {
+    final content = pubspecFile.readAsStringSync();
+    final edit = _removePubspecDependency(content, pubPkg);
+    if (edit.removed) {
+      pubspecFile.writeAsStringSync(edit.content);
+      removedFromPubspec = true;
+    }
+  }
+
+  final removedFiles = <String>[];
+  if (removePluginFile) {
+    final candidateNames = <String>{
+      '${safePkg}_plugin.dart',
+      if (safePkg == 'sqlite') 'sqlite3_plugin.dart',
+      if (safePkg == 'sqlite3') 'sqlite_plugin.dart',
+    };
+    for (final name in candidateNames) {
+      final pluginFile = File('${dir.path}${sep}plugins$sep$name');
+      if (pluginFile.existsSync()) {
+        pluginFile.deleteSync();
+        removedFiles.add(pluginFile.path);
+      }
+    }
+  }
+
+  // Delete stale generated runner so the next `qweb serve` regenerates imports cleanly.
+  if (removedFromPubspec || removedFiles.isNotEmpty) {
+    final runnerFile = File('${dir.path}${sep}.quds_web${sep}runner.dart');
+    if (runnerFile.existsSync()) {
+      runnerFile.deleteSync();
+    }
+  }
+
+  var code = 0;
+  var output = '';
+  if (runPubGet &&
+      pubspecFile.existsSync() &&
+      (removedFromPubspec || removedFiles.isNotEmpty)) {
+    var proc = await Process.run(
+      dartExecutable,
+      ['pub', 'get'],
+      workingDirectory: dir.path,
+    );
+    if (proc.exitCode != 0) {
+      proc = await Process.run(
+        dartExecutable,
+        ['pub', 'get', '--offline'],
+        workingDirectory: dir.path,
+      );
+    }
+    code = proc.exitCode;
+    output = '${proc.stdout}${proc.stderr}';
+  }
+
+  return QudsWebPluginRemoveResult(
+    packageName: pubPkg,
+    pubspecPath: pubspecFile.path,
+    removedFromPubspec: removedFromPubspec,
+    removedFiles: removedFiles,
     pubGetExitCode: code,
     pubGetOutput: output,
   );

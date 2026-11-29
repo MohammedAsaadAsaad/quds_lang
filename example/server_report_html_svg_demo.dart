@@ -1,5 +1,7 @@
 /// Pure-Dart CLI Example — Pillar 5: Headless Server BI Report (HTML + Inline 2D/3D SVG + Markdown).
 /// Run with: `dart run example/server_report_html_svg_demo.dart`
+library;
+
 import 'package:quds/interpreter.dart';
 
 Future<void> main() async {

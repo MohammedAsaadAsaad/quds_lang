@@ -5,6 +5,7 @@ import 'package:quds_studio/main.dart';
 import 'package:quds_studio/presets.dart';
 import 'package:quds_studio/project_templates.dart';
 import 'package:quds_studio/projects_charts_studio.dart';
+import 'package:quds_studio/projects_medical.dart';
 import 'package:quds_studio/projects_platform_pillars.dart';
 import 'package:quds_studio/viz2_widgets.dart';
 import 'package:quds_studio/viz_widgets.dart';
@@ -1395,5 +1396,69 @@ MANDEL_ITER = 20
       expect(rBi.lastForm, isNotNull);
     }
     await s5.dispose();
+  });
+
+  test(
+      'All 4 Medical Simulation Studio projects (ICU Monitor, Surgical Robot Arm, Clinical Pharma Lab, ER Triage App) execute cleanly across clinical scenarios',
+      () async {
+    // 1. ICU Bedside Monitor: 3 live waveforms + Chest X-Ray BMP + clinical form + audio
+    final sIcu = QudsSession(policy: QudsExecutionPolicy.scientific());
+    sIcu.attachWorkspace(buildIcuBedsideMonitorProject());
+    for (final cName in ['مستقر', 'نقص أكسجة', 'صدمة إنتانية']) {
+      final res = await sIcu.runProject(interactiveInputs: {'case': cName});
+      expect(res.succeeded, isTrue,
+          reason: 'ICU "$cName" failed: ${res.error}');
+      expect(res.lastGeometryScene, isNotNull);
+      expect(res.lastGeometryScene!.readings.length, greaterThanOrEqualTo(4));
+      expect(res.outputs.whereType<QudsImageOutput>(), hasLength(1));
+      expect(res.lastForm, isNotNull);
+    }
+    await sIcu.dispose();
+
+    // 2. Touch Robotic Surgery Arm: finger touch moves IK arm toward target & detects artery proximity
+    final sArm = QudsSession(policy: QudsExecutionPolicy.scientific());
+    sArm.attachWorkspace(buildSurgicalRobotArmProject());
+    final rArm = await sArm.runProject(
+      interactiveInputs: {
+        '__quds_pointer': {'x': 0.2, 'y': 1.1, 'down': true},
+      },
+    );
+    expect(rArm.succeeded, isTrue, reason: '${rArm.error}');
+    expect(rArm.lastGeometryScene, isNotNull);
+    expect(rArm.lastGeometryScene!.interactiveTouch, isTrue);
+    await sArm.dispose();
+
+    // 3. Clinical Pharmacology PK Lab: 2D PK curve + 3D Renal safety surface + verdict card
+    final sPk = QudsSession(policy: QudsExecutionPolicy.scientific());
+    sPk.attachWorkspace(buildPharmaDosingLabProject());
+    for (final drug in ['Vancomycin (وريدي حرج)', 'Amoxicillin (مضاد حيوي)']) {
+      final rPk = await sPk.runProject(
+        interactiveInputs: {'drug': drug, 'gfr': 45.0},
+      );
+      expect(rPk.succeeded, isTrue, reason: 'PK "$drug" failed: ${rPk.error}');
+      expect(rPk.lastPlot, isNotNull);
+      expect(rPk.lastSurface3D, isNotNull);
+      expect(rPk.lastForm, isNotNull);
+    }
+    await sPk.dispose();
+
+    // 4. 5-Screen ER Triage & NEWS2 App: dashboard -> patients -> case_detail -> triage + Code Blue
+    final sEr = QudsSession(policy: QudsExecutionPolicy.scientific());
+    sEr.attachWorkspace(buildEmergencyTriageAppProject());
+    final rDash = await sEr.runProject();
+    expect(rDash.succeeded, isTrue, reason: '${rDash.error}');
+    expect(rDash.lastAppScreen?.route, 'dashboard');
+    final rTriage = await sEr.updateInteractiveInputs({
+      '__quds_ui_event': {
+        'id': 'btn_o2_dn',
+        'action': 'tap',
+        'seq': 1,
+        'navTo': 'triage',
+      },
+    });
+    expect(rTriage.succeeded, isTrue, reason: '${rTriage.error}');
+    expect(rTriage.lastAppScreen?.route, 'triage');
+    expect(rTriage.outputs.whereType<QudsAudioOutput>(), isNotEmpty);
+    await sEr.dispose();
   });
 }

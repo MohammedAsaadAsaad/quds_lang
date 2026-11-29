@@ -1,5 +1,7 @@
 /// Pure-Dart CLI Example — Pillar 2: Server-Driven UI, CodePush & Super-App Mini-Apps.
 /// Run with: `dart run example/mini_app_codepush_demo.dart`
+library;
+
 import 'package:quds/interpreter.dart';
 
 Future<void> main() async {

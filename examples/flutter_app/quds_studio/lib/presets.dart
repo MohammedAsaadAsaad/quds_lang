@@ -8,6 +8,7 @@ import 'presets_cs_science.dart';
 import 'presets_domains.dart';
 import 'presets_extra.dart';
 import 'presets_games.dart';
+import 'presets_medical.dart';
 import 'presets_pen.dart';
 import 'presets_simulations.dart';
 
@@ -263,6 +264,7 @@ enum StudioPolicyMode {
 
 final List<StudioPreset> studioPresets = <StudioPreset>[
   ..._baseStudioPresets,
+  ...studioMedicalPresets,
   ...studioChartPresets,
   ...extraAnimatedPresets,
   ...studioPenPresets,

@@ -1,5 +1,7 @@
 /// Pure-Dart CLI Example — Pillar 3: Sandboxed Plugin & Extensions Host Engine.
 /// Run with: `dart run example/plugin_host_pipeline_demo.dart`
+library;
+
 import 'package:quds/interpreter.dart';
 
 Future<void> main() async {

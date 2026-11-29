@@ -11,6 +11,7 @@ import 'ai_agent_lab.dart';
 import 'projects_charts_studio.dart';
 import 'projects_engineering.dart';
 import 'projects_games_apps.dart';
+import 'projects_medical.dart';
 import 'projects_platform_pillars.dart';
 import 'projects_standalone_apps.dart';
 
@@ -817,6 +818,7 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
     builder: buildAiAgentSandboxProject,
     usesSystemBridgePolicy: true,
   ),
+  ...medicalStudioProjectTemplates,
   ...platformPillarsProjectTemplates,
   ...chartsStudioProjectTemplates,
   ...standaloneMultiScreenAppTemplates,

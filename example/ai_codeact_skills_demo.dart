@@ -1,5 +1,7 @@
 /// Pure-Dart CLI Example — Pillar 4: AI CodeAct Sandbox & Self-Healing Skill Runtime.
 /// Run with: `dart run example/ai_codeact_skills_demo.dart`
+library;
+
 import 'package:quds/interpreter.dart';
 
 Future<void> main() async {

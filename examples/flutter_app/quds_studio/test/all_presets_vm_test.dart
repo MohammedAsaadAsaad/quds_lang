@@ -73,14 +73,15 @@ void main() {
   );
 
   test(
-    'All 26 multi-folder Quds projects with assets/ execute cleanly on Register VM and round-trip .qproj v2 JSON',
+    'All 30 multi-folder Quds projects with assets/ execute cleanly on Register VM and round-trip .qproj v2 JSON',
     () async {
-      expect(studioProjectTemplates, hasLength(26));
+      expect(studioProjectTemplates, hasLength(30));
 
       const multiScreenAppIds = {
         'quds_smart_store_app',
         'quds_smart_clinic_app',
         'quds_superapp_codepush_hub',
+        'med_emergency_triage_app',
       };
 
       const touchGameIds = {
@@ -90,6 +91,7 @@ void main() {
         'slingshot_physics_angry',
         'finger_paint_kaleidoscope',
         'smart_calc_budget_app',
+        'med_surgical_robot_arm',
       };
 
       for (final tpl in studioProjectTemplates) {

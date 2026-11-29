@@ -241,22 +241,47 @@ class QudsWebResponse {
 
 /// Pure-Dart in-memory session store with TTL, flash messages, and CSRF tokens.
 class QudsSessionStore {
-  QudsSessionStore({this.ttl = const Duration(hours: 24)});
+  QudsSessionStore({
+    Duration ttl = const Duration(minutes: 60),
+    int maxSessions = 10000,
+  })  : _ttl = ttl,
+        _maxSessions = maxSessions;
 
-  final Duration ttl;
+  Duration _ttl;
+  int _maxSessions;
   final Map<String, _SessionRecord> _sessions = {};
   final math.Random _rng = math.Random.secure();
+  int _opsSincePurge = 0;
+
+  Duration get ttl => _ttl;
+  int get maxSessions => _maxSessions;
+  int get length => _sessions.length;
+
+  /// Updates TTL and capacity limits dynamically (e.g. from `.env` hot-swap).
+  void configure({Duration? ttl, int? maxSessions}) {
+    if (ttl != null) _ttl = ttl;
+    if (maxSessions != null && maxSessions >= 0) _maxSessions = maxSessions;
+    _enforceBounds();
+  }
 
   QudsWebSessionData getOrCreate(String? existingId) {
-    _purgeExpired();
+    if (++_opsSincePurge >= 64) {
+      _opsSincePurge = 0;
+      _purgeExpired();
+    }
     if (existingId != null && _sessions.containsKey(existingId)) {
-      final rec = _sessions[existingId]!;
-      rec.lastTouched = DateTime.now();
-      return rec.data;
+      final rec = _sessions.remove(existingId)!;
+      if (DateTime.now().difference(rec.lastTouched) <= _ttl) {
+        rec.lastTouched = DateTime.now();
+        // Re-insert at tail to preserve LRU order.
+        _sessions[existingId] = rec;
+        return rec.data;
+      }
     }
     final id = _randomHex(32);
     final data = QudsWebSessionData(id: id, csrfToken: _randomHex(24));
     _sessions[id] = _SessionRecord(data);
+    _enforceBounds();
     return data;
   }
 
@@ -264,9 +289,27 @@ class QudsSessionStore {
     _sessions.remove(id);
   }
 
+  /// Purges expired sessions and optionally trims active sessions under memory pressure.
+  void trim({int? keepMax}) {
+    _purgeExpired();
+    final cap = keepMax ?? _maxSessions;
+    if (cap <= 0) return;
+    while (_sessions.length > cap) {
+      _sessions.remove(_sessions.keys.first);
+    }
+  }
+
+  void _enforceBounds() {
+    if (_maxSessions <= 0 || _sessions.length <= _maxSessions) return;
+    _purgeExpired();
+    while (_sessions.length > _maxSessions) {
+      _sessions.remove(_sessions.keys.first);
+    }
+  }
+
   void _purgeExpired() {
     final now = DateTime.now();
-    _sessions.removeWhere((_, r) => now.difference(r.lastTouched) > ttl);
+    _sessions.removeWhere((_, r) => now.difference(r.lastTouched) > _ttl);
   }
 
   String _randomHex(int length) {

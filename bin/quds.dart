@@ -4336,6 +4336,8 @@ Future<void> _webServe(List<String> args) async {
   bool? trustProxy;
   String? tlsCert;
   String? tlsKey;
+  int? maxConcurrent;
+  int? maxMemoryMb;
   var foreground = false;
   var isWorker = false;
   final forwardedArgs = <String>[];
@@ -4345,15 +4347,15 @@ Future<void> _webServe(List<String> args) async {
     if (a == '-h' || a == '--help') {
       stdout.writeln(
         'Usage: quds serve [dir] [--host 127.0.0.1] [--port 8080] '
-        '[--mode web|api] [--workers <N|auto>] [--cache-version v1] '
-        '[--cors *] [--gzip|--no-gzip] [--security-headers] '
-        '[--rate-limit <rpm>] [--max-body-mb <mb>] [--timeout-ms <ms>] '
-        '[--trust-proxy] [--tls-cert <pem> --tls-key <pem>] '
-        '[--fg|--foreground] [--sandbox] [--prod]',
+        '[--mode web|api] [--workers <N|auto>] [--max-concurrent <N>] '
+        '[--max-memory-mb <MB>] [--cache-version v1] [--cors *] '
+        '[--gzip|--no-gzip] [--security-headers] [--rate-limit <rpm>] '
+        '[--max-body-mb <mb>] [--timeout-ms <ms>] [--trust-proxy] '
+        '[--tls-cert <pem> --tls-key <pem>] [--fg|--foreground] [--sandbox] [--prod]',
       );
       stdout.writeln(
-        'By default launches an independent background process manageable via '
-        '`quds ps` and `quds stop --port <port> | --pid <pid>`.',
+        'All settings also support .env / .env.local (QUDS_WORKERS, '
+        'QUDS_MAX_CONCURRENT_REQUESTS, QUDS_MAX_MEMORY_MB, QUDS_MAX_CACHE_ENTRIES, etc.).',
       );
       return;
     } else if (a == '--fg' || a == '--foreground') {
@@ -4390,6 +4392,14 @@ Future<void> _webServe(List<String> args) async {
         return;
       }
       forwardedArgs.addAll(['--workers', raw]);
+    } else if (a == '--max-concurrent' && i + 1 < args.length) {
+      final raw = args[++i];
+      maxConcurrent = int.tryParse(raw);
+      forwardedArgs.addAll(['--max-concurrent', raw]);
+    } else if (a == '--max-memory-mb' && i + 1 < args.length) {
+      final raw = args[++i];
+      maxMemoryMb = int.tryParse(raw);
+      forwardedArgs.addAll(['--max-memory-mb', raw]);
     } else if (a == '--gzip') {
       gzip = true;
       forwardedArgs.add('--gzip');
@@ -4468,13 +4478,19 @@ Future<void> _webServe(List<String> args) async {
       trustProxy: trustProxy,
       tlsCertPath: tlsCert,
       tlsKeyPath: tlsKey,
+      maxConcurrentRequests: maxConcurrent,
+      maxMemoryMb: maxMemoryMb,
     );
     final rec = status.record;
+    final memLimitStr = status.maxMemoryMb > 0
+        ? '${status.rssMb.toStringAsFixed(1)} / ${status.maxMemoryMb} MB'
+        : '${status.rssMb.toStringAsFixed(1)} MB';
     stdout.writeln(
       'Started independent Quds Web server process:\n'
       '  PID:     ${rec.pid}\n'
       '  URL:     ${rec.uri}\n'
-      '  Workers: ${status.workers}\n'
+      '  Workers: ${status.workers} (max concurrent: ${status.maxConcurrentRequests})\n'
+      '  RAM RSS: $memLimitStr\n'
       '  Mode:    ${rec.mode}${status.tls ? ' (HTTPS/TLS)' : ''}\n'
       '  Cache:   ${status.cacheVersion}\n'
       '  Health:  ${rec.uri}/_quds/health  |  Metrics: ${rec.uri}/_quds/metrics\n'
@@ -4522,6 +4538,8 @@ Future<void> _webServe(List<String> args) async {
     trustProxy: trustProxy,
     tlsCertPath: tlsCert,
     tlsKeyPath: tlsKey,
+    maxConcurrentRequests: maxConcurrent,
+    maxMemoryMb: maxMemoryMb,
     logRequests: true,
     logFile: logFile,
   );
@@ -4541,6 +4559,8 @@ Future<void> _webServe(List<String> args) async {
 
   final banner = 'Quds Web Server running at ${server.uri} '
       '(pid: $pid, workers: ${server.workerCount}, '
+      'maxConcurrent: ${server.engine.config.maxConcurrentRequests}, '
+      'maxMemMb: ${server.engine.config.maxMemoryMb}, '
       'mode: ${server.engine.config.mode.name}, '
       'gzip: ${server.engine.config.gzip}, '
       'cache: ${server.engine.activeCacheVersion}, '
@@ -4587,18 +4607,18 @@ Future<void> _webPs() async {
   }
   stdout.writeln(
     '${'PID'.padRight(8)} ${'PORT'.padRight(7)} ${'WORKERS'.padRight(8)} '
-    '${'MODE'.padRight(8)} ${'CACHE'.padRight(8)} ${'REQS'.padRight(7)} '
-    '${'ACTIVE'.padRight(7)} ${'UPTIME'.padRight(8)} ROOT',
+    '${'RAM'.padRight(9)} ${'MODE'.padRight(7)} ${'CACHE'.padRight(7)} '
+    '${'REQS'.padRight(7)} ${'ACTIVE'.padRight(7)} ${'UPTIME'.padRight(7)} ROOT',
   );
-  stdout.writeln('-' * 92);
+  stdout.writeln('-' * 98);
   for (final s in live) {
     final r = s.record;
     stdout.writeln(
       '${'${r.pid}'.padRight(8)} ${'${r.port}'.padRight(7)} '
-      '${'${s.workers}'.padRight(8)} ${r.mode.padRight(8)} '
-      '${s.cacheVersion.padRight(8)} ${'${s.totalRequests}'.padRight(7)} '
-      '${'${s.activeConnections}'.padRight(7)} ${'${s.uptimeSeconds}s'.padRight(8)} '
-      '${r.rootDir}',
+      '${'${s.workers}'.padRight(8)} ${'${s.rssMb.toStringAsFixed(0)}MB'.padRight(9)} '
+      '${r.mode.padRight(7)} ${s.cacheVersion.padRight(7)} '
+      '${'${s.totalRequests}'.padRight(7)} ${'${s.activeConnections}'.padRight(7)} '
+      '${'${s.uptimeSeconds}s'.padRight(7)} ${r.rootDir}',
     );
   }
 }

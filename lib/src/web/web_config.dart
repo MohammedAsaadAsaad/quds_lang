@@ -134,6 +134,19 @@ class QudsWebConfig {
     this.tlsKeyPath,
     this.healthEndpoints = true,
     this.gracefulShutdownMs = 5000,
+    this.maxConcurrentRequests = 256,
+    this.backlog = 128,
+    this.idleTimeoutSec = 60,
+    this.maxMemoryMb = 0,
+    this.maxCacheEntries = 500,
+    this.maxSessions = 10000,
+    this.sessionTtlMinutes = 60,
+    this.maxRateLimitIps = 4096,
+    this.gzipMinBytes = 1024,
+    this.vmMaxSteps = 500000,
+    this.vmMaxCollectionLength = 50000,
+    this.vmMaxStringLength = 2000000,
+    this.vmMaxCallDepth = 128,
   });
 
   final QudsWebMode mode;
@@ -152,7 +165,7 @@ class QudsWebConfig {
   /// Number of parallel worker isolates (`0` = auto-detect CPU cores, `1` = single isolate).
   final int workers;
 
-  /// Enable automatic gzip compression for compressible responses >= 1KB.
+  /// Enable automatic gzip compression for compressible responses >= [gzipMinBytes].
   final bool gzip;
 
   /// Emit strict HTTP security headers (`nosniff`, `X-Frame-Options`, `Referrer-Policy`, etc.).
@@ -181,6 +194,45 @@ class QudsWebConfig {
 
   /// Maximum time in milliseconds to drain in-flight requests on graceful shutdown.
   final int gracefulShutdownMs;
+
+  /// Maximum concurrent in-flight HTTP requests across the server (`0` = unlimited; excess gets `503`).
+  final int maxConcurrentRequests;
+
+  /// OS TCP socket listen backlog queue length.
+  final int backlog;
+
+  /// Idle keep-alive HTTP connection timeout in seconds.
+  final int idleTimeoutSec;
+
+  /// Soft RSS memory limit in megabytes (`0` = unlimited). Above limit, server trims caches and sheds load (`503`).
+  final int maxMemoryMb;
+
+  /// Maximum compiled bytecode/template cache entries retained in RAM per worker.
+  final int maxCacheEntries;
+
+  /// Maximum active in-memory HTTP sessions retained per worker (LRU evicted).
+  final int maxSessions;
+
+  /// Idle HTTP session expiration time in minutes.
+  final int sessionTtlMinutes;
+
+  /// Maximum distinct client IPs tracked by the rate limiter per worker.
+  final int maxRateLimitIps;
+
+  /// Minimum uncompressed response body size in bytes to apply gzip compression.
+  final int gzipMinBytes;
+
+  /// Per-request Quds VM instruction step budget.
+  final int vmMaxSteps;
+
+  /// Per-request Quds VM maximum list/map length (bounds per-request RAM).
+  final int vmMaxCollectionLength;
+
+  /// Per-request Quds VM maximum string length in characters.
+  final int vmMaxStringLength;
+
+  /// Per-request Quds VM maximum recursion/call stack depth.
+  final int vmMaxCallDepth;
 
   bool get hasTls =>
       tlsCertPath != null &&
@@ -213,6 +265,19 @@ class QudsWebConfig {
     String? tlsKeyPath,
     bool? healthEndpoints,
     int? gracefulShutdownMs,
+    int? maxConcurrentRequests,
+    int? backlog,
+    int? idleTimeoutSec,
+    int? maxMemoryMb,
+    int? maxCacheEntries,
+    int? maxSessions,
+    int? sessionTtlMinutes,
+    int? maxRateLimitIps,
+    int? gzipMinBytes,
+    int? vmMaxSteps,
+    int? vmMaxCollectionLength,
+    int? vmMaxStringLength,
+    int? vmMaxCallDepth,
   }) =>
       QudsWebConfig(
         mode: mode ?? this.mode,
@@ -238,6 +303,21 @@ class QudsWebConfig {
         tlsKeyPath: tlsKeyPath ?? this.tlsKeyPath,
         healthEndpoints: healthEndpoints ?? this.healthEndpoints,
         gracefulShutdownMs: gracefulShutdownMs ?? this.gracefulShutdownMs,
+        maxConcurrentRequests:
+            maxConcurrentRequests ?? this.maxConcurrentRequests,
+        backlog: backlog ?? this.backlog,
+        idleTimeoutSec: idleTimeoutSec ?? this.idleTimeoutSec,
+        maxMemoryMb: maxMemoryMb ?? this.maxMemoryMb,
+        maxCacheEntries: maxCacheEntries ?? this.maxCacheEntries,
+        maxSessions: maxSessions ?? this.maxSessions,
+        sessionTtlMinutes: sessionTtlMinutes ?? this.sessionTtlMinutes,
+        maxRateLimitIps: maxRateLimitIps ?? this.maxRateLimitIps,
+        gzipMinBytes: gzipMinBytes ?? this.gzipMinBytes,
+        vmMaxSteps: vmMaxSteps ?? this.vmMaxSteps,
+        vmMaxCollectionLength:
+            vmMaxCollectionLength ?? this.vmMaxCollectionLength,
+        vmMaxStringLength: vmMaxStringLength ?? this.vmMaxStringLength,
+        vmMaxCallDepth: vmMaxCallDepth ?? this.vmMaxCallDepth,
       );
 
   /// Parses `quds_web.yaml` (if present) and layers `.env` defaults on top.
@@ -262,6 +342,19 @@ class QudsWebConfig {
     String? tlsKeyPathOverride,
     bool? healthEndpointsOverride,
     int? gracefulShutdownMsOverride,
+    int? maxConcurrentRequestsOverride,
+    int? backlogOverride,
+    int? idleTimeoutSecOverride,
+    int? maxMemoryMbOverride,
+    int? maxCacheEntriesOverride,
+    int? maxSessionsOverride,
+    int? sessionTtlMinutesOverride,
+    int? maxRateLimitIpsOverride,
+    int? gzipMinBytesOverride,
+    int? vmMaxStepsOverride,
+    int? vmMaxCollectionLengthOverride,
+    int? vmMaxStringLengthOverride,
+    int? vmMaxCallDepthOverride,
   }) {
     final yaml =
         yamlSource != null ? _parseSimpleYaml(yamlSource) : <String, Object?>{};
@@ -415,9 +508,11 @@ class QudsWebConfig {
                 1024
             : maxBodyMbDefault * 1024 * 1024);
 
+    final requestTimeoutEnv = env?.getInternal('QUDS_REQUEST_TIMEOUT_MS') ??
+        env?.getInternal('QUDS_TIMEOUT_MS');
     final requestTimeoutMs = requestTimeoutMsOverride ??
-        (env?.getInternal('QUDS_TIMEOUT_MS') != null
-            ? parseInt(env!.getInternal('QUDS_TIMEOUT_MS'), 30000)
+        (requestTimeoutEnv != null
+            ? parseInt(requestTimeoutEnv, 30000)
             : parseInt(yaml['request_timeout_ms'], 30000));
 
     final trustProxy = trustProxyOverride ??
@@ -442,6 +537,73 @@ class QudsWebConfig {
         (env?.getInternal('QUDS_GRACEFUL_SHUTDOWN_MS') != null
             ? parseInt(env!.getInternal('QUDS_GRACEFUL_SHUTDOWN_MS'), 5000)
             : parseInt(yaml['graceful_shutdown_ms'], 5000));
+
+    final maxConcEnv = env?.getInternal('QUDS_MAX_CONCURRENT_REQUESTS') ??
+        env?.getInternal('QUDS_MAX_CONCURRENT');
+    final maxConcurrentRequests = maxConcurrentRequestsOverride ??
+        (maxConcEnv != null
+            ? parseInt(maxConcEnv, 256)
+            : parseInt(yaml['max_concurrent_requests'], 256));
+
+    final backlog = backlogOverride ??
+        (env?.getInternal('QUDS_BACKLOG') != null
+            ? parseInt(env!.getInternal('QUDS_BACKLOG'), 128)
+            : parseInt(yaml['backlog'], 128));
+
+    final idleTimeoutSec = idleTimeoutSecOverride ??
+        (env?.getInternal('QUDS_IDLE_TIMEOUT_SEC') != null
+            ? parseInt(env!.getInternal('QUDS_IDLE_TIMEOUT_SEC'), 60)
+            : parseInt(yaml['idle_timeout_sec'], 60));
+
+    final maxMemoryMb = maxMemoryMbOverride ??
+        (env?.getInternal('QUDS_MAX_MEMORY_MB') != null
+            ? parseInt(env!.getInternal('QUDS_MAX_MEMORY_MB'), 0)
+            : parseInt(yaml['max_memory_mb'], 0));
+
+    final maxCacheEntries = maxCacheEntriesOverride ??
+        (env?.getInternal('QUDS_MAX_CACHE_ENTRIES') != null
+            ? parseInt(env!.getInternal('QUDS_MAX_CACHE_ENTRIES'), 500)
+            : parseInt(yaml['max_cache_entries'], 500));
+
+    final maxSessions = maxSessionsOverride ??
+        (env?.getInternal('QUDS_MAX_SESSIONS') != null
+            ? parseInt(env!.getInternal('QUDS_MAX_SESSIONS'), 10000)
+            : parseInt(yaml['max_sessions'], 10000));
+
+    final sessionTtlMinutes = sessionTtlMinutesOverride ??
+        (env?.getInternal('QUDS_SESSION_TTL_MIN') != null
+            ? parseInt(env!.getInternal('QUDS_SESSION_TTL_MIN'), 60)
+            : parseInt(yaml['session_ttl_minutes'], 60));
+
+    final maxRateLimitIps = maxRateLimitIpsOverride ??
+        (env?.getInternal('QUDS_MAX_RATE_LIMIT_IPS') != null
+            ? parseInt(env!.getInternal('QUDS_MAX_RATE_LIMIT_IPS'), 4096)
+            : parseInt(yaml['max_rate_limit_ips'], 4096));
+
+    final gzipMinBytes = gzipMinBytesOverride ??
+        (env?.getInternal('QUDS_GZIP_MIN_BYTES') != null
+            ? parseInt(env!.getInternal('QUDS_GZIP_MIN_BYTES'), 1024)
+            : parseInt(yaml['gzip_min_bytes'], 1024));
+
+    final vmMaxSteps = vmMaxStepsOverride ??
+        (env?.getInternal('QUDS_VM_MAX_STEPS') != null
+            ? parseInt(env!.getInternal('QUDS_VM_MAX_STEPS'), 500000)
+            : parseInt(yaml['vm_max_steps'], 500000));
+
+    final vmMaxCollectionLength = vmMaxCollectionLengthOverride ??
+        (env?.getInternal('QUDS_VM_MAX_COLLECTION') != null
+            ? parseInt(env!.getInternal('QUDS_VM_MAX_COLLECTION'), 50000)
+            : parseInt(yaml['vm_max_collection'], 50000));
+
+    final vmMaxStringLength = vmMaxStringLengthOverride ??
+        (env?.getInternal('QUDS_VM_MAX_STRING') != null
+            ? parseInt(env!.getInternal('QUDS_VM_MAX_STRING'), 2000000)
+            : parseInt(yaml['vm_max_string'], 2000000));
+
+    final vmMaxCallDepth = vmMaxCallDepthOverride ??
+        (env?.getInternal('QUDS_VM_MAX_CALL_DEPTH') != null
+            ? parseInt(env!.getInternal('QUDS_VM_MAX_CALL_DEPTH'), 128)
+            : parseInt(yaml['vm_max_call_depth'], 128));
 
     return QudsWebConfig(
       mode: mode,
@@ -475,6 +637,21 @@ class QudsWebConfig {
           : tlsKeyPath.trim(),
       healthEndpoints: healthEndpoints,
       gracefulShutdownMs: gracefulShutdownMs < 0 ? 0 : gracefulShutdownMs,
+      maxConcurrentRequests:
+          maxConcurrentRequests < 0 ? 0 : maxConcurrentRequests,
+      backlog: backlog <= 0 ? 128 : backlog,
+      idleTimeoutSec: idleTimeoutSec <= 0 ? 60 : idleTimeoutSec,
+      maxMemoryMb: maxMemoryMb < 0 ? 0 : maxMemoryMb,
+      maxCacheEntries: maxCacheEntries < 0 ? 0 : maxCacheEntries,
+      maxSessions: maxSessions < 0 ? 0 : maxSessions,
+      sessionTtlMinutes: sessionTtlMinutes <= 0 ? 60 : sessionTtlMinutes,
+      maxRateLimitIps: maxRateLimitIps <= 0 ? 4096 : maxRateLimitIps,
+      gzipMinBytes: gzipMinBytes < 0 ? 0 : gzipMinBytes,
+      vmMaxSteps: vmMaxSteps <= 0 ? 500000 : vmMaxSteps,
+      vmMaxCollectionLength:
+          vmMaxCollectionLength <= 0 ? 50000 : vmMaxCollectionLength,
+      vmMaxStringLength: vmMaxStringLength <= 0 ? 2000000 : vmMaxStringLength,
+      vmMaxCallDepth: vmMaxCallDepth <= 0 ? 128 : vmMaxCallDepth,
     );
   }
 }

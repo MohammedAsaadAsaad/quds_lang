@@ -50,6 +50,36 @@ QUDS_PORT=8080
 QUDS_MODE=${mode == QudsWebMode.apiOnly ? 'api' : 'web'}
 QUDS_CACHE_VERSION=v1
 QUDS_CORS=*
+
+# --- Multi-Core & Concurrency (safe defaults shown) ---
+# QUDS_WORKERS=auto               # 1 = single core, N = N workers, auto = CPU cores
+# QUDS_MAX_CONCURRENT_REQUESTS=256 # 0 = unlimited; excess requests receive 503
+# QUDS_BACKLOG=128                # TCP socket listen backlog
+# QUDS_IDLE_TIMEOUT_SEC=60        # Idle keep-alive timeout in seconds
+
+# --- Memory & Cache Caps ---
+# QUDS_MAX_MEMORY_MB=0            # Soft RSS ceiling in MB (0 = unlimited; e.g. 512)
+# QUDS_MAX_CACHE_ENTRIES=500      # Max compiled bytecode/template entries in RAM
+# QUDS_MAX_SESSIONS=10000         # Max in-memory HTTP sessions (LRU evicted)
+# QUDS_SESSION_TTL_MIN=60         # Session expiration in minutes
+# QUDS_MAX_RATE_LIMIT_IPS=4096    # Max distinct IPs tracked by rate limiter
+
+# --- Per-Request VM Budgets & HTTP Limits ---
+# QUDS_VM_MAX_STEPS=500000        # Max VM instructions per request
+# QUDS_VM_MAX_COLLECTION=50000    # Max list/map elements per request
+# QUDS_VM_MAX_STRING=2000000      # Max string length per request
+# QUDS_VM_MAX_CALL_DEPTH=128      # Max recursion depth per request
+# QUDS_MAX_BODY_MB=10             # Max request body size (413 above limit)
+# QUDS_REQUEST_TIMEOUT_MS=30000   # Request timeout in ms (504 on expiry)
+# QUDS_RATE_LIMIT=0               # Requests/min per IP (0 = unlimited; 429 above)
+# QUDS_GZIP=true                  # Automatic Gzip compression
+# QUDS_GZIP_MIN_BYTES=1024        # Min bytes before compressing
+# QUDS_SECURITY_HEADERS=false     # Auto-enabled with QUDS_PROD=true
+# QUDS_TRUST_PROXY=false          # Trust X-Forwarded-For / X-Real-IP
+# QUDS_HEALTH_ENDPOINTS=true      # /_quds/health, /_quds/ready, /_quds/metrics
+# QUDS_GRACEFUL_SHUTDOWN_MS=5000  # Drain timeout on stop/SIGTERM
+# QUDS_TLS_CERT=                  # Optional PEM certificate chain path
+# QUDS_TLS_KEY=                   # Optional PEM private key path
 ''');
 
   writeFile('quds_web.yaml', '''
@@ -350,6 +380,8 @@ Future<void> main(List<String> args) async {
   bool? trustProxy;
   String? tlsCert;
   String? tlsKey;
+  int? maxConcurrent;
+  int? maxMemoryMb;
   var registerControl = false;
 
   for (var i = 0; i < args.length; i++) {
@@ -393,6 +425,10 @@ Future<void> main(List<String> args) async {
       tlsCert = args[++i];
     } else if (a == '--tls-key' && i + 1 < args.length) {
       tlsKey = args[++i];
+    } else if (a == '--max-concurrent' && i + 1 < args.length) {
+      maxConcurrent = int.tryParse(args[++i]);
+    } else if (a == '--max-memory-mb' && i + 1 < args.length) {
+      maxMemoryMb = int.tryParse(args[++i]);
     }
   }
 
@@ -414,6 +450,8 @@ Future<void> main(List<String> args) async {
     trustProxy: trustProxy,
     tlsCertPath: tlsCert,
     tlsKeyPath: tlsKey,
+    maxConcurrentRequests: maxConcurrent,
+    maxMemoryMb: maxMemoryMb,
     plugins: [
 $pluginList    ],
     logRequests: true,

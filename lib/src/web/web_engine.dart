@@ -95,6 +95,19 @@ class QudsWebEngine {
     this.tlsKeyPathOverride,
     this.healthEndpointsOverride,
     this.gracefulShutdownMsOverride,
+    this.maxConcurrentRequestsOverride,
+    this.backlogOverride,
+    this.idleTimeoutSecOverride,
+    this.maxMemoryMbOverride,
+    this.maxCacheEntriesOverride,
+    this.maxSessionsOverride,
+    this.sessionTtlMinutesOverride,
+    this.maxRateLimitIpsOverride,
+    this.gzipMinBytesOverride,
+    this.vmMaxStepsOverride,
+    this.vmMaxCollectionLengthOverride,
+    this.vmMaxStringLengthOverride,
+    this.vmMaxCallDepthOverride,
   })  : _systemEnv = Map.unmodifiable(systemEnv),
         _explicitConfig = config,
         _sessionStore = sessionStore ?? QudsSessionStore(),
@@ -132,6 +145,19 @@ class QudsWebEngine {
   final String? tlsKeyPathOverride;
   final bool? healthEndpointsOverride;
   final int? gracefulShutdownMsOverride;
+  final int? maxConcurrentRequestsOverride;
+  final int? backlogOverride;
+  final int? idleTimeoutSecOverride;
+  final int? maxMemoryMbOverride;
+  final int? maxCacheEntriesOverride;
+  final int? maxSessionsOverride;
+  final int? sessionTtlMinutesOverride;
+  final int? maxRateLimitIpsOverride;
+  final int? gzipMinBytesOverride;
+  final int? vmMaxStepsOverride;
+  final int? vmMaxCollectionLengthOverride;
+  final int? vmMaxStringLengthOverride;
+  final int? vmMaxCallDepthOverride;
 
   final List<QudsHostModule> _hostModules = [];
   final List<QudsWebPlugin> _plugins = [];
@@ -165,6 +191,27 @@ class QudsWebEngine {
 
   /// Active client cache version (used in ETags and `web.asset(...)`).
   String get activeCacheVersion => _manualCacheVersion ?? _config.cacheVersion;
+
+  /// Number of active in-memory HTTP sessions in this engine.
+  int get activeSessions => _sessionStore.length;
+
+  /// Number of compiled bytecode artifacts cached in RAM in this engine.
+  int get cachedArtifacts => _compileCache.length;
+
+  /// Reclaims cached memory aggressively when RSS approaches `maxMemoryMb`.
+  void trimMemoryCaches() {
+    _compileCache.clear();
+    _templateCache.clear();
+    _routeSourceCache.clear();
+    final halfSessions = _config.maxSessions > 0
+        ? (_config.maxSessions ~/ 2).clamp(1, 5000)
+        : 500;
+    _sessionStore.trim(keepMax: halfSessions);
+  }
+
+  /// Re-reads `.env`, `.env.local`, and `quds_web.yaml` only if their file
+  /// version stamps changed on disk. Returns `true` when configuration updated.
+  bool refreshConfigIfChanged() => _refreshEnvAndConfig();
 
   /// Registers an optional host module (database, pub package, FFI bridge).
   void registerModule(QudsHostModule module) {
@@ -339,7 +386,7 @@ class QudsWebEngine {
     }
   }
 
-  void _refreshEnvAndConfig() {
+  bool _refreshEnvAndConfig() {
     final envEntry = files.readFile('.env');
     final envLocalEntry = files.readFile('.env.local');
     final cfgEntry =
@@ -352,7 +399,7 @@ class QudsWebEngine {
     if (newEnvStamp == _envStamp &&
         newCfgStamp == _configStamp &&
         _envStamp.isNotEmpty) {
-      return;
+      return false;
     }
 
     final dotEnv = envEntry != null
@@ -395,6 +442,19 @@ class QudsWebEngine {
         tlsKeyPathOverride: tlsKeyPathOverride,
         healthEndpointsOverride: healthEndpointsOverride,
         gracefulShutdownMsOverride: gracefulShutdownMsOverride,
+        maxConcurrentRequestsOverride: maxConcurrentRequestsOverride,
+        backlogOverride: backlogOverride,
+        idleTimeoutSecOverride: idleTimeoutSecOverride,
+        maxMemoryMbOverride: maxMemoryMbOverride,
+        maxCacheEntriesOverride: maxCacheEntriesOverride,
+        maxSessionsOverride: maxSessionsOverride,
+        sessionTtlMinutesOverride: sessionTtlMinutesOverride,
+        maxRateLimitIpsOverride: maxRateLimitIpsOverride,
+        gzipMinBytesOverride: gzipMinBytesOverride,
+        vmMaxStepsOverride: vmMaxStepsOverride,
+        vmMaxCollectionLengthOverride: vmMaxCollectionLengthOverride,
+        vmMaxStringLengthOverride: vmMaxStringLengthOverride,
+        vmMaxCallDepthOverride: vmMaxCallDepthOverride,
       );
     }
 
@@ -409,8 +469,26 @@ class QudsWebEngine {
       allowedVars: allowedSet,
     );
 
+    // Apply live memory/cache/session bounds from .env or quds_web.yaml.
+    _compileCache.maxEntries = _config.maxCacheEntries;
+    _compileCache.trimToLimit();
+    _trimBoundedMap(_templateCache, _config.maxCacheEntries);
+    _trimBoundedMap(_routeSourceCache, _config.maxCacheEntries);
+    _sessionStore.configure(
+      ttl: Duration(minutes: _config.sessionTtlMinutes),
+      maxSessions: _config.maxSessions,
+    );
+
     _envStamp = newEnvStamp.isEmpty ? '<none>' : newEnvStamp;
     _configStamp = newCfgStamp;
+    return true;
+  }
+
+  static void _trimBoundedMap<K, V>(Map<K, V> map, int maxEntries) {
+    if (maxEntries <= 0) return;
+    while (map.length > maxEntries) {
+      map.remove(map.keys.first);
+    }
   }
 
   void _refreshLibWorkspace() {
@@ -481,7 +559,8 @@ class QudsWebEngine {
 
   QudsExecutionPolicy _buildPolicy() {
     if (_explicitPolicy != null) return _explicitPolicy;
-    final key = '$_configStamp|$_libStamp|$_fwLibStamp|$_hostModulesVersion';
+    final key =
+        '$_envStamp|$_configStamp|$_libStamp|$_fwLibStamp|$_hostModulesVersion';
     if (_cachedPolicy != null && _cachedPolicyKey == key) {
       return _cachedPolicy!;
     }
@@ -507,6 +586,11 @@ class QudsWebEngine {
       allowImports: true,
       allowedLibraries: allowedLibs,
       capabilities: caps,
+      maxSteps: _config.vmMaxSteps,
+      maxCollectionLength: _config.vmMaxCollectionLength,
+      maxStringLength: _config.vmMaxStringLength,
+      maxCallDepth: _config.vmMaxCallDepth,
+      timeout: Duration(milliseconds: _config.requestTimeoutMs),
       importResolver: (uri) {
         final direct = _libFilesCache[uri] ?? _frameworkLibCache[uri];
         if (direct != null) {
@@ -620,7 +704,9 @@ class QudsWebEngine {
     stats.cacheMisses++;
     if (cached != null) stats.recompiles++;
     final text = entry.text;
+    _routeSourceCache.remove(filePath);
     _routeSourceCache[filePath] = _CachedSourceStamp(entry.versionStamp, text);
+    _trimBoundedMap(_routeSourceCache, _config.maxCacheEntries);
     return (source: text, cacheHit: false);
   }
 
@@ -646,8 +732,10 @@ class QudsWebEngine {
       entry.text,
       filePath: filePath,
     );
+    _templateCache.remove(filePath);
     _templateCache[filePath] =
         _CachedTemplateEntry(entry.versionStamp, transpiled.qudsSource);
+    _trimBoundedMap(_templateCache, _config.maxCacheEntries);
     return (qudsSource: transpiled.qudsSource, cacheHit: false);
   }
 

@@ -409,10 +409,55 @@ quds stop --port 8080     # or: quds stop --pid <pid> | quds stop --all
 - **Multi-Core Production Server & Process Isolation (`QudsHttpServer`):**
   - **Fault Isolation:** Each `quds serve` runs in an independent detached OS process with a private loopback IPC control channel; uncaught exceptions inside a Quds route return HTTP `500` without crashing the server.
   - **Parallel Multi-Core Workers (`--workers <N|auto>`):** Spawns Dart `Isolate` workers bound to the same port (`shared: true`) with automatic crash self-healing (`Auto-Respawn`), aggregated cluster metrics, and synchronized `bumpCacheVersion` across all cores.
-  - **Production Middleware Built In:** Automatic **Gzip** compression (`--gzip`), native **HTTPS/TLS** (`--tls-cert`/`--tls-key` + HSTS), per-IP token-bucket **Rate Limiting** (`--rate-limit` + `--trust-proxy` -> `429`), **Security Headers** (`--security-headers` / `--prod`), streaming **Max Body Size** (`--max-body-mb` -> `413`), per-request **Timeout** (`--timeout-ms` -> `504`), `X-Request-Id` tracing, built-in **`/_quds/health`**, **`/_quds/ready`**, and **`/_quds/metrics`** (JSON & Prometheus text format), plus zero-downtime **Graceful Shutdown Draining** on `SIGINT`/`SIGTERM`.
+  - **Production Middleware & Resource Guards Built In:** Automatic **Gzip** compression (`--gzip`), native **HTTPS/TLS** (`--tls-cert`/`--tls-key` + HSTS), per-IP token-bucket **Rate Limiting** (`--rate-limit` + `--trust-proxy` -> `429`), **Concurrency Backpressure** (`--max-concurrent` -> `503`), live **RSS Memory Ceiling** (`--max-memory-mb` -> auto-trims caches/sessions & sheds excess with `503`), **Security Headers** (`--security-headers` / `--prod`), streaming **Max Body Size** (`--max-body-mb` -> `413`), per-request **Timeout** (`--timeout-ms` -> `504`), bounded LRU sessions & bytecode caches, `X-Request-Id` tracing, built-in **`/_quds/health`**, **`/_quds/ready`**, and **`/_quds/metrics`** (JSON & Prometheus text format including `quds_process_rss_mb`), live RAM reporting in `quds ps`, plus zero-downtime **Graceful Shutdown Draining** on `SIGINT`/`SIGTERM`.
+
+#### Server, Concurrency, RAM & VM Settings (`.env` & Safe Defaults)
+
+Every server, concurrency, memory, cache, session, and per-request VM setting ships with a production-safe default and can be tuned via **`.env` / `.env.local`** (hot-reloaded live without restarting the server), **`quds_web.yaml`**, or **CLI flags** (`CLI > .env.local > .env / OS env > quds_web.yaml > Default`):
+
+| Category | `.env` Variable | `quds_web.yaml` Key | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| **Server** | `QUDS_MODE` | `mode` | `web` | `web` (full SSR + API) or `api` (JSON REST API only) |
+| **Server** | `QUDS_HOST` / `QUDS_PORT` | `host` / `port` | `127.0.0.1` / `8080` | Bind interface and TCP port |
+| **Server** | `QUDS_PROD` / `QUDS_SANDBOX` | `production` / `sandbox` | `false` / `false` | Production error hiding & strict capability sandbox |
+| **Multi-Core** | `QUDS_WORKERS` | `workers` | `1` | Worker isolates (`auto` = CPU cores, `1`–`64`) |
+| **Concurrency** | `QUDS_MAX_CONCURRENT_REQUESTS` | `max_concurrent_requests` | `256` | Max in-flight requests across server (`0` = unlimited; excess -> `503`) |
+| **Sockets** | `QUDS_BACKLOG` | `backlog` | `128` | OS TCP listen queue depth |
+| **Sockets** | `QUDS_IDLE_TIMEOUT_SEC` | `idle_timeout_sec` | `60` | Keep-alive idle connection timeout (seconds) |
+| **RAM Guard** | `QUDS_MAX_MEMORY_MB` | `max_memory_mb` | `0` (unlimited) | Soft RSS cap in MB; auto-trims caches/sessions & sheds excess (`503`) |
+| **RAM Cache** | `QUDS_MAX_CACHE_ENTRIES` | `max_cache_entries` | `500` | Max compiled bytecode & template entries per worker |
+| **Sessions** | `QUDS_MAX_SESSIONS` / `QUDS_SESSION_TTL_MIN` | `max_sessions` / `session_ttl_minutes` | `10000` / `60` | Bounded LRU in-memory session cap & idle TTL (minutes) |
+| **Rate Limit** | `QUDS_RATE_LIMIT` / `QUDS_MAX_RATE_LIMIT_IPS` | `rate_limit` / `max_rate_limit_ips` | `0` / `4096` | Max requests/min per IP (`429`) & tracked IP table cap |
+| **Compression** | `QUDS_GZIP` / `QUDS_GZIP_MIN_BYTES` | `gzip` / `gzip_min_bytes` | `true` / `1024` | Auto Gzip toggle & minimum response size in bytes |
+| **Payloads** | `QUDS_MAX_BODY_MB` | `max_body_mb` | `10` | Max incoming request body in MB (`413` above limit) |
+| **Timeouts** | `QUDS_REQUEST_TIMEOUT_MS` | `request_timeout_ms` | `30000` | Per-request execution timeout in ms (`504` on expiry) |
+| **Shutdown** | `QUDS_GRACEFUL_SHUTDOWN_MS` | `graceful_shutdown_ms` | `5000` | In-flight drain window on `SIGINT`/`SIGTERM` (ms) |
+| **Security** | `QUDS_SECURITY_HEADERS` / `QUDS_TRUST_PROXY` | `security_headers` / `trust_proxy` | `false` / `false` | Strict security headers (+ HSTS on TLS) & `X-Forwarded-For` trust |
+| **HTTPS/TLS** | `QUDS_TLS_CERT` / `QUDS_TLS_KEY` | `tls_cert` / `tls_key` | *(unset)* | Native PEM certificate chain & private key paths |
+| **Ops Probes** | `QUDS_HEALTH_ENDPOINTS` | `health_endpoints` | `true` | Built-in `/_quds/health`, `/_quds/ready`, `/_quds/metrics` |
+| **VM Budget** | `QUDS_VM_MAX_STEPS` | `vm_max_steps` | `500000` | Per-request Quds VM instruction step limit |
+| **VM Budget** | `QUDS_VM_MAX_COLLECTION` | `vm_max_collection` | `50000` | Per-request max List/Map elements (caps per-request RAM) |
+| **VM Budget** | `QUDS_VM_MAX_STRING` | `vm_max_string` | `2000000` | Per-request max String length (characters) |
+| **VM Budget** | `QUDS_VM_MAX_CALL_DEPTH` | `vm_max_call_depth` | `128` | Per-request max recursion/call stack depth |
+
+```dotenv
+# Example production .env (values hot-reload live without restarting the server)
+QUDS_WORKERS=auto
+QUDS_MAX_CONCURRENT_REQUESTS=512
+QUDS_MAX_MEMORY_MB=512
+QUDS_MAX_CACHE_ENTRIES=500
+QUDS_MAX_SESSIONS=10000
+QUDS_RATE_LIMIT=300
+QUDS_MAX_BODY_MB=20
+QUDS_GZIP=true
+QUDS_GZIP_MIN_BYTES=1024
+QUDS_SECURITY_HEADERS=true
+QUDS_VM_MAX_STEPS=500000
+QUDS_VM_MAX_COLLECTION=50000
+```
 
 ```yaml
-# Example production quds_web.yaml
+# Example production quds_web.yaml (including declarative C/Rust FFI)
 name: quds_med_portal
 mode: web
 app_dir: app
@@ -420,6 +465,8 @@ public_dir: public
 framework: ../quds_framework_kit
 cache_version: v1
 workers: auto
+max_concurrent_requests: 512
+max_memory_mb: 512
 gzip: true
 security_headers: true
 rate_limit: 300

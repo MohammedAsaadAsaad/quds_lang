@@ -299,10 +299,21 @@ class _LoadedModule {
 /// equality so hot-swapped files recompile automatically while unchanged files
 /// execute immediately without re-lexing or re-parsing.
 class QudsSharedCompileCache {
+  QudsSharedCompileCache({this.maxEntries = 500});
+
+  int maxEntries;
   final Map<String, _CompiledWorkspaceArtifact> _entries = {};
 
   int get length => _entries.length;
   void clear() => _entries.clear();
+
+  void trimToLimit([int? limit]) {
+    final cap = limit ?? maxEntries;
+    if (cap <= 0) return;
+    while (_entries.length > cap) {
+      _entries.remove(_entries.keys.first);
+    }
+  }
 }
 
 /// Loads `quds:*`, pure `dart:*`, nested [QudsWorkspace] project files, and
@@ -322,7 +333,8 @@ class QudsModuleLoader {
     this.preferBytecodeModules = true,
     this.enableTier1Promotion = true,
     QudsSharedCompileCache? sharedCompileCache,
-  }) : _compiledWorkspaceCache = sharedCompileCache?._entries ?? {};
+  })  : _sharedCompileCache = sharedCompileCache,
+        _compiledWorkspaceCache = sharedCompileCache?._entries ?? {};
 
   /// Shared parsed-AST cache across sessions for embedded SDK libraries.
   static final Map<String, Program> _parsedSdkCache = {};
@@ -349,6 +361,7 @@ class QudsModuleLoader {
 
   final Map<String, _LoadedModule> _sessionCache = {};
   final Map<String, Map<String, Object?> Function()> _lazyVirtualModules = {};
+  final QudsSharedCompileCache? _sharedCompileCache;
   final Map<String, _CompiledWorkspaceArtifact> _compiledWorkspaceCache;
   final Set<String> _compiledHistory = {};
   final List<String> _loadingStack = [];
@@ -407,6 +420,7 @@ class QudsModuleLoader {
     QudsUniversalChunk chunk,
   ) {
     final norm = _cacheKey(path);
+    _compiledWorkspaceCache.remove(norm);
     _compiledWorkspaceCache[norm] = _CompiledWorkspaceArtifact(
       path: norm,
       fingerprint: qudsContentFingerprint(source),
@@ -417,6 +431,7 @@ class QudsModuleLoader {
       compiledAt: DateTime.now(),
       compileTimeMicros: 0,
     );
+    _sharedCompileCache?.trimToLimit();
   }
 
   static String _cacheKey(String path) {

@@ -89,6 +89,11 @@ class QudsLiveServerStatus {
     this.rateLimited429 = 0,
     this.compressedResponses = 0,
     this.tls = false,
+    this.rssMb = 0.0,
+    this.maxMemoryMb = 0,
+    this.maxConcurrentRequests = 256,
+    this.overloaded503 = 0,
+    this.memoryShed503 = 0,
   });
 
   final QudsRunningServerRecord record;
@@ -104,6 +109,11 @@ class QudsLiveServerStatus {
   final int rateLimited429;
   final int compressedResponses;
   final bool tls;
+  final double rssMb;
+  final int maxMemoryMb;
+  final int maxConcurrentRequests;
+  final int overloaded503;
+  final int memoryShed503;
 
   Map<String, Object?> toJson() => {
         ...record.toJson(),
@@ -119,6 +129,11 @@ class QudsLiveServerStatus {
         'rateLimited429': rateLimited429,
         'compressedResponses': compressedResponses,
         'tls': tls,
+        'rssMb': rssMb,
+        'maxMemoryMb': maxMemoryMb,
+        'maxConcurrentRequests': maxConcurrentRequests,
+        'overloaded503': overloaded503,
+        'memoryShed503': memoryShed503,
       };
 }
 
@@ -208,6 +223,11 @@ class QudsServerControlChannel {
           'rateLimited429': m.rateLimited429,
           'compressedResponses': m.compressedResponses,
           'tls': m.tls,
+          'rssMb': double.parse(m.rssMb.toStringAsFixed(1)),
+          'maxMemoryMb': m.maxMemoryMb,
+          'maxConcurrentRequests': m.maxConcurrentRequests,
+          'overloaded503': m.overloaded503,
+          'memoryShed503': m.memoryShed503,
         }));
         await req.response.close();
         return;
@@ -396,6 +416,12 @@ class QudsWebServerRegistry {
         compressedResponses:
             (data['compressedResponses'] as num?)?.toInt() ?? 0,
         tls: data['tls'] == true,
+        rssMb: (data['rssMb'] as num?)?.toDouble() ?? 0.0,
+        maxMemoryMb: (data['maxMemoryMb'] as num?)?.toInt() ?? 0,
+        maxConcurrentRequests:
+            (data['maxConcurrentRequests'] as num?)?.toInt() ?? 256,
+        overloaded503: (data['overloaded503'] as num?)?.toInt() ?? 0,
+        memoryShed503: (data['memoryShed503'] as num?)?.toInt() ?? 0,
       );
     } catch (_) {
       return null;
@@ -543,6 +569,8 @@ class QudsWebServerRegistry {
     bool? trustProxy,
     String? tlsCertPath,
     String? tlsKeyPath,
+    int? maxConcurrentRequests,
+    int? maxMemoryMb,
     Duration startupTimeout = const Duration(seconds: 20),
   }) async {
     final absProject = Directory(projectDir).absolute.path;
@@ -579,6 +607,11 @@ class QudsWebServerRegistry {
       if (trustProxy == true) '--trust-proxy',
       if (tlsCertPath != null) ...['--tls-cert', tlsCertPath],
       if (tlsKeyPath != null) ...['--tls-key', tlsKeyPath],
+      if (maxConcurrentRequests != null) ...[
+        '--max-concurrent',
+        '$maxConcurrentRequests'
+      ],
+      if (maxMemoryMb != null) ...['--max-memory-mb', '$maxMemoryMb'],
     ];
 
     final pluginFiles = discoverPluginFiles(absProject);

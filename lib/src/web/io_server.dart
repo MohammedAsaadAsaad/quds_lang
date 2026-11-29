@@ -134,11 +134,13 @@ class _TokenBucket {
 
 /// Lightweight bounded per-IP token-bucket rate limiter.
 class QudsRateLimiter {
-  QudsRateLimiter(this.requestsPerMinute);
+  QudsRateLimiter(this.requestsPerMinute, {this.maxTrackedIps = 4096});
 
   final int requestsPerMinute;
+  final int maxTrackedIps;
   final Map<String, _TokenBucket> _buckets = {};
-  static const int _maxTrackedIps = 4096;
+
+  int get trackedIpCount => _buckets.length;
 
   QudsRateLimitDecision check(String ip) {
     if (requestsPerMinute <= 0) {
@@ -153,7 +155,7 @@ class QudsRateLimiter {
     final refillPerMs = requestsPerMinute / 60000.0;
     final cap = requestsPerMinute.toDouble();
 
-    if (_buckets.length >= _maxTrackedIps && !_buckets.containsKey(ip)) {
+    if (_buckets.length >= maxTrackedIps && !_buckets.containsKey(ip)) {
       _evictStale(nowMs);
     }
 
@@ -184,11 +186,17 @@ class QudsRateLimiter {
     );
   }
 
+  /// Evicts stale/excess IP buckets under memory pressure.
+  void trimStale() {
+    _evictStale(DateTime.now().millisecondsSinceEpoch);
+  }
+
   void _evictStale(int nowMs) {
     final cutoff = nowMs - 120000;
     _buckets.removeWhere((_, b) => b.lastRefillMs < cutoff);
-    if (_buckets.length >= _maxTrackedIps) {
-      final toRemove = _buckets.keys.take(_maxTrackedIps ~/ 4).toList();
+    if (_buckets.length >= maxTrackedIps) {
+      final dropCount = (maxTrackedIps ~/ 4).clamp(1, _buckets.length);
+      final toRemove = _buckets.keys.take(dropCount).toList();
       for (final k in toRemove) {
         _buckets.remove(k);
       }
@@ -218,6 +226,13 @@ class QudsHttpServerMetrics {
     required this.serverErrors5xx,
     required this.compressedResponses,
     required this.bytesSent,
+    this.overloaded503 = 0,
+    this.memoryShed503 = 0,
+    this.rssMb = 0.0,
+    this.maxMemoryMb = 0,
+    this.maxConcurrentRequests = 0,
+    this.activeSessions = 0,
+    this.cachedArtifacts = 0,
   });
 
   final int pid;
@@ -239,6 +254,13 @@ class QudsHttpServerMetrics {
   final int serverErrors5xx;
   final int compressedResponses;
   final int bytesSent;
+  final int overloaded503;
+  final int memoryShed503;
+  final double rssMb;
+  final int maxMemoryMb;
+  final int maxConcurrentRequests;
+  final int activeSessions;
+  final int cachedArtifacts;
 
   Map<String, Object?> toJson() => {
         'pid': pid,
@@ -250,11 +272,18 @@ class QudsHttpServerMetrics {
         'tls': tls,
         'totalRequests': totalRequests,
         'activeConnections': activeConnections,
+        'maxConcurrentRequests': maxConcurrentRequests,
+        'rssMb': double.parse(rssMb.toStringAsFixed(1)),
+        'maxMemoryMb': maxMemoryMb,
+        'activeSessions': activeSessions,
+        'cachedArtifacts': cachedArtifacts,
         'cacheHits': cacheHits,
         'cacheMisses': cacheMisses,
         'recompiles': recompiles,
         'notModified304': notModified304,
         'rateLimited429': rateLimited429,
+        'overloaded503': overloaded503,
+        'memoryShed503': memoryShed503,
         'payloadTooLarge413': payloadTooLarge413,
         'timeouts504': timeouts504,
         'serverErrors5xx': serverErrors5xx,
@@ -271,6 +300,15 @@ class QudsHttpServerMetrics {
       ..writeln('# HELP quds_http_active_connections In-flight HTTP requests.')
       ..writeln('# TYPE quds_http_active_connections gauge')
       ..writeln('quds_http_active_connections $activeConnections')
+      ..writeln('# HELP quds_http_max_concurrent_requests Concurrency cap.')
+      ..writeln('# TYPE quds_http_max_concurrent_requests gauge')
+      ..writeln('quds_http_max_concurrent_requests $maxConcurrentRequests')
+      ..writeln('# HELP quds_process_rss_mb Process resident set memory in MB.')
+      ..writeln('# TYPE quds_process_rss_mb gauge')
+      ..writeln('quds_process_rss_mb ${rssMb.toStringAsFixed(1)}')
+      ..writeln('# HELP quds_process_max_memory_mb Configured RSS cap in MB.')
+      ..writeln('# TYPE quds_process_max_memory_mb gauge')
+      ..writeln('quds_process_max_memory_mb $maxMemoryMb')
       ..writeln('# HELP quds_http_workers Active parallel worker isolates.')
       ..writeln('# TYPE quds_http_workers gauge')
       ..writeln('quds_http_workers $workers')
@@ -280,6 +318,13 @@ class QudsHttpServerMetrics {
       ..writeln('# HELP quds_http_uptime_seconds Server uptime in seconds.')
       ..writeln('# TYPE quds_http_uptime_seconds gauge')
       ..writeln('quds_http_uptime_seconds $uptimeSeconds')
+      ..writeln('# HELP quds_http_active_sessions Active in-memory sessions.')
+      ..writeln('# TYPE quds_http_active_sessions gauge')
+      ..writeln('quds_http_active_sessions $activeSessions')
+      ..writeln(
+          '# HELP quds_http_cached_artifacts Cached compiled bytecode units.')
+      ..writeln('# TYPE quds_http_cached_artifacts gauge')
+      ..writeln('quds_http_cached_artifacts $cachedArtifacts')
       ..writeln('# HELP quds_http_cache_hits_total Route/template cache hits.')
       ..writeln('# TYPE quds_http_cache_hits_total counter')
       ..writeln('quds_http_cache_hits_total $cacheHits')
@@ -289,6 +334,12 @@ class QudsHttpServerMetrics {
       ..writeln('# HELP quds_http_429_total Rate-limited HTTP 429 responses.')
       ..writeln('# TYPE quds_http_429_total counter')
       ..writeln('quds_http_429_total $rateLimited429')
+      ..writeln('# HELP quds_http_503_overloaded_total Concurrency-shed 503s.')
+      ..writeln('# TYPE quds_http_503_overloaded_total counter')
+      ..writeln('quds_http_503_overloaded_total $overloaded503')
+      ..writeln('# HELP quds_http_503_memory_total Memory-shed 503s.')
+      ..writeln('# TYPE quds_http_503_memory_total counter')
+      ..writeln('quds_http_503_memory_total $memoryShed503')
       ..writeln('# HELP quds_http_5xx_total Server HTTP 5xx errors.')
       ..writeln('# TYPE quds_http_5xx_total counter')
       ..writeln('quds_http_5xx_total $serverErrors5xx')
@@ -354,6 +405,19 @@ class QudsHttpServer {
     String? tlsKeyPath,
     bool? healthEndpoints,
     int? gracefulShutdownMs,
+    int? maxConcurrentRequests,
+    int? backlog,
+    int? idleTimeoutSec,
+    int? maxMemoryMb,
+    int? maxCacheEntries,
+    int? maxSessions,
+    int? sessionTtlMinutes,
+    int? maxRateLimitIps,
+    int? gzipMinBytes,
+    int? vmMaxSteps,
+    int? vmMaxCollectionLength,
+    int? vmMaxStringLength,
+    int? vmMaxCallDepth,
     List<QudsHostModule> hostModules = const [],
     List<QudsWebPlugin> plugins = const [],
     this.logRequests = false,
@@ -379,6 +443,19 @@ class QudsHttpServer {
         _tlsKeyPathOverride = tlsKeyPath,
         _healthEndpointsOverride = healthEndpoints,
         _gracefulShutdownMsOverride = gracefulShutdownMs,
+        _maxConcurrentOverride = maxConcurrentRequests,
+        _backlogOverride = backlog,
+        _idleTimeoutSecOverride = idleTimeoutSec,
+        _maxMemoryMbOverride = maxMemoryMb,
+        _maxCacheEntriesOverride = maxCacheEntries,
+        _maxSessionsOverride = maxSessions,
+        _sessionTtlMinutesOverride = sessionTtlMinutes,
+        _maxRateLimitIpsOverride = maxRateLimitIps,
+        _gzipMinBytesOverride = gzipMinBytes,
+        _vmMaxStepsOverride = vmMaxSteps,
+        _vmMaxCollectionOverride = vmMaxCollectionLength,
+        _vmMaxStringOverride = vmMaxStringLength,
+        _vmMaxCallDepthOverride = vmMaxCallDepth,
         _workerId = workerId,
         _isSiblingWorker = isSiblingWorker,
         _clusterTotalWorkersOverride = clusterTotalWorkers,
@@ -406,6 +483,19 @@ class QudsHttpServer {
           tlsKeyPathOverride: tlsKeyPath,
           healthEndpointsOverride: healthEndpoints,
           gracefulShutdownMsOverride: gracefulShutdownMs,
+          maxConcurrentRequestsOverride: maxConcurrentRequests,
+          backlogOverride: backlog,
+          idleTimeoutSecOverride: idleTimeoutSec,
+          maxMemoryMbOverride: maxMemoryMb,
+          maxCacheEntriesOverride: maxCacheEntries,
+          maxSessionsOverride: maxSessions,
+          sessionTtlMinutesOverride: sessionTtlMinutes,
+          maxRateLimitIpsOverride: maxRateLimitIps,
+          gzipMinBytesOverride: gzipMinBytes,
+          vmMaxStepsOverride: vmMaxSteps,
+          vmMaxCollectionLengthOverride: vmMaxCollectionLength,
+          vmMaxStringLengthOverride: vmMaxStringLength,
+          vmMaxCallDepthOverride: vmMaxCallDepth,
         ) {
     // Automatically load any declarative native FFI libraries from quds_web.yaml
     if (engine.config.nativeLibraries.isNotEmpty) {
@@ -442,6 +532,19 @@ class QudsHttpServer {
   final String? _tlsKeyPathOverride;
   final bool? _healthEndpointsOverride;
   final int? _gracefulShutdownMsOverride;
+  final int? _maxConcurrentOverride;
+  final int? _backlogOverride;
+  final int? _idleTimeoutSecOverride;
+  final int? _maxMemoryMbOverride;
+  final int? _maxCacheEntriesOverride;
+  final int? _maxSessionsOverride;
+  final int? _sessionTtlMinutesOverride;
+  final int? _maxRateLimitIpsOverride;
+  final int? _gzipMinBytesOverride;
+  final int? _vmMaxStepsOverride;
+  final int? _vmMaxCollectionOverride;
+  final int? _vmMaxStringOverride;
+  final int? _vmMaxCallDepthOverride;
 
   final int _workerId;
   final bool _isSiblingWorker;
@@ -459,6 +562,8 @@ class QudsHttpServer {
   int _activeConnections = 0;
   int _requestSeq = 0;
   int _rateLimited429 = 0;
+  int _overloaded503 = 0;
+  int _memoryShed503 = 0;
   int _payloadTooLarge413 = 0;
   int _timeouts504 = 0;
   int _serverErrors5xx = 0;
@@ -497,7 +602,10 @@ class QudsHttpServer {
     final denom = (_clusterTotalWorkersOverride ?? _resolveEffectiveWorkers())
         .clamp(1, 64);
     final perWorkerRpm = (rpm / denom).ceil().clamp(1, rpm);
-    _rateLimiter = QudsRateLimiter(perWorkerRpm);
+    _rateLimiter = QudsRateLimiter(
+      perWorkerRpm,
+      maxTrackedIps: engine.config.maxRateLimitIps,
+    );
   }
 
   int _resolveEffectiveWorkers() {
@@ -546,12 +654,19 @@ class QudsHttpServer {
         bindHost,
         bindPort,
         ctx,
+        backlog: engine.config.backlog,
         shared: true,
       );
     } else {
-      _server = await HttpServer.bind(bindHost, bindPort, shared: true);
+      _server = await HttpServer.bind(
+        bindHost,
+        bindPort,
+        backlog: engine.config.backlog,
+        shared: true,
+      );
     }
 
+    _server!.idleTimeout = Duration(seconds: engine.config.idleTimeoutSec);
     _boundHost = bindHost;
     _boundPort = _server!.port;
 
@@ -617,6 +732,19 @@ class QudsHttpServer {
       'tlsKeyPath': _tlsKeyPathOverride,
       'healthEndpoints': _healthEndpointsOverride,
       'gracefulShutdownMs': _gracefulShutdownMsOverride,
+      'maxConcurrentRequests': _maxConcurrentOverride,
+      'backlog': _backlogOverride,
+      'idleTimeoutSec': _idleTimeoutSecOverride,
+      'maxMemoryMb': _maxMemoryMbOverride,
+      'maxCacheEntries': _maxCacheEntriesOverride,
+      'maxSessions': _maxSessionsOverride,
+      'sessionTtlMinutes': _sessionTtlMinutesOverride,
+      'maxRateLimitIps': _maxRateLimitIpsOverride,
+      'gzipMinBytes': _gzipMinBytesOverride,
+      'vmMaxSteps': _vmMaxStepsOverride,
+      'vmMaxCollectionLength': _vmMaxCollectionOverride,
+      'vmMaxStringLength': _vmMaxStringOverride,
+      'vmMaxCallDepth': _vmMaxCallDepthOverride,
       'logRequests': logRequests,
       'logFile': logFile,
     };
@@ -689,11 +817,18 @@ class QudsHttpServer {
       recompiles: s.recompiles,
       notModified304: s.notModified304,
       rateLimited429: _rateLimited429,
+      overloaded503: _overloaded503,
+      memoryShed503: _memoryShed503,
       payloadTooLarge413: _payloadTooLarge413,
       timeouts504: _timeouts504,
       serverErrors5xx: _serverErrors5xx,
       compressedResponses: _compressedResponses,
       bytesSent: _bytesSent,
+      rssMb: ProcessInfo.currentRss / (1024 * 1024),
+      maxMemoryMb: engine.config.maxMemoryMb,
+      maxConcurrentRequests: engine.config.maxConcurrentRequests,
+      activeSessions: engine.activeSessions,
+      cachedArtifacts: engine.cachedArtifacts,
     );
   }
 
@@ -709,11 +844,15 @@ class QudsHttpServer {
     var recompiles = m.recompiles;
     var notMod = m.notModified304;
     var rl429 = m.rateLimited429;
+    var ov503 = m.overloaded503;
+    var mem503 = m.memoryShed503;
     var p413 = m.payloadTooLarge413;
     var t504 = m.timeouts504;
     var e5xx = m.serverErrors5xx;
     var gzipped = m.compressedResponses;
     var bytes = m.bytesSent;
+    var sessions = m.activeSessions;
+    var artifacts = m.cachedArtifacts;
 
     final queries = <Future<Map<String, Object?>?>>[];
     for (final w in List<_WorkerHandle>.from(_siblingWorkers)) {
@@ -741,11 +880,15 @@ class QudsHttpServer {
       recompiles += (r['recompiles'] as num? ?? 0).toInt();
       notMod += (r['notModified304'] as num? ?? 0).toInt();
       rl429 += (r['rateLimited429'] as num? ?? 0).toInt();
+      ov503 += (r['overloaded503'] as num? ?? 0).toInt();
+      mem503 += (r['memoryShed503'] as num? ?? 0).toInt();
       p413 += (r['payloadTooLarge413'] as num? ?? 0).toInt();
       t504 += (r['timeouts504'] as num? ?? 0).toInt();
       e5xx += (r['serverErrors5xx'] as num? ?? 0).toInt();
       gzipped += (r['compressedResponses'] as num? ?? 0).toInt();
       bytes += (r['bytesSent'] as num? ?? 0).toInt();
+      sessions += (r['activeSessions'] as num? ?? 0).toInt();
+      artifacts += (r['cachedArtifacts'] as num? ?? 0).toInt();
     }
 
     return QudsHttpServerMetrics(
@@ -763,11 +906,18 @@ class QudsHttpServer {
       recompiles: recompiles,
       notModified304: notMod,
       rateLimited429: rl429,
+      overloaded503: ov503,
+      memoryShed503: mem503,
       payloadTooLarge413: p413,
       timeouts504: t504,
       serverErrors5xx: e5xx,
       compressedResponses: gzipped,
       bytesSent: bytes,
+      rssMb: ProcessInfo.currentRss / (1024 * 1024),
+      maxMemoryMb: m.maxMemoryMb,
+      maxConcurrentRequests: m.maxConcurrentRequests,
+      activeSessions: sessions,
+      cachedArtifacts: artifacts,
     );
   }
 
@@ -964,8 +1114,72 @@ class QudsHttpServer {
         : 'q-$_workerId-${++_requestSeq}';
 
     try {
+      if (engine.refreshConfigIfChanged()) {
+        _initRateLimiter();
+      }
+
       if (await _tryHandleBuiltInOpsEndpoint(ioReq, requestId)) {
         return;
+      }
+
+      // 1. Concurrency Backpressure Guard (max_concurrent_requests / QUDS_MAX_CONCURRENT_REQUESTS)
+      final maxConcCluster = engine.config.maxConcurrentRequests;
+      if (maxConcCluster > 0) {
+        final perWorkerCap =
+            (maxConcCluster / _activeWorkers).ceil().clamp(1, maxConcCluster);
+        if (_activeConnections > perWorkerCap) {
+          _overloaded503++;
+          ioReq.response.bufferOutput = true;
+          ioReq.response.statusCode = 503;
+          ioReq.response.headers.set('x-request-id', requestId);
+          ioReq.response.headers.set('retry-after', '1');
+          ioReq.response.headers.set('x-quds-overload', 'concurrency');
+          _applySecurityHeaders(ioReq.response);
+          final body = utf8.encode(jsonEncode({
+            'error': 'Server Busy — Max Concurrent Requests Reached',
+            'status': 503,
+            'maxConcurrentRequests': maxConcCluster,
+          }));
+          ioReq.response.headers.contentType = ContentType.json;
+          ioReq.response.contentLength = body.length;
+          ioReq.response.add(body);
+          await ioReq.response.close();
+          return;
+        }
+      }
+
+      // 2. Live RSS Memory Guard (max_memory_mb / QUDS_MAX_MEMORY_MB)
+      final maxMemMb = engine.config.maxMemoryMb;
+      if (maxMemMb > 0) {
+        final limitBytes = maxMemMb * 1024 * 1024;
+        if (ProcessInfo.currentRss > limitBytes) {
+          // First try reclaiming caches & stale sessions immediately.
+          engine.trimMemoryCaches();
+          _rateLimiter?.trimStale();
+          final rssAfter = ProcessInfo.currentRss;
+          if (rssAfter > limitBytes) {
+            _memoryShed503++;
+            final rssMb =
+                double.parse((rssAfter / (1024 * 1024)).toStringAsFixed(1));
+            ioReq.response.bufferOutput = true;
+            ioReq.response.statusCode = 503;
+            ioReq.response.headers.set('x-request-id', requestId);
+            ioReq.response.headers.set('retry-after', '2');
+            ioReq.response.headers.set('x-quds-overload', 'memory');
+            _applySecurityHeaders(ioReq.response);
+            final body = utf8.encode(jsonEncode({
+              'error': 'Server Memory Ceiling Reached',
+              'status': 503,
+              'rssMb': rssMb,
+              'maxMemoryMb': maxMemMb,
+            }));
+            ioReq.response.headers.contentType = ContentType.json;
+            ioReq.response.contentLength = body.length;
+            ioReq.response.add(body);
+            await ioReq.response.close();
+            return;
+          }
+        }
       }
 
       // Instant 204 for /favicon.ico when no custom favicon exists.
@@ -1067,7 +1281,7 @@ class QudsHttpServer {
         final alreadyEncoded = webRes.headers.containsKey('content-encoding');
         if (engine.config.gzip &&
             !alreadyEncoded &&
-            bodyOut.length >= 1024 &&
+            bodyOut.length >= engine.config.gzipMinBytes &&
             acceptEnc.contains('gzip') &&
             _isCompressibleContentType(webRes.contentType)) {
           bodyOut = Uint8List.fromList(gzip.encode(bodyOut));
@@ -1226,6 +1440,19 @@ Future<void> _qudsWebWorkerIsolateMain(Map<String, Object?> cfg) async {
       tlsKeyPath: cfg['tlsKeyPath'] as String?,
       healthEndpoints: cfg['healthEndpoints'] as bool?,
       gracefulShutdownMs: cfg['gracefulShutdownMs'] as int?,
+      maxConcurrentRequests: cfg['maxConcurrentRequests'] as int?,
+      backlog: cfg['backlog'] as int?,
+      idleTimeoutSec: cfg['idleTimeoutSec'] as int?,
+      maxMemoryMb: cfg['maxMemoryMb'] as int?,
+      maxCacheEntries: cfg['maxCacheEntries'] as int?,
+      maxSessions: cfg['maxSessions'] as int?,
+      sessionTtlMinutes: cfg['sessionTtlMinutes'] as int?,
+      maxRateLimitIps: cfg['maxRateLimitIps'] as int?,
+      gzipMinBytes: cfg['gzipMinBytes'] as int?,
+      vmMaxSteps: cfg['vmMaxSteps'] as int?,
+      vmMaxCollectionLength: cfg['vmMaxCollectionLength'] as int?,
+      vmMaxStringLength: cfg['vmMaxStringLength'] as int?,
+      vmMaxCallDepth: cfg['vmMaxCallDepth'] as int?,
       logRequests: (cfg['logRequests'] as bool?) ?? false,
       logFile: cfg['logFile'] as String?,
       workerId: (cfg['workerId'] as int?) ?? 1,

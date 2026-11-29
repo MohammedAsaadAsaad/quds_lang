@@ -393,5 +393,365 @@ graceful_shutdown_ms: 8000
       expect(cfg.healthEndpoints, isTrue);
       expect(cfg.gracefulShutdownMs, 8000);
     });
+
+    test(
+      'Default values exist for every server, concurrency, RAM, cache, session, and VM knob',
+      () {
+        final cfg = QudsWebConfig.resolve();
+        expect(cfg.mode, QudsWebMode.full);
+        expect(cfg.host, '127.0.0.1');
+        expect(cfg.port, 8080);
+        expect(cfg.cacheVersion, 'v1');
+        expect(cfg.production, isFalse);
+        expect(cfg.sandbox, isFalse);
+        expect(cfg.workers, 1);
+        expect(cfg.maxConcurrentRequests, 256);
+        expect(cfg.backlog, 128);
+        expect(cfg.idleTimeoutSec, 60);
+        expect(cfg.maxMemoryMb, 0);
+        expect(cfg.maxCacheEntries, 500);
+        expect(cfg.maxSessions, 10000);
+        expect(cfg.sessionTtlMinutes, 60);
+        expect(cfg.maxRateLimitIps, 4096);
+        expect(cfg.gzip, isTrue);
+        expect(cfg.gzipMinBytes, 1024);
+        expect(cfg.securityHeaders, isFalse);
+        expect(cfg.rateLimitPerMinute, 0);
+        expect(cfg.maxBodyBytes, 10 * 1024 * 1024);
+        expect(cfg.requestTimeoutMs, 30000);
+        expect(cfg.trustProxy, isFalse);
+        expect(cfg.healthEndpoints, isTrue);
+        expect(cfg.gracefulShutdownMs, 5000);
+        expect(cfg.vmMaxSteps, 500000);
+        expect(cfg.vmMaxCollectionLength, 50000);
+        expect(cfg.vmMaxStringLength, 2000000);
+        expect(cfg.vmMaxCallDepth, 128);
+      },
+    );
+
+    test(
+      '.env & .env.local configure every server/RAM/concurrency/VM knob and obey precedence (CLI > .env.local > .env > quds_web.yaml > default)',
+      () {
+        final dotEnv = QudsEnvLoader.parse('''
+QUDS_MODE=api
+QUDS_HOST=0.0.0.0
+QUDS_PORT=9090
+QUDS_CACHE_VERSION=v7
+QUDS_CORS=https://app.example.com
+QUDS_PROD=true
+QUDS_SANDBOX=true
+QUDS_WORKERS=auto
+QUDS_MAX_CONCURRENT_REQUESTS=64
+QUDS_BACKLOG=256
+QUDS_IDLE_TIMEOUT_SEC=45
+QUDS_MAX_MEMORY_MB=512
+QUDS_MAX_CACHE_ENTRIES=120
+QUDS_MAX_SESSIONS=2500
+QUDS_SESSION_TTL_MIN=30
+QUDS_MAX_RATE_LIMIT_IPS=1024
+QUDS_GZIP=false
+QUDS_GZIP_MIN_BYTES=2048
+QUDS_SECURITY_HEADERS=true
+QUDS_RATE_LIMIT=180
+QUDS_MAX_BODY_MB=15
+QUDS_REQUEST_TIMEOUT_MS=12000
+QUDS_TRUST_PROXY=true
+QUDS_HEALTH_ENDPOINTS=false
+QUDS_GRACEFUL_SHUTDOWN_MS=9000
+QUDS_VM_MAX_STEPS=250000
+QUDS_VM_MAX_COLLECTION=8000
+QUDS_VM_MAX_STRING=500000
+QUDS_VM_MAX_CALL_DEPTH=64
+''');
+        final dotEnvLocal = QudsEnvLoader.parse('''
+QUDS_MAX_MEMORY_MB=768
+QUDS_MAX_CONCURRENT_REQUESTS=128
+''');
+        final store = QudsEnvStore(
+          dotEnv: dotEnv,
+          dotEnvLocal: dotEnvLocal,
+        );
+
+        final cfg = QudsWebConfig.resolve(
+          yamlSource: '''
+mode: web
+port: 8000
+workers: 2
+max_memory_mb: 256
+max_concurrent_requests: 32
+''',
+          env: store,
+          portOverride: 9999, // CLI wins over .env
+        );
+
+        expect(cfg.mode, QudsWebMode.apiOnly);
+        expect(cfg.host, '0.0.0.0');
+        expect(cfg.port, 9999); // CLI override
+        expect(cfg.cacheVersion, 'v7');
+        expect(cfg.corsOrigin, 'https://app.example.com');
+        expect(cfg.production, isTrue);
+        expect(cfg.sandbox, isTrue);
+        expect(cfg.workers, 0); // auto
+        expect(cfg.maxConcurrentRequests, 128); // .env.local beats .env & yaml
+        expect(cfg.backlog, 256);
+        expect(cfg.idleTimeoutSec, 45);
+        expect(cfg.maxMemoryMb, 768); // .env.local beats .env & yaml
+        expect(cfg.maxCacheEntries, 120);
+        expect(cfg.maxSessions, 2500);
+        expect(cfg.sessionTtlMinutes, 30);
+        expect(cfg.maxRateLimitIps, 1024);
+        expect(cfg.gzip, isFalse);
+        expect(cfg.gzipMinBytes, 2048);
+        expect(cfg.securityHeaders, isTrue);
+        expect(cfg.rateLimitPerMinute, 180);
+        expect(cfg.maxBodyBytes, 15 * 1024 * 1024);
+        expect(cfg.requestTimeoutMs, 12000);
+        expect(cfg.trustProxy, isTrue);
+        expect(cfg.healthEndpoints, isFalse);
+        expect(cfg.gracefulShutdownMs, 9000);
+        expect(cfg.vmMaxSteps, 250000);
+        expect(cfg.vmMaxCollectionLength, 8000);
+        expect(cfg.vmMaxStringLength, 500000);
+        expect(cfg.vmMaxCallDepth, 64);
+      },
+    );
+
+    test(
+      'QUDS_MAX_CONCURRENT_REQUESTS in .env enforces backpressure (503 + X-Quds-Overload: concurrency) and recovers when slot frees',
+      () async {
+        File('${tmpDir.path}/.env').writeAsStringSync(
+          'QUDS_MAX_CONCURRENT_REQUESTS=1\n',
+        );
+
+        final server = QudsHttpServer(
+          rootDir: tmpDir.path,
+          workers: 1,
+          gzip: false,
+        );
+        await server.start(host: '127.0.0.1', port: 0);
+        final base = server.uri.toString();
+
+        try {
+          // Hold 1 active request open while streaming a slow POST body.
+          final slowClient = HttpClient()..autoUncompress = false;
+          final slowReq = await slowClient.postUrl(Uri.parse('$base/echo'));
+          slowReq.headers.set('content-type', 'text/plain');
+          slowReq.write('part1-');
+          await slowReq.flush();
+          // Give the server event loop a brief moment to accept & enter handler.
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+
+          // 2nd concurrent request must be shed immediately with 503.
+          final shed = await _rawRequest('GET', '$base/');
+          expect(shed.status, 503);
+          expect(shed.headers.value('x-quds-overload'), 'concurrency');
+          expect(shed.headers.value('retry-after'), '1');
+          final shedJson =
+              jsonDecode(utf8.decode(shed.bytes)) as Map<String, dynamic>;
+          expect(shedJson['maxConcurrentRequests'], 1);
+
+          // Built-in health/metrics still work while overloaded.
+          final metricsRes = await _rawRequest('GET', '$base/_quds/metrics');
+          expect(metricsRes.status, 200);
+          final metricsJson =
+              jsonDecode(utf8.decode(metricsRes.bytes)) as Map<String, dynamic>;
+          expect((metricsJson['overloaded503'] as num).toInt(),
+              greaterThanOrEqualTo(1));
+
+          // Finish slow POST request; verify it completes with 200.
+          slowReq.write('part2');
+          final slowRes = await slowReq.close();
+          final slowBody = await utf8.decoder.bind(slowRes).join();
+          expect(slowRes.statusCode, 200);
+          expect(jsonDecode(slowBody)['bytes'], 11);
+          slowClient.close(force: true);
+
+          // Once slot is freed, normal GET succeeds again.
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          final recovered = await _rawRequest('GET', '$base/');
+          expect(recovered.status, 200);
+        } finally {
+          await server.close(force: false);
+        }
+      },
+    );
+
+    test(
+      'QUDS_MAX_MEMORY_MB in .env triggers live RSS memory guard (503 + cache trim), keeps probes alive, and recovers on .env hot-swap',
+      () async {
+        File('${tmpDir.path}/.env').writeAsStringSync(
+          'QUDS_MAX_MEMORY_MB=1\n',
+        );
+
+        final server = QudsHttpServer(
+          rootDir: tmpDir.path,
+          workers: 1,
+          gzip: false,
+        );
+        await server.start(host: '127.0.0.1', port: 0);
+        final base = server.uri.toString();
+
+        try {
+          // Process RSS is always > 1 MB, so traffic must be shed with 503.
+          final shed = await _rawRequest('GET', '$base/');
+          expect(shed.status, 503);
+          expect(shed.headers.value('x-quds-overload'), 'memory');
+          expect(shed.headers.value('retry-after'), '2');
+          final body =
+              jsonDecode(utf8.decode(shed.bytes)) as Map<String, dynamic>;
+          expect(body['maxMemoryMb'], 1);
+          expect((body['rssMb'] as num).toDouble(), greaterThan(1.0));
+
+          // Health & metrics endpoints are never shed by RSS guard.
+          final health = await _rawRequest('GET', '$base/_quds/health');
+          expect(health.status, 200);
+
+          final prom = await _rawRequest(
+            'GET',
+            '$base/_quds/metrics?format=prometheus',
+          );
+          expect(prom.status, 200);
+          final promText = utf8.decode(prom.bytes);
+          expect(promText, contains('quds_http_503_memory_total 1'));
+          expect(promText, contains('quds_process_rss_mb '));
+          expect(promText, contains('quds_process_max_memory_mb 1'));
+
+          // Live .env hot-swap lifts memory ceiling without restart.
+          File('${tmpDir.path}/.env').writeAsStringSync(
+            'QUDS_MAX_MEMORY_MB=0 # unlimited\n',
+          );
+          final ok = await _rawRequest('GET', '$base/');
+          expect(ok.status, 200);
+          expect(utf8.decode(ok.bytes), contains('Cache v1'));
+        } finally {
+          await server.close(force: false);
+        }
+      },
+    );
+
+    test(
+      'QUDS_VM_MAX_COLLECTION in .env enforces per-request VM memory budget and hot-swaps live without restart',
+      () async {
+        File('${tmpDir.path}/app/alloc.quds').writeAsStringSync('''
+use quds:web as web
+
+onGet(req: Object, res: Object):
+    var items = []
+    var i = 0
+    while i < 25:
+        items.add(i)
+        i = i + 1
+    return map:
+        "count": items.length
+''');
+        File('${tmpDir.path}/.env').writeAsStringSync(
+          'QUDS_VM_MAX_COLLECTION=5\n',
+        );
+
+        final server = QudsHttpServer(
+          rootDir: tmpDir.path,
+          workers: 1,
+          gzip: false,
+        );
+        await server.start(host: '127.0.0.1', port: 0);
+        final base = server.uri.toString();
+
+        try {
+          // Fails safely with HTTP 500 when list exceeds 5 items (server stays alive).
+          final blocked = await _rawRequest('GET', '$base/alloc');
+          expect(blocked.status, 500);
+
+          // Hot-swap .env to raise VM collection limit without restarting server.
+          File('${tmpDir.path}/.env').writeAsStringSync(
+            'QUDS_VM_MAX_COLLECTION=100\n',
+          );
+          final ok = await _rawRequest('GET', '$base/alloc');
+          expect(ok.status, 200);
+          final data =
+              jsonDecode(utf8.decode(ok.bytes)) as Map<String, dynamic>;
+          expect(data['count'], 25);
+        } finally {
+          await server.close(force: false);
+        }
+      },
+    );
+
+    test(
+      'QUDS_MAX_SESSIONS, QUDS_MAX_CACHE_ENTRIES, and QUDS_GZIP_MIN_BYTES in .env bound RAM and tune compression live',
+      () async {
+        for (var i = 1; i <= 4; i++) {
+          File('${tmpDir.path}/app/r$i.quds').writeAsStringSync('''
+use quds:web as web
+
+onGet(req: Object, res: Object):
+    return map:
+        "route": $i
+''');
+        }
+        File('${tmpDir.path}/app/sess.quds').writeAsStringSync('''
+use quds:web as web
+
+onGet(req: Object, res: Object):
+    web.setSession("seen", "yes")
+    return map:
+        "ok": true
+''');
+        File('${tmpDir.path}/.env').writeAsStringSync('''
+QUDS_MAX_CACHE_ENTRIES=2
+QUDS_MAX_SESSIONS=3
+QUDS_GZIP=true
+QUDS_GZIP_MIN_BYTES=100000
+''');
+
+        final server = QudsHttpServer(
+          rootDir: tmpDir.path,
+          workers: 1,
+        );
+        await server.start(host: '127.0.0.1', port: 0);
+        final base = server.uri.toString();
+
+        try {
+          // Compile 4 distinct routes; bytecode cache must stay <= 2.
+          for (var i = 1; i <= 4; i++) {
+            final r = await _rawRequest('GET', '$base/r$i');
+            expect(r.status, 200);
+          }
+          expect(server.engine.cachedArtifacts, lessThanOrEqualTo(2));
+
+          // Create 6 distinct sessions; session store must stay <= 3 (LRU evicted).
+          for (var i = 0; i < 6; i++) {
+            final r = await _rawRequest('GET', '$base/sess');
+            expect(r.status, 200);
+          }
+          expect(server.engine.activeSessions, lessThanOrEqualTo(3));
+
+          // Gzip threshold is 100,000 bytes -> ~4KB index page is NOT gzipped.
+          final noGz = await _rawRequest(
+            'GET',
+            '$base/',
+            headers: {'accept-encoding': 'gzip'},
+          );
+          expect(noGz.status, 200);
+          expect(noGz.headers.value('content-encoding'), isNull);
+
+          // Hot-swap QUDS_GZIP_MIN_BYTES down to 256 -> now gzipped!
+          File('${tmpDir.path}/.env').writeAsStringSync('''
+QUDS_MAX_CACHE_ENTRIES=2
+QUDS_MAX_SESSIONS=3
+QUDS_GZIP=true
+QUDS_GZIP_MIN_BYTES=256
+''');
+          final withGz = await _rawRequest(
+            'GET',
+            '$base/',
+            headers: {'accept-encoding': 'gzip'},
+          );
+          expect(withGz.status, 200);
+          expect(withGz.headers.value('content-encoding'), 'gzip');
+        } finally {
+          await server.close(force: false);
+        }
+      },
+    );
   });
 }

@@ -4808,17 +4808,26 @@ Future<void> _webStop(List<String> args) async {
 }
 
 Future<void> _webCommand(List<String> args) async {
-  if (args.isEmpty || args.first == '-h' || args.first == '--help') {
-    stdout.writeln('Usage:');
-    stdout.writeln('  quds web list | ps');
-    stdout.writeln('  quds web stop --port <port> | --pid <pid> | --all');
-    stdout.writeln('  quds web bump-cache <pid-or-port> <new_version>');
-    stdout.writeln('  quds web logs <pid-or-port>');
-    stdout.writeln(
+  void printWebUsage(IOSink sink) {
+    sink.writeln('Usage:');
+    sink.writeln('  quds web serve [dir] [options]   (alias for `quds serve`)');
+    sink.writeln('  quds web list | ps');
+    sink.writeln('  quds web stop --port <port> | --pid <pid> | --all');
+    sink.writeln('  quds web bump-cache <pid-or-port> <new_version>');
+    sink.writeln('  quds web logs <pid-or-port>');
+    sink.writeln(
         '  quds web add <pub_package> [--version ^x.y.z] [--dir .] [--no-pub]');
+  }
+
+  if (args.isEmpty || args.first == '-h' || args.first == '--help') {
+    printWebUsage(stdout);
     return;
   }
   final sub = args.first;
+  if (sub == 'serve') {
+    await _webServe(args.skip(1).toList());
+    return;
+  }
   if (sub == 'list' || sub == 'ps') {
     await _webPs();
     return;
@@ -4873,7 +4882,13 @@ Future<void> _webCommand(List<String> args) async {
     stdout.write(f.existsSync() ? f.readAsStringSync() : '(empty log)\n');
     return;
   }
-  if (sub != 'add' || args.length < 2) {
+  if (sub != 'add') {
+    stderr.writeln('Unknown `quds web` subcommand: $sub');
+    printWebUsage(stderr);
+    exitCode = 64;
+    return;
+  }
+  if (args.length < 2) {
     stderr.writeln(
         'Usage: quds web add <pub_package> [--version ^x.y.z] [--dir .] [--no-pub]');
     exitCode = 64;

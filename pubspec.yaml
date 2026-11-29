@@ -24,3 +24,4 @@ dev_dependencies:
   vm_service: ^15.4.0
 executables:
   quds: quds
+  qweb: qweb

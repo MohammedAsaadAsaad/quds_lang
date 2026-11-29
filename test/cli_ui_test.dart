@@ -145,5 +145,45 @@ test "adds":
       expect('${verboseTest.stdout}', contains('ok adds'));
       expect('${verboseTest.stderr}', contains('Test run finished'));
     }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test(
+        'quds web namespace and qweb shortcut route all web subcommands cleanly',
+        () async {
+      Future<ProcessResult> runQweb(List<String> args) {
+        return Process.run(
+          Platform.resolvedExecutable,
+          ['run', '${Directory.current.path}/bin/qweb.dart', ...args],
+          stdoutEncoding: utf8,
+          stderrEncoding: utf8,
+          environment: const {'QUDS_NO_UPDATE_CHECK': '1'},
+        );
+      }
+
+      final webHelp = await runQuds(['web', '--help']);
+      expect(webHelp.exitCode, 0, reason: '${webHelp.stderr}');
+      expect('${webHelp.stdout}', contains('quds web serve'));
+      expect('${webHelp.stdout}', contains('quds web craft'));
+      expect('${webHelp.stdout}', contains('qweb'));
+
+      final qwebHelp = await runQweb(['--help']);
+      expect(qwebHelp.exitCode, 0, reason: '${qwebHelp.stderr}');
+      expect('${qwebHelp.stdout}', contains('quds web serve'));
+
+      final qwebServeHelp = await runQweb(['serve', '--help']);
+      expect(qwebServeHelp.exitCode, 0, reason: '${qwebServeHelp.stderr}');
+      expect('${qwebServeHelp.stdout}', contains('quds web serve'));
+
+      final topServeHelp = await runQuds(['serve', '--help']);
+      expect(topServeHelp.exitCode, 0, reason: '${topServeHelp.stderr}');
+      expect('${topServeHelp.stdout}', contains('quds web serve'));
+
+      final qwebVersion = await runQweb(['--version']);
+      expect(qwebVersion.exitCode, 0, reason: '${qwebVersion.stderr}');
+      expect('${qwebVersion.stdout}', contains('Quds CLI'));
+
+      final unknownWeb = await runQuds(['web', 'does-not-exist']);
+      expect(unknownWeb.exitCode, 64);
+      expect('${unknownWeb.stderr}', contains('Unknown `quds web` subcommand'));
+    }, timeout: const Timeout(Duration(minutes: 2)));
   });
 }

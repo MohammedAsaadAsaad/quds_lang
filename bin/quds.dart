@@ -322,6 +322,9 @@ String? _helpText(String? topic) {
         '    --check checks for a newer release without installing.\n'
         '    --no-editors skips refreshing VS Code / JetBrains / Claude extensions.\n'
         '    --pre includes prerelease versions even when on a stable release.\n',
+    'web': 'quds web <serve|ps|list|stop|logs|bump-cache|add|craft> [options]\n'
+        '    Manage Quds Web servers, plugins, and framework generators (shorthand: `qweb <subcommand>`).\n'
+        '    Top-level aliases `quds serve`, `quds ps`, `quds stop`, and `quds craft` remain available.\n',
     'info': 'quds info [arguments]\n'
         '    Show Quds and Dart diagnostic tooling information.\n',
     'lsp': 'quds lsp\n'
@@ -367,6 +370,7 @@ String? _helpText(String? topic) {
 
   const sections = <(String, List<String>)>[
     ('Build & Run', ['run', 'build', 'compile', 'test', 'benchmark']),
+    ('Web Engine (shorthand: qweb)', ['web']),
     ('Code Quality & Docs', ['analyze', 'format', 'fix', 'doc']),
     (
       'Projects & Packages',
@@ -4469,12 +4473,13 @@ Future<void> _webServe(List<String> args) async {
     final a = args[i];
     if (a == '-h' || a == '--help') {
       stdout.writeln(
-        'Usage: quds serve [dir] [--host 127.0.0.1] [--port 8080] '
-        '[--mode web|api] [--workers <N|auto>] [--max-concurrent <N>] '
-        '[--max-memory-mb <MB>] [--cache-version v1] [--cors *] '
-        '[--gzip|--no-gzip] [--security-headers] [--rate-limit <rpm>] '
-        '[--max-body-mb <mb>] [--timeout-ms <ms>] [--trust-proxy] '
-        '[--tls-cert <pem> --tls-key <pem>] [--fg|--foreground] [--sandbox] [--prod]',
+        'Usage: quds web serve [dir] (or `qweb serve` / `quds serve`) '
+        '[--host 127.0.0.1] [--port 8080] [--mode web|api] '
+        '[--workers <N|auto>] [--max-concurrent <N>] [--max-memory-mb <MB>] '
+        '[--cache-version v1] [--cors *] [--gzip|--no-gzip] '
+        '[--security-headers] [--rate-limit <rpm>] [--max-body-mb <mb>] '
+        '[--timeout-ms <ms>] [--trust-proxy] [--tls-cert <pem> --tls-key <pem>] '
+        '[--fg|--foreground] [--sandbox] [--prod]',
       );
       stdout.writeln(
         'All settings also support .env / .env.local (QUDS_WORKERS, '
@@ -4619,7 +4624,7 @@ Future<void> _webServe(List<String> args) async {
       '  Health:  ${rec.uri}/_quds/health  |  Metrics: ${rec.uri}/_quds/metrics\n'
       '  Root:    ${rec.rootDir}\n'
       '  Log:     ${rec.logFile ?? "(stdout)"}\n'
-      'Manage with: quds ps  |  quds stop --port ${rec.port}  |  quds stop --pid ${rec.pid}',
+      'Manage with: quds web ps (or qweb ps)  |  quds web stop --port ${rec.port}  |  quds web stop --pid ${rec.pid}',
     );
     return;
   }
@@ -4695,7 +4700,7 @@ Future<void> _webServe(List<String> args) async {
   } else {
     stdout.writeln(banner);
     stdout.writeln(
-        'Press Ctrl+C to stop gracefully (or run `quds stop --port ${server.port}`).');
+        'Press Ctrl+C to stop gracefully (or run `quds web stop --port ${server.port}` / `qweb stop --port ${server.port}`).');
   }
 
   Future<void> triggerGracefulShutdown() async {
@@ -4809,14 +4814,15 @@ Future<void> _webStop(List<String> args) async {
 
 Future<void> _webCommand(List<String> args) async {
   void printWebUsage(IOSink sink) {
-    sink.writeln('Usage:');
-    sink.writeln('  quds web serve [dir] [options]   (alias for `quds serve`)');
-    sink.writeln('  quds web list | ps');
+    sink.writeln('Usage (shorthand: `qweb <subcommand>`):');
+    sink.writeln('  quds web serve [dir] [options]');
+    sink.writeln('  quds web ps | list');
     sink.writeln('  quds web stop --port <port> | --pid <pid> | --all');
-    sink.writeln('  quds web bump-cache <pid-or-port> <new_version>');
     sink.writeln('  quds web logs <pid-or-port>');
+    sink.writeln('  quds web bump-cache <pid-or-port> <new_version>');
     sink.writeln(
         '  quds web add <pub_package> [--version ^x.y.z] [--dir .] [--no-pub]');
+    sink.writeln('  quds web craft [command] [args]');
   }
 
   if (args.isEmpty || args.first == '-h' || args.first == '--help') {
@@ -4834,6 +4840,10 @@ Future<void> _webCommand(List<String> args) async {
   }
   if (sub == 'stop') {
     await _webStop(args.skip(1).toList());
+    return;
+  }
+  if (sub == 'craft') {
+    await _craftCommand(args.skip(1).toList());
     return;
   }
   if (sub == 'bump-cache') {
@@ -4932,7 +4942,7 @@ Future<void> _webCommand(List<String> args) async {
     return;
   }
   stdout.writeln('Ready! Import in any route via: use host:$pkg as $pkg');
-  stdout.writeln('Then run: quds serve $dir');
+  stdout.writeln('Then run: quds web serve $dir (or `qweb serve $dir`)');
 }
 
 Future<void> _craftCommand(List<String> args) async {

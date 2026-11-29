@@ -624,14 +624,33 @@ class QudsWebServerRegistry {
       procArgs = ['run', runner.path, ...workerFlags];
       workDir = absProject;
     } else {
-      procArgs = [
-        'run',
-        qudsCliEntrypoint,
-        'serve',
-        absProject,
-        ...workerFlags
-      ];
-      workDir = Directory.current.absolute.path;
+      final lowerEntry = qudsCliEntrypoint.toLowerCase();
+      final isCompiledSnapshot =
+          lowerEntry.endsWith('.snapshot') || lowerEntry.endsWith('.dill');
+      if (isCompiledSnapshot) {
+        procArgs = [
+          qudsCliEntrypoint,
+          'serve',
+          absProject,
+          ...workerFlags,
+        ];
+        workDir = absProject;
+      } else {
+        procArgs = [
+          'run',
+          qudsCliEntrypoint,
+          'serve',
+          absProject,
+          ...workerFlags,
+        ];
+        final candidateRoot = File(qudsCliEntrypoint).parent.parent;
+        final hasPubspec =
+            File('${candidateRoot.path}${Platform.pathSeparator}pubspec.yaml')
+                .existsSync();
+        workDir = hasPubspec
+            ? candidateRoot.absolute.path
+            : Directory.current.absolute.path;
+      }
     }
 
     final existingPids = {for (final r in readRawRecords()) r.pid};

@@ -31,6 +31,7 @@ staffRole = web.session("staffRole", "طبيب طوارئ مناوب")
         <a class="side-link {{ ui.activeNavClass(curPath, '/triage') }}" href="/triage">🚨 حاسبة الفرز NEWS2</a>
         <a class="side-link {{ ui.activeNavClass(curPath, '/pharmacy') }}" href="/pharmacy">💊 الصيدلية والجرعات</a>
         <a class="side-link {{ ui.activeNavClass(curPath, '/analytics') }}" href="/analytics">📊 التحليلات والرسوم</a>
+        <a class="side-link {{ ui.activeNavClass(curPath, '/embedded') }}" href="/embedded">🧩 حقن قُدس في HTML</a>
         <a class="side-link {{ ui.activeNavClass(curPath, '/settings') }}" href="/settings">⚙️ النظام والإضافات</a>
       </nav>
       <div class="sidebar-foot">

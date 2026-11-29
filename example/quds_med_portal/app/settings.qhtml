@@ -36,3 +36,20 @@ cacheVer = web.cacheVersion()
     <div class="note-item"><code>quds craft make:guard admin</code></div>
   </div>
 </section>
+
+<section class="panel">
+  <h2>فحص ذاتي مولّد مباشرة عبر <code>&lt;?quds ... ?&gt;</code></h2>
+  <?quds
+    checks = [
+      "المكتبة النيتف C (native:vitals): الإصدار " + engineVer.toString(),
+      "تجزئة crypto.sha256: جاهزة (" + sampleHash.substring(0, 12) + "...)",
+      "إصدار كاش العميل الحالي: " + cacheVer,
+      "قوالب .qhtml تدعم حقن <?quds ... ?> و <?= ... ?> مباشرة"
+    ]
+    echo "<p style=\"color:#94a3b8;font-size:13px\">هذه القائمة التالية طُبعت ديناميكياً من داخل كتلة <code>&lt;?quds ?&gt;</code> — شاهد مزيداً من الأمثلة في <a href=\"/embedded\" style=\"color:#38bdf8\">صفحة حقن قُدس في HTML</a>:</p>"
+    echo "<ul class=\"embedded-list\">"
+    for item in checks:
+      echo("<li><span>✅ " + esc(item) + "</span></li>")
+    echo "</ul>"
+  ?>
+</section>

@@ -1,0 +1,130 @@
+---
+use native:vitals as vitals
+use host:store as store
+
+patients = store.allPatients()
+ward = store.wardStats()
+userNote = req.query("note", "<b>ملاحظة تجريبية</b> — جرّب كتابة <script>alert(1)</script>")
+minScoreStr = req.query("min_score", "0")
+minScore = int.tryParse(minScoreStr) ?? 0
+trustedBadge = "<span class=\"badge badge-ok\">HTML موثوق عبر &lt;?!= ?&gt;</span>"
+---
+<section class="hero">
+  <h1>حقن أكواد قُدس داخل HTML — <code>&lt;?quds ... ?&gt;</code></h1>
+  <p>
+    أمثلة حيّة وعملية على كتابة منطق قُدس مباشرة داخل جسم HTML بأسلوب PHP
+    (<code>&lt;?quds ... ?&gt;</code> و<code>&lt;?= ... ?&gt;</code> و<code>&lt;?!= ... ?&gt;</code>)
+    لطباعة القوائم والفقرات والتنبيهات والشارات الديناميكية من بيانات حقيقية.
+  </p>
+</section>
+
+<section class="grid-even">
+  {# Example 1: <?quds ?> printing a dynamic clinical alert paragraph + list #}
+  <div class="panel">
+    <h2>1. طباعة فقرة تنبيه وقائمة مهام ديناميكية (<code>&lt;?quds ... ?&gt;</code>)</h2>
+
+    <?quds
+      var criticals = 0
+      var hrSum = 0
+      for p in patients:
+        s = vitals.news2_score(p["hr"], p["spo2"], p["bp"])
+        hrSum = hrSum + p["hr"]
+        if s >= 7:
+          criticals = criticals + 1
+
+      var avgHr = 0
+      if patients.length > 0:
+        avgHr = hrSum ~/ patients.length
+
+      if criticals > 0:
+        echo "<p class=\"alert-banner alert-danger\">🚨 تنبيه مناوبة: يوجد <strong>" + criticals.toString() + "</strong> حالات حرجة تتطلب متابعة فورية (متوسط النبض " + avgHr.toString() + " BPM).</p>"
+      else:
+        echo "<p class=\"alert-banner alert-ok\">✅ جميع الحالات مستقرة حالياً (متوسط النبض " + avgHr.toString() + " BPM).</p>"
+
+      checklist = [
+        "فحص العلامات الحيوية لحالات العناية المركزة",
+        "مراجعة الجرعات الكلوية في الصيدلية السريرية",
+        "تحديث تسليم المناوبة قبل الساعة 20:00",
+        "التحقق من توافر أسرّة الطوارئ (" + ward["active"].toString() + " / " + ward["capacity"].toString() + ")"
+      ]
+
+      echo "<ul class=\"embedded-list\">"
+      var idx = 1
+      for task in checklist:
+        echo("<li><span class=\"step-num\">" + idx.toString() + "</span><span>" + esc(task) + "</span></li>")
+        idx = idx + 1
+      echo "</ul>"
+    ?>
+  </div>
+
+  {# Example 2: <?= expr ?> (escaped) vs <?!= expr ?> (trusted raw HTML) + live form #}
+  <div class="panel">
+    <h2>2. المختصرات <code>&lt;?= ?&gt;</code> (آمن) و<code>&lt;?!= ?&gt;</code> (HTML خام)</h2>
+    <p style="color:#94a3b8;font-size:13px">
+      المختصر <code>&lt;?= expr ?&gt;</code> يهرب الوسوم تلقائياً لمنع ثغرات XSS،
+      بينما <code>&lt;?!= expr ?&gt;</code> يطبع HTML موثوقاً مولّداً من الخادم.
+    </p>
+
+    <form class="filter-bar" method="GET" action="/embedded" q-get="/embedded" q-target="#live-embedded-demo">
+      <input name="note" value="<?= userNote ?>" placeholder="اكتب نصاً أو كود HTML لتجربة التهريب..."/>
+      <input name="min_score" type="number" min="0" max="15" value="<?= minScore ?>" style="max-width:110px" title="أدنى درجة NEWS2"/>
+      <button class="btn btn-accent" type="submit" style="margin-top:0">تحديث حي</button>
+    </form>
+
+    <div id="live-embedded-demo">
+      <div class="note-item">
+        <strong>مخرج <code>&lt;?= userNote ?&gt;</code> (مُهرَّب وآمن ضد XSS):</strong><br/>
+        <code><?= userNote ?></code>
+      </div>
+      <div class="note-item">
+        <strong>مخرج <code>&lt;?!= trustedBadge ?&gt;</code> (عناصر HTML موثوقة):</strong><br/>
+        <?!= trustedBadge ?>
+      </div>
+
+      <h3 style="margin:14px 0 8px;font-size:15px">قائمة مرضى مفلترة داخل <code>&lt;?quds ?&gt;</code> (NEWS2 ≥ <?= minScore ?>)</h3>
+      <?quds
+        var matched = 0
+        echo "<ul class=\"embedded-list\">"
+        for p in patients:
+          score = vitals.news2_score(p["hr"], p["spo2"], p["bp"])
+          if score >= minScore:
+            matched = matched + 1
+            tier = vitals.triage_tier(score)
+            var icon = "✅"
+            var badgeCls = "badge-ok"
+            if tier == "CRITICAL":
+              icon = "🚨"
+              badgeCls = "badge-danger"
+            else if tier == "URGENT":
+              icon = "⚠️"
+              badgeCls = "badge-warn"
+            echo "<li>"
+            echo "<span>" + icon + " <strong>" + esc(p["name"]) + "</strong> — " + esc(p["department"]) + "</span>"
+            echo "<span class=\"badge " + badgeCls + "\">NEWS2: " + score.toString() + "</span>"
+            echo "</li>"
+        if matched == 0:
+          echo "<li><span>لا توجد حالات بدرجة NEWS2 أكبر أو تساوي " + minScore.toString() + ".</span></li>"
+        echo "</ul>"
+      ?>
+    </div>
+  </div>
+</section>
+
+<!-- Example 3: Syntax cheat sheet -->
+<section class="panel">
+  <h2>3. مرجع سريع لصيغ حقن قُدس داخل <code>.qhtml</code></h2>
+  <div class="grid-even">
+    <pre class="code-sample" dir="ltr">&lt;?quds
+  items = ["أحمد", "سارة", "عمر"]
+  echo "&lt;ul&gt;"
+  for name in items:
+    echo("&lt;li&gt;" + esc(name) + "&lt;/li&gt;")
+  echo "&lt;/ul&gt;"
+?&gt;</pre>
+    <pre class="code-sample" dir="ltr">&lt;!-- طباعة نص مُهرَّب وآمن --&gt;
+&lt;p&gt;مرحباً &lt;?= staffName ?&gt;&lt;/p&gt;
+
+&lt;!-- طباعة HTML موثوق من الخادم --&gt;
+&lt;?!= trustedBadge ?&gt;</pre>
+  </div>
+</section>

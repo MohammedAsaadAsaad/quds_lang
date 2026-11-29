@@ -191,11 +191,32 @@ void main() {
         expect(RegExp(r'<svg\b').allMatches(analytics.body).length,
             greaterThanOrEqualTo(2));
 
-        // 9. Settings & Login pages
+        // 9. Settings, Embedded <?quds ?> Showcase, & Login pages
         final settings =
             await _httpRequest(client, 'GET', baseUri.resolve('/settings'));
         expect(settings.status, 200);
         expect(settings.body, contains('quds craft list'));
+        expect(settings.body, contains('فحص ذاتي مولّد مباشرة عبر'));
+        expect(settings.body, contains('embedded-list'));
+
+        final embedded = await _httpRequest(
+          client,
+          'GET',
+          baseUri.resolve(
+            '/embedded?note=%3Cscript%3Exss()%3C%2Fscript%3E&min_score=5',
+          ),
+        );
+        expect(embedded.status, 200);
+        expect(embedded.body, contains('حقن أكواد قُدس داخل HTML'));
+        expect(embedded.body, contains('alert-banner'));
+        expect(embedded.body, contains('embedded-list'));
+        // Verify <?= ?> escaped user input while <?!= ?> rendered trusted badge HTML
+        expect(embedded.body, contains('&lt;script&gt;xss()&lt;/script&gt;'));
+        expect(embedded.body, isNot(contains('<script>xss()</script>')));
+        expect(
+          embedded.body,
+          contains('<span class="badge badge-ok">HTML موثوق'),
+        );
 
         final loginPost = await _httpRequest(
           client,

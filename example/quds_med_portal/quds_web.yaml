@@ -1,8 +1,10 @@
 mode: web
 host: 127.0.0.1
 port: 8080
-cache_version: v1
+cache_version: v2
 cors: "*"
+app_dir: app
+framework: ../quds_framework_kit
 
 # Declarative Native C Library (Zero Dart FFI boilerplate!)
 native:
@@ -15,4 +17,7 @@ native:
       engine_version: "int64()"
       news2_score: "int32(int32, int32, int32)"
       shock_index: "double(int32, int32)"
+      mean_arterial_pressure: "double(int32, int32)"
+      renal_dose_factor: "double(int32)"
+      bmi_calc: "double(double, double)"
       triage_tier: "utf8(int32)"

@@ -1,0 +1,38 @@
+---
+use native:vitals as vitals
+use host:crypto as crypto
+
+engineVer = vitals.engine_version()
+sampleHash = crypto.sha256("quds-web-health-check")
+appName = req.env("APP_NAME", "Quds Med Portal")
+cacheVer = web.cacheVersion()
+---
+<section class="hero">
+  <h1>معلومات النظام والإضافات وأدوات CLI</h1>
+  <p>فحص حيّ للمكتبة النيتف C، وحزمة <code>package:crypto</code>، وإصدار الكاش، وإطار <code>quds_framework_kit</code>.</p>
+</section>
+
+<section class="grid-even">
+  <div class="panel">
+    <h2>حالة المحرّكات النشطة</h2>
+    <div class="note-item"><strong>التطبيق (.env):</strong> {{ appName }}</div>
+    <div class="note-item"><strong>مجلد الصفحات:</strong> <code>app/</code></div>
+    <div class="note-item"><strong>إصدار كاش العميل:</strong> <code>{{ cacheVer }}</code></div>
+    <div class="note-item"><strong>المكتبة النيتف C (<code>native:vitals</code>):</strong> إصدار <code>{{ engineVer }}</code> (7 دوال سريرية)</div>
+    <div class="note-item">
+      <strong>فحص حزمة <code>package:crypto</code> (SHA-256):</strong><br/>
+      <code class="sig">{{ sampleHash }}</code>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>أوامر الإطار المخصّصة (Quds Craft CLI)</h2>
+    <p style="color:#94a3b8;font-size:13px">هذا المشروع مرتبط بإطار <code>../quds_framework_kit</code> المكتوب بالكامل بلغة قُدس و HTML:</p>
+    <div class="note-item"><code>quds craft list --dir example/quds_med_portal</code></div>
+    <div class="note-item"><code>quds craft make:page billing --title="الفواتير"</code></div>
+    <div class="note-item"><code>quds craft make:resource labs</code></div>
+    <div class="note-item"><code>quds craft make:endpoint api/alerts</code></div>
+    <div class="note-item"><code>quds craft make:component vital_pill</code></div>
+    <div class="note-item"><code>quds craft make:guard admin</code></div>
+  </div>
+</section>

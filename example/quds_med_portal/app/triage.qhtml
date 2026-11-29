@@ -1,0 +1,77 @@
+---
+use native:vitals as vitals
+
+hrStr = req.query("hr", "118")
+spo2Str = req.query("spo2", "91")
+bpStr = req.query("bp", "96")
+diaStr = req.query("dia", "62")
+wStr = req.query("weight", "78")
+hStr = req.query("height", "174")
+
+hr = hrStr to int
+spo2 = spo2Str to int
+bp = bpStr to int
+dia = diaStr to int
+w = wStr to double
+h = hStr to double
+
+score = vitals.news2_score(hr, spo2, bp)
+si = vitals.shock_index(hr, bp)
+mapVal = vitals.mean_arterial_pressure(bp, dia)
+bmi = vitals.bmi_calc(w, h)
+tier = vitals.triage_tier(score)
+
+var protocolMsg = "متابعة روتينية كل 4-6 ساعات مع توثيق المؤشرات الحيوية."
+if tier == "CRITICAL":
+    protocolMsg = "🚨 تفعيل إنذار الطوارئ الفوري (Code Red): استدعاء طبيب العناية المركزة، مراقبة ECG مستمرة، وأكسجين فوري!"
+else if tier == "URGENT":
+    protocolMsg = "⚠️ تقييم طبي عاجل خلال 10 دقائق مع إعادة فحص المؤشرات كل 30 دقيقة."
+---
+<section class="hero">
+  <h1>حاسبة الفرز السريري السريعة (NEWS2 · MAP · Shock Index · BMI)</h1>
+  <p>جميع الحسابات تُنفَّذ مباشرة داخل مكتبة C الأصلية <code>native/libquds_vitals.so</code> عبر <code>use native:vitals</code>.</p>
+</section>
+
+{% include "@framework/components/alert.qhtml", message: protocolMsg, tone: tier %}
+
+<section class="kpis">
+  {% include "@framework/components/kpi_card.qhtml", label: "درجة NEWS2", value: score, sub: "التصنيف: " + tier, color: "#f43f5e" %}
+  {% include "@framework/components/kpi_card.qhtml", label: "مؤشر الصدمة SI", value: si, sub: "HR / SBP (حرج ≥ 0.9)", color: "#f59e0b" %}
+  {% include "@framework/components/kpi_card.qhtml", label: "متوسط الضغط MAP", value: mapVal, sub: "الهدف السريري ≥ 65 mmHg", color: "#38bdf8" %}
+  {% include "@framework/components/kpi_card.qhtml", label: "مؤشر كتلة الجسم BMI", value: bmi, sub: "kg / m²", color: "#10b981" %}
+</section>
+
+<section class="panel">
+  <h2>إدخال المؤشرات الحيوية للمريض</h2>
+  <form method="GET" action="/triage">
+    <div class="form-row">
+      <div>
+        <label for="hr">النبض (BPM)</label>
+        <input id="hr" name="hr" type="number" value="{{ hr }}" required/>
+      </div>
+      <div>
+        <label for="spo2">الأكسجة SpO2 (%)</label>
+        <input id="spo2" name="spo2" type="number" value="{{ spo2 }}" required/>
+      </div>
+      <div>
+        <label for="bp">الضغط الانقباضي (SBP)</label>
+        <input id="bp" name="bp" type="number" value="{{ bp }}" required/>
+      </div>
+    </div>
+    <div class="form-row">
+      <div>
+        <label for="dia">الضغط الانبساطي (DBP)</label>
+        <input id="dia" name="dia" type="number" value="{{ dia }}" required/>
+      </div>
+      <div>
+        <label for="weight">الوزن (kg)</label>
+        <input id="weight" name="weight" type="number" step="0.5" value="{{ w }}" required/>
+      </div>
+      <div>
+        <label for="height">الطول (cm)</label>
+        <input id="height" name="height" type="number" step="0.5" value="{{ h }}" required/>
+      </div>
+    </div>
+    <button class="btn btn-full" type="submit">حساب فوري عبر محرّك C النيتف</button>
+  </form>
+</section>

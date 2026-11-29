@@ -7,6 +7,8 @@ library quds.web_server;
 
 export 'web.dart';
 export 'src/web/ffi_loader.dart' show QudsNativeFfiLoader;
+export 'src/web/framework_cli.dart'
+    show QudsFrameworkCli, QudsFrameworkCliResult, QudsFrameworkCommandInfo;
 export 'src/web/io_server.dart' show DirectoryWebFileSource, QudsHttpServer;
 export 'src/web/project_scaffold.dart'
     show

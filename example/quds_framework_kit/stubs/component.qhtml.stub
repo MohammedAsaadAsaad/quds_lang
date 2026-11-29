@@ -1,0 +1,6 @@
+---
+compTitle = web.data["label"] ?? "__title__"
+---
+<div class="component-__kebab__">
+  <strong>{{ compTitle }}</strong>
+</div>

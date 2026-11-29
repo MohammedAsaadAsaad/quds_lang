@@ -205,6 +205,8 @@ bool isProtectedWebPath(String rawPath) {
           'native',
           'lib',
           'bin',
+          'cli',
+          'framework',
         }.contains(lower)) {
       return true;
     }

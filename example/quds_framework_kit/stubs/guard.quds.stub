@@ -1,0 +1,12 @@
+use quds:web as web
+
+guard(req: Object, res: Object):
+    res.setHeader("x-guard", "__name__")
+    token = req.header("x-api-token", "")
+    if token == "deny":
+        res.status(403)
+        err = map:
+            "error": "Forbidden by __name__ guard"
+        res.json(err)
+        return false
+    return true

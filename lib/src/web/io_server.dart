@@ -128,6 +128,7 @@ class QudsHttpServer {
         fileSource = DirectoryWebFileSource(rootDir),
         engine = QudsWebEngine(
           files: DirectoryWebFileSource(rootDir),
+          frameworkFiles: _resolveFrameworkSource(rootDir),
           systemEnv: Platform.environment,
           hostModules: hostModules,
           plugins: plugins,
@@ -254,5 +255,25 @@ class QudsHttpServer {
       builder.add(chunk);
     }
     return builder.takeBytes();
+  }
+
+  static DirectoryWebFileSource? _resolveFrameworkSource(String rootDir) {
+    final files = DirectoryWebFileSource(rootDir);
+    final cfgEntry =
+        files.readFile('quds_web.yaml') ?? files.readFile('quds_web.yml');
+    final cfg = QudsWebConfig.resolve(yamlSource: cfgEntry?.text);
+    final fwRaw = cfg.frameworkPath;
+    if (fwRaw == null || fwRaw.isEmpty) {
+      final localFw = Directory(
+          '${Directory(rootDir).absolute.path}${Platform.pathSeparator}framework');
+      return localFw.existsSync() ? DirectoryWebFileSource(localFw.path) : null;
+    }
+    final fwDir = Directory(fwRaw).isAbsolute
+        ? Directory(fwRaw)
+        : Directory(
+            '${Directory(rootDir).absolute.path}${Platform.pathSeparator}$fwRaw',
+          );
+    if (!fwDir.existsSync()) return null;
+    return DirectoryWebFileSource(fwDir.path);
   }
 }

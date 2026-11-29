@@ -1,0 +1,165 @@
+---
+use native:vitals as vitals
+use host:crypto as crypto
+use host:store as store
+use lib.clinical_format as fmt
+use framework.ui as ui
+
+secret = req.env("SIGNING_SECRET", "dev-secret")
+engineVer = vitals.engine_version()
+q = req.query("q", "")
+tierFilter = req.query("tier", "ALL")
+
+rawPatients = store.searchPatients(q, "active")
+ward = store.wardStats()
+
+var enriched = []
+var criticalCount = 0
+for p in rawPatients:
+    score = vitals.news2_score(p["hr"], p["spo2"], p["bp"])
+    si = vitals.shock_index(p["hr"], p["bp"])
+    mapVal = vitals.mean_arterial_pressure(p["bp"], p["dia"])
+    tier = vitals.triage_tier(score)
+    if tier == "CRITICAL":
+        criticalCount = criticalCount + 1
+    if tierFilter == "ALL" or tierFilter == "" or tierFilter == tier:
+        sig = crypto.hmacSha256(secret, fmt.signPayloadText(p["id"], p["name"], score))
+        row = map:
+            "id": p["id"]
+            "name": p["name"]
+            "department": p["department"]
+            "bed": p["bed"]
+            "hr": p["hr"]
+            "spo2": p["spo2"]
+            "bp": p["bp"]
+            "mapVal": mapVal
+            "complaint": p["complaint"]
+            "news2": score
+            "shockIndex": si
+            "tier": tier
+            "sigShort": sig.substring(0, 14)
+        enriched.add(row)
+
+csrf = web.csrfToken()
+occPct = ui.clampPct(ward["active"], ward["capacity"])
+---
+<section class="hero">
+  <h1>غرفة القيادة السريرية — Quds Med Portal</h1>
+  <p>منصة طبية متجاوبة (جوال + ديسكتوب) تعمل بمحرّك Quds Web + إطار Quds Framework Kit + مكتبة C نيتف (v{{ engineVer }}) + حزمة package:crypto.</p>
+</section>
+
+<section class="kpis">
+  {% include "@framework/components/kpi_card.qhtml", label: "المرضى المنوّمون", value: ward["active"], sub: "من إجمالي سعة " + ward["capacity"].toString() + " سريراً (" + occPct.toString() + "%)", color: "#38bdf8" %}
+  {% include "@framework/components/kpi_card.qhtml", label: "حالات حرجة (NEWS2 ≥ 7)", value: criticalCount, sub: "تحليل فوري من native:vitals (C)", color: "#f43f5e" %}
+  {% include "@framework/components/kpi_card.qhtml", label: "الوصفات الموقّعة", value: ward["prescriptionsCount"], sub: "توقيع HMAC-SHA256 (crypto)", color: "#f59e0b" %}
+  {% include "@framework/components/kpi_card.qhtml", label: "محرّك C النيتف", value: engineVer, sub: "libquds_vitals.so · 7 دوال", color: "#10b981" %}
+</section>
+
+<section class="grid-2">
+  <div>
+    <div class="panel">
+      <h2>قائمة الحالات النشطة والفرز الفوري</h2>
+      <form class="filter-bar" method="GET" action="/">
+        <input name="q" value="{{ q }}" placeholder="ابحث باسم المريض أو القسم أو السرير..."/>
+        <button class="btn btn-accent" type="submit" style="margin-top:0">بحث</button>
+      </form>
+      <div class="filter-bar">
+        <a class="chip" href="/">الكل</a>
+        <a class="chip" href="/?tier=CRITICAL">🚨 حرج CRITICAL</a>
+        <a class="chip" href="/?tier=URGENT">⚠️ عاجل URGENT</a>
+        <a class="chip" href="/?tier=STABLE">✅ مستقر STABLE</a>
+      </div>
+
+      {% if enriched.length == 0 %}
+        {% include "@framework/components/empty_state.qhtml", title: "لا توجد حالات مطابقة للبحث", hint: "جرّب إزالة الفلتر أو تسجيل مريض جديد من النموذج الجانبي." %}
+      {% else %}
+        {% for item in enriched %}
+          <a class="patient-card" href="/patients/{{ item["id"] }}">
+            <div>
+              <strong>{{ item["name"] }}</strong> <span class="patient-meta">({{ item["bed"] }})</span>
+              <div class="patient-meta">{{ item["department"] }} · {{ item["complaint"] }}</div>
+              <div class="patient-meta">
+                HR {{ item["hr"] }} · SpO2 {{ item["spo2"] }}% · BP {{ item["bp"] }} · MAP {{ item["mapVal"] }} ·
+                NEWS2 = <strong>{{ item["news2"] }}</strong> · SI = {{ item["shockIndex"] }}
+              </div>
+              <code class="sig">HMAC: {{ item["sigShort"] }}...</code>
+            </div>
+            <div>
+              {% include "_partials/badge.qhtml", tier: item["tier"] %}
+            </div>
+          </a>
+        {% endfor %}
+      {% endif %}
+    </div>
+
+    <div class="panel">
+      <h2>إشغال الأسرّة حسب القسم</h2>
+      {% for dept in ward["departments"] %}
+        <div class="prog-row">
+          <div class="prog-head">
+            <span>{{ dept["name"] }}</span>
+            <span>{{ dept["occupied"] }} / {{ dept["beds"] }} أسرّة</span>
+          </div>
+          <div class="prog-track">
+            <div class="prog-fill" style="width:{{ ui.clampPct(dept["occupied"], dept["beds"]) }}%"></div>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>تسجيل وإدخال حالة جديدة</h2>
+    <form method="POST" action="/patients/create_profile">
+      <input type="hidden" name="_csrf" value="{{ csrf }}"/>
+      <label for="name">اسم المريض</label>
+      <input id="name" name="name" required placeholder="مثال: ليلى محمود"/>
+      <div class="form-row-2">
+        <div>
+          <label for="department">القسم</label>
+          <select id="department" name="department">
+            <option value="الطوارئ العامة">الطوارئ العامة</option>
+            <option value="العناية القلبية CCU">العناية القلبية CCU</option>
+            <option value="العناية المركزة ICU">العناية المركزة ICU</option>
+            <option value="العيادة الباطنية">العيادة الباطنية</option>
+          </select>
+        </div>
+        <div>
+          <label for="age">العمر</label>
+          <input id="age" name="age" type="number" value="44"/>
+        </div>
+      </div>
+      <label for="complaint">الشكوى السريرية</label>
+      <input id="complaint" name="complaint" placeholder="ألم صدري / حمى / ضيق تنفس"/>
+      <div class="form-row">
+        <div>
+          <label for="hr">النبض HR</label>
+          <input id="hr" name="hr" type="number" value="96" required/>
+        </div>
+        <div>
+          <label for="spo2">الأكسجة %</label>
+          <input id="spo2" name="spo2" type="number" value="95" required/>
+        </div>
+        <div>
+          <label for="bp">الانقباضي SBP</label>
+          <input id="bp" name="bp" type="number" value="112" required/>
+        </div>
+      </div>
+      <div class="form-row">
+        <div>
+          <label for="dia">الانبساطي DBP</label>
+          <input id="dia" name="dia" type="number" value="72"/>
+        </div>
+        <div>
+          <label for="gfr">وظيفة الكلى eGFR</label>
+          <input id="gfr" name="gfr" type="number" value="85"/>
+        </div>
+        <div>
+          <label for="weight">الوزن (kg)</label>
+          <input id="weight" name="weight" type="number" value="74"/>
+        </div>
+      </div>
+      <button class="btn btn-full" type="submit">حفظ وتقييم فوري عبر C + HMAC</button>
+    </form>
+  </div>
+</section>

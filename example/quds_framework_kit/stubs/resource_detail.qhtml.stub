@@ -1,0 +1,8 @@
+---
+use lib.__snake___service as svc
+itemId = req.param("id", "")
+---
+<section class="panel">
+  <h1>{{ svc.resourceName() }} #{{ itemId }}</h1>
+  <p><a href="/__kebab__">العودة إلى القائمة</a></p>
+</section>

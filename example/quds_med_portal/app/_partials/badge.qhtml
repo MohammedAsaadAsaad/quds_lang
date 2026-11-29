@@ -1,6 +1,6 @@
 ---
 use lib.clinical_format as fmt
-tierVal = web.data["tier"]
+tierVal = web.data["tier"] ?? "STABLE"
 labelAr = fmt.tierLabelAr(tierVal)
 ---
 <span class="badge badge-{{ tierVal }}">{{ labelAr }} ({{ tierVal }})</span>

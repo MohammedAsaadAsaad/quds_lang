@@ -137,6 +137,8 @@ Future<void> main(List<String> rawArguments) async {
       await _webServe(arguments.skip(1).toList());
     case 'web':
       await _webCommand(arguments.skip(1).toList());
+    case 'craft':
+      await _craftCommand(arguments.skip(1).toList());
     default:
       _usage();
   }
@@ -4471,4 +4473,50 @@ Future<void> _webCommand(List<String> args) async {
   }
   stdout.writeln('Ready! Import in any route via: use host:$pkg as $pkg');
   stdout.writeln('Then run: quds serve $dir');
+}
+
+Future<void> _craftCommand(List<String> args) async {
+  var dir = '.';
+  final rest = <String>[];
+  for (var i = 0; i < args.length; i++) {
+    final a = args[i];
+    if (a == '--dir' && i + 1 < args.length) {
+      dir = args[++i];
+    } else if (a.startsWith('--dir=')) {
+      dir = a.substring('--dir='.length);
+    } else {
+      rest.add(a);
+    }
+  }
+
+  final cli = QudsFrameworkCli(dir);
+  if (rest.isEmpty ||
+      rest.first == 'list' ||
+      rest.first == '-h' ||
+      rest.first == '--help') {
+    final cmds = await cli.discoverCommands();
+    if (cmds.isEmpty) {
+      stdout.writeln(
+        'No framework or project CLI commands found in $dir.\n'
+        'Add .quds commands under `cli/commands/` or configure `framework:` in quds_web.yaml.',
+      );
+      return;
+    }
+    stdout.writeln('Available Quds Craft commands (${cmds.length}):');
+    for (final c in cmds) {
+      stdout.writeln(
+        '  ${c.name.padRight(20)} [${c.sourceLabel}] ${c.description}',
+      );
+    }
+    stdout.writeln('\nRun: quds craft <command> [args...] [--flags]');
+    return;
+  }
+
+  final cmdName = rest.first;
+  final cmdArgs = rest.skip(1).toList();
+  final result = await cli.runCommand(cmdName, cmdArgs, echoToStdout: true);
+  if (!result.succeeded) {
+    if (result.error != null) stderr.writeln(result.error);
+    exitCode = result.exitCode == 0 ? 1 : result.exitCode;
+  }
 }

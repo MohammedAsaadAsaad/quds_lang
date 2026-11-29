@@ -1,0 +1,20 @@
+use quds:cli as cli
+
+commandName = "make:component"
+description = "Generate a reusable .qhtml UI component inside app/_partials/"
+usage = "quds craft make:component <name> [--title=\"...\"] [--force]"
+
+run(args: List, flags: Map) -> int:
+    if args.length == 0:
+        cli.error("Missing component name. Usage: " + usage)
+        return 1
+    rawName = args[0].toString()
+    snake = cli.snakeCase(rawName)
+    kebab = cli.kebabCase(rawName)
+    title = flags["title"] ?? cli.pascalCase(rawName)
+    force = flags["force"] == true
+    target = cli.appDir() + "/_partials/" + snake + ".qhtml"
+    content = cli.renderStub("component.qhtml.stub", title: title, kebab: kebab)
+    cli.writeFile(target, content, overwrite: force)
+    cli.success("Component ready: _partials/" + snake + ".qhtml")
+    return 0

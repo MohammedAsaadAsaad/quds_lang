@@ -121,6 +121,7 @@ class QudsWebConfig {
     this.allowedEnv = const [],
     this.routesDir,
     this.publicDir = 'public',
+    this.frameworkPath,
     this.nativeLibraries = const {},
   });
 
@@ -134,6 +135,7 @@ class QudsWebConfig {
   final List<String> allowedEnv;
   final String? routesDir;
   final String publicDir;
+  final String? frameworkPath;
   final Map<String, QudsNativeLibrarySpec> nativeLibraries;
 
   QudsWebConfig copyWith({
@@ -148,6 +150,7 @@ class QudsWebConfig {
     List<String>? allowedEnv,
     String? routesDir,
     String? publicDir,
+    String? frameworkPath,
     Map<String, QudsNativeLibrarySpec>? nativeLibraries,
   }) =>
       QudsWebConfig(
@@ -161,6 +164,7 @@ class QudsWebConfig {
         allowedEnv: allowedEnv ?? this.allowedEnv,
         routesDir: routesDir ?? this.routesDir,
         publicDir: publicDir ?? this.publicDir,
+        frameworkPath: frameworkPath ?? this.frameworkPath,
         nativeLibraries: nativeLibraries ?? this.nativeLibraries,
       );
 
@@ -291,6 +295,9 @@ class QudsWebConfig {
             ? parseBool(env!.getInternal('QUDS_SANDBOX'), false)
             : parseBool(yaml['sandbox'], false));
 
+    final frameworkPath =
+        env?.getInternal('QUDS_FRAMEWORK') ?? yaml['framework']?.toString();
+
     return QudsWebConfig(
       mode: mode,
       host: host,
@@ -302,8 +309,11 @@ class QudsWebConfig {
       production: production,
       sandbox: sandbox,
       allowedEnv: List.unmodifiable(allowedEnv),
-      routesDir: yaml['routes_dir']?.toString(),
+      routesDir: (yaml['app_dir'] ?? yaml['routes_dir'])?.toString(),
       publicDir: yaml['public_dir']?.toString() ?? 'public',
+      frameworkPath: (frameworkPath == null || frameworkPath.trim().isEmpty)
+          ? null
+          : frameworkPath.trim(),
       nativeLibraries: Map.unmodifiable(nativeSpecs),
     );
   }

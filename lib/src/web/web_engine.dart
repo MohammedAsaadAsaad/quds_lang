@@ -70,6 +70,7 @@ class _CachedSourceStamp {
 class QudsWebEngine {
   QudsWebEngine({
     required this.files,
+    this.frameworkFiles,
     QudsWebConfig? config,
     Map<String, String> systemEnv = const {},
     List<QudsHostModule> hostModules = const [],
@@ -96,6 +97,7 @@ class QudsWebEngine {
   }
 
   final QudsWebFileSource files;
+  final QudsWebFileSource? frameworkFiles;
   final Map<String, String> _systemEnv;
   final QudsWebConfig? _explicitConfig;
   final QudsSessionStore _sessionStore;
@@ -120,6 +122,8 @@ class QudsWebEngine {
   String _configStamp = '';
   String _libStamp = '';
   Map<String, String> _libFilesCache = const {};
+  String _fwLibStamp = '';
+  Map<String, String> _frameworkLibCache = const {};
 
   late QudsEnvStore _env;
   late QudsWebConfig _config;
@@ -375,25 +379,61 @@ class QudsWebEngine {
     if (libPaths.isEmpty) {
       _libStamp = '';
       _libFilesCache = const {};
-      return;
+    } else {
+      final stamps = StringBuffer();
+      final map = <String, String>{};
+      for (final p in libPaths) {
+        final entry = files.readFile(p);
+        if (entry != null) {
+          stamps
+            ..write(p)
+            ..write('=')
+            ..write(entry.versionStamp)
+            ..write(';');
+          map[p] = entry.text;
+        }
+      }
+      final combined = stamps.toString();
+      if (combined != _libStamp) {
+        _libStamp = combined;
+        _libFilesCache = Map.unmodifiable(map);
+      }
     }
-    final stamps = StringBuffer();
-    final map = <String, String>{};
-    for (final p in libPaths) {
+
+    final fwStamps = StringBuffer();
+    final fwMap = <String, String>{};
+    if (frameworkFiles != null) {
+      for (final p in frameworkFiles!.listFiles(prefix: 'lib')) {
+        if (!p.endsWith('.quds')) continue;
+        final entry = frameworkFiles!.readFile(p);
+        if (entry != null) {
+          final aliasKey = 'framework/${p.substring(4)}';
+          fwStamps
+            ..write(aliasKey)
+            ..write('=')
+            ..write(entry.versionStamp)
+            ..write(';');
+          fwMap[aliasKey] = entry.text;
+        }
+      }
+    }
+    for (final p in files.listFiles(prefix: 'framework/lib')) {
+      if (!p.endsWith('.quds')) continue;
       final entry = files.readFile(p);
       if (entry != null) {
-        stamps
-          ..write(p)
+        final aliasKey = 'framework/${p.substring('framework/lib/'.length)}';
+        fwStamps
+          ..write(aliasKey)
           ..write('=')
           ..write(entry.versionStamp)
           ..write(';');
-        map[p] = entry.text;
+        fwMap[aliasKey] = entry.text;
       }
     }
-    final combined = stamps.toString();
-    if (combined != _libStamp) {
-      _libStamp = combined;
-      _libFilesCache = Map.unmodifiable(map);
+    final fwCombined = fwStamps.toString();
+    if (fwCombined != _fwLibStamp) {
+      _fwLibStamp = fwCombined;
+      _frameworkLibCache = Map.unmodifiable(fwMap);
     }
   }
 
@@ -408,6 +448,7 @@ class QudsWebEngine {
       'quds:web',
       for (final m in _hostModules) m.uri,
       ..._libFilesCache.keys,
+      ..._frameworkLibCache.keys,
     };
 
     final caps = <QudsCapability>[
@@ -421,7 +462,7 @@ class QudsWebEngine {
       allowedLibraries: allowedLibs,
       capabilities: caps,
       importResolver: (uri) {
-        final direct = _libFilesCache[uri];
+        final direct = _libFilesCache[uri] ?? _frameworkLibCache[uri];
         if (direct != null) {
           return QudsImportProvideSource(direct, fileName: uri);
         }
@@ -524,7 +565,13 @@ class QudsWebEngine {
   }
 
   ({String qudsSource, bool cacheHit}) _getCachedQhtmlSource(String filePath) {
-    final entry = files.readFile(filePath);
+    QudsWebFileEntry? entry;
+    if (filePath.startsWith('@framework/')) {
+      final sub = filePath.substring('@framework/'.length);
+      entry = frameworkFiles?.readFile(sub) ?? files.readFile('framework/$sub');
+    } else {
+      entry = files.readFile(filePath);
+    }
     if (entry == null) {
       throw StateError('Template file not found: $filePath');
     }
@@ -989,10 +1036,15 @@ class QudsWebEngine {
   }
 
   String _resolveTemplatePath(String rawPath) {
+    if (rawPath.startsWith('@framework/')) return rawPath;
     final clean = rawPath.replaceFirst(RegExp(r'^/+'), '');
     if (files.exists(clean)) return clean;
+    if (files.exists('app/$clean')) return 'app/$clean';
     if (files.exists('routes/$clean')) return 'routes/$clean';
     if (files.exists('templates/$clean')) return 'templates/$clean';
+    if (frameworkFiles != null && frameworkFiles!.exists(clean)) {
+      return '@framework/$clean';
+    }
     return clean;
   }
 
@@ -1139,9 +1191,11 @@ class QudsWebEngine {
   }) async {
     response.statusCode = 404;
     if (_config.mode != QudsWebMode.apiOnly && !request.isJson) {
-      final custom404 = files.exists('routes/404.qhtml')
-          ? 'routes/404.qhtml'
-          : (files.exists('404.qhtml') ? '404.qhtml' : null);
+      final custom404 = files.exists('app/404.qhtml')
+          ? 'app/404.qhtml'
+          : (files.exists('routes/404.qhtml')
+              ? 'routes/404.qhtml'
+              : (files.exists('404.qhtml') ? '404.qhtml' : null));
       if (custom404 != null && sessionData != null) {
         try {
           await _executeQhtmlFile(custom404, request, response, sessionData);

@@ -1,0 +1,18 @@
+use quds:web as web
+use host:store as store
+
+onPost(req: Object, res: Object):
+    pid = req.param("id", "")
+    updated = store.toggleDischarge(pid)
+    if updated == null:
+        res.status(404)
+        return map:
+            "error": "Patient not found"
+
+    if not req.isJson():
+        web.setFlash("notice", "تم تحديث حالة التنويم لـ " + updated["name"] + " إلى: " + updated["status"])
+        res.redirect("/patients/" + pid)
+
+    return map:
+        "ok": true
+        "patient": updated

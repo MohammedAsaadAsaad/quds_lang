@@ -1,0 +1,29 @@
+use quds:cli as cli
+
+commandName = "make:resource"
+description = "Generate a full CRUD resource bundle (index, [id], create endpoint, and lib service)"
+usage = "quds craft make:resource <name> [--force]"
+
+run(args: List, flags: Map) -> int:
+    if args.length == 0:
+        cli.error("Missing resource name. Usage: " + usage)
+        return 1
+    rawName = args[0].toString()
+    snake = cli.snakeCase(rawName)
+    kebab = cli.kebabCase(rawName)
+    pascal = cli.pascalCase(rawName)
+    force = flags["force"] == true
+    appDir = cli.appDir()
+
+    svcContent = cli.renderStub("resource_service.quds.stub", snake: snake, kebab: kebab, pascal: pascal)
+    idxContent = cli.renderStub("resource_index.qhtml.stub", snake: snake, kebab: kebab, pascal: pascal)
+    detContent = cli.renderStub("resource_detail.qhtml.stub", snake: snake, kebab: kebab, pascal: pascal)
+    epContent = cli.renderStub("endpoint.quds.stub", route: "/" + kebab + "/create")
+
+    cli.writeFile("lib/" + snake + "_service.quds", svcContent, overwrite: force)
+    cli.writeFile(appDir + "/" + kebab + "/index.qhtml", idxContent, overwrite: force)
+    cli.writeFile(appDir + "/" + kebab + "/[id].qhtml", detContent, overwrite: force)
+    cli.writeFile(appDir + "/" + kebab + "/create.quds", epContent, overwrite: force)
+
+    cli.success("Resource bundle '" + pascal + "' created! Open /" + kebab)
+    return 0

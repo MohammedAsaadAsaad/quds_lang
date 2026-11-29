@@ -1,0 +1,22 @@
+use quds:cli as cli
+
+commandName = "make:guard"
+description = "Generate a route _guard.quds middleware inside app/ or a subdirectory"
+usage = "quds craft make:guard [subdir] [--name=auth] [--force]"
+
+run(args: List, flags: Map) -> int:
+    var sub = ""
+    if args.length > 0:
+        sub = args[0].toString()
+    var defaultName = "root"
+    if sub != "":
+        defaultName = cli.snakeCase(sub)
+    guardName = flags["name"] ?? defaultName
+    force = flags["force"] == true
+    var target = cli.appDir() + "/_guard.quds"
+    if sub != "":
+        target = cli.appDir() + "/" + sub + "/_guard.quds"
+    content = cli.renderStub("guard.quds.stub", name: guardName)
+    cli.writeFile(target, content, overwrite: force)
+    cli.success("Guard ready at " + target)
+    return 0

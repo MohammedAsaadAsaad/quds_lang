@@ -1,0 +1,63 @@
+---
+use native:vitals as vitals
+use host:store as store
+
+patients = store.allPatients()
+rxList = store.allPrescriptions()
+sampleGfr = req.query("gfr", "38") to int
+sampleBase = req.query("dose", "1000") to int
+factor = vitals.renal_dose_factor(sampleGfr)
+adjustedSample = (sampleBase * factor).toInt()
+---
+<section class="hero">
+  <h1>الصيدلية السريرية وتعديل الجرعات حسب وظيفة الكلى (eGFR)</h1>
+  <p>تحسب الجرعة الآمنة عبر دالة C النيتف <code>vitals.renal_dose_factor(gfr)</code> وتُوقَّع كل وصفة رقمياً بـ <code>HMAC-SHA256</code> من حزمة <code>crypto</code>.</p>
+</section>
+
+<section class="kpis">
+  {% include "@framework/components/kpi_card.qhtml", label: "معامل الجرعة الكلوية", value: factor, sub: "عند eGFR = " + sampleGfr.toString() + " mL/min", color: "#38bdf8" %}
+  {% include "@framework/components/kpi_card.qhtml", label: "الجرعة المعدّلة المقترحة", value: adjustedSample.toString() + " mg", sub: "من أصل " + sampleBase.toString() + " mg قياسية", color: "#10b981" %}
+  {% include "@framework/components/kpi_card.qhtml", label: "إجمالي الوصفات الموقّعة", value: rxList.length, sub: "موثّقة بـ package:crypto", color: "#f59e0b" %}
+</section>
+
+<section class="grid-2">
+  <div class="panel">
+    <h2>سجل الوصفات الدوائية الموقّعة</h2>
+    {% for rx in rxList %}
+      <div class="note-item">
+        <strong>{{ rx["rxId"] }} · {{ rx["drug"] }}</strong> — للمريض <strong>{{ rx["patientName"] }}</strong>
+        <div class="patient-meta">
+          الجرعة القياسية: {{ rx["baseDoseMg"] }}mg · eGFR: {{ rx["gfr"] }} ·
+          <strong>الجرعة المصروفة: {{ rx["adjustedDoseMg"] }}mg</strong> ({{ rx["frequency"] }})
+        </div>
+        <div class="patient-meta">الطبيب: {{ rx["doctor"] }}</div>
+        <code class="sig">SIG: {{ rx["signature"] }}</code>
+      </div>
+    {% endfor %}
+  </div>
+
+  <div class="panel">
+    <h2>إصدار وصفة دوائية موقّعة جديدة</h2>
+    <form method="POST" action="/pharmacy/prescribe">
+      <label for="patientId">المريض</label>
+      <select id="patientId" name="patientId">
+        {% for p in patients %}
+          <option value="{{ p["id"] }}">{{ p["name"] }} (eGFR: {{ p["gfr"] }})</option>
+        {% endfor %}
+      </select>
+      <label for="drug">اسم الدواء</label>
+      <input id="drug" name="drug" required placeholder="مثال: Vancomycin IV / Ceftriaxone"/>
+      <div class="form-row-2">
+        <div>
+          <label for="baseDoseMg">الجرعة القياسية (mg)</label>
+          <input id="baseDoseMg" name="baseDoseMg" type="number" value="1000" required/>
+        </div>
+        <div>
+          <label for="frequency">التكرار</label>
+          <input id="frequency" name="frequency" value="كل 12 ساعة" required/>
+        </div>
+      </div>
+      <button class="btn btn-full btn-accent" type="submit">حساب الجرعة الكلوية + توقيع الوصفة</button>
+    </form>
+  </div>
+</section>

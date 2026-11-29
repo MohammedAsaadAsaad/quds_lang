@@ -1,0 +1,9 @@
+---
+use framework.ui as ui
+msg = web.data["message"] ?? ""
+tone = web.data["tone"] ?? "info"
+col = ui.toneColor(tone)
+---
+<div class="fw-alert" style="border-color:{{ col }};color:{{ col }}">
+  {{ msg }}
+</div>

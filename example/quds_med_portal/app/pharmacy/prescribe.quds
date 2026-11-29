@@ -1,0 +1,43 @@
+use quds:web as web
+use native:vitals as vitals
+use host:crypto as crypto
+use host:store as store
+
+onPost(req: Object, res: Object):
+    body = req.require(["patientId", "drug", "baseDoseMg"])
+    patient = store.findPatient(body["patientId"])
+    if patient == null:
+        res.status(404)
+        return map:
+            "error": "Patient not found"
+
+    gfr = patient["gfr"]
+    baseMg = body["baseDoseMg"].toString() to int
+    factor = vitals.renal_dose_factor(gfr)
+    adjustedMg = (baseMg * factor).toInt()
+    doctor = web.session("staffName", "د. أحمد الشامي")
+    secret = req.env("SIGNING_SECRET", "dev-secret")
+    sig = crypto.hmacSha256(secret, patient["id"].toString() + ":" + body["drug"].toString() + ":" + adjustedMg.toString())
+
+    payload = map:
+        "patientId": patient["id"]
+        "patientName": patient["name"]
+        "drug": body["drug"]
+        "baseDoseMg": baseMg
+        "gfr": gfr
+        "adjustedDoseMg": adjustedMg
+        "frequency": body["frequency"] ?? "كل 12 ساعة"
+        "doctor": doctor
+        "signature": sig
+
+    rx = store.addPrescription(payload)
+
+    if not req.isJson():
+        web.setFlash("notice", "تم إصدار وتوقيع الوصفة " + rx["rxId"] + " بجرعة كلوية معدّلة " + adjustedMg.toString() + "mg")
+        res.redirect("/pharmacy")
+
+    res.status(201)
+    return map:
+        "ok": true
+        "prescription": rx
+        "renal_factor": factor

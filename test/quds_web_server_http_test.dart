@@ -36,7 +36,7 @@ void main() {
       'Real HTTP Server, Declarative Native C FFI, External pub Plugin, & Hot-Swap',
       () {
     test(
-        'example/quds_med_portal boots via auto-generated plugin runner with native C FFI + external package:crypto',
+        'example/quds_med_portal full responsive app/ portal works end-to-end with native C FFI (7 functions), package:crypto, and Quds Framework Kit',
         () async {
       final portalDir = Directory('example/quds_med_portal').absolute;
       final pluginFiles = discoverPluginFiles(portalDir.path);
@@ -46,7 +46,6 @@ void main() {
       final runner = generateAutoPluginRunner(portalDir.path, pluginFiles);
       expect(runner.existsSync(), isTrue);
 
-      // Boot real server on ephemeral port (port 0 -> picks free port) via dart run!
       final proc = await Process.start(
         Platform.resolvedExecutable,
         ['run', runner.path, '--host', '127.0.0.1', '--port', '0'],
@@ -73,15 +72,17 @@ void main() {
         expect(urlMatch, isNotNull, reason: 'Server banner: $readyLine');
         final baseUri = Uri.parse(urlMatch!.group(0)!);
 
-        // 1. GET / renders RTL Arabic portal using BOTH native:vitals (C) & host:crypto (pub)
+        // 1. GET / renders responsive Desktop sidebar + Mobile bottom nav + Framework KPI cards + C v202605 + HMAC
         final home = await _httpRequest(client, 'GET', baseUri.resolve('/'));
         expect(home.status, 200);
         expect(home.body, contains('بوابة قُدس الطبية الذكية'));
-        expect(home.body, contains('202604')); // from native/libquds_vitals.so
+        expect(home.body, contains('class="sidebar"'));
+        expect(home.body, contains('class="mobile-bottom-nav"'));
+        expect(home.body, contains('202605')); // expanded native C engine!
         expect(home.body, contains('خالد منصور'));
         expect(home.body, contains('HMAC:'));
 
-        // Verify versioned CSS asset URL and immutable client caching + 304!
+        // Verify versioned CSS asset URL and immutable client caching + 304
         final cssMatch =
             RegExp(r'/css/portal\.css\?v=([0-9a-f]+)').firstMatch(home.body);
         expect(cssMatch, isNotNull);
@@ -90,6 +91,7 @@ void main() {
         expect(cssRes.status, 200);
         expect(cssRes.headers['content-type'], contains('text/css'));
         expect(cssRes.headers['cache-control'], contains('immutable'));
+        expect(cssRes.body, contains('@media (max-width: 960px)'));
         final css304 = await _httpRequest(
           client,
           'GET',
@@ -98,21 +100,114 @@ void main() {
         );
         expect(css304.status, 304);
 
-        // 2. Dynamic route GET /patients/101 -> C NEWS2 + Shock Index + HMAC-SHA256
+        // 2. Patients directory + search filter
+        final dirPage = await _httpRequest(
+            client, 'GET', baseUri.resolve('/patients?q=فاطمة'));
+        expect(dirPage.status, 200);
+        expect(dirPage.body, contains('فاطمة الزهراء'));
+        expect(dirPage.body, isNot(contains('عمر الحسن')));
+
+        // 3. Dynamic patient EHR detail /patients/101 (C NEWS2, Shock Index, MAP, BMI, HMAC)
         final pt =
             await _httpRequest(client, 'GET', baseUri.resolve('/patients/101'));
         expect(pt.status, 200);
         expect(pt.body, contains('خالد منصور'));
-        expect(pt.body, contains('1.35')); // shock_index(124, 92) from C!
+        expect(pt.body, contains('1.35')); // shock_index(124, 92)
+        expect(pt.body, contains('69.3')); // MAP(92, 58)
         expect(pt.body, contains('CRITICAL'));
 
-        // 3. Server-rendered SVG analytics page via quds:viz
+        // 4. POST /patients/101/vitals updates vitals & clinical notes live
+        final vitUpdate = await _httpRequest(
+          client,
+          'POST',
+          baseUri.resolve('/patients/101/vitals'),
+          headers: const {'content-type': 'application/json'},
+          body: jsonEncode({
+            'hr': 88,
+            'spo2': 98,
+            'bp': 118,
+            'dia': 76,
+            'note': 'تحسّن ملحوظ بعد العلاج',
+          }),
+        );
+        expect(vitUpdate.status, 200);
+        final vitJson = jsonDecode(vitUpdate.body) as Map<String, Object?>;
+        expect(vitJson['ok'], isTrue);
+        expect(vitJson['tier'], 'STABLE');
+
+        // 5. POST /patients/103/discharge toggles discharge status
+        final disRes = await _httpRequest(
+          client,
+          'POST',
+          baseUri.resolve('/patients/103/discharge'),
+          headers: const {'content-type': 'application/json'},
+          body: '{}',
+        );
+        expect(disRes.status, 200);
+        expect((jsonDecode(disRes.body) as Map)['ok'], isTrue);
+
+        // 6. Interactive bedside Triage Calculator (/triage) using 4 C native functions
+        final triage = await _httpRequest(
+          client,
+          'GET',
+          baseUri.resolve(
+              '/triage?hr=132&spo2=90&bp=88&dia=55&weight=80&height=175'),
+        );
+        expect(triage.status, 200);
+        expect(triage.body, contains('CRITICAL'));
+        expect(triage.body, contains('66.0')); // MAP(88, 55)
+        expect(triage.body, contains('26.1')); // BMI(80, 175)
+
+        // 7. Pharmacy & Renal Dosing (/pharmacy + POST /pharmacy/prescribe)
+        final pharm =
+            await _httpRequest(client, 'GET', baseUri.resolve('/pharmacy'));
+        expect(pharm.status, 200);
+        expect(pharm.body, contains('Vancomycin IV'));
+
+        final rxPost = await _httpRequest(
+          client,
+          'POST',
+          baseUri.resolve('/pharmacy/prescribe'),
+          headers: const {'content-type': 'application/json'},
+          body: jsonEncode({
+            'patientId': 104, // eGFR = 36 -> C renal_dose_factor = 0.50!
+            'drug': 'Meropenem IV',
+            'baseDoseMg': 1000,
+            'frequency': 'كل 8 ساعات',
+          }),
+        );
+        expect(rxPost.status, 201);
+        final rxJson = jsonDecode(rxPost.body) as Map<String, Object?>;
+        expect(rxJson['ok'], isTrue);
+        expect(rxJson['renal_factor'], 0.5);
+        final rxRec = rxJson['prescription'] as Map<String, Object?>;
+        expect(rxRec['adjustedDoseMg'], 500);
+        expect((rxRec['signature'] as String).length, 64);
+
+        // 8. Multi-chart server-rendered SVG analytics (/analytics)
         final analytics =
             await _httpRequest(client, 'GET', baseUri.resolve('/analytics'));
         expect(analytics.status, 200);
-        expect(analytics.body, contains('<svg'));
+        expect(RegExp(r'<svg\b').allMatches(analytics.body).length,
+            greaterThanOrEqualTo(2));
 
-        // 4. POST /patients/create_profile (JSON) -> C scoring + package:crypto HMAC
+        // 9. Settings & Login pages
+        final settings =
+            await _httpRequest(client, 'GET', baseUri.resolve('/settings'));
+        expect(settings.status, 200);
+        expect(settings.body, contains('quds craft list'));
+
+        final loginPost = await _httpRequest(
+          client,
+          'POST',
+          baseUri.resolve('/login'),
+          headers: const {'content-type': 'application/x-www-form-urlencoded'},
+          body: 'staffName=Dr+Nadia&staffRole=ICU+Consultant',
+        );
+        expect(loginPost.status, 302);
+        expect(loginPost.headers['set-cookie'], contains('QUDS_SESSID='));
+
+        // 10. POST /patients/create_profile (JSON) + HMAC verification + /api/stats + /api/export.csv
         final created = await _httpRequest(
           client,
           'POST',
@@ -120,23 +215,22 @@ void main() {
           headers: const {'content-type': 'application/json'},
           body: jsonEncode({
             'name': 'نورة السالم',
-            'department': 'العناية المركزة',
+            'department': 'العناية المركزة ICU',
             'hr': 134,
             'spo2': 89,
             'bp': 88,
+            'dia': 54,
           }),
         );
         expect(created.status, 201);
         final createdJson = jsonDecode(created.body) as Map<String, Object?>;
         expect(createdJson['ok'], isTrue);
-        expect(
-            createdJson['news2'], 9); // 3 (HR>=131) + 3 (SpO2<=91) + 3 (BP<=90)
+        expect(createdJson['news2'], 9);
         expect(createdJson['tier'], 'CRITICAL');
         expect(createdJson['shock_index'], 1.52);
         final sig = createdJson['signature'] as String;
-        expect(sig.length, 64); // SHA-256 hex digest from package:crypto!
+        expect(sig.length, 64);
 
-        // 5. POST /api/verify-signature confirms HMAC-SHA256 validity
         final patMap = createdJson['patient'] as Map<String, Object?>;
         final verify = await _httpRequest(
           client,
@@ -153,24 +247,37 @@ void main() {
         expect(verify.status, 200);
         expect((jsonDecode(verify.body) as Map)['valid'], isTrue);
 
-        // 6. GET /api/patients -> 200 + ETag -> conditional 304
+        final statsRes =
+            await _httpRequest(client, 'GET', baseUri.resolve('/api/stats'));
+        expect(statsRes.status, 200);
+        final statsJson = jsonDecode(statsRes.body) as Map<String, Object?>;
+        expect(statsJson['ok'], isTrue);
+        expect((statsJson['meta'] as Map)['engine_version'], 202605);
+
+        final csvRes = await _httpRequest(
+            client, 'GET', baseUri.resolve('/api/export.csv'));
+        expect(csvRes.status, 200);
+        expect(csvRes.headers['content-type'], contains('text/csv'));
+        expect(csvRes.body, contains('id,name,department,bed'));
+        expect(csvRes.body, contains('نورة السالم'));
+
+        // 11. GET /api/patients -> 200 + ETag -> conditional 304
         final apiList =
             await _httpRequest(client, 'GET', baseUri.resolve('/api/patients'));
         expect(apiList.status, 200);
-        final apiEtag = apiList.headers['etag']!;
         final api304 = await _httpRequest(
           client,
           'GET',
           baseUri.resolve('/api/patients'),
-          headers: {'if-none-match': apiEtag},
+          headers: {'if-none-match': apiList.headers['etag']!},
         );
         expect(api304.status, 304);
 
-        // 7. Protected server files are strictly blocked (404)
+        // 12. Protected server files are strictly blocked (404)
         for (final secret in [
           '/.env',
           '/quds_web.yaml',
-          '/routes/_layout.qhtml'
+          '/app/_layout.qhtml'
         ]) {
           final blocked =
               await _httpRequest(client, 'GET', baseUri.resolve(secret));
@@ -186,7 +293,7 @@ void main() {
     });
 
     test(
-        'example/quds_rest_api runs in pure apiOnly mode with JSON errors, CORS, and ETag/304',
+        'example/quds_rest_api runs in pure apiOnly mode with app/ folder, JSON errors, CORS, and ETag/304',
         () async {
       final server = QudsHttpServer(
         rootDir: 'example/quds_rest_api',
@@ -222,7 +329,6 @@ void main() {
         expect(postRes.status, 201);
         expect((jsonDecode(postRes.body) as Map)['ok'], isTrue);
 
-        // Wrong method -> 405 JSON
         final wrongMethod = await _httpRequest(
           client,
           'GET',
@@ -239,12 +345,12 @@ void main() {
     });
 
     test(
-        'on-disk surgical hot-swap reloads modified .quds and .env without restarting server',
+        'on-disk surgical hot-swap reloads modified app/*.quds and .env without restarting server',
         () async {
       final tmp = Directory.systemTemp.createTempSync('quds_web_hotswap_');
       try {
         scaffoldQudsWebProject(tmp.path, mode: QudsWebMode.apiOnly);
-        File('${tmp.path}/routes/greet.quds').writeAsStringSync('''
+        File('${tmp.path}/app/greet.quds').writeAsStringSync('''
 onGet(req: Object, res: Object):
     res.cache(maxAge: 60, public: true)
     return map:
@@ -266,13 +372,11 @@ onGet(req: Object, res: Object):
           expect((jsonDecode(r1.body) as Map)['msg'], 'v1');
           final etag1 = r1.headers['etag']!;
 
-          // Second call is surgical cache HIT
           final r2 =
               await _httpRequest(client, 'GET', server.uri.resolve('/greet'));
           expect(r2.headers['x-quds-cache'], 'HIT');
 
-          // Edit BOTH routes/greet.quds AND .env on disk while server stays running!
-          File('${tmp.path}/routes/greet.quds').writeAsStringSync('''
+          File('${tmp.path}/app/greet.quds').writeAsStringSync('''
 onGet(req: Object, res: Object):
     res.cache(maxAge: 60, public: true)
     return map:
@@ -289,7 +393,7 @@ onGet(req: Object, res: Object):
             server.uri.resolve('/greet'),
             headers: {'if-none-match': etag1},
           );
-          expect(r3.status, 200); // ETag changed -> fresh 200!
+          expect(r3.status, 200);
           final j3 = jsonDecode(r3.body) as Map<String, Object?>;
           expect(j3['msg'], 'v2-hot-swapped');
           expect(j3['app'], 'HotReloadedApp');
@@ -303,14 +407,15 @@ onGet(req: Object, res: Object):
     });
 
     test(
-        'scaffoldQudsWebProject and addPubPluginToProject generate ready projects and plugins',
+        'scaffoldQudsWebProject creates app/ structure and addPubPluginToProject generates plugin',
         () async {
       final tmp = Directory.systemTemp.createTempSync('quds_web_cli_');
       try {
         scaffoldQudsWebProject(tmp.path, mode: QudsWebMode.full);
         expect(File('${tmp.path}/.env').existsSync(), isTrue);
         expect(File('${tmp.path}/quds_web.yaml').existsSync(), isTrue);
-        expect(File('${tmp.path}/routes/index.qhtml').existsSync(), isTrue);
+        expect(File('${tmp.path}/app/index.qhtml').existsSync(), isTrue);
+        expect(File('${tmp.path}/app/_layout.qhtml').existsSync(), isTrue);
 
         final addRes = await addPubPluginToProject(
           tmp.path,

@@ -1,0 +1,18 @@
+use quds:cli as cli
+
+commandName = "make:page"
+description = "Generate a new .qhtml page inside app/"
+usage = "quds craft make:page <path> [--title=\"...\"] [--force]"
+
+run(args: List, flags: Map) -> int:
+    if args.length == 0:
+        cli.error("Missing page name. Usage: " + usage)
+        return 1
+    rawName = args[0].toString()
+    title = flags["title"] ?? cli.pascalCase(rawName)
+    force = flags["force"] == true
+    target = cli.appDir() + "/" + rawName + ".qhtml"
+    content = cli.renderStub("page.qhtml.stub", title: title)
+    cli.writeFile(target, content, overwrite: force)
+    cli.success("Page ready at /" + rawName)
+    return 0

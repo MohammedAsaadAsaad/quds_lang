@@ -1,0 +1,77 @@
+---
+use framework.ui as ui
+
+appName = req.env("APP_NAME", "بوابة قُدس الطبية")
+branch = req.env("HOSPITAL_BRANCH", "المركز الطبي")
+cacheVer = web.cacheVersion()
+flashMsg = web.flash("notice", "")
+curPath = req.path()
+staffName = web.session("staffName", "د. أحمد الشامي")
+staffRole = web.session("staffRole", "طبيب طوارئ مناوب")
+---
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+  <title>{{ appName }}</title>
+  <link rel="stylesheet" href="{{ web.asset('/css/portal.css') }}"/>
+</head>
+<body>
+  <div class="shell">
+    <!-- Desktop Persistent Sidebar -->
+    <aside class="sidebar">
+      <a class="brand" href="/">
+        <span class="brand-dot"></span>
+        <span>{{ appName }}</span>
+      </a>
+      <nav class="side-nav">
+        <a class="side-link {{ ui.activeNavClass(curPath, '/') }}" href="/">🏥 لوحة القيادة</a>
+        <a class="side-link {{ ui.activeNavClass(curPath, '/patients') }}" href="/patients">🩺 سجل المرضى</a>
+        <a class="side-link {{ ui.activeNavClass(curPath, '/triage') }}" href="/triage">🚨 حاسبة الفرز NEWS2</a>
+        <a class="side-link {{ ui.activeNavClass(curPath, '/pharmacy') }}" href="/pharmacy">💊 الصيدلية والجرعات</a>
+        <a class="side-link {{ ui.activeNavClass(curPath, '/analytics') }}" href="/analytics">📊 التحليلات والرسوم</a>
+        <a class="side-link {{ ui.activeNavClass(curPath, '/settings') }}" href="/settings">⚙️ النظام والإضافات</a>
+      </nav>
+      <div class="sidebar-foot">
+        <div>{{ branch }}</div>
+        <div>Cache: <code>{{ cacheVer }}</code> · <a href="/api/patients" style="color:#38bdf8">REST API</a></div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-col">
+      <header class="topbar">
+        <a class="mobile-brand" href="/">
+          <span class="brand-dot"></span>
+          <span>{{ appName }}</span>
+        </a>
+        <div style="font-size:13px;color:#94a3b8">{{ branch }}</div>
+        <div class="staff-pill">
+          <span>👨‍⚕️ {{ staffName }} ({{ staffRole }})</span>
+          <a href="/login">تبديل</a>
+        </div>
+      </header>
+
+      <main class="container">
+        {% if flashMsg != "" %}
+          <div class="flash">{{ flashMsg }}</div>
+        {% endif %}
+        {% slot %}
+        <footer>
+          {{ branch }} · Quds Web Engine + Quds Framework Kit · Cache {{ cacheVer }}
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Tab Bar -->
+  <nav class="mobile-bottom-nav" aria-label="التنقل السريع للجوال">
+    <a class="{{ ui.activeNavClass(curPath, '/') }}" href="/"><span class="m-ico">🏥</span><span>الرئيسية</span></a>
+    <a class="{{ ui.activeNavClass(curPath, '/patients') }}" href="/patients"><span class="m-ico">🩺</span><span>المرضى</span></a>
+    <a class="{{ ui.activeNavClass(curPath, '/triage') }}" href="/triage"><span class="m-ico">🚨</span><span>الفرز</span></a>
+    <a class="{{ ui.activeNavClass(curPath, '/pharmacy') }}" href="/pharmacy"><span class="m-ico">💊</span><span>الصيدلية</span></a>
+    <a class="{{ ui.activeNavClass(curPath, '/analytics') }}" href="/analytics"><span class="m-ico">📊</span><span>التحليلات</span></a>
+  </nav>
+</body>
+</html>

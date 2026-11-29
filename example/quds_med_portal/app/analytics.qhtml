@@ -1,0 +1,58 @@
+---
+use quds:viz as viz
+use native:vitals as vitals
+use host:store as store
+
+patients = store.allPatients()
+var xs = []
+var hrVals = []
+var riskVals = []
+var idx = 1
+for p in patients:
+    xs.add(idx)
+    hrVals.add(p["hr"])
+    riskVals.add(vitals.news2_score(p["hr"], p["spo2"], p["bp"]))
+    idx = idx + 1
+
+viz.plot(
+    xs,
+    hrVals,
+    title: "توزيع معدل النبض الحي للمرضى (BPM — Server SVG)",
+    xLabel: "رقم الحالة",
+    yLabel: "النبض BPM",
+    color: "#38BDF8"
+)
+hrSvg = web.vizSvg(width: 720, height: 300)
+
+viz.plot(
+    xs,
+    riskVals,
+    title: "مؤشر الخطورة السريرية NEWS2 (محرّك C النيتف)",
+    xLabel: "رقم الحالة",
+    yLabel: "درجة NEWS2",
+    color: "#F43F5E"
+)
+riskSvg = web.vizSvg(width: 720, height: 300)
+res.cache(maxAge: 60, public: true)
+---
+<section class="hero">
+  <h1>التحليلات السريرية والرسوم المتجهية الخادمية (SVG)</h1>
+  <p>مخططات متجهية عالية الدقة تُولَّد على الخادم عبر <code>quds:viz</code> مع قابلية تصدير بيانات المرضى كملف CSV.</p>
+</section>
+
+<div class="grid-even">
+  <section class="panel chart-box">
+    <h2>مخطط النبض القلبي</h2>
+    {{{ hrSvg }}}
+  </section>
+  <section class="panel chart-box">
+    <h2>مخطط درجة الخطورة NEWS2</h2>
+    {{{ riskSvg }}}
+  </section>
+</div>
+
+<section class="panel">
+  <h2>تصدير البيانات والتقارير</h2>
+  <a class="btn btn-accent" href="/api/export.csv">⬇️ تحميل تقرير المرضى (CSV)</a>
+  <a class="btn btn-secondary" href="/api/stats" style="margin-inline-start:8px">📄 عرض الإحصاءات JSON</a>
+</section>

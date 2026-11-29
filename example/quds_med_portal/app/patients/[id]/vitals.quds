@@ -1,0 +1,23 @@
+use quds:web as web
+use native:vitals as vitals
+use host:store as store
+
+onPost(req: Object, res: Object):
+    pid = req.param("id", "")
+    body = req.require(["hr", "spo2", "bp"])
+    updated = store.updateVitals(pid, body)
+    if updated == null:
+        res.status(404)
+        return map:
+            "error": "Patient not found"
+
+    score = vitals.news2_score(updated["hr"], updated["spo2"], updated["bp"])
+    if not req.isJson():
+        web.setFlash("notice", "تم تحديث المؤشرات الحيوية لـ " + updated["name"] + " — NEWS2 الآن = " + score.toString())
+        res.redirect("/patients/" + pid)
+
+    return map:
+        "ok": true
+        "patient": updated
+        "news2": score
+        "tier": vitals.triage_tier(score)

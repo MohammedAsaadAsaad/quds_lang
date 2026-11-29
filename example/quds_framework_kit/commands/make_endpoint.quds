@@ -1,0 +1,17 @@
+use quds:cli as cli
+
+commandName = "make:endpoint"
+description = "Generate a typed REST API endpoint (.quds) inside app/"
+usage = "quds craft make:endpoint <path> [--force]"
+
+run(args: List, flags: Map) -> int:
+    if args.length == 0:
+        cli.error("Missing endpoint path. Usage: " + usage)
+        return 1
+    rawPath = args[0].toString()
+    force = flags["force"] == true
+    target = cli.appDir() + "/" + rawPath + ".quds"
+    content = cli.renderStub("endpoint.quds.stub", route: "/" + rawPath)
+    cli.writeFile(target, content, overwrite: force)
+    cli.success("Endpoint ready at /" + rawPath)
+    return 0

@@ -1,0 +1,15 @@
+---
+use lib.__snake___service as svc
+items = svc.sampleItems()
+title = "__pascal__"
+---
+<section class="panel">
+  <h1>{{ title }}</h1>
+  <p>إدارة موارد {{ title }} (تم التوليد بـ <code>quds craft make:resource __snake__</code>).</p>
+  {% for item in items %}
+    <div class="patient-card">
+      <a href="/__kebab__/{{ item["id"] }}">{{ item["title"] }}</a>
+      <span class="badge badge-{{ item["status"] }}">{{ item["status"] }}</span>
+    </div>
+  {% endfor %}
+</section>

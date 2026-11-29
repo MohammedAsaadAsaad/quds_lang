@@ -1,0 +1,10 @@
+---
+title = web.data["title"] ?? "لا توجد بيانات"
+hint = web.data["hint"] ?? ""
+---
+<div class="empty-state">
+  <h3>{{ title }}</h3>
+  {% if hint != "" %}
+    <p>{{ hint }}</p>
+  {% endif %}
+</div>

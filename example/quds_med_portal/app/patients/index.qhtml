@@ -1,0 +1,78 @@
+---
+use native:vitals as vitals
+use host:store as store
+
+q = req.query("q", "")
+st = req.query("status", "all")
+rows = store.searchPatients(q, st)
+
+var items = []
+for p in rows:
+    score = vitals.news2_score(p["hr"], p["spo2"], p["bp"])
+    row = map:
+        "id": p["id"]
+        "name": p["name"]
+        "age": p["age"]
+        "department": p["department"]
+        "bed": p["bed"]
+        "hr": p["hr"]
+        "spo2": p["spo2"]
+        "bp": p["bp"]
+        "status": p["status"]
+        "news2": score
+        "tier": vitals.triage_tier(score)
+        "si": vitals.shock_index(p["hr"], p["bp"])
+    items.add(row)
+---
+<section class="hero">
+  <h1>سجل المرضى الشامل ({{ items.length }} ملف)</h1>
+  <p>بحث فوري، تصفية حسب حالة التنويم أو التخريج، وتصدير مباشر بصيغة CSV.</p>
+</section>
+
+<section class="panel">
+  <form class="filter-bar" method="GET" action="/patients">
+    <input name="q" value="{{ q }}" placeholder="ابحث بالاسم أو القسم أو السرير..."/>
+    <select name="status" style="max-width:190px">
+      <option value="all">جميع الحالات</option>
+      <option value="active">منوّمون فقط</option>
+      <option value="discharged">المخرّجون فقط</option>
+    </select>
+    <button class="btn btn-accent" type="submit" style="margin-top:0">تصفية</button>
+    <a class="btn btn-secondary" href="/api/export.csv" style="margin-top:0">⬇️ تصدير CSV</a>
+  </form>
+
+  {% if items.length == 0 %}
+    {% include "@framework/components/empty_state.qhtml", title: "لا توجد سجلات مطابقة", hint: "جرّب كلمة بحث أخرى أو اعرض جميع الحالات." %}
+  {% else %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>المريض</th>
+            <th>القسم / السرير</th>
+            <th>HR / SpO2 / BP</th>
+            <th>NEWS2</th>
+            <th>Shock Index</th>
+            <th>التصنيف</th>
+            <th>الحالة</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for it in items %}
+            <tr>
+              <td>#{{ it["id"] }}</td>
+              <td><a href="/patients/{{ it["id"] }}" style="color:#38bdf8;font-weight:700">{{ it["name"] }}</a> ({{ it["age"] }}س)</td>
+              <td>{{ it["department"] }} · {{ it["bed"] }}</td>
+              <td>{{ it["hr"] }} · {{ it["spo2"] }}% · {{ it["bp"] }}</td>
+              <td><strong>{{ it["news2"] }}</strong></td>
+              <td>{{ it["si"] }}</td>
+              <td>{% include "_partials/badge.qhtml", tier: it["tier"] %}</td>
+              <td>{{ it["status"] }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+</section>

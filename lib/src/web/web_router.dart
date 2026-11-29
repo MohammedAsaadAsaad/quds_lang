@@ -130,6 +130,9 @@ class QudsWebRouter {
     if (config.routesDir != null) {
       return config.routesDir!.replaceAll(RegExp(r'^/+|/+$'), '');
     }
+    if (files.listFiles(prefix: 'app').isNotEmpty) {
+      return 'app';
+    }
     if (files.listFiles(prefix: 'routes').isNotEmpty) {
       return 'routes';
     }

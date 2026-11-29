@@ -344,6 +344,8 @@ class QudsQhtmlTranspiler {
           buf.write(r'\"');
         case r'$':
           buf.write(r'\$');
+        case '{':
+          buf.write(r'\{');
         case '\n':
           buf.write(r'\n');
         case '\r':

@@ -1,0 +1,28 @@
+---
+if req.isPost():
+    staff = req.post("staffName", "د. أحمد الشامي")
+    role = req.post("staffRole", "طبيب طوارئ مناوب")
+    web.setSession("staffName", staff)
+    web.setSession("staffRole", role)
+    web.setFlash("notice", "تم تسجيل الدخول بصلاحية: " + staff + " (" + role + ")")
+    res.redirect("/")
+
+curName = web.session("staffName", "د. أحمد الشامي")
+curRole = web.session("staffRole", "طبيب طوارئ مناوب")
+---
+<section class="panel" style="max-width:520px;margin:16px auto">
+  <h1>تبديل حساب الطاقم الطبي (جلسة HTTP-Only)</h1>
+  <p style="color:#94a3b8">الحساب النشط حالياً: <strong>{{ curName }}</strong> ({{ curRole }})</p>
+  <form method="POST" action="/login">
+    <label for="staffName">الاسم</label>
+    <input id="staffName" name="staffName" value="{{ curName }}" required/>
+    <label for="staffRole">الدور السريري</label>
+    <select id="staffRole" name="staffRole">
+      <option value="طبيب طوارئ مناوب">طبيب طوارئ مناوب</option>
+      <option value="استشاري العناية المركزة">استشاري العناية المركزة</option>
+      <option value="صيدلي سريري">صيدلي سريري</option>
+      <option value="مدير العمليات الطبية">مدير العمليات الطبية</option>
+    </select>
+    <button class="btn btn-full btn-accent" type="submit">حفظ الجلسة والعودة للوحة</button>
+  </form>
+</section>

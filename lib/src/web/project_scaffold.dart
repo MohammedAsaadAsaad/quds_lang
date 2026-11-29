@@ -71,7 +71,7 @@ cors: "*"
 #       score: "double(int32, int32)"
 ''');
 
-  writeFile('routes/health.quds', '''
+  writeFile('app/health.quds', '''
 onGet(req: Object, res: Object):
     res.cache(maxAge: 30, public: true)
     return map:
@@ -103,7 +103,7 @@ body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:v
 a { color:var(--accent); }
 ''');
 
-    writeFile('routes/_layout.qhtml', '''
+    writeFile('app/_layout.qhtml', '''
 ---
 appName = req.env("APP_NAME", "$name")
 ---
@@ -123,13 +123,13 @@ appName = req.env("APP_NAME", "$name")
 </html>
 ''');
 
-    writeFile('routes/index.qhtml', '''
+    writeFile('app/index.qhtml', '''
 ---
 appName = req.env("APP_NAME", "$name")
 res.cache(maxAge: 60, public: true)
 ---
 <h1>مرحباً بك في {{ appName }}</h1>
-<p>خادم Quds Web يعمل بنجاح — عدّل هذا الملف وسيظهر التحديث في الطلب التالي فوراً.</p>
+<p>خادم Quds Web يعمل بنجاح — عدّل هذا الملف داخل مجلد app/ وسيظهر التحديث في الطلب التالي فوراً.</p>
 <p><a href="/health">فحص الحالة /health</a></p>
 ''');
   }

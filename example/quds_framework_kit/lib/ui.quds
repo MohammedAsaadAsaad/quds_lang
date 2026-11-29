@@ -1,0 +1,29 @@
+# Quds Framework Kit — UI Helpers (`use framework.ui as ui`)
+
+clampPct(val: num, maxVal: num) -> int:
+    if maxVal <= 0:
+        return 0
+    var pct = ((val * 100) / maxVal).toInt()
+    if pct < 0:
+        pct = 0
+    if pct > 100:
+        pct = 100
+    return pct
+
+toneColor(tone: String) -> String:
+    if tone == "danger" or tone == "CRITICAL":
+        return "#f43f5e"
+    else if tone == "warning" or tone == "URGENT":
+        return "#f59e0b"
+    else if tone == "success" or tone == "STABLE":
+        return "#10b981"
+    return "#38bdf8"
+
+activeNavClass(currentPath: String, targetPath: String) -> String:
+    if targetPath == "/":
+        if currentPath == "/":
+            return "active"
+        return ""
+    if currentPath == targetPath or currentPath.startsWith(targetPath + "/"):
+        return "active"
+    return ""

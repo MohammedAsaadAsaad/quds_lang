@@ -1,0 +1,13 @@
+---
+kpiTitle = web.data["label"] ?? ""
+kpiVal = web.data["value"] ?? ""
+kpiSub = web.data["sub"] ?? ""
+kpiCol = web.data["color"] ?? "#38bdf8"
+---
+<div class="kpi" style="--c:{{ kpiCol }}">
+  <div class="kpi-label">{{ kpiTitle }}</div>
+  <div class="kpi-value">{{ kpiVal }}</div>
+  {% if kpiSub != "" %}
+    <div class="kpi-sub">{{ kpiSub }}</div>
+  {% endif %}
+</div>

@@ -1,0 +1,13 @@
+# Quds Framework Kit — Standardized API Envelope Helpers (`use framework.http as http`)
+
+okEnvelope(data: Object, meta: Map) -> Map:
+    return map:
+        "ok": true
+        "data": data
+        "meta": meta
+
+errorEnvelope(code: String, message: String) -> Map:
+    return map:
+        "ok": false
+        "error": code
+        "message": message

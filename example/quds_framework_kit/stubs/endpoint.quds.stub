@@ -1,0 +1,15 @@
+use quds:web as web
+
+onGet(req: Object, res: Object):
+    res.cache(maxAge: 30, public: true)
+    return map:
+        "ok": true
+        "endpoint": "__route__"
+
+onPost(req: Object, res: Object):
+    body = req.require(["name"])
+    res.status(201)
+    return map:
+        "ok": true
+        "endpoint": "__route__"
+        "created": body["name"]

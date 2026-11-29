@@ -1,0 +1,108 @@
+---
+use native:vitals as vitals
+use host:crypto as crypto
+use host:store as store
+use lib.clinical_format as fmt
+
+pid = req.param("id", "")
+patient = store.findPatient(pid)
+if patient == null:
+    res.abort(404, "Patient not found")
+
+score = vitals.news2_score(patient["hr"], patient["spo2"], patient["bp"])
+si = vitals.shock_index(patient["hr"], patient["bp"])
+mapVal = vitals.mean_arterial_pressure(patient["bp"], patient["dia"])
+bmi = vitals.bmi_calc(patient["weight"], patient["height"])
+renalFactor = vitals.renal_dose_factor(patient["gfr"])
+tier = vitals.triage_tier(score)
+secret = req.env("SIGNING_SECRET", "dev-secret")
+fullSig = crypto.hmacSha256(secret, fmt.signPayloadText(patient["id"], patient["name"], score))
+rxList = store.prescriptionsFor(patient["id"])
+notes = patient["notes"]
+---
+<section class="panel">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+    <div>
+      <h1 style="margin:0">{{ patient["name"] }} ({{ patient["age"] }} سنة)</h1>
+      <p style="margin:4px 0 0;color:#94a3b8">{{ patient["department"] }} · سرير {{ patient["bed"] }} · الحالة: <strong>{{ patient["status"] }}</strong></p>
+      <p style="margin:4px 0 0;color:#cbd5e1">{{ patient["complaint"] }}</p>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      {% include "_partials/badge.qhtml", tier: tier %}
+      <form method="POST" action="/patients/{{ patient["id"] }}/discharge" style="margin:0">
+        <button class="btn btn-secondary" type="submit" style="margin-top:0">
+          {% if patient["status"] == "active" %}تخريج المريض{% else %}إعادة إدخال{% endif %}
+        </button>
+      </form>
+    </div>
+  </div>
+</section>
+
+<section class="kpis">
+  {% include "@framework/components/kpi_card.qhtml", label: "درجة NEWS2 (C)", value: score, sub: "التصنيف: " + tier, color: "#f43f5e" %}
+  {% include "@framework/components/kpi_card.qhtml", label: "مؤشر الصدمة SI", value: si, sub: "الطبيعي < 0.7", color: "#f59e0b" %}
+  {% include "@framework/components/kpi_card.qhtml", label: "متوسط الضغط MAP", value: mapVal, sub: "SBP " + patient["bp"].toString() + " / DBP " + patient["dia"].toString(), color: "#38bdf8" %}
+  {% include "@framework/components/kpi_card.qhtml", label: "معامل الجرعة الكلوية", value: renalFactor, sub: "eGFR = " + patient["gfr"].toString() + " · BMI = " + bmi.toString(), color: "#10b981" %}
+</section>
+
+<section class="grid-2">
+  <div>
+    <div class="panel">
+      <h2>الملاحظات السريرية وتطور الحالة</h2>
+      {% for note in notes %}
+        <div class="note-item">{{ note }}</div>
+      {% endfor %}
+    </div>
+
+    <div class="panel">
+      <h2>الوصفات الدوائية الموقّعة لهذا المريض</h2>
+      {% if rxList.length == 0 %}
+        {% include "@framework/components/empty_state.qhtml", title: "لا توجد وصفات مسجلة بعد", hint: "يمكنك إصدار وصفة معدّلة حسب وظيفة الكلى من صفحة الصيدلية." %}
+      {% else %}
+        {% for rx in rxList %}
+          <div class="note-item">
+            <strong>{{ rx["drug"] }}</strong> — الجرعة المعدّلة: <strong>{{ rx["adjustedDoseMg"] }}mg</strong> ({{ rx["frequency"] }})
+            <div class="patient-meta">الجرعة الأساسية {{ rx["baseDoseMg"] }}mg · eGFR {{ rx["gfr"] }} · {{ rx["doctor"] }}</div>
+            <code class="sig">{{ rx["rxId"] }} · {{ rx["signature"] }}</code>
+          </div>
+        {% endfor %}
+      {% endif %}
+    </div>
+
+    <div class="panel">
+      <h2>شهادة التوقيع الرقمي للملف (HMAC-SHA256)</h2>
+      <code class="sig">{{ fullSig }}</code>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>تحديث المؤشرات الحيوية وإضافة ملاحظة</h2>
+    <form method="POST" action="/patients/{{ patient["id"] }}/vitals">
+      <div class="form-row-2">
+        <div>
+          <label for="hr">النبض HR</label>
+          <input id="hr" name="hr" type="number" value="{{ patient["hr"] }}" required/>
+        </div>
+        <div>
+          <label for="spo2">الأكسجة SpO2 %</label>
+          <input id="spo2" name="spo2" type="number" value="{{ patient["spo2"] }}" required/>
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div>
+          <label for="bp">الضغط الانقباضي</label>
+          <input id="bp" name="bp" type="number" value="{{ patient["bp"] }}" required/>
+        </div>
+        <div>
+          <label for="dia">الضغط الانبساطي</label>
+          <input id="dia" name="dia" type="number" value="{{ patient["dia"] }}" required/>
+        </div>
+      </div>
+      <label for="gfr">معدل الترشيح الكبيبي eGFR</label>
+      <input id="gfr" name="gfr" type="number" value="{{ patient["gfr"] }}" required/>
+      <label for="note">ملاحظة سريرية جديدة</label>
+      <textarea id="note" name="note" rows="3" placeholder="مثال: تحسّن واضح في الأكسجة بعد التبخير..."></textarea>
+      <button class="btn btn-full btn-accent" type="submit">حفظ التحديث وإعادة حساب C NEWS2</button>
+    </form>
+  </div>
+</section>

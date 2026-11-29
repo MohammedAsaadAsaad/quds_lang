@@ -341,6 +341,15 @@ Future<void> main(List<String> args) async {
   String? logFile;
   bool? prod;
   bool? sandbox;
+  int? workers;
+  bool? gzip;
+  bool? securityHeaders;
+  int? rateLimit;
+  int? maxBodyMb;
+  int? timeoutMs;
+  bool? trustProxy;
+  String? tlsCert;
+  String? tlsKey;
   var registerControl = false;
 
   for (var i = 0; i < args.length; i++) {
@@ -363,6 +372,27 @@ Future<void> main(List<String> args) async {
       prod = true;
     } else if (a == '--sandbox') {
       sandbox = true;
+    } else if (a == '--workers' && i + 1 < args.length) {
+      final raw = args[++i].trim().toLowerCase();
+      workers = raw == 'auto' ? 0 : int.tryParse(raw);
+    } else if (a == '--gzip') {
+      gzip = true;
+    } else if (a == '--no-gzip') {
+      gzip = false;
+    } else if (a == '--security-headers') {
+      securityHeaders = true;
+    } else if (a == '--rate-limit' && i + 1 < args.length) {
+      rateLimit = int.tryParse(args[++i]);
+    } else if (a == '--max-body-mb' && i + 1 < args.length) {
+      maxBodyMb = int.tryParse(args[++i]);
+    } else if (a == '--timeout-ms' && i + 1 < args.length) {
+      timeoutMs = int.tryParse(args[++i]);
+    } else if (a == '--trust-proxy') {
+      trustProxy = true;
+    } else if (a == '--tls-cert' && i + 1 < args.length) {
+      tlsCert = args[++i];
+    } else if (a == '--tls-key' && i + 1 < args.length) {
+      tlsKey = args[++i];
     }
   }
 
@@ -375,6 +405,15 @@ Future<void> main(List<String> args) async {
     corsOrigin: cors,
     production: prod,
     sandbox: sandbox,
+    workers: workers,
+    gzip: gzip,
+    securityHeaders: securityHeaders,
+    rateLimitPerMinute: rateLimit,
+    maxBodyBytes: maxBodyMb != null ? maxBodyMb * 1024 * 1024 : null,
+    requestTimeoutMs: timeoutMs,
+    trustProxy: trustProxy,
+    tlsCertPath: tlsCert,
+    tlsKeyPath: tlsKey,
     plugins: [
 $pluginList    ],
     logRequests: true,
@@ -390,7 +429,7 @@ $pluginList    ],
       registry: QudsWebServerRegistry(),
       logFile: logFile,
       onShutdownRequested: () async {
-        await server.close(force: true);
+        await server.close(force: false);
         if (!shutdownCompleter.isCompleted) shutdownCompleter.complete();
       },
     );
@@ -399,7 +438,7 @@ $pluginList    ],
 
   final banner =
     'Quds Web Server running at \${server.uri} '
-    '(pid: \$pid, mode: \${server.engine.config.mode.name}, '
+    '(pid: \$pid, workers: \${server.workerCount}, mode: \${server.engine.config.mode.name}, '
     'cache: \${server.engine.activeCacheVersion}, '
     'plugins: ${pluginFiles.length})';
   if (logFile != null) {
@@ -408,17 +447,23 @@ $pluginList    ],
     stdout.writeln(banner);
   }
 
-  StreamSubscription<ProcessSignal>? sigSub;
+  StreamSubscription<ProcessSignal>? sigIntSub;
+  StreamSubscription<ProcessSignal>? sigTermSub;
+  Future<void> triggerShutdown() async {
+    await control?.close();
+    await server.close(force: false);
+    if (!shutdownCompleter.isCompleted) shutdownCompleter.complete();
+  }
   try {
-    sigSub = ProcessSignal.sigint.watch().listen((_) async {
-      await control?.close();
-      await server.close(force: true);
-      if (!shutdownCompleter.isCompleted) shutdownCompleter.complete();
-    });
+    sigIntSub = ProcessSignal.sigint.watch().listen((_) => triggerShutdown());
+  } catch (_) {}
+  try {
+    sigTermSub = ProcessSignal.sigterm.watch().listen((_) => triggerShutdown());
   } catch (_) {}
 
   await shutdownCompleter.future;
-  await sigSub?.cancel();
+  await sigIntSub?.cancel();
+  await sigTermSub?.cancel();
   exit(0);
 }
 ''');

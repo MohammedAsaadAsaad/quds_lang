@@ -84,6 +84,17 @@ class QudsWebEngine {
     this.corsOverride,
     this.productionOverride,
     this.sandboxOverride,
+    this.workersOverride,
+    this.gzipOverride,
+    this.securityHeadersOverride,
+    this.rateLimitPerMinuteOverride,
+    this.maxBodyBytesOverride,
+    this.requestTimeoutMsOverride,
+    this.trustProxyOverride,
+    this.tlsCertPathOverride,
+    this.tlsKeyPathOverride,
+    this.healthEndpointsOverride,
+    this.gracefulShutdownMsOverride,
   })  : _systemEnv = Map.unmodifiable(systemEnv),
         _explicitConfig = config,
         _sessionStore = sessionStore ?? QudsSessionStore(),
@@ -110,6 +121,17 @@ class QudsWebEngine {
   final String? corsOverride;
   final bool? productionOverride;
   final bool? sandboxOverride;
+  final int? workersOverride;
+  final bool? gzipOverride;
+  final bool? securityHeadersOverride;
+  final int? rateLimitPerMinuteOverride;
+  final int? maxBodyBytesOverride;
+  final int? requestTimeoutMsOverride;
+  final bool? trustProxyOverride;
+  final String? tlsCertPathOverride;
+  final String? tlsKeyPathOverride;
+  final bool? healthEndpointsOverride;
+  final int? gracefulShutdownMsOverride;
 
   final List<QudsHostModule> _hostModules = [];
   final List<QudsWebPlugin> _plugins = [];
@@ -362,6 +384,17 @@ class QudsWebEngine {
         corsOverride: corsOverride,
         productionOverride: productionOverride,
         sandboxOverride: sandboxOverride,
+        workersOverride: workersOverride,
+        gzipOverride: gzipOverride,
+        securityHeadersOverride: securityHeadersOverride,
+        rateLimitPerMinuteOverride: rateLimitPerMinuteOverride,
+        maxBodyBytesOverride: maxBodyBytesOverride,
+        requestTimeoutMsOverride: requestTimeoutMsOverride,
+        trustProxyOverride: trustProxyOverride,
+        tlsCertPathOverride: tlsCertPathOverride,
+        tlsKeyPathOverride: tlsKeyPathOverride,
+        healthEndpointsOverride: healthEndpointsOverride,
+        gracefulShutdownMsOverride: gracefulShutdownMsOverride,
       );
     }
 

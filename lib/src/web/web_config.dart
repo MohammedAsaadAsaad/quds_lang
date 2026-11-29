@@ -123,6 +123,17 @@ class QudsWebConfig {
     this.publicDir = 'public',
     this.frameworkPath,
     this.nativeLibraries = const {},
+    this.workers = 1,
+    this.gzip = true,
+    this.securityHeaders = false,
+    this.rateLimitPerMinute = 0,
+    this.maxBodyBytes = 10 * 1024 * 1024,
+    this.requestTimeoutMs = 30000,
+    this.trustProxy = false,
+    this.tlsCertPath,
+    this.tlsKeyPath,
+    this.healthEndpoints = true,
+    this.gracefulShutdownMs = 5000,
   });
 
   final QudsWebMode mode;
@@ -138,6 +149,45 @@ class QudsWebConfig {
   final String? frameworkPath;
   final Map<String, QudsNativeLibrarySpec> nativeLibraries;
 
+  /// Number of parallel worker isolates (`0` = auto-detect CPU cores, `1` = single isolate).
+  final int workers;
+
+  /// Enable automatic gzip compression for compressible responses >= 1KB.
+  final bool gzip;
+
+  /// Emit strict HTTP security headers (`nosniff`, `X-Frame-Options`, `Referrer-Policy`, etc.).
+  final bool securityHeaders;
+
+  /// Max requests per minute per client IP (`0` = unlimited).
+  final int rateLimitPerMinute;
+
+  /// Max incoming HTTP request body size in bytes (`413 Payload Too Large` above limit).
+  final int maxBodyBytes;
+
+  /// Per-request execution timeout in milliseconds (`504 Gateway Timeout` on expiry).
+  final int requestTimeoutMs;
+
+  /// Trust `X-Forwarded-For` / `X-Real-IP` headers from reverse proxies (Nginx/Caddy/Cloudflare).
+  final bool trustProxy;
+
+  /// Optional PEM certificate chain file path to serve HTTPS natively.
+  final String? tlsCertPath;
+
+  /// Optional PEM private key file path to serve HTTPS natively.
+  final String? tlsKeyPath;
+
+  /// Expose built-in `/_quds/health`, `/_quds/ready`, and `/_quds/metrics` endpoints.
+  final bool healthEndpoints;
+
+  /// Maximum time in milliseconds to drain in-flight requests on graceful shutdown.
+  final int gracefulShutdownMs;
+
+  bool get hasTls =>
+      tlsCertPath != null &&
+      tlsCertPath!.isNotEmpty &&
+      tlsKeyPath != null &&
+      tlsKeyPath!.isNotEmpty;
+
   QudsWebConfig copyWith({
     QudsWebMode? mode,
     String? host,
@@ -152,6 +202,17 @@ class QudsWebConfig {
     String? publicDir,
     String? frameworkPath,
     Map<String, QudsNativeLibrarySpec>? nativeLibraries,
+    int? workers,
+    bool? gzip,
+    bool? securityHeaders,
+    int? rateLimitPerMinute,
+    int? maxBodyBytes,
+    int? requestTimeoutMs,
+    bool? trustProxy,
+    String? tlsCertPath,
+    String? tlsKeyPath,
+    bool? healthEndpoints,
+    int? gracefulShutdownMs,
   }) =>
       QudsWebConfig(
         mode: mode ?? this.mode,
@@ -166,6 +227,17 @@ class QudsWebConfig {
         publicDir: publicDir ?? this.publicDir,
         frameworkPath: frameworkPath ?? this.frameworkPath,
         nativeLibraries: nativeLibraries ?? this.nativeLibraries,
+        workers: workers ?? this.workers,
+        gzip: gzip ?? this.gzip,
+        securityHeaders: securityHeaders ?? this.securityHeaders,
+        rateLimitPerMinute: rateLimitPerMinute ?? this.rateLimitPerMinute,
+        maxBodyBytes: maxBodyBytes ?? this.maxBodyBytes,
+        requestTimeoutMs: requestTimeoutMs ?? this.requestTimeoutMs,
+        trustProxy: trustProxy ?? this.trustProxy,
+        tlsCertPath: tlsCertPath ?? this.tlsCertPath,
+        tlsKeyPath: tlsKeyPath ?? this.tlsKeyPath,
+        healthEndpoints: healthEndpoints ?? this.healthEndpoints,
+        gracefulShutdownMs: gracefulShutdownMs ?? this.gracefulShutdownMs,
       );
 
   /// Parses `quds_web.yaml` (if present) and layers `.env` defaults on top.
@@ -179,6 +251,17 @@ class QudsWebConfig {
     String? corsOverride,
     bool? productionOverride,
     bool? sandboxOverride,
+    int? workersOverride,
+    bool? gzipOverride,
+    bool? securityHeadersOverride,
+    int? rateLimitPerMinuteOverride,
+    int? maxBodyBytesOverride,
+    int? requestTimeoutMsOverride,
+    bool? trustProxyOverride,
+    String? tlsCertPathOverride,
+    String? tlsKeyPathOverride,
+    bool? healthEndpointsOverride,
+    int? gracefulShutdownMsOverride,
   }) {
     final yaml =
         yamlSource != null ? _parseSimpleYaml(yamlSource) : <String, Object?>{};
@@ -202,6 +285,12 @@ class QudsWebConfig {
     int parseInt(Object? raw, int fallback) {
       if (raw is int) return raw;
       return int.tryParse(raw?.toString().trim() ?? '') ?? fallback;
+    }
+
+    int parseWorkers(Object? raw, int fallback) {
+      final s = raw?.toString().trim().toLowerCase();
+      if (s == 'auto') return 0;
+      return parseInt(raw, fallback);
     }
 
     // Parse native: libraries section
@@ -298,6 +387,62 @@ class QudsWebConfig {
     final frameworkPath =
         env?.getInternal('QUDS_FRAMEWORK') ?? yaml['framework']?.toString();
 
+    final workers = workersOverride ??
+        (env?.getInternal('QUDS_WORKERS') != null
+            ? parseWorkers(env!.getInternal('QUDS_WORKERS'), 1)
+            : parseWorkers(yaml['workers'], 1));
+
+    final gzip = gzipOverride ??
+        (env?.getInternal('QUDS_GZIP') != null
+            ? parseBool(env!.getInternal('QUDS_GZIP'), true)
+            : parseBool(yaml['gzip'], true));
+
+    final securityHeaders = securityHeadersOverride ??
+        (env?.getInternal('QUDS_SECURITY_HEADERS') != null
+            ? parseBool(env!.getInternal('QUDS_SECURITY_HEADERS'), production)
+            : parseBool(yaml['security_headers'], production));
+
+    final rateLimitPerMinute = rateLimitPerMinuteOverride ??
+        (env?.getInternal('QUDS_RATE_LIMIT') != null
+            ? parseInt(env!.getInternal('QUDS_RATE_LIMIT'), 0)
+            : parseInt(yaml['rate_limit'], 0));
+
+    final maxBodyMbDefault = parseInt(yaml['max_body_mb'], 10);
+    final maxBodyBytes = maxBodyBytesOverride ??
+        (env?.getInternal('QUDS_MAX_BODY_MB') != null
+            ? parseInt(env!.getInternal('QUDS_MAX_BODY_MB'), maxBodyMbDefault) *
+                1024 *
+                1024
+            : maxBodyMbDefault * 1024 * 1024);
+
+    final requestTimeoutMs = requestTimeoutMsOverride ??
+        (env?.getInternal('QUDS_TIMEOUT_MS') != null
+            ? parseInt(env!.getInternal('QUDS_TIMEOUT_MS'), 30000)
+            : parseInt(yaml['request_timeout_ms'], 30000));
+
+    final trustProxy = trustProxyOverride ??
+        (env?.getInternal('QUDS_TRUST_PROXY') != null
+            ? parseBool(env!.getInternal('QUDS_TRUST_PROXY'), false)
+            : parseBool(yaml['trust_proxy'], false));
+
+    final tlsCertPath = tlsCertPathOverride ??
+        env?.getInternal('QUDS_TLS_CERT') ??
+        yaml['tls_cert']?.toString();
+
+    final tlsKeyPath = tlsKeyPathOverride ??
+        env?.getInternal('QUDS_TLS_KEY') ??
+        yaml['tls_key']?.toString();
+
+    final healthEndpoints = healthEndpointsOverride ??
+        (env?.getInternal('QUDS_HEALTH_ENDPOINTS') != null
+            ? parseBool(env!.getInternal('QUDS_HEALTH_ENDPOINTS'), true)
+            : parseBool(yaml['health_endpoints'], true));
+
+    final gracefulShutdownMs = gracefulShutdownMsOverride ??
+        (env?.getInternal('QUDS_GRACEFUL_SHUTDOWN_MS') != null
+            ? parseInt(env!.getInternal('QUDS_GRACEFUL_SHUTDOWN_MS'), 5000)
+            : parseInt(yaml['graceful_shutdown_ms'], 5000));
+
     return QudsWebConfig(
       mode: mode,
       host: host,
@@ -315,6 +460,21 @@ class QudsWebConfig {
           ? null
           : frameworkPath.trim(),
       nativeLibraries: Map.unmodifiable(nativeSpecs),
+      workers: workers < 0 ? 0 : workers,
+      gzip: gzip,
+      securityHeaders: securityHeaders,
+      rateLimitPerMinute: rateLimitPerMinute < 0 ? 0 : rateLimitPerMinute,
+      maxBodyBytes: maxBodyBytes <= 0 ? 10 * 1024 * 1024 : maxBodyBytes,
+      requestTimeoutMs: requestTimeoutMs <= 0 ? 30000 : requestTimeoutMs,
+      trustProxy: trustProxy,
+      tlsCertPath: (tlsCertPath == null || tlsCertPath.trim().isEmpty)
+          ? null
+          : tlsCertPath.trim(),
+      tlsKeyPath: (tlsKeyPath == null || tlsKeyPath.trim().isEmpty)
+          ? null
+          : tlsKeyPath.trim(),
+      healthEndpoints: healthEndpoints,
+      gracefulShutdownMs: gracefulShutdownMs < 0 ? 0 : gracefulShutdownMs,
     );
   }
 }

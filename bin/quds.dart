@@ -4327,6 +4327,15 @@ Future<void> _webServe(List<String> args) async {
   String? logFile;
   bool? prod;
   bool? sandbox;
+  int? workers;
+  bool? gzip;
+  bool? securityHeaders;
+  int? rateLimit;
+  int? maxBodyMb;
+  int? timeoutMs;
+  bool? trustProxy;
+  String? tlsCert;
+  String? tlsKey;
   var foreground = false;
   var isWorker = false;
   final forwardedArgs = <String>[];
@@ -4336,7 +4345,10 @@ Future<void> _webServe(List<String> args) async {
     if (a == '-h' || a == '--help') {
       stdout.writeln(
         'Usage: quds serve [dir] [--host 127.0.0.1] [--port 8080] '
-        '[--mode web|api] [--cache-version v1] [--cors *] '
+        '[--mode web|api] [--workers <N|auto>] [--cache-version v1] '
+        '[--cors *] [--gzip|--no-gzip] [--security-headers] '
+        '[--rate-limit <rpm>] [--max-body-mb <mb>] [--timeout-ms <ms>] '
+        '[--trust-proxy] [--tls-cert <pem> --tls-key <pem>] '
         '[--fg|--foreground] [--sandbox] [--prod]',
       );
       stdout.writeln(
@@ -4368,6 +4380,46 @@ Future<void> _webServe(List<String> args) async {
     } else if (a == '--cors' && i + 1 < args.length) {
       cors = args[++i];
       forwardedArgs.addAll(['--cors', cors]);
+    } else if (a == '--workers' && i + 1 < args.length) {
+      final raw = args[++i].trim().toLowerCase();
+      workers = raw == 'auto' ? 0 : int.tryParse(raw);
+      if (workers == null) {
+        stderr.writeln(
+            'Invalid --workers value "$raw". Use an integer or "auto".');
+        exitCode = 64;
+        return;
+      }
+      forwardedArgs.addAll(['--workers', raw]);
+    } else if (a == '--gzip') {
+      gzip = true;
+      forwardedArgs.add('--gzip');
+    } else if (a == '--no-gzip') {
+      gzip = false;
+      forwardedArgs.add('--no-gzip');
+    } else if (a == '--security-headers') {
+      securityHeaders = true;
+      forwardedArgs.add('--security-headers');
+    } else if (a == '--rate-limit' && i + 1 < args.length) {
+      final raw = args[++i];
+      rateLimit = int.tryParse(raw);
+      forwardedArgs.addAll(['--rate-limit', raw]);
+    } else if (a == '--max-body-mb' && i + 1 < args.length) {
+      final raw = args[++i];
+      maxBodyMb = int.tryParse(raw);
+      forwardedArgs.addAll(['--max-body-mb', raw]);
+    } else if (a == '--timeout-ms' && i + 1 < args.length) {
+      final raw = args[++i];
+      timeoutMs = int.tryParse(raw);
+      forwardedArgs.addAll(['--timeout-ms', raw]);
+    } else if (a == '--trust-proxy') {
+      trustProxy = true;
+      forwardedArgs.add('--trust-proxy');
+    } else if (a == '--tls-cert' && i + 1 < args.length) {
+      tlsCert = args[++i];
+      forwardedArgs.addAll(['--tls-cert', tlsCert]);
+    } else if (a == '--tls-key' && i + 1 < args.length) {
+      tlsKey = args[++i];
+      forwardedArgs.addAll(['--tls-key', tlsKey]);
     } else if (a == '--prod') {
       prod = true;
       forwardedArgs.add('--prod');
@@ -4407,16 +4459,27 @@ Future<void> _webServe(List<String> args) async {
       cors: cors,
       production: prod,
       sandbox: sandbox,
+      workers: workers,
+      gzip: gzip,
+      securityHeaders: securityHeaders,
+      rateLimitPerMinute: rateLimit,
+      maxBodyMb: maxBodyMb,
+      requestTimeoutMs: timeoutMs,
+      trustProxy: trustProxy,
+      tlsCertPath: tlsCert,
+      tlsKeyPath: tlsKey,
     );
     final rec = status.record;
     stdout.writeln(
       'Started independent Quds Web server process:\n'
-      '  PID:    ${rec.pid}\n'
-      '  URL:    ${rec.uri}\n'
-      '  Mode:   ${rec.mode}\n'
-      '  Cache:  ${status.cacheVersion}\n'
-      '  Root:   ${rec.rootDir}\n'
-      '  Log:    ${rec.logFile ?? "(stdout)"}\n'
+      '  PID:     ${rec.pid}\n'
+      '  URL:     ${rec.uri}\n'
+      '  Workers: ${status.workers}\n'
+      '  Mode:    ${rec.mode}${status.tls ? ' (HTTPS/TLS)' : ''}\n'
+      '  Cache:   ${status.cacheVersion}\n'
+      '  Health:  ${rec.uri}/_quds/health  |  Metrics: ${rec.uri}/_quds/metrics\n'
+      '  Root:    ${rec.rootDir}\n'
+      '  Log:     ${rec.logFile ?? "(stdout)"}\n'
       'Manage with: quds ps  |  quds stop --port ${rec.port}  |  quds stop --pid ${rec.pid}',
     );
     return;
@@ -4450,6 +4513,15 @@ Future<void> _webServe(List<String> args) async {
     corsOrigin: cors,
     production: prod,
     sandbox: sandbox,
+    workers: workers,
+    gzip: gzip,
+    securityHeaders: securityHeaders,
+    rateLimitPerMinute: rateLimit,
+    maxBodyBytes: maxBodyMb != null ? maxBodyMb * 1024 * 1024 : null,
+    requestTimeoutMs: timeoutMs,
+    trustProxy: trustProxy,
+    tlsCertPath: tlsCert,
+    tlsKeyPath: tlsKey,
     logRequests: true,
     logFile: logFile,
   );
@@ -4461,14 +4533,16 @@ Future<void> _webServe(List<String> args) async {
     registry: registry,
     logFile: logFile,
     onShutdownRequested: () async {
-      await server.close(force: true);
+      await server.close(force: false);
       if (!completer.isCompleted) completer.complete();
     },
   );
   await control.start();
 
   final banner = 'Quds Web Server running at ${server.uri} '
-      '(pid: $pid, mode: ${server.engine.config.mode.name}, '
+      '(pid: $pid, workers: ${server.workerCount}, '
+      'mode: ${server.engine.config.mode.name}, '
+      'gzip: ${server.engine.config.gzip}, '
       'cache: ${server.engine.activeCacheVersion}, '
       'native: ${server.engine.config.nativeLibraries.length})';
   if (logFile != null) {
@@ -4478,20 +4552,29 @@ Future<void> _webServe(List<String> args) async {
   } else {
     stdout.writeln(banner);
     stdout.writeln(
-        'Press Ctrl+C to stop (or run `quds stop --port ${server.port}`).');
+        'Press Ctrl+C to stop gracefully (or run `quds stop --port ${server.port}`).');
   }
 
-  StreamSubscription<ProcessSignal>? sigSub;
+  Future<void> triggerGracefulShutdown() async {
+    await control.close();
+    await server.close(force: false);
+    if (!completer.isCompleted) completer.complete();
+  }
+
+  StreamSubscription<ProcessSignal>? sigIntSub;
+  StreamSubscription<ProcessSignal>? sigTermSub;
   try {
-    sigSub = ProcessSignal.sigint.watch().listen((_) async {
-      await control.close();
-      await server.close(force: true);
-      if (!completer.isCompleted) completer.complete();
-    });
+    sigIntSub =
+        ProcessSignal.sigint.watch().listen((_) => triggerGracefulShutdown());
+  } catch (_) {}
+  try {
+    sigTermSub =
+        ProcessSignal.sigterm.watch().listen((_) => triggerGracefulShutdown());
   } catch (_) {}
 
   await completer.future;
-  await sigSub?.cancel();
+  await sigIntSub?.cancel();
+  await sigTermSub?.cancel();
   await control.close();
 }
 
@@ -4503,16 +4586,18 @@ Future<void> _webPs() async {
     return;
   }
   stdout.writeln(
-    '${'PID'.padRight(8)} ${'PORT'.padRight(7)} ${'MODE'.padRight(8)} '
-    '${'CACHE'.padRight(8)} ${'REQS'.padRight(7)} ${'UPTIME'.padRight(8)} ROOT',
+    '${'PID'.padRight(8)} ${'PORT'.padRight(7)} ${'WORKERS'.padRight(8)} '
+    '${'MODE'.padRight(8)} ${'CACHE'.padRight(8)} ${'REQS'.padRight(7)} '
+    '${'ACTIVE'.padRight(7)} ${'UPTIME'.padRight(8)} ROOT',
   );
-  stdout.writeln('-' * 76);
+  stdout.writeln('-' * 92);
   for (final s in live) {
     final r = s.record;
     stdout.writeln(
       '${'${r.pid}'.padRight(8)} ${'${r.port}'.padRight(7)} '
-      '${r.mode.padRight(8)} ${s.cacheVersion.padRight(8)} '
-      '${'${s.totalRequests}'.padRight(7)} ${'${s.uptimeSeconds}s'.padRight(8)} '
+      '${'${s.workers}'.padRight(8)} ${r.mode.padRight(8)} '
+      '${s.cacheVersion.padRight(8)} ${'${s.totalRequests}'.padRight(7)} '
+      '${'${s.activeConnections}'.padRight(7)} ${'${s.uptimeSeconds}s'.padRight(8)} '
       '${r.rootDir}',
     );
   }

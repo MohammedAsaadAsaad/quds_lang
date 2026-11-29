@@ -84,6 +84,11 @@ class QudsLiveServerStatus {
     required this.cacheMisses,
     required this.recompiles,
     required this.notModified304,
+    this.workers = 1,
+    this.activeConnections = 0,
+    this.rateLimited429 = 0,
+    this.compressedResponses = 0,
+    this.tls = false,
   });
 
   final QudsRunningServerRecord record;
@@ -94,6 +99,11 @@ class QudsLiveServerStatus {
   final int cacheMisses;
   final int recompiles;
   final int notModified304;
+  final int workers;
+  final int activeConnections;
+  final int rateLimited429;
+  final int compressedResponses;
+  final bool tls;
 
   Map<String, Object?> toJson() => {
         ...record.toJson(),
@@ -104,6 +114,11 @@ class QudsLiveServerStatus {
         'cacheMisses': cacheMisses,
         'recompiles': recompiles,
         'notModified304': notModified304,
+        'workers': workers,
+        'activeConnections': activeConnections,
+        'rateLimited429': rateLimited429,
+        'compressedResponses': compressedResponses,
+        'tls': tls,
       };
 }
 
@@ -171,7 +186,7 @@ class QudsServerControlChannel {
       req.response.headers.contentType = ContentType.json;
 
       if (req.method == 'GET' && path == '/_control/status') {
-        final stats = server.engine.stats;
+        final m = await server.collectClusterMetrics();
         req.response.statusCode = 200;
         req.response.write(jsonEncode({
           'ok': true,
@@ -181,13 +196,18 @@ class QudsServerControlChannel {
           'uri': server.uri.toString(),
           'rootDir': server.rootDir,
           'mode': server.engine.config.mode.name,
-          'cacheVersion': server.engine.activeCacheVersion,
+          'cacheVersion': m.cacheVersion,
           'uptimeSeconds': DateTime.now().difference(_startedAt).inSeconds,
-          'totalRequests': stats.totalRequests,
-          'cacheHits': stats.cacheHits,
-          'cacheMisses': stats.cacheMisses,
-          'recompiles': stats.recompiles,
-          'notModified304': stats.notModified304,
+          'workers': m.workers,
+          'activeConnections': m.activeConnections,
+          'totalRequests': m.totalRequests,
+          'cacheHits': m.cacheHits,
+          'cacheMisses': m.cacheMisses,
+          'recompiles': m.recompiles,
+          'notModified304': m.notModified304,
+          'rateLimited429': m.rateLimited429,
+          'compressedResponses': m.compressedResponses,
+          'tls': m.tls,
         }));
         await req.response.close();
         return;
@@ -219,13 +239,13 @@ class QudsServerControlChannel {
         req.response
             .write(jsonEncode({'ok': true, 'stopping': true, 'pid': pid}));
         await req.response.close();
-        // Trigger graceful shutdown right after flushing IPC reply.
+        // Trigger graceful draining shutdown right after flushing IPC reply.
         unawaited(Future<void>.microtask(() async {
           await close();
           if (onShutdownRequested != null) {
             await onShutdownRequested!();
           } else {
-            await server.close(force: true);
+            await server.close(force: false);
           }
         }));
         return;
@@ -370,6 +390,12 @@ class QudsWebServerRegistry {
         cacheMisses: (data['cacheMisses'] as num?)?.toInt() ?? 0,
         recompiles: (data['recompiles'] as num?)?.toInt() ?? 0,
         notModified304: (data['notModified304'] as num?)?.toInt() ?? 0,
+        workers: (data['workers'] as num?)?.toInt() ?? 1,
+        activeConnections: (data['activeConnections'] as num?)?.toInt() ?? 0,
+        rateLimited429: (data['rateLimited429'] as num?)?.toInt() ?? 0,
+        compressedResponses:
+            (data['compressedResponses'] as num?)?.toInt() ?? 0,
+        tls: data['tls'] == true,
       );
     } catch (_) {
       return null;
@@ -508,6 +534,15 @@ class QudsWebServerRegistry {
     String? cors,
     bool? production,
     bool? sandbox,
+    int? workers,
+    bool? gzip,
+    bool? securityHeaders,
+    int? rateLimitPerMinute,
+    int? maxBodyMb,
+    int? requestTimeoutMs,
+    bool? trustProxy,
+    String? tlsCertPath,
+    String? tlsKeyPath,
     Duration startupTimeout = const Duration(seconds: 20),
   }) async {
     final absProject = Directory(projectDir).absolute.path;
@@ -531,6 +566,19 @@ class QudsWebServerRegistry {
       if (cors != null) ...['--cors', cors],
       if (production == true) '--prod',
       if (sandbox == true) '--sandbox',
+      if (workers != null) ...['--workers', workers == 0 ? 'auto' : '$workers'],
+      if (gzip == true) '--gzip',
+      if (gzip == false) '--no-gzip',
+      if (securityHeaders == true) '--security-headers',
+      if (rateLimitPerMinute != null) ...[
+        '--rate-limit',
+        '$rateLimitPerMinute'
+      ],
+      if (maxBodyMb != null) ...['--max-body-mb', '$maxBodyMb'],
+      if (requestTimeoutMs != null) ...['--timeout-ms', '$requestTimeoutMs'],
+      if (trustProxy == true) '--trust-proxy',
+      if (tlsCertPath != null) ...['--tls-cert', tlsCertPath],
+      if (tlsKeyPath != null) ...['--tls-key', tlsKeyPath],
     ];
 
     final pluginFiles = discoverPluginFiles(absProject);

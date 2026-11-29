@@ -16,6 +16,7 @@ environment:
   sdk: '>=3.3.0 <4.0.0'
 dependencies:
   analyzer: ^14.0.0
+  crypto: ^3.0.6
   matcher: ^0.12.16
   yaml_edit: ^2.2.0
 dev_dependencies:

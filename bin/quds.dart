@@ -322,8 +322,8 @@ String? _helpText(String? topic) {
         '    --check checks for a newer release without installing.\n'
         '    --no-editors skips refreshing VS Code / JetBrains / Claude extensions.\n'
         '    --pre includes prerelease versions even when on a stable release.\n',
-    'web': 'quds web <serve|restart|ps|list|stop|logs|bump-cache|add|remove|craft> [options]\n'
-        '    Manage Quds Web servers, plugins, and framework generators (shorthand: `qweb <subcommand>`).\n'
+    'web': 'quds web <serve|restart|ps|list|stop|logs|bump-cache|panel|add|remove|craft> [options]\n'
+        '    Manage Quds Web servers, hardened control panel, plugins, and framework generators (shorthand: `qweb <subcommand>`).\n'
         '    Top-level aliases `quds serve`, `quds ps`, `quds stop`, and `quds craft` remain available.\n',
     'info': 'quds info [arguments]\n'
         '    Show Quds and Dart diagnostic tooling information.\n',
@@ -5074,6 +5074,8 @@ Future<void> _webCommand(List<String> args) async {
     sink.writeln('  quds web logs <pid-or-port>');
     sink.writeln('  quds web bump-cache <pid-or-port> <new_version>');
     sink.writeln(
+        '  quds web panel [--host 127.0.0.1] [--port 9090] [--sites-root <dir>] [--allow-ip <ip/cidr>] [--tls-cert <pem> --tls-key <pem>] [--behind-tls-proxy]');
+    sink.writeln(
         '  quds web add <pkg[:^x.y.z|@^x.y.z]> [--version ^x.y.z] [--dir .] [--no-pub]');
     sink.writeln(
         '  quds web remove <pkg> [pkg2 ...] [--dir .] [--keep-plugin] [--no-pub]');
@@ -5095,6 +5097,10 @@ Future<void> _webCommand(List<String> args) async {
   }
   if (sub == 'stop') {
     await _webStop(args.skip(1).toList());
+    return;
+  }
+  if (sub == 'panel') {
+    await _webPanel(args.skip(1).toList());
     return;
   }
   if (sub == 'craft') {
@@ -5370,3 +5376,175 @@ Future<void> _craftCommand(List<String> args) async {
     exitCode = result.exitCode == 0 ? 1 : result.exitCode;
   }
 }
+
+Future<void> _webPanel(List<String> args) async {
+  var host = '127.0.0.1';
+  var port = 9090;
+  String? dataDir;
+  String? tlsCert;
+  String? tlsKey;
+  var behindTlsProxy = false;
+  var adminUser = 'admin';
+  String? adminPassword = Platform.environment['QUDS_PANEL_ADMIN_PASSWORD'];
+  final allowedIps = <String>[];
+  final sitesRoots = <String>[];
+
+  void printPanelUsage(IOSink sink) {
+    sink.writeln('Usage: quds web panel [options]   (shorthand: `qweb panel`)');
+    sink.writeln('');
+    sink.writeln('Hardened control plane & web dashboard for running Quds Web servers.');
+    sink.writeln('Options:');
+    sink.writeln('  --host <host>              Bind host (default: 127.0.0.1; non-loopback requires TLS)');
+    sink.writeln('  --port <port>              Bind port (default: 9090)');
+    sink.writeln('  --data-dir <dir>           Panel state/audit directory (default: ~/.quds/web/panel)');
+    sink.writeln('  --sites-root <dir>         Allowed site root directory (repeatable; defaults to cwd)');
+    sink.writeln('  --allow-ip <ip/cidr,...>   Restrict panel access to specific IPs or IPv4 CIDRs');
+    sink.writeln('  --tls-cert <pem>           TLS certificate chain PEM for HTTPS');
+    sink.writeln('  --tls-key <pem>            TLS private key PEM for HTTPS');
+    sink.writeln('  --behind-tls-proxy         Allow non-loopback binding behind an HTTPS reverse proxy');
+    sink.writeln('  --admin-user <name>        Initial bootstrap admin username (default: admin)');
+    sink.writeln('  --admin-password <pass>    Initial bootstrap admin password (or QUDS_PANEL_ADMIN_PASSWORD)');
+  }
+
+  for (var i = 0; i < args.length; i++) {
+    final a = args[i];
+    if (a == '-h' || a == '--help') {
+      printPanelUsage(stdout);
+      return;
+    } else if (a == '--host' && i + 1 < args.length) {
+      host = args[++i];
+    } else if (a.startsWith('--host=')) {
+      host = a.substring('--host='.length);
+    } else if (a == '--port' && i + 1 < args.length) {
+      final parsed = int.tryParse(args[++i]);
+      if (parsed == null || parsed < 0 || parsed > 65535) {
+        stderr.writeln('Invalid --port value.');
+        exitCode = 64;
+        return;
+      }
+      port = parsed;
+    } else if (a.startsWith('--port=')) {
+      final parsed = int.tryParse(a.substring('--port='.length));
+      if (parsed == null || parsed < 0 || parsed > 65535) {
+        stderr.writeln('Invalid --port value.');
+        exitCode = 64;
+        return;
+      }
+      port = parsed;
+    } else if (a == '--data-dir' && i + 1 < args.length) {
+      dataDir = args[++i];
+    } else if (a.startsWith('--data-dir=')) {
+      dataDir = a.substring('--data-dir='.length);
+    } else if (a == '--sites-root' && i + 1 < args.length) {
+      sitesRoots.add(args[++i]);
+    } else if (a.startsWith('--sites-root=')) {
+      sitesRoots.add(a.substring('--sites-root='.length));
+    } else if (a == '--allow-ip' && i + 1 < args.length) {
+      allowedIps.addAll(args[++i].split(','));
+    } else if (a.startsWith('--allow-ip=')) {
+      allowedIps.addAll(a.substring('--allow-ip='.length).split(','));
+    } else if (a == '--tls-cert' && i + 1 < args.length) {
+      tlsCert = args[++i];
+    } else if (a.startsWith('--tls-cert=')) {
+      tlsCert = a.substring('--tls-cert='.length);
+    } else if (a == '--tls-key' && i + 1 < args.length) {
+      tlsKey = args[++i];
+    } else if (a.startsWith('--tls-key=')) {
+      tlsKey = a.substring('--tls-key='.length);
+    } else if (a == '--behind-tls-proxy') {
+      behindTlsProxy = true;
+    } else if (a == '--admin-user' && i + 1 < args.length) {
+      adminUser = args[++i];
+    } else if (a.startsWith('--admin-user=')) {
+      adminUser = a.substring('--admin-user='.length);
+    } else if (a == '--admin-password' && i + 1 < args.length) {
+      adminPassword = args[++i];
+    } else if (a.startsWith('--admin-password=')) {
+      adminPassword = a.substring('--admin-password='.length);
+    } else {
+      stderr.writeln('Unknown option for `quds web panel`: $a');
+      printPanelUsage(stderr);
+      exitCode = 64;
+      return;
+    }
+  }
+
+  if (sitesRoots.isEmpty) {
+    sitesRoots.add(Directory.current.absolute.path);
+  }
+
+  final registry = QudsWebServerRegistry();
+  final store = QudsPanelStore(
+    dataDir: dataDir,
+    allowedSiteRoots: sitesRoots,
+  );
+  final generatedPass = store.ensureBootstrapAdmin(
+    username: adminUser,
+    password: adminPassword,
+  );
+
+  var cliScript = Platform.script.toFilePath();
+  if (cliScript.endsWith('${Platform.pathSeparator}qweb.dart')) {
+    final sibling =
+        '${File(cliScript).parent.path}${Platform.pathSeparator}quds.dart';
+    if (File(sibling).existsSync()) {
+      cliScript = sibling;
+    }
+  }
+
+  final panel = QudsPanelServer(
+    store: store,
+    registry: registry,
+    host: host,
+    port: port,
+    tlsCertPath: tlsCert,
+    tlsKeyPath: tlsKey,
+    behindTlsProxy: behindTlsProxy,
+    allowedIps: allowedIps,
+    qudsCliEntrypoint: cliScript,
+  );
+
+  try {
+    await panel.start();
+  } on Object catch (error) {
+    stderr.writeln('Failed to start Quds Web Panel: $error');
+    exitCode = 1;
+    return;
+  }
+
+  stdout.writeln('Quds Web Panel running at ${panel.uri}');
+  stdout.writeln('  Data dir:      ${store.dataDir}');
+  stdout.writeln('  Allowed roots: ${store.allowedSiteRoots.join(", ")}');
+  stdout.writeln(
+    '  Security:      PBKDF2-SHA256 • 2FA TOTP • Ed25519 Device Auth • CSRF • Strict CSP'
+    '${panel.isSecureTransport ? " • TLS" : " • Loopback-Only"}',
+  );
+  if (generatedPass != null) {
+    stdout.writeln('');
+    stdout.writeln('Initial admin credentials (shown once):');
+    stdout.writeln('  Username: $adminUser');
+    stdout.writeln('  Password: $generatedPass');
+    stdout.writeln('Tip: Enable 2FA TOTP in the Security tab right after signing in.');
+  }
+  stdout.writeln('');
+  stdout.writeln('Press Ctrl+C to stop Quds Web Panel gracefully.');
+
+  final done = Completer<void>();
+  Future<void> shutdown() async {
+    if (done.isCompleted) return;
+    done.complete();
+    await panel.close(force: false);
+    stdout.writeln('Quds Web Panel stopped.');
+  }
+
+  StreamSubscription<ProcessSignal>? sigInt;
+  StreamSubscription<ProcessSignal>? sigTerm;
+  sigInt = ProcessSignal.sigint.watch().listen((_) => unawaited(shutdown()));
+  if (!Platform.isWindows) {
+    sigTerm = ProcessSignal.sigterm.watch().listen((_) => unawaited(shutdown()));
+  }
+  await done.future;
+  await sigInt.cancel();
+  await sigTerm?.cancel();
+}
+

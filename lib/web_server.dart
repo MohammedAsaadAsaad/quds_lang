@@ -16,6 +16,44 @@ export 'src/web/server_manager.dart'
         QudsRunningServerRecord,
         QudsServerControlChannel,
         QudsWebServerRegistry;
+export 'src/web/panel_crypto.dart'
+    show
+        QudsEd25519KeyPair,
+        base32Decode,
+        base32Encode,
+        buildDeviceRequestCanonical,
+        computeHotp,
+        computeTotp,
+        constantTimeBytesEqual,
+        constantTimeStringEqual,
+        decodeBase64UrlStrict,
+        ed25519PublicKeyFromSeed,
+        ed25519Sign,
+        ed25519Verify,
+        generateEd25519KeyPair,
+        generateStrongPassword,
+        generateTotpSecret,
+        hashPanelPassword,
+        panelSha256Hex,
+        pbkdf2HmacSha256,
+        signDeviceRequestHeaders,
+        totpProvisioningUri,
+        verifyDeviceRequestSignature,
+        verifyPanelPassword,
+        verifyTotp;
+export 'src/web/panel_server.dart'
+    show QudsPanelPrincipal, QudsPanelServer, QudsPanelServerStarter;
+export 'src/web/panel_store.dart'
+    show
+        QudsIpAllowlist,
+        QudsPanelAuditEntry,
+        QudsPanelDevice,
+        QudsPanelPairingChallenge,
+        QudsPanelRole,
+        QudsPanelSession,
+        QudsPanelSiteProfile,
+        QudsPanelStore,
+        QudsPanelUser;
 export 'src/web/project_scaffold.dart'
     show
         QudsWebPluginAddResult,

@@ -1084,6 +1084,7 @@ class QudsWorkspace {
     return target.startsWith('quds:') ||
         target.startsWith('dart:') ||
         target.startsWith('host:') ||
+        target.startsWith('native:') ||
         target.startsWith('generated:');
   }
 
@@ -1180,6 +1181,20 @@ class QudsWorkspace {
 
     final indexPath = normalizePath('${combined.join('/')}/index.quds');
     if (_files.containsKey(indexPath)) return indexPath;
+
+    // Fallback to project-root path (e.g. `use lib.foo` from `app/sub/page.quds`)
+    if (upCount == 0 && baseSegments.isNotEmpty) {
+      final rootSegs = [
+        for (final s in relSegments)
+          if (s.isNotEmpty && s != '.') s,
+      ];
+      if (rootSegs.isNotEmpty) {
+        final rootDirect = normalizePath('${rootSegs.join('/')}.quds');
+        if (_files.containsKey(rootDirect)) return rootDirect;
+        final rootIndex = normalizePath('${rootSegs.join('/')}/index.quds');
+        if (_files.containsKey(rootIndex)) return rootIndex;
+      }
+    }
 
     return null;
   }

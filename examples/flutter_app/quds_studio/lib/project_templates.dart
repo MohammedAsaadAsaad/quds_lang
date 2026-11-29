@@ -14,6 +14,7 @@ import 'projects_games_apps.dart';
 import 'projects_medical.dart';
 import 'projects_platform_pillars.dart';
 import 'projects_standalone_apps.dart';
+import 'projects_web_studio.dart';
 
 class StudioProjectTemplate {
   const StudioProjectTemplate({
@@ -774,7 +775,7 @@ print buildReportLine(primes, matSum, energy, mandel)
       },
     );
 
-/// All 6 multi-folder Quds project templates ready to switch in 1 tap.
+/// All multi-folder Quds project templates ready to switch in 1 tap.
 final List<StudioProjectTemplate> studioProjectTemplates = [
   StudioProjectTemplate(
     id: 'orbital_lab',
@@ -796,6 +797,7 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
     accentColor: const Color(0xFF10B981),
     builder: buildQudsShopPosProject,
   ),
+  ...webStudioProjectTemplates,
   StudioProjectTemplate(
     id: 'heavy_vm_lab',
     nameAr: 'مختبر الأداء والملفات المترجمة',

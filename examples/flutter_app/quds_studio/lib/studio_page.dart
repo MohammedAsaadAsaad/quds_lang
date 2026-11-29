@@ -24,6 +24,7 @@ import 'preset_gallery.dart';
 import 'presets.dart';
 import 'project_templates.dart';
 import 'standalone_app_page.dart';
+import 'studio_web_server.dart';
 import 'viz2_widgets.dart';
 import 'viz_widgets.dart';
 import 'workspace_panel.dart';
@@ -66,6 +67,10 @@ class _QudsStudioPageState extends State<QudsStudioPage>
       const WorkspaceBenchComparison();
   String? _workspaceRunStatus;
   int _quickPatchVersion = 1;
+  late final StudioLocalWebServerController _webServer =
+      StudioLocalWebServerController(
+    workspaceGetter: () => _projectWorkspace,
+  );
 
   late QudsDebugController _debugger;
   late QudsProfiler _profiler;
@@ -281,11 +286,24 @@ class _QudsStudioPageState extends State<QudsStudioPage>
   void _reanalyze() {
     final text = _codeController.text;
     final fileName = _activeFileName;
-    final analysis = _engine.analyze(text, file: fileName);
+    final isQudsFile = fileName.toLowerCase().endsWith('.quds');
+    final analysis = isQudsFile
+        ? _engine.analyze(text, file: fileName)
+        : const QudsEditorAnalysis(
+            highlights: [],
+            diagnostics: [],
+            symbols: [],
+            foldRanges: [],
+            validSyntax: true,
+          );
     final sel = _codeController.selection;
     final offset = sel.isValid ? sel.baseOffset : text.length;
-    final completions = _engine.completeAt(text, offset, file: fileName);
-    final sig = _engine.signatureHelpAt(text, offset, file: fileName);
+    final completions = isQudsFile
+        ? _engine.completeAt(text, offset, file: fileName)
+        : const <QudsCompletionItem>[];
+    final sig = isQudsFile
+        ? _engine.signatureHelpAt(text, offset, file: fileName)
+        : null;
     _codeController.diagnostics = analysis.diagnostics;
     _codeController.palette = _palette;
 
@@ -316,6 +334,11 @@ class _QudsStudioPageState extends State<QudsStudioPage>
       _running = true;
       _liveEvalOutput = null;
     });
+    final isWebWs = _workspaceMode && isQudsWebWorkspace(_projectWorkspace);
+    if (isWebWs && !_webServer.isRunning) {
+      await _webServer.start();
+      if (!mounted) return;
+    }
     if (_preset.category == StudioCategory.benchmarks) {
       await Future<void>.delayed(const Duration(milliseconds: 16));
       if (!mounted) return;
@@ -333,6 +356,7 @@ class _QudsStudioPageState extends State<QudsStudioPage>
       _recordBenchmarkRun(res);
     }
     final hasVisual = isBench ||
+        isWebWs ||
         res.lastAppScreen != null ||
         res.lastGeometryScene != null ||
         res.lastPlot != null ||
@@ -555,6 +579,7 @@ class _QudsStudioPageState extends State<QudsStudioPage>
     _stopAnimTimer();
     _session.stop();
     _session.resetAnimation();
+    unawaited(_webServer.stop());
     _pendingInteractivePatch = null;
     _projectWorkspace = tpl.builder();
     final targetPolicy = tpl.usesBenchmarkPolicy
@@ -1198,6 +1223,7 @@ MANDEL_ITER = 64
     _stopAnimTimer();
     _session.stop();
     _session.resetAnimation();
+    unawaited(_webServer.stop());
     _pendingInteractivePatch = null;
     setState(() {
       _workspaceMode = false;
@@ -1540,6 +1566,7 @@ MANDEL_ITER = 64
   @override
   void dispose() {
     _stopAnimTimer();
+    _webServer.dispose();
     _pauseSub?.cancel();
     _resumeSub?.cancel();
     _visualResult.dispose();
@@ -2801,9 +2828,14 @@ MANDEL_ITER = 64
           );
         }
 
+        final isWebWorkspace =
+            _workspaceMode && isQudsWebWorkspace(_projectWorkspace);
+
         // Use smooth scrollable stage whenever compact (mobile), when Line Quality
-        // is open, or whenever multiple rich cards/canvases are stacked together.
+        // is open, when a live Quds Web server workspace is active, or whenever
+        // multiple rich cards/canvases are stacked together.
         final bool useScrollableStack = isCompact ||
+            isWebWorkspace ||
             _showLineQualityPanel ||
             secondaryWidgets.isNotEmpty ||
             isBenchmarkView;
@@ -2829,6 +2861,14 @@ MANDEL_ITER = 64
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   headerRow,
+                  if (isWebWorkspace) ...[
+                    const SizedBox(height: 8),
+                    QudsStudioWebServerCard(
+                      controller: _webServer,
+                      isArabic: _isArabic,
+                      isDark: _isDark,
+                    ),
+                  ],
                   if (lineQualityPanel != null && !isCompact) ...[
                     const SizedBox(height: 8),
                     lineQualityPanel,
@@ -2836,7 +2876,7 @@ MANDEL_ITER = 64
                   const SizedBox(height: 8),
                   if (primaryCanvas != null)
                     SizedBox(height: canvasHeight, child: primaryCanvas)
-                  else if (secondaryWidgets.isEmpty)
+                  else if (secondaryWidgets.isEmpty && !isWebWorkspace)
                     emptyOrBenchmarkWidget,
                   if (lineQualityPanel != null && isCompact) ...[
                     const SizedBox(height: 8),

@@ -11,6 +11,7 @@ import 'ai_agent_lab.dart';
 import 'projects_charts_studio.dart';
 import 'projects_engineering.dart';
 import 'projects_games_apps.dart';
+import 'projects_platform_pillars.dart';
 import 'projects_standalone_apps.dart';
 
 class StudioProjectTemplate {
@@ -816,6 +817,7 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
     builder: buildAiAgentSandboxProject,
     usesSystemBridgePolicy: true,
   ),
+  ...platformPillarsProjectTemplates,
   ...chartsStudioProjectTemplates,
   ...standaloneMultiScreenAppTemplates,
   ...interactiveGamesAndAppsTemplates,

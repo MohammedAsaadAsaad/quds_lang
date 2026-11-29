@@ -152,7 +152,35 @@ export 'src/interpreter/values.dart'
         qudsFormatValue,
         qudsSummarizeValue,
         qudsTypeName;
+export 'src/interpreter/ai_agent_runtime.dart'
+    show
+        QudsAiCodeActSandbox,
+        QudsAiSkill,
+        QudsAiToolCallAudit,
+        QudsAiToolSpec,
+        QudsCodeActResult,
+        QudsCodeSafetyReport,
+        QudsSkillTestCase,
+        QudsSkillVerificationResult,
+        QudsToolApprovalCallback;
+export 'src/interpreter/mini_app_runtime.dart'
+    show
+        QudsCodePushUpdateResult,
+        QudsMiniAppBundle,
+        QudsMiniAppInstance,
+        QudsMiniAppManifest,
+        QudsSuperAppHost;
 export 'src/interpreter/pen_module.dart' show buildQudsPenModule;
+export 'src/interpreter/plugin_host.dart'
+    show
+        QudsPluginHookMode,
+        QudsPluginHookResult,
+        QudsPluginHost,
+        QudsPluginInvocationRecord,
+        QudsPluginManifest,
+        QudsPluginMetrics;
+export 'src/interpreter/report_engine.dart'
+    show QudsCompiledReport, QudsReportEngine, QudsReportKpi;
 export 'src/interpreter/viz_module.dart' show buildQudsVizModule;
 export 'src/interpreter/workspace.dart'
     show

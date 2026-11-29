@@ -5,6 +5,7 @@ import 'package:quds_studio/main.dart';
 import 'package:quds_studio/presets.dart';
 import 'package:quds_studio/project_templates.dart';
 import 'package:quds_studio/projects_charts_studio.dart';
+import 'package:quds_studio/projects_platform_pillars.dart';
 import 'package:quds_studio/viz2_widgets.dart';
 import 'package:quds_studio/viz_widgets.dart';
 
@@ -1323,5 +1324,76 @@ MANDEL_ITER = 20
     await tester.pump(const Duration(milliseconds: 120));
     await tester.tap(find.byKey(const Key('btn_chart3d_autorotate')));
     await tester.pumpAndSettle();
+  });
+
+  test(
+      'All 4 Platform Pillar Studio projects (SuperApp/CodePush, Plugin Host, AI CodeAct, BI Report Studio) execute across all interactive flows',
+      () async {
+    // Pillar 2: Super-App CodePush Hub -> Hub -> CodePush -> Push v2 -> Offers
+    final s2 = QudsSession(policy: QudsExecutionPolicy.scientific());
+    s2.attachWorkspace(buildSuperAppCodePushHubProject());
+    final rHub = await s2.runProject();
+    expect(rHub.succeeded, isTrue, reason: '${rHub.error}');
+    expect(rHub.lastAppScreen?.route, 'hub');
+    final rPush = await s2.updateInteractiveInputs({
+      '__quds_ui_event': {
+        'id': 'btn_push_v2',
+        'action': 'tap',
+        'seq': 1,
+        'navTo': 'offers',
+      },
+    });
+    expect(rPush.succeeded, isTrue, reason: '${rPush.error}');
+    expect(rPush.lastAppScreen?.route, 'offers');
+    expect(rPush.lastAppScreen?.blocks.first['badge'], 'v2.0 CodePush ⚡');
+    await s2.dispose();
+
+    // Pillar 3: Plugin Commerce Engine -> normal + simulated circuit-breaker fault
+    final s3 = QudsSession(policy: QudsExecutionPolicy.scientific());
+    s3.attachWorkspace(buildPluginCommerceEngineProject());
+    final rPlugOk = await s3.runProject(
+      interactiveInputs: {'amount': 1000.0, 'region': 'EU', 'vip': true},
+    );
+    expect(rPlugOk.succeeded, isTrue, reason: '${rPlugOk.error}');
+    expect(rPlugOk.lastPlot, isNotNull);
+    expect(
+        rPlugOk.lastForm?.entries['حكم إضافة الحماية'], contains('APPROVED'));
+    final rPlugFault = await s3.runProject(
+      interactiveInputs: {'fault': true},
+    );
+    expect(rPlugFault.succeeded, isTrue);
+    expect(
+      rPlugFault.lastForm?.entries['حكم إضافة الحماية'],
+      contains('CIRCUIT_OPEN'),
+    );
+    await s3.dispose();
+
+    // Pillar 4: AI CodeAct Workbench -> all 3 scenarios
+    final s4 = QudsSession(policy: QudsExecutionPolicy.scientific());
+    s4.attachWorkspace(buildAiCodeActWorkbenchProject());
+    for (final scen in [
+      'مهارة النمو المركّب',
+      'كشف الشذوذ الحيّ',
+      'اختبار صد Prompt-Injection',
+    ]) {
+      final rScen = await s4.runProject(interactiveInputs: {'scenario': scen});
+      expect(rScen.succeeded, isTrue,
+          reason: 'AI scenario "$scen" failed: ${rScen.error}');
+    }
+    await s4.dispose();
+
+    // Pillar 5: BI Report Studio -> 2D chart + 3D surface + Table + KPIs across branches
+    final s5 = QudsSession(policy: QudsExecutionPolicy.scientific());
+    s5.attachWorkspace(buildBiReportStudioProject());
+    for (final branch in ['القدس', 'الرياض']) {
+      final rBi = await s5.runProject(interactiveInputs: {'branch': branch});
+      expect(rBi.succeeded, isTrue,
+          reason: 'BI branch "$branch" failed: ${rBi.error}');
+      expect(rBi.lastPlot, isNotNull);
+      expect(rBi.lastSurface3D, isNotNull);
+      expect(rBi.outputs.whereType<QudsTableOutput>(), isNotEmpty);
+      expect(rBi.lastForm, isNotNull);
+    }
+    await s5.dispose();
   });
 }

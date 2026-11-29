@@ -1365,6 +1365,7 @@ class QudsHttpServer {
       _payloadTooLarge413++;
       try {
         ioReq.response.bufferOutput = true;
+        ioReq.response.persistentConnection = false;
         ioReq.response.statusCode = 413;
         ioReq.response.headers.set('x-request-id', requestId);
         ioReq.response.headers.contentType = ContentType.json;
@@ -1375,6 +1376,7 @@ class QudsHttpServer {
         }));
         ioReq.response.contentLength = body.length;
         ioReq.response.add(body);
+        await ioReq.response.flush();
         await ioReq.response.close();
       } catch (_) {}
     } on TimeoutException {
@@ -1554,12 +1556,21 @@ class QudsHttpServer {
     }
     final builder = BytesBuilder(copy: false);
     var total = 0;
+    var exceeded = false;
+    final drainCap = maxBytes + 65536;
     await for (final chunk in req) {
       total += chunk.length;
       if (total > maxBytes) {
-        throw _PayloadTooLargeException(maxBytes);
+        exceeded = true;
+        if (total > drainCap) {
+          throw _PayloadTooLargeException(maxBytes);
+        }
+        continue;
       }
       builder.add(chunk);
+    }
+    if (exceeded) {
+      throw _PayloadTooLargeException(maxBytes);
     }
     return builder.takeBytes();
   }

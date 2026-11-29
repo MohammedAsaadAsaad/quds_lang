@@ -313,21 +313,27 @@ onPost(req: Object, res: Object):
       () async {
         final certPath = '${tmpDir.path}/cert.pem';
         final keyPath = '${tmpDir.path}/key.pem';
-        final gen = Process.runSync('openssl', [
-          'req',
-          '-x509',
-          '-newkey',
-          'rsa:2048',
-          '-keyout',
-          keyPath,
-          '-out',
-          certPath,
-          '-days',
-          '1',
-          '-nodes',
-          '-subj',
-          '/CN=127.0.0.1',
-        ]);
+        ProcessResult gen;
+        try {
+          gen = Process.runSync('openssl', [
+            'req',
+            '-x509',
+            '-newkey',
+            'rsa:2048',
+            '-keyout',
+            keyPath,
+            '-out',
+            certPath,
+            '-days',
+            '1',
+            '-nodes',
+            '-subj',
+            '/CN=127.0.0.1',
+          ]);
+        } on ProcessException {
+          // Skip cleanly if openssl is not present on host OS.
+          return;
+        }
         if (gen.exitCode != 0) {
           // Skip cleanly if openssl is not present on host OS.
           return;

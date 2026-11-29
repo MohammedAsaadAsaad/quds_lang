@@ -2,6 +2,24 @@
 
 All notable changes to the Quds compiler, SDK, and CLI are documented here.
 
+## 0.1.0-alpha.6
+
+Next-generation Quds Web full-stack features (opt-out partial updates, nested layouts & middleware, real-time SSE/WebSockets/streaming, database/auth scaffolding, `.qhtml` LSP intelligence) and package version/removal management:
+
+### Quds Web Full-Stack Capabilities
+- **Opt-out Client Reactivity (`/_quds/live.js`)**: Enabled by default (`reactivity: true` in `quds_web.yaml`) with ETag/304 caching and declarative HTML attributes (`q-get`, `q-post`, `q-put`, `q-delete`, `q-target`, `q-swap`, `q-trigger`, `q-sse`, `q-ws`, `q-boost`), while allowing developers to disable it globally (`reactivity: false`), per-page (`web.reactivity(false)`), or per-element (`data-q-no-boost`).
+- **Nested Layouts, Folder Middleware & Built-in Auth**: Automatic root-to-leaf `_middleware.quds` chain with shared per-request `req.locals`, nested `_layout.qhtml` inheritance across subdirectories, and built-in `web.login(...)` / `web.logout()` / `web.user()` / `web.isAuthenticated()` / `web.hasRole(...)` / `web.requireAuth(...)` helpers.
+- **Real-Time & Streaming SSR**: Added `res.sse(...)`, `web.publish(channel, event, data)` / `web.subscribe(channel)` pub/sub hub, native WebSocket route hooks (`onWebSocket(req, ws)`), and chunked streaming SSR (`res.streamStart(...)`, `res.writeChunk(...)`, `res.streamEnd()`).
+- **Database & Auth Scaffolding**: `qweb add sqlite`, `qweb add postgres`, and `qweb add auth` scaffold ready-to-use `host:db` plugins, pure-Quds fluent `QueryBuilder` (`lib/db.quds`), starter SQL migrations (`migrations/001_init.sql`), and auth routes/middleware.
+
+### `.qhtml` LSP Intelligence (`quds-lang.quds` 0.1.2)
+- Added full Language Server Protocol support (`lib/src/web/qhtml_lsp.dart`, `lib/src/protocol.dart`, `editors/vscode/extension.js`) inside `.qhtml` templates: diagnostics with `.qhtml`-mapped line/column coordinates, context-aware completions inside `---`, `<?quds ... ?>`, `{{ ... }}`, and `q-*` HTML attributes, hover documentation, and document formatting.
+
+### Package Version Pinning & Removal (`qweb` & `quds`)
+- Added inline version syntax (`qweb add crypto:^3.0.7`, `qweb add http@^1.2.0`, `qweb add path:">=1.8.0 <2.0.0"`), `--version=^x.y.z`, multi-package add, and automatic in-place version updates when re-adding an existing package with an explicit constraint.
+- Added `qweb remove <pkg> [pkg2 ...]` / `quds web remove` (aliases: `rm`, `uninstall`) with `--keep-plugin`, `--dir`, and `--no-pub`, cleanly removing entries from `pubspec.yaml`, deleting generated plugin files and stale `.quds_web/runner.dart`, and refreshing `dart pub get`.
+- Added `@` version shorthand normalization (`quds add http@^1.2.0`) on top-level `quds add`.
+
 ## 0.1.0-alpha.5
 
 Quds Web developer experience, `.qhtml` hybrid editor & PHP-style code blocks, `qweb` CLI shortcut, Windows server fixes, and self-updating CLI:

@@ -158,5 +158,117 @@ onGet(req: Object, res: Object):
         if (regDir.existsSync()) regDir.deleteSync(recursive: true);
       }
     });
+
+    test(
+        'qweb serve auto-restarts same project on same port, falls back to free port for conflicts, and exits 1 (not 255) on explicit occupied port',
+        () async {
+      final regDir =
+          Directory.systemTemp.createTempSync('quds_port_conflict_reg_');
+      final projA =
+          Directory.systemTemp.createTempSync('quds_port_conflict_a_');
+      final projB =
+          Directory.systemTemp.createTempSync('quds_port_conflict_b_');
+      final registry = QudsWebServerRegistry(registryDir: regDir.path);
+      final basePort = await QudsWebServerRegistry.findFreePort(
+        '127.0.0.1',
+        18700,
+        maxAttempts: 200,
+      );
+      expect(basePort, isNotNull);
+      final targetPort = basePort!;
+
+      File('${projA.path}/quds_web.yaml').writeAsStringSync('''
+host: 127.0.0.1
+port: $targetPort
+''');
+      File('${projA.path}/app/index.quds')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('''
+onGet(req: Object, res: Object):
+    return map:
+        "app": "A"
+''');
+
+      File('${projB.path}/quds_web.yaml').writeAsStringSync('''
+host: 127.0.0.1
+port: $targetPort
+''');
+      File('${projB.path}/app/index.quds')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('''
+onGet(req: Object, res: Object):
+    return map:
+        "app": "B"
+''');
+
+      Future<ProcessResult> runQweb(List<String> args) {
+        return Process.run(
+          Platform.resolvedExecutable,
+          ['bin/qweb.dart', ...args],
+          environment: {
+            ...Platform.environment,
+            'QUDS_WEB_REGISTRY_DIR': regDir.path,
+          },
+          stdoutEncoding: utf8,
+          stderrEncoding: utf8,
+        );
+      }
+
+      try {
+        // 1. Start project A on targetPort
+        final firstStart = await runQweb(['serve', projA.path]);
+        expect(
+          firstStart.exitCode,
+          0,
+          reason: '${firstStart.stdout}\n${firstStart.stderr}',
+        );
+        final firstLive = await registry.findLiveServerByPort(targetPort);
+        expect(firstLive, isNotNull);
+        final firstPid = firstLive!.record.pid;
+
+        // 2. Running `qweb serve` again on project A cleanly restarts it on the same port!
+        final restartRes = await runQweb(['serve', projA.path]);
+        expect(
+          restartRes.exitCode,
+          0,
+          reason: '${restartRes.stdout}\n${restartRes.stderr}',
+        );
+        expect(
+          '${restartRes.stdout}',
+          contains('Restarting existing Quds Web server'),
+        );
+        final restartedLive = await registry.findLiveServerByPort(targetPort);
+        expect(restartedLive, isNotNull);
+        expect(restartedLive!.record.pid, isNot(equals(firstPid)));
+
+        // 3. Explicit `--port targetPort` on DIFFERENT project B fails cleanly with exitCode 1 (never 255!)
+        final explicitConflict = await runQweb([
+          'serve',
+          projB.path,
+          '--port',
+          '$targetPort',
+        ]);
+        expect(explicitConflict.exitCode, 1);
+        expect('${explicitConflict.stderr}', contains('already in use'));
+        expect('${explicitConflict.stderr}',
+            isNot(contains('Unhandled exception')));
+
+        // 4. Implicit default port on DIFFERENT project B automatically picks a free port!
+        final fallbackRes = await runQweb(['serve', projB.path]);
+        expect(
+          fallbackRes.exitCode,
+          0,
+          reason: '${fallbackRes.stdout}\n${fallbackRes.stderr}',
+        );
+        expect('${fallbackRes.stdout}', contains('using free port'));
+        final allLive = await registry.listLiveServers();
+        expect(allLive, hasLength(2));
+      } finally {
+        await registry.stopAll();
+        if (regDir.existsSync()) regDir.deleteSync(recursive: true);
+        if (projA.existsSync()) projA.deleteSync(recursive: true);
+        if (projB.existsSync()) projB.deleteSync(recursive: true);
+      }
+    }, timeout: const Timeout(Duration(seconds: 90)));
   });
 }

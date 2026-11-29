@@ -474,7 +474,7 @@ onGet(req: Object, res: Object):
         .replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_');
     final qudsDep = qudsSdkPath != null
         ? '  quds:\n    path: $qudsSdkPath'
-        : '  quds: ^0.1.0-alpha.6';
+        : '  quds: ^0.1.0-alpha.7';
     pubspecFile.writeAsStringSync('''
 name: $projName
 description: Quds Web application with external pub plugins.

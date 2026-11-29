@@ -547,6 +547,79 @@ class QudsWebServerRegistry {
     unregister(pid: rec.pid, port: rec.port);
   }
 
+  /// Normalizes a filesystem path for reliable cross-platform comparisons
+  /// (case-insensitive on Windows, forward slashes, no trailing slash).
+  static String normalizePath(String p) {
+    var n = p.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+    if (Platform.isWindows) n = n.toLowerCase();
+    return n;
+  }
+
+  /// Checks whether [host]:[port] can currently be bound by a TCP server.
+  static Future<bool> isPortAvailable(String host, int port) async {
+    try {
+      final s = await ServerSocket.bind(host, port);
+      await s.close();
+      return true;
+    } on SocketException {
+      return false;
+    }
+  }
+
+  /// Probes `[startPort .. startPort + maxAttempts - 1]` on [host] and returns
+  /// the first bindable TCP port, or `null` if none is available.
+  static Future<int?> findFreePort(
+    String host,
+    int startPort, {
+    int maxAttempts = 50,
+  }) async {
+    for (var offset = 0; offset < maxAttempts; offset++) {
+      final candidate = startPort + offset;
+      if (candidate <= 0 || candidate > 65535) break;
+      if (await isPortAvailable(host, candidate)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  /// Polls until [host]:[port] becomes bindable (e.g. after stopping an older
+  /// process on Windows) or [timeout] elapses.
+  static Future<bool> waitForPortRelease(
+    String host,
+    int port, {
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      if (await isPortAvailable(host, port)) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return isPortAvailable(host, port);
+  }
+
+  /// Finds the live server currently listening on [port], if any.
+  Future<QudsLiveServerStatus?> findLiveServerByPort(int port) async {
+    for (final s in await listLiveServers()) {
+      if (s.record.port == port) return s;
+    }
+    return null;
+  }
+
+  /// Finds all live servers serving [projectDir].
+  Future<List<QudsLiveServerStatus>> findLiveServersByRoot(
+    String projectDir,
+  ) async {
+    final normTarget = normalizePath(Directory(projectDir).absolute.path);
+    final matches = <QudsLiveServerStatus>[];
+    for (final s in await listLiveServers()) {
+      if (normalizePath(s.record.rootDir) == normTarget) {
+        matches.add(s);
+      }
+    }
+    return matches;
+  }
+
   /// Spawns an independent detached OS worker process for [projectDir] and
   /// waits until it registers and responds over its IPC control channel.
   Future<QudsLiveServerStatus> spawnDetachedServer({
@@ -690,12 +763,6 @@ class QudsWebServerRegistry {
       },
       mode: ProcessStartMode.detached,
     );
-
-    String normalizePath(String p) {
-      var n = p.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
-      if (Platform.isWindows) n = n.toLowerCase();
-      return n;
-    }
 
     final normProject = normalizePath(absProject);
     final normLogPath = normalizePath(logPath);

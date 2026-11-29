@@ -2,6 +2,14 @@
 
 All notable changes to the Quds compiler, SDK, and CLI are documented here.
 
+## 0.1.0-alpha.7
+
+Quds Web port-conflict handling, automatic same-project restart, and clean Windows CLI error exits:
+- Running `qweb serve` / `quds web serve` on a project already running on the target port now gracefully stops the previous instance, waits for socket release, and starts a fresh process instead of failing with `SocketException (errno = 10048)`.
+- When the default port is occupied by another Quds Web project or an external OS process (and `--port` was not explicitly pinned), `qweb serve` automatically selects the next free port and reports it clearly.
+- When an explicitly requested `--port` is occupied or server startup fails, `qweb serve` now reports a concise diagnostic and exits with code `1` (never unhandled exit code `255`), preventing Windows `pub` `.bat` wrappers from re-executing the command twice.
+- Added `qweb restart` / `quds web restart` subcommand alias and `QudsWebServerRegistry` helpers (`isPortAvailable`, `findFreePort`, `waitForPortRelease`, `findLiveServerByPort`, `findLiveServersByRoot`).
+
 ## 0.1.0-alpha.6
 
 Next-generation Quds Web full-stack features (opt-out partial updates, nested layouts & middleware, real-time SSE/WebSockets/streaming, database/auth scaffolding, `.qhtml` LSP intelligence) and package version/removal management:

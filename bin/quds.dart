@@ -322,7 +322,7 @@ String? _helpText(String? topic) {
         '    --check checks for a newer release without installing.\n'
         '    --no-editors skips refreshing VS Code / JetBrains / Claude extensions.\n'
         '    --pre includes prerelease versions even when on a stable release.\n',
-    'web': 'quds web <serve|ps|list|stop|logs|bump-cache|add|remove|craft> [options]\n'
+    'web': 'quds web <serve|restart|ps|list|stop|logs|bump-cache|add|remove|craft> [options]\n'
         '    Manage Quds Web servers, plugins, and framework generators (shorthand: `qweb <subcommand>`).\n'
         '    Top-level aliases `quds serve`, `quds ps`, `quds stop`, and `quds craft` remain available.\n',
     'info': 'quds info [arguments]\n'
@@ -4642,33 +4642,180 @@ Future<void> _webServe(List<String> args) async {
 
   final registry = QudsWebServerRegistry();
 
+  // Pre-flight port & existing-server check (outside detached worker child)
+  if (!isWorker) {
+    final explicitPort = port != null;
+    final fs = DirectoryWebFileSource(dir.path);
+    final yamlEntry =
+        fs.readFile('quds_web.yaml') ?? fs.readFile('quds_web.yml');
+    final dotEnvEntry = fs.readFile('.env');
+    final dotEnvLocalEntry = fs.readFile('.env.local');
+    final envStore = QudsEnvStore(
+      dotEnv: dotEnvEntry != null
+          ? QudsEnvLoader.parse(dotEnvEntry.text, baseEnv: Platform.environment)
+          : const {},
+      dotEnvLocal: dotEnvLocalEntry != null
+          ? QudsEnvLoader.parse(dotEnvLocalEntry.text,
+              baseEnv: Platform.environment)
+          : const {},
+      systemEnv: Platform.environment,
+    );
+    final resolvedCfg = QudsWebConfig.resolve(
+      yamlSource: yamlEntry?.text,
+      env: envStore,
+      hostOverride: host,
+      portOverride: port,
+    );
+    final effectiveHost = resolvedCfg.host;
+    final effectivePort = resolvedCfg.port;
+
+    void setResolvedPort(int nextPort) {
+      port = nextPort;
+      // Update forwardedArgs so foreground plugin-runner uses the chosen port too.
+      final updated = <String>[];
+      var replaced = false;
+      for (var i = 0; i < forwardedArgs.length; i++) {
+        if (forwardedArgs[i] == '--port' && i + 1 < forwardedArgs.length) {
+          updated.addAll(['--port', '$nextPort']);
+          i++;
+          replaced = true;
+        } else {
+          updated.add(forwardedArgs[i]);
+        }
+      }
+      if (!replaced) {
+        updated.addAll(['--port', '$nextPort']);
+      }
+      forwardedArgs
+        ..clear()
+        ..addAll(updated);
+    }
+
+    if (effectivePort > 0) {
+      final normDir = QudsWebServerRegistry.normalizePath(dir.path);
+      final existingOnPort = await registry.findLiveServerByPort(effectivePort);
+      if (existingOnPort != null) {
+        final sameProject = QudsWebServerRegistry.normalizePath(
+              existingOnPort.record.rootDir,
+            ) ==
+            normDir;
+        if (sameProject) {
+          stdout.writeln(
+            'Restarting existing Quds Web server for this project '
+            '(PID ${existingOnPort.record.pid} on port $effectivePort)...',
+          );
+          await registry.stopByPid(existingOnPort.record.pid);
+          await QudsWebServerRegistry.waitForPortRelease(
+            effectiveHost,
+            effectivePort,
+          );
+        } else if (!explicitPort) {
+          final freePort = await QudsWebServerRegistry.findFreePort(
+            effectiveHost,
+            effectivePort + 1,
+          );
+          if (freePort == null) {
+            stderr.writeln(
+              'Port $effectivePort is in use by another Quds Web server '
+              '(PID ${existingOnPort.record.pid}, ${existingOnPort.record.rootDir}), '
+              'and no free fallback port was found.',
+            );
+            stderr.writeln(
+              'Stop it with: qweb stop --port $effectivePort  |  or specify a port: qweb serve --port <port>',
+            );
+            exitCode = 1;
+            return;
+          }
+          stdout.writeln(
+            'Port $effectivePort is in use by another Quds Web project '
+            '(PID ${existingOnPort.record.pid}) — using free port $freePort instead.',
+          );
+          setResolvedPort(freePort);
+        } else {
+          stderr.writeln(
+            'Port $effectivePort is already in use by Quds Web server '
+            'PID ${existingOnPort.record.pid} (${existingOnPort.record.rootDir}).',
+          );
+          stderr.writeln('  Stop it:        qweb stop --port $effectivePort');
+          stderr.writeln(
+              '  Use other port: qweb serve --port ${effectivePort + 1}');
+          exitCode = 1;
+          return;
+        }
+      }
+
+      final targetPort = port ?? effectivePort;
+      if (targetPort > 0 &&
+          !await QudsWebServerRegistry.isPortAvailable(
+            effectiveHost,
+            targetPort,
+          )) {
+        if (!explicitPort) {
+          final freePort = await QudsWebServerRegistry.findFreePort(
+            effectiveHost,
+            targetPort + 1,
+          );
+          if (freePort == null) {
+            stderr.writeln(
+              'Port $targetPort is already in use on $effectiveHost, '
+              'and no free fallback port was found.',
+            );
+            stderr
+                .writeln('Choose another port with: qweb serve --port <port>');
+            exitCode = 1;
+            return;
+          }
+          stdout.writeln(
+            'Port $targetPort is already in use on $effectiveHost — using free port $freePort instead.',
+          );
+          setResolvedPort(freePort);
+        } else {
+          stderr.writeln(
+            'Port $targetPort is already in use on $effectiveHost.',
+          );
+          stderr.writeln(
+              'Choose another port with: qweb serve --port ${targetPort + 1}');
+          exitCode = 1;
+          return;
+        }
+      }
+    }
+  }
+
   // Default mode: spawn an independent background OS process with live IPC!
   if (!foreground && !isWorker) {
     final cliScript = Platform.script.toFilePath();
-    final status = await registry.spawnDetachedServer(
-      projectDir: dir.path,
-      qudsCliEntrypoint: cliScript,
-      dartExecutable: _dartExecutable(),
-      mode: mode,
-      host: host,
-      port: port,
-      cacheVersion: cacheVersion,
-      cors: cors,
-      production: prod,
-      sandbox: sandbox,
-      workers: workers,
-      gzip: gzip,
-      securityHeaders: securityHeaders,
-      rateLimitPerMinute: rateLimit,
-      maxBodyMb: maxBodyMb,
-      requestTimeoutMs: timeoutMs,
-      trustProxy: trustProxy,
-      tlsCertPath: tlsCert,
-      tlsKeyPath: tlsKey,
-      maxConcurrentRequests: maxConcurrent,
-      maxMemoryMb: maxMemoryMb,
-      reactivity: reactivity,
-    );
+    final QudsLiveServerStatus status;
+    try {
+      status = await registry.spawnDetachedServer(
+        projectDir: dir.path,
+        qudsCliEntrypoint: cliScript,
+        dartExecutable: _dartExecutable(),
+        mode: mode,
+        host: host,
+        port: port,
+        cacheVersion: cacheVersion,
+        cors: cors,
+        production: prod,
+        sandbox: sandbox,
+        workers: workers,
+        gzip: gzip,
+        securityHeaders: securityHeaders,
+        rateLimitPerMinute: rateLimit,
+        maxBodyMb: maxBodyMb,
+        requestTimeoutMs: timeoutMs,
+        trustProxy: trustProxy,
+        tlsCertPath: tlsCert,
+        tlsKeyPath: tlsKey,
+        maxConcurrentRequests: maxConcurrent,
+        maxMemoryMb: maxMemoryMb,
+        reactivity: reactivity,
+      );
+    } on Object catch (error) {
+      stderr.writeln('Failed to start Quds Web server: $error');
+      exitCode = 1;
+      return;
+    }
     final rec = status.record;
     final memLimitStr = status.maxMemoryMb > 0
         ? '${status.rssMb.toStringAsFixed(1)} / ${status.maxMemoryMb} MB'
@@ -4921,6 +5068,7 @@ Future<void> _webCommand(List<String> args) async {
   void printWebUsage(IOSink sink) {
     sink.writeln('Usage (shorthand: `qweb <subcommand>`):');
     sink.writeln('  quds web serve [dir] [options]');
+    sink.writeln('  quds web restart [dir] [options]');
     sink.writeln('  quds web ps | list');
     sink.writeln('  quds web stop --port <port> | --pid <pid> | --all');
     sink.writeln('  quds web logs <pid-or-port>');
@@ -4937,7 +5085,7 @@ Future<void> _webCommand(List<String> args) async {
     return;
   }
   final sub = args.first;
-  if (sub == 'serve') {
+  if (sub == 'serve' || sub == 'restart') {
     await _webServe(args.skip(1).toList());
     return;
   }

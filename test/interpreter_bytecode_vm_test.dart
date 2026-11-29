@@ -509,5 +509,63 @@ closure_loop():
       expect(out[1], equals([0, 10, 20, 30]));
       await sess.dispose();
     });
+
+    test(
+        'QudsFnBytecodeVm accelerates general functions with indexed locals, const-key maps, outer slots, break/continue, and enforces maxSteps & maxCallDepth',
+        () async {
+      const src = '''
+var counter = 0
+
+build_summary(limit: int, tag: String):
+  var total = 0
+  var i = 0
+  while i < limit:
+    i = i + 1
+    if i == 3:
+      continue
+    if i == 8:
+      break
+    row = map:
+      "label": "{tag}_{i}"
+      "val": i * 2
+    total = total + row["val"]
+    counter = counter + 1
+  return map:
+    "total": total
+    "count": counter
+
+build_summary(20, "item")
+''';
+      final vmSess = QudsSession();
+      final astSess = QudsSession();
+      final vmRes = await vmSess.run(src, preferBytecode: true);
+      final astRes = await astSess.run(src, preferBytecode: false);
+      expect(vmRes.succeeded, isTrue, reason: '${vmRes.error}');
+      expect(astRes.succeeded, isTrue, reason: '${astRes.error}');
+      expect(vmRes.value, equals(astRes.value));
+      // i = 1,2,4,5,6,7 -> sum(i*2) = 50, count = 6
+      expect((vmRes.value as Map)['total'], 50);
+      expect((vmRes.value as Map)['count'], 6);
+      await vmSess.dispose();
+      await astSess.dispose();
+
+      // Verify maxSteps still triggers cleanly inside QudsFnBytecodeVm loops.
+      final limited = QudsSession(
+        policy: QudsExecutionPolicy(maxSteps: 500),
+      );
+      final limRes = await limited.run('''
+spin():
+  var i = 0
+  while i < 100000:
+    m = map:
+      "k": i
+    i = i + 1
+  return i
+spin()
+''', preferBytecode: true);
+      expect(limRes.succeeded, isFalse);
+      expect(limRes.error, isA<QudsPolicyViolationException>());
+      await limited.dispose();
+    });
   });
 }

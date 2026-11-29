@@ -16,6 +16,7 @@ import 'bytecode_vm.dart';
 import 'dart_stdlib_bridge.dart';
 import 'environment.dart';
 import 'exceptions.dart';
+import 'fn_bytecode_vm.dart';
 import 'profiler.dart';
 import 'values.dart';
 
@@ -100,6 +101,11 @@ class QudsEvaluator {
   int _callDepth = 0;
   bool _stopped = false;
   Stopwatch? _stopwatch;
+  SourceSpan _activeNativeSpan = const SourceSpan(1, 1, 1);
+  late final void Function(Object output) _emitOutputBound =
+      (out) => onOutput(out, _activeNativeSpan);
+  late final void Function(String line) _emitPrintBound =
+      (line) => onPrint(line, _activeNativeSpan);
   final List<QudsStackFrame> _callStack = [];
   final List<Object?> _thrownStack = [];
   final Map<String, Map<String, QudsUserFunction>> _extensions = {};
@@ -6309,31 +6315,7 @@ class QudsEvaluator {
       );
     }
     if (callee is QudsNativeFunction && callee.isSync) {
-      if (callee.requiredCapability != null) {
-        checkCapabilitySync?.call(
-            callee.name, callee.requiredCapability!, span);
-      }
-      final ctx = QudsCallContext(
-        span: span,
-        functionName: callee.name,
-        emitOutput: (out) => onOutput(out, span),
-        emitPrint: (line) => onPrint(line, span),
-        invokeCallable: invokeCallable,
-        interactiveInputs: interactiveInputs,
-      );
-      _callDepth++;
-      try {
-        final result = callee.callback(positional, named, ctx);
-        return result is Future ? result : result;
-      } on QudsRuntimeException {
-        rethrow;
-      } on QudsThrownValue {
-        rethrow;
-      } catch (err) {
-        throw QudsThrownValue(err, span, stackFrames);
-      } finally {
-        _callDepth--;
-      }
+      return vmInvokeSyncNative(callee, positional, span, named: named);
     }
     if (callee is QudsUserFunction &&
         !callee.isAsync &&
@@ -6354,12 +6336,89 @@ class QudsEvaluator {
     return invokeCallable(callee, positional, named, span);
   }
 
+  /// Executes a synchronous [QudsNativeFunction] with zero closure allocation.
+  FutureOr<Object?> vmInvokeSyncNative(
+    QudsNativeFunction callee,
+    List<Object?> positional,
+    SourceSpan span, {
+    Map<String, Object?> named = const <String, Object?>{},
+  }) {
+    if (_callDepth >= maxCallDepth) {
+      throw QudsPolicyViolationException(
+        QudsPolicyViolationKind.callDepth,
+        'Maximum call depth ($maxCallDepth) exceeded.',
+        span,
+        stackFrames: stackFrames,
+      );
+    }
+    if (callee.requiredCapability != null) {
+      checkCapabilitySync?.call(callee.name, callee.requiredCapability!, span);
+    }
+    final prevSpan = _activeNativeSpan;
+    _activeNativeSpan = span;
+    final ctx = QudsCallContext(
+      span: span,
+      functionName: callee.name,
+      emitOutput: _emitOutputBound,
+      emitPrint: _emitPrintBound,
+      invokeCallable: invokeCallable,
+      interactiveInputs: interactiveInputs,
+    );
+    _callDepth++;
+    try {
+      return callee.callback(positional, named, ctx);
+    } on QudsRuntimeException {
+      rethrow;
+    } on QudsThrownValue {
+      rethrow;
+    } catch (err) {
+      throw QudsThrownValue(err, span, stackFrames);
+    } finally {
+      _callDepth--;
+      _activeNativeSpan = prevSpan;
+    }
+  }
+
   FutureOr<Object?> _invokeUserFunctionFast(
     QudsUserFunction fn,
     List<Object?> positional,
     Map<String, Object?> named,
     SourceSpan span,
   ) {
+    // General-purpose Indexed-Local Register Bytecode fast path!
+    if (enableTier1Loops &&
+        allowMutation &&
+        onBeforeStatement == null &&
+        onBeforeCall == null &&
+        profiler == null &&
+        maxLoopIterations == null &&
+        named.isEmpty &&
+        fn.receiver == null &&
+        fn.body != null &&
+        positional.length == fn.parameters.length) {
+      final compiled = QudsFnBytecodeCompiler.getOrCompile(fn);
+      if (compiled != null) {
+        _callDepth++;
+        try {
+          final res = QudsFnBytecodeVm.execute(
+            compiled,
+            fn,
+            positional,
+            this,
+            span,
+          );
+          if (res is Future<Object?>) {
+            return res.whenComplete(() => _callDepth--);
+          }
+          _callDepth--;
+          return res;
+        } catch (_) {
+          _callDepth--;
+          rethrow;
+        }
+      }
+    }
+
     final callEnv = fn.closure.child(isFunctionBoundary: true);
     if (fn.receiver != null) {
       callEnv.define('this', fn.receiver);
@@ -6571,6 +6630,67 @@ class QudsEvaluator {
 
   /// Advances step counter and yields cooperatively when required.
   Future<void>? vmTick(SourceSpan span) => _tick(span);
+
+  /// Batched back-edge step accounting for [QudsFnBytecodeVm], preserving
+  /// stop, maxSteps, timeout, and cooperative yield guarantees.
+  bool vmAddStepsNeedsYield(int delta, SourceSpan span) {
+    if (_stopped) {
+      throw QudsPolicyViolationException(
+        QudsPolicyViolationKind.stopped,
+        'Execution stopped by host controller.',
+        span,
+        stackFrames: stackFrames,
+      );
+    }
+    final prevBucket = yieldEveryNSteps > 0 ? (_steps ~/ yieldEveryNSteps) : 0;
+    _steps += delta;
+    if (maxSteps != null && _steps > maxSteps!) {
+      throw QudsPolicyViolationException(
+        QudsPolicyViolationKind.stepLimit,
+        'Execution exceeded maximum step limit ($maxSteps steps).',
+        span,
+        stackFrames: stackFrames,
+      );
+    }
+    if (timeout != null &&
+        _stopwatch != null &&
+        _stopwatch!.elapsed > timeout!) {
+      throw QudsPolicyViolationException(
+        QudsPolicyViolationKind.timeout,
+        'Execution timed out after ${timeout!.inMilliseconds}ms.',
+        span,
+        stackFrames: stackFrames,
+      );
+    }
+    return yieldEveryNSteps > 0 && (_steps ~/ yieldEveryNSteps) > prevBucket;
+  }
+
+  /// Synchronously assigns `container[idx] = val` with policy checks.
+  void vmAssignIndexSync(
+    Object? container,
+    Object? idx,
+    Object? val,
+    SourceSpan span,
+  ) =>
+      _assignIndexSync(container, idx, val, span);
+
+  /// Evaluates `is`, `is!`, or `as` type test synchronously.
+  Object? vmApplyTypeTest(
+    Object? v,
+    String operator,
+    String type,
+    SourceSpan span,
+  ) =>
+      _applyTypeTestSync(v, operator, type, span);
+
+  /// Evaluates `to` / `to?` conversion.
+  FutureOr<Object?> vmApplyConversion(
+    Object? v,
+    String type,
+    bool safe,
+    SourceSpan span,
+  ) =>
+      _applyConversion(v, type, safe, span);
 
   /// Enforces collection size policy.
   void vmCheckCollectionSize(int size, SourceSpan span) =>

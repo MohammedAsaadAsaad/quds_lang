@@ -49,6 +49,7 @@ Future<void> main(List<String> rawArguments) async {
     'benchmark',
     'doctor',
     'install',
+    'update',
     'lsp',
     'debug',
   };
@@ -76,20 +77,25 @@ Future<void> main(List<String> rawArguments) async {
       } else {
         _build(arguments);
       }
+      await _maybeNotifyCachedUpdate();
     case 'compile':
       await _compile(arguments);
     case 'run':
       await _run(arguments);
+      await _maybeNotifyCachedUpdate();
     case 'analyze':
       await _analyze(arguments);
+      await _maybeNotifyCachedUpdate();
     case 'test':
       await _test(arguments);
+      await _maybeNotifyCachedUpdate();
     case 'format':
       _format(arguments);
     case 'fix':
       _fix(arguments);
     case 'create':
       await _create(arguments);
+      await _maybeNotifyCachedUpdate();
     case 'doc-preview':
       await _docPreviewService();
     case 'flutter':
@@ -124,6 +130,8 @@ Future<void> main(List<String> rawArguments) async {
       await _doctor(arguments);
     case 'install':
       await _install(arguments);
+    case 'update':
+      await _update(arguments);
     case 'lsp':
       final session = LspSession()..background = true;
       _serve(session);
@@ -168,6 +176,9 @@ Future<void> _version(List<String> arguments) async {
   stdout.writeln(version.isEmpty
       ? 'Quds CLI (Dart $dartVersion)'
       : 'Quds CLI $version (Dart $dartVersion)');
+  if (version.isNotEmpty) {
+    await _maybeNotifyUpdate(version, allowNetwork: true);
+  }
 }
 
 Future<void> _dartCommand(List<String> arguments) async {
@@ -306,6 +317,11 @@ String? _helpText(String? topic) {
     'install': 'quds install [--no-update]\n'
         '    Update a Git checkout (or use the active pub.dev install), activate Quds, and install VS Code / editor support.\n'
         '    --no-update skips the repository update and installs the current files.\n',
+    'update': 'quds update [--check] [--no-editors] [--pre]\n'
+        '    Check pub.dev (or a Git checkout) and upgrade Quds CLI and editor extensions to the latest version.\n'
+        '    --check checks for a newer release without installing.\n'
+        '    --no-editors skips refreshing VS Code / JetBrains / Claude extensions.\n'
+        '    --pre includes prerelease versions even when on a stable release.\n',
     'info': 'quds info [arguments]\n'
         '    Show Quds and Dart diagnostic tooling information.\n',
     'lsp': 'quds lsp\n'
@@ -372,6 +388,7 @@ String? _helpText(String? topic) {
       [
         'doctor',
         'install',
+        'update',
         'info',
         'lsp',
         'debug',
@@ -538,6 +555,18 @@ Future<void> _doctor(List<String> arguments) async {
       ? '[note] Flutter was not found. Flutter apps need Flutter.'
       : await ui.spin('Checking Flutter SDK', () => _flutterLine(flutter)));
   lines.addAll(ui.phase('Checking installed editors', editorReport));
+  if (version.isNotEmpty) {
+    final update = await checkForQudsUpdate(
+      currentVersion: version,
+      useCache: true,
+      allowNetwork: true,
+    );
+    if (update != null && update.hasUpdate) {
+      lines.add(
+        '[note] Update available: ${update.currentVersion} -> ${update.latestVersion}. Run `quds update` to upgrade.',
+      );
+    }
+  }
   for (final line in lines) {
     stdout.writeln(ui.formatStatusLine(line));
   }
@@ -703,6 +732,100 @@ Future<void> _install(List<String> arguments) async {
     extensionFiles: _extensionFiles,
     vsixBytes: () => _vsixBytes(source, package),
   );
+  if (exitCode == 0 && !arguments.contains('--no-update')) {
+    final version = _pubspecVersion(root);
+    if (version.isNotEmpty) {
+      await _maybeNotifyUpdate(version, allowNetwork: true);
+    }
+  }
+}
+
+Future<void> _update(List<String> arguments) async {
+  var checkOnly = false;
+  var refreshEditors = true;
+  var includePrerelease = false;
+  for (final arg in arguments.skip(1)) {
+    switch (arg) {
+      case '--check':
+        checkOnly = true;
+      case '--no-editors':
+        refreshEditors = false;
+      case '--pre':
+      case '--prerelease':
+        includePrerelease = true;
+      default:
+        stderr.writeln('Usage: quds update [--check] [--no-editors] [--pre]');
+        exitCode = 64;
+        return;
+    }
+  }
+  final root = await _compilerRoot();
+  if (root == null) {
+    stderr.writeln('The quds package root was not found.');
+    exitCode = 1;
+    return;
+  }
+  final currentVersion = _pubspecVersion(root);
+  if (isHostedPubCachePackage(root) || checkOnly) {
+    exitCode = await updateHostedQudsPackage(
+      currentVersion: currentVersion.isEmpty ? '0.0.0' : currentVersion,
+      dartExecutable: _dartExecutable(),
+      checkOnly: checkOnly,
+      includePrerelease: includePrerelease,
+      refreshEditors: refreshEditors,
+    );
+    return;
+  }
+  if (!await updateCompilerCheckout(root, report: stderr.writeln)) {
+    exitCode = 1;
+    return;
+  }
+  final dart = _dartExecutable();
+  if (!refreshEditors) {
+    exitCode = activateCommand(root) ? 0 : 1;
+    return;
+  }
+  final ui = CliUi.current;
+  final child = await Process.start(
+    dart,
+    [
+      'run',
+      'bin/quds.dart',
+      'install',
+      '--no-update',
+      if (ui.verbose) '--verbose',
+      if (ui.quiet) '--quiet',
+    ],
+    workingDirectory: root.path,
+    mode: ProcessStartMode.inheritStdio,
+  );
+  exitCode = await child.exitCode;
+}
+
+Future<void> _maybeNotifyUpdate(
+  String currentVersion, {
+  required bool allowNetwork,
+}) async {
+  final ui = CliUi.current;
+  if (ui.quiet) return;
+  final info = await checkForQudsUpdate(
+    currentVersion: currentVersion,
+    useCache: true,
+    allowNetwork: allowNetwork,
+  );
+  if (info != null && info.hasUpdate) {
+    printUpdateBanner(info, ui: ui);
+  }
+}
+
+Future<void> _maybeNotifyCachedUpdate() async {
+  final ui = CliUi.current;
+  if (ui.quiet || !ui.interactive) return;
+  final root = await _compilerRoot();
+  if (root == null) return;
+  final version = _pubspecVersion(root);
+  if (version.isEmpty) return;
+  await _maybeNotifyUpdate(version, allowNetwork: false);
 }
 
 const _extensionFiles = [

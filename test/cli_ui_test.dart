@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:quds/src/cli_ui.dart';
@@ -64,6 +65,8 @@ void main() {
         ['run', '${Directory.current.path}/bin/quds.dart', ...args],
         workingDirectory: workingDirectory,
         environment: env,
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
       );
     }
 

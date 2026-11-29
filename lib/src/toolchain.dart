@@ -25,33 +25,63 @@ Future<int> installToolchain({
   final ui = CliUi.current;
   final totalWatch = Stopwatch()..start();
   final hosted = isHostedPubCachePackage(packageRoot);
-  ui.step(1, 4,
-      hosted ? 'Verifying pub.dev quds command' : 'Activating quds command');
-  final activated = ui.phase(
-    hosted ? 'Verifying pub.dev quds command' : 'Activating quds command',
-    () =>
-        hosted ? _confirmHostedActivation(home) : activateCommand(packageRoot),
+
+  final activation = ui.phase(
+    hosted
+        ? '[1/4] Verifying pub.dev quds command'
+        : '[1/4] Activating quds command',
+    () => hosted
+        ? _confirmHostedActivationResult(home)
+        : _activateCommandResult(packageRoot),
   );
-  ui.step(2, 4, 'Updating PATH');
-  ui.phase('Updating user PATH', () => rememberPath(home, pubBin(home)));
-  ui.step(3, 4, 'Installing VS Code / editor extensions');
+  _printStatus(ui, activation.message, isError: false);
+  if (activation.error != null) {
+    ui.clearProgress();
+    stderr.writeln(activation.error);
+  }
+
+  final bin = pubBin(home);
+  final pathAdded = ui.phase(
+    '[2/4] Updating user PATH',
+    () => rememberPath(home, bin, silent: true),
+  );
+  _printStatus(
+    ui,
+    pathAdded
+        ? '[ok] Added $bin to the user PATH.'
+        : '[ok] PATH already includes $bin.',
+  );
+
   final failed = await _installEditors(
     home: home,
     source: extensionSource,
     extensionId: extensionId,
     extensionFiles: extensionFiles,
     vsixBytes: vsixBytes,
+    ui: ui,
   );
-  ui.step(4, 4, 'Configuring JetBrains & Claude Code support');
-  final bundle = _shareEditor(home, extensionSource, extensionFiles);
-  _installJetBrains(home, bundle);
-  await _installClaude(home, packageRoot, extensionSource);
+
+  final bundle = ui.phase(
+    '[4/4] Configuring JetBrains & Claude Code support',
+    () => _shareEditor(home, extensionSource, extensionFiles),
+  );
+  _installJetBrains(home, bundle, ui: ui);
+  await _installClaude(home, packageRoot, extensionSource, ui: ui);
   ui.clearProgress();
   if (failed) return 1;
   stdout.writeln('Extension id: $extensionId');
   stdout.writeln('Reload each editor and open a .quds file.');
   ui.done('Quds toolchain installation complete', elapsed: totalWatch.elapsed);
-  return activated ? 0 : 1;
+  return activation.ok ? 0 : 1;
+}
+
+void _printStatus(CliUi ui, String message, {bool isError = false}) {
+  ui.clearProgress();
+  if (isError) {
+    stderr.writeln(message);
+  } else {
+    stdout.writeln(ui.formatStatusLine(message));
+  }
 }
 
 /// Returns `true` when [root] is a hosted package directory inside the active
@@ -71,31 +101,43 @@ bool isHostedPubCachePackage(Directory root) {
       lower.contains('/pub/cache/hosted/');
 }
 
-bool _confirmHostedActivation(String home) {
+({bool ok, String message, String? error}) _confirmHostedActivationResult(
+    String home) {
   final bin = pubBin(home);
   final executable = File(_join(bin, Platform.isWindows ? 'quds.bat' : 'quds'));
   if (executable.existsSync()) {
-    stdout.writeln('Using active quds command from pub.dev ($bin).');
-    return true;
+    return (
+      ok: true,
+      message: '[ok] Using active quds command from pub.dev ($bin).',
+      error: null,
+    );
   }
   final offlineOnly = Platform.environment['QUDS_INSTALL_OFFLINE'] == '1';
   if (offlineOnly) {
-    stdout.writeln(
-        '[note] The quds command was not found in the pub cache bin directory.');
-    return false;
+    return (
+      ok: false,
+      message:
+          '[note] The quds command was not found in the pub cache bin directory.',
+      error: null,
+    );
   }
   final result = Process.runSync(
     Platform.resolvedExecutable,
     ['pub', 'global', 'activate', 'quds'],
   );
   if (result.exitCode != 0) {
-    stdout.writeln('[note] The quds command was not added to the pub cache.');
     final message = '${result.stderr}'.trim();
-    if (message.isNotEmpty) stderr.writeln(message.split('\n').first);
-    return false;
+    return (
+      ok: false,
+      message: '[note] The quds command was not added to the pub cache.',
+      error: message.isEmpty ? null : message.split('\n').first,
+    );
   }
-  stdout.writeln('Activated the quds command from pub.dev.');
-  return true;
+  return (
+    ok: true,
+    message: '[ok] Activated the quds command from pub.dev.',
+    error: null,
+  );
 }
 
 /// Status lines for the editors this machine can host.
@@ -169,19 +211,32 @@ String? homeDirectory() {
 }
 
 bool activateCommand(Directory root) {
+  final result = _activateCommandResult(root);
+  stdout.writeln(CliUi.current.formatStatusLine(result.message));
+  if (result.error != null) stderr.writeln(result.error);
+  return result.ok;
+}
+
+({bool ok, String message, String? error}) _activateCommandResult(
+    Directory root) {
   final offlineOnly = Platform.environment['QUDS_INSTALL_OFFLINE'] == '1';
   var result = _activate(root, offline: true);
   if (result.exitCode != 0 && !offlineOnly) {
     result = _activate(root, offline: false);
   }
   if (result.exitCode != 0) {
-    stdout.writeln('[note] The quds command was not added to the pub cache.');
     final message = '${result.stderr}'.trim();
-    if (message.isNotEmpty) stderr.writeln(message.split('\n').first);
-    return false;
+    return (
+      ok: false,
+      message: '[note] The quds command was not added to the pub cache.',
+      error: message.isEmpty ? null : message.split('\n').first,
+    );
   }
-  stdout.writeln('Activated the quds command.');
-  return true;
+  return (
+    ok: true,
+    message: '[ok] Activated the quds command.',
+    error: null,
+  );
 }
 
 ProcessResult _activate(Directory root, {required bool offline}) {
@@ -203,45 +258,65 @@ ProcessResult _activate(Directory root, {required bool offline}) {
   ]);
 }
 
-void rememberPath(String home, String bin) {
+bool rememberPath(String home, String bin, {bool silent = false}) {
+  var changed = false;
   final export = 'export PATH="\$PATH:$bin"';
   final block = '# Quds language CLI\n$export\n';
   for (final name in ['.bashrc', '.profile', '.zshrc']) {
-    _ensureBlock(File(_join(home, name)), '# Quds language CLI', block);
+    if (_ensureBlock(File(_join(home, name)), '# Quds language CLI', block)) {
+      changed = true;
+    }
   }
   final fishDir = Directory(_join(home, '.config', 'fish'));
   if (fishDir.existsSync() || commandOnPath('fish') != null) {
-    _ensureBlock(
+    if (_ensureBlock(
       File(_join(fishDir.path, 'config.fish')),
       '# Quds language CLI',
       '# Quds language CLI\nfish_add_path --path $bin\n',
-    );
+    )) {
+      changed = true;
+    }
   }
-  if (Platform.isWindows) _rememberWindowsPath(bin);
-  stdout.writeln('Added $bin to the user PATH.');
+  if (Platform.isWindows) {
+    changed = _rememberWindowsPath(bin) || changed;
+  }
+  if (!silent) {
+    stdout.writeln(changed
+        ? 'Added $bin to the user PATH.'
+        : 'PATH already includes $bin.');
+  }
+  return changed;
 }
 
-void _rememberWindowsPath(String bin) {
+bool _rememberWindowsPath(String bin) {
   final script = '''
 \$bin = '${bin.replaceAll("'", "''")}'
 \$user = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (\$user -split ';' -notcontains \$bin) {
   if ([string]::IsNullOrEmpty(\$user)) { \$next = \$bin } else { \$next = "\$user;\$bin" }
   [Environment]::SetEnvironmentVariable('Path', \$next, 'User')
+  Write-Output 'ADDED'
+} else {
+  Write-Output 'EXISTS'
 }
 ''';
   try {
     final result =
         Process.runSync('powershell', ['-NoProfile', '-Command', script]);
-    if (result.exitCode == 0) return;
+    if (result.exitCode == 0) {
+      return '${result.stdout}'.contains('ADDED');
+    }
+    CliUi.current.clearProgress();
     stdout.writeln('Administrator permission is required to update PATH.');
-    Process.runSync('powershell', [
+    final elevated = Process.runSync('powershell', [
       '-NoProfile',
       '-Command',
       "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile','-Command','${script.replaceAll("'", "''")}'",
     ]);
+    return elevated.exitCode == 0;
   } on ProcessException {
     // PowerShell unavailable (e.g. restricted PATH in offline/CI test environments).
+    return false;
   }
 }
 
@@ -251,6 +326,7 @@ Future<bool> _installEditors({
   required String extensionId,
   required List<String> extensionFiles,
   required List<int> Function() vsixBytes,
+  required CliUi ui,
 }) async {
   final chosen = <({_Editor editor, String? cli})>[];
   for (final editor in _editors) {
@@ -268,22 +344,38 @@ Future<bool> _installEditors({
   try {
     for (final item in chosen) {
       if (item.cli != null && vsix != null) {
-        final result = _runEditor(
-            item.cli!, ['--install-extension', vsix.path, '--force']);
-        stdout.write(result.stdout);
-        stderr.write(result.stderr);
+        final result = await ui.spin(
+          '[3/4] Installing ${item.editor.label} extension',
+          () => _runEditorAsync(
+              item.cli!, ['--install-extension', vsix!.path, '--force']),
+        );
         final name = item.cli!.split(Platform.pathSeparator).last;
+        final rawOut = '${result.stdout}'.trim();
+        final rawErr = '${result.stderr}'.trim();
         if (result.exitCode == 0) {
-          stdout.writeln('Installed the Quds extension with $name.');
+          if (ui.verbose) {
+            if (rawOut.isNotEmpty) stdout.writeln(rawOut);
+            if (rawErr.isNotEmpty) stderr.writeln(rawErr);
+          }
+          _printStatus(ui, '[ok] Installed the Quds extension with $name.');
         } else {
-          stderr.writeln('$name could not install the extension.');
+          if (rawOut.isNotEmpty) stdout.writeln(rawOut);
+          if (rawErr.isNotEmpty) stderr.writeln(rawErr);
+          _printStatus(
+            ui,
+            '[missing] $name could not install the extension.',
+            isError: true,
+          );
           failed = true;
         }
       } else {
         final destination = Directory(
             _join(home, item.editor.folder, 'extensions', extensionId));
         _copyExtension(source, destination, extensionFiles);
-        stdout.writeln('Copied the Quds extension to ${destination.path}');
+        _printStatus(
+          ui,
+          '[ok] Copied the Quds extension for ${item.editor.label} (${destination.path}).',
+        );
       }
       if (item.editor.folder == '.antigravity-ide') {
         final legacy = Directory(_join(home, '.antigravity'));
@@ -291,7 +383,10 @@ Future<bool> _installEditors({
           final destination =
               Directory(_join(legacy.path, 'extensions', extensionId));
           _copyExtension(source, destination, extensionFiles);
-          stdout.writeln('Copied the Quds extension to ${destination.path}');
+          _printStatus(
+            ui,
+            '[ok] Copied the Quds extension to ${destination.path}',
+          );
         }
       }
     }
@@ -311,7 +406,7 @@ String _shareEditor(
   return destination.path;
 }
 
-void _installJetBrains(String home, String bundle) {
+void _installJetBrains(String home, String bundle, {required CliUi ui}) {
   final configs = _jetbrainsConfigs(home);
   if (configs.isEmpty) return;
   for (final ide in configs) {
@@ -325,10 +420,11 @@ void _installJetBrains(String home, String bundle) {
         xml,
         _textmateXml(
             xml.existsSync() ? xml.readAsStringSync() : null, payload));
-    stdout.writeln('Registered Quds highlighting in ${ide.label}.');
+    _printStatus(
+      ui,
+      '[ok] Registered Quds highlighting in ${ide.label} (restart IDE to apply).',
+    );
   }
-  stdout.writeln(
-      'Highlighting covers .quds files. Quit a JetBrains IDE that is already open, then start it again.');
 }
 
 String _bundlePayload(File xml, String bundle) {
@@ -390,7 +486,8 @@ String _textmateXml(String? existing, String payload) {
 }
 
 Future<void> _installClaude(
-    String home, Directory packageRoot, Directory extensionSource) async {
+    String home, Directory packageRoot, Directory extensionSource,
+    {required CliUi ui}) async {
   if (!_claudePresent(home)) return;
   final skillSource =
       File(_join(extensionSource.parent.path, 'claude', 'SKILL.md'));
@@ -441,35 +538,51 @@ Future<void> _installClaude(
           ],
         })}\n',
   );
-  stdout.writeln(
-      'Prepared Claude Code skill at ${home}${Platform.pathSeparator}.claude${Platform.pathSeparator}skills${Platform.pathSeparator}quds');
+  _printStatus(
+    ui,
+    '[ok] Prepared Claude Code skill (${home}${Platform.pathSeparator}.claude${Platform.pathSeparator}skills${Platform.pathSeparator}quds).',
+  );
   final claude = commandOnPath('claude');
   if (claude == null) return;
-  final added = await _runBounded(claude, [
-    'plugin',
-    'marketplace',
-    'add',
-    marketplace.path,
-  ]);
+  final added = await ui.spin(
+    '[4/4] Registering Claude Code plugin',
+    () => _runBounded(
+      claude,
+      ['plugin', 'marketplace', 'add', marketplace.path],
+      verbose: ui.verbose,
+    ),
+  );
   if (!added) {
-    stdout.writeln(
-        'Claude Code is installed. Add the Quds plugin with: claude plugin marketplace add ${marketplace.path}');
+    _printStatus(
+      ui,
+      '[note] Claude Code is installed. Add the Quds plugin with: claude plugin marketplace add ${marketplace.path}',
+    );
     return;
   }
-  final installed = await _runBounded(claude, [
-    'plugin',
-    'install',
-    'quds',
-    '--marketplace',
-    marketplace.path,
-    '--scope',
-    'user',
-  ]);
+  final installed = await ui.spin(
+    '[4/4] Installing Claude Code language server',
+    () => _runBounded(
+      claude,
+      [
+        'plugin',
+        'install',
+        'quds',
+        '--marketplace',
+        marketplace.path,
+        '--scope',
+        'user',
+      ],
+      verbose: ui.verbose,
+    ),
+  );
   if (installed) {
-    stdout.writeln('Installed the Quds language server for Claude Code.');
+    _printStatus(
+        ui, '[ok] Installed the Quds language server for Claude Code.');
   } else {
-    stdout.writeln(
-        'The Claude Code plugin files are in place. Finish with: claude plugin install quds --marketplace ${marketplace.path} --scope user');
+    _printStatus(
+      ui,
+      '[note] The Claude Code plugin files are in place. Finish with: claude plugin install quds --marketplace ${marketplace.path} --scope user',
+    );
   }
 }
 
@@ -478,7 +591,11 @@ bool _claudePresent(String home) {
   return Directory(_join(home, '.claude')).existsSync();
 }
 
-Future<bool> _runBounded(String executable, List<String> arguments) async {
+Future<bool> _runBounded(
+  String executable,
+  List<String> arguments, {
+  bool verbose = false,
+}) async {
   try {
     final process = await Process.start(executable, arguments);
     final out = StringBuffer();
@@ -498,8 +615,11 @@ Future<bool> _runBounded(String executable, List<String> arguments) async {
     });
     await stdoutDone;
     await stderrDone;
-    stdout.write(out);
-    stderr.write(err);
+    if (verbose || code != 0) {
+      CliUi.current.clearProgress();
+      if (out.isNotEmpty) stdout.write(out);
+      if (err.isNotEmpty) stderr.write(err);
+    }
     return code == 0;
   } on ProcessException {
     return false;
@@ -555,14 +675,16 @@ void _writeText(File file, String contents) {
   }
 }
 
-void _ensureBlock(File file, String marker, String block) {
+bool _ensureBlock(File file, String marker, String block) {
   final existing = file.existsSync() ? file.readAsStringSync() : '';
-  if (existing.contains(marker)) return;
+  if (existing.contains(marker)) return false;
   final separator = existing.isEmpty || existing.endsWith('\n') ? '' : '\n';
   _writeText(file, '$existing$separator$block');
+  return true;
 }
 
 bool _elevate(List<String> arguments) {
+  CliUi.current.clearProgress();
   stdout.writeln(
       'Quds needs administrator permission. Enter the password if prompted.');
   if (Platform.isWindows) return false;
@@ -571,13 +693,13 @@ bool _elevate(List<String> arguments) {
   return result.exitCode == 0;
 }
 
-ProcessResult _runEditor(String editor, List<String> arguments) {
+Future<ProcessResult> _runEditorAsync(String editor, List<String> arguments) {
   final lower = editor.toLowerCase();
   if (Platform.isWindows &&
       (lower.endsWith('.bat') || lower.endsWith('.cmd'))) {
-    return Process.runSync('cmd.exe', ['/c', editor, ...arguments]);
+    return Process.run('cmd.exe', ['/c', editor, ...arguments]);
   }
-  return Process.runSync(editor, arguments);
+  return Process.run(editor, arguments);
 }
 
 class _Editor {

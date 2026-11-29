@@ -1608,4 +1608,69 @@ app.render()
     expect(rAlias.lastAppScreen!.blocks[0]['color'], '#10B981');
     await sAlias.dispose();
   });
+
+  testWidgets(
+      'Examples Tree Explorer serves 1,000+ presets across 26 categories and clearly distinguishes opened vs unopened items with filters',
+      (tester) async {
+    expect(studioPresets.length, greaterThanOrEqualTo(1000));
+    expect(StudioCategory.values.length, 26);
+    expect(StudioDomain.values.length, 6);
+
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(const QudsStudioApp(
+      key: ValueKey('opened_tracking_tree_test'),
+      autoRunInitial: false,
+    ));
+    await tester.pumpAndSettle();
+
+    // Open Tree Explorer
+    await tester.tap(find.byKey(const Key('btn_preset_gallery')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('quds_examples_tree_dialog')), findsOneWidget);
+    expect(
+        find.byKey(const Key('gallery_opened_progress_bar')), findsOneWidget);
+    expect(find.byKey(const Key('chip_filter_all')), findsOneWidget);
+    expect(find.byKey(const Key('chip_filter_unopened')), findsOneWidget);
+    expect(find.byKey(const Key('chip_filter_opened')), findsOneWidget);
+
+    // Search for a brand-new Machine Learning preset -> must show as Unopened ("جديد")
+    await tester.enterText(
+        find.byKey(const Key('gallery_search_input')), 'ml_act_sigmoid');
+    await tester.pumpAndSettle();
+
+    expect(
+        find.byKey(const Key('gallery_item_ml_act_sigmoid')), findsOneWidget);
+    expect(find.byKey(const Key('preset_status_unopened_ml_act_sigmoid')),
+        findsOneWidget);
+
+    // Open it!
+    await tester.tap(find.byKey(const Key('gallery_item_ml_act_sigmoid')));
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+
+    // Reopen Tree Explorer, filter by Opened ("تم فتحه"), and verify both initial preset & ml_act_sigmoid are tracked
+    await tester.tap(find.byKey(const Key('btn_preset_gallery')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('chip_filter_opened')));
+    await tester.pumpAndSettle();
+
+    // Initial preset (interactive_geometry) is no longer active, so it must show the emerald Opened pill ("✓ فُتح")
+    await tester.enterText(
+        find.byKey(const Key('gallery_search_input')), 'interactive_geometry');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('gallery_item_interactive_geometry')),
+        findsOneWidget);
+    expect(find.byKey(const Key('preset_status_opened_interactive_geometry')),
+        findsOneWidget);
+
+    // Switching to Unopened filter must hide interactive_geometry!
+    await tester.tap(find.byKey(const Key('chip_filter_unopened')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('gallery_item_interactive_geometry')),
+        findsNothing);
+  });
 }

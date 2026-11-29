@@ -21,6 +21,7 @@ import 'compile_lab_panel.dart';
 import 'editor_widget.dart';
 import 'notebook_panel.dart';
 import 'preset_gallery.dart';
+import 'preset_history_store.dart';
 import 'presets.dart';
 import 'project_templates.dart';
 import 'standalone_app_page.dart';
@@ -143,11 +144,29 @@ class _QudsStudioPageState extends State<QudsStudioPage>
   };
   bool _customAllowSensors = false;
 
+  final PresetHistoryStore _historyStore = PresetHistoryStore();
+
   String get _activeFileName =>
       _workspaceMode ? _activeWorkspaceFile : _preset.fileName;
 
   QudsEditorThemePalette get _palette =>
       _isDark ? QudsEditorThemePalette.dark() : QudsEditorThemePalette.light();
+
+  Future<void> _loadOpenedHistory() async {
+    await _historyStore.load();
+    _historyStore.markPresetOpened(_preset.id);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _resetOpenedHistory() async {
+    await _historyStore.clearAll();
+    if (_workspaceMode) {
+      _historyStore.markWorkspaceOpened(_activeProjectId);
+    } else {
+      _historyStore.markPresetOpened(_preset.id);
+    }
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
@@ -155,6 +174,8 @@ class _QudsStudioPageState extends State<QudsStudioPage>
     _isArabic = widget.initialArabic;
     _isDark = widget.initialDark;
     _preset = studioPresets[widget.initialPresetIndex];
+    _historyStore.markPresetOpened(_preset.id);
+    unawaited(_loadOpenedHistory());
     _policyMode = _preset.defaultPolicy;
     _breakpoints = Set<int>.from(_preset.defaultBreakpoints);
     _preferBytecode = true;
@@ -588,6 +609,7 @@ class _QudsStudioPageState extends State<QudsStudioPage>
             ? StudioPolicyMode.systemBridge
             : StudioPolicyMode.standard);
     final policyChanged = _policyMode != targetPolicy;
+    _historyStore.markWorkspaceOpened(tpl.id);
     setState(() {
       _activeProjectId = tpl.id;
       _workspaceMode = true;
@@ -642,6 +664,12 @@ class _QudsStudioPageState extends State<QudsStudioPage>
                 .where((t) => t.id == _activeProjectId)
                 .firstOrNull
             : null);
+    if (matchedTpl != null) {
+      _historyStore.markWorkspaceOpened(matchedTpl.id);
+      if (mounted) setState(() {});
+    } else if (!_workspaceMode) {
+      _historyStore.markPresetOpened(_preset.id);
+    }
 
     final QudsWorkspace? ws = template != null
         ? template.builder()
@@ -1225,6 +1253,7 @@ MANDEL_ITER = 64
     _session.resetAnimation();
     unawaited(_webServer.stop());
     _pendingInteractivePatch = null;
+    _historyStore.markPresetOpened(preset.id);
     setState(() {
       _workspaceMode = false;
       _preset = preset;
@@ -1261,6 +1290,9 @@ MANDEL_ITER = 64
       isArabic: _isArabic,
       isDark: _isDark,
       expandWorkspaces: expandWorkspaces,
+      openedPresetIds: _historyStore.openedPresetIds,
+      openedWorkspaceIds: _historyStore.openedWorkspaceIds,
+      onResetOpenedHistory: _resetOpenedHistory,
     );
     if (picked != null && mounted) {
       if (picked.workspaceTemplate != null) {
@@ -1717,6 +1749,8 @@ MANDEL_ITER = 64
                       onOpenGallery: () => _openPresetGallery(),
                       onOpenWorkspaces: () =>
                           _openPresetGallery(expandWorkspaces: true),
+                      openedPresetIds: _historyStore.openedPresetIds,
+                      openedWorkspaceIds: _historyStore.openedWorkspaceIds,
                     ),
                     Expanded(
                       child: Padding(

@@ -1,5 +1,6 @@
 /// Hierarchical Collapsible Tree Explorer & Sleek Context Bar for Quds Studio
-/// (138 Register-VM presets across 18 categories + 5 full multi-folder Workspaces).
+/// (1,000+ Register-VM presets across 26 categories + 31 full Workspaces)
+/// with persistent opened vs. unopened tracking.
 library;
 
 import 'package:flutter/material.dart';
@@ -24,6 +25,14 @@ enum StudioFilterKind {
   geometry,
   astronomy,
   biology,
+  machineLearning,
+  cybersecurity,
+  signalProcessing,
+  arabicIslamic,
+  earthClimate,
+  musicVisuals,
+  roboticsControl,
+  networkingWeb,
   math3d,
   algorithms,
   language,
@@ -55,6 +64,22 @@ extension StudioFilterExt on StudioFilterKind {
         StudioFilterKind.astronomy =>
           StudioCategory.astronomy.shortLabel(isArabic),
         StudioFilterKind.biology => StudioCategory.biology.shortLabel(isArabic),
+        StudioFilterKind.machineLearning =>
+          StudioCategory.machineLearning.shortLabel(isArabic),
+        StudioFilterKind.cybersecurity =>
+          StudioCategory.cybersecurity.shortLabel(isArabic),
+        StudioFilterKind.signalProcessing =>
+          StudioCategory.signalProcessing.shortLabel(isArabic),
+        StudioFilterKind.arabicIslamic =>
+          StudioCategory.arabicIslamic.shortLabel(isArabic),
+        StudioFilterKind.earthClimate =>
+          StudioCategory.earthClimate.shortLabel(isArabic),
+        StudioFilterKind.musicVisuals =>
+          StudioCategory.musicVisuals.shortLabel(isArabic),
+        StudioFilterKind.roboticsControl =>
+          StudioCategory.roboticsControl.shortLabel(isArabic),
+        StudioFilterKind.networkingWeb =>
+          StudioCategory.networkingWeb.shortLabel(isArabic),
         StudioFilterKind.math3d => StudioCategory.math3d.shortLabel(isArabic),
         StudioFilterKind.algorithms =>
           StudioCategory.algorithms.shortLabel(isArabic),
@@ -78,6 +103,14 @@ extension StudioFilterExt on StudioFilterKind {
         StudioFilterKind.geometry => StudioCategory.geometry,
         StudioFilterKind.astronomy => StudioCategory.astronomy,
         StudioFilterKind.biology => StudioCategory.biology,
+        StudioFilterKind.machineLearning => StudioCategory.machineLearning,
+        StudioFilterKind.cybersecurity => StudioCategory.cybersecurity,
+        StudioFilterKind.signalProcessing => StudioCategory.signalProcessing,
+        StudioFilterKind.arabicIslamic => StudioCategory.arabicIslamic,
+        StudioFilterKind.earthClimate => StudioCategory.earthClimate,
+        StudioFilterKind.musicVisuals => StudioCategory.musicVisuals,
+        StudioFilterKind.roboticsControl => StudioCategory.roboticsControl,
+        StudioFilterKind.networkingWeb => StudioCategory.networkingWeb,
         StudioFilterKind.math3d => StudioCategory.math3d,
         StudioFilterKind.algorithms => StudioCategory.algorithms,
         StudioFilterKind.language => StudioCategory.language,
@@ -105,6 +138,22 @@ extension StudioFilterExt on StudioFilterKind {
         StudioFilterKind.geometry => p.category == StudioCategory.geometry,
         StudioFilterKind.astronomy => p.category == StudioCategory.astronomy,
         StudioFilterKind.biology => p.category == StudioCategory.biology,
+        StudioFilterKind.machineLearning =>
+          p.category == StudioCategory.machineLearning,
+        StudioFilterKind.cybersecurity =>
+          p.category == StudioCategory.cybersecurity,
+        StudioFilterKind.signalProcessing =>
+          p.category == StudioCategory.signalProcessing,
+        StudioFilterKind.arabicIslamic =>
+          p.category == StudioCategory.arabicIslamic,
+        StudioFilterKind.earthClimate =>
+          p.category == StudioCategory.earthClimate,
+        StudioFilterKind.musicVisuals =>
+          p.category == StudioCategory.musicVisuals,
+        StudioFilterKind.roboticsControl =>
+          p.category == StudioCategory.roboticsControl,
+        StudioFilterKind.networkingWeb =>
+          p.category == StudioCategory.networkingWeb,
         StudioFilterKind.math3d => p.category == StudioCategory.math3d,
         StudioFilterKind.algorithms => p.category == StudioCategory.algorithms,
         StudioFilterKind.language => p.category == StudioCategory.language,
@@ -127,6 +176,14 @@ StudioFilterKind filterForCategory(StudioCategory c) => switch (c) {
       StudioCategory.geometry => StudioFilterKind.geometry,
       StudioCategory.astronomy => StudioFilterKind.astronomy,
       StudioCategory.biology => StudioFilterKind.biology,
+      StudioCategory.machineLearning => StudioFilterKind.machineLearning,
+      StudioCategory.cybersecurity => StudioFilterKind.cybersecurity,
+      StudioCategory.signalProcessing => StudioFilterKind.signalProcessing,
+      StudioCategory.arabicIslamic => StudioFilterKind.arabicIslamic,
+      StudioCategory.earthClimate => StudioFilterKind.earthClimate,
+      StudioCategory.musicVisuals => StudioFilterKind.musicVisuals,
+      StudioCategory.roboticsControl => StudioFilterKind.roboticsControl,
+      StudioCategory.networkingWeb => StudioFilterKind.networkingWeb,
       StudioCategory.math3d => StudioFilterKind.math3d,
       StudioCategory.algorithms => StudioFilterKind.algorithms,
       StudioCategory.language => StudioFilterKind.language,
@@ -138,11 +195,16 @@ List<StudioPreset> filterStudioPresets(StudioFilterKind filter) => [
         if (filter.matches(p)) p,
     ];
 
+enum _OpenedFilterMode {
+  all,
+  unopenedOnly,
+  openedOnly,
+}
+
 /// Clean, uncluttered top Explorer Bar replacing the crowded horizontal strip:
-/// - 1-tap Tree Explorer launcher (`btn_preset_gallery`)
+/// - 1-tap Tree Explorer launcher (`btn_preset_gallery`) with live opened count
 /// - 1-tap Full Workspaces launcher (`btn_open_workspaces_tree`)
 /// - Current active item breadcrumb (preset or multi-folder Workspace)
-/// - Quick Prev/Next stepping buttons
 class QudsPresetQuickBar extends StatelessWidget {
   const QudsPresetQuickBar({
     super.key,
@@ -154,6 +216,8 @@ class QudsPresetQuickBar extends StatelessWidget {
     required this.isDark,
     required this.onOpenGallery,
     required this.onOpenWorkspaces,
+    this.openedPresetIds = const <String>{},
+    this.openedWorkspaceIds = const <String>{},
   });
 
   final StudioFilterKind activeFilter;
@@ -164,12 +228,15 @@ class QudsPresetQuickBar extends StatelessWidget {
   final bool isDark;
   final VoidCallback onOpenGallery;
   final VoidCallback onOpenWorkspaces;
+  final Set<String> openedPresetIds;
+  final Set<String> openedWorkspaceIds;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final surface = isDark ? const Color(0xFF0B1120) : const Color(0xFFF1F5F9);
     final totalItems = studioPresets.length + studioProjectTemplates.length;
+    final openedTotal = openedPresetIds.length + openedWorkspaceIds.length;
 
     final activeTitle = workspaceMode
         ? activeWorkspaceName
@@ -180,6 +247,10 @@ class QudsPresetQuickBar extends StatelessWidget {
     final activeColor = workspaceMode
         ? const Color(0xFF10B981)
         : _categoryColor(activePreset.category);
+
+    final treeLabel = isArabic
+        ? 'شجرة الأمثلة ($openedTotal/$totalItems)'
+        : 'Examples ($openedTotal/$totalItems)';
 
     return Container(
       key: const Key('preset_quick_bar'),
@@ -207,9 +278,7 @@ class QudsPresetQuickBar extends StatelessWidget {
                     icon: const Icon(Icons.account_tree_rounded,
                         size: 15, color: Color(0xFF38BDF8)),
                     label: Text(
-                      isArabic
-                          ? 'شجرة الأمثلة ($totalItems)'
-                          : 'Examples Tree ($totalItems)',
+                      treeLabel,
                       style: const TextStyle(
                           fontSize: 11.2, fontWeight: FontWeight.w700),
                       maxLines: 1,
@@ -236,9 +305,7 @@ class QudsPresetQuickBar extends StatelessWidget {
                   icon: const Icon(Icons.account_tree_rounded,
                       size: 15, color: Color(0xFF38BDF8)),
                   label: Text(
-                    isArabic
-                        ? 'شجرة الأمثلة ($totalItems)'
-                        : 'Examples Tree ($totalItems)',
+                    treeLabel,
                     style: const TextStyle(
                         fontSize: 11.5, fontWeight: FontWeight.w700),
                   ),
@@ -362,16 +429,9 @@ class QudsGallerySelection {
   final bool launchFullscreen;
 }
 
-/// Opens the Hierarchical Collapsible Tree Explorer for all 138 Quds presets
-/// (grouped by Domain -> Category -> Example) AND all 5 full multi-folder
-/// Workspace projects (`quds_shop_pos`, `sales_analytics_hub`,
-/// `quds_extensions_host`, `pixel_asset_studio`, `orbital_lab`).
-///
-/// - Starts with ALL nodes collapsed by default (unless `expandWorkspaces` is
-///   true), keeping navigation ultra-clean and uncluttered.
-/// - Clearly marks the branch containing the currently open example/workspace
-///   with an active badge, highlights the open item when expanded, and offers a
-///   1-tap "إظهار المفتوح / Reveal Active" button + live instant search!
+/// Opens the Hierarchical Collapsible Tree Explorer for all 1,000+ Quds presets
+/// (grouped by Domain -> Category -> Example) AND all 31 full multi-folder
+/// Workspace projects with persistent opened vs. unopened status tracking.
 Future<QudsGallerySelection?> showQudsPresetGalleryDialog(
   BuildContext context, {
   required String activePresetId,
@@ -381,6 +441,9 @@ Future<QudsGallerySelection?> showQudsPresetGalleryDialog(
   required bool isArabic,
   required bool isDark,
   bool expandWorkspaces = false,
+  Set<String> openedPresetIds = const <String>{},
+  Set<String> openedWorkspaceIds = const <String>{},
+  Future<void> Function()? onResetOpenedHistory,
 }) {
   return showDialog<QudsGallerySelection>(
     context: context,
@@ -391,6 +454,9 @@ Future<QudsGallerySelection?> showQudsPresetGalleryDialog(
       isArabic: isArabic,
       isDark: isDark,
       expandWorkspaces: expandWorkspaces,
+      openedPresetIds: openedPresetIds,
+      openedWorkspaceIds: openedWorkspaceIds,
+      onResetOpenedHistory: onResetOpenedHistory,
     ),
   );
 }
@@ -403,6 +469,9 @@ class _QudsExamplesTreeDialog extends StatefulWidget {
     required this.isArabic,
     required this.isDark,
     required this.expandWorkspaces,
+    required this.openedPresetIds,
+    required this.openedWorkspaceIds,
+    this.onResetOpenedHistory,
   });
 
   final String activePresetId;
@@ -411,6 +480,9 @@ class _QudsExamplesTreeDialog extends StatefulWidget {
   final bool isArabic;
   final bool isDark;
   final bool expandWorkspaces;
+  final Set<String> openedPresetIds;
+  final Set<String> openedWorkspaceIds;
+  final Future<void> Function()? onResetOpenedHistory;
 
   @override
   State<_QudsExamplesTreeDialog> createState() =>
@@ -426,7 +498,10 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
   final Set<StudioDomain> _expandedDomains = {};
   final Set<StudioCategory> _expandedCategories = {};
   bool _motionOnly = false;
+  _OpenedFilterMode _openedFilter = _OpenedFilterMode.all;
   String _query = '';
+  late Set<String> _openedPresets;
+  late Set<String> _openedWorkspaces;
 
   StudioPreset? get _activePreset {
     if (widget.workspaceMode) return null;
@@ -448,6 +523,8 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
   void initState() {
     super.initState();
     _workspacesExpanded = widget.expandWorkspaces;
+    _openedPresets = Set<String>.from(widget.openedPresetIds);
+    _openedWorkspaces = Set<String>.from(widget.openedWorkspaceIds);
   }
 
   @override
@@ -456,6 +533,20 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
     _scrollController.dispose();
     super.dispose();
   }
+
+  bool _isPresetOpened(String id) =>
+      _openedPresets.contains(id) ||
+      (!widget.workspaceMode && widget.activePresetId == id);
+
+  bool _isWorkspaceOpened(String id) =>
+      _openedWorkspaces.contains(id) ||
+      (widget.workspaceMode && widget.activeWorkspaceId == id);
+
+  bool _matchesOpenedFilter(bool isOpened) => switch (_openedFilter) {
+        _OpenedFilterMode.all => true,
+        _OpenedFilterMode.unopenedOnly => !isOpened,
+        _OpenedFilterMode.openedOnly => isOpened,
+      };
 
   void _collapseAll() {
     setState(() {
@@ -470,6 +561,7 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
       _query = '';
       _searchController.clear();
       _motionOnly = false;
+      _openedFilter = _OpenedFilterMode.all;
       _workspacesExpanded = false;
       _expandedDomains.clear();
       _expandedCategories.clear();
@@ -485,9 +577,33 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
     });
   }
 
+  Future<void> _resetOpenedHistory() async {
+    if (widget.onResetOpenedHistory != null) {
+      await widget.onResetOpenedHistory!();
+    }
+    if (!mounted) return;
+    setState(() {
+      _openedPresets.clear();
+      _openedWorkspaces.clear();
+      if (!widget.workspaceMode && widget.activePresetId.isNotEmpty) {
+        _openedPresets.add(widget.activePresetId);
+      } else if (widget.workspaceMode && widget.activeWorkspaceId.isNotEmpty) {
+        _openedWorkspaces.add(widget.activeWorkspaceId);
+      }
+    });
+  }
+
   List<StudioPreset> _presetsInCategory(StudioCategory cat) => [
         for (final p in studioPresets)
-          if (p.category == cat && (!_motionOnly || p.isAnimated)) p,
+          if (p.category == cat &&
+              (!_motionOnly || p.isAnimated) &&
+              _matchesOpenedFilter(_isPresetOpened(p.id)))
+            p,
+      ];
+
+  List<StudioProjectTemplate> _filteredWorkspaces() => [
+        for (final tpl in studioProjectTemplates)
+          if (_matchesOpenedFilter(_isWorkspaceOpened(tpl.id))) tpl,
       ];
 
   @override
@@ -515,8 +631,20 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
     final activeDomain = activePreset?.category.domain;
     final activeCategory = activePreset?.category;
 
+    final totalCount = studioPresets.length + studioProjectTemplates.length;
+    final openedPresetCount =
+        studioPresets.where((p) => _isPresetOpened(p.id)).length;
+    final openedWorkspaceCount =
+        studioProjectTemplates.where((t) => _isWorkspaceOpened(t.id)).length;
+    final openedTotal = openedPresetCount + openedWorkspaceCount;
+    final unopenedTotal = totalCount - openedTotal;
+    final progressRatio =
+        totalCount == 0 ? 0.0 : (openedTotal / totalCount).clamp(0.0, 1.0);
+    final progressPct = (progressRatio * 100).toStringAsFixed(1);
+
     final matchingWorkspaces = isSearching
         ? studioProjectTemplates.where((t) {
+            if (!_matchesOpenedFilter(_isWorkspaceOpened(t.id))) return false;
             final hay =
                 '${t.id} ${t.nameAr} ${t.nameEn} ${t.subtitleAr} ${t.subtitleEn}'
                     .toLowerCase();
@@ -527,6 +655,7 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
     final matchingPresets = isSearching
         ? studioPresets.where((p) {
             if (_motionOnly && !p.isAnimated) return false;
+            if (!_matchesOpenedFilter(_isPresetOpened(p.id))) return false;
             final hay =
                 '${p.id} ${p.titleAr} ${p.titleEn} ${p.subtitleAr} ${p.fileName} ${p.category.label(true)} ${p.category.label(false)}'
                     .toLowerCase();
@@ -534,7 +663,7 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
           }).toList()
         : const <StudioPreset>[];
 
-    final totalCount = studioPresets.length + studioProjectTemplates.length;
+    final filteredWorkspaces = _filteredWorkspaces();
 
     return Theme(
       data: dialogTheme,
@@ -548,7 +677,7 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 860, maxHeight: 740),
+            constraints: const BoxConstraints(maxWidth: 880, maxHeight: 760),
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
@@ -587,7 +716,7 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
                             ),
                             Text(
                               widget.isArabic
-                                  ? '${studioProjectTemplates.length} مشاريع كاملة (Workspaces) · ${studioPresets.length} مثالاً في ${StudioCategory.values.length} تصنيفاً — كل الفروع مطوية افتراضياً'
+                                  ? '${studioProjectTemplates.length} مشروعاً كاملاً · ${studioPresets.length} مثالاً في ${StudioCategory.values.length} تصنيفاً — كل الفروع مطوية افتراضياً'
                                   : '${studioProjectTemplates.length} full Workspaces · ${studioPresets.length} presets across ${StudioCategory.values.length} categories',
                               style: TextStyle(fontSize: 11, color: sub),
                               maxLines: 1,
@@ -603,7 +732,88 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
+
+                  // 1b. Exploration Progress Strip (Opened vs. Unopened)
+                  Container(
+                    key: const Key('gallery_opened_progress_bar'),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: panelBg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: dialogTheme.dividerColor.withValues(alpha: 0.28),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.check_circle_rounded,
+                                size: 14, color: Color(0xFF10B981)),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                widget.isArabic
+                                    ? 'تقدم الاستكشاف: تم فتح $openedTotal من $totalCount ($progressPct%) · لم يُفتح بعد: $unopenedTotal'
+                                    : 'Explored: $openedTotal / $totalCount ($progressPct%) · Unopened: $unopenedTotal',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: fg,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (openedTotal > 1)
+                              InkWell(
+                                key: const Key('btn_reset_opened_history'),
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: _resetOpenedHistory,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 2),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.restart_alt_rounded,
+                                          size: 13, color: sub),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        widget.isArabic ? 'تصفير' : 'Reset',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: sub,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: LinearProgressIndicator(
+                            value: progressRatio,
+                            minHeight: 5,
+                            backgroundColor: widget.isDark
+                                ? const Color(0xFF1E293B)
+                                : const Color(0xFFE2E8F0),
+                            valueColor: const AlwaysStoppedAnimation<Color>(
+                              Color(0xFF10B981),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
 
                   // 2. Search
                   Row(
@@ -631,8 +841,8 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
                                   )
                                 : null,
                             hintText: widget.isArabic
-                                ? 'ابحث في 138 مثالاً و5 مشاريع (مثل: pen، فراكتل، POS، ECG، إضافات)...'
-                                : 'Search 138 presets & 5 Workspaces (e.g. pen, fractal, POS, ECG)...',
+                                ? 'ابحث في ${studioPresets.length} مثالاً و${studioProjectTemplates.length} مشروعاً (مثل: قبلة، ذكاء، تشفير، روبوت، فراكتل، ECG)...'
+                                : 'Search ${studioPresets.length} presets & ${studioProjectTemplates.length} Workspaces (e.g. ML, crypto, Qibla, Kalman, ECG)...',
                             hintStyle: TextStyle(fontSize: 12, color: sub),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(10),
@@ -650,7 +860,7 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
                   ),
                   const SizedBox(height: 8),
 
-                  // 3. Active Item Banner + Reveal / Collapse All / Motion filter
+                  // 3. Row A: Active Item + Collapse All + Motion Filter
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
@@ -721,6 +931,88 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 6),
+
+                  // 3b. Row B: Dedicated Opened / Unopened Filter Chips (always visible)
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        ChoiceChip(
+                          key: const Key('chip_filter_all'),
+                          selected: _openedFilter == _OpenedFilterMode.all,
+                          label: Text(
+                            widget.isArabic
+                                ? 'الكل ($totalCount)'
+                                : 'All ($totalCount)',
+                            style: TextStyle(fontSize: 11, color: fg),
+                          ),
+                          backgroundColor: chipBg,
+                          selectedColor:
+                              const Color(0xFF2563EB).withValues(alpha: 0.25),
+                          side: BorderSide(
+                            color:
+                                dialogTheme.dividerColor.withValues(alpha: 0.3),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) => setState(
+                            () => _openedFilter = _OpenedFilterMode.all,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        ChoiceChip(
+                          key: const Key('chip_filter_unopened'),
+                          selected:
+                              _openedFilter == _OpenedFilterMode.unopenedOnly,
+                          avatar: const Icon(Icons.fiber_new_rounded,
+                              size: 15, color: Color(0xFFF59E0B)),
+                          label: Text(
+                            widget.isArabic
+                                ? 'لم يُفتح بعد ($unopenedTotal)'
+                                : 'Unopened ($unopenedTotal)',
+                            style: TextStyle(fontSize: 11, color: fg),
+                          ),
+                          backgroundColor: chipBg,
+                          selectedColor:
+                              const Color(0xFFF59E0B).withValues(alpha: 0.24),
+                          side: BorderSide(
+                            color:
+                                dialogTheme.dividerColor.withValues(alpha: 0.3),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) => setState(
+                            () =>
+                                _openedFilter = _OpenedFilterMode.unopenedOnly,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        ChoiceChip(
+                          key: const Key('chip_filter_opened'),
+                          selected:
+                              _openedFilter == _OpenedFilterMode.openedOnly,
+                          avatar: const Icon(Icons.check_circle_rounded,
+                              size: 14, color: Color(0xFF10B981)),
+                          label: Text(
+                            widget.isArabic
+                                ? 'تم فتحه ($openedTotal)'
+                                : 'Opened ($openedTotal)',
+                            style: TextStyle(fontSize: 11, color: fg),
+                          ),
+                          backgroundColor: chipBg,
+                          selectedColor:
+                              const Color(0xFF10B981).withValues(alpha: 0.24),
+                          side: BorderSide(
+                            color:
+                                dialogTheme.dividerColor.withValues(alpha: 0.3),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) => setState(
+                            () => _openedFilter = _OpenedFilterMode.openedOnly,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 8),
 
                   // 4. Main Tree Body (or Instant Search Results)
@@ -743,9 +1035,15 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
                               padding: const EdgeInsets.all(8),
                               children: [
                                 // Root Node 0: Full Multi-Folder Workspaces (with assets/)
-                                _buildWorkspacesRootNode(dialogTheme),
-                                const SizedBox(height: 6),
-                                // Root Nodes 1..4: Super-Domains -> Categories -> Examples
+                                if (filteredWorkspaces.isNotEmpty) ...[
+                                  _buildWorkspacesRootNode(
+                                    dialogTheme,
+                                    filteredWorkspaces,
+                                    openedCount: openedWorkspaceCount,
+                                  ),
+                                  const SizedBox(height: 6),
+                                ],
+                                // Root Nodes 1..6: Super-Domains -> Categories -> Examples
                                 for (final domain in StudioDomain.values) ...[
                                   _buildDomainTreeNode(
                                     dialogTheme,
@@ -754,7 +1052,6 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
                                         activeDomain == domain,
                                     activeCategory: activeCategory,
                                   ),
-                                  const SizedBox(height: 6),
                                 ],
                               ],
                             ),
@@ -769,9 +1066,14 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
     );
   }
 
-  Widget _buildWorkspacesRootNode(ThemeData theme) {
+  Widget _buildWorkspacesRootNode(
+    ThemeData theme,
+    List<StudioProjectTemplate> items, {
+    required int openedCount,
+  }) {
     final containsActive = widget.workspaceMode;
     const accent = Color(0xFF10B981);
+    final total = studioProjectTemplates.length;
 
     return Container(
       decoration: BoxDecoration(
@@ -829,8 +1131,8 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
                         ),
                         Text(
                           widget.isArabic
-                              ? 'متجر POS، تحليلات CSV، مضيف الإضافات Extensions، استوديو BMP، والمختبر الفيزيائي'
-                              : 'POS Shop, Sales Analytics, Extensions Host, Pixel BMP Studio & Orbital Lab',
+                              ? 'تطبيقات متعددة الشاشات، ألعاب لمس، محاكيات صناعية وطبية، POS، مضيف إضافات ومختبرات VM'
+                              : 'Multi-screen apps, touch games, industrial & medical sims, POS, extensions & VM labs',
                           style:
                               TextStyle(fontSize: 10.5, color: theme.hintColor),
                           maxLines: 1,
@@ -841,7 +1143,12 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
                   ),
                   if (containsActive) _buildActiveDotBadge(accent),
                   const SizedBox(width: 6),
-                  _buildCountPill('${studioProjectTemplates.length}', accent),
+                  _buildProgressPill(
+                    opened: openedCount,
+                    shown: items.length,
+                    total: total,
+                    accent: accent,
+                  ),
                 ],
               ),
             ),
@@ -853,8 +1160,7 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
               child: Column(
                 children: [
-                  for (final tpl in studioProjectTemplates)
-                    _buildWorkspaceLeafRow(theme, tpl),
+                  for (final tpl in items) _buildWorkspaceLeafRow(theme, tpl),
                 ],
               ),
             ),
@@ -866,6 +1172,7 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
 
   Widget _buildWorkspaceLeafRow(ThemeData theme, StudioProjectTemplate tpl) {
     final selected = widget.workspaceMode && widget.activeWorkspaceId == tpl.id;
+    final opened = _isWorkspaceOpened(tpl.id);
     return Padding(
       padding: const EdgeInsets.only(bottom: 5),
       child: InkWell(
@@ -878,20 +1185,31 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
           decoration: BoxDecoration(
             color: selected
                 ? tpl.accentColor.withValues(alpha: 0.16)
-                : (widget.isDark
-                    ? const Color(0xFF1E293B).withValues(alpha: 0.45)
-                    : const Color(0xFFF1F5F9)),
+                : (opened
+                    ? const Color(0xFF10B981).withValues(
+                        alpha: widget.isDark ? 0.08 : 0.06,
+                      )
+                    : (widget.isDark
+                        ? const Color(0xFF1E293B).withValues(alpha: 0.45)
+                        : const Color(0xFFF1F5F9))),
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: selected
                   ? tpl.accentColor
-                  : theme.dividerColor.withValues(alpha: 0.2),
+                  : (opened
+                      ? const Color(0xFF10B981).withValues(alpha: 0.38)
+                      : theme.dividerColor.withValues(alpha: 0.2)),
               width: selected ? 1.5 : 1.0,
             ),
           ),
           child: Row(
             children: [
-              Icon(tpl.icon, size: 17, color: tpl.accentColor),
+              _buildStatusIndicator(
+                selected: selected,
+                opened: opened,
+                fallbackIcon: tpl.icon,
+                accent: tpl.accentColor,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Column(
@@ -915,6 +1233,13 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
                 ),
               ),
               const SizedBox(width: 6),
+              if (!selected)
+                _buildOpenedStatusPill(
+                  opened: opened,
+                  itemKeyPrefix: 'workspace_status',
+                  id: tpl.id,
+                ),
+              if (!selected) const SizedBox(width: 4),
               InkWell(
                 key: Key('tree_workspace_fullscreen_${tpl.id}'),
                 borderRadius: BorderRadius.circular(6),
@@ -988,85 +1313,102 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
     required bool containsActive,
     required StudioCategory? activeCategory,
   }) {
+    final domainShown = domain.categories
+        .fold<int>(0, (sum, cat) => sum + _presetsInCategory(cat).length);
+    if (domainShown == 0) return const SizedBox.shrink();
+
+    final domainAll = studioPresets
+        .where((p) =>
+            p.category.domain == domain && (!_motionOnly || p.isAnimated))
+        .toList();
+    final domainOpened = domainAll.where((p) => _isPresetOpened(p.id)).length;
+
     final expanded = _expandedDomains.contains(domain);
     final accent = _domainAccent(domain);
-    final domainTotal = domain.categories
-        .fold<int>(0, (sum, cat) => sum + _presetsInCategory(cat).length);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: widget.isDark ? const Color(0xFF0F172A) : Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: containsActive
-              ? const Color(0xFF38BDF8)
-              : theme.dividerColor.withValues(alpha: 0.25),
-          width: containsActive ? 1.5 : 1.0,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            key: Key('tree_domain_${domain.name}'),
-            borderRadius: BorderRadius.circular(10),
-            onTap: () => setState(() {
-              if (expanded) {
-                _expandedDomains.remove(domain);
-              } else {
-                _expandedDomains.add(domain);
-              }
-            }),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-              child: Row(
-                children: [
-                  Icon(
-                    expanded
-                        ? Icons.expand_more_rounded
-                        : (widget.isArabic
-                            ? Icons.chevron_left_rounded
-                            : Icons.chevron_right_rounded),
-                    size: 20,
-                    color: accent,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      domain.label(widget.isArabic),
-                      style: const TextStyle(
-                          fontSize: 13, fontWeight: FontWeight.w800),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (containsActive)
-                    _buildActiveDotBadge(const Color(0xFF38BDF8)),
-                  const SizedBox(width: 6),
-                  _buildCountPill('$domainTotal', accent),
-                ],
-              ),
-            ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Container(
+        decoration: BoxDecoration(
+          color: widget.isDark ? const Color(0xFF0F172A) : Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: containsActive
+                ? const Color(0xFF38BDF8)
+                : theme.dividerColor.withValues(alpha: 0.25),
+            width: containsActive ? 1.5 : 1.0,
           ),
-          if (expanded) ...[
-            Divider(
-                height: 1, color: theme.dividerColor.withValues(alpha: 0.18)),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-              child: Column(
-                children: [
-                  for (final cat in domain.categories)
-                    _buildCategoryTreeNode(
-                      theme,
-                      cat,
-                      containsActive:
-                          !widget.workspaceMode && activeCategory == cat,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              key: Key('tree_domain_${domain.name}'),
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => setState(() {
+                if (expanded) {
+                  _expandedDomains.remove(domain);
+                } else {
+                  _expandedDomains.add(domain);
+                }
+              }),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                child: Row(
+                  children: [
+                    Icon(
+                      expanded
+                          ? Icons.expand_more_rounded
+                          : (widget.isArabic
+                              ? Icons.chevron_left_rounded
+                              : Icons.chevron_right_rounded),
+                      size: 20,
+                      color: accent,
                     ),
-                ],
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        domain.label(widget.isArabic),
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w800),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (containsActive)
+                      _buildActiveDotBadge(const Color(0xFF38BDF8)),
+                    const SizedBox(width: 6),
+                    _buildProgressPill(
+                      opened: domainOpened,
+                      shown: domainShown,
+                      total: domainAll.length,
+                      accent: accent,
+                    ),
+                  ],
+                ),
               ),
             ),
+            if (expanded) ...[
+              Divider(
+                  height: 1, color: theme.dividerColor.withValues(alpha: 0.18)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+                child: Column(
+                  children: [
+                    for (final cat in domain.categories)
+                      _buildCategoryTreeNode(
+                        theme,
+                        cat,
+                        containsActive:
+                            !widget.workspaceMode && activeCategory == cat,
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1078,6 +1420,12 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
   }) {
     final items = _presetsInCategory(cat);
     if (items.isEmpty) return const SizedBox.shrink();
+
+    final catAll = studioPresets
+        .where((p) => p.category == cat && (!_motionOnly || p.isAnimated))
+        .toList();
+    final catOpened = catAll.where((p) => _isPresetOpened(p.id)).length;
+
     final expanded = _expandedCategories.contains(cat);
     final accent = _categoryColor(cat);
 
@@ -1149,7 +1497,12 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
                     ),
                     if (containsActive) _buildActiveDotBadge(accent),
                     const SizedBox(width: 5),
-                    _buildCountPill('${items.length}', accent),
+                    _buildProgressPill(
+                      opened: catOpened,
+                      shown: items.length,
+                      total: catAll.length,
+                      accent: accent,
+                    ),
                   ],
                 ),
               ),
@@ -1175,6 +1528,7 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
 
   Widget _buildPresetLeafRow(ThemeData theme, StudioPreset p) {
     final selected = !widget.workspaceMode && p.id == widget.activePresetId;
+    final opened = _isPresetOpened(p.id);
     final accent = _categoryColor(p.category);
     final lineCount = '\n'.allMatches(p.code).length + 1;
 
@@ -1194,29 +1548,32 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
           decoration: BoxDecoration(
             color: selected
                 ? const Color(0xFF2563EB).withValues(alpha: 0.18)
-                : (widget.isDark
-                    ? const Color(0xFF0F172A).withValues(alpha: 0.7)
-                    : Colors.white),
+                : (opened
+                    ? const Color(0xFF10B981).withValues(
+                        alpha: widget.isDark ? 0.08 : 0.06,
+                      )
+                    : (widget.isDark
+                        ? const Color(0xFF0F172A).withValues(alpha: 0.78)
+                        : Colors.white)),
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: selected
                   ? const Color(0xFF38BDF8)
-                  : theme.dividerColor.withValues(alpha: 0.16),
+                  : (opened
+                      ? const Color(0xFF10B981).withValues(alpha: 0.36)
+                      : theme.dividerColor.withValues(alpha: 0.18)),
               width: selected ? 1.5 : 1.0,
             ),
           ),
           child: Row(
             children: [
-              Icon(
-                selected
-                    ? Icons.check_circle_rounded
-                    : (p.isAnimated
-                        ? Icons.bolt_rounded
-                        : _categoryIcon(p.category)),
-                size: 15,
-                color: selected
-                    ? const Color(0xFF38BDF8)
-                    : (p.isAnimated ? const Color(0xFFF59E0B) : accent),
+              _buildStatusIndicator(
+                selected: selected,
+                opened: opened,
+                fallbackIcon: p.isAnimated
+                    ? Icons.bolt_rounded
+                    : _categoryIcon(p.category),
+                accent: p.isAnimated ? const Color(0xFFF59E0B) : accent,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -1227,9 +1584,16 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
                       widget.isArabic ? p.titleAr : p.titleEn,
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight:
-                            selected ? FontWeight.w800 : FontWeight.w600,
-                        color: selected ? const Color(0xFF38BDF8) : null,
+                        fontWeight: selected
+                            ? FontWeight.w800
+                            : (opened ? FontWeight.w600 : FontWeight.w700),
+                        color: selected
+                            ? const Color(0xFF38BDF8)
+                            : (opened
+                                ? (widget.isDark
+                                    ? const Color(0xFFCBD5E1)
+                                    : const Color(0xFF334155))
+                                : null),
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -1246,17 +1610,111 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
               const SizedBox(width: 6),
               if (selected)
                 _buildSelectedLeafBadge(const Color(0xFF38BDF8))
-              else
+              else ...[
+                _buildOpenedStatusPill(
+                  opened: opened,
+                  itemKeyPrefix: 'preset_status',
+                  id: p.id,
+                ),
+                const SizedBox(width: 5),
                 Text(
-                  widget.isArabic ? '$lineCount سطر' : '$lineCount L',
+                  widget.isArabic ? '$lineCount س' : '${lineCount}L',
                   style: TextStyle(
                     fontFamily: 'JetBrainsMono',
-                    fontSize: 9.8,
+                    fontSize: 9.5,
                     color: theme.hintColor,
                   ),
                 ),
+              ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusIndicator({
+    required bool selected,
+    required bool opened,
+    required IconData fallbackIcon,
+    required Color accent,
+  }) {
+    if (selected) {
+      return const Icon(
+        Icons.play_circle_filled_rounded,
+        size: 16,
+        color: Color(0xFF38BDF8),
+      );
+    }
+    if (opened) {
+      return const Icon(
+        Icons.check_circle_rounded,
+        size: 16,
+        color: Color(0xFF10B981),
+      );
+    }
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Icon(fallbackIcon, size: 15, color: accent),
+        Positioned(
+          top: -2,
+          right: -2,
+          child: Container(
+            width: 6,
+            height: 6,
+            decoration: const BoxDecoration(
+              color: Color(0xFFF59E0B),
+              shape: BoxShape.circle,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOpenedStatusPill({
+    required bool opened,
+    required String itemKeyPrefix,
+    required String id,
+  }) {
+    if (opened) {
+      return Container(
+        key: Key('${itemKeyPrefix}_opened_$id'),
+        padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
+        decoration: BoxDecoration(
+          color: const Color(0xFF10B981).withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(
+            color: const Color(0xFF10B981).withValues(alpha: 0.4),
+          ),
+        ),
+        child: Text(
+          widget.isArabic ? '✓ فُتح' : '✓ Seen',
+          style: const TextStyle(
+            fontSize: 9.2,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF10B981),
+          ),
+        ),
+      );
+    }
+    return Container(
+      key: Key('${itemKeyPrefix}_unopened_$id'),
+      padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(
+          color: const Color(0xFFF59E0B).withValues(alpha: 0.4),
+        ),
+      ),
+      child: Text(
+        widget.isArabic ? 'جديد' : 'New',
+        style: const TextStyle(
+          fontSize: 9.2,
+          fontWeight: FontWeight.w800,
+          color: Color(0xFFF59E0B),
         ),
       ),
     );
@@ -1277,42 +1735,53 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
         ),
       );
     }
-    return ListView(
+
+    // Build a flat virtualized item list so searching 1,000+ presets stays 60fps
+    final entries = <Object>[];
+    if (workspaces.isNotEmpty) {
+      entries.add(
+        widget.isArabic
+            ? '📦 مشاريع كاملة (${workspaces.length})'
+            : '📦 Workspaces (${workspaces.length})',
+      );
+      entries.addAll(workspaces);
+    }
+    if (presets.isNotEmpty) {
+      entries.add(
+        widget.isArabic
+            ? '✨ الأمثلة المطابقة (${presets.length})'
+            : '✨ Matching Examples (${presets.length})',
+      );
+      entries.addAll(presets);
+    }
+
+    return ListView.builder(
       key: const Key('gallery_examples_list'),
       padding: const EdgeInsets.all(10),
-      children: [
-        if (workspaces.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
+      itemCount: entries.length,
+      itemBuilder: (context, idx) {
+        final item = entries[idx];
+        if (item is String) {
+          final isWsHeader = item.startsWith('📦');
+          return Padding(
+            padding: EdgeInsets.only(top: idx == 0 ? 0 : 8, bottom: 6),
             child: Text(
-              widget.isArabic
-                  ? '📦 مشاريع كاملة (${workspaces.length})'
-                  : '📦 Workspaces (${workspaces.length})',
-              style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF10B981)),
+              item,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: isWsHeader
+                    ? const Color(0xFF10B981)
+                    : const Color(0xFF38BDF8),
+              ),
             ),
-          ),
-          for (final tpl in workspaces) _buildWorkspaceLeafRow(theme, tpl),
-          const SizedBox(height: 8),
-        ],
-        if (presets.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Text(
-              widget.isArabic
-                  ? '✨ الأمثلة المطابقة (${presets.length})'
-                  : '✨ Matching Examples (${presets.length})',
-              style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF38BDF8)),
-            ),
-          ),
-          for (final p in presets) _buildPresetLeafRow(theme, p),
-        ],
-      ],
+          );
+        }
+        if (item is StudioProjectTemplate) {
+          return _buildWorkspaceLeafRow(theme, item);
+        }
+        return _buildPresetLeafRow(theme, item as StudioPreset);
+      },
     );
   }
 
@@ -1364,20 +1833,35 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
     );
   }
 
-  Widget _buildCountPill(String text, Color color) {
+  Widget _buildProgressPill({
+    required int opened,
+    required int shown,
+    required int total,
+    required Color accent,
+  }) {
+    final allDone = total > 0 && opened >= total;
+    final pillColor = allDone
+        ? const Color(0xFF10B981)
+        : (opened > 0 ? const Color(0xFF10B981) : accent);
+    final label = _openedFilter == _OpenedFilterMode.all
+        ? (opened > 0 ? '✓ $opened/$total' : '$total')
+        : '$shown';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
+        color: pillColor.withValues(alpha: allDone ? 0.22 : 0.14),
         borderRadius: BorderRadius.circular(99),
+        border: allDone
+            ? Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.6))
+            : null,
       ),
       child: Text(
-        text,
+        label,
         style: TextStyle(
           fontFamily: 'JetBrainsMono',
-          fontSize: 10.5,
+          fontSize: 10.2,
           fontWeight: FontWeight.w800,
-          color: color,
+          color: pillColor,
         ),
       ),
     );
@@ -1387,6 +1871,8 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
 Color _domainAccent(StudioDomain d) => switch (d) {
       StudioDomain.gamesAndSims => const Color(0xFF0EA5E9),
       StudioDomain.sciences => const Color(0xFF10B981),
+      StudioDomain.aiAndData => const Color(0xFFEC4899),
+      StudioDomain.appliedWorlds => const Color(0xFF06B6D4),
       StudioDomain.mathAndCs => const Color(0xFF8B5CF6),
       StudioDomain.languageAndVm => const Color(0xFFF59E0B),
     };
@@ -1405,6 +1891,14 @@ Color _categoryColor(StudioCategory c) => switch (c) {
       StudioCategory.geometry => const Color(0xFFEC4899),
       StudioCategory.astronomy => const Color(0xFFF59E0B),
       StudioCategory.biology => const Color(0xFF10B981),
+      StudioCategory.machineLearning => const Color(0xFFEC4899),
+      StudioCategory.cybersecurity => const Color(0xFFEF4444),
+      StudioCategory.signalProcessing => const Color(0xFF0EA5E9),
+      StudioCategory.arabicIslamic => const Color(0xFF10B981),
+      StudioCategory.earthClimate => const Color(0xFF22C55E),
+      StudioCategory.musicVisuals => const Color(0xFFA855F7),
+      StudioCategory.roboticsControl => const Color(0xFF3B82F6),
+      StudioCategory.networkingWeb => const Color(0xFF06B6D4),
       StudioCategory.math3d => const Color(0xFF8B5CF6),
       StudioCategory.algorithms => const Color(0xFFEAB308),
       StudioCategory.language => const Color(0xFF34D399),
@@ -1426,6 +1920,14 @@ IconData _categoryIcon(StudioCategory c) => switch (c) {
       StudioCategory.geometry => Icons.auto_awesome_rounded,
       StudioCategory.astronomy => Icons.public_rounded,
       StudioCategory.biology => Icons.monitor_heart_rounded,
+      StudioCategory.machineLearning => Icons.psychology_rounded,
+      StudioCategory.cybersecurity => Icons.shield_rounded,
+      StudioCategory.signalProcessing => Icons.graphic_eq_rounded,
+      StudioCategory.arabicIslamic => Icons.explore_rounded,
+      StudioCategory.earthClimate => Icons.terrain_rounded,
+      StudioCategory.musicVisuals => Icons.music_note_rounded,
+      StudioCategory.roboticsControl => Icons.smart_toy_rounded,
+      StudioCategory.networkingWeb => Icons.hub_rounded,
       StudioCategory.math3d => Icons.view_in_ar_rounded,
       StudioCategory.algorithms => Icons.account_tree_rounded,
       StudioCategory.language => Icons.code_rounded,

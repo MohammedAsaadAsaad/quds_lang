@@ -9,13 +9,19 @@ import 'presets_domains.dart';
 import 'presets_extra.dart';
 import 'presets_games.dart';
 import 'presets_medical.dart';
+import 'presets_mega_ai_security.dart';
+import 'presets_mega_applied.dart';
+import 'presets_mega_cs_apps.dart';
+import 'presets_mega_sciences.dart';
 import 'presets_pen.dart';
 import 'presets_simulations.dart';
 
-/// Top-level thematic super-groups organizing all 18 Studio categories cleanly.
+/// Top-level thematic super-groups organizing all 26 Studio categories cleanly.
 enum StudioDomain {
   gamesAndSims,
   sciences,
+  aiAndData,
+  appliedWorlds,
   mathAndCs,
   languageAndVm,
 }
@@ -27,9 +33,15 @@ extension StudioDomainLabels on StudioDomain {
             : '🖊️ Pen, Apps, Games & Sims',
         StudioDomain.sciences =>
           isArabic ? '🔬 العلوم والطبيعة والفضاء' : '🔬 Sciences & Nature',
+        StudioDomain.aiAndData => isArabic
+            ? '🤖 الذكاء والأمن السيبراني والإشارات والتراث'
+            : '🤖 AI, Security, Signals & Heritage',
+        StudioDomain.appliedWorlds => isArabic
+            ? '🌍 الأرض والموسيقى والروبوتات والشبكات'
+            : '🌍 Earth, Music, Robotics & Networks',
         StudioDomain.mathAndCs => isArabic
             ? '📐 الرياضيات والذكاء والحوسبة'
-            : '📐 Math, AI & Computing',
+            : '📐 Math, 3D & Algorithms',
         StudioDomain.languageAndVm => isArabic
             ? '⚡ لغة قدس والأداء الفائق VM'
             : '⚡ Quds 1.2 & VM Performance',
@@ -50,6 +62,18 @@ extension StudioDomainLabels on StudioDomain {
             StudioCategory.waves,
             StudioCategory.astronomy,
             StudioCategory.biology,
+          ],
+        StudioDomain.aiAndData => const [
+            StudioCategory.machineLearning,
+            StudioCategory.cybersecurity,
+            StudioCategory.signalProcessing,
+            StudioCategory.arabicIslamic,
+          ],
+        StudioDomain.appliedWorlds => const [
+            StudioCategory.earthClimate,
+            StudioCategory.musicVisuals,
+            StudioCategory.roboticsControl,
+            StudioCategory.networkingWeb,
           ],
         StudioDomain.mathAndCs => const [
             StudioCategory.mathematics,
@@ -79,6 +103,14 @@ enum StudioCategory {
   geometry,
   astronomy,
   biology,
+  machineLearning,
+  cybersecurity,
+  signalProcessing,
+  arabicIslamic,
+  earthClimate,
+  musicVisuals,
+  roboticsControl,
+  networkingWeb,
   math3d,
   algorithms,
   language,
@@ -101,6 +133,16 @@ extension StudioCategoryLabels on StudioCategory {
         StudioCategory.astronomy ||
         StudioCategory.biology =>
           StudioDomain.sciences,
+        StudioCategory.machineLearning ||
+        StudioCategory.cybersecurity ||
+        StudioCategory.signalProcessing ||
+        StudioCategory.arabicIslamic =>
+          StudioDomain.aiAndData,
+        StudioCategory.earthClimate ||
+        StudioCategory.musicVisuals ||
+        StudioCategory.roboticsControl ||
+        StudioCategory.networkingWeb =>
+          StudioDomain.appliedWorlds,
         StudioCategory.mathematics ||
         StudioCategory.geometry ||
         StudioCategory.math3d ||
@@ -122,7 +164,7 @@ extension StudioCategoryLabels on StudioCategory {
         StudioCategory.simulations =>
           isArabic ? 'محاكاة العالم الحقيقي' : 'Real-World Sims',
         StudioCategory.engineering =>
-          isArabic ? 'الهندسة والإلكترونيات' : 'Engineering & Robotics',
+          isArabic ? 'الهندسة والإلكترونيات' : 'Engineering & Electronics',
         StudioCategory.finance =>
           isArabic ? 'المال والأعمال والاقتصاد' : 'Finance & Econ',
         StudioCategory.physics => isArabic ? 'الفيزياء والميكانيكا' : 'Physics',
@@ -138,6 +180,25 @@ extension StudioCategoryLabels on StudioCategory {
           isArabic ? 'الفلك والفضاء والرادار' : 'Space & Radar',
         StudioCategory.biology =>
           isArabic ? 'الأحياء والطب والنظم' : 'Biology & Medicine',
+        StudioCategory.machineLearning =>
+          isArabic ? 'تعلم الآلة والذكاء الاصطناعي' : 'Machine Learning & AI',
+        StudioCategory.cybersecurity =>
+          isArabic ? 'الأمن السيبراني والتشفير' : 'Cybersecurity & Crypto',
+        StudioCategory.signalProcessing =>
+          isArabic ? 'معالجة الإشارات والصوت DSP' : 'Signal Processing & DSP',
+        StudioCategory.arabicIslamic => isArabic
+            ? 'الفلك والتراث العربي والإسلامي'
+            : 'Arabic & Islamic Science',
+        StudioCategory.earthClimate =>
+          isArabic ? 'علوم الأرض والمناخ والجيولوجيا' : 'Earth & Climate',
+        StudioCategory.musicVisuals => isArabic
+            ? 'الموسيقى والصوتيات والفن البصري'
+            : 'Music, Acoustics & Visuals',
+        StudioCategory.roboticsControl =>
+          isArabic ? 'الروبوتات ونظم التحكم الآلي' : 'Robotics & Control',
+        StudioCategory.networkingWeb => isArabic
+            ? 'الشبكات والويب والنظم الموزعة'
+            : 'Networking & Distributed',
         StudioCategory.math3d =>
           isArabic ? 'الذكاء الاصطناعي و3D' : 'AI, 3D & Data',
         StudioCategory.algorithms =>
@@ -163,6 +224,18 @@ extension StudioCategoryLabels on StudioCategory {
         StudioCategory.geometry => isArabic ? 'فن هندسي' : 'Art',
         StudioCategory.astronomy => isArabic ? 'فضاء' : 'Space',
         StudioCategory.biology => isArabic ? 'طب وبيئة' : 'Bio/Med',
+        StudioCategory.machineLearning => isArabic ? '🤖 تعلم آلة' : '🤖 ML',
+        StudioCategory.cybersecurity =>
+          isArabic ? '🔐 أمن سيبراني' : '🔐 Crypto',
+        StudioCategory.signalProcessing =>
+          isArabic ? '📡 إشارات DSP' : '📡 DSP',
+        StudioCategory.arabicIslamic =>
+          isArabic ? '🕌 تراث وفلك' : '🕌 Heritage',
+        StudioCategory.earthClimate => isArabic ? '🌍 أرض ومناخ' : '🌍 Earth',
+        StudioCategory.musicVisuals => isArabic ? '🎵 صوت وفن' : '🎵 Audio/Art',
+        StudioCategory.roboticsControl =>
+          isArabic ? '🦾 روبوتات' : '🦾 Robotics',
+        StudioCategory.networkingWeb => isArabic ? '🌐 شبكات' : '🌐 Network',
         StudioCategory.math3d => isArabic ? 'AI و3D' : 'AI & 3D',
         StudioCategory.algorithms => isArabic ? 'خوارزميات' : 'Algos',
         StudioCategory.language => isArabic ? 'قدس 1.2' : 'Quds 1.2',
@@ -210,6 +283,30 @@ extension StudioCategoryLabels on StudioCategory {
         StudioCategory.biology => isArabic
             ? 'لوتكا–فولتيرا البيئي، انتشار الأوبئة SIR وتخطيط القلب ECG'
             : 'Predator-prey ecology, SIR epidemic & live ECG monitor',
+        StudioCategory.machineLearning => isArabic
+            ? 'الانحدار، الشبكات العصبية، الانتباه، التجميع، التعلم المعزز، شجرة القرار وPCA'
+            : 'Regression, Neural Nets, Attention, Clustering, RL, Decision Trees & PCA',
+        StudioCategory.cybersecurity => isArabic
+            ? 'التشفير، RSA، ديفي-هيلمان، التجزئة، كلمات المرور، كشف التسلل والبلوكشين'
+            : 'Ciphers, RSA, Diffie-Hellman, Hashing, Password Entropy, IDS & Merkle Trees',
+        StudioCategory.signalProcessing => isArabic
+            ? 'تحويل فورييه، المرشحات الرقمية، التشكيل، الكشف الطيفي، الارتباط والتشويش'
+            : 'FFT, FIR/IIR Filters, Modulation, Spectral Analysis, Correlation & Denoising',
+        StudioCategory.arabicIslamic => isArabic
+            ? 'اتجاه القبلة، مواقيت الصلاة، الهلال والتقويم الهجري، المواريث، الزكاة، العَروض والزخرفة الهندسية'
+            : 'Qibla Azimuth, Prayer Times, Hijri Calendar, Inheritance, Zakat, Arabic Prosody & Geometric Art',
+        StudioCategory.earthClimate => isArabic
+            ? 'الموجات الزلزالية، الاحتباس الحراري، المد والجزر، الغلاف الجوي، الأعاصير والأنهار'
+            : 'Seismic Waves, Climate Energy Balance, Tides, Atmosphere, Cyclones & Hydrology',
+        StudioCategory.musicVisuals => isArabic
+            ? 'السلم الموسيقي، المقامات العربية، التوافقيات، التوليف الصوتي، ليساجو والموجات البصرية'
+            : 'Musical Scales, Arabic Maqamat, Harmonics, FM Synthesis, Lissajous & Visual Shaders',
+        StudioCategory.roboticsControl => isArabic
+            ? 'الكينماتيكا العكسية، مرشح كالمان، تخطيط المسار A*، PID، الذراع الروبوتية والدرون'
+            : 'Inverse Kinematics, Kalman Filter, A* Path Planning, PID, Manipulators & Drones',
+        StudioCategory.networkingWeb => isArabic
+            ? 'التوجيه، TCP التحكم بالازدحام، موازنة الأحمال، التجزئة المتسقة، طوابير M/M/1 والتخزين المؤقت'
+            : 'Routing, TCP Congestion, Load Balancers, Consistent Hashing, Queues & Caching',
         StudioCategory.math3d => isArabic
             ? 'K-Means، الشبكات العصبية، النزول التدرجي، السطوح ثلاثية الأبعاد والحقول'
             : 'K-Means, Neural Net, Gradient Descent, 3D surfaces & vector fields',
@@ -274,6 +371,10 @@ final List<StudioPreset> studioPresets = <StudioPreset>[
   ...financeAndEngineeringPresets,
   ...csLanguageAndBonusPresets,
   ...benchmarkPresets,
+  ...studioMegaAiSecurityPresets,
+  ...studioMegaAppliedPresets,
+  ...studioMegaSciencesPresets,
+  ...studioMegaCsAppsPresets,
 ];
 
 const _baseStudioPresets = <StudioPreset>[

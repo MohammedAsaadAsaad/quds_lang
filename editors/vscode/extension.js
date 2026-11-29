@@ -151,16 +151,14 @@ function activate(context) {
     diagnostics,
     output,
     client,
-    vscode.languages.registerDocumentFormattingEditProvider(languageId, {
-      provideDocumentFormattingEdits(document, options) {
-        return client.format(document, options);
+    vscode.languages.registerDocumentFormattingEditProvider(
+      [languageId, qhtmlLanguageId],
+      {
+        provideDocumentFormattingEdits(document, options) {
+          return client.format(document, options);
+        },
       },
-    }),
-    vscode.languages.registerDocumentFormattingEditProvider(qhtmlLanguageId, {
-      provideDocumentFormattingEdits(document, options) {
-        return formatQhtmlDocument(document, options);
-      },
-    }),
+    ),
     vscode.languages.registerHoverProvider([languageId, qhtmlLanguageId], {
       provideHover(document, position, token) {
         return client.hover(document, position, token);
@@ -269,9 +267,11 @@ function activate(context) {
       const tabSize =
         Number.isInteger(rawTabSize) && rawTabSize > 0 ? rawTabSize : 2;
       event.waitUntil(
-        event.document.languageId === qhtmlLanguageId
-          ? formatQhtmlDocument(event.document, { tabSize })
-          : client.format(event.document, { tabSize }, { silent: true }),
+        client.format(
+          event.document,
+          { tabSize },
+          { silent: true, onSave: true },
+        ),
       );
     }),
     vscode.workspace.onDidCloseTextDocument((document) =>
@@ -1505,6 +1505,8 @@ class QudsClient {
   }
 
   async format(document, options, extra = {}) {
+    // Never block Ctrl+S waiting for a cold LSP server boot.
+    if (extra.onSave && !this.ready) return [];
     const config = vscode.workspace.getConfiguration(languageId, document.uri);
     const tabSize =
       options && Number.isInteger(options.tabSize) ? options.tabSize : 2;
@@ -1512,15 +1514,19 @@ class QudsClient {
     const singleLineIf = config.get('format.singleLineIf') !== false;
     try {
       await this.sync(document);
-      const edits = await this.request('textDocument/formatting', {
-        textDocument: { uri: document.uri.toString() },
-        options: {
-          tabSize,
-          insertSpaces: true,
-          lineWidth: Number.isInteger(lineWidth) ? lineWidth : 80,
-          singleLineIf,
+      const edits = await this.request(
+        'textDocument/formatting',
+        {
+          textDocument: { uri: document.uri.toString() },
+          options: {
+            tabSize,
+            insertSpaces: true,
+            lineWidth: Number.isInteger(lineWidth) ? lineWidth : 80,
+            singleLineIf,
+          },
         },
-      });
+        { timeoutMs: extra.onSave ? 800 : 3000 },
+      );
       if (!Array.isArray(edits)) return [];
       return edits.map(
         (edit) =>
@@ -1535,6 +1541,9 @@ class QudsClient {
           ),
       );
     } catch (error) {
+      if (!extra.onSave && document.languageId === qhtmlLanguageId) {
+        return formatQhtmlDocument(document, options);
+      }
       if (!extra.silent) {
         vscode.window.showErrorMessage(`Quds format failed: ${error.message}`);
       }

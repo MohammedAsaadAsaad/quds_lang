@@ -2,7 +2,7 @@
   "name": "quds",
   "displayName": "Quds",
   "description": "Syntax highlighting, formatting, LSP intelligence, Quds Web (.qhtml) support, and live debugging for Quds (.quds / .qhtml) files.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "publisher": "quds-lang",
   "license": "MIT",
   "icon": "icons/quds.png",

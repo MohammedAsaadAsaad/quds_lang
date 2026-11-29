@@ -176,6 +176,9 @@ class StudioLocalWebServerController extends ChangeNotifier {
         onError: (_) {},
       );
 
+      unawaited(_setAndroidForegroundService(running: true, url: _localUrl!));
+      unawaited(_prewarmEngine(_engine!));
+
       _safeNotify();
       return true;
     } catch (e) {
@@ -194,8 +197,44 @@ class StudioLocalWebServerController extends ChangeNotifier {
     _localUrl = null;
     _lanUrl = null;
     _safeNotify();
+    unawaited(_setAndroidForegroundService(running: false));
     await s?.close(force: true);
     await eng?.stopPlugins();
+  }
+
+  static Future<void> _setAndroidForegroundService({
+    required bool running,
+    String url = '',
+  }) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      const ch = MethodChannel('quds_studio/browser');
+      if (running) {
+        await ch.invokeMethod<bool>('startForegroundServer', {'url': url});
+      } else {
+        await ch.invokeMethod<bool>('stopForegroundServer');
+      }
+    } catch (_) {
+      // Safe fallback in unit tests or unsupported environments.
+    }
+  }
+
+  Future<void> _prewarmEngine(QudsWebEngine engine) async {
+    // Pre-compile routes.quds, lib/*.quds, _layout.qhtml, and core pages once
+    // in the background so every tap in the phone browser hits compiled bytecode.
+    const warmPaths = [
+      '/',
+      '/patients',
+      '/triage',
+      '/pharmacy',
+      '/analytics',
+    ];
+    for (final p in warmPaths) {
+      if (_engine != engine || _disposed) return;
+      try {
+        await engine.handle(QudsWebRequest(method: 'GET', path: p));
+      } catch (_) {}
+    }
   }
 
   void bumpCacheVersion() {
@@ -216,13 +255,29 @@ class StudioLocalWebServerController extends ChangeNotifier {
       await ioReq.response.close();
       return;
     }
+    // Instant 204 for /favicon.ico when no custom favicon exists so browsers
+    // never waste a full SSR 404 render cycle on every navigation.
+    if (ioReq.uri.path == '/favicon.ico' &&
+        !engine.files.exists('public/favicon.ico')) {
+      ioReq.response.statusCode = 204;
+      ioReq.response.headers.set('cache-control', 'public, max-age=86400');
+      await ioReq.response.close();
+      return;
+    }
     final sw = Stopwatch()..start();
     try {
-      final builder = BytesBuilder(copy: false);
-      await for (final chunk in ioReq) {
-        builder.add(chunk);
+      final methodUpper = ioReq.method.toUpperCase();
+      Uint8List bodyBytes;
+      if ((methodUpper == 'GET' || methodUpper == 'HEAD') &&
+          ioReq.contentLength <= 0) {
+        bodyBytes = Uint8List(0);
+      } else {
+        final builder = BytesBuilder(copy: false);
+        await for (final chunk in ioReq) {
+          builder.add(chunk);
+        }
+        bodyBytes = builder.takeBytes();
       }
-      final bodyBytes = builder.takeBytes();
       final rawBody =
           bodyBytes.isEmpty ? '' : utf8.decode(bodyBytes, allowMalformed: true);
       final headers = <String, String>{};
@@ -241,6 +296,7 @@ class StudioLocalWebServerController extends ChangeNotifier {
       final webRes = await engine.handle(webReq);
       sw.stop();
 
+      ioReq.response.bufferOutput = true;
       ioReq.response.statusCode = webRes.statusCode;
       if (webRes.statusCode != 304 && webRes.statusCode != 204) {
         ioReq.response.headers
@@ -255,8 +311,10 @@ class StudioLocalWebServerController extends ChangeNotifier {
       }
       if (webRes.statusCode != 304 &&
           webRes.statusCode != 204 &&
-          ioReq.method.toUpperCase() != 'HEAD') {
-        ioReq.response.add(webRes.buildBodyBytes());
+          methodUpper != 'HEAD') {
+        final bodyOut = webRes.buildBodyBytes();
+        ioReq.response.contentLength = bodyOut.length;
+        ioReq.response.add(bodyOut);
       }
       await ioReq.response.close();
 

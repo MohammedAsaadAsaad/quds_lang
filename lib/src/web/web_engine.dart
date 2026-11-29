@@ -117,6 +117,7 @@ class QudsWebEngine {
 
   final Map<String, _CachedTemplateEntry> _templateCache = {};
   final Map<String, _CachedSourceStamp> _routeSourceCache = {};
+  final QudsSharedCompileCache _compileCache = QudsSharedCompileCache();
 
   String _envStamp = '';
   String _configStamp = '';
@@ -124,6 +125,13 @@ class QudsWebEngine {
   Map<String, String> _libFilesCache = const {};
   String _fwLibStamp = '';
   Map<String, String> _frameworkLibCache = const {};
+  String _explicitRoutesStamp = '';
+  List<QudsExplicitRouteDef>? _cachedExplicitRoutes;
+  QudsExecutionPolicy? _cachedPolicy;
+  String _cachedPolicyKey = '';
+  QudsWorkspace? _cachedLibWorkspace;
+  String _cachedLibWorkspaceStamp = '';
+  int _hostModulesVersion = 0;
 
   late QudsEnvStore _env;
   late QudsWebConfig _config;
@@ -140,6 +148,7 @@ class QudsWebEngine {
   void registerModule(QudsHostModule module) {
     _hostModules.removeWhere((m) => m.uri == module.uri);
     _hostModules.add(module);
+    _hostModulesVersion++;
   }
 
   /// Registers an optional [QudsWebPlugin].
@@ -439,6 +448,10 @@ class QudsWebEngine {
 
   QudsExecutionPolicy _buildPolicy() {
     if (_explicitPolicy != null) return _explicitPolicy;
+    final key = '$_configStamp|$_libStamp|$_fwLibStamp|$_hostModulesVersion';
+    if (_cachedPolicy != null && _cachedPolicyKey == key) {
+      return _cachedPolicy!;
+    }
     final base = _config.sandbox
         ? QudsExecutionPolicy.strictSandbox()
         : QudsExecutionPolicy.scientific();
@@ -457,7 +470,7 @@ class QudsWebEngine {
         QudsCapability.systemEnv(allowedVars: _config.allowedEnv),
     ];
 
-    return base.copyWith(
+    final built = base.copyWith(
       allowImports: true,
       allowedLibraries: allowedLibs,
       capabilities: caps,
@@ -469,6 +482,26 @@ class QudsWebEngine {
         return const QudsImportAllow();
       },
     );
+    _cachedPolicy = built;
+    _cachedPolicyKey = key;
+    return built;
+  }
+
+  QudsWorkspace? _getLibWorkspace() {
+    if (_libFilesCache.isEmpty) return null;
+    if (_cachedLibWorkspace != null && _cachedLibWorkspaceStamp == _libStamp) {
+      return _cachedLibWorkspace;
+    }
+    _cachedLibWorkspaceStamp = _libStamp;
+    _cachedLibWorkspace = QudsWorkspace(
+      name: 'quds_web_app',
+      entryPoint: '__entry.quds',
+      files: {
+        '__entry.quds': '',
+        ..._libFilesCache,
+      },
+    );
+    return _cachedLibWorkspace;
   }
 
   QudsSession _createRequestSession({
@@ -483,6 +516,7 @@ class QudsWebEngine {
     final session = QudsSession(
       policy: _buildPolicy(),
       allowTopLevelRebind: true,
+      sharedCompileCache: _compileCache,
     );
     session.events.listen((event) {
       if (event is QudsOutputEvent) {
@@ -490,16 +524,9 @@ class QudsWebEngine {
       }
     });
 
-    if (_libFilesCache.isNotEmpty) {
-      final ws = QudsWorkspace(
-        name: 'quds_web_app',
-        entryPoint: '__entry.quds',
-        files: {
-          '__entry.quds': '',
-          ..._libFilesCache,
-        },
-      );
-      session.attachWorkspace(ws);
+    final libWs = _getLibWorkspace();
+    if (libWs != null) {
+      session.attachWorkspace(libWs);
     }
 
     final webMod = buildQudsWebModule(
@@ -596,175 +623,188 @@ class QudsWebEngine {
     QudsWebResponse response,
     QudsWebSessionData sessionData,
   ) async {
-    final cached = _getCachedQudsSource('routes.quds');
-    final registry = QudsWebRouteRegistry();
-    final outputs = <Object>[];
+    final entry = files.readFile('routes.quds');
+    if (entry == null) return false;
 
-    // First evaluate routes.quds to collect registered routes.
-    final probeSession = _createRequestSession(
-      request: request,
+    // Discover & cache explicit route patterns ONCE per routes.quds versionStamp!
+    // Unmatched pages (/, /patients, /css/portal.css, ...) then skip routes.quds
+    // in <0.01ms without spinning up any QudsSession.
+    if (_cachedExplicitRoutes == null ||
+        _explicitRoutesStamp != entry.versionStamp) {
+      final cached = _getCachedQudsSource('routes.quds');
+      final registry = QudsWebRouteRegistry();
+      final outputs = <Object>[];
+      final probeSession = _createRequestSession(
+        request: request,
+        response: response,
+        sessionData: sessionData,
+        capturedOutputs: outputs,
+        routeRegistry: registry,
+      );
+      try {
+        final initRes = await probeSession.run(
+          cached.source,
+          file: 'routes.quds',
+          resetVizQuota: false,
+        );
+        if (!initRes.succeeded) {
+          if (initRes.error is QudsWebAbortSignal) {
+            throw initRes.error!;
+          }
+          throw StateError('Error in routes.quds: ${initRes.error}');
+        }
+        _cachedExplicitRoutes = List.unmodifiable(registry.routes);
+        _explicitRoutesStamp = entry.versionStamp;
+      } finally {
+        await probeSession.dispose();
+      }
+    }
+
+    int routeSpecificity(String pattern) {
+      final segs = pattern.split('/').where((s) => s.isNotEmpty);
+      var score = 0;
+      for (final s in segs) {
+        if (s.startsWith('*') || s.startsWith('[...')) {
+          score += 10;
+        } else if (s.startsWith(':') ||
+            (s.startsWith('[') && s.endsWith(']'))) {
+          score += 50;
+        } else {
+          score += 100;
+        }
+      }
+      return score;
+    }
+
+    final pathMatches = <({
+      QudsExplicitRouteDef def,
+      Map<String, String> params,
+      int score,
+    })>[];
+    for (final def in _cachedExplicitRoutes!) {
+      final params = def.matchPath(request.path);
+      if (params == null) continue;
+      pathMatches.add((
+        def: def,
+        params: params,
+        score: routeSpecificity(def.pattern),
+      ));
+    }
+
+    QudsExplicitRouteDef? matchedRoute;
+    Map<String, String>? matchedParams;
+    final allowedMethodsForBestPath = <String>{};
+
+    if (pathMatches.isNotEmpty) {
+      pathMatches.sort((a, b) => b.score.compareTo(a.score));
+      final bestScore = pathMatches.first.score;
+      for (final m in pathMatches) {
+        if (m.score < bestScore) break;
+        if (m.def.method == '*') {
+          matchedRoute ??= m.def;
+          matchedParams ??= m.params;
+        } else {
+          allowedMethodsForBestPath.add(m.def.method);
+          if (m.def.method == request.method && matchedRoute == null) {
+            matchedRoute = m.def;
+            matchedParams = m.params;
+          }
+        }
+      }
+    }
+
+    if (matchedRoute == null) {
+      if (allowedMethodsForBestPath.isNotEmpty) {
+        final allowList = allowedMethodsForBestPath.toList()..sort();
+        response.statusCode = 405;
+        response.headers['allow'] = allowList.join(', ');
+        _writeErrorPayload(
+          response,
+          405,
+          'Method ${request.method} not allowed for ${request.path}. Allowed: ${allowList.join(', ')}',
+        );
+        return true;
+      }
+      return false;
+    }
+
+    final cached = _getCachedQudsSource('routes.quds');
+    final boundReq = request.withRouteParams(matchedParams ?? const {});
+    final execRegistry = QudsWebRouteRegistry();
+    final execOutputs = <Object>[];
+    final execSession = _createRequestSession(
+      request: boundReq,
       response: response,
       sessionData: sessionData,
-      capturedOutputs: outputs,
-      routeRegistry: registry,
+      capturedOutputs: execOutputs,
+      routeRegistry: execRegistry,
     );
 
     try {
-      final initRes =
-          await probeSession.run(cached.source, file: 'routes.quds');
-      if (!initRes.succeeded) {
-        if (initRes.error is QudsWebAbortSignal) {
-          throw initRes.error!;
-        }
-        throw StateError('Error in routes.quds: ${initRes.error}');
+      final loadRes = await execSession.run(
+        cached.source,
+        file: 'routes.quds',
+        resetVizQuota: false,
+      );
+      if (!loadRes.succeeded) {
+        if (loadRes.error is QudsWebAbortSignal) throw loadRes.error!;
+        throw StateError('Error in routes.quds: ${loadRes.error}');
       }
 
-      int routeSpecificity(String pattern) {
-        final segs = pattern.split('/').where((s) => s.isNotEmpty);
-        var score = 0;
-        for (final s in segs) {
-          if (s.startsWith('*') || s.startsWith('[...')) {
-            score += 10;
-          } else if (s.startsWith(':') ||
-              (s.startsWith('[') && s.endsWith(']'))) {
-            score += 50;
-          } else {
-            score += 100;
-          }
-        }
-        return score;
-      }
-
-      final pathMatches = <({
-        QudsExplicitRouteDef def,
-        Map<String, String> params,
-        int score,
-      })>[];
-      for (final def in registry.routes) {
-        final params = def.matchPath(request.path);
-        if (params == null) continue;
-        pathMatches.add((
-          def: def,
-          params: params,
-          score: routeSpecificity(def.pattern),
-        ));
-      }
-
-      QudsExplicitRouteDef? matchedRoute;
-      Map<String, String>? matchedParams;
-      final allowedMethodsForBestPath = <String>{};
-
-      if (pathMatches.isNotEmpty) {
-        pathMatches.sort((a, b) => b.score.compareTo(a.score));
-        final bestScore = pathMatches.first.score;
-        for (final m in pathMatches) {
-          if (m.score < bestScore) break;
-          if (m.def.method == '*') {
-            matchedRoute ??= m.def;
-            matchedParams ??= m.params;
-          } else {
-            allowedMethodsForBestPath.add(m.def.method);
-            if (m.def.method == request.method && matchedRoute == null) {
-              matchedRoute = m.def;
-              matchedParams = m.params;
-            }
-          }
+      // Find the corresponding handler in execRegistry
+      QudsExplicitRouteDef? liveRoute;
+      for (final def in execRegistry.routes) {
+        if (def.pattern == matchedRoute.pattern &&
+            (def.method == boundReq.method || def.method == '*')) {
+          liveRoute = def;
+          break;
         }
       }
+      if (liveRoute == null) return false;
 
-      if (matchedRoute == null) {
-        if (allowedMethodsForBestPath.isNotEmpty) {
-          final allowList = allowedMethodsForBestPath.toList()..sort();
-          response.statusCode = 405;
-          response.headers['allow'] = allowList.join(', ');
-          _writeErrorPayload(
-            response,
-            405,
-            'Method ${request.method} not allowed for ${request.path}. Allowed: ${allowList.join(', ')}',
-          );
-          return true;
-        }
-        return false;
-      }
+      response.headers['x-quds-cache'] = cached.cacheHit ? 'HIT' : 'MISS';
 
-      // Re-run with bound routeParams in a clean session so req.param(...) works!
-      await probeSession.dispose();
-
-      final boundReq = request.withRouteParams(matchedParams ?? const {});
-      final execRegistry = QudsWebRouteRegistry();
-      final execOutputs = <Object>[];
-      final execSession = _createRequestSession(
+      final webMod = buildQudsWebModule(
         request: boundReq,
         response: response,
+        env: _env,
         sessionData: sessionData,
-        capturedOutputs: execOutputs,
-        routeRegistry: execRegistry,
+        cacheVersion: activeCacheVersion,
+        sessionOutputs: execOutputs,
+        assetResolver: _resolveVersionedAssetUrl,
+        includeRenderer: (tplPath, data) => _renderTemplateFragment(
+          tplPath,
+          boundReq,
+          response,
+          sessionData,
+          data: data,
+        ),
+        enforceEnvCapability: _config.sandbox,
       );
 
-      try {
-        final loadRes =
-            await execSession.run(cached.source, file: 'routes.quds');
-        if (!loadRes.succeeded) {
-          if (loadRes.error is QudsWebAbortSignal) throw loadRes.error!;
-          throw StateError('Error in routes.quds: ${loadRes.error}');
+      execSession.setVariable('__web_handler', liveRoute.handler);
+      execSession.setVariable('__web_req', webMod.exports['req']);
+      execSession.setVariable('__web_res', webMod.exports['res']);
+
+      final callRes = await execSession.run(
+        '__web_handler(__web_req, __web_res)',
+        file: 'routes.quds::${liveRoute.method} ${liveRoute.pattern}',
+        resetVizQuota: false,
+      );
+      execOutputs.addAll(callRes.outputs);
+
+      if (!callRes.succeeded) {
+        if (callRes.error is QudsWebAbortSignal) {
+          throw callRes.error!;
         }
-
-        // Find the corresponding handler in execRegistry
-        QudsExplicitRouteDef? liveRoute;
-        for (final def in execRegistry.routes) {
-          if (def.pattern == matchedRoute.pattern &&
-              (def.method == boundReq.method || def.method == '*')) {
-            liveRoute = def;
-            break;
-          }
-        }
-        if (liveRoute == null) return false;
-
-        response.headers['x-quds-cache'] = cached.cacheHit ? 'HIT' : 'MISS';
-
-        final webMod = buildQudsWebModule(
-          request: boundReq,
-          response: response,
-          env: _env,
-          sessionData: sessionData,
-          cacheVersion: activeCacheVersion,
-          sessionOutputs: execOutputs,
-          assetResolver: _resolveVersionedAssetUrl,
-          includeRenderer: (tplPath, data) => _renderTemplateFragment(
-            tplPath,
-            boundReq,
-            response,
-            sessionData,
-            data: data,
-          ),
-          enforceEnvCapability: _config.sandbox,
-        );
-
-        execSession.setVariable('__web_handler', liveRoute.handler);
-        execSession.setVariable('__web_req', webMod.exports['req']);
-        execSession.setVariable('__web_res', webMod.exports['res']);
-
-        final callRes = await execSession.run(
-          '__web_handler(__web_req, __web_res)',
-          file: 'routes.quds::${liveRoute.method} ${liveRoute.pattern}',
-        );
-        execOutputs.addAll(callRes.outputs);
-
-        if (!callRes.succeeded) {
-          if (callRes.error is QudsWebAbortSignal) {
-            throw callRes.error!;
-          }
-          if (response.aborted) return true;
-          throw StateError('${callRes.error}');
-        }
-
-        _applyAutoReturn(callRes.value, response);
-        return true;
-      } finally {
-        await execSession.dispose();
+        if (response.aborted) return true;
+        throw StateError('${callRes.error}');
       }
+
+      _applyAutoReturn(callRes.value, response);
+      return true;
     } finally {
-      await probeSession.dispose();
+      await execSession.dispose();
     }
   }
 
@@ -783,7 +823,11 @@ class QudsWebEngine {
       capturedOutputs: outputs,
     );
     try {
-      final res = await session.run(cached.source, file: guardPath);
+      final res = await session.run(
+        cached.source,
+        file: guardPath,
+        resetVizQuota: false,
+      );
       if (!res.succeeded) {
         if (res.error is QudsWebAbortSignal) {
           throw res.error!;
@@ -809,6 +853,7 @@ class QudsWebEngine {
         final callRes = await session.run(
           'guard(__web_req, __web_res)',
           file: '$guardPath::guard',
+          resetVizQuota: false,
         );
         if (!callRes.succeeded) {
           if (callRes.error is QudsWebAbortSignal) throw callRes.error!;
@@ -847,7 +892,11 @@ class QudsWebEngine {
     );
 
     try {
-      final initRes = await session.run(cached.source, file: filePath);
+      final initRes = await session.run(
+        cached.source,
+        file: filePath,
+        resetVizQuota: false,
+      );
       outputs.addAll(initRes.outputs);
       if (!initRes.succeeded) {
         if (initRes.error is QudsWebAbortSignal) throw initRes.error!;
@@ -914,6 +963,7 @@ class QudsWebEngine {
         final callRes = await session.run(
           '$targetFnName(__web_req, __web_res)',
           file: '$filePath::$targetFnName',
+          resetVizQuota: false,
         );
         outputs.addAll(callRes.outputs);
         if (!callRes.succeeded) {
@@ -950,7 +1000,11 @@ class QudsWebEngine {
     );
 
     try {
-      final res = await session.run(cached.qudsSource, file: filePath);
+      final res = await session.run(
+        cached.qudsSource,
+        file: filePath,
+        resetVizQuota: false,
+      );
       outputs.addAll(res.outputs);
       if (!res.succeeded) {
         if (res.error is QudsWebAbortSignal) throw res.error!;
@@ -1018,7 +1072,11 @@ class QudsWebEngine {
       for (final e in data.entries) {
         session.setVariable(e.key, e.value);
       }
-      final runRes = await session.run(cached.qudsSource, file: resolved);
+      final runRes = await session.run(
+        cached.qudsSource,
+        file: resolved,
+        resetVizQuota: false,
+      );
       if (!runRes.succeeded) {
         if (runRes.error is QudsWebAbortSignal) throw runRes.error!;
         throw StateError('Template error in $resolved: ${runRes.error}');

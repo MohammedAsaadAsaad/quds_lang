@@ -294,6 +294,17 @@ class _LoadedModule {
   }
 }
 
+/// Opaque cross-session cache of compiled `(Program, QudsUniversalChunk)`
+/// bytecode artifacts keyed by normalized path and verified by exact source
+/// equality so hot-swapped files recompile automatically while unchanged files
+/// execute immediately without re-lexing or re-parsing.
+class QudsSharedCompileCache {
+  final Map<String, _CompiledWorkspaceArtifact> _entries = {};
+
+  int get length => _entries.length;
+  void clear() => _entries.clear();
+}
+
 /// Loads `quds:*`, pure `dart:*`, nested [QudsWorkspace] project files, and
 /// virtual host modules into an interpreter session with content-hashed
 /// bytecode caching, automatic Tier-1 promotion, surgical CodePush
@@ -310,7 +321,8 @@ class QudsModuleLoader {
     this.workspace,
     this.preferBytecodeModules = true,
     this.enableTier1Promotion = true,
-  });
+    QudsSharedCompileCache? sharedCompileCache,
+  }) : _compiledWorkspaceCache = sharedCompileCache?._entries ?? {};
 
   /// Shared parsed-AST cache across sessions for embedded SDK libraries.
   static final Map<String, Program> _parsedSdkCache = {};
@@ -336,7 +348,8 @@ class QudsModuleLoader {
   bool enableTier1Promotion;
 
   final Map<String, _LoadedModule> _sessionCache = {};
-  final Map<String, _CompiledWorkspaceArtifact> _compiledWorkspaceCache = {};
+  final Map<String, Map<String, Object?> Function()> _lazyVirtualModules = {};
+  final Map<String, _CompiledWorkspaceArtifact> _compiledWorkspaceCache;
   final Set<String> _compiledHistory = {};
   final List<String> _loadingStack = [];
 
@@ -369,22 +382,49 @@ class QudsModuleLoader {
   }
 
   /// Returns an already-compiled `(Program, QudsUniversalChunk)` artifact for
-  /// [path] when its cached fingerprint and source match [source], recording a
-  /// bytecode cache hit. Returns `null` on cache miss.
+  /// [path] when its cached source matches [source], recording a bytecode
+  /// cache hit. Returns `null` on cache miss.
   (Program, QudsUniversalChunk)? getCachedWorkspaceArtifact(
     String path,
     String source,
   ) {
-    final norm = QudsWorkspace.normalizePath(path);
+    final norm = _cacheKey(path);
     final existing = _compiledWorkspaceCache[norm];
     if (existing == null) return null;
-    final fp =
-        workspace?.fileFingerprint(norm) ?? qudsContentFingerprint(source);
-    if (existing.fingerprint == fp && existing.source == source) {
+    if (existing.source == source) {
       _bytecodeCacheHits++;
       return (existing.program, existing.chunk);
     }
     return null;
+  }
+
+  /// Stores a compiled script artifact in the shared compile cache so future
+  /// sessions executing the exact same [path] + [source] skip lex/parse/compile.
+  void cacheScriptArtifact(
+    String path,
+    String source,
+    Program program,
+    QudsUniversalChunk chunk,
+  ) {
+    final norm = _cacheKey(path);
+    _compiledWorkspaceCache[norm] = _CompiledWorkspaceArtifact(
+      path: norm,
+      fingerprint: qudsContentFingerprint(source),
+      source: source,
+      program: program,
+      chunk: chunk,
+      tier1Program: null,
+      compiledAt: DateTime.now(),
+      compileTimeMicros: 0,
+    );
+  }
+
+  static String _cacheKey(String path) {
+    try {
+      return QudsWorkspace.normalizePath(path);
+    } catch (_) {
+      return path;
+    }
   }
 
   /// Returns detailed metadata & disassembly for every compiled workspace
@@ -415,11 +455,22 @@ class QudsModuleLoader {
 
   /// Registers or updates a virtual host module (e.g. `quds:viz` or `host:sensors`).
   void registerVirtualModule(String uri, Map<String, Object?> symbols) {
+    _lazyVirtualModules.remove(uri);
     _sessionCache[uri] = _LoadedModule(
       uri: uri,
       publicExports: Map<String, Object?>.from(symbols),
       sectionExports: const {},
     );
+  }
+
+  /// Registers a lazily-instantiated virtual host module whose exports are
+  /// constructed on first import in this session.
+  void registerLazyVirtualModule(
+    String uri,
+    Map<String, Object?> Function() factory,
+  ) {
+    _sessionCache.remove(uri);
+    _lazyVirtualModules[uri] = factory;
   }
 
   /// Compiles (or returns the cached compiled bytecode artifact for) a
@@ -773,6 +824,17 @@ class QudsModuleLoader {
   Future<_LoadedModule> _loadDefault(String targetUri, SourceSpan span) async {
     final cached = _sessionCache[targetUri];
     if (cached != null) return cached;
+
+    final lazyFactory = _lazyVirtualModules[targetUri];
+    if (lazyFactory != null) {
+      final mod = _LoadedModule(
+        uri: targetUri,
+        publicExports: Map<String, Object?>.from(lazyFactory()),
+        sectionExports: const {},
+      );
+      _sessionCache[targetUri] = mod;
+      return mod;
+    }
 
     if (virtualModules.containsKey(targetUri)) {
       final mod = _LoadedModule(

@@ -176,7 +176,29 @@ void main() {
         expect(
             homeEdited.body, contains('تحديث حي فوري من محرّر Quds Studio!'));
 
-        expect(ctrl.totalRequests, greaterThanOrEqualTo(10));
+        // 11. Favicon fast-path returns 204 instantly without running SSR 404
+        final fav = await _httpRequest('GET', '$base/favicon.ico');
+        expect(fav.status, 204);
+
+        // 12. Warm navigation benchmark across all 5 mobile tabs
+        final navSw = Stopwatch()..start();
+        for (final p in [
+          '/',
+          '/patients',
+          '/triage',
+          '/pharmacy',
+          '/analytics'
+        ]) {
+          final r = await _httpRequest('GET', '$base$p');
+          expect(r.status, 200, reason: '$p failed: ${r.body}');
+        }
+        navSw.stop();
+        // ignore: avoid_print
+        print(
+            'Warm 5-page navigation total: ${navSw.elapsedMilliseconds}ms (avg ${(navSw.elapsedMilliseconds / 5).toStringAsFixed(1)}ms/page)');
+        expect(navSw.elapsedMilliseconds, lessThan(1500));
+
+        expect(ctrl.totalRequests, greaterThanOrEqualTo(15));
         expect(ctrl.logs, isNotEmpty);
       } finally {
         await ctrl.stop();

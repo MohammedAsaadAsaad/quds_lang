@@ -194,9 +194,11 @@ class QudsSession {
     ImportHook? onImport,
     StatementHook? onBeforeStatement,
     CallHook? onBeforeCall,
+    QudsSharedCompileCache? sharedCompileCache,
   })  : _onImport = onImport,
         _onBeforeStatement = onBeforeStatement,
         _onBeforeCall = onBeforeCall,
+        _sharedCompileCache = sharedCompileCache,
         policy = (policy ?? const QudsExecutionPolicy()).copyWith(
           maxSteps: maxSteps,
           timeout: timeout,
@@ -243,6 +245,7 @@ class QudsSession {
   final ImportHook? _onImport;
   final StatementHook? _onBeforeStatement;
   final CallHook? _onBeforeCall;
+  final QudsSharedCompileCache? _sharedCompileCache;
 
   late QudsEnvironment _globalEnv;
   late QudsModuleLoader _moduleLoader;
@@ -411,8 +414,10 @@ class QudsSession {
   QudsEnvironment get globalEnvironment => _globalEnv;
 
   /// All registered host modules (including built-in `quds:viz`).
-  List<QudsHostModule> get hostModules =>
-      List.unmodifiable(_hostModules.values);
+  List<QudsHostModule> get hostModules {
+    _ensureAllBuiltInHostModulesMaterialized();
+    return List.unmodifiable(_hostModules.values);
+  }
 
   /// Current values of interactive controls (draggable points, sliders, toggles).
   Map<String, Object?> get interactiveInputs =>
@@ -585,39 +590,52 @@ class QudsSession {
       deniedLibraries: policy.deniedLibraries,
       importResolver: policy.importResolver,
       workspace: _projectWorkspace,
+      sharedCompileCache: _sharedCompileCache,
     );
     _installBuiltInVizModule();
   }
 
+  final Map<String, QudsHostModule Function()> _lazyBuiltInFactories = {};
+
+  void _ensureAllBuiltInHostModulesMaterialized() {
+    for (final entry in _lazyBuiltInFactories.entries) {
+      _hostModules.putIfAbsent(entry.key, entry.value);
+    }
+  }
+
   void _installBuiltInVizModule() {
     final sharedInteractive = <String, QudsInteractiveInput>{};
-    final viz = buildQudsVizModule(
-      maxPrimitives: policy.maxPrimitives,
-      maxOutputs: policy.maxOutputCount,
-      persistentState: _simulationState,
-      sharedInteractiveRegistry: sharedInteractive,
-    );
-    _hostModules[viz.uri] = viz;
-    _moduleLoader.registerVirtualModule(viz.uri, viz.exports);
-    final pen = buildQudsPenModule(
-      maxPrimitives: policy.maxPrimitives,
-      maxOutputs: policy.maxOutputCount,
-      sharedInteractiveRegistry: sharedInteractive,
-    );
-    _hostModules[pen.uri] = pen;
-    _moduleLoader.registerVirtualModule(pen.uri, pen.exports);
-    final dataMod = buildQudsDataModule();
-    _hostModules[dataMod.uri] = dataMod;
-    _moduleLoader.registerVirtualModule(dataMod.uri, dataMod.exports);
-    final assetsMod = buildQudsAssetsModule(
-      getWorkspace: () => _projectWorkspace,
-      allowMutation: () => policy.allowMutation,
-    );
-    _hostModules[assetsMod.uri] = assetsMod;
-    _moduleLoader.registerVirtualModule(assetsMod.uri, assetsMod.exports);
-    final audioMod = buildQudsAudioModule(maxOutputs: policy.maxOutputCount);
-    _hostModules[audioMod.uri] = audioMod;
-    _moduleLoader.registerVirtualModule(audioMod.uri, audioMod.exports);
+    _lazyBuiltInFactories.clear();
+    _lazyBuiltInFactories['quds:viz'] = () => buildQudsVizModule(
+          maxPrimitives: policy.maxPrimitives,
+          maxOutputs: policy.maxOutputCount,
+          persistentState: _simulationState,
+          sharedInteractiveRegistry: sharedInteractive,
+        );
+    _lazyBuiltInFactories['quds:pen'] = () => buildQudsPenModule(
+          maxPrimitives: policy.maxPrimitives,
+          maxOutputs: policy.maxOutputCount,
+          sharedInteractiveRegistry: sharedInteractive,
+        );
+    _lazyBuiltInFactories['quds:data'] = buildQudsDataModule;
+    _lazyBuiltInFactories['quds:assets'] = () => buildQudsAssetsModule(
+          getWorkspace: () => _projectWorkspace,
+          allowMutation: () => policy.allowMutation,
+        );
+    _lazyBuiltInFactories['quds:audio'] = () => buildQudsAudioModule(
+          maxOutputs: policy.maxOutputCount,
+        );
+
+    for (final entry in _lazyBuiltInFactories.entries) {
+      final uri = entry.key;
+      final factory = entry.value;
+      _hostModules.remove(uri);
+      _moduleLoader.registerLazyVirtualModule(uri, () {
+        final mod = factory();
+        _hostModules[uri] = mod;
+        return mod.exports;
+      });
+    }
   }
 
   Future<void> _handleImport(
@@ -755,9 +773,10 @@ class QudsSession {
         _cachedProgramFile == file) {
       program = _cachedProgram!;
     } else {
-      final cachedArtifact = _projectWorkspace != null
-          ? _moduleLoader.getCachedWorkspaceArtifact(file, source)
-          : null;
+      final cachedArtifact =
+          (_projectWorkspace != null || _sharedCompileCache != null)
+              ? _moduleLoader.getCachedWorkspaceArtifact(file, source)
+              : null;
       if (cachedArtifact != null) {
         program = cachedArtifact.$1;
         _cachedProgramSource = source;
@@ -980,8 +999,13 @@ class QudsSession {
     try {
       final Object? value;
       if (useUniversalVm) {
-        final chunk = _cachedUniversalChunk ??=
-            QudsUniversalCompiler.compile(program, name: file);
+        final chunk = _cachedUniversalChunk ??= (() {
+          final compiled = QudsUniversalCompiler.compile(program, name: file);
+          if (_sharedCompileCache != null) {
+            _moduleLoader.cacheScriptArtifact(file, source, program, compiled);
+          }
+          return compiled;
+        })();
         value = await QudsUniversalVm.execute(
           chunk,
           evaluator,

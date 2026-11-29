@@ -240,6 +240,7 @@ class QudsHttpServer {
       final webRes = await engine.handle(webReq);
       sw.stop();
 
+      ioReq.response.bufferOutput = true;
       ioReq.response.statusCode = webRes.statusCode;
       if (webRes.statusCode != 304 && webRes.statusCode != 204) {
         ioReq.response.headers.set(
@@ -258,7 +259,9 @@ class QudsHttpServer {
       if (webRes.statusCode != 304 &&
           webRes.statusCode != 204 &&
           ioReq.method.toUpperCase() != 'HEAD') {
-        ioReq.response.add(webRes.buildBodyBytes());
+        final bodyOut = webRes.buildBodyBytes();
+        ioReq.response.contentLength = bodyOut.length;
+        ioReq.response.add(bodyOut);
       }
       await ioReq.response.close();
 
@@ -282,6 +285,10 @@ class QudsHttpServer {
   }
 
   static Future<Uint8List> _readAllBytes(HttpRequest req) async {
+    final m = req.method.toUpperCase();
+    if ((m == 'GET' || m == 'HEAD') && req.contentLength <= 0) {
+      return Uint8List(0);
+    }
     final builder = BytesBuilder(copy: false);
     await for (final chunk in req) {
       builder.add(chunk);

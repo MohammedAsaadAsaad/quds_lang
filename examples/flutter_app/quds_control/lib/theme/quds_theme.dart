@@ -1,25 +1,27 @@
-/// Flagship Obsidian-Emerald design system and reusable visual components
-/// for Quds Control v2.0 (Mobile & Desktop).
+/// Refined Obsidian-Emerald design system for Quds Control v3.0.
+///
+/// Follows strict 8pt spacing, restrained 1-accent color hierarchy, flat
+/// hairline-bordered grouped surfaces (Apple / Railway / Linear aesthetic),
+/// and crisp Arabic RTL + tabular numeric typography.
 library;
 
 import 'package:flutter/material.dart';
 
 class QudsColors {
-  static const Color bg = Color(0xFF060A12);
-  static const Color sidebar = Color(0xFF0A101D);
-  static const Color surface = Color(0xFF0E1626);
-  static const Color surfaceElevated = Color(0xFF142036);
-  static const Color border = Color(0xFF1E2B44);
-  static const Color borderGlow = Color(0xFF2B4166);
+  static const Color bg = Color(0xFF070B12);
+  static const Color chrome = Color(0xFF0B111C);
+  static const Color surface = Color(0xFF101827);
+  static const Color surfaceHover = Color(0xFF162033);
+  static const Color divider = Color(0xFF1E293B);
+  static const Color border = Color(0xFF223047);
 
   static const Color emerald = Color(0xFF10B981);
-  static const Color emeraldSoft = Color(0xFF6EE7B7);
-  static const Color cyan = Color(0xFF38BDF8);
-  static const Color violet = Color(0xFFA78BFA);
+  static const Color emeraldSoft = Color(0xFF34D399);
+  static const Color sky = Color(0xFF38BDF8);
   static const Color amber = Color(0xFFF59E0B);
   static const Color coral = Color(0xFFF43F5E);
 
-  static const Color textPrimary = Color(0xFFF1F5F9);
+  static const Color textPrimary = Color(0xFFF8FAFC);
   static const Color textSecondary = Color(0xFF94A3B8);
   static const Color textMuted = Color(0xFF64748B);
 }
@@ -30,7 +32,7 @@ ThemeData buildQudsControlTheme() {
     brightness: Brightness.dark,
     surface: QudsColors.surface,
     primary: QudsColors.emerald,
-    secondary: QudsColors.cyan,
+    secondary: QudsColors.sky,
     error: QudsColors.coral,
   );
   return ThemeData(
@@ -40,20 +42,27 @@ ThemeData buildQudsControlTheme() {
     colorScheme: scheme,
     scaffoldBackgroundColor: QudsColors.bg,
     appBarTheme: const AppBarTheme(
-      backgroundColor: QudsColors.sidebar,
+      backgroundColor: QudsColors.chrome,
       foregroundColor: QudsColors.textPrimary,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
+      titleTextStyle: TextStyle(
+        fontFamily: 'IBMPlexSansArabic',
+        fontSize: 16,
+        fontWeight: FontWeight.w700,
+        color: QudsColors.textPrimary,
+      ),
     ),
     dividerTheme: const DividerThemeData(
-      color: QudsColors.border,
-      thickness: 1,
+      color: QudsColors.divider,
+      thickness: 0.8,
+      space: 1,
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: QudsColors.bg,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
         borderSide: const BorderSide(color: QudsColors.border),
@@ -64,7 +73,7 @@ ThemeData buildQudsControlTheme() {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: QudsColors.emerald, width: 1.5),
+        borderSide: const BorderSide(color: QudsColors.emerald, width: 1.4),
       ),
       labelStyle:
           const TextStyle(color: QudsColors.textSecondary, fontSize: 13),
@@ -75,23 +84,25 @@ ThemeData buildQudsControlTheme() {
       style: FilledButton.styleFrom(
         backgroundColor: QudsColors.emerald,
         foregroundColor: const Color(0xFF04130D),
+        minimumSize: const Size(0, 46),
         textStyle: const TextStyle(
           fontFamily: 'IBMPlexSansArabic',
           fontWeight: FontWeight.w700,
-          fontSize: 13.5,
+          fontSize: 14,
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: QudsColors.textPrimary,
-        side: const BorderSide(color: QudsColors.borderGlow),
+        minimumSize: const Size(0, 46),
+        side: const BorderSide(color: QudsColors.border),
         textStyle: const TextStyle(
           fontFamily: 'IBMPlexSansArabic',
           fontWeight: FontWeight.w600,
-          fontSize: 13,
+          fontSize: 13.5,
         ),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -103,6 +114,7 @@ ThemeData buildQudsControlTheme() {
       contentTextStyle: const TextStyle(
         fontFamily: 'IBMPlexSansArabic',
         fontWeight: FontWeight.w600,
+        fontSize: 13,
         color: Colors.white,
       ),
     ),
@@ -119,13 +131,14 @@ TextStyle qudsMonoStyle({
       fontSize: size,
       color: color,
       fontWeight: weight,
+      fontFeatures: const [FontFeature.tabularFigures()],
     );
 
-/// Crisp Quds Control brand emblem backed by `assets/icon/app_icon.png`.
+/// Crisp brand icon (`assets/icon/app_icon.png`) with graceful vector fallback.
 class QudsBrandIcon extends StatelessWidget {
   const QudsBrandIcon({
     super.key,
-    this.size = 40,
+    this.size = 38,
     this.glow = false,
   });
 
@@ -138,39 +151,33 @@ class QudsBrandIcon extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(size * 0.26),
+        borderRadius: BorderRadius.circular(size * 0.25),
         border: Border.all(
-          color: QudsColors.emerald.withValues(alpha: glow ? 0.55 : 0.3),
-          width: glow ? 1.5 : 1,
+          color: QudsColors.emerald.withValues(alpha: glow ? 0.5 : 0.25),
+          width: glow ? 1.4 : 0.9,
         ),
         boxShadow: glow
             ? [
                 BoxShadow(
-                  color: QudsColors.emerald.withValues(alpha: 0.28),
+                  color: QudsColors.emerald.withValues(alpha: 0.25),
                   blurRadius: 28,
-                  spreadRadius: 2,
+                  spreadRadius: 1,
                 ),
               ]
             : null,
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(size * 0.24),
+        borderRadius: BorderRadius.circular(size * 0.23),
         child: Image.asset(
           'assets/icon/app_icon.png',
           fit: BoxFit.cover,
           errorBuilder: (_, __, ___) => Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [QudsColors.emerald, QudsColors.cyan],
-              ),
-            ),
+            color: const Color(0xFF0A1924),
             alignment: Alignment.center,
             child: Icon(
               Icons.shield_rounded,
-              size: size * 0.56,
-              color: const Color(0xFF04130D),
+              size: size * 0.55,
+              color: QudsColors.emerald,
             ),
           ),
         ),
@@ -179,81 +186,200 @@ class QudsBrandIcon extends StatelessWidget {
   }
 }
 
-/// Elevated obsidian glass card with subtle gradient & crisp border.
-class QudsGlassCard extends StatelessWidget {
-  const QudsGlassCard({
+/// Clean section label above grouped cards (Apple / One UI hierarchy).
+class QudsSectionHeader extends StatelessWidget {
+  const QudsSectionHeader({
+    super.key,
+    required this.title,
+    this.trailing,
+  });
+
+  final String title;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8, top: 4, left: 2, right: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: QudsColors.textSecondary,
+              letterSpacing: 0.2,
+            ),
+          ),
+          if (trailing != null) trailing!,
+        ],
+      ),
+    );
+  }
+}
+
+/// Flat obsidian surface container with clean 0.8px hairline border.
+class QudsSurface extends StatelessWidget {
+  const QudsSurface({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(16),
     this.borderColor,
-    this.gradient,
-    this.margin,
+    this.radius = 16,
   });
 
   final Widget child;
   final EdgeInsetsGeometry padding;
   final Color? borderColor;
-  final Gradient? gradient;
-  final EdgeInsetsGeometry? margin;
+  final double radius;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      margin: margin,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        gradient: gradient ??
-            const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF111B2E), Color(0xFF0C1322)],
-            ),
-        border: Border.all(color: borderColor ?? QudsColors.border),
+        color: QudsColors.surface,
+        borderRadius: BorderRadius.circular(radius),
+        border:
+            Border.all(color: borderColor ?? QudsColors.divider, width: 0.9),
       ),
       child: Padding(padding: padding, child: child),
     );
   }
 }
 
-/// Tinted semantic status pill.
+/// Grouped list card with crisp internal dividers (zero nested boxes!).
+class QudsListGroup extends StatelessWidget {
+  const QudsListGroup({
+    super.key,
+    required this.children,
+  });
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: QudsColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: QudsColors.divider, width: 0.9),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0) const Divider(height: 1, indent: 16, endIndent: 16),
+            children[i],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Smooth pill segmented control (like iOS / Linear segmented tabs).
+class QudsSegmentedControl extends StatelessWidget {
+  const QudsSegmentedControl({
+    super.key,
+    required this.labels,
+    required this.selectedIndex,
+    required this.onChanged,
+  });
+
+  final List<String> labels;
+  final int selectedIndex;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: QudsColors.chrome,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: QudsColors.divider),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < labels.length; i++)
+            Expanded(
+              child: GestureDetector(
+                onTap: () => onChanged(i),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 170),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  decoration: BoxDecoration(
+                    color: selectedIndex == i
+                        ? QudsColors.surfaceHover
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: selectedIndex == i
+                          ? QudsColors.border
+                          : Colors.transparent,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    labels[i],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: selectedIndex == i
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: selectedIndex == i
+                          ? QudsColors.textPrimary
+                          : QudsColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact semantic status badge.
 class QudsStatusPill extends StatelessWidget {
   const QudsStatusPill({
     super.key,
     required this.label,
     required this.color,
-    this.icon,
     this.pulsing = false,
   });
 
   final String label;
   final Color color;
-  final IconData? icon;
   final bool pulsing;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
+        color: color.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.38)),
+        border: Border.all(color: color.withValues(alpha: 0.30)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (pulsing) ...[
-            QudsPulseDot(color: color, size: 7),
+            QudsPulseDot(color: color, size: 6.5),
             const SizedBox(width: 6),
-          ] else if (icon != null) ...[
-            Icon(icon, size: 13, color: color),
-            const SizedBox(width: 5),
           ],
           Text(
             label,
             style: TextStyle(
               color: color,
-              fontSize: 11.5,
+              fontSize: 11,
               fontWeight: FontWeight.w700,
               height: 1.1,
             ),
@@ -264,12 +390,12 @@ class QudsStatusPill extends StatelessWidget {
   }
 }
 
-/// Animated pulsing live dot for active servers and SSE streams.
+/// Animated pulsing status dot.
 class QudsPulseDot extends StatefulWidget {
   const QudsPulseDot({
     super.key,
     required this.color,
-    this.size = 8,
+    this.size = 7,
   });
 
   final Color color;
@@ -310,9 +436,8 @@ class _QudsPulseDotState extends State<QudsPulseDot>
           color: widget.color,
           boxShadow: [
             BoxShadow(
-              color: widget.color.withValues(alpha: 0.35 + _ctrl.value * 0.45),
-              blurRadius: 4 + _ctrl.value * 5,
-              spreadRadius: _ctrl.value * 1.5,
+              color: widget.color.withValues(alpha: 0.3 + _ctrl.value * 0.45),
+              blurRadius: 4 + _ctrl.value * 4,
             ),
           ],
         ),
@@ -321,13 +446,13 @@ class _QudsPulseDotState extends State<QudsPulseDot>
   }
 }
 
-/// Smooth gradient-filled area sparkline chart with subtle gridlines & active dot.
+/// Smooth gradient-filled area sparkline chart.
 class QudsAreaSparkline extends StatelessWidget {
   const QudsAreaSparkline({
     super.key,
     required this.values,
     required this.color,
-    this.height = 115,
+    this.height = 128,
   });
 
   final List<double> values;
@@ -355,19 +480,17 @@ class _AreaSparklinePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    final bgPaint = Paint()..color = const Color(0xFF070C17);
     canvas.drawRRect(
       RRect.fromRectAndRadius(rect, const Radius.circular(12)),
-      bgPaint,
+      Paint()..color = QudsColors.bg,
     );
 
-    // Subtle horizontal gridlines
     final gridPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.05)
+      ..color = Colors.white.withValues(alpha: 0.045)
       ..strokeWidth = 1;
     for (var i = 1; i <= 3; i++) {
       final y = size.height * (i / 4);
-      canvas.drawLine(Offset(10, y), Offset(size.width - 10, y), gridPaint);
+      canvas.drawLine(Offset(12, y), Offset(size.width - 12, y), gridPaint);
     }
 
     if (values.isEmpty) return;
@@ -380,8 +503,8 @@ class _AreaSparklinePainter extends CustomPainter {
     final floor = (minVal - span * 0.1).clamp(0.0, double.infinity);
     final ceiling = floor + span;
 
-    const padX = 12.0;
-    const padY = 14.0;
+    const padX = 14.0;
+    const padY = 16.0;
     final usableW = size.width - padX * 2;
     final usableH = size.height - padY * 2;
     final stepX = values.length > 1 ? usableW / (values.length - 1) : 0.0;
@@ -389,52 +512,49 @@ class _AreaSparklinePainter extends CustomPainter {
     final points = <Offset>[];
     for (var i = 0; i < values.length; i++) {
       final norm = ((values[i] - floor) / (ceiling - floor)).clamp(0.0, 1.0);
-      final x = padX + i * stepX;
-      final y = size.height - padY - norm * usableH;
-      points.add(Offset(x, y));
+      points.add(Offset(padX + i * stepX, size.height - padY - norm * usableH));
     }
 
     final linePath = Path()..moveTo(points.first.dx, points.first.dy);
     for (var i = 0; i < points.length - 1; i++) {
-      final p0 = points[i];
-      final p1 = points[i + 1];
-      final midX = (p0.dx + p1.dx) / 2;
-      linePath.cubicTo(midX, p0.dy, midX, p1.dy, p1.dx, p1.dy);
+      final midX = (points[i].dx + points[i + 1].dx) / 2;
+      linePath.cubicTo(
+        midX,
+        points[i].dy,
+        midX,
+        points[i + 1].dy,
+        points[i + 1].dx,
+        points[i + 1].dy,
+      );
     }
 
-    // Gradient area fill under curve
     final areaPath = Path.from(linePath)
       ..lineTo(points.last.dx, size.height - 4)
       ..lineTo(points.first.dx, size.height - 4)
       ..close();
-    final areaPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          color.withValues(alpha: 0.30),
-          color.withValues(alpha: 0.0),
-        ],
-      ).createShader(rect);
-    canvas.drawPath(areaPath, areaPaint);
+    canvas.drawPath(
+      areaPath,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [color.withValues(alpha: 0.24), color.withValues(alpha: 0.0)],
+        ).createShader(rect),
+    );
 
-    // Stroke curve
-    final strokePaint = Paint()
-      ..color = color
-      ..strokeWidth = 2.4
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(linePath, strokePaint);
+    canvas.drawPath(
+      linePath,
+      Paint()
+        ..color = color
+        ..strokeWidth = 2.2
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round,
+    );
 
-    // Glowing endpoint dot
     final last = points.last;
     canvas.drawCircle(
-      last,
-      7,
-      Paint()..color = color.withValues(alpha: 0.25),
-    );
-    canvas.drawCircle(last, 3.6, Paint()..color = color);
+        last, 6.5, Paint()..color = color.withValues(alpha: 0.24));
+    canvas.drawCircle(last, 3.4, Paint()..color = color);
   }
 
   @override

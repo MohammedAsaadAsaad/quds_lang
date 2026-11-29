@@ -124,6 +124,7 @@ class QudsHttpServer {
     List<QudsHostModule> hostModules = const [],
     List<QudsWebPlugin> plugins = const [],
     this.logRequests = false,
+    this.logFile,
   })  : rootDir = Directory(rootDir).absolute.path,
         fileSource = DirectoryWebFileSource(rootDir),
         engine = QudsWebEngine(
@@ -157,6 +158,7 @@ class QudsHttpServer {
   final DirectoryWebFileSource fileSource;
   final QudsWebEngine engine;
   final bool logRequests;
+  final String? logFile;
 
   HttpServer? _server;
 
@@ -169,12 +171,41 @@ class QudsHttpServer {
   void registerPlugin(QudsWebPlugin plugin) => engine.registerPlugin(plugin);
   void bumpCacheVersion(String version) => engine.bumpCacheVersion(version);
 
+  void _writeLog(String line) {
+    if (logFile != null && logFile!.isNotEmpty) {
+      try {
+        final f = File(logFile!);
+        f.parent.createSync(recursive: true);
+        f.writeAsStringSync('$line\n', mode: FileMode.append);
+        return;
+      } catch (_) {}
+    }
+    stdout.writeln(line);
+  }
+
   Future<void> start({String? host, int? port}) async {
     await engine.startPlugins();
     final bindHost = host ?? engine.config.host;
     final bindPort = port ?? engine.config.port;
     _server = await HttpServer.bind(bindHost, bindPort);
-    _server!.listen(_handleIoRequest);
+    _server!.listen(
+      (ioReq) {
+        runZonedGuarded(
+          () => _handleIoRequest(ioReq),
+          (error, stack) {
+            _writeLog('[FAULT-ISOLATED] Unhandled async request error: $error');
+            try {
+              ioReq.response.statusCode = 500;
+              ioReq.response.write('Internal Server Error');
+              ioReq.response.close();
+            } catch (_) {}
+          },
+        );
+      },
+      onError: (Object err) {
+        _writeLog('[FAULT-ISOLATED] HTTP stream error: $err');
+      },
+    );
   }
 
   Future<void> close({bool force = false}) async {
@@ -235,12 +266,13 @@ class QudsHttpServer {
         final ms = (sw.elapsedMicroseconds / 1000).toStringAsFixed(1);
         final cacheTag = webRes.headers['x-quds-cache'];
         final suffix = cacheTag != null ? ' [CACHE:$cacheTag]' : '';
-        stdout.writeln(
+        _writeLog(
           '  ${ioReq.method.padRight(6)} ${ioReq.uri.path} '
           '-> ${webRes.statusCode} (${ms}ms)$suffix',
         );
       }
     } catch (e) {
+      _writeLog('[FAULT-ISOLATED] Request error: $e');
       try {
         ioReq.response.statusCode = 500;
         ioReq.response.write('Internal Server Error: $e');

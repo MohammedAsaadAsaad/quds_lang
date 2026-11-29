@@ -135,6 +135,10 @@ Future<void> main(List<String> rawArguments) async {
       await _repl(arguments.skip(1).toList());
     case 'serve':
       await _webServe(arguments.skip(1).toList());
+    case 'ps':
+      await _webPs();
+    case 'stop':
+      await _webStop(arguments.skip(1).toList());
     case 'web':
       await _webCommand(arguments.skip(1).toList());
     case 'craft':
@@ -4320,8 +4324,11 @@ Future<void> _webServe(List<String> args) async {
   int? port;
   String? cacheVersion;
   String? cors;
+  String? logFile;
   bool? prod;
   bool? sandbox;
+  var foreground = false;
+  var isWorker = false;
   final forwardedArgs = <String>[];
 
   for (var i = 0; i < args.length; i++) {
@@ -4329,9 +4336,21 @@ Future<void> _webServe(List<String> args) async {
     if (a == '-h' || a == '--help') {
       stdout.writeln(
         'Usage: quds serve [dir] [--host 127.0.0.1] [--port 8080] '
-        '[--mode web|api] [--cache-version v1] [--cors *] [--sandbox] [--prod]',
+        '[--mode web|api] [--cache-version v1] [--cors *] '
+        '[--fg|--foreground] [--sandbox] [--prod]',
+      );
+      stdout.writeln(
+        'By default launches an independent background process manageable via '
+        '`quds ps` and `quds stop --port <port> | --pid <pid>`.',
       );
       return;
+    } else if (a == '--fg' || a == '--foreground') {
+      foreground = true;
+    } else if (a == '--worker') {
+      isWorker = true;
+      foreground = true;
+    } else if (a == '--log-file' && i + 1 < args.length) {
+      logFile = args[++i];
     } else if (a == '--mode' && i + 1 < args.length) {
       final v = args[++i];
       mode = v == 'api' ? QudsWebMode.apiOnly : QudsWebMode.full;
@@ -4372,18 +4391,48 @@ Future<void> _webServe(List<String> args) async {
     return;
   }
 
-  // If external pub plugins exist in `plugins/*_plugin.dart`, auto-generate
-  // `.quds_web/runner.dart` and boot via the project's pub environment!
+  final registry = QudsWebServerRegistry();
+
+  // Default mode: spawn an independent background OS process with live IPC!
+  if (!foreground && !isWorker) {
+    final cliScript = Platform.script.toFilePath();
+    final status = await registry.spawnDetachedServer(
+      projectDir: dir.path,
+      qudsCliEntrypoint: cliScript,
+      dartExecutable: _dartExecutable(),
+      mode: mode,
+      host: host,
+      port: port,
+      cacheVersion: cacheVersion,
+      cors: cors,
+      production: prod,
+      sandbox: sandbox,
+    );
+    final rec = status.record;
+    stdout.writeln(
+      'Started independent Quds Web server process:\n'
+      '  PID:    ${rec.pid}\n'
+      '  URL:    ${rec.uri}\n'
+      '  Mode:   ${rec.mode}\n'
+      '  Cache:  ${status.cacheVersion}\n'
+      '  Root:   ${rec.rootDir}\n'
+      '  Log:    ${rec.logFile ?? "(stdout)"}\n'
+      'Manage with: quds ps  |  quds stop --port ${rec.port}  |  quds stop --pid ${rec.pid}',
+    );
+    return;
+  }
+
+  // Foreground / plugin-runner delegation
   final pluginFiles = discoverPluginFiles(dir.path);
   final pubspecFile = File('${dir.path}${Platform.pathSeparator}pubspec.yaml');
-  if (pluginFiles.isNotEmpty && pubspecFile.existsSync()) {
+  if (pluginFiles.isNotEmpty && pubspecFile.existsSync() && !isWorker) {
     final runner = generateAutoPluginRunner(dir.path, pluginFiles);
     stdout.writeln(
       'Detected ${pluginFiles.length} plugin(s) in plugins/ -> booting via ${runner.path}',
     );
     final proc = await Process.start(
       _dartExecutable(),
-      ['run', runner.path, ...forwardedArgs],
+      ['run', runner.path, '--worker', ...forwardedArgs],
       workingDirectory: dir.path,
       mode: ProcessStartMode.inheritStdio,
     );
@@ -4391,6 +4440,7 @@ Future<void> _webServe(List<String> args) async {
     return;
   }
 
+  // Worker or Foreground direct execution (always registers IPC control channel!)
   final server = QudsHttpServer(
     rootDir: dir.path,
     mode: mode,
@@ -4401,34 +4451,201 @@ Future<void> _webServe(List<String> args) async {
     production: prod,
     sandbox: sandbox,
     logRequests: true,
+    logFile: logFile,
   );
   await server.start();
-  stdout.writeln(
-    'Quds Web Server running at ${server.uri} '
-    '(mode: ${server.engine.config.mode.name}, '
-    'cache: ${server.engine.activeCacheVersion}, '
-    'native: ${server.engine.config.nativeLibraries.length})',
-  );
-  stdout.writeln(
-      'Press Ctrl+C to stop. File edits take effect on the next request.');
 
   final completer = Completer<void>();
-  late StreamSubscription<ProcessSignal> sigSub;
-  sigSub = ProcessSignal.sigint.watch().listen((_) async {
-    await sigSub.cancel();
-    await server.close(force: true);
-    if (!completer.isCompleted) completer.complete();
-  });
+  final control = QudsServerControlChannel(
+    server: server,
+    registry: registry,
+    logFile: logFile,
+    onShutdownRequested: () async {
+      await server.close(force: true);
+      if (!completer.isCompleted) completer.complete();
+    },
+  );
+  await control.start();
+
+  final banner = 'Quds Web Server running at ${server.uri} '
+      '(pid: $pid, mode: ${server.engine.config.mode.name}, '
+      'cache: ${server.engine.activeCacheVersion}, '
+      'native: ${server.engine.config.nativeLibraries.length})';
+  if (logFile != null) {
+    File(logFile)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('$banner\n', mode: FileMode.append);
+  } else {
+    stdout.writeln(banner);
+    stdout.writeln(
+        'Press Ctrl+C to stop (or run `quds stop --port ${server.port}`).');
+  }
+
+  StreamSubscription<ProcessSignal>? sigSub;
+  try {
+    sigSub = ProcessSignal.sigint.watch().listen((_) async {
+      await control.close();
+      await server.close(force: true);
+      if (!completer.isCompleted) completer.complete();
+    });
+  } catch (_) {}
+
   await completer.future;
+  await sigSub?.cancel();
+  await control.close();
+}
+
+Future<void> _webPs() async {
+  final registry = QudsWebServerRegistry();
+  final live = await registry.listLiveServers();
+  if (live.isEmpty) {
+    stdout.writeln('No running Quds Web server processes.');
+    return;
+  }
+  stdout.writeln(
+    '${'PID'.padRight(8)} ${'PORT'.padRight(7)} ${'MODE'.padRight(8)} '
+    '${'CACHE'.padRight(8)} ${'REQS'.padRight(7)} ${'UPTIME'.padRight(8)} ROOT',
+  );
+  stdout.writeln('-' * 76);
+  for (final s in live) {
+    final r = s.record;
+    stdout.writeln(
+      '${'${r.pid}'.padRight(8)} ${'${r.port}'.padRight(7)} '
+      '${r.mode.padRight(8)} ${s.cacheVersion.padRight(8)} '
+      '${'${s.totalRequests}'.padRight(7)} ${'${s.uptimeSeconds}s'.padRight(8)} '
+      '${r.rootDir}',
+    );
+  }
+}
+
+Future<void> _webStop(List<String> args) async {
+  if (args.isEmpty || args.first == '-h' || args.first == '--help') {
+    stdout.writeln(
+      'Usage: quds stop --port <port> | --pid <pid> | <pid-or-port> | --all',
+    );
+    return;
+  }
+
+  final registry = QudsWebServerRegistry();
+  if (args.contains('--all')) {
+    final stopped = await registry.stopAll();
+    if (stopped.isEmpty) {
+      stdout.writeln('No running Quds Web servers to stop.');
+    } else {
+      for (final r in stopped) {
+        stdout.writeln('Stopped PID ${r.pid} (port ${r.port}, ${r.rootDir})');
+      }
+    }
+    return;
+  }
+
+  int? targetPort;
+  int? targetPid;
+  int? rawTarget;
+  for (var i = 0; i < args.length; i++) {
+    final a = args[i];
+    if (a == '--port' && i + 1 < args.length) {
+      targetPort = int.tryParse(args[++i]);
+    } else if (a == '--pid' && i + 1 < args.length) {
+      targetPid = int.tryParse(args[++i]);
+    } else {
+      rawTarget = int.tryParse(a);
+    }
+  }
+
+  QudsRunningServerRecord? stopped;
+  if (targetPort != null) {
+    stopped = await registry.stopByPort(targetPort);
+  } else if (targetPid != null) {
+    stopped = await registry.stopByPid(targetPid);
+  } else if (rawTarget != null) {
+    stopped = await registry.stopByTarget(rawTarget);
+  } else {
+    stderr.writeln(
+      'Invalid target. Use: quds stop --port <port> | --pid <pid> | --all',
+    );
+    exitCode = 64;
+    return;
+  }
+
+  if (stopped == null) {
+    stderr
+        .writeln('No running Quds Web server matched the specified port/PID.');
+    exitCode = 1;
+    return;
+  }
+  stdout.writeln(
+    'Stopped Quds Web server PID ${stopped.pid} (port ${stopped.port}, ${stopped.rootDir}).',
+  );
 }
 
 Future<void> _webCommand(List<String> args) async {
   if (args.isEmpty || args.first == '-h' || args.first == '--help') {
+    stdout.writeln('Usage:');
+    stdout.writeln('  quds web list | ps');
+    stdout.writeln('  quds web stop --port <port> | --pid <pid> | --all');
+    stdout.writeln('  quds web bump-cache <pid-or-port> <new_version>');
+    stdout.writeln('  quds web logs <pid-or-port>');
     stdout.writeln(
-        'Usage: quds web add <pub_package> [--version ^x.y.z] [--dir .] [--no-pub]');
+        '  quds web add <pub_package> [--version ^x.y.z] [--dir .] [--no-pub]');
     return;
   }
-  if (args.first != 'add' || args.length < 2) {
+  final sub = args.first;
+  if (sub == 'list' || sub == 'ps') {
+    await _webPs();
+    return;
+  }
+  if (sub == 'stop') {
+    await _webStop(args.skip(1).toList());
+    return;
+  }
+  if (sub == 'bump-cache') {
+    if (args.length < 3) {
+      stderr.writeln('Usage: quds web bump-cache <pid-or-port> <new_version>');
+      exitCode = 64;
+      return;
+    }
+    final target = int.tryParse(args[1]);
+    if (target == null) {
+      stderr.writeln('Invalid port/PID: ${args[1]}');
+      exitCode = 64;
+      return;
+    }
+    final next =
+        await QudsWebServerRegistry().bumpCacheVersionByTarget(target, args[2]);
+    if (next == null) {
+      stderr.writeln('No running server matched $target.');
+      exitCode = 1;
+      return;
+    }
+    stdout.writeln('Updated client cache version on $target -> $next');
+    return;
+  }
+  if (sub == 'logs') {
+    if (args.length < 2) {
+      stderr.writeln('Usage: quds web logs <pid-or-port>');
+      exitCode = 64;
+      return;
+    }
+    final target = int.tryParse(args[1]);
+    final live = await QudsWebServerRegistry().listLiveServers();
+    QudsRunningServerRecord? match;
+    for (final s in live) {
+      if (s.record.port == target || s.record.pid == target) {
+        match = s.record;
+        break;
+      }
+    }
+    if (match == null || match.logFile == null) {
+      stderr.writeln('No log file found for server $target.');
+      exitCode = 1;
+      return;
+    }
+    final f = File(match.logFile!);
+    stdout.write(f.existsSync() ? f.readAsStringSync() : '(empty log)\n');
+    return;
+  }
+  if (sub != 'add' || args.length < 2) {
     stderr.writeln(
         'Usage: quds web add <pub_package> [--version ^x.y.z] [--dir .] [--no-pub]');
     exitCode = 64;

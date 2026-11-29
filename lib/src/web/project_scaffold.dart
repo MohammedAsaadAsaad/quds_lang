@@ -328,6 +328,7 @@ File generateAutoPluginRunner(String projectDir, List<String> pluginFiles) {
 
   runner.writeAsStringSync('''
 // GENERATED AUTOMATICALLY BY `quds serve` — DO NOT EDIT MANUALLY.
+import 'dart:async';
 import 'dart:io';
 import 'package:quds/web_server.dart';
 $imports
@@ -337,8 +338,10 @@ Future<void> main(List<String> args) async {
   int? port;
   String? cacheVersion;
   String? cors;
+  String? logFile;
   bool? prod;
   bool? sandbox;
+  var registerControl = false;
 
   for (var i = 0; i < args.length; i++) {
     final a = args[i];
@@ -352,6 +355,10 @@ Future<void> main(List<String> args) async {
       cacheVersion = args[++i];
     } else if (a == '--cors' && i + 1 < args.length) {
       cors = args[++i];
+    } else if (a == '--log-file' && i + 1 < args.length) {
+      logFile = args[++i];
+    } else if (a == '--worker') {
+      registerControl = true;
     } else if (a == '--prod') {
       prod = true;
     } else if (a == '--sandbox') {
@@ -371,14 +378,48 @@ Future<void> main(List<String> args) async {
     plugins: [
 $pluginList    ],
     logRequests: true,
+    logFile: logFile,
   );
   await server.start();
-  stdout.writeln(
+
+  final shutdownCompleter = Completer<void>();
+  QudsServerControlChannel? control;
+  if (registerControl) {
+    control = QudsServerControlChannel(
+      server: server,
+      registry: QudsWebServerRegistry(),
+      logFile: logFile,
+      onShutdownRequested: () async {
+        await server.close(force: true);
+        if (!shutdownCompleter.isCompleted) shutdownCompleter.complete();
+      },
+    );
+    await control.start();
+  }
+
+  final banner =
     'Quds Web Server running at \${server.uri} '
-    '(mode: \${server.engine.config.mode.name}, '
+    '(pid: \$pid, mode: \${server.engine.config.mode.name}, '
     'cache: \${server.engine.activeCacheVersion}, '
-    'plugins: ${pluginFiles.length})',
-  );
+    'plugins: ${pluginFiles.length})';
+  if (logFile != null) {
+    File(logFile).writeAsStringSync('\$banner\\n', mode: FileMode.append);
+  } else {
+    stdout.writeln(banner);
+  }
+
+  StreamSubscription<ProcessSignal>? sigSub;
+  try {
+    sigSub = ProcessSignal.sigint.watch().listen((_) async {
+      await control?.close();
+      await server.close(force: true);
+      if (!shutdownCompleter.isCompleted) shutdownCompleter.complete();
+    });
+  } catch (_) {}
+
+  await shutdownCompleter.future;
+  await sigSub?.cancel();
+  exit(0);
 }
 ''');
 

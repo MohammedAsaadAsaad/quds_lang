@@ -10,6 +10,12 @@ export 'src/web/ffi_loader.dart' show QudsNativeFfiLoader;
 export 'src/web/framework_cli.dart'
     show QudsFrameworkCli, QudsFrameworkCliResult, QudsFrameworkCommandInfo;
 export 'src/web/io_server.dart' show DirectoryWebFileSource, QudsHttpServer;
+export 'src/web/server_manager.dart'
+    show
+        QudsLiveServerStatus,
+        QudsRunningServerRecord,
+        QudsServerControlChannel,
+        QudsWebServerRegistry;
 export 'src/web/project_scaffold.dart'
     show
         QudsWebPluginAddResult,

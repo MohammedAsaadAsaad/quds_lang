@@ -2,6 +2,25 @@
 
 All notable changes to the Quds compiler, SDK, and CLI are documented here.
 
+## 0.1.0-alpha.4
+
+Major release introducing the Quds Web Engine, production multi-core HTTP server, pure-Dart embedded runtime pillars (CodePush Mini-Apps, Plugin Host, AI CodeAct/Skills, BI Report Engine), interactive charting & audio modules, and VM caching improvements:
+
+### Quds Web Engine & Production Server (`package:quds/web.dart`, `package:quds/web_server.dart`)
+- Added the Quds Web Engine with `.qhtml` template transpilation, `.env` configuration loader, dual routing (`app/` file-based pages + `routes.quds`), client caching, REST API mode, declarative C FFI loader, and pub plugin support.
+- Added a production multi-core Isolate cluster HTTP server with TLS/HTTPS, Gzip compression, rate limiting, security headers, health & Prometheus metrics endpoints, graceful drain, live RSS memory and concurrency guards, VM quotas, and cross-request bytecode/route table caches with lazy built-in modules.
+- Added fault-isolated detached server management via local IPC (`quds ps`, `quds stop`, live cache bump) and Quds-authored web frameworks with `quds craft` scaffolding CLI.
+- Added full runnable web examples (`example/quds_med_portal`, `example/quds_rest_api`, `example/quds_framework_kit`).
+
+### Embedded Interpreter, VM & Platform Pillars
+- Added CodePush-style atomic workspace patching, nested bytecode caching, Tier-1 program caching, `precompileWorkspace`, `List.filled` Tier-1 lowering, JS-safe 53-bit integer bounds for Flutter Web, and fixes for Tier-1 `invokeFunction` and `Map` string-key bailout.
+- Added four pure-Dart runtime pillars with CLI demos:
+  - Mini-Apps / CodePush runtime (`example/mini_app_codepush_demo.dart`).
+  - Plugin Host pipeline (`example/plugin_host_pipeline_demo.dart`).
+  - AI CodeAct & Skills sandbox runtime (`example/ai_codeact_skills_demo.dart`).
+  - Server BI HTML/SVG Report Engine (`example/server_report_html_svg_demo.dart`).
+- Added `quds:audio` module, `viz.pointer()` touch input, multi-screen interpreter apps (`viz.app`), and customizable 2D & 3D static/interactive animated charting primitives.
+
 ## 0.1.0-alpha.3
 
 Major release introducing the pure-Dart Embedded Interpreter, Universal Register Bytecode VM, Embedded Code Editor Engine, expanded SDKs, and language/operator enhancements:

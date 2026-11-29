@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/web_server.dart';
 import 'package:quds_control/main.dart';
 import 'package:quds_control/models/panel_node.dart';
+import 'package:quds_control/services/local_embedded_node.dart';
 import 'package:quds_control/services/node_vault.dart';
 import 'package:quds_control/services/panel_api_client.dart';
 
@@ -167,6 +168,47 @@ void main() {
           .timeout(const Duration(seconds: 4));
       expect(firstLog, contains('Portal online'));
     });
+    test(
+        'LocalEmbeddedQudsNode hosts 2 real in-process QudsHttpServers + QudsPanelServer and handles real HTTP bursts',
+        () async {
+      final localDir = Directory.systemTemp.createTempSync('quds_local_node_');
+      final embedded = LocalEmbeddedQudsNode(
+        customBaseDir: localDir.path,
+        preferredPanelPort: 0,
+      );
+      try {
+        final node = await embedded.startAndPair(apiClient);
+        expect(embedded.isRunning, isTrue);
+        expect(embedded.panelUri, isNotNull);
+
+        final sv = await apiClient.fetchServers(node);
+        expect(sv.servers.length, 2);
+        expect(sv.servers.every((s) => s.running), isTrue);
+
+        final site1 = sv.servers.first;
+        final burst = await embedded.sendRealHttpBurst(
+          site1.port,
+          path: site1.mode == 'apiOnly' ? '/status' : '/',
+          count: 6,
+        );
+        expect(burst.succeeded, 6);
+
+        final afterBurst = await apiClient.fetchServers(node);
+        final updated1 =
+            afterBurst.servers.firstWhere((s) => s.port == site1.port);
+        expect(updated1.totalRequests, greaterThanOrEqualTo(8));
+
+        // Stopping site 1 must NOT unregister or stop site 2 (same PID!)
+        await apiClient.stopServer(node, '${site1.port}');
+        final afterStop = await apiClient.fetchServers(node);
+        final liveRemaining =
+            afterStop.servers.where((s) => s.running).toList();
+        expect(liveRemaining.length, 1);
+      } finally {
+        await embedded.stop();
+        if (localDir.existsSync()) localDir.deleteSync(recursive: true);
+      }
+    });
   });
 
   group('Quds Control Flutter Widget UI', () {
@@ -184,8 +226,9 @@ void main() {
 
       expect(find.text('Quds Control'), findsOneWidget);
       expect(find.text('مرحباً في Quds Control'), findsOneWidget);
+      expect(find.text('تشغيل سيرفر قدس محلي حقيقي الآن'), findsOneWidget);
 
-      await tester.tap(find.text('ربط سيرفر الآن'));
+      await tester.tap(find.text('ربط سيرفر بعيد (QR / Ed25519)'));
       await tester.pumpAndSettle();
       expect(find.text('ربط سيرفر قدس جديد (QR / Ed25519)'), findsOneWidget);
 

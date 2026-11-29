@@ -346,7 +346,8 @@ class QudsWebServerRegistry {
 
   void register(QudsRunningServerRecord record) {
     final list = readRawRecords()
-        .where((r) => r.pid != record.pid && r.port != record.port)
+        .where((r) =>
+            r.port != record.port && r.controlPort != record.controlPort)
         .toList()
       ..add(record);
     _writeRawRecords(list);
@@ -354,6 +355,9 @@ class QudsWebServerRegistry {
 
   void unregister({int? pid, int? port}) {
     final list = readRawRecords().where((r) {
+      if (pid != null && port != null) {
+        return !(r.pid == pid && r.port == port);
+      }
       if (pid != null && r.pid == pid) return false;
       if (port != null && r.port == port) return false;
       return true;
@@ -541,7 +545,7 @@ class QudsWebServerRegistry {
       rec,
       timeout: const Duration(milliseconds: 200),
     );
-    if (stillUp != null) {
+    if (stillUp != null && rec.pid != pid) {
       Process.killPid(rec.pid);
     }
     unregister(pid: rec.pid, port: rec.port);

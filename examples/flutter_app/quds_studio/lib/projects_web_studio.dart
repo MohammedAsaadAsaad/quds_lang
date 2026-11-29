@@ -69,6 +69,19 @@ const String _dotEnv = r'''
 APP_NAME=بوابة قُدس الطبية
 HOSPITAL_BRANCH=خادم جوالك المحلي — Quds Studio
 SIGNING_SECRET=studio-med-key
+
+# إعدادات الخادم والرام والتزامن (تتحدث حيّاً فور تعديل الملف بدون إعادة تشغيل)
+QUDS_MAX_CONCURRENT_REQUESTS=256
+QUDS_MAX_MEMORY_MB=0
+QUDS_MAX_CACHE_ENTRIES=500
+QUDS_MAX_SESSIONS=10000
+QUDS_GZIP=true
+QUDS_GZIP_MIN_BYTES=1024
+QUDS_MAX_BODY_MB=10
+QUDS_REQUEST_TIMEOUT_MS=30000
+QUDS_HEALTH_ENDPOINTS=true
+QUDS_VM_MAX_STEPS=500000
+QUDS_VM_MAX_COLLECTION=50000
 ''';
 
 const String _clinicConfigJson = r'''

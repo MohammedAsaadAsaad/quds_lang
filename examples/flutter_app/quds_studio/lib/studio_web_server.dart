@@ -248,6 +248,8 @@ class StudioLocalWebServerController extends ChangeNotifier {
     _safeNotify();
   }
 
+  int _activeConnections = 0;
+
   Future<void> _handleRequest(HttpRequest ioReq) async {
     final engine = _engine;
     if (engine == null) {
@@ -255,26 +257,133 @@ class StudioLocalWebServerController extends ChangeNotifier {
       await ioReq.response.close();
       return;
     }
-    // Instant 204 for /favicon.ico when no custom favicon exists so browsers
-    // never waste a full SSR 404 render cycle on every navigation.
-    if (ioReq.uri.path == '/favicon.ico' &&
-        !engine.files.exists('public/favicon.ico')) {
-      ioReq.response.statusCode = 204;
-      ioReq.response.headers.set('cache-control', 'public, max-age=86400');
-      await ioReq.response.close();
-      return;
-    }
+    _activeConnections++;
     final sw = Stopwatch()..start();
     try {
+      engine.refreshConfigIfChanged();
+      final cfg = engine.config;
+
+      // Built-in /_quds/health & /_quds/metrics probes (never shed).
+      if (cfg.healthEndpoints &&
+          (ioReq.uri.path == '/_quds/health' ||
+              ioReq.uri.path == '/_quds/metrics')) {
+        final rssMb = double.parse(
+          (ProcessInfo.currentRss / (1024 * 1024)).toStringAsFixed(1),
+        );
+        final payload = utf8.encode(jsonEncode(
+          ioReq.uri.path == '/_quds/health'
+              ? {
+                  'status': 'ok',
+                  'cacheVersion': engine.activeCacheVersion,
+                  'rssMb': rssMb,
+                }
+              : {
+                  'totalRequests': engine.stats.totalRequests,
+                  'activeConnections': _activeConnections,
+                  'maxConcurrentRequests': cfg.maxConcurrentRequests,
+                  'rssMb': rssMb,
+                  'maxMemoryMb': cfg.maxMemoryMb,
+                  'activeSessions': engine.activeSessions,
+                  'cachedArtifacts': engine.cachedArtifacts,
+                  'notModified304': engine.stats.notModified304,
+                },
+        ));
+        ioReq.response.bufferOutput = true;
+        ioReq.response.statusCode = 200;
+        ioReq.response.headers.contentType = ContentType.json;
+        ioReq.response.contentLength = payload.length;
+        ioReq.response.add(payload);
+        await ioReq.response.close();
+        return;
+      }
+
+      // Concurrency Backpressure Guard (QUDS_MAX_CONCURRENT_REQUESTS)
+      if (cfg.maxConcurrentRequests > 0 &&
+          _activeConnections > cfg.maxConcurrentRequests) {
+        final body = utf8.encode(jsonEncode({
+          'error': 'Server Busy — Max Concurrent Requests Reached',
+          'status': 503,
+          'maxConcurrentRequests': cfg.maxConcurrentRequests,
+        }));
+        ioReq.response.bufferOutput = true;
+        ioReq.response.statusCode = 503;
+        ioReq.response.headers.set('retry-after', '1');
+        ioReq.response.headers.set('x-quds-overload', 'concurrency');
+        ioReq.response.headers.contentType = ContentType.json;
+        ioReq.response.contentLength = body.length;
+        ioReq.response.add(body);
+        await ioReq.response.close();
+        return;
+      }
+
+      // Live RSS Memory Guard (QUDS_MAX_MEMORY_MB)
+      if (cfg.maxMemoryMb > 0) {
+        final limitBytes = cfg.maxMemoryMb * 1024 * 1024;
+        if (ProcessInfo.currentRss > limitBytes) {
+          engine.trimMemoryCaches();
+          final rssAfter = ProcessInfo.currentRss;
+          if (rssAfter > limitBytes) {
+            final body = utf8.encode(jsonEncode({
+              'error': 'Server Memory Ceiling Reached',
+              'status': 503,
+              'rssMb':
+                  double.parse((rssAfter / (1024 * 1024)).toStringAsFixed(1)),
+              'maxMemoryMb': cfg.maxMemoryMb,
+            }));
+            ioReq.response.bufferOutput = true;
+            ioReq.response.statusCode = 503;
+            ioReq.response.headers.set('retry-after', '2');
+            ioReq.response.headers.set('x-quds-overload', 'memory');
+            ioReq.response.headers.contentType = ContentType.json;
+            ioReq.response.contentLength = body.length;
+            ioReq.response.add(body);
+            await ioReq.response.close();
+            return;
+          }
+        }
+      }
+
+      // Instant 204 for /favicon.ico when no custom favicon exists so browsers
+      // never waste a full SSR 404 render cycle on every navigation.
+      if (ioReq.uri.path == '/favicon.ico' &&
+          !engine.files.exists('public/favicon.ico')) {
+        ioReq.response.statusCode = 204;
+        ioReq.response.headers.set('cache-control', 'public, max-age=86400');
+        await ioReq.response.close();
+        return;
+      }
+
       final methodUpper = ioReq.method.toUpperCase();
       Uint8List bodyBytes;
       if ((methodUpper == 'GET' || methodUpper == 'HEAD') &&
           ioReq.contentLength <= 0) {
         bodyBytes = Uint8List(0);
       } else {
+        final maxBody = cfg.maxBodyBytes;
         final builder = BytesBuilder(copy: false);
+        var received = 0;
+        var tooLarge = false;
         await for (final chunk in ioReq) {
+          received += chunk.length;
+          if (received > maxBody) {
+            tooLarge = true;
+            break;
+          }
           builder.add(chunk);
+        }
+        if (tooLarge) {
+          final body = utf8.encode(jsonEncode({
+            'error': 'Payload Too Large',
+            'status': 413,
+            'maxBodyBytes': maxBody,
+          }));
+          ioReq.response.bufferOutput = true;
+          ioReq.response.statusCode = 413;
+          ioReq.response.headers.contentType = ContentType.json;
+          ioReq.response.contentLength = body.length;
+          ioReq.response.add(body);
+          await ioReq.response.close();
+          return;
         }
         bodyBytes = builder.takeBytes();
       }
@@ -293,11 +402,19 @@ class StudioLocalWebServerController extends ChangeNotifier {
         remoteAddress:
             ioReq.connectionInfo?.remoteAddress.address ?? '127.0.0.1',
       );
-      final webRes = await engine.handle(webReq);
+      final webRes = await engine
+          .handle(webReq)
+          .timeout(Duration(milliseconds: cfg.requestTimeoutMs));
       sw.stop();
 
       ioReq.response.bufferOutput = true;
       ioReq.response.statusCode = webRes.statusCode;
+      if (cfg.securityHeaders) {
+        ioReq.response.headers.set('x-content-type-options', 'nosniff');
+        ioReq.response.headers.set('x-frame-options', 'SAMEORIGIN');
+        ioReq.response.headers
+            .set('referrer-policy', 'strict-origin-when-cross-origin');
+      }
       if (webRes.statusCode != 304 && webRes.statusCode != 204) {
         ioReq.response.headers
             .set(HttpHeaders.contentTypeHeader, webRes.contentType);
@@ -312,7 +429,21 @@ class StudioLocalWebServerController extends ChangeNotifier {
       if (webRes.statusCode != 304 &&
           webRes.statusCode != 204 &&
           methodUpper != 'HEAD') {
-        final bodyOut = webRes.buildBodyBytes();
+        var bodyOut = webRes.buildBodyBytes();
+        final acceptEnc = (headers['accept-encoding'] ?? '').toLowerCase();
+        final ctLower = webRes.contentType.toLowerCase();
+        final compressible = ctLower.startsWith('text/') ||
+            ctLower.contains('application/json') ||
+            ctLower.contains('application/javascript') ||
+            ctLower.contains('image/svg+xml');
+        if (cfg.gzip &&
+            compressible &&
+            acceptEnc.contains('gzip') &&
+            bodyOut.length >= cfg.gzipMinBytes) {
+          bodyOut = Uint8List.fromList(gzip.encode(bodyOut));
+          ioReq.response.headers.set(HttpHeaders.contentEncodingHeader, 'gzip');
+          ioReq.response.headers.set(HttpHeaders.varyHeader, 'Accept-Encoding');
+        }
         ioReq.response.contentLength = bodyOut.length;
         ioReq.response.add(bodyOut);
       }
@@ -331,12 +462,20 @@ class StudioLocalWebServerController extends ChangeNotifier {
       );
       if (_logs.length > 25) _logs.removeLast();
       _safeNotify();
+    } on TimeoutException {
+      try {
+        ioReq.response.statusCode = 504;
+        ioReq.response.write('Gateway Timeout');
+        await ioReq.response.close();
+      } catch (_) {}
     } catch (e) {
       try {
         ioReq.response.statusCode = 500;
         ioReq.response.write('Internal Server Error: $e');
         await ioReq.response.close();
       } catch (_) {}
+    } finally {
+      _activeConnections = _activeConnections > 0 ? _activeConnections - 1 : 0;
     }
   }
 

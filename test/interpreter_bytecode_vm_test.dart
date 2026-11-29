@@ -429,5 +429,85 @@ print found["price"]
       expect(res.stdout, equals('250'));
       await sess.dispose();
     });
+
+    test(
+        'Tier-1 while-loop promotion works inside quds:math functions, preserves list aliasing, and computes periodic median accurately',
+        () async {
+      const src = '''
+use quds:math
+
+compute_periodic_stats():
+  n = 10000
+  var xs = []
+  alias = xs
+  var i = 0
+  while i < n:
+    xs.add(((i * 73 + 19) % 1000) * 0.25)
+    i = i + 1
+  mu = mean(xs)
+  sd = stddev(xs)
+  med = median(xs)
+  return [alias.length, mu, sd, med]
+
+compute_periodic_stats()
+''';
+      final vmSess = QudsSession(
+        policy: QudsExecutionPolicy(maxSteps: 5000000),
+      );
+      final astSess = QudsSession(
+        policy: QudsExecutionPolicy(maxSteps: 5000000),
+      );
+      final vmRes = await vmSess.run(src, preferBytecode: true);
+      final astRes = await astSess.run(src, preferBytecode: false);
+      expect(vmRes.succeeded, isTrue, reason: '${vmRes.error}');
+      expect(astRes.succeeded, isTrue, reason: '${astRes.error}');
+      final vmList = vmRes.value as List;
+      final astList = astRes.value as List;
+      expect(vmList[0], 10000);
+      expect(vmList[1], closeTo(astList[1] as double, 1e-9));
+      expect(vmList[2], closeTo(astList[2] as double, 1e-9));
+      expect(vmList[3], closeTo(astList[3] as double, 1e-9));
+      await vmSess.dispose();
+      await astSess.dispose();
+    });
+
+    test(
+        'Synchronous Map/Set literals, Result.unwrap(), and reusable loop scopes preserve exact semantics and closure isolation',
+        () async {
+      const src = '''
+use quds:json
+
+json_loop():
+  var total = 0
+  var i = 0
+  while i < 200:
+    obj = map:
+      "id": i
+      "tags": ["a", "b{i % 5}"]
+    s = encodeJson(obj)
+    d = parseJson(s).unwrap()
+    total = total + s.length + d["tags"].length
+    i = i + 1
+  return total
+
+closure_loop():
+  var fns = []
+  var i = 0
+  while i < 4:
+    captured = i * 10
+    fns.add(() -> captured)
+    i = i + 1
+  return [fns[0](), fns[1](), fns[2](), fns[3]()]
+
+[json_loop(), closure_loop()]
+''';
+      final sess = QudsSession();
+      final res = await sess.run(src, preferBytecode: true);
+      expect(res.succeeded, isTrue, reason: '${res.error}');
+      final out = res.value as List;
+      expect(out[0], greaterThan(4000));
+      expect(out[1], equals([0, 10, 20, 30]));
+      await sess.dispose();
+    });
   });
 }

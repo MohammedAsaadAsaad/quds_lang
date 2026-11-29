@@ -12,6 +12,7 @@ import 'dart:math' as math;
 
 import '../ast.dart';
 import '../source.dart';
+import 'bytecode_vm.dart';
 import 'dart_stdlib_bridge.dart';
 import 'environment.dart';
 import 'exceptions.dart';
@@ -63,6 +64,7 @@ class QudsEvaluator {
     this.allowClasses = true,
     this.allowExceptions = true,
     this.allowImports = true,
+    this.enableTier1Loops = true,
     this.interactiveInputs = const {},
     this.profiler,
   });
@@ -91,6 +93,7 @@ class QudsEvaluator {
   final bool allowClasses;
   final bool allowExceptions;
   final bool allowImports;
+  final bool enableTier1Loops;
   final Map<String, Object?> interactiveInputs;
 
   int _steps = 0;
@@ -126,7 +129,6 @@ class QudsEvaluator {
   void registerExtension(ExtensionDeclaration ext, QudsEnvironment env) {
     final targetKey = _baseTypeName(ext.target);
     final bucket = _extensions.putIfAbsent(targetKey, () => {});
-    final opBucket = _extensionOperators.putIfAbsent(targetKey, () => {});
     for (final method in ext.methods) {
       final fn = QudsUserFunction(
         name: method.name,
@@ -142,6 +144,7 @@ class QudsEvaluator {
       if (method.conversionKind.isNotEmpty) {
         _customConversions.add(fn);
       } else if (method.isOperator) {
+        final opBucket = _extensionOperators.putIfAbsent(targetKey, () => {});
         opBucket.putIfAbsent(method.name, () => []).add((ext.target, fn));
       } else {
         bucket[method.name] = fn;
@@ -1477,7 +1480,6 @@ class QudsEvaluator {
       // Augmenting a built-in or external type (e.g., `augment String:`, `augment int:`)
       final targetKey = _baseTypeName(decl.name);
       final bucket = _extensions.putIfAbsent(targetKey, () => {});
-      final opBucket = _extensionOperators.putIfAbsent(targetKey, () => {});
       for (final m in decl.methods) {
         final fn = QudsUserFunction(
           name: m.name,
@@ -1493,6 +1495,7 @@ class QudsEvaluator {
         if (m.conversionKind.isNotEmpty) {
           _customConversions.add(fn);
         } else if (m.isOperator) {
+          final opBucket = _extensionOperators.putIfAbsent(targetKey, () => {});
           opBucket.putIfAbsent(m.name, () => []).add((decl.name, fn));
         } else {
           bucket[m.name] = fn;
@@ -2423,6 +2426,32 @@ class QudsEvaluator {
   }
 
   bool get hasExtensionOperators => _extensionOperators.isNotEmpty;
+
+  /// True only when an extension registers an operator on primitive numeric or
+  /// boolean types (or universal `Object`/`dynamic`). Built-in `quds:math`
+  /// matrix/vector operators never target `int`/`double`/`bool`.
+  bool get hasPrimitiveExtensionOperators =>
+      _extensionOperators.isNotEmpty &&
+      (_extensionOperators.containsKey('int') ||
+          _extensionOperators.containsKey('double') ||
+          _extensionOperators.containsKey('num') ||
+          _extensionOperators.containsKey('bool') ||
+          _extensionOperators.containsKey('Object') ||
+          _extensionOperators.containsKey('dynamic'));
+
+  /// True only when an extension operator could intercept an operation that
+  /// Tier-1 Register Bytecode VM executes directly (primitive arithmetic/logic
+  /// or `List` indexing).
+  bool get hasTier1BlockingExtensionOperators {
+    if (_extensionOperators.isEmpty) return false;
+    if (hasPrimitiveExtensionOperators) return true;
+    final listOps = _extensionOperators['List'];
+    if (listOps != null &&
+        (listOps.containsKey('[]') || listOps.containsKey('[]='))) {
+      return true;
+    }
+    return false;
+  }
 
   /// Formats [value] for string output, invoking user-defined `toString()` on
   /// [QudsInstance] when present to match compiled Dart VM behavior.
@@ -4894,7 +4923,47 @@ class QudsEvaluator {
     );
   }
 
+  static final Expando<_WhileLoopMeta> _whileMetaCache =
+      Expando<_WhileLoopMeta>('quds_while_meta');
+
   FutureOr<Object?> _execWhileFast(WhileStatement stmt, QudsEnvironment env) {
+    final meta = _whileMetaCache[stmt] ??= _analyzeWhileLoop(stmt);
+
+    // 1. Automatic Tier-1 Unboxed Register-VM Loop Promotion!
+    // Promotes pure-compute numeric / list-building loops inside general
+    // functions (e.g. scripts calling quds:math / quds:viz / quds:web).
+    if (enableTier1Loops &&
+        !meta.usesLoopContext &&
+        !meta.hasNonLocalJump &&
+        !meta.hasClosuresOrLocalFns &&
+        stmt.elseBody.isEmpty &&
+        maxLoopIterations == null &&
+        allowMutation &&
+        onBeforeStatement == null &&
+        onBeforeCall == null &&
+        !hasTier1BlockingExtensionOperators &&
+        meta.outerRefs.isNotEmpty) {
+      if (_tryRunWhileTier1(stmt, meta, env)) {
+        return null;
+      }
+    }
+
+    // 2. Zero-allocation loop scope elision / single reusable child scope.
+    var canElideScope = !meta.usesLoopContext &&
+        !meta.hasExplicitLocalBindings &&
+        !meta.hasClosuresOrLocalFns;
+    if (canElideScope && meta.implicitBindings.isNotEmpty) {
+      for (final name in meta.implicitBindings) {
+        final slot = env.resolveSlot(name);
+        if (slot == null || !slot.mutable) {
+          canElideScope = false;
+          break;
+        }
+      }
+    }
+    final canReuseScope = !canElideScope && !meta.hasClosuresOrLocalFns;
+    final reusableEnv = canReuseScope ? env.child() : null;
+
     var index = 0;
     while (true) {
       if (_tickNeedsYield(stmt.span)) {
@@ -4915,15 +4984,43 @@ class QudsEvaluator {
       }
       if (!_expectBool(cond, stmt.condition.span)) break;
 
-      final iterEnv = env.child()
-        ..define(
-          r'$',
-          QudsLoopContext(
-              index: index, count: -1, first: index == 0, last: false),
-        );
+      final QudsEnvironment iterEnv;
+      if (canElideScope) {
+        iterEnv = env;
+      } else if (reusableEnv != null) {
+        reusableEnv.clearLocalSlots();
+        if (meta.usesLoopContext) {
+          reusableEnv.define(
+            r'$',
+            QudsLoopContext(
+              index: index,
+              count: -1,
+              first: index == 0,
+              last: false,
+            ),
+          );
+        }
+        iterEnv = reusableEnv;
+      } else {
+        iterEnv = env.child();
+        if (meta.usesLoopContext) {
+          iterEnv.define(
+            r'$',
+            QudsLoopContext(
+              index: index,
+              count: -1,
+              first: index == 0,
+              last: false,
+            ),
+          );
+        }
+      }
       try {
-        final bodyRes =
-            _execBlockFast(stmt.body, iterEnv, hoistDeclarations: true);
+        final bodyRes = _execBlockFast(
+          stmt.body,
+          iterEnv,
+          hoistDeclarations: meta.hasClosuresOrLocalFns,
+        );
         if (bodyRes is Future<Object?>) {
           return _execWhileAsyncAfterBody(stmt, env, index, bodyRes);
         }
@@ -4940,6 +5037,125 @@ class QudsEvaluator {
           hoistDeclarations: true);
     }
     return null;
+  }
+
+  bool _tryRunWhileTier1(
+    WhileStatement stmt,
+    _WhileLoopMeta meta,
+    QudsEnvironment env,
+  ) {
+    final scalarNames = <String>[];
+    final scalarTypes = <String>[];
+    final scalarValues = <Object?>[];
+    final emptyListNames = <String>[];
+    final emptyListRefs = <List<Object?>>[];
+    final mutatedScalarNames = <String>[];
+    final typeKeyBuf = StringBuffer();
+
+    for (final name in meta.outerRefs) {
+      final slot = env.resolveSlot(name);
+      if (slot == null) {
+        // Loop-local immutable variable created inside the loop body (not outer).
+        if (meta.implicitBindings.contains(name)) continue;
+        return false;
+      }
+      if (!slot.initialized) return false;
+      final val = slot.value;
+      final isAssigned = meta.assignedNames.contains(name);
+      if (isAssigned && !slot.mutable) return false;
+
+      if (val is int) {
+        scalarNames.add(name);
+        scalarTypes.add('int');
+        scalarValues.add(val);
+        if (isAssigned) mutatedScalarNames.add(name);
+        typeKeyBuf
+          ..write(name)
+          ..write(':i|');
+      } else if (val is double) {
+        scalarNames.add(name);
+        scalarTypes.add('double');
+        scalarValues.add(val);
+        if (isAssigned) mutatedScalarNames.add(name);
+        typeKeyBuf
+          ..write(name)
+          ..write(':f|');
+      } else if (val is bool) {
+        scalarNames.add(name);
+        scalarTypes.add('bool');
+        scalarValues.add(val);
+        if (isAssigned) mutatedScalarNames.add(name);
+        typeKeyBuf
+          ..write(name)
+          ..write(':b|');
+      } else if (val is List<Object?> &&
+          val.isEmpty &&
+          !isAssigned &&
+          meta.listAddTargets.contains(name)) {
+        emptyListNames.add(name);
+        emptyListRefs.add(val);
+        typeKeyBuf
+          ..write(name)
+          ..write(':el|');
+      } else {
+        return false;
+      }
+    }
+
+    final typeKey = typeKeyBuf.toString();
+    QudsCompiledLoopKernel? kernel;
+    if (meta.compiledKernels.containsKey(typeKey)) {
+      kernel = meta.compiledKernels[typeKey];
+    } else {
+      kernel = QudsBytecodeCompiler.tryCompileWhileLoop(
+        stmt,
+        scalarParamNames: scalarNames,
+        scalarParamTypes: scalarTypes,
+        emptyListNames: emptyListNames,
+        mutatedScalarNames: mutatedScalarNames,
+        file: stmt.span.file,
+      );
+      meta.compiledKernels[typeKey] = kernel;
+    }
+    if (kernel == null) return false;
+
+    final remainingSteps = maxSteps != null ? (maxSteps! - _steps) : null;
+    final res = QudsBytecodeVm.invokeFunction(
+      kernel.program,
+      kernel.fnIndex,
+      scalarValues,
+      maxSteps: remainingSteps,
+      maxCallDepth: maxCallDepth,
+      maxCollectionLength: maxCollectionLength,
+      timeout: timeout,
+      onPrint: (line) => onPrint(line, stmt.span),
+    );
+    if (!res.succeeded) {
+      final err = res.error;
+      if (err is QudsPolicyViolationException) throw err;
+      if (err is QudsRuntimeException) throw err;
+      throw QudsRuntimeException('$err', stmt.span);
+    }
+
+    final out = res.value;
+    if (out is! List) return false;
+    var outIdx = 0;
+    for (var i = 0; i < emptyListRefs.length; i++) {
+      final produced = out[outIdx++];
+      if (produced is Iterable) {
+        emptyListRefs[i].addAll(produced);
+        _checkCollectionSize(emptyListRefs[i].length, stmt.span);
+      }
+    }
+    for (var i = 0; i < mutatedScalarNames.length; i++) {
+      env.assignExisting(
+        mutatedScalarNames[i],
+        out[outIdx++],
+        stmt.span,
+        allowMutation: allowMutation,
+      );
+    }
+    return true;
   }
 
   Future<Object?> _execWhileAsyncAfterCond(
@@ -5361,6 +5577,42 @@ class QudsEvaluator {
         }
         _checkCollectionSize(out.length, expr.span);
         return out;
+      case MapExpression(:final keys, :final values):
+        final out = <Object?, Object?>{};
+        for (var i = 0; i < keys.length; i++) {
+          final k = _evalExprFast(keys[i], env);
+          if (k is Future<Object?>) {
+            return _evalMapTailAsync(
+                out, keys, values, i, k, null, env, expr.span);
+          }
+          final v = _evalExprFast(values[i], env);
+          if (v is Future<Object?>) {
+            return _evalMapTailAsync(
+                out, keys, values, i, k, v, env, expr.span);
+          }
+          out[k] = v;
+        }
+        _checkCollectionSize(out.length, expr.span);
+        return out;
+      case SetExpression(:final elements, :final nullAware):
+        if (nullAware.any((e) => e)) return _evalExpr(expr, env);
+        final out = <Object?>{};
+        for (var i = 0; i < elements.length; i++) {
+          final el = elements[i];
+          if (el is SpreadElement ||
+              el is NullAwareElement ||
+              el is CollectionIf ||
+              el is CollectionFor) {
+            return _evalExpr(expr, env);
+          }
+          final v = _evalExprFast(el, env);
+          if (v is Future<Object?>) {
+            return _evalExpr(expr, env);
+          }
+          out.add(v);
+        }
+        _checkCollectionSize(out.length, expr.span);
+        return out;
       case InterpolatedString(:final parts):
         final buf = StringBuffer();
         for (var i = 0; i < parts.length; i++) {
@@ -5433,6 +5685,30 @@ class QudsEvaluator {
     return out;
   }
 
+  Future<Map<Object?, Object?>> _evalMapTailAsync(
+    Map<Object?, Object?> out,
+    List<Expression> keys,
+    List<Expression> values,
+    int startIndex,
+    Object? pendingKey,
+    Future<Object?>? pendingVal,
+    QudsEnvironment env,
+    SourceSpan span,
+  ) async {
+    final k0 = pendingKey is Future<Object?> ? await pendingKey : pendingKey;
+    final v0 = pendingVal != null
+        ? await pendingVal
+        : await _evalExprFast(values[startIndex], env);
+    out[k0] = v0;
+    for (var i = startIndex + 1; i < keys.length; i++) {
+      final k = await _evalExprFast(keys[i], env);
+      final v = await _evalExprFast(values[i], env);
+      out[k] = v;
+    }
+    _checkCollectionSize(out.length, span);
+    return out;
+  }
+
   Object? _applyTypeTestSync(
       Object? v, String operator, String type, SourceSpan span) {
     final matched = _matchesType(v, type);
@@ -5496,7 +5772,10 @@ class QudsEvaluator {
     Object? right,
     SourceSpan span,
   ) {
-    if (left is QudsInstance || _extensionOperators.isNotEmpty) {
+    if (left is QudsInstance ||
+        (_extensionOperators.isNotEmpty &&
+            ((left is! num && left is! bool) ||
+                hasPrimitiveExtensionOperators))) {
       final overload = _resolveOperatorOverload(left, op, [right]);
       if (overload != null) {
         final (fn, isExt) = overload;
@@ -5824,13 +6103,38 @@ class QudsEvaluator {
         }
       }
 
+      if (recv is QudsResult) {
+        if (calleeExpr.name == 'unwrap' && arguments.isEmpty) {
+          return recv.unwrap();
+        }
+        if (calleeExpr.name == 'unwrapOr' &&
+            arguments.length == 1 &&
+            arguments[0].name == null &&
+            arguments[0].value is! SpreadElement) {
+          final fb = _evalExprFast(arguments[0].value, env);
+          if (fb is Future<Object?>) {
+            return fb.then((v) => recv.unwrapOr(v));
+          }
+          return recv.unwrapOr(fb);
+        }
+      }
+
       if (recv is List) {
-        if (calleeExpr.name == 'add' && arguments.length == 1) {
-          return _evalArgsThen(arguments, env, (pos, _) {
-            recv.add(pos[0]);
-            _checkCollectionSize(recv.length, span);
-            return null;
-          });
+        if (calleeExpr.name == 'add' &&
+            arguments.length == 1 &&
+            arguments[0].name == null &&
+            arguments[0].value is! SpreadElement) {
+          final v = _evalExprFast(arguments[0].value, env);
+          if (v is Future<Object?>) {
+            return v.then((val) {
+              recv.add(val);
+              _checkCollectionSize(recv.length, span);
+              return null;
+            });
+          }
+          recv.add(v);
+          _checkCollectionSize(recv.length, span);
+          return null;
         }
         if (calleeExpr.name == 'removeAt' && arguments.length == 1) {
           return _evalArgsThen(
@@ -5849,23 +6153,52 @@ class QudsEvaluator {
         }
       }
 
-      if (recv is String && arguments.length == 1) {
-        switch (calleeExpr.name) {
-          case 'split':
-            return _evalArgsThen(
-                arguments, env, (pos, _) => recv.split('${pos[0]}'));
-          case 'startsWith':
-            return _evalArgsThen(
-                arguments, env, (pos, _) => recv.startsWith('${pos[0]}'));
-          case 'endsWith':
-            return _evalArgsThen(
-                arguments, env, (pos, _) => recv.endsWith('${pos[0]}'));
-          case 'contains':
-            return _evalArgsThen(
-                arguments, env, (pos, _) => recv.contains('${pos[0]}'));
-          case 'indexOf':
-            return _evalArgsThen(
-                arguments, env, (pos, _) => recv.indexOf('${pos[0]}'));
+      if (recv is String) {
+        if (arguments.isEmpty) {
+          switch (calleeExpr.name) {
+            case 'trim':
+              return recv.trim();
+            case 'toLowerCase':
+              return recv.toLowerCase();
+            case 'toUpperCase':
+              return recv.toUpperCase();
+          }
+        }
+        if (arguments.length == 1) {
+          switch (calleeExpr.name) {
+            case 'split':
+              return _evalArgsThen(
+                  arguments, env, (pos, _) => recv.split('${pos[0]}'));
+            case 'startsWith':
+              return _evalArgsThen(
+                  arguments, env, (pos, _) => recv.startsWith('${pos[0]}'));
+            case 'endsWith':
+              return _evalArgsThen(
+                  arguments, env, (pos, _) => recv.endsWith('${pos[0]}'));
+            case 'contains':
+              return _evalArgsThen(
+                  arguments, env, (pos, _) => recv.contains('${pos[0]}'));
+            case 'indexOf':
+              return _evalArgsThen(
+                  arguments, env, (pos, _) => recv.indexOf('${pos[0]}'));
+            case 'substring':
+              return _evalArgsThen(
+                arguments,
+                env,
+                (pos, _) =>
+                    recv.substring(_expectInt(pos[0], arguments[0].value.span)),
+              );
+          }
+        }
+        if (calleeExpr.name == 'substring' && arguments.length == 2) {
+          return _evalArgsThen(
+            arguments,
+            env,
+            (pos, _) => recv.substring(
+              _expectInt(pos[0], arguments[0].value.span),
+              _expectInt(pos[1], arguments[1].value.span),
+            ),
+          );
         }
       }
     }
@@ -5885,31 +6218,36 @@ class QudsEvaluator {
     FutureOr<Object?> Function(List<Object?> pos, Map<String, Object?> named)
         action,
   ) {
+    if (arguments.isEmpty) {
+      return action(const <Object?>[], const <String, Object?>{});
+    }
     final pos = <Object?>[];
-    final named = <String, Object?>{};
+    Map<String, Object?>? named;
     for (var i = 0; i < arguments.length; i++) {
       final arg = arguments[i];
       if (arg.value is SpreadElement) {
-        return _evalArgsTailAsync(pos, named, arguments, i, env, action);
+        return _evalArgsTailAsync(
+            pos, named ?? <String, Object?>{}, arguments, i, env, action);
       }
       final v = _evalExprFast(arg.value, env);
       if (v is Future<Object?>) {
         return v.then((val) {
           if (arg.name != null) {
-            named[arg.name!] = val;
+            (named ??= <String, Object?>{})[arg.name!] = val;
           } else {
             pos.add(val);
           }
-          return _evalArgsTailAsync(pos, named, arguments, i + 1, env, action);
+          return _evalArgsTailAsync(
+              pos, named ?? <String, Object?>{}, arguments, i + 1, env, action);
         });
       }
       if (arg.name != null) {
-        named[arg.name!] = v;
+        (named ??= <String, Object?>{})[arg.name!] = v;
       } else {
         pos.add(v);
       }
     }
-    return action(pos, named);
+    return action(pos, named ?? const <String, Object?>{});
   }
 
   Future<Object?> _evalArgsTailAsync(
@@ -6549,4 +6887,200 @@ class _QudsWatchEntry {
   final List<Statement> body;
   final QudsEnvironment env;
   Object? lastValue;
+}
+
+class _WhileLoopMeta {
+  _WhileLoopMeta({
+    required this.usesLoopContext,
+    required this.hasExplicitLocalBindings,
+    required this.hasClosuresOrLocalFns,
+    required this.hasNonLocalJump,
+    required this.implicitBindings,
+    required this.outerRefs,
+    required this.assignedNames,
+    required this.listAddTargets,
+  });
+
+  final bool usesLoopContext;
+  final bool hasExplicitLocalBindings;
+  final bool hasClosuresOrLocalFns;
+  final bool hasNonLocalJump;
+  final Set<String> implicitBindings;
+  final List<String> outerRefs;
+  final Set<String> assignedNames;
+  final Set<String> listAddTargets;
+  final Map<String, QudsCompiledLoopKernel?> compiledKernels = {};
+}
+
+_WhileLoopMeta _analyzeWhileLoop(WhileStatement stmt) {
+  var usesLoopCtx = false;
+  var hasExplicitLocals = false;
+  var hasClosures = false;
+  var hasNonLocalJump = false;
+  final explicitLocals = <String>{};
+  final implicitBindings = <String>{};
+  final refsOrdered = <String>[];
+  final refsSeen = <String>{};
+  final assignedNames = <String>{};
+  final listAddTargets = <String>{};
+
+  void addRef(String name) {
+    if (name == r'$') {
+      usesLoopCtx = true;
+      return;
+    }
+    if (explicitLocals.contains(name)) return;
+    if (refsSeen.add(name)) {
+      refsOrdered.add(name);
+    }
+  }
+
+  void walkExpr(Expression expr) {
+    switch (expr) {
+      case Identifier(:final name):
+        addRef(name);
+      case ThisExpression():
+        addRef('this');
+      case BinaryExpression(:final left, :final right):
+        walkExpr(left);
+        walkExpr(right);
+      case UnaryExpression(:final operand):
+        walkExpr(operand);
+      case IfExpression(:final condition, :final thenValue, :final elseValue):
+        walkExpr(condition);
+        walkExpr(thenValue);
+        walkExpr(elseValue);
+      case IndexExpression(:final object, :final index):
+        walkExpr(object);
+        walkExpr(index);
+      case MemberAccess(:final object):
+        walkExpr(object);
+      case CallExpression(:final callee, :final arguments):
+        if (callee is MemberAccess &&
+            callee.name == 'add' &&
+            callee.object is Identifier &&
+            arguments.length == 1) {
+          final targetName = (callee.object as Identifier).name;
+          listAddTargets.add(targetName);
+          addRef(targetName);
+        } else {
+          walkExpr(callee);
+        }
+        for (final a in arguments) {
+          walkExpr(a.value);
+        }
+      case ListExpression(:final elements):
+        for (final e in elements) {
+          walkExpr(e);
+        }
+      case SetExpression(:final elements):
+        for (final e in elements) {
+          walkExpr(e);
+        }
+      case MapExpression(:final keys, :final values):
+        for (var i = 0; i < keys.length; i++) {
+          walkExpr(keys[i]);
+          walkExpr(values[i]);
+        }
+      case InterpolatedString(:final parts):
+        for (final p in parts) {
+          walkExpr(p);
+        }
+      case TypeApplication(:final callee):
+        walkExpr(callee);
+      case TypeTestExpression(:final operand):
+        walkExpr(operand);
+      case ConversionExpression(:final operand):
+        walkExpr(operand);
+      case RangeExpression(:final start, :final end):
+        walkExpr(start);
+        walkExpr(end);
+      case SpreadElement(:final operand):
+        walkExpr(operand);
+      case NullAwareElement(:final value):
+        walkExpr(value);
+      case Lambda():
+        hasClosures = true;
+      case Literal():
+      case DurationLiteral():
+        break;
+      default:
+        // Unknown/complex expression (e.g. match, try, await, collection-for)
+        hasClosures = true;
+    }
+  }
+
+  void walkStmts(List<Statement> stmts) {
+    for (final s in stmts) {
+      switch (s) {
+        case Binding(:final name, :final mode, :final value, :final operator):
+          walkExpr(value);
+          if (mode != BindingMode.inferred) {
+            hasExplicitLocals = true;
+            explicitLocals.add(name);
+          } else {
+            if (operator != '=') {
+              assignedNames.add(name);
+              addRef(name);
+            } else {
+              implicitBindings.add(name);
+              assignedNames.add(name);
+              addRef(name);
+            }
+          }
+        case ExpressionStatement(:final expression):
+          walkExpr(expression);
+        case IndexAssignment(:final target, :final value):
+          walkExpr(target.object);
+          walkExpr(target.index);
+          walkExpr(value);
+        case MemberAssignment(:final object, :final value):
+          walkExpr(object);
+          walkExpr(value);
+        case IfStatement(:final condition, :final thenBody, :final elseBody):
+          walkExpr(condition);
+          walkStmts(thenBody);
+          walkStmts(elseBody);
+        case WhenStatement(:final condition, :final body):
+          walkExpr(condition);
+          walkStmts(body);
+        case GuardStatement(:final condition, :final elseBody):
+          walkExpr(condition);
+          walkStmts(elseBody);
+        case WhileStatement(:final condition, :final body, :final elseBody):
+          walkExpr(condition);
+          walkStmts(body);
+          walkStmts(elseBody);
+        case ReturnStatement():
+          hasNonLocalJump = true;
+        case ThrowStatement():
+          hasNonLocalJump = true;
+        case BreakStatement(:final label):
+          if (label != null) hasNonLocalJump = true;
+        case ContinueStatement(:final label):
+          if (label != null) hasNonLocalJump = true;
+        case FunctionDeclaration():
+        case DeferStatement():
+        case ClassDeclaration():
+          hasClosures = true;
+        default:
+          hasClosures = true;
+          hasNonLocalJump = true;
+      }
+    }
+  }
+
+  walkExpr(stmt.condition);
+  walkStmts(stmt.body);
+
+  return _WhileLoopMeta(
+    usesLoopContext: usesLoopCtx,
+    hasExplicitLocalBindings: hasExplicitLocals,
+    hasClosuresOrLocalFns: hasClosures,
+    hasNonLocalJump: hasNonLocalJump,
+    implicitBindings: implicitBindings,
+    outerRefs: refsOrdered,
+    assignedNames: assignedNames,
+    listAddTargets: listAddTargets,
+  );
 }

@@ -551,6 +551,24 @@ class _LoopPatch {
   final List<int> continues = [];
 }
 
+/// Precompiled Tier-1 unboxed register bytecode kernel for a single
+/// [WhileStatement] promoted out of a Tier-2/Universal function.
+class QudsCompiledLoopKernel {
+  const QudsCompiledLoopKernel({
+    required this.program,
+    required this.fnIndex,
+    required this.scalarParamNames,
+    required this.emptyListNames,
+    required this.mutatedScalarNames,
+  });
+
+  final QudsBytecodeProgram program;
+  final int fnIndex;
+  final List<String> scalarParamNames;
+  final List<String> emptyListNames;
+  final List<String> mutatedScalarNames;
+}
+
 /// Compiles a pure-Quds [Program] AST into a typed 3-address register
 /// [QudsBytecodeProgram]. Returns `null` when unsupported dynamic features
 /// require the AST evaluator.
@@ -662,6 +680,92 @@ class QudsBytecodeCompiler {
     final tokens = const Lexer().tokenize(source, file: file);
     final program = Parser(tokens).parse();
     return tryCompile(program, file: file);
+  }
+
+  /// Compiles a pure-compute [WhileStatement] found inside an otherwise
+  /// general-purpose function (e.g. a function that later calls `quds:math`,
+  /// `quds:viz`, or `quds:web`) into a standalone Tier-1 unboxed register VM
+  /// kernel.
+  ///
+  /// - [scalarParamNames] / [scalarParamTypes] capture outer scalars (`int`,
+  ///   `double`, `bool`).
+  /// - [emptyListNames] capture outer empty `List`s populated inside the loop,
+  ///   activating Tier-1 unboxed `Int64List` / `Float64List` specialization.
+  /// - [mutatedScalarNames] are returned alongside [emptyListNames] so the
+  ///   caller can commit updated values back into the enclosing environment.
+  static QudsCompiledLoopKernel? tryCompileWhileLoop(
+    WhileStatement stmt, {
+    required List<String> scalarParamNames,
+    required List<String> scalarParamTypes,
+    required List<String> emptyListNames,
+    required List<String> mutatedScalarNames,
+    Set<String> mathPrefixes = const {},
+    String file = '<loop-kernel>',
+  }) {
+    if (stmt.elseBody.isNotEmpty) return null;
+    final span = stmt.span;
+    final mutatedSet = mutatedScalarNames.toSet();
+    final params = <Parameter>[
+      for (var i = 0; i < scalarParamNames.length; i++)
+        Parameter(
+          scalarParamNames[i],
+          scalarParamTypes[i],
+          mutatedSet.contains(scalarParamNames[i]),
+          span,
+        ),
+    ];
+
+    final body = <Statement>[
+      for (final listName in emptyListNames)
+        Binding(
+          listName,
+          BindingMode.mutable,
+          null,
+          '=',
+          ListExpression(const [], span),
+          span,
+        ),
+      stmt,
+      ReturnStatement(
+        ListExpression(
+          [
+            for (final listName in emptyListNames) Identifier(listName, span),
+            for (final scalarName in mutatedScalarNames)
+              Identifier(scalarName, span),
+          ],
+          span,
+        ),
+        span,
+      ),
+    ];
+
+    final syntheticFn = FunctionDeclaration(
+      '__quds_loop_kernel__',
+      params,
+      null,
+      body,
+      null,
+      span,
+    );
+
+    final syntheticProgram = Program(
+      [
+        for (final p in mathPrefixes) ImportDeclaration('dart:math', p, span),
+        if (mathPrefixes.isEmpty) ImportDeclaration('dart:math', null, span),
+        syntheticFn,
+      ],
+      span,
+    );
+
+    final compiled = tryCompile(syntheticProgram, file: file);
+    if (compiled == null || compiled.functions.isEmpty) return null;
+    return QudsCompiledLoopKernel(
+      program: compiled,
+      fnIndex: 0,
+      scalarParamNames: List.unmodifiable(scalarParamNames),
+      emptyListNames: List.unmodifiable(emptyListNames),
+      mutatedScalarNames: List.unmodifiable(mutatedScalarNames),
+    );
   }
 
   int _ensureGlobal(String name) {
@@ -5383,12 +5487,16 @@ class QudsBytecodeVm {
       }
     }
 
+    final effectiveRetBank =
+        (target.returnBank == _Bank.il || target.returnBank == _Bank.fl)
+            ? _Bank.o
+            : target.returnBank;
     final site = _CallSite(
       srcBanks: srcBanks,
       srcRegs: srcRegs,
       dstBanks: target.paramBanks,
       dstRegs: target.paramRegs,
-      retBank: target.returnBank,
+      retBank: effectiveRetBank,
     );
     emit(QudsOp.callFn, 0, 0, fnIndex);
     emit(QudsOp.halt, 0, 0, 0);
@@ -5403,14 +5511,14 @@ class QudsBytecodeVm {
       flSize: 1,
       paramBanks: Int32List(0),
       paramRegs: Int32List(0),
-      returnBank: target.returnBank,
+      returnBank: effectiveRetBank,
       code: Int32List.fromList(code),
       lines: Int32List.fromList(lines),
       iConsts: Int64List.fromList(iConsts),
       fConsts: Float64List.fromList(fConsts),
       oConsts: oConsts,
       callSites: [site],
-      resultBank: target.returnBank,
+      resultBank: effectiveRetBank,
       resultReg: 0,
     );
 

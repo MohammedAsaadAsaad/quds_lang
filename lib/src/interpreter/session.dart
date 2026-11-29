@@ -983,6 +983,7 @@ class QudsSession {
       allowClasses: policy.allowClasses,
       allowExceptions: policy.allowExceptions,
       allowImports: policy.allowImports,
+      enableTier1Loops: preferBytecode,
       interactiveInputs: Map<String, Object?>.from(_interactiveInputs),
       profiler: profilerActive ? profiler : null,
     );

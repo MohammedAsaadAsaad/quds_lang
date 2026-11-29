@@ -1920,30 +1920,28 @@ double _selectFloat64(Float64List a, int k) {
   }
   var left = 0;
   var right = a.length - 1;
-  var budget = a.length * 4 + 64;
+  var budget = a.length * 6 + 64;
+  var rng = 0x9E3779B9 ^ a.length;
   while (left < right) {
     if (budget <= 0) {
       a.sort();
       return a[k];
     }
-    final mid = (left + right) >> 1;
-    // Median-of-3 pivot placed at `mid`
-    if (a[mid] < a[left]) {
-      final t = a[left];
-      a[left] = a[mid];
-      a[mid] = t;
-    }
-    if (a[right] < a[left]) {
-      final t = a[left];
-      a[left] = a[right];
-      a[right] = t;
-    }
-    if (a[right] < a[mid]) {
-      final t = a[mid];
-      a[mid] = a[right];
-      a[right] = t;
-    }
-    final pivot = a[mid];
+    final spanLen = right - left + 1;
+    // Pseudo-random median-of-3 pivot prevents quadratic aliasing on periodic
+    // arrays (e.g. `(i * c) % M`) while staying 100% deterministic & zero-alloc.
+    rng = ((rng * 1664525) + 1013904223) & 0x7FFFFFFF;
+    final i1 = left + (rng % spanLen);
+    rng = ((rng * 1664525) + 1013904223) & 0x7FFFFFFF;
+    final i2 = left + (rng % spanLen);
+    rng = ((rng * 1664525) + 1013904223) & 0x7FFFFFFF;
+    final i3 = left + (rng % spanLen);
+    final v1 = a[i1];
+    final v2 = a[i2];
+    final v3 = a[i3];
+    final pivot = v1 < v2
+        ? (v2 < v3 ? v2 : (v1 < v3 ? v3 : v1))
+        : (v1 < v3 ? v1 : (v2 < v3 ? v3 : v2));
     var i = left;
     var j = right;
     while (i <= j) {
@@ -1978,11 +1976,25 @@ List<double> _asVector(Object? raw, SourceSpan span, {bool copy = false}) {
     throw QudsRuntimeException('Expected List<double>.', span);
   }
   if (!copy && raw is List<double>) return raw;
-  return List<double>.generate(
-    raw.length,
-    (i) => (raw[i] as num).toDouble(),
-    growable: true,
-  );
+  final len = raw.length;
+  if (!copy) {
+    final out = Float64List(len);
+    for (var i = 0; i < len; i++) {
+      out[i] = (raw[i] as num).toDouble();
+    }
+    return out;
+  }
+  final out = List<double>.filled(len, 0.0, growable: true);
+  if (raw is List<double>) {
+    for (var i = 0; i < len; i++) {
+      out[i] = raw[i];
+    }
+  } else {
+    for (var i = 0; i < len; i++) {
+      out[i] = (raw[i] as num).toDouble();
+    }
+  }
+  return out;
 }
 
 List<List<double>> _asMatrix(

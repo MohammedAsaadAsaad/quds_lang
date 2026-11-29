@@ -54,6 +54,10 @@ class QudsEnvironment {
   /// Returns true if [name] exists directly in this frame.
   bool containsLocal(String name) => _slots.containsKey(name);
 
+  /// Clears all local bindings directly in this frame so a non-escaping loop
+  /// iteration scope can be reused without reallocating a new HashMap per step.
+  void clearLocalSlots() => _slots.clear();
+
   /// Resolves a slot walking up the lexical parent chain.
   QudsSlot? resolveSlot(String name) {
     final local = _slots[name];

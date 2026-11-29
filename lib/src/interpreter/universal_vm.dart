@@ -708,7 +708,8 @@ class QudsUniversalVm {
                 (pos, named, ctx) {
                   // Unified call syntax (named args) or active extension operators
                   // delegate seamlessly to Tier-2 fallback.
-                  if (named.isNotEmpty || runtime.hasExtensionOperators) {
+                  if (named.isNotEmpty ||
+                      runtime.hasTier1BlockingExtensionOperators) {
                     return runtime.invokeCallable(
                       fallbackFn,
                       pos,

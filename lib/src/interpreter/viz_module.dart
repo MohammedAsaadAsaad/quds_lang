@@ -314,7 +314,9 @@ QudsHostModule buildQudsVizModule({
     'button',
     (pos, named, ctx) {
       final id = '${pos[0]}';
-      final label = (named['label'] as String?) ?? id;
+      final label = (named['label'] as String?) ??
+          (named['caption'] as String?) ??
+          (pos.length > 1 ? '${pos[1]}' : id);
       final override = ctx.interactiveInputs[id];
       final clicks = override is num ? override.toInt() : 0;
       interactiveRegistry[id] = QudsInteractiveInput(
@@ -659,7 +661,8 @@ QudsHostModule buildQudsVizModule({
               fillGradient: fillGradient,
               strokeWidth: (n['strokeWidth'] as num?)?.toDouble() ?? 1.8,
               glow: (n['glow'] as bool?) ?? false,
-              shadow: (n['dropShadow'] as bool?) ?? (n['shadow'] as bool?) ?? false,
+              shadow:
+                  (n['dropShadow'] as bool?) ?? (n['shadow'] as bool?) ?? false,
               dashed: (n['dashed'] as bool?) ?? false,
             ),
             c.span,
@@ -699,7 +702,8 @@ QudsHostModule buildQudsVizModule({
               fillGradient: fillGradient,
               strokeWidth: (n['strokeWidth'] as num?)?.toDouble() ?? 1.8,
               glow: (n['glow'] as bool?) ?? false,
-              shadow: (n['dropShadow'] as bool?) ?? (n['shadow'] as bool?) ?? false,
+              shadow:
+                  (n['dropShadow'] as bool?) ?? (n['shadow'] as bool?) ?? false,
             ),
             c.span,
           );
@@ -744,7 +748,8 @@ QudsHostModule buildQudsVizModule({
               fillGradient: fillGradient,
               strokeWidth: (n['strokeWidth'] as num?)?.toDouble() ?? 1.9,
               glow: (n['glow'] as bool?) ?? false,
-              shadow: (n['dropShadow'] as bool?) ?? (n['shadow'] as bool?) ?? false,
+              shadow:
+                  (n['dropShadow'] as bool?) ?? (n['shadow'] as bool?) ?? false,
               closed: (n['closed'] as bool?) ?? true,
             ),
             c.span,

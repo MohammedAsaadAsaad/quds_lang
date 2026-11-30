@@ -127,5 +127,72 @@ s.render()
       expect(heroX, closeTo(2.0, 1e-6));
       expect(scene15.toJson()['kind'], equals('game3d'));
     });
+
+    test(
+        'world.sphereCast, world.allStopped, and cushion bounce events work for Billiards',
+        () async {
+      final session = QudsSession(policy: QudsExecutionPolicy.scientific());
+      final res = await session.run(r'''
+use quds:physics as phys
+
+w = phys.world(
+  "pool_test",
+  gravity: [0.0, 0.0, 0.0],
+  damping: 0.98,
+  substeps: 8,
+  bounds: [-5.0, 5.0, -8.0, 8.0, -1.0, 1.0]
+)
+w.sphere("cue", [0.0, -2.0, 0.0], radius: 0.4, mass: 1.0, restitution: 0.95, tag: "cue")
+w.sphere("target", [0.0, 2.0, 0.0], radius: 0.4, mass: 1.0, restitution: 0.95, tag: "obj")
+
+# 1. Straight shot sphereCast hits target at ghost center y = 1.2 (2.0 - 0.8)
+hit = w.sphereCast([0.0, -2.0, 0.0], [0.0, 1.0, 0.0], 0.4, maxDist: 20.0, excludeId: "cue")
+print("hit={hit.hit} kind={hit.kind} id={hit.id} gy={hit.y.toStringAsFixed(2)} tdy={hit.targetDy.toStringAsFixed(2)}")
+
+# 2. Bank shot sphereCast hits right cushion at x = 4.6 and reflects left (targetDx < 0)
+bank = w.sphereCast([0.0, -2.0, 0.0], [1.0, 0.0, 0.0], 0.4, maxDist: 20.0, excludeId: "cue")
+print("bank={bank.kind} gx={bank.x.toStringAsFixed(2)} rdx={bank.targetDx.toStringAsFixed(2)}")
+
+# 3. allStopped snaps micro-velocities cleanly
+w.setVel("cue", [0.05, 0.0, 0.0])
+print("stopped={w.allStopped(threshold: 0.14, sleep: true)}")
+
+# 4. Fast cushion impact emits a cushion CollisionEvent
+w.setVel("cue", [30.0, 0.0, 0.0])
+var cushionHits = 0
+for step in 0..<25:
+  evs = w.step(0.016)
+  for ev in evs:
+    if ev.tagB == "cushion":
+      cushionHits += 1
+print("cushionHits={cushionHits > 0}")
+''');
+      expect(res.succeeded, isTrue, reason: '${res.error}');
+      expect(res.printedLines, [
+        'hit=true kind=body id=target gy=1.20 tdy=1.00',
+        'bank=bound gx=4.60 rdx=-1.00',
+        'stopped=true',
+        'cushionHits=true',
+      ]);
+    });
+
+    test(
+        'stacked resting boxes with zero normal velocity do not throw on friction clamp',
+        () async {
+      final session = QudsSession();
+      final res = await session.run('''
+use quds:physics as phys
+w = phys.world("stack_test", gravity: [0.0, -9.8, 0.0], substeps: 6)
+w.plane("ground", normal: [0.0, 1.0, 0.0], offset: 0.0)
+w.box("a", [0.0, 0.5, 0.0], size: [1.0, 1.0, 1.0], mass: 2.0, friction: 0.65)
+w.box("b", [0.0, 1.48, 0.0], size: [1.0, 1.0, 1.0], mass: 1.5, friction: 0.65)
+w.setVel("b", [0.4, 0.0, 0.0])
+for i in 0..<20:
+  w.step(0.016)
+print("ok")
+''');
+      expect(res.succeeded, isTrue, reason: '${res.error}');
+      expect(res.printedLines, ['ok']);
+    });
   });
 }

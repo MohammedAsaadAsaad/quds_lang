@@ -29,7 +29,8 @@ s.render()
           policy: QudsExecutionPolicy.standard(maxSteps: 100000),
         );
         final res = await session.run(code);
-        expect(res.succeeded, isTrue, reason: 'GPU script failed: ${res.error}');
+        expect(res.succeeded, isTrue,
+            reason: 'GPU script failed: ${res.error}');
         final scene = res.lastGeometryScene;
         expect(scene, isNotNull);
         expect(scene!.primitives, hasLength(5));
@@ -47,14 +48,16 @@ s.render()
         // JSON round-trip & SVG export
         final rt = QudsGeometrySceneOutput.fromJson(scene.toJson());
         expect(rt.primitives, hasLength(5));
-        expect((rt.primitives[1] as QudsGeoRect).fillGradient, ['#38BDF8', '#0284C7']);
+        expect((rt.primitives[1] as QudsGeoRect).fillGradient,
+            ['#38BDF8', '#0284C7']);
         final svg = rt.toSvg();
         expect(svg, contains('<rect'));
         expect(svg, contains('QUDS GPU'));
       },
     );
 
-    testWidgets('QudsGeometryCanvas paints upgraded GPU primitives cleanly', (tester) async {
+    testWidgets('QudsGeometryCanvas paints upgraded GPU primitives cleanly',
+        (tester) async {
       final scene = QudsGeometrySceneOutput(
         title: 'GPU Widget Paint',
         bounds: const QudsGeoBounds(minX: -8, maxX: 8, minY: -6, maxY: 6),
@@ -117,7 +120,8 @@ s.render()
   });
 
   group('100% Pure Interpreted Quds Calculator (quds_calc_pro)', () {
-    test('Pure-Quds engine/parser.quds and engine/converter.quds evaluate all math, trig, bases & units accurately',
+    test(
+        'Pure-Quds engine/parser.quds and engine/converter.quds evaluate all math, trig, bases & units accurately',
         () async {
       final ws = buildQudsCalcProWorkspace();
       ws.writeFile('main.quds', r'''
@@ -156,14 +160,16 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
       final res = await session.runProject(
         preferBytecode: true,
       );
-      expect(res.succeeded, isTrue, reason: 'Pure-Quds parser/converter failed: ${res.error}');
+      expect(res.succeeded, isTrue,
+          reason: 'Pure-Quds parser/converter failed: ${res.error}');
       expect(res.printedLines, hasLength(2));
       expect(res.printedLines[0], '80|92|14|0.5|0.5|1|1|3|1|120|1024|12|16');
       expect(res.printedLines[1], '212|1000|FF|11111111|377');
       await session.dispose();
     });
 
-    test('Pure-Quds 60fps Calculator responds to finger taps across Standard, Scientific, Graph & Converter tabs',
+    test(
+        'Pure-Quds 60fps Calculator responds to finger taps across Standard, Scientific, Graph & Converter tabs',
         () async {
       final ws = buildQudsCalcProWorkspace();
       final entrySrc = ws.readFile(ws.entryPoint);
@@ -193,7 +199,8 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
           source: entrySrc,
           file: ws.entryPoint,
         );
-        expect(rDown.succeeded, isTrue, reason: 'Tap down ($x,$y) failed: ${rDown.error}');
+        expect(rDown.succeeded, isTrue,
+            reason: 'Tap down ($x,$y) failed: ${rDown.error}');
         session.patchInteractiveInputs({
           '__quds_pointer': {
             'x': x,
@@ -212,12 +219,14 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
           source: entrySrc,
           file: ws.entryPoint,
         );
-        expect(rUp.succeeded, isTrue, reason: 'Tap up ($x,$y) failed: ${rUp.error}');
+        expect(rUp.succeeded, isTrue,
+            reason: 'Tap up ($x,$y) failed: ${rUp.error}');
         return rUp;
       }
 
       final init = await session.runProject(preferBytecode: true);
-      expect(init.succeeded, isTrue, reason: 'Calc initial run failed: ${init.error}');
+      expect(init.succeeded, isTrue,
+          reason: 'Calc initial run failed: ${init.error}');
       expect(init.lastGeometryScene, isNotNull);
       expect(init.lastGeometryScene!.interactiveTouch, isTrue);
 
@@ -236,7 +245,8 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
       await tapAt(0.0, 1.56); // sin(
       await tapAt(0.0, -6.18); // 3
       await tapAt(-1.90, -7.47); // 0
-      final sciEq = await tapAt(3.80, -7.47); // = (auto-closes or evaluates sin(30))
+      final sciEq =
+          await tapAt(3.80, -7.47); // = (auto-closes or evaluates sin(30))
       expect(sciEq.succeeded, isTrue);
 
       // Switch to Graph f(x) tab (1.2, 7.75) -> must emit glowing curve!
@@ -244,7 +254,8 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
       final curves = graphRes.lastGeometryScene!.primitives
           .whereType<QudsGeoCurve>()
           .toList();
-      expect(curves, isNotEmpty, reason: 'Graph tab must render f(x) QudsGeoCurve');
+      expect(curves, isNotEmpty,
+          reason: 'Graph tab must render f(x) QudsGeoCurve');
 
       // Switch to Converter tab (3.6, 7.75) & tap Programmer Bases pill (4.0, 6.25)
       await tapAt(3.6, 7.75);
@@ -258,7 +269,8 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
       await session.dispose();
     });
 
-    testWidgets('QudsStandaloneAppPage launches 100% pure-Quds Calculator cleanly with </> source button',
+    testWidgets(
+        'QudsStandaloneAppPage launches 100% pure-Quds Calculator cleanly with </> source button',
         (tester) async {
       await tester.binding.setSurfaceSize(const Size(420, 840));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -290,12 +302,15 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
   });
 
   group('Comprehensive Scientific Labs, Websites & 50-Game Hub', () {
-    test('All 4 Comprehensive Scientific Labs + Quds Calc Pro execute cleanly on VM', () async {
+    test(
+        'All 4 Comprehensive Scientific Labs + Quds Calc Pro execute cleanly on VM',
+        () async {
       final labs = [...comprehensiveScientificTemplates, qudsCalcProTemplate];
       expect(labs, hasLength(5));
       for (final tpl in labs) {
         final ws = tpl.builder();
-        expect(ws.assetCount, greaterThan(0), reason: '${tpl.id} must have assets');
+        expect(ws.assetCount, greaterThan(0),
+            reason: '${tpl.id} must have assets');
         final session = QudsSession(
           policy: QudsExecutionPolicy.standard(
             maxSteps: 400000,
@@ -304,7 +319,8 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
         )..attachWorkspace(ws);
         final res = await session.runProject(preferBytecode: true);
         expect(res.succeeded, isTrue, reason: '${tpl.id} failed: ${res.error}');
-        expect(res.lastGeometryScene, isNotNull, reason: '${tpl.id} should render a GPU scene');
+        expect(res.lastGeometryScene, isNotNull,
+            reason: '${tpl.id} should render a GPU scene');
         await session.dispose();
       }
     });
@@ -319,25 +335,28 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
       expect(sites.any((t) => t.id == 'quds_web_ecommerce'), isTrue);
     });
 
-    test('Games Hub has 55 distinct games balanced across all 7 genres (including 5 True 3D)', () {
+    test(
+        'Games Hub has 65 distinct games balanced across all 7 genres (including 10 True 3D)',
+        () {
       final games = studioGameTemplates;
-      expect(games.length, 55);
+      expect(games.length, 65);
       final ids = games.map((g) => g.id).toSet();
-      expect(ids.length, 55, reason: 'All 55 game IDs must be unique');
+      expect(ids.length, 65, reason: 'All 65 game IDs must be unique');
       final byGenre = <GameGenre, int>{
         for (final g in GameGenre.values)
           g: games.where((t) => resolveGameGenre(t) == g).length,
       };
-      expect(byGenre[GameGenre.games3d], 5);
+      expect(byGenre[GameGenre.games3d], 10);
       expect(byGenre[GameGenre.actionSpace], 10);
       expect(byGenre[GameGenre.puzzlesLogic], 10);
-      expect(byGenre[GameGenre.boardStrategy], 8);
+      expect(byGenre[GameGenre.boardStrategy], 9);
       expect(byGenre[GameGenre.racingPlatformer], 8);
-      expect(byGenre[GameGenre.defensePhysics], 7);
-      expect(byGenre[GameGenre.arcadeMind], 7);
+      expect(byGenre[GameGenre.defensePhysics], 9);
+      expect(byGenre[GameGenre.arcadeMind], 9);
     });
 
-    testWidgets('QudsGamesHubPage renders categorized games and filters cleanly',
+    testWidgets(
+        'QudsGamesHubPage renders categorized games and filters cleanly',
         (tester) async {
       await tester.binding.setSurfaceSize(const Size(430, 840));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -355,7 +374,7 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
       expect(tester.takeException(), isNull);
       expect(find.byKey(const Key('games_hub_search')), findsOneWidget);
       expect(find.byKey(const Key('games_genre_all')), findsOneWidget);
-      expect(find.textContaining('55'), findsWidgets);
+      expect(find.textContaining('65'), findsWidgets);
     });
 
     testWidgets(
@@ -404,7 +423,8 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
         await tester.tap(playBtn);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
-        expect(find.byKey(const Key('quds_standalone_app_page')), findsOneWidget);
+        expect(
+            find.byKey(const Key('quds_standalone_app_page')), findsOneWidget);
         expect(find.byKey(const Key('quds_game3d_canvas')), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('btn_standalone_open_code')));
@@ -420,7 +440,8 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
         await tester.tap(calcBtn);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
-        expect(find.byKey(const Key('quds_standalone_app_page')), findsOneWidget);
+        expect(
+            find.byKey(const Key('quds_standalone_app_page')), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('btn_standalone_open_code')));
         await tester.pump();

@@ -345,25 +345,67 @@ class QudsPhysicsWorld {
           final hz = b.shape == 'sphere' ? b.radius : b.d * 0.5;
           if (b.x - hx < minX) {
             b.x = minX + hx;
-            if (b.vx < 0) b.vx = -b.vx * b.restitution;
+            if (b.vx < 0) {
+              final imp = -b.vx;
+              b.vx = imp * b.restitution;
+              if (imp > 0.4) {
+                recordEvent(b.id, 'bound_minX', b.tag, 'cushion', imp, 1, 0, 0,
+                    minX, b.y, b.z);
+              }
+            }
           } else if (b.x + hx > maxX) {
             b.x = maxX - hx;
-            if (b.vx > 0) b.vx = -b.vx * b.restitution;
+            if (b.vx > 0) {
+              final imp = b.vx;
+              b.vx = -imp * b.restitution;
+              if (imp > 0.4) {
+                recordEvent(b.id, 'bound_maxX', b.tag, 'cushion', imp, -1, 0, 0,
+                    maxX, b.y, b.z);
+              }
+            }
           }
           if (b.y - hy < minY) {
             b.y = minY + hy;
             b.grounded = true;
-            if (b.vy < 0) b.vy = -b.vy * b.restitution;
+            if (b.vy < 0) {
+              final imp = -b.vy;
+              b.vy = imp * b.restitution;
+              if (imp > 0.4) {
+                recordEvent(b.id, 'bound_minY', b.tag, 'cushion', imp, 0, 1, 0,
+                    b.x, minY, b.z);
+              }
+            }
           } else if (b.y + hy > maxY) {
             b.y = maxY - hy;
-            if (b.vy > 0) b.vy = -b.vy * b.restitution;
+            if (b.vy > 0) {
+              final imp = b.vy;
+              b.vy = -imp * b.restitution;
+              if (imp > 0.4) {
+                recordEvent(b.id, 'bound_maxY', b.tag, 'cushion', imp, 0, -1, 0,
+                    b.x, maxY, b.z);
+              }
+            }
           }
           if (b.z - hz < minZ) {
             b.z = minZ + hz;
-            if (b.vz < 0) b.vz = -b.vz * b.restitution;
+            if (b.vz < 0) {
+              final imp = -b.vz;
+              b.vz = imp * b.restitution;
+              if (imp > 0.4) {
+                recordEvent(b.id, 'bound_minZ', b.tag, 'cushion', imp, 0, 0, 1,
+                    b.x, b.y, minZ);
+              }
+            }
           } else if (b.z + hz > maxZ) {
             b.z = maxZ - hz;
-            if (b.vz > 0) b.vz = -b.vz * b.restitution;
+            if (b.vz > 0) {
+              final imp = b.vz;
+              b.vz = -imp * b.restitution;
+              if (imp > 0.4) {
+                recordEvent(b.id, 'bound_maxZ', b.tag, 'cushion', imp, 0, 0, -1,
+                    b.x, b.y, maxZ);
+              }
+            }
           }
         }
       }
@@ -433,19 +475,22 @@ class QudsPhysicsWorld {
     var ty = rvy2 - ny * vn2;
     var tz = rvz2 - nz * vn2;
     final tLen = math.sqrt(tx * tx + ty * ty + tz * tz);
-    if (tLen > 1e-6) {
+    if (tLen > 1e-6 && j > 1e-9) {
       tx /= tLen;
       ty /= tLen;
       tz /= tLen;
       final jt = -(rvx2 * tx + rvy2 * ty + rvz2 * tz) / invSum;
-      final mu = (a.friction + b.friction) * 0.5;
-      final clampedJt = jt.clamp(-j * mu, j * mu);
-      a.vx -= tx * clampedJt * invA;
-      a.vy -= ty * clampedJt * invA;
-      a.vz -= tz * clampedJt * invA;
-      b.vx += tx * clampedJt * invB;
-      b.vy += ty * clampedJt * invB;
-      b.vz += tz * clampedJt * invB;
+      final mu = math.max(0.0, (a.friction + b.friction) * 0.5);
+      final maxF = j * mu;
+      if (maxF > 0.0) {
+        final clampedJt = jt.clamp(-maxF, maxF);
+        a.vx -= tx * clampedJt * invA;
+        a.vy -= ty * clampedJt * invA;
+        a.vz -= tz * clampedJt * invA;
+        b.vx += tx * clampedJt * invB;
+        b.vy += ty * clampedJt * invB;
+        b.vz += tz * clampedJt * invB;
+      }
     }
 
     recordEvent(
@@ -701,6 +746,196 @@ class QudsPhysicsWorld {
       'nx': bestNx,
       'ny': bestNy,
       'nz': bestNz,
+    });
+  }
+
+  /// Checks whether all alive dynamic bodies are slower than [threshold],
+  /// optionally zeroing micro-velocities for crisp table-game settling.
+  bool allStopped({double threshold = 0.14, bool sleep = true}) {
+    var stopped = true;
+    for (final b in bodies.values) {
+      if (!b.alive || b.isStatic) continue;
+      final spd = b.speed;
+      if (spd > threshold) {
+        stopped = false;
+      } else if (sleep && spd > 0.0) {
+        b.vx = 0.0;
+        b.vy = 0.0;
+        b.vz = 0.0;
+      }
+    }
+    return stopped;
+  }
+
+  /// Swept-sphere cast against alive sphere bodies and world bounds.
+  /// Ideal for 2D/3D Billiards, Carrom, and Golf ghost-ball & deflection aiming.
+  QudsNamespace sphereCast(
+    double ox,
+    double oy,
+    double oz,
+    double dx,
+    double dy,
+    double dz,
+    double radius,
+    double maxDist, {
+    String? excludeId,
+  }) {
+    final len = math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (len < 1e-8) {
+      return QudsNamespace('SphereCastHit', const <String, Object?>{
+        'hit': false,
+        'kind': 'none',
+      });
+    }
+    final ux = dx / len, uy = dy / len, uz = dz / len;
+    var bestT = maxDist;
+    var hitKind = 'none';
+    var hitId = '';
+    var hitTag = '';
+    var bestNx = 0.0, bestNy = 0.0, bestNz = 0.0;
+
+    // 1. Test against table / world bounds (shrunk by sphere radius)
+    final bnd = bounds;
+    if (bnd != null && bnd.length >= 6) {
+      final minX = bnd[0] + radius, maxX = bnd[1] - radius;
+      final minY = bnd[2] + radius, maxY = bnd[3] - radius;
+      final minZ = bnd[4] + radius, maxZ = bnd[5] - radius;
+
+      void testPlane(double coord, double dir, double limit, double nx,
+          double ny, double nz) {
+        if (dir.abs() < 1e-8) return;
+        final t = (limit - coord) / dir;
+        if (t > 1e-4 && t < bestT) {
+          // Verify other axes stay roughly inside bounds
+          final px = ox + ux * t;
+          final py = oy + uy * t;
+          final pz = oz + uz * t;
+          if (px >= minX - 0.05 &&
+              px <= maxX + 0.05 &&
+              py >= minY - 0.05 &&
+              py <= maxY + 0.05 &&
+              pz >= minZ - 0.05 &&
+              pz <= maxZ + 0.05) {
+            bestT = t;
+            hitKind = 'bound';
+            hitId = 'cushion';
+            hitTag = 'cushion';
+            bestNx = nx;
+            bestNy = ny;
+            bestNz = nz;
+          }
+        }
+      }
+
+      if (ux < 0) testPlane(ox, ux, minX, 1, 0, 0);
+      if (ux > 0) testPlane(ox, ux, maxX, -1, 0, 0);
+      if (uy < 0) testPlane(oy, uy, minY, 0, 1, 0);
+      if (uy > 0) testPlane(oy, uy, maxY, 0, -1, 0);
+      if (uz < 0) testPlane(oz, uz, minZ, 0, 0, 1);
+      if (uz > 0) testPlane(oz, uz, maxZ, 0, 0, -1);
+    }
+
+    // 2. Test against alive sphere bodies (inflated radius = radius + b.radius)
+    for (final b in bodies.values) {
+      if (!b.alive || b.id == excludeId || b.shape != 'sphere') continue;
+      final sumR = radius + b.radius;
+      final ocx = ox - b.x, ocy = oy - b.y, ocz = oz - b.z;
+      final bCoef = ocx * ux + ocy * uy + ocz * uz;
+      final cCoef = ocx * ocx + ocy * ocy + ocz * ocz - sumR * sumR;
+      final disc = bCoef * bCoef - cCoef;
+      if (disc < 0.0) continue;
+      final t = -bCoef - math.sqrt(disc);
+      if (t > 1e-4 && t < bestT) {
+        bestT = t;
+        hitKind = 'body';
+        hitId = b.id;
+        hitTag = b.tag;
+        final hx = (ox + ux * t) - b.x;
+        final hy = (oy + uy * t) - b.y;
+        final hz = (oz + uz * t) - b.z;
+        final hl = math.sqrt(hx * hx + hy * hy + hz * hz);
+        if (hl > 1e-6) {
+          bestNx = hx / hl;
+          bestNy = hy / hl;
+          bestNz = hz / hl;
+        }
+      }
+    }
+
+    if (hitKind == 'none') {
+      return QudsNamespace('SphereCastHit', <String, Object?>{
+        'hit': false,
+        'kind': 'none',
+        'dist': maxDist,
+        'x': ox + ux * maxDist,
+        'y': oy + uy * maxDist,
+        'z': oz + uz * maxDist,
+        'nx': 0.0,
+        'ny': 0.0,
+        'nz': 0.0,
+        'targetDx': ux,
+        'targetDy': uy,
+        'targetDz': uz,
+        'cueDx': ux,
+        'cueDy': uy,
+        'cueDz': uz,
+      });
+    }
+
+    final gx = ox + ux * bestT;
+    final gy = oy + uy * bestT;
+    final gz = oz + uz * bestT;
+
+    // For a body hit, target travels along (-nx, -ny, -nz); cue deflects tangentially.
+    // For a bound hit, reflected cue vector is u - 2*(u.n)*n.
+    double tdx, tdy, tdz;
+    double cdx, cdy, cdz;
+    if (hitKind == 'body') {
+      tdx = -bestNx;
+      tdy = -bestNy;
+      tdz = -bestNz;
+      final dotN = ux * bestNx + uy * bestNy + uz * bestNz;
+      final tx = ux - dotN * bestNx;
+      final ty = uy - dotN * bestNy;
+      final tz = uz - dotN * bestNz;
+      final tl = math.sqrt(tx * tx + ty * ty + tz * tz);
+      if (tl > 1e-5) {
+        cdx = tx / tl;
+        cdy = ty / tl;
+        cdz = tz / tl;
+      } else {
+        cdx = 0.0;
+        cdy = 0.0;
+        cdz = 0.0;
+      }
+    } else {
+      final dotN = ux * bestNx + uy * bestNy + uz * bestNz;
+      tdx = ux - 2.0 * dotN * bestNx;
+      tdy = uy - 2.0 * dotN * bestNy;
+      tdz = uz - 2.0 * dotN * bestNz;
+      cdx = tdx;
+      cdy = tdy;
+      cdz = tdz;
+    }
+
+    return QudsNamespace('SphereCastHit', <String, Object?>{
+      'hit': true,
+      'kind': hitKind,
+      'id': hitId,
+      'tag': hitTag,
+      'dist': bestT,
+      'x': gx,
+      'y': gy,
+      'z': gz,
+      'nx': bestNx,
+      'ny': bestNy,
+      'nz': bestNz,
+      'targetDx': tdx,
+      'targetDy': tdy,
+      'targetDz': tdz,
+      'cueDx': cdx,
+      'cueDy': cdy,
+      'cueDz': cdz,
     });
   }
 }
@@ -998,6 +1233,31 @@ QudsHostModule buildQudsPhysicsModule({
           }
         }
         return hits;
+      }),
+      'allStopped': QudsNativeFunction('world.allStopped', (p, n, c) {
+        final thresh =
+            _num(n['threshold'] ?? (p.isNotEmpty ? p[0] : 0.14), c.span);
+        final sleep = (n['sleep'] as bool?) ?? true;
+        return world.allStopped(threshold: thresh, sleep: sleep);
+      }),
+      'sphereCast': QudsNativeFunction('world.sphereCast', (p, n, c) {
+        final o = vec3(p[0], c.span);
+        final d = vec3(p[1], c.span);
+        final r = _num(n['radius'] ?? (p.length > 2 ? p[2] : 0.35), c.span);
+        final maxDist =
+            _num(n['maxDist'] ?? (p.length > 3 ? p[3] : 40.0), c.span);
+        final excludeId = n['excludeId'] as String?;
+        return world.sphereCast(
+          o.$1,
+          o.$2,
+          o.$3,
+          d.$1,
+          d.$2,
+          d.$3,
+          r,
+          maxDist,
+          excludeId: excludeId,
+        );
       }),
     });
     return obj;

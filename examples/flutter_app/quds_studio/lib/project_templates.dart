@@ -12,11 +12,13 @@ import 'projects_calc_quds.dart';
 import 'projects_charts_studio.dart';
 import 'projects_engineering.dart';
 import 'projects_games_3d.dart';
+import 'projects_games_3d_pack2.dart';
 import 'projects_games_apps.dart';
 import 'projects_games_arcade_puzzles.dart';
 import 'projects_games_flagship.dart';
 import 'projects_games_pack_action.dart';
 import 'projects_games_pack_physics_arcade.dart';
+import 'projects_games_pack_physics_pro.dart';
 import 'projects_games_pack_puzzle_board.dart';
 import 'projects_medical.dart';
 import 'projects_platform_pillars.dart';
@@ -34,7 +36,7 @@ enum WorkspaceSection {
   medicalEngineering,
 }
 
-/// Curated sub-categories inside Quds Studio's dedicated Games Hub (55 games).
+/// Curated sub-categories inside Quds Studio's dedicated Games Hub (65 games).
 enum GameGenre {
   games3d,
   actionSpace,
@@ -48,16 +50,18 @@ enum GameGenre {
 extension WorkspaceSectionExt on WorkspaceSection {
   String title(bool isArabic) => switch (this) {
         WorkspaceSection.gamesHub => isArabic
-            ? '🎮 مركز الألعاب (55 لعبة · منها 5 ثلاثية الأبعاد 3D)'
-            : '🎮 Games Hub (55 Games · 5 True 3D)',
+            ? '🎮 مركز الألعاب (65 لعبة · منها 10 ثلاثية الأبعاد 3D)'
+            : '🎮 Games Hub (65 Games · 10 True 3D)',
         WorkspaceSection.webSites =>
           isArabic ? '🌐 مواقع الويب الكاملة (Quds Web)' : '🌐 Quds Web Sites',
-        WorkspaceSection.scientificLabs =>
-          isArabic ? '🔬 المشاريع العلمية الشاملة' : '🔬 Comprehensive Scientific Labs',
+        WorkspaceSection.scientificLabs => isArabic
+            ? '🔬 المشاريع العلمية الشاملة'
+            : '🔬 Comprehensive Scientific Labs',
         WorkspaceSection.proAppsTools =>
           isArabic ? '🧮 التطبيقات والأدوات الاحترافية' : '🧮 Pro Apps & Tools',
-        WorkspaceSection.medicalEngineering =>
-          isArabic ? '🏥⚙️ الطب والهندسة والذكاء والرسوم' : '🏥⚙️ Medical, Engineering, AI & Charts',
+        WorkspaceSection.medicalEngineering => isArabic
+            ? '🏥⚙️ الطب والهندسة والذكاء والرسوم'
+            : '🏥⚙️ Medical, Engineering, AI & Charts',
       };
 
   Color get color => switch (this) {
@@ -73,14 +77,14 @@ extension WorkspaceSectionExt on WorkspaceSection {
         WorkspaceSection.webSites => Icons.language_rounded,
         WorkspaceSection.scientificLabs => Icons.science_rounded,
         WorkspaceSection.proAppsTools => Icons.apps_rounded,
-        WorkspaceSection.medicalEngineering => Icons.precision_manufacturing_rounded,
+        WorkspaceSection.medicalEngineering =>
+          Icons.precision_manufacturing_rounded,
       };
 }
 
 extension GameGenreExt on GameGenre {
   String label(bool isArabic) => switch (this) {
-        GameGenre.games3d =>
-          isArabic ? '🧊 ألعاب 3D' : '🧊 3D Games',
+        GameGenre.games3d => isArabic ? '🧊 ألعاب 3D' : '🧊 3D Games',
         GameGenre.actionSpace =>
           isArabic ? '🚀 الأكشن والفضاء' : '🚀 Action & Space',
         GameGenre.puzzlesLogic =>
@@ -962,7 +966,9 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
   ...extraWebSiteProjectTemplates,
   ...comprehensiveScientificTemplates,
   qudsCalcProTemplate,
+  ...flagship3dPack2Templates,
   ...flagship3dGameTemplates,
+  ...physicsPro2dGameTemplates,
   ...flagshipMultiStageGameTemplates,
   ...actionAndRacingGamePackTemplates,
   ...puzzleAndBoardGamePackTemplates,

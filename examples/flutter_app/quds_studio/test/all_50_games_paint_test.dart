@@ -9,7 +9,7 @@ import 'package:quds_studio/viz_widgets.dart';
 
 void main() {
   testWidgets(
-    'ALL 55 Games (50 2D + 5 True 3D) + 4 Scientific Labs + 100% Quds Calculator paint on real 2D/3D Canvases with ZERO exceptions',
+    'ALL 65 Games (55 2D + 10 True 3D) + 4 Scientific Labs + 100% Quds Calculator paint on real 2D/3D Canvases with ZERO exceptions',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 700));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -19,7 +19,7 @@ void main() {
         ...comprehensiveScientificTemplates,
         qudsCalcProTemplate,
       ];
-      expect(targets, hasLength(60));
+      expect(targets, hasLength(70));
 
       final paintFailures = <String>[];
       var painted2d = 0;
@@ -158,12 +158,12 @@ void main() {
         paintFailures,
         isEmpty,
         reason:
-            'Paint failures (${paintFailures.length}/60):\n${paintFailures.join('\n')}',
+            'Paint failures (${paintFailures.length}/70):\n${paintFailures.join('\n')}',
       );
-      expect(painted3d, equals(5),
-          reason: 'All 5 3D games must paint on QudsGame3DCanvas');
-      expect(painted2d, equals(55),
-          reason: 'All 55 2D games/labs/calc must paint on QudsGeometryCanvas');
+      expect(painted3d, equals(10),
+          reason: 'All 10 3D games must paint on QudsGame3DCanvas');
+      expect(painted2d, equals(60),
+          reason: 'All 60 2D games/labs/calc must paint on QudsGeometryCanvas');
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );

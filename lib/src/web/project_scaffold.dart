@@ -7,25 +7,63 @@ import 'dart:io';
 
 import 'web_config.dart';
 
-/// Scaffolds a ready-to-run Quds Web (`full`) or REST API (`apiOnly`) project.
-void scaffoldQudsWebProject(
+/// Scaffolds a ready-to-run Quds Web (`full`) or REST API (`apiOnly`) project
+/// inside [targetDir] and returns the list of created relative file paths.
+///
+/// By default ([overwrite] = `false`), refuses to overwrite an existing Quds Web
+/// project (`quds_web.yaml`, `routes.quds`, or `app/index.qhtml`) to prevent
+/// accidental data loss.
+List<String> scaffoldQudsWebProject(
   String targetDir, {
   required QudsWebMode mode,
+  String? appName,
+  String host = '127.0.0.1',
+  int port = 8080,
+  bool overwrite = false,
 }) {
+  if (port < 1 || port > 65535) {
+    throw ArgumentError('Port must be between 1 and 65535 (got $port).');
+  }
+  final cleanHost = host.trim().isEmpty ? '127.0.0.1' : host.trim();
+  if (cleanHost.contains('\n') || cleanHost.contains('\r')) {
+    throw ArgumentError('Invalid host value.');
+  }
+
   final dir = Directory(targetDir);
+  final sep = Platform.pathSeparator;
+  if (!overwrite && dir.existsSync()) {
+    for (final marker in const [
+      'quds_web.yaml',
+      'routes.quds',
+      'app/index.qhtml',
+    ]) {
+      final f = File('${dir.path}$sep${marker.replaceAll('/', sep)}');
+      if (f.existsSync()) {
+        throw StateError(
+          'Directory "$targetDir" already contains a Quds Web project ($marker). '
+          'Pass --force (overwrite: true) to overwrite.',
+        );
+      }
+    }
+  }
   dir.createSync(recursive: true);
 
-  final sep = Platform.pathSeparator;
+  final createdFiles = <String>[];
   void writeFile(String rel, String content) {
     final f = File('${dir.path}$sep${rel.replaceAll('/', sep)}');
     f.parent.createSync(recursive: true);
     f.writeAsStringSync(content);
+    createdFiles.add(rel);
   }
 
-  final name = dir.uri.pathSegments.lastWhere(
+  final inferredName = dir.uri.pathSegments.lastWhere(
     (s) => s.isNotEmpty,
     orElse: () => 'quds_web_app',
   );
+  final rawName = (appName != null && appName.trim().isNotEmpty)
+      ? appName.trim()
+      : inferredName;
+  final name = rawName.replaceAll(RegExp(r'[\r\n"]'), '_');
 
   writeFile('.gitignore', '''
 .env.local
@@ -36,8 +74,8 @@ pubspec.lock
 
   writeFile('.env', '''
 APP_NAME=$name
-QUDS_HOST=127.0.0.1
-QUDS_PORT=8080
+QUDS_HOST=$cleanHost
+QUDS_PORT=$port
 QUDS_MODE=${mode == QudsWebMode.apiOnly ? 'api' : 'web'}
 QUDS_CACHE_VERSION=v1
 QUDS_CORS=*
@@ -45,8 +83,8 @@ QUDS_CORS=*
 
   writeFile('.env.example', '''
 APP_NAME=$name
-QUDS_HOST=127.0.0.1
-QUDS_PORT=8080
+QUDS_HOST=$cleanHost
+QUDS_PORT=$port
 QUDS_MODE=${mode == QudsWebMode.apiOnly ? 'api' : 'web'}
 QUDS_CACHE_VERSION=v1
 QUDS_CORS=*
@@ -86,8 +124,8 @@ QUDS_CORS=*
   writeFile('quds_web.yaml', '''
 # Quds Web configuration (overrides defaults; overridden by .env / CLI flags)
 mode: ${mode == QudsWebMode.apiOnly ? 'api' : 'web'}
-host: 127.0.0.1
-port: 8080
+host: $cleanHost
+port: $port
 cache_version: v1
 cors: "*"
 reactivity: true   # Set false to disable /_quds/live.js and stay 100% pure SSR
@@ -165,6 +203,8 @@ res.cache(maxAge: 60, public: true)
 <p><a href="/health">فحص الحالة /health</a></p>
 ''');
   }
+
+  return createdFiles;
 }
 
 /// Parses a package specifier with an optional inline version constraint.

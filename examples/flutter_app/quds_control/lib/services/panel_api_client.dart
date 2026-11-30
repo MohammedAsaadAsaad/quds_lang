@@ -278,6 +278,168 @@ class QudsPanelApiClient {
     return [for (final k in changed) '$k'];
   }
 
+  Future<QudsCreatedSiteResult> createSite(
+    QudsControlNode node, {
+    required String name,
+    String? appName,
+    String? parentRoot,
+    String host = '127.0.0.1',
+    int port = 8082,
+    String mode = 'full',
+    int workers = 1,
+    bool production = true,
+    int maxMemoryMb = 512,
+    bool autoStart = true,
+    bool overwrite = false,
+  }) async {
+    final data = await _signedJsonRequest(
+      node,
+      'POST',
+      '/api/sites/create',
+      jsonBody: {
+        'name': name.trim(),
+        if (appName != null && appName.trim().isNotEmpty)
+          'appName': appName.trim(),
+        if (parentRoot != null && parentRoot.trim().isNotEmpty)
+          'parentRoot': parentRoot.trim(),
+        'host': host,
+        'port': port,
+        'mode': mode,
+        'workers': workers,
+        'production': production,
+        'maxMemoryMb': maxMemoryMb,
+        'autoStart': autoStart,
+        'overwrite': overwrite,
+      },
+    );
+    return QudsCreatedSiteResult.fromJson(data);
+  }
+
+  String _signedQueryPath(
+    String path,
+    Map<String, String> queryParams,
+  ) {
+    final clean = {
+      for (final e in queryParams.entries)
+        if (e.value.isNotEmpty) e.key: e.value,
+    };
+    if (clean.isEmpty) return path;
+    final uri = Uri(path: path, queryParameters: clean);
+    return '${uri.path}?${uri.query}';
+  }
+
+  Future<QudsRemoteFileListing> listFiles(
+    QudsControlNode node,
+    String target, {
+    String path = '',
+  }) async {
+    final pathAndQuery = _signedQueryPath(
+      '/api/servers/${Uri.encodeComponent(target)}/files',
+      {'path': path},
+    );
+    final data = await _signedJsonRequest(node, 'GET', pathAndQuery);
+    return QudsRemoteFileListing.fromJson(data);
+  }
+
+  Future<QudsRemoteFileStat> statFile(
+    QudsControlNode node,
+    String target,
+    String path,
+  ) async {
+    final pathAndQuery = _signedQueryPath(
+      '/api/servers/${Uri.encodeComponent(target)}/files/stat',
+      {'path': path},
+    );
+    final data = await _signedJsonRequest(node, 'GET', pathAndQuery);
+    final statMap =
+        (data['stat'] as Map?)?.cast<String, Object?>() ?? const {};
+    return QudsRemoteFileStat.fromJson(statMap);
+  }
+
+  Future<QudsRemoteFileContent> readFile(
+    QudsControlNode node,
+    String target,
+    String path, {
+    bool binary = false,
+  }) async {
+    final pathAndQuery = _signedQueryPath(
+      '/api/servers/${Uri.encodeComponent(target)}/files/read',
+      {
+        'path': path,
+        if (binary) 'binary': 'true',
+      },
+    );
+    final data = await _signedJsonRequest(node, 'GET', pathAndQuery);
+    return QudsRemoteFileContent.fromJson(data);
+  }
+
+  Future<Map<String, Object?>> writeFile(
+    QudsControlNode node,
+    String target, {
+    required String path,
+    required String content,
+    String encoding = 'utf8',
+    String? expectedSha256,
+    bool createOnly = false,
+  }) async {
+    return _signedJsonRequest(
+      node,
+      'PUT',
+      '/api/servers/${Uri.encodeComponent(target)}/files/write',
+      jsonBody: {
+        'path': path,
+        'content': content,
+        'encoding': encoding,
+        if (expectedSha256 != null && expectedSha256.isNotEmpty)
+          'expectedSha256': expectedSha256,
+        if (createOnly) 'createOnly': true,
+      },
+    );
+  }
+
+  Future<void> createDirectory(
+    QudsControlNode node,
+    String target,
+    String path,
+  ) async {
+    await _signedJsonRequest(
+      node,
+      'POST',
+      '/api/servers/${Uri.encodeComponent(target)}/files/mkdir',
+      jsonBody: {'path': path},
+    );
+  }
+
+  Future<void> renameFile(
+    QudsControlNode node,
+    String target, {
+    required String from,
+    required String to,
+  }) async {
+    await _signedJsonRequest(
+      node,
+      'POST',
+      '/api/servers/${Uri.encodeComponent(target)}/files/rename',
+      jsonBody: {'from': from, 'to': to},
+    );
+  }
+
+  Future<void> deleteFile(
+    QudsControlNode node,
+    String target,
+    String path, {
+    bool recursive = false,
+  }) async {
+    final pathAndQuery = _signedQueryPath(
+      '/api/servers/${Uri.encodeComponent(target)}/files',
+      {
+        'path': path,
+        if (recursive) 'recursive': 'true',
+      },
+    );
+    await _signedJsonRequest(node, 'DELETE', pathAndQuery);
+  }
+
   Future<Map<String, String>> fetchDeployTemplates(
     QudsControlNode node,
     String target,

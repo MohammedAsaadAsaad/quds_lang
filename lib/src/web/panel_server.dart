@@ -23,8 +23,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'panel_crypto.dart';
+import 'panel_file_service.dart';
 import 'panel_store.dart';
 import 'panel_ui.dart';
+import 'project_scaffold.dart';
 import 'server_manager.dart';
 import 'web_config.dart';
 
@@ -99,6 +101,7 @@ class QudsPanelServer {
 
   static const String _sessionCookieName = 'quds_panel_sid';
   static const int _maxApiBodyBytes = 256 * 1024; // 256 KB cap
+  static const int _maxFileUploadBodyBytes = 8 * 1024 * 1024; // 8 MB JSON cap (~5 MB binary base64)
 
   bool get hasTls =>
       tlsCertPath != null &&
@@ -278,12 +281,15 @@ class QudsPanelServer {
     }
   }
 
-  Future<Uint8List?> _readBodyBounded(HttpRequest req) async {
+  Future<Uint8List?> _readBodyBounded(
+    HttpRequest req, {
+    int maxBytes = _maxApiBodyBytes,
+  }) async {
     final builder = BytesBuilder(copy: false);
     var total = 0;
     await for (final chunk in req) {
       total += chunk.length;
-      if (total > _maxApiBodyBytes) {
+      if (total > maxBytes) {
         return null;
       }
       builder.add(chunk);
@@ -367,14 +373,18 @@ class QudsPanelServer {
       final isSse = method == 'GET' &&
           (path == '/api/events/stream' ||
               RegExp(r'^/api/servers/[^/]+/logs/stream$').hasMatch(path));
+      final isFileWrite = method == 'PUT' &&
+          RegExp(r'^/api/servers/[^/]+/files/write$').hasMatch(path);
+      final bodyCap = isFileWrite ? _maxFileUploadBodyBytes : _maxApiBodyBytes;
       Uint8List bodyBytes = Uint8List(0);
       if (!isSse && method != 'GET' && method != 'HEAD') {
-        final read = await _readBodyBounded(req);
+        final read = await _readBodyBounded(req, maxBytes: bodyCap);
         if (read == null) {
+          final capLabel = isFileWrite ? '8 MB' : '256 KB';
           await _sendJson(
             req.response,
             413,
-            {'error': 'Request body exceeds 256 KB limit'},
+            {'error': 'Request body exceeds $capLabel limit'},
           );
           return;
         }
@@ -562,6 +572,16 @@ class QudsPanelServer {
           return;
         }
         await _handleStartServer(req, principal, bodyBytes);
+        return;
+      }
+
+      if (method == 'POST' && path == '/api/sites/create') {
+        if (!_requireRole(
+            principal, QudsPanelRole.operator, req.response, ip, path)) {
+          await req.response.close();
+          return;
+        }
+        await _handleCreateSite(req, principal, bodyBytes);
         return;
       }
 
@@ -1614,7 +1634,372 @@ class QudsPanelServer {
       return;
     }
 
+    if (sub == 'files' || sub.startsWith('files/')) {
+      await _handleServerFilesSubroute(
+          req, principal, method, target, sub, bodyBytes);
+      return;
+    }
+
     await _sendJson(req.response, 404, {'error': 'Unknown server subroute'});
+  }
+
+  Future<void> _handleCreateSite(
+    HttpRequest req,
+    QudsPanelPrincipal principal,
+    Uint8List bodyBytes,
+  ) async {
+    final body = _decodeJsonMap(bodyBytes);
+    final rawName = '${body['name'] ?? ''}'.trim();
+    if (!QudsPanelFileService.isValidSiteFolderName(rawName)) {
+      store.recordAudit(
+        event: 'site_path_blocked',
+        actor: principal.actor,
+        actorType: principal.actorType,
+        role: principal.role.name,
+        ip: principal.ip,
+        ok: false,
+        target: rawName,
+        detail: 'invalid_site_name',
+      );
+      await _sendJson(req.response, 400, {
+        'error':
+            'Invalid site folder name. Use letters, digits, ".", "_", or "-" only.',
+      });
+      return;
+    }
+
+    final rawParent = '${body['parentRoot'] ?? ''}'.trim();
+    final parentCandidate = rawParent.isNotEmpty
+        ? rawParent
+        : (store.allowedSiteRoots.isNotEmpty
+            ? store.allowedSiteRoots.first
+            : '');
+    final safeParent = store.resolveAllowedSiteDir(parentCandidate);
+    if (safeParent == null) {
+      store.recordAudit(
+        event: 'site_path_blocked',
+        actor: principal.actor,
+        actorType: principal.actorType,
+        role: principal.role.name,
+        ip: principal.ip,
+        ok: false,
+        target: parentCandidate,
+        detail: 'parent_outside_allowed_roots',
+      );
+      await _sendJson(req.response, 403, {
+        'error': 'Parent directory is outside allowed site roots or missing',
+      });
+      return;
+    }
+
+    final hostVal = '${body['host'] ?? '127.0.0.1'}'.trim();
+    final portVal = (body['port'] as num?)?.toInt() ?? 8080;
+    if (portVal < 1 || portVal > 65535) {
+      await _sendJson(req.response, 400, {'error': 'Invalid port'});
+      return;
+    }
+    final modeStr = '${body['mode'] ?? 'full'}'.trim().toLowerCase();
+    final mode = modeStr == 'api' || modeStr == 'apionly'
+        ? QudsWebMode.apiOnly
+        : QudsWebMode.full;
+    final appName = body['appName']?.toString();
+    final overwrite = body['overwrite'] == true;
+    final autoStart = body['autoStart'] == true;
+    final production = body['production'] == true;
+    final workers = ((body['workers'] as num?)?.toInt() ?? 1).clamp(1, 64);
+    final maxMem = (body['maxMemoryMb'] as num?)?.toInt() ?? 512;
+
+    if (overwrite &&
+        !_requireRole(principal, QudsPanelRole.admin, req.response,
+            principal.ip, req.uri.path)) {
+      await req.response.close();
+      return;
+    }
+
+    final targetPath = '$safeParent${Platform.pathSeparator}$rawName';
+    if (FileSystemEntity.typeSync(targetPath, followLinks: false) ==
+        FileSystemEntityType.link) {
+      store.recordAudit(
+        event: 'file_symlink_blocked',
+        actor: principal.actor,
+        actorType: principal.actorType,
+        role: principal.role.name,
+        ip: principal.ip,
+        ok: false,
+        target: targetPath,
+      );
+      await _sendJson(
+          req.response, 403, {'error': 'Target path is a symbolic link'});
+      return;
+    }
+
+    final List<String> createdFiles;
+    try {
+      createdFiles = scaffoldQudsWebProject(
+        targetPath,
+        mode: mode,
+        appName: appName,
+        host: hostVal,
+        port: portVal,
+        overwrite: overwrite,
+      );
+    } on StateError catch (e) {
+      await _sendJson(req.response, 409, {'error': e.message});
+      return;
+    } on ArgumentError catch (e) {
+      await _sendJson(req.response, 400, {'error': e.message.toString()});
+      return;
+    }
+
+    final resolvedSiteDir =
+        store.resolveAllowedSiteDir(targetPath) ?? targetPath;
+    final siteId =
+        'site_${rawName.toLowerCase().replaceAll(RegExp(r'[^a-z0-9_-]'), '_')}_$portVal';
+    final profile = QudsPanelSiteProfile(
+      id: siteId,
+      name: (appName != null && appName.trim().isNotEmpty)
+          ? appName.trim()
+          : rawName,
+      rootDir: resolvedSiteDir,
+      host: hostVal,
+      port: portVal,
+      mode: mode == QudsWebMode.apiOnly ? 'apiOnly' : 'full',
+      workers: workers,
+      production: production,
+      maxMemoryMb: maxMem,
+    );
+    store.upsertSiteProfile(profile);
+
+    Map<String, Object?>? startedServer;
+    if (autoStart) {
+      final status = await _spawnSite(
+        rootDir: resolvedSiteDir,
+        host: hostVal,
+        port: portVal,
+        mode: mode,
+        workers: workers,
+        production: production,
+        sandbox: false,
+        maxMemoryMb: maxMem,
+      );
+      startedServer = _publicLiveServerJson(status);
+    }
+
+    store.recordAudit(
+      event: 'site_created',
+      actor: principal.actor,
+      actorType: principal.actorType,
+      role: principal.role.name,
+      ip: principal.ip,
+      ok: true,
+      target: resolvedSiteDir,
+      detail: 'mode=${mode.name},port=$portVal,autoStart=$autoStart',
+    );
+
+    await _sendJson(req.response, 201, {
+      'ok': true,
+      'site': profile.toJson(),
+      'rootDir': resolvedSiteDir,
+      'createdFiles': createdFiles,
+      if (startedServer != null) 'server': startedServer,
+    });
+  }
+
+  Future<void> _handleServerFilesSubroute(
+    HttpRequest req,
+    QudsPanelPrincipal principal,
+    String method,
+    String target,
+    String sub,
+    Uint8List bodyBytes,
+  ) async {
+    final siteDir = await _resolveSiteDirForTarget(target);
+    if (siteDir == null) {
+      await _sendJson(req.response, 404,
+          {'error': 'Site directory not found or not allowed'});
+      return;
+    }
+
+    try {
+      // GET /api/servers/:target/files?path=<rel>  (viewer+)
+      if (method == 'GET' && sub == 'files') {
+        final rel = req.uri.queryParameters['path'] ?? '';
+        final listing =
+            QudsPanelFileService.listDirectory(siteDir, relativePath: rel);
+        await _sendJson(req.response, 200, {
+          'ok': true,
+          'siteDir': siteDir,
+          ...listing,
+        });
+        return;
+      }
+
+      // GET /api/servers/:target/files/stat?path=<rel>  (viewer+)
+      if (method == 'GET' && sub == 'files/stat') {
+        final rel = req.uri.queryParameters['path'] ?? '';
+        final meta = QudsPanelFileService.statPath(siteDir, rel);
+        await _sendJson(req.response, 200, {'ok': true, 'stat': meta});
+        return;
+      }
+
+      // GET /api/servers/:target/files/read?path=<rel>[&binary=true]  (viewer+)
+      if (method == 'GET' && sub == 'files/read') {
+        final rel = req.uri.queryParameters['path'] ?? '';
+        final allowBinary =
+            req.uri.queryParameters['binary']?.toLowerCase() == 'true';
+        final data = QudsPanelFileService.readFile(
+          siteDir,
+          rel,
+          allowBinary: allowBinary,
+        );
+        await _sendJson(req.response, 200, {'ok': true, ...data});
+        return;
+      }
+
+      // PUT /api/servers/:target/files/write  (operator+)
+      if (method == 'PUT' && sub == 'files/write') {
+        if (!_requireRole(principal, QudsPanelRole.operator, req.response,
+            principal.ip, req.uri.path)) {
+          await req.response.close();
+          return;
+        }
+        final body = _decodeJsonMap(bodyBytes);
+        final rel = '${body['path'] ?? ''}';
+        final rawContent = body['content'];
+        if (rawContent is! String) {
+          await _sendJson(
+              req.response, 400, {'error': 'Missing string content field'});
+          return;
+        }
+        final encoding = '${body['encoding'] ?? 'utf8'}';
+        final expectedSha256 = body['expectedSha256']?.toString();
+        final createOnly = body['createOnly'] == true;
+        final result = QudsPanelFileService.writeFile(
+          siteDir,
+          rel,
+          content: rawContent,
+          encoding: encoding,
+          expectedSha256: expectedSha256,
+          createOnly: createOnly,
+        );
+        store.recordAudit(
+          event: 'file_written',
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: principal.ip,
+          ok: true,
+          target: '$target:${result['path']}',
+          detail:
+              'bytes=${result['sizeBytes']},sha256=${'${result['sha256']}'.substring(0, 12)}',
+        );
+        await _sendJson(req.response, 200, {'ok': true, ...result});
+        return;
+      }
+
+      // POST /api/servers/:target/files/mkdir  (operator+)
+      if (method == 'POST' && sub == 'files/mkdir') {
+        if (!_requireRole(principal, QudsPanelRole.operator, req.response,
+            principal.ip, req.uri.path)) {
+          await req.response.close();
+          return;
+        }
+        final body = _decodeJsonMap(bodyBytes);
+        final rel = '${body['path'] ?? ''}';
+        final result = QudsPanelFileService.createDirectory(siteDir, rel);
+        store.recordAudit(
+          event: 'dir_created',
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: principal.ip,
+          ok: true,
+          target: '$target:${result['path']}',
+        );
+        await _sendJson(req.response, 201, {'ok': true, ...result});
+        return;
+      }
+
+      // POST /api/servers/:target/files/rename  (operator+)
+      if (method == 'POST' && sub == 'files/rename') {
+        if (!_requireRole(principal, QudsPanelRole.operator, req.response,
+            principal.ip, req.uri.path)) {
+          await req.response.close();
+          return;
+        }
+        final body = _decodeJsonMap(bodyBytes);
+        final from = '${body['from'] ?? ''}';
+        final to = '${body['to'] ?? ''}';
+        final result = QudsPanelFileService.renamePath(
+          siteDir,
+          fromRelativePath: from,
+          toRelativePath: to,
+        );
+        store.recordAudit(
+          event: 'file_renamed',
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: principal.ip,
+          ok: true,
+          target: '$target:${result['from']}',
+          detail: 'to=${result['to']}',
+        );
+        await _sendJson(req.response, 200, {'ok': true, ...result});
+        return;
+      }
+
+      // DELETE /api/servers/:target/files?path=<rel>[&recursive=true]
+      if (method == 'DELETE' && sub == 'files') {
+        final rel = req.uri.queryParameters['path'] ?? '';
+        final recursive =
+            req.uri.queryParameters['recursive']?.toLowerCase() == 'true';
+        final normRel = rel.trim().replaceAll('\\', '/').toLowerCase();
+        final needsAdmin = recursive ||
+            normRel == 'quds_web.yaml' ||
+            normRel == '/quds_web.yaml';
+        final minRole =
+            needsAdmin ? QudsPanelRole.admin : QudsPanelRole.operator;
+        if (!_requireRole(
+            principal, minRole, req.response, principal.ip, req.uri.path)) {
+          await req.response.close();
+          return;
+        }
+        final result = QudsPanelFileService.deletePath(
+          siteDir,
+          rel,
+          recursive: recursive,
+        );
+        store.recordAudit(
+          event: 'file_deleted',
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: principal.ip,
+          ok: true,
+          target: '$target:${result['path']}',
+          detail: 'type=${result['type']},recursive=$recursive',
+        );
+        await _sendJson(req.response, 200, {'ok': true, ...result});
+        return;
+      }
+
+      await _sendJson(req.response, 404, {'error': 'Unknown files subroute'});
+    } on QudsPanelFileException catch (e) {
+      if (e.auditEvent != null) {
+        store.recordAudit(
+          event: e.auditEvent!,
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: principal.ip,
+          ok: false,
+          target: '$target:${req.uri.queryParameters['path'] ?? sub}',
+          detail: e.message,
+        );
+      }
+      await _sendJson(req.response, e.statusCode, {'error': e.message});
+    }
   }
 
   Future<void> _handleDeployTemplates(HttpRequest req, String target) async {

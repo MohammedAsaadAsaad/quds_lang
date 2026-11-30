@@ -14,6 +14,7 @@ import 'package:quds/web_server.dart';
 import '../models/panel_node.dart';
 import '../services/panel_api_client.dart';
 import '../theme/quds_theme.dart';
+import 'project_files_tab.dart';
 
 class ServerDetailPage extends StatefulWidget {
   const ServerDetailPage({
@@ -37,7 +38,7 @@ class ServerDetailPage extends StatefulWidget {
 
 class _ServerDetailPageState extends State<ServerDetailPage> {
   late QudsManagedServer _server;
-  int _segment = 0; // 0: Controls, 1: Logs, 2: .env, 3: Deploy
+  int _segment = 0; // 0: Controls, 1: Files, 2: Logs, 3: .env, 4: Deploy
   bool _busyAction = false;
 
   // Live SSE Logs
@@ -103,11 +104,11 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
 
   void _onSegmentChanged(int idx) {
     setState(() => _segment = idx);
-    if (idx == 1 && _logSub == null && _server.running) {
+    if (idx == 2 && _logSub == null && _server.running) {
       _connectLogs();
-    } else if (idx == 2 && !_envLoaded) {
+    } else if (idx == 3 && !_envLoaded) {
       _loadEnv();
-    } else if (idx == 3 && _templates == null) {
+    } else if (idx == 4 && _templates == null) {
       _loadTemplates();
     }
   }
@@ -341,6 +342,7 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
             child: QudsSegmentedControl(
               labels: [
                 t('التحكم', 'Controls'),
+                t('الملفات', 'Files'),
                 t('السجلات', 'Logs'),
                 '.env',
                 t('النشر', 'Deploy'),
@@ -354,6 +356,22 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
               index: _segment,
               children: [
                 _buildControlsView(),
+                ProjectFilesTab(
+                  node: widget.node,
+                  server: _server,
+                  apiClient: widget.apiClient,
+                  isArabic: widget.isArabic,
+                  onJumpToEnvTab: () => _onSegmentChanged(3),
+                  onBumpCache: () async {
+                    final v =
+                        'v${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
+                    await _runAction(
+                      () async => widget.apiClient
+                          .bumpCache(widget.node, _server.targetId, v),
+                      t('تم تحديث الكاش -> $v', 'Cache bumped -> $v'),
+                    );
+                  },
+                ),
                 _buildLogsView(),
                 _buildEnvView(),
                 _buildDeployView(),

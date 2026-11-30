@@ -166,6 +166,81 @@ void main() {
           .firstWhere((line) => line.contains('Portal online'))
           .timeout(const Duration(seconds: 4));
       expect(firstLog, contains('Portal online'));
+
+      // Signed Remote Site Creation inside allowedSiteRoots
+      final createdSite = await apiClient.createSite(
+        node,
+        name: 'shop_site',
+        appName: 'Quds Shop',
+        port: 8097,
+        autoStart: false,
+      );
+      expect(createdSite.createdFiles, contains('quds_web.yaml'));
+      expect(createdSite.createdFiles, contains('app/index.qhtml'));
+      expect(File('${createdSite.rootDir}/app/index.qhtml').existsSync(),
+          isTrue);
+
+      // Signed Remote File Manager: list, stat, read, edit/upload, mkdir, rename, delete
+      final listing = await apiClient.listFiles(node, '${liveSite.port}');
+      expect(listing.entries.any((e) => e.name == 'index.qhtml'), isTrue);
+      final envMeta = listing.entries.firstWhere((e) => e.name == '.env');
+      expect(envMeta.isProtected, isTrue);
+
+      final stat =
+          await apiClient.statFile(node, '${liveSite.port}', 'index.qhtml');
+      expect(stat.isEditable, isTrue);
+      expect(stat.sha256, isNotNull);
+
+      final content =
+          await apiClient.readFile(node, '${liveSite.port}', 'index.qhtml');
+      expect(content.content, contains('Quds Portal'));
+
+      // Edit & re-upload atomically with SHA-256 optimistic lock
+      await apiClient.writeFile(
+        node,
+        '${liveSite.port}',
+        path: 'index.qhtml',
+        content: '<h1>Quds Portal v2</h1>',
+        expectedSha256: content.sha256,
+      );
+      expect(
+        File('${siteDir.path}/index.qhtml').readAsStringSync(),
+        '<h1>Quds Portal v2</h1>',
+      );
+
+      // mkdir + base64 upload + rename + delete
+      await apiClient.createDirectory(node, '${liveSite.port}', 'assets');
+      await apiClient.writeFile(
+        node,
+        '${liveSite.port}',
+        path: 'assets/data.bin',
+        content: base64Encode([1, 2, 3, 4]),
+        encoding: 'base64',
+        createOnly: true,
+      );
+      await apiClient.renameFile(
+        node,
+        '${liveSite.port}',
+        from: 'assets/data.bin',
+        to: 'assets/renamed.bin',
+      );
+      expect(File('${siteDir.path}/assets/renamed.bin').readAsBytesSync(),
+          [1, 2, 3, 4]);
+      await apiClient.deleteFile(
+          node, '${liveSite.port}', 'assets/renamed.bin');
+      expect(File('${siteDir.path}/assets/renamed.bin').existsSync(), isFalse);
+
+      // Security checks: .env raw read & traversal must throw HTTP 403
+      await expectLater(
+        apiClient.readFile(node, '${liveSite.port}', '.env'),
+        throwsA(isA<QudsPanelApiException>()
+            .having((e) => e.statusCode, 'statusCode', 403)),
+      );
+      await expectLater(
+        apiClient.readFile(node, '${liveSite.port}', '../../etc/passwd'),
+        throwsA(isA<QudsPanelApiException>()
+            .having((e) => e.statusCode, 'statusCode', 403)),
+      );
     });
   });
 

@@ -41,6 +41,8 @@ export 'src/web/panel_crypto.dart'
         verifyDeviceRequestSignature,
         verifyPanelPassword,
         verifyTotp;
+export 'src/web/panel_file_service.dart'
+    show QudsPanelFileException, QudsPanelFileService;
 export 'src/web/panel_server.dart'
     show QudsPanelPrincipal, QudsPanelServer, QudsPanelServerStarter;
 export 'src/web/panel_store.dart'

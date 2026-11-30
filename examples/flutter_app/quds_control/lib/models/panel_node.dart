@@ -304,3 +304,209 @@ class QudsEnvEntry {
         secret: j['secret'] == true,
       );
 }
+
+/// Entry returned by `GET /api/servers/:target/files`.
+class QudsRemoteFileEntry {
+  const QudsRemoteFileEntry({
+    required this.name,
+    required this.path,
+    required this.type,
+    required this.sizeBytes,
+    required this.modifiedIso,
+    required this.permissions,
+    required this.extension,
+    required this.mimeType,
+    required this.isEditable,
+    required this.isProtected,
+  });
+
+  final String name;
+  final String path;
+  final String type; // 'file' | 'dir'
+  final int sizeBytes;
+  final String modifiedIso;
+  final String permissions;
+  final String extension;
+  final String mimeType;
+  final bool isEditable;
+  final bool isProtected;
+
+  bool get isDir => type == 'dir';
+
+  static QudsRemoteFileEntry fromJson(Map<String, Object?> j) =>
+      QudsRemoteFileEntry(
+        name: '${j['name'] ?? ''}',
+        path: '${j['path'] ?? ''}',
+        type: '${j['type'] ?? 'file'}',
+        sizeBytes: (j['sizeBytes'] as num?)?.toInt() ?? 0,
+        modifiedIso: '${j['modifiedIso'] ?? ''}',
+        permissions: '${j['permissions'] ?? ''}',
+        extension: '${j['extension'] ?? ''}',
+        mimeType: '${j['mimeType'] ?? ''}',
+        isEditable: j['isEditable'] == true,
+        isProtected: j['isProtected'] == true,
+      );
+}
+
+/// Directory listing returned by `GET /api/servers/:target/files`.
+class QudsRemoteFileListing {
+  const QudsRemoteFileListing({
+    required this.siteDir,
+    required this.path,
+    required this.parentPath,
+    required this.entries,
+    required this.totalEntries,
+    required this.truncated,
+  });
+
+  final String siteDir;
+  final String path;
+  final String parentPath;
+  final List<QudsRemoteFileEntry> entries;
+  final int totalEntries;
+  final bool truncated;
+
+  static QudsRemoteFileListing fromJson(Map<String, Object?> j) {
+    final raw = (j['entries'] as List?) ?? const [];
+    return QudsRemoteFileListing(
+      siteDir: '${j['siteDir'] ?? ''}',
+      path: '${j['path'] ?? ''}',
+      parentPath: '${j['parentPath'] ?? ''}',
+      entries: [
+        for (final item in raw)
+          if (item is Map)
+            QudsRemoteFileEntry.fromJson(item.cast<String, Object?>()),
+      ],
+      totalEntries: (j['totalEntries'] as num?)?.toInt() ?? raw.length,
+      truncated: j['truncated'] == true,
+    );
+  }
+}
+
+/// Detailed file/folder properties returned by `GET /api/servers/:target/files/stat`.
+class QudsRemoteFileStat {
+  const QudsRemoteFileStat({
+    required this.name,
+    required this.path,
+    required this.type,
+    required this.sizeBytes,
+    required this.modifiedIso,
+    required this.changedIso,
+    required this.permissions,
+    required this.modeOctal,
+    required this.extension,
+    required this.mimeType,
+    required this.isText,
+    required this.isEditable,
+    required this.isProtected,
+    this.sha256,
+    this.lineCount,
+    this.childCount,
+  });
+
+  final String name;
+  final String path;
+  final String type;
+  final int sizeBytes;
+  final String modifiedIso;
+  final String changedIso;
+  final String permissions;
+  final String modeOctal;
+  final String extension;
+  final String mimeType;
+  final bool isText;
+  final bool isEditable;
+  final bool isProtected;
+  final String? sha256;
+  final int? lineCount;
+  final int? childCount;
+
+  bool get isDir => type == 'dir';
+
+  static QudsRemoteFileStat fromJson(Map<String, Object?> j) =>
+      QudsRemoteFileStat(
+        name: '${j['name'] ?? ''}',
+        path: '${j['path'] ?? ''}',
+        type: '${j['type'] ?? 'file'}',
+        sizeBytes: (j['sizeBytes'] as num?)?.toInt() ?? 0,
+        modifiedIso: '${j['modifiedIso'] ?? ''}',
+        changedIso: '${j['changedIso'] ?? ''}',
+        permissions: '${j['permissions'] ?? ''}',
+        modeOctal: '${j['modeOctal'] ?? ''}',
+        extension: '${j['extension'] ?? ''}',
+        mimeType: '${j['mimeType'] ?? ''}',
+        isText: j['isText'] == true,
+        isEditable: j['isEditable'] == true,
+        isProtected: j['isProtected'] == true,
+        sha256: j['sha256']?.toString(),
+        lineCount: (j['lineCount'] as num?)?.toInt(),
+        childCount: (j['childCount'] as num?)?.toInt(),
+      );
+}
+
+/// File contents returned by `GET /api/servers/:target/files/read`.
+class QudsRemoteFileContent {
+  const QudsRemoteFileContent({
+    required this.name,
+    required this.path,
+    required this.encoding,
+    required this.content,
+    required this.sizeBytes,
+    required this.sha256,
+    required this.modifiedIso,
+    required this.mimeType,
+    this.lineCount,
+  });
+
+  final String name;
+  final String path;
+  final String encoding; // 'utf8' | 'base64'
+  final String content;
+  final int sizeBytes;
+  final String sha256;
+  final String modifiedIso;
+  final String mimeType;
+  final int? lineCount;
+
+  static QudsRemoteFileContent fromJson(Map<String, Object?> j) =>
+      QudsRemoteFileContent(
+        name: '${j['name'] ?? ''}',
+        path: '${j['path'] ?? ''}',
+        encoding: '${j['encoding'] ?? 'utf8'}',
+        content: '${j['content'] ?? ''}',
+        sizeBytes: (j['sizeBytes'] as num?)?.toInt() ?? 0,
+        sha256: '${j['sha256'] ?? ''}',
+        modifiedIso: '${j['modifiedIso'] ?? ''}',
+        mimeType: '${j['mimeType'] ?? ''}',
+        lineCount: (j['lineCount'] as num?)?.toInt(),
+      );
+}
+
+/// Result returned by `POST /api/sites/create`.
+class QudsCreatedSiteResult {
+  const QudsCreatedSiteResult({
+    required this.rootDir,
+    required this.createdFiles,
+    required this.started,
+    this.siteId,
+    this.port,
+  });
+
+  final String rootDir;
+  final List<String> createdFiles;
+  final bool started;
+  final String? siteId;
+  final int? port;
+
+  static QudsCreatedSiteResult fromJson(Map<String, Object?> j) {
+    final site = (j['site'] as Map?)?.cast<String, Object?>() ?? const {};
+    final files = (j['createdFiles'] as List?) ?? const [];
+    return QudsCreatedSiteResult(
+      rootDir: '${j['rootDir'] ?? ''}',
+      createdFiles: [for (final f in files) '$f'],
+      started: j['server'] is Map,
+      siteId: site['id']?.toString(),
+      port: (site['port'] as num?)?.toInt(),
+    );
+  }
+}

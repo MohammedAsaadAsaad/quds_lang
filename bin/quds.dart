@@ -2782,18 +2782,14 @@ Future<void> _create(List<String> arguments) async {
   }
   if (arguments.length >= 2 &&
       (arguments[1] == 'web' || arguments[1] == 'api')) {
-    if (arguments.length != 3) {
-      stderr.writeln('Usage: quds create ${arguments[1]} <directory>');
-      exitCode = 64;
-      return;
-    }
-    final mode = arguments[1] == 'api' ? QudsWebMode.apiOnly : QudsWebMode.full;
-    scaffoldQudsWebProject(arguments[2], mode: mode);
-    stdout.writeln(
-      'Created Quds ${mode == QudsWebMode.apiOnly ? 'REST API' : 'Web'} '
-      'project in ${arguments[2]}',
+    final defaultMode =
+        arguments[1] == 'api' ? QudsWebMode.apiOnly : QudsWebMode.full;
+    await _webNewProject(
+      arguments.skip(2).toList(),
+      defaultMode: defaultMode,
+      allowDefaultCurrentDir: false,
+      commandLabel: 'quds create ${arguments[1]}',
     );
-    stdout.writeln('Run: quds serve ${arguments[2]}');
     return;
   }
   if (arguments.length >= 2 && arguments[1] == 'flutter') {
@@ -2809,10 +2805,17 @@ Future<void> _create(List<String> arguments) async {
   var force = false;
   var runPub = false;
   String? name;
+  String? webHost;
+  int? webPort;
+  String? webAppName;
   for (var i = 1; i < arguments.length; i++) {
     final arg = arguments[i];
     if (arg == '--f' || arg == '-f' || arg == '--flutter') {
       template = 'flutter';
+    } else if (arg == '--web' || arg == '-w') {
+      template = 'web';
+    } else if (arg == '--api') {
+      template = 'api';
     } else if (arg == '-t' || arg == '--template') {
       if (i + 1 >= arguments.length) {
         stderr.writeln('Missing template name for $arg');
@@ -2822,6 +2825,18 @@ Future<void> _create(List<String> arguments) async {
       template = arguments[++i];
     } else if (arg.startsWith('--template=')) {
       template = arg.substring('--template='.length);
+    } else if (arg == '--port' && i + 1 < arguments.length) {
+      webPort = int.tryParse(arguments[++i]);
+    } else if (arg.startsWith('--port=')) {
+      webPort = int.tryParse(arg.substring('--port='.length));
+    } else if (arg == '--host' && i + 1 < arguments.length) {
+      webHost = arguments[++i];
+    } else if (arg.startsWith('--host=')) {
+      webHost = arg.substring('--host='.length);
+    } else if (arg == '--name' && i + 1 < arguments.length) {
+      webAppName = arguments[++i];
+    } else if (arg.startsWith('--name=')) {
+      webAppName = arg.substring('--name='.length);
     } else if (arg == '--force') {
       force = true;
     } else if (arg == '--pub') {
@@ -2836,23 +2851,42 @@ Future<void> _create(List<String> arguments) async {
       name = arg;
     } else {
       stderr.writeln(
-          'Usage: quds create [--f | -t <console|cli|package|flutter>] [--force] [--[no-]pub] <name>');
+          'Usage: quds create [--f | --web | --api | -t <console|cli|package|flutter|web|api>] [--force] [--[no-]pub] <name>');
       exitCode = 64;
       return;
     }
   }
   if (name == null) {
     stderr.writeln('Usage: quds create <name>');
+    stderr.writeln('       quds create web <dir> [--port 8080] [--host 127.0.0.1] [--force]');
+    stderr.writeln('       quds create api <dir> [--port 8080] [--host 127.0.0.1] [--force]');
     stderr.writeln('       quds create --f <name>');
-    stderr
-        .writeln('       quds create -t <console|cli|package|flutter> <name>');
+    stderr.writeln(
+        '       quds create -t <console|cli|package|flutter|web|api> <name>');
     exitCode = 64;
     return;
   }
-  if (!const {'console', 'cli', 'package', 'flutter'}.contains(template)) {
+  if (!const {'console', 'cli', 'package', 'flutter', 'web', 'api'}
+      .contains(template)) {
     stderr.writeln(
-        'Unknown template: $template (expected console, cli, package, or flutter)');
+        'Unknown template: $template (expected console, cli, package, flutter, web, or api)');
     exitCode = 64;
+    return;
+  }
+  if (template == 'web' || template == 'api') {
+    await _webNewProject(
+      [
+        name,
+        if (webHost != null) ...['--host', webHost],
+        if (webPort != null) ...['--port', '$webPort'],
+        if (webAppName != null) ...['--name', webAppName],
+        if (force) '--force',
+      ],
+      defaultMode:
+          template == 'api' ? QudsWebMode.apiOnly : QudsWebMode.full,
+      allowDefaultCurrentDir: false,
+      commandLabel: 'quds create $template',
+    );
     return;
   }
   if (template == 'flutter') {
@@ -5064,9 +5098,126 @@ Future<void> _webStop(List<String> args) async {
   );
 }
 
+Future<void> _webNewProject(
+  List<String> args, {
+  QudsWebMode defaultMode = QudsWebMode.full,
+  bool allowDefaultCurrentDir = false,
+  String commandLabel = 'qweb new',
+}) async {
+  var mode = defaultMode;
+  var host = '127.0.0.1';
+  var port = 8080;
+  var force = false;
+  String? appName;
+  String? targetDir;
+
+  void printUsage(IOSink sink) {
+    final dirHint = allowDefaultCurrentDir ? '[dir]' : '<dir>';
+    sink.writeln(
+      'Usage: $commandLabel $dirHint [--web | --full | --api] [--name <app>] [--host 127.0.0.1] [--port 8080] [--force]',
+    );
+  }
+
+  for (var i = 0; i < args.length; i++) {
+    final a = args[i];
+    if (a == '-h' || a == '--help') {
+      printUsage(stdout);
+      return;
+    } else if (a == '--api') {
+      mode = QudsWebMode.apiOnly;
+    } else if (a == '--web' || a == '--full') {
+      mode = QudsWebMode.full;
+    } else if (a == '--force' || a == '-f') {
+      force = true;
+    } else if (a == '--port' && i + 1 < args.length) {
+      final parsed = int.tryParse(args[++i]);
+      if (parsed == null || parsed < 1 || parsed > 65535) {
+        stderr.writeln('Invalid port: ${args[i]}');
+        exitCode = 64;
+        return;
+      }
+      port = parsed;
+    } else if (a.startsWith('--port=')) {
+      final raw = a.substring('--port='.length);
+      final parsed = int.tryParse(raw);
+      if (parsed == null || parsed < 1 || parsed > 65535) {
+        stderr.writeln('Invalid port: $raw');
+        exitCode = 64;
+        return;
+      }
+      port = parsed;
+    } else if (a == '--host' && i + 1 < args.length) {
+      host = args[++i];
+    } else if (a.startsWith('--host=')) {
+      host = a.substring('--host='.length);
+    } else if (a == '--name' && i + 1 < args.length) {
+      appName = args[++i];
+    } else if (a.startsWith('--name=')) {
+      appName = a.substring('--name='.length);
+    } else if (a.startsWith('-')) {
+      stderr.writeln('Unknown option for $commandLabel: $a');
+      printUsage(stderr);
+      exitCode = 64;
+      return;
+    } else if (targetDir == null) {
+      targetDir = a;
+    } else {
+      stderr.writeln('Unexpected argument for $commandLabel: $a');
+      printUsage(stderr);
+      exitCode = 64;
+      return;
+    }
+  }
+
+  if (targetDir == null) {
+    if (allowDefaultCurrentDir) {
+      targetDir = '.';
+    } else {
+      printUsage(stderr);
+      exitCode = 64;
+      return;
+    }
+  }
+
+  try {
+    final created = scaffoldQudsWebProject(
+      targetDir,
+      mode: mode,
+      appName: appName,
+      host: host,
+      port: port,
+      overwrite: force,
+    );
+    final kind = mode == QudsWebMode.apiOnly ? 'REST API' : 'Web';
+    stdout.writeln('Created Quds $kind project in $targetDir (${created.length} files):');
+    for (final rel in created) {
+      stdout.writeln('  + $rel');
+    }
+    stdout.writeln('');
+    stdout.writeln('Next steps:');
+    if (targetDir == '.') {
+      stdout.writeln('  qweb serve');
+      stdout.writeln('  qweb panel --sites-root .');
+    } else {
+      stdout.writeln('  qweb serve $targetDir');
+      stdout.writeln('  qweb panel --sites-root $targetDir');
+    }
+  } on StateError catch (e) {
+    stderr.writeln('Error: ${e.message}');
+    exitCode = 73;
+  } on ArgumentError catch (e) {
+    stderr.writeln('Error: ${e.message}');
+    exitCode = 64;
+  }
+}
+
 Future<void> _webCommand(List<String> args) async {
   void printWebUsage(IOSink sink) {
     sink.writeln('Usage (shorthand: `qweb <subcommand>`):');
+    sink.writeln(
+        '  quds web new <dir> [--web | --api] [--name <app>] [--host 127.0.0.1] [--port 8080] [--force]');
+    sink.writeln(
+        '  quds web init [dir] [--web | --api] [--name <app>] [--host 127.0.0.1] [--port 8080] [--force]');
     sink.writeln('  quds web serve [dir] [options]');
     sink.writeln('  quds web restart [dir] [options]');
     sink.writeln('  quds web ps | list');
@@ -5087,6 +5238,24 @@ Future<void> _webCommand(List<String> args) async {
     return;
   }
   final sub = args.first;
+  if (sub == 'new' || sub == 'create') {
+    await _webNewProject(
+      args.skip(1).toList(),
+      defaultMode: QudsWebMode.full,
+      allowDefaultCurrentDir: false,
+      commandLabel: 'qweb $sub',
+    );
+    return;
+  }
+  if (sub == 'init') {
+    await _webNewProject(
+      args.skip(1).toList(),
+      defaultMode: QudsWebMode.full,
+      allowDefaultCurrentDir: true,
+      commandLabel: 'qweb init',
+    );
+    return;
+  }
   if (sub == 'serve' || sub == 'restart') {
     await _webServe(args.skip(1).toList());
     return;

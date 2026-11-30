@@ -475,16 +475,23 @@ class _QudsControlHomeState extends State<QudsControlHome> {
     );
   }
 
-  Future<void> _openDeploySheet() async {
+  Future<void> _openDeploySheet({bool startInCreateMode = true}) async {
     final node = _selectedNode;
     if (node == null) return;
+    final nameCtrl = TextEditingController();
+    final appNameCtrl = TextEditingController();
     final dirCtrl = TextEditingController(
       text: _allowedRoots.isNotEmpty ? _allowedRoots.first : '',
     );
     final portCtrl = TextEditingController(text: '8082');
     final memCtrl = TextEditingController(text: '512');
+    var sheetMode = startInCreateMode ? 0 : 1; // 0: Create New, 1: Start Existing
+    var selectedRoot = _allowedRoots.isNotEmpty ? _allowedRoots.first : '';
     var mode = 'full';
     var production = true;
+    var autoStart = true;
+    var busy = false;
+    String? sheetError;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -501,95 +508,236 @@ class _QudsControlHomeState extends State<QudsControlHome> {
             20,
             MediaQuery.of(ctx).viewInsets.bottom + 24,
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: QudsColors.border,
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                t('تشغيل موقع قدس جديد', 'Deploy New Quds Site'),
-                style: const TextStyle(
-                    fontSize: 16.5, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: dirCtrl,
-                decoration: InputDecoration(
-                  labelText: t('مجلد المشروع', 'Project Directory'),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: portCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration:
-                          InputDecoration(labelText: t('المنفذ', 'Port')),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: QudsColors.border,
+                      borderRadius: BorderRadius.circular(99),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: memCtrl,
-                      keyboardType: TextInputType.number,
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  sheetMode == 0
+                      ? t('إنشاء مشروع موقع قدس جديد', 'Create New Quds Site')
+                      : t('تشغيل موقع قدس موجود', 'Start Existing Quds Site'),
+                  style: const TextStyle(
+                      fontSize: 16.5, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 12),
+                QudsSegmentedControl(
+                  labels: [
+                    t('إنشاء مشروع جديد', 'Create New'),
+                    t('تشغيل مشروع موجود', 'Start Existing'),
+                  ],
+                  selectedIndex: sheetMode,
+                  onChanged: (i) => setLocal(() {
+                    sheetMode = i;
+                    sheetError = null;
+                  }),
+                ),
+                const SizedBox(height: 12),
+                if (sheetMode == 0) ...[
+                  TextField(
+                    controller: nameCtrl,
+                    style: qudsMonoStyle(size: 13),
+                    decoration: InputDecoration(
+                      labelText: t('اسم مجلد المشروع (إنجليزي)', 'Site Folder Name'),
+                      hintText: 'my_portal',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: appNameCtrl,
+                    decoration: InputDecoration(
+                      labelText: t('اسم الموقع (اختياري)', 'Display App Name (optional)'),
+                      hintText: t('بوابة قدس', 'Quds Portal'),
+                    ),
+                  ),
+                  if (_allowedRoots.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      initialValue: _allowedRoots.contains(selectedRoot)
+                          ? selectedRoot
+                          : _allowedRoots.first,
+                      isExpanded: true,
+                      dropdownColor: QudsColors.surface,
                       decoration: InputDecoration(
-                          labelText: t('حد الذاكرة MB', 'Max RAM MB')),
+                        labelText: t('المسار الأب المسموح به', 'Allowed Parent Root'),
+                      ),
+                      items: [
+                        for (final r in _allowedRoots)
+                          DropdownMenuItem(
+                            value: r,
+                            child: Text(
+                              r,
+                              textDirection: TextDirection.ltr,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: qudsMonoStyle(size: 12),
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setLocal(() => selectedRoot = v);
+                      },
+                    ),
+                  ],
+                ] else ...[
+                  TextField(
+                    controller: dirCtrl,
+                    style: qudsMonoStyle(size: 12.5),
+                    decoration: InputDecoration(
+                      labelText: t('مجلد المشروع', 'Project Directory'),
                     ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 10),
-              QudsSegmentedControl(
-                labels: const ['Full Web + API', 'REST API Only'],
-                selectedIndex: mode == 'api' ? 1 : 0,
-                onChanged: (i) =>
-                    setLocal(() => mode = i == 1 ? 'api' : 'full'),
-              ),
-              SwitchListTile(
-                value: production,
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  t('وضع الإنتاج (Gzip + حماية)', 'Production Mode'),
-                  style: const TextStyle(fontSize: 13.5),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: portCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration:
+                            InputDecoration(labelText: t('المنفذ', 'Port')),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: memCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                            labelText: t('حد الذاكرة MB', 'Max RAM MB')),
+                      ),
+                    ),
+                  ],
                 ),
-                onChanged: (v) => setLocal(() => production = v),
-              ),
-              const SizedBox(height: 8),
-              FilledButton.icon(
-                icon: const Icon(Icons.rocket_launch_rounded, size: 18),
-                label: Text(t('تشغيل الآن', 'Start Server')),
-                onPressed: () async {
-                  try {
-                    await widget.apiClient.startServer(
-                      node,
-                      rootDir: dirCtrl.text.trim(),
-                      port: int.tryParse(portCtrl.text.trim()) ?? 8082,
-                      mode: mode,
-                      production: production,
-                      maxMemoryMb: int.tryParse(memCtrl.text.trim()) ?? 512,
-                    );
-                    if (!ctx.mounted) return;
-                    Navigator.of(ctx).pop();
-                    _snack(t('تم تشغيل الموقع بنجاح', 'Server started'));
-                    await _refreshNodeData();
-                  } catch (e) {
-                    _snack(e.toString(), isError: true);
-                  }
-                },
-              ),
-            ],
+                const SizedBox(height: 10),
+                QudsSegmentedControl(
+                  labels: const ['Full Web + API', 'REST API Only'],
+                  selectedIndex: mode == 'api' ? 1 : 0,
+                  onChanged: (i) =>
+                      setLocal(() => mode = i == 1 ? 'api' : 'full'),
+                ),
+                if (sheetMode == 0)
+                  SwitchListTile(
+                    value: autoStart,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      t('تشغيل السيرفر فور الإنشاء', 'Start server immediately'),
+                      style: const TextStyle(fontSize: 13.5),
+                    ),
+                    onChanged: (v) => setLocal(() => autoStart = v),
+                  ),
+                SwitchListTile(
+                  value: production,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    t('وضع الإنتاج (Gzip + حماية)', 'Production Mode'),
+                    style: const TextStyle(fontSize: 13.5),
+                  ),
+                  onChanged: (v) => setLocal(() => production = v),
+                ),
+                if (sheetError != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    sheetError!,
+                    style:
+                        const TextStyle(fontSize: 12, color: QudsColors.coral),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  icon: Icon(
+                    sheetMode == 0
+                        ? Icons.create_new_folder_rounded
+                        : Icons.rocket_launch_rounded,
+                    size: 18,
+                  ),
+                  label: Text(
+                    busy
+                        ? t('جاري التنفيذ...', 'Working...')
+                        : sheetMode == 0
+                            ? t('إنشاء المشروع', 'Create Site Project')
+                            : t('تشغيل الآن', 'Start Server'),
+                  ),
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          final portNum =
+                              int.tryParse(portCtrl.text.trim()) ?? 8082;
+                          final memMb =
+                              int.tryParse(memCtrl.text.trim()) ?? 512;
+                          setLocal(() {
+                            busy = true;
+                            sheetError = null;
+                          });
+                          try {
+                            if (sheetMode == 0) {
+                              final siteName = nameCtrl.text.trim();
+                              if (siteName.isEmpty) {
+                                setLocal(() {
+                                  busy = false;
+                                  sheetError = t('أدخل اسم مجلد المشروع',
+                                      'Enter a site folder name');
+                                });
+                                return;
+                              }
+                              final created = await widget.apiClient.createSite(
+                                node,
+                                name: siteName,
+                                appName: appNameCtrl.text.trim().isEmpty
+                                    ? null
+                                    : appNameCtrl.text.trim(),
+                                parentRoot: selectedRoot.isEmpty
+                                    ? null
+                                    : selectedRoot,
+                                port: portNum,
+                                mode: mode,
+                                production: production,
+                                maxMemoryMb: memMb,
+                                autoStart: autoStart,
+                              );
+                              if (!ctx.mounted) return;
+                              Navigator.of(ctx).pop();
+                              _snack(t(
+                                'تم إنشاء المشروع (${created.createdFiles.length} ملفات)',
+                                'Site created (${created.createdFiles.length} files)',
+                              ));
+                              await _refreshNodeData();
+                            } else {
+                              await widget.apiClient.startServer(
+                                node,
+                                rootDir: dirCtrl.text.trim(),
+                                port: portNum,
+                                mode: mode,
+                                production: production,
+                                maxMemoryMb: memMb,
+                              );
+                              if (!ctx.mounted) return;
+                              Navigator.of(ctx).pop();
+                              _snack(t('تم تشغيل الموقع بنجاح', 'Server started'));
+                              await _refreshNodeData();
+                            }
+                          } catch (e) {
+                            setLocal(() {
+                              busy = false;
+                              sheetError = e.toString();
+                            });
+                          }
+                        },
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1305,12 +1453,33 @@ class _QudsControlHomeState extends State<QudsControlHome> {
   Widget _buildServersTab() {
     final running = _servers.where((s) => s.running).toList();
     final stopped = _servers.where((s) => !s.running).toList();
+    final canOperate = _selectedNode?.canAtLeast(QudsPanelRole.operator) == true;
 
     return RefreshIndicator(
       onRefresh: _refreshNodeData,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         children: [
+          if (canOperate) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () => _openDeploySheet(startInCreateMode: true),
+                    icon: const Icon(Icons.create_new_folder_rounded, size: 18),
+                    label: Text(t('إنشاء موقع جديد', 'New Site Project')),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  onPressed: () => _openDeploySheet(startInCreateMode: false),
+                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                  label: Text(t('تشغيل موجود', 'Start Existing')),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
           if (_servers.isEmpty)
             QudsSurface(
               child: Column(

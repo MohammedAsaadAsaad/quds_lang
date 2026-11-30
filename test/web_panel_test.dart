@@ -707,5 +707,434 @@ DB_PASSWORD=top_secret_db_pass
       );
       expect(afterRev.status, 401);
     });
+
+    test(
+        'remote site creation (POST /api/sites/create) enforces allowed roots, folder name safety, and overwrite guard',
+        () async {
+      final login = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/auth/login'),
+        jsonBody: {'username': 'admin', 'password': 'AdminStrongPassword!2026'},
+      );
+      final csrf = jsonDecode(login.body)['csrfToken'] as String;
+      final cookies = login.cookies;
+
+      // Reject traversal / invalid folder names
+      final badName = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/sites/create'),
+        cookies: cookies,
+        headers: {'X-Quds-CSRF': csrf},
+        jsonBody: {'name': '../escape', 'port': 8091},
+      );
+      expect(badName.status, 400);
+
+      // Reject parent outside allowedSiteRoots
+      final outsideParent = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/sites/create'),
+        cookies: cookies,
+        headers: {'X-Quds-CSRF': csrf},
+        jsonBody: {
+          'name': 'evil_site',
+          'parentRoot': Directory.systemTemp.path,
+          'port': 8092,
+        },
+      );
+      expect(outsideParent.status, 403);
+
+      // Create a valid new site inside allowedSiteRoots
+      final created = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/sites/create'),
+        cookies: cookies,
+        headers: {'X-Quds-CSRF': csrf},
+        jsonBody: {
+          'name': 'storefront',
+          'appName': 'Quds Storefront',
+          'mode': 'full',
+          'port': 8095,
+          'autoStart': false,
+        },
+      );
+      expect(created.status, 201, reason: created.body);
+      final createdJson = jsonDecode(created.body) as Map<String, Object?>;
+      final rootDir = createdJson['rootDir'] as String;
+      expect(File('$rootDir/quds_web.yaml').existsSync(), isTrue);
+      expect(File('$rootDir/app/index.qhtml').existsSync(), isTrue);
+      expect(
+        File('$rootDir/quds_web.yaml').readAsStringSync(),
+        contains('port: 8095'),
+      );
+
+      // Duplicate create without overwrite fails with 409 Conflict
+      final dup = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/sites/create'),
+        cookies: cookies,
+        headers: {'X-Quds-CSRF': csrf},
+        jsonBody: {'name': 'storefront', 'port': 8095},
+      );
+      expect(dup.status, 409);
+
+      // Newly created saved site is immediately browsable via its saved port!
+      final filesRes = await _httpReq(
+        'GET',
+        panel.uri.resolve('/api/servers/8095/files'),
+        cookies: cookies,
+      );
+      expect(filesRes.status, 200);
+      final entries = (jsonDecode(filesRes.body)['entries'] as List)
+          .cast<Map<String, Object?>>();
+      expect(entries.any((e) => e['name'] == 'quds_web.yaml'), isTrue);
+      expect(entries.any((e) => e['name'] == 'app' && e['type'] == 'dir'),
+          isTrue);
+    });
+
+    test(
+        'hardened remote file manager supports explore, stat, edit/upload, mkdir, rename, delete and blocks traversal, symlinks, secrets, and RBAC violations',
+        () async {
+      final adminLogin = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/auth/login'),
+        jsonBody: {'username': 'admin', 'password': 'AdminStrongPassword!2026'},
+      );
+      final adminCsrf = jsonDecode(adminLogin.body)['csrfToken'] as String;
+      final adminCookies = adminLogin.cookies;
+
+      // Also create a viewer Ed25519 device to verify RBAC read-only enforcement
+      final viewerChallenge = store.createPairingChallenge(
+        role: QudsPanelRole.viewer,
+        createdBy: 'admin',
+      );
+      final viewerKp = generateEd25519KeyPair();
+      final claimRes = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/pairing/claim'),
+        jsonBody: {
+          'code': viewerChallenge.code,
+          'deviceName': 'ReadOnly Phone',
+          'publicKeyBase64Url': viewerKp.publicKeyBase64Url,
+        },
+      );
+      expect(claimRes.status, 200);
+      final viewerDevId = (jsonDecode(claimRes.body)['device'] as Map)['id'] as String;
+
+      // Seed extra files in live site for security tests
+      File('${siteDir.path}/.env.example')
+          .writeAsStringSync('APP_NAME=Demo\n');
+      File('${siteDir.path}/server.key')
+          .writeAsStringSync('-----BEGIN PRIVATE KEY-----\nSECRET\n');
+      Directory('${siteDir.path}/.git').createSync();
+      File('${siteDir.path}/.git/config').writeAsStringSync('[core]\n');
+
+      // Seed an outside file + symlink inside siteDir attempting jail escape
+      final outsideSecret = File('${tempRoot.path}/outside_secret.txt')
+        ..writeAsStringSync('TOP_SECRET_OUTSIDE');
+      final escapeLink = Link('${siteDir.path}/escape_link.txt');
+      escapeLink.createSync(outsideSecret.path);
+
+      final target = '${liveSite.port}';
+
+      // 1. Directory listing shows .env as protected and hides symlinks
+      final listRes = await _httpReq(
+        'GET',
+        panel.uri.resolve('/api/servers/$target/files'),
+        cookies: adminCookies,
+      );
+      expect(listRes.status, 200);
+      final listJson = jsonDecode(listRes.body) as Map<String, Object?>;
+      final entries = (listJson['entries'] as List).cast<Map<String, Object?>>();
+      final envEntry = entries.firstWhere((e) => e['name'] == '.env');
+      expect(envEntry['isProtected'], isTrue);
+      expect(envEntry['isEditable'], isFalse);
+      expect(entries.any((e) => e['name'] == 'escape_link.txt'), isFalse);
+
+      // 2. Stat returns metadata, sha256, permissions, lineCount
+      final statRes = await _httpReq(
+        'GET',
+        panel.uri.resolve('/api/servers/$target/files/stat?path=index.qhtml'),
+        cookies: adminCookies,
+      );
+      expect(statRes.status, 200);
+      final statObj =
+          (jsonDecode(statRes.body)['stat'] as Map).cast<String, Object?>();
+      expect(statObj['type'], 'file');
+      expect(statObj['isEditable'], isTrue);
+      expect(statObj['sha256'], isA<String>());
+      expect((statObj['sha256'] as String).length, 64);
+      final origSha = statObj['sha256'] as String;
+
+      // 3. Read non-secret file & .env.example succeeds
+      final readRes = await _httpReq(
+        'GET',
+        panel.uri.resolve('/api/servers/$target/files/read?path=index.qhtml'),
+        cookies: adminCookies,
+      );
+      expect(readRes.status, 200);
+      expect(jsonDecode(readRes.body)['content'],
+          contains('Hello from Quds Managed Site'));
+
+      final exampleRes = await _httpReq(
+        'GET',
+        panel.uri.resolve('/api/servers/$target/files/read?path=.env.example'),
+        cookies: adminCookies,
+      );
+      expect(exampleRes.status, 200);
+
+      // 4. Protected secret files (.env, server.key, .git/config) are STRICTLY blocked (403)
+      for (final secretPath in ['.env', 'server.key', '.git/config']) {
+        final blockedRead = await _httpReq(
+          'GET',
+          panel.uri.resolve(
+              '/api/servers/$target/files/read?path=${Uri.encodeQueryComponent(secretPath)}'),
+          cookies: adminCookies,
+        );
+        expect(blockedRead.status, 403, reason: 'Should block $secretPath');
+
+        final blockedWrite = await _httpReq(
+          'PUT',
+          panel.uri.resolve('/api/servers/$target/files/write'),
+          cookies: adminCookies,
+          headers: {'X-Quds-CSRF': adminCsrf},
+          jsonBody: {'path': secretPath, 'content': 'pwned'},
+        );
+        expect(blockedWrite.status, 403,
+            reason: 'Should block write to $secretPath');
+      }
+
+      // 5. Path traversal (..) and symlink escape are STRICTLY blocked (403)
+      final traversal = await _httpReq(
+        'GET',
+        panel.uri.resolve(
+            '/api/servers/$target/files/read?path=${Uri.encodeQueryComponent('../../etc/passwd')}'),
+        cookies: adminCookies,
+      );
+      expect(traversal.status, 403);
+
+      final symlinkEscape = await _httpReq(
+        'GET',
+        panel.uri.resolve(
+            '/api/servers/$target/files/read?path=escape_link.txt'),
+        cookies: adminCookies,
+      );
+      expect(symlinkEscape.status, 403);
+
+      // 6. Optimistic concurrency (expectedSha256 mismatch -> 409; match -> 200)
+      final staleWrite = await _httpReq(
+        'PUT',
+        panel.uri.resolve('/api/servers/$target/files/write'),
+        cookies: adminCookies,
+        headers: {'X-Quds-CSRF': adminCsrf},
+        jsonBody: {
+          'path': 'index.qhtml',
+          'content': '<h1>stale</h1>',
+          'expectedSha256': '0' * 64,
+        },
+      );
+      expect(staleWrite.status, 409);
+
+      final okWrite = await _httpReq(
+        'PUT',
+        panel.uri.resolve('/api/servers/$target/files/write'),
+        cookies: adminCookies,
+        headers: {'X-Quds-CSRF': adminCsrf},
+        jsonBody: {
+          'path': 'index.qhtml',
+          'content': '<h1>Updated from Quds Control</h1>',
+          'expectedSha256': origSha,
+        },
+      );
+      expect(okWrite.status, 200);
+      expect(
+        File('${siteDir.path}/index.qhtml').readAsStringSync(),
+        '<h1>Updated from Quds Control</h1>',
+      );
+
+      // 7. Binary base64 upload + mkdir + rename + delete
+      final mkRes = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/servers/$target/files/mkdir'),
+        cookies: adminCookies,
+        headers: {'X-Quds-CSRF': adminCsrf},
+        jsonBody: {'path': 'public/img'},
+      );
+      expect(mkRes.status, 201);
+
+      final pngBytes = [137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 3];
+      final uploadRes = await _httpReq(
+        'PUT',
+        panel.uri.resolve('/api/servers/$target/files/write'),
+        cookies: adminCookies,
+        headers: {'X-Quds-CSRF': adminCsrf},
+        jsonBody: {
+          'path': 'public/img/logo.png',
+          'encoding': 'base64',
+          'content': base64Encode(pngBytes),
+          'createOnly': true,
+        },
+      );
+      expect(uploadRes.status, 200);
+      expect(File('${siteDir.path}/public/img/logo.png').readAsBytesSync(),
+          pngBytes);
+
+      final renameRes = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/servers/$target/files/rename'),
+        cookies: adminCookies,
+        headers: {'X-Quds-CSRF': adminCsrf},
+        jsonBody: {
+          'from': 'public/img/logo.png',
+          'to': 'public/img/brand.png',
+        },
+      );
+      expect(renameRes.status, 200);
+      expect(File('${siteDir.path}/public/img/brand.png').existsSync(), isTrue);
+
+      final delRes = await _httpReq(
+        'DELETE',
+        panel.uri.resolve(
+            '/api/servers/$target/files?path=${Uri.encodeQueryComponent('public/img/brand.png')}'),
+        cookies: adminCookies,
+        headers: {'X-Quds-CSRF': adminCsrf},
+      );
+      expect(delRes.status, 200);
+      expect(
+          File('${siteDir.path}/public/img/brand.png').existsSync(), isFalse);
+
+      // 8. Viewer RBAC: can read non-secret files, blocked (403) from writing/deleting
+      final viewerReadPath = '/api/servers/$target/files/read?path=index.qhtml';
+      final viewerReadRes = await _httpReq(
+        'GET',
+        panel.uri.resolve(viewerReadPath),
+        headers: signDeviceRequestHeaders(
+          deviceId: viewerDevId,
+          seed: viewerKp.seed,
+          method: 'GET',
+          pathAndQuery: viewerReadPath,
+        ),
+      );
+      expect(viewerReadRes.status, 200);
+
+      final viewerWriteBody = {'path': 'hack.quds', 'content': 'x = 1'};
+      final viewerWriteRes = await _httpReq(
+        'PUT',
+        panel.uri.resolve('/api/servers/$target/files/write'),
+        headers: signDeviceRequestHeaders(
+          deviceId: viewerDevId,
+          seed: viewerKp.seed,
+          method: 'PUT',
+          pathAndQuery: '/api/servers/$target/files/write',
+          bodyBytes: utf8.encode(jsonEncode(viewerWriteBody)),
+        ),
+        jsonBody: viewerWriteBody,
+      );
+      expect(viewerWriteRes.status, 403);
+
+      // 9. Audit log recorded both mutations and security blocks
+      final auditEvents =
+          store.readRecentAudit(limit: 100).map((e) => e['event']);
+      expect(auditEvents, contains('file_written'));
+      expect(auditEvents, contains('dir_created'));
+      expect(auditEvents, contains('file_renamed'));
+      expect(auditEvents, contains('file_deleted'));
+      expect(auditEvents, contains('file_secret_blocked'));
+      expect(auditEvents, contains('file_path_blocked'));
+      expect(auditEvents, contains('file_symlink_blocked'));
+    });
+  });
+
+  group('CLI qweb new / qweb init project scaffolding', () {
+    test('scaffoldQudsWebProject supports custom port/host and refuses silent overwrite',
+        () {
+      final tmp = Directory.systemTemp.createTempSync('quds_scaffold_test_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      final created = scaffoldQudsWebProject(
+        '${tmp.path}/mysite',
+        mode: QudsWebMode.full,
+        appName: 'My Portal',
+        host: '0.0.0.0',
+        port: 8099,
+      );
+      expect(created, contains('quds_web.yaml'));
+      expect(created, contains('app/index.qhtml'));
+      expect(
+        File('${tmp.path}/mysite/quds_web.yaml').readAsStringSync(),
+        allOf(contains('host: 0.0.0.0'), contains('port: 8099')),
+      );
+      expect(
+        File('${tmp.path}/mysite/.env').readAsStringSync(),
+        allOf(contains('APP_NAME=My Portal'), contains('QUDS_PORT=8099')),
+      );
+
+      // Second call without overwrite throws StateError
+      expect(
+        () => scaffoldQudsWebProject(
+          '${tmp.path}/mysite',
+          mode: QudsWebMode.full,
+        ),
+        throwsStateError,
+      );
+
+      // Explicit overwrite: true succeeds
+      final overwritten = scaffoldQudsWebProject(
+        '${tmp.path}/mysite',
+        mode: QudsWebMode.apiOnly,
+        port: 9001,
+        overwrite: true,
+      );
+      expect(overwritten, contains('routes.quds'));
+      expect(
+        File('${tmp.path}/mysite/quds_web.yaml').readAsStringSync(),
+        contains('mode: api'),
+      );
+    });
+
+    test('qweb new & qweb init CLI execute cleanly', () async {
+      final tmp = Directory.systemTemp.createTempSync('quds_qweb_cli_test_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      final sitePath = '${tmp.path}/blog_site';
+      final res = await Process.run(
+        Platform.resolvedExecutable,
+        ['bin/qweb.dart', 'new', sitePath, '--port', '8088', '--name', 'BlogApp'],
+        workingDirectory: Directory.current.path,
+      );
+      expect(res.exitCode, 0, reason: '${res.stdout}\n${res.stderr}');
+      expect(File('$sitePath/quds_web.yaml').existsSync(), isTrue);
+      expect(File('$sitePath/app/index.qhtml').existsSync(), isTrue);
+      expect(
+        File('$sitePath/quds_web.yaml').readAsStringSync(),
+        contains('port: 8088'),
+      );
+
+      // Re-running without --force exits non-zero (73)
+      final dup = await Process.run(
+        Platform.resolvedExecutable,
+        ['bin/qweb.dart', 'new', sitePath],
+        workingDirectory: Directory.current.path,
+      );
+      expect(dup.exitCode, isNot(0));
+
+      // qweb init --api inside a fresh directory
+      final apiDir = Directory('${tmp.path}/api_service')..createSync();
+      final initRes = await Process.run(
+        Platform.resolvedExecutable,
+        ['bin/qweb.dart', 'init', apiDir.path, '--api', '--port', '8090'],
+        workingDirectory: Directory.current.path,
+      );
+      expect(initRes.exitCode, 0, reason: '${initRes.stdout}\n${initRes.stderr}');
+      expect(File('${apiDir.path}/routes.quds').existsSync(), isTrue);
+      expect(File('${apiDir.path}/app/index.qhtml').existsSync(), isFalse);
+      expect(
+        File('${apiDir.path}/quds_web.yaml').readAsStringSync(),
+        contains('mode: api'),
+      );
+    }, timeout: const Timeout(Duration(seconds: 90)));
   });
 }

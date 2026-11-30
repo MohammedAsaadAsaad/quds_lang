@@ -172,9 +172,15 @@ void main() {
         expect(initRes.succeeded, isTrue,
             reason: '${tpl.id} init failed: ${initRes.error}');
 
-        // Simulate touch drag & release across 12 frames
+        // Simulate touch drag, release, and clicking every declared action button across 12 frames
+        final buttonIds = <String>[
+          for (final inp in initRes.lastGame3DScene?.interactiveInputs ??
+              initRes.lastGeometryScene?.interactiveInputs ??
+              const <QudsInteractiveInput>[])
+            if (inp.kind == 'button') inp.id,
+        ];
         for (var f = 0; f < 12; f++) {
-          session.patchInteractiveInputs({
+          final patch = <String, Object?>{
             '__quds_pointer': {
               'x': -0.4 + f * 0.08,
               'y': -0.6 + f * 0.05,
@@ -186,7 +192,13 @@ void main() {
               'vy': 1.8,
               'active': true,
             },
-          });
+          };
+          if (f == 3) {
+            for (final bid in buttonIds) {
+              patch[bid] = 1;
+            }
+          }
+          session.patchInteractiveInputs(patch);
           final step = await session.stepFrame(
             1.0 / 60.0,
             source: entrySrc,

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/editor_engine.dart';
 import 'package:quds/interpreter.dart';
+import 'package:quds/quds.dart' as quds_ast;
+import 'package:quds/src/walk.dart' show walkAst;
 import 'package:quds_studio/ai_agent_lab.dart';
 import 'package:quds_studio/editor_widget.dart';
 import 'package:quds_studio/main.dart';
@@ -282,5 +284,100 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('سليم'), findsOneWidget);
+  });
+
+  test(
+      'All 103 Studio projects & 347 presets only access real exported members on imported built-in modules (zero hidden R100 errors)',
+      () async {
+    const uris = [
+      'dart:math',
+      'dart:convert',
+      'dart:typed_data',
+      'quds:math',
+      'quds:viz',
+      'quds:physics',
+      'quds:engine3d',
+      'quds:audio',
+      'quds:decorators',
+      'quds:data',
+      'quds:pen',
+      'quds:assets',
+    ];
+    final builtInExports = <String, Set<String>>{};
+    for (final uri in uris) {
+      final probeSess = QudsSession(
+        policy: QudsExecutionPolicy.standard(maxSteps: 400000),
+      );
+      final r = await probeSess.run('use $uri as m\nm');
+      if (r.succeeded && r.value is QudsNamespace) {
+        builtInExports[uri] = (r.value as QudsNamespace).members.keys.toSet();
+      }
+      await probeSess.dispose();
+    }
+    expect(builtInExports['dart:math'], isNotNull);
+    expect(builtInExports['quds:math'], isNotNull);
+
+    final failures = <String>[];
+
+    void auditSource(String tag, String source) {
+      final tokens = const quds_ast.Lexer().tokenize(source, file: tag);
+      final program = quds_ast.Parser(tokens).parse();
+      final aliases = <String, String>{};
+      final shadowedNames = <String>{};
+      for (final stmt in program.statements) {
+        if (stmt is quds_ast.ImportDeclaration && stmt.prefix != null) {
+          if (builtInExports.containsKey(stmt.uri)) {
+            aliases[stmt.prefix!] = stmt.uri;
+          }
+        }
+      }
+      if (aliases.isEmpty) return;
+
+      // Collect any parameter/binding names that intentionally shadow an alias
+      walkAst(program, (node) {
+        if (node is quds_ast.Binding && aliases.containsKey(node.name)) {
+          shadowedNames.add(node.name);
+        } else if (node is quds_ast.FunctionDeclaration) {
+          for (final p in node.parameters) {
+            if (aliases.containsKey(p.name)) shadowedNames.add(p.name);
+          }
+        }
+      });
+
+      walkAst(program, (node) {
+        if (node is quds_ast.MemberAccess &&
+            node.object is quds_ast.Identifier) {
+          final name = (node.object as quds_ast.Identifier).name;
+          if (!shadowedNames.contains(name) && aliases.containsKey(name)) {
+            final uri = aliases[name]!;
+            final allowed = builtInExports[uri]!;
+            if (!allowed.contains(node.name)) {
+              failures.add(
+                '$tag:L${node.span.line}: `$name.${node.name}` is NOT exported by `$uri`',
+              );
+            }
+          }
+        }
+      });
+    }
+
+    for (final tpl in studioProjectTemplates) {
+      final ws = tpl.builder();
+      for (final path in ws.listFiles()) {
+        if (!path.endsWith('.quds')) continue;
+        final content = ws.readFile(path);
+        if (content != null) auditSource('${tpl.id}/$path', content);
+      }
+    }
+    for (final preset in studioPresets) {
+      auditSource('preset:${preset.id}', preset.code);
+    }
+
+    expect(
+      failures,
+      isEmpty,
+      reason:
+          'Found ${failures.length} missing built-in module member accesses:\n${failures.join('\n')}',
+    );
   });
 }

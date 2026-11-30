@@ -575,7 +575,7 @@ if pkNow != null:
       nt.add(trail[i])
     trail = nt
   # Goal crease width: X in [-1.65, 1.65]
-  if pkNow.y > 6.25 and math.abs(pkNow.x) < 1.65:
+  if pkNow.y > 6.25 and pkNow.x.abs() < 1.65:
     pScore = pScore + 1
     sparks.add([0.0, 6.5, 0.35, "#10B981"])
     audio.sfx("coin")
@@ -589,7 +589,7 @@ if pkNow != null:
       msg = "⚽ هدف رائع لك! ({pScore} - {aiScore})"
     trail = []
     servePuck(false)
-  else if pkNow.y < -6.25 and math.abs(pkNow.x) < 1.65:
+  else if pkNow.y < -6.25 and pkNow.x.abs() < 1.65:
     aiScore = aiScore + 1
     sparks.add([0.0, -6.5, 0.35, "#F43F5E"])
     audio.sfx("hit")

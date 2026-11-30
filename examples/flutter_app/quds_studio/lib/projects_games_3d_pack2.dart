@@ -874,7 +874,7 @@ if bAfter != null:
   if bAfter.y != 0.42:
     world.setPos("chrome_ball", [bAfter.x, 0.42, bAfter.z])
   # Drain check at bottom center gap
-  if bAfter.z < -8.2 and math.abs(bAfter.x) < 2.2:
+  if bAfter.z < -8.2 and bAfter.x.abs() < 2.2:
     ballsLeft = ballsLeft - 1
     mult = 1
     audio.sfx("hit")
@@ -1227,8 +1227,8 @@ if hero != null:
   if dashBtn > lastDash:
     lastDash = dashBtn
     if dashEnergy >= 35.0:
-      dx = if math.abs(ptr.x) + math.abs(ptr.y) > 0.08: ptr.x else: 0.0
-      dz = if math.abs(ptr.x) + math.abs(ptr.y) > 0.08: ptr.y else: 1.0
+      dx = if ptr.x.abs() + ptr.y.abs() > 0.08: ptr.x else: 0.0
+      dz = if ptr.x.abs() + ptr.y.abs() > 0.08: ptr.y else: 1.0
       dl = math.sqrt(dx * dx + dz * dz)
       world.applyImpulse("hero", [(dx / dl) * 24.0, 0.0, (dz / dl) * 24.0])
       dashEnergy = dashEnergy - 35.0

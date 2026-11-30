@@ -621,6 +621,8 @@ class QudsBytecodeCompiler {
         continue; // Overloads use Universal VM
       }
       if (fn.isAsync ||
+          fn.isDecorator ||
+          fn.annotations.isNotEmpty ||
           fn.generator.isNotEmpty ||
           fn.typeParameters.isNotEmpty ||
           fn.parameters.any(
@@ -871,6 +873,8 @@ class QudsBytecodeCompiler {
       }
       if (stmt is FunctionDeclaration) {
         if (stmt.isAsync ||
+            stmt.isDecorator ||
+            stmt.annotations.isNotEmpty ||
             stmt.generator.isNotEmpty ||
             stmt.typeParameters.isNotEmpty ||
             _fnIndices.containsKey(stmt.name) ||

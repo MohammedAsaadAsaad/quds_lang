@@ -129,10 +129,12 @@ void walkAst(Node node, void Function(Node node) visit,
           :final getter,
           :final getterBody,
           :final setterBody,
+          :final annotations,
         ):
         _optional(getter, visit);
         _nodes(getterBody, visit);
         _nodes(setterBody, visit);
+        _nodes(annotations, visit);
       case SuperConstructorCall(:final arguments):
         _nodes(arguments, visit);
       case ConstructorDeclaration(

@@ -293,63 +293,151 @@ QudsHostModule buildQudsWebModule({
     return '';
   }
 
+  final routeDecoratorTags = Expando<(String, String)>('quds_web_route_tag');
+
+  String joinRoutePath(String base, String sub) {
+    final cleanBase = base.trim().replaceFirst(RegExp(r'/+$'), '');
+    final cleanSub = sub.trim().replaceFirst(RegExp(r'^/+'), '');
+    if (cleanBase.isEmpty) {
+      return cleanSub.isEmpty ? '/' : '/$cleanSub';
+    }
+    if (cleanSub.isEmpty) {
+      return cleanBase.startsWith('/') ? cleanBase : '/$cleanBase';
+    }
+    final joined = '$cleanBase/$cleanSub';
+    return joined.startsWith('/') ? joined : '/$joined';
+  }
+
+  QudsCallable adaptRouteHandler(Object handler) {
+    if (handler is QudsUserFunction) {
+      final hasVariadic = handler.parameters.any((p) => p.variadic);
+      final posCount = handler.parameters.where((p) => !p.isNamed).length;
+      if (!hasVariadic && posCount < 2) {
+        return QudsNativeFunction(
+          handler.name,
+          (callPos, callNamed, callCtx) {
+            final trimmed = posCount == 0
+                ? const <Object?>[]
+                : callPos.take(posCount).toList();
+            return callCtx.invokeCallable(
+                handler, trimmed, callNamed, callCtx.span);
+          },
+          isSync: false,
+        );
+      }
+      return handler;
+    }
+    if (handler is QudsCallable) return handler;
+    throw StateError('Route handler must be callable.');
+  }
+
+  QudsNativeFunction makeRouteDecorator(
+    String method,
+    String fullPattern,
+  ) {
+    final wrapper = QudsNativeFunction(
+      'web.${method.toLowerCase()}',
+      (innerPos, innerNamed, innerCtx) {
+        if (routeRegistry == null) {
+          throw QudsRuntimeException(
+            '@web.${method.toLowerCase()}() can only register routes inside `routes.quds`.',
+            innerCtx.span,
+          );
+        }
+        if (innerPos.isEmpty || innerPos[0] is! QudsCallable) {
+          throw QudsRuntimeException(
+            '@web.${method.toLowerCase()}("$fullPattern") must decorate a route handler function.',
+            innerCtx.span,
+            code: 'R210',
+          );
+        }
+        final handler = innerPos[0] as QudsCallable;
+        routeRegistry.routes.add(QudsExplicitRouteDef(
+          method: method,
+          pattern: fullPattern,
+          handler: adaptRouteHandler(handler),
+        ));
+        return handler;
+      },
+      isSync: true,
+      isDecorator: true,
+    );
+    routeDecoratorTags[wrapper] = (method, fullPattern);
+    return wrapper;
+  }
+
   QudsNamespace makeRouterNamespace(String prefix) {
-    void register(String method, List<Object?> p, Map<String, Object?> n,
-        QudsCallContext ctx) {
+    Object? handleRouteCall(String method, List<Object?> p,
+        Map<String, Object?> n, QudsCallContext ctx, QudsNamespace routerNs) {
+      if (p.isEmpty) {
+        throw QudsRuntimeException(
+          'router.${method.toLowerCase()} requires at least a route pattern.',
+          ctx.span,
+        );
+      }
+      final sub = '${p[0]}';
+      final fullPattern = joinRoutePath(prefix, sub);
+      if (p.length == 1) {
+        return makeRouteDecorator(method, fullPattern);
+      }
       if (routeRegistry == null) {
         throw QudsRuntimeException(
           'web.router() can only register routes inside `routes.quds`.',
           ctx.span,
         );
       }
-      if (p.length < 2) {
-        throw QudsRuntimeException(
-          'router.${method.toLowerCase()} requires (pattern, handler).',
-          ctx.span,
-        );
-      }
-      final sub = '${p[0]}';
-      final fullPattern = prefix.isEmpty
-          ? sub
-          : '${prefix.replaceFirst(RegExp(r'/+$'), '')}/${sub.replaceFirst(RegExp(r'^/+'), '')}';
+      final rawHandler = p[1]!;
       routeRegistry.routes.add(QudsExplicitRouteDef(
         method: method,
         pattern: fullPattern,
-        handler: p[1]!,
+        handler: rawHandler is QudsCallable
+            ? adaptRouteHandler(rawHandler)
+            : rawHandler,
       ));
+      return routerNs;
     }
 
     late QudsNamespace routerNs;
     routerNs = QudsNamespace('QudsWebRouter', {
-      'get': QudsNativeFunction('router.get', (p, n, c) {
-        register('GET', p, n, c);
-        return routerNs;
-      }),
-      'post': QudsNativeFunction('router.post', (p, n, c) {
-        register('POST', p, n, c);
-        return routerNs;
-      }),
-      'put': QudsNativeFunction('router.put', (p, n, c) {
-        register('PUT', p, n, c);
-        return routerNs;
-      }),
-      'patch': QudsNativeFunction('router.patch', (p, n, c) {
-        register('PATCH', p, n, c);
-        return routerNs;
-      }),
-      'delete': QudsNativeFunction('router.delete', (p, n, c) {
-        register('DELETE', p, n, c);
-        return routerNs;
-      }),
-      'any': QudsNativeFunction('router.any', (p, n, c) {
-        register('*', p, n, c);
-        return routerNs;
-      }),
+      'get': QudsNativeFunction(
+        'router.get',
+        (p, n, c) => handleRouteCall('GET', p, n, c, routerNs),
+        isSync: true,
+        isDecorator: true,
+      ),
+      'post': QudsNativeFunction(
+        'router.post',
+        (p, n, c) => handleRouteCall('POST', p, n, c, routerNs),
+        isSync: true,
+        isDecorator: true,
+      ),
+      'put': QudsNativeFunction(
+        'router.put',
+        (p, n, c) => handleRouteCall('PUT', p, n, c, routerNs),
+        isSync: true,
+        isDecorator: true,
+      ),
+      'patch': QudsNativeFunction(
+        'router.patch',
+        (p, n, c) => handleRouteCall('PATCH', p, n, c, routerNs),
+        isSync: true,
+        isDecorator: true,
+      ),
+      'delete': QudsNativeFunction(
+        'router.delete',
+        (p, n, c) => handleRouteCall('DELETE', p, n, c, routerNs),
+        isSync: true,
+        isDecorator: true,
+      ),
+      'any': QudsNativeFunction(
+        'router.any',
+        (p, n, c) => handleRouteCall('*', p, n, c, routerNs),
+        isSync: true,
+        isDecorator: true,
+      ),
       'group': QudsNativeFunction('router.group', (p, n, c) {
         final subPrefix = p.isNotEmpty ? '${p[0]}' : '';
-        final combined = prefix.isEmpty
-            ? subPrefix
-            : '${prefix.replaceFirst(RegExp(r'/+$'), '')}/${subPrefix.replaceFirst(RegExp(r'^/+'), '')}';
+        final combined = joinRoutePath(prefix, subPrefix);
         return makeRouterNamespace(combined);
       }),
     });
@@ -633,7 +721,21 @@ QudsHostModule buildQudsWebModule({
     final k = p.isNotEmpty ? '${p[0]}' : '';
     return request.queryParams[k] ?? (p.length > 1 ? p[1] : null);
   });
-  b.function('post', (p, n, c) {
+  b.decorator('post', (p, n, c) {
+    if (p.length == 2 && p[1] is QudsCallable && routeRegistry != null) {
+      routeRegistry.routes.add(QudsExplicitRouteDef(
+        method: 'POST',
+        pattern: joinRoutePath('', '${p[0]}'),
+        handler: adaptRouteHandler(p[1]!),
+      ));
+      return p[1];
+    }
+    if (routeRegistry != null &&
+        p.length == 1 &&
+        p[0] is String &&
+        (p[0] as String).startsWith('/')) {
+      return makeRouteDecorator('POST', joinRoutePath('', p[0] as String));
+    }
     final k = p.isNotEmpty ? '${p[0]}' : '';
     if (request.formFields.containsKey(k)) return request.formFields[k];
     if (request.jsonBody is Map && (request.jsonBody as Map).containsKey(k)) {
@@ -947,6 +1049,292 @@ QudsHostModule buildQudsWebModule({
       );
     }
     return current;
+  });
+
+  // ---------------------------------------------------------------------------
+  // QUDS-116 Declarative Route, Controller & Middleware Decorators
+  // ---------------------------------------------------------------------------
+  void registerTopRouteDecorator(String name, String method) {
+    b.decorator(name, (p, n, c) {
+      if (p.isEmpty) {
+        throw QudsRuntimeException(
+          '@web.$name requires a route pattern (e.g. `@web.$name("/api/items")`).',
+          c.span,
+        );
+      }
+      final fullPattern = joinRoutePath('', '${p[0]}');
+      if (p.length >= 2 && p[1] is QudsCallable) {
+        if (routeRegistry == null) {
+          throw QudsRuntimeException(
+            'web.$name() can only register routes inside `routes.quds`.',
+            c.span,
+          );
+        }
+        routeRegistry.routes.add(QudsExplicitRouteDef(
+          method: method,
+          pattern: fullPattern,
+          handler: adaptRouteHandler(p[1]!),
+        ));
+        return p[1];
+      }
+      return makeRouteDecorator(method, fullPattern);
+    });
+  }
+
+  registerTopRouteDecorator('get', 'GET');
+  registerTopRouteDecorator('put', 'PUT');
+  registerTopRouteDecorator('patch', 'PATCH');
+  registerTopRouteDecorator('delete', 'DELETE');
+  registerTopRouteDecorator('any', '*');
+
+  b.decorator('controller', (p, n, c) {
+    final prefix = p.isNotEmpty ? '${p[0]}' : '${n['prefix'] ?? ''}';
+    return QudsNativeFunction(
+      'web.controller',
+      (innerPos, innerNamed, innerCtx) async {
+        if (innerPos.isEmpty || innerPos[0] is! QudsClass) {
+          throw QudsRuntimeException(
+            '@web.controller("$prefix") must decorate a class declaration.',
+            innerCtx.span,
+            code: 'R210',
+          );
+        }
+        final klass = innerPos[0] as QudsClass;
+        if (routeRegistry == null) {
+          return klass;
+        }
+        final instance = await innerCtx.invokeCallable(
+            klass, const [], const {}, innerCtx.span);
+        if (instance is! QudsInstance) return klass;
+        for (final entry in klass.methodDecorators.entries) {
+          final methodName = entry.key;
+          final rawMethod = klass.lookupMethod(methodName);
+          if (rawMethod == null) continue;
+          final routeTags = <(String, String)>[];
+          final middlewareDecs = <QudsCallable>[];
+          for (final dec in entry.value) {
+            final tag = routeDecoratorTags[dec];
+            if (tag != null) {
+              routeTags.add(tag);
+            } else {
+              middlewareDecs.add(dec);
+            }
+          }
+          if (routeTags.isEmpty) continue;
+          Object? bound = rawMethod.bind(instance);
+          for (var i = middlewareDecs.length - 1; i >= 0; i--) {
+            bound = await innerCtx.invokeCallable(
+                middlewareDecs[i], [bound], const {}, innerCtx.span);
+          }
+          if (bound is! QudsCallable) {
+            throw QudsRuntimeException(
+              'Controller middleware decorator on `${klass.name}.$methodName` must return a callable.',
+              innerCtx.span,
+              code: 'R210',
+            );
+          }
+          final adapted = adaptRouteHandler(bound);
+          for (final (method, subPattern) in routeTags) {
+            routeRegistry.routes.add(QudsExplicitRouteDef(
+              method: method,
+              pattern: joinRoutePath(prefix, subPattern),
+              handler: adapted,
+            ));
+          }
+        }
+        return klass;
+      },
+      isSync: false,
+      isDecorator: true,
+    );
+  });
+
+  b.decorator('auth', (p, n, c) {
+    QudsNativeFunction wrapAuth(
+      QudsCallable target, {
+      String? role,
+      String? sessionKey,
+      String? redirectTo,
+    }) {
+      final adapted = adaptRouteHandler(target);
+      return QudsNativeFunction(
+        target.name,
+        (callPos, callNamed, callCtx) async {
+          final current = request.locals['user'] ??
+              sessionData.values['__quds_auth_user'] ??
+              (sessionKey != null ? sessionData.values[sessionKey] : null);
+          if (current == null) {
+            if (redirectTo != null && redirectTo.isNotEmpty) {
+              response.statusCode = 302;
+              response.headers['location'] = redirectTo;
+              response.setBodyText('',
+                  contentType: 'text/plain; charset=utf-8');
+              response.aborted = true;
+              throw QudsWebAbortSignal(
+                  statusCode: 302, message: 'Redirect to $redirectTo');
+            }
+            const payload = {
+              'error': 'Authentication required.',
+              'status': 401,
+            };
+            response.statusCode = 401;
+            response.setBodyText(jsonEncode(payload),
+                contentType: 'application/json; charset=utf-8');
+            response.aborted = true;
+            throw const QudsWebAbortSignal(
+              statusCode: 401,
+              message: 'Authentication required.',
+              jsonPayload: payload,
+            );
+          }
+          if (role != null && role.isNotEmpty) {
+            var allowed = false;
+            if (current is Map) {
+              if (current['role']?.toString() == role) allowed = true;
+              final roles = current['roles'];
+              if (roles is List && roles.any((r) => '$r' == role)) {
+                allowed = true;
+              }
+            }
+            if (!allowed) {
+              final payload = {
+                'error': 'Forbidden: requires role "$role".',
+                'status': 403,
+              };
+              response.statusCode = 403;
+              response.setBodyText(jsonEncode(payload),
+                  contentType: 'application/json; charset=utf-8');
+              response.aborted = true;
+              throw QudsWebAbortSignal(
+                statusCode: 403,
+                message: 'Forbidden: requires role "$role".',
+                jsonPayload: payload,
+              );
+            }
+          }
+          return callCtx.invokeCallable(
+              adapted, callPos, callNamed, callCtx.span);
+        },
+        isSync: false,
+      );
+    }
+
+    if (p.length == 1 && p[0] is QudsCallable && n.isEmpty) {
+      return wrapAuth(p[0] as QudsCallable);
+    }
+    final role = n['role']?.toString() ?? (p.isNotEmpty ? '${p[0]}' : null);
+    final sessionKey = n['sessionKey']?.toString();
+    final redirectTo = n['redirect']?.toString();
+    return QudsNativeFunction(
+      'web.auth',
+      (innerPos, _, innerCtx) {
+        if (innerPos.isEmpty || innerPos[0] is! QudsCallable) {
+          throw QudsRuntimeException(
+            '@web.auth must decorate a route handler function.',
+            innerCtx.span,
+            code: 'R210',
+          );
+        }
+        return wrapAuth(
+          innerPos[0] as QudsCallable,
+          role: role,
+          sessionKey: sessionKey,
+          redirectTo: redirectTo,
+        );
+      },
+      isSync: true,
+      isDecorator: true,
+    );
+  });
+
+  b.decorator('requireFields', (p, n, c) {
+    final fields = <String>[];
+    for (final arg in p) {
+      if (arg is List) {
+        for (final item in arg) {
+          fields.add('$item');
+        }
+      } else if (arg != null) {
+        fields.add('$arg');
+      }
+    }
+    return QudsNativeFunction(
+      'web.requireFields',
+      (innerPos, _, innerCtx) {
+        if (innerPos.isEmpty || innerPos[0] is! QudsCallable) {
+          throw QudsRuntimeException(
+            '@web.requireFields must decorate a route handler function.',
+            innerCtx.span,
+            code: 'R210',
+          );
+        }
+        final adapted = adaptRouteHandler(innerPos[0] as QudsCallable);
+        return QudsNativeFunction(
+          adapted.name,
+          (callPos, callNamed, callCtx) async {
+            final missing = <String>[];
+            for (final f in fields) {
+              final v = readInputField(f, null);
+              if (v == null || (v is String && v.trim().isEmpty)) {
+                missing.add(f);
+              }
+            }
+            if (missing.isNotEmpty) {
+              final payload = {
+                'error': 'Missing required fields',
+                'missing': missing,
+                'status': 422,
+              };
+              response.statusCode = 422;
+              response.setBodyText(jsonEncode(payload),
+                  contentType: 'application/json; charset=utf-8');
+              response.aborted = true;
+              throw QudsWebAbortSignal(
+                statusCode: 422,
+                message: 'Missing required fields: ${missing.join(', ')}',
+                jsonPayload: payload,
+              );
+            }
+            return callCtx.invokeCallable(
+                adapted, callPos, callNamed, callCtx.span);
+          },
+          isSync: false,
+        );
+      },
+      isSync: true,
+      isDecorator: true,
+    );
+  });
+
+  b.decorator('withHeader', (p, n, c) {
+    final headerName = p.isNotEmpty ? '${p[0]}' : '${n['name'] ?? ''}';
+    final headerVal = p.length > 1 ? '${p[1]}' : '${n['value'] ?? ''}';
+    return QudsNativeFunction(
+      'web.withHeader',
+      (innerPos, _, innerCtx) {
+        if (innerPos.isEmpty || innerPos[0] is! QudsCallable) {
+          throw QudsRuntimeException(
+            '@web.withHeader must decorate a route handler function.',
+            innerCtx.span,
+            code: 'R210',
+          );
+        }
+        final adapted = adaptRouteHandler(innerPos[0] as QudsCallable);
+        return QudsNativeFunction(
+          adapted.name,
+          (callPos, callNamed, callCtx) async {
+            if (headerName.isNotEmpty) {
+              response.headers[headerName.toLowerCase()] = headerVal;
+            }
+            return callCtx.invokeCallable(
+                adapted, callPos, callNamed, callCtx.span);
+          },
+          isSync: false,
+        );
+      },
+      isSync: true,
+      isDecorator: true,
+    );
   });
 
   return b.build();

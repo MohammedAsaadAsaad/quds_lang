@@ -1077,55 +1077,56 @@ use host:store as store
 use host:crypto as crypto
 use lib.triage_math as tm
 
-listPatients(req: Object, res: Object):
-    secret = req.env("SIGNING_SECRET", "studio-med-key")
-    raw = store.allPatients()
-    var items = []
-    for p in raw:
-        score = tm.news2Score(p["hr"], p["spo2"], p["bp"])
-        tier = tm.triageTier(score)
-        entry = map:
-            "id": p["id"]
-            "name": p["name"]
-            "department": p["department"]
-            "bed": p["bed"]
-            "status": p["status"]
-            "news2": score
-            "shock_index": tm.shockIndex(p["hr"], p["bp"])
-            "map": tm.meanArterialPressure(p["bp"], p["dia"])
-            "tier": tier
-            "signature": crypto.hmacSha256(secret, tm.signPayloadText(p["id"], p["name"], score))
-        items.add(entry)
-    res.cache(maxAge: 30, public: true)
-    return map:
-        "engine": "Quds Web On-Device Server"
-        "cache_version": web.cacheVersion()
-        "count": items.length
-        "patients": items
+@web.controller("/api")
+class MedApiController:
+    @web.get("/patients")
+    @web.withHeader("X-Quds-Engine", "QUDS-116-Decorators")
+    listPatients(req: Object, res: Object):
+        secret = req.env("SIGNING_SECRET", "studio-med-key")
+        raw = store.allPatients()
+        var items = []
+        for p in raw:
+            score = tm.news2Score(p["hr"], p["spo2"], p["bp"])
+            tier = tm.triageTier(score)
+            entry = map:
+                "id": p["id"]
+                "name": p["name"]
+                "department": p["department"]
+                "bed": p["bed"]
+                "status": p["status"]
+                "news2": score
+                "shock_index": tm.shockIndex(p["hr"], p["bp"])
+                "map": tm.meanArterialPressure(p["bp"], p["dia"])
+                "tier": tier
+                "signature": crypto.hmacSha256(secret, tm.signPayloadText(p["id"], p["name"], score))
+            items.add(entry)
+        res.cache(maxAge: 30, public: true)
+        return map:
+            "engine": "Quds Web On-Device Server"
+            "cache_version": web.cacheVersion()
+            "count": items.length
+            "patients": items
 
-getStats(req: Object, res: Object):
-    ward = store.wardStats()
-    res.cache(maxAge: 30, public: true)
-    return map:
-        "ok": true
-        "cache_version": web.cacheVersion()
-        "ward": ward
+    @web.get("/stats")
+    getStats(req: Object, res: Object):
+        ward = store.wardStats()
+        res.cache(maxAge: 30, public: true)
+        return map:
+            "ok": true
+            "cache_version": web.cacheVersion()
+            "ward": ward
 
-exportCsv(req: Object, res: Object):
-    raw = store.allPatients()
-    var lines = "id,name,department,bed,hr,spo2,sbp,dbp,news2,tier,status\n"
-    for p in raw:
-        score = tm.news2Score(p["hr"], p["spo2"], p["bp"])
-        tier = tm.triageTier(score)
-        lines = lines + p["id"].toString() + "," + p["name"] + "," + p["department"] + "," + p["bed"] + "," + p["hr"].toString() + "," + p["spo2"].toString() + "," + p["bp"].toString() + "," + p["dia"].toString() + "," + score.toString() + "," + tier + "," + p["status"] + "\n"
-    res.setHeader("content-disposition", "attachment; filename=\"quds_patients.csv\"")
-    res.setHeader("content-type", "text/csv; charset=utf-8")
-    res.write(lines)
-
-router = web.router()
-router.get("/api/patients", listPatients)
-router.get("/api/stats", getStats)
-router.get("/api/export.csv", exportCsv)
+    @web.get("/export.csv")
+    exportCsv(req: Object, res: Object):
+        raw = store.allPatients()
+        var lines = "id,name,department,bed,hr,spo2,sbp,dbp,news2,tier,status\n"
+        for p in raw:
+            score = tm.news2Score(p["hr"], p["spo2"], p["bp"])
+            tier = tm.triageTier(score)
+            lines = lines + p["id"].toString() + "," + p["name"] + "," + p["department"] + "," + p["bed"] + "," + p["hr"].toString() + "," + p["spo2"].toString() + "," + p["bp"].toString() + "," + p["dia"].toString() + "," + score.toString() + "," + tier + "," + p["status"] + "\n"
+        res.setHeader("content-disposition", "attachment; filename=\"quds_patients.csv\"")
+        res.setHeader("content-type", "text/csv; charset=utf-8")
+        res.write(lines)
 ''';
 
 const String _portalCss = r'''

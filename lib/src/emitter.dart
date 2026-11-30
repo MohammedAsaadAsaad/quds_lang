@@ -1238,11 +1238,62 @@ class DartEmitter {
     return r'_$qudsDefault_' + owner + model.declarations[node]!.dartName;
   }
 
-  void emitFunction(FunctionDeclaration node) {
-    _emitFunctionBody(node);
+  void emitFunction(FunctionDeclaration node, {bool isClassMember = false}) {
+    final runtimeDecs = model.runtimeDecorators[node];
+    _emitFunctionBody(node,
+        nameOverride: (runtimeDecs != null && runtimeDecs.isNotEmpty)
+            ? '_\$raw_${model.declarations[node]!.dartName}'
+            : null);
+    if (runtimeDecs != null && runtimeDecs.isNotEmpty) {
+      final symbol = model.declarations[node]!;
+      final rawRef = '_\$raw_${symbol.dartName}';
+      final wrapped = _wrapWithRuntimeDecorators(runtimeDecs, rawRef);
+      if (isClassMember) {
+        final staticPrefix = node.isStatic ? 'static ' : '';
+        final wrappedSlot = '_\$wrapped_${symbol.dartName}';
+        final paramTypes = node.parameters
+            .map((p) => _dartType(model.declarations[p]!.type))
+            .join(', ');
+        final retType = _dartType(symbol.type);
+        line(
+            '${staticPrefix}late final $retType Function($paramTypes) $wrappedSlot = $wrapped;');
+        final params = node.parameters
+            .map((p) =>
+                '${_dartType(model.declarations[p]!.type)} ${model.declarations[p]!.dartName}')
+            .join(', ');
+        final args = node.parameters
+            .map((p) => model.declarations[p]!.dartName)
+            .join(', ');
+        final retPrefix = retType == 'void' ? '' : 'return ';
+        line(
+            '$staticPrefix$retType ${symbol.dartName}($params) { $retPrefix$wrappedSlot($args); }');
+      } else if (_depth == 0) {
+        line('late final ${symbol.dartName} = $wrapped;');
+      } else {
+        line('final ${symbol.dartName} = $wrapped;');
+      }
+    }
     if (model.providerUnionFunctions.contains(node)) _emitUnionBridge(node);
     if (packetValueLayout(node.parameters)) _emitPacketBridge(node);
     _emitDefaultBridge(node);
+  }
+
+  String _wrapWithRuntimeDecorators(List<Metadata> decs, String targetExpr) {
+    var expr = targetExpr;
+    for (var i = decs.length - 1; i >= 0; i--) {
+      final note = decs[i];
+      final callee = note.segments.join('.');
+      if (note.hasCallParens) {
+        final args = note.arguments.map((a) {
+          final v = expression(a.value);
+          return a.name == null ? v : '${a.name}: $v';
+        }).join(', ');
+        expr = '$callee($args)($expr)';
+      } else {
+        expr = '$callee($expr)';
+      }
+    }
+    return expr;
   }
 
   bool _isUnionType(String type) => directUnionType(_resolveType(type));
@@ -1637,7 +1688,7 @@ class DartEmitter {
     }
   }
 
-  void _emitFunctionBody(FunctionDeclaration node) {
+  void _emitFunctionBody(FunctionDeclaration node, {String? nameOverride}) {
     _span = node.span;
     final savedGenerics = _openGenerics;
     _openGenerics = {
@@ -1673,9 +1724,10 @@ class DartEmitter {
       _emitMetadata(note);
     }
     _markProtected(node.visibility);
-    final title = node.isOperator && symbol.dartName == node.name
+    final effectiveName = nameOverride ?? symbol.dartName;
+    final title = node.isOperator && effectiveName == node.name
         ? 'operator ${node.name}'
-        : symbol.dartName;
+        : effectiveName;
     final staticPrefix = node.isStatic ? 'static ' : '';
     final checks = _intersectionChecks(node);
     final views = _readonlyParameters(node);
@@ -2312,6 +2364,13 @@ class DartEmitter {
         line(
             "set $name(${_dartType(fieldType)} value) => throw UnsupportedError('readonly field');");
       }
+      final fieldDecs = model.runtimeDecorators[field];
+      if (fieldDecs != null && fieldDecs.isNotEmpty) {
+        line(
+            "${_dartType(fieldType)} get _\$$name => throw UnsupportedError('readonly field');");
+        line(
+            "set _\$$name(${_dartType(fieldType)} value) => throw UnsupportedError('readonly field');");
+      }
     }
     for (final property in node.properties) {
       final name =
@@ -2362,6 +2421,17 @@ class DartEmitter {
             : symbol.dartName;
         line(
             "${_dartType(symbol.type)} $title${_typeParameters(method.typeParameters)}($parameters) => throw UnsupportedError('readonly method');");
+        final methodDecs = model.runtimeDecorators[method];
+        if (methodDecs != null && methodDecs.isNotEmpty) {
+          final paramTypes = method.parameters
+              .map((p) => _dartType(model.declarations[p]!.type))
+              .join(', ');
+          final retType = _dartType(symbol.type);
+          line(
+              "$retType _\$raw_${symbol.dartName}${_typeParameters(method.typeParameters)}($parameters) => throw UnsupportedError('readonly method');");
+          line(
+              "$retType Function($paramTypes) get _\$wrapped_${symbol.dartName} => throw UnsupportedError('readonly method');");
+        }
         _emitDefaultBridge(method);
       }
     }
@@ -2951,6 +3021,7 @@ class DartEmitter {
         continue;
       }
       _markProtected(field.visibility);
+      final fieldDecs = model.runtimeDecorators[field];
       final modifier = field.mutable ? '' : 'final ';
       final initializedByConstructor = node.constructors.isEmpty ||
           node.constructors.any((constructor) => constructor.parameters.any(
@@ -2960,13 +3031,31 @@ class DartEmitter {
       final copied =
           (node.kind == 'value' || node.modifiers.contains('value')) &&
               node.fields.any((item) => !item.isStatic);
-      final initial = field.initializer != null &&
-              !copied &&
-              (node.modifiers.contains('singleton') ||
-                  !initializedByConstructor)
-          ? ' = ${expression(field.initializer!)}'
-          : '';
-      line('$modifier${_dartType(field.type)} ${_fieldDart(field)}$initial;');
+      final dartFieldType = _dartType(field.type);
+      final dartFieldName = _fieldDart(field);
+      if (fieldDecs != null && fieldDecs.isNotEmpty) {
+        final backing = '_\$$dartFieldName';
+        final rawInit = field.initializer != null &&
+                !copied &&
+                (node.modifiers.contains('singleton') ||
+                    !initializedByConstructor)
+            ? ' = ${_wrapWithRuntimeDecorators(fieldDecs, expression(field.initializer!))}'
+            : '';
+        line('$dartFieldType $backing$rawInit;');
+        line('$dartFieldType get $dartFieldName => $backing;');
+        if (field.mutable) {
+          line(
+              'set $dartFieldName($dartFieldType _\$v) { $backing = ${_wrapWithRuntimeDecorators(fieldDecs, '_\$v')}; }');
+        }
+      } else {
+        final initial = field.initializer != null &&
+                !copied &&
+                (node.modifiers.contains('singleton') ||
+                    !initializedByConstructor)
+            ? ' = ${expression(field.initializer!)}'
+            : '';
+        line('$modifier$dartFieldType $dartFieldName$initial;');
+      }
     }
     final savedInstanceGuards = _guardEnvironment;
     _guardEnvironment =
@@ -2981,7 +3070,7 @@ class DartEmitter {
       if (model.jsonSynthesizedMethods.contains(method)) {
         continue;
       }
-      emitFunction(method);
+      emitFunction(method, isClassMember: true);
     }
     _emitInterfaceForwarders(node);
     _guardEnvironment = savedInstanceGuards;
@@ -3590,20 +3679,31 @@ class DartEmitter {
 
   String _constructorParameter(
       FieldDeclaration field, List<String> initializers) {
+    final fieldDecs = model.runtimeDecorators[field];
+    final hasDecs = fieldDecs != null && fieldDecs.isNotEmpty;
+    final targetSlot = hasDecs ? '_\$${_fieldDart(field)}' : _fieldDart(field);
     final initializer = field.initializer;
     if (initializer != null && initializer is! Literal) {
       // Collection and call defaults run afresh for every construction. A
       // sentinel also keeps an explicit nullable value distinct from omission.
       _useOptional = true;
       final type = _dartType(field.type);
-      initializers.add(
-          '${_fieldDart(field)} = identical(${field.name}, missing) ? ${expression(initializer)} : ${field.name} as $type');
+      final rawExpr =
+          'identical(${field.name}, missing) ? ${expression(initializer)} : ${field.name} as $type';
+      final initExpr =
+          hasDecs ? _wrapWithRuntimeDecorators(fieldDecs, rawExpr) : rawExpr;
+      initializers.add('$targetSlot = $initExpr');
       return 'Object? ${field.name} = missing';
     }
     final required =
         field.requiredField && field.initializer == null ? 'required ' : '';
     final value =
         field.initializer == null ? '' : ' = ${expression(field.initializer!)}';
+    if (hasDecs) {
+      initializers.add(
+          '$targetSlot = ${_wrapWithRuntimeDecorators(fieldDecs, field.name)}');
+      return '$required${_dartType(field.type)} ${field.name}$value';
+    }
     if (field.visibility == 'private') {
       initializers.add('${_fieldDart(field)} = ${field.name}');
       return '$required${_dartType(field.type)} ${field.name}$value';

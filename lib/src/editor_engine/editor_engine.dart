@@ -12,6 +12,7 @@ library;
 
 import '../ast.dart';
 import '../format.dart';
+import '../interpreter/decorators_module.dart';
 import '../interpreter/environment.dart';
 import '../interpreter/host_bridge.dart';
 import '../interpreter/policy.dart';
@@ -56,6 +57,8 @@ class QudsEditorEngine {
     final byUri = <String, QudsHostModule>{};
     final builtInViz = buildQudsVizModule();
     byUri[builtInViz.uri] = builtInViz;
+    final builtInDec = buildQudsDecoratorsModule();
+    byUri[builtInDec.uri] = builtInDec;
     if (session != null) {
       for (final m in session!.hostModules) {
         byUri[m.uri] = m;
@@ -151,7 +154,13 @@ class QudsEditorEngine {
       return _completeImport(useMatch.group(1)!, file: file);
     }
 
-    // 2. Member completion after `.` or `?.`
+    // 2. `@decorator` / `@annotation` completion
+    final atMatch = RegExp(r'@([A-Za-z0-9_.]*)$').firstMatch(currentLine);
+    if (atMatch != null) {
+      return _completeDecorator(source, atMatch.group(1)!);
+    }
+
+    // 3. Member completion after `.` or `?.`
     final memberMatch =
         RegExp(r'([A-Za-z_\$][A-Za-z0-9_]*)\??\.([A-Za-z0-9_]*)$')
             .firstMatch(currentLine);
@@ -161,11 +170,166 @@ class QudsEditorEngine {
       return _completeMember(source, receiver, prefix, file: file);
     }
 
-    // 3. General identifier / keyword / workspace / imported symbol completion
+    // 4. General identifier / keyword / workspace / imported symbol completion
     final wordMatch =
         RegExp(r'([A-Za-z_][A-Za-z0-9_]*)$').firstMatch(currentLine);
     final prefix = wordMatch?.group(1) ?? '';
     return _completeGeneral(source, prefix, file: file);
+  }
+
+  List<QudsCompletionItem> _completeDecorator(String source, String typed) {
+    final lower = typed.toLowerCase();
+    final items = <QudsCompletionItem>[];
+    final seen = <String>{};
+
+    void addItem(String label, String insertText, String detail,
+        {int priority = 20}) {
+      if (label.toLowerCase().startsWith(lower) && seen.add(label)) {
+        items.add(QudsCompletionItem(
+          label: label,
+          insertText: insertText,
+          kind: QudsCompletionKind.function,
+          detail: detail,
+          documentation: detail,
+          sortPriority: priority,
+        ));
+      }
+    }
+
+    // User-declared `decorator name(...)` in current file
+    for (final m in RegExp(
+            r'^\s*decorator\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)',
+            multiLine: true)
+        .allMatches(source)) {
+      final name = m.group(1)!;
+      final params = m.group(2)!.trim();
+      addItem(name, name, 'decorator $name($params)', priority: 5);
+    }
+
+    // Built-in `quds:decorators` & `quds:web` suggestions
+    for (final entry in const [
+      (
+        'dec.memo',
+        'dec.memo',
+        'Memoize function/method results (quds:decorators)'
+      ),
+      (
+        'dec.cache',
+        'dec.cache(maxSize: 128)',
+        'LRU cache decorator (quds:decorators)'
+      ),
+      (
+        'dec.retry',
+        'dec.retry(3)',
+        'Retry failing call up to N times (quds:decorators)'
+      ),
+      (
+        'dec.timed',
+        'dec.timed',
+        'Measure execution time in ms (quds:decorators)'
+      ),
+      (
+        'dec.throttle',
+        'dec.throttle(100)',
+        'Throttle calls faster than N ms (quds:decorators)'
+      ),
+      (
+        'dec.once',
+        'dec.once',
+        'Run function once and cache result (quds:decorators)'
+      ),
+      (
+        'dec.logCall',
+        'dec.logCall',
+        'Log arguments and return value (quds:decorators)'
+      ),
+      (
+        'dec.singleton',
+        'dec.singleton',
+        'Singleton class decorator (quds:decorators)'
+      ),
+      (
+        'dec.clamp',
+        'dec.clamp(0, 100)',
+        'Clamp numeric field to [min, max] (quds:decorators)'
+      ),
+      (
+        'dec.range',
+        'dec.range(0, 100)',
+        'Validate numeric field range (quds:decorators)'
+      ),
+      (
+        'dec.nonEmpty',
+        'dec.nonEmpty',
+        'Reject null/empty field values (quds:decorators)'
+      ),
+      (
+        'dec.trimmed',
+        'dec.trimmed',
+        'Trim whitespace on String fields (quds:decorators)'
+      ),
+      (
+        'dec.observable',
+        'dec.observable((oldVal, newVal) -> ...)',
+        'Run callback when field changes (quds:decorators)'
+      ),
+      (
+        'web.get',
+        'web.get("/api/")',
+        'Register HTTP GET route handler (quds:web)'
+      ),
+      (
+        'web.post',
+        'web.post("/api/")',
+        'Register HTTP POST route handler (quds:web)'
+      ),
+      (
+        'web.put',
+        'web.put("/api/")',
+        'Register HTTP PUT route handler (quds:web)'
+      ),
+      (
+        'web.patch',
+        'web.patch("/api/")',
+        'Register HTTP PATCH route handler (quds:web)'
+      ),
+      (
+        'web.delete',
+        'web.delete("/api/")',
+        'Register HTTP DELETE route handler (quds:web)'
+      ),
+      (
+        'web.controller',
+        'web.controller("/api/")',
+        'Mount class methods as HTTP routes (quds:web)'
+      ),
+      ('web.auth', 'web.auth', 'Require authenticated session/role (quds:web)'),
+      (
+        'web.requireFields',
+        'web.requireFields(["field"])',
+        'Validate required request inputs (quds:web)'
+      ),
+      ('Json', 'Json', 'Compile-time JSON serialization annotation'),
+      (
+        'JsonKey',
+        'JsonKey(name: "")',
+        'Compile-time JSON field rename/ignore annotation'
+      ),
+      (
+        'Reflectable',
+        'Reflectable',
+        'Compile-time reflection metadata annotation'
+      ),
+      ('deprecated', 'deprecated', 'Compile-time deprecation annotation'),
+    ]) {
+      addItem(entry.$1, entry.$2, entry.$3);
+    }
+
+    items.sort((a, b) {
+      final p = a.sortPriority.compareTo(b.sortPriority);
+      return p != 0 ? p : a.label.compareTo(b.label);
+    });
+    return items;
   }
 
   /// Convenience wrapper accepting 1-based [line] and [column].
@@ -950,8 +1114,7 @@ class QudsEditorEngine {
               line: stmt.span.line,
               column: stmt.span.column,
               startOffset: start,
-              endOffset:
-                  (start + stmt.name.length).clamp(start, source.length),
+              endOffset: (start + stmt.name.length).clamp(start, source.length),
               help:
                   'Declare `${stmt.name}` with `var ${stmt.name} = ...` to allow reassignment.',
               quickFixes: [
@@ -1014,7 +1177,8 @@ class QudsEditorEngine {
           for (final p in stmt.parameters) {
             fnScope[p.name] = (mutable: p.mutable, span: p.span);
           }
-          checkStatements(stmt.body!, isTopLevel: false, outerBindings: fnScope);
+          checkStatements(stmt.body!,
+              isTopLevel: false, outerBindings: fnScope);
         } else if (stmt is ClassDeclaration) {
           for (final m in stmt.methods) {
             if (m.body == null) continue;
@@ -1236,8 +1400,20 @@ class QudsEditorEngine {
         'Interactive 2D geometry scenes, plots, tables, matrices, and LaTeX'
       ),
       (
+        'quds:decorators',
+        'Runtime decorators (QUDS-116): memo, cache, retry, timed, throttle, once, singleton, clamp, range, nonEmpty, observable'
+      ),
+      (
+        'quds:physics',
+        '2D & 3D rigid-body physics engine (gravity, spheres, boxes, springs, collisions)'
+      ),
+      (
+        'quds:engine3d',
+        'Real-time 3D game engine with cameras, meshes, lighting, particles, and physics sync'
+      ),
+      (
         'quds:web',
-        'Quds Web Server router, SSR templates, HTTP request/response, sessions, and caching'
+        'Quds Web Server declarative route/controller decorators, SSR templates, HTTP request/response, sessions, and caching'
       ),
       (
         'quds:data',

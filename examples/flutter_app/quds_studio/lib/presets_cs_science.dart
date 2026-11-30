@@ -872,4 +872,90 @@ s.readout("صحيح / الكل", correct, decimals: 0, color: "#38BDF8")
 s.render()
 ''',
   ),
+
+  StudioPreset(
+    id: 'quds_decorators_lab',
+    titleAr: 'المُزخرِفات QUDS-116: الذاكرة والتحقق والـ Singleton',
+    titleEn: 'QUDS-116 Decorators: Memo, Clamp, Observable & Singleton',
+    subtitleAr:
+        'استعراض حي لمزخرفات لغة قُدس للدوال والكلاسات والحقول (@dec.memo و @dec.clamp و @dec.singleton و decorator مخصص)',
+    fileName: 'decorators_lab.quds',
+    category: StudioCategory.math3d,
+    isAnimated: false,
+    code: r'''use quds:decorators as dec
+use quds:viz as viz
+
+# 1. مزخرف مخصّص يطبع اسم الدالة تلقائياً عبر fn.name
+decorator audit(tagName: String):
+  apply(fn: Function):
+    wrapper(...args: Object?):
+      res = fn(...args)
+      print("[{tagName}] {fn.name} => {res}")
+      return res
+    return wrapper
+  return apply
+
+# 2. تسريع دالة فيبوناتشي عبر @dec.memo من ملايين الاستدعاءات إلى 31 استدعاء فقط!
+var memoCalls = 0
+@dec.memo
+fibFast(n: int) -> int:
+  memoCalls += 1
+  if n <= 1:
+    return n
+  return fibFast(n - 1) + fibFast(n - 2)
+
+@audit("MATH")
+computeFib30() -> int:
+  return fibFast(30)
+
+val30 = computeFib30()
+
+# 3. مزخرف كلاس @dec.singleton يضمن نسخة وحيدة مشتركة
+@dec.singleton
+class EngineConfig:
+  var difficulty: String = "Normal"
+  var fpsTarget: int = 60
+
+cfgA = EngineConfig()
+cfgB = EngineConfig()
+cfgA.difficulty = "Heroic"
+
+# 4. مزخرفات الحقول: تقييد تلقائي @dec.clamp + تنظيف @dec.trimmed + مراقبة @dec.observable
+var hpLog = []
+
+class Knight:
+  @dec.trimmed
+  @dec.nonEmpty
+  var name: String = "  صلاح الدين  "
+
+  @dec.clamp(0, 100)
+  @dec.observable((oldHp, newHp) -> hpLog.add("{oldHp} -> {newHp}"))
+  var hp: int = 140
+
+  @dec.range(1, 50)
+  var level: int = 12
+
+  hit(dmg: int):
+    hp = hp - dmg
+
+hero = Knight()
+hero.hit(35)
+hero.hit(999)
+
+print("البطل: {hero.name} | HP={hero.hp} | سجل التغيّر: {hpLog}")
+print("Singleton متطابق: {identical(cfgA, cfgB)} | الصعوبة: {cfgB.difficulty}")
+
+viz.table(
+  ["المُزخرِف", "الهدف", "النتيجة الفعلية"],
+  [
+    ["@dec.memo", "fibFast(30)", "{val30} (في {memoCalls} استدعاء فقط!)"],
+    ["@dec.singleton", "EngineConfig", "نسخة وحيدة: {identical(cfgA, cfgB)} ({cfgB.difficulty})"],
+    ["@dec.trimmed + @dec.nonEmpty", "Knight.name", "'{hero.name}'"],
+    ["@dec.clamp(0, 100)", "Knight.hp", "140 -> 100 -> 65 -> {hero.hp}"],
+    ["@dec.observable", "Knight.hp", "{hpLog}"]
+  ],
+  title: "نتائج مختبر مُزخرِفات لغة قُدس (QUDS-116)"
+)
+''',
+  ),
 ];

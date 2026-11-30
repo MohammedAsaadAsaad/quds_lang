@@ -339,9 +339,15 @@ class Parser {
     while (at(TokenKind.at)) {
       final span = current.span;
       take();
-      final annotation = name();
+      final segments = <String>[name().lexeme];
+      while (match(TokenKind.dot)) {
+        segments.add(name().lexeme);
+      }
+      final fullName = segments.join('.');
       final arguments = <Argument>[];
+      var hasCallParens = false;
       if (match(TokenKind.leftParen)) {
+        hasCallParens = true;
         if (!at(TokenKind.rightParen)) {
           do {
             String? label;
@@ -362,7 +368,8 @@ class Parser {
         }
         expect(TokenKind.rightParen, ')');
       }
-      notes.add(Metadata(annotation.lexeme, arguments, extent(span)));
+      notes.add(Metadata(fullName, arguments, extent(span),
+          path: segments, hasCallParens: hasCallParens));
       if (at(TokenKind.newline) && peek().kind == TokenKind.at) endLine();
     }
     if (notes.isNotEmpty && at(TokenKind.newline)) endLine();
@@ -399,6 +406,10 @@ class Parser {
     }
     if (topVisibility.isEmpty && word('annotation')) {
       return annotationDeclaration(span);
+    }
+    if (word('decorator') && peek().kind == TokenKind.identifier) {
+      take();
+      return function(notes, visibility: topVisibility, isDecorator: true);
     }
     if (topLevel && topVisibility.isEmpty && word('config')) {
       return configDeclaration(span);
@@ -1582,7 +1593,8 @@ class Parser {
         memberVisibility = take().lexeme;
       }
       if (word('property')) {
-        properties.add(propertyDeclaration(memberVisibility));
+        properties.add(
+            propertyDeclaration(memberVisibility, annotations: memberNotes));
         continue;
       }
       if (word('operator')) {
@@ -1692,7 +1704,8 @@ class Parser {
         visibility: visibility);
   }
 
-  PropertyDeclaration propertyDeclaration(String visibility) {
+  PropertyDeclaration propertyDeclaration(String visibility,
+      {List<Metadata> annotations = const <Metadata>[]}) {
     final token = take();
     final propertyName = name();
     expect(TokenKind.colon, ':');
@@ -1729,7 +1742,7 @@ class Parser {
     }
     return PropertyDeclaration(propertyName.lexeme, type, getter, getterBody,
         setter, setterBody, extent(token.span),
-        visibility: visibility);
+        visibility: visibility, annotations: annotations);
   }
 
   FunctionDeclaration operatorDeclaration() {
@@ -1892,7 +1905,7 @@ class Parser {
     while (!at(TokenKind.dedent) && !at(TokenKind.eof)) {
       final memberNotes = takeAnnotations();
       if (word('property')) {
-        properties.add(propertyDeclaration(''));
+        properties.add(propertyDeclaration('', annotations: memberNotes));
         continue;
       }
       if (word('operator')) {
@@ -2609,7 +2622,8 @@ class Parser {
       bool readonlyMethod = false,
       String? operatorName,
       SourceSpan? operatorSpan,
-      bool isStatic = false}) {
+      bool isStatic = false,
+      bool isDecorator = false}) {
     final documentation = operatorName == null ? current.documentation : null;
     final token = operatorName == null ? name() : null;
     final nameText = operatorName ?? token!.lexeme;
@@ -2654,7 +2668,8 @@ class Parser {
           readonlyMethod: readonlyMethod,
           isStatic: isStatic,
           typeParameters: typeParameters,
-          documentation: documentation);
+          documentation: documentation,
+          isDecorator: isDecorator);
     }
     return FunctionDeclaration(
         nameText, parameters, returnType, block(), null, extent(span),
@@ -2667,7 +2682,8 @@ class Parser {
         readonlyMethod: readonlyMethod,
         isStatic: isStatic,
         typeParameters: typeParameters,
-        documentation: documentation);
+        documentation: documentation,
+        isDecorator: isDecorator);
   }
 
   List<Parameter> parameterList() {
@@ -2839,7 +2855,8 @@ class Parser {
         memberVisibility = take().lexeme;
       }
       if (word('property')) {
-        properties.add(propertyDeclaration(memberVisibility));
+        properties.add(
+            propertyDeclaration(memberVisibility, annotations: memberNotes));
         continue;
       }
       if (word('operator')) {

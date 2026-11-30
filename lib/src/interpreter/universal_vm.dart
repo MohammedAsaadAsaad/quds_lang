@@ -267,11 +267,16 @@ class QudsUniversalCompiler {
     final savedReg = _nextReg;
     switch (stmt) {
       case FunctionDeclaration():
+        if (stmt.annotations.isNotEmpty) {
+          final k = _addConst(stmt);
+          _emit(QudsUniversalOp.execRuntimeStmt, 0, k, 0, stmt.span);
+        }
+        break;
       case SectionDeclaration():
       case AliasDeclaration():
       case PartDirective():
       case AnnotationDeclaration():
-        // Top-level functions are hoisted before execution; directives are no-ops.
+        // Undecorated top-level functions are hoisted before execution; directives are no-ops.
         break;
 
       case ImportDeclaration():

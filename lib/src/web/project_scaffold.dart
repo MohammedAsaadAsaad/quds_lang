@@ -154,16 +154,15 @@ onGet(req: Object, res: Object):
   writeFile('routes.quds', '''
 use quds:web as web
 
+@web.post("/patients/create_profile")
+@web.requireFields(["name", "hr"])
+@web.withHeader("X-Powered-By", "Quds-Web")
 createProfile(req: Object, res: Object):
-    body = req.require(["name", "hr"])
     res.status(201)
     return map:
         "ok": true
-        "patient": body["name"]
-        "hr": body["hr"]
-
-router = web.router()
-router.post("/patients/create_profile", createProfile)
+        "patient": req.input("name")
+        "hr": req.input("hr")
 ''');
 
   if (mode == QudsWebMode.full) {

@@ -2901,3 +2901,77 @@ context. Continue counts as an entered iteration. Closures capture per-entry
 snapshots; unrelated functions do not inherit dynamic caller context. Collection
 filters see input ordinals. See [LOOP_CONTEXT.md](LOOP_CONTEXT.md) for examples and
 implementation evidence. No lookahead, length query or iterator replay is implied.
+
+## QUDS-116: First-Class Runtime Decorators (`decorator` + `@`) — 2026-11-30
+
+This owner-approved additive rule introduces runtime decorators alongside
+compile-time `annotation` metadata under the unified `@` prefix, with zero
+breaking changes to existing annotations, macros, or variable names.
+
+### Grammar
+
+```ebnf
+decorator-declaration = { visibility }, "decorator", identifier, [ type-params ],
+                        "(", [ param-list ], ")", [ "async" ], [ "->", type ],
+                        ( ":", block | "=", expression ) ;
+
+metadata              = "@", identifier, { ".", identifier }, [ "(", [ arg-list ], ")" ] ;
+```
+
+`decorator` is a contextual keyword recognized only when followed by an
+identifier in declaration position; existing bindings or parameters named
+`decorator` remain valid.
+
+### Static Disambiguation (`annotation` vs `decorator`)
+
+1. Built-in compile-time annotations (`@Json`, `@JsonKey`, `@Reflectable`,
+   `@deprecated`, `@override`, `@macro`, `@consumes`, `@protected`), user
+   `annotation Name:` declarations, and `@macro` classes remain compile-time
+   metadata with unchanged constant-argument validation.
+2. Declarations introduced with `decorator name(...)` and host/module symbols
+   exported as decorators (`quds:decorators`, `quds:web`) are runtime decorators.
+3. Applying `@plainFn` where `plainFn` is neither an annotation, a macro class,
+   nor a runtime decorator is rejected with static error `E210` / runtime error
+   `R210`.
+
+### Evaluation & Composition Order
+
+- Decorator argument expressions (when `(...)` is present) evaluate top-to-bottom,
+  left-to-right, exactly once at declaration time.
+- Bare `@dec` passes the target directly (`dec(target)`); parameterized
+  `@dec(args)` invokes the decorator factory first (`dec(args)(target)`).
+- Stacked decorators wrap **bottom-to-top**: `@outer` above `@inner` evaluates
+  as `outer(inner(target))`.
+- Decorated callables expose `.name` returning the wrapped function's original name.
+
+### Supported Targets (Phase 1 & Phase 2)
+
+- **Functions (top-level & local):** wrapped at declaration time in statement order.
+- **Class methods (instance & static):** static methods wrap at class declaration;
+  instance methods bind `this` and wrap per instance (preserving `this` and
+  per-instance state such as `@dec.memo` or `@dec.throttle`).
+- **Classes:** receive the class object and may return a replacement class or a
+  factory callable (e.g., `@dec.singleton`, `@web.controller("/api/v2")`).
+- **Fields & Properties:** field decorators return either a transform function
+  `(next) => transformed` (e.g., `@dec.clamp(0, 100)`, `@dec.nonEmpty`,
+  `@dec.trimmed`) or a descriptor map `{ "get": ..., "set": ..., "onChange": ... }`
+  (e.g., `@dec.observable(fn)`). Setters run on initial construction and every
+  mutation; `onChange` fires when the effective value changes.
+
+### Standard & Web Modules
+
+- **`quds:decorators`:** `memo`, `cache`, `once`, `retry`, `timed`, `throttle`,
+  `logCall`, `deprecatedCall`, `singleton`, `clamp`, `range`, `nonEmpty`,
+  `trimmed`, `observable`.
+- **`quds:web`:** dual-mode `@web.get`, `@web.post`, `@web.put`, `@web.patch`,
+  `@web.delete`, `@web.any` (plus `@router.get`, etc.), `@web.controller(prefix)`,
+  `@web.auth(role: ..., sessionKey: ..., redirect: ...)`, `@web.requireFields([...])`,
+  and `@web.withHeader(name, value)`.
+
+### Dart Compiler Lowering
+
+- Top-level/local decorated functions lower to `_$raw_<name>` plus a wrapped
+  `late final` / `final` binding.
+- Decorated class fields lower to a private backing field `_$<name>` with getter,
+  setter, and constructor initializer invoking the composed decorators.
+

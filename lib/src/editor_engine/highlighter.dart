@@ -102,6 +102,7 @@ const _declarationKeywords = <String>{
   'readonly',
   'event',
   'annotation',
+  'decorator',
   'config',
   'secret',
 };
@@ -298,13 +299,23 @@ List<QudsHighlightSpan> highlightQudsSource(String source) {
       continue;
     }
 
-    // Annotation `@Name`
+    // Annotation or Runtime Decorator `@Name` / `@mod.decorator`
     if (ch == 64) {
       i++;
       col++;
       while (i < n && isIdentPart(source.codeUnitAt(i))) {
         i++;
         col++;
+      }
+      while (i + 1 < n &&
+          source.codeUnitAt(i) == 46 &&
+          isIdentStart(source.codeUnitAt(i + 1))) {
+        i++;
+        col++;
+        while (i < n && isIdentPart(source.codeUnitAt(i))) {
+          i++;
+          col++;
+        }
       }
       add(start, i, startLine, startCol, QudsTokenCategory.annotation);
       continue;

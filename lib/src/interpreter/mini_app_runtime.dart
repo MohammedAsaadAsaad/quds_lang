@@ -487,6 +487,8 @@ class QudsSuperAppHost {
           allowed.add('quds:physics');
         case 'engine3d':
           allowed.add('quds:engine3d');
+        case 'decorators':
+          allowed.add('quds:decorators');
         default:
           if (perm.startsWith('host:') || perm.startsWith('quds:')) {
             allowed.add(perm);

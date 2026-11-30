@@ -18,6 +18,7 @@ import 'universal_vm.dart';
 import 'dart_stdlib_bridge.dart';
 import 'data_module.dart';
 import 'debugger.dart';
+import 'decorators_module.dart';
 import 'engine3d_module.dart';
 import 'environment.dart';
 import 'evaluator.dart';
@@ -640,6 +641,7 @@ class QudsSession {
           sharedInteractiveRegistry: sharedInteractive,
         );
     _lazyBuiltInFactories['quds:data'] = buildQudsDataModule;
+    _lazyBuiltInFactories['quds:decorators'] = buildQudsDecoratorsModule;
     _lazyBuiltInFactories['quds:assets'] = () => buildQudsAssetsModule(
           getWorkspace: () => _projectWorkspace,
           allowMutation: () => policy.allowMutation,

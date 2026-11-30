@@ -61,6 +61,8 @@ class QudsHostModuleBuilder {
     String? capability,
     String? signature,
     String? documentation,
+    bool isDecorator = false,
+    bool isSync = false,
   }) {
     _exports[name] = QudsNativeFunction(
       '$uri::$name',
@@ -68,16 +70,37 @@ class QudsHostModuleBuilder {
       requiredCapability: capability,
       signature: signature,
       documentation: documentation,
+      isDecorator: isDecorator,
+      isSync: isSync,
     );
     _docs.add(QudsHostSymbolDoc(
       name: name,
-      kind: 'function',
+      kind: isDecorator ? 'decorator' : 'function',
       signature: signature,
       documentation: documentation,
       requiredCapability: capability,
     ));
     return this;
   }
+
+  /// Exposes a host runtime decorator (`@mod.name` / `@mod.name(...)`).
+  QudsHostModuleBuilder decorator(
+    String name,
+    QudsHostCallback callback, {
+    String? capability,
+    String? signature,
+    String? documentation,
+    bool isSync = false,
+  }) =>
+      function(
+        name,
+        callback,
+        capability: capability,
+        signature: signature,
+        documentation: documentation,
+        isDecorator: true,
+        isSync: isSync,
+      );
 
   /// Exposes a constant value (number, string, list, map, or namespace).
   QudsHostModuleBuilder constant(

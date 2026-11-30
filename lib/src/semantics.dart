@@ -589,6 +589,8 @@ class SemanticModel {
   final retryWhenSymbols = <RetryExpression, Symbol>{};
   final annotations = <String>{};
   final annotationShapes = <String, AnnotationDeclaration>{};
+  final decorators = <String>{};
+  final runtimeDecorators = <Node, List<Metadata>>{};
   final reflectable = <ClassDeclaration>{};
   final jsonClasses = <ClassDeclaration>{};
   final jsonSynthesizedMethods = <FunctionDeclaration>{};
@@ -1206,18 +1208,21 @@ class Analyzer {
     for (final statement in topLevel) {
       switch (statement) {
         case ClassDeclaration():
-          _checkMetadata(statement.annotations);
+          _checkMetadata(statement.annotations, owner: statement);
           for (final field in statement.fields) {
-            _checkMetadata(field.annotations);
+            _checkMetadata(field.annotations, owner: field);
+          }
+          for (final prop in statement.properties) {
+            _checkMetadata(prop.annotations, owner: prop);
           }
           for (final method in statement.methods) {
-            _checkMetadata(method.annotations);
+            _checkMetadata(method.annotations, owner: method);
           }
         case FunctionDeclaration():
-          _checkMetadata(statement.annotations);
+          _checkMetadata(statement.annotations, owner: statement);
         case ExtensionDeclaration():
           for (final method in statement.methods) {
-            _checkMetadata(method.annotations);
+            _checkMetadata(method.annotations, owner: method);
           }
         case AnnotationDeclaration():
           for (final parameter in statement.parameters) {
@@ -1446,6 +1451,9 @@ class Analyzer {
 
   void registerFunction(FunctionDeclaration statement, _Scope scope,
       [List<FunctionDeclaration>? functions]) {
+    if (statement.isDecorator) {
+      model.decorators.add(statement.name);
+    }
     _checkBoundCycles(statement.typeParameters, statement);
     final type = statement.returnType ??
         (statement.expressionBody == null
@@ -7514,17 +7522,19 @@ class Analyzer {
     model.annotationShapes[node.name] = node;
   }
 
-  void _checkMetadata(List<Metadata> notes) {
+  void _checkMetadata(List<Metadata> notes, {Node? owner}) {
+    final runtimeDecs = <Metadata>[];
     for (final note in notes) {
-      if (note.name == 'Reflectable' ||
-          note.name == 'macro' ||
-          note.name == 'consumes') {
+      if (!note.isQualified &&
+          (note.name == 'Reflectable' ||
+              note.name == 'macro' ||
+              note.name == 'consumes')) {
         if (note.arguments.isNotEmpty) {
           fail('${note.name} takes no arguments', note);
         }
         continue;
       }
-      if (note.name == 'Json') {
+      if (!note.isQualified && note.name == 'Json') {
         final seen = <String>{};
         for (final arg in note.arguments) {
           final label = arg.name;
@@ -7544,7 +7554,7 @@ class Analyzer {
         }
         continue;
       }
-      if (note.name == 'JsonKey') {
+      if (!note.isQualified && note.name == 'JsonKey') {
         final seen = <String>{};
         for (final arg in note.arguments) {
           final label = arg.name;
@@ -7572,31 +7582,74 @@ class Analyzer {
         }
         continue;
       }
-      final shape = model.annotationShapes[note.name];
-      if (shape == null) continue;
-      final seen = <String>{};
-      for (final argument in note.arguments) {
-        final label = argument.name;
-        if (label == null) {
-          fail('Positional arguments are not allowed on annotations', argument);
-        }
-        if (!seen.add(label)) fail('Duplicate argument: $label', argument);
-        final parameter =
-            shape.parameters.where((item) => item.name == label).firstOrNull;
-        if (parameter == null) fail('Unknown argument: $label', argument);
-        final type = expression(argument.value);
-        if (!compatible(type, parameter.type)) {
-          fail('Argument type $type is incompatible with ${parameter.type}',
-              argument);
-        }
-        _rejectConstantConversion(argument.value);
-        _constants.ensureConstant(argument.value);
+      if (!note.isQualified &&
+          (note.name == 'deprecated' ||
+              note.name == 'override' ||
+              note.name == 'protected')) {
+        continue;
       }
-      for (final parameter in shape.parameters) {
-        if (parameter.defaultValue == null && !seen.contains(parameter.name)) {
-          fail('Missing required argument ${parameter.name}', note);
+      final shape = note.isQualified ? null : model.annotationShapes[note.name];
+      if (shape != null) {
+        final seen = <String>{};
+        for (final argument in note.arguments) {
+          final label = argument.name;
+          if (label == null) {
+            fail('Positional arguments are not allowed on annotations',
+                argument);
+          }
+          if (!seen.add(label)) fail('Duplicate argument: $label', argument);
+          final parameter =
+              shape.parameters.where((item) => item.name == label).firstOrNull;
+          if (parameter == null) fail('Unknown argument: $label', argument);
+          final type = expression(argument.value);
+          if (!compatible(type, parameter.type)) {
+            fail('Argument type $type is incompatible with ${parameter.type}',
+                argument);
+          }
+          _rejectConstantConversion(argument.value);
+          _constants.ensureConstant(argument.value);
+        }
+        for (final parameter in shape.parameters) {
+          if (parameter.defaultValue == null &&
+              !seen.contains(parameter.name)) {
+            fail('Missing required argument ${parameter.name}', note);
+          }
+        }
+        continue;
+      }
+
+      // Check for macro class annotation (`@MyMacro`).
+      if (!note.isQualified) {
+        final macroCls = model.classes[note.name];
+        if (macroCls != null && hasAnnotation(macroCls.annotations, 'macro')) {
+          continue;
         }
       }
+
+      // QUDS-116 Runtime Decorators (`decorator foo(...)` or qualified `@mod.dec(...)`).
+      if (note.isQualified || model.decorators.contains(note.name)) {
+        for (final arg in note.arguments) {
+          expression(arg.value);
+        }
+        runtimeDecs.add(note);
+        continue;
+      }
+
+      // Reject plain non-decorator functions/variables used with `@`.
+      final sym = _scope.lookup(note.name);
+      if (sym != null &&
+          !model.annotations.contains(note.name) &&
+          !model.decorators.contains(note.name)) {
+        error(
+          'E210',
+          "'@${note.name}' is not a runtime decorator. Declare it with "
+              "'decorator ${note.name}(...)' or 'annotation ${note.name}:'.",
+          note,
+        );
+      }
+    }
+    if (owner != null && runtimeDecs.isNotEmpty) {
+      model.runtimeDecorators[owner] = runtimeDecs;
     }
   }
 

@@ -120,6 +120,19 @@ class QudsEvaluator {
   bool _watchersDirty = false;
   final Set<QudsInstance> _initializingInstances = {};
 
+  static const Set<String> _builtInCompileTimeAnnotations = {
+    'Json',
+    'JsonKey',
+    'Reflectable',
+    'deprecated',
+    'override',
+    'macro',
+    'consumes',
+    'protected',
+  };
+  final Set<String> _declaredAnnotations = {};
+  final Set<QudsClass> _activeClassFactories = {};
+
   /// Total AST steps executed in the current run.
   int get stepsExecuted => _steps;
 
@@ -336,11 +349,252 @@ class QudsEvaluator {
     }
   }
 
+  bool _isCompileTimeAnnotation(Metadata note) {
+    if (note.isQualified) return false;
+    return _builtInCompileTimeAnnotations.contains(note.name) ||
+        _declaredAnnotations.contains(note.name);
+  }
+
+  bool _hasRuntimeDecorators(List<Metadata> notes) {
+    for (final note in notes) {
+      if (!_isCompileTimeAnnotation(note)) return true;
+    }
+    return false;
+  }
+
+  bool _isDecoratorCallable(Object? value) =>
+      (value is QudsUserFunction && value.isDecorator) ||
+      (value is QudsNativeFunction && value.isDecorator);
+
+  Future<List<(Object?, SourceSpan)>> _resolveRuntimeDecorators(
+    List<Metadata> notes,
+    QudsEnvironment env,
+  ) async {
+    final resolved = <(Object?, SourceSpan)>[];
+    for (final note in notes) {
+      if (_isCompileTimeAnnotation(note)) continue;
+      final segments = note.segments;
+      Object? target = env.get(segments.first, note.span);
+      for (var i = 1; i < segments.length; i++) {
+        target = await _evalMemberRead(target, segments[i], false, note.span);
+      }
+      if (!_isDecoratorCallable(target)) {
+        throw QudsRuntimeException(
+          '`@${note.name}` is not a runtime decorator. Declare it with '
+          '`decorator ${segments.last}(...)` or `annotation ${segments.last}:`.',
+          note.span,
+          code: 'R210',
+          stackFrames: stackFrames,
+        );
+      }
+      if (note.hasCallParens) {
+        final pos = <Object?>[];
+        final named = <String, Object?>{};
+        for (final arg in note.arguments) {
+          if (arg.name != null) {
+            named[arg.name!] = await _evalExpr(arg.value, env);
+          } else if (arg.value is SpreadElement) {
+            final spread = arg.value as SpreadElement;
+            final seq = await _evalExpr(spread.operand, env);
+            if (seq is Iterable) {
+              pos.addAll(seq);
+            } else if (seq == null && spread.nullAware) {
+              continue;
+            } else {
+              throw QudsRuntimeException(
+                  'Spread argument must be Iterable.', spread.span);
+            }
+          } else {
+            pos.add(await _evalExpr(arg.value, env));
+          }
+        }
+        final produced = await invokeCallable(target, pos, named, note.span);
+        resolved.add((produced, note.span));
+      } else {
+        resolved.add((target, note.span));
+      }
+    }
+    return resolved;
+  }
+
+  Future<Object?> _applyCallableDecorators(
+    List<(Object?, SourceSpan)> wrappers,
+    Object target,
+  ) async {
+    Object? current = target;
+    for (var i = wrappers.length - 1; i >= 0; i--) {
+      final (wrapper, span) = wrappers[i];
+      if (wrapper is! QudsCallable) {
+        throw QudsRuntimeException(
+          'Runtime decorator must produce a callable wrapper, got `${qudsTypeName(wrapper)}`.',
+          span,
+          code: 'R210',
+          stackFrames: stackFrames,
+        );
+      }
+      current = await invokeCallable(wrapper, [current], const {}, span);
+    }
+    return current;
+  }
+
+  QudsFieldHook _toFieldHook(Object? raw, SourceSpan span) {
+    if (raw is QudsFieldHook) return raw;
+    if (raw is QudsCallable) return QudsFieldHook(setter: raw);
+    if (raw is Map) {
+      final getFn = raw['get'];
+      final setFn = raw['set'];
+      final onChangeFn = raw['onChange'];
+      if ((getFn != null && getFn is! QudsCallable) ||
+          (setFn != null && setFn is! QudsCallable) ||
+          (onChangeFn != null && onChangeFn is! QudsCallable)) {
+        throw QudsRuntimeException(
+          'Field decorator descriptor hooks (`get`, `set`, `onChange`) must be callable.',
+          span,
+          code: 'R210',
+          stackFrames: stackFrames,
+        );
+      }
+      return QudsFieldHook(
+        getter: getFn as QudsCallable?,
+        setter: setFn as QudsCallable?,
+        onChange: onChangeFn as QudsCallable?,
+      );
+    }
+    if (raw is QudsNamespace) {
+      final getFn = raw.members['get'];
+      final setFn = raw.members['set'];
+      final onChangeFn = raw.members['onChange'];
+      return QudsFieldHook(
+        getter: getFn is QudsCallable ? getFn : null,
+        setter: setFn is QudsCallable ? setFn : null,
+        onChange: onChangeFn is QudsCallable ? onChangeFn : null,
+      );
+    }
+    throw QudsRuntimeException(
+      'Field decorator must return a transform function or a `{get, set, onChange}` descriptor, '
+      'got `${qudsTypeName(raw)}`.',
+      span,
+      code: 'R210',
+      stackFrames: stackFrames,
+    );
+  }
+
+  int _positionalParamCapacity(QudsCallable fn) {
+    if (fn is QudsUserFunction) {
+      if (fn.parameters.any((p) => p.variadic)) return 99;
+      return fn.parameters.where((p) => !p.isNamed).length;
+    }
+    return 1;
+  }
+
+  Future<Object?> _applyFieldReadHooks(
+    QudsInstance instance,
+    String fieldName,
+    Object? rawValue,
+    SourceSpan span,
+  ) async {
+    final hooks = instance.qudsClass.lookupFieldHooks(fieldName);
+    if (hooks.isEmpty) return rawValue;
+    var current = rawValue;
+    for (var i = hooks.length - 1; i >= 0; i--) {
+      final getter = hooks[i].getter;
+      if (getter != null) {
+        final cap = _positionalParamCapacity(getter);
+        final args = cap >= 2 ? [current, instance] : [current];
+        current = await invokeCallable(getter, args, const {}, span);
+      }
+    }
+    return current;
+  }
+
+  Future<Object?> _applyFieldWriteHooks(
+    QudsInstance instance,
+    String fieldName,
+    Object? oldValue,
+    Object? newValue,
+    SourceSpan span, {
+    bool fireOnChange = true,
+  }) async {
+    final hooks = instance.qudsClass.lookupFieldHooks(fieldName);
+    if (hooks.isEmpty) return newValue;
+    var current = newValue;
+    for (var i = hooks.length - 1; i >= 0; i--) {
+      final setter = hooks[i].setter;
+      if (setter != null) {
+        final List<Object?> args;
+        if (setter is QudsNativeFunction) {
+          args = [current, oldValue, instance];
+        } else {
+          final cap = _positionalParamCapacity(setter);
+          args = cap >= 3
+              ? [current, oldValue, instance]
+              : (cap >= 2 ? [current, oldValue] : [current]);
+        }
+        current = await invokeCallable(setter, args, const {}, span);
+      }
+    }
+    if (fireOnChange && !qudsEquals(oldValue, current)) {
+      for (var i = hooks.length - 1; i >= 0; i--) {
+        final onChange = hooks[i].onChange;
+        if (onChange != null) {
+          final List<Object?> args;
+          if (onChange is QudsNativeFunction) {
+            args = [oldValue, current, instance];
+          } else {
+            final cap = _positionalParamCapacity(onChange);
+            args = cap >= 3
+                ? [oldValue, current, instance]
+                : (cap == 1 ? [current] : [oldValue, current]);
+          }
+          await invokeCallable(onChange, args, const {}, span);
+        }
+      }
+    }
+    return current;
+  }
+
+  Future<QudsCallable> _getOrWrapInstanceMethod(
+    QudsInstance instance,
+    String name,
+    QudsUserFunction rawMethod,
+    SourceSpan span,
+  ) async {
+    final cached = instance.decoratedMethods[name];
+    if (cached != null) return cached;
+    final bound = rawMethod.bind(instance);
+    final decorators = instance.qudsClass.lookupMethodDecorators(name);
+    if (decorators.isEmpty) return bound;
+    Object? current = bound;
+    for (var i = decorators.length - 1; i >= 0; i--) {
+      current = await invokeCallable(decorators[i], [current], const {}, span);
+    }
+    if (current is! QudsCallable) {
+      throw QudsRuntimeException(
+        'Method decorator on `${instance.qudsClass.name}.$name` must return a callable.',
+        span,
+        code: 'R210',
+        stackFrames: stackFrames,
+      );
+    }
+    instance.decoratedMethods[name] = current;
+    return current;
+  }
+
   void _hoistFunctions(List<Statement> statements, QudsEnvironment env) {
+    for (final stmt in statements) {
+      if (stmt is AnnotationDeclaration) {
+        _declaredAnnotations.add(stmt.name);
+      }
+    }
     final seenInBlock = <String, List<FunctionDeclaration>>{};
     final allowCrossRunReplace = env.isGlobal && env.allowTopLevelRebind;
     for (final stmt in statements) {
       if (stmt is FunctionDeclaration) {
+        if (_hasRuntimeDecorators(stmt.annotations)) {
+          // Decorated functions execute in statement order so imports and
+          // decorators defined above them are already in scope.
+          continue;
+        }
         final prior = seenInBlock.putIfAbsent(stmt.name, () => []);
         for (final prev in prior) {
           if (QudsEnvironment.sameParameterShape(
@@ -387,6 +641,7 @@ class QudsEvaluator {
       returnType: decl.returnType ?? '',
       closure: env,
       span: decl.span,
+      isDecorator: decl.isDecorator,
     );
     env.defineFunction(fn, allowReplace: allowReplace);
   }
@@ -410,7 +665,32 @@ class QudsEvaluator {
         return null;
 
       case FunctionDeclaration():
-        if (!alreadyHoisted) {
+        if (_hasRuntimeDecorators(stmt.annotations)) {
+          if (stmt.isAsync && !allowAsync) {
+            throw QudsPolicyViolationException(
+              QudsPolicyViolationKind.featureDisabled,
+              'Async function `${stmt.name}` is disabled by the active execution policy.',
+              stmt.span,
+              stackFrames: stackFrames,
+            );
+          }
+          final rawFn = QudsUserFunction(
+            name: stmt.name,
+            parameters: stmt.parameters,
+            body: stmt.body,
+            expressionBody: stmt.expressionBody,
+            isAsync: stmt.isAsync,
+            generator: stmt.generator,
+            returnType: stmt.returnType ?? '',
+            closure: env,
+            span: stmt.span,
+            isDecorator: stmt.isDecorator,
+          );
+          final wrappers =
+              await _resolveRuntimeDecorators(stmt.annotations, env);
+          final wrapped = await _applyCallableDecorators(wrappers, rawFn);
+          env.define(stmt.name, wrapped);
+        } else if (!alreadyHoisted) {
           _registerFunctionDeclaration(stmt, env);
         }
         return null;
@@ -1299,45 +1579,100 @@ class QudsEvaluator {
     }
 
     if (receiver is QudsInstance) {
-      final prop = receiver.qudsClass.lookupProperty(name);
-      if (prop != null && prop.setter != null && prop.setterBody != null) {
-        final setterEnv =
-            receiver.qudsClass.definingEnv.child(isFunctionBoundary: true)
-              ..define('this', receiver)
-              ..define(prop.setter!, newValue);
-        _exposeInstanceFields(receiver, setterEnv);
-        await executeBlock(prop.setterBody!, setterEnv);
-        _syncInstanceFieldsBack(receiver, setterEnv);
-        await _notifyStateChanged();
-        return;
-      }
-      final fieldDecl = _findFieldDecl(receiver.qudsClass, name);
-      if (fieldDecl != null &&
-          !fieldDecl.mutable &&
-          !_initializingInstances.contains(receiver)) {
-        throw QudsRuntimeException(
-            'Cannot assign to immutable field `${receiver.qudsClass.name}.$name`.',
-            span,
-            code: 'E202');
-      }
-      receiver.fields[name] = newValue;
-      // Keep exposed field slot in sync so `_syncInstanceFieldsBack` does not clobber `this.field = ...`.
-      if (identical(env.resolveSlot('this')?.value, receiver)) {
-        final fieldSlot = env.resolveSlot(name);
-        if (fieldSlot != null) {
-          fieldSlot.value = newValue;
-        }
-      }
-      await _notifyStateChanged();
+      await _assignInstanceField(receiver, name, newValue, env, span);
       return;
     }
     if (receiver is QudsClass) {
-      receiver.staticFields[name] = newValue;
+      var finalValue = newValue;
+      final staticHooks = receiver.fieldHooks[name];
+      if (staticHooks != null && staticHooks.isNotEmpty) {
+        final oldVal = receiver.staticFields[name];
+        for (var i = staticHooks.length - 1; i >= 0; i--) {
+          final setter = staticHooks[i].setter;
+          if (setter != null) {
+            finalValue =
+                await invokeCallable(setter, [finalValue], const {}, span);
+          }
+        }
+        if (!qudsEquals(oldVal, finalValue)) {
+          for (var i = staticHooks.length - 1; i >= 0; i--) {
+            final onChange = staticHooks[i].onChange;
+            if (onChange != null) {
+              await invokeCallable(
+                  onChange, [oldVal, finalValue], const {}, span);
+            }
+          }
+        }
+      }
+      receiver.staticFields[name] = finalValue;
       await _notifyStateChanged();
       return;
     }
     throw QudsRuntimeException(
         'Cannot assign member `$name` on `${qudsTypeName(receiver)}`.', span);
+  }
+
+  Future<void> _assignInstanceField(
+    QudsInstance receiver,
+    String name,
+    Object? newValue,
+    QudsEnvironment env,
+    SourceSpan span,
+  ) async {
+    final prop = receiver.qudsClass.lookupProperty(name);
+    if (prop != null && prop.setter != null && prop.setterBody != null) {
+      var propValue = newValue;
+      final oldVal = receiver.fields[name];
+      if (receiver.qudsClass.hasAnyFieldHooks) {
+        propValue = await _applyFieldWriteHooks(
+          receiver,
+          name,
+          oldVal,
+          propValue,
+          span,
+          fireOnChange: true,
+        );
+      }
+      final setterEnv =
+          receiver.qudsClass.definingEnv.child(isFunctionBoundary: true)
+            ..define('this', receiver)
+            ..define(prop.setter!, propValue);
+      _exposeInstanceFields(receiver, setterEnv);
+      await executeBlock(prop.setterBody!, setterEnv);
+      await _syncInstanceFieldsBackAsync(receiver, setterEnv, span);
+      await _notifyStateChanged();
+      return;
+    }
+    final fieldDecl = _findFieldDecl(receiver.qudsClass, name);
+    if (fieldDecl != null &&
+        !fieldDecl.mutable &&
+        !_initializingInstances.contains(receiver)) {
+      throw QudsRuntimeException(
+          'Cannot assign to immutable field `${receiver.qudsClass.name}.$name`.',
+          span,
+          code: 'E202');
+    }
+    final oldValue = receiver.fields[name];
+    var finalValue = newValue;
+    if (receiver.qudsClass.hasAnyFieldHooks) {
+      finalValue = await _applyFieldWriteHooks(
+        receiver,
+        name,
+        oldValue,
+        newValue,
+        span,
+        fireOnChange: !_initializingInstances.contains(receiver),
+      );
+    }
+    receiver.fields[name] = finalValue;
+    // Keep exposed field slot in sync so `_syncInstanceFieldsBack` does not clobber `this.field = ...`.
+    if (identical(env.resolveSlot('this')?.value, receiver)) {
+      final fieldSlot = env.resolveSlot(name);
+      if (fieldSlot != null) {
+        fieldSlot.value = finalValue;
+      }
+    }
+    await _notifyStateChanged();
   }
 
   Future<void> _execParallelAssignment(
@@ -1524,7 +1859,7 @@ class QudsEvaluator {
 
     final methods = <String, QudsUserFunction>{};
     final operators = <String, List<QudsUserFunction>>{};
-    final staticMethods = <String, QudsUserFunction>{};
+    final staticMethods = <String, QudsCallable>{};
     final staticFields = <String, Object?>{};
     final constructors = <String, ConstructorDeclaration>{};
     final properties = <String, PropertyDeclaration>{};
@@ -1550,15 +1885,40 @@ class QudsEvaluator {
     env.define(decl.name, klass);
 
     for (final field in decl.fields) {
+      List<QudsFieldHook>? hooks;
+      if (_hasRuntimeDecorators(field.annotations)) {
+        final resolved =
+            await _resolveRuntimeDecorators(field.annotations, env);
+        hooks = [
+          for (final (raw, span) in resolved) _toFieldHook(raw, span),
+        ];
+        klass.fieldHooks[field.name] = hooks;
+      }
       if (field.isStatic) {
-        staticFields[field.name] = field.initializer == null
+        var initVal = field.initializer == null
             ? null
             : await _evalExpr(field.initializer!, env);
+        if (hooks != null) {
+          for (var i = hooks.length - 1; i >= 0; i--) {
+            final setter = hooks[i].setter;
+            if (setter != null) {
+              initVal =
+                  await invokeCallable(setter, [initVal], const {}, field.span);
+            }
+          }
+        }
+        staticFields[field.name] = initVal;
       }
     }
 
     for (final prop in decl.properties) {
       properties[prop.name] = prop;
+      if (_hasRuntimeDecorators(prop.annotations)) {
+        final resolved = await _resolveRuntimeDecorators(prop.annotations, env);
+        klass.fieldHooks[prop.name] = [
+          for (final (raw, span) in resolved) _toFieldHook(raw, span),
+        ];
+      }
     }
 
     for (final ctor in decl.constructors) {
@@ -1578,16 +1938,47 @@ class QudsEvaluator {
         span: m.span,
         definingClass: klass,
       );
+      final hasMethodDecs = _hasRuntimeDecorators(m.annotations);
       if (m.conversionKind.isNotEmpty) {
         conversions.add(fn);
         _customConversions.add(fn);
       } else if (m.isStatic) {
-        staticMethods[m.name] = fn;
+        if (hasMethodDecs) {
+          final wrappers = await _resolveRuntimeDecorators(m.annotations, env);
+          final wrapped = await _applyCallableDecorators(wrappers, fn);
+          if (wrapped is! QudsCallable) {
+            throw QudsRuntimeException(
+              'Static method decorator on `${decl.name}.${m.name}` must return a callable.',
+              m.span,
+              code: 'R210',
+              stackFrames: stackFrames,
+            );
+          }
+          staticMethods[m.name] = wrapped;
+        } else {
+          staticMethods[m.name] = fn;
+        }
       } else if (m.isOperator) {
         operators.putIfAbsent(m.name, () => []).add(fn);
         methods[m.name] ??= fn;
       } else {
         methods[m.name] = fn;
+        if (hasMethodDecs) {
+          final resolved = await _resolveRuntimeDecorators(m.annotations, env);
+          final wrappers = <QudsCallable>[];
+          for (final (raw, span) in resolved) {
+            if (raw is! QudsCallable) {
+              throw QudsRuntimeException(
+                'Method decorator on `${decl.name}.${m.name}` must produce a callable wrapper.',
+                span,
+                code: 'R210',
+                stackFrames: stackFrames,
+              );
+            }
+            wrappers.add(raw);
+          }
+          klass.methodDecorators[m.name] = wrappers;
+        }
       }
     }
 
@@ -1622,6 +2013,20 @@ class QudsEvaluator {
         );
         env.define(c.name, caseClass);
         staticFields[c.name] = caseClass;
+      }
+    }
+
+    if (_hasRuntimeDecorators(decl.annotations)) {
+      final wrappers = await _resolveRuntimeDecorators(decl.annotations, env);
+      final decorated = await _applyCallableDecorators(wrappers, klass);
+      if (!identical(decorated, klass)) {
+        if (decorated is QudsClass) {
+          env.define(decl.name, decorated);
+        } else if (decorated is QudsCallable) {
+          klass.classFactory = decorated;
+        } else {
+          env.define(decl.name, decorated);
+        }
       }
     }
   }
@@ -2775,6 +3180,16 @@ class QudsEvaluator {
     }
 
     if (callee is QudsClass) {
+      if (callee.classFactory != null &&
+          !_activeClassFactories.contains(callee)) {
+        _activeClassFactories.add(callee);
+        try {
+          return await invokeCallable(
+              callee.classFactory!, positional, named, span);
+        } finally {
+          _activeClassFactories.remove(callee);
+        }
+      }
       return _instantiateClass(callee, positional, named, span);
     }
 
@@ -2873,7 +3288,11 @@ class QudsEvaluator {
           QudsSuperProxy(fn.receiver!, fn.receiver!.qudsClass.superclass!),
         );
       }
-      _exposeInstanceFields(fn.receiver!, callEnv);
+      if (fn.receiver!.qudsClass.hasAnyMethodDecorators) {
+        await _exposeInstanceFieldsAsync(fn.receiver!, callEnv, span);
+      } else {
+        _exposeInstanceFields(fn.receiver!, callEnv);
+      }
     }
 
     await _bindParameters(fn.parameters, positional, named, callEnv, span);
@@ -2924,7 +3343,11 @@ class QudsEvaluator {
       _callDepth--;
       // Sync back any field assignments made directly to bare field names.
       if (fn.receiver != null) {
-        _syncInstanceFieldsBack(fn.receiver!, callEnv);
+        if (fn.receiver!.qudsClass.hasAnyFieldHooks) {
+          await _syncInstanceFieldsBackAsync(fn.receiver!, callEnv, span);
+        } else {
+          _syncInstanceFieldsBack(fn.receiver!, callEnv);
+        }
       }
     }
   }
@@ -3114,6 +3537,22 @@ class QudsEvaluator {
       }
     }
 
+    // Apply field decorator setter transforms to initial field values.
+    if (klass.hasAnyFieldHooks) {
+      for (final fieldName in instance.fields.keys.toList()) {
+        if (klass.lookupFieldHooks(fieldName).isNotEmpty) {
+          instance.fields[fieldName] = await _applyFieldWriteHooks(
+            instance,
+            fieldName,
+            null,
+            instance.fields[fieldName],
+            span,
+            fireOnChange: false,
+          );
+        }
+      }
+    }
+
     // Check class `require` invariants.
     if (klass.declaration.requirements.isNotEmpty) {
       final reqEnv = klass.definingEnv.child()..define('this', instance);
@@ -3193,11 +3632,77 @@ class QudsEvaluator {
     }
   }
 
+  Future<void> _exposeInstanceFieldsAsync(
+    QudsInstance instance,
+    QudsEnvironment env,
+    SourceSpan span, {
+    bool allowImmutableWrite = false,
+  }) async {
+    for (final entry in instance.fields.entries) {
+      if (!env.containsLocal(entry.key)) {
+        final decl = _findFieldDecl(instance.qudsClass, entry.key);
+        env.define(
+          entry.key,
+          entry.value,
+          mutable: allowImmutableWrite || (decl?.mutable ?? true),
+        );
+      }
+    }
+    QudsClass? cursor = instance.qudsClass;
+    while (cursor != null) {
+      for (final m in cursor.methods.entries) {
+        if (!env.containsLocal(m.key)) {
+          final bound =
+              await _getOrWrapInstanceMethod(instance, m.key, m.value, span);
+          env.define(m.key, bound);
+        }
+      }
+      for (final mix in cursor.mixins.reversed) {
+        for (final m in mix.methods.entries) {
+          if (!env.containsLocal(m.key)) {
+            final bound =
+                await _getOrWrapInstanceMethod(instance, m.key, m.value, span);
+            env.define(m.key, bound);
+          }
+        }
+      }
+      cursor = cursor.superclass;
+    }
+  }
+
   void _syncInstanceFieldsBack(QudsInstance instance, QudsEnvironment env) {
     for (final key in instance.fields.keys.toList()) {
       final slot = env.localSlots[key];
       if (slot != null) {
         instance.fields[key] = slot.value;
+      }
+    }
+  }
+
+  Future<void> _syncInstanceFieldsBackAsync(
+    QudsInstance instance,
+    QudsEnvironment env,
+    SourceSpan span,
+  ) async {
+    for (final key in instance.fields.keys.toList()) {
+      final slot = env.localSlots[key];
+      if (slot != null) {
+        final prev = instance.fields[key];
+        if (!qudsEquals(prev, slot.value) &&
+            instance.qudsClass.lookupFieldHooks(key).isNotEmpty) {
+          final updated = await _applyFieldWriteHooks(
+            instance,
+            key,
+            prev,
+            slot.value,
+            span,
+            fireOnChange: !_initializingInstances.contains(instance),
+          );
+          instance.fields[key] = updated;
+          slot.value = updated;
+        } else {
+          instance.fields[key] = slot.value;
+        }
       }
     }
   }
@@ -3304,6 +3809,10 @@ class QudsEvaluator {
           code: 'R301');
     }
 
+    if (receiver is QudsCallable && name == 'name') {
+      return receiver.name;
+    }
+
     if (receiver is QudsNamespace) {
       return receiver.getMember(name, span);
     }
@@ -3381,7 +3890,17 @@ class QudsEvaluator {
       }
       if (receiver.enumCases.containsKey(name)) return receiver.enumCases[name];
       if (receiver.staticFields.containsKey(name)) {
-        return receiver.staticFields[name];
+        var val = receiver.staticFields[name];
+        final staticHooks = receiver.fieldHooks[name];
+        if (staticHooks != null && staticHooks.isNotEmpty) {
+          for (var i = staticHooks.length - 1; i >= 0; i--) {
+            final getter = staticHooks[i].getter;
+            if (getter != null) {
+              val = await invokeCallable(getter, [val], const {}, span);
+            }
+          }
+        }
+        return val;
       }
       if (receiver.staticMethods.containsKey(name)) {
         return receiver.staticMethods[name];
@@ -3391,7 +3910,13 @@ class QudsEvaluator {
     }
 
     if (receiver is QudsInstance) {
-      if (receiver.fields.containsKey(name)) return receiver.fields[name];
+      if (receiver.fields.containsKey(name)) {
+        final raw = receiver.fields[name];
+        if (receiver.qudsClass.hasAnyFieldHooks) {
+          return _applyFieldReadHooks(receiver, name, raw, span);
+        }
+        return raw;
+      }
 
       // Lazy field evaluation on first access (uncomputed lazy fields are absent from `fields`)
       final fieldDecl = _findFieldDecl(receiver.qudsClass, name);
@@ -3413,7 +3938,11 @@ class QudsEvaluator {
           receiver.fields[name] = val;
           receiver.markLazyComputed(name);
         }
-        return receiver.fields[name];
+        final raw = receiver.fields[name];
+        if (receiver.qudsClass.hasAnyFieldHooks) {
+          return _applyFieldReadHooks(receiver, name, raw, span);
+        }
+        return raw;
       }
 
       final prop = receiver.qudsClass.lookupProperty(name);
@@ -3422,19 +3951,30 @@ class QudsEvaluator {
             .child(isFunctionBoundary: true)
           ..define('this', receiver);
         _exposeInstanceFields(receiver, propEnv);
-        if (prop.getter != null) return _evalExpr(prop.getter!, propEnv);
-        if (prop.getterBody != null) {
+        Object? propVal;
+        if (prop.getter != null) {
+          propVal = await _evalExpr(prop.getter!, propEnv);
+        } else if (prop.getterBody != null) {
           try {
-            return await executeBlock(prop.getterBody!, propEnv,
+            propVal = await executeBlock(prop.getterBody!, propEnv,
                 returnLastExpression: true);
           } on ReturnSignal catch (ret) {
-            return ret.value;
+            propVal = ret.value;
           }
         }
+        if (receiver.qudsClass.hasAnyFieldHooks) {
+          return _applyFieldReadHooks(receiver, name, propVal, span);
+        }
+        return propVal;
       }
 
       final method = receiver.qudsClass.lookupMethod(name);
-      if (method != null) return method.bind(receiver);
+      if (method != null) {
+        if (receiver.qudsClass.hasAnyMethodDecorators) {
+          return _getOrWrapInstanceMethod(receiver, name, method, span);
+        }
+        return method.bind(receiver);
+      }
 
       if (name == 'copyWith' && receiver.qudsClass.isValueClass) {
         return QudsNativeFunction(
@@ -4710,12 +5250,17 @@ class QudsEvaluator {
   }) {
     switch (stmt) {
       case FunctionDeclaration():
+        if (_hasRuntimeDecorators(stmt.annotations)) {
+          return _execStatement(stmt, env, alreadyHoisted: alreadyHoisted);
+        }
         if (!alreadyHoisted) _registerFunctionDeclaration(stmt, env);
+        return null;
+      case AnnotationDeclaration():
+        _declaredAnnotations.add(stmt.name);
         return null;
       case SectionDeclaration():
       case AliasDeclaration():
       case PartDirective():
-      case AnnotationDeclaration():
         return null;
       case ExpressionStatement(:final expression):
         return _evalExprFast(expression, env);
@@ -5914,7 +6459,14 @@ class QudsEvaluator {
       throw QudsRuntimeException('Cannot access `.$name` on `null`.', span,
           code: 'R301');
     }
+    if (receiver is QudsCallable && name == 'name') {
+      return receiver.name;
+    }
     if (receiver is QudsInstance) {
+      if (receiver.qudsClass.hasAnyFieldHooks ||
+          receiver.qudsClass.hasAnyMethodDecorators) {
+        return _evalMemberRead(receiver, name, nullAware, span);
+      }
       if (receiver.fields.containsKey(name)) return receiver.fields[name];
       final prop = receiver.qudsClass.lookupProperty(name);
       if (prop == null && _findFieldDecl(receiver.qudsClass, name) == null) {
@@ -6319,7 +6871,10 @@ class QudsEvaluator {
     }
     if (callee is QudsUserFunction &&
         !callee.isAsync &&
-        callee.generator.isEmpty) {
+        callee.generator.isEmpty &&
+        (callee.receiver == null ||
+            (!callee.receiver!.qudsClass.hasAnyFieldHooks &&
+                !callee.receiver!.qudsClass.hasAnyMethodDecorators))) {
       return _invokeUserFunctionFast(callee, positional, named, span);
     }
     if (callee is QudsOverloadSet) {
@@ -6329,6 +6884,8 @@ class QudsEvaluator {
       }
     }
     if (callee is QudsClass &&
+        callee.classFactory == null &&
+        !callee.hasAnyFieldHooks &&
         callee.constructors[''] == null &&
         callee.declaration.requirements.isEmpty) {
       return _instantiateClassFast(callee, positional, named, span);
@@ -6763,40 +7320,32 @@ class QudsEvaluator {
       }
     }
     if (receiver is QudsInstance) {
-      final prop = receiver.qudsClass.lookupProperty(name);
-      if (prop != null && prop.setter != null && prop.setterBody != null) {
-        final setterEnv =
-            receiver.qudsClass.definingEnv.child(isFunctionBoundary: true)
-              ..define('this', receiver)
-              ..define(prop.setter!, newValue);
-        _exposeInstanceFields(receiver, setterEnv);
-        await executeBlock(prop.setterBody!, setterEnv);
-        _syncInstanceFieldsBack(receiver, setterEnv);
-        await _notifyStateChanged();
-        return;
-      }
-      final fieldDecl = _findFieldDecl(receiver.qudsClass, name);
-      if (fieldDecl != null &&
-          !fieldDecl.mutable &&
-          !_initializingInstances.contains(receiver)) {
-        throw QudsRuntimeException(
-          'Cannot assign to immutable field `${receiver.qudsClass.name}.$name`.',
-          span,
-          code: 'E202',
-        );
-      }
-      receiver.fields[name] = newValue;
-      if (identical(env.resolveSlot('this')?.value, receiver)) {
-        final fieldSlot = env.resolveSlot(name);
-        if (fieldSlot != null) {
-          fieldSlot.value = newValue;
-        }
-      }
-      await _notifyStateChanged();
+      await _assignInstanceField(receiver, name, newValue, env, span);
       return;
     }
     if (receiver is QudsClass) {
-      receiver.staticFields[name] = newValue;
+      var finalValue = newValue;
+      final staticHooks = receiver.fieldHooks[name];
+      if (staticHooks != null && staticHooks.isNotEmpty) {
+        final oldVal = receiver.staticFields[name];
+        for (var i = staticHooks.length - 1; i >= 0; i--) {
+          final setter = staticHooks[i].setter;
+          if (setter != null) {
+            finalValue =
+                await invokeCallable(setter, [finalValue], const {}, span);
+          }
+        }
+        if (!qudsEquals(oldVal, finalValue)) {
+          for (var i = staticHooks.length - 1; i >= 0; i--) {
+            final onChange = staticHooks[i].onChange;
+            if (onChange != null) {
+              await invokeCallable(
+                  onChange, [oldVal, finalValue], const {}, span);
+            }
+          }
+        }
+      }
+      receiver.staticFields[name] = finalValue;
       await _notifyStateChanged();
       return;
     }

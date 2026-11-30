@@ -39,7 +39,8 @@ class FunctionDeclaration extends Statement {
       this.conversionKind = '',
       this.conversionOwner = '',
       this.typeParameters = const [],
-      this.documentation});
+      this.documentation,
+      this.isDecorator = false});
 
   /// The name of this node.
   final String name;
@@ -88,18 +89,34 @@ class FunctionDeclaration extends Statement {
 
   /// `#` or `///` lines immediately above this declaration.
   final String? documentation;
+
+  /// True when declared with `decorator name(...):` (QUDS-116 runtime decorator).
+  final bool isDecorator;
 }
 
-/// AST node representing a metadata.
+/// AST node representing a compile-time metadata annotation or runtime decorator (`@Name` / `@a.b(...)`).
 class Metadata extends Node {
   /// Creates a [Metadata] AST node.
-  const Metadata(this.name, this.arguments, super.span);
+  const Metadata(this.name, this.arguments, super.span,
+      {this.path = const <String>[], this.hasCallParens = false});
 
-  /// The name of this node.
+  /// Full dotted name (e.g. `Json`, `timer`, or `web.get`).
   final String name;
+
+  /// Qualified identifier segments (e.g. `['web', 'get']`).
+  final List<String> path;
+
+  /// Whether explicit call parentheses `(...)` were written after the target.
+  final bool hasCallParens;
 
   /// The arguments of this node.
   final List<Argument> arguments;
+
+  /// Always returns the non-empty list of qualified path segments.
+  List<String> get segments => path.isEmpty ? [name] : path;
+
+  /// Whether this metadata/decorator uses a dotted module/member path (`@web.get`).
+  bool get isQualified => segments.length > 1;
 }
 
 /// Returns whether has annotation matches the given metadata list.
@@ -593,7 +610,7 @@ class PropertyDeclaration extends Node {
   /// Creates a [PropertyDeclaration] AST node.
   const PropertyDeclaration(this.name, this.type, this.getter, this.getterBody,
       this.setter, this.setterBody, super.span,
-      {this.visibility = ''});
+      {this.visibility = '', this.annotations = const <Metadata>[]});
 
   /// The name of this node.
   final String name;
@@ -615,6 +632,9 @@ class PropertyDeclaration extends Node {
 
   /// The visibility of this node.
   final String visibility;
+
+  /// Metadata / runtime decorators attached to this property.
+  final List<Metadata> annotations;
 }
 
 /// AST node representing a super constructor call.

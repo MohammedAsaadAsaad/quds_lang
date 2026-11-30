@@ -24,6 +24,7 @@ export 'src/interpreter/assets_module.dart'
     show buildQudsAssetsModule, encodeQudsBmp24;
 export 'src/interpreter/audio_module.dart' show buildQudsAudioModule;
 export 'src/interpreter/data_module.dart' show buildQudsDataModule;
+export 'src/interpreter/decorators_module.dart' show buildQudsDecoratorsModule;
 export 'src/interpreter/engine3d_module.dart' show buildQudsEngine3DModule;
 export 'src/interpreter/physics_module.dart'
     show
@@ -147,6 +148,7 @@ export 'src/interpreter/values.dart'
         QudsCallable,
         QudsClass,
         QudsErrorEvent,
+        QudsFieldHook,
         QudsFuture,
         QudsHostCallback,
         QudsInstance,

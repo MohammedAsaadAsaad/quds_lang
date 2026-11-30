@@ -321,6 +321,7 @@ class QudsUserFunction extends QudsCallable {
     this.returnType = '',
     this.receiver,
     this.definingClass,
+    this.isDecorator = false,
   });
 
   @override
@@ -335,6 +336,7 @@ class QudsUserFunction extends QudsCallable {
   final String returnType;
   final QudsInstance? receiver;
   final QudsClass? definingClass;
+  final bool isDecorator;
 
   QudsUserFunction bind(QudsInstance instance) => QudsUserFunction(
         name: name,
@@ -348,6 +350,7 @@ class QudsUserFunction extends QudsCallable {
         returnType: returnType,
         receiver: instance,
         definingClass: definingClass,
+        isDecorator: isDecorator,
       );
 
   @override
@@ -395,6 +398,7 @@ class QudsNativeFunction extends QudsCallable {
     this.signature,
     this.documentation,
     this.isSync = false,
+    this.isDecorator = false,
   });
 
   @override
@@ -404,9 +408,28 @@ class QudsNativeFunction extends QudsCallable {
   final String? signature;
   final String? documentation;
   final bool isSync;
+  final bool isDecorator;
 
   @override
   String toString() => '<native fn $name>';
+}
+
+/// Runtime accessor hook produced by a field/property decorator (QUDS-116).
+class QudsFieldHook {
+  const QudsFieldHook({
+    this.getter,
+    this.setter,
+    this.onChange,
+  });
+
+  /// Optional getter wrapper: `(currentVal) -> transformedVal`.
+  final QudsCallable? getter;
+
+  /// Optional setter/validator transform: `(nextVal, [currentVal]) -> finalVal`.
+  final QudsCallable? setter;
+
+  /// Optional change observer: `(oldVal, newVal, [instance]) -> void`.
+  final QudsCallable? onChange;
 }
 
 /// A namespace exposing symbols from an imported module or host object.
@@ -464,7 +487,11 @@ class QudsClass extends QudsCallable {
     this.properties = const {},
     this.enumCases = const {},
     this.conversions = const [],
-  });
+    Map<String, List<QudsCallable>>? methodDecorators,
+    Map<String, List<QudsFieldHook>>? fieldHooks,
+    this.classFactory,
+  })  : methodDecorators = methodDecorators ?? <String, List<QudsCallable>>{},
+        fieldHooks = fieldHooks ?? <String, List<QudsFieldHook>>{};
 
   @override
   final String name;
@@ -475,12 +502,15 @@ class QudsClass extends QudsCallable {
   final List<QudsClass> mixins;
   final Map<String, QudsUserFunction> methods;
   final Map<String, List<QudsUserFunction>> operators;
-  final Map<String, QudsUserFunction> staticMethods;
+  final Map<String, QudsCallable> staticMethods;
   final Map<String, Object?> staticFields;
   final Map<String, ConstructorDeclaration> constructors;
   final Map<String, PropertyDeclaration> properties;
   final Map<String, QudsInstance> enumCases;
   final List<QudsUserFunction> conversions;
+  final Map<String, List<QudsCallable>> methodDecorators;
+  final Map<String, List<QudsFieldHook>> fieldHooks;
+  QudsCallable? classFactory;
   QudsInstance? singletonInstance;
 
   bool get isValueClass => kind == 'value';
@@ -509,6 +539,39 @@ class QudsClass extends QudsCallable {
     }
     return superclass?.lookupMethod(methodName);
   }
+
+  List<QudsCallable> lookupMethodDecorators(String methodName) {
+    final own = methodDecorators[methodName];
+    if (own != null && own.isNotEmpty) return own;
+    for (var i = mixins.length - 1; i >= 0; i--) {
+      final m = mixins[i].lookupMethodDecorators(methodName);
+      if (m.isNotEmpty) return m;
+    }
+    return superclass?.lookupMethodDecorators(methodName) ?? const [];
+  }
+
+  List<QudsFieldHook> lookupFieldHooks(String fieldName) {
+    final out = <QudsFieldHook>[];
+    if (superclass != null) {
+      out.addAll(superclass!.lookupFieldHooks(fieldName));
+    }
+    for (final mx in mixins) {
+      out.addAll(mx.lookupFieldHooks(fieldName));
+    }
+    final own = fieldHooks[fieldName];
+    if (own != null) out.addAll(own);
+    return out;
+  }
+
+  bool get hasAnyFieldHooks =>
+      fieldHooks.isNotEmpty ||
+      (superclass?.hasAnyFieldHooks ?? false) ||
+      mixins.any((m) => m.hasAnyFieldHooks);
+
+  bool get hasAnyMethodDecorators =>
+      methodDecorators.isNotEmpty ||
+      (superclass?.hasAnyMethodDecorators ?? false) ||
+      mixins.any((m) => m.hasAnyMethodDecorators);
 
   /// Collects all operator overloads for [op] across this class, mixins, and superclass.
   List<QudsUserFunction> lookupOperators(String op) {
@@ -549,6 +612,7 @@ class QudsInstance {
   final String? enumCaseName;
   final int? enumIndex;
   final Map<String, bool> _lazyComputed = {};
+  final Map<String, QudsCallable> decoratedMethods = {};
 
   bool isLazyComputed(String name) => _lazyComputed[name] ?? false;
   void markLazyComputed(String name) => _lazyComputed[name] = true;

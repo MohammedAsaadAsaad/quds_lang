@@ -567,5 +567,39 @@ spin()
       expect(limRes.error, isA<QudsPolicyViolationException>());
       await limited.dispose();
     });
+
+    test(
+        'Tier-1 Bytecode VM preserves non-empty int and double list bindings via ilMove/flMove',
+        () async {
+      const src = '''
+swapInts() -> List:
+  var d = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7]
+  tmp = d[15]
+  d[15] = d[0]
+  d[0] = tmp
+  return d
+
+sumDoubles() -> double:
+  var w = [1.5, 2.5, 3.5, 4.5]
+  w[0] = w[0] + w[3]
+  return w[0] + w[1] + w[2]
+
+resInts = swapInts()
+resSum = sumDoubles()
+print(resInts[0])
+print(resInts[15])
+print(resSum)
+''';
+      final vmSess = QudsSession();
+      final astSess = QudsSession();
+      final vmRes = await vmSess.run(src, preferBytecode: true);
+      final astRes = await astSess.run(src, preferBytecode: false);
+      expect(vmRes.succeeded, isTrue, reason: '${vmRes.error}');
+      expect(astRes.succeeded, isTrue, reason: '${astRes.error}');
+      expect(vmRes.printedLines, equals(astRes.printedLines));
+      expect(vmRes.printedLines, ['7', '0', '12.0']);
+      await vmSess.dispose();
+      await astSess.dispose();
+    });
   });
 }

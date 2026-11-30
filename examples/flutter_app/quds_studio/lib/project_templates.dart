@@ -11,9 +11,11 @@ import 'ai_agent_lab.dart';
 import 'projects_charts_studio.dart';
 import 'projects_engineering.dart';
 import 'projects_games_apps.dart';
+import 'projects_games_arcade_puzzles.dart';
 import 'projects_medical.dart';
 import 'projects_platform_pillars.dart';
 import 'projects_standalone_apps.dart';
+import 'projects_web_sites.dart';
 import 'projects_web_studio.dart';
 
 class StudioProjectTemplate {
@@ -798,6 +800,7 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
     builder: buildQudsShopPosProject,
   ),
   ...webStudioProjectTemplates,
+  ...extraWebSiteProjectTemplates,
   StudioProjectTemplate(
     id: 'heavy_vm_lab',
     nameAr: 'مختبر الأداء والملفات المترجمة',
@@ -825,6 +828,7 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
   ...chartsStudioProjectTemplates,
   ...standaloneMultiScreenAppTemplates,
   ...interactiveGamesAndAppsTemplates,
+  ...arcadeAndPuzzleGameTemplates,
   ...engineeringProjectTemplates,
   StudioProjectTemplate(
     id: 'sales_analytics_hub',

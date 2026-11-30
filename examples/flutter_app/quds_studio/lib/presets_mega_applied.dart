@@ -24,19 +24,9 @@ List<StudioPreset> _buildEarthClimatePresets() {
   // A. 15 Atmospheric, Wind, Solar & Climate Physics Curves
   const climateCurves = <(String, String, String, String, String, String, double)>[
     ('atm_pressure', 'تغيّر الضغط الجوي مع الارتفاع (0–30 كم)', 'Barometric Pressure vs Altitude', '101.325 * math.exp(-x / 8.5) * k', 'الارتفاع (كم)', 'الضغط (kPa)', 1.0),
-    ('atm_density', 'كثافة الهواء في طبقات الغلاف الجوي', 'Atmospheric Air Density Profile', '1.225 * math.exp(-x / 8.4) * k', 'الارتفاع (كم)', 'الكثافة (kg/m³)', 1.0),
-    ('wind_betz', 'طاقة توربين الرياح وحدّ بيتز (Betz Limit)', 'Wind Turbine Power Curve (v³)', '0.593 * 0.5 * 1.225 * k * x * x * x / 1000.0', 'سرعة الرياح (م/ث)', 'القدرة (kW)', 1.0),
-    ('solar_lat_0', 'الإشعاع الشمسي اليومي عند خط الاستواء', 'Solar Irradiance: Equator (0°)', '1000.0 * k * math.sin(3.14159 * x / 24.0).abs()', 'الساعة', 'W/m²', 1.0),
     ('solar_lat_30', 'الإشعاع الشمسي الصيفي (خط عرض 30°)', 'Solar Irradiance: 30°N Summer', '940.0 * k * math.sin(3.14159 * x / 24.0).abs()', 'الساعة', 'W/m²', 1.0),
-    ('solar_lat_60', 'الإشعاع الشمسي القطبي (خط عرض 60°)', 'Solar Irradiance: 60°N', '620.0 * k * math.sin(3.14159 * x / 24.0).abs()', 'الساعة', 'W/m²', 1.0),
-    ('tide_spring', 'المدّ والجزر الربيعي Spring Tide (توافق الشمس والقمر)', 'Spring Tide Harmonic Curve', '(1.8 * math.cos(0.505 * x) + 0.85 * math.cos(0.523 * x)) * k', 'الساعة', 'الارتفاع (م)', 1.0),
     ('tide_neap', 'المدّ والجزر المحاقي Neap Tide', 'Neap Tide Harmonic Curve', '(1.4 * math.cos(0.505 * x) - 0.65 * math.cos(0.523 * x)) * k', 'الساعة', 'الارتفاع (م)', 1.0),
-    ('seismic_pwave', 'تخميد موجة الزلزال الأولية P-Wave', 'Seismic P-Wave Attenuation', 'math.exp(-0.14 * x) * math.sin(3.2 * x) * k', 'الزمن (ث)', 'المطال', 1.0),
-    ('seismic_swave', 'موجة الزلزال الثانوية القصّية S-Wave', 'Seismic S-Wave Shear Pulse', 'math.exp(-0.09 * x) * math.sin(1.9 * x + 0.6) * k', 'الزمن (ث)', 'المطال', 1.0),
     ('co2_keeling', 'منحنى كيلينغ لتراكم CO₂ مع التذبذب الموسمي', 'Keeling Curve CO2 + Seasonal Cycle', '(315.0 + 3.8 * x + 4.5 * math.sin(2.0 * x)) * k', 'العقد', 'ppm CO₂', 1.0),
-    ('geothermal_depth', 'التدرج الحراري الأرضي مع العمق (Geothermal)', 'Geothermal Temperature Gradient', '(15.0 + 25.0 * x) * k', 'العمق (كم)', 'الحرارة (°C)', 1.0),
-    ('ocean_thermo', 'الميل الحراري للمحيط Thermocline', 'Ocean Thermocline Depth Profile', '(4.0 + 22.0 * math.exp(-x / 5.5)) * k', 'العمق (×100م)', 'الحرارة (°C)', 1.0),
-    ('river_hydro', 'هيدروغراف فيضان النهر بعد عاصفة مطرية', 'River Flood Storm Hydrograph', '(12.0 + 42.0 * x * math.exp(-x / 4.2)) * k', 'الساعة', 'التصريف (m³/s)', 1.0),
     ('aqi_decay', 'تشتّت ملوثات الهواء PM2.5 بفعل الرياح', 'Air Quality PM2.5 Wind Dispersion', '(18.0 + 165.0 * math.exp(-0.18 * x)) * k', 'الساعة', 'µg/m³', 1.0),
   ];
 
@@ -72,24 +62,6 @@ c.render()
   // B. 20 Earthquake Richter Energy & Triangulation Models
   const quakes = <(String, String, String, double, double)>[
     ('mag_40', 'زلزال خفيف (ريختر 4.0) وزمن وصول P/S', 'Earthquake M4.0 P/S Travel', 4.0, 40.0),
-    ('mag_45', 'زلزال محسوس (ريختر 4.5) وحساب البؤرة', 'Earthquake M4.5 Epicenter', 4.5, 65.0),
-    ('mag_50', 'زلزال متوسط (ريختر 5.0) وطاقة التحرر', 'Earthquake M5.0 Energy', 5.0, 90.0),
-    ('mag_55', 'زلزال فوق المتوسط (ريختر 5.5)', 'Earthquake M5.5 Analysis', 5.5, 115.0),
-    ('mag_60', 'زلزال قوي (ريختر 6.0) ومقارنة الطاقة', 'Earthquake M6.0 Strong', 6.0, 140.0),
-    ('mag_65', 'زلزال شديد (ريختر 6.5) والمدى الزلزالي', 'Earthquake M6.5 Severe', 6.5, 165.0),
-    ('mag_70', 'زلزال كبير (ريختر 7.0) وموجات السطح', 'Earthquake M7.0 Major', 7.0, 190.0),
-    ('mag_75', 'زلزال مدمر (ريختر 7.5) وتحذير التسونامي', 'Earthquake M7.5 Tsunami Watch', 7.5, 220.0),
-    ('mag_80', 'زلزال عظيم (ريختر 8.0) عبر القشرة الأرضية', 'Earthquake M8.0 Great', 8.0, 260.0),
-    ('tsunami_1km', 'سرعة موجة التسونامي في عمق 1 كم', 'Tsunami Velocity (Depth 1km)', 1000.0, 100.0),
-    ('tsunami_4km', 'سرعة موجة التسونامي في المحيط (عمق 4 كم)', 'Tsunami Velocity (Depth 4km)', 4000.0, 200.0),
-    ('volcano_plume', 'انتشار عمود الرماد البركاني في الستراتوسفير', 'Volcanic Ash Plume Altitude', 18.0, 120.0),
-    ('glacier_albedo', 'تأثير البياض Albedo على ذوبان الجليد القطبي', 'Polar Ice Albedo Feedback', 0.82, 85.0),
-    ('heat_index', 'مؤشر الحرارة والرطوبة النسبية Heat Index', 'Heat Index & Humidity Curve', 36.0, 75.0),
-    ('dew_point', 'حساب نقطة الندى والتكاثف الجوي', 'Dew Point Condensation Curve', 28.0, 60.0),
-    ('uv_index', 'مؤشر الأشعة فوق البنفسجية UV خلال النهار', 'Solar UV Index Daily Curve', 10.5, 95.0),
-    ('soil_moisture', 'استنزاف رطوبة التربة وجدولة الري الذكي', 'Smart Irrigation Soil Moisture', 65.0, 50.0),
-    ('evap_penman', 'التبخر النتحي للمحاصيل الزراعية', 'Crop Evapotranspiration Rate', 6.4, 70.0),
-    ('carbon_forest', 'امتصاص الكربون في الغابات عبر 30 عاماً', 'Forest Carbon Sequestration', 14.0, 130.0),
     ('desal_energy', 'طاقة تحلية مياه البحر بالتناضح العكسي RO', 'Seawater Desalination Energy', 3.4, 80.0),
   ];
 
@@ -137,24 +109,8 @@ c.render()
   // C. 20 Renewable Energy, Hydrology & Environmental Footprint Bars
   const ecoBars = <(String, String, String, List<String>, List<double>)>[
     ('energy_mix_2030', 'مزيج الطاقة المتجددة المستهدف 2030 (%)', '2030 Renewable Energy Mix', ['شمسية', 'رياح', 'مائية', 'نووية', 'غاز'], [38.0, 27.0, 14.0, 9.0, 12.0]),
-    ('water_sector', 'استهلاك المياه حسب القطاعات (%)', 'Global Water Usage by Sector', ['الزراعة', 'الصناعة', 'المنزلي', 'الفاقد'], [69.0, 19.0, 10.0, 2.0]),
-    ('co2_transport', 'انبعاثات CO₂ حسب وسيلة النقل (غ/كم)', 'CO2 per km by Transport', ['طائرة', 'سيارة', 'حافلة', 'قطار', 'دراجة'], [255.0, 171.0, 89.0, 35.0, 0.0]),
-    ('solar_cities', 'ساعات السطوع الشمسي السنوية بالمدن (×100)', 'Annual Sunshine Hours', ['أسوان', 'الرياض', 'القدس', 'القاهرة', 'لندن'], [38.6, 33.4, 33.1, 34.5, 16.3]),
-    ('battery_chem', 'كثافة الطاقة في بطاريات التخزين (Wh/kg)', 'Energy Storage Density', ['رصاص', 'صوديوم', 'LFP', 'NMC', 'حالة صلبة'], [40.0, 150.0, 180.0, 260.0, 420.0]),
-    ('ocean_layers', 'نسبة مساحة المحيطات العالمية (%)', 'World Oceans Share (%)', ['الهادئ', 'الأطلسي', 'الهندي', 'الجنوبي', 'الشمالي'], [46.0, 23.0, 20.0, 6.0, 5.0]),
     ('atm_gases', 'تكوين الغلاف الجوي للأرض (%)', 'Earth Atmosphere Composition', ['نيتروجين', 'أكسجين', 'أرغون', 'أخرى'], [78.1, 20.9, 0.93, 0.07]),
-    ('recycle_energy', 'توفير الطاقة بإعادة التدوير (%)', 'Recycling Energy Savings %', ['ألمنيوم', 'بلاستيك', 'ورق', 'فولاذ', 'زجاج'], [95.0, 80.0, 65.0, 60.0, 30.0]),
-    ('soil_ph_crops', 'الرقم الهيدروجيني المثالي للتربة حسب المحصول', 'Optimal Soil pH by Crop', ['الزيتون', 'القمح', 'البطاطا', 'الحمضيات', 'النخيل'], [7.2, 6.5, 5.6, 6.3, 7.6]),
-    ('rainfall_med', 'الهطول المطري الموسمي في حوض المتوسط (مم)', 'Mediterranean Monthly Rain', ['ت2', 'ك1', 'ك2', 'شباط', 'آذار'], [68.0, 118.0, 142.0, 124.0, 82.0]),
-    ('wind_beaufort', 'مقياس بوفورت لسرعة الرياح (كم/س)', 'Beaufort Wind Scale (km/h)', ['نسيم', 'معتدل', 'قوي', 'عاصفة', 'إعصار'], [15.0, 32.0, 55.0, 88.0, 125.0]),
-    ('crust_elements', 'العناصر الأكثر وفرة في القشرة الأرضية (%)', 'Earth Crust Elements %', ['أكسجين', 'سيليكون', 'ألمنيوم', 'حديد', 'كالسيوم'], [46.6, 27.7, 8.1, 5.0, 3.6]),
-    ('river_lengths', 'أطول أنهار العالم (×100 كم)', 'Longest Rivers (×100 km)', ['النيل', 'الأمازون', 'يانغتسي', 'المسيسيبي', 'الفرات'], [66.5, 64.0, 63.0, 62.7, 28.0]),
     ('mountain_peaks', 'أعلى القمم الجبلية (×100 م)', 'Highest Peaks (×100 m)', ['إيفرست', 'K2', 'كليمنجارو', 'توبقال', 'جبل الشيخ'], [88.5, 86.1, 58.9, 41.7, 28.1]),
-    ('ev_charging', 'زمن شحن السيارة الكهربائية (دقيقة)', 'EV Charge Time by Power', ['3.7kW', '7.4kW', '22kW', '50kW', '150kW'], [720.0, 360.0, 120.0, 55.0, 22.0]),
-    ('green_building', 'توفير استهلاك الطاقة في المباني الخضراء (%)', 'Green Building Savings %', ['العزل', 'LED', 'تكييف ذكي', 'شمسية', 'تظليل'], [32.0, 18.0, 24.0, 35.0, 14.0]),
-    ('water_foot', 'البصمة المائية للغذاء (لتر/كغ ×100)', 'Food Water Footprint', ['خضار', 'حبوب', 'دواجن', 'أجبان', 'لحم بقر'], [3.2, 16.4, 43.2, 50.6, 154.0]),
-    ('solar_eff', 'كفاءة تقنيات الخلايا الشمسية (%)', 'Solar Cell Efficiency %', ['رقيقة', 'متعددة', 'أحادية', 'PERC', 'بيروفسكايت'], [13.0, 17.5, 22.4, 24.5, 31.0]),
-    ('urban_heat', 'ظاهرة الجزيرة الحرارية الحضرية (°C)', 'Urban Heat Island Effect', ['ريف', 'ضاحية', 'حديقة', 'وسط مدينة', 'صناعي'], [26.0, 28.5, 27.2, 31.8, 33.4]),
     ('aquifer_recharge', 'تغذية الخزان الجوفي السنوية (مليون م³)', 'Aquifer Annual Recharge', ['سنة جافة', 'دون المعدل', 'متوسطة', 'ماطرة', 'فيضان'], [18.0, 34.0, 56.0, 88.0, 124.0]),
   ];
 
@@ -199,19 +155,7 @@ List<StudioPreset> _buildMusicVisualsPresets() {
   // A. 15 Arabic Maqamat & World Musical Scales (Frequencies in Hz)
   const scales = <(String, String, String, List<double>)>[
     ('maqam_rast', 'مقام الراست العربي (ربع التون — الترددات Hz)', 'Arabic Maqam Rast Scale', [0, 200, 350, 500, 700, 900, 1050, 1200]),
-    ('maqam_bayati', 'مقام البياتي الأصيل (الترددات Hz)', 'Arabic Maqam Bayati Scale', [0, 150, 300, 500, 700, 800, 1000, 1200]),
-    ('maqam_hijaz', 'مقام الحجاز الشرقي (قفزة 1.5 تون)', 'Arabic Maqam Hijaz Scale', [0, 100, 400, 500, 700, 800, 1000, 1200]),
-    ('maqam_nahawand', 'مقام النهاوند العاطفي', 'Arabic Maqam Nahawand Scale', [0, 200, 300, 500, 700, 800, 1100, 1200]),
-    ('maqam_kurd', 'مقام الكرد الحديث', 'Arabic Maqam Kurd Scale', [0, 100, 300, 500, 700, 800, 1000, 1200]),
-    ('maqam_saba', 'مقام الصبا الحزين', 'Arabic Maqam Saba Scale', [0, 150, 300, 400, 700, 800, 1000, 1200]),
-    ('maqam_ajam', 'مقام العجم (السلم الكبير)', 'Arabic Maqam Ajam (Major)', [0, 200, 400, 500, 700, 900, 1100, 1200]),
     ('maqam_sikah', 'مقام السيكاه الشرقي', 'Arabic Maqam Sikah Scale', [0, 150, 350, 550, 700, 850, 1050, 1200]),
-    ('maqam_hijazkar', 'مقام الحجاز كار', 'Arabic Maqam Hijazkar Scale', [0, 100, 400, 500, 700, 800, 1100, 1200]),
-    ('maqam_nawaathar', 'مقام النوى أثر', 'Arabic Maqam Nawa Athar', [0, 200, 300, 600, 700, 800, 1100, 1200]),
-    ('scale_pentatonic', 'السلم الخماسي Pentatonic العالمي', 'Pentatonic Musical Scale', [0, 200, 400, 700, 900, 1200, 1400, 1600]),
-    ('scale_blues', 'سلم البلوز Blues Scale', 'Blues Hexatonic Scale', [0, 300, 500, 600, 700, 1000, 1200, 1500]),
-    ('scale_dorian', 'المقام الدوريان Dorian Mode', 'Dorian Modal Scale', [0, 200, 300, 500, 700, 900, 1000, 1200]),
-    ('scale_lydian', 'المقام الليديان Lydian Mode', 'Lydian Modal Scale', [0, 200, 400, 600, 700, 900, 1100, 1200]),
     ('scale_wholetone', 'سلم الأبعاد الكاملة Whole-Tone', 'Whole-Tone Symmetric Scale', [0, 200, 400, 600, 800, 1000, 1200, 1400]),
   ];
 
@@ -247,24 +191,6 @@ c.render()
   // B. 20 Lissajous Harmonic Figures (Animated viz.scene)
   const liss = <(String, String, double, double, double)>[
     ('1_2', 'ليساجو التوافقي 1:2 (الأوكتاف)', 1.0, 2.0, 1.57),
-    ('2_3', 'ليساجو التوافقي 2:3 (الخامسة التامة)', 2.0, 3.0, 0.78),
-    ('3_4', 'ليساجو التوافقي 3:4 (الرابعة التامة)', 3.0, 4.0, 1.10),
-    ('3_5', 'ليساجو التوافقي 3:5 (السادسة الكبرى)', 3.0, 5.0, 0.52),
-    ('4_5', 'ليساجو التوافقي 4:5 (الثالثة الكبرى)', 4.0, 5.0, 0.90),
-    ('5_6', 'ليساجو التوافقي 5:6 (الثالثة الصغرى)', 5.0, 6.0, 1.25),
-    ('5_7', 'ليساجو التوافقي 5:7 (نسبة وتريّة)', 5.0, 7.0, 0.40),
-    ('3_7', 'ليساجو التوافقي 3:7 المتشابك', 3.0, 7.0, 0.65),
-    ('4_7', 'ليساجو التوافقي 4:7 المزدوج', 4.0, 7.0, 1.05),
-    ('5_8', 'ليساجو التوافقي 5:8 الذهبي', 5.0, 8.0, 0.80),
-    ('2_5', 'ليساجو 2:5 الفراشي', 2.0, 5.0, 1.20),
-    ('3_8', 'ليساجو 3:8 النجمي', 3.0, 8.0, 0.45),
-    ('5_9', 'ليساجو 5:9 المعقّد', 5.0, 9.0, 0.70),
-    ('7_8', 'ليساجو 7:8 الموجي', 7.0, 8.0, 1.35),
-    ('1_3', 'ليساجو 1:3 التوافقي الثالث', 1.0, 3.0, 0.95),
-    ('1_4', 'ليساجو 1:4 المزدوج', 1.0, 4.0, 1.15),
-    ('2_7', 'ليساجو 2:7 الحلزوني', 2.0, 7.0, 0.60),
-    ('4_9', 'ليساجو 4:9 التماثلي', 4.0, 9.0, 0.85),
-    ('6_7', 'ليساجو 6:7 المتقارب', 6.0, 7.0, 1.40),
     ('7_9', 'ليساجو 7:9 الفائق', 7.0, 9.0, 0.55),
   ];
 
@@ -306,24 +232,7 @@ s.render()
   // C. 20 Generative Art, Phyllotaxis, Euclidean Rhythms & Spirographs
   const genArt = <(String, String, String, int, double)>[
     ('phyllo_sunflower', 'لولب دوار الشمس بالزاوية الذهبية 137.5°', 'Golden Angle Sunflower Phyllotaxis', 120, 137.508),
-    ('phyllo_pinecone', 'توزيع حراشف الصنوبر اللولبي', 'Pinecone Phyllotaxis Spiral', 100, 137.3),
-    ('phyllo_cactus', 'ترتيب أشواك الصبار الحلزوني', 'Cactus Spiral Phyllotaxis', 90, 138.2),
-    ('phyllo_daisy', 'قلب زهرة الأقحوان بالزاوية الذهبية', 'Daisy Floret Spiral', 140, 137.508),
-    ('phyllo_136', 'تحوّل النمط عند زاوية 136.5°', 'Divergence Angle 136.5° Pattern', 110, 136.5),
-    ('phyllo_139', 'تحوّل النمط عند زاوية 139.0°', 'Divergence Angle 139.0° Pattern', 110, 139.0),
-    ('phyllo_99', 'الزاوية اللوكاسية 99.5° (Lucas Spiral)', 'Lucas Angle 99.5° Spiral', 110, 99.5),
-    ('phyllo_151', 'النمط التوليدي عند 151.1°', 'Generative Spiral 151.1°', 110, 151.1),
-    ('euclid_3_8', 'إيقاع إقليدي E(3,8) — الإيقاع الكوبي Tresillo', 'Euclidean Rhythm E(3,8) Tresillo', 8, 3.0),
-    ('euclid_5_8', 'إيقاع إقليدي E(5,8) — الإيقاع الكوبي Cinquillo', 'Euclidean Rhythm E(5,8) Cinquillo', 8, 5.0),
     ('euclid_5_12', 'إيقاع إقليدي E(5,12) — المقسوم/الأفريقي', 'Euclidean Rhythm E(5,12)', 12, 5.0),
-    ('euclid_7_12', 'إيقاع إقليدي E(7,12) — إيقاع السماعي المركّب', 'Euclidean Rhythm E(7,12)', 12, 7.0),
-    ('euclid_5_16', 'إيقاع إقليدي E(5,16) — البوسا نوفا', 'Euclidean Rhythm E(5,16) Bossa', 16, 5.0),
-    ('euclid_7_16', 'إيقاع إقليدي E(7,16) — السامبا', 'Euclidean Rhythm E(7,16) Samba', 16, 7.0),
-    ('euclid_9_16', 'إيقاع إقليدي E(9,16) — إيقاع شرقي معقد', 'Euclidean Rhythm E(9,16)', 16, 9.0),
-    ('circle_fifths', 'دائرة الخامسات الموسيقية Circle of Fifths', 'Circle of Fifths Geometry', 12, 7.0),
-    ('rose_k5', 'وردة بولار التوليدية (5 بتلات)', 'Generative Polar Rose k=5', 100, 5.0),
-    ('rose_k7', 'وردة بولار التوليدية (7 بتلات)', 'Generative Polar Rose k=7', 100, 7.0),
-    ('rose_k9', 'وردة بولار التوليدية (9 بتلات)', 'Generative Polar Rose k=9', 120, 9.0),
     ('guilloche_wave', 'نقش الأوراق النقدية Guilloché التوليدي', 'Banknote Guilloche Pattern', 120, 11.0),
   ];
 
@@ -402,22 +311,6 @@ List<StudioPreset> _buildRoboticsControlPresets() {
   // A. 18 PID Controller Scenarios
   const pidCases = <(String, String, String, double, double, double)>[
     ('drone_alt', 'تحكم PID في ارتفاع الطائرة المسيّرة (Drone)', 'PID: Quadcopter Altitude Hold', 1.8, 0.35, 0.55),
-    ('cruise_car', 'مثبت سرعة السيارة الذكي Cruise Control', 'PID: Automotive Cruise Control', 1.2, 0.40, 0.20),
-    ('oven_temp', 'التحكم الحراري في فرن صناعي دقيق', 'PID: Industrial Thermal Oven', 0.9, 0.25, 0.30),
-    ('robot_joint', 'توجيه مفصل الذراع الروبوتية بدقة 0.1°', 'PID: Robotic Arm Joint Servo', 2.4, 0.30, 0.70),
-    ('segway_bal', 'توازن الروبوت ذي العجلتين Self-Balancing', 'PID: Two-Wheel Balancer', 2.8, 0.20, 0.85),
-    ('line_follow', 'روبوت تتبّع الخط الأسود Line Follower', 'PID: Autonomous Line Follower', 1.6, 0.15, 0.45),
-    ('tank_level', 'ضبط مستوى السائل في خزان كيميائي', 'PID: Chemical Tank Level', 1.1, 0.30, 0.25),
-    ('gimbal_cam', 'تثبيت كاميرا الدرون (Gimbal Stabilization)', 'PID: Camera Gimbal Lock', 2.2, 0.25, 0.65),
-    ('hvac_room', 'تحكم تكييف ذكي بمبنى موفّر للطاقة', 'PID: Smart HVAC Climate', 0.8, 0.20, 0.15),
-    ('underdamped', 'استجابة PID ناقصة التخميد (تجاوز Overshoot)', 'PID: Underdamped Overshoot', 3.4, 0.60, 0.15),
-    ('overdamped', 'استجابة PID زائدة التخميد (بطيئة ومستقرة)', 'PID: Overdamped Smooth', 0.55, 0.08, 0.60),
-    ('critical_damp', 'استجابة PID حرجة التخميد (أسرع استقرار بلا تجاوز)', 'PID: Critically Damped Ideal', 1.7, 0.28, 0.62),
-    ('p_only_offset', 'تحكم P فقط وظاهرة الخطأ الدائم Steady-State Error', 'P-Only Controller Offset', 1.5, 0.0, 0.0),
-    ('pi_controller', 'تحكم PI لإزالة الخطأ الدائم في المحركات', 'PI Motor Speed Controller', 1.4, 0.45, 0.0),
-    ('pd_fast', 'تحكم PD السريع للتثبيت الميكانيكي', 'PD Fast Mechanical Damping', 2.1, 0.0, 0.65),
-    ('rocket_tv', 'توجيه دفع الصاروخ العمودي عند الهبوط', 'PID: Rocket Vertical Landing', 2.6, 0.22, 0.80),
-    ('solar_track', 'متتبّع الألواح الشمسية ثنائي المحور', 'PID: Solar Dual-Axis Tracker', 1.3, 0.25, 0.40),
     ('insulin_pump', 'مضخة الأنسولين المغلقة للتحكم بالسكر', 'PID: Closed-Loop Insulin Pump', 0.85, 0.18, 0.35),
   ];
 
@@ -469,21 +362,6 @@ c.render()
   // B. 17 Robotic Arm Kinematics, Odometry & Path Planning (viz.scene)
   const armCases = <(String, String, String, double, double, double, double)>[
     ('ik_pick_place', 'ذراع روبوتية 2-DOF: التقاط ووضع الأجزاء', '2-DOF Arm: Pick & Place IK', 2.2, 1.8, 2.6, 1.6),
-    ('ik_welding', 'ذراع لحام صناعية في مصنع سيارات', 'Industrial Welding Arm IK', 2.4, 1.7, 2.2, 2.1),
-    ('ik_surgical', 'ذراع جراحية دقيقة بحركة ميكرومترية', 'Surgical Precision Arm IK', 2.0, 1.6, 1.8, 1.9),
-    ('ik_3d_printer', 'رأس طابعة ثلاثية الأبعاد بنمط SCARA', 'SCARA 3D Printer Arm', 2.1, 2.0, 2.5, 1.2),
-    ('ik_warehouse', 'ذراع فرز الطرود في المستودعات الذكية', 'Warehouse Sorting Arm IK', 2.3, 1.9, -1.8, 2.2),
-    ('ik_agri_harvest', 'ذراع قطف الثمار الزراعية الذكية', 'Agri-Bot Fruit Harvester IK', 2.2, 1.7, -2.2, 1.6),
-    ('ik_space_canadarm', 'الذراع الفضائية لمحطة الفضاء ISS', 'ISS Canadarm Space Reach', 2.5, 2.0, 2.8, 2.0),
-    ('ik_lab_pipette', 'ذراع مختبر لتحضير العينات الطبية', 'Lab Pipetting Robot Arm', 1.9, 1.6, 1.5, 1.8),
-    ('ik_reach_edge', 'حدود مساحة العمل القصوى Workspace Singularity', 'Workspace Boundary Singularity', 2.1, 1.8, 3.6, 1.1),
-    ('ik_elbow_up', 'مقارنة وضعية المرفق للأعلى وللأسفل', 'Elbow-Up vs Elbow-Down IK', 2.2, 1.8, 2.0, 1.8),
-    ('ik_pcb_solder', 'ذراع لحام الدوائر الإلكترونية PCB', 'PCB Soldering Robot Arm', 2.0, 1.7, -1.5, 2.0),
-    ('ik_paint_spray', 'ذراع طلاء السيارات بمسار متوازن', 'Spray Painting Robot Arm', 2.3, 1.8, 1.9, 2.4),
-    ('ik_chess_bot', 'ذراع روبوت الشطرنج فوق الرقعة', 'Chess-Playing Robot Arm', 2.1, 1.7, -2.0, 1.4),
-    ('ik_coffee_barista', 'ذراع باريستا آلية لتحضير القهوة', 'Robotic Barista Arm IK', 1.9, 1.8, 2.1, 1.5),
-    ('ik_underwater_rov', 'ذراع غواصة ROV لصيانة الكابلات البحرية', 'Subsea ROV Manipulator', 2.4, 1.8, -2.4, -1.2),
-    ('ik_mine_disposal', 'ذراع روبوت تفكيك الألغام الآمن', 'EOD Safe Manipulator Arm', 2.3, 1.9, 2.7, -0.8),
     ('ik_solar_clean', 'ذراع تنظيف الألواح الشمسية الآلية', 'Solar Panel Cleaning Arm', 2.2, 1.6, 1.6, 2.2),
   ];
 
@@ -543,24 +421,6 @@ s.render()
   // C. 20 Kalman Filters, Motion Profiles & Obstacle Avoidance
   const kfCases = <(String, String, String, double, double)>[
     ('kalman_gps', 'مرشّح كالمان 1D لتتبع موقع GPS', '1D Kalman Filter: GPS Tracking', 0.05, 1.4),
-    ('kalman_radar', 'مرشّح كالمان لتقدير مسافة الرادار', 'Kalman Filter: Radar Range', 0.08, 1.8),
-    ('kalman_drone_z', 'مرشّح كالمان لدمج البارومتر والدرون', 'Kalman Filter: Drone Altitude', 0.03, 1.1),
-    ('kalman_battery', 'مرشّح كالمان لتقدير شحن البطارية SoC', 'Kalman Filter: Battery SoC', 0.02, 0.9),
-    ('kalman_lane', 'مرشّح كالمان لتثبيت مسار السيارة الذاتية', 'Kalman Filter: Self-Driving Lane', 0.06, 1.3),
-    ('kalman_temp', 'مرشّح كالمان لحساس حرارة صناعي مشوّش', 'Kalman Filter: Noisy Thermocouple', 0.04, 1.6),
-    ('kalman_sonar', 'مرشّح كالمان لحساس المسافة فوق الصوتي', 'Kalman Filter: Ultrasonic Sonar', 0.07, 1.5),
-    ('kalman_fast_q', 'مرشّح كالمان بضوضاء عملية عالية Q', 'Kalman Filter: High Process Noise Q', 0.35, 1.2),
-    ('kalman_low_r', 'مرشّح كالمان بحساس عالي الدقة (R منخفض)', 'Kalman Filter: High-Precision Sensor', 0.05, 0.3),
-    ('kalman_high_r', 'مرشّح كالمان بحساس ضعيف الدقة (R مرتفع)', 'Kalman Filter: Heavy Sensor Noise R', 0.03, 3.2),
-    ('motion_trap', 'ملف السرعة شبه المنحرف للمحركات الخطوية', 'Trapezoidal Motion Velocity Profile', 0.10, 0.8),
-    ('motion_scurve', 'ملف التسارع الناعم S-Curve (منع الاهتزاز)', 'S-Curve Jerk-Limited Profile', 0.06, 0.6),
-    ('diff_circle', 'أودوميتري روبوت تفاضلي في مسار دائري', 'Diff-Drive Circular Odometry', 0.04, 0.9),
-    ('diff_fig8', 'تتبّع مسار رقم 8 لروبوت مستقل', 'Autonomous Figure-8 Path Tracker', 0.05, 1.0),
-    ('potential_field', 'الحقل الكامن لتفادي العوائق للروبوتات', 'Potential Field Obstacle Avoidance', 0.08, 1.2),
-    ('pure_pursuit', 'خوارزمية Pure Pursuit لتوجيه المركبات', 'Pure Pursuit Steering Control', 0.05, 1.1),
-    ('dead_reckon', 'انجراف الملاحة التقديرية Dead Reckoning', 'Dead Reckoning Drift Correction', 0.09, 1.5),
-    ('slam_landmark', 'تقليل عدم اليقين عند رصد معلم SLAM', 'SLAM Landmark Covariance Drop', 0.04, 1.3),
-    ('torque_limit', 'تحديد العزم الأقصى لحماية المحرك المؤازر', 'Servo Torque Saturation Guard', 0.05, 0.9),
     ('anti_windup', 'منع تشبّع التكامل Anti-Windup في المتحكمات', 'Integrator Anti-Windup Protection', 0.06, 1.0),
   ];
 
@@ -622,19 +482,8 @@ List<StudioPreset> _buildNetworkingWebPresets() {
   // A. 15 TCP Congestion Control, Queueing & Rate-Limiting Curves
   const netCurves = <(String, String, String, double, double)>[
     ('tcp_aimd', 'التحكم بالازدحام TCP AIMD (Slow Start & Loss)', 'TCP AIMD Congestion Window', 16.0, 28.0),
-    ('tcp_reno', 'خوارزمية TCP Reno والاسترداد السريع', 'TCP Reno Fast Recovery', 20.0, 32.0),
-    ('tcp_cubic', 'خوارزمية TCP CUBIC في الخوادم الحديثة', 'TCP CUBIC High-BDP Window', 24.0, 36.0),
-    ('mm1_queue', 'نظرية الطوابير M/M/1: انفجار التأخير عند 90%', 'M/M/1 Queue Latency Explosion', 0.85, 10.0),
-    ('token_bucket_api', 'دلو الرموز Token Bucket لحماية API (HTTP 429)', 'API Token Bucket Rate Limiter', 15.0, 25.0),
     ('leaky_bucket', 'دلو التسريب Leaky Bucket لتنعيم الذروة', 'Leaky Bucket Traffic Shaper', 12.0, 22.0),
-    ('exp_backoff', 'إعادة المحاولة الأسّية Exponential Backoff مع Jitter', 'Exponential Backoff + Jitter', 10.0, 20.0),
-    ('circuit_breaker', 'قاطع الدائرة Circuit Breaker للخدمات المصغّرة', 'Microservice Circuit Breaker', 14.0, 26.0),
-    ('cache_zipf', 'نسبة إصابة الكاش LRU مع توزيع Zipf', 'LRU Cache Hit Ratio (Zipf)', 18.0, 30.0),
     ('cdn_edge', 'خفض زمن الاستجابة باستخدام شبكة CDN الطرفية', 'CDN Edge Latency Reduction', 16.0, 24.0),
-    ('bdp_pipe', 'حاصل النطاق والتأخير Bandwidth-Delay Product', 'Bandwidth-Delay Product Sizing', 22.0, 34.0),
-    ('http2_mux', 'تعدد الإرسال HTTP/2 مقابل HTTP/1.1 المتسلسل', 'HTTP/2 Multiplexing Speedup', 18.0, 28.0),
-    ('gzip_ratio', 'توفير النطاق الترددي بضغط Gzip في قدس ويب', 'Gzip Bandwidth Savings Curve', 14.0, 26.0),
-    ('ws_heartbeat', 'استقرار اتصالات WebSocket وSSE تحت الحمل', 'SSE & WebSocket Keep-Alive', 20.0, 30.0),
     ('quds_503_guard', 'حارس التزامن والذاكرة 503 في Quds Web Server', 'Quds Web 503 Backpressure Guard', 16.0, 28.0),
   ];
 
@@ -700,24 +549,7 @@ c.render()
   // B. 20 Consistent Hashing Rings & Distributed Quorums (viz.scene)
   const distCases = <(String, String, String, int, int)>[
     ('ring_3_nodes', 'حلقة التجزئة المتسقة Consistent Hashing (3 عقد)', 'Consistent Hashing Ring (3 Nodes)', 3, 24),
-    ('ring_5_nodes', 'حلقة التجزئة المتسقة Consistent Hashing (5 عقد)', 'Consistent Hashing Ring (5 Nodes)', 5, 30),
-    ('ring_8_nodes', 'حلقة التجزئة المتسقة Consistent Hashing (8 عقد)', 'Consistent Hashing Ring (8 Nodes)', 8, 36),
-    ('ring_12_nodes', 'حلقة التجزئة المتسقة (12 عقدة + توزيع الحمل)', 'Consistent Hashing Ring (12 Nodes)', 12, 42),
-    ('raft_3_quorum', 'إجماع Raft على 3 عقد (يتحمل سقوط عقدة واحدة)', 'Raft Quorum: 3-Node Cluster', 3, 2),
-    ('raft_5_quorum', 'إجماع Raft على 5 عقد (يتحمل سقوط عقدتين)', 'Raft Quorum: 5-Node Cluster', 5, 3),
-    ('raft_7_quorum', 'إجماع Raft على 7 عقد (يتحمل سقوط 3 عقد)', 'Raft Quorum: 7-Node Cluster', 7, 4),
-    ('raft_9_quorum', 'إجماع Raft عالي الاعتمادية (9 عقد)', 'Raft Quorum: 9-Node Cluster', 9, 5),
-    ('lb_round_robin', 'موازن الأحمال Round-Robin على 6 خوادم', 'Load Balancer: 6-Node Round-Robin', 6, 30),
-    ('lb_weighted', 'موازن الأحمال الموزون Weighted LB', 'Weighted Load Balancer Topology', 5, 25),
     ('mesh_star', 'طوبولوجيا الشبكة النجمية Star Topology', 'Star Network Topology', 8, 16),
-    ('mesh_full', 'الشبكة المتشابكة الكاملة Full Mesh (6 عقد)', 'Full Mesh Topology (6 Nodes)', 6, 15),
-    ('cdn_pops', 'توزيع نقاط حضور CDN حول العالم (10 PoPs)', 'Global 10-PoP CDN Mesh', 10, 20),
-    ('sharding_4', 'تقسيم قواعد البيانات Sharding (4 شظايا)', 'Database Sharding (4 Shards)', 4, 24),
-    ('sharding_8', 'تقسيم قواعد البيانات Sharding (8 شظايا)', 'Database Sharding (8 Shards)', 8, 32),
-    ('quds_cluster_4', 'عنقود Quds Web Isolate Workers (4 أنوية)', 'Quds Web 4-Worker Cluster', 4, 20),
-    ('quds_cluster_8', 'عنقود Quds Web Isolate Workers (8 أنوية)', 'Quds Web 8-Worker Cluster', 8, 32),
-    ('quds_ipc_hub', 'بنية قنوات IPC المعزولة في quds web panel', 'Quds Web Panel IPC Hub Topology', 5, 10),
-    ('gossip_proto', 'انتشار رسائل بروتوكول Gossip بين 10 عقد', 'Gossip Protocol Propagation', 10, 25),
     ('bft_7_nodes', 'تحمّل الأعطال البيزنطية BFT (3f+1 = 7 عقد)', 'Byzantine Fault Tolerance (7 Nodes)', 7, 5),
   ];
 
@@ -763,24 +595,6 @@ s.render()
   // C. 20 IPv4 CIDR Subnets & Web Architecture Calculators
   const subnets = <(String, String, int)>[
     ('cidr_30', 'شبكة نقطية IPv4 /30 (مضيفان للربط بين راوترين)', 30),
-    ('cidr_29', 'شبكة مكتب صغير IPv4 /29 (6 مضيفين)', 29),
-    ('cidr_28', 'شبكة خوادم DMZ فرعية IPv4 /28 (14 مضيفاً)', 28),
-    ('cidr_27', 'شبكة قسم عمل IPv4 /27 (30 مضيفاً)', 27),
-    ('cidr_26', 'شبكة طابق شركة IPv4 /26 (62 مضيفاً)', 26),
-    ('cidr_25', 'نصف شبكة Class C — IPv4 /25 (126 مضيفاً)', 25),
-    ('cidr_24', 'الشبكة المنزلية القياسية IPv4 /24 (254 مضيفاً)', 24),
-    ('cidr_23', 'شبكة حرم جامعي متوسطة IPv4 /23 (510 مضيفين)', 23),
-    ('cidr_22', 'شبكة مؤسسة IPv4 /22 (1022 مضيفاً)', 22),
-    ('cidr_21', 'شبكة سحابية VPC فرعية IPv4 /21 (2046 مضيفاً)', 21),
-    ('cidr_20', 'شبكة مركز بيانات IPv4 /20 (4094 مضيفاً)', 20),
-    ('cidr_19', 'شبكة إقليمية IPv4 /19 (8190 مضيفاً)', 19),
-    ('cidr_18', 'شبكة مزوّد خدمة صغير IPv4 /18 (16382 مضيفاً)', 18),
-    ('cidr_17', 'نصف شبكة Class B — IPv4 /17 (32766 مضيفاً)', 17),
-    ('cidr_16', 'شبكة Class B الكاملة IPv4 /16 (65534 مضيفاً)', 16),
-    ('cidr_12', 'نطاق خاص 172.16.0.0/12 (RFC 1918)', 12),
-    ('cidr_10', 'نطاق CGNAT 100.64.0.0/10 (Tailscale/ISP)', 10),
-    ('cidr_8', 'نطاق خاص 10.0.0.0/8 (16.7 مليون مضيف)', 8),
-    ('cidr_24_split4', 'تقسيم شبكة /24 إلى 4 شبكات فرعية /26', 26),
     ('cidr_24_split8', 'تقسيم شبكة /24 إلى 8 شبكات فرعية /27', 27),
   ];
 

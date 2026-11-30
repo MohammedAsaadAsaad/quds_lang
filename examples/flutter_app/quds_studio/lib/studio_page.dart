@@ -356,7 +356,7 @@ class _QudsStudioPageState extends State<QudsStudioPage>
       _liveEvalOutput = null;
     });
     final isWebWs = _workspaceMode && isQudsWebWorkspace(_projectWorkspace);
-    if (isWebWs && !_webServer.isRunning) {
+    if (isWebWs) {
       await _webServer.start();
       if (!mounted) return;
     }

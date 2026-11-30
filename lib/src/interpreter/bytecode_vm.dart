@@ -232,6 +232,8 @@ abstract final class QudsOp {
   static const int fSubListGet = 103;
   static const int retSelfIfLeK = 104;
   static const int fSqrSumAdd = 105;
+  static const int ilMove = 106;
+  static const int flMove = 107;
 
   static const List<String> names = [
     'HALT',
@@ -340,6 +342,8 @@ abstract final class QudsOp {
     'F_SUB_LIST_GET',
     'RET_SELF_IF_LE_K',
     'F_SQR_SUM_ADD',
+    'IL_MOVE',
+    'FL_MOVE',
   ];
 }
 
@@ -3242,6 +3246,10 @@ class _RegFnCompiler {
         _emit(QudsOp.iMove, dstReg, coerced.reg, 0, line);
       case _RegKind.doubleT:
         _emit(QudsOp.fMove, dstReg, coerced.reg, 0, line);
+      case _RegKind.listIntT:
+        _emit(QudsOp.ilMove, dstReg, coerced.reg, 0, line);
+      case _RegKind.listDoubleT:
+        _emit(QudsOp.flMove, dstReg, coerced.reg, 0, line);
       default:
         _emit(QudsOp.oMove, dstReg, coerced.reg, 0, line);
     }
@@ -4722,6 +4730,16 @@ class QudsBytecodeVm {
             final slot = flBp + a;
             flReg[slot] = lst;
             flData[slot] = lst.data;
+          case QudsOp.ilMove:
+            final dstSlot = ilBp + a;
+            final lst = ilReg[ilBp + b];
+            ilReg[dstSlot] = lst;
+            if (lst != null) ilData[dstSlot] = lst.data;
+          case QudsOp.flMove:
+            final dstSlot = flBp + a;
+            final lst = flReg[flBp + b];
+            flReg[dstSlot] = lst;
+            if (lst != null) flData[dstSlot] = lst.data;
           case QudsOp.newObjList:
             oReg[oBp + a] = <Object?>[];
           case QudsOp.intListAdd:

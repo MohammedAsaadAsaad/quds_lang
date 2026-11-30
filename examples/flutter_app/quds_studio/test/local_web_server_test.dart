@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quds_studio/projects_web_sites.dart';
 import 'package:quds_studio/projects_web_studio.dart';
 import 'package:quds_studio/studio_web_server.dart';
 
@@ -251,6 +252,117 @@ void main() {
       await tester.pumpAndSettle();
       expect(
           find.byKey(const Key('btn_start_local_web_server')), findsOneWidget);
+    },
+  );
+
+  test(
+    'All 6 new Quds Web website templates serve real SSR pages, POST mutations, HTTP 302 redirects, and JSON APIs locally',
+    () async {
+      // 1. E-Commerce Store
+      final shopWs = buildQudsEcommerceWebProject();
+      expect(isQudsWebWorkspace(shopWs), isTrue);
+      var activeWs = shopWs;
+      final ctrl =
+          StudioLocalWebServerController(workspaceGetter: () => activeWs);
+      expect(await ctrl.start(preferredPort: 0), isTrue, reason: ctrl.lastError);
+      final base = ctrl.localUrl!;
+
+      try {
+        expect(ctrl.quickRoutes.any((r) => r.$1 == '/cart'), isTrue);
+        final shopHome = await _httpRequest('GET', '$base/');
+        expect(shopHome.status, 200, reason: shopHome.body);
+        expect(shopHome.body, contains('متجر قُدس'));
+
+        final addCart = await _httpRequest(
+          'POST',
+          '$base/cart/add',
+          headers: {'content-type': 'application/x-www-form-urlencoded'},
+          body: 'productId=1',
+        );
+        expect(addCart.status, 302, reason: addCart.body);
+        final cartApi = await _httpRequest('GET', '$base/api/cart');
+        expect(cartApi.status, 200, reason: cartApi.body);
+        expect(jsonDecode(cartApi.body)['count'], 1);
+
+        // 2. Kanban Board (live workspace switch without dropping port!)
+        activeWs = buildQudsKanbanWebProject();
+        await ctrl.syncWorkspaceIfNeeded();
+        expect(ctrl.quickRoutes.any((r) => r.$1 == '/api/tasks'), isTrue);
+        final kanbanHome = await _httpRequest('GET', '$base/');
+        expect(kanbanHome.status, 200, reason: kanbanHome.body);
+        expect(kanbanHome.body, contains('كانبان'));
+        final newTask = await _httpRequest(
+          'POST',
+          '$base/tasks/create',
+          headers: {'content-type': 'application/x-www-form-urlencoded'},
+          body:
+              'title=Deploy+Quds&owner=Ali&priority=${Uri.encodeQueryComponent('عالية')}',
+        );
+        expect(newTask.status, 302, reason: newTask.body);
+        final tasksApi = await _httpRequest('GET', '$base/api/tasks');
+        expect(tasksApi.status, 200, reason: tasksApi.body);
+        expect(tasksApi.body, contains('Deploy Quds'));
+
+        // 3. Tech Blog CMS
+        activeWs = buildQudsBlogWebProject();
+        await ctrl.syncWorkspaceIfNeeded();
+        final blogHome = await _httpRequest('GET', '$base/');
+        expect(blogHome.status, 200, reason: blogHome.body);
+        expect(blogHome.body, contains('مدونة قُدس'));
+        final postPage = await _httpRequest('GET', '$base/post/quds-web-intro');
+        expect(postPage.status, 200, reason: postPage.body);
+        expect(postPage.body, contains('Quds Web'));
+
+        // 4. Interactive Quiz Academy LMS
+        activeWs = buildQudsAcademyWebProject();
+        await ctrl.syncWorkspaceIfNeeded();
+        final quizPage = await _httpRequest('GET', '$base/quiz');
+        expect(quizPage.status, 200, reason: quizPage.body);
+        final submitQuiz = await _httpRequest(
+          'POST',
+          '$base/quiz/submit',
+          headers: {'content-type': 'application/x-www-form-urlencoded'},
+          body: 'student=Ahmad&q1=var&q2=qhtml&q3=ed25519&q4=qweb_new',
+        );
+        expect(submitQuiz.status, 302, reason: submitQuiz.body);
+        final boardApi = await _httpRequest('GET', '$base/api/leaderboard');
+        expect(boardApi.status, 200, reason: boardApi.body);
+        expect(boardApi.body, contains('Ahmad'));
+
+        // 5. Restaurant & Table Booking
+        activeWs = buildQudsRestaurantWebProject();
+        await ctrl.syncWorkspaceIfNeeded();
+        final restHome = await _httpRequest('GET', '$base/');
+        expect(restHome.status, 200, reason: restHome.body);
+        expect(restHome.body, contains('مسخّن'));
+        final bookPost = await _httpRequest(
+          'POST',
+          '$base/reserve/create',
+          headers: {'content-type': 'application/x-www-form-urlencoded'},
+          body: 'guest=Tariq&guests=4&time=21:00',
+        );
+        expect(bookPost.status, 302, reason: bookPost.body);
+        final bookingsApi = await _httpRequest('GET', '$base/api/bookings');
+        expect(bookingsApi.status, 200, reason: bookingsApi.body);
+        expect(bookingsApi.body, contains('Tariq'));
+
+        // 6. ShortLink Micro-SaaS + Real 302 Click Counter
+        activeWs = buildQudsShortLinkWebProject();
+        await ctrl.syncWorkspaceIfNeeded();
+        final shortHome = await _httpRequest('GET', '$base/');
+        expect(shortHome.status, 200, reason: shortHome.body);
+        final redir = await _httpRequest('GET', '$base/r/docs');
+        expect(redir.status, 302, reason: redir.body);
+        expect(redir.headers.value('location'), '/stats');
+        final linksApi = await _httpRequest('GET', '$base/api/links');
+        expect(linksApi.status, 200);
+        final links = (jsonDecode(linksApi.body)['links'] as List)
+            .cast<Map<String, dynamic>>();
+        final docsLink = links.firstWhere((l) => l['code'] == 'docs');
+        expect(docsLink['clicks'], 6);
+      } finally {
+        await ctrl.stop();
+      }
     },
   );
 }

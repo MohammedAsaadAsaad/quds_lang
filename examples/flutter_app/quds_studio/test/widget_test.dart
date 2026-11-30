@@ -1610,9 +1610,10 @@ app.render()
   });
 
   testWidgets(
-      'Examples Tree Explorer serves 1,000+ presets across 26 categories and clearly distinguishes opened vs unopened items with filters',
+      'Examples Tree Explorer serves curated distinct presets across 26 categories and clearly distinguishes opened vs unopened items with filters',
       (tester) async {
-    expect(studioPresets.length, greaterThanOrEqualTo(1000));
+    expect(studioPresets.length, greaterThanOrEqualTo(320));
+    expect(studioProjectTemplates.length, greaterThanOrEqualTo(47));
     expect(StudioCategory.values.length, 26);
     expect(StudioDomain.values.length, 6);
 

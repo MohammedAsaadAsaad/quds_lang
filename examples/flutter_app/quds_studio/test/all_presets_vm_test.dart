@@ -8,8 +8,8 @@ void main() {
   test(
     'Every single Quds Studio preset executes cleanly on the Universal Register Bytecode VM',
     () async {
-      // Verify massive catalog count & complete category coverage
-      expect(studioPresets.length, greaterThanOrEqualTo(1000));
+      // Verify curated, distinct catalog count & complete 26-category coverage
+      expect(studioPresets.length, greaterThanOrEqualTo(320));
       for (final cat in StudioCategory.values) {
         final count = studioPresets.where((p) => p.category == cat).length;
         expect(count, greaterThan(0), reason: 'Category ${cat.name} is empty');
@@ -60,7 +60,7 @@ void main() {
 
       // ignore: avoid_print
       print(
-        'Verified ${studioPresets.length} Quds Studio presets across ${StudioCategory.values.length} categories ($vmAcceleratedCount VM-accelerated)!',
+        'Verified ${studioPresets.length} distinct Quds Studio presets across ${StudioCategory.values.length} categories ($vmAcceleratedCount VM-accelerated)!',
       );
       expect(
         failures,
@@ -68,15 +68,15 @@ void main() {
         reason:
             'Preset VM failures (${failures.length}):\n${failures.join('\n')}',
       );
-      expect(vmAcceleratedCount, greaterThanOrEqualTo(900));
+      expect(vmAcceleratedCount, greaterThanOrEqualTo(300));
     },
     timeout: const Timeout(Duration(minutes: 4)),
   );
 
   test(
-    'All 31 multi-folder Quds projects with assets/ execute cleanly on Register VM and round-trip .qproj v2 JSON',
+    'All 47 multi-folder Quds projects with assets/ execute cleanly on Register VM and round-trip .qproj v2 JSON',
     () async {
-      expect(studioProjectTemplates, hasLength(31));
+      expect(studioProjectTemplates, hasLength(47));
 
       const multiScreenAppIds = {
         'quds_smart_store_app',
@@ -93,6 +93,19 @@ void main() {
         'finger_paint_kaleidoscope',
         'smart_calc_budget_app',
         'med_surgical_robot_arm',
+      };
+
+      const arcadePuzzleTouchIds = {
+        'game_xo_minimax',
+        'game_tetris_bricks',
+        'game_turbo_car_race',
+        'game_2048_puzzle',
+        'game_15_sliding_puzzle',
+        'game_neon_snake',
+        'game_lights_out_puzzle',
+        'game_memory_match',
+        'game_minesweeper_puzzle',
+        'game_connect_four_ai',
       };
 
       for (final tpl in studioProjectTemplates) {
@@ -236,6 +249,33 @@ void main() {
           );
           expect(f2.succeeded, isTrue,
               reason: '${tpl.id} finger-release frame failed: ${f2.error}');
+        } else if (arcadePuzzleTouchIds.contains(tpl.id)) {
+          expect(res.lastGeometryScene, isNotNull,
+              reason: '${tpl.id} must emit interactive touch game scene');
+          expect(res.lastGeometryScene!.interactiveTouch, isTrue,
+              reason:
+                  '${tpl.id} must enable interactiveTouch via viz.pointer()');
+
+          session.patchInteractiveInputs({
+            '__quds_pointer': {
+              'x': 0.0,
+              'y': 0.0,
+              'down': true,
+              'tapX': 0.0,
+              'tapY': 0.0,
+              'taps': 1,
+              'vx': 0.0,
+              'vy': 0.0,
+              'active': true,
+            },
+          });
+          final f1 = await session.stepFrame(
+            1.0 / 30.0,
+            source: restored.readFile(restored.entryPoint),
+            file: restored.entryPoint,
+          );
+          expect(f1.succeeded, isTrue,
+              reason: '${tpl.id} touch-tap frame failed: ${f1.error}');
         } else if (const {
           'v4_turbo_engine',
           'cnc_robotic_arm',

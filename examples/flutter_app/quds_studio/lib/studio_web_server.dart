@@ -108,6 +108,7 @@ class StudioLocalWebServerController extends ChangeNotifier {
 
   HttpServer? _httpServer;
   QudsWebEngine? _engine;
+  String? _activeWorkspaceName;
   String? _localUrl;
   String? _lanUrl;
   String? _lastError;
@@ -128,6 +129,83 @@ class StudioLocalWebServerController extends ChangeNotifier {
   int get notModified304 => _engine?.stats.notModified304 ?? 0;
   List<StudioHttpLogEntry> get logs => List.unmodifiable(_logs);
 
+  /// Extracts clickable quick-route chips dynamically from the active Quds Web
+  /// workspace (`assets/site_routes.json`, `assets/clinic_config.json`, or
+  /// discovered `app/*.qhtml` pages).
+  List<(String, String)> get quickRoutes {
+    final ws = _workspaceGetter();
+    for (final cfgFile in const [
+      'assets/site_routes.json',
+      'assets/clinic_config.json',
+    ]) {
+      final raw = ws.files[cfgFile];
+      if (raw == null || raw.trim().isEmpty) continue;
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map && decoded['routes'] is List) {
+          final out = <(String, String)>[];
+          for (final r in decoded['routes'] as List) {
+            if (r is! Map) continue;
+            final method = '${r['method'] ?? 'GET'}'.toUpperCase();
+            final path = '${r['path'] ?? ''}'.trim();
+            if (!method.contains('GET') || path.isEmpty || path.contains('[')) {
+              continue;
+            }
+            final label = '${r['label'] ?? r['desc'] ?? path}'.trim();
+            final shortLabel =
+                label.length > 22 ? '${label.substring(0, 21)}…' : label;
+            out.add((path, shortLabel));
+            if (out.length >= 7) break;
+          }
+          if (out.isNotEmpty) return out;
+        }
+      } catch (_) {}
+    }
+
+    // Fallback: discover static GET pages from app/*.qhtml
+    final discovered = <(String, String)>[('/', 'الرئيسية /')];
+    for (final key in ws.files.keys.toList()..sort()) {
+      if (!key.startsWith('app/') || !key.endsWith('.qhtml')) continue;
+      final base = key.substring(4, key.length - 6);
+      if (base == 'index' ||
+          base.startsWith('_') ||
+          base == '404' ||
+          base.contains('[')) {
+        continue;
+      }
+      final route = '/${base.replaceAll('/index', '')}';
+      discovered.add((route, route));
+      if (discovered.length >= 6) break;
+    }
+    return discovered;
+  }
+
+  /// Ensures the running engine is bound to the currently active workspace.
+  /// If the user switched to a different Quds Web site project, cleanly
+  /// rebuilds the engine and in-memory store without dropping the HTTP port.
+  Future<void> syncWorkspaceIfNeeded() async {
+    final ws = _workspaceGetter();
+    if (_httpServer == null) return;
+    if (_activeWorkspaceName == ws.name && _engine != null) return;
+    final oldEngine = _engine;
+    _activeWorkspaceName = ws.name;
+    _cacheRev = 1;
+    _logs.clear();
+    final source = WorkspaceWebFileSource(_workspaceGetter);
+    final nextEngine = QudsWebEngine(
+      files: source,
+      hostModules: [
+        _buildStudioStoreModule(),
+        _buildPureDartCryptoModule(),
+      ],
+    );
+    await nextEngine.startPlugins();
+    _engine = nextEngine;
+    unawaited(oldEngine?.stopPlugins());
+    unawaited(_prewarmEngine(nextEngine));
+    _safeNotify();
+  }
+
   Future<bool> start({int preferredPort = 8787}) async {
     if (kIsWeb) {
       _lastError =
@@ -135,16 +213,20 @@ class StudioLocalWebServerController extends ChangeNotifier {
       _safeNotify();
       return false;
     }
-    if (_httpServer != null) return true;
+    if (_httpServer != null) {
+      await syncWorkspaceIfNeeded();
+      return true;
+    }
 
     try {
       _lastError = null;
       _cacheRev = 1;
+      _activeWorkspaceName = _workspaceGetter().name;
       final source = WorkspaceWebFileSource(_workspaceGetter);
       _engine = QudsWebEngine(
         files: source,
         hostModules: [
-          _buildStudioClinicalStoreModule(),
+          _buildStudioStoreModule(),
           _buildPureDartCryptoModule(),
         ],
       );
@@ -194,6 +276,7 @@ class StudioLocalWebServerController extends ChangeNotifier {
     final eng = _engine;
     _httpServer = null;
     _engine = null;
+    _activeWorkspaceName = null;
     _localUrl = null;
     _lanUrl = null;
     _safeNotify();
@@ -220,15 +303,12 @@ class StudioLocalWebServerController extends ChangeNotifier {
   }
 
   Future<void> _prewarmEngine(QudsWebEngine engine) async {
-    // Pre-compile routes.quds, lib/*.quds, _layout.qhtml, and core pages once
-    // in the background so every tap in the phone browser hits compiled bytecode.
-    const warmPaths = [
+    // Pre-compile routes.quds, lib/*.quds, _layout.qhtml, and top site pages
+    // once in the background so browser taps hit compiled bytecode immediately.
+    final warmPaths = <String>{
       '/',
-      '/patients',
-      '/triage',
-      '/pharmacy',
-      '/analytics',
-    ];
+      for (final r in quickRoutes.take(4)) r.$1,
+    };
     for (final p in warmPaths) {
       if (_engine != engine || _disposed) return;
       try {
@@ -589,14 +669,7 @@ class QudsStudioWebServerCard extends StatelessWidget {
           }
         }
 
-        const quickRoutes = [
-          ('/', 'الرئيسية /'),
-          ('/patients', 'المرضى'),
-          ('/triage', 'حاسبة NEWS2'),
-          ('/pharmacy', 'الصيدلية'),
-          ('/analytics', 'رسوم SVG'),
-          ('/api/patients', 'REST API'),
-        ];
+        final quickRoutes = controller.quickRoutes;
 
         return Container(
           key: const Key('quds_studio_web_server_card'),
@@ -870,7 +943,17 @@ class QudsStudioWebServerCard extends StatelessWidget {
 // Built-in In-Memory Clinical Store & Pure-Dart SHA-256 / HMAC-SHA256 Modules
 // ---------------------------------------------------------------------------
 
-QudsHostModule _buildStudioClinicalStoreModule() {
+QudsHostModule _buildStudioStoreModule() {
+  final collections = <String, List<Map<String, Object?>>>{};
+  final colNextId = <String, int>{};
+  final kv = <String, Object?>{};
+
+  List<Map<String, Object?>> colOf(String name) =>
+      collections.putIfAbsent(name, () => <Map<String, Object?>>[]);
+
+  Map<String, Object?> cloneMap(Map raw) =>
+      {for (final e in raw.entries) '${e.key}': e.value};
+
   final patients = <Map<String, Object?>>[
     {
       'id': 101,
@@ -1099,6 +1182,98 @@ QudsHostModule _buildStudioClinicalStoreModule() {
               {'name': e.key, 'occupied': e.value, 'beds': 4},
           ],
         };
+      })
+      .function('colSeed', (p, n, c) {
+        final col = p.isNotEmpty ? '${p[0]}' : 'default';
+        final list = colOf(col);
+        if (list.isEmpty && p.length > 1 && p[1] is List) {
+          var maxId = colNextId[col] ?? 100;
+          for (final item in p[1] as List) {
+            if (item is Map) {
+              final m = cloneMap(item);
+              final existingId = int.tryParse('${m['id']}');
+              if (existingId != null && existingId >= maxId) {
+                maxId = existingId + 1;
+              }
+              list.add(m);
+            }
+          }
+          colNextId[col] = maxId;
+        }
+        return [for (final m in list) Map<String, Object?>.from(m)];
+      })
+      .function('colList', (p, n, c) {
+        final col = p.isNotEmpty ? '${p[0]}' : 'default';
+        return [for (final m in colOf(col)) Map<String, Object?>.from(m)];
+      })
+      .function('colFind', (p, n, c) {
+        final col = p.isNotEmpty ? '${p[0]}' : 'default';
+        final target = p.length > 1 ? '${p[1]}' : '';
+        for (final m in colOf(col)) {
+          if ('${m['id']}' == target || '${m['slug']}' == target || '${m['code']}' == target) {
+            return Map<String, Object?>.from(m);
+          }
+        }
+        return null;
+      })
+      .function('colAdd', (p, n, c) {
+        final col = p.isNotEmpty ? '${p[0]}' : 'default';
+        final raw = p.length > 1 && p[1] is Map ? p[1] as Map : const {};
+        final m = cloneMap(raw);
+        if (!m.containsKey('id') || m['id'] == null) {
+          final next = (colNextId[col] ?? 100) + 1;
+          colNextId[col] = next;
+          m['id'] = next;
+        }
+        colOf(col).insert(0, m);
+        return Map<String, Object?>.from(m);
+      })
+      .function('colUpdate', (p, n, c) {
+        final col = p.isNotEmpty ? '${p[0]}' : 'default';
+        final target = p.length > 1 ? '${p[1]}' : '';
+        final patch = p.length > 2 && p[2] is Map ? p[2] as Map : const {};
+        for (final m in colOf(col)) {
+          if ('${m['id']}' == target || '${m['slug']}' == target || '${m['code']}' == target) {
+            patch.forEach((k, v) => m['$k'] = v);
+            return Map<String, Object?>.from(m);
+          }
+        }
+        return null;
+      })
+      .function('colDelete', (p, n, c) {
+        final col = p.isNotEmpty ? '${p[0]}' : 'default';
+        final target = p.length > 1 ? '${p[1]}' : '';
+        final list = colOf(col);
+        final before = list.length;
+        list.removeWhere((m) =>
+            '${m['id']}' == target ||
+            '${m['slug']}' == target ||
+            '${m['code']}' == target);
+        return list.length < before;
+      })
+      .function('colClear', (p, n, c) {
+        final col = p.isNotEmpty ? '${p[0]}' : 'default';
+        colOf(col).clear();
+        return true;
+      })
+      .function('kvGet', (p, n, c) {
+        final key = p.isNotEmpty ? '${p[0]}' : '';
+        final fallback = p.length > 1 ? p[1] : null;
+        return kv.containsKey(key) ? kv[key] : fallback;
+      })
+      .function('kvSet', (p, n, c) {
+        final key = p.isNotEmpty ? '${p[0]}' : '';
+        final val = p.length > 1 ? p[1] : null;
+        kv[key] = val;
+        return val;
+      })
+      .function('kvInc', (p, n, c) {
+        final key = p.isNotEmpty ? '${p[0]}' : '';
+        final delta = p.length > 1 ? (int.tryParse('${p[1]}') ?? 1) : 1;
+        final cur = int.tryParse('${kv[key] ?? 0}') ?? 0;
+        final next = cur + delta;
+        kv[key] = next;
+        return next;
       })
       .build();
 }

@@ -2,6 +2,12 @@
 
 All notable changes to the Quds compiler, SDK, and CLI are documented here.
 
+## 0.1.0-alpha.11
+
+Public GitHub Release & updated README download links for single-file installers (`v1.1.1` with prebuilt Quds Control `v3.3.0`) and VS Code / Cursor / Antigravity extension (`quds-0.1.3.vsix`):
+- Published public direct-download single-file installers (`Quds-Installer-Windows-x64.exe`, `Quds-Installer-macOS.dmg`, `Quds-Installer-Linux-x64`) and `quds-0.1.3.vsix` on GitHub Release `v0.1.0-alpha.11`.
+- Updated `README.md` download table and CLI install snippet to point directly to `v0.1.0-alpha.11`.
+
 ## 0.1.0-alpha.10
 
 Quds Control `v3.3.0` direct in-app local panel & RBAC remote access generator, plus Quds Desktop Installer `v1.1.1` single-file prebuilt Quds Control bundling and Windows Flutter-Dart fixes:

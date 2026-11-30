@@ -5,7 +5,7 @@
 [![CI](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml/badge.svg)](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Status: Public Alpha (`0.1.0-alpha.10`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart, runs inside a pure-Dart **Register Bytecode VM & Embedded Interpreter** (with Tier-1 loop promotion & fast `Uint8List` JSON), and powers a **multi-core Full-Stack Web, REST API & Extensible Framework Platform (`Quds Web` / `qweb`)** — with full Dart/Flutter interop, zero `build_runner` boilerplate, a single-file graphical **Desktop Installer (v1.1.1)** with prebuilt Quds Control embedded, the **Quds Control (v3.3.0)** direct local/remote server & file-manager cockpit, an interactive **Quds Studio (v6.5.1)** multi-language IDE (1,072 verified examples, 10 touch games & 6 local Quds Web sites), and an integrated CLI, LSP server (for `.quds` & `.qhtml`), and debugger.
+> **Status: Public Alpha (`0.1.0-alpha.11`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart, runs inside a pure-Dart **Register Bytecode VM & Embedded Interpreter** (with Tier-1 loop promotion & fast `Uint8List` JSON), and powers a **multi-core Full-Stack Web, REST API & Extensible Framework Platform (`Quds Web` / `qweb`)** — with full Dart/Flutter interop, zero `build_runner` boilerplate, a single-file graphical **Desktop Installer (v1.1.1)** with prebuilt Quds Control embedded, the **Quds Control (v3.3.0)** direct local/remote server & file-manager cockpit, an interactive **Quds Studio (v6.5.1)** multi-language IDE (1,072 verified examples, 10 touch games & 6 local Quds Web sites), and an integrated CLI, LSP server (for `.quds` & `.qhtml`), and debugger.
 
 Quds keeps Dart's type safety, null safety, AOT/JIT/Web/Flutter ecosystem, and zero runtime overhead — while removing braces, semicolons, closing-parenthesis pyramids, and repetitive model boilerplate. The formal language design is version 1.2 in [the specification](docs/QUDS_LANGUAGE_SPECIFICATION.md).
 
@@ -23,12 +23,12 @@ Choose either the **Graphical Desktop Installer (recommended)** or the **CLI**.
 
 | Platform | Direct Download (Single File) | Notes |
 | --- | --- | --- |
-| **Windows (x64)** | [Download `Quds-Installer-Windows-x64.exe`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/download/v0.1.0-alpha.2/Quds-Installer-Windows-x64.exe) | Single GUI `.exe` with embedded icon + prebuilt **Quds Control** — double-click to run directly |
-| **macOS** | [Download `Quds-Installer-macOS.dmg`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/download/v0.1.0-alpha.2/Quds-Installer-macOS.dmg) | Native `.dmg` containing **Quds Installer.app** + prebuilt **Quds Control** |
-| **Linux (x64)** | [Download `Quds-Installer-Linux-x64`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/download/v0.1.0-alpha.2/Quds-Installer-Linux-x64) | Standalone binary + prebuilt **Quds Control** — `chmod +x Quds-Installer-Linux-x64 && ./Quds-Installer-Linux-x64` |
-| **VS Code / Cursor Extension** | [Download `quds-0.1.0.vsix`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/download/v0.1.0-alpha.2/quds-0.1.0.vsix) | Also installed automatically by the installer or `quds install` |
+| **Windows (x64)** | [Download `Quds-Installer-Windows-x64.exe`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/download/v0.1.0-alpha.11/Quds-Installer-Windows-x64.exe) | Single GUI `.exe` with embedded icon + prebuilt **Quds Control v3.3.0** — double-click to run directly |
+| **macOS** | [Download `Quds-Installer-macOS.dmg`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/download/v0.1.0-alpha.11/Quds-Installer-macOS.dmg) | Native `.dmg` containing **Quds Installer.app** + prebuilt **Quds Control v3.3.0** |
+| **Linux (x64)** | [Download `Quds-Installer-Linux-x64`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/download/v0.1.0-alpha.11/Quds-Installer-Linux-x64) | Standalone binary + prebuilt **Quds Control v3.3.0** — `chmod +x Quds-Installer-Linux-x64 && ./Quds-Installer-Linux-x64` |
+| **VS Code / Cursor / Antigravity Extension** | [Download `quds-0.1.3.vsix`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/download/v0.1.0-alpha.11/quds-0.1.3.vsix) | `.quds` & `.qhtml` LSP + instant format-on-save (also installed automatically by the installer or `quds install`) |
 
-All release files are published on [GitHub Releases](https://github.com/MohammedAsaadAsaad/quds_lang/releases) (and latest single-file builds on [Actions](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/installer-release.yml)).
+All release files are publicly downloadable on [GitHub Releases (`v0.1.0-alpha.11`)](https://github.com/MohammedAsaadAsaad/quds_lang/releases/tag/v0.1.0-alpha.11).
 
 **What the Desktop Installer (`v1.1.1`) does automatically:**
 - **Smart Environment Scan:** Detects your OS, `Dart SDK` (`>=3.3.0 <4.0.0`, including **Flutter-bundled native `dart.exe`** on Windows), `Git`, `Flutter SDK` (optional), `quds` & `qweb` CLIs, `Quds Control`, and `pub-cache/bin` on `PATH`.
@@ -55,7 +55,7 @@ All release files are published on [GitHub Releases](https://github.com/Mohammed
 Requires [Dart SDK](https://dart.dev/get-dart) `>=3.3.0 <4.0.0`:
 
 ```sh
-dart pub global activate quds 0.1.0-alpha.10
+dart pub global activate quds 0.1.0-alpha.11
 quds install
 # Later, upgrade CLI + editor extensions in one command:
 quds update

@@ -5,7 +5,7 @@
 [![CI](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml/badge.svg)](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Status: Public Alpha (`0.1.0-alpha.2`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart, runs inside a pure-Dart **Register Bytecode VM & Embedded Interpreter**, and powers a **multi-core Full-Stack Web & REST API Engine (`Quds Web` / `qweb`)** — with full Dart/Flutter interop, zero `build_runner` boilerplate, a single-file graphical **Desktop Installer (v1.1.0)**, the **Quds Control (v3.2.0)** remote server & file-manager cockpit, an interactive **Quds Studio (v6.5.1)** multi-language IDE (with 346 presets, 47 workspaces, 10 games & 7 live on-device websites), and an integrated CLI, LSP server, and debugger.
+> **Status: Public Alpha (`0.1.0-alpha.9`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart, runs inside a pure-Dart **Register Bytecode VM & Embedded Interpreter** (with Tier-1 loop promotion & fast `Uint8List` JSON), and powers a **multi-core Full-Stack Web, REST API & Extensible Framework Platform (`Quds Web` / `qweb`)** — with full Dart/Flutter interop, zero `build_runner` boilerplate, a single-file graphical **Desktop Installer (v1.1.0)**, the **Quds Control (v3.2.0)** remote server & file-manager cockpit, an interactive **Quds Studio (v6.5.1)** multi-language IDE (1,072 verified examples, 10 touch games & 6 local Quds Web sites), and an integrated CLI, LSP server (for `.quds` & `.qhtml`), and debugger.
 
 Quds keeps Dart's type safety, null safety, AOT/JIT/Web/Flutter ecosystem, and zero runtime overhead — while removing braces, semicolons, closing-parenthesis pyramids, and repetitive model boilerplate. The formal language design is version 1.2 in [the specification](docs/QUDS_LANGUAGE_SPECIFICATION.md).
 
@@ -55,8 +55,10 @@ All release files are published on [GitHub Releases (`v0.1.0-alpha.2`)](https://
 Requires [Dart SDK](https://dart.dev/get-dart) `>=3.3.0 <4.0.0`:
 
 ```sh
-dart pub global activate quds 0.1.0-alpha.2
+dart pub global activate quds 0.1.0-alpha.9
 quds install
+# Later, upgrade CLI + editor extensions in one command:
+quds update
 ```
 
 `dart pub global activate` installs `quds` into `~/.pub-cache/bin` (Linux/macOS) or `%LOCALAPPDATA%\Pub\Cache\bin` (Windows). Open a new terminal if your shell does not see `quds` yet.
@@ -392,27 +394,36 @@ qweb serve my_portal --port 8080 --workers auto --prod
 qweb new my_api --api --port 8090
 qweb serve my_api --port 8090 --mode api --rate-limit 300
 
-# 3. Manage independent background server processes over live IPC
+# 3. Install & use an independent full-stack framework (e.g. Diwan MVC + SQLite + Auth)
+qweb framework install https://github.com/MohammedAsaadAsaad/diwan
+diwan new site my_shop && cd my_shop
+diwan make auth && diwan new resource Product && diwan migrate
+qweb serve --port 8080
+
+# 4. Add/update/remove external pub.dev packages & manage live servers over IPC
+qweb add crypto:^3.0.7 sqlite:^2.4.0   # or `qweb add auth` / `qweb remove crypto`
 qweb ps
+qweb restart my_portal
 qweb bump-cache 8080 v2
 qweb stop --port 8080     # or: qweb stop --pid <pid> | qweb stop --all
 
-# 4. Launch the hardened remote management Control Plane (`qweb panel`)
+# 5. Launch the hardened remote management Control Plane (`qweb panel`)
 qweb panel --host 127.0.0.1 --port 9090 --sites-root ~/quds-sites
 ```
 
 ### Core Web & Production Capabilities
 
 - **Dual Routing (`app/` + `routes.quds`):** File-based pages and verb handlers under `app/` (`app/index.qhtml`, `app/patients/[id].qhtml`, `app/patients/create_profile.quds` with `onGet`/`onPost`/`onPut`/`onDelete`) **plus** explicit programmatic routes in `routes.quds` (`router.post("/patients/create_profile", handler)`).
-- **`.qhtml` SSR Templates & Layouts:** Auto-escaped `{{ expr }}`, raw `{{{ html }}}`, control blocks (`{% if %}`, `{% for %}`, `{% include %}`), shared `_layout.qhtml` with `{% slot %}`, route guards (`_guard.quds`), cookies/sessions, flash messages, CSRF tokens, and server-rendered SVG charts (`web.vizSvg()`).
+- **`.qhtml` SSR Templates, PHP-Style Embedded Quds & Nested Layouts:** Auto-escaped `{{ expr }}`, raw `{{{ html }}}`, **PHP-style inline blocks** (`<?quds ... ?>` with `echo`/`esc`/`raw`, `<?= expr ?>` XSS-safe shorthand, `<?!= expr ?>` raw HTML shorthand), control blocks (`{% if %}`, `{% for %}`, `{% include %}`), **nested `_layout.qhtml`** & **folder `_middleware.quds`** with `req.locals`, route guards (`_guard.quds`), built-in auth (`web.login`/`web.user`/`web.requireAuth`), cookies/sessions, flash messages, CSRF tokens, server-rendered SVG charts (`web.vizSvg()`), and full **`.qhtml` LSP** (diagnostics, completions, hover & instant in-memory format-on-save).
+- **Opt-out Client Reactivity (`/_quds/live.js`) & Real-Time SSE/WebSockets/Streaming SSR:** Lightweight partial HTML updates (`q-get`, `q-post`, `q-target`, `q-swap`, `q-sse`, `q-ws`, `q-boost`) enabled by default (`reactivity: true`) and easily disabled globally (`reactivity: false`), per-page (`web.reactivity(false)`), or per-element (`data-q-no-boost`); plus `res.sse(...)`, `web.publish`/`web.subscribe`, native `onWebSocket(req, ws)`, and chunked streaming SSR (`res.streamStart`/`writeChunk`/`streamEnd`).
 - **Surgical Server Hot-Swap & Versioned Client Caching:** Replace any modified `.qhtml`, `.quds`, `lib/*.quds`, `.env`, or static asset on the server without rebuilding or restarting; unchanged files stay compiled in a cross-request bytecode cache (`QudsSharedCompileCache`). Client HTTP caching supports `ETag`, `304 Not Modified`, content-hashed `web.asset(...)` URLs, and instant invalidation via `quds web bump-cache`.
 - **Zero-Boilerplate Native FFI & `pub.dev` Plugins:**
   - **Declarative C/Rust FFI (`native:` in `quds_web.yaml` & `framework.yaml`):** Bind `.so` / `.dylib` / `.dll` functions directly (`use native:vitals as vitals`) — supporting `int32`, `int64`, `double`, and UTF-8 C-string (`utf8`) parameters & returns with zero hand-written Dart FFI glue.
-  - **1-Command External Pub Packages (`qweb add <pkg>`):** Optional decoupled plugin bridge (`plugins/*_plugin.dart` -> `use host:<pkg>`) automatically booted in both `qweb serve` and `qweb craft` CLI commands without forcing any database or framework onto core apps.
+  - **1-Command External Pub Packages (`qweb add <pkg[:^ver|@^ver]>` / `qweb remove <pkg>`):** Optional decoupled plugin bridge (`plugins/*_plugin.dart` -> `use host:<pkg>`) with version pinning/updating, built-in `sqlite`/`postgres`/`auth` starters, and automatic booting in both `qweb serve` and `qweb craft` CLI commands.
   - **Layered `.env` & `.env.local`:** Automatic environment loading with strict HTTP blocking (`.env` / `quds_web.yaml` / `plugins/` / `native/` can never be served over HTTP) and optional sandbox allowlisting (`allowed_env`).
-- **Extensible Third-Party Web Framework Platform (`framework.yaml` + `qweb framework` + `craft`):** Anyone can author and publish a completely independent web framework in Quds + `.qhtml` + `.stub` files (optionally bundling external `pub.dev` `dependencies:`, `plugins/*_plugin.dart`, and `native:` FFI libraries), install it once (`qweb framework install <path|git-url>`), expose its own CLI command (e.g. `diwan new site my_shop`, `diwan new model Person`, `diwan migrate`), and vendor a self-contained copy into every generated project (`qweb new <dir> --framework ...` -> `./framework/`) for Laravel-grade per-project version independence.
+- **Extensible Third-Party Web Framework Platform (`framework.yaml` + `qweb framework` + `craft`):** Anyone can author and publish a completely independent web framework in Quds + `.qhtml` + `.stub` files (such as **[Diwan](https://github.com/MohammedAsaadAsaad/diwan)**, optionally bundling external `pub.dev` `dependencies:`, `plugins/*_plugin.dart`, and `native:` FFI libraries), install it once (`qweb framework install <path|git-url>`), expose its own CLI command (e.g. `diwan new site my_shop`, `diwan new resource Product`, `diwan migrate`), and vendor a self-contained copy into every generated project (`qweb new <dir> --framework ...` -> `./framework/`) for Laravel-grade per-project version independence.
 - **Multi-Core Production Server & Process Isolation (`QudsHttpServer`):**
-  - **Fault Isolation:** Each `quds serve` runs in an independent detached OS process with a private loopback IPC control channel; uncaught exceptions inside a Quds route return HTTP `500` without crashing the server.
+  - **Fault Isolation & Smart Port Management:** Each `qweb serve` runs in an independent detached OS process with a private loopback IPC control channel, automatically restarts same-project instances on the target port or falls back to the next free port on conflicts, and catches uncaught route exceptions as HTTP `500` without crashing the server.
   - **Parallel Multi-Core Workers (`--workers <N|auto>`):** Spawns Dart `Isolate` workers bound to the same port (`shared: true`) with automatic crash self-healing (`Auto-Respawn`), aggregated cluster metrics, and synchronized `bumpCacheVersion` across all cores.
   - **Production Middleware & Resource Guards Built In:** Automatic **Gzip** compression (`--gzip`), native **HTTPS/TLS** (`--tls-cert`/`--tls-key` + HSTS), per-IP token-bucket **Rate Limiting** (`--rate-limit` + `--trust-proxy` -> `429`), **Concurrency Backpressure** (`--max-concurrent` -> `503`), live **RSS Memory Ceiling** (`--max-memory-mb` -> auto-trims caches/sessions & sheds excess with `503`), **Security Headers** (`--security-headers` / `--prod`), streaming **Max Body Size** (`--max-body-mb` -> `413`), per-request **Timeout** (`--timeout-ms` -> `504`), bounded LRU sessions & bytecode caches, `X-Request-Id` tracing, built-in **`/_quds/health`**, **`/_quds/ready`**, and **`/_quds/metrics`** (JSON & Prometheus text format including `quds_process_rss_mb`), live RAM reporting in `quds ps`, plus zero-downtime **Graceful Shutdown Draining** on `SIGINT`/`SIGTERM`.
 
@@ -580,7 +591,8 @@ All standard libraries ship embedded in the compiler & interpreter and support s
 
 ## Featured Examples
 
-- **[Quds Med Portal](example/quds_med_portal)**: 10-screen responsive mobile + desktop hospital web portal built with Quds Web (`app/`), declarative native C FFI (`native/libquds_vitals.so` — 7 C functions), external `package:crypto` HMAC-SHA256 plugin, server-rendered `quds:viz` SVG charts, and Quds Framework Kit.
+- **[Diwan Framework (`diwan`)](https://github.com/MohammedAsaadAsaad/diwan)**: Independent Laravel-inspired full-stack MVC & REST framework built on Quds Web (`framework.yaml`), featuring SQLite migrations, Query Builder, auth scaffolding, bilingual validation, CRUD resource generation, events, and job queues (`qweb framework install https://github.com/MohammedAsaadAsaad/diwan`).
+- **[Quds Med Portal](example/quds_med_portal)**: 11-screen responsive mobile + desktop hospital web portal built with Quds Web (`app/`), declarative native C FFI (`native/libquds_vitals.so` / `quds_vitals.dll` — 7 C functions), external `package:crypto` HMAC-SHA256 plugin, `<?quds ... ?>` / `<?= ... ?>` embedded HTML showcase (`/embedded`), server-rendered `quds:viz` SVG charts, and Quds Framework Kit.
 - **[Quds Framework Kit](example/quds_framework_kit)**: Laravel-style web framework written in Quds + `.qhtml` reusable components with 5 custom `quds craft` CLI generators (`make:page`, `make:endpoint`, `make:model`, `make:guard`, `make:component`).
 - **[Quds REST API](example/quds_rest_api)**: Pure `apiOnly` JSON backend with file-based `app/` routes, explicit `routes.quds`, CORS, `ETag`/`304`, and zero HTML overhead.
 - **[Quds Control (`v3.2.0`)](examples/flutter_app/quds_control/README.md)**: Cross-platform remote server cockpit for `qweb panel` with QR/Ed25519 pairing, live SSE logs, remote site creation, and hardened remote file manager.
@@ -594,8 +606,8 @@ All standard libraries ship embedded in the compiler & interpreter and support s
 
 ## Editor & Debugging
 
-The [`editors/vscode`](editors/vscode) extension (also compatible with Cursor, Windsurf, and VSCodium) provides:
-- Syntax highlighting, format-on-save (`quds format`), and live compiler diagnostics.
+The [`editors/vscode`](editors/vscode) extension (`0.1.3`, also compatible with Cursor, Antigravity IDE, Windsurf, and VSCodium) provides:
+- Hybrid syntax highlighting, instant in-memory LSP format-on-save (`quds format`), completions, hover docs, and live diagnostics for both **`.quds`** and **`.qhtml`** (including `---`, `<?quds ... ?>`, `{{ ... }}`, and `q-*` attributes), plus Quds Web shortcuts (`Ctrl+Alt+W` to serve, `Ctrl+Alt+Shift+W` to stop).
 - Hover types, keyword reference with Quds examples ([KEYWORD_REFERENCE.md](docs/KEYWORD_REFERENCE.md)), Dart-to-Quds tooltip previews ([DART_TOOLTIP_PREVIEWS.md](docs/DART_TOOLTIP_PREVIEWS.md)), completion (including `$.` loop context), Go to Definition (`F12`), and Rename.
 - Integrated debugging (`F5`): `.quds` breakpoints, Flutter Hot Reload/Restart, **Quds: Show Generated Dart**, and live evaluation of `$` / `$.index` / `$.iteration` / `$.item` in Hover, Watch, and Debug Console.
 

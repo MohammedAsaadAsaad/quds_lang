@@ -2,6 +2,24 @@
 
 All notable changes to the Quds compiler, SDK, and CLI are documented here.
 
+## 0.1.0-alpha.9
+
+Major platform release introducing the **Quds Web Extensible Framework Platform**, **hardened `qweb panel` Control Plane & Quds Control v3.2.0**, **up to 12.3x VM & 2.9x JSON speedups**, and **Quds Studio v6.5.1**:
+
+### Quds Web Extensible Framework Platform (`framework.yaml` + `qweb framework`)
+- Added `QudsFrameworkManifest` (`framework.yaml`) and `QudsFrameworkRegistry` (`qweb framework install|list|remove|run`) supporting standalone third-party frameworks (such as **[Diwan](https://github.com/MohammedAsaadAsaad/diwan)**) with automatic CLI shims on `PATH`, nested multi-word commands (`diwan new site`, `diwan new resource`, `diwan migrate`), per-project vendoring (`./framework/`), bundled `pub.dev` dependencies/plugins, and declarative C/Rust native FFI libraries.
+- Added `qweb new <dir>` / `qweb init [dir]` project scaffolding with `--web`, `--api`, and `--framework <path|git|name>`.
+- Updated `QudsEditorEngine` to recognize `quds:cli`, `native:*`, and `framework.*` imports inside framework workspaces without false diagnostics.
+
+### Hardened Control Plane (`qweb panel`) & Quds Control v3.2.0
+- Added `qweb panel` (`quds web panel`) remote control plane with Ed25519 / QR pairing, brute-force lockout protection, SSE live telemetry, embedded web dashboard, and a hardened remote project file manager (`PanelFileService`).
+- Added the **Quds Control v3.2.0** cross-platform Flutter cockpit (`examples/flutter_app/quds_control/`) and updated the GUI Desktop Installer (`v1.1.0`) to configure `qweb` and Quds Control.
+
+### VM, JSON & Quds Studio v6.5.1
+- Added `QudsFnBytecodeVm` (indexed-local general-purpose function bytecode VM with zero-allocation calls), Tier-1 loop promotion (up to **12.3x faster**), `ilMove`/`flMove` fixes, and a pure-Dart `Uint8List` JSON encoder (**~2.9x faster** than `dart:convert`).
+- Expanded **Quds Studio v6.5.1** to 1,072 verified examples across 26 categories, a multi-language code editor, 10 touch games/puzzles, 6 local Quds Web sites, and live `.env` resource guards.
+- Hardened Windows test portability in `test/web_framework_platform_test.dart` when `gcc` is absent.
+
 ## 0.1.0-alpha.8
 
 Instant `.qhtml` editor save performance and embedded Quds-in-HTML portal showcase:

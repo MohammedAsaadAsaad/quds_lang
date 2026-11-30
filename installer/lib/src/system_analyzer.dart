@@ -4,7 +4,7 @@ import 'dart:io';
 import 'models.dart';
 
 /// Default Quds version targeted on pub.dev by the installer.
-const defaultQudsVersion = '0.1.0-alpha.8';
+const defaultQudsVersion = '0.1.0-alpha.9';
 
 /// Abstraction for launching external processes so tests can simulate any OS.
 abstract class CommandRunner {

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -378,10 +379,12 @@ void main() {
       // Verify qweb configuration files written on disk
       final confFile = File('${fakeHome.path}/.quds/web/qweb.conf.json');
       expect(confFile.existsSync(), isTrue);
-      final confText = confFile.readAsStringSync();
-      expect(confText, contains('"port": 9191'));
-      expect(confText, contains('"adminUser": "qudsadmin"'));
-      expect(confText, contains(customSites));
+      final confJson =
+          jsonDecode(confFile.readAsStringSync()) as Map<String, dynamic>;
+      final panelCfg = confJson['panel'] as Map<String, dynamic>;
+      expect(panelCfg['port'], 9191);
+      expect(panelCfg['adminUser'], 'qudsadmin');
+      expect(panelCfg['sitesRoot'], customSites);
       expect(Directory(customSites).existsSync(), isTrue);
       expect(
         File('${fakeHome.path}/.quds/web/start-panel.sh').existsSync(),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/interpreter.dart';
 import 'package:quds_studio/games_hub_page.dart';
+import 'package:quds_studio/main.dart';
 import 'package:quds_studio/project_templates.dart';
 import 'package:quds_studio/projects_calc_quds.dart';
 import 'package:quds_studio/projects_scientific_comprehensive.dart';
@@ -355,5 +356,80 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
       expect(find.byKey(const Key('games_genre_all')), findsOneWidget);
       expect(find.textContaining('50'), findsWidgets);
     });
+
+    testWidgets(
+      'Tapping Code button from Games Hub, Fullscreen Game, and Calc Pro never causes black screen and opens Editor directly on mobile',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        await tester.pumpWidget(
+          const QudsStudioApp(
+            key: ValueKey('code_navigation_regression_test'),
+            autoRunInitial: false,
+            autoPlayAnimations: false,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Flow 1: Studio -> Games Hub -> tap </> Code on first game card
+        final gamesBtn = find.byKey(const Key('btn_open_games_hub'));
+        await tester.ensureVisible(gamesBtn);
+        await tester.tap(gamesBtn);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('games_hub_search')), findsOneWidget);
+
+        final firstGame = studioGameTemplates.first;
+        final codeBtn = find.byKey(Key('game_card_code_${firstGame.id}'));
+        await tester.ensureVisible(codeBtn);
+        await tester.tap(codeBtn);
+        await tester.pumpAndSettle();
+
+        // Must return cleanly to QudsStudioPage (NEVER black screen) with Mobile Nav & Editor visible!
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsOneWidget);
+        expect(find.byKey(const Key('preset_quick_bar')), findsOneWidget);
+        final nav1 = tester.widget<NavigationBar>(
+          find.byKey(const Key('mobile_bottom_nav')),
+        );
+        expect(nav1.selectedIndex, 0);
+
+        // Flow 2: Studio -> Games Hub -> Play Game Fullscreen -> tap </> Open Code
+        await tester.ensureVisible(gamesBtn);
+        await tester.tap(gamesBtn);
+        await tester.pumpAndSettle();
+        final playBtn = find.byKey(Key('game_card_play_${firstGame.id}'));
+        await tester.ensureVisible(playBtn);
+        await tester.tap(playBtn);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byKey(const Key('quds_standalone_app_page')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('btn_standalone_open_code')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsOneWidget);
+        expect(find.byKey(const Key('quds_standalone_app_page')), findsNothing);
+
+        // Flow 3: Studio -> Calc Pro -> tap </> Open Code
+        final calcBtn = find.byKey(const Key('btn_open_calc_pro'));
+        await tester.ensureVisible(calcBtn);
+        await tester.tap(calcBtn);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byKey(const Key('quds_standalone_app_page')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('btn_standalone_open_code')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsOneWidget);
+        final nav3 = tester.widget<NavigationBar>(
+          find.byKey(const Key('mobile_bottom_nav')),
+        );
+        expect(nav3.selectedIndex, 0);
+      },
+    );
   });
 }

@@ -74,6 +74,7 @@ class _QudsGamesHubPageState extends State<QudsGamesHubPage> {
           usesSystemBridge: tpl.usesSystemBridgePolicy,
           usesBenchmarkPolicy: tpl.usesBenchmarkPolicy,
           lineStyle: widget.lineStyle,
+          onOpenSourceCode: () => widget.onOpenInEditor(tpl),
         ),
       ),
     );
@@ -383,6 +384,7 @@ class _QudsGamesHubPageState extends State<QudsGamesHubPage> {
                 Expanded(
                   flex: 2,
                   child: FilledButton.icon(
+                    key: Key('game_card_play_${tpl.id}'),
                     style: FilledButton.styleFrom(
                       backgroundColor: accent,
                       foregroundColor: Colors.white,
@@ -400,16 +402,14 @@ class _QudsGamesHubPageState extends State<QudsGamesHubPage> {
                 ),
                 const SizedBox(width: 8),
                 OutlinedButton.icon(
+                  key: Key('game_card_code_${tpl.id}'),
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     side: BorderSide(color: border),
                     padding:
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   ),
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    widget.onOpenInEditor(tpl);
-                  },
+                  onPressed: () => widget.onOpenInEditor(tpl),
                   icon: const Icon(Icons.code_rounded, size: 15),
                   label: Text(
                     t('الكود', 'Code'),

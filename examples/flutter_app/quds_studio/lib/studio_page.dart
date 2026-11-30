@@ -603,6 +603,7 @@ class _QudsStudioPageState extends State<QudsStudioPage>
   void _selectProjectTemplate(
     StudioProjectTemplate tpl, {
     bool switchMobileTab = false,
+    bool autoRun = true,
   }) {
     _stopAnimTimer();
     _session.stop();
@@ -633,9 +634,11 @@ class _QudsStudioPageState extends State<QudsStudioPage>
     }
     _openWorkspaceFile(
       _projectWorkspace.entryPoint,
-      switchToEditorOnMobile: false,
+      switchToEditorOnMobile: !switchMobileTab,
     );
-    _runCode(switchMobileTab: switchMobileTab);
+    if (autoRun) {
+      _runCode(switchMobileTab: switchMobileTab);
+    }
   }
 
   void _openAiAgentLab() {
@@ -705,15 +708,21 @@ class _QudsStudioPageState extends State<QudsStudioPage>
               (_policyMode == StudioPolicyMode.benchmark),
           lineStyle: _lineStyle,
           onOpenSourceCode: matchedTpl != null
-              ? () {
-                  Navigator.of(context).pop();
-                  _selectProjectTemplate(matchedTpl, switchMobileTab: true);
-                  _inspectorTabs.index = 5;
-                }
+              ? () => _openTemplateCodeInEditor(matchedTpl)
               : null,
         ),
       ),
     );
+  }
+
+  void _openTemplateCodeInEditor(StudioProjectTemplate tpl) {
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    _selectProjectTemplate(tpl, switchMobileTab: false, autoRun: false);
+    if (!mounted) return;
+    setState(() {
+      _mobileTabIndex = 0; // Jump directly to Code Editor tab on mobile
+      _inspectorTabs.index = 5; // Show Project files tree on desktop
+    });
   }
 
   Future<void> _openGamesHub() async {
@@ -724,11 +733,7 @@ class _QudsStudioPageState extends State<QudsStudioPage>
           isArabic: _isArabic,
           isDark: _isDark,
           lineStyle: _lineStyle,
-          onOpenInEditor: (tpl) {
-            Navigator.of(context).pop();
-            _selectProjectTemplate(tpl, switchMobileTab: true);
-            _inspectorTabs.index = 5;
-          },
+          onOpenInEditor: _openTemplateCodeInEditor,
         ),
       ),
     );
@@ -1856,8 +1861,12 @@ MANDEL_ITER = 64
                       key: const Key('mobile_bottom_nav'),
                       selectedIndex: _mobileTabIndex,
                       height: 62,
-                      onDestinationSelected: (idx) =>
-                          setState(() => _mobileTabIndex = idx),
+                      onDestinationSelected: (idx) {
+                        if (idx == 0) {
+                          _stopAnimTimer();
+                        }
+                        setState(() => _mobileTabIndex = idx);
+                      },
                       destinations: [
                         NavigationDestination(
                           icon: const Icon(Icons.code_rounded),

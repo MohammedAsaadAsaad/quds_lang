@@ -890,7 +890,7 @@ Future<void> showRemoteAccessDialog({
                           value: 0,
                           icon: const Icon(Icons.qr_code_2_rounded, size: 16),
                           label: Text(
-                            t('ربط تطبيق Quds Control (Ed25519)',
+                            t('ربط تطبيق Quds Web Control (Ed25519)',
                                 'App Pairing (Ed25519)'),
                             style: const TextStyle(fontSize: 12),
                           ),
@@ -1052,7 +1052,7 @@ Future<void> showRemoteAccessDialog({
                             const Divider(height: 14),
                             Text(
                               t('حزمة الربط الكاملة (الصقها في الجهاز البعيد داخل "ربط سيرفر بعيد"):',
-                                  'Full JSON Pairing Payload (paste into Remote Quds Control -> Pair Node):'),
+                                  'Full JSON Pairing Payload (paste into Remote Quds Web Control -> Pair Node):'),
                               style: const TextStyle(
                                   fontSize: 11.5,
                                   color: QudsColors.textSecondary),

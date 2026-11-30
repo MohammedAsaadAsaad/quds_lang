@@ -242,6 +242,7 @@ class QudsNodeOverview {
     this.rateLimited429 = 0,
     this.overloaded503 = 0,
     this.memoryShed503 = 0,
+    this.hostSpecs,
     this.history = const [],
   });
 
@@ -257,6 +258,7 @@ class QudsNodeOverview {
   final int rateLimited429;
   final int overloaded503;
   final int memoryShed503;
+  final QudsHostSpecsInfo? hostSpecs;
   final List<QudsTelemetryPoint> history;
 
   int get totalAlerts => rateLimited429 + overloaded503 + memoryShed503;
@@ -264,6 +266,7 @@ class QudsNodeOverview {
   static QudsNodeOverview fromJson(Map<String, Object?> json) {
     final s = (json['summary'] as Map?)?.cast<String, Object?>() ?? const {};
     final histRaw = (json['history'] as List?) ?? const [];
+    final hostRaw = (json['host'] as Map?)?.cast<String, Object?>();
     return QudsNodeOverview(
       liveServers: (s['liveServers'] as num?)?.toInt() ?? 0,
       savedSites: (s['savedSites'] as num?)?.toInt() ?? 0,
@@ -277,6 +280,7 @@ class QudsNodeOverview {
       rateLimited429: (s['rateLimited429'] as num?)?.toInt() ?? 0,
       overloaded503: (s['overloaded503'] as num?)?.toInt() ?? 0,
       memoryShed503: (s['memoryShed503'] as num?)?.toInt() ?? 0,
+      hostSpecs: hostRaw != null ? QudsHostSpecsInfo.fromJson(hostRaw) : null,
       history: [
         for (final item in histRaw)
           if (item is Map)
@@ -507,6 +511,272 @@ class QudsCreatedSiteResult {
       started: j['server'] is Map,
       siteId: site['id']?.toString(),
       port: (site['port'] as num?)?.toInt(),
+    );
+  }
+}
+
+/// Remote host machine hardware specifications & real-time health status.
+class QudsHostSpecsInfo {
+  const QudsHostSpecsInfo({
+    required this.hostname,
+    required this.os,
+    required this.osPrettyName,
+    required this.architecture,
+    required this.cpuModel,
+    required this.cpuCores,
+    required this.loadAvg1m,
+    required this.loadAvg5m,
+    required this.loadAvg15m,
+    required this.cpuUsagePct,
+    required this.memTotalMb,
+    required this.memUsedMb,
+    required this.memAvailableMb,
+    required this.memUsagePct,
+    required this.diskTotalGb,
+    required this.diskUsedGb,
+    required this.diskFreeGb,
+    required this.diskUsagePct,
+    required this.uptimeSeconds,
+    required this.dartVersion,
+    required this.panelRssMb,
+    required this.healthStatus,
+    this.healthNotes = const [],
+    this.sampledAtIso = '',
+  });
+
+  final String hostname;
+  final String os;
+  final String osPrettyName;
+  final String architecture;
+  final String cpuModel;
+  final int cpuCores;
+  final double loadAvg1m;
+  final double loadAvg5m;
+  final double loadAvg15m;
+  final double cpuUsagePct;
+  final int memTotalMb;
+  final int memUsedMb;
+  final int memAvailableMb;
+  final double memUsagePct;
+  final double diskTotalGb;
+  final double diskUsedGb;
+  final double diskFreeGb;
+  final double diskUsagePct;
+  final int uptimeSeconds;
+  final String dartVersion;
+  final double panelRssMb;
+  final String healthStatus; // healthy | elevated | critical
+  final List<String> healthNotes;
+  final String sampledAtIso;
+
+  static QudsHostSpecsInfo fromJson(Map<String, Object?> j) {
+    final notesRaw = (j['healthNotes'] as List?) ?? const [];
+    return QudsHostSpecsInfo(
+      hostname: '${j['hostname'] ?? 'unknown'}',
+      os: '${j['os'] ?? ''}',
+      osPrettyName: '${j['osPrettyName'] ?? j['os'] ?? 'Server'}',
+      architecture: '${j['architecture'] ?? ''}',
+      cpuModel: '${j['cpuModel'] ?? ''}',
+      cpuCores: (j['cpuCores'] as num?)?.toInt() ?? 1,
+      loadAvg1m: (j['loadAvg1m'] as num?)?.toDouble() ?? 0,
+      loadAvg5m: (j['loadAvg5m'] as num?)?.toDouble() ?? 0,
+      loadAvg15m: (j['loadAvg15m'] as num?)?.toDouble() ?? 0,
+      cpuUsagePct: (j['cpuUsagePct'] as num?)?.toDouble() ?? 0,
+      memTotalMb: (j['memTotalMb'] as num?)?.toInt() ?? 0,
+      memUsedMb: (j['memUsedMb'] as num?)?.toInt() ?? 0,
+      memAvailableMb: (j['memAvailableMb'] as num?)?.toInt() ?? 0,
+      memUsagePct: (j['memUsagePct'] as num?)?.toDouble() ?? 0,
+      diskTotalGb: (j['diskTotalGb'] as num?)?.toDouble() ?? 0,
+      diskUsedGb: (j['diskUsedGb'] as num?)?.toDouble() ?? 0,
+      diskFreeGb: (j['diskFreeGb'] as num?)?.toDouble() ?? 0,
+      diskUsagePct: (j['diskUsagePct'] as num?)?.toDouble() ?? 0,
+      uptimeSeconds: (j['uptimeSeconds'] as num?)?.toInt() ?? 0,
+      dartVersion: '${j['dartVersion'] ?? ''}',
+      panelRssMb: (j['panelRssMb'] as num?)?.toDouble() ?? 0,
+      healthStatus: '${j['healthStatus'] ?? 'healthy'}',
+      healthNotes: [for (final n in notesRaw) '$n'],
+      sampledAtIso: '${j['sampledAtIso'] ?? ''}',
+    );
+  }
+}
+
+/// One Dart/pub.dev dependency inside a project's `pubspec.yaml`.
+class QudsProjectPackageInfo {
+  const QudsProjectPackageInfo({
+    required this.name,
+    required this.constraint,
+    this.resolvedVersion,
+    this.isCore = false,
+  });
+
+  final String name;
+  final String constraint;
+  final String? resolvedVersion;
+  final bool isCore;
+
+  static QudsProjectPackageInfo fromJson(Map<String, Object?> j) =>
+      QudsProjectPackageInfo(
+        name: '${j['name'] ?? ''}',
+        constraint: '${j['constraint'] ?? 'any'}',
+        resolvedVersion: j['resolvedVersion']?.toString(),
+        isCore: j['isCore'] == true,
+      );
+}
+
+/// Complete snapshot of project packages, active framework, plugins & native libs.
+class QudsProjectPackagesSnapshot {
+  const QudsProjectPackagesSnapshot({
+    this.hasPubspec = false,
+    this.dependencies = const [],
+    this.framework,
+    this.plugins = const [],
+    this.nativeLibraries = const [],
+    this.pubOk = true,
+    this.pubOutput = '',
+  });
+
+  final bool hasPubspec;
+  final List<QudsProjectPackageInfo> dependencies;
+  final String? framework;
+  final List<String> plugins;
+  final List<String> nativeLibraries;
+  final bool pubOk;
+  final String pubOutput;
+
+  static QudsProjectPackagesSnapshot fromJson(Map<String, Object?> j) {
+    final depsRaw = (j['dependencies'] as List?) ?? const [];
+    final pluginsRaw = (j['plugins'] as List?) ?? const [];
+    final nativeRaw = (j['nativeLibraries'] as List?) ?? const [];
+    return QudsProjectPackagesSnapshot(
+      hasPubspec: j['hasPubspec'] == true,
+      dependencies: [
+        for (final d in depsRaw)
+          if (d is Map)
+            QudsProjectPackageInfo.fromJson(d.cast<String, Object?>()),
+      ],
+      framework: j['framework']?.toString(),
+      plugins: [for (final p in pluginsRaw) '$p'],
+      nativeLibraries: [for (final n in nativeRaw) '$n'],
+      pubOk: j['pubOk'] != false,
+      pubOutput: '${j['pubOutput'] ?? ''}',
+    );
+  }
+}
+
+/// Project `startup` hook configuration and execution state.
+class QudsStartupInfo {
+  const QudsStartupInfo({
+    this.configured = false,
+    this.scriptExists = false,
+    this.mode = 'once',
+    this.script,
+    this.commands = const [],
+    this.failFast = true,
+    this.timeoutSec = 120,
+    this.hasRun = false,
+    this.runCount = 0,
+    this.lastRunAtIso,
+    this.lastTrigger,
+    this.lastOk,
+    this.lastDurationMs,
+    this.lastOutput = '',
+    this.lastError,
+  });
+
+  final bool configured;
+  final bool scriptExists;
+  final String mode; // once | every_boot | manual
+  final String? script;
+  final List<String> commands;
+  final bool failFast;
+  final int timeoutSec;
+  final bool hasRun;
+  final int runCount;
+  final String? lastRunAtIso;
+  final String? lastTrigger;
+  final bool? lastOk;
+  final int? lastDurationMs;
+  final String lastOutput;
+  final String? lastError;
+
+  static QudsStartupInfo fromJson(Map<String, Object?> j) {
+    final cfg = (j['config'] as Map?)?.cast<String, Object?>() ?? const {};
+    final st = (j['state'] as Map?)?.cast<String, Object?>() ?? const {};
+    final cmdsRaw = (cfg['commands'] as List?) ?? const [];
+    return QudsStartupInfo(
+      configured: j['configured'] == true || cfg['configured'] == true,
+      scriptExists: j['scriptExists'] == true,
+      mode: '${cfg['mode'] ?? 'once'}',
+      script: cfg['script']?.toString(),
+      commands: [for (final c in cmdsRaw) '$c'],
+      failFast: cfg['failFast'] != false,
+      timeoutSec: (cfg['timeoutSec'] as num?)?.toInt() ?? 120,
+      hasRun: st['hasRun'] == true,
+      runCount: (st['runCount'] as num?)?.toInt() ?? 0,
+      lastRunAtIso: st['lastRunAtIso']?.toString(),
+      lastTrigger: st['lastTrigger']?.toString(),
+      lastOk: st['lastOk'] is bool ? st['lastOk'] as bool : null,
+      lastDurationMs: (st['lastDurationMs'] as num?)?.toInt(),
+      lastOutput: '${st['lastOutput'] ?? j['output'] ?? ''}',
+      lastError: st['lastError']?.toString() ?? j['error']?.toString(),
+    );
+  }
+}
+
+/// One file entry in a remote sync manifest (`GET /sync/manifest`).
+class QudsSyncManifestEntry {
+  const QudsSyncManifestEntry({
+    required this.path,
+    required this.sizeBytes,
+    required this.sha256,
+    required this.modifiedIso,
+    required this.isBinary,
+  });
+
+  final String path;
+  final int sizeBytes;
+  final String sha256;
+  final String modifiedIso;
+  final bool isBinary;
+
+  static QudsSyncManifestEntry fromJson(Map<String, Object?> j) =>
+      QudsSyncManifestEntry(
+        path: '${j['path'] ?? ''}',
+        sizeBytes: (j['sizeBytes'] as num?)?.toInt() ?? 0,
+        sha256: '${j['sha256'] ?? ''}',
+        modifiedIso: '${j['modifiedIso'] ?? ''}',
+        isBinary: j['isBinary'] == true,
+      );
+}
+
+/// Complete remote sync manifest snapshot.
+class QudsSyncManifest {
+  const QudsSyncManifest({
+    required this.rootDir,
+    required this.files,
+    required this.totalFiles,
+    required this.totalBytes,
+    required this.generatedAtIso,
+  });
+
+  final String rootDir;
+  final List<QudsSyncManifestEntry> files;
+  final int totalFiles;
+  final int totalBytes;
+  final String generatedAtIso;
+
+  static QudsSyncManifest fromJson(Map<String, Object?> j) {
+    final raw = (j['files'] as List?) ?? const [];
+    return QudsSyncManifest(
+      rootDir: '${j['rootDir'] ?? ''}',
+      files: [
+        for (final f in raw)
+          if (f is Map)
+            QudsSyncManifestEntry.fromJson(f.cast<String, Object?>()),
+      ],
+      totalFiles: (j['totalFiles'] as num?)?.toInt() ?? raw.length,
+      totalBytes: (j['totalBytes'] as num?)?.toInt() ?? 0,
+      generatedAtIso: '${j['generatedAtIso'] ?? ''}',
     );
   }
 }

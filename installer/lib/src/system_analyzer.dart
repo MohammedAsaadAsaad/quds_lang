@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'models.dart';
+import 'release_checker.dart';
 
 /// Default Quds version targeted on pub.dev by the installer.
 const defaultQudsVersion = '0.1.0-alpha.11';
@@ -97,13 +98,16 @@ class SystemAnalyzer {
     CommandRunner? runner,
     DesktopOs? osOverride,
     Map<String, String>? environmentOverride,
+    QudsWebControlReleaseChecker? releaseChecker,
   }) : _runner = runner ?? const SystemCommandRunner(),
        _os = osOverride ?? _detectOs(),
-       _env = environmentOverride ?? Platform.environment;
+       _env = environmentOverride ?? Platform.environment,
+       _releaseChecker = releaseChecker ?? const QudsWebControlReleaseChecker();
 
   final CommandRunner _runner;
   final DesktopOs _os;
   final Map<String, String> _env;
+  final QudsWebControlReleaseChecker _releaseChecker;
 
   static DesktopOs _detectOs() {
     if (Platform.isWindows) return DesktopOs.windows;
@@ -247,8 +251,25 @@ class SystemAnalyzer {
     return '$home${sep}quds_sites';
   }
 
-  /// Default OS-standard install directory for the Quds Control desktop app.
+  /// Default OS-standard install directory for the Quds Web Control desktop app.
   static String defaultQudsControlInstallDir(
+    String home,
+    DesktopOs os, [
+    Map<String, String> env = const {},
+  ]) {
+    switch (os) {
+      case DesktopOs.windows:
+        final localAppData = env['LOCALAPPDATA'] ?? '$home\\AppData\\Local';
+        return '$localAppData\\QudsWebControl';
+      case DesktopOs.macos:
+        return '$home/Applications/Quds Web Control.app';
+      case DesktopOs.linux:
+        return '$home/.local/share/quds-web-control';
+    }
+  }
+
+  /// Legacy install directory used by Quds Control <= 3.x (detected for auto-upgrade).
+  static String legacyQudsControlInstallDir(
     String home,
     DesktopOs os, [
     Map<String, String> env = const {},
@@ -321,7 +342,7 @@ class SystemAnalyzer {
     final gitCheck = await _checkGit();
     final qudsResult = await _checkQuds(pubBin, dartCheck.path);
     final qwebCheck = await _checkQweb(home, pubBin);
-    final qudsControlCheck = _checkQudsControl(home);
+    final qudsControlCheck = await _checkQudsControl(home);
     final editors = await _scanEditors(home);
     final localRepo = _detectLocalQudsRepo();
 
@@ -795,49 +816,128 @@ class SystemAnalyzer {
     );
   }
 
-  SystemCheckItem _checkQudsControl(String home) {
+  Future<SystemCheckItem> _checkQudsControl(String home) async {
     final installDir = defaultQudsControlInstallDir(home, _os, _env);
+    final legacyDir = legacyQudsControlInstallDir(home, _os, _env);
     String? detectedPath;
+    String? detectedDir;
+    var isLegacyInstall = false;
+
     switch (_os) {
       case DesktopOs.windows:
-        final exe = File('$installDir\\quds_control.exe');
-        if (exe.existsSync()) detectedPath = exe.path;
+        final newExe = File('$installDir\\quds_control.exe');
+        final oldExe = File('$legacyDir\\quds_control.exe');
+        if (newExe.existsSync()) {
+          detectedPath = newExe.path;
+          detectedDir = installDir;
+        } else if (oldExe.existsSync()) {
+          detectedPath = oldExe.path;
+          detectedDir = legacyDir;
+          isLegacyInstall = true;
+        }
       case DesktopOs.macos:
-        final systemApp = Directory('/Applications/Quds Control.app');
-        final userApp = Directory(installDir);
-        if (systemApp.existsSync()) {
-          detectedPath = systemApp.path;
-        } else if (userApp.existsSync()) {
-          detectedPath = userApp.path;
+        final systemNew = Directory('/Applications/Quds Web Control.app');
+        final userNew = Directory(installDir);
+        final systemOld = Directory('/Applications/Quds Control.app');
+        final userOld = Directory(legacyDir);
+        if (systemNew.existsSync()) {
+          detectedPath = systemNew.path;
+          detectedDir = systemNew.path;
+        } else if (userNew.existsSync()) {
+          detectedPath = userNew.path;
+          detectedDir = userNew.path;
+        } else if (systemOld.existsSync()) {
+          detectedPath = systemOld.path;
+          detectedDir = systemOld.path;
+          isLegacyInstall = true;
+        } else if (userOld.existsSync()) {
+          detectedPath = userOld.path;
+          detectedDir = userOld.path;
+          isLegacyInstall = true;
         }
       case DesktopOs.linux:
-        final bin = File('$installDir/quds_control');
-        final sym = File('$home/.local/bin/quds-control');
-        if (bin.existsSync()) {
-          detectedPath = bin.path;
-        } else if (sym.existsSync()) {
-          detectedPath = sym.path;
+        final newBin = File('$installDir/quds_control');
+        final newSym = File('$home/.local/bin/quds-web-control');
+        final oldBin = File('$legacyDir/quds_control');
+        final oldSym = File('$home/.local/bin/quds-control');
+        if (newBin.existsSync()) {
+          detectedPath = newBin.path;
+          detectedDir = installDir;
+        } else if (newSym.existsSync()) {
+          detectedPath = newSym.path;
+          detectedDir = installDir;
+        } else if (oldBin.existsSync()) {
+          detectedPath = oldBin.path;
+          detectedDir = legacyDir;
+          isLegacyInstall = true;
+        } else if (oldSym.existsSync()) {
+          detectedPath = oldSym.path;
+          detectedDir = legacyDir;
+          isLegacyInstall = true;
         }
     }
 
+    final latest = await _releaseChecker.fetchLatestForOs(_os);
+    final latestVer = latest?.version ?? _releaseChecker.bundledControlVersion;
+
     if (detectedPath != null) {
+      final installedVer =
+          (detectedDir != null
+              ? QudsWebControlReleaseChecker.readInstalledVersion(detectedDir)
+              : null) ??
+          (isLegacyInstall ? '3.2.0' : null);
+
+      final hasUpdate =
+          isLegacyInstall || QudsSemver.isNewer(latestVer, installedVer);
+
+      if (hasUpdate) {
+        final curLabel = installedVer ?? 'legacy';
+        return SystemCheckItem(
+          id: 'quds_control',
+          nameAr: 'تطبيق سطح المكتب Quds Web Control',
+          nameEn: 'Quds Web Control Desktop App',
+          status: CheckStatus.warning,
+          version: curLabel,
+          latestVersion: latestVer,
+          updateAvailable: true,
+          downloadUrl: latest?.downloadUrl,
+          path: detectedPath,
+          detailAr:
+              'وُجد إصدار أقدم ($curLabel) — يتوفر تحديث جديد إلى Quds Web Control v$latestVer وسيتم تنزيله وتثبيته تلقائياً.',
+          detailEn:
+              'Older version ($curLabel) found — update available to Quds Web Control v$latestVer (will download & upgrade automatically).',
+        );
+      }
+
       return SystemCheckItem(
         id: 'quds_control',
-        nameAr: 'تطبيق سطح المكتب Quds Control',
-        nameEn: 'Quds Control Desktop App',
+        nameAr: 'تطبيق سطح المكتب Quds Web Control',
+        nameEn: 'Quds Web Control Desktop App',
         status: CheckStatus.ready,
+        version: installedVer ?? latestVer,
+        latestVersion: latestVer,
+        updateAvailable: false,
+        downloadUrl: latest?.downloadUrl,
         path: detectedPath,
-        detailAr: 'مثبّت وجاهز لإدارة خوادم قدس البعيدة ($detectedPath).',
-        detailEn: 'Installed and ready to manage remote Quds servers.',
+        detailAr:
+            'مثبّت ومُحدّث (v${installedVer ?? latestVer}) لإدارة خوادم قدس البعيدة.',
+        detailEn: 'Installed and up to date (v${installedVer ?? latestVer}).',
       );
     }
-    return const SystemCheckItem(
+
+    return SystemCheckItem(
       id: 'quds_control',
-      nameAr: 'تطبيق سطح المكتب Quds Control',
-      nameEn: 'Quds Control Desktop App',
+      nameAr: 'تطبيق سطح المكتب Quds Web Control',
+      nameEn: 'Quds Web Control Desktop App',
       status: CheckStatus.optional,
-      detailAr: 'غير مثبّت بعد — يمكنك تفعيل خيار تثبيته على الجهاز في الخطوة التالية.',
-      detailEn: 'Not installed yet — enable installation in Setup Options.',
+      latestVersion: latestVer,
+      downloadUrl: latest?.downloadUrl,
+      detailAr: latest != null
+          ? 'غير مثبّت بعد — يتوفر الإصدار v$latestVer للتنزيل المباشر في الخطوة التالية.'
+          : 'غير مثبّت بعد — يمكنك تفعيل خيار تثبيته على الجهاز في الخطوة التالية.',
+      detailEn: latest != null
+          ? 'Not installed yet — v$latestVer is ready for direct download in Setup Options.'
+          : 'Not installed yet — enable installation in Setup Options.',
     );
   }
 

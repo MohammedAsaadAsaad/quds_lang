@@ -38,6 +38,9 @@ class SystemCheckItem {
     required this.detailAr,
     required this.detailEn,
     this.version,
+    this.latestVersion,
+    this.updateAvailable = false,
+    this.downloadUrl,
     this.path,
     this.requiredForQuds = false,
     this.action,
@@ -50,6 +53,9 @@ class SystemCheckItem {
   final String detailAr;
   final String detailEn;
   final String? version;
+  final String? latestVersion;
+  final bool updateAvailable;
+  final String? downloadUrl;
   final String? path;
   final bool requiredForQuds;
   final PrerequisiteAction? action;
@@ -98,8 +104,8 @@ class SystemReport {
     ),
     this.qudsControlCheck = const SystemCheckItem(
       id: 'quds_control',
-      nameAr: 'تطبيق سطح المكتب Quds Control',
-      nameEn: 'Quds Control Desktop App',
+      nameAr: 'تطبيق سطح المكتب Quds Web Control',
+      nameEn: 'Quds Web Control Desktop App',
       status: CheckStatus.optional,
       detailAr: 'تطبيق إدارة سيرفرات قدس البعيدة (QR / Ed25519).',
       detailEn: 'Desktop control plane for remote qweb panel servers.',

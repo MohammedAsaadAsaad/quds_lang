@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'models.dart';
+import 'release_checker.dart';
 import 'system_analyzer.dart';
 
 /// Executes the selected installation steps and streams live progress & logs
@@ -12,15 +13,18 @@ class InstallerEngine {
     CommandRunner? runner,
     DesktopOs? osOverride,
     Map<String, String>? environmentOverride,
+    QudsWebControlReleaseChecker? releaseChecker,
   }) : _runner = runner ?? const SystemCommandRunner(),
        _os = osOverride ?? _detectOs(),
-       _env = environmentOverride ?? Platform.environment;
+       _env = environmentOverride ?? Platform.environment,
+       _releaseChecker = releaseChecker ?? const QudsWebControlReleaseChecker();
 
   final CommandRunner _runner;
   final DesktopOs _os;
   final Map<String, String> _env;
+  final QudsWebControlReleaseChecker _releaseChecker;
 
-  /// Path to the Quds Control executable/app installed in the most recent run.
+  /// Path to the Quds Web Control executable/app installed in the most recent run.
   String? lastInstalledQudsControlPath;
 
   /// Path to the generated `qweb.conf.json` in the most recent run.
@@ -90,11 +94,11 @@ class InstallerEngine {
         InstallStepProgress(
           id: 'quds_control',
           titleAr: hasBundled
-              ? 'تثبيت تطبيق سطح المكتب Quds Control (نسخة جاهزة مضمّنة)'
-              : 'بناء وتثبيت تطبيق سطح المكتب Quds Control على الجهاز',
+              ? 'تثبيت / تحديث تطبيق سطح المكتب Quds Web Control (نسخة جاهزة مضمّنة)'
+              : 'تثبيت / تحديث تطبيق سطح المكتب Quds Web Control',
           titleEn: hasBundled
-              ? 'Install prebuilt Quds Control desktop app (bundled)'
-              : 'Build & install Quds Control desktop app on this device',
+              ? 'Install / Update Quds Web Control desktop app (bundled)'
+              : 'Install / Update Quds Web Control desktop app',
           state: StepRunState.pending,
         ),
       );
@@ -536,8 +540,9 @@ class InstallerEngine {
     }
   }
 
-  /// Builds (or uses a prebuilt bundle) and installs the Quds Control desktop
-  /// application into the standard OS directory with launcher shortcuts.
+  /// Downloads the newest prebuilt release (when available) or builds from
+  /// source and installs the `Quds Web Control` desktop app into the standard
+  /// OS directory with launcher shortcuts and version stamping.
   Future<StepRunState> _installQudsControl({
     required SystemReport report,
     required InstallPlan plan,
@@ -550,8 +555,11 @@ class InstallerEngine {
       _os,
       _env,
     );
+    final targetVersion =
+        report.qudsControlCheck.latestVersion ??
+        _releaseChecker.bundledControlVersion;
 
-    // 1. Resolve Quds Control source directory or prebuilt bundle.
+    // 1. Resolve Quds Web Control source directory, downloadable release, or prebuilt bundle.
     String? repoRoot =
         (plan.localRepoPath != null && plan.localRepoPath!.trim().isNotEmpty)
         ? plan.localRepoPath!.trim()
@@ -566,18 +574,90 @@ class InstallerEngine {
       }
     }
 
-    // Check for prebuilt bundle placed next to installer executable.
-    final prebuiltBundle = _findPrebuiltQudsControlBundle(controlProjectDir);
-    String? builtBundlePath = prebuiltBundle;
+    Directory? downloadedStageDir;
+    String? builtBundlePath;
+    String installSourceTag = 'installer';
+
+    final localPrebuilt = _findPrebuiltQudsControlBundle(controlProjectDir);
+    final remoteIsNewerThanBundled = QudsSemver.isNewer(
+      targetVersion,
+      _releaseChecker.bundledControlVersion,
+    );
+
+    if (localPrebuilt != null && !remoteIsNewerThanBundled) {
+      builtBundlePath = localPrebuilt;
+      installSourceTag = 'bundled';
+    } else {
+      // Download latest prebuilt Quds Web Control release from GitHub
+      // when an update/download URL is available (or no bundled copy exists).
+      String? releaseUrl = report.qudsControlCheck.downloadUrl;
+      if (releaseUrl == null || releaseUrl.isEmpty) {
+        final latest = await _releaseChecker.fetchLatestForOs(_os);
+        releaseUrl = latest?.downloadUrl;
+      }
+
+      if (releaseUrl != null && releaseUrl.isNotEmpty) {
+        log(
+          LogLevel.info,
+          report.qudsControlCheck.updateAvailable
+              ? 'Newer Quds Web Control v$targetVersion detected -> downloading from $releaseUrl'
+              : 'Downloading prebuilt Quds Web Control v$targetVersion from $releaseUrl',
+        );
+        try {
+          downloadedStageDir = Directory.systemTemp.createTempSync(
+            'quds_web_control_dl_',
+          );
+          final archiveName =
+              QudsWebControlReleaseChecker.expectedAssetName(_os);
+          final archiveFile = File(
+            '${downloadedStageDir.path}$sep$archiveName',
+          );
+          final ok = await _releaseChecker.downloadAsset(
+            releaseUrl,
+            archiveFile,
+          );
+          if (ok && archiveFile.existsSync()) {
+            final extractDir = Directory('${downloadedStageDir.path}${sep}out')
+              ..createSync(recursive: true);
+            final extracted = await _extractControlArchive(
+              archiveFile.path,
+              extractDir.path,
+              log,
+            );
+            if (extracted) {
+              builtBundlePath = _locateExtractedBundleRoot(extractDir);
+              installSourceTag = 'github_release';
+              log(
+                LogLevel.success,
+                'Downloaded & extracted Quds Web Control v$targetVersion.',
+              );
+            } else {
+              log(
+                LogLevel.warning,
+                'Could not extract downloaded archive; falling back to local/source build.',
+              );
+            }
+          }
+        } catch (e) {
+          log(
+            LogLevel.warning,
+            'Download step skipped ($e); falling back to prebuilt/source build.',
+          );
+        }
+      }
+
+      // Fallback to prebuilt bundle placed next to installer executable.
+      builtBundlePath ??= localPrebuilt;
+    }
 
     if (builtBundlePath == null) {
-      // If no local repo exists, clone the repository with git when Flutter is available.
+      // Priority 3: Build from local or cloned source when Flutter is available.
       final flutterExe = report.flutterCheck.path;
       if (flutterExe == null ||
           report.flutterCheck.status != CheckStatus.ready) {
         log(
           LogLevel.warning,
-          'Flutter SDK is required to build Quds Control from source (no prebuilt bundle detected). Install Flutter SDK or use a release build.',
+          'No downloadable release or prebuilt bundle found and Flutter SDK is not installed to build Quds Web Control from source.',
         );
         return StepRunState.warning;
       }
@@ -587,7 +667,7 @@ class InstallerEngine {
         if (gitExe == null || report.gitCheck.status != CheckStatus.ready) {
           log(
             LogLevel.warning,
-            'Local Quds repository not found and Git is unavailable to clone Quds Control sources.',
+            'Local Quds repository not found and Git is unavailable to clone Quds Web Control sources.',
           );
           return StepRunState.warning;
         }
@@ -631,7 +711,6 @@ class InstallerEngine {
             '$cloneRoot${sep}examples${sep}flutter_app${sep}quds_control';
       }
 
-      // Build Quds Control desktop release binary with Flutter.
       final buildTarget = switch (_os) {
         DesktopOs.windows => 'windows',
         DesktopOs.macos => 'macos',
@@ -668,10 +747,11 @@ class InstallerEngine {
         return StepRunState.warning;
       }
       builtBundlePath = _expectedBuiltBundlePath(controlProjectDir);
-    } else {
+      installSourceTag = 'flutter_source';
+    } else if (installSourceTag != 'github_release') {
       log(
         LogLevel.info,
-        'Using prebuilt Quds Control bundle: $builtBundlePath',
+        'Using prebuilt Quds Web Control bundle: $builtBundlePath',
       );
     }
 
@@ -683,7 +763,7 @@ class InstallerEngine {
       lastInstalledQudsControlPath = targetExe;
       log(
         LogLevel.success,
-        'Quds Control desktop app prepared for $targetExe.',
+        'Quds Web Control v$targetVersion prepared for $targetExe.',
       );
       return StepRunState.done;
     }
@@ -696,22 +776,32 @@ class InstallerEngine {
       destDir.createSync(recursive: true);
       _copyDirectorySync(Directory(builtBundlePath), destDir);
 
+      // Stamp installed version so future installer runs know exact version!
+      QudsWebControlReleaseChecker.writeInstalledVersion(
+        installDir,
+        version: targetVersion,
+        source: installSourceTag,
+      );
+
       final installedExe = _installedExecutablePath(installDir);
       lastInstalledQudsControlPath = installedExe;
 
       if (_os == DesktopOs.linux) {
-        await _runner.run('chmod', ['+x', installedExe]);
-        // Create CLI symlink ~/.local/bin/quds-control
+        if (File(installedExe).existsSync()) {
+          await _runner.run('chmod', ['+x', installedExe]);
+        }
         final localBin = Directory('${report.homeDir}/.local/bin')
           ..createSync(recursive: true);
-        final linkPath = '${localBin.path}/quds-control';
-        final existingLink = Link(linkPath);
-        if (existingLink.existsSync()) existingLink.deleteSync();
-        final existingFile = File(linkPath);
-        if (existingFile.existsSync()) existingFile.deleteSync();
-        Link(linkPath).createSync(installedExe);
+        // Primary CLI symlink + legacy compatibility symlink
+        for (final linkName in const ['quds-web-control', 'quds-control']) {
+          final linkPath = '${localBin.path}/$linkName';
+          final existingLink = Link(linkPath);
+          if (existingLink.existsSync()) existingLink.deleteSync();
+          final existingFile = File(linkPath);
+          if (existingFile.existsSync()) existingFile.deleteSync();
+          Link(linkPath).createSync(installedExe);
+        }
 
-        // Copy icon if available
         String iconValue = 'utilities-terminal';
         if (controlProjectDir != null) {
           final srcIcon = File('$controlProjectDir/assets/icon/app_icon.png');
@@ -719,7 +809,7 @@ class InstallerEngine {
             final iconDir = Directory(
               '${report.homeDir}/.local/share/icons/hicolor/256x256/apps',
             )..createSync(recursive: true);
-            final destIcon = '${iconDir.path}/quds-control.png';
+            final destIcon = '${iconDir.path}/quds-web-control.png';
             srcIcon.copySync(destIcon);
             iconValue = destIcon;
           }
@@ -729,9 +819,9 @@ class InstallerEngine {
           final desktopContent =
               '[Desktop Entry]\n'
               'Type=Application\n'
-              'Name=Quds Control\n'
+              'Name=Quds Web Control\n'
               'GenericName=Quds Web Server Control Plane\n'
-              'Comment=Manage remote Quds Web (qweb panel) servers via Ed25519 & live SSE\n'
+              'Comment=Manage remote Quds Web (qweb panel) servers via Ed25519, Smart Editor & Sync\n'
               'Exec=$installedExe\n'
               'Icon=$iconValue\n'
               'Terminal=false\n'
@@ -739,15 +829,25 @@ class InstallerEngine {
           final appsDir = Directory(
             '${report.homeDir}/.local/share/applications',
           )..createSync(recursive: true);
-          final desktopFile = File('${appsDir.path}/quds-control.desktop');
+          final desktopFile = File('${appsDir.path}/quds-web-control.desktop');
           desktopFile.writeAsStringSync(desktopContent);
           await _runner.run('chmod', ['+x', desktopFile.path]);
 
+          // Remove legacy .desktop shortcut if migrating from Quds Control
+          final oldDesktop = File('${appsDir.path}/quds-control.desktop');
+          if (oldDesktop.existsSync()) oldDesktop.deleteSync();
+
           final userDesktop = Directory('${report.homeDir}/Desktop');
           if (userDesktop.existsSync()) {
-            final shortcut = File('${userDesktop.path}/quds-control.desktop');
+            final shortcut = File(
+              '${userDesktop.path}/quds-web-control.desktop',
+            );
             shortcut.writeAsStringSync(desktopContent);
             await _runner.run('chmod', ['+x', shortcut.path]);
+            final oldShortcut = File(
+              '${userDesktop.path}/quds-control.desktop',
+            );
+            if (oldShortcut.existsSync()) oldShortcut.deleteSync();
           }
         }
       } else if (_os == DesktopOs.windows && plan.createDesktopShortcut) {
@@ -755,7 +855,7 @@ class InstallerEngine {
         final escapedDir = installDir.replaceAll("'", "''");
         final startMenuDir =
             '${_env['APPDATA'] ?? '${report.homeDir}\\AppData\\Roaming'}\\Microsoft\\Windows\\Start Menu\\Programs';
-        final escapedStart = '$startMenuDir\\Quds Control.lnk'.replaceAll(
+        final escapedStart = '$startMenuDir\\Quds Web Control.lnk'.replaceAll(
           "'",
           "''",
         );
@@ -765,12 +865,12 @@ class InstallerEngine {
 \$s = \$wsh.CreateShortcut('$escapedStart')
 \$s.TargetPath = '$escapedExe'
 \$s.WorkingDirectory = '$escapedDir'
-\$s.Description = 'Quds Control - Remote Quds Web Server Control Plane'
+\$s.Description = 'Quds Web Control - Remote Quds Web Server Control Plane'
 \$s.Save()
 ''';
         log(
           LogLevel.command,
-          '\$ powershell -NoProfile -Command <create Quds Control shortcut>',
+          '\$ powershell -NoProfile -Command <create Quds Web Control shortcut>',
         );
         await _runner.stream(
           'powershell',
@@ -780,25 +880,92 @@ class InstallerEngine {
         );
       }
 
-      log(LogLevel.success, 'Quds Control installed at $installedExe');
+      log(
+        LogLevel.success,
+        'Quds Web Control v$targetVersion installed at $installedExe',
+      );
       return StepRunState.done;
     } catch (e) {
-      log(LogLevel.warning, 'Could not finish installing Quds Control: $e');
+      log(LogLevel.warning, 'Could not finish installing Quds Web Control: $e');
       return StepRunState.warning;
+    } finally {
+      if (downloadedStageDir != null && downloadedStageDir.existsSync()) {
+        try {
+          downloadedStageDir.deleteSync(recursive: true);
+        } catch (_) {}
+      }
     }
   }
 
-  /// Returns `true` when a prebuilt Quds Control bundle is already packaged
+  /// Returns `true` when a prebuilt Quds Web Control bundle is already packaged
   /// beside this installer binary (so no Flutter SDK or Git clone is required).
   bool hasPrebuiltQudsControlBundle([String? controlProjectDir]) =>
       _findPrebuiltQudsControlBundle(controlProjectDir) != null;
+
+  Future<bool> _extractControlArchive(
+    String archivePath,
+    String destDir,
+    void Function(LogLevel level, String message) log,
+  ) async {
+    try {
+      final int code;
+      if (_os == DesktopOs.windows) {
+        final escArc = archivePath.replaceAll("'", "''");
+        final escDest = destDir.replaceAll("'", "''");
+        code = await _runner.stream(
+          'powershell',
+          [
+            '-NoProfile',
+            '-Command',
+            "Expand-Archive -Path '$escArc' -DestinationPath '$escDest' -Force",
+          ],
+          onLine: (line, {required isError}) =>
+              log(isError ? LogLevel.warning : LogLevel.info, line),
+        );
+      } else if (_os == DesktopOs.macos) {
+        code = await _runner.stream(
+          'ditto',
+          ['-xk', archivePath, destDir],
+          onLine: (line, {required isError}) =>
+              log(isError ? LogLevel.warning : LogLevel.info, line),
+        );
+      } else {
+        code = await _runner.stream(
+          'tar',
+          ['-xzf', archivePath, '-C', destDir],
+          onLine: (line, {required isError}) =>
+              log(isError ? LogLevel.warning : LogLevel.info, line),
+        );
+      }
+      return code == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String _locateExtractedBundleRoot(Directory extractDir) {
+    final entries = extractDir.listSync(followLinks: false);
+    if (entries.length == 1 && entries.first is Directory) {
+      final only = entries.first as Directory;
+      if (_os == DesktopOs.macos && only.path.endsWith('.app')) {
+        return only.path;
+      }
+      final innerExe = _installedExecutablePath(only.path);
+      if (File(innerExe).existsSync()) return only.path;
+    }
+    return extractDir.path;
+  }
 
   String? _findPrebuiltQudsControlBundle(String? controlProjectDir) {
     final sep = _os == DesktopOs.windows ? r'\' : '/';
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     final candidates = <String>[
+      '$exeDir${sep}quds_web_control_bundle',
       '$exeDir${sep}quds_control_bundle',
-      if (_os == DesktopOs.macos) '$exeDir/../Resources/quds_control_bundle',
+      if (_os == DesktopOs.macos) ...[
+        '$exeDir/../Resources/quds_web_control_bundle',
+        '$exeDir/../Resources/quds_control_bundle',
+      ],
       if (controlProjectDir != null)
         _expectedBuiltBundlePath(controlProjectDir),
     ];
@@ -819,7 +986,7 @@ class InstallerEngine {
       DesktopOs.windows =>
         '$controlProjectDir\\build\\windows\\x64\\runner\\Release',
       DesktopOs.macos =>
-        '$controlProjectDir/build/macos/Build/Products/Release/quds_control.app',
+        '$controlProjectDir/build/macos/Build/Products/Release/Quds Web Control.app',
       DesktopOs.linux => '$controlProjectDir/build/linux/x64/release/bundle',
     };
   }

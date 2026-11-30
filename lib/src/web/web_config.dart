@@ -108,6 +108,136 @@ class QudsNativeLibrarySpec {
       };
 }
 
+/// Execution schedule for a project's `startup` hook.
+enum QudsStartupMode {
+  /// Runs automatically only once on the first server start (tracked in `.quds_web/startup_state.json`).
+  once,
+
+  /// Runs automatically on every server start.
+  everyBoot,
+
+  /// Never runs automatically on boot; runs only when triggered via CLI, Panel API, or Quds Web Control.
+  manual,
+}
+
+/// Declarative project `startup:` configuration in `quds_web.yaml`.
+class QudsWebStartupConfig {
+  const QudsWebStartupConfig({
+    this.mode = QudsStartupMode.once,
+    this.script,
+    this.commands = const [],
+    this.failFast = true,
+    this.timeoutSec = 120,
+    this.explicitlyConfigured = false,
+  });
+
+  final QudsStartupMode mode;
+  final String? script;
+  final List<String> commands;
+  final bool failFast;
+  final int timeoutSec;
+  final bool explicitlyConfigured;
+
+  bool get hasActions =>
+      (script != null && script!.trim().isNotEmpty) || commands.isNotEmpty;
+
+  String get modeWireName => switch (mode) {
+        QudsStartupMode.once => 'once',
+        QudsStartupMode.everyBoot => 'every_boot',
+        QudsStartupMode.manual => 'manual',
+      };
+
+  static QudsStartupMode parseMode(Object? raw) {
+    final s = raw?.toString().trim().toLowerCase() ?? '';
+    return switch (s) {
+      'every_boot' ||
+      'everyboot' ||
+      'always' ||
+      'boot' =>
+        QudsStartupMode.everyBoot,
+      'manual' || 'never' || 'off' || 'disabled' => QudsStartupMode.manual,
+      _ => QudsStartupMode.once,
+    };
+  }
+
+  Map<String, Object?> toJson() => {
+        'mode': modeWireName,
+        'script': script,
+        'commands': commands,
+        'failFast': failFast,
+        'timeoutSec': timeoutSec,
+        'configured': hasActions,
+      };
+
+  static QudsWebStartupConfig parseFromYaml(Object? raw) {
+    if (raw == null) return const QudsWebStartupConfig();
+    if (raw is String && raw.trim().isNotEmpty) {
+      final trimmed = raw.trim();
+      if (trimmed.endsWith('.quds')) {
+        return QudsWebStartupConfig(
+          script: trimmed,
+          explicitlyConfigured: true,
+        );
+      }
+      return QudsWebStartupConfig(
+        commands: [trimmed],
+        explicitlyConfigured: true,
+      );
+    }
+    if (raw is List) {
+      final cmds = [
+        for (final item in raw)
+          if (item != null && '$item'.trim().isNotEmpty) '$item'.trim(),
+      ];
+      return QudsWebStartupConfig(
+        commands: List.unmodifiable(cmds),
+        explicitlyConfigured: cmds.isNotEmpty,
+      );
+    }
+    if (raw is! Map) return const QudsWebStartupConfig();
+
+    final map = raw.cast<Object?, Object?>();
+    final mode = parseMode(map['mode']);
+    final rawScript = map['script']?.toString().trim();
+    final script = (rawScript == null || rawScript.isEmpty) ? null : rawScript;
+
+    final cmds = <String>[];
+    final rawCommands = map['commands'];
+    if (rawCommands is List) {
+      for (final item in rawCommands) {
+        final s = item?.toString().trim() ?? '';
+        if (s.isNotEmpty) cmds.add(s);
+      }
+    } else if (rawCommands is String && rawCommands.trim().isNotEmpty) {
+      cmds.add(rawCommands.trim());
+    }
+
+    final rawFailFast = map['fail_fast'] ?? map['failFast'];
+    var failFast = true;
+    if (rawFailFast is bool) {
+      failFast = rawFailFast;
+    } else if (rawFailFast != null) {
+      final s = rawFailFast.toString().trim().toLowerCase();
+      if (s == 'false' || s == '0' || s == 'no') failFast = false;
+    }
+
+    final rawTimeout = map['timeout_sec'] ?? map['timeoutSec'];
+    final timeoutSec = (rawTimeout is int
+            ? rawTimeout
+            : int.tryParse(rawTimeout?.toString().trim() ?? '')) ??
+        120;
+
+    return QudsWebStartupConfig(
+      mode: mode,
+      script: script,
+      commands: List.unmodifiable(cmds),
+      failFast: failFast,
+      timeoutSec: timeoutSec.clamp(5, 600),
+      explicitlyConfigured: true,
+    );
+  }
+}
+
 /// Complete resolved configuration for a Quds Web project.
 class QudsWebConfig {
   const QudsWebConfig({
@@ -123,6 +253,7 @@ class QudsWebConfig {
     this.publicDir = 'public',
     this.frameworkPath,
     this.nativeLibraries = const {},
+    this.startup = const QudsWebStartupConfig(),
     this.workers = 1,
     this.gzip = true,
     this.securityHeaders = false,
@@ -162,6 +293,7 @@ class QudsWebConfig {
   final String publicDir;
   final String? frameworkPath;
   final Map<String, QudsNativeLibrarySpec> nativeLibraries;
+  final QudsWebStartupConfig startup;
 
   /// Number of parallel worker isolates (`0` = auto-detect CPU cores, `1` = single isolate).
   final int workers;
@@ -261,6 +393,7 @@ class QudsWebConfig {
     String? publicDir,
     String? frameworkPath,
     Map<String, QudsNativeLibrarySpec>? nativeLibraries,
+    QudsWebStartupConfig? startup,
     int? workers,
     bool? gzip,
     bool? securityHeaders,
@@ -300,6 +433,7 @@ class QudsWebConfig {
         publicDir: publicDir ?? this.publicDir,
         frameworkPath: frameworkPath ?? this.frameworkPath,
         nativeLibraries: nativeLibraries ?? this.nativeLibraries,
+        startup: startup ?? this.startup,
         workers: workers ?? this.workers,
         gzip: gzip ?? this.gzip,
         securityHeaders: securityHeaders ?? this.securityHeaders,
@@ -398,6 +532,7 @@ class QudsWebConfig {
 
     // Parse native: libraries section
     final nativeSpecs = parseNativeLibrariesFromYaml(yaml['native']);
+    final startupConfig = QudsWebStartupConfig.parseFromYaml(yaml['startup']);
 
     final allowedEnv = <String>[
       if (yaml['allowed_env'] is List)
@@ -598,6 +733,7 @@ class QudsWebConfig {
           ? null
           : frameworkPath.trim(),
       nativeLibraries: Map.unmodifiable(nativeSpecs),
+      startup: startupConfig,
       workers: workers < 0 ? 0 : workers,
       gzip: gzip,
       securityHeaders: securityHeaders,

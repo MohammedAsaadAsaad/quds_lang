@@ -4553,6 +4553,8 @@ Future<void> _webServe(List<String> args) async {
   int? maxConcurrent;
   int? maxMemoryMb;
   bool? reactivity;
+  var runStartup = false;
+  var skipStartup = false;
   var foreground = false;
   var isWorker = false;
   final forwardedArgs = <String>[];
@@ -4567,7 +4569,8 @@ Future<void> _webServe(List<String> args) async {
         '[--cache-version v1] [--cors *] [--gzip|--no-gzip] '
         '[--security-headers] [--rate-limit <rpm>] [--max-body-mb <mb>] '
         '[--timeout-ms <ms>] [--trust-proxy] [--tls-cert <pem> --tls-key <pem>] '
-        '[--reactivity|--no-reactivity] [--fg|--foreground] [--sandbox] [--prod]',
+        '[--reactivity|--no-reactivity] [--run-startup|--skip-startup] '
+        '[--fg|--foreground] [--sandbox] [--prod]',
       );
       stdout.writeln(
         'All settings also support .env / .env.local (QUDS_WORKERS, '
@@ -4576,6 +4579,12 @@ Future<void> _webServe(List<String> args) async {
       return;
     } else if (a == '--fg' || a == '--foreground') {
       foreground = true;
+    } else if (a == '--run-startup') {
+      runStartup = true;
+      forwardedArgs.add('--run-startup');
+    } else if (a == '--skip-startup') {
+      skipStartup = true;
+      forwardedArgs.add('--skip-startup');
     } else if (a == '--worker') {
       isWorker = true;
       foreground = true;
@@ -4954,6 +4963,8 @@ Future<void> _webServe(List<String> args) async {
       maxConcurrentRequests: maxConcurrent,
       maxMemoryMb: maxMemoryMb,
       reactivity: reactivity,
+      runStartupOnBoot: !skipStartup,
+      forceRunStartup: runStartup,
       logRequests: true,
       logFile: logFile,
     );
@@ -5280,6 +5291,80 @@ Future<void> _webNewProject(
   }
 }
 
+Future<void> _webStartupCommand(List<String> args) async {
+  var dir = '.';
+  var hasDir = false;
+  var force = false;
+  var showStatus = false;
+  var reset = false;
+
+  for (var i = 0; i < args.length; i++) {
+    final a = args[i];
+    if (a == '-h' || a == '--help') {
+      stdout.writeln(
+        'Usage: qweb startup [dir] [--force] [--status] [--reset]\n'
+        '  Runs the project startup hook (startup.quds and/or quds_web.yaml startup: commands).\n'
+        '  --force   Run even if mode is `once` and it has already completed\n'
+        '  --status  Print JSON startup configuration and execution state\n'
+        '  --reset   Reset the `once` completion marker so startup runs again on next boot',
+      );
+      return;
+    } else if (a == '--force' || a == '-f') {
+      force = true;
+    } else if (a == '--status') {
+      showStatus = true;
+    } else if (a == '--reset') {
+      reset = true;
+    } else if (!a.startsWith('-') && !hasDir) {
+      dir = a;
+      hasDir = true;
+    } else {
+      stderr.writeln('Unknown option for startup: $a');
+      exitCode = 64;
+      return;
+    }
+  }
+
+  final absDir = Directory(dir).absolute.path;
+  if (!Directory(absDir).existsSync()) {
+    stderr.writeln('Directory not found: $absDir');
+    exitCode = 66;
+    return;
+  }
+
+  if (reset) {
+    QudsWebStartupRunner.resetState(absDir);
+    stdout.writeln('Startup state reset for $absDir');
+    if (!force && !showStatus) return;
+  }
+
+  if (showStatus) {
+    final status = QudsWebStartupRunner.readStatus(absDir);
+    stdout.writeln(const JsonEncoder.withIndent('  ').convert(status));
+    return;
+  }
+
+  final res = await QudsWebStartupRunner.runIfNeeded(
+    absDir,
+    force: force || true,
+    trigger: 'cli',
+    onLog: stdout.writeln,
+  );
+  if (res.skipped) {
+    stdout.writeln('Startup skipped: ${res.skipReason ?? 'not configured'}');
+    return;
+  }
+  if (!res.ok) {
+    stderr.writeln('Startup failed: ${res.error ?? 'unknown error'}');
+    exitCode = 1;
+    return;
+  }
+  stdout.writeln(
+    'Startup completed cleanly in ${res.durationMs}ms '
+    '(runs: ${res.state.runCount}).',
+  );
+}
+
 Future<void> _webCommand(List<String> args) async {
   void printWebUsage(IOSink sink) {
     sink.writeln('Usage (shorthand: `qweb <subcommand>`):');
@@ -5300,6 +5385,7 @@ Future<void> _webCommand(List<String> args) async {
     sink.writeln(
         '  quds web remove <pkg> [pkg2 ...] [--dir .] [--keep-plugin] [--no-pub]');
     sink.writeln('  quds web framework <install|list|remove|run> [args...]');
+    sink.writeln('  quds web startup [dir] [--force] [--status] [--reset]');
     sink.writeln('  quds web craft [command] [args]');
   }
 
@@ -5328,6 +5414,10 @@ Future<void> _webCommand(List<String> args) async {
   }
   if (sub == 'framework' || sub == 'fw') {
     await _webFrameworkCommand(args.skip(1).toList());
+    return;
+  }
+  if (sub == 'startup') {
+    await _webStartupCommand(args.skip(1).toList());
     return;
   }
   if (sub == 'serve' || sub == 'restart') {

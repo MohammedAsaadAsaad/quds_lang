@@ -73,8 +73,9 @@ class QudsPanelApiClient {
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode({
         'code': code.trim(),
-        'deviceName':
-            deviceName.trim().isEmpty ? 'Quds Control' : deviceName.trim(),
+        'deviceName': deviceName.trim().isEmpty
+            ? 'Quds Web Control'
+            : deviceName.trim(),
         'publicKeyBase64Url': kp.publicKeyBase64Url,
       }));
       final res = await req.close().timeout(timeout);
@@ -437,6 +438,209 @@ class QudsPanelApiClient {
       },
     );
     await _signedJsonRequest(node, 'DELETE', pathAndQuery);
+  }
+
+  /// Fetches live host hardware specifications & health status (`/api/host/specs`).
+  Future<QudsHostSpecsInfo> fetchHostSpecs(
+    QudsControlNode node, {
+    bool refresh = false,
+  }) async {
+    final pathAndQuery =
+        refresh ? '/api/host/specs?refresh=true' : '/api/host/specs';
+    final data = await _signedJsonRequest(node, 'GET', pathAndQuery);
+    final hostMap =
+        (data['host'] as Map?)?.cast<String, Object?>() ?? const {};
+    return QudsHostSpecsInfo.fromJson(hostMap);
+  }
+
+  /// Fetches the full SHA-256 sync manifest for a remote site.
+  Future<QudsSyncManifest> fetchSyncManifest(
+    QudsControlNode node,
+    String target, {
+    bool includeData = false,
+  }) async {
+    final pathAndQuery = _signedQueryPath(
+      '/api/servers/${Uri.encodeComponent(target)}/sync/manifest',
+      {if (includeData) 'includeData': 'true'},
+    );
+    final data = await _signedJsonRequest(node, 'GET', pathAndQuery);
+    return QudsSyncManifest.fromJson(data);
+  }
+
+  /// Downloads a batch of files from the remote site.
+  Future<List<Map<String, Object?>>> pullFilesBatch(
+    QudsControlNode node,
+    String target,
+    List<String> paths, {
+    bool includeData = false,
+  }) async {
+    final data = await _signedJsonRequest(
+      node,
+      'POST',
+      '/api/servers/${Uri.encodeComponent(target)}/sync/pull',
+      jsonBody: {'paths': paths, 'includeData': includeData},
+    );
+    final list = (data['files'] as List?) ?? const [];
+    return [
+      for (final item in list)
+        if (item is Map) item.cast<String, Object?>(),
+    ];
+  }
+
+  /// Pushes a batch of local edits & deletes back to the remote site.
+  Future<Map<String, Object?>> pushSyncBatch(
+    QudsControlNode node,
+    String target, {
+    required List<Map<String, Object?>> upserts,
+    List<String> deletes = const [],
+    bool force = false,
+    bool bumpCache = false,
+    bool runStartup = false,
+  }) async {
+    return _signedJsonRequest(
+      node,
+      'POST',
+      '/api/servers/${Uri.encodeComponent(target)}/sync/push',
+      jsonBody: {
+        'upserts': upserts,
+        'deletes': deletes,
+        'force': force,
+        'bumpCache': bumpCache,
+        'runStartup': runStartup,
+      },
+    );
+  }
+
+  /// Lists installed pub.dev packages, framework, plugins, and native libs.
+  Future<QudsProjectPackagesSnapshot> fetchProjectPackages(
+    QudsControlNode node,
+    String target,
+  ) async {
+    final data = await _signedJsonRequest(
+      node,
+      'GET',
+      '/api/servers/${Uri.encodeComponent(target)}/packages',
+    );
+    return QudsProjectPackagesSnapshot.fromJson(data);
+  }
+
+  /// Adds a pub.dev package to the remote project (`POST /packages/add`).
+  Future<QudsProjectPackagesSnapshot> addProjectPackage(
+    QudsControlNode node,
+    String target, {
+    required String name,
+    String? version,
+    bool runPubGet = true,
+  }) async {
+    final data = await _signedJsonRequest(
+      node,
+      'POST',
+      '/api/servers/${Uri.encodeComponent(target)}/packages/add',
+      jsonBody: {
+        'name': name.trim(),
+        if (version != null && version.trim().isNotEmpty)
+          'version': version.trim(),
+        'runPubGet': runPubGet,
+      },
+    );
+    return QudsProjectPackagesSnapshot.fromJson(data);
+  }
+
+  /// Updates a pub.dev package (or upgrades all when [name] is empty).
+  Future<QudsProjectPackagesSnapshot> updateProjectPackage(
+    QudsControlNode node,
+    String target, {
+    String name = '',
+    String? version,
+    bool runPubUpgrade = true,
+  }) async {
+    final data = await _signedJsonRequest(
+      node,
+      'POST',
+      '/api/servers/${Uri.encodeComponent(target)}/packages/update',
+      jsonBody: {
+        if (name.trim().isNotEmpty) 'name': name.trim(),
+        if (version != null && version.trim().isNotEmpty)
+          'version': version.trim(),
+        'runPubUpgrade': runPubUpgrade,
+      },
+    );
+    return QudsProjectPackagesSnapshot.fromJson(data);
+  }
+
+  /// Removes a pub.dev package from the remote project (`POST /packages/remove`).
+  Future<QudsProjectPackagesSnapshot> removeProjectPackage(
+    QudsControlNode node,
+    String target, {
+    required String name,
+    bool runPubGet = true,
+  }) async {
+    final data = await _signedJsonRequest(
+      node,
+      'POST',
+      '/api/servers/${Uri.encodeComponent(target)}/packages/remove',
+      jsonBody: {
+        'name': name.trim(),
+        'runPubGet': runPubGet,
+      },
+    );
+    return QudsProjectPackagesSnapshot.fromJson(data);
+  }
+
+  /// Reads project startup configuration and last execution state.
+  Future<QudsStartupInfo> fetchStartupStatus(
+    QudsControlNode node,
+    String target,
+  ) async {
+    final data = await _signedJsonRequest(
+      node,
+      'GET',
+      '/api/servers/${Uri.encodeComponent(target)}/startup',
+    );
+    return QudsStartupInfo.fromJson(data);
+  }
+
+  /// Triggers the remote project's startup hook immediately.
+  Future<QudsStartupInfo> runStartup(
+    QudsControlNode node,
+    String target, {
+    bool force = true,
+  }) async {
+    final data = await _signedJsonRequest(
+      node,
+      'POST',
+      '/api/servers/${Uri.encodeComponent(target)}/startup/run',
+      jsonBody: {'force': force},
+    );
+    return QudsStartupInfo.fromJson(data);
+  }
+
+  /// Updates the remote project's startup configuration in `quds_web.yaml`.
+  Future<QudsStartupInfo> updateStartupConfig(
+    QudsControlNode node,
+    String target, {
+    required String mode,
+    String? script,
+    List<String> commands = const [],
+    bool failFast = true,
+    int timeoutSec = 120,
+    bool resetState = false,
+  }) async {
+    final data = await _signedJsonRequest(
+      node,
+      'PUT',
+      '/api/servers/${Uri.encodeComponent(target)}/startup/config',
+      jsonBody: {
+        'mode': mode,
+        if (script != null && script.trim().isNotEmpty)
+          'script': script.trim(),
+        'commands': commands,
+        'failFast': failFast,
+        'timeoutSec': timeoutSec,
+        'resetState': resetState,
+      },
+    );
+    return QudsStartupInfo.fromJson(data);
   }
 
   Future<Map<String, String>> fetchDeployTemplates(

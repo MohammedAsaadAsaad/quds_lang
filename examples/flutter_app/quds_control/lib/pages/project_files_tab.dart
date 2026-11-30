@@ -14,8 +14,12 @@ import 'package:flutter/services.dart';
 import 'package:quds/web_server.dart';
 
 import '../models/panel_node.dart';
+import '../services/local_workspace_service.dart';
 import '../services/panel_api_client.dart';
 import '../theme/quds_theme.dart';
+import '../widgets/package_manager_sheet.dart';
+import '../widgets/smart_code_editor.dart';
+import 'local_workspace_page.dart';
 
 class ProjectFilesTab extends StatefulWidget {
   const ProjectFilesTab({
@@ -94,6 +98,57 @@ class _ProjectFilesTabState extends State<ProjectFilesTab> {
         _error = e.toString();
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _pullOrOpenLocalWorkspace() async {
+    final svc = LocalWorkspaceService();
+    final existing = await svc.hasLocalWorkspace(widget.node, widget.server);
+    if (existing) {
+      final dir = await svc.workspacePathFor(widget.node, widget.server);
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => LocalWorkspacePage(
+            node: widget.node,
+            server: widget.server,
+            apiClient: widget.apiClient,
+            workspaceService: svc,
+            localDir: dir,
+            isArabic: widget.isArabic,
+          ),
+        ),
+      );
+      await _loadDir(_currentPath);
+      return;
+    }
+
+    _snack(t('جاري تنزيل المشروع من السيرفر البعيد...',
+        'Pulling project from remote server...'));
+    try {
+      final res = await svc.pullFromRemote(
+        node: widget.node,
+        server: widget.server,
+        apiClient: widget.apiClient,
+      );
+      if (!mounted) return;
+      _snack(t('تم تنزيل ${res.fileCount} ملف بنجاح',
+          'Pulled ${res.fileCount} files locally'));
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => LocalWorkspacePage(
+            node: widget.node,
+            server: widget.server,
+            apiClient: widget.apiClient,
+            workspaceService: svc,
+            localDir: res.localDir,
+            isArabic: widget.isArabic,
+          ),
+        ),
+      );
+      await _loadDir(_currentPath);
+    } catch (e) {
+      _snack(e.toString(), isError: true);
     }
   }
 
@@ -905,6 +960,41 @@ class _ProjectFilesTabState extends State<ProjectFilesTab> {
                   ],
                 ),
                 const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.tonalIcon(
+                      onPressed: _pullOrOpenLocalWorkspace,
+                      icon: const Icon(Icons.sync_rounded,
+                          size: 16, color: QudsColors.sky),
+                      label: Text(
+                        t('تنزيل وتجربة محلياً (Pull / Push)',
+                            'Local Pull / Test / Push'),
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => showProjectPackageManagerSheet(
+                        context: context,
+                        delegate: RemoteProjectPackageDelegate(
+                          node: widget.node,
+                          server: widget.server,
+                          apiClient: widget.apiClient,
+                        ),
+                        isArabic: widget.isArabic,
+                        projectTitle: widget.server.rootDir,
+                      ),
+                      icon: const Icon(Icons.inventory_2_outlined,
+                          size: 16, color: QudsColors.emerald),
+                      label: Text(
+                        t('حزم المشروع', 'Packages'),
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
                 Row(
                   children: [
                     Expanded(
@@ -1361,7 +1451,7 @@ class RemoteFileEditorPage extends StatefulWidget {
 }
 
 class _RemoteFileEditorPageState extends State<RemoteFileEditorPage> {
-  final TextEditingController _ctrl = TextEditingController();
+  late final SmartCodeTextController _ctrl;
   bool _loading = true;
   bool _saving = false;
   bool _dirty = false;
@@ -1376,6 +1466,9 @@ class _RemoteFileEditorPageState extends State<RemoteFileEditorPage> {
   @override
   void initState() {
     super.initState();
+    _ctrl = SmartCodeTextController(
+      language: WebEditorLanguage.detectFromPath(widget.filePath),
+    );
     _load();
   }
 
@@ -1592,72 +1685,32 @@ class _RemoteFileEditorPageState extends State<RemoteFileEditorPage> {
                           style: const TextStyle(color: QudsColors.coral)),
                     ),
                   )
-                : Column(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 8),
-                        color: QudsColors.chrome,
-                        child: Row(
-                          children: [
-                            if (_dirty)
-                              QudsStatusPill(
-                                label: t('تعديلات غير محفوظة', 'UNSAVED'),
-                                color: QudsColors.amber,
-                              )
-                            else
-                              QudsStatusPill(
-                                label: _canWrite
-                                    ? t('متزامن', 'SYNCED')
-                                    : t('قراءة فقط', 'READ-ONLY'),
-                                color: QudsColors.emerald,
-                              ),
-                            const Spacer(),
-                            Text(
-                              '$lines ln • $bytes B • ${_sha256.length >= 8 ? _sha256.substring(0, 8) : ''}',
-                              textDirection: TextDirection.ltr,
-                              style: qudsMonoStyle(
-                                  size: 11, color: QudsColors.textMuted),
-                            ),
-                          ],
-                        ),
+                : QudsWebSmartEditor(
+                    controller: _ctrl,
+                    filePath: widget.filePath,
+                    isArabic: widget.isArabic,
+                    readOnly: !_canWrite,
+                    isDirty: _dirty,
+                    statusTrail:
+                        '$lines ln • $bytes B • ${_sha256.length >= 8 ? _sha256.substring(0, 8) : ''}',
+                    onChanged: (v) {
+                      final nowDirty = v != _originalText;
+                      if (nowDirty != _dirty) {
+                        setState(() => _dirty = nowDirty);
+                      } else {
+                        setState(() {});
+                      }
+                    },
+                    onOpenPackages: () => showProjectPackageManagerSheet(
+                      context: context,
+                      delegate: RemoteProjectPackageDelegate(
+                        node: widget.node,
+                        server: widget.server,
+                        apiClient: widget.apiClient,
                       ),
-                      Expanded(
-                        child: Directionality(
-                          textDirection: TextDirection.ltr,
-                          child: Container(
-                            color: const Color(0xFF05080F),
-                            padding: const EdgeInsets.all(14),
-                            child: TextField(
-                              controller: _ctrl,
-                              readOnly: !_canWrite,
-                              maxLines: null,
-                              expands: true,
-                              keyboardType: TextInputType.multiline,
-                              style: qudsMonoStyle(
-                                size: 13,
-                                color: QudsColors.textPrimary,
-                              ).copyWith(height: 1.55),
-                              decoration: const InputDecoration(
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                filled: false,
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                              onChanged: (v) {
-                                final nowDirty = v != _originalText;
-                                if (nowDirty != _dirty) {
-                                  setState(() => _dirty = nowDirty);
-                                } else {
-                                  setState(() {});
-                                }
-                              },
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                      isArabic: widget.isArabic,
+                      projectTitle: widget.server.rootDir,
+                    ),
                   ),
       ),
     );

@@ -7,11 +7,13 @@ import 'package:quds/web_server.dart';
 import 'package:quds_control/main.dart';
 import 'package:quds_control/models/panel_node.dart';
 import 'package:quds_control/services/local_panel_controller.dart';
+import 'package:quds_control/services/local_workspace_service.dart';
 import 'package:quds_control/services/node_vault.dart';
 import 'package:quds_control/services/panel_api_client.dart';
+import 'package:quds_control/widgets/smart_code_editor.dart';
 
 void main() {
-  group('Quds Control End-to-End Ed25519 Client <-> Real QudsPanelServer', () {
+  group('Quds Web Control End-to-End Ed25519 Client <-> Real QudsPanelServer', () {
     late Directory tempRoot;
     late Directory siteDir;
     late File siteLog;
@@ -242,12 +244,146 @@ void main() {
         throwsA(isA<QudsPanelApiException>()
             .having((e) => e.statusCode, 'statusCode', 403)),
       );
+
+      // v4.0: Host Hardware Specs
+      final hostSpecs = await apiClient.fetchHostSpecs(node, refresh: true);
+      expect(hostSpecs.hostname, isNotEmpty);
+      expect(hostSpecs.cpuCores, greaterThan(0));
+      expect(ov.hostSpecs, isNotNull);
+
+      // v4.0: Pull -> Edit Locally -> Diff -> Push Back
+      final wsSvc = LocalWorkspaceService(
+        baseDirOverride: '${tempRoot.path}/local_workspaces',
+      );
+      final targetServer = sv.servers.first;
+      final pulled = await wsSvc.pullFromRemote(
+        node: node,
+        server: targetServer,
+        apiClient: apiClient,
+      );
+      expect(pulled.fileCount, greaterThanOrEqualTo(1));
+      expect(File('${pulled.localDir}/.env').existsSync(), isFalse);
+      expect(wsSvc.computeDiff(pulled.localDir).hasChanges, isFalse);
+
+      // Edit locally & add a new local file
+      File('${pulled.localDir}/index.qhtml')
+          .writeAsStringSync('<h1>Edited Locally!</h1>');
+      File('${pulled.localDir}/local_new.quds')
+          .writeAsStringSync('x = 42\n');
+      final diff = wsSvc.computeDiff(pulled.localDir);
+      expect(diff.modified, contains('index.qhtml'));
+      expect(diff.added, contains('local_new.quds'));
+
+      // Push changes back to remote server
+      await wsSvc.pushToRemote(
+        node: node,
+        server: targetServer,
+        apiClient: apiClient,
+        localDir: pulled.localDir,
+        bumpCache: true,
+      );
+      expect(File('${siteDir.path}/index.qhtml').readAsStringSync(),
+          '<h1>Edited Locally!</h1>');
+      expect(File('${siteDir.path}/local_new.quds').readAsStringSync(),
+          'x = 42\n');
+      expect(wsSvc.computeDiff(pulled.localDir).hasChanges, isFalse);
+
+      // v4.0: Remote Package Add / Update / Remove
+      final afterAdd = await apiClient.addProjectPackage(
+        node,
+        '${liveSite.port}',
+        name: 'http',
+        version: '^1.2.0',
+        runPubGet: false,
+      );
+      expect(
+        afterAdd.dependencies
+            .any((d) => d.name == 'http' && d.constraint == '^1.2.0'),
+        isTrue,
+      );
+      final afterUpd = await apiClient.updateProjectPackage(
+        node,
+        '${liveSite.port}',
+        name: 'http',
+        version: '^1.2.2',
+        runPubUpgrade: false,
+      );
+      expect(
+        afterUpd.dependencies
+            .any((d) => d.name == 'http' && d.constraint == '^1.2.2'),
+        isTrue,
+      );
+      final afterRem = await apiClient.removeProjectPackage(
+        node,
+        '${liveSite.port}',
+        name: 'http',
+        runPubGet: false,
+      );
+      expect(afterRem.dependencies.any((d) => d.name == 'http'), isFalse);
+
+      // v4.0: Remote Startup Config & On-Demand Trigger
+      await apiClient.writeFile(
+        node,
+        '${liveSite.port}',
+        path: 'startup.quds',
+        content: 'use quds:startup as s\ns.writeFile("data/boot.txt", "ok")\n',
+      );
+      await apiClient.updateStartupConfig(
+        node,
+        '${liveSite.port}',
+        mode: 'once',
+        script: 'startup.quds',
+        resetState: true,
+      );
+      final runRes = await apiClient.runStartup(node, '${liveSite.port}');
+      expect(runRes.hasRun, isTrue);
+      expect(runRes.lastOk, isTrue);
+      expect(File('${siteDir.path}/data/boot.txt').readAsStringSync(), 'ok');
     });
   });
 
-  group('Quds Control Flutter Widget UI', () {
+  group('Quds Web Control Smart Multi-Language Editor & UI', () {
+    test('detects languages, validates diagnostics, formats, and suggests completions', () {
+      expect(WebEditorLanguage.detectFromPath('app/index.qhtml'),
+          WebEditorLanguage.qhtml);
+      expect(WebEditorLanguage.detectFromPath('models/user.quds'),
+          WebEditorLanguage.quds);
+      expect(WebEditorLanguage.detectFromPath('quds_web.yaml'),
+          WebEditorLanguage.yaml);
+      expect(WebEditorLanguage.detectFromPath('migrations/001.sql'),
+          WebEditorLanguage.sql);
+      expect(WebEditorLanguage.detectFromPath('config.json'),
+          WebEditorLanguage.json);
+
+      // JSON diagnostics & pretty format
+      final badJson = analyzeWebDocument('{invalid}', WebEditorLanguage.json);
+      expect(badJson, isNotEmpty);
+      expect(badJson.first.isError, isTrue);
+      final formattedJson =
+          formatWebCode('{"ok":true,"n":1}', WebEditorLanguage.json);
+      expect(formattedJson, contains('\n  "ok": true'));
+
+      // YAML completions for quds_web.yaml include startup:
+      final yamlComps = computeWebCompletions(
+        'start',
+        5,
+        WebEditorLanguage.yaml,
+        filePath: 'quds_web.yaml',
+      );
+      expect(yamlComps.any((c) => c.label.startsWith('startup')), isTrue);
+
+      // QHTML completions include q-get / web.*
+      final qhtmlComps = computeWebCompletions(
+        '<button q-',
+        10,
+        WebEditorLanguage.qhtml,
+        filePath: 'app/index.qhtml',
+      );
+      expect(qhtmlComps.any((c) => c.label.contains('q-get')), isTrue);
+    });
+
     testWidgets(
-        'renders Arabic RTL remote-only onboarding (without local host demo) and opens QR/Ed25519 pair dialog',
+        'renders Arabic RTL Quds Web Control onboarding and opens QR/Ed25519 pair dialog',
         (tester) async {
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -258,8 +394,8 @@ void main() {
       await tester.pumpWidget(QudsControlApp(vault: vault));
       await tester.pumpAndSettle();
 
-      expect(find.text('Quds Control'), findsOneWidget);
-      expect(find.text('مرحباً في Quds Control'), findsOneWidget);
+      expect(find.text('Quds Web Control'), findsOneWidget);
+      expect(find.text('مرحباً في Quds Web Control'), findsOneWidget);
       expect(find.byKey(const Key('btn-start-local-panel')), findsOneWidget);
       expect(find.byKey(const Key('btn-local-panel-settings')), findsOneWidget);
 
@@ -272,13 +408,42 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('English'));
       await tester.pumpAndSettle();
-      expect(find.text('Welcome to Quds Control'), findsOneWidget);
+      expect(find.text('Welcome to Quds Web Control'), findsOneWidget);
       expect(find.text('Start Local Panel'), findsOneWidget);
+    });
+
+    testWidgets(
+        'renders QudsWebSmartEditor with autocomplete and Packages button',
+        (tester) async {
+      final ctrl = SmartCodeTextController(
+        text: 'mode: full\nstart',
+        language: WebEditorLanguage.yaml,
+      );
+      addTearDown(ctrl.dispose);
+
+      var packagesOpened = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: QudsWebSmartEditor(
+              controller: ctrl,
+              filePath: 'quds_web.yaml',
+              isArabic: true,
+              onOpenPackages: () => packagesOpened = true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('YAML'), findsOneWidget);
+      expect(find.text('الحزم'), findsOneWidget);
+      await tester.tap(find.text('الحزم'));
+      expect(packagesOpened, isTrue);
     });
   });
 
-  group('QudsLocalPanelController (In-App Start, Security & Remote Access)',
-      () {
+  group('QudsLocalPanelController (In-App Start, Security & Remote Access)', () {
     test(
         'enforces fail-closed remote security, starts on custom port, pairs local admin, and generates role-scoped remote credentials',
         () async {

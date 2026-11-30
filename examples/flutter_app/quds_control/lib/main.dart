@@ -1,4 +1,4 @@
-/// Quds Control v3.1 — Clean Master-Detail Multi-Node Control Plane for
+/// Quds Web Control v3.1 — Clean Master-Detail Multi-Node Control Plane for
 /// `quds web panel` (`qweb panel`) Remote Servers.
 library;
 
@@ -50,7 +50,7 @@ class _QudsControlAppState extends State<QudsControlApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Quds Control',
+      title: 'Quds Web Control',
       debugShowCheckedModeBanner: false,
       theme: buildQudsControlTheme(),
       builder: (context, child) => Directionality(
@@ -403,7 +403,7 @@ class _QudsControlHomeState extends State<QudsControlHome> {
     final urlCtrl = TextEditingController(text: 'https://panel.example.com');
     final codeCtrl = TextEditingController();
     final labelCtrl = TextEditingController(text: 'Production VPS');
-    final deviceCtrl = TextEditingController(text: 'Quds Control');
+    final deviceCtrl = TextEditingController(text: 'Quds Web Control');
     final pinCtrl = TextEditingController();
     var busy = false;
     String? dialogError;
@@ -1092,7 +1092,7 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Quds Control',
+                      const Text('Quds Web Control',
                           style: TextStyle(
                               fontWeight: FontWeight.w800, fontSize: 15.5)),
                       Text(
@@ -1256,7 +1256,7 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                     children: [
                       QudsBrandIcon(size: 30),
                       SizedBox(width: 8),
-                      Text('Quds Control',
+                      Text('Quds Web Control',
                           style: TextStyle(
                               fontWeight: FontWeight.w800, fontSize: 15)),
                     ],
@@ -1281,7 +1281,7 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                       const Center(child: QudsBrandIcon(size: 84, glow: true)),
                       const SizedBox(height: 22),
                       Text(
-                        t('مرحباً في Quds Control', 'Welcome to Quds Control'),
+                        t('مرحباً في Quds Web Control', 'Welcome to Quds Web Control'),
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                             fontSize: 23, fontWeight: FontWeight.w800),
@@ -1331,6 +1331,188 @@ class _QudsControlHomeState extends State<QudsControlHome> {
   // -------------------------------------------------------------------------
   // TAB 1: Home (Calm Executive Summary + Tap-to-Inspect Servers)
   // -------------------------------------------------------------------------
+
+  QudsHostSpecsInfo? _manualHostSpecs;
+  bool _refreshingHost = false;
+
+  Future<void> _refreshHostSpecs() async {
+    final node = _selectedNode;
+    if (node == null || _refreshingHost) return;
+    setState(() => _refreshingHost = true);
+    try {
+      final specs =
+          await widget.apiClient.fetchHostSpecs(node, refresh: true);
+      if (!mounted) return;
+      setState(() {
+        _manualHostSpecs = specs;
+        _refreshingHost = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _refreshingHost = false);
+    }
+  }
+
+  String _formatUptime(int seconds) {
+    if (seconds <= 0) return '—';
+    final d = seconds ~/ 86400;
+    final h = (seconds % 86400) ~/ 3600;
+    final m = (seconds % 3600) ~/ 60;
+    if (d > 0) return '${d}d ${h}h';
+    if (h > 0) return '${h}h ${m}m';
+    return '${m}m';
+  }
+
+  Widget _buildHostSpecsSection() {
+    final host = _manualHostSpecs ?? _overview.hostSpecs;
+    if (host == null) return const SizedBox.shrink();
+
+    final healthColor = switch (host.healthStatus) {
+      'critical' => QudsColors.coral,
+      'elevated' => QudsColors.amber,
+      _ => QudsColors.emerald,
+    };
+    final healthLabel = switch (host.healthStatus) {
+      'critical' => t('حرج', 'CRITICAL'),
+      'elevated' => t('ضغط مرتفع', 'ELEVATED'),
+      _ => t('سليم', 'HEALTHY'),
+    };
+
+    Widget barRow(String label, String detail, double pct) {
+      final color = pct >= 90
+          ? QudsColors.coral
+          : pct >= 75
+              ? QudsColors.amber
+              : QudsColors.emerald;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(label,
+                  style: const TextStyle(
+                      fontSize: 12, color: QudsColors.textSecondary)),
+              const Spacer(),
+              Text(
+                detail,
+                textDirection: TextDirection.ltr,
+                style: qudsMonoStyle(
+                    size: 11.5, color: color, weight: FontWeight.w600),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              value: (pct / 100.0).clamp(0.0, 1.0),
+              minHeight: 6,
+              backgroundColor: QudsColors.bg,
+              valueColor: AlwaysStoppedAnimation(color),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        QudsSectionHeader(
+          title: t('مواصفات وحالة جهاز السيرفر', 'Server Host Specs & Health'),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              QudsStatusPill(label: healthLabel, color: healthColor),
+              const SizedBox(width: 6),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: _refreshingHost ? null : _refreshHostSpecs,
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(
+                    Icons.refresh_rounded,
+                    size: 17,
+                    color: _refreshingHost
+                        ? QudsColors.textMuted
+                        : QudsColors.sky,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        QudsSurface(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.memory_rounded,
+                      size: 20, color: QudsColors.sky),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${host.hostname}  •  ${host.osPrettyName}',
+                          textDirection: TextDirection.ltr,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 13.5, fontWeight: FontWeight.w700),
+                        ),
+                        Text(
+                          '${host.cpuModel} (${host.cpuCores} cores • ${host.architecture})  •  Dart ${host.dartVersion}  •  Up ${_formatUptime(host.uptimeSeconds)}',
+                          textDirection: TextDirection.ltr,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: qudsMonoStyle(
+                              size: 11, color: QudsColors.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              barRow(
+                t('المعالج (CPU Load)', 'CPU Load'),
+                '${host.cpuUsagePct.toStringAsFixed(1)}%  (load ${host.loadAvg1m.toStringAsFixed(2)})',
+                host.cpuUsagePct,
+              ),
+              if (host.memTotalMb > 0) ...[
+                const SizedBox(height: 10),
+                barRow(
+                  t('الذاكرة (RAM)', 'RAM'),
+                  '${host.memUsedMb} / ${host.memTotalMb} MB (${host.memUsagePct.toStringAsFixed(0)}%)',
+                  host.memUsagePct,
+                ),
+              ],
+              if (host.diskTotalGb > 0) ...[
+                const SizedBox(height: 10),
+                barRow(
+                  t('القرص (Disk)', 'Disk Storage'),
+                  '${host.diskUsedGb.toStringAsFixed(1)} / ${host.diskTotalGb.toStringAsFixed(1)} GB (${host.diskUsagePct.toStringAsFixed(0)}%)',
+                  host.diskUsagePct,
+                ),
+              ],
+              if (host.healthNotes.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                for (final note in host.healthNotes)
+                  Text(
+                    '• $note',
+                    style: const TextStyle(
+                        fontSize: 11.5, color: QudsColors.amber),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 
   Widget _buildHomeTab() {
     final healthy = _overview.totalAlerts == 0;
@@ -1453,6 +1635,10 @@ class _QudsControlHomeState extends State<QudsControlHome> {
               ],
             ),
           ),
+          const SizedBox(height: 18),
+
+          // 3.5. Host Machine Hardware Specifications & Live Health Status
+          _buildHostSpecsSection(),
           const SizedBox(height: 18),
 
           // 4. Active Servers Quick Access List (Tap to open ServerDetailPage!)

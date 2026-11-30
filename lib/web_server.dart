@@ -53,6 +53,8 @@ export 'src/web/panel_crypto.dart'
         verifyTotp;
 export 'src/web/panel_file_service.dart'
     show QudsPanelFileException, QudsPanelFileService;
+export 'src/web/panel_host_info.dart'
+    show QudsHostSpecs, QudsHostSpecsCollector;
 export 'src/web/panel_server.dart'
     show QudsPanelPrincipal, QudsPanelServer, QudsPanelServerStarter;
 export 'src/web/panel_store.dart'
@@ -80,3 +82,9 @@ export 'src/web/project_scaffold.dart'
         resolveFrameworkDirForProject,
         scaffoldQudsWebProject,
         syncFrameworkDependenciesToProject;
+export 'src/web/startup_runner.dart'
+    show
+        QudsStartupRunResult,
+        QudsStartupState,
+        QudsStartupStepResult,
+        QudsWebStartupRunner;

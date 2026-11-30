@@ -56,6 +56,10 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
   Map<String, String>? _templates;
   int _tplSegment = 0; // 0: systemd, 1: caddy, 2: nginx
 
+  // Project Startup Hook
+  QudsStartupInfo? _startup;
+  bool _startupBusy = false;
+
   String t(String ar, String en) => widget.isArabic ? ar : en;
 
   String get _siteName =>
@@ -69,6 +73,7 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
   void initState() {
     super.initState();
     _server = widget.initialServer;
+    _loadStartup();
   }
 
   @override
@@ -159,6 +164,174 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
     } catch (e) {
       _snack(e.toString(), isError: true);
     }
+  }
+
+  Future<void> _loadStartup() async {
+    try {
+      final info = await widget.apiClient
+          .fetchStartupStatus(widget.node, _server.targetId);
+      if (!mounted) return;
+      setState(() => _startup = info);
+    } catch (_) {}
+  }
+
+  Future<void> _triggerStartup() async {
+    if (_startupBusy) return;
+    setState(() => _startupBusy = true);
+    try {
+      final info = await widget.apiClient
+          .runStartup(widget.node, _server.targetId, force: true);
+      if (!mounted) return;
+      setState(() {
+        _startup = info;
+        _startupBusy = false;
+      });
+      _snack(
+        info.lastOk == false
+            ? t('فشل تشغيل Startup: ${info.lastError ?? ''}',
+                'Startup failed: ${info.lastError ?? ''}')
+            : t('تم تنفيذ أمر Startup بنجاح',
+                'Startup executed successfully'),
+        isError: info.lastOk == false,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _startupBusy = false);
+      _snack(e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _openStartupConfigDialog() async {
+    final cur = _startup ?? const QudsStartupInfo();
+    var mode = cur.mode;
+    final scriptCtrl = TextEditingController(text: cur.script ?? 'startup.quds');
+    final cmdsCtrl = TextEditingController(text: cur.commands.join('\n'));
+    var resetState = false;
+    var busy = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: QudsColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: QudsColors.border),
+          ),
+          title: Text(
+            t('إعداد أمر Startup للمشروع', 'Configure Project Startup'),
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DropdownButtonFormField<String>(
+                    initialValue: mode,
+                    decoration: InputDecoration(
+                      labelText: t('وضع التنفيذ', 'Execution Mode'),
+                    ),
+                    items: [
+                      DropdownMenuItem(
+                        value: 'once',
+                        child: Text(t('عند أول تشغيل فقط (once)',
+                            'First boot only (once)')),
+                      ),
+                      DropdownMenuItem(
+                        value: 'every_boot',
+                        child: Text(t('مع كل تشغيل للسيرفر (every_boot)',
+                            'Every server start (every_boot)')),
+                      ),
+                      DropdownMenuItem(
+                        value: 'manual',
+                        child: Text(t('يدوياً عند الطلب فقط (manual)',
+                            'Manual trigger only (manual)')),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setLocal(() => mode = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: scriptCtrl,
+                    style: qudsMonoStyle(size: 12.5),
+                    decoration: InputDecoration(
+                      labelText: t('ملف سكربت قدس (اختياري)',
+                          'Quds Startup Script (optional)'),
+                      hintText: 'startup.quds',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: cmdsCtrl,
+                    maxLines: 3,
+                    style: qudsMonoStyle(size: 12),
+                    decoration: InputDecoration(
+                      labelText: t('أوامر Startup (سطر لكل أمر)',
+                          'Startup Commands (one per line)'),
+                      hintText: 'craft migrate\ncraft seed_demo',
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: resetState,
+                    onChanged: (v) => setLocal(() => resetState = v),
+                    title: Text(
+                      t('إعادة ضبط حالة «التشغيل الأول»',
+                          'Reset first-run completion marker'),
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.of(ctx).pop(),
+              child: Text(t('إلغاء', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setLocal(() => busy = true);
+                      try {
+                        final cmds = cmdsCtrl.text
+                            .split('\n')
+                            .map((s) => s.trim())
+                            .where((s) => s.isNotEmpty)
+                            .toList();
+                        final updated = await widget.apiClient.updateStartupConfig(
+                          widget.node,
+                          _server.targetId,
+                          mode: mode,
+                          script: scriptCtrl.text.trim(),
+                          commands: cmds,
+                          resetState: resetState,
+                        );
+                        if (!ctx.mounted) return;
+                        Navigator.of(ctx).pop();
+                        setState(() => _startup = updated);
+                        _snack(t('تم حفظ إعدادات Startup في quds_web.yaml',
+                            'Startup config saved'));
+                      } catch (e) {
+                        setLocal(() => busy = false);
+                        _snack(e.toString(), isError: true);
+                      }
+                    },
+              child: Text(t('حفظ الإعدادات', 'Save Config')),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _runAction(Future<void> Function() action, String okMsg) async {
@@ -548,6 +721,119 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
               _kvRow(t('المسار', 'Root Dir'), _server.rootDir, mono: true),
             ],
           ),
+          const SizedBox(height: 18),
+
+          // Startup Hook (First-Run + On-Demand Trigger)
+          QudsSectionHeader(
+            title: t('أمر البدء التلقائي (Startup)', 'Project Startup Hook'),
+          ),
+          _buildStartupCard(canOperate: canOperate),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStartupCard({required bool canOperate}) {
+    final s = _startup;
+    final canAdmin = widget.node.canAtLeast(QudsPanelRole.admin);
+    final statusColor = s == null
+        ? QudsColors.textMuted
+        : !s.configured
+            ? QudsColors.textMuted
+            : s.lastOk == false
+                ? QudsColors.coral
+                : s.hasRun
+                    ? QudsColors.emerald
+                    : QudsColors.amber;
+    final statusLabel = s == null
+        ? '...'
+        : !s.configured
+            ? t('غير مُعدّ', 'NOT CONFIGURED')
+            : s.lastOk == false
+                ? t('فشل آخر تشغيل', 'LAST RUN FAILED')
+                : s.hasRun
+                    ? t('تم التشغيل (${s.runCount}×)', 'RAN (${s.runCount}x)')
+                    : t('جاهز لأول تشغيل', 'PENDING FIRST BOOT');
+
+    return QudsSurface(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.bolt_rounded,
+                  color: QudsColors.amber, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  s?.script?.isNotEmpty == true
+                      ? '${s!.script}  •  ${s.mode}'
+                      : (s != null && s.commands.isNotEmpty
+                          ? '${s.commands.first}  •  ${s.mode}'
+                          : t('يعمل عند أول تشغيل أو يدوياً عند الطلب',
+                              'Runs on first boot or manually on demand')),
+                  textDirection: TextDirection.ltr,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: qudsMonoStyle(
+                      size: 12, color: QudsColors.textSecondary),
+                ),
+              ),
+              QudsStatusPill(label: statusLabel, color: statusColor),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (canOperate)
+                FilledButton.icon(
+                  onPressed: _startupBusy ? null : _triggerStartup,
+                  icon: _startupBusy
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Color(0xFF04130D)),
+                        )
+                      : const Icon(Icons.play_arrow_rounded, size: 17),
+                  label: Text(t('تفعيل Startup الآن', 'Run Startup Now')),
+                ),
+              if (canAdmin)
+                OutlinedButton.icon(
+                  onPressed: _openStartupConfigDialog,
+                  icon: const Icon(Icons.tune_rounded, size: 16),
+                  label: Text(t('إعداد Startup', 'Configure')),
+                ),
+              IconButton(
+                tooltip: t('تحديث', 'Refresh'),
+                onPressed: _loadStartup,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+              ),
+            ],
+          ),
+          if (s != null && s.lastOutput.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              constraints: const BoxConstraints(maxHeight: 130),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFF05080F),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: QudsColors.border),
+              ),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  s.lastOutput.trim(),
+                  textDirection: TextDirection.ltr,
+                  style: qudsMonoStyle(
+                      size: 11, color: QudsColors.textSecondary),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

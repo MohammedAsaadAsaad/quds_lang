@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import '../interpreter/host_bridge.dart';
 import 'ffi_loader.dart';
 import 'framework_manifest.dart';
+import 'startup_runner.dart';
 import 'web_config.dart';
 import 'web_engine.dart';
 import 'web_plugin.dart';
@@ -424,11 +425,15 @@ class QudsHttpServer {
     List<QudsWebPlugin> plugins = const [],
     this.logRequests = false,
     this.logFile,
+    this.runStartupOnBoot = true,
+    this.forceRunStartup = false,
     int workerId = 0,
     bool isSiblingWorker = false,
     int? clusterTotalWorkers,
   })  : rootDir = Directory(rootDir).absolute.path,
         fileSource = DirectoryWebFileSource(rootDir),
+        _startupHostModules = List<QudsHostModule>.unmodifiable(hostModules),
+        _startupPlugins = List<QudsWebPlugin>.unmodifiable(plugins),
         _hasCustomInMemoryExtensions =
             hostModules.isNotEmpty || plugins.isNotEmpty,
         _modeOverride = mode,
@@ -575,6 +580,13 @@ class QudsHttpServer {
   final int _workerId;
   final bool _isSiblingWorker;
   final int? _clusterTotalWorkersOverride;
+  final bool runStartupOnBoot;
+  final bool forceRunStartup;
+  final List<QudsHostModule> _startupHostModules;
+  final List<QudsWebPlugin> _startupPlugins;
+  QudsStartupRunResult? _lastStartupResult;
+
+  QudsStartupRunResult? get lastStartupResult => _lastStartupResult;
 
   final DateTime _startedAt = DateTime.now();
   HttpServer? _server;
@@ -662,6 +674,23 @@ class QudsHttpServer {
 
   Future<void> start({String? host, int? port}) async {
     await engine.startPlugins();
+    if (!_isSiblingWorker && runStartupOnBoot) {
+      final startupRes = await QudsWebStartupRunner.runIfNeeded(
+        rootDir,
+        configOverride: engine.config,
+        force: forceRunStartup,
+        trigger: forceRunStartup ? 'boot_forced' : 'boot',
+        hostModules: _startupHostModules,
+        plugins: _startupPlugins,
+        onLog: _writeLog,
+      );
+      _lastStartupResult = startupRes;
+      if (startupRes.executed && !startupRes.ok && startupRes.config.failFast) {
+        throw StateError(
+          'Project startup hook failed: ${startupRes.error ?? 'unknown error'}',
+        );
+      }
+    }
     final bindHost = host ?? engine.config.host;
     final bindPort = port ?? engine.config.port;
 

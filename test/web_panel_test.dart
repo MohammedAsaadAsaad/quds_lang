@@ -787,8 +787,8 @@ DB_PASSWORD=top_secret_db_pass
       final entries = (jsonDecode(filesRes.body)['entries'] as List)
           .cast<Map<String, Object?>>();
       expect(entries.any((e) => e['name'] == 'quds_web.yaml'), isTrue);
-      expect(entries.any((e) => e['name'] == 'app' && e['type'] == 'dir'),
-          isTrue);
+      expect(
+          entries.any((e) => e['name'] == 'app' && e['type'] == 'dir'), isTrue);
     });
 
     test(
@@ -818,11 +818,11 @@ DB_PASSWORD=top_secret_db_pass
         },
       );
       expect(claimRes.status, 200);
-      final viewerDevId = (jsonDecode(claimRes.body)['device'] as Map)['id'] as String;
+      final viewerDevId =
+          (jsonDecode(claimRes.body)['device'] as Map)['id'] as String;
 
       // Seed extra files in live site for security tests
-      File('${siteDir.path}/.env.example')
-          .writeAsStringSync('APP_NAME=Demo\n');
+      File('${siteDir.path}/.env.example').writeAsStringSync('APP_NAME=Demo\n');
       File('${siteDir.path}/server.key')
           .writeAsStringSync('-----BEGIN PRIVATE KEY-----\nSECRET\n');
       Directory('${siteDir.path}/.git').createSync();
@@ -844,7 +844,8 @@ DB_PASSWORD=top_secret_db_pass
       );
       expect(listRes.status, 200);
       final listJson = jsonDecode(listRes.body) as Map<String, Object?>;
-      final entries = (listJson['entries'] as List).cast<Map<String, Object?>>();
+      final entries =
+          (listJson['entries'] as List).cast<Map<String, Object?>>();
       final envEntry = entries.firstWhere((e) => e['name'] == '.env');
       expect(envEntry['isProtected'], isTrue);
       expect(envEntry['isEditable'], isFalse);
@@ -914,8 +915,8 @@ DB_PASSWORD=top_secret_db_pass
 
       final symlinkEscape = await _httpReq(
         'GET',
-        panel.uri.resolve(
-            '/api/servers/$target/files/read?path=escape_link.txt'),
+        panel.uri
+            .resolve('/api/servers/$target/files/read?path=escape_link.txt'),
         cookies: adminCookies,
       );
       expect(symlinkEscape.status, 403);
@@ -1042,10 +1043,209 @@ DB_PASSWORD=top_secret_db_pass
       expect(auditEvents, contains('file_path_blocked'));
       expect(auditEvents, contains('file_symlink_blocked'));
     });
+
+    test(
+        'host specs, sync pull/push (with 409 conflict & secret exclusion), package add/update/remove, and startup run APIs',
+        () async {
+      final login = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/auth/login'),
+        jsonBody: {'username': 'admin', 'password': 'AdminStrongPassword!2026'},
+      );
+      final csrf = jsonDecode(login.body)['csrfToken'] as String;
+      final cookies = login.cookies;
+      final target = '${liveSite.port}';
+
+      // 1. Host hardware specs endpoint + overview host telemetry
+      final hostRes = await _httpReq(
+        'GET',
+        panel.uri.resolve('/api/host/specs?refresh=true'),
+        cookies: cookies,
+      );
+      expect(hostRes.status, 200, reason: hostRes.body);
+      final hostJson =
+          (jsonDecode(hostRes.body)['host'] as Map).cast<String, Object?>();
+      expect(hostJson['hostname'], isNotEmpty);
+      expect((hostJson['cpuCores'] as num).toInt(), greaterThan(0));
+      expect(
+          hostJson['healthStatus'], anyOf('healthy', 'elevated', 'critical'));
+
+      final ovRes = await _httpReq(
+        'GET',
+        panel.uri.resolve('/api/overview'),
+        cookies: cookies,
+      );
+      expect(ovRes.status, 200);
+      expect(jsonDecode(ovRes.body)['host'], isA<Map>());
+
+      // 2. Sync manifest excludes .env secrets and returns SHA-256 hashes
+      final manifestRes = await _httpReq(
+        'GET',
+        panel.uri.resolve('/api/servers/$target/sync/manifest'),
+        cookies: cookies,
+      );
+      expect(manifestRes.status, 200, reason: manifestRes.body);
+      final manifestFiles = (jsonDecode(manifestRes.body)['files'] as List)
+          .cast<Map<String, Object?>>();
+      expect(manifestFiles.any((f) => f['path'] == '.env'), isFalse);
+      final indexEntry = manifestFiles.firstWhere(
+        (f) =>
+            '${f['path']}'.endsWith('index.qhtml') ||
+            '${f['path']}' == 'quds_web.yaml',
+      );
+      final pullPath = '${indexEntry['path']}';
+      final pullSha = '${indexEntry['sha256']}';
+
+      // 3. Sync batch pull
+      final pullRes = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/servers/$target/sync/pull'),
+        cookies: cookies,
+        headers: {'X-Quds-CSRF': csrf},
+        jsonBody: {
+          'paths': [pullPath, '.env']
+        },
+      );
+      expect(pullRes.status, 200);
+      final pulledFiles = (jsonDecode(pullRes.body)['files'] as List)
+          .cast<Map<String, Object?>>();
+      expect(pulledFiles.length, 1);
+      expect(pulledFiles.first['path'], pullPath);
+
+      // 4. Sync push adds new file and updates existing file with matching SHA
+      final pushRes = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/servers/$target/sync/push'),
+        cookies: cookies,
+        headers: {'X-Quds-CSRF': csrf},
+        jsonBody: {
+          'upserts': [
+            {
+              'path': 'app/synced_note.txt',
+              'content': 'hello from local workspace',
+              'encoding': 'utf8',
+            },
+            {
+              'path': pullPath,
+              'content': '${pulledFiles.first['content']}\n<!-- synced -->',
+              'encoding': 'utf8',
+              'expectedSha256': pullSha,
+            },
+          ],
+          'deletes': const <String>[],
+          'bumpCache': true,
+        },
+      );
+      expect(pushRes.status, 200, reason: pushRes.body);
+      expect(File('${siteDir.path}/app/synced_note.txt').readAsStringSync(),
+          'hello from local workspace');
+
+      // 5. Stale SHA push returns 409 Conflict
+      final conflictRes = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/servers/$target/sync/push'),
+        cookies: cookies,
+        headers: {'X-Quds-CSRF': csrf},
+        jsonBody: {
+          'upserts': [
+            {
+              'path': pullPath,
+              'content': 'stale overwrite',
+              'encoding': 'utf8',
+              'expectedSha256': pullSha, // old hash!
+            },
+          ],
+        },
+      );
+      expect(conflictRes.status, 409);
+
+      // 6. Packages add / update / remove
+      final addPkg = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/servers/$target/packages/add'),
+        cookies: cookies,
+        headers: {'X-Quds-CSRF': csrf},
+        jsonBody: {'name': 'crypto', 'version': '^3.0.3', 'runPubGet': false},
+      );
+      expect(addPkg.status, 200, reason: addPkg.body);
+      expect(
+        (jsonDecode(addPkg.body)['dependencies'] as List).any((d) =>
+            (d as Map)['name'] == 'crypto' && d['constraint'] == '^3.0.3'),
+        isTrue,
+      );
+
+      final updPkg = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/servers/$target/packages/update'),
+        cookies: cookies,
+        headers: {'X-Quds-CSRF': csrf},
+        jsonBody: {
+          'name': 'crypto',
+          'version': '^3.0.6',
+          'runPubUpgrade': false,
+        },
+      );
+      expect(updPkg.status, 200, reason: updPkg.body);
+      expect(
+        (jsonDecode(updPkg.body)['dependencies'] as List).any((d) =>
+            (d as Map)['name'] == 'crypto' && d['constraint'] == '^3.0.6'),
+        isTrue,
+      );
+
+      final remPkg = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/servers/$target/packages/remove'),
+        cookies: cookies,
+        headers: {'X-Quds-CSRF': csrf},
+        jsonBody: {'name': 'crypto', 'runPubGet': false},
+      );
+      expect(remPkg.status, 200, reason: remPkg.body);
+      expect(
+        (jsonDecode(remPkg.body)['dependencies'] as List)
+            .any((d) => (d as Map)['name'] == 'crypto'),
+        isFalse,
+      );
+
+      // 7. Startup config + manual remote run
+      File('${siteDir.path}/startup.quds').writeAsStringSync('''
+use quds:startup as s
+s.writeFile("data/init_marker.txt", "initialized_ok")
+s.log("Remote startup executed")
+''');
+
+      final cfgRes = await _httpReq(
+        'PUT',
+        panel.uri.resolve('/api/servers/$target/startup/config'),
+        cookies: cookies,
+        headers: {'X-Quds-CSRF': csrf},
+        jsonBody: {
+          'mode': 'once',
+          'script': 'startup.quds',
+          'commands': const <String>[],
+          'resetState': true,
+        },
+      );
+      expect(cfgRes.status, 200, reason: cfgRes.body);
+
+      final runRes = await _httpReq(
+        'POST',
+        panel.uri.resolve('/api/servers/$target/startup/run'),
+        cookies: cookies,
+        headers: {'X-Quds-CSRF': csrf},
+        jsonBody: {'force': true},
+      );
+      expect(runRes.status, 200, reason: runRes.body);
+      expect(jsonDecode(runRes.body)['ok'], isTrue);
+      expect(
+        File('${siteDir.path}/data/init_marker.txt').readAsStringSync(),
+        'initialized_ok',
+      );
+    });
   });
 
   group('CLI qweb new / qweb init project scaffolding', () {
-    test('scaffoldQudsWebProject supports custom port/host and refuses silent overwrite',
+    test(
+        'scaffoldQudsWebProject supports custom port/host and refuses silent overwrite',
         () {
       final tmp = Directory.systemTemp.createTempSync('quds_scaffold_test_');
       addTearDown(() {
@@ -1102,7 +1302,15 @@ DB_PASSWORD=top_secret_db_pass
       final sitePath = '${tmp.path}/blog_site';
       final res = await Process.run(
         Platform.resolvedExecutable,
-        ['bin/qweb.dart', 'new', sitePath, '--port', '8088', '--name', 'BlogApp'],
+        [
+          'bin/qweb.dart',
+          'new',
+          sitePath,
+          '--port',
+          '8088',
+          '--name',
+          'BlogApp'
+        ],
         workingDirectory: Directory.current.path,
       );
       expect(res.exitCode, 0, reason: '${res.stdout}\n${res.stderr}');
@@ -1128,7 +1336,8 @@ DB_PASSWORD=top_secret_db_pass
         ['bin/qweb.dart', 'init', apiDir.path, '--api', '--port', '8090'],
         workingDirectory: Directory.current.path,
       );
-      expect(initRes.exitCode, 0, reason: '${initRes.stdout}\n${initRes.stderr}');
+      expect(initRes.exitCode, 0,
+          reason: '${initRes.stdout}\n${initRes.stderr}');
       expect(File('${apiDir.path}/routes.quds').existsSync(), isTrue);
       expect(File('${apiDir.path}/app/index.qhtml').existsSync(), isFalse);
       expect(

@@ -118,8 +118,7 @@ class QudsPanelFileService {
   static bool isProtectedPath(String relativePath) {
     final normalized = relativePath.replaceAll('\\', '/').trim();
     if (normalized.isEmpty) return false;
-    final segments =
-        normalized.split('/').where((s) => s.isNotEmpty).toList();
+    final segments = normalized.split('/').where((s) => s.isNotEmpty).toList();
     if (segments.isEmpty) return false;
 
     for (final rawSeg in segments) {
@@ -203,8 +202,7 @@ class QudsPanelFileService {
     }
 
     var trimmed = rawRelativePath.trim();
-    if (trimmed.startsWith('\\\\') ||
-        RegExp(r'^[A-Za-z]:').hasMatch(trimmed)) {
+    if (trimmed.startsWith('\\\\') || RegExp(r'^[A-Za-z]:').hasMatch(trimmed)) {
       throw const QudsPanelFileException(
         403,
         'Absolute or drive-qualified paths are not allowed',
@@ -320,8 +318,7 @@ class QudsPanelFileService {
     String siteRootDir, {
     String relativePath = '',
   }) {
-    final resolved =
-        _resolveInRoot(siteRootDir, relativePath, allowRoot: true);
+    final resolved = _resolveInRoot(siteRootDir, relativePath, allowRoot: true);
     if (resolved.relative.isNotEmpty) {
       _assertNotProtected(resolved.relative);
     }
@@ -349,7 +346,8 @@ class QudsPanelFileService {
       if (name.startsWith('.quds_upload_') && name.endsWith('.tmp')) {
         continue;
       }
-      final rel = resolved.relative.isEmpty ? name : '${resolved.relative}/$name';
+      final rel =
+          resolved.relative.isEmpty ? name : '${resolved.relative}/$name';
       final isDir = type == FileSystemEntityType.directory;
       final stat = entity.statSync();
       final protected = isProtectedPath(rel);
@@ -377,7 +375,9 @@ class QudsPanelFileService {
       final aDir = a['type'] == 'dir';
       final bDir = b['type'] == 'dir';
       if (aDir != bDir) return aDir ? -1 : 1;
-      return '${a['name']}'.toLowerCase().compareTo('${b['name']}'.toLowerCase());
+      return '${a['name']}'
+          .toLowerCase()
+          .compareTo('${b['name']}'.toLowerCase());
     });
 
     if (entries.length > maxEntriesPerDir) {
@@ -399,8 +399,7 @@ class QudsPanelFileService {
     String siteRootDir,
     String relativePath,
   ) {
-    final resolved =
-        _resolveInRoot(siteRootDir, relativePath, allowRoot: true);
+    final resolved = _resolveInRoot(siteRootDir, relativePath, allowRoot: true);
     final type =
         FileSystemEntity.typeSync(resolved.fullPath, followLinks: false);
     if (type == FileSystemEntityType.notFound) {
@@ -505,7 +504,8 @@ class QudsPanelFileService {
     final sha256 = panelSha256Hex(bytes);
     final name = resolved.relative.split('/').last;
     final ext = _extensionOf(name);
-    final utf8Text = stat.size <= maxTextBytes ? _tryDecodeUtf8Text(bytes) : null;
+    final utf8Text =
+        stat.size <= maxTextBytes ? _tryDecodeUtf8Text(bytes) : null;
 
     if (utf8Text != null && !allowBinary) {
       return {
@@ -648,8 +648,7 @@ class QudsPanelFileService {
     }
 
     final nonce = List.generate(
-            6, (_) => _rng.nextInt(256).toRadixString(16).padLeft(2, '0'))
-        .join();
+        6, (_) => _rng.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
     final tmpFile = File(
       '${targetFile.parent.path}${Platform.pathSeparator}.quds_upload_$nonce.tmp',
     );
@@ -781,7 +780,8 @@ class QudsPanelFileService {
       }
       // Double-check no protected files are inside if recursive.
       if (recursive) {
-        for (final entity in dir.listSync(recursive: true, followLinks: false)) {
+        for (final entity
+            in dir.listSync(recursive: true, followLinks: false)) {
           final eType =
               FileSystemEntity.typeSync(entity.path, followLinks: false);
           if (eType == FileSystemEntityType.link) {
@@ -810,6 +810,596 @@ class QudsPanelFileService {
 
     File(resolved.fullPath).deleteSync();
     return {'path': resolved.relative, 'type': 'file', 'deleted': true};
+  }
+
+  // -------------------------------------------------------------------------
+  // Project Sync (Manifest / Batch Pull / Conflict-Aware Batch Push)
+  // -------------------------------------------------------------------------
+
+  static const int maxSyncFiles = 2000;
+  static const int maxSyncBatchBytes = 8 * 1024 * 1024; // 8 MB per batch
+
+  static bool isSyncExcludedPath(
+    String relativePath, {
+    bool includeDataFiles = false,
+  }) {
+    final norm = relativePath.replaceAll('\\', '/').trim();
+    if (norm.isEmpty) return true;
+    if (isProtectedPath(norm)) return true;
+    final segments = norm.split('/').where((s) => s.isNotEmpty).toList();
+    if (segments.isEmpty) return true;
+    for (final seg in segments) {
+      final lower = seg.toLowerCase();
+      if (lower == '.dart_tool' ||
+          lower == '.quds_web' ||
+          lower == '.quds_sync' ||
+          lower == 'build' ||
+          lower == 'node_modules' ||
+          lower == '.idea' ||
+          lower == '.vscode') {
+        return true;
+      }
+    }
+    final base = segments.last.toLowerCase();
+    if (base == '.quds_sync.json' ||
+        (base.startsWith('.quds_upload_') && base.endsWith('.tmp'))) {
+      return true;
+    }
+    if (!includeDataFiles) {
+      if (base.endsWith('.db') ||
+          base.endsWith('.db-wal') ||
+          base.endsWith('.db-shm') ||
+          base.endsWith('.sqlite') ||
+          base.endsWith('.sqlite3')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Walks the entire canonical root-jailed site directory and returns a
+  /// deterministic SHA-256 manifest of all syncable files.
+  static Map<String, Object?> buildSyncManifest(
+    String siteRootDir, {
+    bool includeDataFiles = false,
+  }) {
+    final rootReal = _canonicalRoot(siteRootDir);
+    final rootDir = Directory(rootReal);
+    final files = <Map<String, Object?>>[];
+    var totalBytes = 0;
+    var truncated = false;
+
+    void walk(Directory dir, String relPrefix) {
+      if (files.length >= maxSyncFiles) {
+        truncated = true;
+        return;
+      }
+      final entities = dir.listSync(followLinks: false);
+      entities.sort((a, b) => a.path.compareTo(b.path));
+      for (final entity in entities) {
+        if (files.length >= maxSyncFiles) {
+          truncated = true;
+          return;
+        }
+        final type = FileSystemEntity.typeSync(entity.path, followLinks: false);
+        if (type == FileSystemEntityType.link) continue;
+        final name = entity.path
+            .replaceAll('\\', '/')
+            .split('/')
+            .where((s) => s.isNotEmpty)
+            .last;
+        final rel = relPrefix.isEmpty ? name : '$relPrefix/$name';
+        if (isSyncExcludedPath(rel, includeDataFiles: includeDataFiles)) {
+          continue;
+        }
+        if (type == FileSystemEntityType.directory) {
+          walk(Directory(entity.path), rel);
+        } else if (type == FileSystemEntityType.file) {
+          final file = File(entity.path);
+          final stat = file.statSync();
+          if (stat.size > maxUploadBytes) continue;
+          final bytes = file.readAsBytesSync();
+          final sha = panelSha256Hex(bytes);
+          final isText =
+              stat.size <= maxTextBytes && _tryDecodeUtf8Text(bytes) != null;
+          totalBytes += bytes.length;
+          files.add({
+            'path': rel,
+            'sizeBytes': bytes.length,
+            'sha256': sha,
+            'modifiedIso': stat.modified.toUtc().toIso8601String(),
+            'isBinary': !isText,
+          });
+        }
+      }
+    }
+
+    walk(rootDir, '');
+    return {
+      'files': files,
+      'totalFiles': files.length,
+      'totalBytes': totalBytes,
+      'truncated': truncated,
+      'includeDataFiles': includeDataFiles,
+      'generatedAtIso': DateTime.now().toUtc().toIso8601String(),
+    };
+  }
+
+  /// Reads a batch of syncable files (UTF-8 or Base64) inside [siteRootDir].
+  static Map<String, Object?> readFilesBatch(
+    String siteRootDir,
+    List<String> paths, {
+    bool includeDataFiles = false,
+  }) {
+    final items = <Map<String, Object?>>[];
+    final skipped = <Map<String, Object?>>[];
+    var batchBytes = 0;
+
+    for (final rawPath in paths) {
+      if (items.length >= 200) {
+        skipped.add({'path': rawPath, 'reason': 'batch_file_limit'});
+        continue;
+      }
+      final resolved = _resolveInRoot(siteRootDir, rawPath, allowRoot: false);
+      if (isSyncExcludedPath(resolved.relative,
+          includeDataFiles: includeDataFiles)) {
+        skipped.add({'path': resolved.relative, 'reason': 'excluded'});
+        continue;
+      }
+      final file = File(resolved.fullPath);
+      if (!file.existsSync()) {
+        skipped.add({'path': resolved.relative, 'reason': 'not_found'});
+        continue;
+      }
+      final bytes = file.readAsBytesSync();
+      if (bytes.length > maxUploadBytes) {
+        skipped.add({'path': resolved.relative, 'reason': 'too_large'});
+        continue;
+      }
+      if (batchBytes + bytes.length > maxSyncBatchBytes && items.isNotEmpty) {
+        skipped.add({'path': resolved.relative, 'reason': 'batch_size_cap'});
+        continue;
+      }
+      batchBytes += bytes.length;
+      final sha = panelSha256Hex(bytes);
+      final text =
+          bytes.length <= maxTextBytes ? _tryDecodeUtf8Text(bytes) : null;
+      items.add({
+        'path': resolved.relative,
+        'encoding': text != null ? 'utf8' : 'base64',
+        'content': text ?? base64Encode(bytes),
+        'sizeBytes': bytes.length,
+        'sha256': sha,
+      });
+    }
+
+    return {
+      'files': items,
+      'skipped': skipped,
+      'batchBytes': batchBytes,
+    };
+  }
+
+  /// Applies a batch of local edits (upserts & deletes) to [siteRootDir] with
+  /// pre-flight SHA-256 conflict checks across all files before mutating disk.
+  static Map<String, Object?> applySyncBatch(
+    String siteRootDir, {
+    List<Map<String, Object?>> upserts = const [],
+    List<String> deletes = const [],
+    bool force = false,
+    bool allowConfigDelete = false,
+  }) {
+    // Phase 1: Validate all paths, protections, and conflicts BEFORE writing.
+    final conflicts = <Map<String, Object?>>[];
+    for (final item in upserts) {
+      final path = '${item['path'] ?? ''}'.trim();
+      final resolved = _resolveInRoot(siteRootDir, path, allowRoot: false);
+      _assertNotProtected(resolved.relative);
+      if (isSyncExcludedPath(resolved.relative, includeDataFiles: false)) {
+        throw QudsPanelFileException(
+          403,
+          'Path "${resolved.relative}" is excluded from remote sync pushes',
+          auditEvent: 'sync_path_blocked',
+        );
+      }
+      if (!force) {
+        final expected = item['expectedSha256']?.toString().trim();
+        final exists = File(resolved.fullPath).existsSync();
+        if (expected != null && expected.isNotEmpty) {
+          if (!exists) {
+            conflicts.add({
+              'path': resolved.relative,
+              'reason': 'deleted_on_server',
+            });
+          } else {
+            final curSha =
+                panelSha256Hex(File(resolved.fullPath).readAsBytesSync());
+            if (!constantTimeStringEqual(curSha, expected.toLowerCase())) {
+              conflicts.add({
+                'path': resolved.relative,
+                'reason': 'modified_on_server',
+                'serverSha256': curSha,
+                'expectedSha256': expected,
+              });
+            }
+          }
+        } else if (exists && item['createOnly'] == true) {
+          conflicts.add({
+            'path': resolved.relative,
+            'reason': 'already_exists_on_server',
+          });
+        }
+      }
+    }
+
+    for (final rawDel in deletes) {
+      final resolved = _resolveInRoot(siteRootDir, rawDel, allowRoot: false);
+      _assertNotProtected(resolved.relative);
+      if (isSyncExcludedPath(resolved.relative, includeDataFiles: false)) {
+        throw QudsPanelFileException(
+          403,
+          'Path "${resolved.relative}" cannot be deleted via sync',
+          auditEvent: 'sync_path_blocked',
+        );
+      }
+      final lower = resolved.relative.toLowerCase();
+      if (!allowConfigDelete &&
+          (lower == 'quds_web.yaml' ||
+              lower == 'quds_web.yml' ||
+              lower == 'pubspec.yaml')) {
+        throw QudsPanelFileException(
+          403,
+          'Deleting "${resolved.relative}" requires admin role',
+        );
+      }
+    }
+
+    if (conflicts.isNotEmpty) {
+      return {
+        'ok': false,
+        'conflict': true,
+        'conflicts': conflicts,
+      };
+    }
+
+    // Phase 2: Apply writes atomically and deletes cleanly.
+    final written = <Map<String, Object?>>[];
+    for (final item in upserts) {
+      final path = '${item['path'] ?? ''}'.trim();
+      final content = '${item['content'] ?? ''}';
+      final encoding = '${item['encoding'] ?? 'utf8'}';
+      final res = writeFile(
+        siteRootDir,
+        path,
+        content: content,
+        encoding: encoding,
+      );
+      written.add(res);
+    }
+
+    final deleted = <String>[];
+    for (final rawDel in deletes) {
+      final resolved = _resolveInRoot(siteRootDir, rawDel, allowRoot: false);
+      final type =
+          FileSystemEntity.typeSync(resolved.fullPath, followLinks: false);
+      if (type == FileSystemEntityType.file) {
+        File(resolved.fullPath).deleteSync();
+        deleted.add(resolved.relative);
+      }
+    }
+
+    return {
+      'ok': true,
+      'conflict': false,
+      'written': written,
+      'deleted': deleted,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Project Packages (`pubspec.yaml` + `pubspec.lock` + `plugins/` + `native:`)
+  // -------------------------------------------------------------------------
+
+  static final RegExp _validPubPackageName = RegExp(r'^[a-z][a-z0-9_]{0,63}$');
+  static final RegExp _validVersionSpec =
+      RegExp(r'^[A-Za-z0-9.^<>= ~\-+]{1,40}$');
+
+  /// Lists all Dart/pub.dev packages, resolved lock versions, active framework,
+  /// plugins, and native libraries configured in [siteRootDir].
+  static Map<String, Object?> listProjectPackages(String siteRootDir) {
+    final rootReal = _canonicalRoot(siteRootDir);
+    final sep = Platform.pathSeparator;
+    final pubspecFile = File('$rootReal${sep}pubspec.yaml');
+    final lockFile = File('$rootReal${sep}pubspec.lock');
+    final qudsYamlFile = File('$rootReal${sep}quds_web.yaml');
+
+    final lockVersions = _parsePubspecLockVersions(lockFile);
+    final deps = <Map<String, Object?>>[];
+
+    if (pubspecFile.existsSync()) {
+      final parsed = _parsePubspecDependencies(pubspecFile.readAsStringSync());
+      for (final entry in parsed.entries) {
+        deps.add({
+          'name': entry.key,
+          'constraint': entry.value,
+          'resolvedVersion': lockVersions[entry.key],
+          'isCore': entry.key == 'quds',
+        });
+      }
+    }
+
+    String? frameworkName;
+    final nativeLibs = <String>[];
+    if (qudsYamlFile.existsSync()) {
+      final text = qudsYamlFile.readAsStringSync();
+      final fwMatch =
+          RegExp(r'^framework\s*:\s*(.+)$', multiLine: true).firstMatch(text);
+      if (fwMatch != null) {
+        frameworkName =
+            fwMatch.group(1)!.trim().replaceAll('"', '').replaceAll("'", '');
+      }
+      var inNative = false;
+      for (final line in text.split(RegExp(r'\r?\n'))) {
+        if (line.trim().startsWith('native:')) {
+          inNative = true;
+          continue;
+        }
+        if (inNative) {
+          if (line.isNotEmpty &&
+              !line.startsWith(' ') &&
+              !line.startsWith('\t')) {
+            inNative = false;
+            continue;
+          }
+          final libMatch = RegExp(r'^  ([A-Za-z0-9_]+)\s*:').firstMatch(line);
+          if (libMatch != null) nativeLibs.add(libMatch.group(1)!);
+        }
+      }
+    }
+
+    final pluginFiles = <String>[];
+    for (final dirRel in const ['plugins', 'framework/plugins']) {
+      final d = Directory('$rootReal$sep${dirRel.replaceAll('/', sep)}');
+      if (!d.existsSync()) continue;
+      for (final f in d.listSync(followLinks: false).whereType<File>()) {
+        if (f.path.endsWith('.dart')) {
+          final rel = f.path
+              .substring(rootReal.length + 1)
+              .replaceAll(Platform.pathSeparator, '/');
+          pluginFiles.add(rel);
+        }
+      }
+    }
+    pluginFiles.sort();
+
+    return {
+      'hasPubspec': pubspecFile.existsSync(),
+      'dependencies': deps,
+      'framework': frameworkName,
+      'plugins': pluginFiles,
+      'nativeLibraries': nativeLibs,
+    };
+  }
+
+  /// Safely adds or updates a `pub.dev` dependency in `pubspec.yaml`.
+  static Map<String, Object?> addOrUpdatePubPackage(
+    String siteRootDir, {
+    required String name,
+    String? version,
+  }) {
+    final cleanName = name.trim();
+    if (!_validPubPackageName.hasMatch(cleanName)) {
+      throw QudsPanelFileException(
+        400,
+        'Invalid Dart package name "$name". Use lowercase letters, digits, and underscores.',
+      );
+    }
+    if (cleanName == 'quds') {
+      throw const QudsPanelFileException(
+        400,
+        'The core "quds" package cannot be overwritten here.',
+      );
+    }
+    final cleanVer =
+        (version == null || version.trim().isEmpty) ? 'any' : version.trim();
+    if (!_validVersionSpec.hasMatch(cleanVer)) {
+      throw QudsPanelFileException(
+        400,
+        'Invalid version constraint "$cleanVer".',
+      );
+    }
+
+    final rootReal = _canonicalRoot(siteRootDir);
+    final pubspecFile = File('$rootReal${Platform.pathSeparator}pubspec.yaml');
+    final folderName = rootReal
+        .replaceAll('\\', '/')
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .last
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9_]'), '_');
+    final safePkgName =
+        folderName.isEmpty || !RegExp(r'^[a-z]').hasMatch(folderName)
+            ? 'quds_site'
+            : folderName;
+
+    var content = pubspecFile.existsSync()
+        ? pubspecFile.readAsStringSync()
+        : 'name: $safePkgName\n'
+            'environment:\n'
+            '  sdk: ">=3.3.0 <4.0.0"\n'
+            'dependencies:\n';
+
+    final formattedVer = cleanVer == 'any' ? 'any' : '"$cleanVer"';
+    final lines = content.split(RegExp(r'\r?\n'));
+    final depsIdx =
+        lines.indexWhere((l) => RegExp(r'^dependencies\s*:').hasMatch(l));
+
+    var updatedExisting = false;
+    if (depsIdx < 0) {
+      if (!content.endsWith('\n')) content += '\n';
+      content += '\ndependencies:\n  $cleanName: $formattedVer\n';
+    } else {
+      var sectionEnd = lines.length;
+      for (var i = depsIdx + 1; i < lines.length; i++) {
+        final l = lines[i];
+        if (l.isNotEmpty &&
+            !l.startsWith(' ') &&
+            !l.startsWith('\t') &&
+            !l.trim().startsWith('#')) {
+          sectionEnd = i;
+          break;
+        }
+        final m = RegExp(r'^  ([a-z][a-z0-9_]*)\s*:').firstMatch(l);
+        if (m != null && m.group(1) == cleanName) {
+          // Replace single-line dependency or multi-line block
+          lines[i] = '  $cleanName: $formattedVer';
+          var j = i + 1;
+          while (j < lines.length && lines[j].startsWith('    ')) {
+            lines.removeAt(j);
+          }
+          updatedExisting = true;
+          break;
+        }
+      }
+      if (!updatedExisting) {
+        lines.insert(sectionEnd, '  $cleanName: $formattedVer');
+      }
+      content = '${lines.join('\n').trimRight()}\n';
+    }
+
+    writeFile(siteRootDir, 'pubspec.yaml', content: content, encoding: 'utf8');
+    return {
+      'name': cleanName,
+      'constraint': cleanVer,
+      'updated': updatedExisting,
+    };
+  }
+
+  /// Safely removes a `pub.dev` dependency from `pubspec.yaml`.
+  static Map<String, Object?> removePubPackage(
+    String siteRootDir, {
+    required String name,
+  }) {
+    final cleanName = name.trim();
+    if (!_validPubPackageName.hasMatch(cleanName)) {
+      throw QudsPanelFileException(400, 'Invalid package name "$name"');
+    }
+    if (cleanName == 'quds') {
+      throw const QudsPanelFileException(
+        400,
+        'Cannot remove core "quds" dependency',
+      );
+    }
+    final rootReal = _canonicalRoot(siteRootDir);
+    final pubspecFile = File('$rootReal${Platform.pathSeparator}pubspec.yaml');
+    if (!pubspecFile.existsSync()) {
+      throw const QudsPanelFileException(404, 'pubspec.yaml not found');
+    }
+
+    final lines = pubspecFile.readAsStringSync().split(RegExp(r'\r?\n'));
+    final depsIdx =
+        lines.indexWhere((l) => RegExp(r'^dependencies\s*:').hasMatch(l));
+    if (depsIdx < 0) {
+      return {'name': cleanName, 'removed': false};
+    }
+
+    var removed = false;
+    for (var i = depsIdx + 1; i < lines.length; i++) {
+      final l = lines[i];
+      if (l.isNotEmpty &&
+          !l.startsWith(' ') &&
+          !l.startsWith('\t') &&
+          !l.trim().startsWith('#')) {
+        break;
+      }
+      final m = RegExp(r'^  ([a-z][a-z0-9_]*)\s*:').firstMatch(l);
+      if (m != null && m.group(1) == cleanName) {
+        lines.removeAt(i);
+        while (i < lines.length && lines[i].startsWith('    ')) {
+          lines.removeAt(i);
+        }
+        removed = true;
+        break;
+      }
+    }
+
+    if (removed) {
+      writeFile(
+        siteRootDir,
+        'pubspec.yaml',
+        content: '${lines.join('\n').trimRight()}\n',
+        encoding: 'utf8',
+      );
+    }
+    return {'name': cleanName, 'removed': removed};
+  }
+
+  static Map<String, String> _parsePubspecDependencies(String yaml) {
+    final out = <String, String>{};
+    final lines = yaml.split(RegExp(r'\r?\n'));
+    var inDeps = false;
+    String? pendingPkg;
+    for (final line in lines) {
+      if (RegExp(r'^dependencies\s*:').hasMatch(line)) {
+        inDeps = true;
+        pendingPkg = null;
+        continue;
+      }
+      if (!inDeps) continue;
+      if (line.isNotEmpty &&
+          !line.startsWith(' ') &&
+          !line.startsWith('\t') &&
+          !line.trim().startsWith('#')) {
+        break;
+      }
+      final trimmed = line.trim();
+      if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+      final pkgMatch =
+          RegExp(r'^  ([a-z][a-z0-9_]*)\s*:\s*(.*)$').firstMatch(line);
+      if (pkgMatch != null) {
+        final name = pkgMatch.group(1)!;
+        final val =
+            pkgMatch.group(2)!.trim().replaceAll('"', '').replaceAll("'", '');
+        if (val.isNotEmpty) {
+          out[name] = val;
+          pendingPkg = null;
+        } else {
+          out[name] = 'path/git';
+          pendingPkg = name;
+        }
+      } else if (pendingPkg != null && line.startsWith('    ')) {
+        final pathMatch = RegExp(r'^\s+path\s*:\s*(.+)$').firstMatch(line);
+        if (pathMatch != null) {
+          out[pendingPkg] = 'path: ${pathMatch.group(1)!.trim()}';
+        }
+      }
+    }
+    return out;
+  }
+
+  static Map<String, String> _parsePubspecLockVersions(File lockFile) {
+    final out = <String, String>{};
+    if (!lockFile.existsSync()) return out;
+    try {
+      String? currentPkg;
+      for (final line in lockFile.readAsLinesSync()) {
+        final pkgMatch = RegExp(r'^  ([a-z][a-z0-9_]*)\s*:$').firstMatch(line);
+        if (pkgMatch != null) {
+          currentPkg = pkgMatch.group(1);
+          continue;
+        }
+        if (currentPkg != null) {
+          final verMatch =
+              RegExp(r'^\s+version\s*:\s*"?([^"\s]+)"?').firstMatch(line);
+          if (verMatch != null) {
+            out[currentPkg] = verMatch.group(1)!;
+            currentPkg = null;
+          }
+        }
+      }
+    } catch (_) {}
+    return out;
   }
 
   static String? _tryDecodeUtf8Text(Uint8List bytes) {

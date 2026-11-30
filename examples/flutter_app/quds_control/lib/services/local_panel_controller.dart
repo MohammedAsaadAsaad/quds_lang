@@ -401,7 +401,7 @@ class QudsLocalPanelController extends ChangeNotifier {
         pairedLocal = await apiClient.pairWithNode(
           baseUrl: server.uri.toString(),
           code: challenge.code,
-          deviceName: 'Quds Control (Local)',
+          deviceName: 'Quds Web Control (Local)',
           nodeLabel: 'Local Panel (:${server.boundPort})',
           pinnedCertSha256: certPin,
         );

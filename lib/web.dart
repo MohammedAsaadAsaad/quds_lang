@@ -16,8 +16,10 @@ export 'src/web/web_config.dart'
     show
         QudsNativeFunctionSpec,
         QudsNativeLibrarySpec,
+        QudsStartupMode,
         QudsWebConfig,
-        QudsWebMode;
+        QudsWebMode,
+        QudsWebStartupConfig;
 export 'src/web/web_engine.dart' show QudsWebCacheStats, QudsWebEngine;
 export 'src/web/web_module.dart'
     show

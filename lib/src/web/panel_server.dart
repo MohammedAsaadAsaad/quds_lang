@@ -24,10 +24,12 @@ import 'dart:typed_data';
 
 import 'panel_crypto.dart';
 import 'panel_file_service.dart';
+import 'panel_host_info.dart';
 import 'panel_store.dart';
 import 'panel_ui.dart';
 import 'project_scaffold.dart';
 import 'server_manager.dart';
+import 'startup_runner.dart';
 import 'web_config.dart';
 
 /// Authenticated caller context resolved from either a web session cookie or an
@@ -92,6 +94,7 @@ class QudsPanelServer {
   final QudsPanelServerStarter? serverStarter;
 
   final QudsIpAllowlist _ipAllowlist;
+  final QudsHostSpecsCollector _hostSpecsCollector = QudsHostSpecsCollector();
   HttpServer? _server;
   Timer? _historyTimer;
   int _lastTotalRequests = 0;
@@ -101,7 +104,8 @@ class QudsPanelServer {
 
   static const String _sessionCookieName = 'quds_panel_sid';
   static const int _maxApiBodyBytes = 256 * 1024; // 256 KB cap
-  static const int _maxFileUploadBodyBytes = 8 * 1024 * 1024; // 8 MB JSON cap (~5 MB binary base64)
+  static const int _maxFileUploadBodyBytes =
+      8 * 1024 * 1024; // 8 MB JSON cap (~5 MB binary base64)
 
   bool get hasTls =>
       tlsCertPath != null &&
@@ -222,6 +226,12 @@ class QudsPanelServer {
     _history.add(point);
     if (_history.length > 90) _history.removeAt(0);
 
+    final diskProbe = store.allowedSiteRoots.isNotEmpty
+        ? store.allowedSiteRoots.first
+        : Directory.current.path;
+    final hostSpecs =
+        await _hostSpecsCollector.collect(diskProbePath: diskProbe);
+
     return {
       'summary': {
         'liveServers': live.length,
@@ -237,6 +247,7 @@ class QudsPanelServer {
         'overloaded503': total503,
         'memoryShed503': totalMem503,
       },
+      'host': hostSpecs.toJson(),
       'history': List<Map<String, Object?>>.from(_history),
     };
   }
@@ -373,8 +384,10 @@ class QudsPanelServer {
       final isSse = method == 'GET' &&
           (path == '/api/events/stream' ||
               RegExp(r'^/api/servers/[^/]+/logs/stream$').hasMatch(path));
-      final isFileWrite = method == 'PUT' &&
-          RegExp(r'^/api/servers/[^/]+/files/write$').hasMatch(path);
+      final isFileWrite = (method == 'PUT' &&
+              RegExp(r'^/api/servers/[^/]+/files/write$').hasMatch(path)) ||
+          (method == 'POST' &&
+              RegExp(r'^/api/servers/[^/]+/sync/push$').hasMatch(path));
       final bodyCap = isFileWrite ? _maxFileUploadBodyBytes : _maxApiBodyBytes;
       Uint8List bodyBytes = Uint8List(0);
       if (!isSse && method != 'GET' && method != 'HEAD') {
@@ -542,10 +555,27 @@ class QudsPanelServer {
         return;
       }
 
-      // Overview & SSE live telemetry
+      // Overview, Host Hardware Specs & SSE live telemetry
       if (method == 'GET' && path == '/api/overview') {
         final overview = await _sampleTelemetry();
         await _sendJson(req.response, 200, {'ok': true, ...overview});
+        return;
+      }
+
+      if (method == 'GET' && path == '/api/host/specs') {
+        final refresh = req.uri.queryParameters['refresh'] == 'true' ||
+            req.uri.queryParameters['refresh'] == '1';
+        final diskProbe = store.allowedSiteRoots.isNotEmpty
+            ? store.allowedSiteRoots.first
+            : Directory.current.path;
+        final specs = await _hostSpecsCollector.collect(
+          diskProbePath: diskProbe,
+          forceRefresh: refresh,
+        );
+        await _sendJson(req.response, 200, {
+          'ok': true,
+          'host': specs.toJson(),
+        });
         return;
       }
 
@@ -1640,6 +1670,24 @@ class QudsPanelServer {
       return;
     }
 
+    if (sub == 'sync' || sub.startsWith('sync/')) {
+      await _handleServerSyncSubroute(
+          req, principal, method, target, sub, bodyBytes);
+      return;
+    }
+
+    if (sub == 'packages' || sub.startsWith('packages/')) {
+      await _handleServerPackagesSubroute(
+          req, principal, method, target, sub, bodyBytes);
+      return;
+    }
+
+    if (sub == 'startup' || sub.startsWith('startup/')) {
+      await _handleServerStartupSubroute(
+          req, principal, method, target, sub, bodyBytes);
+      return;
+    }
+
     await _sendJson(req.response, 404, {'error': 'Unknown server subroute'});
   }
 
@@ -2000,6 +2048,443 @@ class QudsPanelServer {
       }
       await _sendJson(req.response, e.statusCode, {'error': e.message});
     }
+  }
+
+  Future<void> _handleServerSyncSubroute(
+    HttpRequest req,
+    QudsPanelPrincipal principal,
+    String method,
+    String target,
+    String sub,
+    Uint8List bodyBytes,
+  ) async {
+    final siteDir = await _resolveSiteDirForTarget(target);
+    if (siteDir == null) {
+      await _sendJson(req.response, 404,
+          {'error': 'Site directory not found or not allowed'});
+      return;
+    }
+
+    try {
+      // GET /api/servers/:target/sync/manifest?includeData=false  (viewer+)
+      if (method == 'GET' && sub == 'sync/manifest') {
+        final includeData = req.uri.queryParameters['includeData'] == 'true' ||
+            req.uri.queryParameters['includeData'] == '1';
+        final manifest = QudsPanelFileService.buildSyncManifest(
+          siteDir,
+          includeDataFiles: includeData,
+        );
+        await _sendJson(req.response, 200, {
+          'ok': true,
+          'rootDir': siteDir,
+          ...manifest,
+        });
+        return;
+      }
+
+      // POST /api/servers/:target/sync/pull  (viewer+)
+      if (method == 'POST' && sub == 'sync/pull') {
+        final body = _decodeJsonMap(bodyBytes);
+        final rawPaths = (body['paths'] as List?) ?? const [];
+        final includeData = body['includeData'] == true;
+        final paths = [for (final p in rawPaths) '$p'];
+        final batch = QudsPanelFileService.readFilesBatch(
+          siteDir,
+          paths,
+          includeDataFiles: includeData,
+        );
+        store.recordAudit(
+          event: 'sync_pulled',
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: principal.ip,
+          ok: true,
+          target: target,
+          detail: 'files=${(batch['files'] as List).length}',
+        );
+        await _sendJson(req.response, 200, {'ok': true, ...batch});
+        return;
+      }
+
+      // POST /api/servers/:target/sync/push  (operator+)
+      if (method == 'POST' && sub == 'sync/push') {
+        if (!_requireRole(principal, QudsPanelRole.operator, req.response,
+            principal.ip, req.uri.path)) {
+          await req.response.close();
+          return;
+        }
+        final body = _decodeJsonMap(bodyBytes);
+        final rawUpserts = (body['upserts'] as List?) ?? const [];
+        final rawDeletes = (body['deletes'] as List?) ?? const [];
+        final force = body['force'] == true;
+        final bumpCache = body['bumpCache'] == true;
+        final runStartup = body['runStartup'] == true;
+
+        final upserts = [
+          for (final u in rawUpserts)
+            if (u is Map) u.cast<String, Object?>(),
+        ];
+        final deletes = [for (final d in rawDeletes) '$d'];
+
+        final result = QudsPanelFileService.applySyncBatch(
+          siteDir,
+          upserts: upserts,
+          deletes: deletes,
+          force: force,
+          allowConfigDelete: principal.role.canAtLeast(QudsPanelRole.admin),
+        );
+
+        if (result['conflict'] == true) {
+          await _sendJson(req.response, 409, {
+            'ok': false,
+            'error': 'One or more files changed on the server since pull',
+            ...result,
+          });
+          return;
+        }
+
+        String? newCacheVersion;
+        if (bumpCache) {
+          final live = await _findLiveTarget(target);
+          if (live != null) {
+            final stamp = 'v${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
+            await registry.bumpCacheVersionByTarget(live.record.pid, stamp);
+            newCacheVersion = stamp;
+          }
+        }
+
+        Map<String, Object?>? startupResult;
+        if (runStartup) {
+          final res = await QudsWebStartupRunner.runIfNeeded(
+            siteDir,
+            force: true,
+            trigger: 'sync_push',
+          );
+          startupResult = res.toJson();
+        }
+
+        store.recordAudit(
+          event: 'sync_pushed',
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: principal.ip,
+          ok: true,
+          target: target,
+          detail:
+              'upserts=${upserts.length},deletes=${deletes.length},force=$force',
+        );
+
+        await _sendJson(req.response, 200, {
+          ...result,
+          if (newCacheVersion != null) 'cacheVersion': newCacheVersion,
+          if (startupResult != null) 'startup': startupResult,
+        });
+        return;
+      }
+
+      await _sendJson(req.response, 404, {'error': 'Unknown sync subroute'});
+    } on QudsPanelFileException catch (e) {
+      if (e.auditEvent != null) {
+        store.recordAudit(
+          event: e.auditEvent!,
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: principal.ip,
+          ok: false,
+          target: '$target:$sub',
+          detail: e.message,
+        );
+      }
+      await _sendJson(req.response, e.statusCode, {'error': e.message});
+    }
+  }
+
+  Future<void> _handleServerPackagesSubroute(
+    HttpRequest req,
+    QudsPanelPrincipal principal,
+    String method,
+    String target,
+    String sub,
+    Uint8List bodyBytes,
+  ) async {
+    final siteDir = await _resolveSiteDirForTarget(target);
+    if (siteDir == null) {
+      await _sendJson(req.response, 404,
+          {'error': 'Site directory not found or not allowed'});
+      return;
+    }
+
+    try {
+      // GET /api/servers/:target/packages  (viewer+)
+      if (method == 'GET' && sub == 'packages') {
+        final info = QudsPanelFileService.listProjectPackages(siteDir);
+        await _sendJson(req.response, 200, {'ok': true, ...info});
+        return;
+      }
+
+      // POST /api/servers/:target/packages/add  (admin)
+      if (method == 'POST' && sub == 'packages/add') {
+        if (!_requireRole(principal, QudsPanelRole.admin, req.response,
+            principal.ip, req.uri.path)) {
+          await req.response.close();
+          return;
+        }
+        final body = _decodeJsonMap(bodyBytes);
+        final name = '${body['name'] ?? ''}'.trim();
+        final version = body['version']?.toString().trim();
+        final runPubGet = body['runPubGet'] != false;
+
+        final added = QudsPanelFileService.addOrUpdatePubPackage(
+          siteDir,
+          name: name,
+          version: version,
+        );
+
+        String pubOutput = '';
+        var pubOk = true;
+        if (runPubGet) {
+          final pubRes = await _runDartPub(siteDir, ['pub', 'get']);
+          pubOk = pubRes.$1;
+          pubOutput = pubRes.$2;
+        }
+
+        store.recordAudit(
+          event: 'package_added',
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: principal.ip,
+          ok: pubOk,
+          target: '$target:$name',
+          detail: 'version=${added['constraint']},pubGet=$runPubGet',
+        );
+
+        final latest = QudsPanelFileService.listProjectPackages(siteDir);
+        await _sendJson(req.response, 200, {
+          'ok': true,
+          'package': added,
+          'pubOk': pubOk,
+          'pubOutput': pubOutput,
+          ...latest,
+        });
+        return;
+      }
+
+      // POST /api/servers/:target/packages/update  (admin)
+      if (method == 'POST' && sub == 'packages/update') {
+        if (!_requireRole(principal, QudsPanelRole.admin, req.response,
+            principal.ip, req.uri.path)) {
+          await req.response.close();
+          return;
+        }
+        final body = _decodeJsonMap(bodyBytes);
+        final name = '${body['name'] ?? ''}'.trim();
+        final version = body['version']?.toString().trim();
+        final runPubUpgrade = body['runPubUpgrade'] != false;
+
+        Map<String, Object?>? updated;
+        if (name.isNotEmpty && version != null && version.isNotEmpty) {
+          updated = QudsPanelFileService.addOrUpdatePubPackage(
+            siteDir,
+            name: name,
+            version: version,
+          );
+        }
+
+        String pubOutput = '';
+        var pubOk = true;
+        if (runPubUpgrade) {
+          final cmd =
+              name.isNotEmpty ? ['pub', 'upgrade', name] : ['pub', 'upgrade'];
+          final pubRes = await _runDartPub(siteDir, cmd);
+          pubOk = pubRes.$1;
+          pubOutput = pubRes.$2;
+        }
+
+        store.recordAudit(
+          event: 'package_updated',
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: principal.ip,
+          ok: pubOk,
+          target: name.isEmpty ? target : '$target:$name',
+          detail: 'version=${version ?? 'latest'},pubUpgrade=$runPubUpgrade',
+        );
+
+        final latest = QudsPanelFileService.listProjectPackages(siteDir);
+        await _sendJson(req.response, 200, {
+          'ok': true,
+          if (updated != null) 'package': updated,
+          'pubOk': pubOk,
+          'pubOutput': pubOutput,
+          ...latest,
+        });
+        return;
+      }
+
+      // POST /api/servers/:target/packages/remove  (admin)
+      if (method == 'POST' && sub == 'packages/remove') {
+        if (!_requireRole(principal, QudsPanelRole.admin, req.response,
+            principal.ip, req.uri.path)) {
+          await req.response.close();
+          return;
+        }
+        final body = _decodeJsonMap(bodyBytes);
+        final name = '${body['name'] ?? ''}'.trim();
+        final runPubGet = body['runPubGet'] != false;
+
+        final removed = QudsPanelFileService.removePubPackage(
+          siteDir,
+          name: name,
+        );
+
+        String pubOutput = '';
+        var pubOk = true;
+        if (runPubGet && removed['removed'] == true) {
+          final pubRes = await _runDartPub(siteDir, ['pub', 'get']);
+          pubOk = pubRes.$1;
+          pubOutput = pubRes.$2;
+        }
+
+        store.recordAudit(
+          event: 'package_removed',
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: principal.ip,
+          ok: pubOk,
+          target: '$target:$name',
+          detail: 'removed=${removed['removed']}',
+        );
+
+        final latest = QudsPanelFileService.listProjectPackages(siteDir);
+        await _sendJson(req.response, 200, {
+          'ok': true,
+          'package': removed,
+          'pubOk': pubOk,
+          'pubOutput': pubOutput,
+          ...latest,
+        });
+        return;
+      }
+
+      await _sendJson(
+          req.response, 404, {'error': 'Unknown packages subroute'});
+    } on QudsPanelFileException catch (e) {
+      await _sendJson(req.response, e.statusCode, {'error': e.message});
+    }
+  }
+
+  Future<(bool, String)> _runDartPub(String siteDir, List<String> args) async {
+    try {
+      final res = await Process.run(
+        Platform.resolvedExecutable,
+        args,
+        workingDirectory: siteDir,
+      ).timeout(const Duration(seconds: 60));
+      final out = '${res.stdout}\n${res.stderr}'.trim();
+      return (res.exitCode == 0, out);
+    } catch (e) {
+      return (false, e.toString());
+    }
+  }
+
+  Future<void> _handleServerStartupSubroute(
+    HttpRequest req,
+    QudsPanelPrincipal principal,
+    String method,
+    String target,
+    String sub,
+    Uint8List bodyBytes,
+  ) async {
+    final siteDir = await _resolveSiteDirForTarget(target);
+    if (siteDir == null) {
+      await _sendJson(req.response, 404,
+          {'error': 'Site directory not found or not allowed'});
+      return;
+    }
+
+    // GET /api/servers/:target/startup  (viewer+)
+    if (method == 'GET' && sub == 'startup') {
+      final status = QudsWebStartupRunner.readStatus(siteDir);
+      await _sendJson(req.response, 200, {'ok': true, ...status});
+      return;
+    }
+
+    // POST /api/servers/:target/startup/run  (operator+)
+    if (method == 'POST' && sub == 'startup/run') {
+      if (!_requireRole(principal, QudsPanelRole.operator, req.response,
+          principal.ip, req.uri.path)) {
+        await req.response.close();
+        return;
+      }
+      final body = _decodeJsonMap(bodyBytes);
+      final force = body['force'] != false;
+      final res = await QudsWebStartupRunner.runIfNeeded(
+        siteDir,
+        force: force,
+        trigger: 'panel_api',
+      );
+      store.recordAudit(
+        event: 'startup_triggered',
+        actor: principal.actor,
+        actorType: principal.actorType,
+        role: principal.role.name,
+        ip: principal.ip,
+        ok: res.ok,
+        target: target,
+        detail:
+            'executed=${res.executed},durationMs=${res.durationMs},force=$force',
+      );
+      await _sendJson(req.response, res.ok ? 200 : 500, res.toJson());
+      return;
+    }
+
+    // PUT /api/servers/:target/startup/config  (admin)
+    if (method == 'PUT' && sub == 'startup/config') {
+      if (!_requireRole(principal, QudsPanelRole.admin, req.response,
+          principal.ip, req.uri.path)) {
+        await req.response.close();
+        return;
+      }
+      final body = _decodeJsonMap(bodyBytes);
+      final mode = QudsWebStartupConfig.parseMode(body['mode']);
+      final script = body['script']?.toString();
+      final rawCmds = (body['commands'] as List?) ?? const [];
+      final commands = [for (final c in rawCmds) '$c'];
+      final failFast = body['failFast'] != false;
+      final timeoutSec = (body['timeoutSec'] as num?)?.toInt() ?? 120;
+      final resetState = body['resetState'] == true;
+
+      final cfg = QudsWebStartupRunner.updateConfigInYaml(
+        siteDir,
+        mode: mode,
+        script: script,
+        commands: commands,
+        failFast: failFast,
+        timeoutSec: timeoutSec,
+        resetRunState: resetState,
+      );
+      store.recordAudit(
+        event: 'startup_config_updated',
+        actor: principal.actor,
+        actorType: principal.actorType,
+        role: principal.role.name,
+        ip: principal.ip,
+        ok: true,
+        target: target,
+        detail: 'mode=${cfg.modeWireName},reset=$resetState',
+      );
+      final status = QudsWebStartupRunner.readStatus(siteDir);
+      await _sendJson(req.response, 200, {'ok': true, ...status});
+      return;
+    }
+
+    await _sendJson(req.response, 404, {'error': 'Unknown startup subroute'});
   }
 
   Future<void> _handleDeployTemplates(HttpRequest req, String target) async {

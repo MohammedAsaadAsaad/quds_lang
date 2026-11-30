@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quds_installer/src/installer_engine.dart';
 import 'package:quds_installer/src/models.dart';
+import 'package:quds_installer/src/release_checker.dart';
 import 'package:quds_installer/src/system_analyzer.dart';
 import 'package:quds_installer/src/wizard_ui.dart';
 
@@ -475,21 +476,171 @@ void main() {
         isTrue,
       );
 
-      // Verify Quds Control installed + symlink + .desktop launcher
+      // Verify Quds Web Control installed + symlinks + .desktop launcher + version stamp
       final installedBin = File(
-        '${fakeHome.path}/.local/share/quds-control/quds_control',
+        '${fakeHome.path}/.local/share/quds-web-control/quds_control',
       );
       expect(installedBin.existsSync(), isTrue);
       expect(engine.lastInstalledQudsControlPath, installedBin.path);
+      expect(
+        Link('${fakeHome.path}/.local/bin/quds-web-control').existsSync(),
+        isTrue,
+      );
       expect(
         Link('${fakeHome.path}/.local/bin/quds-control').existsSync(),
         isTrue,
       );
       final desktopFile = File(
-        '${fakeHome.path}/.local/share/applications/quds-control.desktop',
+        '${fakeHome.path}/.local/share/applications/quds-web-control.desktop',
       );
       expect(desktopFile.existsSync(), isTrue);
-      expect(desktopFile.readAsStringSync(), contains('Name=Quds Control'));
+      expect(desktopFile.readAsStringSync(), contains('Name=Quds Web Control'));
+      expect(
+        QudsWebControlReleaseChecker.readInstalledVersion(
+          '${fakeHome.path}/.local/share/quds-web-control',
+        ),
+        isNotNull,
+      );
+    });
+
+    test('detects legacy Quds Control and auto-downloads newer Quds Web Control release', () async {
+      expect(QudsSemver.isNewer('4.0.0+6', '3.2.0+5'), isTrue);
+      expect(QudsSemver.isNewer('4.0.0+6', '4.0.0+6'), isFalse);
+
+      final fakeHome = Directory.systemTemp.createTempSync('quds_upd_home_');
+      final fakePayload = Directory.systemTemp.createTempSync('quds_upd_pkg_');
+      addTearDown(() {
+        if (fakeHome.existsSync()) fakeHome.deleteSync(recursive: true);
+        if (fakePayload.existsSync()) fakePayload.deleteSync(recursive: true);
+      });
+
+      // Simulate existing legacy Quds Control 3.2.0 installed on Linux
+      final legacyDir = Directory('${fakeHome.path}/.local/share/quds-control')
+        ..createSync(recursive: true);
+      File('${legacyDir.path}/quds_control').writeAsStringSync('#!/bin/sh\n');
+
+      // Build a real .tar.gz archive for v4.0.0+6
+      final stageDir = Directory('${fakePayload.path}/bundle')
+        ..createSync(recursive: true);
+      File('${stageDir.path}/quds_control')
+          .writeAsStringSync('#!/bin/sh\necho Quds Web Control 4.0.0\n');
+      final tarFile = File(
+        '${fakePayload.path}/Quds-Web-Control-Linux-x64.tar.gz',
+      );
+      final tarRes = await Process.run('tar', [
+        '-czf',
+        tarFile.path,
+        '-C',
+        stageDir.path,
+        '.',
+      ]);
+      expect(tarRes.exitCode, 0);
+      final archiveBytes = tarFile.readAsBytesSync();
+
+      final checker = QudsWebControlReleaseChecker(
+        fetchReleasesOverride: () async => [
+          {
+            'tag_name': 'v0.1.0-alpha.8',
+            'name': 'Quds Web Control v4.0.0+6',
+            'body': 'Includes Quds Web Control v4.0.0+6',
+            'assets': [
+              {
+                'name': 'Quds-Web-Control-Linux-x64.tar.gz',
+                'browser_download_url':
+                    'https://example.test/Quds-Web-Control-Linux-x64.tar.gz',
+              },
+            ],
+          },
+        ],
+        downloadBytesOverride: (url) async => archiveBytes,
+      );
+
+      final analyzer = SystemAnalyzer(
+        runner: _FakeCommandRunner(),
+        osOverride: DesktopOs.linux,
+        environmentOverride: {'HOME': fakeHome.path, 'PATH': ''},
+        releaseChecker: checker,
+      );
+      final scanned = await analyzer.scan();
+      expect(scanned.qudsControlCheck.updateAvailable, isTrue);
+      expect(scanned.qudsControlCheck.latestVersion, '4.0.0+6');
+      expect(scanned.qudsControlCheck.status, CheckStatus.warning);
+      expect(
+        scanned.qudsControlCheck.downloadUrl,
+        'https://example.test/Quds-Web-Control-Linux-x64.tar.gz',
+      );
+
+      // Execute installer with real tar extraction via SystemCommandRunner
+      final engine = InstallerEngine(
+        runner: const SystemCommandRunner(),
+        osOverride: DesktopOs.linux,
+        environmentOverride: {'HOME': fakeHome.path, 'PATH': ''},
+        releaseChecker: checker,
+      );
+      final plan = const InstallPlan(
+        source: InstallSource.pubDev,
+        qudsVersion: defaultQudsVersion,
+        addToPath: false,
+        removeLegacyQudsLang: false,
+        installEditorSupport: false,
+        selectedEditorIds: {},
+        runVerification: false,
+        setupQweb: false,
+        configureQwebPanel: false,
+        installQudsControl: true,
+        createDesktopShortcut: true,
+      );
+      // Run only the quds_control upgrade step by feeding a minimal report
+      final upgradeReport = SystemReport(
+        os: DesktopOs.linux,
+        osLabel: 'Linux',
+        homeDir: fakeHome.path,
+        pubCacheBin: '${fakeHome.path}/.pub-cache/bin',
+        pubCacheBinOnPath: true,
+        dartCheck: const SystemCheckItem(
+          id: 'dart',
+          nameAr: 'Dart',
+          nameEn: 'Dart',
+          status: CheckStatus.ready,
+          version: '3.5.0',
+          path: '/usr/bin/true',
+          detailAr: 'ok',
+          detailEn: 'ok',
+          requiredForQuds: true,
+        ),
+        gitCheck: scanned.gitCheck,
+        flutterCheck: scanned.flutterCheck,
+        qudsCheck: scanned.qudsCheck,
+        qwebCheck: scanned.qwebCheck,
+        qudsControlCheck: scanned.qudsControlCheck,
+        legacyQudsLangActive: false,
+        editors: const [],
+        scannedAt: DateTime(2026, 11, 30),
+      );
+
+      final ok = await engine.execute(
+        report: upgradeReport,
+        plan: plan,
+        onStepsChanged: (_) {},
+        onLog: (_) {},
+      );
+      expect(ok, isTrue);
+
+      // Verify downloaded v4.0.0+6 installed cleanly with version stamp
+      final newInstallDir = '${fakeHome.path}/.local/share/quds-web-control';
+      expect(
+        File('$newInstallDir/quds_control').readAsStringSync(),
+        contains('Quds Web Control 4.0.0'),
+      );
+      expect(
+        QudsWebControlReleaseChecker.readInstalledVersion(newInstallDir),
+        '4.0.0+6',
+      );
+
+      // Re-scan: now detected as up to date (updateAvailable == false, ready!)
+      final afterScan = await analyzer.scan();
+      expect(afterScan.qudsControlCheck.updateAvailable, isFalse);
+      expect(afterScan.qudsControlCheck.status, CheckStatus.ready);
     });
 
     test(
@@ -597,9 +748,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Step 1 shows qweb & Quds Control checks
+        // Step 1 shows qweb & Quds Web Control checks
         expect(find.text('محرك الويب Quds Web (qweb)'), findsOneWidget);
-        expect(find.text('تطبيق سطح المكتب Quds Control'), findsOneWidget);
+        expect(find.text('تطبيق سطح المكتب Quds Web Control'), findsOneWidget);
 
         // Step 1 -> Step 2
         await tester.tap(find.byKey(const Key('next-to-options-btn')));

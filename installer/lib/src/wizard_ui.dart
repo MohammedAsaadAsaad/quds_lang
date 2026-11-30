@@ -185,7 +185,11 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
       }
       final hasBundledControl = widget.engine.hasPrebuiltQudsControlBundle();
       _installQudsControl =
-          hasBundledControl || report.flutterCheck.status == CheckStatus.ready;
+          report.qudsControlCheck.updateAvailable ||
+          hasBundledControl ||
+          (report.qudsControlCheck.status != CheckStatus.ready &&
+              (report.flutterCheck.status == CheckStatus.ready ||
+                  report.qudsControlCheck.downloadUrl != null));
       if (_selectedEditors.isEmpty) {
         for (final editor in report.detectedEditors) {
           _selectedEditors.add(editor.id);
@@ -1581,7 +1585,7 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
           ),
           const SizedBox(height: 20),
           _sectionLabel(
-            t('تطبيق التحكم Quds Control', 'Quds Control Desktop App'),
+            t('تطبيق التحكم Quds Web Control', 'Quds Web Control Desktop App'),
           ),
           const SizedBox(height: 8),
           Card(
@@ -1592,29 +1596,40 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   value: _installQudsControl,
                   onChanged: (v) => setState(() => _installQudsControl = v),
                   title: Text(
-                    t(
-                      'تثبيت تطبيق Quds Control على هذا الجهاز',
-                      'Install Quds Control desktop app on this device',
-                    ),
+                    report.qudsControlCheck.updateAvailable
+                        ? t(
+                            'تحديث تطبيق Quds Web Control إلى الإصدار v${report.qudsControlCheck.latestVersion ?? '4.0.0'}',
+                            'Update Quds Web Control to v${report.qudsControlCheck.latestVersion ?? '4.0.0'}',
+                          )
+                        : t(
+                            'تثبيت تطبيق Quds Web Control على هذا الجهاز',
+                            'Install Quds Web Control desktop app on this device',
+                          ),
                     style: const TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   subtitle: Text(
-                    widget.engine.hasPrebuiltQudsControlBundle()
+                    report.qudsControlCheck.updateAvailable
                         ? t(
-                            'نسخة جاهزة ومضمّنة داخل المثبّت — تُثبّت مباشرةً في ثوانٍ بدون الحاجة لـ Flutter SDK.',
-                            'Prebuilt & bundled inside this installer — installs directly in seconds without Flutter SDK.',
+                            'تم العثور على نسخة أقدم (${report.qudsControlCheck.version ?? 'legacy'}) — سيتم تنزيل أحدث نسخة وترقية الاختصارات تلقائياً.',
+                            'Older version (${report.qudsControlCheck.version ?? 'legacy'}) detected — will download and upgrade automatically.',
                           )
-                        : report.flutterCheck.status == CheckStatus.ready
+                        : widget.engine.hasPrebuiltQudsControlBundle()
                         ? t(
-                            'تطبيق إدارة خوادم qweb panel البعيدة (QR / Ed25519 وبث حي SSE) مع اختصار النظام.',
-                            'Remote control plane client for qweb panel servers (QR / Ed25519 & live SSE).',
+                            'نسخة Quds Web Control جاهزة ومضمّنة داخل المثبّت — تُثبّت مباشرةً في ثوانٍ بدون الحاجة لـ Flutter SDK.',
+                            'Prebuilt Quds Web Control is bundled inside this installer — installs directly in seconds without Flutter SDK.',
+                          )
+                        : (report.qudsControlCheck.downloadUrl != null ||
+                              report.flutterCheck.status == CheckStatus.ready)
+                        ? t(
+                            'تطبيق إدارة خوادم qweb panel المحلية والبعيدة (محرر ذكي، إدارة حزم، مزامنة محلية، Startup، ومواصفات السيرفر).',
+                            'Local & remote control plane for qweb panel (smart editor, packages, local sync, startup & host specs).',
                           )
                         : t(
-                            'يتطلب Flutter SDK للبناء من المصدر (أو حزمة جاهزة بجانب المثبّت).',
-                            'Requires Flutter SDK to build from source (or a prebuilt bundle beside the installer).',
+                            'يتطلب Flutter SDK للبناء من المصدر (أو تنزيل إصدار جاهز من GitHub).',
+                            'Requires Flutter SDK to build from source (or prebuilt release download).',
                           ),
                     style: TextStyle(fontSize: 12, color: _textSecondary),
                   ),
@@ -2040,7 +2055,10 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                             size: 15,
                           ),
                           label: Text(
-                            t('تشغيل Quds Control', 'Launch Quds Control'),
+                            t(
+                              'تشغيل Quds Web Control',
+                              'Launch Quds Web Control',
+                            ),
                           ),
                         ),
                       OutlinedButton.icon(

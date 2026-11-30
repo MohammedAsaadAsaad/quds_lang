@@ -11,6 +11,7 @@ import 'ai_agent_lab.dart';
 import 'projects_calc_quds.dart';
 import 'projects_charts_studio.dart';
 import 'projects_engineering.dart';
+import 'projects_games_3d.dart';
 import 'projects_games_apps.dart';
 import 'projects_games_arcade_puzzles.dart';
 import 'projects_games_flagship.dart';
@@ -33,8 +34,9 @@ enum WorkspaceSection {
   medicalEngineering,
 }
 
-/// Curated sub-categories inside Quds Studio's dedicated Games Hub (50+ games).
+/// Curated sub-categories inside Quds Studio's dedicated Games Hub (55 games).
 enum GameGenre {
+  games3d,
   actionSpace,
   puzzlesLogic,
   boardStrategy,
@@ -45,8 +47,9 @@ enum GameGenre {
 
 extension WorkspaceSectionExt on WorkspaceSection {
   String title(bool isArabic) => switch (this) {
-        WorkspaceSection.gamesHub =>
-          isArabic ? '🎮 مركز الألعاب (50 لعبة متقنة)' : '🎮 Games Hub (50 Games)',
+        WorkspaceSection.gamesHub => isArabic
+            ? '🎮 مركز الألعاب (55 لعبة · منها 5 ثلاثية الأبعاد 3D)'
+            : '🎮 Games Hub (55 Games · 5 True 3D)',
         WorkspaceSection.webSites =>
           isArabic ? '🌐 مواقع الويب الكاملة (Quds Web)' : '🌐 Quds Web Sites',
         WorkspaceSection.scientificLabs =>
@@ -76,6 +79,8 @@ extension WorkspaceSectionExt on WorkspaceSection {
 
 extension GameGenreExt on GameGenre {
   String label(bool isArabic) => switch (this) {
+        GameGenre.games3d =>
+          isArabic ? '🧊 ألعاب 3D' : '🧊 3D Games',
         GameGenre.actionSpace =>
           isArabic ? '🚀 الأكشن والفضاء' : '🚀 Action & Space',
         GameGenre.puzzlesLogic =>
@@ -91,6 +96,7 @@ extension GameGenreExt on GameGenre {
       };
 
   Color get color => switch (this) {
+        GameGenre.games3d => const Color(0xFF06B6D4),
         GameGenre.actionSpace => const Color(0xFF38BDF8),
         GameGenre.puzzlesLogic => const Color(0xFFA855F7),
         GameGenre.boardStrategy => const Color(0xFFF59E0B),
@@ -956,6 +962,7 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
   ...extraWebSiteProjectTemplates,
   ...comprehensiveScientificTemplates,
   qudsCalcProTemplate,
+  ...flagship3dGameTemplates,
   ...flagshipMultiStageGameTemplates,
   ...actionAndRacingGamePackTemplates,
   ...puzzleAndBoardGamePackTemplates,

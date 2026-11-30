@@ -317,7 +317,9 @@ class _QudsGamesHubPageState extends State<QudsGamesHubPage> {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Row(
+                      Wrap(
+                        spacing: 5,
+                        runSpacing: 4,
                         children: [
                           Container(
                             padding: const EdgeInsets.symmetric(
@@ -335,8 +337,7 @@ class _QudsGamesHubPageState extends State<QudsGamesHubPage> {
                               ),
                             ),
                           ),
-                          if (tpl.stagesCount > 0) ...[
-                            const SizedBox(width: 5),
+                          if (tpl.stagesCount > 0)
                             Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 6, vertical: 1.5),
@@ -355,7 +356,6 @@ class _QudsGamesHubPageState extends State<QudsGamesHubPage> {
                                 ),
                               ),
                             ),
-                          ],
                         ],
                       ),
                     ],

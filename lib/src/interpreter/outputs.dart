@@ -2664,3 +2664,313 @@ String _esc(String raw) => raw
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
+
+// ============================================================================
+// 3D GAME ENGINE OUTPUTS (`quds:engine3d`)
+// ============================================================================
+
+/// Perspective 3D camera parameters for [QudsGame3DSceneOutput].
+class QudsCamera3D {
+  const QudsCamera3D({
+    this.x = 0.0,
+    this.y = 5.0,
+    this.z = -12.0,
+    this.tx = 0.0,
+    this.ty = 0.0,
+    this.tz = 0.0,
+    this.ux = 0.0,
+    this.uy = 1.0,
+    this.uz = 0.0,
+    this.fov = 60.0,
+    this.near = 0.25,
+    this.far = 180.0,
+  });
+
+  final double x, y, z;
+  final double tx, ty, tz;
+  final double ux, uy, uz;
+  final double fov;
+  final double near;
+  final double far;
+
+  Map<String, Object?> toJson() => {
+        'pos': [x, y, z],
+        'target': [tx, ty, tz],
+        'up': [ux, uy, uz],
+        'fov': fov,
+        'near': near,
+        'far': far,
+      };
+}
+
+/// One 3D mesh/object inside a [QudsGame3DSceneOutput].
+class QudsMesh3D {
+  const QudsMesh3D({
+    required this.id,
+    required this.kind,
+    this.x = 0.0,
+    this.y = 0.0,
+    this.z = 0.0,
+    this.rx = 0.0,
+    this.ry = 0.0,
+    this.rz = 0.0,
+    this.sx = 1.0,
+    this.sy = 1.0,
+    this.sz = 1.0,
+    this.color = '#38BDF8',
+    this.accentColor,
+    this.emissive = 0.0,
+    this.wireframe = false,
+    this.glow = false,
+    this.castShadow = true,
+    this.opacity = 1.0,
+    this.gridColor,
+    this.gridStep = 2.0,
+    this.checkerColor,
+    this.segments = 10,
+  });
+
+  final String id;
+  final String kind; // box, sphere, cylinder, cone, pyramid, plane, ship, car, ring
+  final double x, y, z;
+  final double rx, ry, rz;
+  final double sx, sy, sz;
+  final String color;
+  final String? accentColor;
+  final double emissive;
+  final bool wireframe;
+  final bool glow;
+  final bool castShadow;
+  final double opacity;
+  final String? gridColor;
+  final double gridStep;
+  final String? checkerColor;
+  final int segments;
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'kind': kind,
+        'pos': [x, y, z],
+        'rot': [rx, ry, rz],
+        'scale': [sx, sy, sz],
+        'color': color,
+        if (accentColor != null) 'accentColor': accentColor,
+        'emissive': emissive,
+        'wireframe': wireframe,
+        'glow': glow,
+        'castShadow': castShadow,
+        'opacity': opacity,
+      };
+}
+
+/// Dynamic colored point light inside a [QudsGame3DSceneOutput].
+class QudsLight3D {
+  const QudsLight3D({
+    required this.x,
+    required this.y,
+    required this.z,
+    this.color = '#38BDF8',
+    this.intensity = 1.4,
+    this.radius = 18.0,
+  });
+
+  final double x, y, z;
+  final String color;
+  final double intensity;
+  final double radius;
+
+  Map<String, Object?> toJson() => {
+        'pos': [x, y, z],
+        'color': color,
+        'intensity': intensity,
+        'radius': radius,
+      };
+}
+
+/// One glowing 3D particle spark/star inside a [QudsGame3DSceneOutput].
+class QudsParticle3D {
+  const QudsParticle3D({
+    required this.x,
+    required this.y,
+    required this.z,
+    this.size = 0.25,
+    this.color = '#FDE047',
+    this.glow = true,
+  });
+
+  final double x, y, z;
+  final double size;
+  final String color;
+  final bool glow;
+
+  Map<String, Object?> toJson() => {
+        'pos': [x, y, z],
+        'size': size,
+        'color': color,
+        'glow': glow,
+      };
+}
+
+/// World-space 3D floating label / billboard.
+class QudsBillboard3D {
+  const QudsBillboard3D({
+    required this.x,
+    required this.y,
+    required this.z,
+    required this.text,
+    this.color = '#F8FAFC',
+    this.fontSize = 12.0,
+    this.bg,
+  });
+
+  final double x, y, z;
+  final String text;
+  final String color;
+  final double fontSize;
+  final String? bg;
+
+  Map<String, Object?> toJson() => {
+        'pos': [x, y, z],
+        'text': text,
+        'color': color,
+        'fontSize': fontSize,
+        if (bg != null) 'bg': bg,
+      };
+}
+
+/// Screen-space normalized HUD text overlay inside a 3D game scene.
+class QudsHudLabel3D {
+  const QudsHudLabel3D({
+    required this.text,
+    this.x = 0.5,
+    this.y = 0.08,
+    this.color = '#F8FAFC',
+    this.fontSize = 14.0,
+    this.bold = true,
+    this.align = 'center',
+    this.bg,
+  });
+
+  final String text;
+  final double x, y;
+  final String color;
+  final double fontSize;
+  final bool bold;
+  final String align;
+  final String? bg;
+
+  Map<String, Object?> toJson() => {
+        'text': text,
+        'x': x,
+        'y': y,
+        'color': color,
+        'fontSize': fontSize,
+        'bold': bold,
+        'align': align,
+        if (bg != null) 'bg': bg,
+      };
+}
+
+/// Screen-space normalized progress/energy bar overlay inside a 3D game scene.
+class QudsHudBar3D {
+  const QudsHudBar3D({
+    required this.label,
+    required this.value,
+    this.maxValue = 100.0,
+    this.x = 0.04,
+    this.y = 0.04,
+    this.width = 0.34,
+    this.color = '#10B981',
+  });
+
+  final String label;
+  final double value;
+  final double maxValue;
+  final double x, y, width;
+  final String color;
+
+  Map<String, Object?> toJson() => {
+        'label': label,
+        'value': value,
+        'maxValue': maxValue,
+        'x': x,
+        'y': y,
+        'width': width,
+        'color': color,
+      };
+}
+
+/// Real-time interactive 3D game scene emitted by `quds:engine3d`.
+class QudsGame3DSceneOutput extends QudsOutput {
+  const QudsGame3DSceneOutput({
+    this.title,
+    this.skyColors = const ['#030712', '#0B1730', '#172E56'],
+    this.fogColor = '#0B1730',
+    this.fogNear = 24.0,
+    this.fogFar = 90.0,
+    this.ambient = 0.34,
+    this.sunX = 0.45,
+    this.sunY = 0.85,
+    this.sunZ = -0.35,
+    this.sunColor = '#FFFBEB',
+    this.camera = const QudsCamera3D(),
+    this.meshes = const [],
+    this.lights = const [],
+    this.particles = const [],
+    this.billboards = const [],
+    this.hudLabels = const [],
+    this.hudBars = const [],
+    this.interactiveTouch = true,
+    this.interactiveInputs = const [],
+    this.readings = const [],
+    this.animation,
+  });
+
+  final String? title;
+  final List<String> skyColors;
+  final String fogColor;
+  final double fogNear;
+  final double fogFar;
+  final double ambient;
+  final double sunX, sunY, sunZ;
+  final String sunColor;
+  final QudsCamera3D camera;
+  final List<QudsMesh3D> meshes;
+  final List<QudsLight3D> lights;
+  final List<QudsParticle3D> particles;
+  final List<QudsBillboard3D> billboards;
+  final List<QudsHudLabel3D> hudLabels;
+  final List<QudsHudBar3D> hudBars;
+  final bool interactiveTouch;
+  final List<QudsInteractiveInput> interactiveInputs;
+  final List<QudsTelemetryReading> readings;
+  final QudsAnimationSpec? animation;
+
+  @override
+  String get kind => 'game3d';
+
+  @override
+  Map<String, Object?> toJson() => {
+        'kind': kind,
+        if (title != null) 'title': title,
+        'skyColors': skyColors,
+        'fogColor': fogColor,
+        'fogNear': fogNear,
+        'fogFar': fogFar,
+        'ambient': ambient,
+        'sunDir': [sunX, sunY, sunZ],
+        'sunColor': sunColor,
+        'camera': camera.toJson(),
+        'meshes': [for (final m in meshes) m.toJson()],
+        'lights': [for (final l in lights) l.toJson()],
+        'particles': [for (final p in particles) p.toJson()],
+        'billboards': [for (final b in billboards) b.toJson()],
+        'hudLabels': [for (final h in hudLabels) h.toJson()],
+        'hudBars': [for (final b in hudBars) b.toJson()],
+        'interactiveTouch': interactiveTouch,
+        'interactiveInputs': [for (final i in interactiveInputs) i.toJson()],
+        'readings': [for (final r in readings) r.toJson()],
+        if (animation != null) 'animation': animation!.toJson(),
+      };
+}
+

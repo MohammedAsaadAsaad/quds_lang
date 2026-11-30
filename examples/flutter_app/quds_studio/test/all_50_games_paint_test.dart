@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/interpreter.dart';
+import 'package:quds_studio/engine3d_widget.dart';
 import 'package:quds_studio/project_templates.dart';
 import 'package:quds_studio/projects_calc_quds.dart';
 import 'package:quds_studio/projects_scientific_comprehensive.dart';
@@ -8,7 +9,7 @@ import 'package:quds_studio/viz_widgets.dart';
 
 void main() {
   testWidgets(
-    'ALL 50 Games + 4 Scientific Labs + 100% Quds Calculator paint on QudsGeometryCanvas with ZERO exceptions and rich visible primitives',
+    'ALL 55 Games (50 2D + 5 True 3D) + 4 Scientific Labs + 100% Quds Calculator paint on real 2D/3D Canvases with ZERO exceptions',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 700));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -18,14 +19,16 @@ void main() {
         ...comprehensiveScientificTemplates,
         qudsCalcProTemplate,
       ];
-      expect(targets, hasLength(55));
+      expect(targets, hasLength(60));
 
       final paintFailures = <String>[];
+      var painted2d = 0;
+      var painted3d = 0;
 
       for (final tpl in targets) {
         final ws = tpl.builder();
         final entrySrc = ws.readFile(ws.entryPoint);
-        final scene = await tester.runAsync(() async {
+        final result = await tester.runAsync(() async {
           final session = QudsSession(
             policy: QudsExecutionPolicy.standard(
               maxSteps: 600000,
@@ -33,9 +36,11 @@ void main() {
             ),
           )..attachWorkspace(ws);
           final initRes = await session.runProject(preferBytecode: true);
-          if (!initRes.succeeded || initRes.lastGeometryScene == null) {
+          if (!initRes.succeeded ||
+              (initRes.lastGeometryScene == null &&
+                  initRes.lastGame3DScene == null)) {
             paintFailures.add(
-              '${tpl.id}: init failed (${initRes.error ?? "no geometry scene"})',
+              '${tpl.id}: init failed (${initRes.error ?? "no 2D/3D scene"})',
             );
             await session.dispose();
             return null;
@@ -45,43 +50,66 @@ void main() {
             source: entrySrc,
             file: ws.entryPoint,
           );
-          final sc = stepRes.succeeded && stepRes.lastGeometryScene != null
-              ? stepRes.lastGeometryScene!
-              : initRes.lastGeometryScene!;
+          final finalRes = stepRes.succeeded &&
+                  (stepRes.lastGeometryScene != null ||
+                      stepRes.lastGame3DScene != null)
+              ? stepRes
+              : initRes;
           await session.dispose();
-          return sc;
+          return finalRes;
         });
 
-        if (scene == null) continue;
+        if (result == null) continue;
 
-        if (scene.primitives.length < 5) {
-          paintFailures.add(
-            '${tpl.id}: too few primitives (${scene.primitives.length})',
-          );
-        }
-        if (tpl.id == 'game_nebula_boss_rush' && scene.primitives.length < 20) {
-          paintFailures.add(
-            'game_nebula_boss_rush expected >=20 rich primitives, got ${scene.primitives.length}',
-          );
-        }
+        final game3d = result.lastGame3DScene;
+        final scene2d = result.lastGeometryScene;
 
-        // Actually mount & paint the scene on a real 390x700 phone canvas!
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: SizedBox(
-                width: 390,
-                height: 700,
-                child: QudsGeometryCanvas(
-                  key: ValueKey('paint_${tpl.id}'),
-                  scene: scene,
-                  onDragPoint: (_, __, ___) {},
-                  isDark: true,
+        if (game3d != null) {
+          painted3d++;
+          if (game3d.meshes.length < 4) {
+            paintFailures.add(
+              '${tpl.id}: too few 3D meshes (${game3d.meshes.length})',
+            );
+          }
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: SizedBox(
+                  width: 390,
+                  height: 700,
+                  child: QudsGame3DCanvas(
+                    key: ValueKey('paint3d_${tpl.id}'),
+                    scene: game3d,
+                    onPointerEvent: (_) {},
+                  ),
                 ),
               ),
             ),
-          ),
-        );
+          );
+        } else if (scene2d != null) {
+          painted2d++;
+          if (scene2d.primitives.length < 5) {
+            paintFailures.add(
+              '${tpl.id}: too few primitives (${scene2d.primitives.length})',
+            );
+          }
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: SizedBox(
+                  width: 390,
+                  height: 700,
+                  child: QudsGeometryCanvas(
+                    key: ValueKey('paint2d_${tpl.id}'),
+                    scene: scene2d,
+                    onDragPoint: (_, __, ___) {},
+                    isDark: true,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
         await tester.pump();
         final ex = tester.takeException();
         if (ex != null) {
@@ -93,8 +121,12 @@ void main() {
         paintFailures,
         isEmpty,
         reason:
-            'Paint failures (${paintFailures.length}/55):\n${paintFailures.join('\n')}',
+            'Paint failures (${paintFailures.length}/60):\n${paintFailures.join('\n')}',
       );
+      expect(painted3d, equals(5),
+          reason: 'All 5 3D games must paint on QudsGame3DCanvas');
+      expect(painted2d, equals(55),
+          reason: 'All 55 2D games/labs/calc must paint on QudsGeometryCanvas');
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );

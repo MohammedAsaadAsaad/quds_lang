@@ -18,6 +18,7 @@ import 'universal_vm.dart';
 import 'dart_stdlib_bridge.dart';
 import 'data_module.dart';
 import 'debugger.dart';
+import 'engine3d_module.dart';
 import 'environment.dart';
 import 'evaluator.dart';
 import 'exceptions.dart';
@@ -25,6 +26,7 @@ import 'host_bridge.dart';
 import 'module_loader.dart';
 import 'outputs.dart';
 import 'pen_module.dart';
+import 'physics_module.dart';
 import 'policy.dart';
 import 'profiler.dart';
 import 'values.dart';
@@ -126,6 +128,15 @@ class QudsRunResult {
     return null;
   }
 
+  /// Convenience getter for the last emitted [QudsGame3DSceneOutput], if any.
+  QudsGame3DSceneOutput? get lastGame3DScene {
+    for (var i = outputs.length - 1; i >= 0; i--) {
+      final out = outputs[i];
+      if (out is QudsGame3DSceneOutput) return out;
+    }
+    return null;
+  }
+
   /// Convenience getter for the last emitted [QudsAppOutput] (multi-screen app), if any.
   QudsAppOutput? get lastAppScreen {
     for (var i = outputs.length - 1; i >= 0; i--) {
@@ -145,6 +156,9 @@ class QudsRunResult {
   QudsAnimationSpec? get animationSpec {
     for (var i = outputs.length - 1; i >= 0; i--) {
       final out = outputs[i];
+      if (out is QudsGame3DSceneOutput && out.animation != null) {
+        return out.animation;
+      }
       if (out is QudsGeometrySceneOutput && out.animation != null) {
         return out.animation;
       }
@@ -615,6 +629,14 @@ class QudsSession {
     _lazyBuiltInFactories['quds:pen'] = () => buildQudsPenModule(
           maxPrimitives: policy.maxPrimitives,
           maxOutputs: policy.maxOutputCount,
+          sharedInteractiveRegistry: sharedInteractive,
+        );
+    _lazyBuiltInFactories['quds:physics'] = () => buildQudsPhysicsModule(
+          persistentState: _simulationState,
+        );
+    _lazyBuiltInFactories['quds:engine3d'] = () => buildQudsEngine3DModule(
+          maxOutputs: policy.maxOutputCount,
+          persistentState: _simulationState,
           sharedInteractiveRegistry: sharedInteractive,
         );
     _lazyBuiltInFactories['quds:data'] = buildQudsDataModule;

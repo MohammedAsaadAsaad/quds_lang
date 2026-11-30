@@ -288,6 +288,8 @@ class QudsExecutionPolicy {
       'quds:viz',
       'quds:audio',
       'quds:pen',
+      'quds:physics',
+      'quds:engine3d',
       'quds:data',
       'quds:assets',
       'dart:math',

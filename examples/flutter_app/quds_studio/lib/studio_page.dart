@@ -19,6 +19,7 @@ import 'audio_engine.dart';
 import 'benchmark_card.dart';
 import 'compile_lab_panel.dart';
 import 'editor_widget.dart';
+import 'engine3d_widget.dart';
 import 'games_hub_page.dart';
 import 'notebook_panel.dart';
 import 'preset_gallery.dart';
@@ -385,6 +386,7 @@ class _QudsStudioPageState extends State<QudsStudioPage>
     final hasVisual = isBench ||
         isWebWs ||
         res.lastAppScreen != null ||
+        res.lastGame3DScene != null ||
         res.lastGeometryScene != null ||
         res.lastPlot != null ||
         res.lastSurface3D != null ||
@@ -409,7 +411,8 @@ class _QudsStudioPageState extends State<QudsStudioPage>
       QudsAudioEngine.instance.processOutputs(res.audioOutputs);
     }
     _reanalyze();
-    final anim = res.lastGeometryScene?.animation ??
+    final anim = res.lastGame3DScene?.animation ??
+        res.lastGeometryScene?.animation ??
         res.lastPlot?.animation ??
         res.lastSurface3D?.animation ??
         res.lastVectorField?.animation;
@@ -2535,6 +2538,7 @@ MANDEL_ITER = 64
     return ValueListenableBuilder<QudsRunResult?>(
       valueListenable: _visualResult,
       builder: (context, res, _) {
+        final game3d = res?.lastGame3DScene;
         final scene = res?.lastGeometryScene;
         final surface3d = res?.lastSurface3D;
         final vectorField = res?.lastVectorField;
@@ -2550,8 +2554,11 @@ MANDEL_ITER = 64
             res?.outputs.whereType<QudsImageOutput>().toList() ?? const [];
         final tables =
             res?.outputs.whereType<QudsTableOutput>().toList() ?? const [];
-        final readings = scene?.readings ?? const <QudsTelemetryReading>[];
+        final readings = game3d?.readings ??
+            scene?.readings ??
+            const <QudsTelemetryReading>[];
         final interactiveInputs = <QudsInteractiveInput>[
+          ...?game3d?.interactiveInputs,
           ...?scene?.interactiveInputs,
           for (final s3 in surfaces3d) ...s3.interactiveInputs,
           ...?vectorField?.interactiveInputs,
@@ -2568,11 +2575,22 @@ MANDEL_ITER = 64
         final engineBadge =
             res == null ? '' : (res.usedBytecodeVm ? '⚡ VM · ' : '');
 
-        // 1. Primary interactive canvas (geometry, 3D surface, vector field, graph, or standalone plot)
+        // 1. Primary interactive canvas (3D game engine, geometry, 3D surface, vector field, graph, or standalone plot)
         Widget? primaryCanvas;
         bool plotUsedAsPrimary = false;
         bool surfaceUsedAsPrimary = false;
-        if (scene != null) {
+        if (game3d != null) {
+          primaryCanvas = QudsGame3DCanvas(
+            scene: game3d,
+            onPointerEvent: (ptr) {
+              if (_animPlaying) {
+                _session.patchInteractiveInputs({'__quds_pointer': ptr});
+              } else {
+                _updateInteractive({'__quds_pointer': ptr});
+              }
+            },
+          );
+        } else if (scene != null) {
           primaryCanvas = QudsGeometryCanvas(
             scene: scene,
             isDark: _isDark,

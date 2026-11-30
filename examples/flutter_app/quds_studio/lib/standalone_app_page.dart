@@ -15,6 +15,7 @@ import 'package:quds/interpreter.dart';
 import 'ai_agent_lab.dart' show buildAiToolsHostModule;
 import 'app_screen_renderer.dart';
 import 'audio_engine.dart';
+import 'engine3d_widget.dart';
 import 'viz2_widgets.dart';
 import 'viz_widgets.dart';
 
@@ -394,6 +395,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
             valueListenable: _result,
             builder: (context, res, _) {
               final appScreen = res?.lastAppScreen;
+              final game3d = res?.lastGame3DScene;
               final scene = res?.lastGeometryScene;
               final surface3d = res?.lastSurface3D;
               final vectorField = res?.lastVectorField;
@@ -410,12 +412,14 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
               final tables =
                   res?.outputs.whereType<QudsTableOutput>().toList() ??
                       const [];
-              final readings =
-                  scene?.readings ?? const <QudsTelemetryReading>[];
+              final readings = game3d?.readings ??
+                  scene?.readings ??
+                  const <QudsTelemetryReading>[];
 
               // Deduplicate interactive inputs by id
               final inputMap = <String, QudsInteractiveInput>{};
               for (final list in [
+                game3d?.interactiveInputs,
                 scene?.interactiveInputs,
                 surface3d?.interactiveInputs,
                 vectorField?.interactiveInputs,
@@ -441,7 +445,8 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                   form != null ||
                   tables.isNotEmpty;
 
-              final isImmersiveCanvas = scene != null ||
+              final isImmersiveCanvas = game3d != null ||
+                  scene != null ||
                   surface3d != null ||
                   vectorField != null ||
                   graph != null;
@@ -730,6 +735,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                                     ? Padding(
                                         padding: const EdgeInsets.all(6),
                                         child: _buildImmersiveCanvas(
+                                          game3d: game3d,
                                           scene: scene,
                                           surface3d: surface3d,
                                           vectorField: vectorField,
@@ -840,11 +846,18 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
   }
 
   Widget _buildImmersiveCanvas({
+    QudsGame3DSceneOutput? game3d,
     QudsGeometrySceneOutput? scene,
     QudsSurface3DOutput? surface3d,
     QudsVectorFieldOutput? vectorField,
     QudsGraphOutput? graph,
   }) {
+    if (game3d != null) {
+      return QudsGame3DCanvas(
+        scene: game3d,
+        onPointerEvent: _handlePointerEvent,
+      );
+    }
     if (scene != null) {
       return QudsGeometryCanvas(
         scene: scene,

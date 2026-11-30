@@ -319,15 +319,16 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
       expect(sites.any((t) => t.id == 'quds_web_ecommerce'), isTrue);
     });
 
-    test('Games Hub has 50 distinct games balanced across all 6 genres', () {
+    test('Games Hub has 55 distinct games balanced across all 7 genres (including 5 True 3D)', () {
       final games = studioGameTemplates;
-      expect(games.length, 50);
+      expect(games.length, 55);
       final ids = games.map((g) => g.id).toSet();
-      expect(ids.length, 50, reason: 'All 50 game IDs must be unique');
+      expect(ids.length, 55, reason: 'All 55 game IDs must be unique');
       final byGenre = <GameGenre, int>{
         for (final g in GameGenre.values)
           g: games.where((t) => resolveGameGenre(t) == g).length,
       };
+      expect(byGenre[GameGenre.games3d], 5);
       expect(byGenre[GameGenre.actionSpace], 10);
       expect(byGenre[GameGenre.puzzlesLogic], 10);
       expect(byGenre[GameGenre.boardStrategy], 8);
@@ -354,7 +355,7 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
       expect(tester.takeException(), isNull);
       expect(find.byKey(const Key('games_hub_search')), findsOneWidget);
       expect(find.byKey(const Key('games_genre_all')), findsOneWidget);
-      expect(find.textContaining('50'), findsWidgets);
+      expect(find.textContaining('55'), findsWidgets);
     });
 
     testWidgets(
@@ -372,7 +373,7 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
         );
         await tester.pumpAndSettle();
 
-        // Flow 1: Studio -> Games Hub -> tap </> Code on first game card
+        // Flow 1: Studio -> Games Hub -> tap </> Code on first game card (3D Cyber Neon Racer)
         final gamesBtn = find.byKey(const Key('btn_open_games_hub'));
         await tester.ensureVisible(gamesBtn);
         await tester.tap(gamesBtn);
@@ -394,7 +395,7 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
         );
         expect(nav1.selectedIndex, 0);
 
-        // Flow 2: Studio -> Games Hub -> Play Game Fullscreen -> tap </> Open Code
+        // Flow 2: Studio -> Games Hub -> Play 3D Game Fullscreen -> verify QudsGame3DCanvas -> tap </> Open Code
         await tester.ensureVisible(gamesBtn);
         await tester.tap(gamesBtn);
         await tester.pumpAndSettle();
@@ -404,6 +405,7 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         expect(find.byKey(const Key('quds_standalone_app_page')), findsOneWidget);
+        expect(find.byKey(const Key('quds_game3d_canvas')), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('btn_standalone_open_code')));
         await tester.pump();

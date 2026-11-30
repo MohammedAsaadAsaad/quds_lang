@@ -24,6 +24,14 @@ export 'src/interpreter/assets_module.dart'
     show buildQudsAssetsModule, encodeQudsBmp24;
 export 'src/interpreter/audio_module.dart' show buildQudsAudioModule;
 export 'src/interpreter/data_module.dart' show buildQudsDataModule;
+export 'src/interpreter/engine3d_module.dart' show buildQudsEngine3DModule;
+export 'src/interpreter/physics_module.dart'
+    show
+        QudsPhysicsBody,
+        QudsPhysicsPlane,
+        QudsPhysicsSpring,
+        QudsPhysicsWorld,
+        buildQudsPhysicsModule;
 export 'src/interpreter/debugger.dart'
     show
         QudsBreakpoint,
@@ -72,9 +80,12 @@ export 'src/interpreter/outputs.dart'
         QudsAppOutput,
         QudsAudioOutput,
         QudsBar3D,
+        QudsBillboard3D,
+        QudsCamera3D,
         QudsChartStyle,
         QudsCurve3D,
         QudsFormOutput,
+        QudsGame3DSceneOutput,
         QudsGeoAngle,
         QudsGeoArc,
         QudsGeoBounds,
@@ -92,10 +103,15 @@ export 'src/interpreter/outputs.dart'
         QudsGraphEdge,
         QudsGraphNode,
         QudsGraphOutput,
+        QudsHudBar3D,
+        QudsHudLabel3D,
         QudsImageOutput,
         QudsInteractiveInput,
+        QudsLight3D,
         QudsMatrixOutput,
+        QudsMesh3D,
         QudsOutput,
+        QudsParticle3D,
         QudsPlot2DOutput,
         QudsPlotAnnotation,
         QudsPlotSeries,

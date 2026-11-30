@@ -46,6 +46,37 @@ class _FakeCommandRunner implements CommandRunner {
   }
 }
 
+class _TarDelegatingFakeRunner extends _FakeCommandRunner {
+  @override
+  Future<int> stream(
+    String executable,
+    List<String> arguments, {
+    String? workingDirectory,
+    Map<String, String>? environment,
+    bool runInShell = false,
+    required void Function(String line, {required bool isError}) onLine,
+  }) async {
+    if (executable == 'tar') {
+      return const SystemCommandRunner().stream(
+        executable,
+        arguments,
+        workingDirectory: workingDirectory,
+        environment: environment,
+        runInShell: runInShell,
+        onLine: onLine,
+      );
+    }
+    return super.stream(
+      executable,
+      arguments,
+      workingDirectory: workingDirectory,
+      environment: environment,
+      runInShell: runInShell,
+      onLine: onLine,
+    );
+  }
+}
+
 class _DartVersionFakeRunner extends _FakeCommandRunner {
   _DartVersionFakeRunner({required this.dartVersionOutput});
 
@@ -570,9 +601,10 @@ void main() {
         'https://example.test/Quds-Web-Control-Linux-x64.tar.gz',
       );
 
-      // Execute installer with real tar extraction via SystemCommandRunner
+      // Execute installer with real `tar` extraction (works on Linux, macOS & Windows)
+      // while stubbing `dart` activation & `chmod` so the test never depends on `/usr/bin/true`.
       final engine = InstallerEngine(
-        runner: const SystemCommandRunner(),
+        runner: _TarDelegatingFakeRunner(),
         osOverride: DesktopOs.linux,
         environmentOverride: {'HOME': fakeHome.path, 'PATH': ''},
         releaseChecker: checker,
@@ -603,7 +635,7 @@ void main() {
           nameEn: 'Dart',
           status: CheckStatus.ready,
           version: '3.5.0',
-          path: '/usr/bin/true',
+          path: 'dart',
           detailAr: 'ok',
           detailEn: 'ok',
           requiredForQuds: true,

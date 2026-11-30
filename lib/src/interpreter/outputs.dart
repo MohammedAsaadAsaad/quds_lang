@@ -735,7 +735,30 @@ sealed class QudsGeoPrimitive {
           label: json['label'] as String?,
           stroke: (json['stroke'] as String?) ?? '#2563EB',
           fill: json['fill'] as String?,
+          fillGradient: [
+            for (final c in (json['fillGradient'] as List? ?? const [])) '$c',
+          ],
+          strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 1.8,
+          glow: (json['glow'] as bool?) ?? false,
+          shadow: (json['shadow'] as bool?) ?? false,
           dashed: (json['dashed'] as bool?) ?? false,
+        ),
+      'rect' => QudsGeoRect(
+          id: json['id'] as String,
+          x: (json['x'] as num).toDouble(),
+          y: (json['y'] as num).toDouble(),
+          width: (json['width'] as num).toDouble(),
+          height: (json['height'] as num).toDouble(),
+          radius: (json['radius'] as num?)?.toDouble() ?? 0.0,
+          label: json['label'] as String?,
+          stroke: (json['stroke'] as String?) ?? '#38BDF8',
+          fill: json['fill'] as String?,
+          fillGradient: [
+            for (final c in (json['fillGradient'] as List? ?? const [])) '$c',
+          ],
+          strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 1.8,
+          glow: (json['glow'] as bool?) ?? false,
+          shadow: (json['shadow'] as bool?) ?? false,
         ),
       'arc' => QudsGeoArc(
           id: json['id'] as String,
@@ -751,22 +774,17 @@ sealed class QudsGeoPrimitive {
           id: json['id'] as String,
           points: [
             for (final pt in (json['points'] as List))
-              ((pt as List)[0] as num).toDouble(),
-          ].isEmpty
-              ? const []
-              : [
-                  for (final pt in (json['points'] as List))
-                    ((pt as List)[0] as num).toDouble()
-                ].indexed.map((e) {
-                  final raw = (json['points'] as List)[e.$1] as List;
-                  return (
-                    (raw[0] as num).toDouble(),
-                    (raw[1] as num).toDouble()
-                  );
-                }).toList(),
+              (((pt as List)[0] as num).toDouble(), (pt[1] as num).toDouble()),
+          ],
           label: json['label'] as String?,
           stroke: (json['stroke'] as String?) ?? '#2563EB',
           fill: json['fill'] as String?,
+          fillGradient: [
+            for (final c in (json['fillGradient'] as List? ?? const [])) '$c',
+          ],
+          strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 1.9,
+          glow: (json['glow'] as bool?) ?? false,
+          shadow: (json['shadow'] as bool?) ?? false,
           closed: (json['closed'] as bool?) ?? true,
         ),
       'vector' => QudsGeoVector(
@@ -816,6 +834,10 @@ sealed class QudsGeoPrimitive {
           y: (json['y'] as num).toDouble(),
           text: json['text'] as String,
           color: (json['color'] as String?) ?? '#F8FAFC',
+          fontSize: (json['fontSize'] as num?)?.toDouble() ?? 11.5,
+          bold: (json['bold'] as bool?) ?? false,
+          align: (json['align'] as String?) ?? 'left',
+          bg: json['bg'] as String?,
         ),
       _ => throw FormatException('Unknown geometry primitive kind: $kind'),
     };
@@ -933,12 +955,20 @@ class QudsGeoCircle extends QudsGeoPrimitive {
     super.label,
     this.stroke = '#2563EB',
     this.fill,
+    this.fillGradient = const [],
+    this.strokeWidth = 1.8,
+    this.glow = false,
+    this.shadow = false,
     this.dashed = false,
   });
 
   final double cx, cy, radius;
   final String stroke;
   final String? fill;
+  final List<String> fillGradient;
+  final double strokeWidth;
+  final bool glow;
+  final bool shadow;
   final bool dashed;
 
   @override
@@ -954,7 +984,59 @@ class QudsGeoCircle extends QudsGeoPrimitive {
         if (label != null) 'label': label,
         'stroke': stroke,
         if (fill != null) 'fill': fill,
+        if (fillGradient.isNotEmpty) 'fillGradient': fillGradient,
+        if (strokeWidth != 1.8) 'strokeWidth': strokeWidth,
+        if (glow) 'glow': glow,
+        if (shadow) 'shadow': shadow,
         'dashed': dashed,
+      };
+}
+
+class QudsGeoRect extends QudsGeoPrimitive {
+  const QudsGeoRect({
+    required super.id,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    this.radius = 0.0,
+    super.label,
+    this.stroke = '#38BDF8',
+    this.fill,
+    this.fillGradient = const [],
+    this.strokeWidth = 1.8,
+    this.glow = false,
+    this.shadow = false,
+  });
+
+  /// Center `(x, y)` and `(width, height)` in world coordinates.
+  final double x, y, width, height, radius;
+  final String stroke;
+  final String? fill;
+  final List<String> fillGradient;
+  final double strokeWidth;
+  final bool glow;
+  final bool shadow;
+
+  @override
+  String get kind => 'rect';
+
+  @override
+  Map<String, Object?> toJson() => {
+        'kind': kind,
+        'id': id,
+        'x': x,
+        'y': y,
+        'width': width,
+        'height': height,
+        if (radius != 0.0) 'radius': radius,
+        if (label != null) 'label': label,
+        'stroke': stroke,
+        if (fill != null) 'fill': fill,
+        if (fillGradient.isNotEmpty) 'fillGradient': fillGradient,
+        if (strokeWidth != 1.8) 'strokeWidth': strokeWidth,
+        if (glow) 'glow': glow,
+        if (shadow) 'shadow': shadow,
       };
 }
 
@@ -997,12 +1079,20 @@ class QudsGeoPolygon extends QudsGeoPrimitive {
     super.label,
     this.stroke = '#2563EB',
     this.fill,
+    this.fillGradient = const [],
+    this.strokeWidth = 1.9,
+    this.glow = false,
+    this.shadow = false,
     this.closed = true,
   });
 
   final List<(double, double)> points;
   final String stroke;
   final String? fill;
+  final List<String> fillGradient;
+  final double strokeWidth;
+  final bool glow;
+  final bool shadow;
   final bool closed;
 
   @override
@@ -1018,6 +1108,10 @@ class QudsGeoPolygon extends QudsGeoPrimitive {
         if (label != null) 'label': label,
         'stroke': stroke,
         if (fill != null) 'fill': fill,
+        if (fillGradient.isNotEmpty) 'fillGradient': fillGradient,
+        if (strokeWidth != 1.9) 'strokeWidth': strokeWidth,
+        if (glow) 'glow': glow,
+        if (shadow) 'shadow': shadow,
         'closed': closed,
       };
 }
@@ -1185,11 +1279,19 @@ class QudsGeoLabel extends QudsGeoPrimitive {
     required this.y,
     required this.text,
     this.color = '#F8FAFC',
+    this.fontSize = 11.5,
+    this.bold = false,
+    this.align = 'left',
+    this.bg,
   }) : super(label: text);
 
   final double x, y;
   final String text;
   final String color;
+  final double fontSize;
+  final bool bold;
+  final String align;
+  final String? bg;
 
   @override
   String get kind => 'label';
@@ -1202,6 +1304,10 @@ class QudsGeoLabel extends QudsGeoPrimitive {
         'y': y,
         'text': text,
         'color': color,
+        if (fontSize != 11.5) 'fontSize': fontSize,
+        if (bold) 'bold': bold,
+        if (align != 'left') 'align': align,
+        if (bg != null) 'bg': bg,
       };
 }
 
@@ -1369,7 +1475,15 @@ class QudsGeometrySceneOutput extends QudsOutput {
               '<$tag data-id="${_esc(p.id)}" points="$pts" fill="${_esc(p.fill ?? 'none')}" stroke="${_esc(p.stroke)}" stroke-width="2"/>');
         case QudsGeoCircle():
           buf.writeln(
-              '<circle data-id="${_esc(p.id)}" cx="${sx(p.cx).toStringAsFixed(2)}" cy="${sy(p.cy).toStringAsFixed(2)}" r="${(p.radius * scale).toStringAsFixed(2)}" fill="${_esc(p.fill ?? 'none')}" stroke="${_esc(p.stroke)}" stroke-width="2"${p.dashed ? ' stroke-dasharray="5,4"' : ''}/>');
+              '<circle data-id="${_esc(p.id)}" cx="${sx(p.cx).toStringAsFixed(2)}" cy="${sy(p.cy).toStringAsFixed(2)}" r="${(p.radius * scale).toStringAsFixed(2)}" fill="${_esc(p.fill ?? 'none')}" stroke="${_esc(p.stroke)}" stroke-width="${p.strokeWidth}"${p.dashed ? ' stroke-dasharray="5,4"' : ''}/>');
+        case QudsGeoRect():
+          final rx = sx(p.x - p.width / 2);
+          final ry = sy(p.y + p.height / 2);
+          final rw = p.width * scale;
+          final rh = p.height * scale;
+          final cr = p.radius * scale;
+          buf.writeln(
+              '<rect data-id="${_esc(p.id)}" x="${rx.toStringAsFixed(2)}" y="${ry.toStringAsFixed(2)}" width="${rw.toStringAsFixed(2)}" height="${rh.toStringAsFixed(2)}" rx="${cr.toStringAsFixed(2)}" fill="${_esc(p.fill ?? (p.fillGradient.isNotEmpty ? p.fillGradient.first : 'none'))}" stroke="${_esc(p.stroke)}" stroke-width="${p.strokeWidth}"/>');
         case QudsGeoSegment():
           buf.writeln(
               '<line data-id="${_esc(p.id)}" x1="${sx(p.x1).toStringAsFixed(2)}" y1="${sy(p.y1).toStringAsFixed(2)}" x2="${sx(p.x2).toStringAsFixed(2)}" y2="${sy(p.y2).toStringAsFixed(2)}" stroke="${_esc(p.color)}" stroke-width="${p.strokeWidth}"${p.dashed ? ' stroke-dasharray="5,4"' : ''}/>');

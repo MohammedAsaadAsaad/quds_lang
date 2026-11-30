@@ -216,6 +216,8 @@ class QudsPresetQuickBar extends StatelessWidget {
     required this.isDark,
     required this.onOpenGallery,
     required this.onOpenWorkspaces,
+    this.onOpenGamesHub,
+    this.onOpenCalcPro,
     this.openedPresetIds = const <String>{},
     this.openedWorkspaceIds = const <String>{},
   });
@@ -228,6 +230,8 @@ class QudsPresetQuickBar extends StatelessWidget {
   final bool isDark;
   final VoidCallback onOpenGallery;
   final VoidCallback onOpenWorkspaces;
+  final VoidCallback? onOpenGamesHub;
+  final VoidCallback? onOpenCalcPro;
   final Set<String> openedPresetIds;
   final Set<String> openedWorkspaceIds;
 
@@ -237,6 +241,7 @@ class QudsPresetQuickBar extends StatelessWidget {
     final surface = isDark ? const Color(0xFF0B1120) : const Color(0xFFF1F5F9);
     final totalItems = studioPresets.length + studioProjectTemplates.length;
     final openedTotal = openedPresetIds.length + openedWorkspaceIds.length;
+    final gamesCount = studioGameTemplates.length;
 
     final activeTitle = workspaceMode
         ? activeWorkspaceName
@@ -249,8 +254,116 @@ class QudsPresetQuickBar extends StatelessWidget {
         : _categoryColor(activePreset.category);
 
     final treeLabel = isArabic
-        ? 'شجرة الأمثلة ($openedTotal/$totalItems)'
+        ? 'الأمثلة ($openedTotal/$totalItems)'
         : 'Examples ($openedTotal/$totalItems)';
+
+    Widget buildActionButtons() {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // 1. Hierarchical Examples & Projects Tree Explorer Launcher
+          FilledButton.tonalIcon(
+            key: const Key('btn_preset_gallery'),
+            onPressed: onOpenGallery,
+            icon: const Icon(Icons.account_tree_rounded,
+                size: 14, color: Color(0xFF38BDF8)),
+            label: Text(
+              treeLabel,
+              style: const TextStyle(
+                  fontSize: 11, fontWeight: FontWeight.w700),
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor:
+                  const Color(0xFF2563EB).withValues(alpha: 0.16),
+              foregroundColor:
+                  isDark ? Colors.white : const Color(0xFF0F172A),
+              visualDensity: VisualDensity.compact,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              side: BorderSide(
+                color: const Color(0xFF38BDF8).withValues(alpha: 0.5),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+
+          // 2. Direct 1-tap Full Multi-Folder Workspaces Launcher
+          OutlinedButton.icon(
+            key: const Key('btn_open_workspaces_tree'),
+            onPressed: onOpenWorkspaces,
+            icon: const Icon(Icons.workspaces_rounded,
+                size: 14, color: Color(0xFF10B981)),
+            label: Text(
+              isArabic
+                  ? 'المشاريع (${studioProjectTemplates.length})'
+                  : 'Projects (${studioProjectTemplates.length})',
+              style: const TextStyle(
+                  fontSize: 11, fontWeight: FontWeight.w700),
+            ),
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              side: BorderSide(
+                color: const Color(0xFF10B981).withValues(alpha: 0.45),
+              ),
+            ),
+          ),
+
+          // 3. Dedicated Categorized Games Hub (50 Games)
+          if (onOpenGamesHub != null) ...[
+            const SizedBox(width: 6),
+            FilledButton.tonalIcon(
+              key: const Key('btn_open_games_hub'),
+              onPressed: onOpenGamesHub,
+              icon: const Icon(Icons.sports_esports_rounded,
+                  size: 14, color: Color(0xFFEC4899)),
+              label: Text(
+                isArabic ? 'الألعاب ($gamesCount)' : 'Games ($gamesCount)',
+                style: const TextStyle(
+                    fontSize: 11, fontWeight: FontWeight.w700),
+              ),
+              style: FilledButton.styleFrom(
+                backgroundColor:
+                    const Color(0xFFEC4899).withValues(alpha: 0.14),
+                foregroundColor:
+                    isDark ? Colors.white : const Color(0xFF0F172A),
+                visualDensity: VisualDensity.compact,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                side: BorderSide(
+                  color: const Color(0xFFEC4899).withValues(alpha: 0.48),
+                ),
+              ),
+            ),
+          ],
+
+          // 4. Direct 1-tap Animated Standard + Scientific Calculator
+          if (onOpenCalcPro != null) ...[
+            const SizedBox(width: 6),
+            OutlinedButton.icon(
+              key: const Key('btn_open_calc_pro'),
+              onPressed: onOpenCalcPro,
+              icon: const Icon(Icons.calculate_rounded,
+                  size: 14, color: Color(0xFFF59E0B)),
+              label: Text(
+                isArabic ? 'الحاسبة' : 'Calc Pro',
+                style: const TextStyle(
+                    fontSize: 11, fontWeight: FontWeight.w700),
+              ),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                side: BorderSide(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.48),
+                ),
+              ),
+            ),
+          ],
+        ],
+      );
+    }
 
     return Container(
       key: const Key('preset_quick_bar'),
@@ -266,141 +379,67 @@ class QudsPresetQuickBar extends StatelessWidget {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final narrow = constraints.maxWidth < 560;
+          final narrow = constraints.maxWidth < 760;
+          if (narrow) {
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: buildActionButtons(),
+            );
+          }
           return Row(
             children: [
-              // 1. Hierarchical Examples & Projects Tree Explorer Launcher
-              if (narrow)
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    key: const Key('btn_preset_gallery'),
-                    onPressed: onOpenGallery,
-                    icon: const Icon(Icons.account_tree_rounded,
-                        size: 15, color: Color(0xFF38BDF8)),
-                    label: Text(
-                      treeLabel,
-                      style: const TextStyle(
-                          fontSize: 11.2, fontWeight: FontWeight.w700),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+              buildActionButtons(),
+              const SizedBox(width: 8),
+              Expanded(
+                child: InkWell(
+                  onTap: onOpenGallery,
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: activeColor.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                          color: activeColor.withValues(alpha: 0.3)),
                     ),
-                    style: FilledButton.styleFrom(
-                      backgroundColor:
-                          const Color(0xFF2563EB).withValues(alpha: 0.16),
-                      foregroundColor:
-                          isDark ? Colors.white : const Color(0xFF0F172A),
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      side: BorderSide(
-                        color: const Color(0xFF38BDF8).withValues(alpha: 0.5),
-                      ),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: activeColor.withValues(alpha: 0.20),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            activeCategoryLabel,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: activeColor,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            activeTitle,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        Icon(Icons.unfold_more_rounded,
+                            size: 15, color: theme.hintColor),
+                      ],
                     ),
-                  ),
-                )
-              else
-                FilledButton.tonalIcon(
-                  key: const Key('btn_preset_gallery'),
-                  onPressed: onOpenGallery,
-                  icon: const Icon(Icons.account_tree_rounded,
-                      size: 15, color: Color(0xFF38BDF8)),
-                  label: Text(
-                    treeLabel,
-                    style: const TextStyle(
-                        fontSize: 11.5, fontWeight: FontWeight.w700),
-                  ),
-                  style: FilledButton.styleFrom(
-                    backgroundColor:
-                        const Color(0xFF2563EB).withValues(alpha: 0.16),
-                    foregroundColor:
-                        isDark ? Colors.white : const Color(0xFF0F172A),
-                    visualDensity: VisualDensity.compact,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                    side: BorderSide(
-                      color: const Color(0xFF38BDF8).withValues(alpha: 0.5),
-                    ),
-                  ),
-                ),
-              const SizedBox(width: 6),
-
-              // 2. Direct 1-tap Full Multi-Folder Workspaces Launcher
-              OutlinedButton.icon(
-                key: const Key('btn_open_workspaces_tree'),
-                onPressed: onOpenWorkspaces,
-                icon: const Icon(Icons.workspaces_rounded,
-                    size: 14, color: Color(0xFF10B981)),
-                label: Text(
-                  isArabic
-                      ? 'المشاريع (${studioProjectTemplates.length})'
-                      : 'Workspaces (${studioProjectTemplates.length})',
-                  style: const TextStyle(
-                      fontSize: 11, fontWeight: FontWeight.w700),
-                ),
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  side: BorderSide(
-                    color: const Color(0xFF10B981).withValues(alpha: 0.45),
                   ),
                 ),
               ),
-
-              // 3. Active Item Breadcrumb Pill on wide layouts (mobile toolbar already shows it)
-              if (!narrow) ...[
-                const SizedBox(width: 8),
-                Expanded(
-                  child: InkWell(
-                    onTap: onOpenGallery,
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: activeColor.withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                            color: activeColor.withValues(alpha: 0.3)),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 5, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: activeColor.withValues(alpha: 0.20),
-                              borderRadius: BorderRadius.circular(5),
-                            ),
-                            child: Text(
-                              activeCategoryLabel,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: activeColor,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              activeTitle,
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          Icon(Icons.unfold_more_rounded,
-                              size: 15, color: theme.hintColor),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
             ],
           );
         },
@@ -430,8 +469,9 @@ class QudsGallerySelection {
 }
 
 /// Opens the Hierarchical Collapsible Tree Explorer for all 1,000+ Quds presets
-/// (grouped by Domain -> Category -> Example) AND all 31 full multi-folder
-/// Workspace projects with persistent opened vs. unopened status tracking.
+/// (grouped by Domain -> Category -> Example) AND all full multi-folder
+/// Workspace projects organized into 5 clean domain sections (Websites,
+/// Scientific Labs, Pro Apps, 50-Game Hub by Genre, Medical & Engineering).
 Future<QudsGallerySelection?> showQudsPresetGalleryDialog(
   BuildContext context, {
   required String activePresetId,
@@ -444,6 +484,8 @@ Future<QudsGallerySelection?> showQudsPresetGalleryDialog(
   Set<String> openedPresetIds = const <String>{},
   Set<String> openedWorkspaceIds = const <String>{},
   Future<void> Function()? onResetOpenedHistory,
+  VoidCallback? onOpenGamesHub,
+  VoidCallback? onOpenCalcPro,
 }) {
   return showDialog<QudsGallerySelection>(
     context: context,
@@ -457,6 +499,8 @@ Future<QudsGallerySelection?> showQudsPresetGalleryDialog(
       openedPresetIds: openedPresetIds,
       openedWorkspaceIds: openedWorkspaceIds,
       onResetOpenedHistory: onResetOpenedHistory,
+      onOpenGamesHub: onOpenGamesHub,
+      onOpenCalcPro: onOpenCalcPro,
     ),
   );
 }
@@ -472,6 +516,8 @@ class _QudsExamplesTreeDialog extends StatefulWidget {
     required this.openedPresetIds,
     required this.openedWorkspaceIds,
     this.onResetOpenedHistory,
+    this.onOpenGamesHub,
+    this.onOpenCalcPro,
   });
 
   final String activePresetId;
@@ -483,6 +529,8 @@ class _QudsExamplesTreeDialog extends StatefulWidget {
   final Set<String> openedPresetIds;
   final Set<String> openedWorkspaceIds;
   final Future<void> Function()? onResetOpenedHistory;
+  final VoidCallback? onOpenGamesHub;
+  final VoidCallback? onOpenCalcPro;
 
   @override
   State<_QudsExamplesTreeDialog> createState() =>
@@ -495,6 +543,12 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
 
   // All nodes start COLLAPSED cleanly by default (unless Workspaces shortcut was tapped)
   late bool _workspacesExpanded;
+  final Set<WorkspaceSection> _expandedWorkspaceSections = {
+    WorkspaceSection.webSites,
+    WorkspaceSection.scientificLabs,
+    WorkspaceSection.proAppsTools,
+  };
+  final Set<GameGenre> _expandedGameGenres = {};
   final Set<StudioDomain> _expandedDomains = {};
   final Set<StudioCategory> _expandedCategories = {};
   bool _motionOnly = false;
@@ -525,6 +579,14 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
     _workspacesExpanded = widget.expandWorkspaces;
     _openedPresets = Set<String>.from(widget.openedPresetIds);
     _openedWorkspaces = Set<String>.from(widget.openedWorkspaceIds);
+    final activeWs = _activeWorkspace;
+    if (activeWs != null) {
+      final sec = resolveWorkspaceSection(activeWs);
+      _expandedWorkspaceSections.add(sec);
+      if (sec == WorkspaceSection.gamesHub) {
+        _expandedGameGenres.add(resolveGameGenre(activeWs));
+      }
+    }
   }
 
   @override
@@ -551,6 +613,8 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
   void _collapseAll() {
     setState(() {
       _workspacesExpanded = false;
+      _expandedWorkspaceSections.clear();
+      _expandedGameGenres.clear();
       _expandedDomains.clear();
       _expandedCategories.clear();
     });
@@ -563,10 +627,20 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
       _motionOnly = false;
       _openedFilter = _OpenedFilterMode.all;
       _workspacesExpanded = false;
+      _expandedWorkspaceSections.clear();
+      _expandedGameGenres.clear();
       _expandedDomains.clear();
       _expandedCategories.clear();
       if (widget.workspaceMode) {
         _workspacesExpanded = true;
+        final activeWs = _activeWorkspace;
+        if (activeWs != null) {
+          final sec = resolveWorkspaceSection(activeWs);
+          _expandedWorkspaceSections.add(sec);
+          if (sec == WorkspaceSection.gamesHub) {
+            _expandedGameGenres.add(resolveGameGenre(activeWs));
+          }
+        }
       } else {
         final active = _activePreset;
         if (active != null) {
@@ -1066,6 +1140,14 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
     );
   }
 
+  static const List<WorkspaceSection> _workspaceSectionOrder = [
+    WorkspaceSection.webSites,
+    WorkspaceSection.scientificLabs,
+    WorkspaceSection.proAppsTools,
+    WorkspaceSection.gamesHub,
+    WorkspaceSection.medicalEngineering,
+  ];
+
   Widget _buildWorkspacesRootNode(
     ThemeData theme,
     List<StudioProjectTemplate> items, {
@@ -1124,15 +1206,15 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
                       children: [
                         Text(
                           widget.isArabic
-                              ? '📦 مشاريع كاملة متعددة المجلدات والأصول (Workspaces)'
-                              : '📦 Full Multi-Folder Projects with Assets (Workspaces)',
+                              ? '📦 المشاريع المتكاملة والمصنّفة (Workspaces)'
+                              : '📦 Categorized Full Multi-Folder Projects',
                           style: const TextStyle(
                               fontSize: 13, fontWeight: FontWeight.w800),
                         ),
                         Text(
                           widget.isArabic
-                              ? 'تطبيقات متعددة الشاشات، ألعاب لمس، محاكيات صناعية وطبية، POS، مضيف إضافات ومختبرات VM'
-                              : 'Multi-screen apps, touch games, industrial & medical sims, POS, extensions & VM labs',
+                              ? 'مواقع الويب • المختبرات العلمية • الحاسبة والتطبيقات • مركز الألعاب (50) • الطب والهندسة'
+                              : 'Websites • Scientific Labs • Calc Pro & Apps • Games Hub (50) • Medical & Engineering',
                           style:
                               TextStyle(fontSize: 10.5, color: theme.hintColor),
                           maxLines: 1,
@@ -1157,15 +1239,286 @@ class _QudsExamplesTreeDialogState extends State<_QudsExamplesTreeDialog> {
             Divider(
                 height: 1, color: theme.dividerColor.withValues(alpha: 0.2)),
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final tpl in items) _buildWorkspaceLeafRow(theme, tpl),
+                  // Quick-Launch Hub Shortcuts inside Workspaces root
+                  if (widget.onOpenGamesHub != null ||
+                      widget.onOpenCalcPro != null) ...[
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        if (widget.onOpenGamesHub != null)
+                          FilledButton.tonalIcon(
+                            key: const Key('tree_btn_open_games_hub'),
+                            onPressed: () {
+                              Navigator.of(context).pop();
+                              widget.onOpenGamesHub!();
+                            },
+                            icon: const Icon(Icons.sports_esports_rounded,
+                                size: 15, color: Color(0xFFEC4899)),
+                            label: Text(
+                              widget.isArabic
+                                  ? '🎮 افتح مركز الألعاب الكامل (${studioGameTemplates.length} لعبة)'
+                                  : '🎮 Open Full Games Hub (${studioGameTemplates.length} Games)',
+                              style: const TextStyle(
+                                  fontSize: 11, fontWeight: FontWeight.w800),
+                            ),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFEC4899)
+                                  .withValues(alpha: 0.14),
+                              foregroundColor: widget.isDark
+                                  ? Colors.white
+                                  : const Color(0xFF0F172A),
+                              visualDensity: VisualDensity.compact,
+                              side: BorderSide(
+                                color: const Color(0xFFEC4899)
+                                    .withValues(alpha: 0.45),
+                              ),
+                            ),
+                          ),
+                        if (widget.onOpenCalcPro != null)
+                          OutlinedButton.icon(
+                            key: const Key('tree_btn_open_calc_pro'),
+                            onPressed: () {
+                              Navigator.of(context).pop();
+                              widget.onOpenCalcPro!();
+                            },
+                            icon: const Icon(Icons.calculate_rounded,
+                                size: 15, color: Color(0xFFF59E0B)),
+                            label: Text(
+                              widget.isArabic
+                                  ? '🧮 الآلة الحاسبة (قياسي + علمي)'
+                                  : '🧮 Quds Calc Pro (Std + Sci)',
+                              style: const TextStyle(
+                                  fontSize: 11, fontWeight: FontWeight.w800),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              side: BorderSide(
+                                color: const Color(0xFFF59E0B)
+                                    .withValues(alpha: 0.48),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  for (final section in _workspaceSectionOrder)
+                    _buildWorkspaceSectionNode(
+                      theme,
+                      section,
+                      [
+                        for (final tpl in items)
+                          if (resolveWorkspaceSection(tpl) == section) tpl,
+                      ],
+                    ),
                 ],
               ),
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildWorkspaceSectionNode(
+    ThemeData theme,
+    WorkspaceSection section,
+    List<StudioProjectTemplate> sectionItems,
+  ) {
+    if (sectionItems.isEmpty) return const SizedBox.shrink();
+    final expanded = _expandedWorkspaceSections.contains(section);
+    final secColor = section.color;
+    final openedInSec =
+        sectionItems.where((t) => _isWorkspaceOpened(t.id)).length;
+    final activeInSec = widget.workspaceMode &&
+        sectionItems.any((t) => t.id == widget.activeWorkspaceId);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Container(
+        decoration: BoxDecoration(
+          color: widget.isDark
+              ? const Color(0xFF131D33)
+              : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(
+            color: activeInSec
+                ? secColor
+                : secColor.withValues(alpha: expanded ? 0.45 : 0.22),
+            width: activeInSec ? 1.3 : 0.9,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              key: Key('tree_ws_section_${section.name}'),
+              borderRadius: BorderRadius.circular(9),
+              onTap: () => setState(() {
+                if (expanded) {
+                  _expandedWorkspaceSections.remove(section);
+                } else {
+                  _expandedWorkspaceSections.add(section);
+                }
+              }),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                child: Row(
+                  children: [
+                    Icon(
+                      expanded
+                          ? Icons.expand_more_rounded
+                          : (widget.isArabic
+                              ? Icons.chevron_left_rounded
+                              : Icons.chevron_right_rounded),
+                      size: 18,
+                      color: secColor,
+                    ),
+                    const SizedBox(width: 5),
+                    Icon(section.icon, size: 15, color: secColor),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        section.title(widget.isArabic),
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w800),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (activeInSec) _buildActiveDotBadge(secColor),
+                    const SizedBox(width: 4),
+                    _buildProgressPill(
+                      opened: openedInSec,
+                      shown: sectionItems.length,
+                      total: sectionItems.length,
+                      accent: secColor,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (expanded) ...[
+              Divider(
+                  height: 1, color: theme.dividerColor.withValues(alpha: 0.16)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+                child: section == WorkspaceSection.gamesHub
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final genre in GameGenre.values)
+                            _buildGameGenreNode(
+                              theme,
+                              genre,
+                              [
+                                for (final g in sectionItems)
+                                  if (resolveGameGenre(g) == genre) g,
+                              ],
+                            ),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          for (final tpl in sectionItems)
+                            _buildWorkspaceLeafRow(theme, tpl),
+                        ],
+                      ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGameGenreNode(
+    ThemeData theme,
+    GameGenre genre,
+    List<StudioProjectTemplate> games,
+  ) {
+    if (games.isEmpty) return const SizedBox.shrink();
+    final expanded = _expandedGameGenres.contains(genre);
+    final gColor = genre.color;
+    final openedCount = games.where((t) => _isWorkspaceOpened(t.id)).length;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 5),
+      child: Container(
+        decoration: BoxDecoration(
+          color: widget.isDark
+              ? const Color(0xFF0F172A)
+              : Colors.white,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: gColor.withValues(alpha: expanded ? 0.45 : 0.2),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              key: Key('tree_game_genre_${genre.name}'),
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => setState(() {
+                if (expanded) {
+                  _expandedGameGenres.remove(genre);
+                } else {
+                  _expandedGameGenres.add(genre);
+                }
+              }),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(
+                      expanded
+                          ? Icons.expand_more_rounded
+                          : (widget.isArabic
+                              ? Icons.chevron_left_rounded
+                              : Icons.chevron_right_rounded),
+                      size: 16,
+                      color: gColor,
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        genre.label(widget.isArabic),
+                        style: const TextStyle(
+                            fontSize: 11.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    _buildProgressPill(
+                      opened: openedCount,
+                      shown: games.length,
+                      total: games.length,
+                      accent: gColor,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (expanded) ...[
+              Divider(
+                  height: 1, color: theme.dividerColor.withValues(alpha: 0.14)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 5, 6, 4),
+                child: Column(
+                  children: [
+                    for (final tpl in games) _buildWorkspaceLeafRow(theme, tpl),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

@@ -643,6 +643,10 @@ QudsHostModule buildQudsVizModule({
           final id = '${p[0]}';
           final center = _extractPoint(p[1], c.span);
           final r = _toDouble(p[2], c.span);
+          final rawGrad = n['fillGradient'] ?? n['gradient'];
+          final fillGradient = rawGrad is Iterable
+              ? [for (final col in rawGrad) '$col']
+              : const <String>[];
           addPrim(
             QudsGeoCircle(
               id: id,
@@ -652,7 +656,50 @@ QudsHostModule buildQudsVizModule({
               label: n['label'] as String?,
               stroke: (n['stroke'] as String?) ?? '#2563EB',
               fill: n['fill'] as String?,
+              fillGradient: fillGradient,
+              strokeWidth: (n['strokeWidth'] as num?)?.toDouble() ?? 1.8,
+              glow: (n['glow'] as bool?) ?? false,
+              shadow: (n['dropShadow'] as bool?) ?? (n['shadow'] as bool?) ?? false,
               dashed: (n['dashed'] as bool?) ?? false,
+            ),
+            c.span,
+          );
+          return sceneObj;
+        }),
+        'rect': QudsNativeFunction('scene.rect', (p, n, c) {
+          final id = '${p[0]}';
+          double x, y, w, h;
+          if (p.length >= 5) {
+            x = _toDouble(p[1], c.span);
+            y = _toDouble(p[2], c.span);
+            w = _toDouble(p[3], c.span);
+            h = _toDouble(p[4], c.span);
+          } else {
+            final pt = _extractPoint(p[1], c.span);
+            x = pt.$1;
+            y = pt.$2;
+            w = _toDouble(p[2], c.span);
+            h = _toDouble(p[3], c.span);
+          }
+          final rawGrad = n['fillGradient'] ?? n['gradient'];
+          final fillGradient = rawGrad is Iterable
+              ? [for (final col in rawGrad) '$col']
+              : const <String>[];
+          addPrim(
+            QudsGeoRect(
+              id: id,
+              x: x,
+              y: y,
+              width: w,
+              height: h,
+              radius: (n['radius'] as num?)?.toDouble() ?? 0.0,
+              label: n['label'] as String?,
+              stroke: (n['stroke'] as String?) ?? '#38BDF8',
+              fill: n['fill'] as String?,
+              fillGradient: fillGradient,
+              strokeWidth: (n['strokeWidth'] as num?)?.toDouble() ?? 1.8,
+              glow: (n['glow'] as bool?) ?? false,
+              shadow: (n['dropShadow'] as bool?) ?? (n['shadow'] as bool?) ?? false,
             ),
             c.span,
           );
@@ -683,6 +730,10 @@ QudsHostModule buildQudsVizModule({
           final id = '${p[0]}';
           final rawPts = p[1] as Iterable;
           final pts = [for (final item in rawPts) _extractPoint(item, c.span)];
+          final rawGrad = n['fillGradient'] ?? n['gradient'];
+          final fillGradient = rawGrad is Iterable
+              ? [for (final col in rawGrad) '$col']
+              : const <String>[];
           addPrim(
             QudsGeoPolygon(
               id: id,
@@ -690,6 +741,10 @@ QudsHostModule buildQudsVizModule({
               label: n['label'] as String?,
               stroke: (n['stroke'] as String?) ?? '#2563EB',
               fill: n['fill'] as String?,
+              fillGradient: fillGradient,
+              strokeWidth: (n['strokeWidth'] as num?)?.toDouble() ?? 1.9,
+              glow: (n['glow'] as bool?) ?? false,
+              shadow: (n['dropShadow'] as bool?) ?? (n['shadow'] as bool?) ?? false,
               closed: (n['closed'] as bool?) ?? true,
             ),
             c.span,
@@ -902,6 +957,10 @@ QudsHostModule buildQudsVizModule({
               y: pt.$2,
               text: text,
               color: (n['color'] as String?) ?? '#F8FAFC',
+              fontSize: (n['fontSize'] as num?)?.toDouble() ?? 11.5,
+              bold: (n['bold'] as bool?) ?? false,
+              align: (n['align'] as String?) ?? 'left',
+              bg: n['bg'] as String?,
             ),
             c.span,
           );
@@ -2297,6 +2356,9 @@ QudsGeoBounds _computeBounds(List<QudsGeoPrimitive> primitives) {
       case QudsGeoCircle():
         include(p.cx - p.radius, p.cy - p.radius);
         include(p.cx + p.radius, p.cy + p.radius);
+      case QudsGeoRect():
+        include(p.x - p.width / 2, p.y - p.height / 2);
+        include(p.x + p.width / 2, p.y + p.height / 2);
       case QudsGeoArc():
         include(p.cx - p.radius, p.cy - p.radius);
         include(p.cx + p.radius, p.cy + p.radius);

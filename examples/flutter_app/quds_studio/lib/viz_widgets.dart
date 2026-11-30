@@ -882,12 +882,40 @@ class _GeometryScenePainter extends CustomPainter {
           final path = Path();
           final first = viewport.toScreen(p.points.first.$1, p.points.first.$2);
           path.moveTo(first.dx, first.dy);
+          var minX = first.dx, maxX = first.dx, minY = first.dy, maxY = first.dy;
           for (var i = 1; i < p.points.length; i++) {
             final pt = viewport.toScreen(p.points[i].$1, p.points[i].$2);
             path.lineTo(pt.dx, pt.dy);
+            if (pt.dx < minX) minX = pt.dx;
+            if (pt.dx > maxX) maxX = pt.dx;
+            if (pt.dy < minY) minY = pt.dy;
+            if (pt.dy > maxY) maxY = pt.dy;
           }
           if (p.closed) path.close();
-          if (p.fill != null) {
+          if (p.shadow) {
+            canvas.save();
+            canvas.translate(0, 4.0);
+            canvas.drawPath(
+              path,
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..color = const Color(0x55000000),
+            );
+            canvas.restore();
+          }
+          if (p.fillGradient.length >= 2) {
+            final gColors = [for (final c in p.fillGradient) _parseColor(c)];
+            canvas.drawPath(
+              path,
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..shader = ui.Gradient.linear(
+                  Offset((minX + maxX) * 0.5, minY),
+                  Offset((minX + maxX) * 0.5, maxY),
+                  gColors,
+                ),
+            );
+          } else if (p.fill != null) {
             canvas.drawPath(
               path,
               Paint()
@@ -895,19 +923,153 @@ class _GeometryScenePainter extends CustomPainter {
                 ..color = _parseColor(p.fill!),
             );
           }
-          canvas.drawPath(
-            path,
-            Paint()
-              ..isAntiAlias = lineStyle.antiAlias
-              ..color = _parseColor(p.stroke)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = (1.9 * lineStyle.strokeScale).clamp(0.7, 6.0)
-              ..strokeJoin = StrokeJoin.round,
+          final polyStrokeCol = _parseColor(p.stroke);
+          final polyW = (p.strokeWidth * lineStyle.strokeScale).clamp(0.7, 8.0);
+          if (p.glow && polyStrokeCol.a > 0) {
+            canvas.drawPath(
+              path,
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..color = polyStrokeCol.withValues(alpha: 0.24)
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = polyW * 2.8
+                ..strokeJoin = StrokeJoin.round,
+            );
+          }
+          if (polyStrokeCol.a > 0) {
+            canvas.drawPath(
+              path,
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..color = polyStrokeCol
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = polyW
+                ..strokeJoin = StrokeJoin.round,
+            );
+          }
+        case QudsGeoRect():
+          final tl = viewport.toScreen(p.x - p.width / 2, p.y + p.height / 2);
+          final br = viewport.toScreen(p.x + p.width / 2, p.y - p.height / 2);
+          final rect = Rect.fromLTRB(
+            math.min(tl.dx, br.dx),
+            math.min(tl.dy, br.dy),
+            math.max(tl.dx, br.dx),
+            math.max(tl.dy, br.dy),
           );
+          final rPx = (p.radius * viewport.scale)
+              .clamp(0.0, math.min(rect.width, rect.height) * 0.5);
+          final rrect = RRect.fromRectAndRadius(rect, Radius.circular(rPx));
+          if (p.shadow) {
+            canvas.drawRRect(
+              rrect.shift(const Offset(0, 4.0)),
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..color = const Color(0x5A000000),
+            );
+          }
+          if (p.fillGradient.length >= 2) {
+            final gColors = [for (final c in p.fillGradient) _parseColor(c)];
+            canvas.drawRRect(
+              rrect,
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..shader = ui.Gradient.linear(
+                  rect.topCenter,
+                  rect.bottomCenter,
+                  gColors,
+                ),
+            );
+            // Subtle top specular glass highlight
+            final gloss = Rect.fromLTWH(
+              rect.left + 1.5,
+              rect.top + 1.5,
+              math.max(0.0, rect.width - 3.0),
+              rect.height * 0.36,
+            );
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(gloss, Radius.circular(math.max(0.0, rPx - 1.5))),
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..shader = ui.Gradient.linear(
+                  gloss.topCenter,
+                  gloss.bottomCenter,
+                  const [Color(0x28FFFFFF), Color(0x00FFFFFF)],
+                ),
+            );
+          } else if (p.fill != null) {
+            canvas.drawRRect(
+              rrect,
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..color = _parseColor(p.fill!),
+            );
+          }
+          final rectStrokeCol = _parseColor(p.stroke);
+          final rectW = (p.strokeWidth * lineStyle.strokeScale).clamp(0.7, 8.0);
+          if (p.glow && rectStrokeCol.a > 0) {
+            canvas.drawRRect(
+              rrect,
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..color = rectStrokeCol.withValues(alpha: 0.24)
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = rectW * 3.0,
+            );
+          }
+          if (rectStrokeCol.a > 0) {
+            canvas.drawRRect(
+              rrect,
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..color = rectStrokeCol
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = rectW,
+            );
+          }
         case QudsGeoCircle():
           final c = viewport.toScreen(p.cx, p.cy);
           final r = p.radius * viewport.scale;
-          if (p.fill != null) {
+          if (p.shadow) {
+            canvas.drawCircle(
+              c + const Offset(0, 4.0),
+              r,
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..color = const Color(0x55000000),
+            );
+          }
+          if (p.glow) {
+            final glowCol = p.fillGradient.isNotEmpty
+                ? _parseColor(p.fillGradient.first)
+                : _parseColor(p.stroke);
+            canvas.drawCircle(
+              c,
+              r * 1.38,
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..shader = ui.Gradient.radial(
+                  c,
+                  r * 1.38,
+                  [glowCol.withValues(alpha: 0.34), glowCol.withValues(alpha: 0.0)],
+                ),
+            );
+          }
+          if (p.fillGradient.length >= 2) {
+            final gColors = [for (final col in p.fillGradient) _parseColor(col)];
+            // 3D off-center specular highlight sphere shading
+            final focal = Offset(c.dx - r * 0.28, c.dy - r * 0.30);
+            canvas.drawCircle(
+              c,
+              r,
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..shader = ui.Gradient.radial(
+                  focal,
+                  math.max(1.0, r * 1.25),
+                  gColors,
+                ),
+            );
+          } else if (p.fill != null) {
             canvas.drawCircle(
               c,
               r,
@@ -916,15 +1078,19 @@ class _GeometryScenePainter extends CustomPainter {
                 ..color = _parseColor(p.fill!),
             );
           }
-          canvas.drawCircle(
-            c,
-            r,
-            Paint()
-              ..isAntiAlias = lineStyle.antiAlias
-              ..color = _parseColor(p.stroke)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = (1.8 * lineStyle.strokeScale).clamp(0.7, 6.0),
-          );
+          final circStrokeCol = _parseColor(p.stroke);
+          if (circStrokeCol.a > 0) {
+            canvas.drawCircle(
+              c,
+              r,
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..color = circStrokeCol
+                ..style = PaintingStyle.stroke
+                ..strokeWidth =
+                    (p.strokeWidth * lineStyle.strokeScale).clamp(0.7, 8.0),
+            );
+          }
         case QudsGeoSegment():
           final a = viewport.toScreen(p.x1, p.y1);
           final b = viewport.toScreen(p.x2, p.y2);
@@ -1227,7 +1393,45 @@ class _GeometryScenePainter extends CustomPainter {
           }
         case QudsGeoLabel():
           final c = viewport.toScreen(p.x, p.y);
-          _drawLabel(canvas, p.text, c, _parseColor(p.color));
+          final tp = TextPainter(
+            text: TextSpan(
+              text: p.text,
+              style: TextStyle(
+                color: _parseColor(p.color),
+                fontSize: p.fontSize,
+                fontWeight: p.bold ? FontWeight.w800 : FontWeight.w600,
+                fontFamily: 'IBMPlexSansArabic',
+                fontFamilyFallback: const ['JetBrainsMono'],
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          final dx = switch (p.align) {
+            'center' => c.dx - tp.width * 0.5,
+            'right' => c.dx - tp.width,
+            _ => c.dx,
+          };
+          final dy = p.align == 'center' ? c.dy - tp.height * 0.5 : c.dy;
+          if (p.bg != null) {
+            final padH = 7.0;
+            final padV = 3.5;
+            final pill = RRect.fromRectAndRadius(
+              Rect.fromLTWH(
+                dx - padH,
+                dy - padV,
+                tp.width + padH * 2,
+                tp.height + padV * 2,
+              ),
+              const Radius.circular(8),
+            );
+            canvas.drawRRect(
+              pill,
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..color = _parseColor(p.bg!),
+            );
+          }
+          tp.paint(canvas, Offset(dx, dy));
       }
     }
 

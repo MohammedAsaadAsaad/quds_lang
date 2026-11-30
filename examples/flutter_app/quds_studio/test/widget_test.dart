@@ -614,9 +614,11 @@ void main() {
     // 4. Direct 1-tap "المشاريع (5)" button opens Workspaces branch & launches POS Shop!
     await tester.tap(find.byKey(const Key('btn_open_workspaces_tree')));
     await tester.pumpAndSettle();
-    expect(
-        find.byKey(const Key('tree_workspace_quds_shop_pos')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('tree_workspace_quds_shop_pos')));
+    final posNode = find.byKey(const Key('tree_workspace_quds_shop_pos'));
+    expect(posNode, findsOneWidget);
+    await tester.ensureVisible(posNode);
+    await tester.pumpAndSettle();
+    await tester.tap(posNode);
     await tester.pumpAndSettle(const Duration(seconds: 2));
     expect(find.byKey(const Key('quds_image_card_assets/banner.bmp')),
         findsOneWidget);
@@ -946,6 +948,12 @@ MANDEL_ITER = 20
     // Open Workspaces tree and launch AI Agent Sandbox (plot + form + table)
     await tester.tap(find.byKey(const Key('btn_open_workspaces_tree')));
     await tester.pumpAndSettle();
+    final medEngSec =
+        find.byKey(const Key('tree_ws_section_medicalEngineering'));
+    await tester.ensureVisible(medEngSec);
+    await tester.pumpAndSettle();
+    await tester.tap(medEngSec);
+    await tester.pumpAndSettle();
     final aiNode = find.byKey(const Key('tree_workspace_ai_agent_sandbox'));
     await tester.ensureVisible(aiNode);
     await tester.pumpAndSettle();
@@ -998,8 +1006,18 @@ MANDEL_ITER = 20
     ));
     await tester.pumpAndSettle();
 
-    // Launch Neon Brick Breaker directly as a Full-Screen Standalone App from Gallery
+    // Launch Neon Brick Breaker directly as a Full-Screen Standalone App from Categorized Games Hub folder
     await tester.tap(find.byKey(const Key('btn_open_workspaces_tree')));
+    await tester.pumpAndSettle();
+    final gamesSec = find.byKey(const Key('tree_ws_section_gamesHub'));
+    await tester.ensureVisible(gamesSec);
+    await tester.pumpAndSettle();
+    await tester.tap(gamesSec);
+    await tester.pumpAndSettle();
+    final arcadeGenre = find.byKey(const Key('tree_game_genre_arcadeMind'));
+    await tester.ensureVisible(arcadeGenre);
+    await tester.pumpAndSettle();
+    await tester.tap(arcadeGenre);
     await tester.pumpAndSettle();
     final fullBtn = find.byKey(
       const Key('tree_workspace_fullscreen_neon_brick_breaker'),

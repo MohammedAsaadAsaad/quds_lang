@@ -2197,6 +2197,9 @@ final List<StudioProjectTemplate> flagshipMultiStageGameTemplates = [
         '5 space biomes · power-ups & shield · Nova bomb · Dreadnought Boss',
     icon: Icons.rocket_launch_rounded,
     accentColor: const Color(0xFF38BDF8),
+    section: WorkspaceSection.gamesHub,
+    gameGenre: GameGenre.actionSpace,
+    stagesCount: 5,
     builder: buildStarVanguardOdysseyWorkspace,
   ),
   StudioProjectTemplate(
@@ -2209,6 +2212,9 @@ final List<StudioProjectTemplate> flagshipMultiStageGameTemplates = [
         'Rotatable mirrors · prism splitters · quantum portals · glowing rays',
     icon: Icons.auto_awesome_rounded,
     accentColor: const Color(0xFFA855F7),
+    section: WorkspaceSection.gamesHub,
+    gameGenre: GameGenre.puzzlesLogic,
+    stagesCount: 5,
     builder: buildPrismLaserCitadelWorkspace,
   ),
   StudioProjectTemplate(
@@ -2221,6 +2227,9 @@ final List<StudioProjectTemplate> flagshipMultiStageGameTemplates = [
         '3 upgradeable towers (Laser/Frost/Solar) · gold economy · Siege Boss',
     icon: Icons.castle_rounded,
     accentColor: const Color(0xFFF59E0B),
+    section: WorkspaceSection.gamesHub,
+    gameGenre: GameGenre.defensePhysics,
+    stagesCount: 5,
     builder: buildQudsCitadelDefenseWorkspace,
   ),
   StudioProjectTemplate(
@@ -2232,6 +2241,9 @@ final List<StudioProjectTemplate> flagshipMultiStageGameTemplates = [
         '5 platformer realms · double-jump · moving bridges · spring pads',
     icon: Icons.landscape_rounded,
     accentColor: const Color(0xFF10B981),
+    section: WorkspaceSection.gamesHub,
+    gameGenre: GameGenre.racingPlatformer,
+    stagesCount: 5,
     builder: buildCrystalCavernClimberWorkspace,
   ),
   StudioProjectTemplate(
@@ -2244,6 +2256,9 @@ final List<StudioProjectTemplate> flagshipMultiStageGameTemplates = [
         'Gravity & wind ballistics · 3 arrow modes · explosive barrels & shields',
     icon: Icons.gps_fixed_rounded,
     accentColor: const Color(0xFFFB7185),
+    section: WorkspaceSection.gamesHub,
+    gameGenre: GameGenre.defensePhysics,
+    stagesCount: 5,
     builder: buildGoldenArcherSiegeWorkspace,
   ),
 ];

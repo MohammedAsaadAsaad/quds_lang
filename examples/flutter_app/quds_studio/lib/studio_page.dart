@@ -17,8 +17,10 @@ import 'ai_agent_lab.dart';
 import 'app_screen_renderer.dart';
 import 'audio_engine.dart';
 import 'benchmark_card.dart';
+import 'calculator_pro_page.dart';
 import 'compile_lab_panel.dart';
 import 'editor_widget.dart';
+import 'games_hub_page.dart';
 import 'notebook_panel.dart';
 import 'preset_gallery.dart';
 import 'preset_history_store.dart';
@@ -677,6 +679,11 @@ class _QudsStudioPageState extends State<QudsStudioPage>
       _historyStore.markPresetOpened(_preset.id);
     }
 
+    if (matchedTpl?.id == 'quds_calc_pro') {
+      await _openCalculatorPro();
+      return;
+    }
+
     final QudsWorkspace? ws = template != null
         ? template.builder()
         : (_workspaceMode ? _projectWorkspace : null);
@@ -703,6 +710,46 @@ class _QudsStudioPageState extends State<QudsStudioPage>
           usesBenchmarkPolicy: matchedTpl?.usesBenchmarkPolicy ??
               (_policyMode == StudioPolicyMode.benchmark),
           lineStyle: _lineStyle,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openGamesHub() async {
+    _stopAnimTimer();
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => QudsGamesHubPage(
+          isArabic: _isArabic,
+          isDark: _isDark,
+          lineStyle: _lineStyle,
+          onOpenInEditor: (tpl) {
+            Navigator.of(context).pop();
+            _selectProjectTemplate(tpl, switchMobileTab: true);
+            _inspectorTabs.index = 5;
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openCalculatorPro() async {
+    _stopAnimTimer();
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => QudsCalculatorProPage(
+          isArabic: _isArabic,
+          isDark: _isDark,
+          onOpenSourceCode: () {
+            Navigator.of(context).pop();
+            final calcTpl = studioProjectTemplates
+                .where((t) => t.id == 'quds_calc_pro')
+                .firstOrNull;
+            if (calcTpl != null) {
+              _selectProjectTemplate(calcTpl, switchMobileTab: true);
+              _inspectorTabs.index = 5;
+            }
+          },
         ),
       ),
     );
@@ -1299,6 +1346,8 @@ MANDEL_ITER = 64
       openedPresetIds: _historyStore.openedPresetIds,
       openedWorkspaceIds: _historyStore.openedWorkspaceIds,
       onResetOpenedHistory: _resetOpenedHistory,
+      onOpenGamesHub: _openGamesHub,
+      onOpenCalcPro: _openCalculatorPro,
     );
     if (picked != null && mounted) {
       if (picked.workspaceTemplate != null) {
@@ -1766,6 +1815,8 @@ MANDEL_ITER = 64
                       onOpenGallery: () => _openPresetGallery(),
                       onOpenWorkspaces: () =>
                           _openPresetGallery(expandWorkspaces: true),
+                      onOpenGamesHub: _openGamesHub,
+                      onOpenCalcPro: _openCalculatorPro,
                       openedPresetIds: _historyStore.openedPresetIds,
                       openedWorkspaceIds: _historyStore.openedWorkspaceIds,
                     ),

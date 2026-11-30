@@ -1393,6 +1393,23 @@ class _AcademyGeoPainter extends CustomPainter {
               ..style = PaintingStyle.stroke
               ..strokeWidth = 2,
           );
+        case QudsGeoRect():
+          final tl = toScreen(p.x - p.width / 2, p.y + p.height / 2);
+          final br = toScreen(p.x + p.width / 2, p.y - p.height / 2);
+          final rr = RRect.fromRectAndRadius(
+            Rect.fromLTRB(tl.dx, tl.dy, br.dx, br.dy),
+            Radius.circular(p.radius * scale),
+          );
+          if (p.fill != null) {
+            canvas.drawRRect(rr, Paint()..color = _hex(p.fill!));
+          }
+          canvas.drawRRect(
+            rr,
+            Paint()
+              ..color = _hex(p.stroke)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2,
+          );
         case QudsGeoSegment():
           canvas.drawLine(
             toScreen(p.x1, p.y1),

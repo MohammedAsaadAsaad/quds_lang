@@ -85,6 +85,7 @@ export 'src/interpreter/outputs.dart'
         QudsGeoPoint,
         QudsGeoPolygon,
         QudsGeoPrimitive,
+        QudsGeoRect,
         QudsGeoSegment,
         QudsGeoVector,
         QudsGeometrySceneOutput,

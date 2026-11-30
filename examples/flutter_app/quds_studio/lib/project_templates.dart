@@ -13,11 +13,91 @@ import 'projects_engineering.dart';
 import 'projects_games_apps.dart';
 import 'projects_games_arcade_puzzles.dart';
 import 'projects_games_flagship.dart';
+import 'projects_games_pack_action.dart';
+import 'projects_games_pack_physics_arcade.dart';
+import 'projects_games_pack_puzzle_board.dart';
 import 'projects_medical.dart';
 import 'projects_platform_pillars.dart';
+import 'projects_scientific_comprehensive.dart';
 import 'projects_standalone_apps.dart';
 import 'projects_web_sites.dart';
 import 'projects_web_studio.dart';
+
+/// Top-level workspace categories inside Quds Studio's Explorer & Hubs.
+enum WorkspaceSection {
+  gamesHub,
+  webSites,
+  scientificLabs,
+  proAppsTools,
+  medicalEngineering,
+}
+
+/// Curated sub-categories inside Quds Studio's dedicated Games Hub (50+ games).
+enum GameGenre {
+  actionSpace,
+  puzzlesLogic,
+  boardStrategy,
+  racingPlatformer,
+  defensePhysics,
+  arcadeMind,
+}
+
+extension WorkspaceSectionExt on WorkspaceSection {
+  String title(bool isArabic) => switch (this) {
+        WorkspaceSection.gamesHub =>
+          isArabic ? '🎮 مركز الألعاب (50 لعبة متقنة)' : '🎮 Games Hub (50 Games)',
+        WorkspaceSection.webSites =>
+          isArabic ? '🌐 مواقع الويب الكاملة (Quds Web)' : '🌐 Quds Web Sites',
+        WorkspaceSection.scientificLabs =>
+          isArabic ? '🔬 المشاريع العلمية الشاملة' : '🔬 Comprehensive Scientific Labs',
+        WorkspaceSection.proAppsTools =>
+          isArabic ? '🧮 التطبيقات والأدوات الاحترافية' : '🧮 Pro Apps & Tools',
+        WorkspaceSection.medicalEngineering =>
+          isArabic ? '🏥⚙️ الطب والهندسة والذكاء والرسوم' : '🏥⚙️ Medical, Engineering, AI & Charts',
+      };
+
+  Color get color => switch (this) {
+        WorkspaceSection.gamesHub => const Color(0xFFEC4899),
+        WorkspaceSection.webSites => const Color(0xFF0EA5E9),
+        WorkspaceSection.scientificLabs => const Color(0xFF10B981),
+        WorkspaceSection.proAppsTools => const Color(0xFFF59E0B),
+        WorkspaceSection.medicalEngineering => const Color(0xFF8B5CF6),
+      };
+
+  IconData get icon => switch (this) {
+        WorkspaceSection.gamesHub => Icons.sports_esports_rounded,
+        WorkspaceSection.webSites => Icons.language_rounded,
+        WorkspaceSection.scientificLabs => Icons.science_rounded,
+        WorkspaceSection.proAppsTools => Icons.apps_rounded,
+        WorkspaceSection.medicalEngineering => Icons.precision_manufacturing_rounded,
+      };
+}
+
+extension GameGenreExt on GameGenre {
+  String label(bool isArabic) => switch (this) {
+        GameGenre.actionSpace =>
+          isArabic ? '🚀 الأكشن والفضاء' : '🚀 Action & Space',
+        GameGenre.puzzlesLogic =>
+          isArabic ? '🧩 الألغاز والمنطق' : '🧩 Puzzles & Logic',
+        GameGenre.boardStrategy =>
+          isArabic ? '♟️ الطاولة والذكاء' : '♟️ Board & AI',
+        GameGenre.racingPlatformer =>
+          isArabic ? '🏎️ السباق والمنصات' : '🏎️ Racing & Reflex',
+        GameGenre.defensePhysics =>
+          isArabic ? '🏰 الدفاع والفيزياء' : '🏰 Defense & Physics',
+        GameGenre.arcadeMind =>
+          isArabic ? '🎯 الأركيد والذاكرة' : '🎯 Arcade & Mind',
+      };
+
+  Color get color => switch (this) {
+        GameGenre.actionSpace => const Color(0xFF38BDF8),
+        GameGenre.puzzlesLogic => const Color(0xFFA855F7),
+        GameGenre.boardStrategy => const Color(0xFFF59E0B),
+        GameGenre.racingPlatformer => const Color(0xFF10B981),
+        GameGenre.defensePhysics => const Color(0xFFFB7185),
+        GameGenre.arcadeMind => const Color(0xFFF472B6),
+      };
+}
 
 class StudioProjectTemplate {
   const StudioProjectTemplate({
@@ -31,6 +111,9 @@ class StudioProjectTemplate {
     required this.builder,
     this.usesBenchmarkPolicy = false,
     this.usesSystemBridgePolicy = false,
+    this.section,
+    this.gameGenre,
+    this.stagesCount = 0,
   });
 
   final String id;
@@ -43,6 +126,9 @@ class StudioProjectTemplate {
   final QudsWorkspace Function() builder;
   final bool usesBenchmarkPolicy;
   final bool usesSystemBridgePolicy;
+  final WorkspaceSection? section;
+  final GameGenre? gameGenre;
+  final int stagesCount;
 }
 
 Uint8List _buildShopBannerBmp() {
@@ -778,6 +864,69 @@ print buildReportLine(primes, matSum, energy, mandel)
       },
     );
 
+/// Resolves every workspace template into its clean top-level [WorkspaceSection].
+WorkspaceSection resolveWorkspaceSection(StudioProjectTemplate tpl) {
+  if (tpl.section != null) return tpl.section!;
+  final id = tpl.id;
+  if (id.startsWith('game_') ||
+      id == 'neon_brick_breaker' ||
+      id == 'sky_flappy_jet' ||
+      id == 'space_defender_touch' ||
+      id == 'slingshot_physics_angry') {
+    return WorkspaceSection.gamesHub;
+  }
+  if (id == 'quds_med_web_server' || id.startsWith('quds_web_')) {
+    return WorkspaceSection.webSites;
+  }
+  if (id.startsWith('sci_') || id == 'orbital_lab' || id == 'heavy_vm_lab') {
+    return WorkspaceSection.scientificLabs;
+  }
+  if (id.startsWith('med_') ||
+      id == 'v4_turbo_engine' ||
+      id == 'cnc_robotic_arm' ||
+      id == 'jet_turbine_cfd' ||
+      id == 'smart_power_grid' ||
+      id == 'cardiac_ecg_monitor' ||
+      id == 'ai_agent_sandbox' ||
+      id == 'quds_ai_codeact_workbench' ||
+      id.startsWith('quds_charts_')) {
+    return WorkspaceSection.medicalEngineering;
+  }
+  return WorkspaceSection.proAppsTools;
+}
+
+/// Resolves any game template into its exact [GameGenre] inside the Games Hub.
+GameGenre resolveGameGenre(StudioProjectTemplate tpl) {
+  if (tpl.gameGenre != null) return tpl.gameGenre!;
+  return switch (tpl.id) {
+    'game_star_vanguard_odyssey' ||
+    'space_defender_touch' =>
+      GameGenre.actionSpace,
+    'game_prism_laser_citadel' ||
+    'game_2048_puzzle' ||
+    'game_15_sliding_puzzle' ||
+    'game_lights_out_puzzle' ||
+    'game_minesweeper_puzzle' =>
+      GameGenre.puzzlesLogic,
+    'game_xo_minimax' || 'game_connect_four_ai' => GameGenre.boardStrategy,
+    'game_crystal_cavern_climber' ||
+    'game_turbo_car_race' ||
+    'sky_flappy_jet' =>
+      GameGenre.racingPlatformer,
+    'game_quds_citadel_defense' ||
+    'game_golden_archer_siege' ||
+    'slingshot_physics_angry' =>
+      GameGenre.defensePhysics,
+    _ => GameGenre.arcadeMind,
+  };
+}
+
+/// All games hosted in Quds Studio's dedicated Games Hub.
+List<StudioProjectTemplate> get studioGameTemplates => [
+      for (final tpl in studioProjectTemplates)
+        if (resolveWorkspaceSection(tpl) == WorkspaceSection.gamesHub) tpl,
+    ];
+
 /// All multi-folder Quds project templates ready to switch in 1 tap.
 final List<StudioProjectTemplate> studioProjectTemplates = [
   StudioProjectTemplate(
@@ -789,6 +938,7 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
     icon: Icons.rocket_launch_rounded,
     accentColor: const Color(0xFF38BDF8),
     builder: buildOrbitalLabProject,
+    section: WorkspaceSection.scientificLabs,
   ),
   StudioProjectTemplate(
     id: 'quds_shop_pos',
@@ -799,10 +949,16 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
     icon: Icons.point_of_sale_rounded,
     accentColor: const Color(0xFF10B981),
     builder: buildQudsShopPosProject,
+    section: WorkspaceSection.proAppsTools,
   ),
   ...webStudioProjectTemplates,
-  ...flagshipMultiStageGameTemplates,
   ...extraWebSiteProjectTemplates,
+  ...comprehensiveScientificTemplates,
+  qudsCalcProTemplate,
+  ...flagshipMultiStageGameTemplates,
+  ...actionAndRacingGamePackTemplates,
+  ...puzzleAndBoardGamePackTemplates,
+  ...physicsAndArcadeGamePackTemplates,
   StudioProjectTemplate(
     id: 'heavy_vm_lab',
     nameAr: 'مختبر الأداء والملفات المترجمة',
@@ -813,6 +969,7 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
     accentColor: const Color(0xFFF97316),
     builder: buildHeavyVmLabProject,
     usesBenchmarkPolicy: true,
+    section: WorkspaceSection.scientificLabs,
   ),
   StudioProjectTemplate(
     id: 'ai_agent_sandbox',
@@ -824,6 +981,7 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
     accentColor: const Color(0xFF06B6D4),
     builder: buildAiAgentSandboxProject,
     usesSystemBridgePolicy: true,
+    section: WorkspaceSection.medicalEngineering,
   ),
   ...medicalStudioProjectTemplates,
   ...platformPillarsProjectTemplates,
@@ -841,6 +999,7 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
     icon: Icons.query_stats_rounded,
     accentColor: const Color(0xFF8B5CF6),
     builder: buildSalesAnalyticsHubProject,
+    section: WorkspaceSection.proAppsTools,
   ),
   StudioProjectTemplate(
     id: 'quds_extensions_host',
@@ -851,6 +1010,7 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
     icon: Icons.extension_rounded,
     accentColor: const Color(0xFFF59E0B),
     builder: buildExtensionsHostProject,
+    section: WorkspaceSection.proAppsTools,
   ),
   StudioProjectTemplate(
     id: 'pixel_asset_studio',
@@ -861,5 +1021,6 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
     icon: Icons.palette_rounded,
     accentColor: const Color(0xFFEC4899),
     builder: buildPixelAssetStudioProject,
+    section: WorkspaceSection.proAppsTools,
   ),
 ];

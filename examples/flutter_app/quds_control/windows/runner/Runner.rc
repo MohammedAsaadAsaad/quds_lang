@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "dev.quds" "\0"
-            VALUE "FileDescription", "quds_control" "\0"
+            VALUE "FileDescription", "Quds Control" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "quds_control" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 dev.quds. All rights reserved." "\0"
             VALUE "OriginalFilename", "quds_control.exe" "\0"
-            VALUE "ProductName", "quds_control" "\0"
+            VALUE "ProductName", "Quds Control" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

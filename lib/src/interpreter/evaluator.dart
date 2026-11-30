@@ -1518,7 +1518,7 @@ class QudsEvaluator {
         throw QudsRuntimeException(
             'List index $idx out of range (length ${container.length}).', span);
       }
-      container[resolved] = newValue;
+      container[resolved] = _coerceForList(container, newValue);
       return;
     }
     if (container is Map) {
@@ -4264,19 +4264,25 @@ class QudsEvaluator {
         'reversed' => receiver.reversed.toList(),
         'add' => QudsNativeFunction('add', (p, n, c) {
             _requireMutation('List.add', span);
-            receiver.add(p[0]);
+            receiver.add(_coerceForList(receiver, p[0]));
             _checkCollectionSize(receiver.length, span);
             return null;
           }),
         'addAll' => QudsNativeFunction('addAll', (p, n, c) {
             _requireMutation('List.addAll', span);
-            receiver.addAll(p[0] as Iterable);
+            final src = p[0] as Iterable;
+            if (receiver is List<double>) {
+              receiver.addAll(
+                  src.map((e) => e is int ? e.toDouble() : e as double));
+            } else {
+              receiver.addAll(src);
+            }
             _checkCollectionSize(receiver.length, span);
             return null;
           }),
         'insert' => QudsNativeFunction('insert', (p, n, c) {
             _requireMutation('List.insert', span);
-            receiver.insert(p[0] as int, p[1]);
+            receiver.insert(p[0] as int, _coerceForList(receiver, p[1]));
             _checkCollectionSize(receiver.length, span);
             return null;
           }),
@@ -4325,8 +4331,8 @@ class QudsEvaluator {
           }),
         'fillRange' => QudsNativeFunction('fillRange', (p, n, c) {
             _requireMutation('List.fillRange', span);
-            receiver.fillRange(
-                p[0] as int, p[1] as int, p.length > 2 ? p[2] : null);
+            receiver.fillRange(p[0] as int, p[1] as int,
+                p.length > 2 ? _coerceForList(receiver, p[2]) : null);
             return null;
           }),
         'asMap' => QudsNativeFunction(
@@ -5451,6 +5457,12 @@ class QudsEvaluator {
     }
   }
 
+  @pragma('vm:prefer-inline')
+  Object? _coerceForList(List container, Object? value) {
+    if (container is List<double> && value is int) return value.toDouble();
+    return value;
+  }
+
   void _assignIndexSync(
       Object? container, Object? idx, Object? rhs, SourceSpan span) {
     if (container is List && idx is int) {
@@ -5461,7 +5473,7 @@ class QudsEvaluator {
           code: 'R302',
         );
       }
-      container[idx] = rhs;
+      container[idx] = _coerceForList(container, rhs);
       return;
     }
     if (container is Map) {
@@ -6685,12 +6697,12 @@ class QudsEvaluator {
           final v = _evalExprFast(arguments[0].value, env);
           if (v is Future<Object?>) {
             return v.then((val) {
-              recv.add(val);
+              recv.add(_coerceForList(recv, val));
               _checkCollectionSize(recv.length, span);
               return null;
             });
           }
-          recv.add(v);
+          recv.add(_coerceForList(recv, v));
           _checkCollectionSize(recv.length, span);
           return null;
         }
@@ -7402,7 +7414,7 @@ class QudsEvaluator {
           code: 'R302',
         );
       }
-      container[resolved] = newValue;
+      container[resolved] = _coerceForList(container, newValue);
       return;
     }
     if (container is Map) {

@@ -71,7 +71,15 @@ final class _QudsIntList {
     length = len + 1;
   }
 
-  List<int> toDartList() => data.sublist(0, length);
+  List<Object?> toDartList() {
+    final n = length;
+    final src = data;
+    final out = List<Object?>.filled(n, null, growable: true);
+    for (var i = 0; i < n; i++) {
+      out[i] = src[i];
+    }
+    return out;
+  }
 }
 
 /// Fast unboxed growable 64-bit float list backed by [Float64List].
@@ -112,7 +120,15 @@ final class _QudsFloatList {
     length = len + 1;
   }
 
-  List<double> toDartList() => data.sublist(0, length);
+  List<Object?> toDartList() {
+    final n = length;
+    final src = data;
+    final out = List<Object?>.filled(n, null, growable: true);
+    for (var i = 0; i < n; i++) {
+      out[i] = src[i];
+    }
+    return out;
+  }
 }
 
 /// Compact 3-address register opcodes for [QudsBytecodeVm].
@@ -4814,7 +4830,12 @@ class QudsBytecodeVm {
             final idx = iReg[iBp + c];
             oReg[oBp + a] = obj is List ? obj[idx] : (obj as String)[idx];
           case QudsOp.objListSet:
-            (oReg[oBp + a]! as List)[iReg[iBp + b]] = oReg[oBp + c];
+            final targetList = oReg[oBp + a]! as List;
+            final val = oReg[oBp + c];
+            targetList[iReg[iBp + b]] =
+                (targetList is List<double> && val is int)
+                    ? val.toDouble()
+                    : val;
           case QudsOp.objListLen:
             final obj = oReg[oBp + b];
             iReg[iBp + a] = obj is List ? obj.length : (obj as String).length;

@@ -55,8 +55,7 @@ void main() {
             expect(
               res.succeeded,
               isTrue,
-              reason:
-                  '${tpl.id} failed on stage $stage frame $f: ${res.error}',
+              reason: '${tpl.id} failed on stage $stage frame $f: ${res.error}',
             );
             final scene = res.lastGeometryScene;
             expect(scene, isNotNull, reason: '${tpl.id} must emit a scene');
@@ -155,6 +154,79 @@ void main() {
         res.lastGeometryScene!.readings.any((r) => r.value.contains('1/1')),
         isTrue,
       );
+    },
+  );
+
+  test(
+    'Golden Archer Siege: shooting arrows & hitting targets mutates tg[3] = 0 without int-to-double TypeError',
+    () async {
+      final tpl = flagshipMultiStageGameTemplates
+          .firstWhere((t) => t.id == 'game_golden_archer_siege');
+      final ws = tpl.builder();
+      final entrySrc = ws.readFile(ws.entryPoint);
+      final session = QudsSession(
+        policy: QudsExecutionPolicy.standard(
+          maxSteps: 600000,
+          timeout: const Duration(seconds: 15),
+        ),
+      )..attachWorkspace(ws);
+
+      var res = await session.runProject(preferBytecode: true);
+      expect(res.succeeded, isTrue, reason: '${res.error}');
+
+      // Select explosive fire arrow (btnFire) so splash radius hits multiple targets
+      session.patchInteractiveInputs({'ar_t2': 1});
+      res = await session.stepFrame(1.0 / 60.0,
+          source: entrySrc, file: ws.entryPoint);
+      expect(res.succeeded, isTrue, reason: '${res.error}');
+
+      // Aim & drag toward first target (2.4, -2.0) from bow (-4.6, -1.7)
+      // vx = (aimX - (-4.6)) * 2.55, vy = (aimY - (-1.7)) * 2.55
+      // To hit (2.4, -2.0) in ~0.9s: vx ~ 7.6 -> aimX ~ -1.6; vy ~ 4.0 -> aimY ~ -0.1
+      session.patchInteractiveInputs({
+        '__quds_pointer': {
+          'x': -1.6,
+          'y': -0.1,
+          'down': true,
+          'tapX': -1.6,
+          'tapY': -0.1,
+          'taps': 1,
+          'vx': 0.0,
+          'vy': 0.0,
+          'active': true,
+        },
+      });
+      res = await session.stepFrame(1.0 / 60.0,
+          source: entrySrc, file: ws.entryPoint);
+      expect(res.succeeded, isTrue, reason: '${res.error}');
+
+      // Release finger to launch fire arrow!
+      session.patchInteractiveInputs({
+        '__quds_pointer': {
+          'x': -1.6,
+          'y': -0.1,
+          'down': false,
+          'tapX': -1.6,
+          'tapY': -0.1,
+          'taps': 1,
+          'vx': 0.0,
+          'vy': 0.0,
+          'active': true,
+        },
+      });
+
+      // Step 80 frames until arrow flies across and impacts target + triggers tg[3] = 0!
+      for (var f = 0; f < 80; f++) {
+        res = await session.stepFrame(1.0 / 60.0,
+            source: entrySrc, file: ws.entryPoint);
+        expect(res.succeeded, isTrue,
+            reason: 'Golden Archer frame $f failed: ${res.error}');
+      }
+      // Verify at least one target was destroyed (score > 0)!
+      final scoreReading = res.lastGeometryScene!.readings
+          .firstWhere((r) => r.label.contains('النقاط'));
+      expect(int.parse(scoreReading.value), greaterThan(0));
+      await session.dispose();
     },
   );
 }

@@ -601,5 +601,46 @@ print(resSum)
       await vmSess.dispose();
       await astSess.dispose();
     });
+
+    test(
+        'Tier-1 VM returned numeric lists are growable and accept int/double/dynamic writes without TypeError',
+        () async {
+      const src = '''
+use dart:typed_data as td
+
+buildTargets() -> List:
+  return [
+    [2.4, -2.0, 0, 1],
+    [4.1, -0.6, 0, 1],
+  ]
+
+buildInts() -> List:
+  return [10, 20, 30]
+
+targets = buildTargets()
+tg = targets[0]
+tg[3] = 0
+tg.add(99)
+ints = buildInts()
+ints[1] = 2.5
+ints.add("extra")
+
+fl = td.Float64List(3)
+fl[0] = 7
+fl[1] = 2.5
+fl[2] = 0
+print("{tg[3]}|{tg.length}|{ints[1]}|{ints.length}|{fl[0]}|{fl[2]}")
+''';
+      final vmSess = QudsSession();
+      final astSess = QudsSession();
+      final vmRes = await vmSess.run(src, preferBytecode: true);
+      final astRes = await astSess.run(src, preferBytecode: false);
+      expect(vmRes.succeeded, isTrue, reason: 'VM failed: ${vmRes.error}');
+      expect(astRes.succeeded, isTrue, reason: 'AST failed: ${astRes.error}');
+      expect(vmRes.printedLines, equals(astRes.printedLines));
+      expect(vmRes.printedLines, ['0|5|2.5|4|7.0|0.0']);
+      await vmSess.dispose();
+      await astSess.dispose();
+    });
   });
 }

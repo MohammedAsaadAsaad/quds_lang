@@ -268,6 +268,9 @@ void main() {
         expect(report.dartCheck.path, endsWith('dart.exe'));
         expect(report.canInstallQuds, isTrue);
       },
+      skip: !Platform.isWindows
+          ? 'Simulates Windows backslash PATH & .bat/.exe resolution'
+          : null,
     );
   });
 
@@ -338,9 +341,7 @@ void main() {
       },
     );
 
-    test(
-        'configures qweb panel files and installs Quds Control bundle with Linux desktop shortcut',
-        () async {
+    test('configures qweb panel files and installs Quds Control bundle with Linux desktop shortcut', () async {
       final tempRoot = Directory.systemTemp.createTempSync('quds_inst_e2e_');
       addTearDown(() {
         if (tempRoot.existsSync()) tempRoot.deleteSync(recursive: true);

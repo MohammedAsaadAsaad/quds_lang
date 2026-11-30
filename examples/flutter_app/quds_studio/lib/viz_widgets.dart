@@ -905,6 +905,10 @@ class _GeometryScenePainter extends CustomPainter {
           }
           if (p.fillGradient.length >= 2) {
             final gColors = [for (final c in p.fillGradient) _parseColor(c)];
+            final gStops = List<double>.generate(
+              gColors.length,
+              (i) => i / (gColors.length - 1),
+            );
             canvas.drawPath(
               path,
               Paint()
@@ -913,6 +917,7 @@ class _GeometryScenePainter extends CustomPainter {
                   Offset((minX + maxX) * 0.5, minY),
                   Offset((minX + maxX) * 0.5, maxY),
                   gColors,
+                  gStops,
                 ),
             );
           } else if (p.fill != null) {
@@ -969,6 +974,10 @@ class _GeometryScenePainter extends CustomPainter {
           }
           if (p.fillGradient.length >= 2) {
             final gColors = [for (final c in p.fillGradient) _parseColor(c)];
+            final gStops = List<double>.generate(
+              gColors.length,
+              (i) => i / (gColors.length - 1),
+            );
             canvas.drawRRect(
               rrect,
               Paint()
@@ -977,6 +986,7 @@ class _GeometryScenePainter extends CustomPainter {
                   rect.topCenter,
                   rect.bottomCenter,
                   gColors,
+                  gStops,
                 ),
             );
             // Subtle top specular glass highlight
@@ -1056,6 +1066,10 @@ class _GeometryScenePainter extends CustomPainter {
           }
           if (p.fillGradient.length >= 2) {
             final gColors = [for (final col in p.fillGradient) _parseColor(col)];
+            final gStops = List<double>.generate(
+              gColors.length,
+              (i) => i / (gColors.length - 1),
+            );
             // 3D off-center specular highlight sphere shading
             final focal = Offset(c.dx - r * 0.28, c.dy - r * 0.30);
             canvas.drawCircle(
@@ -1067,6 +1081,7 @@ class _GeometryScenePainter extends CustomPainter {
                   focal,
                   math.max(1.0, r * 1.25),
                   gColors,
+                  gStops,
                 ),
             );
           } else if (p.fill != null) {

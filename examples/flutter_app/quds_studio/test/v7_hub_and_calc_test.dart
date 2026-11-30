@@ -1,16 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/interpreter.dart';
-import 'package:quds_studio/calculator_pro_page.dart';
 import 'package:quds_studio/games_hub_page.dart';
 import 'package:quds_studio/project_templates.dart';
+import 'package:quds_studio/projects_calc_quds.dart';
 import 'package:quds_studio/projects_scientific_comprehensive.dart';
+import 'package:quds_studio/standalone_app_page.dart';
 import 'package:quds_studio/viz_widgets.dart';
 
 void main() {
-  group('Quds 2D GPU Graphics Engine (v7.0)', () {
-    test('scene.rect + radial fillGradient + glow + shadow + styled label run and serialize', () async {
-      const code = '''
+  group('Quds 2D GPU Graphics Engine (v7.0+)', () {
+    test(
+      'scene.rect + radial fillGradient + glow + dropShadow + styled label run and serialize',
+      () async {
+        const code = '''
 use quds:viz as viz
 
 s = viz.scene(title: "GPU Test", grid: false, axes: false, bounds: [-10.0, 10.0, -6.0, 6.0])
@@ -21,33 +24,34 @@ s.polygon("tri", [[0, -3], [2, -1], [-2, -1]], fillGradient: ["#EC4899", "#9333E
 s.label("lbl", [0, 4.5], "QUDS GPU", color: "#FFFFFF", fontSize: 16, bold: true, align: "center", bg: "#0F172ACC")
 s.render()
 ''';
-      final session = QudsSession(
-        policy: QudsExecutionPolicy.standard(maxSteps: 100000),
-      );
-      final res = await session.run(code);
-      expect(res.succeeded, isTrue, reason: 'GPU script failed: ${res.error}');
-      final scene = res.lastGeometryScene;
-      expect(scene, isNotNull);
-      expect(scene!.primitives, hasLength(5));
-      expect(scene.primitives.first, isA<QudsGeoRect>());
-      final rect = scene.primitives[1] as QudsGeoRect;
-      expect(rect.fillGradient, ['#38BDF8', '#0284C7']);
-      expect(rect.glow, isTrue);
-      expect(rect.shadow, isTrue);
-      expect(rect.radius, 0.8);
-      final lbl = scene.primitives[4] as QudsGeoLabel;
-      expect(lbl.bold, isTrue);
-      expect(lbl.align, 'center');
-      expect(lbl.bg, '#0F172ACC');
+        final session = QudsSession(
+          policy: QudsExecutionPolicy.standard(maxSteps: 100000),
+        );
+        final res = await session.run(code);
+        expect(res.succeeded, isTrue, reason: 'GPU script failed: ${res.error}');
+        final scene = res.lastGeometryScene;
+        expect(scene, isNotNull);
+        expect(scene!.primitives, hasLength(5));
+        expect(scene.primitives.first, isA<QudsGeoRect>());
+        final rect = scene.primitives[1] as QudsGeoRect;
+        expect(rect.fillGradient, ['#38BDF8', '#0284C7']);
+        expect(rect.glow, isTrue);
+        expect(rect.shadow, isTrue);
+        expect(rect.radius, 0.8);
+        final lbl = scene.primitives[4] as QudsGeoLabel;
+        expect(lbl.bold, isTrue);
+        expect(lbl.align, 'center');
+        expect(lbl.bg, '#0F172ACC');
 
-      // JSON round-trip & SVG export
-      final rt = QudsGeometrySceneOutput.fromJson(scene.toJson());
-      expect(rt.primitives, hasLength(5));
-      expect((rt.primitives[1] as QudsGeoRect).fillGradient, ['#38BDF8', '#0284C7']);
-      final svg = rt.toSvg();
-      expect(svg, contains('<rect'));
-      expect(svg, contains('QUDS GPU'));
-    });
+        // JSON round-trip & SVG export
+        final rt = QudsGeometrySceneOutput.fromJson(scene.toJson());
+        expect(rt.primitives, hasLength(5));
+        expect((rt.primitives[1] as QudsGeoRect).fillGradient, ['#38BDF8', '#0284C7']);
+        final svg = rt.toSvg();
+        expect(svg, contains('<rect'));
+        expect(svg, contains('QUDS GPU'));
+      },
+    );
 
     testWidgets('QudsGeometryCanvas paints upgraded GPU primitives cleanly', (tester) async {
       final scene = QudsGeometrySceneOutput(
@@ -111,67 +115,180 @@ s.render()
     });
   });
 
-  group('Quds Calc Pro Evaluator & UI', () {
-    test('Standard + Scientific math evaluation accuracy', () {
-      final deg = QudsCalcEvaluator(degrees: true);
-      final rad = QudsCalcEvaluator(degrees: false);
-      final fx = QudsCalcEvaluator(degrees: false, xValue: 3.0);
+  group('100% Pure Interpreted Quds Calculator (quds_calc_pro)', () {
+    test('Pure-Quds engine/parser.quds and engine/converter.quds evaluate all math, trig, bases & units accurately',
+        () async {
+      final ws = buildQudsCalcProWorkspace();
+      ws.writeFile('main.quds', r'''
+use engine.parser as p
+use engine.converter as c
 
-      expect(deg.evaluate('12 + 34 * 2'), closeTo(80.0, 1e-9));
-      expect(deg.evaluate('(12 + 34) * 2'), closeTo(92.0, 1e-9));
-      expect(deg.evaluate('2(3 + 4)'), closeTo(14.0, 1e-9));
-      expect(deg.evaluate('sin(30)'), closeTo(0.5, 1e-9));
-      expect(deg.evaluate('cos(60)'), closeTo(0.5, 1e-9));
-      expect(deg.evaluate('tan(45)'), closeTo(1.0, 1e-9));
-      expect(rad.evaluate('sin(π/2)'), closeTo(1.0, 1e-9));
-      expect(deg.evaluate('log(1000)'), closeTo(3.0, 1e-9));
-      expect(deg.evaluate('ln(e)'), closeTo(1.0, 1e-9));
-      expect(deg.evaluate('5!'), closeTo(120.0, 1e-9));
-      expect(deg.evaluate('2^10'), closeTo(1024.0, 1e-9));
-      expect(deg.evaluate('√(144)'), closeTo(12.0, 1e-9));
-      expect(fx.evaluate('x^2 + 2*x + 1'), closeTo(16.0, 1e-9));
+r1 = p.evalExpr("12 + 34 * 2", true, 0.0, 0.0)
+r2 = p.evalExpr("(12 + 34) * 2", true, 0.0, 0.0)
+r3 = p.evalExpr("2(3 + 4)", true, 0.0, 0.0)
+r4 = p.evalExpr("sin(30)", true, 0.0, 0.0)
+r5 = p.evalExpr("cos(60)", true, 0.0, 0.0)
+r6 = p.evalExpr("tan(45)", true, 0.0, 0.0)
+r7 = p.evalExpr("sin(π/2)", false, 0.0, 0.0)
+r8 = p.evalExpr("log(1000)", true, 0.0, 0.0)
+r9 = p.evalExpr("ln(e)", true, 0.0, 0.0)
+r10 = p.evalExpr("5!", true, 0.0, 0.0)
+r11 = p.evalExpr("2^10", true, 0.0, 0.0)
+r12 = p.evalExpr("√(144)", true, 0.0, 0.0)
+r13 = p.evalExpr("x^2 + 2*x + 1", false, 3.0, 0.0)
+
+uTemp = c.convertUnit(2, 100.0, 0, 1)
+uLen = c.convertUnit(0, 1.0, 1, 0)
+bHex = c.toBaseString(255.0, 16)
+bBin = c.toBaseString(255.0, 2)
+bOct = c.toBaseString(255.0, 8)
+
+print "{p.formatCalcNum(r1[1])}|{p.formatCalcNum(r2[1])}|{p.formatCalcNum(r3[1])}|{p.formatCalcNum(r4[1])}|{p.formatCalcNum(r5[1])}|{p.formatCalcNum(r6[1])}|{p.formatCalcNum(r7[1])}|{p.formatCalcNum(r8[1])}|{p.formatCalcNum(r9[1])}|{p.formatCalcNum(r10[1])}|{p.formatCalcNum(r11[1])}|{p.formatCalcNum(r12[1])}|{p.formatCalcNum(r13[1])}"
+print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
+''');
+      final session = QudsSession(
+        policy: QudsExecutionPolicy.standard(
+          maxSteps: 400000,
+          timeout: const Duration(seconds: 10),
+        ),
+      )..attachWorkspace(ws);
+      final res = await session.runProject(
+        preferBytecode: true,
+      );
+      expect(res.succeeded, isTrue, reason: 'Pure-Quds parser/converter failed: ${res.error}');
+      expect(res.printedLines, hasLength(2));
+      expect(res.printedLines[0], '80|92|14|0.5|0.5|1|1|3|1|120|1024|12|16');
+      expect(res.printedLines[1], '212|1000|FF|11111111|377');
+      await session.dispose();
     });
 
-    testWidgets('QudsCalculatorProPage supports Standard, Scientific, Graph & Converter tabs',
+    test('Pure-Quds 60fps Calculator responds to finger taps across Standard, Scientific, Graph & Converter tabs',
+        () async {
+      final ws = buildQudsCalcProWorkspace();
+      final entrySrc = ws.readFile(ws.entryPoint);
+      final session = QudsSession(
+        policy: QudsExecutionPolicy.standard(
+          maxSteps: 600000,
+          timeout: const Duration(seconds: 12),
+        ),
+      )..attachWorkspace(ws);
+
+      Future<QudsRunResult> tapAt(double x, double y) async {
+        session.patchInteractiveInputs({
+          '__quds_pointer': {
+            'x': x,
+            'y': y,
+            'down': true,
+            'tapX': x,
+            'tapY': y,
+            'taps': 1,
+            'vx': 0.0,
+            'vy': 0.0,
+            'active': true,
+          },
+        });
+        final rDown = await session.stepFrame(
+          1.0 / 60.0,
+          source: entrySrc,
+          file: ws.entryPoint,
+        );
+        expect(rDown.succeeded, isTrue, reason: 'Tap down ($x,$y) failed: ${rDown.error}');
+        session.patchInteractiveInputs({
+          '__quds_pointer': {
+            'x': x,
+            'y': y,
+            'down': false,
+            'tapX': x,
+            'tapY': y,
+            'taps': 1,
+            'vx': 0.0,
+            'vy': 0.0,
+            'active': true,
+          },
+        });
+        final rUp = await session.stepFrame(
+          1.0 / 60.0,
+          source: entrySrc,
+          file: ws.entryPoint,
+        );
+        expect(rUp.succeeded, isTrue, reason: 'Tap up ($x,$y) failed: ${rUp.error}');
+        return rUp;
+      }
+
+      final init = await session.runProject(preferBytecode: true);
+      expect(init.succeeded, isTrue, reason: 'Calc initial run failed: ${init.error}');
+      expect(init.lastGeometryScene, isNotNull);
+      expect(init.lastGeometryScene!.interactiveTouch, isTrue);
+
+      // Standard mode: tap 7 (-3.52, -0.92), × (3.53, -0.92), 8 (-1.17, -0.92), = (3.53, -6.98)
+      await tapAt(-3.52, -0.92); // 7
+      await tapAt(3.53, -0.92); // ×
+      await tapAt(-1.17, -0.92); // 8
+      final eqRes = await tapAt(3.53, -6.98); // =
+      final resReading = eqRes.lastGeometryScene!.readings
+          .firstWhere((r) => r.label == 'النتيجة');
+      expect(resReading.value, '56');
+
+      // Switch to Scientific tab (-1.2, 7.75), tap C (-3.80, -2.31), sin (0.0, 1.56), 3 (0.0, -6.18), 0 (-1.90, -7.47), = (3.80, -7.47)
+      await tapAt(-1.2, 7.75); // Scientific tab
+      await tapAt(-3.80, -2.31); // C
+      await tapAt(0.0, 1.56); // sin(
+      await tapAt(0.0, -6.18); // 3
+      await tapAt(-1.90, -7.47); // 0
+      final sciEq = await tapAt(3.80, -7.47); // = (auto-closes or evaluates sin(30))
+      expect(sciEq.succeeded, isTrue);
+
+      // Switch to Graph f(x) tab (1.2, 7.75) -> must emit glowing curve!
+      final graphRes = await tapAt(1.2, 7.75);
+      final curves = graphRes.lastGeometryScene!.primitives
+          .whereType<QudsGeoCurve>()
+          .toList();
+      expect(curves, isNotEmpty, reason: 'Graph tab must render f(x) QudsGeoCurve');
+
+      // Switch to Converter tab (3.6, 7.75) & tap Programmer Bases pill (4.0, 6.25)
+      await tapAt(3.6, 7.75);
+      final baseRes = await tapAt(4.0, 6.25);
+      final labels = baseRes.lastGeometryScene!.primitives
+          .whereType<QudsGeoLabel>()
+          .map((l) => l.text)
+          .join(' ');
+      expect(labels, contains('HEX:'));
+      expect(labels, contains('BIN:'));
+      await session.dispose();
+    });
+
+    testWidgets('QudsStandaloneAppPage launches 100% pure-Quds Calculator cleanly with </> source button',
         (tester) async {
-      await tester.binding.setSurfaceSize(const Size(420, 820));
+      await tester.binding.setSurfaceSize(const Size(420, 840));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
+      var openedCode = false;
       await tester.pumpWidget(
-        const MaterialApp(
-          home: QudsCalculatorProPage(isArabic: true, isDark: true),
+        MaterialApp(
+          home: QudsStandaloneAppPage(
+            title: qudsCalcProTemplate.nameAr,
+            isArabic: true,
+            isDark: true,
+            workspace: qudsCalcProTemplate.builder(),
+            icon: qudsCalcProTemplate.icon,
+            accentColor: qudsCalcProTemplate.accentColor,
+            onOpenSourceCode: () => openedCode = true,
+          ),
         ),
       );
-      await tester.pumpAndSettle();
-
-      // Standard mode: 7 * 8 = 56
-      await tester.tap(find.text('7'));
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.tap(find.text('×'));
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.tap(find.text('8'));
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.tap(find.text('='));
-      await tester.pumpAndSettle();
-      expect(find.text('56'), findsWidgets);
-
-      // Toggle to Scientific mode
-      await tester.tap(find.byKey(const Key('calc_tab_scientific')));
-      await tester.pumpAndSettle();
-      expect(find.text('sin'), findsOneWidget);
-
-      // Switch to Graph tab & Converter tab
-      await tester.tap(find.byKey(const Key('calc_tab_graph')));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 200));
       expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('quds_geometry_canvas')), findsOneWidget);
+      expect(find.byKey(const Key('btn_standalone_open_code')), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('calc_tab_converter')));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(const Key('btn_standalone_open_code')));
+      await tester.pump();
+      expect(openedCode, isTrue);
     });
   });
 
-  group('Comprehensive Scientific Labs & Websites Taxonomy', () {
+  group('Comprehensive Scientific Labs, Websites & 50-Game Hub', () {
     test('All 4 Comprehensive Scientific Labs + Quds Calc Pro execute cleanly on VM', () async {
       final labs = [...comprehensiveScientificTemplates, qudsCalcProTemplate];
       expect(labs, hasLength(5));
@@ -187,6 +304,7 @@ s.render()
         final res = await session.runProject(preferBytecode: true);
         expect(res.succeeded, isTrue, reason: '${tpl.id} failed: ${res.error}');
         expect(res.lastGeometryScene, isNotNull, reason: '${tpl.id} should render a GPU scene');
+        await session.dispose();
       }
     });
 

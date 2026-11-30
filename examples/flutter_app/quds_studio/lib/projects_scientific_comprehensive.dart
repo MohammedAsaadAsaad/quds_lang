@@ -380,78 +380,6 @@ scene.render()
       },
     );
 
-// ============================================================================
-// 5. QUDS CALC PRO — STANDARD + SCIENTIFIC CALCULATOR WORKSPACE
-// ============================================================================
-
-QudsWorkspace buildQudsCalcProWorkspace() => QudsWorkspace(
-      name: 'quds_calc_pro',
-      packageName: 'quds_calc_pro',
-      entryPoint: 'main.quds',
-      files: {
-        'assets/calc_config.json': '''{
-  "app": "آلة قدس الحاسبة المتكاملة — Quds Calc Pro",
-  "modes": ["Standard", "Scientific", "Graph f(x)", "Units & Bases"]
-}
-''',
-        'engine/scientific.quds': '''# Pure-Quds Scientific Math Engine for Quds Calc Pro
-use quds:math as math
-
-factorial(n: int) -> double:
-    var acc = 1.0
-    var i = 2
-    while i <= n:
-        acc = acc * i
-        i = i + 1
-    return acc
-
-degToRad(d: double) -> double:
-    return d * 3.141592653589793 / 180.0
-''',
-        'main.quds': '''use quds:viz as viz
-use quds:math as math
-use engine.scientific as sci
-
-# Interactive Scientific Calculator Engine Preview (also launches native animated Quds Calc Pro UI!)
-a = viz.slider("a", min: -50.0, max: 100.0, value: 45.0, label: "العدد A / الزاوية (°)")
-b = viz.slider("b", min: 1.0, max: 20.0, value: 6.0, label: "العدد B / الأس")
-
-rad = sci.degToRad(a)
-sVal = math.sin(rad)
-cVal = math.cos(rad)
-factB = sci.factorial(b.round())
-hyp = math.sqrt(a * a + b * b)
-
-scene = viz.scene(title: "🧮 آلة قدس الحاسبة القياسية والعلمية — Quds Calc Pro", grid: false, axes: false, bounds: [-5.6, 5.6, -4.4, 4.4], touch: true)
-scene.rect("body", 0.0, 0.0, 10.6, 8.2, radius: 0.35, fillGradient: ["#0F172A", "#060B16"], stroke: "#10B981", strokeWidth: 2.2, dropShadow: true)
-scene.rect("disp", 0.0, 2.35, 9.4, 2.1, radius: 0.22, fillGradient: ["#0B1F2A", "#07131D"], stroke: "#38BDF8", glow: true)
-scene.label("expr", [0.0, 2.8], "sin({a.toStringAsFixed(1)}°) = {sVal.toStringAsFixed(4)}   |   {b.round()}! = {factB.toStringAsFixed(0)}", color: "#7DD3FC", fontSize: 13.0, bold: true, align: "center")
-scene.label("ans", [0.0, 1.9], "√(A² + B²) = {hyp.toStringAsFixed(4)}", color: "#34D399", fontSize: 16.0, bold: true, align: "center")
-
-# Animated trig unit circle visualization on lower half
-scene.circle("uc", [-2.6, -1.2], 1.55, stroke: "#38BDF866", fill: "#0B1324")
-ux = -2.6 + math.cos(rad) * 1.55
-uy = -1.2 + math.sin(rad) * 1.55
-scene.segment("r_cos", [-2.6, -1.2], [ux, -1.2], color: "#34D399", strokeWidth: 3.0)
-scene.segment("r_sin", [ux, -1.2], [ux, uy], color: "#FB7185", strokeWidth: 3.0)
-scene.vector("r_vec", [-2.6, -1.2], [ux, uy], color: "#FBBF24")
-scene.circle("u_pt", [ux, uy], 0.16, stroke: "#FFFFFF", fillGradient: ["#FFFFFF", "#FDE047", "#D97706"], glow: true)
-
-# Scientific quick cards on right side
-scene.rect("c1", 2.1, -0.35, 4.2, 1.15, radius: 0.18, fillGradient: ["#1E293B", "#0F172A"], stroke: "#34D399")
-scene.label("c1t", [2.1, -0.35], "cos(A) = {cVal.toStringAsFixed(5)}", color: "#34D399", fontSize: 12.5, bold: true, align: "center")
-scene.rect("c2", 2.1, -1.95, 4.2, 1.15, radius: 0.18, fillGradient: ["#1E293B", "#0F172A"], stroke: "#C084FC")
-scene.label("c2t", [2.1, -1.95], "A × B = {(a * b).toStringAsFixed(2)}", color: "#C084FC", fontSize: 12.5, bold: true, align: "center")
-
-scene.readout("sin(A)", sVal, color: "#FB7185")
-scene.readout("cos(A)", cVal, color: "#34D399")
-scene.readout("B!", factB.toStringAsFixed(0), color: "#FBBF24")
-scene.readout("الوتر", hyp, color: "#38BDF8")
-scene.render()
-''',
-      },
-    );
-
 /// Comprehensive Scientific Labs (4 new multi-folder workstations)
 final List<StudioProjectTemplate> comprehensiveScientificTemplates = [
   StudioProjectTemplate(
@@ -499,16 +427,3 @@ final List<StudioProjectTemplate> comprehensiveScientificTemplates = [
     builder: buildCalculusLinearLabWorkspace,
   ),
 ];
-
-/// Flagship Animated Standard + Scientific Calculator Project
-final StudioProjectTemplate qudsCalcProTemplate = StudioProjectTemplate(
-  id: 'quds_calc_pro',
-  nameAr: '🧮 آلة قدس الحاسبة المتكاملة (قياسي + علمي + رسم دوال)',
-  nameEn: 'Quds Calc Pro (Standard + Scientific + Graph)',
-  subtitleAr: 'حركات لمس سلسة · الوضع القياسي والعلمي · سجل وذاكرة · رسم f(x) ومحول وحدات',
-  subtitleEn: 'Spring animations · Standard & Scientific · Memory/History · Graph & Units',
-  icon: Icons.calculate_rounded,
-  accentColor: const Color(0xFF10B981),
-  section: WorkspaceSection.proAppsTools,
-  builder: buildQudsCalcProWorkspace,
-);

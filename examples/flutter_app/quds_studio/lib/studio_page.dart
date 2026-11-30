@@ -17,7 +17,6 @@ import 'ai_agent_lab.dart';
 import 'app_screen_renderer.dart';
 import 'audio_engine.dart';
 import 'benchmark_card.dart';
-import 'calculator_pro_page.dart';
 import 'compile_lab_panel.dart';
 import 'editor_widget.dart';
 import 'games_hub_page.dart';
@@ -679,11 +678,6 @@ class _QudsStudioPageState extends State<QudsStudioPage>
       _historyStore.markPresetOpened(_preset.id);
     }
 
-    if (matchedTpl?.id == 'quds_calc_pro') {
-      await _openCalculatorPro();
-      return;
-    }
-
     final QudsWorkspace? ws = template != null
         ? template.builder()
         : (_workspaceMode ? _projectWorkspace : null);
@@ -710,6 +704,13 @@ class _QudsStudioPageState extends State<QudsStudioPage>
           usesBenchmarkPolicy: matchedTpl?.usesBenchmarkPolicy ??
               (_policyMode == StudioPolicyMode.benchmark),
           lineStyle: _lineStyle,
+          onOpenSourceCode: matchedTpl != null
+              ? () {
+                  Navigator.of(context).pop();
+                  _selectProjectTemplate(matchedTpl, switchMobileTab: true);
+                  _inspectorTabs.index = 5;
+                }
+              : null,
         ),
       ),
     );
@@ -734,25 +735,11 @@ class _QudsStudioPageState extends State<QudsStudioPage>
   }
 
   Future<void> _openCalculatorPro() async {
-    _stopAnimTimer();
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => QudsCalculatorProPage(
-          isArabic: _isArabic,
-          isDark: _isDark,
-          onOpenSourceCode: () {
-            Navigator.of(context).pop();
-            final calcTpl = studioProjectTemplates
-                .where((t) => t.id == 'quds_calc_pro')
-                .firstOrNull;
-            if (calcTpl != null) {
-              _selectProjectTemplate(calcTpl, switchMobileTab: true);
-              _inspectorTabs.index = 5;
-            }
-          },
-        ),
-      ),
-    );
+    final calcTpl = studioProjectTemplates
+        .where((t) => t.id == 'quds_calc_pro')
+        .firstOrNull;
+    if (calcTpl == null) return;
+    await _launchStandaloneApp(template: calcTpl);
   }
 
   void _importQprojWorkspace(QudsWorkspace imported) {

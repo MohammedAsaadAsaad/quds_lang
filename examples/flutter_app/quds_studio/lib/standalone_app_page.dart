@@ -32,6 +32,7 @@ class QudsStandaloneAppPage extends StatefulWidget {
     this.usesSystemBridge = false,
     this.usesBenchmarkPolicy = false,
     this.lineStyle = const QudsLineStyleSettings(),
+    this.onOpenSourceCode,
   });
 
   final String title;
@@ -45,6 +46,7 @@ class QudsStandaloneAppPage extends StatefulWidget {
   final bool usesSystemBridge;
   final bool usesBenchmarkPolicy;
   final QudsLineStyleSettings lineStyle;
+  final VoidCallback? onOpenSourceCode;
 
   @override
   State<QudsStandaloneAppPage> createState() => _QudsStandaloneAppPageState();
@@ -522,6 +524,23 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                                 ),
                               ),
                             ),
+                          ),
+                        if (widget.onOpenSourceCode != null)
+                          IconButton(
+                            key: const Key('btn_standalone_open_code'),
+                            visualDensity: VisualDensity.compact,
+                            tooltip: widget.isArabic
+                                ? 'عرض وتعديل كود قدس (.quds)'
+                                : 'View & Edit Quds Source (.quds)',
+                            icon: const Icon(
+                              Icons.code_rounded,
+                              size: 19,
+                              color: Color(0xFF38BDF8),
+                            ),
+                            onPressed: () {
+                              QudsAudioEngine.instance.stopAllHums();
+                              widget.onOpenSourceCode!();
+                            },
                           ),
                         // Global User-Togglable Sound ON/OFF Control
                         ValueListenableBuilder<bool>(

@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
 
 import 'ai_agent_lab.dart';
+import 'projects_calc_quds.dart';
 import 'projects_charts_studio.dart';
 import 'projects_engineering.dart';
 import 'projects_games_apps.dart';

@@ -104,6 +104,21 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
   final TextEditingController _localPathController = TextEditingController();
   bool _addToPath = true;
   bool _removeLegacy = false;
+  bool _setupQweb = true;
+  bool _configureQwebPanel = true;
+  final TextEditingController _qwebHostController = TextEditingController(
+    text: '127.0.0.1',
+  );
+  final TextEditingController _qwebPortController = TextEditingController(
+    text: '9090',
+  );
+  final TextEditingController _qwebSitesRootController =
+      TextEditingController();
+  final TextEditingController _qwebAdminUserController = TextEditingController(
+    text: 'admin',
+  );
+  bool _installQudsControl = false;
+  bool _createControlShortcut = true;
   bool _installEditors = true;
   bool _showAllEditors = false;
   final Set<String> _selectedEditors = {};
@@ -141,6 +156,10 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
   void dispose() {
     _versionController.dispose();
     _localPathController.dispose();
+    _qwebHostController.dispose();
+    _qwebPortController.dispose();
+    _qwebSitesRootController.dispose();
+    _qwebAdminUserController.dispose();
     _logScrollController.dispose();
     super.dispose();
   }
@@ -158,6 +177,13 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
           _localPathController.text.isEmpty) {
         _localPathController.text = report.detectedLocalRepo!;
       }
+      if (_qwebSitesRootController.text.isEmpty) {
+        _qwebSitesRootController.text = SystemAnalyzer.defaultQwebSitesRoot(
+          report.homeDir,
+          report.os,
+        );
+      }
+      _installQudsControl = report.flutterCheck.status == CheckStatus.ready;
       if (_selectedEditors.isEmpty) {
         for (final editor in report.detectedEditors) {
           _selectedEditors.add(editor.id);
@@ -203,6 +229,18 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
     installEditorSupport: _installEditors,
     selectedEditorIds: Set<String>.from(_selectedEditors),
     runVerification: _runVerification,
+    setupQweb: _setupQweb,
+    configureQwebPanel: _setupQweb && _configureQwebPanel,
+    qwebPanelHost: _qwebHostController.text.trim().isEmpty
+        ? '127.0.0.1'
+        : _qwebHostController.text.trim(),
+    qwebPanelPort: int.tryParse(_qwebPortController.text.trim()) ?? 9090,
+    qwebSitesRoot: _qwebSitesRootController.text.trim(),
+    qwebAdminUser: _qwebAdminUserController.text.trim().isEmpty
+        ? 'admin'
+        : _qwebAdminUserController.text.trim(),
+    installQudsControl: _installQudsControl,
+    createDesktopShortcut: _createControlShortcut,
   );
 
   Future<void> _startInstallation() async {
@@ -719,6 +757,10 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                 _buildCheckRow(report.dartCheck),
                 const Divider(),
                 _buildQudsRow(report),
+                const Divider(),
+                _buildCheckRow(report.qwebCheck),
+                const Divider(),
+                _buildCheckRow(report.qudsControlCheck),
                 const Divider(),
                 _buildCheckRow(report.gitCheck),
                 const Divider(),
@@ -1375,6 +1417,233 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
               ],
             ),
           ),
+
+          const SizedBox(height: 20),
+          _sectionLabel(
+            t('محرك الويب Quds Web (qweb)', 'Quds Web Server & Panel (qweb)'),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: Column(
+              children: [
+                SwitchListTile(
+                  key: const Key('toggle-setup-qweb'),
+                  value: _setupQweb,
+                  onChanged: (v) => setState(() => _setupQweb = v),
+                  title: Text(
+                    t(
+                      'تثبيت وإعداد محرك الويب qweb',
+                      'Install & verify Quds Web CLI (qweb)',
+                    ),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    t(
+                      'تفعيل الأمر qweb للخوادم السريعة، قوالب .qhtml، وإدارة السيرفرات.',
+                      'Enable the `qweb` command for Quds Web sites, REST APIs, and control plane.',
+                    ),
+                    style: TextStyle(fontSize: 12, color: _textSecondary),
+                  ),
+                ),
+                if (_setupQweb) ...[
+                  const Divider(),
+                  SwitchListTile(
+                    key: const Key('toggle-qweb-panel'),
+                    value: _configureQwebPanel,
+                    onChanged: (v) => setState(() => _configureQwebPanel = v),
+                    title: Text(
+                      t(
+                        'تهيئة لوحة التحكم qweb panel ومجلد المواقع',
+                        'Configure qweb panel, sites root & start scripts',
+                      ),
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      t(
+                        'ينشئ ملف الإعدادات qweb.conf.json وسكربت تشغيل اللوحة وخدمة systemd على لينكس.',
+                        'Creates qweb.conf.json, sites directory, start-panel script, and Linux user service.',
+                      ),
+                      style: TextStyle(fontSize: 12, color: _textSecondary),
+                    ),
+                  ),
+                  if (_configureQwebPanel) ...[
+                    const Divider(),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                flex: 2,
+                                child: TextField(
+                                  key: const Key('qweb-host-input'),
+                                  controller: _qwebHostController,
+                                  textDirection: TextDirection.ltr,
+                                  style: const TextStyle(
+                                    fontFamily: QudsPalette.fontMono,
+                                    fontSize: 12.5,
+                                  ),
+                                  decoration: InputDecoration(
+                                    labelText: t(
+                                      'عنوان الاستماع Host',
+                                      'Bind Host',
+                                    ),
+                                    hintText: '127.0.0.1',
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextField(
+                                  key: const Key('qweb-port-input'),
+                                  controller: _qwebPortController,
+                                  textDirection: TextDirection.ltr,
+                                  keyboardType: TextInputType.number,
+                                  style: const TextStyle(
+                                    fontFamily: QudsPalette.fontMono,
+                                    fontSize: 12.5,
+                                  ),
+                                  decoration: InputDecoration(
+                                    labelText: t('المنفذ Port', 'Port'),
+                                    hintText: '9090',
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextField(
+                                  key: const Key('qweb-admin-input'),
+                                  controller: _qwebAdminUserController,
+                                  textDirection: TextDirection.ltr,
+                                  style: const TextStyle(
+                                    fontFamily: QudsPalette.fontMono,
+                                    fontSize: 12.5,
+                                  ),
+                                  decoration: InputDecoration(
+                                    labelText: t('اسم المدير', 'Admin User'),
+                                    hintText: 'admin',
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            key: const Key('qweb-sites-root-input'),
+                            controller: _qwebSitesRootController,
+                            textDirection: TextDirection.ltr,
+                            style: const TextStyle(
+                              fontFamily: QudsPalette.fontMono,
+                              fontSize: 12.5,
+                            ),
+                            decoration: InputDecoration(
+                              labelText: t(
+                                'مجلد مواقع قدس المسموح (Sites Root)',
+                                'Allowed Sites Root Directory',
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              isDense: true,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 20),
+          _sectionLabel(
+            t('تطبيق التحكم Quds Control', 'Quds Control Desktop App'),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: Column(
+              children: [
+                SwitchListTile(
+                  key: const Key('toggle-install-quds-control'),
+                  value: _installQudsControl,
+                  onChanged: (v) => setState(() => _installQudsControl = v),
+                  title: Text(
+                    t(
+                      'تثبيت تطبيق Quds Control على هذا الجهاز',
+                      'Install Quds Control desktop app on this device',
+                    ),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    report.flutterCheck.status == CheckStatus.ready
+                        ? t(
+                            'تطبيق إدارة خوادم qweb panel البعيدة (QR / Ed25519 وبث حي SSE) مع اختصار النظام.',
+                            'Remote control plane client for qweb panel servers (QR / Ed25519 & live SSE).',
+                          )
+                        : t(
+                            'يتطلب Flutter SDK للبناء من المصدر (أو حزمة جاهزة بجانب المثبّت).',
+                            'Requires Flutter SDK to build from source (or a prebuilt bundle beside the installer).',
+                          ),
+                    style: TextStyle(fontSize: 12, color: _textSecondary),
+                  ),
+                ),
+                if (_installQudsControl) ...[
+                  const Divider(),
+                  SwitchListTile(
+                    key: const Key('toggle-quds-control-shortcut'),
+                    value: _createControlShortcut,
+                    onChanged: (v) =>
+                        setState(() => _createControlShortcut = v),
+                    title: Text(
+                      t(
+                        'إنشاء اختصار في قائمة التطبيقات / سطح المكتب',
+                        'Create Application Menu / Start Menu shortcut',
+                      ),
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      SystemAnalyzer.defaultQudsControlInstallDir(
+                        report.homeDir,
+                        report.os,
+                      ),
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontFamily: QudsPalette.fontMono,
+                        fontSize: 11.5,
+                        color: _textMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -1649,6 +1918,10 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
   // Step 4: Serene Completion & Quick Start
   // ---------------------------------------------------------------------------
   Widget _buildStepComplete() {
+    final controlExe = widget.engine.lastInstalledQudsControlPath;
+    final portText = _qwebPortController.text.trim().isEmpty
+        ? '9090'
+        : _qwebPortController.text.trim();
     final quickCommands = [
       (
         cmd: 'quds create hello_quds',
@@ -1660,15 +1933,24 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
         descAr: 'إنشاء تطبيق Flutter كامل بلغة قدس',
         descEn: 'Create a Flutter app written in Quds',
       ),
+      if (_setupQweb) ...[
+        (
+          cmd:
+              widget.engine.lastQwebStartScriptPath ??
+              'qweb panel --port $portText',
+          descAr: 'تشغيل لوحة تحكم خوادم الويب qweb panel بالإعدادات الجاهزة',
+          descEn: 'Launch the configured Quds Web Control Panel (`qweb panel`)',
+        ),
+        (
+          cmd: 'qweb serve --port 8080',
+          descAr: 'تشغيل خادم ويب Quds Web فوري لمشروعك الحالي',
+          descEn: 'Start a live Quds Web server for the current directory',
+        ),
+      ],
       (
         cmd: 'quds doctor',
-        descAr: 'فحص صحة البيئة والمحررات',
-        descEn: 'Verify CLI and editor health',
-      ),
-      (
-        cmd: 'quds help',
-        descAr: 'عرض جميع أوامر Quds CLI',
-        descEn: 'List all Quds CLI commands',
+        descAr: 'فحص صحة البيئة وqweb والمحررات',
+        descEn: 'Verify CLI, qweb, and editor health',
       ),
     ];
 
@@ -1739,6 +2021,19 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                     runSpacing: 8,
                     alignment: WrapAlignment.center,
                     children: [
+                      if (controlExe != null)
+                        FilledButton.icon(
+                          key: const Key('launch-quds-control-btn'),
+                          onPressed: () =>
+                              widget.analyzer.launchApp(controlExe),
+                          icon: const Icon(
+                            Icons.rocket_launch_rounded,
+                            size: 15,
+                          ),
+                          label: Text(
+                            t('تشغيل Quds Control', 'Launch Quds Control'),
+                          ),
+                        ),
                       OutlinedButton.icon(
                         onPressed: () => widget.analyzer.openUrl(
                           'https://pub.dev/packages/quds',

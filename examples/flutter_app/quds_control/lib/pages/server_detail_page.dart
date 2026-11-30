@@ -12,7 +12,6 @@ import 'package:flutter/services.dart';
 import 'package:quds/web_server.dart';
 
 import '../models/panel_node.dart';
-import '../services/local_embedded_node.dart';
 import '../services/panel_api_client.dart';
 import '../theme/quds_theme.dart';
 
@@ -24,8 +23,6 @@ class ServerDetailPage extends StatefulWidget {
     required this.apiClient,
     required this.isArabic,
     required this.onChanged,
-    this.localNode,
-    this.isLocal = false,
   });
 
   final QudsControlNode node;
@@ -33,8 +30,6 @@ class ServerDetailPage extends StatefulWidget {
   final QudsPanelApiClient apiClient;
   final bool isArabic;
   final Future<void> Function() onChanged;
-  final LocalEmbeddedQudsNode? localNode;
-  final bool isLocal;
 
   @override
   State<ServerDetailPage> createState() => _ServerDetailPageState();
@@ -505,32 +500,12 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
                     );
                   },
                 ),
-                if (widget.isLocal && widget.localNode != null)
-                  _controlButton(
-                    icon: Icons.bolt_rounded,
-                    label: t('إرسال 10 طلبات', 'Send 10 Reqs'),
-                    color: QudsColors.amber,
-                    enabled: _server.running,
-                    onTap: () => _runAction(() async {
-                      final path = _server.mode == 'apiOnly' ? '/status' : '/';
-                      final r = await widget.localNode!.sendRealHttpBurst(
-                        _server.port,
-                        path: path,
-                        count: 10,
-                      );
-                      _snack(t(
-                        'نجح ${r.succeeded}/10 (${r.avgMs.toStringAsFixed(1)} ms/طلب)',
-                        '${r.succeeded}/10 OK (${r.avgMs.toStringAsFixed(1)} ms)',
-                      ));
-                    }, t('تم تحديث القياسات', 'Metrics updated')),
-                  )
-                else
-                  _controlButton(
-                    icon: Icons.refresh_rounded,
-                    label: t('تحديث القياسات', 'Refresh'),
-                    color: QudsColors.textSecondary,
-                    onTap: _refreshServer,
-                  ),
+                _controlButton(
+                  icon: Icons.refresh_rounded,
+                  label: t('تحديث القياسات', 'Refresh'),
+                  color: QudsColors.textSecondary,
+                  onTap: _refreshServer,
+                ),
               ],
             ),
             const SizedBox(height: 18),

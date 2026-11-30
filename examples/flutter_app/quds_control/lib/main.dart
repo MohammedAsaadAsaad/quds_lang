@@ -1,5 +1,5 @@
-/// Quds Control v3.0 — Clean Master-Detail Multi-Node Control Plane for
-/// `quds web panel` (`qweb panel`) and Real On-Device Quds Web Servers.
+/// Quds Control v3.1 — Clean Master-Detail Multi-Node Control Plane for
+/// `quds web panel` (`qweb panel`) Remote Servers.
 library;
 
 import 'dart:async';
@@ -10,7 +10,6 @@ import 'package:quds/web_server.dart';
 
 import 'models/panel_node.dart';
 import 'pages/server_detail_page.dart';
-import 'services/local_embedded_node.dart';
 import 'services/node_vault.dart';
 import 'services/panel_api_client.dart';
 import 'theme/quds_theme.dart';
@@ -31,14 +30,11 @@ class QudsControlApp extends StatefulWidget {
     super.key,
     QudsNodeVault? vault,
     QudsPanelApiClient? apiClient,
-    LocalEmbeddedQudsNode? localNode,
   })  : vault = vault ?? QudsNodeVault(),
-        apiClient = apiClient ?? QudsPanelApiClient(),
-        localNode = localNode ?? LocalEmbeddedQudsNode();
+        apiClient = apiClient ?? QudsPanelApiClient();
 
   final QudsNodeVault vault;
   final QudsPanelApiClient apiClient;
-  final LocalEmbeddedQudsNode localNode;
 
   @override
   State<QudsControlApp> createState() => _QudsControlAppState();
@@ -60,7 +56,6 @@ class _QudsControlAppState extends State<QudsControlApp> {
       home: QudsControlHome(
         vault: widget.vault,
         apiClient: widget.apiClient,
-        localNode: widget.localNode,
         isArabic: _isArabic,
         onToggleLang: () => setState(() => _isArabic = !_isArabic),
       ),
@@ -73,14 +68,12 @@ class QudsControlHome extends StatefulWidget {
     super.key,
     required this.vault,
     required this.apiClient,
-    required this.localNode,
     required this.isArabic,
     required this.onToggleLang,
   });
 
   final QudsNodeVault vault;
   final QudsPanelApiClient apiClient;
-  final LocalEmbeddedQudsNode localNode;
   final bool isArabic;
   final VoidCallback onToggleLang;
 
@@ -96,11 +89,8 @@ class _QudsControlHomeState extends State<QudsControlHome> {
   int _tabIndex = 0; // 0: Home, 1: Servers, 2: Security
   int _chartMetric = 0; // 0: RAM MB, 1: Req/s
   bool _loading = true;
-  bool _startingLocalNode = false;
-  bool _sendingTraffic = false;
   bool _sseConnected = false;
   String? _errorBanner;
-  String? _localNodeId;
 
   QudsNodeOverview _overview = const QudsNodeOverview();
   List<QudsManagedServer> _servers = const [];
@@ -113,9 +103,6 @@ class _QudsControlHomeState extends State<QudsControlHome> {
 
   String t(String ar, String en) => widget.isArabic ? ar : en;
 
-  bool get _isSelectedLocal =>
-      widget.localNode.isRunning && _selectedNode?.id == _localNodeId;
-
   @override
   void initState() {
     super.initState();
@@ -125,7 +112,6 @@ class _QudsControlHomeState extends State<QudsControlHome> {
   @override
   void dispose() {
     _telemetrySub?.cancel();
-    unawaited(widget.localNode.stop());
     super.dispose();
   }
 
@@ -148,65 +134,6 @@ class _QudsControlHomeState extends State<QudsControlHome> {
       final ok = await widget.apiClient.checkHealth(node);
       if (!mounted) return;
       setState(() => _nodeHealth[node.id] = ok);
-    }
-  }
-
-  Future<void> _startRealLocalNode() async {
-    if (_startingLocalNode) return;
-    setState(() {
-      _startingLocalNode = true;
-      _errorBanner = null;
-    });
-    try {
-      final paired = await widget.localNode.startAndPair(widget.apiClient);
-      if (!mounted) return;
-      final filtered = _nodes.where((n) => n.id != _localNodeId).toList();
-      setState(() {
-        _localNodeId = paired.id;
-        _nodes = [paired, ...filtered];
-        _startingLocalNode = false;
-      });
-      await _selectNode(paired);
-      _snack(t(
-        'تم تشغيل السيرفر المحلي الحقيقي (${paired.baseUrl})',
-        'Real on-device node live at ${paired.baseUrl}',
-      ));
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _startingLocalNode = false;
-        _errorBanner = e.toString();
-      });
-      _snack(e.toString(), isError: true);
-    }
-  }
-
-  Future<void> _sendRealTrafficBurst() async {
-    if (_sendingTraffic || !widget.localNode.isRunning) return;
-    final live = _servers.where((s) => s.running).toList();
-    if (live.isEmpty) {
-      _snack(t('لا يوجد سيرفر نشط حالياً', 'No running server'), isError: true);
-      return;
-    }
-    setState(() => _sendingTraffic = true);
-    try {
-      var totalOk = 0;
-      var totalAvg = 0.0;
-      for (final s in live) {
-        final path = s.mode == 'apiOnly' ? '/status' : '/';
-        final r = await widget.localNode
-            .sendRealHttpBurst(s.port, path: path, count: 10);
-        totalOk += r.succeeded;
-        totalAvg += r.avgMs;
-      }
-      final avgMs = totalAvg / live.length;
-      await _refreshNodeData();
-      _snack(t(
-        'أُرسل $totalOk طلب HTTP حقيقي (${avgMs.toStringAsFixed(1)} ms/طلب)',
-        'Sent $totalOk real HTTP requests (${avgMs.toStringAsFixed(1)} ms/req)',
-      ));
-    } finally {
-      if (mounted) setState(() => _sendingTraffic = false);
     }
   }
 
@@ -322,8 +249,6 @@ class _QudsControlHomeState extends State<QudsControlHome> {
           apiClient: widget.apiClient,
           isArabic: widget.isArabic,
           onChanged: _refreshNodeData,
-          localNode: _isSelectedLocal ? widget.localNode : null,
-          isLocal: _isSelectedLocal,
         ),
       ),
     );
@@ -375,33 +300,14 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                   ],
                 ),
               const SizedBox(height: 14),
-              Row(
-                children: [
-                  if (!widget.localNode.isRunning) ...[
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          _startRealLocalNode();
-                        },
-                        icon: const Icon(Icons.play_circle_filled_rounded,
-                            size: 18),
-                        label: Text(t('سيرفر محلي', 'Local Node')),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        _openPairDialog();
-                      },
-                      icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                      label: Text(t('ربط سيرفر بعيد', 'Pair Remote')),
-                    ),
-                  ),
-                ],
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  _openPairDialog();
+                },
+                icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                label: Text(t('ربط سيرفر بعيد (QR / Ed25519)',
+                    'Pair Remote Node (QR / Ed25519)')),
               ),
             ],
           ),
@@ -542,9 +448,7 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                               : pinCtrl.text.trim(),
                         );
                         final updated = [..._nodes, node];
-                        await widget.vault.saveNodes(
-                          updated.where((n) => n.id != _localNodeId).toList(),
-                        );
+                        await widget.vault.saveNodes(updated);
                         if (!ctx.mounted) return;
                         Navigator.of(ctx).pop();
                         setState(() => _nodes = updated);
@@ -1138,8 +1042,8 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                       const SizedBox(height: 8),
                       Text(
                         t(
-                          'إدارة آمنة ومباشرة لسيرفرات قدس على جهازك أو على خوادمك البعيدة بتوقيع Ed25519 وبث حي SSE.',
-                          'Manage Quds Web servers on this device or remote VPS nodes with zero-password Ed25519 & live SSE.',
+                          'إدارة آمنة ومباشرة لخوادم قدس (qweb panel) عبر التوقيع الرقمي Ed25519 بدون كلمة مرور وبث القياسات والسجلات الحي SSE.',
+                          'Manage remote Quds Web (`qweb panel`) servers securely with zero-password Ed25519 signing and live SSE telemetry.',
                         ),
                         textAlign: TextAlign.center,
                         style: const TextStyle(
@@ -1150,32 +1054,42 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                       ),
                       const SizedBox(height: 28),
                       FilledButton.icon(
-                        onPressed:
-                            _startingLocalNode ? null : _startRealLocalNode,
-                        icon: _startingLocalNode
-                            ? const SizedBox(
-                                width: 17,
-                                height: 17,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Color(0xFF04130D),
-                                ),
-                              )
-                            : const Icon(Icons.play_circle_filled_rounded),
-                        label: Text(
-                          _startingLocalNode
-                              ? t('جاري تشغيل السيرفر المحلي الحقيقي...',
-                                  'Starting real on-device node...')
-                              : t('تشغيل سيرفر قدس محلي حقيقي الآن',
-                                  'Start Real On-Device Quds Node'),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      OutlinedButton.icon(
                         onPressed: _openPairDialog,
                         icon: const Icon(Icons.qr_code_2_rounded),
                         label: Text(t('ربط سيرفر بعيد (QR / Ed25519)',
                             'Pair Remote Node (QR / Ed25519)')),
+                      ),
+                      const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: QudsColors.surface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: QudsColors.border),
+                        ),
+                        child: Column(
+                          children: [
+                            Text(
+                              t('لتشغيل لوحة التحكم على خادمك:',
+                                  'Start the control plane on your server:'),
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: QudsColors.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            SelectableText(
+                              'qweb panel --port 9090',
+                              textDirection: TextDirection.ltr,
+                              style: qudsMonoStyle(
+                                size: 12.5,
+                                color: QudsColors.emeraldSoft,
+                                weight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -1236,20 +1150,6 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                     ],
                   ),
                 ),
-                if (_isSelectedLocal)
-                  TextButton.icon(
-                    style: TextButton.styleFrom(
-                      backgroundColor:
-                          QudsColors.emerald.withValues(alpha: 0.14),
-                      foregroundColor: QudsColors.emeraldSoft,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                    ),
-                    onPressed: _sendingTraffic ? null : _sendRealTrafficBurst,
-                    icon: const Icon(Icons.bolt_rounded, size: 17),
-                    label:
-                        Text(_sendingTraffic ? '...' : t('اختبار حي', 'Test')),
-                  ),
               ],
             ),
           ),
@@ -1585,33 +1485,6 @@ class _QudsControlHomeState extends State<QudsControlHome> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         children: [
-          if (_isSelectedLocal) ...[
-            QudsSectionHeader(
-                title: t('لوحة الويب على هذا الجهاز (Chrome)',
-                    'On-Device Web Dashboard')),
-            QudsListGroup(
-              children: [
-                _actionListRow(
-                  icon: Icons.public_rounded,
-                  iconColor: QudsColors.sky,
-                  title: '${widget.localNode.panelUri}',
-                  subtitle:
-                      '${widget.localNode.adminUsername}  /  ${widget.localNode.webAdminPassword ?? ''}',
-                  monoTitle: true,
-                  trailing: const Icon(Icons.copy_rounded,
-                      size: 18, color: QudsColors.textSecondary),
-                  onTap: () {
-                    Clipboard.setData(
-                      ClipboardData(text: '${widget.localNode.panelUri}'),
-                    );
-                    _snack(t('تم نسخ الرابط — الصقه في Chrome',
-                        'URL copied — open in Chrome'));
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-          ],
           QudsSectionHeader(
               title: t('هوية التوقيع الرقمي (Ed25519)', 'Ed25519 Identity')),
           QudsListGroup(
@@ -1786,9 +1659,7 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                 titleColor: QudsColors.coral,
                 onTap: () async {
                   final next = _nodes.where((n) => n.id != node.id).toList();
-                  await widget.vault.saveNodes(
-                    next.where((n) => n.id != _localNodeId).toList(),
-                  );
+                  await widget.vault.saveNodes(next);
                   setState(() {
                     _nodes = next;
                     _selectedNode = next.isNotEmpty ? next.first : null;

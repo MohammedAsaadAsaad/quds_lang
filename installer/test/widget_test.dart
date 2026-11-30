@@ -225,6 +225,7 @@ void main() {
           'legacy',
           'activate',
           'path',
+          'qweb_setup',
           'editors',
           'verify',
         ]);
@@ -253,11 +254,161 @@ void main() {
           isTrue,
         );
         expect(runner.invoked.any((c) => c.contains('powershell')), isTrue);
+        expect(runner.invoked.any((c) => c.contains('qweb --version')), isTrue);
         expect(runner.invoked.any((c) => c.contains('quds install')), isTrue);
         expect(runner.invoked.any((c) => c.contains('quds doctor')), isTrue);
         expect(logs, isNotEmpty);
       },
     );
+
+    test('configures qweb panel files and installs Quds Control bundle with Linux desktop shortcut', () async {
+      final tempRoot = Directory.systemTemp.createTempSync('quds_inst_e2e_');
+      addTearDown(() {
+        if (tempRoot.existsSync()) tempRoot.deleteSync(recursive: true);
+      });
+      final fakeHome = Directory('${tempRoot.path}/home')..createSync();
+      final fakePubBin = Directory('${fakeHome.path}/.pub-cache/bin')
+        ..createSync(recursive: true);
+      final fakeRepo = Directory('${tempRoot.path}/repo')..createSync();
+      final prebuiltBundle = Directory(
+        '${fakeRepo.path}/examples/flutter_app/quds_control/build/linux/x64/release/bundle',
+      )..createSync(recursive: true);
+      File('${prebuiltBundle.path}/quds_control')
+          .writeAsStringSync('#!/bin/sh\necho Quds Control\n');
+      final iconDir = Directory(
+        '${fakeRepo.path}/examples/flutter_app/quds_control/assets/icon',
+      )..createSync(recursive: true);
+      File('${iconDir.path}/app_icon.png')
+          .writeAsBytesSync([0x89, 0x50, 0x4E, 0x47]);
+
+      final runner = _FakeCommandRunner();
+      final engine = InstallerEngine(
+        runner: runner,
+        osOverride: DesktopOs.linux,
+      );
+      final report = SystemReport(
+        os: DesktopOs.linux,
+        osLabel: 'Linux',
+        homeDir: fakeHome.path,
+        pubCacheBin: fakePubBin.path,
+        pubCacheBinOnPath: true,
+        dartCheck: const SystemCheckItem(
+          id: 'dart',
+          nameAr: 'Dart',
+          nameEn: 'Dart',
+          status: CheckStatus.ready,
+          version: '3.8.0',
+          path: '/usr/bin/dart',
+          detailAr: 'ok',
+          detailEn: 'ok',
+          requiredForQuds: true,
+        ),
+        gitCheck: const SystemCheckItem(
+          id: 'git',
+          nameAr: 'Git',
+          nameEn: 'Git',
+          status: CheckStatus.ready,
+          version: '2.47.0',
+          path: '/usr/bin/git',
+          detailAr: 'ok',
+          detailEn: 'ok',
+        ),
+        flutterCheck: const SystemCheckItem(
+          id: 'flutter',
+          nameAr: 'Flutter',
+          nameEn: 'Flutter',
+          status: CheckStatus.ready,
+          version: '3.35.0',
+          path: '/opt/flutter/bin/flutter',
+          detailAr: 'ok',
+          detailEn: 'ok',
+        ),
+        qudsCheck: const SystemCheckItem(
+          id: 'quds',
+          nameAr: 'Quds',
+          nameEn: 'Quds',
+          status: CheckStatus.missing,
+          detailAr: 'missing',
+          detailEn: 'missing',
+        ),
+        legacyQudsLangActive: false,
+        editors: const [],
+        detectedLocalRepo: fakeRepo.path,
+        scannedAt: DateTime(2026, 11, 29),
+      );
+
+      final customSites = '${fakeHome.path}/my_quds_sites';
+      final plan = InstallPlan(
+        source: InstallSource.localPath,
+        qudsVersion: defaultQudsVersion,
+        localRepoPath: fakeRepo.path,
+        addToPath: false,
+        removeLegacyQudsLang: false,
+        installEditorSupport: false,
+        selectedEditorIds: const {},
+        runVerification: true,
+        setupQweb: true,
+        configureQwebPanel: true,
+        qwebPanelHost: '127.0.0.1',
+        qwebPanelPort: 9191,
+        qwebSitesRoot: customSites,
+        qwebAdminUser: 'qudsadmin',
+        installQudsControl: true,
+        createDesktopShortcut: true,
+      );
+
+      List<InstallStepProgress> latestSteps = [];
+      final ok = await engine.execute(
+        report: report,
+        plan: plan,
+        onStepsChanged: (s) => latestSteps = s,
+        onLog: (_) {},
+      );
+
+      expect(ok, isTrue);
+      expect(
+        latestSteps.firstWhere((s) => s.id == 'qweb_setup').state,
+        StepRunState.done,
+      );
+      expect(
+        latestSteps.firstWhere((s) => s.id == 'quds_control').state,
+        StepRunState.done,
+      );
+
+      // Verify qweb configuration files written on disk
+      final confFile = File('${fakeHome.path}/.quds/web/qweb.conf.json');
+      expect(confFile.existsSync(), isTrue);
+      final confText = confFile.readAsStringSync();
+      expect(confText, contains('"port": 9191'));
+      expect(confText, contains('"adminUser": "qudsadmin"'));
+      expect(confText, contains(customSites));
+      expect(Directory(customSites).existsSync(), isTrue);
+      expect(
+        File('${fakeHome.path}/.quds/web/start-panel.sh').existsSync(),
+        isTrue,
+      );
+      expect(
+        File('${fakeHome.path}/.config/systemd/user/qweb-panel.service')
+            .existsSync(),
+        isTrue,
+      );
+
+      // Verify Quds Control installed + symlink + .desktop launcher
+      final installedBin = File(
+        '${fakeHome.path}/.local/share/quds-control/quds_control',
+      );
+      expect(installedBin.existsSync(), isTrue);
+      expect(engine.lastInstalledQudsControlPath, installedBin.path);
+      expect(
+        Link('${fakeHome.path}/.local/bin/quds-control').existsSync(),
+        isTrue,
+      );
+      final desktopFile = File(
+        '${fakeHome.path}/.local/share/applications/quds-control.desktop',
+      );
+      expect(desktopFile.existsSync(), isTrue);
+      expect(desktopFile.readAsStringSync(), contains('Name=Quds Control'));
+    });
 
     test(
       'stops and marks activate step failed when activation exits non-zero',
@@ -340,7 +491,7 @@ void main() {
     );
 
     testWidgets(
-      'walks through all 4 steps from Scan -> Options -> Install -> Complete',
+      'walks through all 4 steps including qweb configuration & Quds Control option',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 820);
         tester.view.devicePixelRatio = 1.0;
@@ -364,10 +515,20 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Step 1 shows qweb & Quds Control checks
+        expect(find.text('محرك الويب Quds Web (qweb)'), findsOneWidget);
+        expect(find.text('تطبيق سطح المكتب Quds Control'), findsOneWidget);
+
         // Step 1 -> Step 2
         await tester.tap(find.byKey(const Key('next-to-options-btn')));
         await tester.pumpAndSettle();
         expect(find.text('مصدر التثبيت'), findsOneWidget);
+        expect(find.byKey(const Key('toggle-setup-qweb')), findsOneWidget);
+        expect(find.byKey(const Key('toggle-qweb-panel')), findsOneWidget);
+        expect(
+          find.byKey(const Key('toggle-install-quds-control')),
+          findsOneWidget,
+        );
 
         // Step 2 -> Step 3 -> Step 4 (simulated runner completes immediately)
         await tester.tap(find.byKey(const Key('start-install-btn')));
@@ -376,6 +537,7 @@ void main() {
         expect(find.text('تم تثبيت لغة قدس بنجاح!'), findsOneWidget);
         expect(find.text('quds create hello_quds'), findsOneWidget);
         expect(find.text('quds create --f my_app'), findsOneWidget);
+        expect(find.text('qweb serve --port 8080'), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('finish-close-btn')));
         await tester.pumpAndSettle();

@@ -11,15 +11,19 @@ extension_dir="$repo_dir/editors/vscode"
 min_dart="3.13.0"
 skip_dart=0
 skip_cli=0
+skip_qweb=0
 skip_editor=0
+install_control=0
 
 for arg in "$@"; do
   case "$arg" in
     --skip-dart) skip_dart=1 ;;
     --skip-cli) skip_cli=1 ;;
+    --skip-qweb) skip_qweb=1 ;;
     --skip-editor) skip_editor=1 ;;
+    --with-control) install_control=1 ;;
     *)
-      echo "Usage: bash install.sh [--skip-dart] [--skip-cli] [--skip-editor]" >&2
+      echo "Usage: bash install.sh [--skip-dart] [--skip-cli] [--skip-qweb] [--skip-editor] [--with-control]" >&2
       exit 64
       ;;
   esac
@@ -196,6 +200,96 @@ PY
   say "معرّف الإضافة: $id"
 }
 
+setup_qweb() {
+  say "تثبيت وإعداد محرك الويب qweb ولوحة التحكم qweb panel."
+  local web_root="$HOME/.quds/web"
+  local panel_dir="$web_root/panel"
+  local sites_root="${QUDS_SITES_ROOT:-$HOME/quds_sites}"
+  local panel_host="${QUDS_PANEL_HOST:-127.0.0.1}"
+  local panel_port="${QUDS_PANEL_PORT:-9090}"
+  local admin_user="${QUDS_PANEL_ADMIN:-admin}"
+
+  mkdir -p "$panel_dir" "$sites_root"
+  cat >"$web_root/qweb.conf.json" <<JSON
+{
+  "version": 1,
+  "configuredBy": "install.sh",
+  "panel": {
+    "host": "$panel_host",
+    "port": $panel_port,
+    "dataDir": "$panel_dir",
+    "sitesRoot": "$sites_root",
+    "adminUser": "$admin_user"
+  }
+}
+JSON
+  cat >"$web_root/start-panel.sh" <<SH
+#!/usr/bin/env sh
+set -eu
+exec qweb panel --host "$panel_host" --port $panel_port --data-dir "$panel_dir" --sites-root "$sites_root" --admin-user "$admin_user" "\$@"
+SH
+  chmod +x "$web_root/start-panel.sh"
+
+  mkdir -p "$HOME/.config/systemd/user"
+  cat >"$HOME/.config/systemd/user/qweb-panel.service" <<UNIT
+[Unit]
+Description=Quds Web Control Panel (qweb panel)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=$web_root/start-panel.sh
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+UNIT
+
+  if command -v qweb >/dev/null 2>&1; then
+    qweb --version
+  fi
+  say "تم إعداد qweb panel: $web_root/qweb.conf.json (مجلد المواقع: $sites_root)"
+}
+
+install_quds_control() {
+  local control_dir="$repo_dir/examples/flutter_app/quds_control"
+  if [[ ! -d "$control_dir" ]]; then
+    say "مجلد Quds Control غير موجود في $control_dir"
+    return 1
+  fi
+  if ! command -v flutter >/dev/null 2>&1; then
+    say "تثبيت تطبيق سطح المكتب Quds Control يتطلب Flutter SDK."
+    return 1
+  fi
+  say "بناء وتثبيت تطبيق سطح المكتب Quds Control..."
+  (cd "$control_dir" && flutter pub get && flutter build linux --release)
+  local install_dir="$HOME/.local/share/quds-control"
+  rm -rf "$install_dir"
+  mkdir -p "$install_dir" "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps"
+  cp -a "$control_dir/build/linux/x64/release/bundle/." "$install_dir/"
+  chmod +x "$install_dir/quds_control"
+  ln -sf "$install_dir/quds_control" "$HOME/.local/bin/quds-control"
+  local icon_path="utilities-terminal"
+  if [[ -f "$control_dir/assets/icon/app_icon.png" ]]; then
+    cp "$control_dir/assets/icon/app_icon.png" "$HOME/.local/share/icons/hicolor/256x256/apps/quds-control.png"
+    icon_path="$HOME/.local/share/icons/hicolor/256x256/apps/quds-control.png"
+  fi
+  cat >"$HOME/.local/share/applications/quds-control.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Quds Control
+GenericName=Quds Web Server Control Plane
+Comment=Manage remote Quds Web (qweb panel) servers via Ed25519 & live SSE
+Exec=$install_dir/quds_control
+Icon=$icon_path
+Terminal=false
+Categories=Development;System;Network;
+DESKTOP
+  chmod +x "$HOME/.local/share/applications/quds-control.desktop"
+  say "تم تثبيت Quds Control في $install_dir (الأمر: quds-control)"
+}
+
 if [[ "$skip_dart" -eq 0 ]]; then
   if have_dart; then
     say "Dart $(dart_version) موجود."
@@ -208,6 +302,14 @@ if [[ "$skip_cli" -eq 0 ]]; then
   install_cli
 fi
 
+if [[ "$skip_qweb" -eq 0 ]]; then
+  setup_qweb
+fi
+
+if [[ "$install_control" -eq 1 ]]; then
+  install_quds_control
+fi
+
 if [[ "$skip_editor" -eq 0 ]]; then
   install_editor
 fi
@@ -215,6 +317,12 @@ fi
 say "اكتمل التثبيت."
 if [[ "$skip_cli" -eq 0 ]]; then
   say "افتح طرفية جديدة ثم: quds build ملف.quds"
+fi
+if [[ "$skip_qweb" -eq 0 ]]; then
+  say "لتشغيل لوحة التحكم: ~/.quds/web/start-panel.sh (أو qweb panel)"
+fi
+if [[ "$install_control" -eq 1 ]]; then
+  say "لتشغيل تطبيق التحكم: quds-control أو من قائمة التطبيقات"
 fi
 if [[ "$skip_editor" -eq 0 ]]; then
   say "أعد تحميل VS Code أو Cursor وافتح ملفاً بامتداد .quds."

@@ -2,10 +2,9 @@ name: quds_control
 description: >-
   Quds Control — Hardened multi-node Flutter desktop & mobile control plane
   client for `quds web panel` (`qweb panel`) using zero-password QR/Ed25519
-  device pairing, real on-device Quds servers, live SSE telemetry/logs, RBAC,
-  and hot-swap .env editing.
+  device pairing, live SSE telemetry/logs, RBAC, and hot-swap .env editing.
 publish_to: 'none'
-version: 3.0.0+3
+version: 3.1.0+4
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

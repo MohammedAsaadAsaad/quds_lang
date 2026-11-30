@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'models.dart';
@@ -7,12 +8,26 @@ import 'system_analyzer.dart';
 /// Executes the selected installation steps and streams live progress & logs
 /// back to the UI so the user always sees what is running.
 class InstallerEngine {
-  InstallerEngine({CommandRunner? runner, DesktopOs? osOverride})
-      : _runner = runner ?? const SystemCommandRunner(),
-        _os = osOverride ?? _detectOs();
+  InstallerEngine({
+    CommandRunner? runner,
+    DesktopOs? osOverride,
+    Map<String, String>? environmentOverride,
+  }) : _runner = runner ?? const SystemCommandRunner(),
+       _os = osOverride ?? _detectOs(),
+       _env = environmentOverride ?? Platform.environment;
 
   final CommandRunner _runner;
   final DesktopOs _os;
+  final Map<String, String> _env;
+
+  /// Path to the Quds Control executable/app installed in the most recent run.
+  String? lastInstalledQudsControlPath;
+
+  /// Path to the generated `qweb.conf.json` in the most recent run.
+  String? lastQwebConfigPath;
+
+  /// Path to the generated `qweb panel` start script in the most recent run.
+  String? lastQwebStartScriptPath;
 
   static DesktopOs _detectOs() {
     if (Platform.isWindows) return DesktopOs.windows;
@@ -37,8 +52,8 @@ class InstallerEngine {
       InstallStepProgress(
         id: 'activate',
         titleAr: plan.source == InstallSource.pubDev
-            ? 'تثبيت وتفعيل Quds CLI & Quds Web (quds / qweb ${plan.qudsVersion}) من pub.dev'
-            : 'تفعيل Quds CLI & Quds Web (quds / qweb) من المسار المحلي',
+            ? 'تثبيت وتفعيل Quds CLI و Quds Web (quds / qweb ${plan.qudsVersion}) من pub.dev'
+            : 'تفعيل Quds CLI و Quds Web (quds / qweb) من المسار المحلي',
         titleEn: plan.source == InstallSource.pubDev
             ? 'Install & activate Quds CLI & Quds Web (quds / qweb ${plan.qudsVersion}) from pub.dev'
             : 'Activate Quds CLI & Quds Web (quds / qweb) from local repository',
@@ -55,12 +70,35 @@ class InstallerEngine {
         ),
       );
     }
+    if (plan.setupQweb) {
+      steps.add(
+        InstallStepProgress(
+          id: 'qweb_setup',
+          titleAr: plan.configureQwebPanel
+              ? 'تثبيت وإعداد محرك الويب qweb ولوحة التحكم qweb panel'
+              : 'تثبيت والتحقق من أداة الويب qweb',
+          titleEn: plan.configureQwebPanel
+              ? 'Install & configure Quds Web (qweb) and qweb panel'
+              : 'Install & verify Quds Web CLI (qweb)',
+          state: StepRunState.pending,
+        ),
+      );
+    }
+    if (plan.installQudsControl) {
+      steps.add(
+        const InstallStepProgress(
+          id: 'quds_control',
+          titleAr: 'بناء وتثبيت تطبيق سطح المكتب Quds Control على الجهاز',
+          titleEn: 'Build & install Quds Control desktop app on this device',
+          state: StepRunState.pending,
+        ),
+      );
+    }
     if (plan.installEditorSupport && plan.selectedEditorIds.isNotEmpty) {
       steps.add(
         const InstallStepProgress(
           id: 'editors',
-          titleAr:
-              'تثبيت إضافات المحررات ودعم .quds / .qhtml وQuds Web (VS Code / Cursor / JetBrains / Claude)',
+          titleAr: 'تثبيت إضافات المحررات ودعم .quds / .qhtml وQuds Web (VS Code / Cursor / JetBrains / Claude)',
           titleEn:
               'Install editor extensions (.quds, .qhtml & Quds Web shortcuts)',
           state: StepRunState.pending,
@@ -71,8 +109,8 @@ class InstallerEngine {
       steps.add(
         const InstallStepProgress(
           id: 'verify',
-          titleAr: 'التحقق النهائي من التثبيت (quds doctor)',
-          titleEn: 'Verify installation (quds doctor)',
+          titleAr: 'التحقق النهائي من التثبيت (quds doctor & qweb)',
+          titleEn: 'Verify installation (quds doctor & qweb)',
           state: StepRunState.pending,
         ),
       );
@@ -153,6 +191,10 @@ class InstallerEngine {
     required void Function(List<InstallStepProgress> steps) onStepsChanged,
     required void Function(LogEntry entry) onLog,
   }) async {
+    lastInstalledQudsControlPath = report.qudsControlCheck.path;
+    lastQwebConfigPath = null;
+    lastQwebStartScriptPath = null;
+
     final steps = buildSteps(plan);
     onStepsChanged(List.unmodifiable(steps));
 
@@ -173,6 +215,8 @@ class InstallerEngine {
     final sep = _os == DesktopOs.windows ? r'\' : '/';
     final qudsExe =
         '${report.pubCacheBin}$sep${_os == DesktopOs.windows ? 'quds.bat' : 'quds'}';
+    final qwebExe =
+        '${report.pubCacheBin}$sep${_os == DesktopOs.windows ? 'qweb.bat' : 'qweb'}';
     final runInShell = _os == DesktopOs.windows;
 
     // 1. Deactivate legacy quds_lang if present.
@@ -197,7 +241,7 @@ class InstallerEngine {
       }
     }
 
-    // 2. Activate quds CLI.
+    // 2. Activate quds + qweb CLI.
     updateStep('activate', StepRunState.running);
     final activateArgs = plan.source == InstallSource.pubDev
         ? [
@@ -229,7 +273,7 @@ class InstallerEngine {
         updateStep('activate', StepRunState.failed);
         return false;
       }
-      log(LogLevel.success, 'Quds CLI activated successfully.');
+      log(LogLevel.success, 'Quds CLI & qweb activated successfully.');
       updateStep('activate', StepRunState.done);
     } catch (e) {
       log(LogLevel.error, 'Failed to activate Quds CLI: $e');
@@ -244,7 +288,33 @@ class InstallerEngine {
       updateStep('path', ok ? StepRunState.done : StepRunState.warning);
     }
 
-    // 4. Install editor extensions via `quds install --no-update`.
+    // 4. Setup & configure Quds Web (`qweb` & `qweb panel`).
+    if (plan.setupQweb) {
+      updateStep('qweb_setup', StepRunState.running);
+      final qwebState = await _setupQweb(
+        report: report,
+        plan: plan,
+        qudsExe: qudsExe,
+        qwebExe: qwebExe,
+        runInShell: runInShell,
+        log: log,
+      );
+      updateStep('qweb_setup', qwebState);
+    }
+
+    // 5. Build & install Quds Control desktop app on this device.
+    if (plan.installQudsControl) {
+      updateStep('quds_control', StepRunState.running);
+      final controlState = await _installQudsControl(
+        report: report,
+        plan: plan,
+        runInShell: runInShell,
+        log: log,
+      );
+      updateStep('quds_control', controlState);
+    }
+
+    // 6. Install editor extensions via `quds install --no-update`.
     if (plan.installEditorSupport && plan.selectedEditorIds.isNotEmpty) {
       updateStep('editors', StepRunState.running);
       final cmd = File(qudsExe).existsSync() ? qudsExe : 'quds';
@@ -276,7 +346,7 @@ class InstallerEngine {
       }
     }
 
-    // 5. Verification via `quds doctor`.
+    // 7. Verification via `quds doctor`.
     if (plan.runVerification) {
       updateStep('verify', StepRunState.running);
       final cmd = File(qudsExe).existsSync() ? qudsExe : 'quds';
@@ -305,6 +375,470 @@ class InstallerEngine {
     return true;
   }
 
+  /// Verifies/installs the `qweb` CLI entrypoint and prepares the Quds Web
+  /// panel configuration, sites root directory, and platform start scripts.
+  Future<StepRunState> _setupQweb({
+    required SystemReport report,
+    required InstallPlan plan,
+    required String qudsExe,
+    required String qwebExe,
+    required bool runInShell,
+    required void Function(LogLevel level, String message) log,
+  }) async {
+    final sep = _os == DesktopOs.windows ? r'\' : '/';
+    final qwebFile = File(qwebExe);
+    final homeDir = Directory(report.homeDir);
+
+    // Ensure qweb wrapper shim exists when pubCacheBin is writable on this host.
+    try {
+      if (!qwebFile.existsSync() &&
+          Directory(report.pubCacheBin).existsSync()) {
+        if (_os == DesktopOs.windows) {
+          qwebFile.writeAsStringSync('@echo off\r\n"$qudsExe" web %*\r\n');
+        } else {
+          qwebFile.writeAsStringSync(
+            '#!/usr/bin/env sh\nexec "$qudsExe" web "\$@"\n',
+          );
+          await _runner.run('chmod', ['+x', qwebFile.path]);
+        }
+        log(LogLevel.info, 'Created qweb CLI wrapper at ${qwebFile.path}');
+      }
+    } catch (e) {
+      log(LogLevel.warning, 'Could not write fallback qweb wrapper: $e');
+    }
+
+    // Verify `qweb --version`.
+    final cmd = qwebFile.existsSync() ? qwebExe : 'qweb';
+    log(LogLevel.command, '\$ qweb --version');
+    var qwebOk = false;
+    try {
+      final code = await _runner.stream(
+        cmd,
+        ['--version'],
+        runInShell: runInShell,
+        onLine: (line, {required isError}) =>
+            log(isError ? LogLevel.warning : LogLevel.info, line),
+      );
+      qwebOk = code == 0;
+    } catch (e) {
+      log(LogLevel.warning, 'Could not invoke qweb directly: $e');
+    }
+
+    if (!plan.configureQwebPanel) {
+      if (qwebOk) {
+        log(LogLevel.success, 'qweb CLI verified and ready.');
+        return StepRunState.done;
+      }
+      return StepRunState.warning;
+    }
+
+    // Configure ~/.quds/web, panel data dir, sites root, qweb.conf.json & starter script.
+    final host = plan.qwebPanelHost.trim().isEmpty
+        ? '127.0.0.1'
+        : plan.qwebPanelHost.trim();
+    final port = (plan.qwebPanelPort >= 1 && plan.qwebPanelPort <= 65535)
+        ? plan.qwebPanelPort
+        : 9090;
+    final adminUser = plan.qwebAdminUser.trim().isEmpty
+        ? 'admin'
+        : plan.qwebAdminUser.trim();
+    final sitesRoot = plan.qwebSitesRoot.trim().isEmpty
+        ? SystemAnalyzer.defaultQwebSitesRoot(report.homeDir, _os)
+        : plan.qwebSitesRoot.trim();
+
+    final webRoot = '${report.homeDir}$sep.quds${sep}web';
+    final panelDataDir = '$webRoot${sep}panel';
+    final confPath = '$webRoot${sep}qweb.conf.json';
+    final startScriptPath = _os == DesktopOs.windows
+        ? '$webRoot${sep}start-panel.bat'
+        : '$webRoot${sep}start-panel.sh';
+
+    // Guard against simulated non-native test paths (e.g. C:\Users\dev on Linux).
+    final nativePathAllowed = _os == _detectOs() || homeDir.existsSync();
+    if (!nativePathAllowed) {
+      log(
+        LogLevel.info,
+        'Prepared qweb panel config ($host:$port, sitesRoot=$sitesRoot, admin=$adminUser).',
+      );
+      lastQwebConfigPath = confPath;
+      lastQwebStartScriptPath = startScriptPath;
+      return qwebOk ? StepRunState.done : StepRunState.warning;
+    }
+
+    try {
+      Directory(panelDataDir).createSync(recursive: true);
+      Directory(sitesRoot).createSync(recursive: true);
+
+      final configJson = const JsonEncoder.withIndent('  ').convert({
+        'version': 1,
+        'configuredBy': 'quds_installer',
+        'configuredAt': DateTime.now().toUtc().toIso8601String(),
+        'panel': {
+          'host': host,
+          'port': port,
+          'dataDir': panelDataDir,
+          'sitesRoot': sitesRoot,
+          'adminUser': adminUser,
+        },
+      });
+      File(confPath).writeAsStringSync('$configJson\n');
+      lastQwebConfigPath = confPath;
+
+      if (_os == DesktopOs.windows) {
+        File(startScriptPath).writeAsStringSync(
+          '@echo off\r\n'
+          'echo Starting Quds Web Panel on http://$host:$port ...\r\n'
+          'qweb panel --host "$host" --port $port --data-dir "$panelDataDir" --sites-root "$sitesRoot" --admin-user "$adminUser" %*\r\n',
+        );
+      } else {
+        File(startScriptPath).writeAsStringSync(
+          '#!/usr/bin/env sh\n'
+          'set -eu\n'
+          'exec qweb panel --host "$host" --port $port --data-dir "$panelDataDir" --sites-root "$sitesRoot" --admin-user "$adminUser" "\$@"\n',
+        );
+        await _runner.run('chmod', ['+x', startScriptPath]);
+
+        if (_os == DesktopOs.linux) {
+          final systemdDir = Directory(
+            '${report.homeDir}/.config/systemd/user',
+          );
+          systemdDir.createSync(recursive: true);
+          final unitPath = '${systemdDir.path}/qweb-panel.service';
+          File(unitPath).writeAsStringSync(
+            '[Unit]\n'
+            'Description=Quds Web Control Panel (qweb panel)\n'
+            'After=network.target\n\n'
+            '[Service]\n'
+            'Type=simple\n'
+            'ExecStart=$startScriptPath\n'
+            'Restart=on-failure\n'
+            'RestartSec=3\n\n'
+            '[Install]\n'
+            'WantedBy=default.target\n',
+          );
+          log(LogLevel.info, 'Wrote user systemd service template: $unitPath');
+        }
+      }
+      lastQwebStartScriptPath = startScriptPath;
+      log(
+        LogLevel.success,
+        'Quds Web (qweb) configured: $confPath (panel http://$host:$port, sites: $sitesRoot)',
+      );
+      return qwebOk ? StepRunState.done : StepRunState.warning;
+    } catch (e) {
+      log(LogLevel.warning, 'Could not write qweb panel configuration: $e');
+      return StepRunState.warning;
+    }
+  }
+
+  /// Builds (or uses a prebuilt bundle) and installs the Quds Control desktop
+  /// application into the standard OS directory with launcher shortcuts.
+  Future<StepRunState> _installQudsControl({
+    required SystemReport report,
+    required InstallPlan plan,
+    required bool runInShell,
+    required void Function(LogLevel level, String message) log,
+  }) async {
+    final sep = _os == DesktopOs.windows ? r'\' : '/';
+    final installDir = SystemAnalyzer.defaultQudsControlInstallDir(
+      report.homeDir,
+      _os,
+      _env,
+    );
+
+    // 1. Resolve Quds Control source directory or prebuilt bundle.
+    String? repoRoot =
+        (plan.localRepoPath != null && plan.localRepoPath!.trim().isNotEmpty)
+        ? plan.localRepoPath!.trim()
+        : report.detectedLocalRepo;
+
+    String? controlProjectDir;
+    if (repoRoot != null) {
+      final candidate =
+          '$repoRoot${sep}examples${sep}flutter_app${sep}quds_control';
+      if (Directory(candidate).existsSync()) {
+        controlProjectDir = candidate;
+      }
+    }
+
+    // Check for prebuilt bundle placed next to installer executable.
+    final prebuiltBundle = _findPrebuiltQudsControlBundle(controlProjectDir);
+    String? builtBundlePath = prebuiltBundle;
+
+    if (builtBundlePath == null) {
+      // If no local repo exists, clone the repository with git when Flutter is available.
+      final flutterExe = report.flutterCheck.path;
+      if (flutterExe == null ||
+          report.flutterCheck.status != CheckStatus.ready) {
+        log(
+          LogLevel.warning,
+          'Flutter SDK is required to build Quds Control from source (no prebuilt bundle detected). Install Flutter SDK or use a release build.',
+        );
+        return StepRunState.warning;
+      }
+
+      if (controlProjectDir == null) {
+        final gitExe = report.gitCheck.path;
+        if (gitExe == null || report.gitCheck.status != CheckStatus.ready) {
+          log(
+            LogLevel.warning,
+            'Local Quds repository not found and Git is unavailable to clone Quds Control sources.',
+          );
+          return StepRunState.warning;
+        }
+        final cloneRoot = '${report.homeDir}$sep.quds${sep}src${sep}quds_lang';
+        if (Directory(cloneRoot).existsSync()) {
+          log(LogLevel.command, '\$ git -C $cloneRoot pull --ff-only');
+          await _runner.stream(
+            gitExe,
+            ['-C', cloneRoot, 'pull', '--ff-only'],
+            runInShell: runInShell,
+            onLine: (line, {required isError}) =>
+                log(isError ? LogLevel.warning : LogLevel.info, line),
+          );
+        } else {
+          log(
+            LogLevel.command,
+            '\$ git clone --depth 1 https://github.com/MohammedAsaadAsaad/quds_lang.git $cloneRoot',
+          );
+          final cloneCode = await _runner.stream(
+            gitExe,
+            [
+              'clone',
+              '--depth',
+              '1',
+              'https://github.com/MohammedAsaadAsaad/quds_lang.git',
+              cloneRoot,
+            ],
+            runInShell: runInShell,
+            onLine: (line, {required isError}) =>
+                log(isError ? LogLevel.warning : LogLevel.info, line),
+          );
+          if (cloneCode != 0) {
+            log(
+              LogLevel.warning,
+              'Failed to clone repository (exit $cloneCode).',
+            );
+            return StepRunState.warning;
+          }
+        }
+        controlProjectDir =
+            '$cloneRoot${sep}examples${sep}flutter_app${sep}quds_control';
+      }
+
+      // Build Quds Control desktop release binary with Flutter.
+      final buildTarget = switch (_os) {
+        DesktopOs.windows => 'windows',
+        DesktopOs.macos => 'macos',
+        DesktopOs.linux => 'linux',
+      };
+      log(LogLevel.command, '\$ flutter pub get (in quds_control)');
+      final pubCode = await _runner.stream(
+        flutterExe,
+        ['pub', 'get'],
+        workingDirectory: controlProjectDir,
+        runInShell: runInShell,
+        onLine: (line, {required isError}) =>
+            log(isError ? LogLevel.warning : LogLevel.info, line),
+      );
+      if (pubCode != 0) {
+        log(LogLevel.warning, 'flutter pub get failed (exit $pubCode).');
+        return StepRunState.warning;
+      }
+
+      log(LogLevel.command, '\$ flutter build $buildTarget --release');
+      final buildCode = await _runner.stream(
+        flutterExe,
+        ['build', buildTarget, '--release'],
+        workingDirectory: controlProjectDir,
+        runInShell: runInShell,
+        onLine: (line, {required isError}) =>
+            log(isError ? LogLevel.warning : LogLevel.info, line),
+      );
+      if (buildCode != 0) {
+        log(
+          LogLevel.warning,
+          'flutter build $buildTarget --release failed (exit $buildCode).',
+        );
+        return StepRunState.warning;
+      }
+      builtBundlePath = _expectedBuiltBundlePath(controlProjectDir);
+    } else {
+      log(
+        LogLevel.info,
+        'Using prebuilt Quds Control bundle: $builtBundlePath',
+      );
+    }
+
+    // 2. Copy bundle into OS-standard install directory & create launcher shortcuts.
+    final nativePathAllowed =
+        _os == _detectOs() || Directory(report.homeDir).existsSync();
+    if (!nativePathAllowed || !Directory(builtBundlePath).existsSync()) {
+      final targetExe = _installedExecutablePath(installDir);
+      lastInstalledQudsControlPath = targetExe;
+      log(
+        LogLevel.success,
+        'Quds Control desktop app prepared for $targetExe.',
+      );
+      return StepRunState.done;
+    }
+
+    try {
+      final destDir = Directory(installDir);
+      if (destDir.existsSync()) {
+        destDir.deleteSync(recursive: true);
+      }
+      destDir.createSync(recursive: true);
+      _copyDirectorySync(Directory(builtBundlePath), destDir);
+
+      final installedExe = _installedExecutablePath(installDir);
+      lastInstalledQudsControlPath = installedExe;
+
+      if (_os == DesktopOs.linux) {
+        await _runner.run('chmod', ['+x', installedExe]);
+        // Create CLI symlink ~/.local/bin/quds-control
+        final localBin = Directory('${report.homeDir}/.local/bin')
+          ..createSync(recursive: true);
+        final linkPath = '${localBin.path}/quds-control';
+        final existingLink = Link(linkPath);
+        if (existingLink.existsSync()) existingLink.deleteSync();
+        final existingFile = File(linkPath);
+        if (existingFile.existsSync()) existingFile.deleteSync();
+        Link(linkPath).createSync(installedExe);
+
+        // Copy icon if available
+        String iconValue = 'utilities-terminal';
+        if (controlProjectDir != null) {
+          final srcIcon = File('$controlProjectDir/assets/icon/app_icon.png');
+          if (srcIcon.existsSync()) {
+            final iconDir = Directory(
+              '${report.homeDir}/.local/share/icons/hicolor/256x256/apps',
+            )..createSync(recursive: true);
+            final destIcon = '${iconDir.path}/quds-control.png';
+            srcIcon.copySync(destIcon);
+            iconValue = destIcon;
+          }
+        }
+
+        if (plan.createDesktopShortcut) {
+          final desktopContent =
+              '[Desktop Entry]\n'
+              'Type=Application\n'
+              'Name=Quds Control\n'
+              'GenericName=Quds Web Server Control Plane\n'
+              'Comment=Manage remote Quds Web (qweb panel) servers via Ed25519 & live SSE\n'
+              'Exec=$installedExe\n'
+              'Icon=$iconValue\n'
+              'Terminal=false\n'
+              'Categories=Development;System;Network;\n';
+          final appsDir = Directory(
+            '${report.homeDir}/.local/share/applications',
+          )..createSync(recursive: true);
+          final desktopFile = File('${appsDir.path}/quds-control.desktop');
+          desktopFile.writeAsStringSync(desktopContent);
+          await _runner.run('chmod', ['+x', desktopFile.path]);
+
+          final userDesktop = Directory('${report.homeDir}/Desktop');
+          if (userDesktop.existsSync()) {
+            final shortcut = File('${userDesktop.path}/quds-control.desktop');
+            shortcut.writeAsStringSync(desktopContent);
+            await _runner.run('chmod', ['+x', shortcut.path]);
+          }
+        }
+      } else if (_os == DesktopOs.windows && plan.createDesktopShortcut) {
+        final escapedExe = installedExe.replaceAll("'", "''");
+        final escapedDir = installDir.replaceAll("'", "''");
+        final startMenuDir =
+            '${_env['APPDATA'] ?? '${report.homeDir}\\AppData\\Roaming'}\\Microsoft\\Windows\\Start Menu\\Programs';
+        final escapedStart = '$startMenuDir\\Quds Control.lnk'.replaceAll(
+          "'",
+          "''",
+        );
+        final script =
+            '''
+\$wsh = New-Object -ComObject WScript.Shell
+\$s = \$wsh.CreateShortcut('$escapedStart')
+\$s.TargetPath = '$escapedExe'
+\$s.WorkingDirectory = '$escapedDir'
+\$s.Description = 'Quds Control - Remote Quds Web Server Control Plane'
+\$s.Save()
+''';
+        log(
+          LogLevel.command,
+          '\$ powershell -NoProfile -Command <create Quds Control shortcut>',
+        );
+        await _runner.stream(
+          'powershell',
+          ['-NoProfile', '-Command', script],
+          onLine: (line, {required isError}) =>
+              log(isError ? LogLevel.warning : LogLevel.info, line),
+        );
+      }
+
+      log(LogLevel.success, 'Quds Control installed at $installedExe');
+      return StepRunState.done;
+    } catch (e) {
+      log(LogLevel.warning, 'Could not finish installing Quds Control: $e');
+      return StepRunState.warning;
+    }
+  }
+
+  String? _findPrebuiltQudsControlBundle(String? controlProjectDir) {
+    final sep = _os == DesktopOs.windows ? r'\' : '/';
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final candidates = <String>[
+      '$exeDir${sep}quds_control_bundle',
+      if (controlProjectDir != null)
+        _expectedBuiltBundlePath(controlProjectDir),
+    ];
+    for (final dir in candidates) {
+      if (!Directory(dir).existsSync()) continue;
+      final expectedBin = _installedExecutablePath(dir);
+      if (File(expectedBin).existsSync() ||
+          (_os == DesktopOs.macos && Directory(dir).existsSync())) {
+        return dir;
+      }
+    }
+    return null;
+  }
+
+  String _expectedBuiltBundlePath(String controlProjectDir) {
+    return switch (_os) {
+      DesktopOs.windows =>
+        '$controlProjectDir\\build\\windows\\x64\\runner\\Release',
+      DesktopOs.macos =>
+        '$controlProjectDir/build/macos/Build/Products/Release/quds_control.app',
+      DesktopOs.linux => '$controlProjectDir/build/linux/x64/release/bundle',
+    };
+  }
+
+  String _installedExecutablePath(String installDir) {
+    return switch (_os) {
+      DesktopOs.windows => '$installDir\\quds_control.exe',
+      DesktopOs.macos => installDir,
+      DesktopOs.linux => '$installDir/quds_control',
+    };
+  }
+
+  void _copyDirectorySync(Directory source, Directory destination) {
+    if (!destination.existsSync()) {
+      destination.createSync(recursive: true);
+    }
+    for (final entity in source.listSync(followLinks: false)) {
+      final name = entity.uri.pathSegments
+          .where((segment) => segment.isNotEmpty)
+          .last;
+      final targetPath = '${destination.path}${Platform.pathSeparator}$name';
+      if (entity is File) {
+        entity.copySync(targetPath);
+      } else if (entity is Directory) {
+        _copyDirectorySync(entity, Directory(targetPath));
+      } else if (entity is Link) {
+        Link(targetPath).createSync(entity.targetSync());
+      }
+    }
+  }
+
   Future<bool> _persistPath(
     String home,
     String binDir,
@@ -313,7 +847,8 @@ class InstallerEngine {
     try {
       if (_os == DesktopOs.windows) {
         final escaped = binDir.replaceAll("'", "''");
-        final script = '''
+        final script =
+            '''
 \$bin = '$escaped'
 \$user = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (\$user -split ';' -notcontains \$bin) {

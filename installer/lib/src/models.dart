@@ -88,6 +88,22 @@ class SystemReport {
     required this.gitCheck,
     required this.flutterCheck,
     required this.qudsCheck,
+    this.qwebCheck = const SystemCheckItem(
+      id: 'qweb',
+      nameAr: 'محرك الويب Quds Web (qweb)',
+      nameEn: 'Quds Web CLI (qweb)',
+      status: CheckStatus.missing,
+      detailAr: 'سيُثبّت ويُعدّ مع Quds CLI تلقائياً.',
+      detailEn: 'Will be installed and configured alongside Quds CLI.',
+    ),
+    this.qudsControlCheck = const SystemCheckItem(
+      id: 'quds_control',
+      nameAr: 'تطبيق سطح المكتب Quds Control',
+      nameEn: 'Quds Control Desktop App',
+      status: CheckStatus.optional,
+      detailAr: 'تطبيق إدارة سيرفرات قدس البعيدة (QR / Ed25519).',
+      detailEn: 'Desktop control plane for remote qweb panel servers.',
+    ),
     required this.legacyQudsLangActive,
     required this.editors,
     this.detectedLocalRepo,
@@ -103,6 +119,8 @@ class SystemReport {
   final SystemCheckItem gitCheck;
   final SystemCheckItem flutterCheck;
   final SystemCheckItem qudsCheck;
+  final SystemCheckItem qwebCheck;
+  final SystemCheckItem qudsControlCheck;
   final bool legacyQudsLangActive;
   final List<EditorStatus> editors;
   final String? detectedLocalRepo;
@@ -111,6 +129,8 @@ class SystemReport {
   List<SystemCheckItem> get coreChecks => [
     dartCheck,
     qudsCheck,
+    qwebCheck,
+    qudsControlCheck,
     gitCheck,
     flutterCheck,
   ];
@@ -139,6 +159,14 @@ class InstallPlan {
     required this.installEditorSupport,
     required this.selectedEditorIds,
     required this.runVerification,
+    this.setupQweb = true,
+    this.configureQwebPanel = true,
+    this.qwebPanelHost = '127.0.0.1',
+    this.qwebPanelPort = 9090,
+    this.qwebSitesRoot = '',
+    this.qwebAdminUser = 'admin',
+    this.installQudsControl = false,
+    this.createDesktopShortcut = true,
   });
 
   final InstallSource source;
@@ -149,6 +177,30 @@ class InstallPlan {
   final bool installEditorSupport;
   final Set<String> selectedEditorIds;
   final bool runVerification;
+
+  /// Whether to verify/install `qweb` CLI and initialize Quds Web config.
+  final bool setupQweb;
+
+  /// Whether to initialize `~/.quds/web/panel`, sites root, and launcher scripts.
+  final bool configureQwebPanel;
+
+  /// Bind host written into `qweb.conf.json` / panel start script.
+  final String qwebPanelHost;
+
+  /// Bind port written into `qweb.conf.json` / panel start script.
+  final int qwebPanelPort;
+
+  /// Allowed sites root directory created & configured for `qweb panel`.
+  final String qwebSitesRoot;
+
+  /// Initial bootstrap admin username for `qweb panel`.
+  final String qwebAdminUser;
+
+  /// Whether to build/install the Quds Control desktop app on this machine.
+  final bool installQudsControl;
+
+  /// Whether to create OS launcher / Desktop / Start Menu shortcuts for Quds Control.
+  final bool createDesktopShortcut;
 }
 
 enum StepRunState { pending, running, done, warning, failed }

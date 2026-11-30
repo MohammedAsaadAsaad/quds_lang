@@ -85,11 +85,16 @@ class InstallerEngine {
       );
     }
     if (plan.installQudsControl) {
+      final hasBundled = hasPrebuiltQudsControlBundle();
       steps.add(
-        const InstallStepProgress(
+        InstallStepProgress(
           id: 'quds_control',
-          titleAr: 'بناء وتثبيت تطبيق سطح المكتب Quds Control على الجهاز',
-          titleEn: 'Build & install Quds Control desktop app on this device',
+          titleAr: hasBundled
+              ? 'تثبيت تطبيق سطح المكتب Quds Control (نسخة جاهزة مضمّنة)'
+              : 'بناء وتثبيت تطبيق سطح المكتب Quds Control على الجهاز',
+          titleEn: hasBundled
+              ? 'Install prebuilt Quds Control desktop app (bundled)'
+              : 'Build & install Quds Control desktop app on this device',
           state: StepRunState.pending,
         ),
       );
@@ -783,11 +788,17 @@ class InstallerEngine {
     }
   }
 
+  /// Returns `true` when a prebuilt Quds Control bundle is already packaged
+  /// beside this installer binary (so no Flutter SDK or Git clone is required).
+  bool hasPrebuiltQudsControlBundle([String? controlProjectDir]) =>
+      _findPrebuiltQudsControlBundle(controlProjectDir) != null;
+
   String? _findPrebuiltQudsControlBundle(String? controlProjectDir) {
     final sep = _os == DesktopOs.windows ? r'\' : '/';
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     final candidates = <String>[
       '$exeDir${sep}quds_control_bundle',
+      if (_os == DesktopOs.macos) '$exeDir/../Resources/quds_control_bundle',
       if (controlProjectDir != null)
         _expectedBuiltBundlePath(controlProjectDir),
     ];
@@ -795,7 +806,8 @@ class InstallerEngine {
       if (!Directory(dir).existsSync()) continue;
       final expectedBin = _installedExecutablePath(dir);
       if (File(expectedBin).existsSync() ||
-          (_os == DesktopOs.macos && Directory(dir).existsSync())) {
+          (_os == DesktopOs.macos &&
+              Directory('$dir/Contents/MacOS').existsSync())) {
         return dir;
       }
     }

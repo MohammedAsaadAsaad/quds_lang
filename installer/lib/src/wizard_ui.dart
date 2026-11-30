@@ -183,7 +183,9 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
           report.os,
         );
       }
-      _installQudsControl = report.flutterCheck.status == CheckStatus.ready;
+      final hasBundledControl = widget.engine.hasPrebuiltQudsControlBundle();
+      _installQudsControl =
+          hasBundledControl || report.flutterCheck.status == CheckStatus.ready;
       if (_selectedEditors.isEmpty) {
         for (final editor in report.detectedEditors) {
           _selectedEditors.add(editor.id);
@@ -217,31 +219,31 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
   }
 
   InstallPlan _buildPlan() => InstallPlan(
-        source: _source,
-        qudsVersion: _versionController.text.trim().isEmpty
-            ? defaultQudsVersion
-            : _versionController.text.trim(),
-        localRepoPath: _localPathController.text.trim().isEmpty
-            ? _report?.detectedLocalRepo
-            : _localPathController.text.trim(),
-        addToPath: _addToPath,
-        removeLegacyQudsLang: _removeLegacy,
-        installEditorSupport: _installEditors,
-        selectedEditorIds: Set<String>.from(_selectedEditors),
-        runVerification: _runVerification,
-        setupQweb: _setupQweb,
-        configureQwebPanel: _setupQweb && _configureQwebPanel,
-        qwebPanelHost: _qwebHostController.text.trim().isEmpty
-            ? '127.0.0.1'
-            : _qwebHostController.text.trim(),
-        qwebPanelPort: int.tryParse(_qwebPortController.text.trim()) ?? 9090,
-        qwebSitesRoot: _qwebSitesRootController.text.trim(),
-        qwebAdminUser: _qwebAdminUserController.text.trim().isEmpty
-            ? 'admin'
-            : _qwebAdminUserController.text.trim(),
-        installQudsControl: _installQudsControl,
-        createDesktopShortcut: _createControlShortcut,
-      );
+    source: _source,
+    qudsVersion: _versionController.text.trim().isEmpty
+        ? defaultQudsVersion
+        : _versionController.text.trim(),
+    localRepoPath: _localPathController.text.trim().isEmpty
+        ? _report?.detectedLocalRepo
+        : _localPathController.text.trim(),
+    addToPath: _addToPath,
+    removeLegacyQudsLang: _removeLegacy,
+    installEditorSupport: _installEditors,
+    selectedEditorIds: Set<String>.from(_selectedEditors),
+    runVerification: _runVerification,
+    setupQweb: _setupQweb,
+    configureQwebPanel: _setupQweb && _configureQwebPanel,
+    qwebPanelHost: _qwebHostController.text.trim().isEmpty
+        ? '127.0.0.1'
+        : _qwebHostController.text.trim(),
+    qwebPanelPort: int.tryParse(_qwebPortController.text.trim()) ?? 9090,
+    qwebSitesRoot: _qwebSitesRootController.text.trim(),
+    qwebAdminUser: _qwebAdminUserController.text.trim().isEmpty
+        ? 'admin'
+        : _qwebAdminUserController.text.trim(),
+    installQudsControl: _installQudsControl,
+    createDesktopShortcut: _createControlShortcut,
+  );
 
   Future<void> _startInstallation() async {
     final report = _report;
@@ -358,8 +360,9 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
     return Container(
       width: width,
       decoration: BoxDecoration(
-        color:
-            widget.isDark ? QudsPalette.darkSidebar : QudsPalette.lightSidebar,
+        color: widget.isDark
+            ? QudsPalette.darkSidebar
+            : QudsPalette.lightSidebar,
         border: BorderDirectional(end: BorderSide(color: _border)),
       ),
       child: SafeArea(
@@ -423,15 +426,17 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   children: List.generate(steps.length, (index) {
                     final isActive = _step == index;
                     final isCompleted = _step > index;
-                    final canTap = !_installing &&
+                    final canTap =
+                        !_installing &&
                         index <= 1 &&
                         (index == 0 || (_report?.canInstallQuds ?? false));
 
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 6),
                       child: InkWell(
-                        onTap:
-                            canTap ? () => setState(() => _step = index) : null,
+                        onTap: canTap
+                            ? () => setState(() => _step = index)
+                            : null,
                         borderRadius: BorderRadius.circular(10),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 180),
@@ -443,10 +448,10 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                             borderRadius: BorderRadius.circular(10),
                             color: isActive
                                 ? (widget.isDark
-                                    ? Colors.white.withValues(alpha: 0.06)
-                                    : QudsPalette.deepBlue.withValues(
-                                        alpha: 0.07,
-                                      ))
+                                      ? Colors.white.withValues(alpha: 0.06)
+                                      : QudsPalette.deepBlue.withValues(
+                                          alpha: 0.07,
+                                        ))
                                 : Colors.transparent,
                           ),
                           child: Row(
@@ -460,16 +465,16 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                                   color: isCompleted
                                       ? QudsPalette.okGreen
                                       : isActive
-                                          ? (widget.isDark
-                                              ? QudsPalette.domeGold
-                                              : QudsPalette.deepBlue)
-                                          : Colors.transparent,
+                                      ? (widget.isDark
+                                            ? QudsPalette.domeGold
+                                            : QudsPalette.deepBlue)
+                                      : Colors.transparent,
                                   border: Border.all(
                                     color: isCompleted
                                         ? QudsPalette.okGreen
                                         : isActive
-                                            ? Colors.transparent
-                                            : _border,
+                                        ? Colors.transparent
+                                        : _border,
                                   ),
                                 ),
                                 child: isCompleted
@@ -485,8 +490,8 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                                           fontWeight: FontWeight.w700,
                                           color: isActive
                                               ? (widget.isDark
-                                                  ? QudsPalette.darkCanvas
-                                                  : Colors.white)
+                                                    ? QudsPalette.darkCanvas
+                                                    : Colors.white)
                                               : _textMuted,
                                         ),
                                       ),
@@ -650,14 +655,14 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
   }
 
   Widget _centeredPage(Widget child) => SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 740),
-            child: child,
-          ),
-        ),
-      );
+    padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 740),
+        child: child,
+      ),
+    ),
+  );
 
   // ---------------------------------------------------------------------------
   // Step 1: Calm Unified Checklist & Prerequisite Assistant
@@ -812,22 +817,22 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
   }
 
   Widget _sectionLabel(String text) => Text(
-        text,
-        style: TextStyle(
-          fontSize: 12.5,
-          fontWeight: FontWeight.w600,
-          color: _textSecondary,
-        ),
-      );
+    text,
+    style: TextStyle(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: _textSecondary,
+    ),
+  );
 
   Widget _buildCheckRow(SystemCheckItem item) {
     final canAssist = item.action != null && item.status != CheckStatus.ready;
     final (dotColor, statusText) = switch (item.status) {
       CheckStatus.ready => (QudsPalette.okGreen, t('جاهز', 'Ready')),
       CheckStatus.warning => (
-          QudsPalette.warnAmber,
-          item.id == 'qweb' ? t('إعداد', 'Setup') : t('تحديث', 'Update'),
-        ),
+        QudsPalette.warnAmber,
+        item.id == 'qweb' ? t('إعداد', 'Setup') : t('تحديث', 'Update'),
+      ),
       CheckStatus.missing => (QudsPalette.errRed, t('مطلوب', 'Missing')),
       CheckStatus.optional => (_textMuted, t('اختياري', 'Optional')),
     };
@@ -904,8 +909,8 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
     final label = installed
         ? t('مثبّتة', 'Installed')
         : report.legacyQudsLangActive
-            ? t('سيُحدّث', 'Will upgrade')
-            : t('سيُثبّت الآن', 'Will install');
+        ? t('سيُحدّث', 'Will upgrade')
+        : t('سيُثبّت الآن', 'Will install');
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
@@ -1015,10 +1020,10 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
   }
 
   Widget _statusDot(Color color) => Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-      );
+    width: 8,
+    height: 8,
+    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+  );
 
   Widget _buildEditorPill(EditorStatus editor) {
     return Container(
@@ -1597,7 +1602,12 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                     ),
                   ),
                   subtitle: Text(
-                    report.flutterCheck.status == CheckStatus.ready
+                    widget.engine.hasPrebuiltQudsControlBundle()
+                        ? t(
+                            'نسخة جاهزة ومضمّنة داخل المثبّت — تُثبّت مباشرةً في ثوانٍ بدون الحاجة لـ Flutter SDK.',
+                            'Prebuilt & bundled inside this installer — installs directly in seconds without Flutter SDK.',
+                          )
+                        : report.flutterCheck.status == CheckStatus.ready
                         ? t(
                             'تطبيق إدارة خوادم qweb panel البعيدة (QR / Ed25519 وبث حي SSE) مع اختصار النظام.',
                             'Remote control plane client for qweb panel servers (QR / Ed25519 & live SSE).',
@@ -1653,8 +1663,9 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
     required String title,
     required VoidCallback onTap,
   }) {
-    final activeBorder =
-        widget.isDark ? QudsPalette.domeGold : QudsPalette.deepBlue;
+    final activeBorder = widget.isDark
+        ? QudsPalette.domeGold
+        : QudsPalette.deepBlue;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
@@ -1704,8 +1715,9 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
               s.state == StepRunState.done || s.state == StepRunState.warning,
         )
         .length;
-    final running =
-        _installSteps.any((s) => s.state == StepRunState.running) ? 0.35 : 0.0;
+    final running = _installSteps.any((s) => s.state == StepRunState.running)
+        ? 0.35
+        : 0.0;
     final progress = ((completed + running) / total).clamp(0.0, 1.0);
     final percent = (progress * 100).round();
 
@@ -1733,11 +1745,11 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                                       'Running installation steps...',
                                     )
                                   : _installSucceeded
-                                      ? t('اكتملت كل الخطوات', 'Completed')
-                                      : t(
-                                          'توقّف التثبيت — راجع السجل',
-                                          'Installation stopped — check logs',
-                                        ),
+                                  ? t('اكتملت كل الخطوات', 'Completed')
+                                  : t(
+                                      'توقّف التثبيت — راجع السجل',
+                                      'Installation stopped — check logs',
+                                    ),
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
@@ -1768,13 +1780,14 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                             value: value,
                             minHeight: 5,
                             backgroundColor: _border,
-                            color: _installSteps.any(
-                              (s) => s.state == StepRunState.failed,
-                            )
+                            color:
+                                _installSteps.any(
+                                  (s) => s.state == StepRunState.failed,
+                                )
                                 ? QudsPalette.errRed
                                 : (widget.isDark
-                                    ? QudsPalette.domeGold
-                                    : QudsPalette.deepBlue),
+                                      ? QudsPalette.domeGold
+                                      : QudsPalette.deepBlue),
                           ),
                         ),
                       ),
@@ -1793,10 +1806,10 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                     onPressed: _installLogs.isEmpty
                         ? null
                         : () => _copyText(
-                              _installLogs.map((e) => e.message).join('\n'),
-                              'سجل التثبيت',
-                              'logs',
-                            ),
+                            _installLogs.map((e) => e.message).join('\n'),
+                            'سجل التثبيت',
+                            'logs',
+                          ),
                     icon: const Icon(Icons.copy_rounded, size: 14),
                     label: Text(t('نسخ السجل', 'Copy Logs')),
                   ),
@@ -1829,33 +1842,33 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
   Widget _buildStepProgressRow(InstallStepProgress step) {
     final Widget icon = switch (step.state) {
       StepRunState.running => const SizedBox(
-          width: 15,
-          height: 15,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: QudsPalette.domeGold,
-          ),
+        width: 15,
+        height: 15,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          color: QudsPalette.domeGold,
         ),
+      ),
       StepRunState.done => const Icon(
-          Icons.check_circle_rounded,
-          size: 16,
-          color: QudsPalette.okGreen,
-        ),
+        Icons.check_circle_rounded,
+        size: 16,
+        color: QudsPalette.okGreen,
+      ),
       StepRunState.warning => const Icon(
-          Icons.info_outline_rounded,
-          size: 16,
-          color: QudsPalette.warnAmber,
-        ),
+        Icons.info_outline_rounded,
+        size: 16,
+        color: QudsPalette.warnAmber,
+      ),
       StepRunState.failed => const Icon(
-          Icons.cancel_rounded,
-          size: 16,
-          color: QudsPalette.errRed,
-        ),
+        Icons.cancel_rounded,
+        size: 16,
+        color: QudsPalette.errRed,
+      ),
       StepRunState.pending => Icon(
-          Icons.circle_outlined,
-          size: 15,
-          color: _textMuted,
-        ),
+        Icons.circle_outlined,
+        size: 15,
+        color: _textMuted,
+      ),
     };
 
     return Padding(
@@ -1931,7 +1944,8 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
       ),
       if (_setupQweb) ...[
         (
-          cmd: widget.engine.lastQwebStartScriptPath ??
+          cmd:
+              widget.engine.lastQwebStartScriptPath ??
               'qweb panel --port $portText',
           descAr: 'تشغيل لوحة تحكم خوادم الويب qweb panel بالإعدادات الجاهزة',
           descEn: 'Launch the configured Quds Web Control Panel (`qweb panel`)',

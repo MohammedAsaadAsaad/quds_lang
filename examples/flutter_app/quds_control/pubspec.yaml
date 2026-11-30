@@ -4,7 +4,7 @@ description: >-
   client for `quds web panel` (`qweb panel`) using zero-password QR/Ed25519
   device pairing, live SSE telemetry/logs, RBAC, and hot-swap .env editing.
 publish_to: 'none'
-version: 3.2.0+5
+version: 3.3.0+6
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

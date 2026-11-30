@@ -1,11 +1,12 @@
-# Quds Desktop Installer (`quds_installer` v1.1.0)
+# Quds Desktop Installer (`quds_installer` v1.1.1)
 
-Cross-platform desktop installer, environment analyzer, and server/client setup wizard for the **Quds programming language**, distributed as a **single clickable file** for **Windows (`.exe`), macOS (`.dmg`), and Linux (standalone binary)**.
+Cross-platform desktop installer, environment analyzer, and server/client setup wizard for the **Quds programming language**, distributed as a **single clickable file** for **Windows (`.exe`), macOS (`.dmg`), and Linux (standalone binary)** — with **prebuilt Quds Control** embedded inside.
 
-## What's New in v1.1.0
+## What's New in v1.1.1
 
-- **Quds Web (`qweb`) & `qweb panel` Automated Setup:** Verifies/installs the `qweb` CLI, initializes your sites root directory, writes `qweb.conf.json` (bind host, port, bootstrap admin username, allowed sites root), generates ready-to-run `start-panel` launcher scripts, and optionally installs a Linux `systemd --user` service unit.
-- **One-Click Quds Control Desktop Installation:** Optional step to build/install the **Quds Control** desktop cockpit for managing remote `qweb panel` servers (QR / Ed25519 pairing, live SSE logs, remote site creation, and hardened remote file manager) with OS-native desktop/application shortcuts.
+- **Prebuilt Quds Control Embedded Inside the Single-File Installer:** End users install **Quds Control `v3.3.0`** in seconds directly from the single installer binary with **zero Flutter SDK or source compilation required**.
+- **Windows Flutter-Bundled Dart SDK Detection & Fixes:** Correctly skips extensionless Unix bash shims on Windows, detects Flutter's native `dart.exe`, uses the valid `Google.DartSDK` winget ID, detects **Antigravity IDE**, renders RTL versions cleanly, and picks the latest installed editor extension version.
+- **Quds Web (`qweb`) & `qweb panel` Automated Setup:** Verifies/installs the `qweb` CLI, initializes your sites root directory, writes `qweb.conf.json`, generates ready-to-run `start-panel` launcher scripts, and optionally installs a Linux `systemd --user` service unit.
 
 ## Features
 

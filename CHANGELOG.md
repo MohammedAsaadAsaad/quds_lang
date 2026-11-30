@@ -2,6 +2,20 @@
 
 All notable changes to the Quds compiler, SDK, and CLI are documented here.
 
+## 0.1.0-alpha.10
+
+Quds Control `v3.3.0` direct in-app local panel & RBAC remote access generator, plus Quds Desktop Installer `v1.1.1` single-file prebuilt Quds Control bundling and Windows Flutter-Dart fixes:
+
+### Quds Control (`v3.3.0`)
+- **Direct In-App Local Control Panel Start / Stop:** Replaced the static `qweb panel --port 9090` terminal hint with an interactive `LocalPanelControlCard` (`QudsLocalPanelController`) that launches `QudsPanelServer` directly inside the app and auto-pairs the local desktop cockpit via Ed25519.
+- **Port, Remote (`0.0.0.0`), TLS/Proxy & IP Allowlist Controls:** Full settings dialog to customize port, allowed sites root, loopback (`127.0.0.1`) vs remote (`0.0.0.0`) binding with mandatory fail-closed security (direct PEM TLS with 1-click self-signed cert generation OR behind HTTPS reverse proxy/tunnel), IP/CIDR allowlisting, and automatic LAN IP discovery.
+- **Remote Access Credentials & RBAC Permission Matrix (`Viewer` / `Operator` / `Admin`):** Generate single-use 90-second Ed25519 pairing codes + JSON payloads (for both local & remote admin nodes via `POST /api/pairing/create`) and optional PBKDF2-HMAC-SHA256 web dashboard accounts with clear visual role permissions.
+- **Native Branding:** Updated window titles to `Quds Control` and generated multi-resolution emerald shield app icons across Windows (`.ico`), Linux (`.png`), and macOS (`.appiconset`).
+
+### Quds Desktop Installer (`v1.1.1`)
+- **Prebuilt Quds Control Inside Single-File Installers:** `.github/workflows/installer-release.yml` now prebuilds Quds Control for Windows, Linux, and macOS and embeds it directly inside the single-file installers (`Quds-Installer-Windows-x64.exe`, `Quds-Installer-Linux-x64`, `Quds-Installer-macOS.dmg`), installing Quds Control in seconds without requiring Flutter SDK or Git on client devices.
+- **Windows Flutter-Bundled Dart SDK Detection & Prerequisite Fixes:** Fixed Windows `_findCommand` to skip extensionless Unix bash scripts (`dart`/`flutter`), automatically resolve Flutter-bundled native `dart.exe`, fixed Windows `winget` package ID to `Google.DartSDK`, added **Antigravity IDE** detection, fixed RTL version BiDi rendering, and selected the highest installed editor extension version.
+
 ## 0.1.0-alpha.9
 
 Major platform release introducing the **Quds Web Extensible Framework Platform**, **hardened `qweb panel` Control Plane & Quds Control v3.2.0**, **up to 12.3x VM & 2.9x JSON speedups**, and **Quds Studio v6.5.1**:

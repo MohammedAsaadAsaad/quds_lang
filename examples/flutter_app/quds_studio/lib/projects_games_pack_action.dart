@@ -560,8 +560,8 @@ if not gameOver and not victory:
         if dist > 0.15:
             pAng = math.atan2(dyp, dxp)
         if dist > 0.45:
-            nx = px + (dxp / dist) * 4.2 * dt
-            ny = py + (dyp / dist) * 4.2 * dt
+            var nx = px + (dxp / dist) * 4.2 * dt
+            var ny = py + (dyp / dist) * 4.2 * dt
             if nx < -4.9:
                 nx = -4.9
             if nx > 4.9:
@@ -3128,8 +3128,8 @@ if not gameOver and not victory:
     var si = 0
     while si < spikes.length:
         sp = spikes[si]
-        sx = sp[0] - spd * dt
-        skind = sp[1]
+        var sx = sp[0] - spd * dt
+        var skind = sp[1]
         if hitCd <= 0.0:
             if skind == 0 and (sx - (-3.0)).abs() < 0.56 and py < -1.75:
                 hp = hp - 1
@@ -3152,8 +3152,8 @@ if not gameOver and not victory:
     var ri = 0
     while ri < rings.length:
         rg = rings[ri]
-        rx = rg[0] - spd * dt
-        ry = rg[1]
+        var rx = rg[0] - spd * dt
+        var ry = rg[1]
         dx = rx - (-3.0)
         dy = ry - py
         if dx * dx + dy * dy < 0.75:
@@ -3724,8 +3724,8 @@ if not gameOver and not victory:
     var si = 0
     while si < saws.length:
         sw = saws[si]
-        sx = sw[0] - spd * dt
-        lane = sw[1]
+        var sx = sw[0] - spd * dt
+        var lane = sw[1]
         sy = if lane == -1: -2.65 else: (if lane == 1: 2.65 else: 0.0)
         if hitCd <= 0.0:
             dx = sx - (-2.9)
@@ -3748,8 +3748,8 @@ if not gameOver and not victory:
     var oi = 0
     while oi < orbs.length:
         ob = orbs[oi]
-        ox = ob[0] - spd * dt
-        oy = ob[1]
+        var ox = ob[0] - spd * dt
+        var oy = ob[1]
         dxo = ox - (-2.9)
         dyo = oy - py
         if dxo * dxo + dyo * dyo < 0.72:

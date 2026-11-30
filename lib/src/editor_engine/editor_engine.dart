@@ -674,9 +674,13 @@ class QudsEditorEngine {
     final policy = _effectivePolicy;
     final workspace = _effectiveWorkspace;
     final knownHostUris = {for (final m in _effectiveHostModules) m.uri};
-    final topBindings = <String, Binding>{};
-
-    void checkStatements(List<Statement> stmts, {required bool isTopLevel}) {
+    void checkStatements(
+      List<Statement> stmts, {
+      required bool isTopLevel,
+      Map<String, ({bool mutable, SourceSpan span})>? outerBindings,
+    }) {
+      final scopeBindings =
+          outerBindings ?? <String, ({bool mutable, SourceSpan span})>{};
       for (final stmt in stmts) {
         if (stmt is ImportDeclaration) {
           final target = libraryTarget(stmt.uri);
@@ -914,6 +918,8 @@ class QudsEditorEngine {
           final wantsMut = stmt.mode == BindingMode.mutable ||
               stmt.mode == BindingMode.shadowMutable ||
               stmt.mode == BindingMode.lateMutable;
+          final isShadow = stmt.mode == BindingMode.shadow ||
+              stmt.mode == BindingMode.shadowMutable;
           final start = _offsetFromLineStarts(
               lineStarts, stmt.span.line, stmt.span.column, source.length);
           if (wantsMut && policy != null && !policy.allowMutation) {
@@ -930,54 +936,97 @@ class QudsEditorEngine {
             ));
           }
 
-          if (isTopLevel) {
-            final prev = topBindings[stmt.name];
-            if (prev != null &&
-                stmt.mode == BindingMode.inferred &&
-                prev.mode == BindingMode.inferred) {
-              final prevStart = _offsetFromLineStarts(
-                  lineStarts, prev.span.line, prev.span.column, source.length);
-              diagnostics.add(QudsEditorDiagnostic(
-                code: 'E202',
-                message:
-                    'Cannot reassign immutable binding `${stmt.name}` (defined on line ${prev.span.line}).',
-                severity: QudsDiagnosticSeverity.error,
-                line: stmt.span.line,
-                column: stmt.span.column,
-                startOffset: start,
-                endOffset:
-                    (start + stmt.name.length).clamp(start, source.length),
-                help:
-                    'Declare `${stmt.name}` with `var ${stmt.name} = ...` to allow reassignment.',
-                quickFixes: [
-                  QudsQuickFix(
-                    title: 'Make `${stmt.name}` mutable (`var ${stmt.name}`)',
-                    edits: [
-                      QudsTextEdit(
-                        startOffset: prevStart,
-                        endOffset: prevStart,
-                        replacement: 'var ',
-                      ),
-                    ],
-                  ),
-                ],
-              ));
-            } else {
-              topBindings[stmt.name] = stmt;
-            }
+          final prev = scopeBindings[stmt.name];
+          if (prev != null &&
+              stmt.mode == BindingMode.inferred &&
+              !prev.mutable) {
+            final prevStart = _offsetFromLineStarts(
+                lineStarts, prev.span.line, prev.span.column, source.length);
+            diagnostics.add(QudsEditorDiagnostic(
+              code: 'E202',
+              message:
+                  'Cannot reassign immutable binding `${stmt.name}` (defined on line ${prev.span.line}).',
+              severity: QudsDiagnosticSeverity.error,
+              line: stmt.span.line,
+              column: stmt.span.column,
+              startOffset: start,
+              endOffset:
+                  (start + stmt.name.length).clamp(start, source.length),
+              help:
+                  'Declare `${stmt.name}` with `var ${stmt.name} = ...` to allow reassignment.',
+              quickFixes: [
+                QudsQuickFix(
+                  title: 'Make `${stmt.name}` mutable (`var ${stmt.name}`)',
+                  edits: [
+                    QudsTextEdit(
+                      startOffset: prevStart,
+                      endOffset: prevStart,
+                      replacement: 'var ',
+                    ),
+                  ],
+                ),
+              ],
+            ));
+          } else if (prev == null || isShadow || wantsMut) {
+            scopeBindings[stmt.name] = (mutable: wantsMut, span: stmt.span);
           }
         }
 
-        // Recurse into nested bodies for policy and duplicate-declaration checks
+        // Recurse into nested bodies with lexical child copies of scopeBindings
         if (stmt is IfStatement) {
-          checkStatements(stmt.thenBody, isTopLevel: false);
-          checkStatements(stmt.elseBody, isTopLevel: false);
+          checkStatements(stmt.thenBody,
+              isTopLevel: false, outerBindings: Map.of(scopeBindings));
+          checkStatements(stmt.elseBody,
+              isTopLevel: false, outerBindings: Map.of(scopeBindings));
         } else if (stmt is ForStatement) {
-          checkStatements(stmt.body, isTopLevel: false);
+          final loopScope = Map.of(scopeBindings);
+          loopScope[stmt.name] = (mutable: false, span: stmt.span);
+          if (stmt.index != null) {
+            loopScope[stmt.index!] = (mutable: false, span: stmt.span);
+          }
+          checkStatements(stmt.body,
+              isTopLevel: false, outerBindings: loopScope);
+          if (stmt.elseBody.isNotEmpty) {
+            checkStatements(stmt.elseBody,
+                isTopLevel: false, outerBindings: Map.of(scopeBindings));
+          }
         } else if (stmt is WhileStatement) {
-          checkStatements(stmt.body, isTopLevel: false);
+          checkStatements(stmt.body,
+              isTopLevel: false, outerBindings: Map.of(scopeBindings));
+        } else if (stmt is RepeatStatement) {
+          checkStatements(stmt.body,
+              isTopLevel: false, outerBindings: Map.of(scopeBindings));
+        } else if (stmt is TryStatement) {
+          checkStatements(stmt.body,
+              isTopLevel: false, outerBindings: Map.of(scopeBindings));
+          for (final c in stmt.catches) {
+            final catchScope = Map.of(scopeBindings);
+            if (c.name.isNotEmpty) {
+              catchScope[c.name] = (mutable: false, span: c.span);
+            }
+            checkStatements(c.body,
+                isTopLevel: false, outerBindings: catchScope);
+          }
+          checkStatements(stmt.finallyBody,
+              isTopLevel: false, outerBindings: Map.of(scopeBindings));
         } else if (stmt is FunctionDeclaration && stmt.body != null) {
-          checkStatements(stmt.body!, isTopLevel: false);
+          final fnScope = Map.of(scopeBindings);
+          for (final p in stmt.parameters) {
+            fnScope[p.name] = (mutable: p.mutable, span: p.span);
+          }
+          checkStatements(stmt.body!, isTopLevel: false, outerBindings: fnScope);
+        } else if (stmt is ClassDeclaration) {
+          for (final m in stmt.methods) {
+            if (m.body == null) continue;
+            final mScope = Map.of(scopeBindings);
+            for (final f in stmt.fields) {
+              mScope[f.name] = (mutable: f.mutable, span: f.span);
+            }
+            for (final p in m.parameters) {
+              mScope[p.name] = (mutable: p.mutable, span: p.span);
+            }
+            checkStatements(m.body!, isTopLevel: false, outerBindings: mScope);
+          }
         }
       }
 
@@ -1014,7 +1063,7 @@ class QudsEditorEngine {
           } else {
             prior.add(stmt);
           }
-        } else if (stmt is ClassDeclaration) {
+        } else if (stmt is ClassDeclaration && stmt.kind != 'augment') {
           final prev = scopeClasses[stmt.name];
           if (prev != null) {
             final start = _offsetFromLineStarts(

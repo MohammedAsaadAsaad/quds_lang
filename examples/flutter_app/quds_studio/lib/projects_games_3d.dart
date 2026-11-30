@@ -243,17 +243,17 @@ for k in 0..7:
   pz = k * 12.0 - scroll + 2.0
   if pz > -4.0:
     hTower = 4.5 + ((k * 3) % 5) * 1.4
-    s.box("pL_\$k", pos: [-8.5, hTower * 0.5, pz], size: [1.2, hTower, 1.2], color: "#1E1B4B", accent: "#38BDF8", emissive: 0.35)
-    s.box("pR_\$k", pos: [8.5, hTower * 0.5, pz], size: [1.2, hTower, 1.2], color: "#1E1B4B", accent: "#EC4899", emissive: 0.35)
-    s.box("dashL_\$k", pos: [-1.6, 0.04, pz], size: [0.16, 0.04, 3.2], color: "#38BDF8", emissive: 0.8, castShadow: false)
-    s.box("dashR_\$k", pos: [1.6, 0.04, pz], size: [0.16, 0.04, 3.2], color: "#38BDF8", emissive: 0.8, castShadow: false)
+    s.box("pL_{k}", pos: [-8.5, hTower * 0.5, pz], size: [1.2, hTower, 1.2], color: "#1E1B4B", accent: "#38BDF8", emissive: 0.35)
+    s.box("pR_{k}", pos: [8.5, hTower * 0.5, pz], size: [1.2, hTower, 1.2], color: "#1E1B4B", accent: "#EC4899", emissive: 0.35)
+    s.box("dashL_{k}", pos: [-1.6, 0.04, pz], size: [0.16, 0.04, 3.2], color: "#38BDF8", emissive: 0.8, castShadow: false)
+    s.box("dashR_{k}", pos: [1.6, 0.04, pz], size: [0.16, 0.04, 3.2], color: "#38BDF8", emissive: 0.8, castShadow: false)
 
 # Giant Synthwave Sun on the horizon
 s.sphere("synthSun", pos: [0, 15.0, 88.0], radius: 11.0, color: "#F43F5E", emissive: 0.95, glow: true, castShadow: false, segments: 12)
 
 # Hero 3D Neon Sports Car
 tilt = -(ptr.x * 0.22)
-heroColor = "#38BDF8"
+var heroColor = "#38BDF8"
 if boostTimer > 0.0:
   heroColor = "#FDE047"
 s.car("hero", pos: [carX, 0.05, 0.0], rot: [0.0, ptr.x * 0.14, tilt], scale: 1.05, color: heroColor, accent: "#EC4899", emissive: 0.25, glow: boostTimer > 0.0)
@@ -272,24 +272,24 @@ for sp in 0..3:
 rivalColors = ["#F43F5E", "#F59E0B", "#A855F7", "#10B981", "#FB7185"]
 for i in 0..4:
   if rz[i] > -4.0 and rz[i] < 92.0:
-    s.car("rival_\$i", pos: [rl[i], 0.05, rz[i]], rot: [0, 3.14159, 0], scale: 1.0, color: rivalColors[i], accent: "#0F172A", emissive: 0.18)
+    s.car("rival_{i}", pos: [rl[i], 0.05, rz[i]], rot: [0, 3.14159, 0], scale: 1.0, color: rivalColors[i], accent: "#0F172A", emissive: 0.18)
 
 # Golden Turbo Rings
 for j in 0..2:
   if ringZ[j] > -2.0 and ringZ[j] < 92.0:
-    s.ring("ring_\$j", pos: [ringX[j], 1.7, ringZ[j]], radius: 1.55, thickness: 0.22, rot: [0, clk.t * 2.2 + j, 0], color: "#FDE047", accent: "#F59E0B", emissive: 0.7, glow: true)
+    s.ring("ring_{j}", pos: [ringX[j], 1.7, ringZ[j]], radius: 1.55, thickness: 0.22, rot: [0, clk.t * 2.2 + j, 0], color: "#FDE047", accent: "#F59E0B", emissive: 0.7, glow: true)
 
 # Screen-space HUD
 s.hudBar("الدرع", value: hp, max: 100.0, x: 0.04, y: 0.04, width: 0.34, color: "#10B981")
-s.hudBar("نيترو", value: nitro, max: 100.0, x: 0.04, y: 0.10, width: 0.34, color: "#38BDF8")
-s.hud("المرحلة \$stage/5  •  النقاط \$score", x: 0.5, y: 0.055, color: "#F8FAFC", size: 13.5, bg: "#0F172A")
+s.hudBar("نيترو", value: nitro, max: 100.0, x: 0.04, y: 0.095, width: 0.34, color: "#38BDF8")
+s.hud("المرحلة {stage}/5 • {score}", x: 0.96, y: 0.06, color: "#F8FAFC", size: 12.5, align: "right", bg: "#0F172A")
 if over:
   s.hud("💥 انتهى السباق! اضغط 🔄 إعادة السباق", x: 0.5, y: 0.5, color: "#FEF08A", size: 17.0, bg: "#881337")
 else:
   s.hud("اسحب بإصبعك يميناً ويساراً للقيادة 3D", x: 0.5, y: 0.94, color: "#CBD5E1", size: 11.5)
 
-s.readout("السرعة", "\${(speed * 8).toInt()} km/h", color: "#38BDF8")
-s.readout("المرحلة", "\$stage / 5", color: "#EC4899")
+s.readout("السرعة", "{(speed * 8).toInt()} km/h", color: "#38BDF8")
+s.readout("المرحلة", "{stage} / 5", color: "#EC4899")
 s.readout("النقاط", score, color: "#FDE047")
 s.render()
 ''');
@@ -489,13 +489,13 @@ ribOff = scroll % 12.0
 for r in 0..7:
   rz = r * 12.0 - ribOff + 2.0
   if rz > -3.0:
-    s.box("wallL_\$r", pos: [-8.2, 4.2, rz], size: [2.2, 8.5, 4.5], color: "#1E293B", accent: "#38BDF8", emissive: 0.14)
-    s.box("wallR_\$r", pos: [8.2, 4.2, rz], size: [2.2, 8.5, 4.5], color: "#1E293B", accent: "#38BDF8", emissive: 0.14)
-    s.box("stripL_\$r", pos: [-7.0, 4.2, rz], size: [0.16, 0.25, 4.5], color: "#38BDF8", emissive: 0.9, castShadow: false)
-    s.box("stripR_\$r", pos: [7.0, 4.2, rz], size: [0.16, 0.25, 4.5], color: "#38BDF8", emissive: 0.9, castShadow: false)
+    s.box("wallL_{r}", pos: [-8.2, 4.2, rz], size: [2.2, 8.5, 4.5], color: "#1E293B", accent: "#38BDF8", emissive: 0.14)
+    s.box("wallR_{r}", pos: [8.2, 4.2, rz], size: [2.2, 8.5, 4.5], color: "#1E293B", accent: "#38BDF8", emissive: 0.14)
+    s.box("stripL_{r}", pos: [-7.0, 4.2, rz], size: [0.16, 0.25, 4.5], color: "#38BDF8", emissive: 0.9, castShadow: false)
+    s.box("stripR_{r}", pos: [7.0, 4.2, rz], size: [0.16, 0.25, 4.5], color: "#38BDF8", emissive: 0.9, castShadow: false)
 
 # Hero 3D Starfighter
-shipColor = "#38BDF8"
+var shipColor = "#38BDF8"
 if shieldT > 0.0:
   shipColor = "#34D399"
 s.ship("hero", pos: [sx, sy, 0.0], rot: [ptr.y * 0.22, 0.0, -ptr.x * 0.45], scale: 1.05, color: shipColor, accent: "#F43F5E", emissive: 0.3, glow: true)
@@ -504,16 +504,16 @@ s.light(pos: [sx, sy, 2.0], color: shipColor, intensity: 1.8, radius: 18.0)
 # Twin Laser Bolts
 for b in 0..3:
   if bz[b] >= 0.0:
-    s.box("laserL_\$b", pos: [bx[b] - 0.55, by[b] - 0.1, bz[b]], size: [0.16, 0.16, 2.6], color: "#38BDF8", emissive: 0.95, glow: true, castShadow: false)
-    s.box("laserR_\$b", pos: [bx[b] + 0.55, by[b] - 0.1, bz[b]], size: [0.16, 0.16, 2.6], color: "#38BDF8", emissive: 0.95, glow: true, castShadow: false)
+    s.box("laserL_{b}", pos: [bx[b] - 0.55, by[b] - 0.1, bz[b]], size: [0.16, 0.16, 2.6], color: "#38BDF8", emissive: 0.95, glow: true, castShadow: false)
+    s.box("laserR_{b}", pos: [bx[b] + 0.55, by[b] - 0.1, bz[b]], size: [0.16, 0.16, 2.6], color: "#38BDF8", emissive: 0.95, glow: true, castShadow: false)
 
 # 3D Asteroids & Enemy Drones
 for i in 0..5:
   if ez[i] > -2.0 and ez[i] < 92.0:
     if eKind[i] == 0:
-      s.sphere("ast_\$i", pos: [ex[i], ey[i], ez[i]], radius: 1.15, rot: [clk.t + i, clk.t * 0.8, 0], color: "#B45309", accent: "#F59E0B", emissive: 0.12, segments: 8)
+      s.sphere("ast_{i}", pos: [ex[i], ey[i], ez[i]], radius: 1.15, rot: [clk.t + i, clk.t * 0.8, 0], color: "#B45309", accent: "#F59E0B", emissive: 0.12, segments: 8)
     else:
-      s.pyramid("drone_\$i", pos: [ex[i], ey[i], ez[i]], size: [1.8, 1.5, 2.0], rot: [0.4, clk.t * 2.0 + i, 0], color: "#F43F5E", accent: "#FDA4AF", emissive: 0.45, glow: true)
+      s.pyramid("drone_{i}", pos: [ex[i], ey[i], ez[i]], size: [1.8, 1.5, 2.0], rot: [0.4, clk.t * 2.0 + i, 0], color: "#F43F5E", accent: "#FDA4AF", emissive: 0.45, glow: true)
 
 # Warp Gate Ring
 if gateZ > -2.0 and gateZ < 92.0:
@@ -525,16 +525,16 @@ for st in 0..10:
   s.particle(pos: [((st * 37) % 14) - 7.0, 1.0 + ((st * 13) % 7), sz], size: 0.18, color: "#BAE6FD", glow: true)
 
 s.hudBar("الهيكل", value: hull, max: 100.0, x: 0.04, y: 0.04, width: 0.34, color: "#10B981")
-s.hudBar("الطاقة", value: energy, max: 100.0, x: 0.04, y: 0.10, width: 0.34, color: "#38BDF8")
-s.hud("الموجة \$stage/5  •  النقاط \$score", x: 0.5, y: 0.055, color: "#F8FAFC", size: 13.5, bg: "#0F172A")
+s.hudBar("الطاقة", value: energy, max: 100.0, x: 0.04, y: 0.095, width: 0.34, color: "#38BDF8")
+s.hud("الموجة {stage}/5 • {score}", x: 0.96, y: 0.06, color: "#F8FAFC", size: 12.5, align: "right", bg: "#0F172A")
 if over:
   s.hud("💥 تدمرت المركبة! اضغط 🔄 جولة جديدة", x: 0.5, y: 0.5, color: "#FEF08A", size: 16.5, bg: "#881337")
 else:
   s.hud("المس وحرك للتحليق وإطلاق الليزر تلقائياً", x: 0.5, y: 0.94, color: "#CBD5E1", size: 11.5)
 
-s.readout("الموجة", "\$stage / 5", color: "#38BDF8")
+s.readout("الموجة", "{stage} / 5", color: "#38BDF8")
 s.readout("النقاط", score, color: "#FDE047")
-s.readout("الهيكل", "\${hull.toInt()}%", color: "#10B981")
+s.readout("الهيكل", "{hull.toInt()}%", color: "#10B981")
 s.render()
 ''');
   return ws;
@@ -602,8 +602,8 @@ if needBuild or clk.frame == 0:
   needBuild = false
 
 # Tilt 3D gravity smoothly with finger drag!
-gx = 0.0
-gz = 0.0
+var gx = 0.0
+var gz = 0.0
 if ptr.down or ptr.active:
   gx = phys.clamp(ptr.x * 20.0, -18.0, 18.0)
   gz = phys.clamp(ptr.y * 20.0, -18.0, 18.0)
@@ -678,18 +678,18 @@ for g in 0..2:
   if gems[g]:
     gp = gemPos[g]
     bob = math.sin(clk.t * 3.2 + g) * 0.25
-    s.pyramid("gem_\$g", pos: [gp[0], gp[1] + bob, gp[2]], size: [0.85, 1.1, 0.85], rot: [0, clk.t * 2.4 + g, 0], color: "#FDE047", accent: "#F59E0B", emissive: 0.65, glow: true)
+    s.pyramid("gem_{g}", pos: [gp[0], gp[1] + bob, gp[2]], size: [0.85, 1.1, 0.85], rot: [0, clk.t * 2.4 + g, 0], color: "#FDE047", accent: "#F59E0B", emissive: 0.65, glow: true)
 
 # Spinning goal portal ring
 s.ring("goal", pos: goalPos, radius: 1.35, thickness: 0.22, rot: [0, clk.t * 2.0, 0], color: "#10B981", accent: "#34D399", emissive: 0.8, glow: true)
 s.billboard("🎯 الهدف", pos: [0.0, 3.1, 10.6], color: "#34D399", size: 12.0)
 
-s.hud("المرحلة \$stage/5  •  النقاط \$score", x: 0.5, y: 0.055, color: "#F8FAFC", size: 13.5, bg: "#0F172A")
+s.hud("المرحلة {stage}/5  •  النقاط {score}", x: 0.5, y: 0.055, color: "#F8FAFC", size: 13.5, bg: "#0F172A")
 s.hud("اسحب على الشاشة لتوجيه جاذبية الكرة 3D نحو البوابة الخضراء", x: 0.5, y: 0.94, color: "#CBD5E1", size: 11.5)
 
-s.readout("المرحلة", "\$stage / 5", color: "#A855F7")
+s.readout("المرحلة", "{stage} / 5", color: "#A855F7")
 s.readout("النقاط", score, color: "#FDE047")
-s.readout("سرعة الكرة", "\${m.speed.toStringAsFixed(1)} m/s", color: "#38BDF8")
+s.readout("سرعة الكرة", "{m.speed.toStringAsFixed(1)} m/s", color: "#38BDF8")
 s.render()
 ''');
   return ws;
@@ -752,7 +752,7 @@ if needBuild or clk.frame == 0:
       by = 0.8 + ly * 1.62
       bz = 14.0 + ((stage % 2) * 1.5)
       c = palette[(ly + cx) % 5]
-      w.box("blk_\${ly}_\$cx", pos: [bx, by, bz], size: [1.55, 1.55, 1.55], mass: 1.4, restitution: 0.25, friction: 0.5, tag: "crate", color: c)
+      w.box("blk_{ly}_{cx}", pos: [bx, by, bz], size: [1.55, 1.55, 1.55], mass: 1.4, restitution: 0.25, friction: 0.5, tag: "crate", color: c)
   # Golden treasure crown cube on top
   w.box("crown", pos: [0.0, 0.8 + layers * 1.62, 14.0 + ((stage % 2) * 1.5)], size: [1.3, 1.3, 1.3], mass: 1.0, restitution: 0.3, tag: "crown", color: "#FDE047")
   shots = 0
@@ -773,7 +773,7 @@ if fireClicks > lastFire:
   ballId = ballId + 1
   shots = shots + 1
   w.sphere(
-    "ball_\$ballId",
+    "ball_{ballId}",
     pos: muzzle,
     radius: 0.58,
     vel: [vx, vy, vz],
@@ -843,14 +843,14 @@ s.particles(points: arc, size: 0.22, color: "#FDE047", glow: true)
 s.syncPhysics(w, glowTags: ["cannonball", "crown"], emissiveTags: ["cannonball", "crown"])
 s.light(pos: [0.0, 8.0, 12.0], color: "#F59E0B", intensity: 1.5, radius: 22.0)
 
-s.hud("البرج \$stage/5  •  النقاط \$score  •  القذائف \$shots", x: 0.5, y: 0.055, color: "#F8FAFC", size: 13.5, bg: "#0F172A")
+s.hud("البرج {stage}/5  •  النقاط {score}  •  القذائف {shots}", x: 0.5, y: 0.055, color: "#F8FAFC", size: 13.5, bg: "#0F172A")
 if cleared:
   s.hud("🏆 انهار البرج! اضغط ⏭️ برج جديد", x: 0.5, y: 0.45, color: "#FEF08A", size: 17.0, bg: "#065F46")
 else:
   s.hud("اسحب لتوجيه المسار الذهبي ثم اضغط 💥 إطلاق قذيفة", x: 0.5, y: 0.94, color: "#FEF3C7", size: 11.5)
 
-s.readout("المرحلة", "\$stage / 5", color: "#F59E0B")
-s.readout("المكعبات الساقطة", "\$knocked", color: "#38BDF8")
+s.readout("المرحلة", "{stage} / 5", color: "#F59E0B")
+s.readout("المكعبات الساقطة", "{knocked}", color: "#38BDF8")
 s.readout("النقاط", score, color: "#FDE047")
 s.render()
 ''');
@@ -905,7 +905,7 @@ if needBuild or clk.frame == 0:
   for i in 0..5:
     pw = 4.6 - phys.clamp(stage * 0.25, 0.0, 1.2)
     w.box(
-      "plat_\$i",
+      "plat_{i}",
       pos: [platX[i], platY[i], platZ[i]],
       size: [pw, 0.9, 4.2],
       fixed: true,
@@ -924,8 +924,8 @@ if p.grounded:
   jumpsLeft = 2
 
 # Responsive 3D horizontal movement via finger drag
-moveX = 0.0
-moveZ = 0.0
+var moveX = 0.0
+var moveZ = 0.0
 if ptr.down or ptr.active:
   moveX = phys.clamp(ptr.x * 8.5, -8.0, 8.0)
   moveZ = phys.clamp((ptr.y + 0.25) * 9.5, -5.0, 9.5)
@@ -1006,7 +1006,7 @@ for i in 1..5:
   idx = i - 1
   if not ringsGot[idx]:
     s.ring(
-      "crown_\$i",
+      "crown_{i}",
       pos: [platX[i], platY[i] + 1.65 + math.sin(clk.t * 3.0 + i) * 0.25, platZ[i]],
       radius: 0.95,
       thickness: 0.18,
@@ -1018,12 +1018,12 @@ for i in 1..5:
     )
 
 s.billboard("👑 القمة", pos: [platX[5], platY[5] + 3.2, platZ[5]], color: "#FEF08A", size: 12.5)
-s.hud("المرحلة \$stage/5  •  النقاط \$score", x: 0.5, y: 0.055, color: "#0F172A", size: 13.5, bg: "#F8FAFC")
+s.hud("المرحلة {stage}/5  •  النقاط {score}", x: 0.5, y: 0.055, color: "#0F172A", size: 13.5, bg: "#F8FAFC")
 s.hud("اسحب للتحرك 3D واستخدم ⬆️ قفز (قفز مزدوج) و ⚡ اندفاع", x: 0.5, y: 0.94, color: "#0F172A", size: 11.5, bg: "#E0F2FE")
 
-s.readout("المرحلة", "\$stage / 5", color: "#10B981")
+s.readout("المرحلة", "{stage} / 5", color: "#10B981")
 s.readout("النقاط", score, color: "#F59E0B")
-s.readout("الارتفاع", "\${p.y.toStringAsFixed(1)} m", color: "#0EA5E9")
+s.readout("الارتفاع", "{p.y.toStringAsFixed(1)} m", color: "#0EA5E9")
 s.render()
 ''');
   return ws;

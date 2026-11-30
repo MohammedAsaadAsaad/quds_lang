@@ -1557,7 +1557,7 @@ molar = viz.slider("M", min: 4.0, max: 44.0, value: 28.0, step: 2.0, label: "ا�
 baseT = viz.slider("T", min: 150.0, max: 900.0, value: 300.0, step: 25.0, label: "متوسط الحرارة T (K)")
 
 # تذبذب حراري حي لاستعراض توسّع المنحنى مع التسخين والتبريد
-temp = baseT + 140.0 * m.sin(clk.progress * 2.0 * m.pi)
+var temp = baseT + 140.0 * m.sin(clk.progress * 2.0 * m.pi)
 if temp < 80.0:
   temp = 80.0
 

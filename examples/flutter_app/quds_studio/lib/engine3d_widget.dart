@@ -305,6 +305,7 @@ class _QudsGame3DPainter extends CustomPainter {
     final fogNear = scene.fogNear;
     final fogSpan = math.max(4.0, scene.fogFar - scene.fogNear);
 
+    final groundPolys = <_DrawPoly>[];
     final polys = <_DrawPoly>[];
     final gridLines = <_DrawLine>[];
     final shadowPolys = <_DrawPoly>[];
@@ -367,7 +368,7 @@ class _QudsGame3DPainter extends CustomPainter {
       ));
     }
 
-    void submitFace(_Face3D face) {
+    void submitFace(_Face3D face, {bool isGround = false}) {
       if (face.verts.length < 3) return;
       // World-space face center and normal for Blinn-Phong lighting
       var cx = 0.0, cy = 0.0, cz = 0.0;
@@ -459,20 +460,25 @@ class _QudsGame3DPainter extends CustomPainter {
           ? _blendFog(face.edgeColor!, fogColor, fogT)
           : (face.wireframe ? shaded : Color.lerp(shaded, Colors.white, 0.14));
 
-      polys.add(_DrawPoly(
+      final drawPoly = _DrawPoly(
         points: projected,
         depth: depth,
         fillColor: shaded,
         strokeColor: edgeCol,
         strokeWidth: face.wireframe ? 1.3 : 0.65,
         wireframe: face.wireframe,
-      ));
+      );
+      if (isGround) {
+        groundPolys.add(drawPoly);
+      } else {
+        polys.add(drawPoly);
+      }
     }
 
     // 3. Process All Meshes
     for (final m in scene.meshes) {
       if (m.kind == 'plane') {
-        _emitPlane(m, submitFace, addGridLine);
+        _emitPlane(m, (f) => submitFace(f, isGround: true), addGridLine);
         continue;
       }
 
@@ -520,14 +526,14 @@ class _QudsGame3DPainter extends CustomPainter {
         }
       }
 
-      // Optional emissive/neon glow halo behind glowing meshes
+      // Optional emissive/neon glow halo behind glowing meshes (soft radial aura only)
       if (m.glow) {
         final c = toCam(_V3(m.x, m.y, m.z));
         if (c.z >= near && c.z <= far) {
           final p = project(c);
           final rad =
-              (math.max(m.sx, math.max(m.sy, m.sz)) * 0.95 * focal / c.z)
-                  .clamp(6.0, 120.0);
+              (math.max(m.sx, math.max(m.sy, m.sz)) * 1.15 * focal / c.z)
+                  .clamp(10.0, 140.0);
           if (p.dx.isFinite && p.dy.isFinite) {
             glowHalos.add(_DrawParticle(
               p,
@@ -546,7 +552,34 @@ class _QudsGame3DPainter extends CustomPainter {
       }
     }
 
-    // 4. Draw Perspective Ground Grid Lines First (under shadows & objects)
+    // 4a. Draw Ground / Road Planes FIRST (never overlaps 3D vehicles or objects!)
+    groundPolys.sort((a, b) => b.depth.compareTo(a.depth));
+    for (final gp in groundPolys) {
+      final path = Path()..moveTo(gp.points.first.dx, gp.points.first.dy);
+      for (var i = 1; i < gp.points.length; i++) {
+        path.lineTo(gp.points[i].dx, gp.points[i].dy);
+      }
+      path.close();
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = gp.fillColor
+          ..style = PaintingStyle.fill
+          ..isAntiAlias = true,
+      );
+      if (gp.strokeColor != null) {
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = gp.strokeColor!
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = gp.strokeWidth
+            ..isAntiAlias = true,
+        );
+      }
+    }
+
+    // 4b. Draw Perspective Ground Grid Lines ON TOP of ground planes
     gridLines.sort((a, b) => b.depth.compareTo(a.depth));
     for (final gl in gridLines) {
       canvas.drawLine(
@@ -569,7 +602,28 @@ class _QudsGame3DPainter extends CustomPainter {
       canvas.drawPath(path, Paint()..color = sp.fillColor);
     }
 
-    // 6. Depth-Sort & Paint All 3D Faces (Painter's Algorithm: far -> near)
+    // 5b. Soft Radial Bloom Auras behind glowing 3D meshes (no solid dot on top!)
+    glowHalos.sort((a, b) => b.depth.compareTo(a.depth));
+    for (final gh in glowHalos) {
+      final haloR = math.max(4.0, gh.radius * 1.45);
+      canvas.drawCircle(
+        gh.pos,
+        haloR,
+        Paint()
+          ..shader = ui.Gradient.radial(
+            gh.pos,
+            haloR,
+            [
+              gh.color.withValues(alpha: 0.36),
+              gh.color.withValues(alpha: 0.12),
+              gh.color.withValues(alpha: 0.0),
+            ],
+            const [0.0, 0.5, 1.0],
+          ),
+      );
+    }
+
+    // 6. Depth-Sort & Paint All 3D Object Faces (Painter's Algorithm: far -> near)
     polys.sort((a, b) => b.depth.compareTo(a.depth));
     for (final poly in polys) {
       final path = Path()..moveTo(poly.points.first.dx, poly.points.first.dy);
@@ -598,8 +652,8 @@ class _QudsGame3DPainter extends CustomPainter {
       }
     }
 
-    // 7. Paint Neon Glow Halos & 3D Particles
-    final drawParticles = <_DrawParticle>[...glowHalos];
+    // 7. Paint 3D Particles (sparks, thrusters, ballistic arcs)
+    final drawParticles = <_DrawParticle>[];
     for (final pt in scene.particles) {
       final c = toCam(_V3(pt.x, pt.y, pt.z));
       if (c.z < near || c.z > far) continue;
@@ -611,7 +665,7 @@ class _QudsGame3DPainter extends CustomPainter {
     drawParticles.sort((a, b) => b.depth.compareTo(a.depth));
     for (final dp in drawParticles) {
       if (dp.glow) {
-        final haloR = math.max(2.0, dp.radius * 2.2);
+        final haloR = math.max(2.0, dp.radius * 2.1);
         canvas.drawCircle(
           dp.pos,
           haloR,

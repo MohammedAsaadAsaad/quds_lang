@@ -1541,7 +1541,7 @@ if btnNext > lastNext:
     gameOver = false
     audio.sfx("levelup", volume: 0.8)
 
-wantJump = false
+var wantJump = false
 if btnJump > lastJump:
     lastJump = btnJump
     wantJump = true
@@ -1942,8 +1942,8 @@ if not victory and not stageFailed:
     else if wasDown:
         wasDown = false
         if arrowsLeft > 0:
-            vx = (aimX - bowX) * 2.55
-            vy = (aimY - bowY) * 2.55
+            var vx = (aimX - bowX) * 2.55
+            var vy = (aimY - bowY) * 2.55
             if vx < 2.2:
                 vx = 2.2
             if vx > 13.5:
@@ -1972,7 +1972,7 @@ if not victory and not stageFailed:
         avx = ar[2] + wind * dt
         avy = ar[3] - 9.4 * dt
         ak = ar[4]
-        trail = ar[5]
+        var trail = ar[5]
         trail.add([ax, ay])
         if trail.length > 10:
             var trimmed = []
@@ -2105,7 +2105,7 @@ scene.arc("bow_arc", [bowX, bowY], 0.56, aimAng - 1.15, aimAng + 1.15, color: "#
 
 # Dotted trajectory preview while aiming
 if ptr.down:
-    pvx = (aimX - bowX) * 2.55
+    var pvx = (aimX - bowX) * 2.55
     pvy = (aimY - bowY) * 2.55
     if pvx < 2.2:
         pvx = 2.2

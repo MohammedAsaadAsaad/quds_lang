@@ -219,8 +219,8 @@ solveElbow(tx: double, ty: double, l1: double, l2: double) -> List:
     # Base mounted at (0, -4.6)
     bx = 0.0
     by = -4.6
-    dx = tx - bx
-    dy = ty - by
+    var dx = tx - bx
+    var dy = ty - by
     var d = math.sqrt(dx * dx + dy * dy)
     if d < 0.4:
         d = 0.4

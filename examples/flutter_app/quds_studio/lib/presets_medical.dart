@@ -192,7 +192,7 @@ for i in 0..96:
     mealIn = (m1 * 0.85 + m2 * 1.15 + m3 * 1.0) * (carbLoad / 75.0) * 28.0
 
     # Closed-loop PID-like insulin pump response
-    targetIns = 8.0 + ((g - 95.0) * 0.22 + mealIn * 0.65) * bolusFactor
+    var targetIns = 8.0 + ((g - 95.0) * 0.22 + mealIn * 0.65) * bolusFactor
     if targetIns < 2.0:
         targetIns = 2.0
     ins = ins + (targetIns - ins) * 0.35
@@ -295,7 +295,7 @@ for i in 0..110:
     tau = t - (110 - i) * 0.025
     var y = 0.0
     if sinus:
-        ph = (tau * 1.25) % 1.0
+        var ph = (tau * 1.25) % 1.0
         if ph < 0.0:
             ph = ph + 1.0
         pW = 0.28 * math.exp(-((ph - 0.16) * (ph - 0.16)) / 0.0014)

@@ -5,6 +5,7 @@ import 'package:quds/interpreter.dart';
 import 'package:quds_studio/ai_agent_lab.dart';
 import 'package:quds_studio/editor_widget.dart';
 import 'package:quds_studio/main.dart';
+import 'package:quds_studio/presets.dart';
 import 'package:quds_studio/project_templates.dart';
 
 bool _spanHasRedWavyUnderline(InlineSpan span) {
@@ -69,6 +70,29 @@ void main() {
     expect(failures, isEmpty,
         reason:
             'Unexpected diagnostics in Studio projects:\n${failures.join('\n')}');
+  });
+
+  test('All 346 Studio presets have zero analyzer / E202 errors', () async {
+    final failures = <String>[];
+    final session = QudsSession(
+      policy: QudsExecutionPolicy.standard(maxSteps: 400000),
+      hostModules: [buildAiToolsHostModule()],
+    );
+    final engine = QudsEditorEngine(session: session);
+    for (final preset in studioPresets) {
+      final analysis = engine.analyze(preset.code, file: '${preset.id}.quds');
+      if (analysis.hasErrors) {
+        final errs = analysis.diagnostics
+            .where((d) => d.severity == QudsDiagnosticSeverity.error)
+            .map((d) => 'L${d.line} ${d.code}: ${d.message}')
+            .join('; ');
+        failures.add('preset:${preset.id} -> $errs');
+      }
+    }
+    await session.dispose();
+    expect(failures, isEmpty,
+        reason:
+            'Unexpected diagnostics in Studio presets (${failures.length}):\n${failures.join('\n')}');
   });
 
   testWidgets(

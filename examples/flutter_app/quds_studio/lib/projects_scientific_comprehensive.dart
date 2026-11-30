@@ -263,7 +263,7 @@ else if ex == 2:
     while i <= 60:
         w = 0.2 + i * 0.06
         denom = math.sqrt((1.0 - (w / paramA) * (w / paramA)) * (1.0 - (w / paramA) * (w / paramA)) + (paramB * w / paramA) * (paramB * w / paramA))
-        gain = 1.0 / (denom + 0.12)
+        var gain = 1.0 / (denom + 0.12)
         if gain > 5.5:
             gain = 5.5
         pts.add([-4.8 + i * 0.16, -2.8 + gain * 1.05])

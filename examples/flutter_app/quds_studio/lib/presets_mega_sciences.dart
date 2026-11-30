@@ -331,7 +331,7 @@ ts = []
 concs = []
 for i in 0..96:
   t = i * 0.25
-  cVal = amp * (math.exp(-ke * t) - math.exp(-ka * t))
+  var cVal = amp * (math.exp(-ke * t) - math.exp(-ka * t))
   if cVal < 0.0:
     cVal = 0.0
   ts.add(t)

@@ -466,7 +466,7 @@ use engine.converter as conv
 
 clk = viz.animate(fps: 60)
 ptr = viz.pointer()
-dt = clk.dt
+var dt = clk.dt
 if dt <= 0.0 or dt > 0.08:
     dt = 0.0167
 

@@ -84,7 +84,7 @@ mach = viz.slider("mach", min: 0.0, max: 1.5, value: 0.75, step: 0.05, label: "Ø
 cWave = 2.0
 vSrc = mach * cWave
 t = clk.t
-xSrc = -4.2 + vSrc * t
+var xSrc = -4.2 + vSrc * t
 if xSrc > 5.0:
   xSrc = -4.2 + ((vSrc * t) % 9.2)
 

@@ -45,14 +45,37 @@ void main() {
             await session.dispose();
             return null;
           }
+          await session.updateInteractiveInputs(
+            {
+              '__quds_pointer': {
+                'x': 0.45,
+                'y': 0.35,
+                'down': true,
+                'active': true,
+                'tapX': 0.45,
+                'tapY': 0.35,
+                'taps': 1,
+                'vx': 1.2,
+                'vy': 0.8,
+              },
+            },
+            source: entrySrc,
+            file: ws.entryPoint,
+          );
           final stepRes = await session.stepFrame(
             1.0 / 60.0,
             source: entrySrc,
             file: ws.entryPoint,
           );
-          final finalRes = stepRes.succeeded &&
-                  (stepRes.lastGeometryScene != null ||
-                      stepRes.lastGame3DScene != null)
+          if (!stepRes.succeeded) {
+            paintFailures.add(
+              '${tpl.id}: touch-drag frame failed (${stepRes.error})',
+            );
+            await session.dispose();
+            return null;
+          }
+          final finalRes = (stepRes.lastGeometryScene != null ||
+                  stepRes.lastGame3DScene != null)
               ? stepRes
               : initRes;
           await session.dispose();
@@ -70,6 +93,20 @@ void main() {
             paintFailures.add(
               '${tpl.id}: too few 3D meshes (${game3d.meshes.length})',
             );
+          }
+          for (final hl in game3d.hudLabels) {
+            if (hl.text.contains(r'$stage') || hl.text.contains(r'$score')) {
+              paintFailures.add(
+                '${tpl.id}: broken HUD interpolation -> "${hl.text}"',
+              );
+            }
+          }
+          for (final rd in game3d.readings) {
+            if (rd.value.contains(r'$')) {
+              paintFailures.add(
+                '${tpl.id}: broken readout interpolation -> "${rd.value}"',
+              );
+            }
           }
           await tester.pumpWidget(
             MaterialApp(

@@ -265,7 +265,12 @@ versionTag() -> String:
         'framework bundles real compiled C native FFI (with utf8 string args!) in BOTH QudsHttpServer and craft CLI',
         () async {
       // Check gcc availability (standard on Linux CI & devbox)
-      final gccCheck = await Process.run('gcc', ['--version']);
+      ProcessResult gccCheck;
+      try {
+        gccCheck = await Process.run('gcc', ['--version']);
+      } on ProcessException {
+        return; // Skip only if no C compiler available
+      }
       if (gccCheck.exitCode != 0) {
         return; // Skip only if no C compiler available
       }

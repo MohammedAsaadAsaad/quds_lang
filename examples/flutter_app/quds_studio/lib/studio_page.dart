@@ -189,6 +189,7 @@ class _QudsStudioPageState extends State<QudsStudioPage>
       text: _preset.code,
       engine: _engine,
       palette: _palette,
+      language: StudioEditorLanguage.fromFileName(_activeFileName),
     );
     _codeController.addListener(_onEditorChanged);
     _reanalyze();
@@ -307,16 +308,19 @@ class _QudsStudioPageState extends State<QudsStudioPage>
   void _reanalyze() {
     final text = _codeController.text;
     final fileName = _activeFileName;
-    final isQudsFile = fileName.toLowerCase().endsWith('.quds');
-    final analysis = isQudsFile
-        ? _engine.analyze(text, file: fileName)
-        : const QudsEditorAnalysis(
-            highlights: [],
-            diagnostics: [],
-            symbols: [],
-            foldRanges: [],
-            validSyntax: true,
-          );
+    final lang = StudioEditorLanguage.fromFileName(fileName);
+    final isQudsFile = lang == StudioEditorLanguage.quds;
+    final analysis = switch (lang) {
+      StudioEditorLanguage.quds => _engine.analyze(text, file: fileName),
+      StudioEditorLanguage.json => analyzeJsonDocument(text),
+      _ => const QudsEditorAnalysis(
+          highlights: [],
+          diagnostics: [],
+          symbols: [],
+          foldRanges: [],
+          validSyntax: true,
+        ),
+    };
     final sel = _codeController.selection;
     final offset = sel.isValid ? sel.baseOffset : text.length;
     final completions = isQudsFile
@@ -325,6 +329,7 @@ class _QudsStudioPageState extends State<QudsStudioPage>
     final sig = isQudsFile
         ? _engine.signatureHelpAt(text, offset, file: fileName)
         : null;
+    _codeController.language = lang;
     _codeController.diagnostics = analysis.diagnostics;
     _codeController.palette = _palette;
 
@@ -542,6 +547,7 @@ class _QudsStudioPageState extends State<QudsStudioPage>
       }
     });
     _codeController.removeListener(_onEditorChanged);
+    _codeController.language = StudioEditorLanguage.fromFileName(path);
     _codeController.text = content;
     _codeController.addListener(_onEditorChanged);
     _reanalyze();
@@ -1513,6 +1519,7 @@ MANDEL_ITER = 64
       text: code,
       engine: _engine,
       palette: _palette,
+      language: StudioEditorLanguage.fromFileName(_activeFileName),
     );
     _codeController.addListener(_onEditorChanged);
     _reanalyze();
@@ -1543,7 +1550,16 @@ MANDEL_ITER = 64
   }
 
   void _formatCode() {
-    final formatted = _engine.format(_codeController.text);
+    final lang = _codeController.language;
+    final String? formatted;
+    if (lang == StudioEditorLanguage.quds) {
+      formatted = _engine.format(_codeController.text);
+    } else if (lang == StudioEditorLanguage.json) {
+      formatted = formatJsonDocument(_codeController.text);
+    } else {
+      return;
+    }
+    if (formatted == null) return;
     _codeController.value = TextEditingValue(
       text: formatted,
       selection: TextSelection.collapsed(offset: formatted.length),
@@ -1551,6 +1567,7 @@ MANDEL_ITER = 64
   }
 
   void _toggleComment() {
+    if (!_codeController.language.supportsCommentToggle) return;
     final sel = _codeController.selection;
     final res = _engine.toggleLineComment(
       _codeController.text,

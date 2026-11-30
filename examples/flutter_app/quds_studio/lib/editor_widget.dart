@@ -1,27 +1,200 @@
-/// Reusable Flutter Quds Code Editor widget backed by `package:quds/editor_engine.dart`.
+/// Reusable multi-language Flutter Code Editor widget backed by
+/// `package:quds/editor_engine.dart`.
 ///
-/// Features real-time syntax & semantic highlighting, clickable red breakpoint
-/// gutter, paused-line highlight, error squiggles + one-click Quick Fixes,
-/// context-aware autocomplete, signature help, and smart indentation.
+/// Adapts automatically to the active file type (`StudioEditorLanguage`):
+/// - **Quds (`.quds`)**: full `QudsEditorEngine` syntax & semantic highlighting,
+///   clickable breakpoint gutter, paused-line highlight, error squiggles +
+///   one-click Quick Fixes, autocomplete, signature help, and smart indentation.
+/// - **JSON (`.json`)**: dedicated JSON syntax highlighting, real `jsonDecode`
+///   validation (`JSON01` with exact line/column), and pretty-print formatting.
+/// - **QHTML / HTML (`.qhtml`, `.html`, `.svg`)**: frontmatter + template
+///   (`{{ }}`, `{% %}`) + HTML tag/attribute highlighting without Quds errors.
+/// - **CSS (`.css`), YAML (`.yaml`/`.yml`), `.env`, CSV (`.csv`), Plain text**:
+///   dedicated lightweight tokenizers with zero false Quds diagnostics.
 library;
 
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds/editor_engine.dart';
 
-/// Custom [TextEditingController] rendering live Quds syntax & semantic spans
-/// plus red wavy underlines on diagnostics from [QudsEditorEngine].
+/// File-type mode for [QudsSyntaxTextController] and [QudsCodeEditorView].
+enum StudioEditorLanguage {
+  quds,
+  json,
+  qhtml,
+  css,
+  yaml,
+  env,
+  csv,
+  plain;
+
+  /// Detects the appropriate editor language from a workspace/file path.
+  static StudioEditorLanguage fromFileName(String fileName) {
+    final normalized = fileName.trim().toLowerCase();
+    if (normalized.isEmpty) return StudioEditorLanguage.quds;
+    final slash = normalized.lastIndexOf('/');
+    final base = slash >= 0 ? normalized.substring(slash + 1) : normalized;
+
+    if (base == '.env' || base.endsWith('.env') || base.startsWith('.env.')) {
+      return StudioEditorLanguage.env;
+    }
+    if (base.endsWith('.quds')) return StudioEditorLanguage.quds;
+    if (base.endsWith('.json')) return StudioEditorLanguage.json;
+    if (base.endsWith('.qhtml') ||
+        base.endsWith('.html') ||
+        base.endsWith('.htm') ||
+        base.endsWith('.svg') ||
+        base.endsWith('.xml')) {
+      return StudioEditorLanguage.qhtml;
+    }
+    if (base.endsWith('.css')) return StudioEditorLanguage.css;
+    if (base.endsWith('.yaml') || base.endsWith('.yml')) {
+      return StudioEditorLanguage.yaml;
+    }
+    if (base.endsWith('.csv') || base.endsWith('.tsv')) {
+      return StudioEditorLanguage.csv;
+    }
+    return StudioEditorLanguage.plain;
+  }
+
+  String get badgeLabel => switch (this) {
+        StudioEditorLanguage.quds => 'QUDS',
+        StudioEditorLanguage.json => 'JSON',
+        StudioEditorLanguage.qhtml => 'QHTML',
+        StudioEditorLanguage.css => 'CSS',
+        StudioEditorLanguage.yaml => 'YAML',
+        StudioEditorLanguage.env => '.ENV',
+        StudioEditorLanguage.csv => 'CSV',
+        StudioEditorLanguage.plain => 'TEXT',
+      };
+
+  Color get badgeColor => switch (this) {
+        StudioEditorLanguage.quds => const Color(0xFF38BDF8),
+        StudioEditorLanguage.json => const Color(0xFFF59E0B),
+        StudioEditorLanguage.qhtml => const Color(0xFFF97316),
+        StudioEditorLanguage.css => const Color(0xFFA855F7),
+        StudioEditorLanguage.yaml => const Color(0xFF10B981),
+        StudioEditorLanguage.env => const Color(0xFFEC4899),
+        StudioEditorLanguage.csv => const Color(0xFF14B8A6),
+        StudioEditorLanguage.plain => const Color(0xFF94A3B8),
+      };
+
+  IconData get icon => switch (this) {
+        StudioEditorLanguage.quds => Icons.code_rounded,
+        StudioEditorLanguage.json => Icons.data_object_rounded,
+        StudioEditorLanguage.qhtml => Icons.html_rounded,
+        StudioEditorLanguage.css => Icons.style_rounded,
+        StudioEditorLanguage.yaml => Icons.tune_rounded,
+        StudioEditorLanguage.env => Icons.vpn_key_outlined,
+        StudioEditorLanguage.csv => Icons.table_chart_outlined,
+        StudioEditorLanguage.plain => Icons.description_outlined,
+      };
+
+  String title(bool isArabic) => switch (this) {
+        StudioEditorLanguage.quds =>
+          isArabic ? 'محرر كود Quds' : 'Quds Code Editor',
+        StudioEditorLanguage.json => isArabic ? 'محرر JSON' : 'JSON Editor',
+        StudioEditorLanguage.qhtml => isArabic ? 'محرر QHTML' : 'QHTML Editor',
+        StudioEditorLanguage.css => isArabic ? 'محرر CSS' : 'CSS Editor',
+        StudioEditorLanguage.yaml => isArabic ? 'محرر YAML' : 'YAML Editor',
+        StudioEditorLanguage.env => isArabic ? 'إعدادات .ENV' : '.ENV Config',
+        StudioEditorLanguage.csv => isArabic ? 'بيانات CSV' : 'CSV Editor',
+        StudioEditorLanguage.plain => isArabic ? 'محرر نص' : 'Text Editor',
+      };
+
+  bool get supportsBreakpoints => this == StudioEditorLanguage.quds;
+
+  bool get supportsCommentToggle =>
+      this == StudioEditorLanguage.quds ||
+      this == StudioEditorLanguage.yaml ||
+      this == StudioEditorLanguage.env;
+
+  bool get supportsFormat =>
+      this == StudioEditorLanguage.quds || this == StudioEditorLanguage.json;
+}
+
+/// Validates a JSON document using `dart:convert` and produces an editor
+/// [QudsEditorAnalysis] with exact line/column diagnostic on syntax errors.
+QudsEditorAnalysis analyzeJsonDocument(String source) {
+  if (source.trim().isEmpty) {
+    return const QudsEditorAnalysis(
+      highlights: [],
+      diagnostics: [],
+      symbols: [],
+      foldRanges: [],
+      validSyntax: true,
+    );
+  }
+  try {
+    jsonDecode(source);
+    return const QudsEditorAnalysis(
+      highlights: [],
+      diagnostics: [],
+      symbols: [],
+      foldRanges: [],
+      validSyntax: true,
+    );
+  } on FormatException catch (err) {
+    final offset = (err.offset ?? 0).clamp(0, source.length);
+    var line = 1;
+    var column = 1;
+    for (var i = 0; i < offset; i++) {
+      if (source.codeUnitAt(i) == 0x0A) {
+        line++;
+        column = 1;
+      } else {
+        column++;
+      }
+    }
+    final endOffset = (offset + 1).clamp(offset, source.length);
+    return QudsEditorAnalysis(
+      highlights: const [],
+      diagnostics: [
+        QudsEditorDiagnostic(
+          code: 'JSON01',
+          message: 'JSON syntax error: ${err.message}',
+          severity: QudsDiagnosticSeverity.error,
+          line: line,
+          column: column,
+          startOffset: offset,
+          endOffset: endOffset,
+        ),
+      ],
+      symbols: const [],
+      foldRanges: const [],
+      validSyntax: false,
+    );
+  }
+}
+
+/// Pretty-prints valid JSON with 2-space indentation, or returns `null` if
+/// [source] is not valid JSON.
+String? formatJsonDocument(String source) {
+  if (source.trim().isEmpty) return source;
+  try {
+    final decoded = jsonDecode(source);
+    return '${const JsonEncoder.withIndent('  ').convert(decoded)}\n';
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Custom [TextEditingController] rendering language-aware syntax spans
+/// plus red wavy underlines only on genuine diagnostics for the active file.
 class QudsSyntaxTextController extends TextEditingController {
   QudsSyntaxTextController({
     super.text,
     required this.engine,
     required this.palette,
+    this.language = StudioEditorLanguage.quds,
   });
 
   final QudsEditorEngine engine;
   QudsEditorThemePalette palette;
+  StudioEditorLanguage language;
   List<QudsEditorDiagnostic> diagnostics = const [];
 
   @override
@@ -40,7 +213,6 @@ class QudsSyntaxTextController extends TextEditingController {
       return TextSpan(style: baseStyle, text: '');
     }
 
-    final spans = engine.highlight(source);
     final errorRanges = <(int, int)>[
       for (final d in diagnostics)
         if (d.severity == QudsDiagnosticSeverity.error)
@@ -50,6 +222,36 @@ class QudsSyntaxTextController extends TextEditingController {
     bool inError(int start, int end) =>
         errorRanges.any((r) => start < r.$2 && end > r.$1);
 
+    return switch (language) {
+      StudioEditorLanguage.quds =>
+        _buildQudsSpans(source, baseStyle, inError, flagLexErrors: true),
+      StudioEditorLanguage.json => _buildJsonSpans(source, baseStyle, inError),
+      StudioEditorLanguage.qhtml =>
+        _buildQhtmlSpans(source, baseStyle, inError),
+      StudioEditorLanguage.css => _buildCssSpans(source, baseStyle, inError),
+      StudioEditorLanguage.yaml => _buildYamlSpans(source, baseStyle, inError),
+      StudioEditorLanguage.env => _buildEnvSpans(source, baseStyle, inError),
+      StudioEditorLanguage.csv => _buildCsvSpans(source, baseStyle, inError),
+      StudioEditorLanguage.plain => TextSpan(style: baseStyle, text: source),
+    };
+  }
+
+  TextStyle _withErr(TextStyle style, bool hasErr) {
+    if (!hasErr) return style;
+    return style.copyWith(
+      decoration: TextDecoration.underline,
+      decorationColor: const Color(0xFFEF4444),
+      decorationStyle: TextDecorationStyle.wavy,
+    );
+  }
+
+  TextSpan _buildQudsSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError, {
+    required bool flagLexErrors,
+  }) {
+    final spans = engine.highlight(source);
     final children = <TextSpan>[];
     var cursor = 0;
 
@@ -63,24 +265,28 @@ class QudsSyntaxTextController extends TextEditingController {
       final start = s.startOffset.clamp(cursor, source.length);
       final end = s.endOffset.clamp(start, source.length);
       if (end > start) {
-        final hasErr =
-            inError(start, end) || s.category == QudsTokenCategory.error;
+        final hasErr = inError(start, end) ||
+            (flagLexErrors && s.category == QudsTokenCategory.error);
+        final tokenColor =
+            !flagLexErrors && s.category == QudsTokenCategory.error
+                ? Color(palette.foreground)
+                : Color(palette.colorFor(s.category));
         children.add(TextSpan(
           text: source.substring(start, end),
-          style: baseStyle.copyWith(
-            color: Color(palette.colorFor(s.category)),
-            fontWeight: s.category == QudsTokenCategory.controlKeyword ||
-                    s.category == QudsTokenCategory.declarationKeyword ||
-                    s.category == QudsTokenCategory.sectionHeader
-                ? FontWeight.w600
-                : FontWeight.w400,
-            fontStyle: s.category == QudsTokenCategory.comment ||
-                    s.category == QudsTokenCategory.docComment
-                ? FontStyle.italic
-                : FontStyle.normal,
-            decoration: hasErr ? TextDecoration.underline : null,
-            decorationColor: hasErr ? const Color(0xFFEF4444) : null,
-            decorationStyle: hasErr ? TextDecorationStyle.wavy : null,
+          style: _withErr(
+            baseStyle.copyWith(
+              color: tokenColor,
+              fontWeight: s.category == QudsTokenCategory.controlKeyword ||
+                      s.category == QudsTokenCategory.declarationKeyword ||
+                      s.category == QudsTokenCategory.sectionHeader
+                  ? FontWeight.w600
+                  : FontWeight.w400,
+              fontStyle: s.category == QudsTokenCategory.comment ||
+                      s.category == QudsTokenCategory.docComment
+                  ? FontStyle.italic
+                  : FontStyle.normal,
+            ),
+            hasErr,
           ),
         ));
         cursor = end;
@@ -96,10 +302,615 @@ class QudsSyntaxTextController extends TextEditingController {
 
     return TextSpan(style: baseStyle, children: children);
   }
+
+  TextSpan _buildJsonSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final keyStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.property)),
+      fontWeight: FontWeight.w600,
+    );
+    final strStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final numStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.number)),
+    );
+    final kwStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.controlKeyword)),
+      fontWeight: FontWeight.w600,
+    );
+    final punctStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.punctuation)),
+    );
+
+    final children = <TextSpan>[];
+    final len = source.length;
+    var i = 0;
+
+    void push(int start, int end, TextStyle style) {
+      if (end <= start) return;
+      children.add(TextSpan(
+        text: source.substring(start, end),
+        style: _withErr(style, inError(start, end)),
+      ));
+    }
+
+    while (i < len) {
+      final ch = source.codeUnitAt(i);
+
+      // Whitespace
+      if (ch == 0x20 || ch == 0x09 || ch == 0x0A || ch == 0x0D) {
+        final start = i;
+        while (i < len) {
+          final c = source.codeUnitAt(i);
+          if (c != 0x20 && c != 0x09 && c != 0x0A && c != 0x0D) break;
+          i++;
+        }
+        push(start, i, baseStyle);
+        continue;
+      }
+
+      // JSON String (key if followed by ':')
+      if (ch == 0x22) {
+        final start = i;
+        i++;
+        while (i < len) {
+          final c = source.codeUnitAt(i);
+          if (c == 0x5C && i + 1 < len) {
+            i += 2;
+            continue;
+          }
+          i++;
+          if (c == 0x22) break;
+        }
+        var look = i;
+        while (look < len) {
+          final c = source.codeUnitAt(look);
+          if (c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D) {
+            look++;
+          } else {
+            break;
+          }
+        }
+        final isKey = look < len && source.codeUnitAt(look) == 0x3A;
+        push(start, i, isKey ? keyStyle : strStyle);
+        continue;
+      }
+
+      // JSON Punctuation: { } [ ] : ,
+      if (ch == 0x7B ||
+          ch == 0x7D ||
+          ch == 0x5B ||
+          ch == 0x5D ||
+          ch == 0x3A ||
+          ch == 0x2C) {
+        push(i, i + 1, punctStyle);
+        i++;
+        continue;
+      }
+
+      // JSON Number
+      if (ch == 0x2D || (ch >= 0x30 && ch <= 0x39)) {
+        final start = i;
+        if (ch == 0x2D) i++;
+        while (i < len) {
+          final c = source.codeUnitAt(i);
+          final isNumChar = (c >= 0x30 && c <= 0x39) ||
+              c == 0x2E ||
+              c == 0x65 ||
+              c == 0x45 ||
+              c == 0x2B ||
+              c == 0x2D;
+          if (!isNumChar) break;
+          i++;
+        }
+        push(start, i, numStyle);
+        continue;
+      }
+
+      // JSON Keywords: true, false, null
+      if ((ch >= 0x61 && ch <= 0x7A) || (ch >= 0x41 && ch <= 0x5A)) {
+        final start = i;
+        while (i < len) {
+          final c = source.codeUnitAt(i);
+          if (!((c >= 0x61 && c <= 0x7A) ||
+              (c >= 0x41 && c <= 0x5A) ||
+              c == 0x5F)) {
+            break;
+          }
+          i++;
+        }
+        final word = source.substring(start, i);
+        final isKw = word == 'true' || word == 'false' || word == 'null';
+        push(start, i, isKw ? kwStyle : baseStyle);
+        continue;
+      }
+
+      // Any other character
+      push(i, i + 1, baseStyle);
+      i++;
+    }
+
+    return TextSpan(style: baseStyle, children: children);
+  }
+
+  TextSpan _buildQhtmlSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final children = <TextSpan>[];
+    final fenceStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.sectionHeader)),
+      fontWeight: FontWeight.w700,
+    );
+    final tmplStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.sectionHeader)),
+      fontWeight: FontWeight.w600,
+    );
+    final commentStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.comment)),
+      fontStyle: FontStyle.italic,
+    );
+    final tagStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.typeName)),
+      fontWeight: FontWeight.w600,
+    );
+    final attrStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.property)),
+    );
+    final strStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final punctStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.punctuation)),
+    );
+
+    var cursor = 0;
+
+    // Optional QHTML frontmatter block: ---\n ... \n---
+    final fmMatch =
+        RegExp(r'^([ \t]*---[ \t]*\r?\n)([\s\S]*?)(\r?\n[ \t]*---[ \t]*)')
+            .firstMatch(source);
+    if (fmMatch != null) {
+      final openFence = fmMatch.group(1)!;
+      final body = fmMatch.group(2)!;
+      final closeFence = fmMatch.group(3)!;
+      children.add(TextSpan(text: openFence, style: fenceStyle));
+      if (body.isNotEmpty) {
+        children.add(_buildQudsSpans(
+          body,
+          baseStyle,
+          (_, __) => false,
+          flagLexErrors: false,
+        ));
+      }
+      children.add(TextSpan(text: closeFence, style: fenceStyle));
+      cursor = fmMatch.end;
+    }
+
+    final bodyPattern = RegExp(
+      r'<!--[\s\S]*?-->|\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}|</?[A-Za-z!][^>]*>',
+    );
+
+    for (final m in bodyPattern.allMatches(source, cursor)) {
+      if (m.start > cursor) {
+        children.add(TextSpan(
+          text: source.substring(cursor, m.start),
+          style: baseStyle,
+        ));
+      }
+      final tok = m.group(0)!;
+      if (tok.startsWith('<!--')) {
+        children.add(TextSpan(text: tok, style: commentStyle));
+      } else if (tok.startsWith('{{') || tok.startsWith('{%')) {
+        children.add(TextSpan(text: tok, style: tmplStyle));
+      } else {
+        // Highlight HTML tag structure: `<tag attr="val">`
+        _appendHtmlTagSpans(
+          tok,
+          children,
+          baseStyle: baseStyle,
+          tagStyle: tagStyle,
+          attrStyle: attrStyle,
+          strStyle: strStyle,
+          punctStyle: punctStyle,
+          tmplStyle: tmplStyle,
+        );
+      }
+      cursor = m.end;
+    }
+
+    if (cursor < source.length) {
+      children.add(TextSpan(
+        text: source.substring(cursor),
+        style: _withErr(baseStyle, inError(cursor, source.length)),
+      ));
+    }
+
+    return TextSpan(style: baseStyle, children: children);
+  }
+
+  void _appendHtmlTagSpans(
+    String tag,
+    List<TextSpan> out, {
+    required TextStyle baseStyle,
+    required TextStyle tagStyle,
+    required TextStyle attrStyle,
+    required TextStyle strStyle,
+    required TextStyle punctStyle,
+    required TextStyle tmplStyle,
+  }) {
+    final len = tag.length;
+    var i = 0;
+
+    // Opening `<`, `</`, or `<!`
+    if (tag.startsWith('</') || tag.startsWith('<!')) {
+      out.add(TextSpan(text: tag.substring(0, 2), style: punctStyle));
+      i = 2;
+    } else if (tag.startsWith('<')) {
+      out.add(TextSpan(text: '<', style: punctStyle));
+      i = 1;
+    }
+
+    // Tag name
+    final nameStart = i;
+    while (i < len) {
+      final c = tag.codeUnitAt(i);
+      final isNameChar = (c >= 0x41 && c <= 0x5A) ||
+          (c >= 0x61 && c <= 0x7A) ||
+          (c >= 0x30 && c <= 0x39) ||
+          c == 0x2D ||
+          c == 0x5F ||
+          c == 0x3A;
+      if (!isNameChar) break;
+      i++;
+    }
+    if (i > nameStart) {
+      out.add(TextSpan(text: tag.substring(nameStart, i), style: tagStyle));
+    }
+
+    // Attributes & closing `>` / `/>`
+    while (i < len) {
+      final c = tag.codeUnitAt(i);
+      if (tag.startsWith('{{', i)) {
+        final close = tag.indexOf('}}', i + 2);
+        final end = close >= 0 ? close + 2 : len;
+        out.add(TextSpan(text: tag.substring(i, end), style: tmplStyle));
+        i = end;
+        continue;
+      }
+      if (c == 0x22 || c == 0x27) {
+        final quote = c;
+        final start = i;
+        i++;
+        while (i < len && tag.codeUnitAt(i) != quote) {
+          i++;
+        }
+        if (i < len) i++;
+        out.add(TextSpan(text: tag.substring(start, i), style: strStyle));
+        continue;
+      }
+      if (c == 0x3D || c == 0x2F || c == 0x3E) {
+        out.add(TextSpan(text: tag.substring(i, i + 1), style: punctStyle));
+        i++;
+        continue;
+      }
+      if ((c >= 0x41 && c <= 0x5A) ||
+          (c >= 0x61 && c <= 0x7A) ||
+          c == 0x5F ||
+          c == 0x2D) {
+        final start = i;
+        while (i < len) {
+          final cc = tag.codeUnitAt(i);
+          if (!((cc >= 0x41 && cc <= 0x5A) ||
+              (cc >= 0x61 && cc <= 0x7A) ||
+              (cc >= 0x30 && cc <= 0x39) ||
+              cc == 0x5F ||
+              cc == 0x2D ||
+              cc == 0x3A)) {
+            break;
+          }
+          i++;
+        }
+        out.add(TextSpan(text: tag.substring(start, i), style: attrStyle));
+        continue;
+      }
+      final start = i;
+      i++;
+      while (i < len &&
+          (tag.codeUnitAt(i) == 0x20 ||
+              tag.codeUnitAt(i) == 0x09 ||
+              tag.codeUnitAt(i) == 0x0A ||
+              tag.codeUnitAt(i) == 0x0D)) {
+        i++;
+      }
+      out.add(TextSpan(text: tag.substring(start, i), style: baseStyle));
+    }
+  }
+
+  TextSpan _buildCssSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final commentStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.comment)),
+      fontStyle: FontStyle.italic,
+    );
+    final strStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final kwStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.controlKeyword)),
+      fontWeight: FontWeight.w600,
+    );
+    final propStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.property)),
+    );
+    final selStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.typeName)),
+      fontWeight: FontWeight.w600,
+    );
+    final numStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.number)),
+    );
+    final punctStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.punctuation)),
+    );
+
+    final pattern = RegExp(
+      r'/\*[\s\S]*?\*/'
+      r'|"(?:\\.|[^"\\])*"'
+      r"|'(?:\\.|[^'\\])*'"
+      r'|@[A-Za-z-]+'
+      r'|#[0-9A-Fa-f]{3,8}\b'
+      r'|\b-?\d+(?:\.\d+)?(?:px|rem|em|vh|vw|%|ms|s|deg|fr)?\b'
+      r'|--[A-Za-z0-9_-]+'
+      r'|[A-Za-z-]+(?=\s*:)'
+      r'|[.#][A-Za-z_-][A-Za-z0-9_-]*'
+      r'|[{}:;,()]',
+    );
+
+    final children = <TextSpan>[];
+    var cursor = 0;
+    for (final m in pattern.allMatches(source)) {
+      if (m.start > cursor) {
+        children.add(TextSpan(
+          text: source.substring(cursor, m.start),
+          style: baseStyle,
+        ));
+      }
+      final tok = m.group(0)!;
+      final TextStyle tokStyle;
+      if (tok.startsWith('/*')) {
+        tokStyle = commentStyle;
+      } else if (tok.startsWith('"') || tok.startsWith("'")) {
+        tokStyle = strStyle;
+      } else if (tok.startsWith('@')) {
+        tokStyle = kwStyle;
+      } else if (tok.startsWith('#') &&
+          RegExp(r'^#[0-9A-Fa-f]{3,8}$').hasMatch(tok)) {
+        tokStyle = numStyle;
+      } else if (tok.startsWith('.') || tok.startsWith('#')) {
+        tokStyle = selStyle;
+      } else if (tok.startsWith('--')) {
+        tokStyle = propStyle;
+      } else if (tok.length == 1 && '{}:;,()'.contains(tok)) {
+        tokStyle = punctStyle;
+      } else if (RegExp(r'^-?\d').hasMatch(tok)) {
+        tokStyle = numStyle;
+      } else {
+        tokStyle = propStyle;
+      }
+      children.add(TextSpan(
+        text: tok,
+        style: _withErr(tokStyle, inError(m.start, m.end)),
+      ));
+      cursor = m.end;
+    }
+
+    if (cursor < source.length) {
+      children.add(TextSpan(
+        text: source.substring(cursor),
+        style: baseStyle,
+      ));
+    }
+
+    return TextSpan(style: baseStyle, children: children);
+  }
+
+  TextSpan _buildYamlSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final commentStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.comment)),
+      fontStyle: FontStyle.italic,
+    );
+    final keyStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.property)),
+      fontWeight: FontWeight.w600,
+    );
+    final strStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final numStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.number)),
+    );
+    final kwStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.controlKeyword)),
+      fontWeight: FontWeight.w600,
+    );
+    final punctStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.punctuation)),
+    );
+
+    final children = <TextSpan>[];
+    final lines = source.split('\n');
+    for (var li = 0; li < lines.length; li++) {
+      final line = lines[li];
+      final trimmed = line.trimLeft();
+      if (trimmed.startsWith('#')) {
+        children.add(TextSpan(text: line, style: commentStyle));
+      } else {
+        final kv = RegExp(r'^(\s*-?\s*)([A-Za-z0-9_.-]+)(\s*:\s*)(.*)$')
+            .firstMatch(line);
+        if (kv != null) {
+          if (kv.group(1)!.isNotEmpty) {
+            children.add(TextSpan(text: kv.group(1), style: punctStyle));
+          }
+          children.add(TextSpan(text: kv.group(2), style: keyStyle));
+          children.add(TextSpan(text: kv.group(3), style: punctStyle));
+          final val = kv.group(4)!;
+          if (val.isNotEmpty) {
+            final vTrim = val.trim();
+            final TextStyle vStyle;
+            if (vTrim.startsWith('#')) {
+              vStyle = commentStyle;
+            } else if (vTrim == 'true' ||
+                vTrim == 'false' ||
+                vTrim == 'null' ||
+                vTrim == 'yes' ||
+                vTrim == 'no') {
+              vStyle = kwStyle;
+            } else if (RegExp(r'^-?\d+(\.\d+)?$').hasMatch(vTrim)) {
+              vStyle = numStyle;
+            } else {
+              vStyle = strStyle;
+            }
+            children.add(TextSpan(text: val, style: vStyle));
+          }
+        } else {
+          children.add(TextSpan(text: line, style: baseStyle));
+        }
+      }
+      if (li + 1 < lines.length) {
+        children.add(TextSpan(text: '\n', style: baseStyle));
+      }
+    }
+    return TextSpan(
+      style: _withErr(baseStyle, inError(0, 0)),
+      children: children,
+    );
+  }
+
+  TextSpan _buildEnvSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final commentStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.comment)),
+      fontStyle: FontStyle.italic,
+    );
+    final keyStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.property)),
+      fontWeight: FontWeight.w600,
+    );
+    final strStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final numStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.number)),
+    );
+    final kwStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.controlKeyword)),
+      fontWeight: FontWeight.w600,
+    );
+    final punctStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.punctuation)),
+    );
+
+    final children = <TextSpan>[];
+    final lines = source.split('\n');
+    for (var li = 0; li < lines.length; li++) {
+      final line = lines[li];
+      final trimmed = line.trimLeft();
+      if (trimmed.startsWith('#')) {
+        children.add(TextSpan(text: line, style: commentStyle));
+      } else {
+        final eq = line.indexOf('=');
+        if (eq > 0) {
+          children.add(TextSpan(text: line.substring(0, eq), style: keyStyle));
+          children.add(TextSpan(text: '=', style: punctStyle));
+          final val = line.substring(eq + 1);
+          final vTrim = val.trim();
+          final TextStyle vStyle;
+          if (vTrim == 'true' || vTrim == 'false') {
+            vStyle = kwStyle;
+          } else if (RegExp(r'^-?\d+(\.\d+)?$').hasMatch(vTrim)) {
+            vStyle = numStyle;
+          } else {
+            vStyle = strStyle;
+          }
+          children.add(TextSpan(text: val, style: vStyle));
+        } else {
+          children.add(TextSpan(text: line, style: baseStyle));
+        }
+      }
+      if (li + 1 < lines.length) {
+        children.add(TextSpan(text: '\n', style: baseStyle));
+      }
+    }
+    return TextSpan(
+      style: _withErr(baseStyle, inError(0, 0)),
+      children: children,
+    );
+  }
+
+  TextSpan _buildCsvSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final headerStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.property)),
+      fontWeight: FontWeight.w700,
+    );
+    final punctStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.punctuation)),
+    );
+    final numStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.number)),
+    );
+
+    final children = <TextSpan>[];
+    final lines = source.split('\n');
+    for (var li = 0; li < lines.length; li++) {
+      final line = lines[li];
+      final cells = line.split(',');
+      for (var ci = 0; ci < cells.length; ci++) {
+        final cell = cells[ci];
+        final isHeader = li == 0;
+        final isNum =
+            !isHeader && RegExp(r'^\s*-?\d+(?:\.\d+)?\s*$').hasMatch(cell);
+        children.add(TextSpan(
+          text: cell,
+          style: isHeader ? headerStyle : (isNum ? numStyle : baseStyle),
+        ));
+        if (ci + 1 < cells.length) {
+          children.add(TextSpan(text: ',', style: punctStyle));
+        }
+      }
+      if (li + 1 < lines.length) {
+        children.add(TextSpan(text: '\n', style: baseStyle));
+      }
+    }
+    return TextSpan(
+      style: _withErr(baseStyle, inError(0, 0)),
+      children: children,
+    );
+  }
 }
 
-/// Interactive Quds code editor panel with clickable breakpoint gutter,
-/// autocomplete bar, signature hint, and diagnostics/quick-fix strip.
+/// Interactive multi-language code editor panel with adaptive language badge,
+/// clickable breakpoint gutter (for `.quds`), autocomplete bar, signature hint,
+/// and diagnostics/quick-fix strip.
 class QudsCodeEditorView extends StatefulWidget {
   const QudsCodeEditorView({
     super.key,
@@ -183,6 +994,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     final palette = widget.palette;
     final analysis = widget.analysis;
     final isArabic = widget.isArabic;
+    final lang = widget.controller.language;
     final lineCount = '\n'.allMatches(widget.controller.text).length + 1;
     final bg = Color(palette.background);
     final gutterBg = Color(palette.gutterBackground);
@@ -211,10 +1023,12 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
               () => widget.onSmartTab(false),
           const SingleActivator(LogicalKeyboardKey.bracketLeft, control: true):
               () => widget.onSmartTab(true),
-          const SingleActivator(LogicalKeyboardKey.slash, control: true):
-              widget.onToggleComment,
-          const SingleActivator(LogicalKeyboardKey.keyF,
-              shift: true, alt: true): widget.onFormat,
+          if (lang.supportsCommentToggle)
+            const SingleActivator(LogicalKeyboardKey.slash, control: true):
+                widget.onToggleComment,
+          if (lang.supportsFormat)
+            const SingleActivator(LogicalKeyboardKey.keyF,
+                shift: true, alt: true): widget.onFormat,
           const SingleActivator(LogicalKeyboardKey.keyZ, alt: true):
               _toggleWordWrap,
         },
@@ -226,9 +1040,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
           keyboardType: TextInputType.multiline,
           autocorrect: false,
           enableSuggestions: false,
-          inputFormatters: [
-            QudsSmartEditFormatter(widget.controller.engine),
-          ],
+          inputFormatters: lang == StudioEditorLanguage.quds
+              ? [QudsSmartEditFormatter(widget.controller.engine)]
+              : const [],
           style: codeStyle,
           decoration: const InputDecoration(
             border: InputBorder.none,
@@ -251,7 +1065,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Compact editor action bar
+          // Compact adaptive editor action bar
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
@@ -264,13 +1078,11 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
             ),
             child: Row(
               children: [
-                Icon(Icons.code_rounded,
-                    size: 16,
-                    color: Color(palette.colorFor(QudsTokenCategory.keyword))),
+                Icon(lang.icon, size: 16, color: lang.badgeColor),
                 const SizedBox(width: 6),
                 Flexible(
                   child: Text(
-                    isArabic ? 'محرر كود Quds' : 'Quds Code Editor',
+                    lang.title(isArabic),
                     style: TextStyle(
                       color: Color(palette.foreground),
                       fontSize: 12.5,
@@ -281,6 +1093,12 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                   ),
                 ),
                 const SizedBox(width: 6),
+                _StatusPill(
+                  key: const Key('editor_language_badge'),
+                  color: lang.badgeColor,
+                  label: lang.badgeLabel,
+                ),
+                const SizedBox(width: 5),
                 if (analysis.hasErrors)
                   _StatusPill(
                     color: const Color(0xFFEF4444),
@@ -308,15 +1126,12 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                     icon: Icon(
                       Icons.wrap_text_rounded,
                       size: 16,
-                      color: _wordWrap
-                          ? Color(palette.colorFor(QudsTokenCategory.keyword))
-                          : gutterFg,
+                      color: _wordWrap ? lang.badgeColor : gutterFg,
                     ),
                     style: _wordWrap
                         ? IconButton.styleFrom(
-                            backgroundColor: Color(
-                              palette.colorFor(QudsTokenCategory.keyword),
-                            ).withValues(alpha: 0.16),
+                            backgroundColor:
+                                lang.badgeColor.withValues(alpha: 0.16),
                           )
                         : null,
                     visualDensity: VisualDensity.compact,
@@ -325,43 +1140,48 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                     padding: const EdgeInsets.all(4),
                   ),
                 ),
-                Tooltip(
-                  message:
-                      isArabic ? 'تعليق/إلغاء تعليق السطر' : 'Toggle Comment',
-                  child: IconButton(
-                    key: const Key('btn_toggle_comment'),
-                    onPressed: widget.onToggleComment,
-                    icon:
-                        Icon(Icons.comment_outlined, size: 16, color: gutterFg),
-                    visualDensity: VisualDensity.compact,
-                    constraints:
-                        const BoxConstraints(minWidth: 32, minHeight: 32),
-                    padding: const EdgeInsets.all(4),
-                  ),
-                ),
-                Tooltip(
-                  message:
-                      isArabic ? 'تنسيق الكود (quds format)' : 'Format Code',
-                  child: TextButton.icon(
-                    key: const Key('btn_format_code'),
-                    onPressed: widget.onFormat,
-                    icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
-                    label: Text(
-                      isArabic ? 'تنسيق' : 'Format',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                if (lang.supportsCommentToggle)
+                  Tooltip(
+                    message:
+                        isArabic ? 'تعليق/إلغاء تعليق السطر' : 'Toggle Comment',
+                    child: IconButton(
+                      key: const Key('btn_toggle_comment'),
+                      onPressed: widget.onToggleComment,
+                      icon: Icon(Icons.comment_outlined,
+                          size: 16, color: gutterFg),
                       visualDensity: VisualDensity.compact,
+                      constraints:
+                          const BoxConstraints(minWidth: 32, minHeight: 32),
+                      padding: const EdgeInsets.all(4),
                     ),
                   ),
-                ),
+                if (lang.supportsFormat)
+                  Tooltip(
+                    message: lang == StudioEditorLanguage.json
+                        ? (isArabic ? 'تنسيق JSON' : 'Format JSON')
+                        : (isArabic
+                            ? 'تنسيق الكود (quds format)'
+                            : 'Format Code'),
+                    child: TextButton.icon(
+                      key: const Key('btn_format_code'),
+                      onPressed: widget.onFormat,
+                      icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
+                      label: Text(
+                        isArabic ? 'تنسيق' : 'Format',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
 
-          // Signature help bar when typing inside a call
-          if (widget.signatureHelp != null)
+          // Signature help bar when typing inside a Quds call
+          if (lang == StudioEditorLanguage.quds && widget.signatureHelp != null)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
               color: Color(palette.activeLineBackground),
@@ -382,7 +1202,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
               ),
             ),
 
-          // Main LTR Code Canvas + Clickable Breakpoint Gutter
+          // Main LTR Code Canvas + Line Number / Breakpoint Gutter
           Expanded(
             child: Directionality(
               textDirection: TextDirection.ltr,
@@ -391,9 +1211,10 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Clickable line numbers & breakpoint gutter
+                    // Line numbers & optional clickable breakpoint gutter
                     Container(
-                      width: 56,
+                      width: (lang.supportsBreakpoints ? 44.0 : 30.0) +
+                          math.max(2, lineCount.toString().length) * 8.5,
                       color: gutterBg,
                       padding: const EdgeInsets.only(right: 8, left: 6),
                       child: Column(
@@ -401,11 +1222,14 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                           for (var line = 1; line <= lineCount; line++)
                             InkWell(
                               key: Key('gutter_line_$line'),
-                              onTap: () => widget.onToggleBreakpoint(line),
+                              onTap: lang.supportsBreakpoints
+                                  ? () => widget.onToggleBreakpoint(line)
+                                  : null,
                               child: Container(
                                 height: rowHeight,
                                 alignment: Alignment.centerRight,
-                                decoration: widget.pausedLine == line
+                                decoration: lang.supportsBreakpoints &&
+                                        widget.pausedLine == line
                                     ? BoxDecoration(
                                         color:
                                             Color(palette.pausedLineBackground),
@@ -413,32 +1237,35 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                       )
                                     : null,
                                 child: Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
+                                  mainAxisAlignment: lang.supportsBreakpoints
+                                      ? MainAxisAlignment.spaceBetween
+                                      : MainAxisAlignment.end,
                                   children: [
-                                    SizedBox(
-                                      width: 14,
-                                      child: Center(
-                                        child: widget.breakpoints.contains(line)
-                                            ? Container(
-                                                key: Key('bp_dot_$line'),
-                                                width: 9,
-                                                height: 9,
-                                                decoration: BoxDecoration(
-                                                  color: Color(
-                                                      palette.breakpointColor),
-                                                  shape: BoxShape.circle,
-                                                ),
-                                              )
-                                            : widget.pausedLine == line
-                                                ? const Icon(
-                                                    Icons.play_arrow_rounded,
-                                                    size: 13,
-                                                    color: Color(0xFFF59E0B),
-                                                  )
-                                                : null,
+                                    if (lang.supportsBreakpoints)
+                                      SizedBox(
+                                        width: 14,
+                                        child: Center(
+                                          child: widget.breakpoints
+                                                  .contains(line)
+                                              ? Container(
+                                                  key: Key('bp_dot_$line'),
+                                                  width: 9,
+                                                  height: 9,
+                                                  decoration: BoxDecoration(
+                                                    color: Color(palette
+                                                        .breakpointColor),
+                                                    shape: BoxShape.circle,
+                                                  ),
+                                                )
+                                              : widget.pausedLine == line
+                                                  ? const Icon(
+                                                      Icons.play_arrow_rounded,
+                                                      size: 13,
+                                                      color: Color(0xFFF59E0B),
+                                                    )
+                                                  : null,
+                                        ),
                                       ),
-                                    ),
                                     Text(
                                       '$line',
                                       style: TextStyle(
@@ -447,7 +1274,8 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                           'IBMPlexSansArabic'
                                         ],
                                         fontSize: 11.5,
-                                        color: widget.pausedLine == line
+                                        color: lang.supportsBreakpoints &&
+                                                widget.pausedLine == line
                                             ? const Color(0xFFF59E0B)
                                             : gutterFg,
                                       ),
@@ -460,7 +1288,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                       ),
                     ),
 
-                    // Syntax-highlighted editable text surface (Horizontal Scroll default, or Word Wrap)
+                    // Syntax-highlighted editable text surface
                     Expanded(
                       child: _wordWrap
                           ? editorField
@@ -490,7 +1318,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
             ),
           ),
 
-          // VS Code-style Quick-Keys & Indent Bar (essential for mobile phones!)
+          // Adaptive Quick-Keys & Indent Bar (essential for mobile phones!)
           Container(
             height: 40,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
@@ -504,86 +1332,14 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
               textDirection: TextDirection.ltr,
               child: ListView(
                 scrollDirection: Axis.horizontal,
-                children: [
-                  _StudioQuickKey(
-                    key: const Key('studio_btn_indent'),
-                    label: '⇥ Tab',
-                    tooltip: isArabic
-                        ? 'مسافة بادئة (Tab / Ctrl+])'
-                        : 'Indent (Tab / Ctrl+])',
-                    highlighted: true,
-                    palette: palette,
-                    onPressed: () => widget.onSmartTab(false),
-                  ),
-                  const SizedBox(width: 6),
-                  _StudioQuickKey(
-                    key: const Key('studio_btn_outdent'),
-                    label: '⇤',
-                    tooltip: isArabic
-                        ? 'تقليص المسافة (Shift+Tab / Ctrl+[)'
-                        : 'Outdent (Shift+Tab / Ctrl+[)',
-                    highlighted: true,
-                    palette: palette,
-                    onPressed: () => widget.onSmartTab(true),
-                  ),
-                  const SizedBox(width: 6),
-                  _StudioQuickKey(
-                    label: ':',
-                    palette: palette,
-                    onPressed: () => _insertToken(':'),
-                  ),
-                  const SizedBox(width: 6),
-                  _StudioQuickKey(
-                    label: '()',
-                    palette: palette,
-                    onPressed: () => _insertToken('()', cursorBack: 1),
-                  ),
-                  const SizedBox(width: 6),
-                  _StudioQuickKey(
-                    label: '[]',
-                    palette: palette,
-                    onPressed: () => _insertToken('[]', cursorBack: 1),
-                  ),
-                  const SizedBox(width: 6),
-                  _StudioQuickKey(
-                    label: '{}',
-                    palette: palette,
-                    onPressed: () => _insertToken('{}', cursorBack: 1),
-                  ),
-                  const SizedBox(width: 6),
-                  _StudioQuickKey(
-                    label: '""',
-                    palette: palette,
-                    onPressed: () => _insertToken('""', cursorBack: 1),
-                  ),
-                  const SizedBox(width: 6),
-                  _StudioQuickKey(
-                    label: '=',
-                    palette: palette,
-                    onPressed: () => _insertToken(' = '),
-                  ),
-                  const SizedBox(width: 6),
-                  _StudioQuickKey(
-                    label: '->',
-                    palette: palette,
-                    onPressed: () => _insertToken(' -> '),
-                  ),
-                  const SizedBox(width: 6),
-                  _StudioQuickKey(
-                    label: '#',
-                    tooltip: isArabic
-                        ? 'تعليق/إلغاء تعليق (Ctrl+/)'
-                        : 'Toggle Comment (Ctrl+/)',
-                    palette: palette,
-                    onPressed: widget.onToggleComment,
-                  ),
-                ],
+                children: _buildQuickKeys(lang, palette, isArabic),
               ),
             ),
           ),
 
-          // Context-aware Autocomplete suggestion strip
-          if (widget.completions.isNotEmpty)
+          // Context-aware Autocomplete suggestion strip (Quds mode)
+          if (lang == StudioEditorLanguage.quds &&
+              widget.completions.isNotEmpty)
             Container(
               height: 40,
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
@@ -680,6 +1436,112 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     );
   }
 
+  List<Widget> _buildQuickKeys(
+    StudioEditorLanguage lang,
+    QudsEditorThemePalette palette,
+    bool isArabic,
+  ) {
+    final base = <Widget>[
+      _StudioQuickKey(
+        key: const Key('studio_btn_indent'),
+        label: '⇥ Tab',
+        tooltip:
+            isArabic ? 'مسافة بادئة (Tab / Ctrl+])' : 'Indent (Tab / Ctrl+])',
+        highlighted: true,
+        palette: palette,
+        onPressed: () => widget.onSmartTab(false),
+      ),
+      const SizedBox(width: 6),
+      _StudioQuickKey(
+        key: const Key('studio_btn_outdent'),
+        label: '⇤',
+        tooltip: isArabic
+            ? 'تقليص المسافة (Shift+Tab / Ctrl+[)'
+            : 'Outdent (Shift+Tab / Ctrl+[)',
+        highlighted: true,
+        palette: palette,
+        onPressed: () => widget.onSmartTab(true),
+      ),
+    ];
+
+    void addKey(String label, String token,
+        {int cursorBack = 0, String? tooltip, VoidCallback? onPressed}) {
+      base.add(const SizedBox(width: 6));
+      base.add(_StudioQuickKey(
+        label: label,
+        tooltip: tooltip,
+        palette: palette,
+        onPressed:
+            onPressed ?? () => _insertToken(token, cursorBack: cursorBack),
+      ));
+    }
+
+    switch (lang) {
+      case StudioEditorLanguage.json:
+        addKey('{}', '{}', cursorBack: 1);
+        addKey('[]', '[]', cursorBack: 1);
+        addKey('""', '""', cursorBack: 1);
+        addKey(':', ': ');
+        addKey(',', ',');
+        addKey('true', 'true');
+        addKey('false', 'false');
+        addKey('null', 'null');
+      case StudioEditorLanguage.qhtml:
+        addKey('<>', '<>', cursorBack: 1);
+        addKey('{{}}', '{{  }}', cursorBack: 3);
+        addKey('{%%}', '{%  %}', cursorBack: 3);
+        addKey('""', '""', cursorBack: 1);
+        addKey('=', '=');
+        addKey('/', '/');
+        addKey('---', '---\n');
+      case StudioEditorLanguage.css:
+        addKey('{}', '{}', cursorBack: 1);
+        addKey(':', ': ');
+        addKey(';', ';');
+        addKey('()', '()', cursorBack: 1);
+        addKey('""', '""', cursorBack: 1);
+        addKey('#', '#');
+        addKey('.', '.');
+        addKey('px', 'px');
+      case StudioEditorLanguage.yaml:
+      case StudioEditorLanguage.env:
+        addKey(':', ': ');
+        addKey('=', '=');
+        addKey('""', '""', cursorBack: 1);
+        addKey('[]', '[]', cursorBack: 1);
+        addKey(
+          '#',
+          '#',
+          tooltip: isArabic
+              ? 'تعليق/إلغاء تعليق (Ctrl+/)'
+              : 'Toggle Comment (Ctrl+/)',
+          onPressed: widget.onToggleComment,
+        );
+      case StudioEditorLanguage.csv:
+      case StudioEditorLanguage.plain:
+        addKey(',', ',');
+        addKey('""', '""', cursorBack: 1);
+        addKey(':', ':');
+      case StudioEditorLanguage.quds:
+        addKey(':', ':');
+        addKey('()', '()', cursorBack: 1);
+        addKey('[]', '[]', cursorBack: 1);
+        addKey('{}', '{}', cursorBack: 1);
+        addKey('""', '""', cursorBack: 1);
+        addKey('=', ' = ');
+        addKey('->', ' -> ');
+        addKey(
+          '#',
+          '#',
+          tooltip: isArabic
+              ? 'تعليق/إلغاء تعليق (Ctrl+/)'
+              : 'Toggle Comment (Ctrl+/)',
+          onPressed: widget.onToggleComment,
+        );
+    }
+    return base;
+  }
+
   void _insertToken(String token, {int cursorBack = 0}) {
     final text = widget.controller.text;
     final sel = widget.controller.selection;
@@ -687,7 +1549,8 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     final end = sel.isValid ? sel.end.clamp(start, text.length) : start;
     var updated = text.replaceRange(start, end, token);
     var nextOffset = start + token.length - cursorBack;
-    if (token == ':') {
+    if (token == ':' &&
+        widget.controller.language == StudioEditorLanguage.quds) {
       final dedented =
           widget.controller.engine.handleTypedColon(updated, nextOffset);
       if (dedented != null) {
@@ -824,7 +1687,7 @@ class _StudioQuickKey extends StatelessWidget {
 }
 
 class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.color, required this.label});
+  const _StatusPill({super.key, required this.color, required this.label});
   final Color color;
   final String label;
 

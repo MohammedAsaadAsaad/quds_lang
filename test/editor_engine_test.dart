@@ -323,5 +323,50 @@ fib(n: int, scale: int) -> int = n * scale
 
       await session.dispose();
     });
+
+    test(
+        'accepts quds:web and host:* imports in Quds Web workspaces without false E900/P102 while preserving Sandbox policy on non-web projects',
+        () async {
+      final webWs = QudsWorkspace(
+        name: 'demo_web_site',
+        packageName: 'demo_web_site',
+        entryPoint: 'routes.quds',
+        files: {
+          'quds_web.yaml': 'name: demo_web_site\nmode: web\n',
+          'lib/helpers.quds':
+              'greet(name: String) -> String:\n    return name\n',
+          'routes.quds': '''
+use quds:web as web
+use host:store as store
+use host:crypto as crypto
+use lib.helpers as h
+
+router = web.router()
+''',
+        },
+      );
+      final webSession = QudsSession(
+        policy: QudsExecutionPolicy.standard(),
+        projectWorkspace: webWs,
+      );
+      final webEngine = QudsEditorEngine(session: webSession);
+      final webRes = webEngine.analyze(
+        webWs.readFile('routes.quds')!,
+        file: 'routes.quds',
+      );
+      expect(webRes.diagnostics, isEmpty,
+          reason:
+              'Quds Web workspace routes.quds must have zero diagnostics, got: ${webRes.diagnostics.map((d) => '${d.code}: ${d.message}').toList()}');
+      await webSession.dispose();
+
+      // Non-web workspace under strict sandbox must still reject unauthorized host:* modules
+      final sandboxSession = QudsSession(
+        policy: QudsExecutionPolicy.strictSandbox(),
+      );
+      final sandboxEngine = QudsEditorEngine(session: sandboxSession);
+      final denied = sandboxEngine.analyze('use host:sensors as s\n');
+      expect(denied.diagnostics.any((d) => d.code == 'P102'), isTrue);
+      await sandboxSession.dispose();
+    });
   });
 }

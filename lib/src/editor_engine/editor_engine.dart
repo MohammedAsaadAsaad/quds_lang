@@ -725,11 +725,19 @@ class QudsEditorEngine {
                 continue;
               }
             } else {
+              final isWebWorkspace = workspace != null &&
+                  (workspace.hasAnyFile('quds_web.yaml') ||
+                      workspace.hasAnyFile('app/index.qhtml') ||
+                      workspace.hasAnyFile('routes/index.qhtml'));
+              final isWebRuntimeImport = target == 'quds:web' ||
+                  (isWebWorkspace && target.startsWith('host:'));
               final isExternalScheme = target.startsWith('quds:') ||
                   target.startsWith('dart:') ||
                   target.startsWith('host:') ||
                   knownHostUris.contains(target);
-              if (isExternalScheme && !policy.isLibraryAllowed(stmt.uri)) {
+              if (isExternalScheme &&
+                  !isWebRuntimeImport &&
+                  !policy.isLibraryAllowed(stmt.uri)) {
                 diagnostics.add(QudsEditorDiagnostic(
                   code: 'P102',
                   message:
@@ -791,10 +799,15 @@ class QudsEditorEngine {
           }
 
           // Validate `quds:*` library & section existence
+          final isWebWorkspace = workspace != null &&
+              (workspace.hasAnyFile('quds_web.yaml') ||
+                  workspace.hasAnyFile('app/index.qhtml') ||
+                  workspace.hasAnyFile('routes/index.qhtml'));
           if (target.startsWith('quds:')) {
             final libName = sdkLibraryName(target);
             if (libName == null ||
                 (!embeddedSdk.containsKey(libName) &&
+                    target != 'quds:web' &&
                     !knownHostUris.contains(target))) {
               diagnostics.add(QudsEditorDiagnostic(
                 code: 'E900',
@@ -804,8 +817,10 @@ class QudsEditorEngine {
                 column: stmt.span.column,
                 startOffset: start,
                 endOffset: end,
-                help:
-                    'Available SDK libraries: ${QudsSdkCatalog.libraryNames.map((n) => 'quds:$n').join(', ')}',
+                help: 'Available SDK libraries: ${[
+                  ...QudsSdkCatalog.libraryNames,
+                  'web'
+                ].map((n) => 'quds:$n').join(', ')}',
               ));
             } else if (section != null && embeddedSdk.containsKey(libName)) {
               final validSections = QudsSdkCatalog.sectionsOf(libName);
@@ -828,6 +843,7 @@ class QudsEditorEngine {
             }
           } else if (workspace != null &&
               !target.startsWith('dart:') &&
+              !(isWebWorkspace && target.startsWith('host:')) &&
               !knownHostUris.contains(target)) {
             diagnostics.add(QudsEditorDiagnostic(
               code: 'E900',
@@ -1157,6 +1173,10 @@ class QudsEditorEngine {
         'Interactive 2D geometry scenes, plots, tables, matrices, and LaTeX'
       ),
       (
+        'quds:web',
+        'Quds Web Server router, SSR templates, HTTP request/response, sessions, and caching'
+      ),
+      (
         'quds:data',
         'Tabular DataFrames, CSV/JSON parsing, filtering, and aggregation'
       ),
@@ -1183,7 +1203,11 @@ class QudsEditorEngine {
     ];
 
     for (final (uri, desc) in candidates) {
-      if (policy != null && !policy.isLibraryAllowed(uri)) continue;
+      if (policy != null &&
+          uri != 'quds:web' &&
+          !policy.isLibraryAllowed(uri)) {
+        continue;
+      }
       if (uri.toLowerCase().startsWith(lower) && seenUris.add(uri)) {
         items.add(QudsCompletionItem(
           label: uri,

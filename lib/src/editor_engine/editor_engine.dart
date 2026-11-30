@@ -727,13 +727,20 @@ class QudsEditorEngine {
             } else {
               final isWebWorkspace = workspace != null &&
                   (workspace.hasAnyFile('quds_web.yaml') ||
+                      workspace.hasAnyFile('framework.yaml') ||
                       workspace.hasAnyFile('app/index.qhtml') ||
                       workspace.hasAnyFile('routes/index.qhtml'));
               final isWebRuntimeImport = target == 'quds:web' ||
-                  (isWebWorkspace && target.startsWith('host:'));
+                  target == 'quds:cli' ||
+                  (isWebWorkspace &&
+                      (target.startsWith('host:') ||
+                          target.startsWith('native:') ||
+                          target.startsWith('framework.') ||
+                          target.startsWith('framework/')));
               final isExternalScheme = target.startsWith('quds:') ||
                   target.startsWith('dart:') ||
                   target.startsWith('host:') ||
+                  target.startsWith('native:') ||
                   knownHostUris.contains(target);
               if (isExternalScheme &&
                   !isWebRuntimeImport &&
@@ -801,6 +808,7 @@ class QudsEditorEngine {
           // Validate `quds:*` library & section existence
           final isWebWorkspace = workspace != null &&
               (workspace.hasAnyFile('quds_web.yaml') ||
+                  workspace.hasAnyFile('framework.yaml') ||
                   workspace.hasAnyFile('app/index.qhtml') ||
                   workspace.hasAnyFile('routes/index.qhtml'));
           if (target.startsWith('quds:')) {
@@ -808,6 +816,7 @@ class QudsEditorEngine {
             if (libName == null ||
                 (!embeddedSdk.containsKey(libName) &&
                     target != 'quds:web' &&
+                    target != 'quds:cli' &&
                     !knownHostUris.contains(target))) {
               diagnostics.add(QudsEditorDiagnostic(
                 code: 'E900',
@@ -819,7 +828,8 @@ class QudsEditorEngine {
                 endOffset: end,
                 help: 'Available SDK libraries: ${[
                   ...QudsSdkCatalog.libraryNames,
-                  'web'
+                  'web',
+                  'cli'
                 ].map((n) => 'quds:$n').join(', ')}',
               ));
             } else if (section != null && embeddedSdk.containsKey(libName)) {
@@ -843,7 +853,11 @@ class QudsEditorEngine {
             }
           } else if (workspace != null &&
               !target.startsWith('dart:') &&
-              !(isWebWorkspace && target.startsWith('host:')) &&
+              !(isWebWorkspace &&
+                  (target.startsWith('host:') ||
+                      target.startsWith('native:') ||
+                      target.startsWith('framework.') ||
+                      target.startsWith('framework/'))) &&
               !knownHostUris.contains(target)) {
             diagnostics.add(QudsEditorDiagnostic(
               code: 'E900',

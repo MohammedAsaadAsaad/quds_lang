@@ -8,7 +8,17 @@ library quds.web_server;
 export 'web.dart';
 export 'src/web/ffi_loader.dart' show QudsNativeFfiLoader;
 export 'src/web/framework_cli.dart'
-    show QudsFrameworkCli, QudsFrameworkCliResult, QudsFrameworkCommandInfo;
+    show
+        QudsFrameworkCli,
+        QudsFrameworkCliResult,
+        QudsFrameworkCommandInfo,
+        QudsFrameworkProjectScaffoldResult;
+export 'src/web/framework_manifest.dart'
+    show
+        QudsFrameworkManifest,
+        QudsFrameworkRegistry,
+        QudsInstalledFrameworkRecord,
+        qudsReservedFrameworkCliNames;
 export 'src/web/io_server.dart' show DirectoryWebFileSource, QudsHttpServer;
 export 'src/web/server_manager.dart'
     show
@@ -60,9 +70,13 @@ export 'src/web/project_scaffold.dart'
     show
         QudsWebPluginAddResult,
         QudsWebPluginRemoveResult,
+        addNativeLibraryToProjectConfig,
         addPubPluginToProject,
         discoverPluginFiles,
+        generateAutoCraftRunner,
         generateAutoPluginRunner,
         parsePackageVersionSpec,
         removePubPluginFromProject,
-        scaffoldQudsWebProject;
+        resolveFrameworkDirForProject,
+        scaffoldQudsWebProject,
+        syncFrameworkDependenciesToProject;

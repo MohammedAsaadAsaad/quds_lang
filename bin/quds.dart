@@ -2858,8 +2858,10 @@ Future<void> _create(List<String> arguments) async {
   }
   if (name == null) {
     stderr.writeln('Usage: quds create <name>');
-    stderr.writeln('       quds create web <dir> [--port 8080] [--host 127.0.0.1] [--force]');
-    stderr.writeln('       quds create api <dir> [--port 8080] [--host 127.0.0.1] [--force]');
+    stderr.writeln(
+        '       quds create web <dir> [--port 8080] [--host 127.0.0.1] [--force]');
+    stderr.writeln(
+        '       quds create api <dir> [--port 8080] [--host 127.0.0.1] [--force]');
     stderr.writeln('       quds create --f <name>');
     stderr.writeln(
         '       quds create -t <console|cli|package|flutter|web|api> <name>');
@@ -2882,8 +2884,7 @@ Future<void> _create(List<String> arguments) async {
         if (webAppName != null) ...['--name', webAppName],
         if (force) '--force',
       ],
-      defaultMode:
-          template == 'api' ? QudsWebMode.apiOnly : QudsWebMode.full,
+      defaultMode: template == 'api' ? QudsWebMode.apiOnly : QudsWebMode.full,
       allowDefaultCurrentDir: false,
       commandLabel: 'quds create $template',
     );
@@ -4873,6 +4874,22 @@ Future<void> _webServe(List<String> args) async {
   // Foreground / plugin-runner delegation
   final pluginFiles = discoverPluginFiles(dir.path);
   final pubspecFile = File('${dir.path}${Platform.pathSeparator}pubspec.yaml');
+  if (pluginFiles.isNotEmpty && !pubspecFile.existsSync() && !isWorker) {
+    final fwDir = resolveFrameworkDirForProject(dir.path);
+    if (fwDir != null) {
+      final fwManifest = QudsFrameworkManifest.tryLoadFromDir(fwDir.path);
+      if (fwManifest != null) {
+        final sdkRoot = await _compilerRoot();
+        await syncFrameworkDependenciesToProject(
+          dir.path,
+          fwManifest,
+          qudsSdkPath: sdkRoot?.path,
+          runPubGet: true,
+          dartExecutable: _dartExecutable(),
+        );
+      }
+    }
+  }
   if (pluginFiles.isNotEmpty && pubspecFile.existsSync() && !isWorker) {
     final pkgConfig = File(
       '${dir.path}${Platform.pathSeparator}.dart_tool${Platform.pathSeparator}package_config.json',
@@ -5108,13 +5125,15 @@ Future<void> _webNewProject(
   var host = '127.0.0.1';
   var port = 8080;
   var force = false;
+  var runPub = true;
   String? appName;
+  String? frameworkSource;
   String? targetDir;
 
   void printUsage(IOSink sink) {
     final dirHint = allowDefaultCurrentDir ? '[dir]' : '<dir>';
     sink.writeln(
-      'Usage: $commandLabel $dirHint [--web | --full | --api] [--name <app>] [--host 127.0.0.1] [--port 8080] [--force]',
+      'Usage: $commandLabel $dirHint [--web | --full | --api] [--framework <path|git|name>] [--name <app>] [--host 127.0.0.1] [--port 8080] [--no-pub] [--force]',
     );
   }
 
@@ -5129,6 +5148,12 @@ Future<void> _webNewProject(
       mode = QudsWebMode.full;
     } else if (a == '--force' || a == '-f') {
       force = true;
+    } else if (a == '--no-pub') {
+      runPub = false;
+    } else if (a == '--framework' && i + 1 < args.length) {
+      frameworkSource = args[++i];
+    } else if (a.startsWith('--framework=')) {
+      frameworkSource = a.substring('--framework='.length);
     } else if (a == '--port' && i + 1 < args.length) {
       final parsed = int.tryParse(args[++i]);
       if (parsed == null || parsed < 1 || parsed > 65535) {
@@ -5180,6 +5205,49 @@ Future<void> _webNewProject(
   }
 
   try {
+    if (frameworkSource != null && frameworkSource.trim().isNotEmpty) {
+      final sdkRoot = await _compilerRoot();
+      final res = await QudsFrameworkCli.scaffoldProjectWithFramework(
+        targetDir,
+        frameworkSource: frameworkSource.trim(),
+        mode: mode,
+        appName: appName,
+        host: host,
+        port: port,
+        overwrite: force,
+        runPubGet: runPub,
+        qudsSdkPath: sdkRoot?.path,
+      );
+      final kind = mode == QudsWebMode.apiOnly ? 'REST API' : 'Web';
+      stdout.writeln(
+        'Created Quds $kind project in $targetDir with framework "${res.frameworkName}" '
+        '(${res.createdFiles.length} files):',
+      );
+      for (final rel in res.createdFiles) {
+        stdout.writeln('  + $rel');
+      }
+      if (res.addedPubPackages.isNotEmpty) {
+        stdout.writeln(
+          '  [pub] Synced framework dependencies: ${res.addedPubPackages.join(', ')}',
+        );
+      }
+      if (res.onCreateResult != null && !res.onCreateResult!.succeeded) {
+        stderr.writeln(
+          'Warning: framework on_create hook failed: ${res.onCreateResult!.error}',
+        );
+        exitCode = res.onCreateResult!.exitCode == 0
+            ? 1
+            : res.onCreateResult!.exitCode;
+        return;
+      }
+      stdout.writeln('');
+      stdout.writeln('Next steps:');
+      stdout.writeln(
+        targetDir == '.' ? '  qweb serve' : '  cd $targetDir && qweb serve',
+      );
+      return;
+    }
+
     final created = scaffoldQudsWebProject(
       targetDir,
       mode: mode,
@@ -5189,7 +5257,8 @@ Future<void> _webNewProject(
       overwrite: force,
     );
     final kind = mode == QudsWebMode.apiOnly ? 'REST API' : 'Web';
-    stdout.writeln('Created Quds $kind project in $targetDir (${created.length} files):');
+    stdout.writeln(
+        'Created Quds $kind project in $targetDir (${created.length} files):');
     for (final rel in created) {
       stdout.writeln('  + $rel');
     }
@@ -5215,9 +5284,9 @@ Future<void> _webCommand(List<String> args) async {
   void printWebUsage(IOSink sink) {
     sink.writeln('Usage (shorthand: `qweb <subcommand>`):');
     sink.writeln(
-        '  quds web new <dir> [--web | --api] [--name <app>] [--host 127.0.0.1] [--port 8080] [--force]');
+        '  quds web new <dir> [--web | --api] [--framework <path|git|name>] [--name <app>] [--host 127.0.0.1] [--port 8080] [--no-pub] [--force]');
     sink.writeln(
-        '  quds web init [dir] [--web | --api] [--name <app>] [--host 127.0.0.1] [--port 8080] [--force]');
+        '  quds web init [dir] [--web | --api] [--framework <path|git|name>] [--name <app>] [--host 127.0.0.1] [--port 8080] [--no-pub] [--force]');
     sink.writeln('  quds web serve [dir] [options]');
     sink.writeln('  quds web restart [dir] [options]');
     sink.writeln('  quds web ps | list');
@@ -5230,6 +5299,7 @@ Future<void> _webCommand(List<String> args) async {
         '  quds web add <pkg[:^x.y.z|@^x.y.z]> [--version ^x.y.z] [--dir .] [--no-pub]');
     sink.writeln(
         '  quds web remove <pkg> [pkg2 ...] [--dir .] [--keep-plugin] [--no-pub]');
+    sink.writeln('  quds web framework <install|list|remove|run> [args...]');
     sink.writeln('  quds web craft [command] [args]');
   }
 
@@ -5254,6 +5324,10 @@ Future<void> _webCommand(List<String> args) async {
       allowDefaultCurrentDir: true,
       commandLabel: 'qweb init',
     );
+    return;
+  }
+  if (sub == 'framework' || sub == 'fw') {
+    await _webFrameworkCommand(args.skip(1).toList());
     return;
   }
   if (sub == 'serve' || sub == 'restart') {
@@ -5500,8 +5574,91 @@ Future<void> _webCommand(List<String> args) async {
   stdout.writeln('Then run: quds web serve $dir (or `qweb serve $dir`)');
 }
 
+Future<void> _runCraftTokensWithAutoPlugins(
+  String dir,
+  List<String> tokens, {
+  String? frameworkDir,
+  bool globalMode = false,
+}) async {
+  final absDir = Directory(dir).absolute.path;
+  final sdkRoot = await _compilerRoot();
+  final sep = Platform.pathSeparator;
+
+  if (!globalMode) {
+    final pluginFiles = discoverPluginFiles(absDir, frameworkDir: frameworkDir);
+    if (pluginFiles.isNotEmpty) {
+      final fwDir = frameworkDir ?? resolveFrameworkDirForProject(absDir)?.path;
+      final pubspec = File('$absDir${sep}pubspec.yaml');
+      if (!pubspec.existsSync() && fwDir != null) {
+        final fwManifest = QudsFrameworkManifest.tryLoadFromDir(fwDir);
+        if (fwManifest != null) {
+          await syncFrameworkDependenciesToProject(
+            absDir,
+            fwManifest,
+            qudsSdkPath: sdkRoot?.path,
+            runPubGet: true,
+            dartExecutable: _dartExecutable(),
+          );
+        }
+      }
+      if (pubspec.existsSync()) {
+        final pkgConfig =
+            File('$absDir$sep.dart_tool${sep}package_config.json');
+        if (!pkgConfig.existsSync()) {
+          var pubRes = await Process.run(
+            _dartExecutable(),
+            ['pub', 'get'],
+            workingDirectory: absDir,
+          );
+          if (pubRes.exitCode != 0) {
+            pubRes = await Process.run(
+              _dartExecutable(),
+              ['pub', 'get', '--offline'],
+              workingDirectory: absDir,
+            );
+          }
+          if (pubRes.exitCode != 0) {
+            stderr.write('${pubRes.stdout}${pubRes.stderr}');
+            exitCode = pubRes.exitCode;
+            return;
+          }
+        }
+        final runner = generateAutoCraftRunner(
+          absDir,
+          pluginFiles,
+          frameworkDir: frameworkDir,
+        );
+        final proc = await Process.start(
+          _dartExecutable(),
+          ['run', runner.path, ...tokens],
+          workingDirectory: absDir,
+          mode: ProcessStartMode.inheritStdio,
+        );
+        exitCode = await proc.exitCode;
+        return;
+      }
+    }
+  }
+
+  final cli = QudsFrameworkCli(
+    absDir,
+    frameworkDir: frameworkDir,
+    qudsSdkPath: sdkRoot?.path,
+  );
+  final result = await cli.runCommandTokens(
+    tokens,
+    echoToStdout: true,
+    globalMode: globalMode,
+  );
+  if (!result.succeeded) {
+    if (result.error != null) stderr.writeln(result.error);
+    exitCode = result.exitCode == 0 ? 1 : result.exitCode;
+  }
+}
+
 Future<void> _craftCommand(List<String> args) async {
   var dir = '.';
+  String? explicitFramework;
   final rest = <String>[];
   for (var i = 0; i < args.length; i++) {
     final a = args[i];
@@ -5509,12 +5666,16 @@ Future<void> _craftCommand(List<String> args) async {
       dir = args[++i];
     } else if (a.startsWith('--dir=')) {
       dir = a.substring('--dir='.length);
+    } else if (a == '--framework' && i + 1 < args.length) {
+      explicitFramework = args[++i];
+    } else if (a.startsWith('--framework=')) {
+      explicitFramework = a.substring('--framework='.length);
     } else {
       rest.add(a);
     }
   }
 
-  final cli = QudsFrameworkCli(dir);
+  final cli = QudsFrameworkCli(dir, frameworkDir: explicitFramework);
   if (rest.isEmpty ||
       rest.first == 'list' ||
       rest.first == '-h' ||
@@ -5530,20 +5691,229 @@ Future<void> _craftCommand(List<String> args) async {
     stdout.writeln('Available Quds Craft commands (${cmds.length}):');
     for (final c in cmds) {
       stdout.writeln(
-        '  ${c.name.padRight(20)} [${c.sourceLabel}] ${c.description}',
+        '  ${c.name.padRight(22)} [${c.sourceLabel}] ${c.description}',
       );
     }
-    stdout.writeln('\nRun: quds craft <command> [args...] [--flags]');
+    stdout.writeln('\nRun: qweb craft <command> [args...] [--flags]');
     return;
   }
 
-  final cmdName = rest.first;
-  final cmdArgs = rest.skip(1).toList();
-  final result = await cli.runCommand(cmdName, cmdArgs, echoToStdout: true);
-  if (!result.succeeded) {
-    if (result.error != null) stderr.writeln(result.error);
-    exitCode = result.exitCode == 0 ? 1 : result.exitCode;
+  await _runCraftTokensWithAutoPlugins(
+    dir,
+    rest,
+    frameworkDir: explicitFramework,
+  );
+}
+
+Future<void> _webFrameworkCommand(List<String> args) async {
+  void printUsage(IOSink sink) {
+    sink.writeln('Usage: qweb framework <subcommand> [options]');
+    sink.writeln('');
+    sink.writeln('Subcommands:');
+    sink.writeln(
+        '  install <path|git-url> [--link] [--force] [--no-shim]   Install a Quds Web framework and register its CLI');
+    sink.writeln(
+        '  list                                                    List all installed Quds Web frameworks');
+    sink.writeln(
+        '  remove <name|cli>                                       Uninstall a framework and remove its CLI shim');
+    sink.writeln(
+        '  run <name|cli> [args...]                                Execute a framework command (project-first)');
   }
+
+  if (args.isEmpty || args.first == '-h' || args.first == '--help') {
+    printUsage(stdout);
+    return;
+  }
+
+  final sub = args.first;
+  final rest = args.skip(1).toList();
+  final registry = QudsFrameworkRegistry();
+
+  if (sub == 'list' || sub == 'ls') {
+    final items = registry.list();
+    if (items.isEmpty) {
+      stdout.writeln('No Quds Web frameworks installed yet.');
+      stdout.writeln('Install one with: qweb framework install <path|git-url>');
+      return;
+    }
+    stdout.writeln('Installed Quds Web frameworks (${items.length}):');
+    for (final r in items) {
+      final modeTag = r.linked ? 'linked' : 'installed';
+      stdout.writeln(
+        '  ${r.name.padRight(16)} cli=${r.cliName.padRight(12)} v${r.version} [$modeTag]  ${r.path}',
+      );
+      if (r.description.isNotEmpty) {
+        stdout.writeln('    ${r.description}');
+      }
+    }
+    return;
+  }
+
+  if (sub == 'install' || sub == 'add') {
+    var link = false;
+    var force = false;
+    var createShim = true;
+    String? source;
+    for (final a in rest) {
+      if (a == '--link') {
+        link = true;
+      } else if (a == '--force' || a == '-f') {
+        force = true;
+      } else if (a == '--no-shim') {
+        createShim = false;
+      } else if (a == '-h' || a == '--help') {
+        printUsage(stdout);
+        return;
+      } else if (source == null && !a.startsWith('-')) {
+        source = a;
+      } else {
+        stderr.writeln('Unexpected argument for `qweb framework install`: $a');
+        exitCode = 64;
+        return;
+      }
+    }
+    if (source == null) {
+      stderr.writeln(
+          'Usage: qweb framework install <path|git-url> [--link] [--force]');
+      exitCode = 64;
+      return;
+    }
+    try {
+      final rec = await registry.install(
+        source,
+        link: link,
+        force: force,
+        createShim: createShim,
+      );
+      stdout.writeln(
+        'Installed framework "${rec.name}" v${rec.version} -> ${rec.path}',
+      );
+      if (rec.shimPath != null) {
+        stdout
+            .writeln('  CLI command ready: `${rec.cliName}` (${rec.shimPath})');
+      }
+      stdout.writeln('  Try: ${rec.cliName} list');
+    } on Object catch (e) {
+      stderr.writeln('Error installing framework: $e');
+      exitCode = 1;
+    }
+    return;
+  }
+
+  if (sub == 'remove' || sub == 'uninstall' || sub == 'rm') {
+    if (rest.isEmpty) {
+      stderr.writeln('Usage: qweb framework remove <name|cli>');
+      exitCode = 64;
+      return;
+    }
+    final target = rest.first;
+    final removed = registry.remove(target);
+    if (!removed) {
+      stderr.writeln('Framework "$target" is not installed.');
+      exitCode = 1;
+      return;
+    }
+    stdout.writeln('Removed framework "$target" and its CLI shim.');
+    return;
+  }
+
+  if (sub == 'run') {
+    if (rest.isEmpty) {
+      stderr.writeln('Usage: qweb framework run <name|cli> [command...]');
+      exitCode = 64;
+      return;
+    }
+    final fwKey = rest.first;
+    final cmdArgs = rest.skip(1).toList();
+    var dir = '.';
+    final filteredTokens = <String>[];
+    for (var i = 0; i < cmdArgs.length; i++) {
+      final a = cmdArgs[i];
+      if (a == '--dir' && i + 1 < cmdArgs.length) {
+        dir = cmdArgs[++i];
+      } else if (a.startsWith('--dir=')) {
+        dir = a.substring('--dir='.length);
+      } else {
+        filteredTokens.add(a);
+      }
+    }
+
+    final absDir = Directory(dir).absolute.path;
+    final sep = Platform.pathSeparator;
+    final inProject = File('$absDir${sep}quds_web.yaml').existsSync() ||
+        File('$absDir${sep}quds_web.yml').existsSync();
+
+    // Project-first resolution (Laravel artisan model!):
+    // Inside a project, always prefer the project's pinned `./framework/`.
+    Directory? resolvedFw;
+    var globalMode = false;
+    if (inProject) {
+      resolvedFw = resolveFrameworkDirForProject(absDir);
+      if (resolvedFw == null) {
+        final rec = registry.findByNameOrCli(fwKey);
+        if (rec != null && Directory(rec.path).existsSync()) {
+          resolvedFw = Directory(rec.path).absolute;
+        }
+      }
+    } else {
+      globalMode = true;
+      final rec = registry.findByNameOrCli(fwKey);
+      if (rec != null && Directory(rec.path).existsSync()) {
+        resolvedFw = Directory(rec.path).absolute;
+      } else if (Directory(fwKey).existsSync()) {
+        resolvedFw = Directory(fwKey).absolute;
+      }
+    }
+
+    if (resolvedFw == null) {
+      stderr.writeln(
+        'Framework "$fwKey" is not installed and no local framework was found in $absDir.\n'
+        'Install it with: qweb framework install <path|git-url>',
+      );
+      exitCode = 1;
+      return;
+    }
+
+    final manifest = QudsFrameworkManifest.tryLoadFromDir(resolvedFw.path);
+    final cliLabel = manifest?.effectiveCliName ?? fwKey;
+
+    if (filteredTokens.isEmpty ||
+        filteredTokens.first == 'list' ||
+        filteredTokens.first == '-h' ||
+        filteredTokens.first == '--help') {
+      final cli = QudsFrameworkCli(absDir, frameworkDir: resolvedFw.path);
+      final cmds = await cli.discoverCommands(
+        includeProjectCommands: !globalMode,
+      );
+      stdout.writeln(
+        '${manifest?.name ?? fwKey} v${manifest?.version ?? '0.1.0'} '
+        '(${globalMode ? 'global' : 'project: $absDir'})',
+      );
+      if (manifest != null && manifest.description.isNotEmpty) {
+        stdout.writeln('  ${manifest.description}');
+      }
+      stdout.writeln('\nAvailable commands (${cmds.length}):');
+      for (final c in cmds) {
+        final isGlob = manifest?.isGlobalCommand(c.name) == true;
+        final tag = isGlob ? 'global' : c.sourceLabel;
+        stdout.writeln('  ${c.name.padRight(22)} [$tag] ${c.description}');
+      }
+      stdout.writeln('\nRun: $cliLabel <command> [args...] [--flags]');
+      return;
+    }
+
+    await _runCraftTokensWithAutoPlugins(
+      absDir,
+      filteredTokens,
+      frameworkDir: resolvedFw.path,
+      globalMode: globalMode,
+    );
+    return;
+  }
+
+  stderr.writeln('Unknown `qweb framework` subcommand: $sub');
+  printUsage(stderr);
+  exitCode = 64;
 }
 
 Future<void> _webPanel(List<String> args) async {
@@ -5561,18 +5931,27 @@ Future<void> _webPanel(List<String> args) async {
   void printPanelUsage(IOSink sink) {
     sink.writeln('Usage: quds web panel [options]   (shorthand: `qweb panel`)');
     sink.writeln('');
-    sink.writeln('Hardened control plane & web dashboard for running Quds Web servers.');
+    sink.writeln(
+        'Hardened control plane & web dashboard for running Quds Web servers.');
     sink.writeln('Options:');
-    sink.writeln('  --host <host>              Bind host (default: 127.0.0.1; non-loopback requires TLS)');
+    sink.writeln(
+        '  --host <host>              Bind host (default: 127.0.0.1; non-loopback requires TLS)');
     sink.writeln('  --port <port>              Bind port (default: 9090)');
-    sink.writeln('  --data-dir <dir>           Panel state/audit directory (default: ~/.quds/web/panel)');
-    sink.writeln('  --sites-root <dir>         Allowed site root directory (repeatable; defaults to cwd)');
-    sink.writeln('  --allow-ip <ip/cidr,...>   Restrict panel access to specific IPs or IPv4 CIDRs');
-    sink.writeln('  --tls-cert <pem>           TLS certificate chain PEM for HTTPS');
+    sink.writeln(
+        '  --data-dir <dir>           Panel state/audit directory (default: ~/.quds/web/panel)');
+    sink.writeln(
+        '  --sites-root <dir>         Allowed site root directory (repeatable; defaults to cwd)');
+    sink.writeln(
+        '  --allow-ip <ip/cidr,...>   Restrict panel access to specific IPs or IPv4 CIDRs');
+    sink.writeln(
+        '  --tls-cert <pem>           TLS certificate chain PEM for HTTPS');
     sink.writeln('  --tls-key <pem>            TLS private key PEM for HTTPS');
-    sink.writeln('  --behind-tls-proxy         Allow non-loopback binding behind an HTTPS reverse proxy');
-    sink.writeln('  --admin-user <name>        Initial bootstrap admin username (default: admin)');
-    sink.writeln('  --admin-password <pass>    Initial bootstrap admin password (or QUDS_PANEL_ADMIN_PASSWORD)');
+    sink.writeln(
+        '  --behind-tls-proxy         Allow non-loopback binding behind an HTTPS reverse proxy');
+    sink.writeln(
+        '  --admin-user <name>        Initial bootstrap admin username (default: admin)');
+    sink.writeln(
+        '  --admin-password <pass>    Initial bootstrap admin password (or QUDS_PANEL_ADMIN_PASSWORD)');
   }
 
   for (var i = 0; i < args.length; i++) {
@@ -5693,7 +6072,8 @@ Future<void> _webPanel(List<String> args) async {
     stdout.writeln('Initial admin credentials (shown once):');
     stdout.writeln('  Username: $adminUser');
     stdout.writeln('  Password: $generatedPass');
-    stdout.writeln('Tip: Enable 2FA TOTP in the Security tab right after signing in.');
+    stdout.writeln(
+        'Tip: Enable 2FA TOTP in the Security tab right after signing in.');
   }
   stdout.writeln('');
   stdout.writeln('Press Ctrl+C to stop Quds Web Panel gracefully.');
@@ -5710,10 +6090,10 @@ Future<void> _webPanel(List<String> args) async {
   StreamSubscription<ProcessSignal>? sigTerm;
   sigInt = ProcessSignal.sigint.watch().listen((_) => unawaited(shutdown()));
   if (!Platform.isWindows) {
-    sigTerm = ProcessSignal.sigterm.watch().listen((_) => unawaited(shutdown()));
+    sigTerm =
+        ProcessSignal.sigterm.watch().listen((_) => unawaited(shutdown()));
   }
   await done.future;
   await sigInt.cancel();
   await sigTerm?.cancel();
 }
-

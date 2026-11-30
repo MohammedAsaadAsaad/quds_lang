@@ -12,6 +12,7 @@ import 'dart:typed_data';
 
 import '../interpreter/host_bridge.dart';
 import 'ffi_loader.dart';
+import 'framework_manifest.dart';
 import 'web_config.dart';
 import 'web_engine.dart';
 import 'web_plugin.dart';
@@ -499,7 +500,27 @@ class QudsHttpServer {
           vmMaxCallDepthOverride: vmMaxCallDepth,
           reactivityOverride: reactivity,
         ) {
-    // Automatically load any declarative native FFI libraries from quds_web.yaml
+    // 1. Automatically load declarative native FFI libraries declared by the
+    //    project's active framework (`framework.yaml`), resolved relative to
+    //    the framework directory.
+    final fwSource = engine.frameworkFiles;
+    if (fwSource is DirectoryWebFileSource) {
+      final fwManifest =
+          QudsFrameworkManifest.tryLoadFromDir(fwSource.rootDir.path);
+      if (fwManifest != null && fwManifest.nativeLibraries.isNotEmpty) {
+        final fwNativeMods = QudsNativeFfiLoader.loadSpecs(
+          fwManifest.nativeLibraries,
+          rootDir: fwSource.rootDir.path,
+          enforceCapabilities: engine.config.sandbox,
+        );
+        for (final mod in fwNativeMods) {
+          engine.registerModule(mod);
+        }
+      }
+    }
+
+    // 2. Automatically load declarative native FFI libraries from quds_web.yaml
+    //    (project declarations override framework libraries of the same name).
     if (engine.config.nativeLibraries.isNotEmpty) {
       final nativeMods = QudsNativeFfiLoader.loadAll(
         engine.config,
@@ -1576,20 +1597,35 @@ class QudsHttpServer {
   }
 
   static DirectoryWebFileSource? _resolveFrameworkSource(String rootDir) {
-    final files = DirectoryWebFileSource(rootDir);
+    final absRoot = Directory(rootDir).absolute.path;
+    final files = DirectoryWebFileSource(absRoot);
     final cfgEntry =
         files.readFile('quds_web.yaml') ?? files.readFile('quds_web.yml');
-    if (cfgEntry == null) return null;
-    final cfg = QudsWebConfig.resolve(yamlSource: cfgEntry.text);
-    final raw = cfg.frameworkPath;
-    if (raw == null || raw.isEmpty) return null;
-    final abs = Directory(
-      raw.startsWith('/') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(raw)
-          ? raw
-          : '${Directory(rootDir).absolute.path}${Platform.pathSeparator}$raw',
-    );
-    if (!abs.existsSync()) return null;
-    return DirectoryWebFileSource(abs.path);
+    if (cfgEntry != null) {
+      final cfg = QudsWebConfig.resolve(yamlSource: cfgEntry.text);
+      final raw = cfg.frameworkPath;
+      if (raw != null && raw.isNotEmpty) {
+        final abs = Directory(
+          raw.startsWith('/') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(raw)
+              ? raw
+              : '$absRoot${Platform.pathSeparator}$raw',
+        );
+        if (abs.existsSync()) {
+          return DirectoryWebFileSource(abs.path);
+        }
+        // Fallback: check installed frameworks by name or CLI alias.
+        final installed = QudsFrameworkRegistry().findByNameOrCli(raw);
+        if (installed != null && Directory(installed.path).existsSync()) {
+          return DirectoryWebFileSource(installed.path);
+        }
+        return null;
+      }
+    }
+    final localFw = Directory('$absRoot${Platform.pathSeparator}framework');
+    if (localFw.existsSync()) {
+      return DirectoryWebFileSource(localFw.path);
+    }
+    return null;
   }
 }
 

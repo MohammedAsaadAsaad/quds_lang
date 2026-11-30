@@ -5,6 +5,7 @@ library;
 
 import 'dart:io';
 
+import 'framework_manifest.dart';
 import 'web_config.dart';
 
 /// Scaffolds a ready-to-run Quds Web (`full`) or REST API (`apiOnly`) project
@@ -1163,24 +1164,326 @@ if req.method() == "POST":
 </section>
 ''';
 
-/// Discovers `plugins/*_plugin.dart` files inside [projectDir].
-List<String> discoverPluginFiles(String projectDir) {
-  final dir = Directory(
-      '${Directory(projectDir).absolute.path}${Platform.pathSeparator}plugins');
-  if (!dir.existsSync()) return const [];
-  final files = dir
-      .listSync(followLinks: false)
-      .whereType<File>()
-      .where((f) => f.path.endsWith('_plugin.dart'))
-      .map((f) => f.uri.pathSegments.last)
-      .toList()
-    ..sort();
-  return files;
+/// Resolves the active framework directory for [projectDir] by checking:
+/// 1. `quds_web.yaml`'s `framework:` relative/absolute path,
+/// 2. `QudsFrameworkRegistry` by installed framework name or CLI alias,
+/// 3. local `<projectDir>/framework/` folder.
+Directory? resolveFrameworkDirForProject(String projectDir) {
+  final absRoot = Directory(projectDir).absolute.path;
+  final sep = Platform.pathSeparator;
+  final yamlFile = File('$absRoot${sep}quds_web.yaml');
+  final ymlFile = File('$absRoot${sep}quds_web.yml');
+  final cfgFile = yamlFile.existsSync()
+      ? yamlFile
+      : (ymlFile.existsSync() ? ymlFile : null);
+  if (cfgFile != null) {
+    final cfg = QudsWebConfig.resolve(yamlSource: cfgFile.readAsStringSync());
+    final raw = cfg.frameworkPath;
+    if (raw != null && raw.isNotEmpty) {
+      final abs = Directory(
+        raw.startsWith('/') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(raw)
+            ? raw
+            : '$absRoot$sep$raw',
+      );
+      if (abs.existsSync()) return abs.absolute;
+      final installed = QudsFrameworkRegistry().findByNameOrCli(raw);
+      if (installed != null && Directory(installed.path).existsSync()) {
+        return Directory(installed.path).absolute;
+      }
+      return null;
+    }
+  }
+  final local = Directory('$absRoot${sep}framework');
+  return local.existsSync() ? local.absolute : null;
+}
+
+/// Discovers `plugins/*_plugin.dart` files inside [projectDir] AND inside the
+/// project's active framework (`<frameworkDir>/plugins/*_plugin.dart` or
+/// `framework.yaml` `plugins:`).
+///
+/// Project plugins are returned as bare filenames (e.g. `crypto_plugin.dart`)
+/// for backward compatibility; framework plugins are returned as `file://` URIs
+/// (unless overridden by a project plugin of the same basename).
+List<String> discoverPluginFiles(String projectDir, {String? frameworkDir}) {
+  final absProject = Directory(projectDir).absolute.path;
+  final sep = Platform.pathSeparator;
+  final projectPluginsDir = Directory('$absProject${sep}plugins');
+
+  final projectFiles = <String>[];
+  final projectBaseNames = <String>{};
+  if (projectPluginsDir.existsSync()) {
+    for (final f in projectPluginsDir
+        .listSync(followLinks: false)
+        .whereType<File>()
+        .where((f) => f.path.endsWith('_plugin.dart'))) {
+      final base = f.uri.pathSegments.last;
+      projectFiles.add(base);
+      projectBaseNames.add(base);
+    }
+    projectFiles.sort();
+  }
+
+  final fwDir = frameworkDir != null
+      ? Directory(frameworkDir).absolute
+      : resolveFrameworkDirForProject(absProject);
+  final fwUris = <String>[];
+  if (fwDir != null && fwDir.existsSync()) {
+    final manifest = QudsFrameworkManifest.tryLoadFromDir(fwDir.path);
+    final candidates = <File>[];
+    if (manifest != null && manifest.pluginPaths.isNotEmpty) {
+      for (final rel in manifest.pluginPaths) {
+        final f = File(
+          '${fwDir.path}$sep${rel.replaceAll('/', sep)}',
+        ).absolute;
+        if (f.existsSync()) candidates.add(f);
+      }
+    } else {
+      final fwPlugDir = Directory('${fwDir.path}${sep}plugins');
+      if (fwPlugDir.existsSync()) {
+        candidates.addAll(
+          fwPlugDir
+              .listSync(followLinks: false)
+              .whereType<File>()
+              .where((f) => f.path.endsWith('_plugin.dart')),
+        );
+      }
+    }
+    candidates.sort((a, b) => a.path.compareTo(b.path));
+    for (final f in candidates) {
+      final base = f.uri.pathSegments.last;
+      if (projectBaseNames.contains(base)) continue;
+      fwUris.add(f.absolute.uri.toString());
+    }
+  }
+
+  return [...fwUris, ...projectFiles];
+}
+
+/// Syncs `dependencies:` declared in a framework's [manifest] into [projectDir]'s
+/// `pubspec.yaml` (without overwriting existing user-pinned versions) and
+/// optionally runs `dart pub get`.
+Future<
+    ({
+      String pubspecPath,
+      List<String> addedPackages,
+      int pubGetExitCode,
+      String pubGetOutput
+    })> syncFrameworkDependenciesToProject(
+  String projectDir,
+  QudsFrameworkManifest manifest, {
+  String? qudsSdkPath,
+  bool runPubGet = true,
+  String dartExecutable = 'dart',
+}) async {
+  final dir = Directory(projectDir).absolute;
+  final sep = Platform.pathSeparator;
+  final pubspecFile = File('${dir.path}${sep}pubspec.yaml');
+
+  final fwPlugins = discoverPluginFiles(dir.path);
+  if (manifest.pubDependencies.isEmpty && fwPlugins.isEmpty) {
+    return (
+      pubspecPath: pubspecFile.path,
+      addedPackages: const <String>[],
+      pubGetExitCode: 0,
+      pubGetOutput: '',
+    );
+  }
+
+  final added = <String>[];
+  if (!pubspecFile.existsSync()) {
+    final projName = dir.uri.pathSegments
+        .lastWhere((s) => s.isNotEmpty, orElse: () => 'quds_web_app')
+        .replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_');
+    final qudsDep = qudsSdkPath != null
+        ? '  quds:\n    path: $qudsSdkPath'
+        : '  quds: ^0.1.0-alpha.8';
+    final depLines = StringBuffer();
+    for (final e in manifest.pubDependencies.entries) {
+      depLines.writeln('  ${e.key}: ${_formatYamlConstraint(e.value)}');
+      added.add(e.key);
+    }
+    pubspecFile.writeAsStringSync('''
+name: $projName
+description: Quds Web application powered by ${manifest.name}.
+publish_to: none
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+dependencies:
+$qudsDep
+$depLines''');
+  } else {
+    var content = pubspecFile.readAsStringSync();
+    var changed = false;
+    for (final e in manifest.pubDependencies.entries) {
+      final edit = _upsertPubspecDependency(
+        content,
+        e.key,
+        e.value,
+        updateIfPresent: false,
+      );
+      if (edit.added) {
+        content = edit.content;
+        changed = true;
+        added.add(e.key);
+      }
+    }
+    if (changed) {
+      pubspecFile.writeAsStringSync(content);
+    }
+  }
+
+  var code = 0;
+  var output = '';
+  if (runPubGet &&
+      (added.isNotEmpty ||
+          !File('${dir.path}$sep.dart_tool${sep}package_config.json')
+              .existsSync())) {
+    var proc = await Process.run(
+      dartExecutable,
+      ['pub', 'get'],
+      workingDirectory: dir.path,
+    );
+    if (proc.exitCode != 0) {
+      proc = await Process.run(
+        dartExecutable,
+        ['pub', 'get', '--offline'],
+        workingDirectory: dir.path,
+      );
+    }
+    code = proc.exitCode;
+    output = '${proc.stdout}${proc.stderr}';
+  }
+
+  return (
+    pubspecPath: pubspecFile.path,
+    addedPackages: List<String>.unmodifiable(added),
+    pubGetExitCode: code,
+    pubGetOutput: output,
+  );
+}
+
+/// Appends or updates a declarative `native:` shared library entry in
+/// `<projectDir>/quds_web.yaml`.
+File addNativeLibraryToProjectConfig(
+  String projectDir, {
+  required String name,
+  String? defaultPath,
+  String? linuxPath,
+  String? macosPath,
+  String? windowsPath,
+  required Map<String, String> functions,
+}) {
+  final dir = Directory(projectDir).absolute;
+  final sep = Platform.pathSeparator;
+  final cfgFile = File('${dir.path}${sep}quds_web.yaml');
+  var existing = cfgFile.existsSync() ? cfgFile.readAsStringSync() : '';
+  final buf = StringBuffer();
+  if (existing.isNotEmpty) {
+    buf.write(existing);
+    if (!existing.endsWith('\n')) buf.writeln();
+  }
+  final hasNativeSection =
+      RegExp(r'^native\s*:', multiLine: true).hasMatch(existing);
+  if (!hasNativeSection) {
+    if (existing.isNotEmpty) buf.writeln();
+    buf.writeln('native:');
+  }
+  buf.writeln('  $name:');
+  if (defaultPath != null &&
+      linuxPath == null &&
+      macosPath == null &&
+      windowsPath == null) {
+    buf.writeln('    library: "$defaultPath"');
+  } else {
+    buf.writeln('    library:');
+    if (defaultPath != null) buf.writeln('      default: "$defaultPath"');
+    if (linuxPath != null) buf.writeln('      linux: "$linuxPath"');
+    if (macosPath != null) buf.writeln('      macos: "$macosPath"');
+    if (windowsPath != null) buf.writeln('      windows: "$windowsPath"');
+  }
+  buf.writeln('    functions:');
+  for (final e in functions.entries) {
+    buf.writeln('      ${e.key}: "${e.value}"');
+  }
+  cfgFile.writeAsStringSync(buf.toString());
+  return cfgFile;
+}
+
+String _pluginImportUri(String entry) {
+  if (entry.startsWith('file:') ||
+      entry.startsWith('/') ||
+      entry.startsWith('package:')) {
+    return entry;
+  }
+  return '../plugins/$entry';
+}
+
+/// Generates `.quds_web/craft_runner.dart` uniting all discovered project +
+/// framework `plugins/*_plugin.dart` modules so `qweb craft` / framework CLI
+/// commands (like `migrate`, `db:seed`) can invoke `host:db`, `host:crypto`,
+/// or any external `pub.dev` plugin directly from `.quds` commands!
+File generateAutoCraftRunner(
+  String projectDir,
+  List<String> pluginFiles, {
+  String? frameworkDir,
+}) {
+  final dir = Directory(projectDir).absolute;
+  final sep = Platform.pathSeparator;
+  final hidden = Directory('${dir.path}$sep.quds_web')
+    ..createSync(recursive: true);
+  final runner = File('${hidden.path}${sep}craft_runner.dart');
+
+  final imports = StringBuffer();
+  final pluginList = StringBuffer();
+  for (var i = 0; i < pluginFiles.length; i++) {
+    final alias = 'p$i';
+    imports.writeln("import '${_pluginImportUri(pluginFiles[i])}' as $alias;");
+    pluginList.writeln('    $alias.createPlugin(),');
+  }
+  final fwLiteral = frameworkDir == null ? 'null' : "r'''$frameworkDir'''";
+
+  runner.writeAsStringSync('''
+// GENERATED AUTOMATICALLY BY `qweb craft` — DO NOT EDIT MANUALLY.
+import 'dart:io';
+import 'package:quds/web_server.dart';
+$imports
+Future<void> main(List<String> args) async {
+  if (args.isEmpty) {
+    stderr.writeln('Usage: craft_runner <command> [args...]');
+    exit(64);
+  }
+  final plugins = <QudsWebPlugin>[
+$pluginList  ];
+  for (final p in plugins) {
+    if (p.onStart != null) await p.onStart!();
+  }
+  try {
+    final cli = QudsFrameworkCli(
+      Directory.current.path,
+      frameworkDir: $fwLiteral,
+    );
+    final res = await cli.runCommandTokens(
+      args,
+      echoToStdout: true,
+      plugins: plugins,
+    );
+    if (!res.succeeded && res.error != null) {
+      stderr.writeln(res.error);
+    }
+    exitCode = res.exitCode;
+  } finally {
+    for (final p in plugins.reversed) {
+      if (p.onStop != null) await p.onStop!();
+    }
+  }
+}
+''');
+  return runner;
 }
 
 /// Generates `.quds_web/runner.dart` automatically uniting all discovered
-/// `plugins/*_plugin.dart` modules so `quds serve` boots them with zero manual
-/// `bin/server.dart` boilerplate!
+/// project and framework `plugins/*_plugin.dart` modules so `quds serve`
+/// boots them with zero manual `bin/server.dart` boilerplate!
 File generateAutoPluginRunner(String projectDir, List<String> pluginFiles) {
   final dir = Directory(projectDir).absolute;
   final sep = Platform.pathSeparator;
@@ -1192,7 +1495,7 @@ File generateAutoPluginRunner(String projectDir, List<String> pluginFiles) {
   final pluginList = StringBuffer();
   for (var i = 0; i < pluginFiles.length; i++) {
     final alias = 'p$i';
-    imports.writeln("import '../plugins/${pluginFiles[i]}' as $alias;");
+    imports.writeln("import '${_pluginImportUri(pluginFiles[i])}' as $alias;");
     pluginList.writeln('    $alias.createPlugin(),');
   }
 

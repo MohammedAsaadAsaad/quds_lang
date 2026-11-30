@@ -397,46 +397,7 @@ class QudsWebConfig {
     }
 
     // Parse native: libraries section
-    final nativeSpecs = <String, QudsNativeLibrarySpec>{};
-    final rawNative = yaml['native'];
-    if (rawNative is Map<String, Object?>) {
-      for (final entry in rawNative.entries) {
-        final name = entry.key;
-        final body = entry.value;
-        if (body is! Map<String, Object?>) continue;
-        String? defPath;
-        String? linuxPath;
-        String? macosPath;
-        String? winPath;
-        final libVal = body['library'];
-        if (libVal is String) {
-          defPath = libVal;
-        } else if (libVal is Map<String, Object?>) {
-          defPath = libVal['default']?.toString();
-          linuxPath = libVal['linux']?.toString();
-          macosPath = libVal['macos']?.toString();
-          winPath = libVal['windows']?.toString();
-        }
-        final funcs = <String, QudsNativeFunctionSpec>{};
-        final rawFuncs = body['functions'];
-        if (rawFuncs is Map<String, Object?>) {
-          for (final fn in rawFuncs.entries) {
-            if (fn.value != null) {
-              funcs[fn.key] =
-                  QudsNativeFunctionSpec.parse(fn.key, '${fn.value}');
-            }
-          }
-        }
-        nativeSpecs[name] = QudsNativeLibrarySpec(
-          name: name,
-          defaultPath: defPath,
-          linuxPath: linuxPath,
-          macosPath: macosPath,
-          windowsPath: winPath,
-          functions: Map.unmodifiable(funcs),
-        );
-      }
-    }
+    final nativeSpecs = parseNativeLibrariesFromYaml(yaml['native']);
 
     final allowedEnv = <String>[
       if (yaml['allowed_env'] is List)
@@ -672,8 +633,56 @@ class QudsWebConfig {
   }
 }
 
-/// Minimal pure-Dart indentation YAML parser for `quds_web.yaml` (supports
-/// nested maps, string lists, inline comments, and quoted scalars).
+/// Parses a `native:` YAML map into typed [QudsNativeLibrarySpec] entries.
+Map<String, QudsNativeLibrarySpec> parseNativeLibrariesFromYaml(
+  Object? rawNative,
+) {
+  final nativeSpecs = <String, QudsNativeLibrarySpec>{};
+  if (rawNative is! Map<String, Object?>) return nativeSpecs;
+
+  for (final entry in rawNative.entries) {
+    final name = entry.key;
+    final body = entry.value;
+    if (body is! Map<String, Object?>) continue;
+    String? defPath;
+    String? linuxPath;
+    String? macosPath;
+    String? winPath;
+    final libVal = body['library'];
+    if (libVal is String) {
+      defPath = libVal;
+    } else if (libVal is Map<String, Object?>) {
+      defPath = libVal['default']?.toString();
+      linuxPath = libVal['linux']?.toString();
+      macosPath = libVal['macos']?.toString();
+      winPath = libVal['windows']?.toString();
+    }
+    final funcs = <String, QudsNativeFunctionSpec>{};
+    final rawFuncs = body['functions'];
+    if (rawFuncs is Map<String, Object?>) {
+      for (final fn in rawFuncs.entries) {
+        if (fn.value != null) {
+          funcs[fn.key] = QudsNativeFunctionSpec.parse(fn.key, '${fn.value}');
+        }
+      }
+    }
+    nativeSpecs[name] = QudsNativeLibrarySpec(
+      name: name,
+      defaultPath: defPath,
+      linuxPath: linuxPath,
+      macosPath: macosPath,
+      windowsPath: winPath,
+      functions: Map.unmodifiable(funcs),
+    );
+  }
+  return nativeSpecs;
+}
+
+/// Minimal pure-Dart indentation YAML parser for `quds_web.yaml` & `framework.yaml`
+/// (supports nested maps, string lists, inline comments, and quoted scalars).
+Map<String, Object?> parseQudsSimpleYaml(String source) =>
+    _parseSimpleYaml(source);
+
 Map<String, Object?> _parseSimpleYaml(String source) {
   final root = <String, Object?>{};
   final stack = <(int, Object)>[(-1, root)];

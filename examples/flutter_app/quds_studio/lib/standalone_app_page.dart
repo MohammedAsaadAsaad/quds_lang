@@ -528,13 +528,17 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                         if (widget.onOpenSourceCode != null)
                           IconButton(
                             key: const Key('btn_standalone_open_code'),
-                            visualDensity: VisualDensity.compact,
+                            style: IconButton.styleFrom(
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              minimumSize: const Size(32, 32),
+                              padding: EdgeInsets.zero,
+                            ),
                             tooltip: widget.isArabic
                                 ? 'عرض وتعديل كود قدس (.quds)'
                                 : 'View & Edit Quds Source (.quds)',
                             icon: const Icon(
                               Icons.code_rounded,
-                              size: 19,
+                              size: 18,
                               color: Color(0xFF38BDF8),
                             ),
                             onPressed: () {
@@ -547,7 +551,11 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                           valueListenable: QudsAudioEngine.instance.enabled,
                           builder: (_, soundOn, __) => IconButton(
                             key: const Key('btn_standalone_sound_toggle'),
-                            visualDensity: VisualDensity.compact,
+                            style: IconButton.styleFrom(
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              minimumSize: const Size(32, 32),
+                              padding: EdgeInsets.zero,
+                            ),
                             tooltip: soundOn
                                 ? (widget.isArabic ? 'كتم الصوت' : 'Mute Sound')
                                 : (widget.isArabic
@@ -557,7 +565,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                               soundOn
                                   ? Icons.volume_up_rounded
                                   : Icons.volume_off_rounded,
-                              size: 19,
+                              size: 18,
                               color: soundOn
                                   ? const Color(0xFF10B981)
                                   : const Color(0xFF94A3B8),
@@ -568,7 +576,11 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                         if (animSpec != null)
                           IconButton(
                             key: const Key('btn_standalone_play_pause'),
-                            visualDensity: VisualDensity.compact,
+                            style: IconButton.styleFrom(
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              minimumSize: const Size(32, 32),
+                              padding: EdgeInsets.zero,
+                            ),
                             tooltip: _animPlaying
                                 ? (widget.isArabic ? 'إيقاف مؤقت' : 'Pause')
                                 : (widget.isArabic ? 'تشغيل' : 'Play'),
@@ -576,28 +588,36 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                               _animPlaying
                                   ? Icons.pause_circle_rounded
                                   : Icons.play_circle_rounded,
-                              size: 21,
+                              size: 20,
                               color: widget.accentColor,
                             ),
                             onPressed: _togglePlayPause,
                           ),
                         IconButton(
                           key: const Key('btn_standalone_reset'),
-                          visualDensity: VisualDensity.compact,
+                          style: IconButton.styleFrom(
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            minimumSize: const Size(32, 32),
+                            padding: EdgeInsets.zero,
+                          ),
                           tooltip:
                               widget.isArabic ? 'إعادة من البداية' : 'Reset',
-                          icon: const Icon(Icons.replay_rounded, size: 19),
+                          icon: const Icon(Icons.replay_rounded, size: 18),
                           onPressed: _restartApp,
                         ),
                         if (isImmersiveCanvas && hasSecondaryCards)
                           IconButton(
                             key: const Key('btn_standalone_details'),
-                            visualDensity: VisualDensity.compact,
+                            style: IconButton.styleFrom(
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              minimumSize: const Size(32, 32),
+                              padding: EdgeInsets.zero,
+                            ),
                             tooltip: widget.isArabic
                                 ? 'المخططات والبيانات'
                                 : 'Charts & Assets',
                             icon:
-                                const Icon(Icons.analytics_outlined, size: 19),
+                                const Icon(Icons.analytics_outlined, size: 18),
                             onPressed: () => _openDetailsSheet(
                               context,
                               plot: plot,
@@ -609,7 +629,11 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                         if (nonButtonInputs.isNotEmpty)
                           IconButton(
                             key: const Key('btn_standalone_controls'),
-                            visualDensity: VisualDensity.compact,
+                            style: IconButton.styleFrom(
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              minimumSize: const Size(32, 32),
+                              padding: EdgeInsets.zero,
+                            ),
                             tooltip: widget.isArabic
                                 ? 'إعدادات التطبيق'
                                 : 'App Controls',
@@ -617,7 +641,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                               _showControlsPanel
                                   ? Icons.tune_rounded
                                   : Icons.display_settings_rounded,
-                              size: 19,
+                              size: 18,
                               color: _showControlsPanel
                                   ? widget.accentColor
                                   : null,

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/web_server.dart';
 import 'package:quds_control/main.dart';
 import 'package:quds_control/models/panel_node.dart';
+import 'package:quds_control/services/local_panel_controller.dart';
 import 'package:quds_control/services/node_vault.dart';
 import 'package:quds_control/services/panel_api_client.dart';
 
@@ -177,8 +178,8 @@ void main() {
       );
       expect(createdSite.createdFiles, contains('quds_web.yaml'));
       expect(createdSite.createdFiles, contains('app/index.qhtml'));
-      expect(File('${createdSite.rootDir}/app/index.qhtml').existsSync(),
-          isTrue);
+      expect(
+          File('${createdSite.rootDir}/app/index.qhtml').existsSync(), isTrue);
 
       // Signed Remote File Manager: list, stat, read, edit/upload, mkdir, rename, delete
       final listing = await apiClient.listFiles(node, '${liveSite.port}');
@@ -259,8 +260,8 @@ void main() {
 
       expect(find.text('Quds Control'), findsOneWidget);
       expect(find.text('مرحباً في Quds Control'), findsOneWidget);
-      expect(find.text('تشغيل سيرفر قدس محلي حقيقي الآن'), findsNothing);
-      expect(find.text('سيرفر محلي'), findsNothing);
+      expect(find.byKey(const Key('btn-start-local-panel')), findsOneWidget);
+      expect(find.byKey(const Key('btn-local-panel-settings')), findsOneWidget);
 
       await tester.tap(find.text('ربط سيرفر بعيد (QR / Ed25519)'));
       await tester.pumpAndSettle();
@@ -272,6 +273,129 @@ void main() {
       await tester.tap(find.text('English'));
       await tester.pumpAndSettle();
       expect(find.text('Welcome to Quds Control'), findsOneWidget);
+      expect(find.text('Start Local Panel'), findsOneWidget);
+    });
+  });
+
+  group('QudsLocalPanelController (In-App Start, Security & Remote Access)',
+      () {
+    test(
+        'enforces fail-closed remote security, starts on custom port, pairs local admin, and generates role-scoped remote credentials',
+        () async {
+      HttpOverrides.global = null;
+      final tmp = Directory.systemTemp.createTempSync('quds_local_panel_ctrl_');
+      final reg = QudsWebServerRegistry(registryDir: '${tmp.path}/reg');
+      final ctrl = QudsLocalPanelController(
+        customHomeDir: tmp.path,
+        registry: reg,
+      );
+      final api = QudsPanelApiClient();
+      addTearDown(() async {
+        await ctrl.stop();
+        ctrl.dispose();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      await ctrl.initialize();
+
+      // 1. Fail-closed: remote 0.0.0.0 without TLS or behindTlsProxy MUST be rejected
+      await expectLater(
+        () => ctrl.start(
+          overrideConfig: QudsLocalPanelConfig(
+            port: 19290,
+            allowRemote: true,
+            behindTlsProxy: false,
+            sitesRoot: '${tmp.path}/sites',
+          ),
+          apiClient: api,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(ctrl.isRunning, isFalse);
+
+      // 2. Start on custom free port with remote mode + behindTlsProxy + IP allowlist
+      final freePort = await QudsWebServerRegistry.findFreePort(
+        '127.0.0.1',
+        19300,
+        maxAttempts: 100,
+      );
+      expect(freePort, isNotNull);
+      final localAdmin = await ctrl.start(
+        overrideConfig: QudsLocalPanelConfig(
+          port: freePort!,
+          allowRemote: true,
+          behindTlsProxy: true,
+          allowedIps: const ['127.0.0.1', '192.168.1.0/24'],
+          sitesRoot: '${tmp.path}/sites',
+          publicUrl: 'https://my-office.example.com',
+        ),
+        apiClient: api,
+      );
+      expect(ctrl.isRunning, isTrue);
+      expect(localAdmin, isNotNull);
+      expect(localAdmin!.role, 'admin');
+      expect(await api.checkHealth(localAdmin), isTrue);
+
+      // 3. Generate remote Ed25519 pairing credentials with restricted `viewer` role
+      final viewerBundle = ctrl.generateRemotePairing(
+        role: QudsPanelRole.viewer,
+        label: 'Remote Phone',
+      );
+      expect(viewerBundle.role, QudsPanelRole.viewer);
+      expect(viewerBundle.url, 'https://my-office.example.com');
+      final parsedPayload =
+          QudsPairingPayload.tryParse(viewerBundle.qrPayloadJson);
+      expect(parsedPayload, isNotNull);
+      expect(parsedPayload!.code, viewerBundle.code);
+
+      // Claim the pairing code over loopback HTTP and verify RBAC enforcement
+      final remoteViewer = await api.pairWithNode(
+        baseUrl: ctrl.localBaseUrl,
+        code: viewerBundle.code,
+        deviceName: 'Remote Phone',
+      );
+      expect(remoteViewer.role, 'viewer');
+      expect(await api.fetchOverview(remoteViewer), isNotNull);
+      // Viewer MUST be rejected (403) when attempting admin-only device pairing creation
+      await expectLater(
+        () => api.createPairingChallenge(
+          remoteViewer,
+          role: QudsPanelRole.admin,
+        ),
+        throwsA(
+          isA<QudsPanelApiException>()
+              .having((e) => e.statusCode, 'statusCode', 403),
+        ),
+      );
+
+      // 4. Local admin CAN create pairing challenges over the signed API too
+      final apiChallenge = await api.createPairingChallenge(
+        localAdmin,
+        role: QudsPanelRole.operator,
+        label: 'Work Laptop',
+      );
+      expect(apiChallenge.pairingCode, isNotEmpty);
+      expect(apiChallenge.role, 'operator');
+
+      // 5. Generate PBKDF2 remote web dashboard user with `operator` role
+      final webUser = ctrl.generateRemoteWebUser(
+        username: 'ops_member',
+        role: QudsPanelRole.operator,
+      );
+      expect(webUser.username, 'ops_member');
+      expect(webUser.password.length, 18);
+      expect(webUser.role, QudsPanelRole.operator);
+      expect(
+        ctrl.store!.listUsers().any(
+              (u) =>
+                  u.username == 'ops_member' &&
+                  u.role == QudsPanelRole.operator,
+            ),
+        isTrue,
+      );
+
+      await ctrl.stop();
+      expect(ctrl.isRunning, isFalse);
     });
   });
 }

@@ -10,9 +10,11 @@ import 'package:quds/web_server.dart';
 
 import 'models/panel_node.dart';
 import 'pages/server_detail_page.dart';
+import 'services/local_panel_controller.dart';
 import 'services/node_vault.dart';
 import 'services/panel_api_client.dart';
 import 'theme/quds_theme.dart';
+import 'widgets/local_panel_widgets.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,11 +32,13 @@ class QudsControlApp extends StatefulWidget {
     super.key,
     QudsNodeVault? vault,
     QudsPanelApiClient? apiClient,
+    this.localPanel,
   })  : vault = vault ?? QudsNodeVault(),
         apiClient = apiClient ?? QudsPanelApiClient();
 
   final QudsNodeVault vault;
   final QudsPanelApiClient apiClient;
+  final QudsLocalPanelController? localPanel;
 
   @override
   State<QudsControlApp> createState() => _QudsControlAppState();
@@ -56,6 +60,7 @@ class _QudsControlAppState extends State<QudsControlApp> {
       home: QudsControlHome(
         vault: widget.vault,
         apiClient: widget.apiClient,
+        localPanel: widget.localPanel,
         isArabic: _isArabic,
         onToggleLang: () => setState(() => _isArabic = !_isArabic),
       ),
@@ -68,12 +73,14 @@ class QudsControlHome extends StatefulWidget {
     super.key,
     required this.vault,
     required this.apiClient,
+    this.localPanel,
     required this.isArabic,
     required this.onToggleLang,
   });
 
   final QudsNodeVault vault;
   final QudsPanelApiClient apiClient;
+  final QudsLocalPanelController? localPanel;
   final bool isArabic;
   final VoidCallback onToggleLang;
 
@@ -82,6 +89,8 @@ class QudsControlHome extends StatefulWidget {
 }
 
 class _QudsControlHomeState extends State<QudsControlHome> {
+  late final QudsLocalPanelController _localPanel;
+  late final bool _ownsLocalPanel;
   List<QudsControlNode> _nodes = [];
   QudsControlNode? _selectedNode;
   final Map<String, bool> _nodeHealth = {};
@@ -106,16 +115,22 @@ class _QudsControlHomeState extends State<QudsControlHome> {
   @override
   void initState() {
     super.initState();
+    _ownsLocalPanel = widget.localPanel == null;
+    _localPanel = widget.localPanel ?? QudsLocalPanelController();
     _boot();
   }
 
   @override
   void dispose() {
     _telemetrySub?.cancel();
+    if (_ownsLocalPanel) {
+      _localPanel.dispose();
+    }
     super.dispose();
   }
 
   Future<void> _boot() async {
+    unawaited(_localPanel.initialize());
     final loaded = await widget.vault.loadNodes();
     if (!mounted) return;
     setState(() {
@@ -126,6 +141,73 @@ class _QudsControlHomeState extends State<QudsControlHome> {
     _probeAllNodes();
     if (_selectedNode != null) {
       await _selectNode(_selectedNode!);
+    }
+  }
+
+  Future<void> _startLocalPanel({QudsLocalPanelConfig? overrideConfig}) async {
+    try {
+      final paired = await _localPanel.start(
+        overrideConfig: overrideConfig,
+        apiClient: widget.apiClient,
+        autoPairLocalAdmin: true,
+      );
+      if (!mounted) return;
+      if (paired != null) {
+        final updated = [
+          paired,
+          ..._nodes.where(
+            (n) =>
+                n.baseUrl != paired.baseUrl &&
+                !n.label.startsWith('Local Panel ('),
+          ),
+        ];
+        await widget.vault.saveNodes(updated);
+        if (!mounted) return;
+        setState(() {
+          _nodes = updated;
+          _nodeHealth[paired.id] = true;
+        });
+        await _selectNode(paired);
+      }
+      _snack(
+        t('تم تشغيل لوحة التحكم المحلية على المنفذ ${_localPanel.server?.boundPort ?? _localPanel.config.port}',
+            'Local panel started on port ${_localPanel.server?.boundPort ?? _localPanel.config.port}'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _snack('$e'.replaceFirst('Bad state: ', ''), isError: true);
+    }
+  }
+
+  Future<void> _stopLocalPanel() async {
+    await _localPanel.stop();
+    if (!mounted) return;
+    _snack(t('تم إيقاف لوحة التحكم المحلية', 'Local panel stopped'));
+    _probeAllNodes();
+  }
+
+  Future<void> _openLocalPanelSettings() async {
+    final nextCfg = await showLocalPanelConfigDialog(
+      context: context,
+      controller: _localPanel,
+      isArabic: widget.isArabic,
+    );
+    if (nextCfg == null || !mounted) return;
+    await _startLocalPanel(overrideConfig: nextCfg);
+  }
+
+  Future<void> _openRemoteAccessDialog() async {
+    await showRemoteAccessDialog(
+      context: context,
+      isArabic: widget.isArabic,
+      localController: _localPanel.isRunning ? _localPanel : null,
+      remoteAdminNode: _selectedNode?.canAtLeast(QudsPanelRole.admin) == true
+          ? _selectedNode
+          : null,
+      apiClient: widget.apiClient,
+    );
+    if (_tabIndex == 2 && mounted) {
+      await _loadSecurityTab();
     }
   }
 
@@ -485,7 +567,8 @@ class _QudsControlHomeState extends State<QudsControlHome> {
     );
     final portCtrl = TextEditingController(text: '8082');
     final memCtrl = TextEditingController(text: '512');
-    var sheetMode = startInCreateMode ? 0 : 1; // 0: Create New, 1: Start Existing
+    var sheetMode =
+        startInCreateMode ? 0 : 1; // 0: Create New, 1: Start Existing
     var selectedRoot = _allowedRoots.isNotEmpty ? _allowedRoots.first : '';
     var mode = 'full';
     var production = true;
@@ -549,7 +632,8 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                     controller: nameCtrl,
                     style: qudsMonoStyle(size: 13),
                     decoration: InputDecoration(
-                      labelText: t('اسم مجلد المشروع (إنجليزي)', 'Site Folder Name'),
+                      labelText:
+                          t('اسم مجلد المشروع (إنجليزي)', 'Site Folder Name'),
                       hintText: 'my_portal',
                     ),
                   ),
@@ -557,7 +641,8 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                   TextField(
                     controller: appNameCtrl,
                     decoration: InputDecoration(
-                      labelText: t('اسم الموقع (اختياري)', 'Display App Name (optional)'),
+                      labelText: t('اسم الموقع (اختياري)',
+                          'Display App Name (optional)'),
                       hintText: t('بوابة قدس', 'Quds Portal'),
                     ),
                   ),
@@ -570,7 +655,8 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                       isExpanded: true,
                       dropdownColor: QudsColors.surface,
                       decoration: InputDecoration(
-                        labelText: t('المسار الأب المسموح به', 'Allowed Parent Root'),
+                        labelText:
+                            t('المسار الأب المسموح به', 'Allowed Parent Root'),
                       ),
                       items: [
                         for (final r in _allowedRoots)
@@ -633,7 +719,8 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                     value: autoStart,
                     contentPadding: EdgeInsets.zero,
                     title: Text(
-                      t('تشغيل السيرفر فور الإنشاء', 'Start server immediately'),
+                      t('تشغيل السيرفر فور الإنشاء',
+                          'Start server immediately'),
                       style: const TextStyle(fontSize: 13.5),
                     ),
                     onChanged: (v) => setLocal(() => autoStart = v),
@@ -698,9 +785,8 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                                 appName: appNameCtrl.text.trim().isEmpty
                                     ? null
                                     : appNameCtrl.text.trim(),
-                                parentRoot: selectedRoot.isEmpty
-                                    ? null
-                                    : selectedRoot,
+                                parentRoot:
+                                    selectedRoot.isEmpty ? null : selectedRoot,
                                 port: portNum,
                                 mode: mode,
                                 production: production,
@@ -725,7 +811,8 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                               );
                               if (!ctx.mounted) return;
                               Navigator.of(ctx).pop();
-                              _snack(t('تم تشغيل الموقع بنجاح', 'Server started'));
+                              _snack(
+                                  t('تم تشغيل الموقع بنجاح', 'Server started'));
                               await _refreshNodeData();
                             }
                           } catch (e) {
@@ -1084,6 +1171,18 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                 ),
               ),
             const Spacer(),
+            if (_localPanel.isDesktopSupported && _selectedNode != null) ...[
+              LocalPanelControlCard(
+                controller: _localPanel,
+                isArabic: widget.isArabic,
+                compact: true,
+                onStartOrRestart: _startLocalPanel,
+                onStop: _stopLocalPanel,
+                onOpenSettings: _openLocalPanelSettings,
+                onOpenRemoteAccess: _openRemoteAccessDialog,
+              ),
+              const SizedBox(height: 10),
+            ],
             OutlinedButton.icon(
               onPressed: widget.onToggleLang,
               icon: const Icon(Icons.language_rounded, size: 16),
@@ -1200,44 +1299,23 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                           height: 1.55,
                         ),
                       ),
-                      const SizedBox(height: 28),
-                      FilledButton.icon(
+                      const SizedBox(height: 24),
+                      if (_localPanel.isDesktopSupported) ...[
+                        LocalPanelControlCard(
+                          controller: _localPanel,
+                          isArabic: widget.isArabic,
+                          onStartOrRestart: _startLocalPanel,
+                          onStop: _stopLocalPanel,
+                          onOpenSettings: _openLocalPanelSettings,
+                          onOpenRemoteAccess: _openRemoteAccessDialog,
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+                      OutlinedButton.icon(
                         onPressed: _openPairDialog,
                         icon: const Icon(Icons.qr_code_2_rounded),
                         label: Text(t('ربط سيرفر بعيد (QR / Ed25519)',
                             'Pair Remote Node (QR / Ed25519)')),
-                      ),
-                      const SizedBox(height: 16),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: QudsColors.surface,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: QudsColors.border),
-                        ),
-                        child: Column(
-                          children: [
-                            Text(
-                              t('لتشغيل لوحة التحكم على خادمك:',
-                                  'Start the control plane on your server:'),
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                color: QudsColors.textSecondary,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            SelectableText(
-                              'qweb panel --port 9090',
-                              textDirection: TextDirection.ltr,
-                              style: qudsMonoStyle(
-                                size: 12.5,
-                                color: QudsColors.emeraldSoft,
-                                weight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
                       ),
                     ],
                   ),
@@ -1453,7 +1531,8 @@ class _QudsControlHomeState extends State<QudsControlHome> {
   Widget _buildServersTab() {
     final running = _servers.where((s) => s.running).toList();
     final stopped = _servers.where((s) => !s.running).toList();
-    final canOperate = _selectedNode?.canAtLeast(QudsPanelRole.operator) == true;
+    final canOperate =
+        _selectedNode?.canAtLeast(QudsPanelRole.operator) == true;
 
     return RefreshIndicator(
       onRefresh: _refreshNodeData,
@@ -1654,6 +1733,21 @@ class _QudsControlHomeState extends State<QudsControlHome> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         children: [
+          if (_localPanel.isDesktopSupported) ...[
+            QudsSectionHeader(
+              title: t('لوحة التحكم المحلية والاتصال البعيد',
+                  'Local Panel & Remote Access'),
+            ),
+            LocalPanelControlCard(
+              controller: _localPanel,
+              isArabic: widget.isArabic,
+              onStartOrRestart: _startLocalPanel,
+              onStop: _stopLocalPanel,
+              onOpenSettings: _openLocalPanelSettings,
+              onOpenRemoteAccess: _openRemoteAccessDialog,
+            ),
+            const SizedBox(height: 18),
+          ],
           QudsSectionHeader(
               title: t('هوية التوقيع الرقمي (Ed25519)', 'Ed25519 Identity')),
           QudsListGroup(
@@ -1667,9 +1761,20 @@ class _QudsControlHomeState extends State<QudsControlHome> {
           const SizedBox(height: 18),
           QudsSectionHeader(
             title: t('الأجهزة المربوطة', 'Paired Devices'),
-            trailing: TextButton(
-              onPressed: _loadSecurityTab,
-              child: Text(t('تحديث', 'Refresh')),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (node.canAtLeast(QudsPanelRole.admin))
+                  TextButton.icon(
+                    onPressed: _openRemoteAccessDialog,
+                    icon: const Icon(Icons.vpn_key_rounded, size: 16),
+                    label: Text(t('توليد دخول لبعيد', 'Grant Remote Access')),
+                  ),
+                TextButton(
+                  onPressed: _loadSecurityTab,
+                  child: Text(t('تحديث', 'Refresh')),
+                ),
+              ],
             ),
           ),
           if (_devices.isEmpty)

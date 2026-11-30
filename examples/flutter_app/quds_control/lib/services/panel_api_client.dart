@@ -351,8 +351,7 @@ class QudsPanelApiClient {
       {'path': path},
     );
     final data = await _signedJsonRequest(node, 'GET', pathAndQuery);
-    final statMap =
-        (data['stat'] as Map?)?.cast<String, Object?>() ?? const {};
+    final statMap = (data['stat'] as Map?)?.cast<String, Object?>() ?? const {};
     return QudsRemoteFileStat.fromJson(statMap);
   }
 
@@ -470,6 +469,49 @@ class QudsPanelApiClient {
       for (final e in entries)
         if (e is Map) e.cast<String, Object?>(),
     ];
+  }
+
+  Future<
+      ({
+        String pairingCode,
+        String role,
+        DateTime expiresAt,
+        String qrPayloadJson,
+        String url,
+      })> createPairingChallenge(
+    QudsControlNode node, {
+    required QudsPanelRole role,
+    String? label,
+  }) async {
+    final data = await _signedJsonRequest(
+      node,
+      'POST',
+      '/api/pairing/create',
+      jsonBody: {
+        'role': role.name,
+        if (label != null && label.trim().isNotEmpty) 'label': label.trim(),
+      },
+    );
+    final code = '${data['pairingCode'] ?? ''}';
+    final expiresAt = DateTime.tryParse('${data['expiresAtIso'] ?? ''}') ??
+        DateTime.now().toUtc().add(const Duration(seconds: 90));
+    final qrMap = (data['qrPayload'] is Map)
+        ? (data['qrPayload'] as Map).cast<String, Object?>()
+        : <String, Object?>{
+            'v': 1,
+            'type': 'quds-panel-pair',
+            'url': node.baseUrl,
+            'code': code,
+            'role': role.name,
+            if (label != null && label.trim().isNotEmpty) 'label': label.trim(),
+          };
+    return (
+      pairingCode: code,
+      role: '${data['role'] ?? role.name}',
+      expiresAt: expiresAt,
+      qrPayloadJson: const JsonEncoder.withIndent('  ').convert(qrMap),
+      url: '${qrMap['url'] ?? node.baseUrl}',
+    );
   }
 
   Future<List<Map<String, Object?>>> fetchDevices(QudsControlNode node) async {

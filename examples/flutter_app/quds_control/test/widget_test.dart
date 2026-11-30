@@ -13,7 +13,8 @@ import 'package:quds_control/services/panel_api_client.dart';
 import 'package:quds_control/widgets/smart_code_editor.dart';
 
 void main() {
-  group('Quds Web Control End-to-End Ed25519 Client <-> Real QudsPanelServer', () {
+  group('Quds Web Control End-to-End Ed25519 Client <-> Real QudsPanelServer',
+      () {
     late Directory tempRoot;
     late Directory siteDir;
     late File siteLog;
@@ -268,8 +269,7 @@ void main() {
       // Edit locally & add a new local file
       File('${pulled.localDir}/index.qhtml')
           .writeAsStringSync('<h1>Edited Locally!</h1>');
-      File('${pulled.localDir}/local_new.quds')
-          .writeAsStringSync('x = 42\n');
+      File('${pulled.localDir}/local_new.quds').writeAsStringSync('x = 42\n');
       final diff = wsSvc.computeDiff(pulled.localDir);
       expect(diff.modified, contains('index.qhtml'));
       expect(diff.added, contains('local_new.quds'));
@@ -343,7 +343,9 @@ void main() {
   });
 
   group('Quds Web Control Smart Multi-Language Editor & UI', () {
-    test('detects languages, validates diagnostics, formats, and suggests completions', () {
+    test(
+        'detects languages, validates diagnostics, formats, and suggests completions',
+        () {
       expect(WebEditorLanguage.detectFromPath('app/index.qhtml'),
           WebEditorLanguage.qhtml);
       expect(WebEditorLanguage.detectFromPath('models/user.quds'),
@@ -372,7 +374,7 @@ void main() {
       );
       expect(yamlComps.any((c) => c.label.startsWith('startup')), isTrue);
 
-      // QHTML completions include q-get / web.*
+      // QHTML completions include q-get & HTML5 tags
       final qhtmlComps = computeWebCompletions(
         '<button q-',
         10,
@@ -380,6 +382,160 @@ void main() {
         filePath: 'app/index.qhtml',
       );
       expect(qhtmlComps.any((c) => c.label.contains('q-get')), isTrue);
+
+      // HTML5 tags, closing tag inference, tag-specific attrs & attr values
+      final htmlTagComps = computeWebCompletions(
+        '<di',
+        3,
+        WebEditorLanguage.html,
+        filePath: 'public/index.html',
+      );
+      final divSug = htmlTagComps.firstWhere((c) => c.label == '<div>');
+      expect(divSug.insertText, '<div></div>');
+      expect(divSug.replaceLength, 3);
+      expect(divSug.cursorOffset, 5);
+
+      final htmlCloseComps = computeWebCompletions(
+        '<section><article>hi</',
+        22,
+        WebEditorLanguage.html,
+        filePath: 'public/index.html',
+      );
+      expect(htmlCloseComps.first.label, '</article>');
+
+      final inputAttrComps = computeWebCompletions(
+        '<input pl',
+        9,
+        WebEditorLanguage.html,
+        filePath: 'public/index.html',
+      );
+      expect(inputAttrComps.any((c) => c.label == 'placeholder'), isTrue);
+
+      final inputTypeVals = computeWebCompletions(
+        '<input type="em',
+        15,
+        WebEditorLanguage.html,
+        filePath: 'public/index.html',
+      );
+      expect(inputTypeVals.any((c) => c.label == 'email'), isTrue);
+
+      // Embedded <script> inside HTML/QHTML delegates to JS/DOM completions!
+      final embeddedScriptSrc = '<div></div>\n<script>\ndocument.qu';
+      final embeddedJs = computeWebCompletions(
+        embeddedScriptSrc,
+        embeddedScriptSrc.length,
+        WebEditorLanguage.qhtml,
+        filePath: 'app/page.qhtml',
+      );
+      expect(embeddedJs.any((c) => c.label == 'querySelector'), isTrue);
+
+      // Embedded <style> inside HTML delegates to CSS property/value completions!
+      final embeddedStyleSrc = '<style>\n.card { display: fl';
+      final embeddedCss = computeWebCompletions(
+        embeddedStyleSrc,
+        embeddedStyleSrc.length,
+        WebEditorLanguage.html,
+        filePath: 'public/index.html',
+      );
+      expect(embeddedCss.any((c) => c.label == 'flex'), isTrue);
+
+      // JavaScript / TypeScript: dot-members, local symbols, TS keywords
+      final jsDoc = 'const userList = [];\nconsole.lo';
+      final jsConsole = computeWebCompletions(
+        jsDoc,
+        jsDoc.length,
+        WebEditorLanguage.javascript,
+        filePath: 'public/app.js',
+      );
+      expect(jsConsole.any((c) => c.label == 'log'), isTrue);
+
+      final jsLocalSrc = 'const myTotalPrice = 99;\nmyTot';
+      final jsLocal = computeWebCompletions(
+        jsLocalSrc,
+        jsLocalSrc.length,
+        WebEditorLanguage.javascript,
+        filePath: 'public/app.js',
+      );
+      expect(jsLocal.any((c) => c.label == 'myTotalPrice'), isTrue);
+
+      final tsIface = computeWebCompletions(
+        'inter',
+        5,
+        WebEditorLanguage.javascript,
+        filePath: 'src/types.ts',
+      );
+      expect(tsIface.any((c) => c.label == 'interface'), isTrue);
+
+      // CSS custom var(--...) extraction + property values
+      final cssSrc =
+          ':root { --brand-emerald: #10b981; }\n.btn { color: var(--br';
+      final cssVarComps = computeWebCompletions(
+        cssSrc,
+        cssSrc.length,
+        WebEditorLanguage.css,
+        filePath: 'public/app.css',
+      );
+      expect(cssVarComps.any((c) => c.label == 'var(--brand-emerald)'), isTrue);
+
+      // SQL live table extraction after FROM
+      final sqlSrc =
+          'CREATE TABLE orders (id INTEGER PRIMARY KEY);\nSELECT * FROM ord';
+      final sqlComps = computeWebCompletions(
+        sqlSrc,
+        sqlSrc.length,
+        WebEditorLanguage.sql,
+        filePath: 'migrations/001.sql',
+      );
+      expect(sqlComps.any((c) => c.label == 'orders'), isTrue);
+
+      // YAML nested startup: subkeys & value completions
+      final yamlNested = 'startup:\n  mode: on';
+      final yamlModeVals = computeWebCompletions(
+        yamlNested,
+        yamlNested.length,
+        WebEditorLanguage.yaml,
+        filePath: 'quds_web.yaml',
+      );
+      expect(yamlModeVals.any((c) => c.label == 'once'), isTrue);
+
+      // JSON value vs key context
+      final jsonValSrc = '{"enabled": tr';
+      final jsonVals = computeWebCompletions(
+        jsonValSrc,
+        jsonValSrc.length,
+        WebEditorLanguage.json,
+        filePath: 'config.json',
+      );
+      expect(jsonVals.any((c) => c.label == 'true'), isTrue);
+
+      // .env key & value context
+      final envVals = computeWebCompletions(
+        'QUDS_WORKERS=au',
+        15,
+        WebEditorLanguage.env,
+        filePath: '.env',
+      );
+      expect(envVals.any((c) => c.label == 'auto'), isTrue);
+
+      // Dart import URI context
+      final dartImport = "import 'package:quds/web";
+      final dartComps = computeWebCompletions(
+        dartImport,
+        dartImport.length,
+        WebEditorLanguage.dart,
+        filePath: 'plugins/auth.dart',
+      );
+      expect(dartComps.any((c) => c.label == 'package:quds/web_server.dart'),
+          isTrue);
+
+      // Markdown code fence completion
+      final mdComps = computeWebCompletions(
+        '```ht',
+        5,
+        WebEditorLanguage.markdown,
+        filePath: 'README.md',
+      );
+      expect(mdComps.any((c) => c.label == '```html'), isTrue);
     });
 
     testWidgets(
@@ -413,12 +569,13 @@ void main() {
     });
 
     testWidgets(
-        'renders QudsWebSmartEditor with autocomplete and Packages button',
+        'renders QudsWebSmartEditor with HTML tag tap-insertion & caret placement',
         (tester) async {
       final ctrl = SmartCodeTextController(
-        text: 'mode: full\nstart',
-        language: WebEditorLanguage.yaml,
+        text: '<di',
+        language: WebEditorLanguage.html,
       );
+      ctrl.selection = const TextSelection.collapsed(offset: 3);
       addTearDown(ctrl.dispose);
 
       var packagesOpened = false;
@@ -427,7 +584,7 @@ void main() {
           home: Scaffold(
             body: QudsWebSmartEditor(
               controller: ctrl,
-              filePath: 'quds_web.yaml',
+              filePath: 'public/index.html',
               isArabic: true,
               onOpenPackages: () => packagesOpened = true,
             ),
@@ -436,14 +593,23 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('YAML'), findsOneWidget);
+      expect(find.text('HTML'), findsOneWidget);
+      final divChip = find.widgetWithText(ActionChip, '<div>');
+      expect(divChip, findsOneWidget);
+      await tester.tap(divChip);
+      await tester.pumpAndSettle();
+      // Replaces `<di` cleanly (no duplicate `<<`) and places caret inside `<div>|</div>`
+      expect(ctrl.text, '<div></div>');
+      expect(ctrl.selection.baseOffset, 5);
+
       expect(find.text('الحزم'), findsOneWidget);
       await tester.tap(find.text('الحزم'));
       expect(packagesOpened, isTrue);
     });
   });
 
-  group('QudsLocalPanelController (In-App Start, Security & Remote Access)', () {
+  group('QudsLocalPanelController (In-App Start, Security & Remote Access)',
+      () {
     test(
         'enforces fail-closed remote security, starts on custom port, pairs local admin, and generates role-scoped remote credentials',
         () async {

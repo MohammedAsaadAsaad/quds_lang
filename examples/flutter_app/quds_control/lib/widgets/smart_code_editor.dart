@@ -13,6 +13,7 @@ import 'package:quds/editor_engine.dart';
 import 'package:quds/web_server.dart';
 
 import '../theme/quds_theme.dart';
+import 'web_autocomplete_engine.dart';
 
 /// Supported file languages inside `Quds Web Control`'s smart editor.
 enum WebEditorLanguage {
@@ -94,9 +95,10 @@ enum WebEditorLanguage {
             '<>',
             '</>',
             'class=""',
+            'id=""',
+            'href=""',
             'q-get=""',
             'q-post=""',
-            'href=""',
           ],
         WebEditorLanguage.css => const [
             '{}',
@@ -106,6 +108,16 @@ enum WebEditorLanguage {
             'rem',
             'flex',
             'grid',
+          ],
+        WebEditorLanguage.javascript => const [
+            'const ',
+            '() => {}',
+            'await ',
+            'fetch()',
+            '===',
+            '`\${}`',
+            '[]',
+            ';',
           ],
         WebEditorLanguage.json => const [
             '{}',
@@ -131,6 +143,24 @@ enum WebEditorLanguage {
             'CREATE TABLE ',
             'INTEGER PRIMARY KEY',
             ';',
+          ],
+        WebEditorLanguage.dart => const [
+            'final ',
+            '() {}',
+            '=> ',
+            'async ',
+            'await ',
+            '<>',
+            ';',
+          ],
+        WebEditorLanguage.env => const ['=', 'true', 'false', 'QUDS_', 'APP_'],
+        WebEditorLanguage.markdown => const [
+            '## ',
+            '**',
+            '``',
+            '```',
+            '- [ ] ',
+            '[]()',
           ],
         _ => const ['  ', '()', '{}', '[]', '""', ':', '=', ';'],
       };
@@ -160,12 +190,32 @@ class WebCompletionSuggestion {
     required this.insertText,
     required this.detail,
     required this.kind,
+    this.replaceLength,
+    this.cursorOffset,
   });
 
   final String label;
   final String insertText;
   final String detail;
-  final String kind; // fn | kw | mod | attr | key | snippet
+  final String kind; // tag | attr | val | fn | kw | mod | key | var | snippet
+
+  /// Exact number of UTF-16 code units before the caret to replace on apply.
+  /// When null, falls back to the trailing identifier token.
+  final int? replaceLength;
+
+  /// Optional caret offset inside [insertText] after applying the completion
+  /// (for example placing the cursor between `<div>` and `</div>`).
+  final int? cursorOffset;
+
+  WebCompletionSuggestion withReplaceLength(int length) =>
+      WebCompletionSuggestion(
+        label: label,
+        insertText: insertText,
+        detail: detail,
+        kind: kind,
+        replaceLength: length,
+        cursorOffset: cursorOffset,
+      );
 }
 
 /// Analyzes [source] using the appropriate compiler/validator for [language].
@@ -305,401 +355,21 @@ String? formatWebCode(String source, WebEditorLanguage language) {
   }
 }
 
-/// Computes context-aware autocomplete suggestions at UTF-16 [offset].
+/// Computes context-aware autocomplete suggestions at UTF-16 [offset] across
+/// all supported file formats (`.quds`, `.qhtml`, `.html`, `.css`, `.js`/`.ts`,
+/// `.yaml`, `.json`, `.sql`, `.dart`, `.env`, `.md`, `.txt`).
 List<WebCompletionSuggestion> computeWebCompletions(
   String source,
   int offset,
   WebEditorLanguage language, {
   String filePath = '<file>',
-}) {
-  final clamped = offset.clamp(0, source.length);
-  final before = source.substring(0, clamped);
-  final lineStart = before.lastIndexOf('\n') + 1;
-  final currentLine = before.substring(lineStart);
-  final wordMatch = RegExp(r'([A-Za-z0-9_@:./-]*)$').firstMatch(currentLine);
-  final prefix = (wordMatch?.group(1) ?? '').toLowerCase();
-
-  List<WebCompletionSuggestion> filter(List<WebCompletionSuggestion> items) {
-    if (prefix.isEmpty) return items.take(12).toList();
-    final starts = <WebCompletionSuggestion>[];
-    final contains = <WebCompletionSuggestion>[];
-    for (final item in items) {
-      final low = item.label.toLowerCase();
-      if (low.startsWith(prefix)) {
-        starts.add(item);
-      } else if (low.contains(prefix)) {
-        contains.add(item);
-      }
-    }
-    return [...starts, ...contains].take(12).toList();
-  }
-
-  switch (language) {
-    case WebEditorLanguage.quds:
-      final results = <WebCompletionSuggestion>[];
-      try {
-        final engine = QudsEditorEngine();
-        final raw = engine.completeAt(source, clamped, file: filePath);
-        for (final c in raw.take(14)) {
-          results.add(WebCompletionSuggestion(
-            label: c.label,
-            insertText: c.insertText,
-            detail: c.detail ?? c.kind.name,
-            kind: c.kind.name,
-          ));
-        }
-      } catch (_) {}
-      const webSnippets = <WebCompletionSuggestion>[
-        WebCompletionSuggestion(
-          label: 'use quds:web as web',
-          insertText: 'use quds:web as web',
-          detail: 'Import Quds Web SDK',
-          kind: 'mod',
-        ),
-        WebCompletionSuggestion(
-          label: 'use quds:startup as s',
-          insertText: 'use quds:startup as s',
-          detail: 'Import startup hook helpers',
-          kind: 'mod',
-        ),
-        WebCompletionSuggestion(
-          label: 'use framework.db as db',
-          insertText: 'use framework.db as db',
-          detail: 'Import framework DB module',
-          kind: 'mod',
-        ),
-        WebCompletionSuggestion(
-          label: 'onGet(req, res)',
-          insertText:
-              'onGet(req: Object, res: Object):\n    return map:\n        "ok": true',
-          detail: 'HTTP GET handler',
-          kind: 'snippet',
-        ),
-        WebCompletionSuggestion(
-          label: 'onPost(req, res)',
-          insertText:
-              'onPost(req: Object, res: Object):\n    return map:\n        "ok": true',
-          detail: 'HTTP POST handler',
-          kind: 'snippet',
-        ),
-      ];
-      if (results.isEmpty) return filter(webSnippets);
-      final seen = {for (final r in results) r.label};
-      for (final s in filter(webSnippets)) {
-        if (seen.add(s.label)) results.add(s);
-      }
-      return results.take(12).toList();
-
-    case WebEditorLanguage.qhtml:
-      final line0 = '\n'.allMatches(before).length;
-      final col0 = clamped - lineStart;
-      final results = <WebCompletionSuggestion>[];
-      try {
-        final raw = qhtmlCompletions(source, line0, col0);
-        for (final c in raw.take(12)) {
-          results.add(WebCompletionSuggestion(
-            label: '${c['label'] ?? ''}',
-            insertText: '${c['insertText'] ?? c['label'] ?? ''}',
-            detail: '${c['detail'] ?? 'qhtml'}',
-            kind: 'fn',
-          ));
-        }
-      } catch (_) {}
-      const qhtmlSnippets = <WebCompletionSuggestion>[
-        WebCompletionSuggestion(
-          label: 'q-get',
-          insertText: 'q-get="/api/"',
-          detail: 'Quds Live GET partial',
-          kind: 'attr',
-        ),
-        WebCompletionSuggestion(
-          label: 'q-post',
-          insertText: 'q-post="/api/"',
-          detail: 'Quds Live POST partial',
-          kind: 'attr',
-        ),
-        WebCompletionSuggestion(
-          label: 'q-target',
-          insertText: 'q-target="#content"',
-          detail: 'Target DOM selector',
-          kind: 'attr',
-        ),
-        WebCompletionSuggestion(
-          label: 'q-swap',
-          insertText: 'q-swap="innerHTML"',
-          detail: 'DOM swap strategy',
-          kind: 'attr',
-        ),
-        WebCompletionSuggestion(
-          label: 'q-sse',
-          insertText: 'q-sse="/events"',
-          detail: 'Live SSE subscription',
-          kind: 'attr',
-        ),
-        WebCompletionSuggestion(
-          label: '{% for %}',
-          insertText: '{% for item in items %}\n  {{ item }}\n{% endfor %}',
-          detail: 'QHTML loop block',
-          kind: 'snippet',
-        ),
-        WebCompletionSuggestion(
-          label: '{% if %}',
-          insertText: '{% if condition %}\n  \n{% endif %}',
-          detail: 'QHTML conditional',
-          kind: 'snippet',
-        ),
-        WebCompletionSuggestion(
-          label: '{% include %}',
-          insertText: '{% include "@framework/components/alert.qhtml" %}',
-          detail: 'Include component',
-          kind: 'snippet',
-        ),
-      ];
-      if (results.isEmpty) return filter(qhtmlSnippets);
-      return results;
-
-    case WebEditorLanguage.yaml:
-      final lowerFile = filePath.toLowerCase();
-      if (lowerFile.endsWith('pubspec.yaml')) {
-        return filter(const [
-          WebCompletionSuggestion(
-              label: 'dependencies:',
-              insertText: 'dependencies:\n  ',
-              detail: 'Pub packages',
-              kind: 'key'),
-          WebCompletionSuggestion(
-              label: 'dev_dependencies:',
-              insertText: 'dev_dependencies:\n  ',
-              detail: 'Dev packages',
-              kind: 'key'),
-          WebCompletionSuggestion(
-              label: 'sqlite3',
-              insertText: 'sqlite3: "^2.4.0"',
-              detail: 'SQLite3 driver',
-              kind: 'mod'),
-          WebCompletionSuggestion(
-              label: 'crypto',
-              insertText: 'crypto: "^3.0.3"',
-              detail: 'SHA-256 & HMAC',
-              kind: 'mod'),
-          WebCompletionSuggestion(
-              label: 'http',
-              insertText: 'http: "^1.2.2"',
-              detail: 'HTTP client',
-              kind: 'mod'),
-          WebCompletionSuggestion(
-              label: 'postgres',
-              insertText: 'postgres: "^3.4.0"',
-              detail: 'PostgreSQL driver',
-              kind: 'mod'),
-        ]);
-      }
-      if (lowerFile.endsWith('framework.yaml')) {
-        return filter(const [
-          WebCompletionSuggestion(
-              label: 'name:',
-              insertText: 'name: ',
-              detail: 'Framework name',
-              kind: 'key'),
-          WebCompletionSuggestion(
-              label: 'cli:',
-              insertText: 'cli: ',
-              detail: 'CLI command alias',
-              kind: 'key'),
-          WebCompletionSuggestion(
-              label: 'dependencies:',
-              insertText: 'dependencies:\n  ',
-              detail: 'External pub packages',
-              kind: 'key'),
-          WebCompletionSuggestion(
-              label: 'plugins:',
-              insertText: 'plugins:\n  - plugins/',
-              detail: 'Dart plugins',
-              kind: 'key'),
-          WebCompletionSuggestion(
-              label: 'native:',
-              insertText: 'native:\n  ',
-              detail: 'C/Rust FFI libraries',
-              kind: 'key'),
-          WebCompletionSuggestion(
-              label: 'global_commands:',
-              insertText: 'global_commands:\n  - new site',
-              detail: 'Global CLI commands',
-              kind: 'key'),
-        ]);
-      }
-      return filter(const [
-        WebCompletionSuggestion(
-            label: 'mode:',
-            insertText: 'mode: full',
-            detail: 'full | api',
-            kind: 'key'),
-        WebCompletionSuggestion(
-            label: 'host:',
-            insertText: 'host: 127.0.0.1',
-            detail: 'Bind address',
-            kind: 'key'),
-        WebCompletionSuggestion(
-            label: 'port:',
-            insertText: 'port: 8080',
-            detail: 'Listen port',
-            kind: 'key'),
-        WebCompletionSuggestion(
-            label: 'workers:',
-            insertText: 'workers: auto',
-            detail: 'Isolate workers',
-            kind: 'key'),
-        WebCompletionSuggestion(
-            label: 'framework:',
-            insertText: 'framework: ./framework',
-            detail: 'Framework directory or name',
-            kind: 'key'),
-        WebCompletionSuggestion(
-            label: 'startup:',
-            insertText:
-                'startup:\n  mode: once\n  script: startup.quds\n  commands:\n    - "craft migrate"',
-            detail: 'First-boot startup hook',
-            kind: 'snippet'),
-        WebCompletionSuggestion(
-            label: 'native:',
-            insertText:
-                'native:\n  mylib:\n    linux: native/libmylib.so\n    functions:\n      add: "int32(int32, int32)"',
-            detail: 'Declarative C/Rust FFI',
-            kind: 'snippet'),
-        WebCompletionSuggestion(
-            label: 'reactivity:',
-            insertText: 'reactivity: true',
-            detail: 'Quds Live partial HTML',
-            kind: 'key'),
-        WebCompletionSuggestion(
-            label: 'security_headers:',
-            insertText: 'security_headers: true',
-            detail: 'Strict HTTP headers',
-            kind: 'key'),
-        WebCompletionSuggestion(
-            label: 'rate_limit:',
-            insertText: 'rate_limit: 120',
-            detail: 'Requests per minute/IP',
-            kind: 'key'),
-      ]);
-
-    case WebEditorLanguage.css:
-      return filter(const [
-        WebCompletionSuggestion(
-            label: 'display: flex;',
-            insertText: 'display: flex;',
-            detail: 'Flexbox layout',
-            kind: 'attr'),
-        WebCompletionSuggestion(
-            label: 'display: grid;',
-            insertText: 'display: grid;',
-            detail: 'CSS Grid layout',
-            kind: 'attr'),
-        WebCompletionSuggestion(
-            label: 'background:',
-            insertText: 'background: #0f172a;',
-            detail: 'Background color',
-            kind: 'attr'),
-        WebCompletionSuggestion(
-            label: 'border-radius:',
-            insertText: 'border-radius: 12px;',
-            detail: 'Rounded corners',
-            kind: 'attr'),
-        WebCompletionSuggestion(
-            label: 'padding:',
-            insertText: 'padding: 16px;',
-            detail: 'Inner spacing',
-            kind: 'attr'),
-        WebCompletionSuggestion(
-            label: 'justify-content:',
-            insertText: 'justify-content: space-between;',
-            detail: 'Main axis align',
-            kind: 'attr'),
-        WebCompletionSuggestion(
-            label: 'gap:',
-            insertText: 'gap: 12px;',
-            detail: 'Grid/Flex gap',
-            kind: 'attr'),
-      ]);
-
-    case WebEditorLanguage.sql:
-      return filter(const [
-        WebCompletionSuggestion(
-            label: 'CREATE TABLE IF NOT EXISTS',
-            insertText:
-                'CREATE TABLE IF NOT EXISTS items (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  name TEXT NOT NULL,\n  created_at TEXT DEFAULT CURRENT_TIMESTAMP\n);',
-            detail: 'SQLite table DDL',
-            kind: 'snippet'),
-        WebCompletionSuggestion(
-            label: 'SELECT * FROM',
-            insertText: 'SELECT * FROM ',
-            detail: 'Query rows',
-            kind: 'kw'),
-        WebCompletionSuggestion(
-            label: 'INSERT INTO',
-            insertText: 'INSERT INTO ',
-            detail: 'Insert row',
-            kind: 'kw'),
-        WebCompletionSuggestion(
-            label: 'ORDER BY id DESC',
-            insertText: 'ORDER BY id DESC',
-            detail: 'Sort descending',
-            kind: 'kw'),
-        WebCompletionSuggestion(
-            label: 'WHERE',
-            insertText: 'WHERE ',
-            detail: 'Filter clause',
-            kind: 'kw'),
-      ]);
-
-    case WebEditorLanguage.dart:
-      return filter(const [
-        WebCompletionSuggestion(
-            label: 'QudsWebPlugin',
-            insertText:
-                'class MyPlugin extends QudsWebPlugin {\n  @override\n  String get name => \'my_plugin\';\n}',
-            detail: 'Quds Web Plugin class',
-            kind: 'snippet'),
-        WebCompletionSuggestion(
-            label: 'QudsHostModule.builder',
-            insertText: 'QudsHostModule.builder(\'host:my_mod\')',
-            detail: 'Expose host module to Quds',
-            kind: 'fn'),
-        WebCompletionSuggestion(
-            label: 'import quds/web_server.dart',
-            insertText: "import 'package:quds/web_server.dart';",
-            detail: 'Quds Web Server SDK',
-            kind: 'mod'),
-      ]);
-
-    case WebEditorLanguage.html:
-      return filter(const [
-        WebCompletionSuggestion(
-            label: '<section>',
-            insertText: '<section class=""></section>',
-            detail: 'Section element',
-            kind: 'attr'),
-        WebCompletionSuggestion(
-            label: '<form>',
-            insertText: '<form method="POST" action=""></form>',
-            detail: 'HTML form',
-            kind: 'attr'),
-        WebCompletionSuggestion(
-            label: 'q-get',
-            insertText: 'q-get=""',
-            detail: 'Quds Live GET',
-            kind: 'attr'),
-        WebCompletionSuggestion(
-            label: 'q-target',
-            insertText: 'q-target="#"',
-            detail: 'Quds Live target',
-            kind: 'attr'),
-      ]);
-
-    default:
-      return const [];
-  }
-}
+}) =>
+    computeMultiLanguageCompletions(
+      source,
+      offset,
+      language,
+      filePath: filePath,
+    );
 
 /// Syntax-highlighting [TextEditingController] supporting 12+ file languages.
 class SmartCodeTextController extends TextEditingController {
@@ -1018,18 +688,23 @@ class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
     final offset =
         (sel.isValid ? sel.baseOffset : text.length).clamp(0, text.length);
 
-    final before = text.substring(0, offset);
-    final lineStart = before.lastIndexOf('\n') + 1;
-    final currentLine = before.substring(lineStart);
-
-    // Replace trailing partial identifier / prefix cleanly
-    final m = RegExp(r'([A-Za-z0-9_@:./-]*)$').firstMatch(currentLine);
-    final replaceStart = m != null ? (offset - m.group(1)!.length) : offset;
+    final int replaceStart;
+    if (suggestion.replaceLength != null) {
+      replaceStart = (offset - suggestion.replaceLength!).clamp(0, offset);
+    } else {
+      final before = text.substring(0, offset);
+      final lineStart = before.lastIndexOf('\n') + 1;
+      final currentLine = before.substring(lineStart);
+      final m = RegExp(r'([A-Za-z0-9_@:./-]*)$').firstMatch(currentLine);
+      replaceStart = m != null ? (offset - m.group(1)!.length) : offset;
+    }
     final after = text.substring(offset);
 
     final nextText =
         '${text.substring(0, replaceStart)}${suggestion.insertText}$after';
-    final nextOffset = replaceStart + suggestion.insertText.length;
+    final delta = (suggestion.cursorOffset ?? suggestion.insertText.length)
+        .clamp(0, suggestion.insertText.length);
+    final nextOffset = replaceStart + delta;
 
     widget.controller.value = TextEditingValue(
       text: nextText,
@@ -1298,11 +973,19 @@ class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
               separatorBuilder: (_, __) => const SizedBox(width: 6),
               itemBuilder: (_, i) {
                 final c = _completions[i];
+                final chipColor = switch (c.kind) {
+                  'tag' => const Color(0xFFF472B6),
+                  'attr' => const Color(0xFF2DD4BF),
+                  'fn' || 'mod' => const Color(0xFF38BDF8),
+                  'val' || 'var' => const Color(0xFFFBBF24),
+                  'kw' || 'key' => const Color(0xFFC084FC),
+                  _ => QudsColors.emerald,
+                };
                 return ActionChip(
                   visualDensity: VisualDensity.compact,
                   backgroundColor: QudsColors.surface,
                   side: BorderSide(
-                    color: QudsColors.emerald.withValues(alpha: 0.35),
+                    color: chipColor.withValues(alpha: 0.38),
                   ),
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   label: Row(
@@ -1313,7 +996,7 @@ class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
                         textDirection: TextDirection.ltr,
                         style: qudsMonoStyle(
                           size: 11.5,
-                          color: QudsColors.emerald,
+                          color: chipColor,
                           weight: FontWeight.w600,
                         ),
                       ),

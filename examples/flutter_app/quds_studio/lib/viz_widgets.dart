@@ -915,7 +915,10 @@ class _GeometryScenePainter extends CustomPainter {
                 ..isAntiAlias = lineStyle.antiAlias
                 ..shader = ui.Gradient.linear(
                   Offset((minX + maxX) * 0.5, minY),
-                  Offset((minX + maxX) * 0.5, maxY),
+                  Offset(
+                    (minX + maxX) * 0.5,
+                    (maxY - minY).abs() < 0.5 ? minY + 1.0 : maxY,
+                  ),
                   gColors,
                   gStops,
                 ),
@@ -961,6 +964,9 @@ class _GeometryScenePainter extends CustomPainter {
             math.max(tl.dx, br.dx),
             math.max(tl.dy, br.dy),
           );
+          if (!rect.isFinite || rect.width <= 0.1 || rect.height <= 0.1) {
+            break;
+          }
           final rPx = (p.radius * viewport.scale)
               .clamp(0.0, math.min(rect.width, rect.height) * 0.5);
           final rrect = RRect.fromRectAndRadius(rect, Radius.circular(rPx));
@@ -996,16 +1002,19 @@ class _GeometryScenePainter extends CustomPainter {
               math.max(0.0, rect.width - 3.0),
               rect.height * 0.36,
             );
-            canvas.drawRRect(
-              RRect.fromRectAndRadius(gloss, Radius.circular(math.max(0.0, rPx - 1.5))),
-              Paint()
-                ..isAntiAlias = lineStyle.antiAlias
-                ..shader = ui.Gradient.linear(
-                  gloss.topCenter,
-                  gloss.bottomCenter,
-                  const [Color(0x28FFFFFF), Color(0x00FFFFFF)],
-                ),
-            );
+            if (gloss.width > 0.5 && gloss.height > 0.5) {
+              canvas.drawRRect(
+                RRect.fromRectAndRadius(
+                    gloss, Radius.circular(math.max(0.0, rPx - 1.5))),
+                Paint()
+                  ..isAntiAlias = lineStyle.antiAlias
+                  ..shader = ui.Gradient.linear(
+                    gloss.topCenter,
+                    gloss.bottomCenter,
+                    const [Color(0x28FFFFFF), Color(0x00FFFFFF)],
+                  ),
+              );
+            }
           } else if (p.fill != null) {
             canvas.drawRRect(
               rrect,
@@ -1039,6 +1048,9 @@ class _GeometryScenePainter extends CustomPainter {
         case QudsGeoCircle():
           final c = viewport.toScreen(p.cx, p.cy);
           final r = p.radius * viewport.scale;
+          if (!c.dx.isFinite || !c.dy.isFinite || !r.isFinite || r <= 0.05) {
+            break;
+          }
           if (p.shadow) {
             canvas.drawCircle(
               c + const Offset(0, 4.0),
@@ -1059,7 +1071,7 @@ class _GeometryScenePainter extends CustomPainter {
                 ..isAntiAlias = lineStyle.antiAlias
                 ..shader = ui.Gradient.radial(
                   c,
-                  r * 1.38,
+                  math.max(1.0, r * 1.38),
                   [glowCol.withValues(alpha: 0.34), glowCol.withValues(alpha: 0.0)],
                 ),
             );

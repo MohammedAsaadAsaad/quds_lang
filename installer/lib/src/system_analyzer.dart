@@ -134,13 +134,13 @@ class SystemAnalyzer {
           DesktopOs.windows => const PrerequisiteAction(
             titleAr: 'تثبيت Dart SDK عبر winget',
             titleEn: 'Install Dart SDK via winget',
-            command: 'winget install --id Dart.DartSDK -e',
+            command: 'winget install --id Google.DartSDK -e',
             downloadUrl: 'https://dart.dev/get-dart',
             executable: 'winget',
             arguments: [
               'install',
               '--id',
-              'Dart.DartSDK',
+              'Google.DartSDK',
               '-e',
               '--accept-package-agreements',
               '--accept-source-agreements',
@@ -316,9 +316,9 @@ class SystemAnalyzer {
     final pubBin = _pubCacheBin(home);
     final pathOnEnv = _isDirOnPath(pubBin);
 
-    final dartCheck = await _checkDart();
-    final gitCheck = await _checkGit();
     final flutterCheck = await _checkFlutter();
+    final dartCheck = await _checkDart(flutterExePath: flutterCheck.path);
+    final gitCheck = await _checkGit();
     final qudsResult = await _checkQuds(pubBin, dartCheck.path);
     final qwebCheck = await _checkQweb(home, pubBin);
     final qudsControlCheck = _checkQudsControl(home);
@@ -385,6 +385,12 @@ class SystemAnalyzer {
     return rawPath.split(sep).any((entry) => norm(entry) == target);
   }
 
+  bool _needsShell(String exe) {
+    if (_os != DesktopOs.windows) return false;
+    final lower = exe.toLowerCase();
+    return lower.endsWith('.bat') || lower.endsWith('.cmd');
+  }
+
   String? _findCommand(
     List<String> names, {
     List<String> extraDirs = const [],
@@ -396,8 +402,11 @@ class SystemAnalyzer {
       ...rawPath.split(sep).where((d) => d.trim().isNotEmpty),
       ...extraDirs,
     ];
+    // On Windows, NEVER match extensionless files (e.g. Flutter's Unix bash
+    // `flutter` / `dart` scripts sitting next to `flutter.bat` / `dart.bat`),
+    // because CreateProcess cannot execute Unix shell scripts.
     final suffixes = _os == DesktopOs.windows
-        ? const ['', '.exe', '.bat', '.cmd']
+        ? const ['.exe', '.cmd', '.bat']
         : const [''];
     for (final dir in dirs) {
       final cleanDir = dir.trim().replaceAll('"', '');
@@ -411,12 +420,36 @@ class SystemAnalyzer {
     return null;
   }
 
-  Future<SystemCheckItem> _checkDart() async {
+  List<String> _collectDartCandidates({String? flutterExePath}) {
+    final pathSep = _os == DesktopOs.windows ? r'\' : '/';
+    final seen = <String>{};
+    final out = <String>[];
+
+    void addIfExists(String path) {
+      final norm = _os == DesktopOs.windows ? path.toLowerCase() : path;
+      if (seen.add(norm) && File(path).existsSync()) {
+        out.add(path);
+      }
+    }
+
+    // 1. If Flutter is installed, prefer its native bundled `dart-sdk/bin/dart(.exe)`.
+    if (flutterExePath != null && flutterExePath.isNotEmpty) {
+      final flutterBinDir = File(flutterExePath).parent.path;
+      final dartExeName = _os == DesktopOs.windows ? 'dart.exe' : 'dart';
+      addIfExists(
+        '$flutterBinDir${pathSep}cache${pathSep}dart-sdk${pathSep}bin$pathSep$dartExeName',
+      );
+    }
+
+    // 2. Check PATH and well-known Dart / Flutter SDK directories.
     final extra = _os == DesktopOs.windows
         ? [
             r'C:\tools\dart-sdk\bin',
             r'C:\src\flutter\bin\cache\dart-sdk\bin',
+            r'C:\flutter\bin\cache\dart-sdk\bin',
             '${_homeDir()}\\flutter\\bin\\cache\\dart-sdk\\bin',
+            '${_homeDir()}\\develop\\flutter\\bin\\cache\\dart-sdk\\bin',
+            '${_homeDir()}\\development\\flutter\\bin\\cache\\dart-sdk\\bin',
           ]
         : [
             '/opt/flutter/bin/cache/dart-sdk/bin',
@@ -424,9 +457,32 @@ class SystemAnalyzer {
             '/opt/homebrew/bin',
             '/usr/local/bin',
             '${_homeDir()}/flutter/bin/cache/dart-sdk/bin',
+            '${_homeDir()}/develop/flutter/bin/cache/dart-sdk/bin',
           ];
-    final exe = _findCommand(['dart'], extraDirs: extra);
-    if (exe == null) {
+
+    final found = _findCommand(['dart'], extraDirs: extra);
+    if (found != null) {
+      // If PATH points to `<flutter>/bin/dart.bat`, prefer its native `dart.exe`
+      // sibling under `cache/dart-sdk/bin/dart.exe` when available.
+      if (_os == DesktopOs.windows &&
+          found.toLowerCase().endsWith(r'\dart.bat')) {
+        final binDir = File(found).parent.path;
+        addIfExists('$binDir\\cache\\dart-sdk\\bin\\dart.exe');
+      }
+      addIfExists(found);
+    }
+
+    // 3. Also check all extraDirs directly for a native dart binary as fallback.
+    final dartExeName = _os == DesktopOs.windows ? 'dart.exe' : 'dart';
+    for (final dir in extra) {
+      addIfExists('$dir$pathSep$dartExeName');
+    }
+    return out;
+  }
+
+  Future<SystemCheckItem> _checkDart({String? flutterExePath}) async {
+    final candidates = _collectDartCandidates(flutterExePath: flutterExePath);
+    if (candidates.isEmpty) {
       return SystemCheckItem(
         id: 'dart',
         nameAr: 'حزمة Dart SDK',
@@ -438,49 +494,63 @@ class SystemAnalyzer {
         action: prerequisiteFor('dart', _os),
       );
     }
-    try {
-      final res = await _runner.run(exe, ['--version']);
-      final combined = '${res.stdout} ${res.stderr}'.trim();
-      final ver = extractSemver(combined);
-      if (isDartVersionSupported(ver)) {
-        return SystemCheckItem(
+
+    SystemCheckItem? olderMatch;
+    for (final exe in candidates) {
+      try {
+        final res = await _runner.run(exe, [
+          '--version',
+        ], runInShell: _needsShell(exe));
+        final combined = '${res.stdout} ${res.stderr}'.trim();
+        final ver = extractSemver(combined);
+        if (isDartVersionSupported(ver)) {
+          final viaFlutter = exe.toLowerCase().contains('flutter');
+          return SystemCheckItem(
+            id: 'dart',
+            nameAr: 'حزمة Dart SDK',
+            nameEn: 'Dart SDK',
+            status: CheckStatus.ready,
+            version: ver,
+            path: exe,
+            detailAr: viaFlutter
+                ? 'الإصدار $ver متوافق تماماً (مضمّن عبر Flutter SDK).'
+                : 'الإصدار $ver متوافق تماماً مع لغة قدس.',
+            detailEn: viaFlutter
+                ? 'Version $ver is fully compatible (via Flutter SDK).'
+                : 'Version $ver is fully compatible with Quds.',
+            requiredForQuds: true,
+          );
+        }
+        olderMatch ??= SystemCheckItem(
           id: 'dart',
           nameAr: 'حزمة Dart SDK',
           nameEn: 'Dart SDK',
-          status: CheckStatus.ready,
+          status: CheckStatus.warning,
           version: ver,
           path: exe,
-          detailAr: 'الإصدار $ver متوافق تماماً مع لغة قدس.',
-          detailEn: 'Version $ver is fully compatible with Quds.',
+          detailAr:
+              'الإصدار الموجود (${ver ?? 'غير معروف'}) أقدم من 3.3.0. يلزم التحديث قبل التثبيت.',
+          detailEn:
+              'Found version (${ver ?? 'unknown'}) is older than 3.3.0. Please upgrade first.',
           requiredForQuds: true,
+          action: prerequisiteFor('dart', _os),
         );
+      } catch (_) {
+        // Try next candidate before giving up.
       }
-      return SystemCheckItem(
-        id: 'dart',
-        nameAr: 'حزمة Dart SDK',
-        nameEn: 'Dart SDK',
-        status: CheckStatus.warning,
-        version: ver,
-        path: exe,
-        detailAr:
-            'الإصدار الموجود (${ver ?? 'غير معروف'}) أقدم من 3.3.0. يلزم التحديث قبل التثبيت.',
-        detailEn:
-            'Found version (${ver ?? 'unknown'}) is older than 3.3.0. Please upgrade first.',
-        requiredForQuds: true,
-        action: prerequisiteFor('dart', _os),
-      );
-    } catch (_) {
-      return SystemCheckItem(
-        id: 'dart',
-        nameAr: 'حزمة Dart SDK',
-        nameEn: 'Dart SDK',
-        status: CheckStatus.missing,
-        detailAr: 'تعذر تشغيل dart. يرجى تثبيت Dart SDK 3.3+.',
-        detailEn: 'Could not execute dart. Please install Dart SDK 3.3+.',
-        requiredForQuds: true,
-        action: prerequisiteFor('dart', _os),
-      );
     }
+
+    if (olderMatch != null) return olderMatch;
+    return SystemCheckItem(
+      id: 'dart',
+      nameAr: 'حزمة Dart SDK',
+      nameEn: 'Dart SDK',
+      status: CheckStatus.missing,
+      detailAr: 'تعذر تشغيل dart. يرجى تثبيت Dart SDK 3.3+.',
+      detailEn: 'Could not execute dart. Please install Dart SDK 3.3+.',
+      requiredForQuds: true,
+      action: prerequisiteFor('dart', _os),
+    );
   }
 
   Future<SystemCheckItem> _checkGit() async {
@@ -524,10 +594,17 @@ class SystemAnalyzer {
 
   Future<SystemCheckItem> _checkFlutter() async {
     final extra = _os == DesktopOs.windows
-        ? [r'C:\src\flutter\bin', '${_homeDir()}\\flutter\\bin']
+        ? [
+            r'C:\src\flutter\bin',
+            r'C:\flutter\bin',
+            '${_homeDir()}\\flutter\\bin',
+            '${_homeDir()}\\develop\\flutter\\bin',
+            '${_homeDir()}\\development\\flutter\\bin',
+          ]
         : [
             '/opt/flutter/bin',
             '${_homeDir()}/flutter/bin',
+            '${_homeDir()}/develop/flutter/bin',
             '/opt/homebrew/bin',
           ];
     final exe = _findCommand(['flutter'], extraDirs: extra);
@@ -555,9 +632,12 @@ class SystemAnalyzer {
     } catch (_) {}
     if (ver == null) {
       try {
-        final res = await _runner.run(exe, [
-          '--version',
-        ], timeout: const Duration(seconds: 12));
+        final res = await _runner.run(
+          exe,
+          ['--version'],
+          runInShell: _needsShell(exe),
+          timeout: const Duration(seconds: 12),
+        );
         ver = extractSemver('${res.stdout} ${res.stderr}');
       } catch (_) {}
     }
@@ -580,7 +660,11 @@ class SystemAnalyzer {
     var legacy = false;
     if (dartExe != null) {
       try {
-        final listRes = await _runner.run(dartExe, ['pub', 'global', 'list']);
+        final listRes = await _runner.run(dartExe, [
+          'pub',
+          'global',
+          'list',
+        ], runInShell: _needsShell(dartExe));
         final text = '${listRes.stdout}';
         if (RegExp(r'^quds_lang\b', multiLine: true).hasMatch(text)) {
           legacy = true;
@@ -762,6 +846,7 @@ class SystemAnalyzer {
     String? findExtVersion(String extensionsDir) {
       final dir = Directory(extensionsDir);
       if (!dir.existsSync()) return null;
+      final versions = <String>[];
       try {
         for (final entry in dir.listSync(followLinks: false)) {
           final name = entry.uri.pathSegments
@@ -769,11 +854,13 @@ class SystemAnalyzer {
               .last
               .toLowerCase();
           if (name.startsWith('quds-lang.quds-')) {
-            return name.substring('quds-lang.quds-'.length);
+            versions.add(name.substring('quds-lang.quds-'.length));
           }
         }
       } catch (_) {}
-      return null;
+      if (versions.isEmpty) return null;
+      versions.sort();
+      return versions.last;
     }
 
     EditorStatus checkVsFamily({
@@ -808,6 +895,12 @@ class SystemAnalyzer {
         name: 'Cursor',
         commands: ['cursor'],
         dotFolder: '.cursor',
+      ),
+      checkVsFamily(
+        id: 'antigravity',
+        name: 'Antigravity IDE',
+        commands: ['antigravity-ide', 'antigravity'],
+        dotFolder: '.antigravity-ide',
       ),
       checkVsFamily(
         id: 'windsurf',

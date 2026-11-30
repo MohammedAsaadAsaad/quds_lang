@@ -45,6 +45,29 @@ class _FakeCommandRunner implements CommandRunner {
   }
 }
 
+class _DartVersionFakeRunner extends _FakeCommandRunner {
+  _DartVersionFakeRunner({required this.dartVersionOutput});
+
+  final String dartVersionOutput;
+
+  @override
+  Future<ProcessResult> run(
+    String executable,
+    List<String> arguments, {
+    String? workingDirectory,
+    Map<String, String>? environment,
+    bool runInShell = false,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    invoked.add('$executable ${arguments.join(' ')}'.trim());
+    if (executable.toLowerCase().contains('dart') &&
+        arguments.contains('--version')) {
+      return ProcessResult(0, 0, '', dartVersionOutput);
+    }
+    return ProcessResult(0, 0, 'ok', '');
+  }
+}
+
 class _StubAnalyzer extends SystemAnalyzer {
   _StubAnalyzer(this._report) : super(osOverride: _report.os);
 
@@ -58,7 +81,9 @@ SystemReport _sampleReport({
   required bool dartReady,
   bool legacyActive = false,
   DesktopOs os = DesktopOs.windows,
+  String? homeDir,
 }) {
+  final effectiveHome = homeDir ?? r'C:\Users\dev';
   return SystemReport(
     os: os,
     osLabel: switch (os) {
@@ -66,8 +91,8 @@ SystemReport _sampleReport({
       DesktopOs.macos => 'macOS',
       DesktopOs.linux => 'Linux',
     },
-    homeDir: r'C:\Users\dev',
-    pubCacheBin: r'C:\Users\dev\AppData\Local\Pub\Cache\bin',
+    homeDir: effectiveHome,
+    pubCacheBin: '$effectiveHome\\AppData\\Local\\Pub\\Cache\\bin',
     pubCacheBinOnPath: false,
     dartCheck: dartReady
         ? const SystemCheckItem(
@@ -185,6 +210,7 @@ void main() {
           DesktopOs.windows,
         );
         expect(winDart.command, contains('winget install'));
+        expect(winDart.command, contains('Google.DartSDK'));
         expect(winDart.canRunDirectly, isTrue);
 
         final macDart = SystemAnalyzer.prerequisiteFor('dart', DesktopOs.macos);
@@ -199,18 +225,68 @@ void main() {
         expect(linuxDart.canRunDirectly, isFalse);
       },
     );
+
+    test(
+      'Windows scan ignores extensionless Unix flutter/dart scripts and resolves Flutter-bundled dart.exe',
+      () async {
+        final tmp = Directory.systemTemp.createTempSync('quds_win_flutter_');
+        addTearDown(() => tmp.deleteSync(recursive: true));
+
+        final flutterBin = Directory('${tmp.path}\\flutter\\bin')
+          ..createSync(recursive: true);
+        final dartSdkBin = Directory(
+          '${tmp.path}\\flutter\\bin\\cache\\dart-sdk\\bin',
+        )..createSync(recursive: true);
+        // Simulate Flutter on Windows: extensionless Unix scripts + Windows .bat + native dart.exe
+        File('${flutterBin.path}\\flutter')
+            .writeAsStringSync('#!/usr/bin/env bash');
+        File('${flutterBin.path}\\flutter.bat').writeAsStringSync('@echo off');
+        File('${flutterBin.path}\\dart')
+            .writeAsStringSync('#!/usr/bin/env bash');
+        File('${flutterBin.path}\\dart.bat').writeAsStringSync('@echo off');
+        File('${dartSdkBin.path}\\dart.exe').writeAsStringSync('MZ');
+        File('${tmp.path}\\flutter\\version').writeAsStringSync('3.50.1');
+
+        final runner = _DartVersionFakeRunner(
+          dartVersionOutput: 'Dart SDK version: 3.14.0 (stable)',
+        );
+        final analyzer = SystemAnalyzer(
+          runner: runner,
+          osOverride: DesktopOs.windows,
+          environmentOverride: {
+            'PATH': flutterBin.path,
+            'USERPROFILE': tmp.path,
+            'LOCALAPPDATA': '${tmp.path}\\AppData\\Local',
+          },
+        );
+
+        final report = await analyzer.scan();
+        expect(report.flutterCheck.status, CheckStatus.ready);
+        expect(report.flutterCheck.path, endsWith('flutter.bat'));
+        expect(report.dartCheck.status, CheckStatus.ready);
+        expect(report.dartCheck.version, '3.14.0');
+        expect(report.dartCheck.path, endsWith('dart.exe'));
+        expect(report.canInstallQuds, isTrue);
+      },
+    );
   });
 
   group('InstallerEngine', () {
     test(
       'builds ordered steps and executes activation, PATH, editors, doctor',
       () async {
+        final tmpHome = Directory.systemTemp.createTempSync('quds_inst_home_');
+        addTearDown(() => tmpHome.deleteSync(recursive: true));
         final runner = _FakeCommandRunner();
         final engine = InstallerEngine(
           runner: runner,
           osOverride: DesktopOs.windows,
         );
-        final report = _sampleReport(dartReady: true, legacyActive: true);
+        final report = _sampleReport(
+          dartReady: true,
+          legacyActive: true,
+          homeDir: tmpHome.path,
+        );
         final plan = InstallPlan(
           source: InstallSource.pubDev,
           qudsVersion: defaultQudsVersion,
@@ -262,7 +338,9 @@ void main() {
       },
     );
 
-    test('configures qweb panel files and installs Quds Control bundle with Linux desktop shortcut', () async {
+    test(
+        'configures qweb panel files and installs Quds Control bundle with Linux desktop shortcut',
+        () async {
       final tempRoot = Directory.systemTemp.createTempSync('quds_inst_e2e_');
       addTearDown(() {
         if (tempRoot.existsSync()) tempRoot.deleteSync(recursive: true);

@@ -2536,14 +2536,26 @@ class Analyzer {
         home.isNotEmpty && home != library ? _libraryScope(home) : _global);
     _thisType = type.target;
     final savedTypes = {..._typeNames};
+    final savedBounds = {..._typeBounds};
     _typeNames.addAll(type.typeParameters.map((item) => item.name));
-    analyzeFunction(method);
-    _typeNames
-      ..clear()
-      ..addAll(savedTypes);
-    _readonlyMethod = savedReadonly;
-    _thisType = savedThis;
-    _scope = saved;
+    for (final parameter in type.typeParameters) {
+      if (parameter.bound != null) {
+        _typeBounds[parameter.name] = parameter.bound!;
+      }
+    }
+    try {
+      analyzeFunction(method);
+    } finally {
+      _typeBounds
+        ..clear()
+        ..addAll(savedBounds);
+      _typeNames
+        ..clear()
+        ..addAll(savedTypes);
+      _readonlyMethod = savedReadonly;
+      _thisType = savedThis;
+      _scope = saved;
+    }
   }
 
   void analyzeLazy(ClassDeclaration type, FieldDeclaration field) {
@@ -3078,7 +3090,13 @@ class Analyzer {
         _ => 'Object',
       };
     } else {
-      type = expression(value);
+      final savedExpected = _expected;
+      _expected = field.type == '<infer>' ? null : field.type;
+      try {
+        type = expression(value);
+      } finally {
+        _expected = savedExpected;
+      }
     }
     final declared = field.type == '<infer>' ? type : field.type;
     if (field.type != '<infer>') {
@@ -6137,6 +6155,12 @@ class Analyzer {
         analyzeFunction(node);
       case WatchStatement():
         expression(node.value);
+        if (node.value is Identifier) {
+          final sym = model.references[node.value];
+          if (sym != null && sym.reactive.isEmpty) {
+            fail('watch requires a state or computed binding', node.value);
+          }
+        }
         statements(node.body, nested: true);
       case BatchStatement():
         statements(node.body, nested: true);
@@ -7212,7 +7236,7 @@ class Analyzer {
       if (source.length == target.length) {
         return List.generate(
                 source.length,
-                (index) => toHead == 'Iterable'
+                (index) => (toHead == 'Iterable' || toHead == 'Optional')
                     ? compatible(source[index], target[index])
                     : _sameType(source[index], target[index]))
             .every((value) => value);
@@ -7879,7 +7903,17 @@ class Analyzer {
       return extension.target == type ? const {} : null;
     }
     final names = extension.typeParameters.map((item) => item.name).toSet();
-    return _templateMatch(extension.target, type, names);
+    final matched = _templateMatch(extension.target, type, names);
+    if (matched == null) return null;
+    for (final parameter in extension.typeParameters) {
+      final bound = parameter.bound;
+      if (bound == null) continue;
+      final arg = matched[parameter.name];
+      if (arg == null) return null;
+      final expectedBound = _substitute(bound, matched);
+      if (!compatible(arg, expectedBound)) return null;
+    }
+    return matched;
   }
 
   Map<String, String>? _templateMatch(
@@ -8859,6 +8893,11 @@ class Analyzer {
   String? memberType(String type, String name,
       [Set<String> visited = const {}, bool inheritedNative = false]) {
     if (type == 'ConversionError' && name == 'message') return 'String';
+    if (type.startsWith('Optional<') && type.endsWith('>')) {
+      final inner = type.substring(9, type.length - 1).trim();
+      if (name == 'isPresent') return 'bool';
+      if (name == 'value') return nullableType(inner);
+    }
     final head = _genericHead(type);
     if (visited.contains(head)) return null;
     final nextVisited = {...visited, head};

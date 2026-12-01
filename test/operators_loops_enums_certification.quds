@@ -1,0 +1,66 @@
+# Executable Quds conformance suite certifying operators, loops, collections, and enhanced enums:
+# QUDS-004, QUDS-006, QUDS-018, QUDS-025.
+
+# QUDS-025: enhanced enum with fields, constructor, property, method, and exhaustive match
+enum Planet:
+  Mercury(mass: 3, rings: false)
+  Saturn(mass: 95, rings: true)
+  mass: int required
+  rings: bool required
+  describe() -> String = "{mass}:{rings}"
+
+planetTag(p: Planet) -> String = match p:
+  Planet.Mercury: "inner"
+  Planet.Saturn: "ringed"
+
+# QUDS-006: async* stream for await-for
+streamNums() async* -> int:
+  yield 10
+  yield 20
+
+main() async:
+  # QUDS-004: Dart operators + and/or/not + null-aware + integer div + string repeat
+  a = 15 ~/ 4
+  b = 15 % 4
+  logic = (true and not false) or false
+  maybeTxt: String? = null
+  fallback = maybeTxt ?? "def"
+  rep = "ha" * 2
+  repRev = 2 * "yo"
+
+  # QUDS-006: for-in, inclusive/exclusive ranges, step, while, repeat, break/continue, await-for
+  var rangeSum = 0
+  for i in 1..5:
+    if i == 3:
+      continue
+    rangeSum += i
+  var exclList: List<int> = []
+  for j in 0..<6 step 2:
+    exclList.add(j)
+  var w = 0
+  while w < 10:
+    w += 1
+    if w == 4:
+      break
+  var r = 0
+  repeat:
+    r += 1
+  while r < 3
+  var afSum = 0
+  await for n in streamNums():
+    afSum += n
+
+  # QUDS-018: collection operations, maps, sets, comprehensions, spreads
+  nums = [1, 2, 3, 4]
+  evens = [x * 2 for x in nums if x % 2 == 0]
+  mapped = nums.where((n: int) -> n > 2).toList()
+  joined = [0, ...evens]
+
+  # QUDS-025: enhanced enum
+  sat = Planet.Saturn
+  mer = Planet.Mercury
+
+  print "004:{a}:{b}:{logic}:{fallback}:{rep}:{repRev}"
+  print "006:{rangeSum}:{exclList.join(',')}:{w}:{r}:{afSum}"
+  print "018:{evens.join(',')}:{mapped.join(',')}:{joined.join(',')}"
+  print "025:{sat.describe()}:{planetTag(sat)}:{planetTag(mer)}"

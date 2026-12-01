@@ -1891,12 +1891,19 @@ class Parser {
       SourceSpan span, List<Metadata> notes,
       {String visibility = ''}) {
     take();
+    final explicitParams =
+        at(TokenKind.less) ? typeParameterList() : const <TypeParameter>[];
     final target = typeName();
-    final typeParameters = extensionParameters(target, span);
+    final typeParameters = explicitParams.isNotEmpty
+        ? [...explicitParams]
+        : extensionParameters(target, span);
     String? extensionName;
-    if (at(TokenKind.identifier) && peek().kind == TokenKind.colon) {
+    if (at(TokenKind.identifier) &&
+        !word('where') &&
+        (peek().kind == TokenKind.colon || peek().lexeme == 'where')) {
       extensionName = name().lexeme;
     }
+    _whereClause(typeParameters);
     final methods = <FunctionDeclaration>[];
     final properties = <PropertyDeclaration>[];
     expect(TokenKind.colon, ':');

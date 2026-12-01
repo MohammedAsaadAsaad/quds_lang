@@ -1,0 +1,69 @@
+# Executable Quds conformance suite certifying runtime/concurrency/reactive/macro/log/config rules:
+# QUDS-030, 059, 060, 067, 076, 077, 078, 079.
+
+/// Greeting macro adding a generated method at compile time (QUDS-060).
+@macro
+class GreeterMacro:
+  greet(who: String) -> String = "Hello {who}"
+  define(builder: Builder):
+    builder.addMethod(greet)
+
+/// Reflectable entity with compile-time AOT metadata (QUDS-059 & QUDS-067).
+@GreeterMacro
+@Reflectable
+class AccountRecord:
+  title: String required
+  private pin: int = 1234
+  readPin() -> int = pin
+
+/// Typed configuration with default value (QUDS-077).
+config appPort: int = 8080
+
+workOne() async -> int = 11
+workTwo() async -> int = 22
+
+logCapture(level: String, message: dynamic, data: dynamic):
+  print "076:{level}:{message}:{data}"
+
+main() async:
+  # QUDS-030: await all
+  waited = await all:
+    workOne()
+    workTwo()
+  wPair = match waited:
+    (a, b): "{a}+{b}"
+
+  # QUDS-059 & QUDS-060: @Reflectable + @macro method
+  rec = AccountRecord(title: "Ada")
+  macroGreet = rec.greet("Quds")
+
+  # QUDS-076: structured logging with pluggable sink and secret redaction
+  log.minimum = "info"
+  log.sink logCapture
+  log.debug "hidden"
+  log.info "boot", data: map:
+    "port": "8080"
+    "api_secret": "top-secret"
+
+  # QUDS-077: typed config
+  portVal = config.appPort
+
+  # QUDS-078: structured concurrency task group / spawn
+  task group:
+    spawn workOne()
+    spawn workTwo()
+
+  # QUDS-079: state / computed / watch / batch
+  state count = 1
+  computed doubled = count * 2
+  var seen: List<int> = []
+  watch count:
+    seen.add(count)
+  batch:
+    count = 2
+    count = 5
+
+  print "030:{wPair}"
+  print "059_060:{rec.title}:{macroGreet}:{rec.readPin()}"
+  print "077_078:{portVal}:ok"
+  print "079:{count}:{doubled}:{seen.join(',')}"

@@ -548,6 +548,7 @@ class ConstantEvaluator {
         '-' => l - r,
         '*' => l * r,
         '/' => l / r,
+        '~/' => l ~/ r,
         '%' => l % r,
         '<' => l < r,
         '<=' => l <= r,
@@ -564,6 +565,9 @@ class ConstantEvaluator {
     } on UnsupportedError catch (error) {
       if (op == '%' && r is int && r == 0) {
         fail('Integer remainder by zero', node);
+      }
+      if (op == '~/' && r is int && r == 0) {
+        fail('Integer division by zero', node);
       }
       throw StateError('Unexpected constant failure: $error');
     }

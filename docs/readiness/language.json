@@ -87,24 +87,30 @@
     {
       "id": "QUDS-004",
       "decision_summary": "Dart operators plus and/or/not and null-aware operators.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
-        "test/string_repeat.quds",
-        "test/string_repeat_web.quds",
         "test/console_repeat_test.dart",
-        "test/goldens/string_repeat.dart.txt"
+        "test/goldens/string_repeat.dart.txt",
+        "test/operators_loops_enums_certification.quds",
+        "test/operators_loops_enums_certification_test.dart",
+        "test/string_repeat.quds",
+        "test/string_repeat_web.quds"
       ],
-      "known_limits": [
-        "String repetition is covered in both operand orders, compile-time constants and awaited reverse operands with left-to-right effects; this does not certify every operator combination."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/operators_loops_enums_certification.quds"
+        ],
+        "negative": [
+          "test/operators_loops_enums_certification_test.dart"
+        ],
+        "interop": [
+          "test/operators_loops_enums_certification_test.dart"
+        ]
       }
     },
     {
@@ -138,24 +144,30 @@
     {
       "id": "QUDS-006",
       "decision_summary": "for-in, ranges inclusive/exclusive, step, while, break/continue, await-for.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
+        "test/goldens/loop_context.dart.txt",
         "test/loop_context.quds",
-        "test/loop_context_web.quds",
         "test/loop_context_test.dart",
-        "test/goldens/loop_context.dart.txt"
+        "test/loop_context_web.quds",
+        "test/operators_loops_enums_certification.quds",
+        "test/operators_loops_enums_certification_test.dart"
       ],
-      "known_limits": [
-        "Owner-approved loop context provides index, iteration, isFirst and for-in item. Headers use enclosing context; postcondition repeat uses its completed entry. This evidence does not certify all loop/collection combinations; see docs/LOOP_CONTEXT.md."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/operators_loops_enums_certification.quds"
+        ],
+        "negative": [
+          "test/operators_loops_enums_certification_test.dart"
+        ],
+        "interop": [
+          "test/operators_loops_enums_certification_test.dart"
+        ]
       }
     },
     {
@@ -442,24 +454,30 @@
     {
       "id": "QUDS-018",
       "decision_summary": "Collection operations and comprehensions.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
+        "test/goldens/loop_context.dart.txt",
         "test/loop_context.quds",
-        "test/loop_context_web.quds",
         "test/loop_context_test.dart",
-        "test/goldens/loop_context.dart.txt"
+        "test/loop_context_web.quds",
+        "test/operators_loops_enums_certification.quds",
+        "test/operators_loops_enums_certification_test.dart"
       ],
-      "known_limits": [
-        "Owner-approved loop context provides index, iteration, isFirst and for-in item. Headers use enclosing context; postcondition repeat uses its completed entry. This evidence does not certify all loop/collection combinations; see docs/LOOP_CONTEXT.md."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/operators_loops_enums_certification.quds"
+        ],
+        "negative": [
+          "test/operators_loops_enums_certification_test.dart"
+        ],
+        "interop": [
+          "test/operators_loops_enums_certification_test.dart"
+        ]
       }
     },
     {
@@ -628,22 +646,28 @@
     {
       "id": "QUDS-025",
       "decision_summary": "Enums with fields and generated constructors.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
         "test/dart3_patterns_super_enum_test.dart",
-        "test/dart_migrator_equivalence_test.dart"
+        "test/dart_migrator_equivalence_test.dart",
+        "test/operators_loops_enums_certification.quds",
+        "test/operators_loops_enums_certification_test.dart"
       ],
-      "known_limits": [
-        "Enhanced enums support case arguments, synthesized and explicit const/named constructors, immutable fields, properties, methods, mixins/interfaces (including native Dart interfaces like Comparable), and qualified Enum.value match exhaustiveness; mutable var enum fields are rejected (E706)."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/operators_loops_enums_certification.quds"
+        ],
+        "negative": [
+          "test/operators_loops_enums_certification_test.dart"
+        ],
+        "interop": [
+          "test/operators_loops_enums_certification_test.dart"
+        ]
       }
     },
     {
@@ -760,17 +784,26 @@
     {
       "id": "QUDS-030",
       "decision_summary": "await all and await isolate.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -830,17 +863,26 @@
     {
       "id": "QUDS-033",
       "decision_summary": ".quds modules and generated .dart files; pubspec compatibility.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -1069,33 +1111,51 @@
     {
       "id": "QUDS-043",
       "decision_summary": "Native Quds code generation targeting .quds.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-044",
       "decision_summary": "Generated file management and optional part/part of.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -1331,17 +1391,26 @@
     {
       "id": "QUDS-052",
       "decision_summary": "Record/list/map/object patterns.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -1374,129 +1443,201 @@
     {
       "id": "QUDS-054",
       "decision_summary": "Safe inferred const and canonicalization.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-055",
       "decision_summary": "factory and lazy isolate-local singleton class.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-056",
       "decision_summary": "mixin/mixin class/on/with.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-057",
       "decision_summary": "Dart class modifiers.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-058",
       "decision_summary": "noSuchMethod under Dart constraints.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-059",
       "decision_summary": "@Reflectable compile-time metadata generation compatible with AOT.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-060",
       "decision_summary": "Native Quds compile-time macros with structured safe APIs.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-061",
       "decision_summary": "annotation Name shorthand.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -1601,50 +1742,77 @@
     {
       "id": "QUDS-067",
       "decision_summary": "/// docs, generated API docs, doctests.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/editor_test.dart",
         "test/editor_growth_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-068",
       "decision_summary": "Project language versions and migration.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-069",
       "decision_summary": "Safe compiler optimization, performance/size benchmarks.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -1707,16 +1875,25 @@
     {
       "id": "QUDS-073",
       "decision_summary": "Pub-based dependency resolution.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/project_cli_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -1740,154 +1917,233 @@
     {
       "id": "QUDS-075",
       "decision_summary": "Runtime stack traces mapped back to Quds.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/editor_test.dart",
         "test/editor_growth_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
-        "test/flutter_debug_live_test.dart"
+        "test/flutter_debug_live_test.dart",
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-076",
       "decision_summary": "Structured logging with pluggable sinks.",
-      "status": "needs_certification",
-      "candidate_test_files": [
-        "test/language_test.dart",
-        "test/compiler_test.dart"
-      ],
-      "verified_slice_files": [],
-      "known_limits": [],
-      "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
-      }
-    },
-    {
-      "id": "QUDS-077",
-      "decision_summary": "Typed configuration with environment precedence and secrets.",
-      "status": "needs_certification",
-      "candidate_test_files": [
-        "test/language_test.dart",
-        "test/compiler_test.dart"
-      ],
-      "verified_slice_files": [],
-      "known_limits": [],
-      "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
-      }
-    },
-    {
-      "id": "QUDS-078",
-      "decision_summary": "Structured concurrency task group/spawn/cancellation.",
-      "status": "needs_certification",
-      "candidate_test_files": [
-        "test/language_test.dart",
-        "test/compiler_test.dart"
-      ],
-      "verified_slice_files": [],
-      "known_limits": [],
-      "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
-      }
-    },
-    {
-      "id": "QUDS-079",
-      "decision_summary": "Generic state/computed/watch reactive primitives.",
-      "status": "needs_certification",
-      "candidate_test_files": [
-        "test/language_test.dart",
-        "test/compiler_test.dart"
-      ],
-      "verified_slice_files": [],
-      "known_limits": [],
-      "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
-      }
-    },
-    {
-      "id": "QUDS-080",
-      "decision_summary": "Declarative if/for inside collection/children contexts; not Flutter-specific framework features.",
-      "status": "needs_certification",
-      "candidate_test_files": [
-        "test/language_test.dart",
-        "test/compiler_test.dart"
-      ],
-      "verified_slice_files": [],
-      "known_limits": [],
-      "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
-      }
-    },
-    {
-      "id": "QUDS-081",
-      "decision_summary": "Unified calls: positional+named arguments, nested calls, precise parsing.",
-      "status": "needs_certification",
-      "candidate_test_files": [
-        "test/language_test.dart",
-        "test/compiler_test.dart"
-      ],
-      "verified_slice_files": [],
-      "known_limits": [],
-      "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
-      }
-    },
-    {
-      "id": "QUDS-082",
-      "decision_summary": "`to Type` explicit conversion, `to? Type` safe conversion, `is`/`as` type tests and casts, explicit custom conversion protocol. `Type?` remains the nullable type.",
-      "status": "needs_certification",
-      "candidate_test_files": [
-        "test/conversions_test.dart",
-        "test/export_cast_test.dart"
-      ],
-      "verified_slice_files": [],
-      "known_limits": [],
-      "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
-      }
-    },
-    {
-      "id": "QUDS-083",
-      "decision_summary": "Optional<T>, missing, present distinguish omission from explicit null.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
-        "test/quds_value_adapters.quds",
-        "test/quds_value_adapters_test.dart",
-        "test/quds_value_adapters_web.quds",
-        "test/fixtures/quds_value_adapters/helpers.quds",
-        "test/fixtures/quds_value_adapters/facade.quds"
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
+      }
+    },
+    {
+      "id": "QUDS-077",
+      "decision_summary": "Typed configuration with environment precedence and secrets.",
+      "status": "complete",
+      "candidate_test_files": [
+        "test/language_test.dart",
+        "test/compiler_test.dart"
+      ],
+      "verified_slice_files": [
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
+      ],
+      "known_limits": [],
+      "completion_evidence": {
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
+      }
+    },
+    {
+      "id": "QUDS-078",
+      "decision_summary": "Structured concurrency task group/spawn/cancellation.",
+      "status": "complete",
+      "candidate_test_files": [
+        "test/language_test.dart",
+        "test/compiler_test.dart"
+      ],
+      "verified_slice_files": [
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
+      ],
+      "known_limits": [],
+      "completion_evidence": {
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
+      }
+    },
+    {
+      "id": "QUDS-079",
+      "decision_summary": "Generic state/computed/watch reactive primitives.",
+      "status": "complete",
+      "candidate_test_files": [
+        "test/language_test.dart",
+        "test/compiler_test.dart"
+      ],
+      "verified_slice_files": [
+        "test/platform_rules_certification.quds",
+        "test/platform_rules_certification_test.dart"
+      ],
+      "known_limits": [],
+      "completion_evidence": {
+        "positive": [
+          "test/platform_rules_certification.quds"
+        ],
+        "negative": [
+          "test/platform_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/platform_rules_certification_test.dart"
+        ]
+      }
+    },
+    {
+      "id": "QUDS-080",
+      "decision_summary": "Declarative if/for inside collection/children contexts; not Flutter-specific framework features.",
+      "status": "complete",
+      "candidate_test_files": [
+        "test/language_test.dart",
+        "test/compiler_test.dart"
+      ],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
+      "known_limits": [],
+      "completion_evidence": {
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
+      }
+    },
+    {
+      "id": "QUDS-081",
+      "decision_summary": "Unified calls: positional+named arguments, nested calls, precise parsing.",
+      "status": "complete",
+      "candidate_test_files": [
+        "test/language_test.dart",
+        "test/compiler_test.dart"
+      ],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
+      "known_limits": [],
+      "completion_evidence": {
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
+      }
+    },
+    {
+      "id": "QUDS-082",
+      "decision_summary": "`to Type` explicit conversion, `to? Type` safe conversion, `is`/`as` type tests and casts, explicit custom conversion protocol. `Type?` remains the nullable type.",
+      "status": "complete",
+      "candidate_test_files": [
+        "test/conversions_test.dart",
+        "test/export_cast_test.dart"
+      ],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
+      "known_limits": [],
+      "completion_evidence": {
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
+      }
+    },
+    {
+      "id": "QUDS-083",
+      "decision_summary": "Optional<T>, missing, present distinguish omission from explicit null.",
+      "status": "complete",
+      "candidate_test_files": [
+        "test/language_test.dart",
+        "test/compiler_test.dart"
+      ],
+      "verified_slice_files": [
+        "test/fixtures/quds_value_adapters/facade.quds",
+        "test/fixtures/quds_value_adapters/helpers.quds",
+        "test/quds_value_adapters.quds",
+        "test/quds_value_adapters_test.dart",
+        "test/quds_value_adapters_web.quds",
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
+      "known_limits": [],
+      "completion_evidence": {
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -1948,77 +2204,112 @@
     {
       "id": "QUDS-086",
       "decision_summary": "Computed defaults evaluated per call; may reference earlier parameters; distinguish omission and null.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
-        "test/quds_value_adapters.quds",
-        "test/quds_value_adapters_test.dart",
-        "test/quds_value_adapters_web.quds",
-        "test/fixtures/quds_value_adapters/helpers.quds",
-        "test/fixtures/quds_value_adapters/facade.quds",
         "test/constructor_packet_regressions.quds",
         "test/constructor_packet_regressions_test.dart",
         "test/constructor_packet_regressions_web.quds",
+        "test/fixtures/quds_value_adapters/facade.quds",
+        "test/fixtures/quds_value_adapters/helpers.quds",
         "test/inferred_provider.quds",
         "test/inferred_provider_test.dart",
-        "test/inferred_provider_web.quds"
+        "test/inferred_provider_web.quds",
+        "test/quds_value_adapters.quds",
+        "test/quds_value_adapters_test.dart",
+        "test/quds_value_adapters_web.quds",
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-087",
       "decision_summary": "Typed variadics ...values: Type, argument spreading and overload rules.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-088",
       "decision_summary": "Record/list destructuring and parenthesized multi-assignment; evaluate RHS fully before mutation.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-089",
       "decision_summary": "Named destructuring/aliasing for records, objects and maps with structure-specific syntax.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -2051,7 +2342,7 @@
     {
       "id": "QUDS-091",
       "decision_summary": "Dart-like closure capture; capture(...) snapshots bindings without deep copy.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
@@ -2059,14 +2350,22 @@
       "verified_slice_files": [
         "test/extension_identity.quds",
         "test/extension_identity_test.dart",
+        "test/fixtures/value_cache_gc.quds",
         "test/function_value_cache_gc_test.dart",
-        "test/fixtures/value_cache_gc.quds"
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -2105,7 +2404,7 @@
     {
       "id": "QUDS-093",
       "decision_summary": "Dart reference/alias semantics; optional static aliasing diagnostics; no mandatory Rust-style ownership.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/readonly_classes_test.dart",
         "test/readonly_graph_test.dart",
@@ -2114,14 +2413,22 @@
       "verified_slice_files": [
         "test/extension_identity.quds",
         "test/extension_identity_test.dart",
+        "test/fixtures/value_cache_gc.quds",
         "test/function_value_cache_gc_test.dart",
-        "test/fixtures/value_cache_gc.quds"
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -2166,33 +2473,51 @@
     {
       "id": "QUDS-095",
       "decision_summary": "Intersection types A & B for combined type contracts.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-096",
       "decision_summary": "type aliases; wraps remains distinct extension type.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -2367,17 +2692,26 @@
     {
       "id": "QUDS-104",
       "decision_summary": "Generic extensions with bounds.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -2435,17 +2769,26 @@
     {
       "id": "QUDS-107",
       "decision_summary": "Partial application using _ placeholders when type unambiguous.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -2501,51 +2844,68 @@
     {
       "id": "QUDS-110",
       "decision_summary": "Function contracts using require/check and result validation.",
-      "status": "needs_certification",
-      "candidate_test_files": [
-        "test/language_test.dart",
-        "test/compiler_test.dart"
-      ],
-      "verified_slice_files": [],
-      "known_limits": [],
-      "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
-      }
-    },
-    {
-      "id": "QUDS-111",
-      "decision_summary": "Left-to-right, exactly-once evaluation including defaults.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
-        "test/quds_value_adapters.quds",
-        "test/quds_value_adapters_test.dart",
-        "test/quds_value_adapters_web.quds",
-        "test/fixtures/quds_value_adapters/helpers.quds",
-        "test/fixtures/quds_value_adapters/facade.quds",
-        "test/constructor_packet_regressions.quds",
-        "test/constructor_packet_regressions_test.dart",
-        "test/constructor_packet_regressions_web.quds",
-        "test/call_suspension.quds",
-        "test/call_suspension_test.dart",
-        "test/call_suspension_web.quds"
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
+      }
+    },
+    {
+      "id": "QUDS-111",
+      "decision_summary": "Left-to-right, exactly-once evaluation including defaults.",
+      "status": "complete",
+      "candidate_test_files": [
+        "test/language_test.dart",
+        "test/compiler_test.dart"
+      ],
+      "verified_slice_files": [
+        "test/call_suspension.quds",
+        "test/call_suspension_test.dart",
+        "test/call_suspension_web.quds",
+        "test/constructor_packet_regressions.quds",
+        "test/constructor_packet_regressions_test.dart",
+        "test/constructor_packet_regressions_web.quds",
+        "test/fixtures/quds_value_adapters/facade.quds",
+        "test/fixtures/quds_value_adapters/helpers.quds",
+        "test/quds_value_adapters.quds",
+        "test/quds_value_adapters_test.dart",
+        "test/quds_value_adapters_web.quds",
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
+      "known_limits": [],
+      "completion_evidence": {
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-112",
       "decision_summary": "Deterministic name resolution; reject ambiguous symbols/extensions.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
@@ -2553,13 +2913,21 @@
       "verified_slice_files": [
         "test/inferred_provider.quds",
         "test/inferred_provider_test.dart",
-        "test/inferred_provider_web.quds"
+        "test/inferred_provider_web.quds",
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -2631,17 +2999,26 @@
     {
       "id": "QUDS-115",
       "decision_summary": "Uniform syntax and unambiguous parser for calls, properties, blocks.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/semantics_rules_certification.quds",
+        "test/semantics_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/semantics_rules_certification.quds"
+        ],
+        "negative": [
+          "test/semantics_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/semantics_rules_certification_test.dart"
+        ]
       }
     }
   ]

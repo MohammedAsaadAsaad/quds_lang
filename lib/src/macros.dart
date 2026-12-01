@@ -85,8 +85,25 @@ Program expandMacros(Program program) {
       final fields = [...statement.fields];
       final properties = [...statement.properties];
       final constructors = [...statement.constructors];
+      final declaredAnnotations = {
+        for (final s in program.statements)
+          if (s is AnnotationDeclaration) s.name,
+      };
+      const nonMacroBuiltins = {
+        'macro',
+        'Reflectable',
+        'GenerateModel',
+        'override',
+        'deprecated',
+        'Deprecated',
+        'protected',
+        'immutable',
+      };
       for (final note in statement.annotations) {
-        if (note.name == 'macro') continue;
+        if (nonMacroBuiltins.contains(note.name) ||
+            declaredAnnotations.contains(note.name)) {
+          continue;
+        }
         final macro = macros[note.name];
         if (macro == null) {
           throw CompilerException(
@@ -109,7 +126,9 @@ Program expandMacros(Program program) {
           fields,
           methods,
           statement.cases,
-          statement.annotations.where((note) => note.name == 'macro').toList(),
+          statement.annotations
+              .where((note) => !macros.containsKey(note.name))
+              .toList(),
           statement.span,
           superclass: statement.superclass,
           mixins: statement.mixins,

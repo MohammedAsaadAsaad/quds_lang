@@ -1,0 +1,198 @@
+# Executable Quds conformance suite certifying 25 semantics, contracts, and call-model rules:
+# QUDS-052, 054, 055, 056, 057, 058, 061, 080, 081, 082, 083, 086, 087,
+# QUDS-088, 089, 091, 093, 095, 096, 104, 107, 110, 111, 112, 115.
+
+# QUDS-061: annotation shorthand
+annotation Tag(caption: String = "v1"):
+
+# QUDS-054: safe inferred const & canonicalization
+class ConstPt:
+  x: int required
+  y: int required
+  const init(this.x, this.y)
+
+# QUDS-055: factory init & lazy isolate-local singleton class
+class FactoryBox:
+  v: int required
+  init(this.v)
+  factory init doubled(n: int) -> FactoryBox = FactoryBox(n * 2)
+
+singleton class AppCache:
+  var hits: int = 0
+
+# QUDS-056 & QUDS-057: mixin, mixin class, on, with, base, final
+base class BaseEntity:
+  id: int required
+
+base mixin Taggable on BaseEntity:
+  tagId() -> String = "E{id}"
+
+final class FinalEntity extends BaseEntity with Taggable:
+  title: String required
+
+# QUDS-058: noSuchMethod on dynamic receiver
+class DynProxy:
+  noSuchMethod(invocation: Invocation) -> dynamic:
+    return "handled"
+
+# QUDS-095: intersection types A & B
+interface Named:
+  name: String
+
+interface Coded:
+  code: int
+
+@Tag(caption: "member")
+class Member implements Named, Coded:
+  name: String required
+  code: int required
+
+describeMember(m: Named & Coded) -> String = "{m.name}#{m.code}"
+
+# QUDS-096: type alias vs distinct wraps extension type
+type UserId = int
+
+type Score wraps int:
+  require value >= 0
+
+# QUDS-104: generic extension with bound
+extend<T: num> List<T>:
+  totalNum() -> num:
+    var acc: num = 0
+    for item in this:
+      acc = acc + item
+    return acc
+
+# QUDS-083: Optional<T>, missing, present
+pickOptional(v: Optional<int?> = missing) -> String:
+  if not v.isPresent:
+    return "omitted"
+  return "val:{v.value}"
+
+# QUDS-086 & QUDS-111: computed default referencing earlier parameter + left-to-right once evaluation
+class EvalLog:
+  static var entries: List<String> = []
+
+recEval(tag: String, v: int) -> int:
+  EvalLog.entries.add(tag)
+  return v
+
+makePair(a: int, b: int = recEval("def", a * 10)) -> String = "{a}+{b}"
+
+# QUDS-087: typed variadics and spread
+sumAll(...nums: int) -> int:
+  var s = 0
+  for n in nums:
+    s += n
+  return s
+
+# QUDS-107: partial application helper
+combine(a: int, b: int) -> int = a * 10 + b
+
+# QUDS-110: function contracts with require and check
+checkedDouble(n: int) -> int:
+  require n > 0
+  res = n * 2
+  check res > n
+  return res
+
+# QUDS-081 & QUDS-115: unified calls (positional + named + nested)
+class Card:
+  heading: String required
+  body: String required
+
+buildCard(heading: String, body: String) -> Card = Card(heading: heading, body: body)
+
+main():
+  # QUDS-052, 088, 089: record/list/map/object patterns + destructuring + swap (RHS before mutation)
+  var x = 1
+  var y = 2
+  (x, y) = (y, x)
+  (r0, code: rCode) = (9, code: "ok")
+  card = Card:
+    heading: "H"
+    body: "B"
+  objHit = match card:
+    Card(heading: h, body: b): "{h}:{b}"
+  mval = map:
+    "k": 7
+  mapHit = match mval:
+    map("k": v): "m:{v}"
+    _: "none"
+
+  # QUDS-054: const canonicalization
+  const pA = ConstPt(1, 2)
+  const pB = ConstPt(1, 2)
+  sameConst = identical(pA, pB)
+
+  # QUDS-055: factory & singleton
+  fb = FactoryBox.doubled(6)
+  AppCache.instance.hits += 3
+
+  # QUDS-056 & 057: mixin & class modifiers
+  ent = FinalEntity(id: 5, title: "ok")
+
+  # QUDS-058: noSuchMethod via dynamic
+  proxy: dynamic = DynProxy()
+  dynRes = proxy.anyMissingMethod()
+
+  # QUDS-080: collection if & for
+  flag = true
+  col = [0, if flag: 1, for i in 2..3: i * 10]
+
+  # QUDS-081 & 115: unified calls
+  c2 = buildCard("T", body: "D")
+
+  # QUDS-082: to, to?, to? T?, is, as
+  convOk = "42" to int
+  convSafe = "nope" to? int
+  convNullTarget = "7" to? int?
+  asVal: Object = "hi"
+  isStr = asVal is String
+  castStr = asVal as String
+
+  # QUDS-083: Optional<T> omission vs explicit null vs value
+  o1 = pickOptional()
+  o2 = pickOptional(v: present(null))
+  o3 = pickOptional(v: present(5))
+
+  # QUDS-086 & 111: computed default + left-to-right once evaluation
+  p111 = makePair(recEval("arg", 3))
+  p111b = makePair(recEval("a1", 2), b: recEval("a2", 9))
+
+  # QUDS-087: variadics & spread
+  seed = [3, 4]
+  varSum = sumAll(1, 2, ...seed)
+
+  # QUDS-091: Dart closure capture vs capture(...) snapshot
+  var counter = 10
+  liveFn = () -> counter
+  snapFn = capture(counter) -> counter
+  counter = 99
+
+  # QUDS-093: Dart reference alias semantics
+  shared = [1, 2]
+  alias = shared
+  alias.add(3)
+
+  # QUDS-095, 096, 104: intersection, alias vs wraps, generic bounded extension
+  memDesc = describeMember(Member(name: "Ada", code: 4))
+  uid: UserId = 77
+  sc = Score(88)
+  extSum = [2, 3.5].totalNum()
+
+  # QUDS-107, 110, 112: partial application, contracts, unambiguous resolution
+  addTo30 = combine(3, _)
+  contractOut = checkedDouble(6)
+
+  print "052_088_089:{x},{y}:{r0},{rCode}:{objHit}:{mapHit}"
+  print "054_055:{sameConst}:{fb.v}:{AppCache.instance.hits}"
+  print "056_057_058:{ent.tagId()}:{ent.title}:{dynRes}"
+  print "080_081_115:{col.join(',')}:{c2.heading}-{c2.body}"
+  print "082:{convOk}:{convSafe}:{convNullTarget}:{isStr}:{castStr}"
+  print "083:{o1}|{o2}|{o3}"
+  print "086_111:{p111}:{p111b}:{EvalLog.entries.join(',')}"
+  print "087:{varSum}"
+  print "091_093:{liveFn()}:{snapFn()}:{shared.length}"
+  print "095_096_104:{memDesc}:{uid}:{sc}:{extSum}"
+  print "107_110_112:{addTo30(7)}:{contractOut}"

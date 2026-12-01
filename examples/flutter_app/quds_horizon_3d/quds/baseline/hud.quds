@@ -1,80 +1,125 @@
-# أفق القدس 3D — واجهة الإصدار الأصلي v1.0.0 (مبنية بالكامل عبر quds:ui)
+# أفق القدس 3D — واجهة الإصدار الأصلي v1.0.0 (مبنية بالكامل بـ quds:ui)
 use quds:ui as ui
+
+stageCard(id: int, name: String, unlocked: bool, color: int) -> Map:
+  return map:
+    "id": id
+    "name": name
+    "unlocked": unlocked
+    "color": color
 
 themeConfig() -> Map:
   return map:
     "version": "1.0.0"
     "editionAr": "الإصدار الأصلي v1.0"
     "editionEn": "Baseline v1.0"
-    "primary": 0xFF0D9488
-    "accent": 0xFF38BDF8
+    "primary": 0xFF06B6D4
+    "accent": 0xFF14B8A6
     "maxStages": 2
 
-buildTopHud(score: int, hp: double, stage: int, stageName: String, progress: double, lang: String) -> Map:
-  var editionText = "الإصدار الأصلي v1.0"
-  var stageLabel = "مرحلة {stage}/2 · {stageName}"
-  var scoreLabel = "النقاط: {score}"
-  var hpLabel = "الدرع {hp.toInt()}%"
+buildIntroScreen(lang: String) -> Map:
+  var title = "أفق القدس 3D"
+  var subtitle = "مقاتلة فضائية ثلاثية الأبعاد مفسّرة حياً بملفات .quds أصلية"
+  var badge = "الإصدار الأصلي v1.0 · مرحلتان"
+  var playBtn = "إقلاع للمهمة"
+  var otaBtn = "ترقية اللعبة عبر CodePush"
+  var otaHint = "اضغط لإضافة مراحل 3D جديدة وتطوير الواجهة والأسلحة حياً!"
+  var s1 = "1 · وادي الفجر"
+  var s2 = "2 · جسر السحاب"
+  var locked = "🔒 مراحل 3–5 (متاحة عبر CodePush)"
   if lang == "en":
-    editionText = "Baseline v1.0"
-    stageLabel = "Stage {stage}/2 · {stageName}"
-    scoreLabel = "Score: {score}"
-    hpLabel = "Shield {hp.toInt()}%"
+    title = "Quds Horizon 3D"
+    subtitle = "Real-time 3D Starfighter interpreted live from pure .quds files"
+    badge = "Baseline v1.0 · 2 Stages"
+    playBtn = "LAUNCH MISSION"
+    otaBtn = "Upgrade via CodePush OTA"
+    otaHint = "Push live .qbc updates to unlock 3D stages, Turbo & Laser!"
+    s1 = "1 · Dawn Canyon"
+    s2 = "2 · Cloud Bridge"
+    locked = "🔒 Stages 3–5 (Unlock via CodePush)"
 
-  return ui.column(
-    gap: 6,
-    crossAlign: "stretch",
-    children: [
-      ui.row(
-        gap: 6,
-        wrap: true,
-        children: [
-          ui.badge(label: editionText, tone: "accent"),
-          ui.badge(label: stageLabel, tone: "info"),
-          ui.badge(label: scoreLabel, tone: "success"),
-        ],
-      ),
-      ui.progress(value: hp / 100.0, label: hpLabel, tone: "success"),
-    ],
-  )
+  stages = [
+    stageCard(1, s1, true, 0xFF06B6D4),
+    stageCard(2, s2, true, 0xFFF59E0B),
+    stageCard(3, locked, false, 0xFF64748B),
+  ]
+  props = map:
+    "version": "1.0.0"
+    "badge": badge
+    "title": title
+    "subtitle": subtitle
+    "playLabel": playBtn
+    "otaLabel": otaBtn
+    "otaHint": otaHint
+    "primary": 0xFF06B6D4
+    "accent": 0xFF14B8A6
+    "stages": stages
+  return ui.custom(name: "intro_screen", props: props)
+
+buildTopHud(score: int, hp: double, stage: int, stageName: String, progress: double, lang: String) -> Map:
+  var stageText = "مرحلة {stage}/2 · {stageName}"
+  var scoreLabel = "النقاط"
+  var shieldLabel = "الدرع"
+  if lang == "en":
+    stageText = "Stage {stage}/2 · {stageName}"
+    scoreLabel = "SCORE"
+    shieldLabel = "SHIELD"
+
+  props = map:
+    "version": "v1.0"
+    "stage": stage
+    "maxStages": 2
+    "stageText": stageText
+    "score": score
+    "scoreLabel": scoreLabel
+    "hp": hp
+    "shieldLabel": shieldLabel
+    "progress": progress
+    "primary": 0xFF06B6D4
+    "accent": 0xFF14B8A6
+    "hasNitro": false
+    "hasCombo": false
+    "hasKills": false
+    "showUpdateDot": true
+  return ui.custom(name: "hud_bar", props: props)
 
 buildBottomControls(over: bool, lang: String) -> Map:
-  var leftText = "◀ يسار"
-  var rightText = "يمين ▶"
-  var otaText = "🚀 تحديث CodePush"
+  var upgradeText = "ترقية OTA"
   if lang == "en":
-    leftText = "◀ Left"
-    rightText = "Right ▶"
-    otaText = "🚀 CodePush OTA"
+    upgradeText = "Upgrade"
 
-  return ui.row(
-    gap: 8,
-    align: "center",
-    wrap: true,
-    children: [
-      ui.button(label: leftText, onTap: "left", outlined: true),
-      ui.button(label: otaText, onTap: "open_codepush", primary: true, tone: "accent"),
-      ui.button(label: rightText, onTap: "right", outlined: true),
-    ],
-  )
+  props = map:
+    "primary": 0xFF06B6D4
+    "accent": 0xFF14B8A6
+    "over": over
+    "hasTurbo": false
+    "hasLaser": false
+    "upgradeLabel": upgradeText
+  return ui.custom(name: "action_dock", props: props)
 
 buildGameOverCard(score: int, stageName: String, lang: String) -> Map:
-  var titleText = "انتهت المهمة — الإصدار v1.0"
-  var subText = "المرحلة: {stageName} · النقاط النهائية: {score}"
-  var retryText = "إعادة الطيران"
-  var otaText = "🚀 ترقية اللعبة عبر CodePush"
+  var titleText = "انتهت المهمة"
+  var subText = "الإصدار الأصلي v1.0 · {stageName}"
+  var retryText = "إعادة الإقلاع"
+  var menuText = "القائمة"
+  var otaText = "ترقية اللعبة عبر CodePush"
   if lang == "en":
-    titleText = "Mission Ended — Baseline v1.0"
-    subText = "Stage: {stageName} · Final Score: {score}"
-    retryText = "Fly Again"
-    otaText = "🚀 Upgrade via CodePush"
+    titleText = "MISSION ENDED"
+    subText = "Baseline v1.0 · {stageName}"
+    retryText = "FLY AGAIN"
+    menuText = "Lobby"
+    otaText = "Upgrade via CodePush"
 
-  return ui.card(
-    title: titleText,
-    subtitle: subText,
-    tone: "danger",
-    actions: [
-      ui.button(label: retryText, onTap: "restart", primary: true),
-      ui.button(label: otaText, onTap: "open_codepush", tone: "accent"),
-    ],
-  )
+  props = map:
+    "title": titleText
+    "subtitle": subText
+    "score": score
+    "kills": 0
+    "combo": 1
+    "hasCombatStats": false
+    "retryLabel": retryText
+    "menuLabel": menuText
+    "otaLabel": otaText
+    "primary": 0xFF06B6D4
+    "accent": 0xFF14B8A6
+  return ui.custom(name: "game_over_modal", props: props)

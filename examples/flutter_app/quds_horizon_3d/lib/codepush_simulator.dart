@@ -92,9 +92,10 @@ const List<HorizonOtaReleaseSpec> horizonOtaCatalog = [
   ),
 ];
 
-/// Snapshot of the latest declarative `quds:ui` HUD trees published by `hud.quds`.
+/// Snapshot of the latest declarative `quds:ui` HUD & screen trees published by `hud.quds`.
 class HorizonUiSnapshot {
   const HorizonUiSnapshot({
+    this.introScreen,
     this.topHud,
     this.bottomControls,
     this.gameOverCard,
@@ -102,12 +103,13 @@ class HorizonUiSnapshot {
       'version': '1.0.0',
       'editionAr': 'الإصدار الأصلي v1.0',
       'editionEn': 'Baseline v1.0',
-      'primary': 0xFF0D9488,
-      'accent': 0xFF38BDF8,
+      'primary': 0xFF06B6D4,
+      'accent': 0xFF14B8A6,
       'maxStages': 2,
     },
   });
 
+  final Map<Object?, Object?>? introScreen;
   final Map<Object?, Object?>? topHud;
   final Map<Object?, Object?>? bottomControls;
   final Map<Object?, Object?>? gameOverCard;
@@ -116,8 +118,8 @@ class HorizonUiSnapshot {
   String get version => '${theme['version'] ?? '1.0.0'}';
   String get editionAr => '${theme['editionAr'] ?? 'الإصدار الأصلي v1.0'}';
   String get editionEn => '${theme['editionEn'] ?? 'Baseline v1.0'}';
-  int get primaryHex => (theme['primary'] as num?)?.toInt() ?? 0xFF0D9488;
-  int get accentHex => (theme['accent'] as num?)?.toInt() ?? 0xFF38BDF8;
+  int get primaryHex => (theme['primary'] as num?)?.toInt() ?? 0xFF06B6D4;
+  int get accentHex => (theme['accent'] as num?)?.toInt() ?? 0xFF14B8A6;
   int get maxStages => (theme['maxStages'] as num?)?.toInt() ?? 2;
 }
 
@@ -144,7 +146,8 @@ class HorizonHostBridge {
   QudsHostModule toHostModule() {
     final b = QudsHostModule.builder(
       'host:horizon',
-      description: 'Native texture, input, haptic, and quds:ui bridge for Quds Horizon 3D.',
+      description:
+          'Native texture, input, haptic, and quds:ui bridge for Quds Horizon 3D.',
     );
 
     b.function('tex', (pos, named, _) {
@@ -177,12 +180,16 @@ class HorizonHostBridge {
           ? Map<Object?, Object?>.from(pos[2] as Map)
           : null;
       final rawTheme = pos.length > 3 && pos[3] is Map ? pos[3] as Map : null;
+      final intro = pos.length > 4 && pos[4] is Map
+          ? Map<Object?, Object?>.from(pos[4] as Map)
+          : null;
       final theme = <String, Object?>{
         ...latestUi.theme,
         if (rawTheme != null)
           for (final e in rawTheme.entries) '${e.key}': e.value,
       };
       latestUi = HorizonUiSnapshot(
+        introScreen: intro,
         topHud: top,
         bottomControls: bottom,
         gameOverCard: over,

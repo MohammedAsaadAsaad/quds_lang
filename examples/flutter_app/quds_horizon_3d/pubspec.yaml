@@ -24,6 +24,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/textures/hero_icon.jpg
+    - assets/textures/splash_hero.jpg
     - assets/textures/road_dawn.jpg
     - assets/textures/hull_jet.jpg
     - assets/textures/magma_lava.jpg

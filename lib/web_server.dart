@@ -19,6 +19,25 @@ export 'src/web/framework_manifest.dart'
         QudsFrameworkRegistry,
         QudsInstalledFrameworkRecord,
         qudsReservedFrameworkCliNames;
+export 'src/web/edge_gateway.dart'
+    show
+        QudsEdgeGateway,
+        QudsGatewayClient,
+        QudsGatewayRuntimeRecord,
+        QudsSiteWorkerHandle,
+        QudsSiteWorkerLauncher;
+export 'src/web/host_catalog.dart'
+    show
+        QudsAppPoolConfig,
+        QudsHostCatalog,
+        QudsRewriteRule,
+        QudsRewriteType,
+        QudsSiteBinding,
+        QudsSiteDefinition,
+        QudsSiteIpFilter,
+        QudsSiteState,
+        QudsVirtualDir;
+export 'src/web/iis_cli.dart' show runQudsWebIisCli;
 export 'src/web/io_server.dart' show DirectoryWebFileSource, QudsHttpServer;
 export 'src/web/server_manager.dart'
     show
@@ -26,6 +45,12 @@ export 'src/web/server_manager.dart'
         QudsRunningServerRecord,
         QudsServerControlChannel,
         QudsWebServerRegistry;
+export 'src/web/service_exporter.dart'
+    show
+        QudsExportedServiceFile,
+        QudsIisExportMode,
+        QudsServiceExporter,
+        QudsServiceTarget;
 export 'src/web/panel_crypto.dart'
     show
         QudsEd25519KeyPair,

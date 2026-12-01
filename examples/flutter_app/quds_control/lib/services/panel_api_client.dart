@@ -853,6 +853,98 @@ class QudsPanelApiClient {
     return controller.stream;
   }
 
+  // ---------------------------------------------------------------------------
+  // IIS-Equivalent AppHost, Application Pools & Edge Gateway API (`/api/host/*`)
+  // ---------------------------------------------------------------------------
+
+  Future<Map<String, Object?>> fetchHostGateway(QudsControlNode node) =>
+      _signedJsonRequest(node, 'GET', '/api/host/gateway');
+
+  Future<Map<String, Object?>> reloadHostGateway(QudsControlNode node) =>
+      _signedJsonRequest(node, 'POST', '/api/host/gateway/reload');
+
+  Future<Map<String, Object?>> fetchHostSites(QudsControlNode node) =>
+      _signedJsonRequest(node, 'GET', '/api/host/sites');
+
+  Future<Map<String, Object?>> upsertHostSite(
+    QudsControlNode node,
+    Map<String, Object?> siteJson,
+  ) =>
+      _signedJsonRequest(node, 'POST', '/api/host/sites', jsonBody: siteJson);
+
+  Future<Map<String, Object?>> deleteHostSite(
+    QudsControlNode node,
+    String siteName,
+  ) =>
+      _signedJsonRequest(
+        node,
+        'DELETE',
+        '/api/host/sites/${Uri.encodeComponent(siteName)}',
+      );
+
+  Future<Map<String, Object?>> hostSiteAction(
+    QudsControlNode node,
+    String siteName,
+    String action,
+  ) =>
+      _signedJsonRequest(
+        node,
+        'POST',
+        '/api/host/sites/${Uri.encodeComponent(siteName)}/$action',
+      );
+
+  Future<Map<String, Object?>> addHostSiteBinding(
+    QudsControlNode node,
+    String siteName,
+    String spec,
+  ) =>
+      _signedJsonRequest(
+        node,
+        'POST',
+        '/api/host/sites/${Uri.encodeComponent(siteName)}/bind',
+        jsonBody: {'spec': spec},
+      );
+
+  Future<Map<String, Object?>> fetchHostPools(QudsControlNode node) =>
+      _signedJsonRequest(node, 'GET', '/api/host/pools');
+
+  Future<Map<String, Object?>> upsertHostPool(
+    QudsControlNode node,
+    Map<String, Object?> poolJson,
+  ) =>
+      _signedJsonRequest(node, 'POST', '/api/host/pools', jsonBody: poolJson);
+
+  Future<Map<String, Object?>> recycleHostPool(
+    QudsControlNode node,
+    String poolName,
+  ) =>
+      _signedJsonRequest(
+        node,
+        'POST',
+        '/api/host/pools/${Uri.encodeComponent(poolName)}/recycle',
+      );
+
+  Future<Map<String, Object?>> deleteHostPool(
+    QudsControlNode node,
+    String poolName,
+  ) =>
+      _signedJsonRequest(
+        node,
+        'DELETE',
+        '/api/host/pools/${Uri.encodeComponent(poolName)}',
+      );
+
+  Future<Map<String, Object?>> exportHostService(
+    QudsControlNode node, {
+    required String target,
+    int httpPort = 80,
+  }) =>
+      _signedJsonRequest(
+        node,
+        'GET',
+        '/api/host/export-service?target=${Uri.encodeQueryComponent(target)}&httpPort=$httpPort',
+      );
+
   Map<String, Object?> _decodeMap(String text) {
     if (text.trim().isEmpty) return const {};
     try {

@@ -22,6 +22,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'edge_gateway.dart';
+import 'host_catalog.dart';
 import 'panel_crypto.dart';
 import 'panel_file_service.dart';
 import 'panel_host_info.dart';
@@ -29,6 +31,7 @@ import 'panel_store.dart';
 import 'panel_ui.dart';
 import 'project_scaffold.dart';
 import 'server_manager.dart';
+import 'service_exporter.dart';
 import 'startup_runner.dart';
 import 'web_config.dart';
 
@@ -95,6 +98,10 @@ class QudsPanelServer {
 
   final QudsIpAllowlist _ipAllowlist;
   final QudsHostSpecsCollector _hostSpecsCollector = QudsHostSpecsCollector();
+  late final QudsHostCatalog _hostCatalog =
+      QudsHostCatalog(registryDir: registry.registryDir);
+  late final QudsGatewayClient _gatewayClient =
+      QudsGatewayClient(registryDir: registry.registryDir);
   HttpServer? _server;
   Timer? _historyTimer;
   int _lastTotalRequests = 0;
@@ -577,6 +584,18 @@ class QudsPanelServer {
           'host': specs.toJson(),
         });
         return;
+      }
+
+      if (path.startsWith('/api/host/')) {
+        final handled = await _handleHostAppHostRoutes(
+          req,
+          principal,
+          method,
+          path,
+          ip,
+          bodyBytes,
+        );
+        if (handled) return;
       }
 
       if (method == 'GET' && path == '/api/events/stream') {
@@ -2658,6 +2677,399 @@ WantedBy=multi-user.target
       closed = true;
       timer.cancel();
       _sseClients.remove(res);
+    }
+  }
+
+  Future<bool> _handleHostAppHostRoutes(
+    HttpRequest req,
+    QudsPanelPrincipal principal,
+    String method,
+    String path,
+    String ip,
+    Uint8List bodyBytes,
+  ) async {
+    try {
+      // Gateway status & reload
+      if (method == 'GET' && path == '/api/host/gateway') {
+        final live = await _gatewayClient.status();
+        await _sendJson(req.response, 200, {
+          'ok': true,
+          'gateway': live ?? {'running': false},
+          'catalog': _hostCatalog.toSnapshotJson(),
+        });
+        return true;
+      }
+
+      if (method == 'POST' && path == '/api/host/gateway/reload') {
+        if (!_requireRole(
+            principal, QudsPanelRole.operator, req.response, ip, path)) {
+          await req.response.close();
+          return true;
+        }
+        final res = await _gatewayClient.reload();
+        store.recordAudit(
+          event: 'host_gateway_reload',
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: ip,
+          ok: res != null,
+        );
+        await _sendJson(req.response, res == null ? 503 : 200, {
+          'ok': res != null,
+          if (res != null) 'gateway': res else 'error': 'Gateway is not running.',
+        });
+        return true;
+      }
+
+      // Service & IIS web.config export preview
+      if (method == 'GET' && path == '/api/host/export-service') {
+        final target = (req.uri.queryParameters['target'] ?? 'systemd').toLowerCase();
+        final httpPort =
+            int.tryParse(req.uri.queryParameters['httpPort'] ?? '') ?? 80;
+        final QudsExportedServiceFile exported;
+        if (target == 'iis' || target == 'iis-http' || target == 'iis-proxy') {
+          exported = QudsServiceExporter.generateIisWebConfig(
+            siteDir: req.uri.queryParameters['siteDir'] ?? Directory.current.path,
+            mode: target == 'iis-proxy'
+                ? QudsIisExportMode.reverseProxy
+                : QudsIisExportMode.httpPlatform,
+            upstreamPort: httpPort,
+          );
+        } else {
+          final svcTarget = switch (target) {
+            'windows' => QudsServiceTarget.windows,
+            'launchd' || 'macos' => QudsServiceTarget.launchd,
+            _ => QudsServiceTarget.systemd,
+          };
+          exported = QudsServiceExporter.generateOsService(
+            target: svcTarget,
+            httpPort: httpPort,
+            registryDir: _hostCatalog.registryDir,
+          );
+        }
+        await _sendJson(req.response, 200, {
+          'ok': true,
+          'filename': exported.filename,
+          'content': exported.content,
+          'installHint': exported.installHint,
+        });
+        return true;
+      }
+
+      // Application Pools CRUD & Recycle
+      if (method == 'GET' && path == '/api/host/pools') {
+        await _sendJson(req.response, 200, {
+          'ok': true,
+          'pools': [for (final p in _hostCatalog.listPools()) p.toJson()],
+        });
+        return true;
+      }
+
+      if (method == 'POST' && path == '/api/host/pools') {
+        if (!_requireRole(
+            principal, QudsPanelRole.operator, req.response, ip, path)) {
+          await req.response.close();
+          return true;
+        }
+        final body = _decodeJsonMap(bodyBytes);
+        final pool = QudsAppPoolConfig.fromJson(body);
+        final saved = _hostCatalog.upsertPool(pool);
+        store.recordAudit(
+          event: 'host_pool_upsert',
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: ip,
+          ok: true,
+          detail: 'pool=${saved.name}',
+        );
+        await _sendJson(req.response, 200, {
+          'ok': true,
+          'pool': saved.toJson(),
+        });
+        return true;
+      }
+
+      final poolMatch =
+          RegExp(r'^/api/host/pools/([^/]+)(?:/(.+))?$').firstMatch(path);
+      if (poolMatch != null) {
+        final poolName = Uri.decodeComponent(poolMatch.group(1)!);
+        final sub = poolMatch.group(2) ?? '';
+        if (method == 'POST' && sub == 'recycle') {
+          if (!_requireRole(
+              principal, QudsPanelRole.operator, req.response, ip, path)) {
+            await req.response.close();
+            return true;
+          }
+          final res = await _gatewayClient.recyclePool(poolName);
+          store.recordAudit(
+            event: 'host_pool_recycle',
+            actor: principal.actor,
+            actorType: principal.actorType,
+            role: principal.role.name,
+            ip: ip,
+            ok: res != null,
+            detail: 'pool=$poolName',
+          );
+          await _sendJson(req.response, res == null ? 503 : 200, {
+            'ok': res != null,
+            'pool': poolName,
+            if (res != null)
+              'recycled': res['recycled'] ?? const []
+            else
+              'error': 'Gateway is not running.',
+          });
+          return true;
+        }
+        if (method == 'DELETE' && sub.isEmpty) {
+          if (!_requireRole(
+              principal, QudsPanelRole.admin, req.response, ip, path)) {
+            await req.response.close();
+            return true;
+          }
+          final ok = _hostCatalog.removePool(poolName);
+          store.recordAudit(
+            event: 'host_pool_remove',
+            actor: principal.actor,
+            actorType: principal.actorType,
+            role: principal.role.name,
+            ip: ip,
+            ok: ok,
+            detail: 'pool=$poolName',
+          );
+          await _sendJson(req.response, ok ? 200 : 404, {
+            'ok': ok,
+            if (!ok) 'error': 'App pool "$poolName" not found.',
+          });
+          return true;
+        }
+      }
+
+      // Sites CRUD, Bindings, Virtual Dirs, Rewrite Rules, Headers, IP, Lifecycle
+      if (method == 'GET' && path == '/api/host/sites') {
+        final gwStatus = await _gatewayClient.status();
+        final liveByName = <String, Map<String, Object?>>{};
+        if (gwStatus != null && gwStatus['sites'] is List) {
+          for (final item in gwStatus['sites'] as List) {
+            if (item is Map && item['name'] != null) {
+              liveByName['${item['name']}'] = item.cast<String, Object?>();
+            }
+          }
+        }
+        final sites = [
+          for (final s in _hostCatalog.listSites())
+            {
+              ...s.toJson(),
+              if (liveByName.containsKey(s.name)) 'live': liveByName[s.name],
+            },
+        ];
+        await _sendJson(req.response, 200, {
+          'ok': true,
+          'gatewayRunning': gwStatus != null && gwStatus['running'] == true,
+          'sites': sites,
+        });
+        return true;
+      }
+
+      if (method == 'POST' && path == '/api/host/sites') {
+        if (!_requireRole(
+            principal, QudsPanelRole.operator, req.response, ip, path)) {
+          await req.response.close();
+          return true;
+        }
+        final body = _decodeJsonMap(bodyBytes);
+        final site = QudsSiteDefinition.fromJson(body);
+        if (site.name.isEmpty || site.rootDir.isEmpty) {
+          await _sendJson(req.response, 400, {
+            'ok': false,
+            'error': 'Site "name" and "rootDir" are required.',
+          });
+          return true;
+        }
+        final saved = _hostCatalog.upsertSite(site);
+        await _gatewayClient.reload();
+        store.recordAudit(
+          event: 'host_site_upsert',
+          actor: principal.actor,
+          actorType: principal.actorType,
+          role: principal.role.name,
+          ip: ip,
+          ok: true,
+          detail: 'site=${saved.name}',
+        );
+        await _sendJson(req.response, 200, {
+          'ok': true,
+          'site': saved.toJson(),
+        });
+        return true;
+      }
+
+      final siteMatch =
+          RegExp(r'^/api/host/sites/([^/]+)(?:/(.+))?$').firstMatch(path);
+      if (siteMatch != null) {
+        final siteName = Uri.decodeComponent(siteMatch.group(1)!);
+        final sub = siteMatch.group(2) ?? '';
+        final body = _decodeJsonMap(bodyBytes);
+
+        if (method == 'DELETE' && sub.isEmpty) {
+          if (!_requireRole(
+              principal, QudsPanelRole.admin, req.response, ip, path)) {
+            await req.response.close();
+            return true;
+          }
+          await _gatewayClient.stopSite(siteName);
+          final removed = _hostCatalog.removeSite(siteName);
+          await _gatewayClient.reload();
+          store.recordAudit(
+            event: 'host_site_remove',
+            actor: principal.actor,
+            actorType: principal.actorType,
+            role: principal.role.name,
+            ip: ip,
+            ok: removed,
+            detail: 'site=$siteName',
+          );
+          await _sendJson(req.response, removed ? 200 : 404, {
+            'ok': removed,
+            if (!removed) 'error': 'Site "$siteName" not found.',
+          });
+          return true;
+        }
+
+        if (method == 'POST' &&
+            (sub == 'start' || sub == 'stop' || sub == 'recycle')) {
+          if (!_requireRole(
+              principal, QudsPanelRole.operator, req.response, ip, path)) {
+            await req.response.close();
+            return true;
+          }
+          if (_hostCatalog.getSite(siteName) == null) {
+            await _sendJson(
+                req.response, 404, {'ok': false, 'error': 'Site not found.'});
+            return true;
+          }
+          Map<String, Object?>? res;
+          if (sub == 'start') {
+            _hostCatalog.updateSite(siteName, (s) => s.copyWith(enabled: true));
+            res = await _gatewayClient.startSite(siteName);
+          } else if (sub == 'stop') {
+            res = await _gatewayClient.stopSite(siteName);
+            _hostCatalog.updateSite(
+                siteName, (s) => s.copyWith(state: QudsSiteState.stopped));
+          } else {
+            res = await _gatewayClient.recycleSite(siteName);
+          }
+          store.recordAudit(
+            event: 'host_site_$sub',
+            actor: principal.actor,
+            actorType: principal.actorType,
+            role: principal.role.name,
+            ip: ip,
+            ok: res != null && res['ok'] == true,
+            detail: 'site=$siteName',
+          );
+          await _sendJson(req.response, res == null ? 503 : 200, {
+            'ok': res != null && res['ok'] == true,
+            'site': siteName,
+            if (res == null) 'error': 'Gateway is not running.',
+            if (res != null && res['error'] != null) 'error': res['error'],
+          });
+          return true;
+        }
+
+        if (method == 'POST' && (sub == 'bind' || sub == 'unbind')) {
+          if (!_requireRole(
+              principal, QudsPanelRole.operator, req.response, ip, path)) {
+            await req.response.close();
+            return true;
+          }
+          final binding = body.containsKey('spec')
+              ? QudsSiteBinding.parse('${body['spec']}')
+              : QudsSiteBinding.fromJson(body);
+          final updated = sub == 'bind'
+              ? _hostCatalog.addBinding(siteName, binding)
+              : _hostCatalog.removeBinding(siteName, binding);
+          await _gatewayClient.reload();
+          await _sendJson(
+              req.response, 200, {'ok': true, 'site': updated.toJson()});
+          return true;
+        }
+
+        if (method == 'POST' && sub == 'vdir') {
+          if (!_requireRole(
+              principal, QudsPanelRole.operator, req.response, ip, path)) {
+            await req.response.close();
+            return true;
+          }
+          final remove = body['remove'] == true;
+          final updated = remove
+              ? _hostCatalog.removeVirtualDir(
+                  siteName, '${body['urlPrefix'] ?? ''}')
+              : _hostCatalog.addVirtualDir(
+                  siteName, QudsVirtualDir.fromJson(body));
+          await _sendJson(
+              req.response, 200, {'ok': true, 'site': updated.toJson()});
+          return true;
+        }
+
+        if (method == 'POST' && sub == 'rewrite') {
+          if (!_requireRole(
+              principal, QudsPanelRole.operator, req.response, ip, path)) {
+            await req.response.close();
+            return true;
+          }
+          final remove = body['remove'] == true;
+          final updated = remove
+              ? _hostCatalog.removeRewriteRule(
+                  siteName, '${body['name'] ?? ''}')
+              : _hostCatalog.addRewriteRule(
+                  siteName, QudsRewriteRule.fromJson(body));
+          await _sendJson(
+              req.response, 200, {'ok': true, 'site': updated.toJson()});
+          return true;
+        }
+
+        if (method == 'POST' && sub == 'headers') {
+          if (!_requireRole(
+              principal, QudsPanelRole.operator, req.response, ip, path)) {
+            await req.response.close();
+            return true;
+          }
+          final action = '${body['action'] ?? 'set'}'.toLowerCase();
+          final key = '${body['name'] ?? ''}'.trim();
+          final value = '${body['value'] ?? ''}';
+          final updated = switch (action) {
+            'unset' || 'remove' => _hostCatalog.removeCustomHeader(siteName, key),
+            'strip' => _hostCatalog.addStripHeader(siteName, key),
+            _ => _hostCatalog.setHeader(siteName, key, value),
+          };
+          await _sendJson(
+              req.response, 200, {'ok': true, 'site': updated.toJson()});
+          return true;
+        }
+
+        if (method == 'POST' && sub == 'ip') {
+          if (!_requireRole(
+              principal, QudsPanelRole.operator, req.response, ip, path)) {
+            await req.response.close();
+            return true;
+          }
+          final allow = '${body['mode'] ?? 'allow'}'.toLowerCase() == 'allow';
+          final remove = body['remove'] == true;
+          final cidr = '${body['cidr'] ?? body['ip'] ?? ''}';
+          final updated = remove
+              ? _hostCatalog.removeIpRule(siteName, cidrOrIp: cidr, allow: allow)
+              : _hostCatalog.addIpRule(siteName, cidrOrIp: cidr, allow: allow);
+          await _sendJson(
+              req.response, 200, {'ok': true, 'site': updated.toJson()});
+          return true;
+        }
+      }
+      return false;
+    } on Object catch (e) {
+      await _sendJson(req.response, 400, {'ok': false, 'error': '$e'});
+      return true;
     }
   }
 

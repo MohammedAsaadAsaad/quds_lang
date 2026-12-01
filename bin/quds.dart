@@ -5387,6 +5387,10 @@ Future<void> _webCommand(List<String> args) async {
     sink.writeln('  quds web framework <install|list|remove|run> [args...]');
     sink.writeln('  quds web startup [dir] [--force] [--status] [--reset]');
     sink.writeln('  quds web craft [command] [args]');
+    sink.writeln('  quds web site <add|list|info|start|stop|restart|recycle|remove|bind|unbind|vdir|rewrite|header|ip>');
+    sink.writeln('  quds web pool <add|list|info|recycle|remove>');
+    sink.writeln('  quds web gateway <start|status|reload|stop>');
+    sink.writeln('  quds web service <generate|export-iis>');
   }
 
   if (args.isEmpty || args.first == '-h' || args.first == '--help') {
@@ -5394,6 +5398,29 @@ Future<void> _webCommand(List<String> args) async {
     return;
   }
   final sub = args.first;
+  if (sub == 'site' ||
+      sub == 'sites' ||
+      sub == 'pool' ||
+      sub == 'pools' ||
+      sub == 'gateway' ||
+      sub == 'gw' ||
+      sub == 'service' ||
+      sub == 'svc') {
+    var cliScript = Platform.script.toFilePath();
+    if (cliScript.endsWith('${Platform.pathSeparator}qweb.dart')) {
+      final sibling =
+          '${File(cliScript).parent.path}${Platform.pathSeparator}quds.dart';
+      if (File(sibling).existsSync()) {
+        cliScript = sibling;
+      }
+    }
+    exitCode = await runQudsWebIisCli(
+      sub,
+      args.skip(1).toList(),
+      qudsCliEntrypoint: cliScript,
+    );
+    return;
+  }
   if (sub == 'new' || sub == 'create') {
     await _webNewProject(
       args.skip(1).toList(),

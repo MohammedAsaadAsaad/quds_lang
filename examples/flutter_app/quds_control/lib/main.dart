@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:quds/web_server.dart';
 
 import 'models/panel_node.dart';
+import 'pages/apphost_tab.dart';
 import 'pages/server_detail_page.dart';
 import 'services/local_panel_controller.dart';
 import 'services/node_vault.dart';
@@ -842,6 +843,7 @@ class _QudsControlHomeState extends State<QudsControlHome> {
       (Icons.space_dashboard_rounded, t('الرئيسية', 'Home')),
       (Icons.dns_rounded, t('السيرفرات', 'Servers')),
       (Icons.shield_rounded, t('الأمان', 'Security')),
+      (Icons.hub_rounded, t('الاستضافة', 'AppHost')),
     ];
 
     return Scaffold(
@@ -876,6 +878,12 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                                   _buildHomeTab(),
                                   _buildServersTab(),
                                   _buildSecurityTab(),
+                                  QudsAppHostTab(
+                                    node: _selectedNode!,
+                                    apiClient: widget.apiClient,
+                                    isArabic: widget.isArabic,
+                                    allowedRoots: _allowedRoots,
+                                  ),
                                 ],
                               ),
                             ),

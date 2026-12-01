@@ -1,0 +1,80 @@
+# أفق القدس 3D — واجهة الإصدار الأصلي v1.0.0 (مبنية بالكامل عبر quds:ui)
+use quds:ui as ui
+
+themeConfig() -> Map:
+  return map:
+    "version": "1.0.0"
+    "editionAr": "الإصدار الأصلي v1.0"
+    "editionEn": "Baseline v1.0"
+    "primary": 0xFF0D9488
+    "accent": 0xFF38BDF8
+    "maxStages": 2
+
+buildTopHud(score: int, hp: double, stage: int, stageName: String, progress: double, lang: String) -> Map:
+  var editionText = "الإصدار الأصلي v1.0"
+  var stageLabel = "مرحلة {stage}/2 · {stageName}"
+  var scoreLabel = "النقاط: {score}"
+  var hpLabel = "الدرع {hp.toInt()}%"
+  if lang == "en":
+    editionText = "Baseline v1.0"
+    stageLabel = "Stage {stage}/2 · {stageName}"
+    scoreLabel = "Score: {score}"
+    hpLabel = "Shield {hp.toInt()}%"
+
+  return ui.column(
+    gap: 6,
+    crossAlign: "stretch",
+    children: [
+      ui.row(
+        gap: 6,
+        wrap: true,
+        children: [
+          ui.badge(label: editionText, tone: "accent"),
+          ui.badge(label: stageLabel, tone: "info"),
+          ui.badge(label: scoreLabel, tone: "success"),
+        ],
+      ),
+      ui.progress(value: hp / 100.0, label: hpLabel, tone: "success"),
+    ],
+  )
+
+buildBottomControls(over: bool, lang: String) -> Map:
+  var leftText = "◀ يسار"
+  var rightText = "يمين ▶"
+  var otaText = "🚀 تحديث CodePush"
+  if lang == "en":
+    leftText = "◀ Left"
+    rightText = "Right ▶"
+    otaText = "🚀 CodePush OTA"
+
+  return ui.row(
+    gap: 8,
+    align: "center",
+    wrap: true,
+    children: [
+      ui.button(label: leftText, onTap: "left", outlined: true),
+      ui.button(label: otaText, onTap: "open_codepush", primary: true, tone: "accent"),
+      ui.button(label: rightText, onTap: "right", outlined: true),
+    ],
+  )
+
+buildGameOverCard(score: int, stageName: String, lang: String) -> Map:
+  var titleText = "انتهت المهمة — الإصدار v1.0"
+  var subText = "المرحلة: {stageName} · النقاط النهائية: {score}"
+  var retryText = "إعادة الطيران"
+  var otaText = "🚀 ترقية اللعبة عبر CodePush"
+  if lang == "en":
+    titleText = "Mission Ended — Baseline v1.0"
+    subText = "Stage: {stageName} · Final Score: {score}"
+    retryText = "Fly Again"
+    otaText = "🚀 Upgrade via CodePush"
+
+  return ui.card(
+    title: titleText,
+    subtitle: subText,
+    tone: "danger",
+    actions: [
+      ui.button(label: retryText, onTap: "restart", primary: true),
+      ui.button(label: otaText, onTap: "open_codepush", tone: "accent"),
+    ],
+  )

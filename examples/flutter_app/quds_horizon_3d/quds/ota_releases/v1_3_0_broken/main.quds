@@ -1,0 +1,6 @@
+# تحديث CodePush معطوب متعمّد لاختبار الحظر المحلي (Blacklist) والتراجع التلقائي (Auto-Rollback)!
+use "hud.quds" as hud
+
+# خطأ وقت التشغيل متعمد (قسمة على صفر) — يلتقطه QudsCodePushClient ويتراجع فوراً للـ Slot السليم!
+crashNow = 1 ~/ 0
+crashNow

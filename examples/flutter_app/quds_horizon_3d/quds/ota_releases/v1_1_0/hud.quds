@@ -1,0 +1,108 @@
+# أفق القدس 3D — تحديث CodePush v1.1.0: واجهة العاصفة الشمسية الذهبية (quds:ui)
+# يُضيف منتقي المراحل (1..4) + شارة الكومبو + شريط النيترو + زر التيربو ⚡!
+use quds:ui as ui
+
+themeConfig() -> Map:
+  return map:
+    "version": "1.1.0"
+    "editionAr": "العاصفة الشمسية v1.1 ⚡"
+    "editionEn": "Solar Storm v1.1 ⚡"
+    "primary": 0xFFD97706
+    "accent": 0xFFDC2626
+    "maxStages": 4
+
+buildTopHud(score: int, hp: double, nitro: double, combo: int, stage: int, stageName: String, lang: String) -> Map:
+  var editionText = "العاصفة الشمسية v1.1 ⚡"
+  var stageLabel = "مرحلة {stage}/4 · {stageName}"
+  var scoreLabel = "النقاط: {score}"
+  var comboLabel = "كومبو ×{combo}"
+  var hpLabel = "الدرع {hp.toInt()}%"
+  var nitroLabel = "النيترو ⚡ {nitro.toInt()}%"
+  var l1 = "1 فجر"
+  var l2 = "2 سحاب"
+  var l3 = "3 بركان 🔥"
+  var l4 = "4 قلعة ⭐"
+  if lang == "en":
+    editionText = "Solar Storm v1.1 ⚡"
+    stageLabel = "Stage {stage}/4 · {stageName}"
+    scoreLabel = "Score: {score}"
+    comboLabel = "COMBO ×{combo}"
+    hpLabel = "Shield {hp.toInt()}%"
+    nitroLabel = "Nitro ⚡ {nitro.toInt()}%"
+    l1 = "1 Dawn"
+    l2 = "2 Cloud"
+    l3 = "3 Lava 🔥"
+    l4 = "4 Citadel ⭐"
+
+  return ui.column(
+    gap: 5,
+    crossAlign: "stretch",
+    children: [
+      ui.row(
+        gap: 6,
+        wrap: true,
+        children: [
+          ui.badge(label: editionText, tone: "warning"),
+          ui.badge(label: stageLabel, tone: "danger"),
+          ui.badge(label: scoreLabel, tone: "success"),
+          ui.badge(label: comboLabel, tone: "accent"),
+        ],
+      ),
+      ui.row(
+        gap: 5,
+        wrap: true,
+        children: [
+          ui.chip(label: l1, selected: stage == 1, onTap: "level:1"),
+          ui.chip(label: l2, selected: stage == 2, onTap: "level:2"),
+          ui.chip(label: l3, selected: stage == 3, onTap: "level:3", tone: "danger"),
+          ui.chip(label: l4, selected: stage == 4, onTap: "level:4", tone: "warning"),
+        ],
+      ),
+      ui.progress(value: hp / 100.0, label: hpLabel, tone: "success"),
+      ui.progress(value: nitro / 100.0, label: nitroLabel, tone: "warning"),
+    ],
+  )
+
+buildBottomControls(over: bool, nitro: double, lang: String) -> Map:
+  var leftText = "◀ يسار"
+  var rightText = "يمين ▶"
+  var turboText = "⚡ تيربو"
+  var otaText = "🚀 CodePush"
+  if lang == "en":
+    leftText = "◀ Left"
+    rightText = "Right ▶"
+    turboText = "⚡ TURBO"
+    otaText = "🚀 CodePush"
+
+  return ui.row(
+    gap: 6,
+    align: "center",
+    wrap: true,
+    children: [
+      ui.button(label: leftText, onTap: "left", outlined: true),
+      ui.button(label: turboText, onTap: "turbo", primary: true, tone: "warning", disabled: nitro < 25.0 or over),
+      ui.button(label: otaText, onTap: "open_codepush", tone: "accent"),
+      ui.button(label: rightText, onTap: "right", outlined: true),
+    ],
+  )
+
+buildGameOverCard(score: int, stageName: String, combo: int, lang: String) -> Map:
+  var titleText = "انتهت العاصفة الشمسية — v1.1 ⚡"
+  var subText = "المرحلة: {stageName} · النقاط: {score} · أقصى كومبو: ×{combo}"
+  var retryText = "إعادة الطيران"
+  var otaText = "🚀 جرّب التوسعة v1.2 السيبرانية"
+  if lang == "en":
+    titleText = "Solar Storm Ended — v1.1 ⚡"
+    subText = "Stage: {stageName} · Score: {score} · Combo: ×{combo}"
+    retryText = "Fly Again"
+    otaText = "🚀 Push v1.2 Cyber Overdrive"
+
+  return ui.card(
+    title: titleText,
+    subtitle: subText,
+    tone: "warning",
+    actions: [
+      ui.button(label: retryText, onTap: "restart", primary: true, tone: "warning"),
+      ui.button(label: otaText, onTap: "open_codepush", tone: "accent"),
+    ],
+  )

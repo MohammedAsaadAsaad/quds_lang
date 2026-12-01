@@ -1,0 +1,11 @@
+# واجهة احتياطية لإصدار اختبار التراجع التلقائي v1.3.0-broken
+use quds:ui as ui
+
+themeConfig() -> Map:
+  return map:
+    "version": "1.3.0-broken"
+    "editionAr": "إصدار معطوب v1.3"
+    "editionEn": "Broken v1.3"
+    "primary": 0xFFDC2626
+    "accent": 0xFFEF4444
+    "maxStages": 5

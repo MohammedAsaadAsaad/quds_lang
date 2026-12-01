@@ -1,0 +1,115 @@
+# أفق القدس 3D — تحديث CodePush v1.2.0: واجهة النيون السيبراني (Cyberpunk quds:ui)
+# يُضيف منتقي المراحل (1..5) + عدّاد التدمير 💥 + زر مدفع البلازما 🔥 + التيربو ⚡!
+use quds:ui as ui
+
+themeConfig() -> Map:
+  return map:
+    "version": "1.2.0"
+    "editionAr": "النيون السيبراني v1.2 🔥"
+    "editionEn": "Cyber Overdrive v1.2 🔥"
+    "primary": 0xFF9333EA
+    "accent": 0xFFEC4899
+    "maxStages": 5
+
+buildTopHud(score: int, hp: double, nitro: double, combo: int, kills: int, stage: int, stageName: String, lang: String) -> Map:
+  var editionText = "النيون السيبراني v1.2 🔥"
+  var stageLabel = "مرحلة {stage}/5 · {stageName}"
+  var scoreLabel = "النقاط: {score}"
+  var killsLabel = "تدمير 💥 {kills}"
+  var comboLabel = "×{combo}"
+  var hpLabel = "الدرع {hp.toInt()}%"
+  var nitroLabel = "النيترو ⚡ {nitro.toInt()}%"
+  var l1 = "1 فجر"
+  var l2 = "2 سحاب"
+  var l3 = "3 بركان"
+  var l4 = "4 قلعة"
+  var l5 = "5 سيبراني 💜"
+  if lang == "en":
+    editionText = "Cyber Overdrive v1.2 🔥"
+    stageLabel = "Stage {stage}/5 · {stageName}"
+    scoreLabel = "Score: {score}"
+    killsLabel = "Kills 💥 {kills}"
+    comboLabel = "×{combo}"
+    hpLabel = "Shield {hp.toInt()}%"
+    nitroLabel = "Nitro ⚡ {nitro.toInt()}%"
+    l1 = "1 Dawn"
+    l2 = "2 Cloud"
+    l3 = "3 Lava"
+    l4 = "4 Citadel"
+    l5 = "5 Cyber 💜"
+
+  return ui.column(
+    gap: 5,
+    crossAlign: "stretch",
+    children: [
+      ui.row(
+        gap: 5,
+        wrap: true,
+        children: [
+          ui.badge(label: editionText, tone: "accent"),
+          ui.badge(label: stageLabel, tone: "info"),
+          ui.badge(label: scoreLabel, tone: "success"),
+          ui.badge(label: killsLabel, tone: "danger"),
+          ui.badge(label: comboLabel, tone: "warning"),
+        ],
+      ),
+      ui.row(
+        gap: 4,
+        wrap: true,
+        children: [
+          ui.chip(label: l1, selected: stage == 1, onTap: "level:1"),
+          ui.chip(label: l2, selected: stage == 2, onTap: "level:2"),
+          ui.chip(label: l3, selected: stage == 3, onTap: "level:3"),
+          ui.chip(label: l4, selected: stage == 4, onTap: "level:4"),
+          ui.chip(label: l5, selected: stage == 5, onTap: "level:5", tone: "accent"),
+        ],
+      ),
+      ui.progress(value: hp / 100.0, label: hpLabel, tone: "info"),
+      ui.progress(value: nitro / 100.0, label: nitroLabel, tone: "accent"),
+    ],
+  )
+
+buildBottomControls(over: bool, nitro: double, lang: String) -> Map:
+  var leftText = "◀"
+  var rightText = "▶"
+  var laserText = "🔥 ليزر 3D"
+  var turboText = "⚡ تيربو"
+  var otaText = "🚀 OTA"
+  if lang == "en":
+    laserText = "🔥 LASER"
+    turboText = "⚡ TURBO"
+    otaText = "🚀 OTA"
+
+  return ui.row(
+    gap: 6,
+    align: "center",
+    wrap: true,
+    children: [
+      ui.button(label: leftText, onTap: "left", outlined: true),
+      ui.button(label: laserText, onTap: "laser", primary: true, tone: "danger", disabled: over),
+      ui.button(label: turboText, onTap: "turbo", primary: true, tone: "warning", disabled: nitro < 22.0 or over),
+      ui.button(label: otaText, onTap: "open_codepush", tone: "accent"),
+      ui.button(label: rightText, onTap: "right", outlined: true),
+    ],
+  )
+
+buildGameOverCard(score: int, stageName: String, kills: int, lang: String) -> Map:
+  var titleText = "انتهى السباق السيبراني — v1.2 🔥"
+  var subText = "المرحلة: {stageName} · النقاط: {score} · الأهداف المدمرة: {kills}"
+  var retryText = "إعادة المعركة"
+  var otaText = "🚀 لوحة CodePush"
+  if lang == "en":
+    titleText = "Cyber Run Ended — v1.2 🔥"
+    subText = "Stage: {stageName} · Score: {score} · Kills: {kills}"
+    retryText = "Fight Again"
+    otaText = "🚀 CodePush Console"
+
+  return ui.card(
+    title: titleText,
+    subtitle: subText,
+    tone: "accent",
+    actions: [
+      ui.button(label: retryText, onTap: "restart", primary: true, tone: "accent"),
+      ui.button(label: otaText, onTap: "open_codepush", tone: "info"),
+    ],
+  )

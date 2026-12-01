@@ -1,0 +1,42 @@
+name: quds_horizon_3d
+description: Professional 3D Textured Starfighter Game written in interpreted Quds (.quds) with live signed .qbc CodePush OTA updates adding 3D levels and transforming the quds:ui interface.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  quds:
+    path: ../../..
+  quds_codepush_flutter:
+    path: ../../../packages/quds_codepush_flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/textures/hero_icon.jpg
+    - assets/textures/road_dawn.jpg
+    - assets/textures/hull_jet.jpg
+    - assets/textures/magma_lava.jpg
+    - assets/textures/cyber_grid.jpg
+    - quds/baseline/main.quds
+    - quds/baseline/hud.quds
+    - quds/ota_releases/v1_1_0/main.quds
+    - quds/ota_releases/v1_1_0/hud.quds
+    - quds/ota_releases/v1_2_0/main.quds
+    - quds/ota_releases/v1_2_0/hud.quds
+    - quds/ota_releases/v1_3_0_broken/main.quds
+    - quds/ota_releases/v1_3_0_broken/hud.quds
+  fonts:
+    - family: Cairo
+      fonts:
+        - asset: assets/fonts/Cairo.ttf

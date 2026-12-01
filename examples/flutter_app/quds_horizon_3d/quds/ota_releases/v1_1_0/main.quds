@@ -1,0 +1,230 @@
+# أفق القدس 3D — تحديث CodePush v1.1.0 (العاصفة الشمسية: +المرحلة 3 بركان الحمم + المرحلة 4 قلعة النجوم + تيربو + كومبو!)
+use quds:engine3d as e3d
+use quds:physics as phys
+use dart:math as math
+use host:horizon as host
+use "hud.quds" as hud
+
+clk = e3d.animate(fps: 60)
+ptr = e3d.pointer()
+cmd = host.pollCommand()
+lang = host.lang()
+texRoad = host.tex("road")
+texHull = host.tex("hull")
+texMagma = host.tex("magma")
+
+st = e3d.store(
+  dist: 640.0, score: 0, hp: 100.0, nitro: 100.0, boost: 0.0,
+  combo: 1, over: false, stage: 3, btnOffset: 0.0,
+  obsZ: [24.0, 44.0, 64.0, 84.0, 102.0],
+  obsX: [-3.2, 0.0, 3.2, -1.6, 1.6],
+  ringZ: [30.0, 60.0, 90.0],
+  ringX: [0.0, -3.2, 3.2],
+  hitFlash: 0.0
+)
+
+steer = e3d.moveControl("jet", ptr, active: not st.over, scaleX: 5.2, clampX: 4.2, smooth: 13.0)
+
+if cmd == "restart":
+  st.reset()
+  steer.reset()
+else if cmd == "turbo":
+  if not st.over and st.nitro >= 25.0:
+    st.boost = 2.0
+    st.nitro = st.nitro - 25.0
+    host.haptic("medium")
+else if cmd == "left":
+  st.btnOffset = phys.clamp(st.btnOffset - 1.45, -4.2, 4.2)
+else if cmd == "right":
+  st.btnOffset = phys.clamp(st.btnOffset + 1.45, -4.2, 4.2)
+else if cmd == "level:1":
+  st.dist = 0.0
+  st.over = false
+  st.hp = 100.0
+else if cmd == "level:2":
+  st.dist = 320.0
+  st.over = false
+  st.hp = 100.0
+else if cmd == "level:3":
+  st.dist = 640.0
+  st.over = false
+  st.hp = 100.0
+else if cmd == "level:4":
+  st.dist = 960.0
+  st.over = false
+  st.hp = 100.0
+
+if ptr.down:
+  st.btnOffset = st.btnOffset * 0.82
+
+jetX = phys.clamp(steer.x + st.btnOffset, -4.2, 4.2)
+
+st.stage = phys.clamp((st.dist / 320.0).floor() + 1.0, 1.0, 4.0).toInt()
+
+baseSpeed = 23.0 + st.stage * 4.5
+var speed = baseSpeed
+if st.boost > 0.0:
+  speed = baseSpeed * 1.65
+  st.boost = math.max(0.0, st.boost - clk.dt)
+
+if st.hitFlash > 0.0:
+  st.hitFlash = math.max(0.0, st.hitFlash - clk.dt * 2.5)
+
+if not st.over:
+  st.dist = st.dist + speed * clk.dt
+  st.score = st.score + (speed * clk.dt * st.combo).toInt()
+  st.nitro = phys.clamp(st.nitro + clk.dt * 9.0, 0.0, 100.0)
+
+  for i in 0..4:
+    var oz = st.obsZ[i] - speed * 0.88 * clk.dt
+    var ox = st.obsX[i]
+    if st.stage >= 4:
+      ox = phys.clamp(ox + math.sin(clk.time * 2.4 + i) * 2.4 * clk.dt, -3.8, 3.8)
+    if oz < 2.2 and oz > -1.8 and (ox - jetX).abs() < 1.6:
+      if st.boost > 0.0:
+        st.score = st.score + 180 * st.combo
+        st.combo = math.min(5, st.combo + 1)
+        host.haptic("light")
+        oz = 98.0 + i * 7.0
+      else:
+        st.hp = math.max(0.0, st.hp - 24.0)
+        st.combo = 1
+        st.hitFlash = 1.0
+        host.haptic("heavy")
+        oz = 98.0 + i * 7.0
+        if st.hp <= 0.0:
+          st.over = true
+    if oz < -8.0:
+      oz = 96.0 + ((clk.frame + i * 19) % 18)
+      ox = (((clk.frame + i * 7) % 3) - 1) * 3.1
+    st.obsZ[i] = oz
+    st.obsX[i] = ox
+
+  for j in 0..2:
+    var rz = st.ringZ[j] - speed * clk.dt
+    var rx = st.ringX[j]
+    if rz < 2.0 and rz > -1.8 and (rx - jetX).abs() < 2.1:
+      st.combo = math.min(5, st.combo + 1)
+      st.score = st.score + 250 * st.combo
+      st.nitro = phys.clamp(st.nitro + 25.0, 0.0, 100.0)
+      st.hp = math.min(100.0, st.hp + 10.0)
+      host.haptic("light")
+      rz = 98.0 + j * 14.0
+      rx = (((clk.frame + j * 5) % 3) - 1) * 3.1
+    if rz < -8.0:
+      rz = 98.0 + j * 12.0
+      rx = (((clk.frame + j * 11) % 3) - 1) * 3.1
+    st.ringZ[j] = rz
+    st.ringX[j] = rx
+
+var presetName = "space"
+if st.stage == 2:
+  presetName = "sky"
+else if st.stage == 3:
+  presetName = "sunset"
+else if st.stage == 4:
+  presetName = "canyon"
+
+s = e3d.scene("أفق القدس 3D — العاصفة الشمسية", preset: presetName)
+var camFov = 64.0
+if st.boost > 0.0:
+  camFov = 72.0
+s.camera(pos: [jetX * 0.58, 4.4, -9.2], target: [jetX * 0.35, 1.0, 24.0], fov: camFov)
+
+scroll = st.dist % 10.0
+var roadTex = texRoad
+var roadGrid = "#14B8A6"
+var canyonTex = texRoad
+if st.stage >= 3:
+  roadTex = texMagma
+  roadGrid = "#F59E0B"
+  canyonTex = texMagma
+
+s.plane("road", pos: [0.0, 0.0, 42.0], size: [14.0, 118.0], texture: roadTex, uvScale: 4.5, color: "#1C1917", gridColor: roadGrid, gridStep: 4.5, material: "asphalt", roughness: 0.65)
+s.plane("canyonL", pos: [-26.0, -0.15, 42.0], size: [38.0, 118.0], texture: canyonTex, uvScale: 6.0, color: "#291008", gridColor: "#EA580C", gridStep: 8.0, material: "stone", roughness: 0.85)
+s.plane("canyonR", pos: [26.0, -0.15, 42.0], size: [38.0, 118.0], texture: canyonTex, uvScale: 6.0, color: "#291008", gridColor: "#EA580C", gridStep: 8.0, material: "stone", roughness: 0.85)
+
+var pCol = "#0D9488"
+if st.stage == 3:
+  pCol = "#EA580C"
+else if st.stage == 4:
+  pCol = "#F59E0B"
+
+for k in 0..6:
+  pz = k * 14.0 - scroll + 4.0
+  if pz > -4.0:
+    th = 5.0 + ((k * 3) % 5) * 1.5
+    s.box("pl_{k}", pos: [-8.6, th * 0.5, pz], size: [1.6, th, 1.6], color: pCol, material: "neon", roughness: 0.3)
+    s.box("pr_{k}", pos: [8.6, th * 0.5, pz], size: [1.6, th, 1.6], color: pCol, material: "neon", roughness: 0.3)
+    if st.stage == 4 and (k % 2 == 0):
+      s.box("arch_{k}", pos: [0.0, th + 0.4, pz], size: [18.5, 0.65, 1.0], color: "#FBBF24", material: "neon", roughness: 0.2)
+
+var obsCol = "#EF4444"
+if st.stage >= 3:
+  obsCol = "#DC2626"
+
+for i in 0..4:
+  oz = st.obsZ[i]
+  ox = st.obsX[i]
+  if oz > -4.0 and oz < 96.0:
+    s.box("obs_{i}", pos: [ox, 1.2, oz], size: [2.1, 2.4, 1.8], texture: texMagma, color: obsCol, material: "metal", roughness: 0.3)
+    s.box("obsTop_{i}", pos: [ox, 2.55, oz], size: [1.7, 0.32, 1.4], color: "#FBBF24", material: "neon", roughness: 0.15)
+
+for j in 0..2:
+  rz = st.ringZ[j]
+  rx = st.ringX[j]
+  if rz > -4.0 and rz < 96.0:
+    s.sphere("gem_{j}", pos: [rx, 1.45 + math.sin(clk.time * 5.0 + j) * 0.28, rz], radius: 0.78, color: "#FBBF24", material: "glass", roughness: 0.08)
+
+# المقاتلة الشمسية الذهبية المطوّرة في v1.1.0!
+px = jetX
+py = 1.08 + math.sin(clk.time * 6.0) * 0.13
+var hullCol = "#D97706"
+if st.boost > 0.0:
+  hullCol = "#FBBF24"
+if st.hitFlash > 0.2:
+  hullCol = "#FF3333"
+
+s.box("fuselage", pos: [px, py, 0.0], size: [1.3, 0.5, 3.25], texture: texHull, color: hullCol, material: "metal", roughness: 0.2)
+s.box("wingL", pos: [px - 1.35, py - 0.05, -0.35], size: [1.7, 0.15, 1.45], texture: texHull, color: "#F59E0B", material: "metal", roughness: 0.22)
+s.box("wingR", pos: [px + 1.35, py - 0.05, -0.35], size: [1.7, 0.15, 1.45], texture: texHull, color: "#F59E0B", material: "metal", roughness: 0.22)
+s.sphere("canopy", pos: [px, py + 0.34, 0.38], radius: 0.46, color: "#FDE68A", material: "glass", roughness: 0.06)
+
+var flameR = 0.25
+var flameCol = "#F97316"
+if st.boost > 0.0:
+  flameR = 0.46
+  flameCol = "#FEF08A"
+s.sphere("engL", pos: [px - 0.45, py - 0.04, -1.8], radius: flameR, color: flameCol, material: "neon")
+s.sphere("engR", pos: [px + 0.45, py - 0.04, -1.8], radius: flameR, color: flameCol, material: "neon")
+
+if st.hitFlash > 0.2:
+  s.shake(amount: st.hitFlash * 0.5)
+else if st.boost > 0.0:
+  s.shake(amount: 0.12)
+
+s.render()
+
+var stageName = "وادي الفجر"
+if lang == "en":
+  stageName = "Dawn Canyon"
+if st.stage == 2:
+  stageName = "جسر السحاب"
+  if lang == "en":
+    stageName = "Cloud Bridge"
+else if st.stage == 3:
+  stageName = "بركان المدار"
+  if lang == "en":
+    stageName = "Lava Core"
+else if st.stage == 4:
+  stageName = "قلعة النجوم"
+  if lang == "en":
+    stageName = "Star Citadel"
+
+topUi = hud.buildTopHud(st.score, st.hp, st.nitro, st.combo, st.stage, stageName, lang)
+bottomUi = hud.buildBottomControls(st.over, st.nitro, lang)
+var overUi = null
+if st.over:
+  overUi = hud.buildGameOverCard(st.score, stageName, st.combo, lang)
+
+host.publishUi(topUi, bottomUi, overUi, hud.themeConfig())

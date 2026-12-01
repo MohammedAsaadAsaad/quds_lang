@@ -98,6 +98,8 @@ class QudsEvaluator {
   final Map<String, Object?> interactiveInputs;
 
   int _steps = 0;
+  int _nextCheckStep = 0;
+  int _lastYieldUs = 0;
   int _callDepth = 0;
   bool _stopped = false;
   Stopwatch? _stopwatch;
@@ -106,6 +108,20 @@ class QudsEvaluator {
       (out) => onOutput(out, _activeNativeSpan);
   late final void Function(String line) _emitPrintBound =
       (line) => onPrint(line, _activeNativeSpan);
+  late final Future<Object?> Function(
+    Object? callee,
+    List<Object?> positional,
+    Map<String, Object?> named,
+    SourceSpan span,
+  ) _invokeCallableBound = invokeCallable;
+  late final QudsCallContext _pureCallContext = QudsCallContext(
+    span: const SourceSpan(1, 1, 1),
+    functionName: '',
+    emitOutput: _emitOutputBound,
+    emitPrint: _emitPrintBound,
+    invokeCallable: _invokeCallableBound,
+    interactiveInputs: interactiveInputs,
+  );
   final List<QudsStackFrame> _callStack = [];
   final List<Object?> _thrownStack = [];
   final Map<String, Map<String, QudsUserFunction>> _extensions = {};
@@ -181,6 +197,8 @@ class QudsEvaluator {
     final targetEnv = env ?? globalEnv;
     if (resetBudget) {
       _steps = 0;
+      _nextCheckStep = yieldEveryNSteps > 0 ? yieldEveryNSteps : 4096;
+      _lastYieldUs = 0;
       _stopped = false;
       _stopwatch = Stopwatch()..start();
     }
@@ -216,6 +234,8 @@ class QudsEvaluator {
   }) async {
     if (resetBudget) {
       _steps = 0;
+      _nextCheckStep = yieldEveryNSteps > 0 ? yieldEveryNSteps : 4096;
+      _lastYieldUs = 0;
       _stopped = false;
       _stopwatch = Stopwatch()..start();
     }
@@ -6937,14 +6957,16 @@ class QudsEvaluator {
     }
     final prevSpan = _activeNativeSpan;
     _activeNativeSpan = span;
-    final ctx = QudsCallContext(
-      span: span,
-      functionName: callee.name,
-      emitOutput: _emitOutputBound,
-      emitPrint: _emitPrintBound,
-      invokeCallable: invokeCallable,
-      interactiveInputs: interactiveInputs,
-    );
+    final ctx = callee.usesContext
+        ? QudsCallContext(
+            span: span,
+            functionName: callee.name,
+            emitOutput: _emitOutputBound,
+            emitPrint: _emitPrintBound,
+            invokeCallable: _invokeCallableBound,
+            interactiveInputs: interactiveInputs,
+          )
+        : _pureCallContext;
     _callDepth++;
     try {
       return callee.callback(positional, named, ctx);
@@ -7197,6 +7219,8 @@ class QudsEvaluator {
   void vmBeginRun({bool resetBudget = true}) {
     if (resetBudget) {
       _steps = 0;
+      _nextCheckStep = yieldEveryNSteps > 0 ? yieldEveryNSteps : 4096;
+      _lastYieldUs = 0;
       _stopped = false;
       _stopwatch = Stopwatch()..start();
     }
@@ -7213,7 +7237,9 @@ class QudsEvaluator {
   Future<void>? vmTick(SourceSpan span) => _tick(span);
 
   /// Batched back-edge step accounting for [QudsFnBytecodeVm], preserving
-  /// stop, maxSteps, timeout, and cooperative yield guarantees.
+  /// stop, maxSteps, timeout, and cooperative yield guarantees (yielding
+  /// cooperatively at most once per 4 ms so UI stays silky-smooth at 60-120 fps
+  /// without paying OS timer sleep latency on sub-millisecond loops).
   bool vmAddStepsNeedsYield(int delta, SourceSpan span) {
     if (_stopped) {
       throw QudsPolicyViolationException(
@@ -7223,9 +7249,9 @@ class QudsEvaluator {
         stackFrames: stackFrames,
       );
     }
-    final prevBucket = yieldEveryNSteps > 0 ? (_steps ~/ yieldEveryNSteps) : 0;
-    _steps += delta;
-    if (maxSteps != null && _steps > maxSteps!) {
+    final nextSteps = _steps + delta;
+    _steps = nextSteps;
+    if (maxSteps != null && nextSteps > maxSteps!) {
       throw QudsPolicyViolationException(
         QudsPolicyViolationKind.stepLimit,
         'Execution exceeded maximum step limit ($maxSteps steps).',
@@ -7233,17 +7259,26 @@ class QudsEvaluator {
         stackFrames: stackFrames,
       );
     }
-    if (timeout != null &&
-        _stopwatch != null &&
-        _stopwatch!.elapsed > timeout!) {
-      throw QudsPolicyViolationException(
-        QudsPolicyViolationKind.timeout,
-        'Execution timed out after ${timeout!.inMilliseconds}ms.',
-        span,
-        stackFrames: stackFrames,
-      );
+    if (nextSteps < _nextCheckStep) return false;
+    final stride = yieldEveryNSteps > 0 ? yieldEveryNSteps : 4096;
+    _nextCheckStep = nextSteps + stride;
+    final sw = _stopwatch;
+    if (sw != null) {
+      final elapsedUs = sw.elapsedMicroseconds;
+      if (timeout != null && elapsedUs > timeout!.inMicroseconds) {
+        throw QudsPolicyViolationException(
+          QudsPolicyViolationKind.timeout,
+          'Execution timed out after ${timeout!.inMilliseconds}ms.',
+          span,
+          stackFrames: stackFrames,
+        );
+      }
+      if (yieldEveryNSteps > 0 && elapsedUs - _lastYieldUs >= 4000) {
+        _lastYieldUs = elapsedUs;
+        return true;
+      }
     }
-    return yieldEveryNSteps > 0 && (_steps ~/ yieldEveryNSteps) > prevBucket;
+    return false;
   }
 
   /// Synchronously assigns `container[idx] = val` with policy checks.

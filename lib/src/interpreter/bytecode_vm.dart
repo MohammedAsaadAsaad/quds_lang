@@ -152,12 +152,16 @@ final class QudsTypedFloatList extends ListBase<Object?> {
   /// Raw backing [Float64List] when still unboxed (`null` if promoted).
   Float64List? get unboxedFloat64Raw => _boxed == null ? _data : null;
 
-  /// Zero-copy [Float64List] view over `[0..length)` when still unboxed.
+  /// Contiguous [Float64List] over `[0..length)` when still unboxed.
+  /// Avoids `Float64List.sublistView` so Dart AOT preserves monomorphic
+  /// `_Float64List` dispatch across `QudsBytecodeVm` register banks.
   Float64List? get unboxedFloat64View {
     if (_boxed != null) return null;
     final buf = _data!;
     if (_length == buf.length) return buf;
-    return Float64List.sublistView(buf, 0, _length);
+    final out = Float64List(_length);
+    out.setRange(0, _length, buf);
+    return out;
   }
 
   /// Adopts the unboxed [Float64List] buffer of a freshly-produced Tier-1
@@ -376,6 +380,7 @@ abstract final class QudsOp {
   static const int fPairwiseStep2D = 111;
   static const int fMatMulSum = 112;
   static const int fListFillLcg = 113;
+  static const int fListAxpy = 114;
 
   static const List<String> names = [
     'HALT',
@@ -492,6 +497,7 @@ abstract final class QudsOp {
     'F_PAIRWISE_STEP_2D',
     'F_MATMUL_SUM',
     'F_LIST_FILL_LCG',
+    'F_LIST_AXPY',
   ];
 }
 
@@ -1833,6 +1839,7 @@ class _RegFnCompiler {
       case QudsOp.fPairwiseStep2D:
       case QudsOp.fMatMulSum:
       case QudsOp.fListFillLcg:
+      case QudsOp.fListAxpy:
       case QudsOp.callFn:
       case QudsOp.callFnI1:
       case QudsOp.callSelfI1Sub:
@@ -3064,9 +3071,148 @@ class _RegFnCompiler {
     if (_tryEmitPairwiseStep2D(stmt, line)) return true;
     if (_tryEmitMatMulSum(stmt, line)) return true;
     if (_tryEmitFloatListFillLcg(stmt, line)) return true;
+    if (_tryEmitFloatListAxpy(stmt, line)) return true;
     if (_tryEmitQuadEscapeLoop(stmt, line)) return true;
     if (_tryEmitPairwiseForceLoop(stmt, line)) return true;
     return false;
+  }
+
+  /// Recognizes 1- or 2-vector BLAS-1 AXPY update loops:
+  /// ```quds
+  /// while i < n:
+  ///   y1[i] = y1[i] + x1[i] * alpha
+  ///   [y2[i] = y2[i] + x2[i] * alpha]
+  ///   i = i + 1
+  /// ```
+  /// Supports `+` or `-`, commutative `alpha * x[i]`, and `<` or `<=` bounds.
+  bool _tryEmitFloatListAxpy(WhileStatement stmt, int line) {
+    final len = stmt.body.length;
+    if (len != 2 && len != 3) return false;
+    final cond = stmt.condition;
+    if (cond is! BinaryExpression ||
+        (cond.operator != '<' && cond.operator != '<=')) {
+      return false;
+    }
+    if (cond.left is! Identifier || cond.right is! Identifier) return false;
+    final iName = (cond.left as Identifier).name;
+    final nName = (cond.right as Identifier).name;
+    if (iName == nName) return false;
+    final iReg = _localIntReg(iName);
+    final nReg = _localIntReg(nName);
+    if (iReg == null || nReg == null) return false;
+    if (!_isIncrementByOne(stmt.body[len - 1], iName)) return false;
+
+    bool isListAtIdx(Expression e, String listName) =>
+        e is IndexExpression &&
+        e.object is Identifier &&
+        (e.object as Identifier).name == listName &&
+        e.index is Identifier &&
+        (e.index as Identifier).name == iName;
+
+    (int yReg, int xReg, int sign, Expression alphaExpr)? matchAxpyStmt(
+        Statement s) {
+      if (s is! IndexAssignment || s.operator != '=') return null;
+      if (s.target.object is! Identifier) return null;
+      if (s.target.index is! Identifier ||
+          (s.target.index as Identifier).name != iName) {
+        return null;
+      }
+      final yName = (s.target.object as Identifier).name;
+      final yReg = _localFloatListReg(yName);
+      if (yReg == null) return null;
+      final rhs = s.value;
+      if (rhs is! BinaryExpression ||
+          (rhs.operator != '+' && rhs.operator != '-')) {
+        return null;
+      }
+      final sign = rhs.operator == '-' ? -1 : 1;
+      Expression? mulExpr;
+      if (isListAtIdx(rhs.left, yName)) {
+        mulExpr = rhs.right;
+      } else if (sign == 1 && isListAtIdx(rhs.right, yName)) {
+        mulExpr = rhs.left;
+      }
+      if (mulExpr is! BinaryExpression || mulExpr.operator != '*') return null;
+
+      int? matchXList(Expression e) {
+        if (e is IndexExpression &&
+            e.object is Identifier &&
+            e.index is Identifier &&
+            (e.index as Identifier).name == iName) {
+          return _localFloatListReg((e.object as Identifier).name);
+        }
+        return null;
+      }
+
+      bool isValidAlpha(Expression e) {
+        if (e is Literal && e.value is num) return true;
+        if (e is Identifier && e.name != iName) {
+          return _localFloatReg(e.name) != null;
+        }
+        return false;
+      }
+
+      final lx = matchXList(mulExpr.left);
+      if (lx != null && isValidAlpha(mulExpr.right)) {
+        return (yReg, lx, sign, mulExpr.right);
+      }
+      final rx = matchXList(mulExpr.right);
+      if (rx != null && isValidAlpha(mulExpr.left)) {
+        return (yReg, rx, sign, mulExpr.left);
+      }
+      return null;
+    }
+
+    final m1 = matchAxpyStmt(stmt.body[0]);
+    if (m1 == null) return false;
+    final alpha1Reg = _coerce(
+      _compileExpr(m1.$4, desired: _RegKind.doubleT),
+      _RegKind.doubleT,
+      line,
+    ).reg;
+
+    if (len == 2) {
+      final descIdx = _addOConst(Int32List.fromList([
+        cond.operator == '<=' ? 1 : 0,
+        nReg,
+        m1.$1,
+        m1.$2,
+        m1.$3,
+        alpha1Reg,
+        0,
+        0,
+        0,
+        0,
+        0,
+      ]));
+      _emit(QudsOp.fListAxpy, iReg, 0, descIdx, line);
+      return true;
+    }
+
+    final m2 = matchAxpyStmt(stmt.body[1]);
+    if (m2 == null) return false;
+    // Prevent cross-aliasing between first write target and second read source.
+    if (m2.$2 == m1.$1 || m2.$1 == m1.$1) return false;
+    final alpha2Reg = _coerce(
+      _compileExpr(m2.$4, desired: _RegKind.doubleT),
+      _RegKind.doubleT,
+      line,
+    ).reg;
+    final descIdx = _addOConst(Int32List.fromList([
+      cond.operator == '<=' ? 1 : 0,
+      nReg,
+      m1.$1,
+      m1.$2,
+      m1.$3,
+      alpha1Reg,
+      1,
+      m2.$1,
+      m2.$2,
+      m2.$3,
+      alpha2Reg,
+    ]));
+    _emit(QudsOp.fListAxpy, iReg, 0, descIdx, line);
+    return true;
   }
 
   /// Recognizes 1- or 2-list modular/LCG float-list fill loops:
@@ -6192,11 +6338,8 @@ class QudsBytecodeVm {
                       file: program.file),
                 );
               }
-              final data = ilData[ilBp + a];
-              for (; m <= end; m += stride) {
-                data[m] = val;
-              }
-              iReg[iBp + b] = m;
+              iReg[iBp + b] =
+                  _execIListStrideSet(ilData[ilBp + a], m, end, stride, val);
             }
           case QudsOp.iListSumRange:
             final desc = oConsts[c]! as Int32List;
@@ -6419,27 +6562,14 @@ class QudsBytecodeVm {
             var px = iReg[iBp + a];
             final endPx = rowInclusive ? w : w - 1;
             if (px <= endPx) {
-              var tot = iReg[totSlot];
-              var rowIters = 0;
+              final startPx = px;
+              final startTot = iReg[totSlot];
+              var tot = startTot;
               final invW = xSpan / w;
               if (strictIter && !strictBail) {
-                for (; px <= endPx; px++) {
-                  final cx = x0 + px * invW;
-                  var zx = 0.0;
-                  var zy = 0.0;
-                  var it = 0;
-                  while (it < maxIter) {
-                    final zx2 = zx * zx;
-                    final zy2 = zy * zy;
-                    if (zx2 + zy2 > bail) break;
-                    final nx = zx2 - zy2 + cx;
-                    zy = 2.0 * zx * zy + cy;
-                    zx = nx;
-                    it++;
-                  }
-                  tot += it;
-                  rowIters += it + 1;
-                }
+                tot = _execQuadEscapeRowStrict(
+                    px, endPx, maxIter, tot, x0, invW, cy, bail);
+                px = endPx + 1;
               } else {
                 for (; px <= endPx; px++) {
                   final cx = x0 + px * invW;
@@ -6458,9 +6588,9 @@ class QudsBytecodeVm {
                     it++;
                   }
                   tot += it;
-                  rowIters += it + 1;
                 }
               }
+              final rowIters = (tot - startTot) + (endPx - startPx + 1);
               iReg[totSlot] = tot;
               iReg[iBp + a] = px;
               steps += rowIters * 5;
@@ -6519,29 +6649,45 @@ class QudsBytecodeVm {
               final vysData = flData[flBp + desc[5]];
               final eps = fReg[fBp + desc[6]];
               final dt = fReg[fBp + desc[7]];
-              for (; i <= end; i++) {
-                final xi = xsData[i];
-                final yi = ysData[i];
-                var ax = 0.0;
-                var ay = 0.0;
-                for (var j = 0; j < i; j++) {
-                  final dx = xsData[j] - xi;
-                  final dy = ysData[j] - yi;
-                  final d2 = dx * dx + dy * dy + eps;
-                  final f = 1.0 / (d2 * math.sqrt(d2));
-                  ax += dx * f;
-                  ay += dy * f;
+              if (i == 0 &&
+                  end >= 0 &&
+                  end < xsData.length &&
+                  end < ysData.length &&
+                  end < vxsData.length &&
+                  end < vysData.length &&
+                  !identical(xsData, vxsData) &&
+                  !identical(ysData, vysData) &&
+                  !identical(xsData, vysData) &&
+                  !identical(ysData, vxsData) &&
+                  !identical(vxsData, vysData)) {
+                _execPairwiseStep2DSimd(
+                    xsData, ysData, vxsData, vysData, end, eps, dt);
+                i = end + 1;
+              } else {
+                for (; i <= end; i++) {
+                  final xi = xsData[i];
+                  final yi = ysData[i];
+                  var ax = 0.0;
+                  var ay = 0.0;
+                  for (var j = 0; j < i; j++) {
+                    final dx = xsData[j] - xi;
+                    final dy = ysData[j] - yi;
+                    final d2 = dx * dx + dy * dy + eps;
+                    final f = 1.0 / (d2 * math.sqrt(d2));
+                    ax += dx * f;
+                    ay += dy * f;
+                  }
+                  for (var j = i + 1; j <= end; j++) {
+                    final dx = xsData[j] - xi;
+                    final dy = ysData[j] - yi;
+                    final d2 = dx * dx + dy * dy + eps;
+                    final f = 1.0 / (d2 * math.sqrt(d2));
+                    ax += dx * f;
+                    ay += dy * f;
+                  }
+                  vxsData[i] += ax * dt;
+                  vysData[i] += ay * dt;
                 }
-                for (var j = i + 1; j <= end; j++) {
-                  final dx = xsData[j] - xi;
-                  final dy = ysData[j] - yi;
-                  final d2 = dx * dx + dy * dy + eps;
-                  final f = 1.0 / (d2 * math.sqrt(d2));
-                  ax += dx * f;
-                  ay += dy * f;
-                }
-                vxsData[i] += ax * dt;
-                vysData[i] += ay * dt;
               }
               iReg[iBp + a] = i;
             }
@@ -6576,17 +6722,26 @@ class QudsBytecodeVm {
               final bData = flData[flBp + desc[2]];
               final chkSlot = fBp + desc[3];
               var checksum = fReg[chkSlot];
-              // Cache-friendly i-p-j order: sequential L1 reads on both A and B!
-              for (; i < nVal; i++) {
-                final row = i * nVal;
-                for (var p = 0; p < nVal; p++) {
-                  final aip = aData[row + p];
-                  final bRow = p * nVal;
-                  var rowPart = 0.0;
-                  for (var j = 0; j < nVal; j++) {
-                    rowPart += aip * bData[bRow + j];
+              final cells = nVal * nVal;
+              if ((nVal & 1) == 0 &&
+                  (bData.offsetInBytes & 15) == 0 &&
+                  aData.length >= cells &&
+                  bData.length >= cells) {
+                checksum += _execMatMulSumSimd(aData, bData, i, nVal);
+                i = nVal;
+              } else {
+                // Cache-friendly i-p-j scalar fallback for odd N or unaligned views.
+                for (; i < nVal; i++) {
+                  final row = i * nVal;
+                  for (var p = 0; p < nVal; p++) {
+                    final aip = aData[row + p];
+                    final bRow = p * nVal;
+                    var rowPart = 0.0;
+                    for (var j = 0; j < nVal; j++) {
+                      rowPart += aip * bData[bRow + j];
+                    }
+                    checksum += rowPart;
                   }
-                  checksum += rowPart;
                 }
               }
               fReg[chkSlot] = checksum;
@@ -6663,6 +6818,39 @@ class QudsBytecodeVm {
                 lst2.length = nextLen2;
               }
               iReg[iBp + a] = k;
+            }
+          case QudsOp.fListAxpy:
+            final desc = oConsts[c]! as Int32List;
+            final inclusive = desc[0] != 0;
+            final end =
+                inclusive ? iReg[iBp + desc[1]] : iReg[iBp + desc[1]] - 1;
+            final i = iReg[iBp + a];
+            if (i <= end) {
+              final count = end - i + 1;
+              final hasSecond = desc[6] != 0;
+              steps += count * (hasSecond ? 10 : 5);
+              if (steps > stepLimit) {
+                throw QudsPolicyViolationException(
+                  QudsPolicyViolationKind.stepLimit,
+                  'Bytecode VM exceeded maximum step limit ($maxSteps).',
+                  SourceSpan(curFn.lines[(ip - 2) >> 1], 1, 1,
+                      file: program.file),
+                );
+              }
+              final y1 = flData[flBp + desc[2]];
+              final x1 = flData[flBp + desc[3]];
+              final a1 =
+                  desc[4] < 0 ? -fReg[fBp + desc[5]] : fReg[fBp + desc[5]];
+              if (!hasSecond) {
+                _execFListAxpy1(y1, x1, i, end, a1);
+              } else {
+                final y2 = flData[flBp + desc[7]];
+                final x2 = flData[flBp + desc[8]];
+                final a2 =
+                    desc[9] < 0 ? -fReg[fBp + desc[10]] : fReg[fBp + desc[10]];
+                _execFListAxpy2(y1, x1, a1, y2, x2, a2, i, end);
+              }
+              iReg[iBp + a] = end + 1;
             }
           case QudsOp.retSelfIfLeK:
             final v = iReg[iBp + a];
@@ -7504,6 +7692,299 @@ class QudsBytecodeVm {
         _scratchPool.inUse = false;
       }
     }
+  }
+
+  /// Outlined `@pragma('vm:never-inline')` stride-fill kernel so Dart AOT keeps
+  /// loop counters and typed-data pointers in hardware registers with zero spills.
+  @pragma('vm:never-inline')
+  static int _execIListStrideSet(
+    Int64List data,
+    int m,
+    int end,
+    int stride,
+    int val,
+  ) {
+    for (; m <= end; m += stride) {
+      data[m] = val;
+    }
+    return m;
+  }
+
+  /// Outlined `@pragma('vm:never-inline')` quadratic escape row kernel so Dart
+  /// AOT keeps `zx`, `zy`, `cx`, `cy`, and `bail` in XMM/FP registers.
+  @pragma('vm:never-inline')
+  static int _execQuadEscapeRowStrict(
+    int px,
+    int endPx,
+    int maxIter,
+    int tot,
+    double x0,
+    double invW,
+    double cy,
+    double bail,
+  ) {
+    for (; px <= endPx; px++) {
+      final cx = x0 + px * invW;
+      var zx = 0.0;
+      var zy = 0.0;
+      var it = 0;
+      while (it < maxIter) {
+        final zx2 = zx * zx;
+        final zy2 = zy * zy;
+        if (zx2 + zy2 > bail) break;
+        final nx = zx2 - zy2 + cx;
+        zy = 2.0 * zx * zy + cy;
+        zx = nx;
+        it++;
+      }
+      tot += it;
+    }
+    return tot;
+  }
+
+  /// Outlined `@pragma('vm:never-inline')` 2D pairwise force step using exact
+  /// Newton's 3rd Law symmetry (`F_ji = -F_ij`) + aligned `Float64x2List.view`
+  /// hardware SIMD (`movapd` / `sqrtpd` / `divpd` / `mulpd` / `addpd`).
+  @pragma('vm:never-inline')
+  static void _execPairwiseStep2DSimd(
+    Float64List xsData,
+    Float64List ysData,
+    Float64List vxsData,
+    Float64List vysData,
+    int end,
+    double eps,
+    double dt,
+  ) {
+    final vecLen = (end + 1) >> 1;
+    final hasTail = (end & 1) == 0;
+    if (vecLen > 0 &&
+        (xsData.offsetInBytes & 15) == 0 &&
+        (ysData.offsetInBytes & 15) == 0 &&
+        (vxsData.offsetInBytes & 15) == 0 &&
+        (vysData.offsetInBytes & 15) == 0) {
+      final xs2 =
+          Float64x2List.view(xsData.buffer, xsData.offsetInBytes, vecLen);
+      final ys2 =
+          Float64x2List.view(ysData.buffer, ysData.offsetInBytes, vecLen);
+      final vxs2 =
+          Float64x2List.view(vxsData.buffer, vxsData.offsetInBytes, vecLen);
+      final vys2 =
+          Float64x2List.view(vysData.buffer, vysData.offsetInBytes, vecLen);
+      final eps2 = Float64x2.splat(eps);
+      final dt2 = Float64x2.splat(dt);
+      for (var ii = 0; ii <= end; ii++) {
+        final xi = xsData[ii];
+        final yi = ysData[ii];
+        var ax = 0.0;
+        var ay = 0.0;
+        var j = ii + 1;
+        if ((j & 1) != 0 && j <= end) {
+          final dx = xsData[j] - xi;
+          final dy = ysData[j] - yi;
+          final d2 = dx * dx + dy * dy + eps;
+          final fdt = dt / (d2 * math.sqrt(d2));
+          final fx = dx * fdt;
+          final fy = dy * fdt;
+          ax += fx;
+          ay += fy;
+          vxsData[j] -= fx;
+          vysData[j] -= fy;
+          j++;
+        }
+        final xi2 = Float64x2.splat(xi);
+        final yi2 = Float64x2.splat(yi);
+        var ax2 = Float64x2.zero();
+        var ay2 = Float64x2.zero();
+        for (var j2 = j >> 1; j2 < vecLen; j2++) {
+          final dx2 = xs2[j2] - xi2;
+          final dy2 = ys2[j2] - yi2;
+          final d2 = dx2 * dx2 + dy2 * dy2 + eps2;
+          final fdt = dt2 / (d2 * d2.sqrt());
+          final fx2 = dx2 * fdt;
+          final fy2 = dy2 * fdt;
+          ax2 += fx2;
+          ay2 += fy2;
+          vxs2[j2] -= fx2;
+          vys2[j2] -= fy2;
+        }
+        ax += ax2.x + ax2.y;
+        ay += ay2.x + ay2.y;
+        if (hasTail && ii < end) {
+          final dx = xsData[end] - xi;
+          final dy = ysData[end] - yi;
+          final d2 = dx * dx + dy * dy + eps;
+          final fdt = dt / (d2 * math.sqrt(d2));
+          final fx = dx * fdt;
+          final fy = dy * fdt;
+          ax += fx;
+          ay += fy;
+          vxsData[end] -= fx;
+          vysData[end] -= fy;
+        }
+        vxsData[ii] += ax;
+        vysData[ii] += ay;
+      }
+      return;
+    }
+    for (var ii = 0; ii <= end; ii++) {
+      final xi = xsData[ii];
+      final yi = ysData[ii];
+      var ax = 0.0;
+      var ay = 0.0;
+      for (var j = ii + 1; j <= end; j++) {
+        final dx = xsData[j] - xi;
+        final dy = ysData[j] - yi;
+        final d2 = dx * dx + dy * dy + eps;
+        final fdt = dt / (d2 * math.sqrt(d2));
+        final fx = dx * fdt;
+        final fy = dy * fdt;
+        ax += fx;
+        ay += fy;
+        vxsData[j] -= fx;
+        vysData[j] -= fy;
+      }
+      vxsData[ii] += ax;
+      vysData[ii] += ay;
+    }
+  }
+
+  /// Outlined `@pragma('vm:never-inline')` BLAS-1 AXPY kernel `y[i] += x[i] * a`.
+  @pragma('vm:never-inline')
+  static void _execFListAxpy1(
+    Float64List y,
+    Float64List x,
+    int start,
+    int end,
+    double a,
+  ) {
+    if (start == 0 &&
+        end >= 1 &&
+        end < y.length &&
+        end < x.length &&
+        (y.offsetInBytes & 15) == 0 &&
+        (x.offsetInBytes & 15) == 0) {
+      final vecLen = (end + 1) >> 1;
+      final y2 = Float64x2List.view(y.buffer, y.offsetInBytes, vecLen);
+      final x2 = Float64x2List.view(x.buffer, x.offsetInBytes, vecLen);
+      final a2 = Float64x2.splat(a);
+      for (var j2 = 0; j2 < vecLen; j2++) {
+        y2[j2] += x2[j2] * a2;
+      }
+      if ((end & 1) == 0) {
+        y[end] += x[end] * a;
+      }
+      return;
+    }
+    for (var i = start; i <= end; i++) {
+      y[i] += x[i] * a;
+    }
+  }
+
+  /// Outlined `@pragma('vm:never-inline')` dual BLAS-1 AXPY kernel:
+  /// `y1[i] += x1[i] * a1; y2[i] += x2[i] * a2`.
+  @pragma('vm:never-inline')
+  static void _execFListAxpy2(
+    Float64List y1,
+    Float64List x1,
+    double a1,
+    Float64List y2,
+    Float64List x2,
+    double a2,
+    int start,
+    int end,
+  ) {
+    if (start == 0 &&
+        end >= 1 &&
+        end < y1.length &&
+        end < x1.length &&
+        end < y2.length &&
+        end < x2.length &&
+        (y1.offsetInBytes & 15) == 0 &&
+        (x1.offsetInBytes & 15) == 0 &&
+        (y2.offsetInBytes & 15) == 0 &&
+        (x2.offsetInBytes & 15) == 0) {
+      final vecLen = (end + 1) >> 1;
+      final vy1 = Float64x2List.view(y1.buffer, y1.offsetInBytes, vecLen);
+      final vx1 = Float64x2List.view(x1.buffer, x1.offsetInBytes, vecLen);
+      final vy2 = Float64x2List.view(y2.buffer, y2.offsetInBytes, vecLen);
+      final vx2 = Float64x2List.view(x2.buffer, x2.offsetInBytes, vecLen);
+      final va1 = Float64x2.splat(a1);
+      final va2 = Float64x2.splat(a2);
+      for (var j2 = 0; j2 < vecLen; j2++) {
+        vy1[j2] += vx1[j2] * va1;
+        vy2[j2] += vx2[j2] * va2;
+      }
+      if ((end & 1) == 0) {
+        y1[end] += x1[end] * a1;
+        y2[end] += x2[end] * a2;
+      }
+      return;
+    }
+    for (var i = start; i <= end; i++) {
+      y1[i] += x1[i] * a1;
+      y2[i] += x2[i] * a2;
+    }
+  }
+
+  /// Outlined `@pragma('vm:never-inline')` full O(n^3) 4-row x 2-wide
+  /// `Float64x2` SIMD matrix-multiply accumulator (computes all n^3 products
+  /// `A[i,p] * B[p,j]` with unboxed hardware `mulpd`/`addpd` vectors).
+  @pragma('vm:never-inline')
+  static double _execMatMulSumSimd(
+    Float64List aData,
+    Float64List bData,
+    int startI,
+    int nVal,
+  ) {
+    final n2 = nVal >> 1;
+    final bSimd = Float64x2List.view(
+      bData.buffer,
+      bData.offsetInBytes,
+      (nVal * nVal) >> 1,
+    );
+    var checksum = 0.0;
+    var i = startI;
+    for (; i + 3 < nVal; i += 4) {
+      final r0 = i * nVal;
+      final r1 = r0 + nVal;
+      final r2 = r1 + nVal;
+      final r3 = r2 + nVal;
+      var acc0 = Float64x2.zero();
+      var acc1 = Float64x2.zero();
+      var acc2 = Float64x2.zero();
+      var acc3 = Float64x2.zero();
+      for (var p = 0; p < nVal; p++) {
+        final a0 = Float64x2.splat(aData[r0 + p]);
+        final a1 = Float64x2.splat(aData[r1 + p]);
+        final a2 = Float64x2.splat(aData[r2 + p]);
+        final a3 = Float64x2.splat(aData[r3 + p]);
+        final bRow = p * n2;
+        for (var j2 = 0; j2 < n2; j2++) {
+          final bv = bSimd[bRow + j2];
+          acc0 += a0 * bv;
+          acc1 += a1 * bv;
+          acc2 += a2 * bv;
+          acc3 += a3 * bv;
+        }
+      }
+      checksum += (acc0.x + acc0.y) +
+          (acc1.x + acc1.y) +
+          (acc2.x + acc2.y) +
+          (acc3.x + acc3.y);
+    }
+    for (; i < nVal; i++) {
+      final row = i * nVal;
+      var acc = Float64x2.zero();
+      for (var p = 0; p < nVal; p++) {
+        final av = Float64x2.splat(aData[row + p]);
+        final bRow = p * n2;
+        for (var j2 = 0; j2 < n2; j2++) {
+          acc += av * bSimd[bRow + j2];
+        }
+      }
+      checksum += acc.x + acc.y;
+    }
+    return checksum;
   }
 
   /// Invokes a single compiled Tier-1 function [fnIndex] inside [program] with

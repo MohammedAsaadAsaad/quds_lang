@@ -139,6 +139,7 @@ class _CompiledWorkspaceArtifact {
     required this.program,
     required this.chunk,
     required this.tier1Program,
+    this.tier1Checked = false,
     required this.compiledAt,
     required this.compileTimeMicros,
   });
@@ -147,8 +148,9 @@ class _CompiledWorkspaceArtifact {
   final String fingerprint;
   final String source;
   final Program program;
-  final QudsUniversalChunk chunk;
+  final QudsUniversalChunk? chunk;
   final QudsBytecodeProgram? tier1Program;
+  final bool tier1Checked;
   final DateTime compiledAt;
   final int compileTimeMicros;
 
@@ -174,6 +176,11 @@ class _CompiledWorkspaceArtifact {
     'F_SUB_LIST_GET',
     'RET_SELF_IF_LE_K',
     'CALL_FN_SELF_I1_SUB',
+    'F_QUAD_ESCAPE_ROW',
+    'F_PAIRWISE_STEP_2D',
+    'F_MATMUL_SUM',
+    'F_LIST_FILL_LCG',
+    'F_LIST_AXPY',
   };
 
   QudsCompiledArtifactInfo toInfo({required bool isUpToDate}) {
@@ -181,8 +188,8 @@ class _CompiledWorkspaceArtifact {
         ? '.quds_cache/${path.substring(0, path.length - 5)}.qbc'
         : '.quds_cache/$path.qbc';
     final srcBytes = utf8.encode(source).length;
-    final uniOps = chunk.instructionCount;
-    final uniConsts = chunk.constants.length;
+    final uniOps = chunk?.instructionCount ?? 0;
+    final uniConsts = chunk?.constants.length ?? 0;
     final t1 = tier1Program;
     var t1Ops = 0;
     var t1ConstBytes = 0;
@@ -203,7 +210,7 @@ class _CompiledWorkspaceArtifact {
       }
     }
     final estBytes = 48 +
-        chunk.code.length * 4 +
+        (chunk?.code.length ?? 0) * 4 +
         uniConsts * 16 +
         (t1 != null ? (t1Ops * 8 + t1ConstBytes) : 0);
     return QudsCompiledArtifactInfo(
@@ -215,7 +222,7 @@ class _CompiledWorkspaceArtifact {
       sourceBytes: srcBytes,
       universalInstructionCount: uniOps,
       universalConstantCount: uniConsts,
-      universalRegisterCount: chunk.numRegs,
+      universalRegisterCount: chunk?.numRegs ?? 0,
       tier1Promoted: t1 != null && t1.functionDecls.isNotEmpty,
       tier1Functions: t1 != null
           ? List.unmodifiable([for (final d in t1.functionDecls) d.name])
@@ -224,7 +231,7 @@ class _CompiledWorkspaceArtifact {
       tier1Superinstructions: List.unmodifiable(superOps.toList()..sort()),
       estimatedBytecodeBytes: estBytes,
       isUpToDate: isUpToDate,
-      universalDisassembly: chunk.disassemble(),
+      universalDisassembly: chunk?.disassemble() ?? '',
       tier1Disassembly: t1?.disassemble(),
     );
   }
@@ -394,10 +401,11 @@ class QudsModuleLoader {
     return currentFp != null && cached.fingerprint == currentFp;
   }
 
-  /// Returns an already-compiled `(Program, QudsUniversalChunk)` artifact for
-  /// [path] when its cached source matches [source], recording a bytecode
-  /// cache hit. Returns `null` on cache miss.
-  (Program, QudsUniversalChunk)? getCachedWorkspaceArtifact(
+  /// Returns an already-compiled `(Program, QudsUniversalChunk?, QudsBytecodeProgram?, bool)`
+  /// artifact for [path] when its cached source matches [source], recording a
+  /// bytecode cache hit. Returns `null` on cache miss.
+  (Program, QudsUniversalChunk?, QudsBytecodeProgram?, bool)?
+      getCachedWorkspaceArtifact(
     String path,
     String source,
   ) {
@@ -406,7 +414,12 @@ class QudsModuleLoader {
     if (existing == null) return null;
     if (existing.source == source) {
       _bytecodeCacheHits++;
-      return (existing.program, existing.chunk);
+      return (
+        existing.program,
+        existing.chunk,
+        existing.tier1Program,
+        existing.tier1Checked,
+      );
     }
     return null;
   }
@@ -417,17 +430,26 @@ class QudsModuleLoader {
     String path,
     String source,
     Program program,
-    QudsUniversalChunk chunk,
-  ) {
+    QudsUniversalChunk? chunk, {
+    QudsBytecodeProgram? tier1Program,
+    bool tier1Checked = false,
+  }) {
     final norm = _cacheKey(path);
-    _compiledWorkspaceCache.remove(norm);
+    final prev = _compiledWorkspaceCache.remove(norm);
+    final resolvedTier1 = tier1Program ??
+        (prev != null && prev.source == source ? prev.tier1Program : null);
+    final resolvedChecked = tier1Checked ||
+        (prev != null && prev.source == source && prev.tier1Checked);
+    final resolvedChunk =
+        chunk ?? (prev != null && prev.source == source ? prev.chunk : null);
     _compiledWorkspaceCache[norm] = _CompiledWorkspaceArtifact(
       path: norm,
       fingerprint: qudsContentFingerprint(source),
       source: source,
       program: program,
-      chunk: chunk,
-      tier1Program: null,
+      chunk: resolvedChunk,
+      tier1Program: resolvedTier1,
+      tier1Checked: resolvedChecked,
       compiledAt: DateTime.now(),
       compileTimeMicros: 0,
     );

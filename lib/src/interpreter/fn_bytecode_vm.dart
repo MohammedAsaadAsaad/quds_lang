@@ -1312,9 +1312,20 @@ class QudsFnBytecodeVm {
           if (v != null && v is! QudsMissing) pc = a;
 
         case QudsFnOp.makeList:
-          final out = List<Object?>.filled(b, null, growable: true);
-          for (var i = 0; i < b; i++) {
-            out[i] = regs[a + i];
+          final List<Object?> out;
+          if (b == 0) {
+            out = <Object?>[];
+          } else if (b == 1) {
+            out = <Object?>[regs[a]];
+          } else if (b == 2) {
+            out = <Object?>[regs[a], regs[a + 1]];
+          } else if (b == 3) {
+            out = <Object?>[regs[a], regs[a + 1], regs[a + 2]];
+          } else {
+            out = List<Object?>.filled(b, null, growable: true);
+            for (var i = 0; i < b; i++) {
+              out[i] = regs[a + i];
+            }
           }
           runtime.vmCheckCollectionSize(b, spans[spanIdx]);
           regs[dst] = out;
@@ -1349,7 +1360,15 @@ class QudsFnBytecodeVm {
         case QudsFnOp.makeString2:
           final v0 = regs[a];
           final v1 = regs[b];
-          if ((v0 is String || v0 is num || v0 is bool || v0 == null) &&
+          if (v0 is String && v1 is int) {
+            final out = '$v0$v1';
+            runtime.vmCheckStringLength(out.length, spans[spanIdx]);
+            regs[dst] = out;
+          } else if (v0 is String && v1 is String) {
+            final out = '$v0$v1';
+            runtime.vmCheckStringLength(out.length, spans[spanIdx]);
+            regs[dst] = out;
+          } else if ((v0 is String || v0 is num || v0 is bool || v0 == null) &&
               (v1 is String || v1 is num || v1 is bool || v1 == null)) {
             final out = '$v0$v1';
             runtime.vmCheckStringLength(out.length, spans[spanIdx]);

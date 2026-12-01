@@ -818,8 +818,8 @@ class QudsSession {
         _cachedProgramFile = file;
         _cachedProgram = program;
         _cachedUniversalChunk = cachedArtifact.$2;
-        _cachedTier1Program = null;
-        _cachedTier1Attempted = false;
+        _cachedTier1Program = cachedArtifact.$3;
+        _cachedTier1Attempted = cachedArtifact.$4;
       } else {
         try {
           final tokens = Lexer().tokenize(source, file: file);
@@ -876,6 +876,17 @@ class QudsSession {
           _cachedTier1Program =
               QudsBytecodeCompiler.tryCompile(program, file: file);
           _cachedTier1Attempted = true;
+          if (_cachedTier1Program != null &&
+              (_projectWorkspace != null || _sharedCompileCache != null)) {
+            _moduleLoader.cacheScriptArtifact(
+              file,
+              source,
+              program,
+              _cachedUniversalChunk,
+              tier1Program: _cachedTier1Program,
+              tier1Checked: true,
+            );
+          }
         }
         final compiled = _cachedTier1Program;
         if (compiled != null) {

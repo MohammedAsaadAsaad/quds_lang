@@ -399,6 +399,7 @@ class QudsNativeFunction extends QudsCallable {
     this.documentation,
     this.isSync = false,
     this.isDecorator = false,
+    this.usesContext = true,
   });
 
   @override
@@ -409,6 +410,7 @@ class QudsNativeFunction extends QudsCallable {
   final String? documentation;
   final bool isSync;
   final bool isDecorator;
+  final bool usesContext;
 
   @override
   String toString() => '<native fn $name>';

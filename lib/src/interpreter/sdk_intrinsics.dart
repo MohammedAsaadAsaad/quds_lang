@@ -950,27 +950,27 @@ void installQudsJsonIntrinsics(
     'parseJson': QudsNativeFunction('parseJson', (p, n, c) {
       final source = p[0] as String;
       try {
-        return QudsResult.ok(jsonDecode(source));
+        return QudsResult.ok(_fastJsonDecode(source));
       } catch (e) {
         return jsonErr('$e');
       }
-    }, isSync: true),
+    }, isSync: true, usesContext: false),
     'parseJsonObject': QudsNativeFunction('parseJsonObject', (p, n, c) {
       final source = p[0] as String;
       try {
-        return asObject(jsonDecode(source), '');
+        return asObject(_fastJsonDecode(source), '');
       } catch (e) {
         return jsonErr('$e');
       }
-    }, isSync: true),
+    }, isSync: true, usesContext: false),
     'parseJsonList': QudsNativeFunction('parseJsonList', (p, n, c) {
       final source = p[0] as String;
       try {
-        return asList(jsonDecode(source), '');
+        return asList(_fastJsonDecode(source), '');
       } catch (e) {
         return jsonErr('$e');
       }
-    }, isSync: true),
+    }, isSync: true, usesContext: false),
     'encodeJson': QudsNativeFunction('encodeJson', (p, n, c) {
       if (p.length == 1 && n.isEmpty) {
         return _fastJsonEncode(p[0]);
@@ -978,7 +978,7 @@ void installQudsJsonIntrinsics(
       final pretty = _optArg<bool>(p, n, 1, 'pretty', false);
       final indent = _optArg<String>(p, n, 2, 'indent', '  ');
       return encode(p[0], pretty, indent);
-    }, isSync: true),
+    }, isSync: true, usesContext: false),
     'jsonPretty': QudsNativeFunction('jsonPretty', (p, n, c) {
       final indent = _optArg<String>(p, n, 1, 'indent', '  ');
       return encode(p[0], true, indent);
@@ -2122,8 +2122,11 @@ class _FallbackToDartJson implements Exception {
 /// escape char, non-finite double, non-String map key, custom object, or deep
 /// nesting (> 64) so output and errors remain 100% identical to `dart:convert`.
 final _FastJsonByteWriter _sharedJsonWriter = _FastJsonByteWriter();
+final _FastAsciiJsonReader _sharedJsonReader = _FastAsciiJsonReader();
 
 String _fastJsonEncode(Object? value) => _sharedJsonWriter.encode(value);
+
+Object? _fastJsonDecode(String source) => _sharedJsonReader.decode(source);
 
 class _FastJsonByteWriter {
   static const int _initialCapacity = 8192;
@@ -2132,9 +2135,7 @@ class _FastJsonByteWriter {
   Uint8List _buf = Uint8List(_initialCapacity);
   int _pos = 0;
 
-  void _ensure(int extra) {
-    final needed = _pos + extra;
-    if (needed <= _buf.length) return;
+  void _grow(int needed) {
     var cap = _buf.length * 2;
     while (cap < needed) {
       cap *= 2;
@@ -2144,117 +2145,168 @@ class _FastJsonByteWriter {
     _buf = next;
   }
 
-  void _writeAscii(String s) {
-    final len = s.length;
-    _ensure(len);
-    for (var i = 0; i < len; i++) {
-      _buf[_pos++] = s.codeUnitAt(i);
-    }
-  }
-
+  @pragma('vm:prefer-inline')
   void _writeInt(int v) {
     if (v == 0) {
-      _ensure(1);
+      if (_pos >= _buf.length) _grow(_pos + 1);
       _buf[_pos++] = 48;
       return;
     }
-    if (v == -9223372036854775808) {
-      _writeAscii('-9223372036854775808');
-      return;
-    }
-    _ensure(21);
+    if (_pos + 21 > _buf.length) _grow(_pos + 21);
+    final buf = _buf;
+    var pos = _pos;
     if (v < 0) {
-      _buf[_pos++] = 45; // '-'
+      if (v == -9223372036854775808) {
+        const s = '-9223372036854775808';
+        for (var i = 0; i < s.length; i++) {
+          buf[pos++] = s.codeUnitAt(i);
+        }
+        _pos = pos;
+        return;
+      }
+      buf[pos++] = 45; // '-'
       v = -v;
     }
-    final start = _pos;
+    final start = pos;
     while (v > 0) {
-      _buf[_pos++] = 48 + (v % 10);
+      buf[pos++] = 48 + (v % 10);
       v ~/= 10;
     }
     var l = start;
-    var r = _pos - 1;
+    var r = pos - 1;
     while (l < r) {
-      final t = _buf[l];
-      _buf[l++] = _buf[r];
-      _buf[r--] = t;
+      final t = buf[l];
+      buf[l++] = buf[r];
+      buf[r--] = t;
     }
+    _pos = pos;
   }
 
+  @pragma('vm:prefer-inline')
+  void _writeDouble(double v) {
+    if (!v.isFinite) throw const _FallbackToDartJson();
+    final doubled = v * 2.0;
+    if (doubled.isFinite && doubled.abs() < 1e15) {
+      final ti = doubled.toInt();
+      if (ti.toDouble() == doubled) {
+        if (v.isNegative && ti == 0) {
+          if (_pos + 4 > _buf.length) _grow(_pos + 4);
+          final buf = _buf;
+          buf[_pos++] = 45; // '-'
+          buf[_pos++] = 48; // '0'
+          buf[_pos++] = 46; // '.'
+          buf[_pos++] = 48; // '0'
+          return;
+        }
+        final neg = ti < 0;
+        final absTi = neg ? -ti : ti;
+        final whole = absTi >> 1;
+        final half = (absTi & 1) != 0;
+        if (neg) {
+          if (_pos >= _buf.length) _grow(_pos + 1);
+          _buf[_pos++] = 45; // '-'
+        }
+        _writeInt(whole);
+        if (_pos + 2 > _buf.length) _grow(_pos + 2);
+        final buf = _buf;
+        buf[_pos++] = 46; // '.'
+        buf[_pos++] = half ? 53 : 48; // '5' or '0'
+        return;
+      }
+    }
+    final s = v.toString();
+    final len = s.length;
+    if (_pos + len > _buf.length) _grow(_pos + len);
+    final buf = _buf;
+    var pos = _pos;
+    for (var i = 0; i < len; i++) {
+      buf[pos++] = s.codeUnitAt(i);
+    }
+    _pos = pos;
+  }
+
+  @pragma('vm:prefer-inline')
   void _writeString(String s) {
     final len = s.length;
-    _ensure(len + 2);
-    _buf[_pos++] = 34; // '"'
+    if (_pos + len + 2 > _buf.length) _grow(_pos + len + 2);
+    final buf = _buf;
+    var pos = _pos;
+    buf[pos++] = 34; // '"'
     for (var i = 0; i < len; i++) {
       final c = s.codeUnitAt(i);
       if (c < 0x20 || c == 0x22 || c == 0x5C || c > 0x7F) {
         throw const _FallbackToDartJson();
       }
-      _buf[_pos++] = c;
+      buf[pos++] = c;
     }
-    _buf[_pos++] = 34; // '"'
+    buf[pos++] = 34; // '"'
+    _pos = pos;
   }
 
   void _writeValue(Object? v, int depth) {
     if (depth > 64) throw const _FallbackToDartJson();
-    if (v == null) {
-      _ensure(4);
-      _buf[_pos++] = 110;
-      _buf[_pos++] = 117;
-      _buf[_pos++] = 108;
-      _buf[_pos++] = 108;
-    } else if (v is bool) {
-      if (v) {
-        _ensure(4);
-        _buf[_pos++] = 116;
-        _buf[_pos++] = 114;
-        _buf[_pos++] = 117;
-        _buf[_pos++] = 101;
-      } else {
-        _ensure(5);
-        _buf[_pos++] = 102;
-        _buf[_pos++] = 97;
-        _buf[_pos++] = 108;
-        _buf[_pos++] = 115;
-        _buf[_pos++] = 101;
-      }
+    if (v is String) {
+      _writeString(v);
     } else if (v is int) {
       _writeInt(v);
     } else if (v is double) {
-      if (!v.isFinite) throw const _FallbackToDartJson();
-      _writeAscii(v.toString());
-    } else if (v is String) {
-      _writeString(v);
+      _writeDouble(v);
+    } else if (v is bool) {
+      if (_pos + 5 > _buf.length) _grow(_pos + 5);
+      final buf = _buf;
+      var pos = _pos;
+      if (v) {
+        buf[pos++] = 116;
+        buf[pos++] = 114;
+        buf[pos++] = 117;
+        buf[pos++] = 101;
+      } else {
+        buf[pos++] = 102;
+        buf[pos++] = 97;
+        buf[pos++] = 108;
+        buf[pos++] = 115;
+        buf[pos++] = 101;
+      }
+      _pos = pos;
+    } else if (v == null) {
+      if (_pos + 4 > _buf.length) _grow(_pos + 4);
+      final buf = _buf;
+      var pos = _pos;
+      buf[pos++] = 110;
+      buf[pos++] = 117;
+      buf[pos++] = 108;
+      buf[pos++] = 108;
+      _pos = pos;
     } else if (v is List) {
-      _ensure(1);
+      if (_pos >= _buf.length) _grow(_pos + 1);
       _buf[_pos++] = 91; // '['
       final len = v.length;
       for (var i = 0; i < len; i++) {
         if (i > 0) {
-          _ensure(1);
+          if (_pos >= _buf.length) _grow(_pos + 1);
           _buf[_pos++] = 44; // ','
         }
         _writeValue(v[i], depth + 1);
       }
-      _ensure(1);
+      if (_pos >= _buf.length) _grow(_pos + 1);
       _buf[_pos++] = 93; // ']'
     } else if (v is Map) {
-      _ensure(1);
+      if (_pos >= _buf.length) _grow(_pos + 1);
       _buf[_pos++] = 123; // '{'
       var first = true;
-      v.forEach((k, val) {
+      for (final k in v.keys) {
         if (k is! String) throw const _FallbackToDartJson();
         if (!first) {
-          _ensure(1);
+          if (_pos >= _buf.length) _grow(_pos + 1);
           _buf[_pos++] = 44; // ','
         }
         first = false;
         _writeString(k);
-        _ensure(1);
+        if (_pos >= _buf.length) _grow(_pos + 1);
         _buf[_pos++] = 58; // ':'
-        _writeValue(val, depth + 1);
-      });
-      _ensure(1);
+        _writeValue(v[k], depth + 1);
+      }
+      if (_pos >= _buf.length) _grow(_pos + 1);
       _buf[_pos++] = 125; // '}'
     } else {
       throw const _FallbackToDartJson();
@@ -2275,6 +2327,277 @@ class _FastJsonByteWriter {
         _buf = Uint8List(_initialCapacity);
       }
       return jsonEncode(value);
+    }
+  }
+}
+
+/// Fast zero-allocation recursive-descent ASCII JSON decoder using direct
+/// `String.substring` slicing, automatically falling back to `dart:convert.jsonDecode`
+/// on any escape sequence, scientific notation, invalid syntax, or nesting > 64.
+class _FastAsciiJsonReader {
+  static const List<double> _pow10 = <double>[
+    1.0,
+    10.0,
+    100.0,
+    1000.0,
+    10000.0,
+    100000.0,
+    1000000.0,
+  ];
+
+  String _s = '';
+  int _len = 0;
+  int _pos = 0;
+
+  Object? decode(String source) {
+    _s = source;
+    _len = source.length;
+    _pos = 0;
+    try {
+      _skipWs();
+      final val = _readValue(0);
+      _skipWs();
+      if (_pos != _len) throw const _FallbackToDartJson();
+      _s = '';
+      return val;
+    } on _FallbackToDartJson {
+      _s = '';
+      return jsonDecode(source);
+    }
+  }
+
+  @pragma('vm:prefer-inline')
+  void _skipWs() {
+    final s = _s;
+    final len = _len;
+    var pos = _pos;
+    while (pos < len) {
+      final c = s.codeUnitAt(pos);
+      if (c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09) {
+        pos++;
+      } else {
+        break;
+      }
+    }
+    _pos = pos;
+  }
+
+  @pragma('vm:prefer-inline')
+  String _readString() {
+    final s = _s;
+    final len = _len;
+    var pos = _pos + 1; // skip opening '"'
+    final start = pos;
+    while (pos < len) {
+      final c = s.codeUnitAt(pos);
+      if (c == 0x22) {
+        _pos = pos + 1;
+        return s.substring(start, pos);
+      }
+      if (c == 0x5C || c < 0x20) {
+        throw const _FallbackToDartJson();
+      }
+      pos++;
+    }
+    throw const _FallbackToDartJson();
+  }
+
+  Object? _readNumber() {
+    final s = _s;
+    final len = _len;
+    var pos = _pos;
+    final start = pos;
+    var neg = false;
+    if (s.codeUnitAt(pos) == 0x2D) {
+      neg = true;
+      pos++;
+      if (pos >= len) throw const _FallbackToDartJson();
+    }
+    var c = s.codeUnitAt(pos);
+    var intVal = 0;
+    var digits = 0;
+    if (c == 0x30) {
+      pos++;
+      digits = 1;
+      if (pos < len) {
+        final nextC = s.codeUnitAt(pos);
+        if (nextC >= 0x30 && nextC <= 0x39) {
+          throw const _FallbackToDartJson();
+        }
+      }
+    } else if (c >= 0x31 && c <= 0x39) {
+      while (pos < len) {
+        c = s.codeUnitAt(pos);
+        if (c < 0x30 || c > 0x39) break;
+        intVal = intVal * 10 + (c - 0x30);
+        pos++;
+        digits++;
+      }
+    } else {
+      throw const _FallbackToDartJson();
+    }
+    if (pos < len) {
+      c = s.codeUnitAt(pos);
+      if (c == 0x2E) {
+        pos++;
+        var frac = 0;
+        var fracDigits = 0;
+        while (pos < len) {
+          c = s.codeUnitAt(pos);
+          if (c < 0x30 || c > 0x39) break;
+          frac = frac * 10 + (c - 0x30);
+          pos++;
+          fracDigits++;
+        }
+        if (fracDigits == 0) throw const _FallbackToDartJson();
+        if (pos < len) {
+          final e = s.codeUnitAt(pos);
+          if (e == 0x65 || e == 0x45) {
+            throw const _FallbackToDartJson();
+          }
+        }
+        _pos = pos;
+        if (digits + fracDigits <= 15 && fracDigits <= 6) {
+          final d = intVal.toDouble() + frac.toDouble() / _pow10[fracDigits];
+          return neg ? -d : d;
+        }
+        return double.parse(s.substring(start, pos));
+      } else if (c == 0x65 || c == 0x45) {
+        throw const _FallbackToDartJson();
+      }
+    }
+    _pos = pos;
+    if (digits > 18) throw const _FallbackToDartJson();
+    if (neg && intVal == 0) return -0.0;
+    return neg ? -intVal : intVal;
+  }
+
+  Object? _readValue(int depth) {
+    if (depth > 64 || _pos >= _len) throw const _FallbackToDartJson();
+    final c = _s.codeUnitAt(_pos);
+    if (c == 0x22) return _readString();
+    if (c == 0x7B) return _readObject(depth + 1);
+    if (c == 0x5B) return _readArray(depth + 1);
+    if ((c >= 0x30 && c <= 0x39) || c == 0x2D) return _readNumber();
+    if (c == 0x74) {
+      if (_pos + 4 <= _len &&
+          _s.codeUnitAt(_pos + 1) == 0x72 &&
+          _s.codeUnitAt(_pos + 2) == 0x75 &&
+          _s.codeUnitAt(_pos + 3) == 0x65) {
+        _pos += 4;
+        return true;
+      }
+      throw const _FallbackToDartJson();
+    }
+    if (c == 0x66) {
+      if (_pos + 5 <= _len &&
+          _s.codeUnitAt(_pos + 1) == 0x61 &&
+          _s.codeUnitAt(_pos + 2) == 0x6C &&
+          _s.codeUnitAt(_pos + 3) == 0x73 &&
+          _s.codeUnitAt(_pos + 4) == 0x65) {
+        _pos += 5;
+        return false;
+      }
+      throw const _FallbackToDartJson();
+    }
+    if (c == 0x6E) {
+      if (_pos + 4 <= _len &&
+          _s.codeUnitAt(_pos + 1) == 0x75 &&
+          _s.codeUnitAt(_pos + 2) == 0x6C &&
+          _s.codeUnitAt(_pos + 3) == 0x6C) {
+        _pos += 4;
+        return null;
+      }
+      throw const _FallbackToDartJson();
+    }
+    throw const _FallbackToDartJson();
+  }
+
+  Map<String, dynamic> _readObject(int depth) {
+    final s = _s;
+    final len = _len;
+    _pos++; // '{'
+    final map = <String, dynamic>{};
+    if (_pos < len && s.codeUnitAt(_pos) == 0x7D) {
+      _pos++;
+      return map;
+    }
+    while (true) {
+      var pos = _pos;
+      if (pos < len && s.codeUnitAt(pos) <= 0x20) {
+        _skipWs();
+        pos = _pos;
+      }
+      if (pos >= len) throw const _FallbackToDartJson();
+      if (s.codeUnitAt(pos) == 0x7D && map.isEmpty) {
+        _pos = pos + 1;
+        return map;
+      }
+      if (s.codeUnitAt(pos) != 0x22) throw const _FallbackToDartJson();
+      final key = _readString();
+      pos = _pos;
+      if (pos < len && s.codeUnitAt(pos) <= 0x20) {
+        _skipWs();
+        pos = _pos;
+      }
+      if (pos >= len || s.codeUnitAt(pos) != 0x3A) {
+        throw const _FallbackToDartJson();
+      }
+      _pos = pos + 1;
+      if (_pos < len && s.codeUnitAt(_pos) <= 0x20) _skipWs();
+      map[key] = _readValue(depth);
+      pos = _pos;
+      if (pos < len && s.codeUnitAt(pos) <= 0x20) {
+        _skipWs();
+        pos = _pos;
+      }
+      if (pos >= len) throw const _FallbackToDartJson();
+      final sep = s.codeUnitAt(pos);
+      if (sep == 0x2C) {
+        _pos = pos + 1;
+        continue;
+      }
+      if (sep == 0x7D) {
+        _pos = pos + 1;
+        return map;
+      }
+      throw const _FallbackToDartJson();
+    }
+  }
+
+  List<dynamic> _readArray(int depth) {
+    final s = _s;
+    final len = _len;
+    _pos++; // '['
+    final list = <dynamic>[];
+    if (_pos < len && s.codeUnitAt(_pos) == 0x5D) {
+      _pos++;
+      return list;
+    }
+    while (true) {
+      if (_pos < len && s.codeUnitAt(_pos) <= 0x20) _skipWs();
+      if (_pos >= len) throw const _FallbackToDartJson();
+      if (s.codeUnitAt(_pos) == 0x5D && list.isEmpty) {
+        _pos++;
+        return list;
+      }
+      list.add(_readValue(depth));
+      var pos = _pos;
+      if (pos < len && s.codeUnitAt(pos) <= 0x20) {
+        _skipWs();
+        pos = _pos;
+      }
+      if (pos >= len) throw const _FallbackToDartJson();
+      final sep = s.codeUnitAt(pos);
+      if (sep == 0x2C) {
+        _pos = pos + 1;
+        continue;
+      }
+      if (sep == 0x5D) {
+        _pos = pos + 1;
+        return list;
+      }
+      throw const _FallbackToDartJson();
     }
   }
 }

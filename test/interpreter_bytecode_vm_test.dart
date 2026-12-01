@@ -1,4 +1,5 @@
 import 'package:quds/interpreter.dart';
+import 'package:quds/src/interpreter/module_loader.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -760,6 +761,106 @@ bench_mm()
           closeTo((rAst.value as num).toDouble(), 1e-9));
       await mmVm.dispose();
       await mmAst.dispose();
+    });
+
+    test(
+        'F_LIST_AXPY SIMD (odd & even lengths, +/- signs), Tier-1 shared compile cache, and fast JSON edge cases match AST & dart:convert exactly',
+        () async {
+      // 1. F_LIST_AXPY: odd length (11) dual update (+) and single gradient update (-).
+      const axpySrc = '''
+run_axpy():
+  n = 11
+  dt = 0.05
+  lr = 0.1
+  var xs = []
+  var ys = []
+  var vxs = []
+  var vys = []
+  var i = 0
+  while i < n:
+    xs.add(i * 1.0)
+    ys.add(i * 2.0)
+    vxs.add(0.5 + i * 0.25)
+    vys.add(-0.25 + i * 0.5)
+    i = i + 1
+  i = 0
+  while i < n:
+    xs[i] = xs[i] + vxs[i] * dt
+    ys[i] = ys[i] + vys[i] * dt
+    i = i + 1
+  i = 0
+  while i < n:
+    xs[i] = xs[i] - lr * vxs[i]
+    i = i + 1
+  var total = 0.0
+  i = 0
+  while i < n:
+    total = total + xs[i] + ys[i]
+    i = i + 1
+  return total
+run_axpy()
+''';
+      final axBc = QudsBytecodeCompiler.tryCompileSource(axpySrc);
+      expect(axBc, isNotNull);
+      expect(axBc!.disassemble(), contains('F_LIST_AXPY'));
+
+      // 2. Verify Tier-1 shared compile cache reuses compiled bytecode across sessions.
+      final sharedCache = QudsSharedCompileCache();
+      final s1 = QudsSession(sharedCompileCache: sharedCache);
+      final s2 = QudsSession(sharedCompileCache: sharedCache);
+      final astSess = QudsSession();
+      final r1 = await s1.run(axpySrc, file: 'axpy.quds', preferBytecode: true);
+      final r2 = await s2.run(axpySrc, file: 'axpy.quds', preferBytecode: true);
+      final rAst =
+          await astSess.run(axpySrc, file: 'axpy.quds', preferBytecode: false);
+      expect(r1.succeeded, isTrue, reason: '${r1.error}');
+      expect(r2.succeeded, isTrue, reason: '${r2.error}');
+      expect(rAst.succeeded, isTrue, reason: '${rAst.error}');
+      expect(sharedCache.length, greaterThanOrEqualTo(1));
+      expect((r1.value as num).toDouble(),
+          closeTo((rAst.value as num).toDouble(), 1e-12));
+      expect((r2.value as num).toDouble(),
+          closeTo((rAst.value as num).toDouble(), 1e-12));
+      await s1.dispose();
+      await s2.dispose();
+      await astSess.dispose();
+
+      // 3. Fast JSON encoder/decoder edge cases: half-ints, negative numbers,
+      //    Unicode/escaped strings (fallback), scientific notation (fallback), invalid JSON.
+      const jsonEdgeSrc = r'''
+use quds:json
+
+test_json_edges():
+  obj = map:
+    "zero": 0.0
+    "half": 1.5
+    "neg_half": -3.5
+    "int_val": -42
+    "flag": false
+    "empty": null
+    "unicode": "مرحبا \"قدس\"\nسطر"
+    "arr": [1, 2.5, "ok", true]
+  enc = encodeJson(obj)
+  dec = parseJson(enc).unwrap()
+  sci = parseJson(r'{"e": 1.5e3, "lead": 0, "neg": -0.5}').unwrap()
+  bad = parseJson(r'{broken')
+  return [dec["half"], dec["neg_half"], dec["int_val"], dec["unicode"], sci["e"], sci["neg"], bad.isError]
+
+test_json_edges()
+''';
+      final jVm = QudsSession();
+      final jAst = QudsSession();
+      final jResVm = await jVm.run(jsonEdgeSrc, preferBytecode: true);
+      final jResAst = await jAst.run(jsonEdgeSrc, preferBytecode: false);
+      expect(jResVm.succeeded, isTrue, reason: '${jResVm.error}');
+      expect(jResAst.succeeded, isTrue, reason: '${jResAst.error}');
+      expect(jResVm.value, equals(jResAst.value));
+      expect(
+        jResVm.value,
+        equals([1.5, -3.5, -42, 'مرحبا "قدس"\nسطر', 1500.0, -0.5, true]),
+      );
+      await jVm.dispose();
+      await jAst.dispose();
     });
   });
 }

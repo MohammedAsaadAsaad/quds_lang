@@ -1052,12 +1052,14 @@ QudsHostModule buildQudsEngine3DModule({
             break;
           case 'sky':
           case 'daylight':
-            skyColors = const ['#0C4A6E', '#0284C7', '#38BDF8', '#BAE6FD'];
-            fogColor = '#7DD3FC';
-            fogNear = 28.0;
-            fogFar = 92.0;
-            ambient = 0.48;
-            sun = (0.45, 0.9, -0.35);
+          case 'meadow':
+          case 'adventure':
+            skyColors = const ['#0369A1', '#0EA5E9', '#7DD3FC', '#E0F2FE'];
+            fogColor = '#BAE6FD';
+            fogNear = 36.0;
+            fogFar = 125.0;
+            ambient = 0.56;
+            sun = (0.45, 0.92, -0.35);
             sunColor = '#FFFBEB';
             break;
         }
@@ -1335,6 +1337,29 @@ QudsHostModule buildQudsEngine3DModule({
               defaultColor: '#F59E0B',
               defaultCastShadow: false,
               defaultSegments: 14);
+          return sceneObj;
+        }),
+        'hero': QudsNativeFunction('scene3d.hero', (p, n, c) {
+          addMesh('hero', p, n, c.span,
+              defaultColor: '#EF4444', defaultCastShadow: true);
+          return sceneObj;
+        }),
+        'tree': QudsNativeFunction('scene3d.tree', (p, n, c) {
+          addMesh('tree', p, n, c.span,
+              defaultSx: 1.0,
+              defaultSy: 1.0,
+              defaultSz: 1.0,
+              defaultColor: '#16A34A',
+              defaultCastShadow: true);
+          return sceneObj;
+        }),
+        'coin': QudsNativeFunction('scene3d.coin', (p, n, c) {
+          addMesh('coin', p, n, c.span,
+              defaultSx: 0.55,
+              defaultSy: 0.16,
+              defaultSz: 0.55,
+              defaultColor: '#FACC15',
+              defaultCastShadow: false);
           return sceneObj;
         }),
         'light': QudsNativeFunction('scene3d.light', (p, n, c) {

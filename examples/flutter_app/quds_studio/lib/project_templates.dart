@@ -13,6 +13,7 @@ import 'projects_charts_studio.dart';
 import 'projects_engineering.dart';
 import 'projects_games_3d.dart';
 import 'projects_games_3d_pack2.dart';
+import 'projects_games_adventure_physics.dart';
 import 'projects_games_apps.dart';
 import 'projects_games_arcade_puzzles.dart';
 import 'projects_games_flagship.dart';
@@ -966,6 +967,7 @@ final List<StudioProjectTemplate> studioProjectTemplates = [
   ...extraWebSiteProjectTemplates,
   ...comprehensiveScientificTemplates,
   qudsCalcProTemplate,
+  ...adventurePhysicsGameTemplates,
   ...flagship3dPack2Templates,
   ...flagship3dGameTemplates,
   ...physicsPro2dGameTemplates,

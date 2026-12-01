@@ -464,14 +464,30 @@ class _QudsGame3DPainter extends CustomPainter {
         ),
     );
 
-    // Subtle distant starfield only in dark/night skies
-    if (skyLuminance < 0.22) {
+    // Subtle distant starfield in night skies OR sunlit drifting clouds in daytime skies
+    if (skyLuminance < 0.16) {
       final starPaint = Paint()..color = const Color(0x55E2E8F0);
       for (var i = 0; i < 24; i++) {
         final sx = ((i * 97 + 19) % 100) * 0.01 * w;
         final sy = ((i * 53 + 7) % 38) * 0.01 * h;
         final r = (i % 3 == 0) ? 1.4 : 0.85;
         canvas.drawCircle(Offset(sx, sy), r, starPaint);
+      }
+    } else {
+      final drift = ((scene.animation?.time ?? 0.0) * 8.0) % (w + 160.0);
+      final cloudPaint = Paint()..color = Colors.white.withValues(alpha: 0.34);
+      for (var i = 0; i < 5; i++) {
+        final cx = ((i * 217.0 + drift) % (w + 160.0)) - 80.0;
+        final cy = h * (0.09 + (i % 3) * 0.075);
+        final s = 18.0 + (i % 3) * 7.0;
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset(cx, cy), width: s * 3.4, height: s),
+          cloudPaint,
+        );
+        canvas.drawCircle(
+            Offset(cx - s * 0.7, cy - s * 0.25), s * 0.62, cloudPaint);
+        canvas.drawCircle(
+            Offset(cx + s * 0.45, cy - s * 0.32), s * 0.72, cloudPaint);
       }
     }
 
@@ -1025,20 +1041,19 @@ class _QudsGame3DPainter extends CustomPainter {
       }
     }
 
-    // 5. Draw Ground Shadows (far -> near)
+    // 5. Draw Photographic Soft-Penumbra Ground Shadows (far -> near)
     shadowPolys.sort((a, b) => b.depth.compareTo(a.depth));
+    final softShadowPaint = Paint()
+      ..isAntiAlias = true
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.6);
     for (final sp in shadowPolys) {
       final path = Path()..moveTo(sp.points.first.dx, sp.points.first.dy);
       for (var i = 1; i < sp.points.length; i++) {
         path.lineTo(sp.points[i].dx, sp.points[i].dy);
       }
       path.close();
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = sp.fillColor
-          ..isAntiAlias = true,
-      );
+      softShadowPaint.color = sp.fillColor;
+      canvas.drawPath(path, softShadowPaint);
     }
 
     // 5b. Soft Radial Bloom Auras behind glowing 3D meshes
@@ -1506,6 +1521,68 @@ class _QudsGame3DPainter extends CustomPainter {
           streak,
           Paint()..color = Colors.white.withValues(alpha: 0.22 * vis),
         );
+        break;
+
+      case 'brick':
+        // Staggered architectural brick courses with recessed mortar lines
+        final mortar = Paint()
+          ..color = Colors.black.withValues(alpha: 0.26 * vis)
+          ..strokeWidth = 1.15
+          ..isAntiAlias = true;
+        final hiMortar = Paint()
+          ..color = Colors.white.withValues(alpha: 0.08 * vis)
+          ..strokeWidth = 0.7;
+        for (var row = 1; row <= 3; row++) {
+          final v = row * 0.25;
+          canvas.drawLine(bilerp(0.0, v), bilerp(1.0, v), mortar);
+          canvas.drawLine(
+              bilerp(0.0, v + 0.02), bilerp(1.0, v + 0.02), hiMortar);
+        }
+        for (var row = 0; row < 4; row++) {
+          final v0 = row * 0.25;
+          final v1 = (row + 1) * 0.25;
+          final off = (row & 1) == 0 ? 0.0 : 0.25;
+          for (var u = 0.25 + off; u < 0.98; u += 0.50) {
+            canvas.drawLine(bilerp(u, v0), bilerp(u, v1), mortar);
+          }
+        }
+        break;
+
+      case 'crate':
+        // Framed golden/wooden mystery block with inset panel & corner rivets
+        final framePaint = Paint()
+          ..color = Colors.black.withValues(alpha: 0.26 * vis)
+          ..strokeWidth = 1.3
+          ..style = PaintingStyle.stroke
+          ..isAntiAlias = true;
+        final inset = Path()
+          ..moveTo(bilerp(0.12, 0.12).dx, bilerp(0.12, 0.12).dy)
+          ..lineTo(bilerp(0.88, 0.12).dx, bilerp(0.88, 0.12).dy)
+          ..lineTo(bilerp(0.88, 0.88).dx, bilerp(0.88, 0.88).dy)
+          ..lineTo(bilerp(0.12, 0.88).dx, bilerp(0.12, 0.88).dy)
+          ..close();
+        canvas.drawPath(inset, framePaint);
+        final rivetPaint = Paint()
+          ..color = Colors.white.withValues(alpha: 0.45 * vis);
+        for (final pt in const [
+          (0.20, 0.20),
+          (0.80, 0.20),
+          (0.20, 0.80),
+          (0.80, 0.80)
+        ]) {
+          canvas.drawCircle(bilerp(pt.$1, pt.$2), 1.4, rivetPaint);
+        }
+        break;
+
+      case 'water':
+        // Shimmering sunlit water ripples
+        final ripple = Paint()
+          ..color = Colors.white.withValues(alpha: 0.24 * vis)
+          ..strokeWidth = 1.1
+          ..isAntiAlias = true;
+        canvas.drawLine(bilerp(0.10, 0.28), bilerp(0.55, 0.28), ripple);
+        canvas.drawLine(bilerp(0.42, 0.62), bilerp(0.90, 0.62), ripple);
+        canvas.drawLine(bilerp(0.18, 0.84), bilerp(0.64, 0.84), ripple);
         break;
     }
 
@@ -2099,6 +2176,106 @@ class _QudsGame3DPainter extends CustomPainter {
         faces.addAll(boxFaces(
             0.44, 0.26, 1.27, 0.28, 0.10, 0.06, const Color(0xFFFEF08A),
             em: 0.95, subMat: 'neon'));
+        return faces;
+
+      case 'hero':
+        // Stylized 3D Adventurer Character (boots, overalls/legs, tunic, head, cap + visor, arms)
+        final faces = <_Face3D>[];
+        const bootCol = Color(0xFF5C2D16);
+        const legCol = Color(0xFF1D4ED8);
+        const skinCol = Color(0xFFFED7AA);
+        const gloveCol = Color(0xFFF8FAFC);
+        const eyeCol = Color(0xFF0F172A);
+        // Boots
+        faces.addAll(boxFaces(-0.20, -0.42, 0.04, 0.26, 0.18, 0.36, bootCol,
+            subMat: 'matte'));
+        faces.addAll(boxFaces(0.20, -0.42, 0.04, 0.26, 0.18, 0.36, bootCol,
+            subMat: 'matte'));
+        // Legs / Overalls
+        faces.addAll(boxFaces(-0.18, -0.20, 0.0, 0.22, 0.30, 0.26, legCol,
+            subMat: 'matte'));
+        faces.addAll(boxFaces(0.18, -0.20, 0.0, 0.22, 0.30, 0.26, legCol,
+            subMat: 'matte'));
+        // Tunic Torso
+        faces.addAll(
+            boxFaces(0.0, 0.08, 0.0, 0.62, 0.44, 0.38, col, subMat: 'glossy'));
+        // Arms & Gloves
+        faces.addAll(boxFaces(-0.44, 0.08, 0.04, 0.22, 0.36, 0.24, col,
+            subMat: 'matte'));
+        faces.addAll(
+            boxFaces(0.44, 0.08, 0.04, 0.22, 0.36, 0.24, col, subMat: 'matte'));
+        faces.addAll(boxFaces(-0.44, -0.10, 0.08, 0.20, 0.16, 0.22, gloveCol,
+            subMat: 'glossy'));
+        faces.addAll(boxFaces(0.44, -0.10, 0.08, 0.20, 0.16, 0.22, gloveCol,
+            subMat: 'glossy'));
+        // Head + Eyes
+        faces.addAll(boxFaces(0.0, 0.48, 0.0, 0.52, 0.44, 0.46, skinCol,
+            subMat: 'matte'));
+        faces.addAll(boxFaces(-0.12, 0.50, 0.24, 0.08, 0.10, 0.04, eyeCol,
+            subMat: 'glossy'));
+        faces.addAll(boxFaces(0.12, 0.50, 0.24, 0.08, 0.10, 0.04, eyeCol,
+            subMat: 'glossy'));
+        // Cap + Visor
+        faces.addAll(boxFaces(0.0, 0.72, -0.02, 0.58, 0.18, 0.52, acc,
+            subMat: 'glossy'));
+        faces.addAll(
+            boxFaces(0.0, 0.66, 0.28, 0.54, 0.08, 0.22, acc, subMat: 'glossy'));
+        return faces;
+
+      case 'tree':
+        // Layered 3D Meadow Pine/Oak Tree (wood trunk + 3 sunlit foliage tiers)
+        final faces = <_Face3D>[];
+        const trunkCol = Color(0xFF6B3A1E);
+        final midLeaf = Color.lerp(col, const Color(0xFF4ADE80), 0.24) ?? col;
+        final topLeaf = Color.lerp(col, const Color(0xFFBBF7D0), 0.32) ?? col;
+        faces.addAll(boxFaces(0.0, 0.45, 0.0, 0.48, 1.10, 0.48, trunkCol,
+            subMat: 'wood'));
+        faces.addAll(
+            boxFaces(0.0, 1.25, 0.0, 1.85, 0.72, 1.85, col, subMat: 'grass'));
+        faces.addAll(boxFaces(0.0, 1.88, 0.0, 1.38, 0.66, 1.38, midLeaf,
+            subMat: 'grass'));
+        faces.addAll(boxFaces(0.0, 2.42, 0.0, 0.82, 0.54, 0.82, topLeaf,
+            subMat: 'grass'));
+        return faces;
+
+      case 'coin':
+        // Thick gleaming 3D octagonal gold coin
+        final faces = <_Face3D>[];
+        const seg = 8;
+        final r = math.max(0.20, m.sx);
+        final halfT = (m.sy * 0.5).clamp(0.04, 0.22);
+        final frontRing = <_V3>[];
+        final backRing = <_V3>[];
+        for (var i = 0; i < seg; i++) {
+          final a = 2 * math.pi * i / seg;
+          final c = math.cos(a) * r, s = math.sin(a) * r;
+          frontRing.add(_transformWorld(_V3(c, s, halfT), m));
+          backRing.add(_transformWorld(_V3(c, s, -halfT), m));
+        }
+        for (var i = 0; i < seg; i++) {
+          final j = (i + 1) % seg;
+          faces.add(_Face3D(
+            [backRing[i], frontRing[i], frontRing[j], backRing[j]],
+            acc,
+            emissive: math.max(0.35, m.emissive),
+            doubleSided: true,
+            material: 'metal',
+            metallic: 0.92,
+            roughness: 0.14,
+          ));
+        }
+        faces.add(_Face3D(frontRing, col,
+            emissive: math.max(0.42, m.emissive),
+            doubleSided: true,
+            material: 'metal',
+            metallic: 0.95,
+            roughness: 0.12));
+        faces.add(_Face3D(backRing.reversed.toList(), col,
+            emissive: math.max(0.42, m.emissive),
+            doubleSided: true,
+            material: 'metal',
+            metallic: 0.95,
+            roughness: 0.12));
         return faces;
 
       default:

@@ -516,6 +516,9 @@ QudsHostModule buildQudsEngine3DModule({
           checkerColor: n['checkerColor'] as String?,
           segments: ((n['segments'] as num?)?.toInt() ?? defaultSegments)
               .clamp(5, 24),
+          material: (n['material'] as String?) ?? 'auto',
+          roughness: _num3d(n['roughness'] ?? 0.45, span).clamp(0.04, 1.0),
+          metallic: _num3d(n['metallic'] ?? 0.0, span).clamp(0.0, 1.0),
         );
         meshes.add(mesh);
         return mesh;
@@ -787,6 +790,19 @@ QudsHostModule buildQudsEngine3DModule({
                 (!b.isStatic &&
                     !noShadowTags.contains(b.tag) &&
                     !noShadowTags.contains(b.id));
+            final material = (tagStyle?['material'] as String?) ??
+                (n['material'] as String?) ??
+                (kind == 'sphere' ? 'glossy' : 'auto');
+            final roughness = tagStyle?['roughness'] is num
+                ? (tagStyle!['roughness'] as num).toDouble().clamp(0.04, 1.0)
+                : (n['roughness'] is num
+                    ? (n['roughness'] as num).toDouble().clamp(0.04, 1.0)
+                    : (kind == 'sphere' ? 0.14 : 0.45));
+            final metallic = tagStyle?['metallic'] is num
+                ? (tagStyle!['metallic'] as num).toDouble().clamp(0.0, 1.0)
+                : (n['metallic'] is num
+                    ? (n['metallic'] as num).toDouble().clamp(0.0, 1.0)
+                    : 0.0);
 
             meshes.add(QudsMesh3D(
               id: b.id,
@@ -802,6 +818,9 @@ QudsHostModule buildQudsEngine3DModule({
               emissive: emissive,
               glow: glow,
               castShadow: castShadow,
+              material: material,
+              roughness: roughness,
+              metallic: metallic,
             ));
           }
           return sceneObj;

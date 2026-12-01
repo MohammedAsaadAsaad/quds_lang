@@ -346,7 +346,9 @@ scene = e3d.scene(
   fogColor: "#0F172A",
   fogNear: 26.0,
   fogFar: 90.0,
-  ambient: 0.56
+  ambient: 0.56,
+  sun: [0.22, 0.92, -0.32],
+  sunColor: "#FFFBEB"
 )
 if st.shake > 0.01:
   scene.shake(st.shake)
@@ -364,40 +366,40 @@ else:
 scene.light(pos: [0.0, 9.5, -3.5], color: "#FEF3C7", intensity: 1.55, radius: 26.0)
 scene.light(pos: [0.0, 9.5, 3.5], color: "#E0F2FE", intensity: 1.45, radius: 26.0)
 
-# Hall floor & Emerald championship felt plane (dedicated ground pass!)
-scene.plane("hall_floor", pos: [0.0, -0.55, 0.0], size: [38.0, 44.0], color: "#0B1120", gridColor: "#1E293B", gridStep: 3.0)
-scene.plane("felt_surface", pos: [0.0, 0.0, 0.0], size: [9.0, 16.4], color: "#0F7A4D", checkerColor: "#0D6E45")
+# Hall floor & plush emerald tournament felt (elevation-layered so lower grid never bleeds!)
+scene.plane("hall_floor", pos: [0.0, -0.55, 0.0], size: [38.0, 44.0], color: "#0B1120", gridColor: "#1E293B", gridStep: 3.0, material: "stone", roughness: 0.78)
+scene.plane("felt_surface", pos: [0.0, 0.0, 0.0], size: [9.0, 16.4], color: "#0C6F47", gridStep: 1.8, material: "felt", roughness: 0.88)
 
 # Baulk line & head spot
-scene.box("baulk_line", pos: [0.0, 0.02, -4.4], size: [8.8, 0.03, 0.06], color: "#A7F3D0", emissive: 0.25, castShadow: false)
-scene.cylinder("foot_spot", pos: [0.0, 0.02, 2.2], radius: 0.14, height: 0.03, color: "#FDE047", emissive: 0.4, castShadow: false)
+scene.box("baulk_line", pos: [0.0, 0.02, -4.4], size: [8.8, 0.02, 0.05], color: "#A7F3D0", emissive: 0.22, castShadow: false, material: "matte")
+scene.cylinder("foot_spot", pos: [0.0, 0.02, 2.2], radius: 0.14, height: 0.02, color: "#FDE047", emissive: 0.35, castShadow: false, material: "matte")
 
-# Mahogany Wooden Rails & Inner Emerald Cushions
-scene.box("rail_l", pos: [-4.95, 0.34, 0.0], size: [0.90, 0.72, 18.0], color: "#5C2D16", accent: "#7C3F1E")
-scene.box("rail_r", pos: [4.95, 0.34, 0.0], size: [0.90, 0.72, 18.0], color: "#5C2D16", accent: "#7C3F1E")
-scene.box("rail_b", pos: [0.0, 0.34, -8.65], size: [10.8, 0.72, 0.90], color: "#5C2D16", accent: "#7C3F1E")
-scene.box("rail_t", pos: [0.0, 0.34, 8.65], size: [10.8, 0.72, 0.90], color: "#5C2D16", accent: "#7C3F1E")
+# Varnished Mahogany Wooden Rails & Inner Emerald Rubber Cushions
+scene.box("rail_l", pos: [-4.95, 0.34, 0.0], size: [0.90, 0.72, 18.0], color: "#5A2A14", accent: "#7C3F1E", material: "wood", roughness: 0.26)
+scene.box("rail_r", pos: [4.95, 0.34, 0.0], size: [0.90, 0.72, 18.0], color: "#5A2A14", accent: "#7C3F1E", material: "wood", roughness: 0.26)
+scene.box("rail_b", pos: [0.0, 0.34, -8.65], size: [10.8, 0.72, 0.90], color: "#5A2A14", accent: "#7C3F1E", material: "wood", roughness: 0.26)
+scene.box("rail_t", pos: [0.0, 0.34, 8.65], size: [10.8, 0.72, 0.90], color: "#5A2A14", accent: "#7C3F1E", material: "wood", roughness: 0.26)
 
-# Cushion inner lips (emerald rubber)
-scene.box("cush_l", pos: [-4.56, 0.30, 0.0], size: [0.16, 0.44, 15.1], color: "#059669", castShadow: false)
-scene.box("cush_r", pos: [4.56, 0.30, 0.0], size: [0.16, 0.44, 15.1], color: "#059669", castShadow: false)
-scene.box("cush_b", pos: [0.0, 0.30, -8.26], size: [7.8, 0.44, 0.16], color: "#059669", castShadow: false)
-scene.box("cush_t", pos: [0.0, 0.30, 8.26], size: [7.8, 0.44, 0.16], color: "#059669", castShadow: false)
+# Cushion inner lips (plush emerald felt rubber)
+scene.box("cush_l", pos: [-4.58, 0.28, 0.0], size: [0.16, 0.40, 14.8], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
+scene.box("cush_r", pos: [4.58, 0.28, 0.0], size: [0.16, 0.40, 14.8], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
+scene.box("cush_b", pos: [0.0, 0.28, -8.28], size: [7.6, 0.40, 0.16], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
+scene.box("cush_t", pos: [0.0, 0.28, 8.28], size: [7.6, 0.40, 0.16], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
 
-# Brass corner plates & diamond sights along the wooden rails
+# Brass diamond sights inlaid along the wooden rails
 for d in -2..2:
   dz = d * 3.1
-  scene.box("sight_l_{d}", pos: [-4.95, 0.72, dz], size: [0.12, 0.04, 0.18], color: "#FDE047", emissive: 0.4, castShadow: false)
-  scene.box("sight_r_{d}", pos: [4.95, 0.72, dz], size: [0.12, 0.04, 0.18], color: "#FDE047", emissive: 0.4, castShadow: false)
+  scene.box("sight_l_{d}", pos: [-4.95, 0.72, dz], size: [0.12, 0.04, 0.18], color: "#EAB308", emissive: 0.18, castShadow: false, material: "metal", metallic: 0.9, roughness: 0.18)
+  scene.box("sight_r_{d}", pos: [4.95, 0.72, dz], size: [0.12, 0.04, 0.18], color: "#EAB308", emissive: 0.18, castShadow: false, material: "metal", metallic: 0.9, roughness: 0.18)
 
-# 6 Recessed Pockets with Golden Brass Rings
+# 6 Recessed Pockets with Flat Golden Brass Rings
 for pi in 0..<pockets.length:
   pk = pockets[pi]
-  scene.cylinder("pk_hole_{pi}", pos: [pk[0], 0.06, pk[1]], radius: 0.62, height: 0.12, color: "#020617", castShadow: false)
-  scene.ring("pk_rim_{pi}", pos: [pk[0], 0.16, pk[1]], radius: 0.66, thickness: 0.09, color: "#D97706", emissive: 0.35)
+  scene.cylinder("pk_hole_{pi}", pos: [pk[0], 0.03, pk[1]], radius: 0.60, height: 0.06, color: "#020617", castShadow: false, material: "matte")
+  scene.ring("pk_rim_{pi}", pos: [pk[0], 0.08, pk[1]], rot: [1.5708, 0.0, 0.0], radius: 0.64, thickness: 0.09, color: "#D97706", emissive: 0.18, material: "metal", metallic: 0.88, roughness: 0.20)
 
-# Sync all live physics balls (Cue + Colored Object Balls + 8-Ball)
-scene.syncPhysics(world, glowTags: ["cue"])
+# Sync all live glossy physics balls (Cue + Colored Object Balls + 8-Ball)
+scene.syncPhysics(world, glowTags: ["cue"], material: "glossy", roughness: 0.10)
 
 # Ghost-Ball SphereCast Aiming Guide + Animated 3D Wooden Cue Stick when ready!
 if stopped or st.strikeAnim > 0.0:
@@ -410,15 +412,15 @@ if stopped or st.strikeAnim > 0.0:
       px = cx + (cast.x - cx) * f
       pz = cz + (cast.z - cz) * f
       scene.particle(pos: [px, ballY + 0.05, pz], size: 0.11, color: "#FDE047", glow: true)
-    # Ghost-Ball Contact Ring
-    scene.ring("ghost_ball", pos: [cast.x, ballY + 0.02, cast.z], radius: ballR, thickness: 0.07, color: "#38BDF8", emissive: 0.85)
+    # Flat Ghost-Ball Contact Ring on the felt
+    scene.ring("ghost_ball", pos: [cast.x, 0.06, cast.z], rot: [1.5708, 0.0, 0.0], radius: ballR, thickness: 0.06, color: "#38BDF8", emissive: 0.85, material: "neon")
     # Predicted Target Ball trajectory (or cushion bank reflection!)
     guideCol = if cast.kind == "body": "#34D399" else: "#F472B6"
     for t in 1..5:
       td = t * 0.68
       scene.particle(pos: [cast.x + cast.targetDx * td, ballY + 0.05, cast.z + cast.targetDz * td], size: 0.10, color: guideCol, glow: true)
 
-  # Animated 3D Wooden Cue Stick (pulls back with power, snaps forward on strike!)
+  # Animated 3D Polished Maple Cue Stick (pulls back with power, snaps forward on strike!)
   pull = if st.strikeAnim > 0.0: (0.15 - st.strikeAnim * 4.5) else: (0.55 + (st.powerPct / 100.0) * 1.45)
   cueLen = 6.2
   cueMid = pull + cueLen * 0.5
@@ -428,8 +430,10 @@ if stopped or st.strikeAnim > 0.0:
     rot: [-1.47, st.aimAng, 0.0],
     radius: 0.075,
     height: cueLen,
-    color: "#D97706",
-    accent: "#78350F"
+    color: "#C68642",
+    accent: "#6F3818",
+    material: "wood",
+    roughness: 0.24
   )
   # Blue chalk tip right at the front of the cue stick
   tipDist = pull + 0.08
@@ -438,8 +442,9 @@ if stopped or st.strikeAnim > 0.0:
     pos: [cx - dirX * tipDist, ballY + 0.05, cz - dirZ * tipDist],
     radius: 0.08,
     color: "#38BDF8",
-    emissive: 0.6,
-    castShadow: false
+    emissive: 0.45,
+    castShadow: false,
+    material: "matte"
   )
 
 # Impact & pocket celebration sparks
@@ -647,14 +652,14 @@ scene.camera(pos: [bx * 0.35, 3.6, camZ], target: [0.0, 0.9, 17.5], fov: 56.0)
 scene.light(pos: [0.0, 8.0, 8.0], color: "#FEF08A", intensity: 1.5, radius: 24.0)
 scene.light(pos: [0.0, 6.0, 20.0], color: "#38BDF8", intensity: 1.6, radius: 18.0)
 
-# Polished maple lane + dark gutters
-scene.plane("alley_floor", pos: [0.0, -0.18, 12.0], size: [18.0, 36.0], color: "#0B1120", gridColor: "#1E293B", gridStep: 3.0)
-scene.plane("wood_lane", pos: [0.0, 0.0, 11.5], size: [5.4, 26.5], color: "#B45309", checkerColor: "#92400E")
+# Polished oiled maple lane + dark stone hall floor
+scene.plane("alley_floor", pos: [0.0, -0.18, 12.0], size: [18.0, 36.0], color: "#0B1120", gridColor: "#1E293B", gridStep: 3.0, material: "stone", roughness: 0.78)
+scene.plane("wood_lane", pos: [0.0, 0.0, 11.5], size: [5.4, 26.5], color: "#C2782E", gridStep: 2.2, material: "wood", roughness: 0.20)
 
-# Glowing neon lane rails
-scene.box("gutter_l", pos: [-3.1, 0.25, 11.5], size: [0.45, 0.5, 26.5], color: "#06B6D4", emissive: 0.65)
-scene.box("gutter_r", pos: [3.1, 0.25, 11.5], size: [0.45, 0.5, 26.5], color: "#EC4899", emissive: 0.65)
-scene.box("back_wall", pos: [0.0, 2.2, 24.5], size: [7.2, 4.4, 0.8], color: "#1E1B4B", accent: "#6366F1")
+# Glowing chrome-trimmed lane gutters & back deck
+scene.box("gutter_l", pos: [-3.1, 0.25, 11.5], size: [0.45, 0.5, 26.5], color: "#06B6D4", emissive: 0.45, material: "metal", metallic: 0.85, roughness: 0.22)
+scene.box("gutter_r", pos: [3.1, 0.25, 11.5], size: [0.45, 0.5, 26.5], color: "#EC4899", emissive: 0.45, material: "metal", metallic: 0.85, roughness: 0.22)
+scene.box("back_wall", pos: [0.0, 2.2, 24.5], size: [7.2, 4.4, 0.8], color: "#1E1B4B", accent: "#6366F1", material: "metal", roughness: 0.35)
 
 # Aim guide arrows along the lane when aiming
 if phase == "aim":
@@ -663,14 +668,14 @@ if phase == "aim":
     ax = aimX + curveSpin * 0.015 * az * az * 0.14
     scene.particle(pos: [ax, 0.28, az], size: 0.16, color: "#38BDF8", glow: true)
 
-# Render bowling ball & 10 physics pins with red neck stripes!
+# Render glossy bowling ball & 10 lacquered physics pins with horizontal red neck stripes!
 if ball != null:
-  scene.sphere("ball_mesh", pos: [ball.x, ball.y, ball.z], radius: 0.48, color: "#EC4899", accent: "#F472B6", glow: true)
+  scene.sphere("ball_mesh", pos: [ball.x, ball.y, ball.z], radius: 0.48, color: "#EC4899", accent: "#F472B6", glow: true, material: "glossy", roughness: 0.08)
 
 pins = world.bodies(tag: "pin")
 for p in pins:
-  scene.cylinder("pm_{p.id}", pos: [p.x, p.y, p.z], radius: 0.21, height: 1.38, color: "#F8FAFC", accent: "#E2E8F0")
-  scene.ring("ps_{p.id}", pos: [p.x, p.y + 0.34, p.z], radius: 0.22, thickness: 0.08, color: "#EF4444", emissive: 0.5)
+  scene.cylinder("pm_{p.id}", pos: [p.x, p.y, p.z], radius: 0.21, height: 1.38, color: "#F8FAFC", accent: "#E2E8F0", material: "glossy", roughness: 0.14)
+  scene.ring("ps_{p.id}", pos: [p.x, p.y + 0.34, p.z], rot: [1.5708, 0.0, 0.0], radius: 0.22, thickness: 0.07, color: "#EF4444", emissive: 0.35, material: "glossy")
 
 if burstT > 0.0 and burstPts.length > 0:
   scene.particles(burstPts, size: 0.34, color: "#FDE047", glow: true)
@@ -854,26 +859,26 @@ scene.camera(pos: [0.0, 15.8, -14.2], target: [0.0, 0.0, 0.8], fov: 54.0)
 scene.light(pos: [0.0, 10.0, 4.0], color: "#EC4899", intensity: 1.6, radius: 26.0)
 scene.light(pos: [0.0, 9.0, -5.0], color: "#38BDF8", intensity: 1.5, radius: 22.0)
 
-scene.plane("playfield", pos: [0.0, 0.0, 0.5], size: [10.6, 20.0], color: "#0B1120", gridColor: "#312E81", gridStep: 2.0)
-scene.box("wall_l", pos: [-5.5, 0.55, 0.5], size: [0.6, 1.1, 20.6], color: "#38BDF8", emissive: 0.55)
-scene.box("wall_r", pos: [5.5, 0.55, 0.5], size: [0.6, 1.1, 20.6], color: "#EC4899", emissive: 0.55)
-scene.box("wall_t", pos: [0.0, 0.55, 10.5], size: [11.6, 1.1, 0.6], color: "#A855F7", emissive: 0.55)
+scene.plane("playfield", pos: [0.0, 0.0, 0.5], size: [10.6, 20.0], color: "#0B1120", gridColor: "#312E81", gridStep: 2.0, material: "glass", roughness: 0.14)
+scene.box("wall_l", pos: [-5.5, 0.55, 0.5], size: [0.6, 1.1, 20.6], color: "#38BDF8", emissive: 0.42, material: "metal", metallic: 0.85, roughness: 0.20)
+scene.box("wall_r", pos: [5.5, 0.55, 0.5], size: [0.6, 1.1, 20.6], color: "#EC4899", emissive: 0.42, material: "metal", metallic: 0.85, roughness: 0.20)
+scene.box("wall_t", pos: [0.0, 0.55, 10.5], size: [11.6, 1.1, 0.6], color: "#A855F7", emissive: 0.42, material: "metal", metallic: 0.85, roughness: 0.20)
 
-# Glowing Pop Bumpers
+# Glowing Pop Bumpers with Flat Golden Crown Rings
 for i in 0..<bumpers.length:
   bm = bumpers[i]
-  em = if hitFlash > 0.0: 0.95 else: 0.45
-  scene.cylinder("bm_c_{i}", pos: [bm[0], 0.45, bm[1]], radius: 0.82, height: 0.72, color: bm[2], emissive: em)
-  scene.ring("bm_r_{i}", pos: [bm[0], 0.88, bm[1]], radius: 0.88, thickness: 0.10, color: "#FDE047", emissive: 0.8)
+  em = if hitFlash > 0.0: 0.90 else: 0.35
+  scene.cylinder("bm_c_{i}", pos: [bm[0], 0.45, bm[1]], radius: 0.82, height: 0.72, color: bm[2], emissive: em, material: "glossy", roughness: 0.14)
+  scene.ring("bm_r_{i}", pos: [bm[0], 0.86, bm[1]], rot: [1.5708, 0.0, 0.0], radius: 0.84, thickness: 0.09, color: "#FDE047", emissive: 0.65, material: "metal", metallic: 0.9)
 
-# Active 3D Flippers!
+# Active 3D Metallic Flippers!
 lAng = if flipLT > 0.0: -0.45 else: 0.38
 rAng = if flipRT > 0.0: 0.45 else: -0.38
-scene.box("flip_l", pos: [-2.1, 0.42, -5.8], rot: [0.0, lAng, 0.0], size: [3.2, 0.52, 0.46], color: "#38BDF8", emissive: 0.7)
-scene.box("flip_r", pos: [2.1, 0.42, -5.8], rot: [0.0, rAng, 0.0], size: [3.2, 0.52, 0.46], color: "#EC4899", emissive: 0.7)
+scene.box("flip_l", pos: [-2.1, 0.42, -5.8], rot: [0.0, lAng, 0.0], size: [3.2, 0.52, 0.46], color: "#38BDF8", emissive: 0.45, material: "metal", metallic: 0.78, roughness: 0.18)
+scene.box("flip_r", pos: [2.1, 0.42, -5.8], rot: [0.0, rAng, 0.0], size: [3.2, 0.52, 0.46], color: "#EC4899", emissive: 0.45, material: "metal", metallic: 0.78, roughness: 0.18)
 
 if bAfter != null:
-  scene.sphere("ball_3d", pos: [bAfter.x, 0.44, bAfter.z], radius: 0.42, color: "#F8FAFC", accent: "#CBD5E1", glow: true)
+  scene.sphere("ball_3d", pos: [bAfter.x, 0.44, bAfter.z], radius: 0.42, color: "#E2E8F0", accent: "#FFFFFF", glow: true, material: "metal", metallic: 0.95, roughness: 0.06)
 
 if hitFlash > 0.0 and sparkPts.length > 0:
   scene.particles(sparkPts, size: 0.30, color: "#FDE047", glow: true)
@@ -1059,21 +1064,21 @@ scene = e3d.scene(
 scene.camera(pos: [bx * 0.55 - math.sin(aimAng) * 5.2, 6.2, bz - math.cos(aimAng) * 6.8], target: [bx + math.sin(aimAng) * 3.5, 0.5, bz + math.cos(aimAng) * 3.5], fov: 56.0)
 scene.light(pos: [6.0, 14.0, -4.0], color: "#FEF3C7", intensity: 1.6, radius: 34.0)
 
-scene.plane("canyon_abyss", pos: [0.0, -3.5, 0.0], size: [60.0, 60.0], color: "#451A03", gridColor: "#78350F", gridStep: 5.0)
-scene.plane("fairway", pos: [0.0, 0.0, 0.2], size: [9.4, 16.2], color: "#15803D", checkerColor: "#166534")
+scene.plane("canyon_abyss", pos: [0.0, -3.5, 0.0], size: [60.0, 60.0], color: "#451A03", gridColor: "#78350F", gridStep: 5.0, material: "stone", roughness: 0.88)
+scene.plane("fairway", pos: [0.0, 0.0, 0.2], size: [9.4, 16.2], color: "#1B8A43", gridStep: 2.0, material: "grass", roughness: 0.82)
 
-# Stone border rails
-scene.box("edge_l", pos: [-4.85, 0.35, 0.2], size: [0.45, 0.7, 16.6], color: "#D97706", accent: "#92400E")
-scene.box("edge_r", pos: [4.85, 0.35, 0.2], size: [0.45, 0.7, 16.6], color: "#D97706", accent: "#92400E")
-scene.box("edge_b", pos: [0.0, 0.35, -8.05], size: [10.1, 0.7, 0.45], color: "#D97706", accent: "#92400E")
-scene.box("edge_t", pos: [0.0, 0.35, 8.45], size: [10.1, 0.7, 0.45], color: "#D97706", accent: "#92400E")
+# Sandstone canyon border walls
+scene.box("edge_l", pos: [-4.85, 0.35, 0.2], size: [0.45, 0.7, 16.6], color: "#C26D27", accent: "#8A4614", material: "stone", roughness: 0.78)
+scene.box("edge_r", pos: [4.85, 0.35, 0.2], size: [0.45, 0.7, 16.6], color: "#C26D27", accent: "#8A4614", material: "stone", roughness: 0.78)
+scene.box("edge_b", pos: [0.0, 0.35, -8.05], size: [10.1, 0.7, 0.45], color: "#C26D27", accent: "#8A4614", material: "stone", roughness: 0.78)
+scene.box("edge_t", pos: [0.0, 0.35, 8.45], size: [10.1, 0.7, 0.45], color: "#C26D27", accent: "#8A4614", material: "stone", roughness: 0.78)
 
-# Cup + Red Fluttering Flag Pole
-scene.cylinder("cup", pos: [hp[0], 0.04, hp[1]], radius: 0.55, height: 0.08, color: "#020617", castShadow: false)
-scene.ring("cup_rim", pos: [hp[0], 0.10, hp[1]], radius: 0.58, thickness: 0.07, color: "#FACC15", emissive: 0.6)
-scene.cylinder("pole", pos: [hp[0], 1.75, hp[1]], radius: 0.06, height: 3.5, color: "#E2E8F0")
+# Cup + Flat Gold Rim + Metallic Flag Pole + Fabric Flag
+scene.cylinder("cup", pos: [hp[0], 0.03, hp[1]], radius: 0.54, height: 0.06, color: "#020617", castShadow: false, material: "matte")
+scene.ring("cup_rim", pos: [hp[0], 0.07, hp[1]], rot: [1.5708, 0.0, 0.0], radius: 0.56, thickness: 0.07, color: "#FACC15", emissive: 0.35, material: "metal", metallic: 0.88)
+scene.cylinder("pole", pos: [hp[0], 1.75, hp[1]], radius: 0.06, height: 3.5, color: "#E2E8F0", material: "metal", metallic: 0.85, roughness: 0.20)
 flagWave = math.sin(clk.t * 6.0) * 0.14
-scene.box("flag", pos: [hp[0] + 0.55, 3.05, hp[1] + flagWave], size: [1.05, 0.65, 0.08], color: "#EF4444", emissive: 0.45)
+scene.box("flag", pos: [hp[0] + 0.55, 3.05, hp[1] + flagWave], size: [1.05, 0.65, 0.08], color: "#EF4444", emissive: 0.25, material: "felt", roughness: 0.78)
 
 if stopped:
   for i in 1..7:
@@ -1254,12 +1259,12 @@ if shockT > 0.0:
 scene.camera(pos: [0.0, 12.8, -12.6], target: [0.0, 0.3, 0.2], fov: 54.0)
 scene.light(pos: [0.0, 10.0, 0.0], color: "#38BDF8", intensity: 1.7, radius: 26.0)
 
-scene.plane("void_grid", pos: [0.0, -3.2, 0.0], size: [55.0, 55.0], color: "#030712", gridColor: "#1E293B", gridStep: 4.0)
-scene.cylinder("sumo_platform", pos: [0.0, -0.35, 0.0], radius: arenaR, height: 0.70, color: "#1E293B", accent: "#0F172A", segments: 18)
-scene.ring("outer_ring", pos: [0.0, 0.06, 0.0], radius: arenaR, thickness: 0.22, color: "#F43F5E", emissive: 0.85, segments: 20)
-scene.ring("inner_ring", pos: [0.0, 0.05, 0.0], radius: arenaR * 0.48, thickness: 0.12, color: "#38BDF8", emissive: 0.55, segments: 18)
+scene.plane("void_grid", pos: [0.0, -3.2, 0.0], size: [55.0, 55.0], color: "#030712", gridColor: "#1E293B", gridStep: 4.0, material: "matte")
+scene.cylinder("sumo_platform", pos: [0.0, -0.35, 0.0], radius: arenaR, height: 0.70, color: "#1E293B", accent: "#334155", segments: 18, material: "marble", roughness: 0.24)
+scene.ring("outer_ring", pos: [0.0, 0.06, 0.0], rot: [1.5708, 0.0, 0.0], radius: arenaR, thickness: 0.20, color: "#F43F5E", emissive: 0.85, segments: 20, material: "neon")
+scene.ring("inner_ring", pos: [0.0, 0.05, 0.0], rot: [1.5708, 0.0, 0.0], radius: arenaR * 0.48, thickness: 0.12, color: "#38BDF8", emissive: 0.55, segments: 18, material: "neon")
 
-scene.syncPhysics(world, glowTags: ["hero"])
+scene.syncPhysics(world, glowTags: ["hero"], material: "glossy", roughness: 0.12)
 
 if shockT > 0.0 and shockPts.length > 0:
   scene.particles(shockPts, size: 0.32, color: "#FDE047", glow: true)

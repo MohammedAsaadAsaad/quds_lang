@@ -266,5 +266,39 @@ print("pts={st.points}")
       expect(ids.contains('phys_wall'), isTrue);
       await s2d.dispose();
     });
+
+    test(
+        '3D mesh primitives and syncPhysics preserve material, roughness, and metallic properties',
+        () async {
+      final s = QudsSession();
+      const src = '''
+use quds:engine3d as e3d
+use quds:physics as phys
+
+w = phys.world("mat_world", gravity: [0.0, 0.0, 0.0])
+w.reset()
+w.sphere("cue", [0.0, 0.36, 0.0], radius: 0.36, color: "#F8FAFC")
+
+sc = e3d.scene(title: "Materials")
+sc.plane("felt", pos: [0.0, 0.0, 0.0], size: [9.0, 16.0], color: "#0C6F47", material: "felt", roughness: 0.88)
+sc.box("rail", pos: [-4.9, 0.34, 0.0], size: [0.9, 0.72, 18.0], color: "#5A2A14", material: "wood", roughness: 0.26)
+sc.ring("rim", pos: [0.0, 0.08, 0.0], rot: [1.5708, 0.0, 0.0], radius: 0.64, thickness: 0.09, color: "#D97706", material: "metal", metallic: 0.9, roughness: 0.18)
+sc.syncPhysics(w, material: "glossy", roughness: 0.10)
+sc.render()
+''';
+      final res = await s.run(src, preferBytecode: true);
+      expect(res.succeeded, isTrue, reason: '${res.error}');
+      final meshes = {for (final m in res.lastGame3DScene!.meshes) m.id: m};
+      expect(meshes['felt']!.material, equals('felt'));
+      expect(meshes['felt']!.roughness, closeTo(0.88, 1e-6));
+      expect(meshes['rail']!.material, equals('wood'));
+      expect(meshes['rail']!.roughness, closeTo(0.26, 1e-6));
+      expect(meshes['rim']!.material, equals('metal'));
+      expect(meshes['rim']!.metallic, closeTo(0.9, 1e-6));
+      expect(meshes['rim']!.rx, closeTo(1.5708, 1e-4));
+      expect(meshes['cue']!.material, equals('glossy'));
+      expect(meshes['cue']!.roughness, closeTo(0.10, 1e-6));
+      await s.dispose();
+    });
   });
 }

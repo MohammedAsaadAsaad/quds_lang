@@ -2728,6 +2728,9 @@ class QudsMesh3D {
     this.gridStep = 2.0,
     this.checkerColor,
     this.segments = 10,
+    this.material = 'auto',
+    this.roughness = 0.45,
+    this.metallic = 0.0,
   });
 
   final String id;
@@ -2748,6 +2751,12 @@ class QudsMesh3D {
   final String? checkerColor;
   final int segments;
 
+  /// Surface material shader: `auto`, `wood`, `felt`, `metal`, `glossy`,
+  /// `marble`, `stone`, `grass`, `asphalt`, `glass`, `neon`, `matte`.
+  final String material;
+  final double roughness;
+  final double metallic;
+
   Map<String, Object?> toJson() => {
         'id': id,
         'kind': kind,
@@ -2761,6 +2770,9 @@ class QudsMesh3D {
         'glow': glow,
         'castShadow': castShadow,
         'opacity': opacity,
+        'material': material,
+        'roughness': roughness,
+        'metallic': metallic,
       };
 }
 

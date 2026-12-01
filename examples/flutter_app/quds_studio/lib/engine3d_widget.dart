@@ -8,11 +8,12 @@ import 'package:quds/interpreter.dart';
 /// by `quds:engine3d`.
 ///
 /// Features LookAt perspective camera, Sutherland-Hodgman near-plane clipping,
-/// backface culling, depth-sorted Blinn-Phong directional + point lighting,
-/// distance fog, projected ground shadows, procedural 3D meshes (`box`,
-/// `sphere`, `cylinder`, `cone`, `pyramid`, `plane`, `ship`, `car`, `ring`),
-/// glowing 3D particles, world billboards, screen-space HUD overlays, and
-/// real-time normalized `[-1, 1]` touch/mouse pointer streaming.
+/// elevation-layered ground sorting, automatic subdivision for elongated boxes,
+/// hemisphere + key/fill + Fresnel rim lighting, procedural perspective surface
+/// materials (`wood`, `felt`, `metal`, `glossy`, `grass`, `asphalt`, `stone`,
+/// `marble`, `glass`, `neon`, `matte`), dual-layer contact & directional
+/// shadows, realistic specular spheres, particles, billboards, HUD overlays,
+/// and normalized `[-1, 1]` touch/mouse pointer streaming.
 class QudsGame3DCanvas extends StatefulWidget {
   const QudsGame3DCanvas({
     super.key,
@@ -130,6 +131,12 @@ class _Face3D {
     this.doubleSided = false,
     this.opacity = 1.0,
     this.edgeColor,
+    this.material = 'matte',
+    this.roughness = 0.45,
+    this.metallic = 0.0,
+    this.planeY = 0.0,
+    this.seed = 0,
+    this.hasExplicitGrid = false,
   });
   final List<_V3> verts;
   final Color color;
@@ -138,6 +145,12 @@ class _Face3D {
   final bool doubleSided;
   final double opacity;
   final Color? edgeColor;
+  final String material;
+  final double roughness;
+  final double metallic;
+  final double planeY;
+  final int seed;
+  final bool hasExplicitGrid;
 }
 
 class _DrawPoly {
@@ -145,39 +158,67 @@ class _DrawPoly {
     required this.points,
     required this.depth,
     required this.fillColor,
+    this.gradLight,
+    this.gradDark,
     this.strokeColor,
-    this.strokeWidth = 0.7,
+    this.strokeWidth = 0.65,
     this.wireframe = false,
+    this.material = 'matte',
+    this.roughness = 0.45,
+    this.metallic = 0.0,
+    this.fogFactor = 0.0,
+    this.planeY = 0.0,
+    this.seed = 0,
+    this.isUpFacing = false,
     this.sphereCenter,
     this.sphereRadius = 0.0,
     this.sphereHighlight,
     this.sphereShade,
+    this.sphereBounce,
     this.sphereLightOffset = const Offset(-0.32, -0.34),
-    this.sphereSpecAlpha = 0.75,
+    this.sphereSpecAlpha = 0.80,
     this.isEightBall = false,
   });
   final List<Offset> points;
   final double depth;
   final Color fillColor;
+  final Color? gradLight;
+  final Color? gradDark;
   final Color? strokeColor;
   final double strokeWidth;
   final bool wireframe;
+  final String material;
+  final double roughness;
+  final double metallic;
+  final double fogFactor;
+  final double planeY;
+  final int seed;
+  final bool isUpFacing;
   final Offset? sphereCenter;
   final double sphereRadius;
   final Color? sphereHighlight;
   final Color? sphereShade;
+  final Color? sphereBounce;
   final Offset sphereLightOffset;
   final double sphereSpecAlpha;
   final bool isEightBall;
 }
 
 class _DrawLine {
-  const _DrawLine(this.a, this.b, this.depth, this.color, this.width);
+  const _DrawLine(
+    this.a,
+    this.b,
+    this.depth,
+    this.color,
+    this.width, {
+    this.planeY = 0.0,
+  });
   final Offset a;
   final Offset b;
   final double depth;
   final Color color;
   final double width;
+  final double planeY;
 }
 
 class _DrawParticle {
@@ -187,6 +228,13 @@ class _DrawParticle {
   final double radius;
   final Color color;
   final bool glow;
+}
+
+class _GroundLayer {
+  _GroundLayer(this.planeY);
+  final double planeY;
+  final List<_DrawPoly> polys = [];
+  final List<_DrawLine> lines = [];
 }
 
 class _QudsGame3DPainter extends CustomPainter {
@@ -219,6 +267,86 @@ class _QudsGame3DPainter extends CustomPainter {
     return Color.lerp(c, fog, f) ?? c;
   }
 
+  /// Resolves explicit or semantically inferred material shader for realistic
+  /// rendering even on scenes that did not specify `material:` explicitly.
+  static String _resolveMaterial(QudsMesh3D m) {
+    final raw = m.material.trim().toLowerCase();
+    if (raw.isNotEmpty && raw != 'auto') return raw;
+    if (m.opacity < 0.85) return 'glass';
+    if (m.emissive >= 0.55 || m.glow) return 'neon';
+    if (m.metallic >= 0.45) return 'metal';
+
+    final id = m.id.toLowerCase();
+    if (id.contains('felt') || id.contains('cloth') || id.contains('cush')) {
+      return 'felt';
+    }
+    if (id.contains('rail') ||
+        id.contains('wood') ||
+        id.contains('lane') ||
+        id.contains('cue') ||
+        id.contains('plank') ||
+        id.contains('deck') ||
+        id.contains('board')) {
+      return 'wood';
+    }
+    if (id.contains('brass') ||
+        id.contains('sight') ||
+        id.contains('gold') ||
+        id.contains('chrome') ||
+        id.contains('metal') ||
+        id.contains('steel') ||
+        id.contains('cannon') ||
+        id.contains('barrel') ||
+        id.contains('turret') ||
+        id.contains('bumper') ||
+        m.kind == 'ring') {
+      return 'metal';
+    }
+    if (id.contains('grass') ||
+        id.contains('fairway') ||
+        id.contains('green') ||
+        id.contains('turf') ||
+        id.contains('lawn')) {
+      return 'grass';
+    }
+    if (id.contains('road') ||
+        id.contains('track') ||
+        id.contains('asphalt') ||
+        id.contains('street') ||
+        id.contains('highway')) {
+      return 'asphalt';
+    }
+    if (id.contains('marble')) return 'marble';
+    if (id.contains('stone') ||
+        id.contains('rock') ||
+        id.contains('canyon') ||
+        id.contains('cliff') ||
+        id.contains('brick') ||
+        id.contains('pillar')) {
+      return 'stone';
+    }
+    if (id.contains('glass') ||
+        id.contains('ice') ||
+        id.contains('water') ||
+        id.contains('window')) {
+      return 'glass';
+    }
+    if (m.kind == 'sphere' ||
+        m.kind == 'car' ||
+        id.contains('pin') ||
+        id.contains('ball')) {
+      return 'glossy';
+    }
+
+    // Heuristic color fallback for warm mahogany/oak woods
+    final col = _parseHex(m.color);
+    final r = col.r, g = col.g, b = col.b;
+    if (r > 0.25 && r < 0.72 && g > 0.10 && g < r * 0.72 && b < g * 0.72) {
+      return 'wood';
+    }
+    return 'matte';
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 2 || size.height <= 2) return;
@@ -240,12 +368,37 @@ class _QudsGame3DPainter extends CustomPainter {
       Offset.zero & size,
       Paint()
         ..shader = ui.Gradient.linear(
-          Offset(0, 0),
+          const Offset(0, 0),
           Offset(0, h),
           skyList,
           skyStops,
         ),
     );
+
+    // Determine dominant top surface color & elevation for realistic ground bounce light & shadows
+    var primarySurfaceY = 0.0;
+    var primaryBounceColor = const Color(0xFF1E293B);
+    var hasElevatedSurface = false;
+    for (final m in scene.meshes) {
+      if (m.kind == 'plane') {
+        if (!hasElevatedSurface || m.y >= primarySurfaceY) {
+          primarySurfaceY = m.y;
+          primaryBounceColor = _parseHex(m.color, primaryBounceColor);
+          hasElevatedSurface = true;
+        }
+      } else if (m.kind == 'cylinder' &&
+          m.sx >= 3.0 &&
+          m.sy <= 1.2 &&
+          m.rx.abs() < 0.05 &&
+          m.rz.abs() < 0.05) {
+        final topY = m.y + m.sy * 0.5;
+        if (!hasElevatedSurface || topY >= primarySurfaceY) {
+          primarySurfaceY = topY;
+          primaryBounceColor = _parseHex(m.color, primaryBounceColor);
+          hasElevatedSurface = true;
+        }
+      }
+    }
 
     // 2. Camera Basis (Right-Handed LookAt: +X right, +Y up, +Z forward)
     final cam = scene.camera;
@@ -293,28 +446,31 @@ class _QudsGame3DPainter extends CustomPainter {
                 0.45)
         .clamp(h * 0.15, h * 0.85);
     final fogColor = _parseHex(scene.fogColor, skyList.last);
+    final skyLuminance = skyList.first.computeLuminance();
     canvas.drawRect(
-      Rect.fromLTWH(0, horizonY - 36, w, 72),
+      Rect.fromLTWH(0, horizonY - 40, w, 80),
       Paint()
         ..shader = ui.Gradient.linear(
-          Offset(0, horizonY - 36),
-          Offset(0, horizonY + 36),
+          Offset(0, horizonY - 40),
+          Offset(0, horizonY + 40),
           [
             fogColor.withValues(alpha: 0.0),
-            fogColor.withValues(alpha: 0.28),
+            fogColor.withValues(alpha: 0.30),
             fogColor.withValues(alpha: 0.0),
           ],
           const [0.0, 0.5, 1.0],
         ),
     );
 
-    // Subtle distant starfield in upper sky
-    final starPaint = Paint()..color = const Color(0x66E2E8F0);
-    for (var i = 0; i < 28; i++) {
-      final sx = ((i * 97 + 19) % 100) * 0.01 * w;
-      final sy = ((i * 53 + 7) % 42) * 0.01 * h;
-      final r = (i % 3 == 0) ? 1.5 : 0.9;
-      canvas.drawCircle(Offset(sx, sy), r, starPaint);
+    // Subtle distant starfield only in dark/night skies
+    if (skyLuminance < 0.22) {
+      final starPaint = Paint()..color = const Color(0x55E2E8F0);
+      for (var i = 0; i < 24; i++) {
+        final sx = ((i * 97 + 19) % 100) * 0.01 * w;
+        final sy = ((i * 53 + 7) % 38) * 0.01 * h;
+        final r = (i % 3 == 0) ? 1.4 : 0.85;
+        canvas.drawCircle(Offset(sx, sy), r, starPaint);
+      }
     }
 
     _V3 toCam(_V3 p) {
@@ -329,12 +485,19 @@ class _QudsGame3DPainter extends CustomPainter {
 
     final sunDir = _V3(scene.sunX, scene.sunY, scene.sunZ).normalized();
     final sunCol = _parseHex(scene.sunColor, const Color(0xFFFFFBEB));
+    final skyTint = skyList.first;
     final fogNear = scene.fogNear;
     final fogSpan = math.max(4.0, scene.fogFar - scene.fogNear);
 
-    final groundPolys = <_DrawPoly>[];
+    // Layer ground planes strictly by elevation (planeY) so upper surfaces
+    // (tables, lanes, rings) NEVER suffer depth-bleed from lower hall floors!
+    final groundLayers = <int, _GroundLayer>{};
+    _GroundLayer layerForY(double y) {
+      final key = (y * 100.0).round();
+      return groundLayers.putIfAbsent(key, () => _GroundLayer(y));
+    }
+
     final polys = <_DrawPoly>[];
-    final gridLines = <_DrawLine>[];
     final shadowPolys = <_DrawPoly>[];
     final glowHalos = <_DrawParticle>[];
 
@@ -363,7 +526,13 @@ class _QudsGame3DPainter extends CustomPainter {
       return out;
     }
 
-    void addGridLine(_V3 wa, _V3 wb, Color baseColor, double width) {
+    void addGridLine(
+      _V3 wa,
+      _V3 wb,
+      Color baseColor,
+      double width,
+      double planeY,
+    ) {
       var a = toCam(wa);
       var b = toCam(wb);
       if (a.z < near && b.z < near) return;
@@ -386,18 +555,18 @@ class _QudsGame3DPainter extends CustomPainter {
           !pb.dy.isFinite) {
         return;
       }
-      gridLines.add(_DrawLine(
-        pa,
-        pb,
-        depth,
-        _blendFog(baseColor, fogColor, fogT),
-        width,
-      ));
+      layerForY(planeY).lines.add(_DrawLine(
+            pa,
+            pb,
+            depth,
+            _blendFog(baseColor, fogColor, fogT),
+            width,
+            planeY: planeY,
+          ));
     }
 
     void submitFace(_Face3D face, {bool isGround = false}) {
       if (face.verts.length < 3) return;
-      // World-space face center and normal for Blinn-Phong lighting
       var cx = 0.0, cy = 0.0, cz = 0.0;
       for (final v in face.verts) {
         cx += v.x;
@@ -445,115 +614,265 @@ class _QudsGame3DPainter extends CustomPainter {
         if (p.dy < minY) minY = p.dy;
         if (p.dy > maxY) maxY = p.dy;
       }
-      // Viewport frustum reject
-      if (maxX < -40 || minX > w + 40 || maxY < -40 || minY > h + 40) return;
+      if (maxX < -60 || minX > w + 60 || maxY < -60 || minY > h + 60) return;
 
       final depth = depthSum / clipped.length;
 
-      // Blinn-Phong Shading + Dynamic Point Lights
-      final diff = math.max(0.0, normal.dot(sunDir));
+      // Physically Inspired Hemisphere + Key Sun + Point Lights + Roughness Specular + Rim Fresnel
+      final mat = face.material;
+      final effRoughness = switch (mat) {
+        'metal' => math.min(face.roughness, 0.22),
+        'glossy' || 'glass' => math.min(face.roughness, 0.16),
+        'wood' => math.min(face.roughness, 0.36),
+        'marble' => math.min(face.roughness, 0.24),
+        'felt' ||
+        'grass' ||
+        'asphalt' ||
+        'stone' =>
+          math.max(face.roughness, 0.75),
+        _ => face.roughness,
+      };
+      final effMetallic =
+          mat == 'metal' ? math.max(0.75, face.metallic) : face.metallic;
+
+      final hemiT = (normal.y * 0.5 + 0.5).clamp(0.0, 1.0);
+      final hemiR = skyTint.r * 0.22 * hemiT +
+          primaryBounceColor.r * 0.20 * (1.0 - hemiT);
+      final hemiG = skyTint.g * 0.22 * hemiT +
+          primaryBounceColor.g * 0.20 * (1.0 - hemiT);
+      final hemiB = skyTint.b * 0.22 * hemiT +
+          primaryBounceColor.b * 0.20 * (1.0 - hemiT);
+
+      final nDotL = math.max(0.0, normal.dot(sunDir));
       final halfVec = (sunDir + toEye).normalized();
+      final shininess = (4.0 + (1.0 - effRoughness) * 76.0);
+      final specStrength = (1.0 - effRoughness) * (0.38 + effMetallic * 0.45);
       final spec =
-          math.pow(math.max(0.0, normal.dot(halfVec)), 22).toDouble() * 0.35;
+          math.pow(math.max(0.0, normal.dot(halfVec)), shininess).toDouble() *
+              specStrength;
 
-      var lr = scene.ambient + diff * 0.72 * (sunCol.r) + face.emissive * 0.85;
-      var lg = scene.ambient + diff * 0.72 * (sunCol.g) + face.emissive * 0.85;
-      var lb = scene.ambient + diff * 0.72 * (sunCol.b) + face.emissive * 0.85;
+      // Subtle Fresnel rim lift on grazing angles for realism
+      final ndv = math.max(0.0, normal.dot(toEye));
+      final fresnel =
+          math.pow(1.0 - ndv, 3.0).toDouble() * (0.14 + effMetallic * 0.22);
 
+      var lr = scene.ambient * 0.85 +
+          hemiR +
+          nDotL * 0.72 * sunCol.r +
+          face.emissive * 0.90;
+      var lg = scene.ambient * 0.85 +
+          hemiG +
+          nDotL * 0.72 * sunCol.g +
+          face.emissive * 0.90;
+      var lb = scene.ambient * 0.85 +
+          hemiB +
+          nDotL * 0.72 * sunCol.b +
+          face.emissive * 0.90;
+
+      // Point lights (e.g., overhead championship table lamps, street lamps)
       for (final light in scene.lights) {
         final lVec =
             _V3(light.x - center.x, light.y - center.y, light.z - center.z);
         final dist = lVec.len;
         if (dist < light.radius && dist > 1e-4) {
-          final atten = (1.0 - dist / light.radius);
+          final atten = 1.0 - dist / light.radius;
           final falloff = atten * atten * light.intensity;
-          final ld = math.max(0.15, normal.dot(lVec * (1.0 / dist)));
+          final lDir = lVec * (1.0 / dist);
+          final ld = math.max(0.18, normal.dot(lDir));
           final lc = _parseHex(light.color);
-          lr += lc.r * ld * falloff;
-          lg += lc.g * ld * falloff;
-          lb += lc.b * ld * falloff;
+          lr += lc.r * ld * falloff * 0.65;
+          lg += lc.g * ld * falloff * 0.65;
+          lb += lc.b * ld * falloff * 0.65;
         }
       }
 
-      final r = ((face.color.r * lr + spec) * 255.0).round().clamp(0, 255);
-      final g = ((face.color.g * lg + spec) * 255.0).round().clamp(0, 255);
-      final b = ((face.color.b * lb + spec) * 255.0).round().clamp(0, 255);
+      // Metallic surfaces tint their specular reflection by base albedo
+      final specR =
+          spec * (1.0 - effMetallic) + spec * effMetallic * face.color.r;
+      final specG =
+          spec * (1.0 - effMetallic) + spec * effMetallic * face.color.g;
+      final specB =
+          spec * (1.0 - effMetallic) + spec * effMetallic * face.color.b;
+
+      final r = ((face.color.r * lr + specR + fresnel * 0.45) * 255.0)
+          .round()
+          .clamp(0, 255);
+      final g = ((face.color.g * lg + specG + fresnel * 0.45) * 255.0)
+          .round()
+          .clamp(0, 255);
+      final b = ((face.color.b * lb + specB + fresnel * 0.50) * 255.0)
+          .round()
+          .clamp(0, 255);
       final a = (face.opacity * 255.0).round().clamp(0, 255);
       final lit = Color.fromARGB(a, r, g, b);
 
       final fogT = ((depth - fogNear) / fogSpan).clamp(0.0, 1.0);
       final shaded = _blendFog(lit, fogColor, fogT);
-      final edgeCol = face.edgeColor != null
-          ? _blendFog(face.edgeColor!, fogColor, fogT)
-          : (face.wireframe ? shaded : Color.lerp(shaded, Colors.white, 0.14));
+
+      // Compute directional light-to-shadow gradient colors for organic depth
+      // (Skipped on flat subdivided ground planes to prevent per-tile sawtooth seams)
+      final gradAmp = isGround
+          ? 0.0
+          : switch (mat) {
+              'metal' => 0.24,
+              'wood' => 0.16,
+              'glossy' || 'glass' => 0.20,
+              'felt' => 0.08,
+              'grass' || 'stone' || 'marble' => 0.12,
+              _ => 0.11,
+            };
+      final gradLight = gradAmp > 0.0
+          ? Color.lerp(shaded, sunCol, gradAmp * (1.0 - fogT * 0.7))
+          : null;
+      final gradDark = gradAmp > 0.0
+          ? Color.lerp(
+              shaded, Colors.black, (gradAmp * 1.15) * (1.0 - fogT * 0.6))
+          : null;
+
+      // Subtle realistic bevel edge ONLY where helpful (no cartoon grid outlines!)
+      Color? edgeCol;
+      var edgeW = face.wireframe ? 1.3 : 0.6;
+      if (face.wireframe) {
+        edgeCol = shaded;
+      } else if (face.hasExplicitGrid && face.edgeColor != null) {
+        edgeCol = _blendFog(face.edgeColor!, fogColor, fogT);
+      } else if (isGround) {
+        // Seamless anti-alias crack killer between adjacent ground quads
+        edgeCol = shaded;
+        edgeW = 0.75;
+      } else {
+        if (mat == 'glass' || mat == 'neon') {
+          edgeCol = Color.lerp(shaded, Colors.white, 0.35)
+              ?.withValues(alpha: (0.45 * face.opacity).clamp(0.0, 0.6));
+        } else if (normal.y > 0.65) {
+          // Top bevel rim catch-light
+          edgeCol = Colors.white.withValues(alpha: 0.10 * (1.0 - fogT));
+        } else {
+          // Subtle contact crease between side walls
+          edgeCol = Colors.black.withValues(alpha: 0.14 * (1.0 - fogT));
+        }
+      }
 
       final drawPoly = _DrawPoly(
         points: projected,
         depth: depth,
         fillColor: shaded,
+        gradLight: gradLight,
+        gradDark: gradDark,
         strokeColor: edgeCol,
-        strokeWidth: face.wireframe ? 1.3 : 0.65,
+        strokeWidth: edgeW,
         wireframe: face.wireframe,
+        material: mat,
+        roughness: effRoughness,
+        metallic: effMetallic,
+        fogFactor: fogT,
+        planeY: face.planeY,
+        seed: face.seed,
+        isUpFacing: normal.y > 0.65,
       );
       if (isGround) {
-        groundPolys.add(drawPoly);
+        layerForY(face.planeY).polys.add(drawPoly);
       } else {
         polys.add(drawPoly);
       }
     }
 
     // 3. Process All Meshes
-    for (final m in scene.meshes) {
+    for (var mi = 0; mi < scene.meshes.length; mi++) {
+      final m = scene.meshes[mi];
+      final mat = _resolveMaterial(m);
+
       if (m.kind == 'plane') {
-        _emitPlane(m, (f) => submitFace(f, isGround: true), addGridLine);
+        _emitPlane(
+          m,
+          mat,
+          (f) => submitFace(f, isGround: true),
+          addGridLine,
+        );
         continue;
       }
 
-      // Projected ground shadow for elevated meshes
-      if (m.castShadow && m.y > 0.05) {
-        final shadowScale = (1.0 - (m.y * 0.055)).clamp(0.28, 1.0);
-        final srX = math.max(0.35, m.sx * 0.55) * shadowScale;
-        final srZ = math.max(0.35, m.sz * 0.55) * shadowScale;
-        final shadowPts = <_V3>[];
-        for (var i = 0; i < 8; i++) {
-          final ang = i * math.pi * 0.25;
-          shadowPts.add(toCam(_V3(
-            m.x + math.cos(ang) * srX,
-            0.03,
-            m.z + math.sin(ang) * srZ,
-          )));
-        }
-        final clipped = clipNear(shadowPts);
-        if (clipped.length >= 3) {
+      // Dual-layer realistic shadows: Soft Contact AO + Directional Projected Shadow
+      final shadowY = primarySurfaceY + 0.014;
+      final heightAboveSurface = m.y - primarySurfaceY;
+      if (m.castShadow && heightAboveSurface > 0.02) {
+        final shadowScale =
+            (1.0 - (heightAboveSurface * 0.045)).clamp(0.32, 1.0);
+        final baseRx =
+            m.kind == 'sphere' ? m.sx * 1.05 : math.max(0.32, m.sx * 0.54);
+        final baseRz =
+            m.kind == 'sphere' ? m.sz * 1.05 : math.max(0.32, m.sz * 0.54);
+
+        // Directional offset opposite sun
+        final sunInvY = 1.0 / math.max(0.35, sunDir.y);
+        final offX =
+            (-sunDir.x * sunInvY * heightAboveSurface * 0.55).clamp(-2.0, 2.0);
+        final offZ =
+            (-sunDir.z * sunInvY * heightAboveSurface * 0.55).clamp(-2.0, 2.0);
+
+        void emitShadowEllipse(
+          double sx,
+          double sz,
+          double ox,
+          double oz,
+          double alpha,
+          double depthBias,
+        ) {
+          final shadowPts = <_V3>[];
+          for (var i = 0; i < 10; i++) {
+            final ang = i * math.pi * 0.2;
+            shadowPts.add(toCam(_V3(
+              m.x + ox + math.cos(ang) * sx,
+              shadowY,
+              m.z + oz + math.sin(ang) * sz,
+            )));
+          }
+          final clipped = clipNear(shadowPts);
+          if (clipped.length < 3) return;
           var dSum = 0.0;
           final pts = <Offset>[];
-          var ok = true;
           for (final cv in clipped) {
             dSum += cv.z;
             final p = project(cv);
-            if (!p.dx.isFinite || !p.dy.isFinite) {
-              ok = false;
-              break;
-            }
+            if (!p.dx.isFinite || !p.dy.isFinite) return;
             pts.add(p);
           }
-          if (ok) {
-            final depth = dSum / clipped.length;
-            final fogT = ((depth - fogNear) / fogSpan).clamp(0.0, 1.0);
-            if (fogT < 0.92) {
-              shadowPolys.add(_DrawPoly(
-                points: pts,
-                depth: depth + 0.05,
-                fillColor: Colors.black.withValues(
-                  alpha: (0.38 * shadowScale * (1.0 - fogT)).clamp(0.0, 0.4),
-                ),
-              ));
-            }
-          }
+          final depth = dSum / clipped.length;
+          final fogT = ((depth - fogNear) / fogSpan).clamp(0.0, 1.0);
+          if (fogT >= 0.92) return;
+          shadowPolys.add(_DrawPoly(
+            points: pts,
+            depth: depth + depthBias,
+            fillColor: Colors.black.withValues(
+              alpha: (alpha * (1.0 - fogT)).clamp(0.0, 0.62),
+            ),
+          ));
+        }
+
+        // Soft directional cast shadow
+        emitShadowEllipse(
+          baseRx * 1.16 * shadowScale,
+          baseRz * 1.16 * shadowScale,
+          offX,
+          offZ,
+          0.26 * shadowScale,
+          0.08,
+        );
+        // Tight dark Contact AO directly under resting/low objects (anchors spheres onto felt!)
+        if (heightAboveSurface < 1.6) {
+          final aoStrength = (1.0 - heightAboveSurface / 1.6).clamp(0.0, 1.0);
+          emitShadowEllipse(
+            baseRx * 0.84,
+            baseRz * 0.84,
+            offX * 0.18,
+            offZ * 0.18,
+            0.44 * aoStrength,
+            0.04,
+          );
         }
       }
 
-      // Optional emissive/neon glow halo behind glowing meshes (soft radial aura only)
+      // Optional emissive/neon glow halo behind glowing meshes
       if (m.glow) {
         final c = toCam(_V3(m.x, m.y, m.z));
         if (c.z >= near && c.z <= far) {
@@ -573,7 +892,7 @@ class _QudsGame3DPainter extends CustomPainter {
         }
       }
 
-      // Render uniform non-wireframe spheres as silky radial-shaded specular 3D spheres!
+      // Render uniform non-wireframe spheres as realistic glossy 3D spheres
       if (m.kind == 'sphere' &&
           !m.wireframe &&
           (m.sx - m.sy).abs() < 0.05 &&
@@ -581,20 +900,17 @@ class _QudsGame3DPainter extends CustomPainter {
         final c = toCam(_V3(m.x, m.y, m.z));
         if (c.z >= near && c.z <= far) {
           final centerPx = project(c);
-          final rPx = (m.sx * focal / c.z);
+          final rPx = m.sx * focal / c.z;
           if (centerPx.dx.isFinite &&
               centerPx.dy.isFinite &&
               rPx >= 1.2 &&
-              centerPx.dx + rPx >= -20 &&
-              centerPx.dx - rPx <= w + 20 &&
-              centerPx.dy + rPx >= -20 &&
-              centerPx.dy - rPx <= h + 20) {
+              centerPx.dx + rPx >= -24 &&
+              centerPx.dx - rPx <= w + 24 &&
+              centerPx.dy + rPx >= -24 &&
+              centerPx.dy - rPx <= h + 24) {
             final fogT = ((c.z - fogNear) / fogSpan).clamp(0.0, 1.0);
             var baseCol = _parseHex(m.color);
-            // Apply dynamic point light tinting
-            var pr = 0.0;
-            var pg = 0.0;
-            var pb = 0.0;
+            var pr = 0.0, pg = 0.0, pb = 0.0;
             for (final lt in scene.lights) {
               final d = _V3(lt.x - m.x, lt.y - m.y, lt.z - m.z).len;
               if (d < lt.radius) {
@@ -618,34 +934,44 @@ class _QudsGame3DPainter extends CustomPainter {
             final hiCol = Color.lerp(
                   foggedBase,
                   sunCol,
-                  (0.58 + m.emissive * 0.24).clamp(0.0, 0.90),
+                  (0.62 + m.emissive * 0.24).clamp(0.0, 0.92),
                 ) ??
                 Colors.white;
             final shadeCol = Color.lerp(
                   foggedBase,
                   Colors.black,
-                  (0.56 - m.emissive * 0.34).clamp(0.08, 0.66),
+                  (0.62 - m.emissive * 0.34).clamp(0.10, 0.72),
                 ) ??
                 Colors.black;
+            final bounceCol = Color.lerp(
+                  shadeCol,
+                  primaryBounceColor,
+                  0.42,
+                ) ??
+                shadeCol;
 
-            // Project sun vector into camera space for live specular highlight direction
-            var lx = sunDir.dot(right).clamp(-0.55, 0.55);
-            var ly = (-sunDir.dot(camUp)).clamp(-0.55, 0.55);
+            var lx = sunDir.dot(right).clamp(-0.52, 0.52);
+            var ly = (-sunDir.dot(camUp)).clamp(-0.52, 0.52);
             if (lx * lx + ly * ly < 0.05) {
               lx = -0.32;
-              ly = -0.35;
+              ly = -0.36;
             }
             polys.add(_DrawPoly(
               points: const [],
               depth: c.z,
               fillColor: foggedBase.withValues(alpha: m.opacity),
+              material: mat,
+              roughness: m.roughness,
+              metallic: m.metallic,
+              fogFactor: fogT,
               sphereCenter: centerPx,
               sphereRadius: rPx,
               sphereHighlight: hiCol.withValues(alpha: m.opacity),
               sphereShade: shadeCol.withValues(alpha: m.opacity),
+              sphereBounce: bounceCol.withValues(alpha: m.opacity),
               sphereLightOffset: Offset(lx, ly),
               sphereSpecAlpha:
-                  (0.82 * (1.0 - fogT * 0.7) * m.opacity).clamp(0.0, 0.9),
+                  (0.88 * (1.0 - fogT * 0.7) * m.opacity).clamp(0.0, 0.94),
               isEightBall: m.id == 'b8' || m.id == 'ball_8',
             ));
           }
@@ -653,63 +979,57 @@ class _QudsGame3DPainter extends CustomPainter {
         continue;
       }
 
-      final faces = _buildMeshFaces(m);
+      final isPlatformCylinder = m.kind == 'cylinder' &&
+          m.sx >= 3.0 &&
+          m.sy <= 1.2 &&
+          m.rx.abs() < 0.05 &&
+          m.rz.abs() < 0.05;
+      final faces = _buildMeshFaces(m, mat, mi);
       for (final f in faces) {
-        submitFace(f);
+        submitFace(f, isGround: isPlatformCylinder);
       }
     }
 
-    // 4a. Draw Ground / Road Planes FIRST (never overlaps 3D vehicles or objects!)
-    groundPolys.sort((a, b) => b.depth.compareTo(a.depth));
-    for (final gp in groundPolys) {
-      final path = Path()..moveTo(gp.points.first.dx, gp.points.first.dy);
-      for (var i = 1; i < gp.points.length; i++) {
-        path.lineTo(gp.points[i].dx, gp.points[i].dy);
+    // 4. Draw Ground Layers strictly from LOWEST elevation to HIGHEST elevation!
+    // Each plane's grid lines render ONLY on its own layer so lower grids never
+    // bleed through upper tables/tracks!
+    final sortedLayers = groundLayers.values.toList()
+      ..sort((a, b) => a.planeY.compareTo(b.planeY));
+    for (final layer in sortedLayers) {
+      layer.polys.sort((a, b) => b.depth.compareTo(a.depth));
+      for (final gp in layer.polys) {
+        _paintRealisticPoly(canvas, gp);
       }
-      path.close();
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = gp.fillColor
-          ..style = PaintingStyle.fill
-          ..isAntiAlias = true,
-      );
-      if (gp.strokeColor != null) {
-        canvas.drawPath(
-          path,
+      layer.lines.sort((a, b) => b.depth.compareTo(a.depth));
+      for (final gl in layer.lines) {
+        canvas.drawLine(
+          gl.a,
+          gl.b,
           Paint()
-            ..color = gp.strokeColor!
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = gp.strokeWidth
+            ..color = gl.color
+            ..strokeWidth = gl.width
             ..isAntiAlias = true,
         );
       }
     }
 
-    // 4b. Draw Perspective Ground Grid Lines ON TOP of ground planes
-    gridLines.sort((a, b) => b.depth.compareTo(a.depth));
-    for (final gl in gridLines) {
-      canvas.drawLine(
-        gl.a,
-        gl.b,
-        Paint()
-          ..color = gl.color
-          ..strokeWidth = gl.width
-          ..isAntiAlias = true,
-      );
-    }
-
-    // 5. Draw Ground Shadows
+    // 5. Draw Ground Shadows (far -> near)
+    shadowPolys.sort((a, b) => b.depth.compareTo(a.depth));
     for (final sp in shadowPolys) {
       final path = Path()..moveTo(sp.points.first.dx, sp.points.first.dy);
       for (var i = 1; i < sp.points.length; i++) {
         path.lineTo(sp.points[i].dx, sp.points[i].dy);
       }
       path.close();
-      canvas.drawPath(path, Paint()..color = sp.fillColor);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = sp.fillColor
+          ..isAntiAlias = true,
+      );
     }
 
-    // 5b. Soft Radial Bloom Auras behind glowing 3D meshes (no solid dot on top!)
+    // 5b. Soft Radial Bloom Auras behind glowing 3D meshes
     glowHalos.sort((a, b) => b.depth.compareTo(a.depth));
     for (final gh in glowHalos) {
       final haloR = math.max(4.0, gh.radius * 1.45);
@@ -730,104 +1050,17 @@ class _QudsGame3DPainter extends CustomPainter {
       );
     }
 
-    // 6. Depth-Sort & Paint All 3D Object Faces & Specular Spheres (Painter's Algorithm: far -> near)
+    // 6. Depth-Sort & Paint All 3D Object Faces & Realistic Spheres (far -> near)
     polys.sort((a, b) => b.depth.compareTo(a.depth));
     for (final poly in polys) {
       if (poly.sphereCenter != null) {
-        final c = poly.sphereCenter!;
-        final r = poly.sphereRadius;
-        final hiCenter = Offset(
-          c.dx + poly.sphereLightOffset.dx * r * 0.55,
-          c.dy + poly.sphereLightOffset.dy * r * 0.55,
-        );
-        // Smooth radial 3D sphere shading
-        canvas.drawCircle(
-          c,
-          r,
-          Paint()
-            ..isAntiAlias = true
-            ..shader = ui.Gradient.radial(
-              hiCenter,
-              r * 1.48,
-              [
-                poly.sphereHighlight ?? Colors.white,
-                poly.fillColor,
-                poly.sphereShade ?? Colors.black,
-              ],
-              const [0.0, 0.44, 1.0],
-            ),
-        );
-        // Iconic white badge on the 8-ball!
-        if (poly.isEightBall && r >= 5.0) {
-          canvas.drawCircle(
-            c,
-            r * 0.36,
-            Paint()
-              ..isAntiAlias = true
-              ..color = const Color(0xE6F8FAFC),
-          );
-          canvas.drawCircle(
-            c,
-            r * 0.14,
-            Paint()
-              ..isAntiAlias = true
-              ..color = const Color(0xFF0F172A),
-          );
-        }
-        // Crisp glossy specular pinpoint highlight
-        if (r >= 3.0 && poly.sphereSpecAlpha > 0.05) {
-          final specCenter = Offset(
-            c.dx + poly.sphereLightOffset.dx * r * 0.46,
-            c.dy + poly.sphereLightOffset.dy * r * 0.46,
-          );
-          canvas.drawCircle(
-            specCenter,
-            math.max(1.2, r * 0.22),
-            Paint()
-              ..isAntiAlias = true
-              ..color = Colors.white.withValues(alpha: poly.sphereSpecAlpha),
-          );
-        }
-        // Subtle crisp rim contour
-        canvas.drawCircle(
-          c,
-          r,
-          Paint()
-            ..isAntiAlias = true
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 0.85
-            ..color = Colors.black.withValues(alpha: 0.26),
-        );
+        _paintRealisticSphere(canvas, poly);
         continue;
       }
-
-      final path = Path()..moveTo(poly.points.first.dx, poly.points.first.dy);
-      for (var i = 1; i < poly.points.length; i++) {
-        path.lineTo(poly.points[i].dx, poly.points[i].dy);
-      }
-      path.close();
-      if (!poly.wireframe) {
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = poly.fillColor
-            ..style = PaintingStyle.fill
-            ..isAntiAlias = true,
-        );
-      }
-      if (poly.strokeColor != null) {
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = poly.strokeColor!
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = poly.strokeWidth
-            ..isAntiAlias = true,
-        );
-      }
+      _paintRealisticPoly(canvas, poly);
     }
 
-    // 7. Paint 3D Particles (sparks, thrusters, ballistic arcs)
+    // 7. Paint 3D Particles
     final drawParticles = <_DrawParticle>[];
     for (final pt in scene.particles) {
       final c = toCam(_V3(pt.x, pt.y, pt.z));
@@ -956,6 +1189,295 @@ class _QudsGame3DPainter extends CustomPainter {
     }
   }
 
+  /// Paints a realistic glossy 3D sphere with 4-stop hemisphere shading,
+  /// ground bounce illumination, dual specular clearcoat, and optional 8-ball badge.
+  void _paintRealisticSphere(Canvas canvas, _DrawPoly poly) {
+    final c = poly.sphereCenter!;
+    final r = poly.sphereRadius;
+    final hiCenter = Offset(
+      c.dx + poly.sphereLightOffset.dx * r * 0.56,
+      c.dy + poly.sphereLightOffset.dy * r * 0.56,
+    );
+
+    // 1. Primary 4-stop volumetric body shading with subtle lower bounce-light rim
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..isAntiAlias = true
+        ..shader = ui.Gradient.radial(
+          hiCenter,
+          r * 1.56,
+          [
+            poly.sphereHighlight ?? Colors.white,
+            poly.fillColor,
+            poly.sphereShade ?? Colors.black,
+            poly.sphereBounce ?? poly.sphereShade ?? Colors.black,
+          ],
+          const [0.0, 0.42, 0.84, 1.0],
+        ),
+    );
+
+    // 2. Iconic crisp badge on the 8-ball
+    if (poly.isEightBall && r >= 5.0) {
+      final badgeCenter = Offset(c.dx + r * 0.08, c.dy - r * 0.06);
+      canvas.drawCircle(
+        badgeCenter,
+        r * 0.36,
+        Paint()
+          ..isAntiAlias = true
+          ..color = const Color(0xECF8FAFC),
+      );
+      canvas.drawCircle(
+        badgeCenter,
+        r * 0.14,
+        Paint()
+          ..isAntiAlias = true
+          ..color = const Color(0xFF0F172A),
+      );
+    }
+
+    // 3. Soft overhead environment reflection sheen (simulates studio/hall lamp)
+    if (r >= 5.0 && poly.sphereSpecAlpha > 0.08) {
+      final sheenCenter = Offset(
+        c.dx + poly.sphereLightOffset.dx * r * 0.35,
+        c.dy + poly.sphereLightOffset.dy * r * 0.38,
+      );
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: sheenCenter,
+          width: r * 0.68,
+          height: r * 0.42,
+        ),
+        Paint()
+          ..isAntiAlias = true
+          ..shader = ui.Gradient.radial(
+            sheenCenter,
+            r * 0.40,
+            [
+              Colors.white.withValues(alpha: poly.sphereSpecAlpha * 0.42),
+              Colors.white.withValues(alpha: 0.0),
+            ],
+            const [0.0, 1.0],
+          ),
+      );
+    }
+
+    // 4. Crisp clearcoat pinpoint highlight
+    if (r >= 3.0 && poly.sphereSpecAlpha > 0.05) {
+      final specCenter = Offset(
+        c.dx + poly.sphereLightOffset.dx * r * 0.48,
+        c.dy + poly.sphereLightOffset.dy * r * 0.48,
+      );
+      canvas.drawCircle(
+        specCenter,
+        math.max(1.2, r * 0.19),
+        Paint()
+          ..isAntiAlias = true
+          ..color = Colors.white.withValues(alpha: poly.sphereSpecAlpha),
+      );
+    }
+
+    // 5. Natural ambient edge definition
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..isAntiAlias = true
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.75
+        ..color = Colors.black.withValues(alpha: 0.24),
+    );
+  }
+
+  /// Paints a 3D polygon with directional gradient shading and procedural
+  /// perspective-aligned surface micro-detail (wood grain, velvet felt, metal
+  /// sheen, grass stripes, asphalt speckles, stone veins, glass reflection).
+  void _paintRealisticPoly(Canvas canvas, _DrawPoly poly) {
+    final pts = poly.points;
+    if (pts.length < 3) return;
+    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+    for (var i = 1; i < pts.length; i++) {
+      path.lineTo(pts[i].dx, pts[i].dy);
+    }
+    path.close();
+
+    if (!poly.wireframe) {
+      final p0 = pts.first;
+      final pOpp = pts[pts.length ~/ 2];
+      final spanSq = (pOpp.dx - p0.dx) * (pOpp.dx - p0.dx) +
+          (pOpp.dy - p0.dy) * (pOpp.dy - p0.dy);
+
+      if (spanSq > 16.0 && poly.gradLight != null && poly.gradDark != null) {
+        if (poly.material == 'metal') {
+          // Metallic 3-band specular horizon reflection
+          final mid = Color.lerp(poly.gradLight!, Colors.white, 0.34) ??
+              poly.gradLight!;
+          canvas.drawPath(
+            path,
+            Paint()
+              ..style = PaintingStyle.fill
+              ..isAntiAlias = true
+              ..shader = ui.Gradient.linear(
+                p0,
+                pOpp,
+                [poly.gradDark!, mid, poly.fillColor, poly.gradDark!],
+                const [0.0, 0.36, 0.68, 1.0],
+              ),
+          );
+        } else {
+          canvas.drawPath(
+            path,
+            Paint()
+              ..style = PaintingStyle.fill
+              ..isAntiAlias = true
+              ..shader = ui.Gradient.linear(
+                p0,
+                pOpp,
+                [poly.gradLight!, poly.fillColor, poly.gradDark!],
+                const [0.0, 0.52, 1.0],
+              ),
+          );
+        }
+      } else {
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = poly.fillColor
+            ..style = PaintingStyle.fill
+            ..isAntiAlias = true,
+        );
+      }
+
+      // Perspective-mapped procedural surface texture overlay (only when close enough to see!)
+      if (spanSq > 140.0 && poly.fogFactor < 0.82) {
+        _paintSurfaceTexture(canvas, path, poly);
+      }
+    }
+
+    if (poly.strokeColor != null && poly.strokeColor!.a > 0.01) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = poly.strokeColor!
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = poly.strokeWidth
+          ..isAntiAlias = true,
+      );
+    }
+  }
+
+  /// Draws fast, perspective-correct procedural surface details inside [path].
+  void _paintSurfaceTexture(Canvas canvas, Path path, _DrawPoly poly) {
+    final mat = poly.material;
+    if (mat == 'matte' || mat == 'neon' || mat == 'glossy') return;
+    final pts = poly.points;
+    if (pts.length < 4) return;
+    final vis = (1.0 - poly.fogFactor).clamp(0.0, 1.0);
+
+    // Bilinear quad point helper (u, v in [0, 1]) for perspective-accurate strokes
+    Offset bilerp(double u, double v) {
+      final a = Offset.lerp(pts[0], pts[1], u)!;
+      final b = Offset.lerp(pts[3], pts[2], u)!;
+      return Offset.lerp(a, b, v)!;
+    }
+
+    canvas.save();
+    canvas.clipPath(path);
+
+    switch (mat) {
+      case 'wood':
+        // Natural wood grain fibers + subtle varnish sheen along the longer edge
+        final darkGrain = Paint()
+          ..color = Colors.black.withValues(alpha: 0.14 * vis)
+          ..strokeWidth = 1.15
+          ..isAntiAlias = true;
+        final warmGrain = Paint()
+          ..color = const Color(0xFFFDE68A).withValues(alpha: 0.09 * vis)
+          ..strokeWidth = 0.9
+          ..isAntiAlias = true;
+        final len01 = (pts[1] - pts[0]).distanceSquared;
+        final len03 = (pts[3] - pts[0]).distanceSquared;
+        final alongU = len01 >= len03;
+        for (var i = 1; i <= 5; i++) {
+          final frac = (i / 6.0) + math.sin(i * 2.1 + poly.seed * 0.7) * 0.025;
+          final f = frac.clamp(0.05, 0.95);
+          final pA = alongU ? bilerp(0.0, f) : bilerp(f, 0.0);
+          final pB = alongU ? bilerp(1.0, f) : bilerp(f, 1.0);
+          canvas.drawLine(pA, pB, (i & 1) == 0 ? warmGrain : darkGrain);
+        }
+        break;
+
+      case 'felt':
+        // Plush velvet felt micro-nap lines + soft overhead warm lamp sheen
+        final napPaint = Paint()
+          ..color = Colors.white.withValues(alpha: 0.045 * vis)
+          ..strokeWidth = 0.8;
+        final darkNap = Paint()
+          ..color = Colors.black.withValues(alpha: 0.055 * vis)
+          ..strokeWidth = 0.8;
+        for (var i = 1; i <= 3; i++) {
+          final t = i * 0.25;
+          canvas.drawLine(bilerp(0.0, t), bilerp(1.0, t), napPaint);
+          canvas.drawLine(bilerp(t, 0.0), bilerp(t, 1.0), darkNap);
+        }
+        break;
+
+      case 'grass':
+        // Alternating mowed stadium turf bands
+        final stripe = Paint()
+          ..color = const Color(0xFFBBF7D0).withValues(alpha: 0.08 * vis)
+          ..style = PaintingStyle.fill;
+        final band = Path()
+          ..moveTo(bilerp(0.0, 0.0).dx, bilerp(0.0, 0.0).dy)
+          ..lineTo(bilerp(1.0, 0.0).dx, bilerp(1.0, 0.0).dy)
+          ..lineTo(bilerp(1.0, 0.5).dx, bilerp(1.0, 0.5).dy)
+          ..lineTo(bilerp(0.0, 0.5).dx, bilerp(0.0, 0.5).dy)
+          ..close();
+        canvas.drawPath(band, stripe);
+        break;
+
+      case 'asphalt':
+        // Fine deterministic mineral aggregate grain
+        final grainPaint = Paint()
+          ..color = Colors.white.withValues(alpha: 0.07 * vis);
+        for (var i = 0; i < 6; i++) {
+          final h1 = ((poly.seed * 37 + i * 73) % 89) / 100.0 + 0.05;
+          final h2 = ((poly.seed * 53 + i * 41) % 89) / 100.0 + 0.05;
+          canvas.drawCircle(bilerp(h1, h2), 0.9, grainPaint);
+        }
+        break;
+
+      case 'stone':
+      case 'marble':
+        // Subtle diagonal mineral veins
+        final veinPaint = Paint()
+          ..color = (mat == 'marble' ? Colors.white : Colors.black)
+              .withValues(alpha: (mat == 'marble' ? 0.16 : 0.12) * vis)
+          ..strokeWidth = 1.0
+          ..isAntiAlias = true;
+        canvas.drawLine(bilerp(0.12, 0.0), bilerp(0.76, 1.0), veinPaint);
+        canvas.drawLine(bilerp(0.45, 0.0), bilerp(0.95, 0.72), veinPaint);
+        break;
+
+      case 'glass':
+        // Crisp diagonal specular window reflection band
+        final streak = Path()
+          ..moveTo(bilerp(0.15, 0.0).dx, bilerp(0.15, 0.0).dy)
+          ..lineTo(bilerp(0.38, 0.0).dx, bilerp(0.38, 0.0).dy)
+          ..lineTo(bilerp(0.12, 1.0).dx, bilerp(0.12, 1.0).dy)
+          ..lineTo(bilerp(0.0, 1.0).dx, bilerp(0.0, 1.0).dy)
+          ..close();
+        canvas.drawPath(
+          streak,
+          Paint()..color = Colors.white.withValues(alpha: 0.22 * vis),
+        );
+        break;
+    }
+
+    canvas.restore();
+  }
+
   void _paintTextPill(
     Canvas canvas,
     String text,
@@ -987,8 +1509,8 @@ class _QudsGame3DPainter extends CustomPainter {
     }
     final dy = pos.dy - tp.height * 0.5;
     if (bg != null) {
-      final padX = 8.0;
-      final padY = 4.0;
+      const padX = 8.0;
+      const padY = 4.0;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTWH(
@@ -1003,28 +1525,44 @@ class _QudsGame3DPainter extends CustomPainter {
 
   void _emitPlane(
     QudsMesh3D m,
+    String mat,
     void Function(_Face3D) submitFace,
-    void Function(_V3, _V3, Color, double) addGridLine,
+    void Function(_V3, _V3, Color, double, double) addGridLine,
   ) {
     final halfW = m.sx * 0.5;
     final halfD = m.sz * 0.5;
     final baseCol = _parseHex(m.color, const Color(0xFF0F172A));
     final checker = m.checkerColor != null ? _parseHex(m.checkerColor) : null;
 
-    // Subdivide ground plane into clean perspective tiles so near-clipping & fog are crisp
-    final nx = (m.sx / math.max(2.0, m.gridStep)).round().clamp(4, 14);
-    final nz = (m.sz / math.max(2.0, m.gridStep)).round().clamp(6, 18);
+    // Fine subdivision ensures silky near-plane clipping & radial lamp falloff
+    final nx = (m.sx / math.max(1.8, m.gridStep)).round().clamp(4, 14);
+    final nz = (m.sz / math.max(1.8, m.gridStep)).round().clamp(6, 18);
     final dx = m.sx / nx;
     final dz = m.sz / nz;
     final x0 = m.x - halfW;
     final z0 = m.z - halfD;
+    final hasGrid = m.gridColor != null;
 
     for (var iz = 0; iz < nz; iz++) {
       for (var ix = 0; ix < nx; ix++) {
         final px0 = x0 + ix * dx;
         final pz0 = z0 + iz * dz;
-        final col =
-            (checker != null && ((ix + iz) & 1) == 1) ? checker : baseCol;
+        var col = (checker != null && ((ix + iz) & 1) == 1) ? checker : baseCol;
+
+        // Subtle overhead pool-lamp / arena-center vignette on felt & wood planes
+        if (mat == 'felt' || mat == 'wood') {
+          final nxNorm = ((ix + 0.5) / nx) * 2.0 - 1.0;
+          final nzNorm = ((iz + 0.5) / nz) * 2.0 - 1.0;
+          final radial = (nxNorm * nxNorm + nzNorm * nzNorm).clamp(0.0, 1.6);
+          if (radial < 0.65) {
+            col = Color.lerp(
+                    col, const Color(0xFFFEF3C7), (0.65 - radial) * 0.09) ??
+                col;
+          } else {
+            col = Color.lerp(col, Colors.black, (radial - 0.65) * 0.16) ?? col;
+          }
+        }
+
         submitFace(_Face3D(
           [
             _V3(px0, m.y, pz0),
@@ -1036,9 +1574,14 @@ class _QudsGame3DPainter extends CustomPainter {
           emissive: m.emissive,
           doubleSided: true,
           opacity: m.opacity,
-          edgeColor: m.gridColor != null
-              ? _parseHex(m.gridColor).withValues(alpha: 0.25)
-              : null,
+          material: mat,
+          roughness: m.roughness,
+          metallic: m.metallic,
+          planeY: m.y,
+          seed: ix * 31 + iz * 17,
+          hasExplicitGrid: hasGrid,
+          edgeColor:
+              hasGrid ? _parseHex(m.gridColor).withValues(alpha: 0.22) : null,
         ));
       }
     }
@@ -1051,12 +1594,22 @@ class _QudsGame3DPainter extends CustomPainter {
       for (var i = 0; i <= linesX; i++) {
         final x = x0 + i * (m.sx / linesX);
         addGridLine(
-            _V3(x, m.y + 0.015, z0), _V3(x, m.y + 0.015, z0 + m.sz), gc, 1.0);
+          _V3(x, m.y + 0.012, z0),
+          _V3(x, m.y + 0.012, z0 + m.sz),
+          gc,
+          0.95,
+          m.y,
+        );
       }
       for (var j = 0; j <= linesZ; j++) {
         final z = z0 + j * (m.sz / linesZ);
         addGridLine(
-            _V3(x0, m.y + 0.015, z), _V3(x0 + m.sx, m.y + 0.015, z), gc, 1.0);
+          _V3(x0, m.y + 0.012, z),
+          _V3(x0 + m.sx, m.y + 0.012, z),
+          gc,
+          0.95,
+          m.y,
+        );
       }
     }
   }
@@ -1089,11 +1642,11 @@ class _QudsGame3DPainter extends CustomPainter {
     return _V3(x + m.x, y + m.y, z + m.z);
   }
 
-  List<_Face3D> _buildMeshFaces(QudsMesh3D m) {
+  List<_Face3D> _buildMeshFaces(QudsMesh3D m, String mat, int meshIndex) {
     final col = _parseHex(m.color);
     final acc = m.accentColor != null
         ? _parseHex(m.accentColor)
-        : (Color.lerp(col, Colors.white, 0.28) ?? col);
+        : (Color.lerp(col, Colors.white, 0.24) ?? col);
 
     List<_Face3D> boxFaces(
       double ox,
@@ -1104,7 +1657,8 @@ class _QudsGame3DPainter extends CustomPainter {
       double bz,
       Color c, {
       double? em,
-      Color? edge,
+      String? subMat,
+      int seedOffset = 0,
     }) {
       final hx = bx * 0.5, hy = by * 0.5, hz = bz * 0.5;
       final v = [
@@ -1118,44 +1672,84 @@ class _QudsGame3DPainter extends CustomPainter {
         _transformLocal(_V3(ox - hx, oy + hy, oz + hz), m), // 7
       ];
       final e = em ?? m.emissive;
+      final fm = subMat ?? mat;
+      final sd = meshIndex * 19 + seedOffset;
       return [
         _Face3D([v[0], v[3], v[2], v[1]], c,
             emissive: e,
             wireframe: m.wireframe,
             opacity: m.opacity,
-            edgeColor: edge),
+            material: fm,
+            roughness: m.roughness,
+            metallic: m.metallic,
+            seed: sd + 1),
         _Face3D([v[4], v[5], v[6], v[7]], c,
             emissive: e,
             wireframe: m.wireframe,
             opacity: m.opacity,
-            edgeColor: edge),
+            material: fm,
+            roughness: m.roughness,
+            metallic: m.metallic,
+            seed: sd + 2),
         _Face3D([v[3], v[7], v[6], v[2]], c,
             emissive: e,
             wireframe: m.wireframe,
             opacity: m.opacity,
-            edgeColor: edge),
+            material: fm,
+            roughness: m.roughness,
+            metallic: m.metallic,
+            seed: sd + 3),
         _Face3D([v[0], v[1], v[5], v[4]], c,
             emissive: e,
             wireframe: m.wireframe,
             opacity: m.opacity,
-            edgeColor: edge),
+            material: fm,
+            roughness: m.roughness,
+            metallic: m.metallic,
+            seed: sd + 4),
         _Face3D([v[1], v[2], v[6], v[5]], c,
             emissive: e,
             wireframe: m.wireframe,
             opacity: m.opacity,
-            edgeColor: edge),
+            material: fm,
+            roughness: m.roughness,
+            metallic: m.metallic,
+            seed: sd + 5),
         _Face3D([v[4], v[7], v[3], v[0]], c,
             emissive: e,
             wireframe: m.wireframe,
             opacity: m.opacity,
-            edgeColor: edge),
+            material: fm,
+            roughness: m.roughness,
+            metallic: m.metallic,
+            seed: sd + 6),
       ];
     }
 
     switch (m.kind) {
       case 'box':
-        return boxFaces(0, 0, 0, 1, 1, 1, col,
-            edge: acc.withValues(alpha: 0.45));
+        // Auto-subdivide elongated boxes (rails, cushions, walls, cue sticks)
+        // along their long axis so Painter's depth sorting stays exact next to balls!
+        final segX = m.sx > 3.6 ? (m.sx / 2.6).ceil().clamp(2, 6) : 1;
+        final segZ = m.sz > 3.6 ? (m.sz / 2.6).ceil().clamp(2, 6) : 1;
+        if (segX == 1 && segZ == 1) {
+          return boxFaces(0, 0, 0, 1, 1, 1, col);
+        }
+        final faces = <_Face3D>[];
+        final stepX = 1.0 / segX;
+        final stepZ = 1.0 / segZ;
+        var idx = 0;
+        for (var ix = 0; ix < segX; ix++) {
+          for (var iz = 0; iz < segZ; iz++) {
+            final cx = -0.5 + (ix + 0.5) * stepX;
+            final cz = -0.5 + (iz + 0.5) * stepZ;
+            faces.addAll(
+              boxFaces(cx, 0, cz, stepX, 1.0, stepZ, col,
+                  seedOffset: idx++ * 7),
+            );
+          }
+        }
+        return faces;
 
       case 'pyramid':
         final v0 = _transformLocal(const _V3(-0.5, -0.5, -0.5), m);
@@ -1168,27 +1762,42 @@ class _QudsGame3DPainter extends CustomPainter {
               emissive: m.emissive,
               wireframe: m.wireframe,
               opacity: m.opacity,
-              doubleSided: true),
+              doubleSided: true,
+              material: mat,
+              roughness: m.roughness,
+              metallic: m.metallic),
           _Face3D([v1, v2, top], col,
               emissive: m.emissive,
               wireframe: m.wireframe,
               opacity: m.opacity,
-              doubleSided: true),
+              doubleSided: true,
+              material: mat,
+              roughness: m.roughness,
+              metallic: m.metallic),
           _Face3D([v2, v3, top], col,
               emissive: m.emissive,
               wireframe: m.wireframe,
               opacity: m.opacity,
-              doubleSided: true),
+              doubleSided: true,
+              material: mat,
+              roughness: m.roughness,
+              metallic: m.metallic),
           _Face3D([v3, v0, top], col,
               emissive: m.emissive,
               wireframe: m.wireframe,
               opacity: m.opacity,
-              doubleSided: true),
+              doubleSided: true,
+              material: mat,
+              roughness: m.roughness,
+              metallic: m.metallic),
           _Face3D([v0, v3, v2, v1], col,
               emissive: m.emissive,
               wireframe: m.wireframe,
               opacity: m.opacity,
-              doubleSided: true),
+              doubleSided: true,
+              material: mat,
+              roughness: m.roughness,
+              metallic: m.metallic),
         ];
 
       case 'sphere':
@@ -1217,7 +1826,9 @@ class _QudsGame3DPainter extends CustomPainter {
               emissive: m.emissive,
               wireframe: m.wireframe,
               opacity: m.opacity,
-              edgeColor: Colors.transparent,
+              material: mat,
+              roughness: m.roughness,
+              metallic: m.metallic,
             ));
           }
         }
@@ -1225,36 +1836,56 @@ class _QudsGame3DPainter extends CustomPainter {
 
       case 'cylinder':
         final faces = <_Face3D>[];
-        final seg = math.max(6, m.segments);
-        final topRing = <_V3>[];
-        final botRing = <_V3>[];
-        for (var i = 0; i < seg; i++) {
-          final a = 2 * math.pi * i / seg;
-          final c = math.cos(a), s = math.sin(a);
-          topRing.add(_transformLocal(_V3(c, 0.5, s), m));
-          botRing.add(_transformLocal(_V3(c, -0.5, s), m));
+        final seg = math.max(8, m.segments);
+        final segY = m.sy > 3.0 ? (m.sy / 1.5).ceil().clamp(2, 5) : 1;
+        final topPlaneY = m.y + m.sy * 0.5;
+        final rings = <List<_V3>>[];
+        for (var ry = 0; ry <= segY; ry++) {
+          final ly = -0.5 + (ry / segY);
+          final ring = <_V3>[];
+          for (var i = 0; i < seg; i++) {
+            final a = 2 * math.pi * i / seg;
+            ring.add(_transformLocal(_V3(math.cos(a), ly, math.sin(a)), m));
+          }
+          rings.add(ring);
         }
-        for (var i = 0; i < seg; i++) {
-          final j = (i + 1) % seg;
-          faces.add(_Face3D(
-            [botRing[i], topRing[i], topRing[j], botRing[j]],
-            col,
-            emissive: m.emissive,
-            wireframe: m.wireframe,
-            opacity: m.opacity,
-            doubleSided: true,
-          ));
+        for (var ry = 0; ry < segY; ry++) {
+          final botRing = rings[ry];
+          final topRing = rings[ry + 1];
+          for (var i = 0; i < seg; i++) {
+            final j = (i + 1) % seg;
+            faces.add(_Face3D(
+              [botRing[i], topRing[i], topRing[j], botRing[j]],
+              col,
+              emissive: m.emissive,
+              wireframe: m.wireframe,
+              opacity: m.opacity,
+              doubleSided: true,
+              material: mat,
+              roughness: m.roughness,
+              metallic: m.metallic,
+              planeY: topPlaneY,
+              seed: ry * 31 + i,
+            ));
+          }
         }
-        faces.add(_Face3D(topRing, acc,
-            emissive: m.emissive,
-            wireframe: m.wireframe,
-            opacity: m.opacity,
-            doubleSided: true));
+        faces.add(_Face3D(
+          rings.last,
+          acc,
+          emissive: m.emissive,
+          wireframe: m.wireframe,
+          opacity: m.opacity,
+          doubleSided: true,
+          material: mat,
+          roughness: m.roughness,
+          metallic: m.metallic,
+          planeY: topPlaneY,
+        ));
         return faces;
 
       case 'cone':
         final faces = <_Face3D>[];
-        final seg = math.max(6, m.segments);
+        final seg = math.max(8, m.segments);
         final apex = _transformLocal(const _V3(0, 0.5, 0), m);
         final base = <_V3>[];
         for (var i = 0; i < seg; i++) {
@@ -1270,13 +1901,16 @@ class _QudsGame3DPainter extends CustomPainter {
             wireframe: m.wireframe,
             opacity: m.opacity,
             doubleSided: true,
+            material: mat,
+            roughness: m.roughness,
+            metallic: m.metallic,
           ));
         }
         return faces;
 
       case 'ring':
         final faces = <_Face3D>[];
-        final seg = math.max(10, m.segments);
+        final seg = math.max(12, m.segments);
         final tube = (m.sy / math.max(0.2, m.sx)).clamp(0.06, 0.35);
         for (var i = 0; i < seg; i++) {
           final a0 = 2 * math.pi * i / seg;
@@ -1294,16 +1928,24 @@ class _QudsGame3DPainter extends CustomPainter {
           final q2 = _transformLocal(_V3(c1 * outerR, s1 * outerR, tube), m);
           final q3 = _transformLocal(_V3(c1 * innerR, s1 * innerR, tube), m);
           faces.add(_Face3D([p0, p1, p2, p3], col,
-              emissive: math.max(0.35, m.emissive), doubleSided: true));
+              emissive: math.max(0.25, m.emissive),
+              doubleSided: true,
+              material: mat,
+              metallic: 0.7));
           faces.add(_Face3D([q0, q3, q2, q1], col,
-              emissive: math.max(0.35, m.emissive), doubleSided: true));
+              emissive: math.max(0.25, m.emissive),
+              doubleSided: true,
+              material: mat,
+              metallic: 0.7));
           faces.add(_Face3D([p1, q1, q2, p2], acc,
-              emissive: math.max(0.35, m.emissive), doubleSided: true));
+              emissive: math.max(0.25, m.emissive),
+              doubleSided: true,
+              material: mat,
+              metallic: 0.7));
         }
         return faces;
 
       case 'ship':
-        // Sleek multi-part sci-fi starfighter facing +Z
         final faces = <_Face3D>[];
         final nose = _transformLocal(const _V3(0, 0.0, 1.55), m);
         final topMid = _transformLocal(const _V3(0, 0.34, 0.1), m);
@@ -1316,68 +1958,65 @@ class _QudsGame3DPainter extends CustomPainter {
         final wingL = _transformLocal(const _V3(-1.45, -0.12, -0.75), m);
         final wingR = _transformLocal(const _V3(1.45, -0.12, -0.75), m);
         final finTop = _transformLocal(const _V3(0, 0.72, -0.92), m);
-        // Nose & fuselage
         faces.add(_Face3D([nose, topMid, leftMid], col,
-            emissive: m.emissive, doubleSided: true));
+            emissive: m.emissive, doubleSided: true, material: 'metal'));
         faces.add(_Face3D([nose, rightMid, topMid], col,
-            emissive: m.emissive, doubleSided: true));
+            emissive: m.emissive, doubleSided: true, material: 'metal'));
         faces.add(_Face3D([nose, leftMid, botMid], col,
-            emissive: m.emissive, doubleSided: true));
+            emissive: m.emissive, doubleSided: true, material: 'metal'));
         faces.add(_Face3D([nose, botMid, rightMid], col,
-            emissive: m.emissive, doubleSided: true));
+            emissive: m.emissive, doubleSided: true, material: 'metal'));
         faces.add(_Face3D([topMid, rearT, rearL, leftMid], col,
-            emissive: m.emissive, doubleSided: true));
+            emissive: m.emissive, doubleSided: true, material: 'metal'));
         faces.add(_Face3D([topMid, rightMid, rearR, rearT], col,
-            emissive: m.emissive, doubleSided: true));
-        // Swept delta wings
+            emissive: m.emissive, doubleSided: true, material: 'metal'));
         faces.add(_Face3D([leftMid, rearL, wingL], acc,
-            emissive: m.emissive + 0.15, doubleSided: true));
+            emissive: m.emissive + 0.12, doubleSided: true, material: 'metal'));
         faces.add(_Face3D([rightMid, wingR, rearR], acc,
-            emissive: m.emissive + 0.15, doubleSided: true));
-        // Vertical tail fin
+            emissive: m.emissive + 0.12, doubleSided: true, material: 'metal'));
         faces.add(_Face3D([topMid, finTop, rearT], acc,
-            emissive: m.emissive + 0.1, doubleSided: true));
-        // Glowing canopy + twin engine thrusters
+            emissive: m.emissive + 0.08, doubleSided: true, material: 'metal'));
         faces.addAll(boxFaces(
             0, 0.22, 0.22, 0.34, 0.18, 0.62, const Color(0xFF7DD3FC),
-            em: 0.65));
+            em: 0.45, subMat: 'glass'));
         faces.addAll(boxFaces(
             -0.24, 0.0, -1.0, 0.22, 0.18, 0.16, const Color(0xFFFDE047),
-            em: 0.95));
+            em: 0.95, subMat: 'neon'));
         faces.addAll(boxFaces(
             0.24, 0.0, -1.0, 0.22, 0.18, 0.16, const Color(0xFFFDE047),
-            em: 0.95));
+            em: 0.95, subMat: 'neon'));
         return faces;
 
       case 'car':
-        // Futuristic low-poly neon sports car facing +Z
         final faces = <_Face3D>[];
-        // Main body chassis
-        faces.addAll(boxFaces(0, 0.22, 0, 1.35, 0.36, 2.5, col, edge: acc));
-        // Sleek cabin / windshield
-        faces.addAll(boxFaces(0, 0.54, -0.1, 1.02, 0.32, 1.2, acc, em: 0.25));
-        // Rear spoiler wing
-        faces.addAll(boxFaces(0, 0.68, -1.12, 1.42, 0.08, 0.26, acc, em: 0.3));
-        // 4 Wheels
+        faces.addAll(
+            boxFaces(0, 0.22, 0, 1.35, 0.36, 2.5, col, subMat: 'glossy'));
+        faces.addAll(boxFaces(
+            0, 0.54, -0.1, 1.02, 0.32, 1.2, const Color(0xFF38BDF8),
+            em: 0.15, subMat: 'glass'));
+        faces.addAll(boxFaces(0, 0.68, -1.12, 1.42, 0.08, 0.26, acc,
+            em: 0.2, subMat: 'metal'));
         const wheelCol = Color(0xFF0F172A);
-        faces.addAll(boxFaces(-0.72, 0.16, 0.78, 0.22, 0.34, 0.48, wheelCol));
-        faces.addAll(boxFaces(0.72, 0.16, 0.78, 0.22, 0.34, 0.48, wheelCol));
-        faces.addAll(boxFaces(-0.72, 0.16, -0.78, 0.22, 0.34, 0.48, wheelCol));
-        faces.addAll(boxFaces(0.72, 0.16, -0.78, 0.22, 0.34, 0.48, wheelCol));
-        // Glowing neon taillights
+        faces.addAll(boxFaces(-0.72, 0.16, 0.78, 0.22, 0.34, 0.48, wheelCol,
+            subMat: 'matte'));
+        faces.addAll(boxFaces(0.72, 0.16, 0.78, 0.22, 0.34, 0.48, wheelCol,
+            subMat: 'matte'));
+        faces.addAll(boxFaces(-0.72, 0.16, -0.78, 0.22, 0.34, 0.48, wheelCol,
+            subMat: 'matte'));
+        faces.addAll(boxFaces(0.72, 0.16, -0.78, 0.22, 0.34, 0.48, wheelCol,
+            subMat: 'matte'));
         faces.addAll(boxFaces(
             -0.44, 0.28, -1.27, 0.34, 0.12, 0.06, const Color(0xFFFF1E56),
-            em: 0.95));
+            em: 0.95, subMat: 'neon'));
         faces.addAll(boxFaces(
             0.44, 0.28, -1.27, 0.34, 0.12, 0.06, const Color(0xFFFF1E56),
-            em: 0.95));
-        // Glowing front headlights
+            em: 0.95, subMat: 'neon'));
         faces.addAll(boxFaces(
             -0.44, 0.26, 1.27, 0.28, 0.10, 0.06, const Color(0xFFFEF08A),
-            em: 0.95));
+            em: 0.95, subMat: 'neon'));
         faces.addAll(boxFaces(
             0.44, 0.26, 1.27, 0.28, 0.10, 0.06, const Color(0xFFFEF08A),
-            em: 0.95));
+            em: 0.95, subMat: 'neon'));
         return faces;
 
       default:

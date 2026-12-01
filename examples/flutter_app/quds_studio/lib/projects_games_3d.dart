@@ -232,21 +232,21 @@ s.camera(
   fov: 64.0
 )
 
-# Animated synthwave highway & scrolling road strips
+# Animated synthwave asphalt highway & stone desert flanks (elevation-layered!)
 scroll = dist % 8.0
-s.plane("road", pos: [0, 0, 38.0], size: [14.0, 108.0], color: "#0B1120", gridColor: "#EC4899", gridStep: 4.5)
-s.plane("desertL", pos: [-26.0, -0.05, 38.0], size: [38.0, 108.0], color: "#09071A", gridColor: "#6366F1", gridStep: 7.0)
-s.plane("desertR", pos: [26.0, -0.05, 38.0], size: [38.0, 108.0], color: "#09071A", gridColor: "#6366F1", gridStep: 7.0)
+s.plane("road", pos: [0, 0, 38.0], size: [14.0, 108.0], color: "#111827", gridColor: "#EC4899", gridStep: 4.5, material: "asphalt", roughness: 0.80)
+s.plane("desertL", pos: [-26.0, -0.08, 38.0], size: [38.0, 108.0], color: "#09071A", gridColor: "#6366F1", gridStep: 7.0, material: "stone", roughness: 0.88)
+s.plane("desertR", pos: [26.0, -0.08, 38.0], size: [38.0, 108.0], color: "#09071A", gridColor: "#6366F1", gridStep: 7.0, material: "stone", roughness: 0.88)
 
-# Glowing roadside neon towers & lane markers scrolling past
+# Glowing roadside glass neon towers & lane markers scrolling past
 for k in 0..7:
   pz = k * 12.0 - scroll + 2.0
   if pz > -4.0:
     hTower = 4.5 + ((k * 3) % 5) * 1.4
-    s.box("pL_{k}", pos: [-8.5, hTower * 0.5, pz], size: [1.2, hTower, 1.2], color: "#1E1B4B", accent: "#38BDF8", emissive: 0.35)
-    s.box("pR_{k}", pos: [8.5, hTower * 0.5, pz], size: [1.2, hTower, 1.2], color: "#1E1B4B", accent: "#EC4899", emissive: 0.35)
-    s.box("dashL_{k}", pos: [-1.6, 0.04, pz], size: [0.16, 0.04, 3.2], color: "#38BDF8", emissive: 0.8, castShadow: false)
-    s.box("dashR_{k}", pos: [1.6, 0.04, pz], size: [0.16, 0.04, 3.2], color: "#38BDF8", emissive: 0.8, castShadow: false)
+    s.box("pL_{k}", pos: [-8.5, hTower * 0.5, pz], size: [1.2, hTower, 1.2], color: "#1E1B4B", accent: "#38BDF8", emissive: 0.28, material: "glass", roughness: 0.15)
+    s.box("pR_{k}", pos: [8.5, hTower * 0.5, pz], size: [1.2, hTower, 1.2], color: "#1E1B4B", accent: "#EC4899", emissive: 0.28, material: "glass", roughness: 0.15)
+    s.box("dashL_{k}", pos: [-1.6, 0.04, pz], size: [0.16, 0.04, 3.2], color: "#38BDF8", emissive: 0.8, castShadow: false, material: "neon")
+    s.box("dashR_{k}", pos: [1.6, 0.04, pz], size: [0.16, 0.04, 3.2], color: "#38BDF8", emissive: 0.8, castShadow: false, material: "neon")
 
 # Giant Synthwave Sun on the horizon
 s.sphere("synthSun", pos: [0, 15.0, 88.0], radius: 11.0, color: "#F43F5E", emissive: 0.95, glow: true, castShadow: false, segments: 12)
@@ -256,7 +256,7 @@ tilt = -(ptr.x * 0.22)
 var heroColor = "#38BDF8"
 if boostTimer > 0.0:
   heroColor = "#FDE047"
-s.car("hero", pos: [carX, 0.05, 0.0], rot: [0.0, ptr.x * 0.14, tilt], scale: 1.05, color: heroColor, accent: "#EC4899", emissive: 0.25, glow: boostTimer > 0.0)
+s.car("hero", pos: [carX, 0.05, 0.0], rot: [0.0, ptr.x * 0.14, tilt], scale: 1.05, color: heroColor, accent: "#EC4899", emissive: 0.22, glow: boostTimer > 0.0)
 s.light(pos: [carX, 2.2, 2.5], color: "#38BDF8", intensity: 1.8, radius: 16.0)
 
 # Thruster exhaust sparks
@@ -272,12 +272,12 @@ for sp in 0..3:
 rivalColors = ["#F43F5E", "#F59E0B", "#A855F7", "#10B981", "#FB7185"]
 for i in 0..4:
   if rz[i] > -4.0 and rz[i] < 92.0:
-    s.car("rival_{i}", pos: [rl[i], 0.05, rz[i]], rot: [0, 3.14159, 0], scale: 1.0, color: rivalColors[i], accent: "#0F172A", emissive: 0.18)
+    s.car("rival_{i}", pos: [rl[i], 0.05, rz[i]], rot: [0, 3.14159, 0], scale: 1.0, color: rivalColors[i], accent: "#0F172A", emissive: 0.16)
 
-# Golden Turbo Rings
+# Golden Metallic Turbo Rings
 for j in 0..2:
   if ringZ[j] > -2.0 and ringZ[j] < 92.0:
-    s.ring("ring_{j}", pos: [ringX[j], 1.7, ringZ[j]], radius: 1.55, thickness: 0.22, rot: [0, clk.t * 2.2 + j, 0], color: "#FDE047", accent: "#F59E0B", emissive: 0.7, glow: true)
+    s.ring("ring_{j}", pos: [ringX[j], 1.7, ringZ[j]], radius: 1.55, thickness: 0.22, rot: [0, clk.t * 2.2 + j, 0], color: "#FDE047", accent: "#F59E0B", emissive: 0.65, glow: true, material: "metal", metallic: 0.9)
 
 # Screen-space HUD
 s.hudBar("الدرع", value: hp, max: 100.0, x: 0.04, y: 0.04, width: 0.34, color: "#10B981")
@@ -483,41 +483,41 @@ s.camera(
   fov: 65.0
 )
 
-# Trench floor & metallic canyon ribs
-s.plane("trenchFloor", pos: [0, 0, 42.0], size: [16.0, 108.0], color: "#0B1224", gridColor: "#0EA5E9", gridStep: 4.0)
+# Metallic trench floor & armored canyon ribs
+s.plane("trenchFloor", pos: [0, 0, 42.0], size: [16.0, 108.0], color: "#0B1224", gridColor: "#0EA5E9", gridStep: 4.0, material: "metal", metallic: 0.65, roughness: 0.30)
 ribOff = scroll % 12.0
 for r in 0..7:
   rz = r * 12.0 - ribOff + 2.0
   if rz > -3.0:
-    s.box("wallL_{r}", pos: [-8.2, 4.2, rz], size: [2.2, 8.5, 4.5], color: "#1E293B", accent: "#38BDF8", emissive: 0.14)
-    s.box("wallR_{r}", pos: [8.2, 4.2, rz], size: [2.2, 8.5, 4.5], color: "#1E293B", accent: "#38BDF8", emissive: 0.14)
-    s.box("stripL_{r}", pos: [-7.0, 4.2, rz], size: [0.16, 0.25, 4.5], color: "#38BDF8", emissive: 0.9, castShadow: false)
-    s.box("stripR_{r}", pos: [7.0, 4.2, rz], size: [0.16, 0.25, 4.5], color: "#38BDF8", emissive: 0.9, castShadow: false)
+    s.box("wallL_{r}", pos: [-8.2, 4.2, rz], size: [2.2, 8.5, 4.5], color: "#1E293B", accent: "#38BDF8", emissive: 0.12, material: "metal", metallic: 0.78, roughness: 0.28)
+    s.box("wallR_{r}", pos: [8.2, 4.2, rz], size: [2.2, 8.5, 4.5], color: "#1E293B", accent: "#38BDF8", emissive: 0.12, material: "metal", metallic: 0.78, roughness: 0.28)
+    s.box("stripL_{r}", pos: [-7.0, 4.2, rz], size: [0.16, 0.25, 4.5], color: "#38BDF8", emissive: 0.9, castShadow: false, material: "neon")
+    s.box("stripR_{r}", pos: [7.0, 4.2, rz], size: [0.16, 0.25, 4.5], color: "#38BDF8", emissive: 0.9, castShadow: false, material: "neon")
 
 # Hero 3D Starfighter
 var shipColor = "#38BDF8"
 if shieldT > 0.0:
   shipColor = "#34D399"
-s.ship("hero", pos: [sx, sy, 0.0], rot: [ptr.y * 0.22, 0.0, -ptr.x * 0.45], scale: 1.05, color: shipColor, accent: "#F43F5E", emissive: 0.3, glow: true)
+s.ship("hero", pos: [sx, sy, 0.0], rot: [ptr.y * 0.22, 0.0, -ptr.x * 0.45], scale: 1.05, color: shipColor, accent: "#F43F5E", emissive: 0.28, glow: true)
 s.light(pos: [sx, sy, 2.0], color: shipColor, intensity: 1.8, radius: 18.0)
 
 # Twin Laser Bolts
 for b in 0..3:
   if bz[b] >= 0.0:
-    s.box("laserL_{b}", pos: [bx[b] - 0.55, by[b] - 0.1, bz[b]], size: [0.16, 0.16, 2.6], color: "#38BDF8", emissive: 0.95, glow: true, castShadow: false)
-    s.box("laserR_{b}", pos: [bx[b] + 0.55, by[b] - 0.1, bz[b]], size: [0.16, 0.16, 2.6], color: "#38BDF8", emissive: 0.95, glow: true, castShadow: false)
+    s.box("laserL_{b}", pos: [bx[b] - 0.55, by[b] - 0.1, bz[b]], size: [0.16, 0.16, 2.6], color: "#38BDF8", emissive: 0.95, glow: true, castShadow: false, material: "neon")
+    s.box("laserR_{b}", pos: [bx[b] + 0.55, by[b] - 0.1, bz[b]], size: [0.16, 0.16, 2.6], color: "#38BDF8", emissive: 0.95, glow: true, castShadow: false, material: "neon")
 
-# 3D Asteroids & Enemy Drones
+# 3D Rocky Asteroids & Metallic Enemy Drones
 for i in 0..5:
   if ez[i] > -2.0 and ez[i] < 92.0:
     if eKind[i] == 0:
-      s.sphere("ast_{i}", pos: [ex[i], ey[i], ez[i]], radius: 1.15, rot: [clk.t + i, clk.t * 0.8, 0], color: "#B45309", accent: "#F59E0B", emissive: 0.12, segments: 8)
+      s.sphere("ast_{i}", pos: [ex[i], ey[i], ez[i]], radius: 1.15, rot: [clk.t + i, clk.t * 0.8, 0], color: "#9A4A12", accent: "#D97706", emissive: 0.08, segments: 8, material: "stone", roughness: 0.88)
     else:
-      s.pyramid("drone_{i}", pos: [ex[i], ey[i], ez[i]], size: [1.8, 1.5, 2.0], rot: [0.4, clk.t * 2.0 + i, 0], color: "#F43F5E", accent: "#FDA4AF", emissive: 0.45, glow: true)
+      s.pyramid("drone_{i}", pos: [ex[i], ey[i], ez[i]], size: [1.8, 1.5, 2.0], rot: [0.4, clk.t * 2.0 + i, 0], color: "#F43F5E", accent: "#FDA4AF", emissive: 0.35, glow: true, material: "metal", metallic: 0.85, roughness: 0.22)
 
-# Warp Gate Ring
+# Metallic Warp Gate Ring
 if gateZ > -2.0 and gateZ < 92.0:
-  s.ring("gate", pos: [gateX, gateY, gateZ], radius: 2.0, thickness: 0.24, rot: [0, 0, clk.t * 1.8], color: "#FDE047", accent: "#38BDF8", emissive: 0.8, glow: true)
+  s.ring("gate", pos: [gateX, gateY, gateZ], radius: 2.0, thickness: 0.24, rot: [0, 0, clk.t * 1.8], color: "#FDE047", accent: "#38BDF8", emissive: 0.72, glow: true, material: "metal", metallic: 0.9)
 
 # Star speed streaks
 for st in 0..10:
@@ -667,21 +667,21 @@ s.followCamera(
   fov: 58.0
 )
 
-s.plane("arenaFloor", pos: [0, 0, 2.0], size: [18.0, 22.0], color: "#0F172A", checkerColor: "#1E293B", gridColor: "#6366F1", gridStep: 2.2)
+s.plane("arenaFloor", pos: [0, 0, 2.0], size: [18.0, 22.0], color: "#131C31", gridColor: "#334155", gridStep: 2.2, material: "marble", roughness: 0.22)
 
 # Sync ALL rigid bodies from quds:physics in ONE single line!
-s.syncPhysics(w, glowTags: ["marble"], emissiveTags: ["marble"])
+s.syncPhysics(w, glowTags: ["marble"], emissiveTags: ["marble"], material: "marble", roughness: 0.24)
 s.light(pos: [mx, my + 2.5, mz], color: "#38BDF8", intensity: 1.9, radius: 14.0)
 
-# Draw remaining floating golden gems
+# Draw remaining floating golden crystal gems
 for g in 0..2:
   if gems[g]:
     gp = gemPos[g]
     bob = math.sin(clk.t * 3.2 + g) * 0.25
-    s.pyramid("gem_{g}", pos: [gp[0], gp[1] + bob, gp[2]], size: [0.85, 1.1, 0.85], rot: [0, clk.t * 2.4 + g, 0], color: "#FDE047", accent: "#F59E0B", emissive: 0.65, glow: true)
+    s.pyramid("gem_{g}", pos: [gp[0], gp[1] + bob, gp[2]], size: [0.85, 1.1, 0.85], rot: [0, clk.t * 2.4 + g, 0], color: "#FDE047", accent: "#F59E0B", emissive: 0.55, glow: true, material: "glass", roughness: 0.10)
 
 # Spinning goal portal ring
-s.ring("goal", pos: goalPos, radius: 1.35, thickness: 0.22, rot: [0, clk.t * 2.0, 0], color: "#10B981", accent: "#34D399", emissive: 0.8, glow: true)
+s.ring("goal", pos: goalPos, radius: 1.35, thickness: 0.22, rot: [0, clk.t * 2.0, 0], color: "#10B981", accent: "#34D399", emissive: 0.8, glow: true, material: "neon")
 s.billboard("🎯 الهدف", pos: [0.0, 3.1, 10.6], color: "#34D399", size: 12.0)
 
 s.hud("المرحلة {stage}/5  •  النقاط {score}", x: 0.5, y: 0.055, color: "#F8FAFC", size: 13.5, bg: "#0F172A")
@@ -829,18 +829,18 @@ s.camera(
   fov: 58.0
 )
 
-s.plane("ground", pos: [0, 0, 14.0], size: [36.0, 56.0], color: "#1C1917", checkerColor: "#292524", gridColor: "#F59E0B", gridStep: 3.0)
+s.plane("ground", pos: [0, 0, 14.0], size: [36.0, 56.0], color: "#3A2D23", gridStep: 3.0, material: "stone", roughness: 0.86)
 
-# 3D Cannon Base & Barrel
-s.box("cannonBase", pos: [0.0, 0.55, -2.8], size: [2.2, 1.1, 2.2], color: "#334155", accent: "#94A3B8")
-s.cylinder("cannonBarrel", pos: [muzzle[0] * 0.5, 1.35, -2.5], radius: 0.38, height: 2.2, rot: [1.57 - aimPitch, aimYaw, 0], color: "#0F172A", accent: "#38BDF8", emissive: 0.25)
+# 3D Heavy Timber Cannon Carriage & Forged Steel Barrel
+s.box("cannonBase", pos: [0.0, 0.55, -2.8], size: [2.2, 1.1, 2.2], color: "#6B3A1E", accent: "#92400E", material: "wood", roughness: 0.38)
+s.cylinder("cannonBarrel", pos: [muzzle[0] * 0.5, 1.35, -2.5], radius: 0.38, height: 2.2, rot: [1.57 - aimPitch, aimYaw, 0], color: "#1E293B", accent: "#64748B", emissive: 0.12, material: "metal", metallic: 0.90, roughness: 0.20)
 
 # Live 3D Ballistic Trajectory Preview from quds:physics!
 arc = phys.ballisticArc(muzzle, [vx, vy, vz], gravity: [0, -18.0, 0], steps: 14, dt: 0.065)
 s.particles(points: arc, size: 0.22, color: "#FDE047", glow: true)
 
-# Sync ALL physics cubes & cannonballs in 1 line!
-s.syncPhysics(w, glowTags: ["cannonball", "crown"], emissiveTags: ["cannonball", "crown"])
+# Sync ALL physics stone cubes & metallic cannonballs in 1 line!
+s.syncPhysics(w, glowTags: ["cannonball", "crown"], emissiveTags: ["cannonball", "crown"], material: "stone", roughness: 0.68)
 s.light(pos: [0.0, 8.0, 12.0], color: "#F59E0B", intensity: 1.5, radius: 22.0)
 
 s.hud("البرج {stage}/5  •  النقاط {score}  •  القذائف {shots}", x: 0.5, y: 0.055, color: "#F8FAFC", size: 13.5, bg: "#0F172A")
@@ -994,14 +994,14 @@ s.followCamera(
   fov: 62.0
 )
 
-# Cloud sea far below
-s.plane("clouds", pos: [0, -6.5, 18.0], size: [90.0, 110.0], color: "#E0F2FE", gridColor: "#BAE6FD", gridStep: 7.0, opacity: 0.72)
+# Soft cloud sea far below
+s.plane("clouds", pos: [0, -6.5, 18.0], size: [90.0, 110.0], color: "#E0F2FE", gridStep: 7.0, opacity: 0.72, material: "matte", roughness: 0.95)
 
-# Sync player + all floating 3D islands from quds:physics!
-s.syncPhysics(w, glowTags: ["hero"], emissiveTags: ["hero"])
+# Sync player + all lush floating 3D sky islands from quds:physics!
+s.syncPhysics(w, glowTags: ["hero"], emissiveTags: ["hero"], material: "grass", roughness: 0.68)
 s.light(pos: [p.x, p.y + 3.0, p.z], color: "#38BDF8", intensity: 1.5, radius: 14.0)
 
-# Floating golden crown rings above platforms
+# Floating gleaming golden crown rings above platforms
 for i in 1..5:
   idx = i - 1
   if not ringsGot[idx]:
@@ -1013,8 +1013,11 @@ for i in 1..5:
       rot: [0, clk.t * 2.5 + i, 0],
       color: "#FDE047",
       accent: "#F59E0B",
-      emissive: 0.75,
-      glow: true
+      emissive: 0.65,
+      glow: true,
+      material: "metal",
+      metallic: 0.92,
+      roughness: 0.16
     )
 
 s.billboard("👑 القمة", pos: [platX[5], platY[5] + 3.2, platZ[5]], color: "#FEF08A", size: 12.5)

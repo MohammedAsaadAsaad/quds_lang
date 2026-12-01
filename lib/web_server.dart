@@ -110,6 +110,15 @@ export 'src/web/project_scaffold.dart'
         syncFrameworkDependenciesToProject;
 export 'src/web/codepush_server.dart'
     show QudsCodePushServer, QudsFileCodePushStorage, QudsHttpCodePushTransport;
+export 'src/web/edge_workers.dart'
+    show
+        QudsEdgeWorkerRuntime,
+        QudsEdgeWorkerServer,
+        QudsWorkerKvNamespace,
+        QudsWorkerQuota,
+        QudsWorkerRequest,
+        QudsWorkerResponse,
+        QudsWorkerTelemetry;
 export 'src/web/startup_runner.dart'
     show
         QudsStartupRunResult,

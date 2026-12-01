@@ -161,6 +161,8 @@ Future<void> main(List<String> rawArguments) async {
       await _runQbcCommand(arguments.skip(1).toList());
     case 'push':
       await _pushCommand(arguments.skip(1).toList());
+    case 'worker':
+      await _workerCommand(arguments.skip(1).toList());
     default:
       _usage();
   }
@@ -6638,6 +6640,152 @@ Future<void> _pushCommand(List<String> args) async {
 
       default:
         stderr.writeln('Unknown `quds push` subcommand: $sub');
+        exitCode = 64;
+    }
+  } finally {
+    http.close(force: true);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Quds Edge Workers CLI (`quds worker serve|deploy|list|logs|delete`)
+// ---------------------------------------------------------------------------
+
+Future<void> _workerCommand(List<String> args) async {
+  if (args.isEmpty || args.first == '-h' || args.first == '--help') {
+    stdout.writeln('Quds Edge Workers CLI:');
+    stdout.writeln(
+        '  quds worker serve [--host 127.0.0.1] [--port 8791] [--token <secret>] [--pubkey <pub>]');
+    stdout.writeln(
+        '  quds worker deploy <name> <file.quds|file.qbc> [--tenant <id>] [--server <url>] [--token <secret>] [--max-steps 500000] [--timeout-ms 100] [--rps 200]');
+    stdout.writeln('  quds worker list [--server <url>]');
+    stdout.writeln('  quds worker logs <name> [--server <url>]');
+    stdout.writeln(
+        '  quds worker delete <name> [--server <url>] [--token <secret>]');
+    return;
+  }
+
+  final sub = args.first;
+  final rest = args.skip(1).toList();
+  String? opt(String name, [String? alias]) {
+    for (var i = 0; i < rest.length - 1; i++) {
+      if (rest[i] == name || (alias != null && rest[i] == alias)) {
+        return rest[i + 1];
+      }
+    }
+    return null;
+  }
+
+  if (sub == 'serve') {
+    final host = opt('--host') ?? '127.0.0.1';
+    final port = int.tryParse(opt('--port', '-p') ?? '8791') ?? 8791;
+    final token = opt('--token');
+    final pubPath = opt('--pubkey');
+    final pubKey = pubPath != null ? _loadKeyFileOrBase64(pubPath, 32) : null;
+    final server = QudsEdgeWorkerServer(
+      runtime: QudsEdgeWorkerRuntime(
+        trustedDeployPublicKey: pubKey,
+        requireSignedQbc: pubKey != null,
+      ),
+      adminToken: token,
+    );
+    final uri = await server.start(host: host, port: port);
+    stdout.writeln('Quds Edge Workers Server listening at $uri');
+    stdout.writeln('  Data plane:    $uri/w/<workerName>');
+    stdout.writeln('  Control plane: $uri/api/workers');
+    final done = Completer<void>();
+    final subInt = ProcessSignal.sigint.watch().listen((_) {
+      if (!done.isCompleted) done.complete();
+    });
+    await done.future;
+    await subInt.cancel();
+    await server.close();
+    return;
+  }
+
+  final serverUrl = opt('--server') ?? 'http://127.0.0.1:8791';
+  final token = opt('--token');
+  final http = HttpClient();
+  try {
+    switch (sub) {
+      case 'deploy':
+        if (rest.length < 2) {
+          stderr
+              .writeln('Usage: quds worker deploy <name> <file.quds|file.qbc>');
+          exitCode = 64;
+          return;
+        }
+        final name = rest[0];
+        final file = File(rest[1]);
+        if (!file.existsSync()) {
+          stderr.writeln('File not found: ${file.path}');
+          exitCode = 1;
+          return;
+        }
+        final isQbc = file.path.endsWith('.qbc');
+        final quota = QudsWorkerQuota(
+          maxSteps: int.tryParse(opt('--max-steps') ?? '500000') ?? 500000,
+          timeoutMs: int.tryParse(opt('--timeout-ms') ?? '100') ?? 100,
+          maxRequestsPerSecond: int.tryParse(opt('--rps') ?? '200') ?? 200,
+        );
+        final req = await http
+            .postUrl(Uri.parse(serverUrl).resolve('/api/workers/deploy'));
+        req.headers.contentType = ContentType.json;
+        if (token != null && token.isNotEmpty) {
+          req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+        }
+        req.write(jsonEncode({
+          'name': name,
+          if (opt('--tenant') != null) 'tenantId': opt('--tenant'),
+          if (isQbc)
+            'qbcBase64': base64Encode(file.readAsBytesSync())
+          else
+            'source': file.readAsStringSync(),
+          'quota': quota.toJson(),
+        }));
+        final res = await req.close();
+        stdout.writeln(await utf8.decoder.bind(res).join());
+        if (res.statusCode < 200 || res.statusCode >= 300) exitCode = 1;
+
+      case 'list':
+        final req =
+            await http.getUrl(Uri.parse(serverUrl).resolve('/api/workers'));
+        final res = await req.close();
+        stdout.writeln(await utf8.decoder.bind(res).join());
+
+      case 'logs':
+        if (rest.isEmpty) {
+          stderr.writeln('Usage: quds worker logs <name>');
+          exitCode = 64;
+          return;
+        }
+        final req = await http.getUrl(
+          Uri.parse(serverUrl)
+              .resolve('/api/workers/${Uri.encodeComponent(rest.first)}/logs'),
+        );
+        final res = await req.close();
+        stdout.writeln(await utf8.decoder.bind(res).join());
+        if (res.statusCode < 200 || res.statusCode >= 300) exitCode = 1;
+
+      case 'delete':
+        if (rest.isEmpty) {
+          stderr.writeln('Usage: quds worker delete <name>');
+          exitCode = 64;
+          return;
+        }
+        final req = await http.deleteUrl(
+          Uri.parse(serverUrl)
+              .resolve('/api/workers/${Uri.encodeComponent(rest.first)}'),
+        );
+        if (token != null && token.isNotEmpty) {
+          req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+        }
+        final res = await req.close();
+        stdout.writeln(await utf8.decoder.bind(res).join());
+        if (res.statusCode < 200 || res.statusCode >= 300) exitCode = 1;
+
+      default:
+        stderr.writeln('Unknown `quds worker` subcommand: $sub');
         exitCode = 64;
     }
   } finally {

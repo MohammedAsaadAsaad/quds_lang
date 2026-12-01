@@ -5,7 +5,7 @@
 [![CI](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml/badge.svg)](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Status: Public Alpha (`0.1.0-alpha.12`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart, runs inside a pure-Dart **Register Bytecode VM & Embedded Interpreter** (**28.7× faster than Python 3.12, 15.3× faster than JS V8 Ignition, 8.6× faster than PHP 8.3, and 1.71× geomean / 1.98× total faster than Node.js v22 V8 JIT — winning 7/8 benchmarks with zero JIT**), and powers a **multi-core Full-Stack Web, REST API & Extensible Framework Platform (`Quds Web` / `qweb`)** — with full Dart/Flutter interop, zero `build_runner` boilerplate, a clean modular graphics & physics stack (`quds:viz`, `quds:physics`, `quds:engine3d`, and optional `quds:game` with real 2D/3D image textures), a single-file graphical **Desktop Installer (v1.3.0)** shipping **optional prebuilt Quds Studio** & **Quds Web Control (v4.0.0)** embedded, an interactive **Quds Studio (v7.2)** multi-language IDE (**72 games including 14 True 3D, 347 presets, 112 workspaces including 9 live Quds Web sites, console-style Gamepad, Pixel Art Studio & live value scrubber**), and an integrated CLI, LSP server (for `.quds` & `.qhtml`), and debugger.
+> **Status: Public Alpha (`0.1.0-alpha.12`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart, runs inside a pure-Dart **Register Bytecode VM & Embedded Interpreter** (**28.7× faster than Python 3.12, 15.3× faster than JS V8 Ignition, 8.6× faster than PHP 8.3, and 1.71× geomean / 1.98× total faster than Node.js v22 V8 JIT — winning 7/8 benchmarks with zero JIT**), ships a complete **Quds Platform Stack** (**Ed25519-signed `.qbc` bytecode & static verifier**, zero-fork **Quds CodePush** Flutter OTA with A/B atomic slots, HTTP `Range` resume, Delta patches & crash-loop auto-rollback, multi-tenant **Quds Edge Workers** serverless runtime, and **`.qpkg` Universal Signed Plugins**), and powers a **multi-core Full-Stack Web, REST API & Extensible Framework Platform (`Quds Web` / `qweb`)** — with full Dart/Flutter interop, zero `build_runner` boilerplate, a clean modular graphics & physics stack (`quds:viz`, `quds:physics`, `quds:engine3d`, and optional `quds:game` with real 2D/3D image textures), a single-file graphical **Desktop Installer (v1.3.0)** shipping **optional prebuilt Quds Studio** & **Quds Web Control (v4.0.0)** embedded, an interactive **Quds Studio (v7.2)** multi-language IDE (**72 games including 14 True 3D, 347 presets, 112 workspaces including 9 live Quds Web sites, console-style Gamepad, Pixel Art Studio & live value scrubber**), and an integrated CLI, LSP server (for `.quds` & `.qhtml`), and debugger.
 
 Quds keeps Dart's type safety, null safety, AOT/JIT/Web/Flutter ecosystem, and zero runtime overhead — while removing braces, semicolons, closing-parenthesis pyramids, and repetitive model boilerplate. The formal language design is version 1.2 in [the specification](docs/QUDS_LANGUAGE_SPECIFICATION.md).
 
@@ -397,6 +397,76 @@ Built directly on top of the Register Bytecode VM and a **100% pure-Dart RFC 803
 | **2. Quds Edge Workers (Multi-Tenant Serverless)** | `QudsEdgeWorkerRuntime`, `QudsWorkerKvNamespace`, `QudsWorkerQuota` | `QudsEdgeWorkerServer` (`qweb`), `quds worker serve\|deploy\|list\|logs\|delete` | Sub-millisecond cold start (`QudsSharedCompileCache`), isolated per-tenant KV (`kv.get/set/delete/incr/keys` with TTL) & `env` secrets, strict CPU `maxSteps` + `timeoutMs` + Token-Bucket RPS quotas, signed `.qbc` deploy, zero-downtime atomic hot-swap & live `p99` telemetry |
 | **3. `.qpkg` Universal Signed Plugin Platform** | `QpkgCodec`, `QpkgPackage`, `QudsPluginHost.loadQpkg` | `quds plugin init\|pack\|inspect` | Tamper-evident `QPKG1` signed plugin packages (`manifest.json` + `.qbc` + embedded binary/text `assets/`), Ed25519 trust store, strict capability-based security (`QPKG06`), `waterfall`/`broadcast`/`firstMatch` hook pipelines, rollback-safe atomic hot-swap & circuit breakers |
 
+### 1. Quds CodePush — Zero-Fork Flutter OTA with A/B Atomic Rollback
+
+Push signed `.qbc` logic, pricing, flows, and dynamic UI updates to Flutter iOS/Android/Desktop/Web apps **without forking the Flutter engine**:
+- **Mid-download failure safe:** Downloads write into an isolated staging file and resume automatically from the exact byte offset using **HTTP `Range`** (or compact binary **Delta patches** when upgrading between adjacent releases).
+- **Zero-trust client verification:** Every downloaded bundle passes **3 gates** before activation: `SHA-256` integrity → `Ed25519` pinned public-key signature → static `QudsBytecodeVerifier`.
+- **Crash-loop protection & Auto-Halt:** New releases boot in `pending` state inside an **A/B atomic slot**; if startup throws or exceeds `maxBootAttempts`, the client instantly rolls back to the previous verified slot (or bundled baseline), blacklists the broken version locally, and reports telemetry so `QudsCodePushServer` can **Auto-Halt** the rollout fleet-wide.
+
+```dart
+import 'package:quds/interpreter.dart';
+import 'package:quds/web_server.dart'; // QudsFileCodePushStorage, QudsHttpCodePushTransport
+
+final client = QudsCodePushClient(
+  appId: 'my_app',
+  channel: 'prod',
+  nativeVersion: '2.0.0',
+  deviceId: 'device-42',
+  trustedPublicKey: pinnedEd25519PubKey,
+  storage: QudsFileCodePushStorage(appSupportDir),
+  transport: QudsHttpCodePushTransport(Uri.parse('https://ota.example.com')),
+  bundledBaselineQbc: baselineQbcBytes,
+);
+
+// Boot immediately from the verified active slot (with automatic crash-loop rollback)
+final session = QudsSession();
+final boot = await client.bootIntoSession(session);
+// Check & stage the next signed release in the background (Delta + HTTP Range resume)
+final sync = await client.checkAndStageUpdate();
+```
+
+### 2. Quds Edge Workers — Multi-Tenant Serverless Functions on `qweb`
+
+Host hundreds of isolated tenant functions inside one lightweight `qweb` server with isolated per-tenant `kv` (TTL + key cap), `env` secrets, strict `maxSteps`/`timeoutMs`/Token-Bucket RPS quotas, and **zero-downtime atomic hot-swap**:
+
+```quds
+# worker.quds — deployed via `quds worker deploy pricing worker.qbc --tenant acme`
+handle(req: Map) -> Map:
+  hits = kv.incr("hits")
+  name = req["query"]["name"] ?? "guest"
+  body = map:
+    "hello": name
+    "hits": hits
+    "tier": env["API_TIER"]
+  return map:
+    "status": 200
+    "body": body
+```
+
+### 3. `.qpkg` Universal Signed Plugin Platform
+
+Bundle a plugin's `manifest.json`, pre-verified `.qbc` bytecode, and binary/text `assets/` into a single Ed25519-signed `.qpkg` artifact, then load and hot-swap it safely inside any Dart or Flutter host app:
+
+```dart
+import 'package:quds/interpreter.dart';
+
+final host = QudsPluginHost(
+  trustedPublicKeys: [publisherPubKey],
+  requireSignedQpkg: true,
+);
+await host.loadQpkg(
+  qpkgBytes,
+  grantedCapabilities: const {'host:pricing'},
+  strictCapabilities: true, // throws QPKG06 if plugin requests ungranted capabilities
+);
+final res = await host.dispatchHook(
+  'onPrice',
+  {'total': 100.0},
+  mode: QudsPluginHookMode.waterfall,
+);
+```
+
 ### Quick CLI Tour
 
 ```sh
@@ -411,6 +481,7 @@ quds push serve --port 8787 --dir ./codepush_data --token "$ADMIN_TOKEN"
 quds push release ./ota_bundle --app my_app --channel prod --version 1.2.0 \
   --sign release_key.key --rollout 10 --token "$ADMIN_TOKEN"
 quds push rollout my_app prod 1.2.0 --percent 100 --token "$ADMIN_TOKEN"
+quds push status my_app prod
 
 # 2) Quds Edge Workers — multi-tenant serverless functions on qweb
 quds worker serve --port 8791 --token "$EDGE_TOKEN" --pubkey release_key.pub

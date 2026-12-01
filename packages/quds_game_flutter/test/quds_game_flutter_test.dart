@@ -283,4 +283,77 @@ print("{c1}|{c2}|{t}")
     await session.run('use host:horizon as h\nh.sfx("boom")');
     expect(sfx, ['turbo']);
   });
+
+  test(
+      'QudsAudioSynthesizer produces valid 16-bit PCM RIFF/WAVE buffers for SFX presets and waveforms',
+      () {
+    for (final preset in const [
+      'laser',
+      'boom',
+      'ring',
+      'reward',
+      'codepush',
+      'turbo',
+      'launch',
+      'alarm',
+      'click',
+    ]) {
+      final wav = QudsAudioSynthesizer.synthesizeSfx(preset, volume: 0.8);
+      expect(wav.length, greaterThan(44), reason: 'preset $preset too short');
+      expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+      expect(String.fromCharCodes(wav.sublist(8, 12)), 'WAVE');
+      expect(String.fromCharCodes(wav.sublist(36, 40)), 'data');
+      // Verify at least one non-zero PCM sample
+      expect(wav.sublist(44).any((b) => b != 0), isTrue);
+    }
+
+    for (final wave in const ['sine', 'square', 'saw', 'triangle']) {
+      final wav = QudsAudioSynthesizer.synthesizeTone(
+        freqHz: 440,
+        durationMs: 80,
+        wave: wave,
+        volume: 0.6,
+      );
+      expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+      expect(wav.length, greaterThan(44 + 2000));
+    }
+  });
+
+  test(
+      'QudsPlatformAudioBackend dispatches quds:audio sfx, tone, hum, stop, and mute commands from Quds',
+      () async {
+    final session = QudsSession();
+    addTearDown(session.dispose);
+
+    final res = await session.run('''
+use quds:audio as audio
+audio.sfx("laser", volume: 0.9, pitch: 1.2)
+audio.tone(523.25, ms: 90, wave: "triangle", volume: 0.5)
+audio.hum("jet", freq: 145.0, volume: 0.3, wave: "saw")
+''');
+    expect(res.succeeded, isTrue, reason: '${res.error}');
+    expect(res.audioOutputs, hasLength(3));
+
+    final backend = QudsPlatformAudioBackend(enableNativePlayback: false);
+    addTearDown(backend.dispose);
+
+    backend.dispatchOutputs(res.audioOutputs);
+    expect(backend.activeHums.containsKey('jet'), isTrue);
+    expect(backend.activeHums['jet']!.freq, closeTo(145.0, 0.01));
+
+    // Muting immediately silences active hum channels
+    backend.muted = true;
+    expect(backend.activeHums, isEmpty);
+
+    // Unmuting then stopping via quds:audio stop/stopAll works cleanly
+    backend.muted = false;
+    final stopRes = await session.run('''
+use quds:audio as audio
+audio.hum("engine", freq: 110.0)
+audio.stop("engine")
+''');
+    expect(stopRes.succeeded, isTrue, reason: '${stopRes.error}');
+    backend.dispatchOutputs(stopRes.audioOutputs);
+    expect(backend.activeHums, isEmpty);
+  });
 }

@@ -10,6 +10,7 @@ import 'package:quds/interpreter.dart';
 import 'package:quds/web_server.dart' show QudsFileCodePushStorage;
 import 'package:quds_codepush_flutter/quds_codepush_flutter.dart';
 
+import 'audio_backend.dart';
 import 'engine3d_widget.dart';
 
 /// Reads a `.quds` source file by relative project path (defaults to `rootBundle.loadString`).
@@ -481,6 +482,7 @@ class QudsCodePushGameApp extends StatefulWidget {
     this.fontFamily = 'Cairo',
     this.assetTextLoader,
     this.storageOverride,
+    this.audioBackend,
   });
 
   factory QudsCodePushGameApp.fromConfig({
@@ -537,6 +539,7 @@ class QudsCodePushGameApp extends StatefulWidget {
   final String fontFamily;
   final QudsAssetTextLoader? assetTextLoader;
   final QudsCodePushStorage? storageOverride;
+  final QudsAudioBackend? audioBackend;
 
   @override
   State<QudsCodePushGameApp> createState() => _QudsCodePushGameAppState();
@@ -615,6 +618,9 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
     with SingleTickerProviderStateMixin {
   late final MethodChannel _nativeChannel =
       MethodChannel(widget.config.nativeChannelName);
+  late final QudsAudioBackend _audio = widget.config.audioBackend ??
+      QudsPlatformAudioBackend(nativeChannel: _nativeChannel);
+  late final bool _ownsAudio = widget.config.audioBackend == null;
 
   QudsSimulatedGameCodePushServer? _server;
   QudsCodePushStorage? _storage;
@@ -666,6 +672,9 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
     _toastTimer?.cancel();
     _ticker.dispose();
     _setBgm(false);
+    if (_ownsAudio) {
+      _audio.dispose();
+    }
     _session?.dispose();
     super.dispose();
   }
@@ -695,13 +704,11 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
 
   void _playSfx(String name) {
     if (_muted) return;
-    _nativeChannel
-        .invokeMethod<void>('playSfx', {'name': name}).catchError((_) {});
+    _audio.playSfx(name);
   }
 
   void _setBgm(bool enabled) {
-    _nativeChannel.invokeMethod<void>(
-        'setBgm', {'enabled': enabled && !_muted}).catchError((_) {});
+    _audio.setBgm(enabled && !_muted);
   }
 
   Future<void> _initRuntime() async {
@@ -796,6 +803,9 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
         }
       });
       widget.onThemeChanged(Color(_ui.primaryHex), Color(_ui.accentHex));
+      if (boot.runResult.audioOutputs.isNotEmpty) {
+        _audio.dispatchOutputs(boot.runResult.audioOutputs);
+      }
       _setBgm(true);
       _ticker.start();
     } catch (err) {
@@ -874,6 +884,9 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
       });
       sw.stop();
       if (!mounted) return;
+      if (res.audioOutputs.isNotEmpty) {
+        _audio.dispatchOutputs(res.audioOutputs);
+      }
       final nextScene =
           res.outputs.whereType<QudsGame3DSceneOutput>().lastOrNull;
       if (nextScene != null) {
@@ -907,6 +920,7 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
       case 'toggle_mute':
         setState(() => _muted = !_muted);
         _bridge?.muted = _muted;
+        _audio.muted = _muted;
         _setBgm(!_muted);
         return;
       case 'hold_left':

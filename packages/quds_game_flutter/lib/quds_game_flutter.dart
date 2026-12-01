@@ -5,6 +5,8 @@ library quds_game_flutter;
 
 export 'package:quds_codepush_flutter/quds_codepush_flutter.dart';
 
+export 'src/audio_backend.dart'
+    show QudsAudioBackend, QudsAudioSynthesizer, QudsPlatformAudioBackend;
 export 'src/engine3d_widget.dart' show QudsGame3DCanvas;
 export 'src/game_app.dart'
     show

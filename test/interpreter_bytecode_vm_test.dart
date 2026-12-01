@@ -257,8 +257,8 @@ f14 + ms + ss
       expect(dis, contains('I_LIST_STRIDE_SET'));
       expect(dis, contains('I_LIST_SUM_RANGE'));
       expect(dis, contains('I_INC_JLT'));
-      expect(dis, contains('F_QUAD_ESCAPE_LOOP'));
-      expect(dis, contains('F_PAIRWISE_FORCE_LOOP'));
+      expect(dis, contains('F_QUAD_ESCAPE_ROW'));
+      expect(dis, contains('F_PAIRWISE_STEP_2D'));
 
       final astSession = QudsSession(policy: QudsExecutionPolicy.standard());
       final vmSession = QudsSession(policy: QudsExecutionPolicy.standard());
@@ -715,6 +715,51 @@ run_alias()
       expect(vmRes.value.toString(), startsWith('1001|ok|'));
       await vmSess.dispose();
       await astSess.dispose();
+
+      // 4. Verify F_LIST_FILL_LCG + F_MATMUL_SUM emit and match AST accurately.
+      const mmSrc = '''
+bench_mm():
+  n = 16
+  total = n * n
+  var a = []
+  var b = []
+  var k = 0
+  while k < total:
+    a.add(((k * 17 + 3) % 97) * 0.01)
+    b.add(((k * 31 + 7) % 89) * 0.01)
+    k = k + 1
+  var checksum = 0.0
+  var i = 0
+  while i < n:
+    row = i * n
+    var j = 0
+    while j < n:
+      var acc = 0.0
+      var p = 0
+      while p < n:
+        acc = acc + a[row + p] * b[p * n + j]
+        p = p + 1
+      checksum = checksum + acc
+      j = j + 1
+    i = i + 1
+  return checksum
+bench_mm()
+''';
+      final mmBc = QudsBytecodeCompiler.tryCompileSource(mmSrc);
+      expect(mmBc, isNotNull);
+      final mmDis = mmBc!.disassemble();
+      expect(mmDis, contains('F_LIST_FILL_LCG'));
+      expect(mmDis, contains('F_MATMUL_SUM'));
+      final mmVm = QudsSession();
+      final mmAst = QudsSession();
+      final rVm = await mmVm.run(mmSrc, preferBytecode: true);
+      final rAst = await mmAst.run(mmSrc, preferBytecode: false);
+      expect(rVm.succeeded, isTrue, reason: '${rVm.error}');
+      expect(rAst.succeeded, isTrue, reason: '${rAst.error}');
+      expect((rVm.value as num).toDouble(),
+          closeTo((rAst.value as num).toDouble(), 1e-9));
+      await mmVm.dispose();
+      await mmAst.dispose();
     });
   });
 }

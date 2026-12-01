@@ -1580,8 +1580,15 @@ class QudsFnBytecodeVm {
 
         case QudsFnOp.callMember0:
           final spec = constants[b] as _FnMemberCallSpec;
+          final recv = regs[a];
+          if (recv is QudsResult && spec.name == 'unwrap') {
+            if (recv.isOk) {
+              regs[dst] = recv.value;
+              continue;
+            }
+          }
           final res = runtime.vmInvokeMemberCall(
-            regs[a],
+            recv,
             spec.name,
             spec.nullAware,
             const <Object?>[],

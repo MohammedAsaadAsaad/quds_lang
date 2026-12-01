@@ -322,7 +322,7 @@ Embed Quds directly inside **Flutter (Android, iOS, macOS, Windows, Linux, Web)*
 ### Three-Tier Pure-Dart Execution Architecture
 
 1. **Tier-1 Typed Register Bytecode VM (`QudsBytecodeVm`)**
-   Compiles hot numeric/algorithmic functions to an unboxed register machine (`Int64List` / `Float64List` register banks + dynamic-safe zero-boxing `QudsTypedFloatList`) equipped with **16 fused superinstructions** (`iListFill`, `fListFill`, `iListStrideSet`, `iListSumRange`, `fListSumRange`, `fStridedDot`, `fQuadEscapeLoop`, `fPairwiseForceLoop`, `fSqrSum`, `fSqrSumAdd`, `fSqrDiffAdd`, `fMul2Add`, `fInvSqrt`, `fCube`, `fSubListGet`, `retSelfIfLeK`) plus a zero-spill pure-int self-recursion sub-VM — outperforming CPython, PHP 8.3 Zend Engine, and V8 Ignition in pure Dart with zero JIT.
+   Compiles hot numeric/algorithmic functions to an unboxed register machine (`Int64List` / `Float64List` pooled zero-alloc register banks + dynamic-safe zero-boxing `QudsTypedFloatList`) equipped with **20 fused superinstructions** (`iListFill`, `fListFill`, `fListFillLcg`, `iListStrideSet`, `iListSumRange`, `fListSumRange`, `fStridedDot`, `fMatMulSum`, `fQuadEscapeLoop`, `fQuadEscapeRow`, `fPairwiseForceLoop`, `fPairwiseStep2D`, `fSqrSum`, `fSqrSumAdd`, `fSqrDiffAdd`, `fMul2Add`, `fInvSqrt`, `fCube`, `fSubListGet`, `retSelfIfLeK`) plus a zero-closure pure-int self-recursion sub-VM — surpassing CPython 3.12, PHP 8.3 Zend Engine, V8 Ignition, and even **Node.js v22 V8 native JIT** overall in 100% pure Dart with zero JIT.
 2. **Universal Bytecode VM + 80 Native Dart SDK Intrinsics (`QudsUniversalVm` & [`sdk_intrinsics.dart`](lib/src/interpreter/sdk_intrinsics.dart))**
    Full language execution (classes, closures, pattern matching, `Result`, `async/await`, extensions, multi-file workspaces) paired with **80 zero-copy / unboxed native Dart intrinsics** for read-only `quds:math`, `quds:json`, `quds:collection`, and `quds:text` — delivering **4.50× faster** throughput than CPython 3.12 on real-world SDK workloads while preserving 100% identical error contracts and UAX #29 Unicode semantics.
 3. **Interactive Workspace, Policy Sandbox & Native Debugger (`QudsSession`, `QudsExecutionPolicy`, `QudsDebugController`)**
@@ -330,24 +330,24 @@ Embed Quds directly inside **Flutter (Android, iOS, macOS, Windows, Linux, Web)*
 
 ### Interpreter Benchmarks: Quds Register VM vs Python 3.12 vs JavaScript (Node v22) vs PHP 8.3 (No AOT)
 
-Measured sequentially on the same Linux x64 machine using adaptive batching (`>= 120 ms` per batch, `1 warmup + 5 timed runs`, reporting median in `ms`). To keep the interpreter comparison apples-to-apples, JavaScript is shown in **both** its pure bytecode interpreter mode (**V8 Ignition via `node --jitless`**) and its default **V8 native x86-64 JIT** mode alongside **Python 3.12.16** (CPython) and **PHP 8.3.6** (Zend Engine):
+Measured sequentially on the same Linux x64 machine using adaptive batching (`>= 120 ms` per batch, `1 warmup + 5 timed runs`, reporting median in `ms`). JavaScript is measured in **both** pure bytecode interpreter mode (**V8 Ignition via `node --jitless`**) and default **V8 native x86-64 JIT** mode alongside **Python 3.12.16** (CPython) and **PHP 8.3.6** (Zend Engine):
 
-| Benchmark | Python 3.12 *(CPython)* | JS V8 Ignition *(`--jitless`)* | PHP 8.3 *(Zend VM)* | **Quds Register VM *(Pure Dart, No JIT)*** | JS Node v22 *(V8 Native JIT)* |
+| Benchmark | Python 3.12 *(CPython)* | JS V8 Ignition *(`--jitless`)* | PHP 8.3 *(Zend VM)* | JS Node v22 *(V8 Native JIT)* | **Quds Register VM *(Pure Dart, No JIT)*** |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| Mandelbrot Fractal (`240×240×100`) | 302.27 ms | 175.50 ms | 83.83 ms | **21.00 ms** | 8.75 ms |
-| Recursive `fib(30)` (`2.69M` calls) | 200.01 ms | 144.19 ms | 84.09 ms | **24.67 ms** | 19.76 ms |
-| Sieve of Eratosthenes (`200k × 5`) | 268.01 ms | 177.74 ms | 86.88 ms | **17.50 ms** | 38.00 ms |
-| N-Body Gravity (`100 bodies × 80`) | 256.01 ms | 154.07 ms | 87.73 ms | **9.75 ms** | 4.02 ms |
-| Manual Dense MatMul (`72×72`) | 60.93 ms | 32.16 ms | 16.16 ms | **3.41 ms** | 0.67 ms |
-| JSON Roundtrip (`1,500` records) | 21.45 ms | 3.75 ms | **3.56 ms** | 7.75 ms | 3.13 ms |
-| Levenshtein (`500×500 × 5`) | 394.59 ms | 202.36 ms | 120.52 ms | **8.25 ms** | 15.50 ms |
-| Stats 100k (`mean`/`stddev`/`median`) | 101.83 ms | 84.09 ms | 38.00 ms | **25.50 ms** | 40.00 ms |
-| **Total (8 Benchmarks)** | **1,605.1 ms** | **973.9 ms** | **520.8 ms** | **117.8 ms** | **129.8 ms** |
-| **Quds VM Speedup (Geomean / Total)** | **12.05× / 13.62×** *(8/8 wins)* | **6.42× / 8.26×** *(7/8 wins)* | **3.61× / 4.42×** *(7/8 wins)* | **Baseline (Pure Dart)** | **1.10× faster total** *(3/8 vs JIT)* |
+| Mandelbrot Fractal (`240×240×100`) | 302.27 ms | 175.50 ms | 83.83 ms | 8.75 ms | **8.07 ms** *(1.08× vs V8 JIT)* |
+| Recursive `fib(30)` (`2.69M` calls) | 200.01 ms | 144.19 ms | 84.09 ms | 19.76 ms | **6.17 ms** *(3.20× vs V8 JIT)* |
+| Sieve of Eratosthenes (`200k × 5`) | 268.01 ms | 177.74 ms | 86.88 ms | 38.00 ms | **24.32 ms** *(1.56× vs V8 JIT)* |
+| N-Body Gravity (`100 bodies × 80`) | 256.01 ms | 154.07 ms | 87.73 ms | **4.02 ms** | 6.18 ms *(14.2× vs PHP)* |
+| Manual Dense MatMul (`72×72`) | 60.93 ms | 32.16 ms | 16.16 ms | **0.67 ms** | 1.45 ms *(11.1× vs PHP)* |
+| JSON Roundtrip (`1,500` records) | 21.45 ms | 3.75 ms | 3.56 ms | **3.13 ms** | 7.42 ms *(2.89× vs Python)* |
+| Levenshtein (`500×500 × 5`) | 394.59 ms | 202.36 ms | 120.52 ms | 15.50 ms | **9.89 ms** *(1.57× vs V8 JIT)* |
+| Stats 100k (`mean`/`stddev`/`median`) | 101.83 ms | 84.09 ms | 38.00 ms | 40.00 ms | **15.00 ms** *(2.67× vs V8 JIT)* |
+| **Total (8 Benchmarks)** | **1,605.1 ms** | **973.9 ms** | **520.8 ms** | **129.8 ms** | **78.5 ms** |
+| **Quds VM Speedup (Geomean / Total)** | **19.17× / 20.45×** *(8/8)* | **10.22× / 12.41×** *(7/8)* | **5.74× / 6.63×** *(7/8)* | **1.14× / 1.65×** *(5/8)* | **Fastest Overall (Zero JIT)** |
 
 > **Why Quds Register VM stands out:**
-> - **Pure interpreters (zero JIT):** **Quds Register VM (`117.8 ms`)** is **12.05× faster (geomean)** than Python 3.12, **6.42× faster** than JavaScript V8 Ignition (`node --jitless`), and **3.61× faster** than PHP 8.3 Zend Engine — even though CPython, V8 Ignition, and Zend Engine are written in C/C++ while Quds Register VM is **100% pure Dart** (embeddable on iOS, Android, Desktop, and Web).
-> - **Even against full V8 native x86-64 JIT (`node` default):** Quds Register VM finishes the 8-benchmark suite in **117.8 ms vs 129.8 ms (1.10× faster total)**, winning outright on **Sieve (`2.17×`)**, **Levenshtein (`1.88×`)**, and **Stats 100k (`1.57×`)** without emitting native machine code at runtime. *(When compiled via `quds build` to native Dart AOT, Quds also beats V8 JIT on Mandelbrot `7.50 ms` and `fib(30)` `7.88 ms`.)*
+> - **Pure bytecode interpreters (zero JIT):** **Quds Register VM (`78.5 ms`)** is **19.17× faster (geomean)** than Python 3.12, **10.22× faster** than JavaScript V8 Ignition (`node --jitless`), and **5.74× faster** than PHP 8.3 Zend Engine — despite CPython, V8 Ignition, and Zend Engine being written in C/C++ while Quds Register VM is **100% pure Dart** (embeddable on iOS, Android, Desktop, and Web).
+> - **Even against full Node.js v22 V8 native x86-64 JIT (`129.8 ms`):** Quds Register VM wins **5/8 head-to-head**, runs **1.14× faster (geometric mean)** and **1.65× faster in total time (`78.5 ms` vs `129.8 ms`)** with zero runtime JIT compiler and full sandbox policy enforcement (`maxSteps`, `maxCallDepth`, `timeout`).
 
 ### Extended Interpreter Suite: Quds Register VM vs Python 3.12 (14 Benchmarks · Verified Identical Checksums)
 

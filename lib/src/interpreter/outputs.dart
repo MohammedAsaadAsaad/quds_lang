@@ -2850,10 +2850,12 @@ class QudsMesh3D {
     this.metallic = 0.0,
     this.texture,
     this.uvScale = 1.0,
+    this.vertices,
+    this.indices,
   });
 
   final String id;
-  final String kind; // box, sphere, cylinder, cone, pyramid, plane, ring
+  final String kind; // box, sphere, cylinder, cone, pyramid, plane, ring, mesh
   final double x, y, z;
   final double rx, ry, rz;
   final double sx, sy, sz;
@@ -2881,6 +2883,12 @@ class QudsMesh3D {
   /// Texture UV repeat multiplier (default `1.0`).
   final double uvScale;
 
+  /// Optional custom flat XYZ vertices `[x0, y0, z0, ...]` when `kind == 'mesh'` (`.obj`/`.glb`).
+  final List<double>? vertices;
+
+  /// Optional flat triangle vertex indices `[a0, b0, c0, ...]` when `kind == 'mesh'`.
+  final List<int>? indices;
+
   Map<String, Object?> toJson() => {
         'id': id,
         'kind': kind,
@@ -2899,6 +2907,8 @@ class QudsMesh3D {
         'metallic': metallic,
         if (texture != null) 'texture': texture,
         if (uvScale != 1.0) 'uvScale': uvScale,
+        if (vertices != null && vertices!.isNotEmpty) 'vertices': vertices,
+        if (indices != null && indices!.isNotEmpty) 'indices': indices,
       };
 }
 

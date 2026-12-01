@@ -2842,6 +2842,51 @@ class _QudsGame3DPainter extends CustomPainter {
             roughness: 0.12));
         return faces;
 
+      case 'mesh':
+        final verts = m.vertices;
+        final idxs = m.indices;
+        if (verts == null ||
+            verts.length < 9 ||
+            idxs == null ||
+            idxs.length < 3) {
+          return boxFaces(0, 0, 0, 1, 1, 1, col);
+        }
+        final vCount = verts.length ~/ 3;
+        final xformed = List<_V3>.generate(
+          vCount,
+          (i) => _transformLocal(
+            _V3(verts[i * 3], verts[i * 3 + 1], verts[i * 3 + 2]),
+            m,
+          ),
+        );
+        final faces = <_Face3D>[];
+        for (var i = 0; i + 2 < idxs.length; i += 3) {
+          final a = idxs[i];
+          final b = idxs[i + 1];
+          final c = idxs[i + 2];
+          if (a < 0 ||
+              b < 0 ||
+              c < 0 ||
+              a >= vCount ||
+              b >= vCount ||
+              c >= vCount) {
+            continue;
+          }
+          faces.add(_Face3D(
+            [xformed[a], xformed[b], xformed[c]],
+            col,
+            emissive: m.emissive,
+            wireframe: m.wireframe,
+            opacity: m.opacity,
+            doubleSided: true,
+            material: mat,
+            roughness: m.roughness,
+            metallic: m.metallic,
+            seed: i,
+          ));
+        }
+        return faces;
+
       default:
         return boxFaces(0, 0, 0, 1, 1, 1, col);
     }

@@ -1,0 +1,286 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:quds/interpreter.dart';
+import 'package:quds_game_flutter/quds_game_flutter.dart';
+
+/// Builds a valid minimal binary glTF 2.0 (`.glb`) triangle buffer in memory.
+Uint8List _buildSampleGlbTriangle() {
+  final verts = Float32List.fromList([
+    0.0,
+    1.0,
+    0.0,
+    -1.0,
+    -1.0,
+    0.0,
+    1.0,
+    -1.0,
+    0.0,
+  ]);
+  final idxs = Uint16List.fromList([0, 1, 2]);
+  // Pad binary buffer to 4-byte alignment
+  final rawBinLen = verts.buffer.lengthInBytes + idxs.buffer.lengthInBytes;
+  final paddedBinLen = (rawBinLen + 3) & ~3;
+  final binBytes = Uint8List(paddedBinLen);
+  binBytes.setRange(0, verts.buffer.lengthInBytes, verts.buffer.asUint8List());
+  binBytes.setRange(
+    verts.buffer.lengthInBytes,
+    rawBinLen,
+    idxs.buffer.asUint8List(),
+  );
+
+  final jsonObj = {
+    'asset': {'version': '2.0'},
+    'buffers': [
+      {'byteLength': paddedBinLen},
+    ],
+    'bufferViews': [
+      {
+        'buffer': 0,
+        'byteOffset': 0,
+        'byteLength': verts.buffer.lengthInBytes,
+      },
+      {
+        'buffer': 0,
+        'byteOffset': verts.buffer.lengthInBytes,
+        'byteLength': idxs.buffer.lengthInBytes,
+      },
+    ],
+    'accessors': [
+      {
+        'bufferView': 0,
+        'componentType': 5126,
+        'count': 3,
+        'type': 'VEC3',
+      },
+      {
+        'bufferView': 1,
+        'componentType': 5123,
+        'count': 3,
+        'type': 'SCALAR',
+      },
+    ],
+    'meshes': [
+      {
+        'primitives': [
+          {
+            'attributes': {'POSITION': 0},
+            'indices': 1,
+          },
+        ],
+      },
+    ],
+  };
+
+  final rawJson = utf8.encode(jsonEncode(jsonObj));
+  final paddedJsonLen = (rawJson.length + 3) & ~3;
+  final jsonBytes = Uint8List(paddedJsonLen);
+  jsonBytes.setRange(0, rawJson.length, rawJson);
+  for (var i = rawJson.length; i < paddedJsonLen; i++) {
+    jsonBytes[i] = 0x20; // space padding per glTF 2.0 spec
+  }
+
+  final totalLen = 12 + 8 + paddedJsonLen + 8 + paddedBinLen;
+  final out = Uint8List(totalLen);
+  final bd = ByteData.sublistView(out);
+  bd.setUint32(0, 0x46546C67, Endian.little); // "glTF"
+  bd.setUint32(4, 2, Endian.little); // version 2
+  bd.setUint32(8, totalLen, Endian.little);
+
+  // Chunk 0: JSON
+  bd.setUint32(12, paddedJsonLen, Endian.little);
+  bd.setUint32(16, 0x4E4F534A, Endian.little);
+  out.setRange(20, 20 + paddedJsonLen, jsonBytes);
+
+  // Chunk 1: BIN
+  final binHeader = 20 + paddedJsonLen;
+  bd.setUint32(binHeader, paddedBinLen, Endian.little);
+  bd.setUint32(binHeader + 4, 0x004E4942, Endian.little);
+  out.setRange(binHeader + 8, binHeader + 8 + paddedBinLen, binBytes);
+  return out;
+}
+
+void main() {
+  test('parseObjModel3D & parseGlbModel3D parse and normalize geometry cleanly',
+      () {
+    const obj = '''
+# Simple pyramid with quad base (tests fan triangulation + normalization)
+v 0 2 0
+v -1 0 -1
+v 1 0 -1
+v 1 0 1
+v -1 0 1
+f 1 2 3
+f 1 3 4
+f 1 4 5
+f 1 5 2
+f 2 5 4 3
+''';
+    final objModel = parseObjModel3D(obj);
+    expect(objModel.vertexCount, 5);
+    expect(objModel.triangleCount, 6); // 4 sides + 2 triangles from quad base
+    for (final coord in objModel.vertices) {
+      expect(coord.abs(), lessThanOrEqualTo(0.5001));
+    }
+
+    final glbBytes = _buildSampleGlbTriangle();
+    final glbModel = parseGlbModel3D(glbBytes);
+    expect(glbModel.vertexCount, 3);
+    expect(glbModel.triangleCount, 1);
+
+    final glbFromUri = parseGlbBase64Model3D(
+      'data:model/gltf-binary;base64,${base64Encode(glbBytes)}',
+    );
+    expect(glbFromUri.vertexCount, 3);
+    expect(glbFromUri.triangleCount, 1);
+  });
+
+  test(
+      'quds:engine3d scene.model (.obj & .glb), cameraOrbit & smooth followCamera work across frames',
+      () async {
+    final glbDataUri =
+        'data:model/gltf-binary;base64,${base64Encode(_buildSampleGlbTriangle())}';
+    final session = QudsSession();
+    addTearDown(session.dispose);
+
+    final code = '''
+use quds:engine3d as e3d
+
+clk = e3d.animate(fps: 60)
+st = e3d.store(tx: 0.0)
+st.tx = st.tx + 2.0
+
+s = e3d.scene("Model Showcase", preset: "space")
+s.followCamera(target: [st.tx, 0.0, 0.0], offset: [0.0, 4.0, -10.0], smooth: 6.0)
+s.model("pyramid_obj", pos: [-2.0, 1.0, 4.0], scale: 2.0, color: "#F59E0B", obj: """
+v 0 1 0
+v -1 0 -1
+v 1 0 -1
+v 0 0 1
+f 1 2 3
+f 1 3 4
+f 1 4 2
+f 2 4 3
+""")
+s.model("tri_glb", pos: [2.0, 1.0, 4.0], scale: 2.0, color: "#38BDF8", glb: "$glbDataUri")
+s.render()
+''';
+
+    final r1 = await session.run(code);
+    expect(r1.succeeded, isTrue, reason: '${r1.error}');
+    final sc1 = r1.outputs.whereType<QudsGame3DSceneOutput>().last;
+    expect(sc1.meshes.length, 2);
+    expect(sc1.meshes[0].kind, 'mesh');
+    expect(sc1.meshes[0].indices?.length, 12);
+    expect(sc1.meshes[1].kind, 'mesh');
+    expect(sc1.meshes[1].indices?.length, 3);
+
+    // Next frame: smooth followCamera moves progressively toward new target instead of snapping
+    final r2 = await session.stepFrame(1.0 / 60.0);
+    expect(r2.succeeded, isTrue);
+    final sc2 = r2.outputs.whereType<QudsGame3DSceneOutput>().last;
+    expect(sc2.camera.x, greaterThan(sc1.camera.x));
+    expect(sc2.camera.x, lessThan(4.0));
+  });
+
+  testWidgets(
+      'QudsGame3DCanvas paints custom .obj/.glb meshes, 3D sprites with afterburners, and streams touch coordinates',
+      (tester) async {
+    final glbModel = parseGlbModel3D(_buildSampleGlbTriangle());
+    final scene = QudsGame3DSceneOutput(
+      title: 'Canvas Test',
+      animation: const QudsAnimationSpec(fps: 60, time: 1.25),
+      camera: const QudsCamera3D(x: 0, y: 3, z: -8, tx: 0, ty: 1, tz: 8),
+      meshes: [
+        QudsMesh3D(
+          id: 'custom_glb',
+          kind: 'mesh',
+          x: 0,
+          y: 1,
+          z: 5,
+          sx: 2,
+          sy: 2,
+          sz: 2,
+          color: '#38BDF8',
+          vertices: glbModel.vertices,
+          indices: glbModel.indices,
+        ),
+      ],
+      sprites: const [
+        QudsSprite3D(
+          id: 'jet',
+          texture:
+              'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=',
+          x: 0,
+          y: 1.2,
+          z: 0,
+          width: 4.5,
+          height: 2.2,
+          roll: 0.12,
+          glowColor: '#38BDF8',
+          thrusterColor: '#F97316',
+          thrusterPower: 1.5,
+        ),
+      ],
+    );
+
+    Map<String, Object?>? lastPtr;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: QudsGame3DCanvas(
+            scene: scene,
+            height: 360,
+            onPointerEvent: (p) => lastPtr = p,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(const Key('quds_game3d_canvas')), findsOneWidget);
+
+    final center =
+        tester.getCenter(find.byKey(const Key('quds_game3d_canvas')));
+    await tester.dragFrom(center, const Offset(60, 0));
+    await tester.pump();
+    expect(lastPtr, isNotNull);
+    expect(lastPtr!['active'], isTrue);
+    expect(lastPtr!['down'], isFalse);
+  });
+
+  test(
+      'QudsGameHostBridge exposes textures, SFX mute guard, haptics, and command queue',
+      () async {
+    final sfx = <String>[];
+    final haptics = <String>[];
+    final bridge = QudsGameHostBridge(
+      textures: const {'road': 'data:image/png;base64,AA=='},
+      onSfx: sfx.add,
+      onHaptic: haptics.add,
+    );
+    bridge.enqueueCommand('boost');
+    final session = QudsSession(hostModules: [bridge.toHostModule()]);
+    addTearDown(session.dispose);
+
+    final res = await session.run('''
+use host:horizon as h
+c1 = h.pollCommand()
+c2 = h.pollCommand()
+h.sfx("turbo")
+h.haptic("medium")
+t = h.tex("road")
+print("{c1}|{c2}|{t}")
+''');
+    expect(res.succeeded, isTrue, reason: '${res.error}');
+    expect(res.stdout.trim(), 'boost||data:image/png;base64,AA==');
+    expect(sfx, ['turbo']);
+    expect(haptics, ['medium']);
+
+    // Muting suppresses further SFX calls
+    bridge.muted = true;
+    await session.run('use host:horizon as h\nh.sfx("boom")');
+    expect(sfx, ['turbo']);
+  });
+}

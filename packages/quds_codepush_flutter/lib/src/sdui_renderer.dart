@@ -92,6 +92,7 @@ class QudsSduiRenderer {
           thickness: _asDouble(node['thickness']),
         );
       case 'list':
+      case 'listView':
         return _buildList(context, node);
       case 'grid':
         return _buildGrid(context, node);
@@ -134,6 +135,15 @@ class QudsSduiRenderer {
       case 'toggle':
       case 'switchTile':
         return _buildToggle(context, node);
+      case 'switchInput':
+      case 'switch':
+        return _buildSwitch(context, node);
+      case 'slider':
+        return _buildSlider(context, node);
+      case 'tabs':
+        return _buildTabs(context, node);
+      case 'dialog':
+        return _buildDialog(context, node);
       case 'custom':
         return _buildCustom(context, node);
       default:
@@ -195,7 +205,7 @@ class QudsSduiRenderer {
             );
     }
 
-    final scaffold = Scaffold(
+    Widget scaffold = Scaffold(
       backgroundColor: _parseColor(node['bg']),
       appBar: title != null || actions.isNotEmpty
           ? AppBar(
@@ -220,6 +230,17 @@ class QudsSduiRenderer {
           ? render(context, node['bottomBar'] as Map<Object?, Object?>)
           : null,
     );
+
+    final dialogNode = node['dialog'];
+    if (dialogNode is Map<Object?, Object?> && dialogNode['open'] != false) {
+      scaffold = Stack(
+        fit: StackFit.expand,
+        children: [
+          scaffold,
+          _buildDialog(context, dialogNode),
+        ],
+      );
+    }
 
     if (node['rtl'] == true) {
       return Directionality(
@@ -362,15 +383,31 @@ class QudsSduiRenderer {
           : null,
     );
 
-    Widget out = Container(
-      width: w,
-      height: h,
-      padding: insets,
-      alignment: _alignment(node['align']),
-      decoration: decoration,
-      child:
-          node['child'] != null ? _renderChild(context, node['child']) : null,
-    );
+    final durationMs = _asInt(node['durationMs']);
+    final curve = _parseCurve(node['curve'] as String?);
+    Widget out = (durationMs != null && durationMs > 0)
+        ? AnimatedContainer(
+            duration: Duration(milliseconds: durationMs.clamp(16, 5000)),
+            curve: curve,
+            width: w,
+            height: h,
+            padding: insets,
+            alignment: _alignment(node['align']),
+            decoration: decoration,
+            child: node['child'] != null
+                ? _renderChild(context, node['child'])
+                : null,
+          )
+        : Container(
+            width: w,
+            height: h,
+            padding: insets,
+            alignment: _alignment(node['align']),
+            decoration: decoration,
+            child: node['child'] != null
+                ? _renderChild(context, node['child'])
+                : null,
+          );
 
     final tap = node['onTap'] as String?;
     final pressStart = node['onPressStart'] as String?;
@@ -409,8 +446,16 @@ class QudsSduiRenderer {
     }
 
     final opacity = _asDouble(node['opacity']);
-    if (opacity != null && opacity < 1.0) {
-      out = Opacity(opacity: opacity.clamp(0.0, 1.0), child: out);
+    if (opacity != null &&
+        (opacity < 1.0 || (durationMs != null && durationMs > 0))) {
+      out = (durationMs != null && durationMs > 0)
+          ? AnimatedOpacity(
+              duration: Duration(milliseconds: durationMs.clamp(16, 5000)),
+              curve: curve,
+              opacity: opacity.clamp(0.0, 1.0),
+              child: out,
+            )
+          : Opacity(opacity: opacity.clamp(0.0, 1.0), child: out);
     }
     return out;
   }
@@ -429,15 +474,31 @@ class QudsSduiRenderer {
   }
 
   Widget _buildList(BuildContext context, Map<Object?, Object?> node) {
+    final keyStr = node['key'] as String?;
     final gap = _asDouble(node['gap']) ?? 8;
     final pad = _asDouble(node['padding']) ?? 12;
     final items = _renderChildren(context, node['children']);
-    return ListView.separated(
+    final isHorizontal =
+        '${node['scrollDirection'] ?? 'vertical'}' == 'horizontal';
+    final shrinkWrap = node['shrinkWrap'] == true;
+    final reverse = node['reverse'] == true;
+    Widget lv = ListView.separated(
+      key: keyStr != null ? ValueKey(keyStr) : null,
+      scrollDirection: isHorizontal ? Axis.horizontal : Axis.vertical,
+      shrinkWrap: shrinkWrap,
+      reverse: reverse,
+      physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
       padding: EdgeInsets.all(pad),
       itemCount: items.length,
-      separatorBuilder: (_, __) => SizedBox(height: gap),
+      separatorBuilder: (_, __) =>
+          isHorizontal ? SizedBox(width: gap) : SizedBox(height: gap),
       itemBuilder: (_, idx) => items[idx],
     );
+    final h = _asDouble(node['height']);
+    if (h != null) {
+      lv = SizedBox(height: h, child: lv);
+    }
+    return lv;
   }
 
   Widget _buildGrid(BuildContext context, Map<Object?, Object?> node) {
@@ -913,13 +974,27 @@ class QudsSduiRenderer {
     final onChanged = node['onChanged'] as String?;
     final onSubmit = node['onSubmit'] as String?;
     final fieldKey = node['key'] as String?;
+    final obscure = node['obscure'] == true;
+    final maxLines = obscure ? 1 : (_asInt(node['maxLines']) ?? 1);
     return TextFormField(
       key: fieldKey != null ? ValueKey('quds_tf_$fieldKey') : null,
       initialValue: node['value']?.toString(),
-      obscureText: node['obscure'] == true,
+      obscureText: obscure,
+      enabled: node['enabled'] != false,
+      maxLines: maxLines,
+      keyboardType: _parseKeyboardType(node['keyboard'] as String?),
       decoration: InputDecoration(
         labelText: node['label'] as String?,
         hintText: node['hint'] as String?,
+        errorText: node['errorText'] as String?,
+        helperText: node['helperText'] as String?,
+        filled: node['filled'] == true,
+        prefixIcon: node['prefixIcon'] != null
+            ? Icon(_resolveIcon('${node['prefixIcon']}'))
+            : null,
+        suffixIcon: node['suffixIcon'] != null
+            ? Icon(_resolveIcon('${node['suffixIcon']}'))
+            : null,
         border: const OutlineInputBorder(),
       ),
       onChanged: onChanged == null
@@ -934,17 +1009,237 @@ class QudsSduiRenderer {
   }
 
   Widget _buildToggle(BuildContext context, Map<Object?, Object?> node) {
+    final keyStr = node['key'] as String?;
     final onChanged = node['onChanged'] as String?;
     final payload = _asStringMap(node['payload']);
     return SwitchListTile(
+      key: keyStr != null ? ValueKey(keyStr) : null,
       title: Text('${node['label'] ?? ''}'),
       subtitle: node['subtitle'] != null ? Text('${node['subtitle']}') : null,
       value: node['value'] == true,
+      activeThumbColor: _parseColor(node['activeColor']),
       onChanged: onChanged == null
           ? null
           : (v) => onAction(onChanged, {...payload, 'value': v}),
     );
   }
+
+  Widget _buildSwitch(BuildContext context, Map<Object?, Object?> node) {
+    final keyStr = node['key'] as String?;
+    final onChanged = node['onChanged'] as String?;
+    final payload = _asStringMap(node['payload']);
+    return Switch(
+      key: keyStr != null ? ValueKey(keyStr) : null,
+      value: node['value'] == true,
+      activeThumbColor: _parseColor(node['activeColor']),
+      onChanged: onChanged == null
+          ? null
+          : (v) => onAction(onChanged, {...payload, 'value': v}),
+    );
+  }
+
+  Widget _buildSlider(BuildContext context, Map<Object?, Object?> node) {
+    final keyStr = node['key'] as String?;
+    final minVal = _asDouble(node['min']) ?? 0.0;
+    final rawMax = _asDouble(node['max']) ?? 100.0;
+    final maxVal = rawMax > minVal ? rawMax : minVal + 1.0;
+    final val = (_asDouble(node['value']) ?? minVal).clamp(minVal, maxVal);
+    final divisions = _asInt(node['divisions']);
+    final label = node['label'] as String?;
+    final onChanged = node['onChanged'] as String?;
+    final onChangeEnd = node['onChangeEnd'] as String?;
+    final payload = _asStringMap(node['payload']);
+
+    final slider = Slider(
+      key: keyStr != null ? ValueKey(keyStr) : null,
+      value: val,
+      min: minVal,
+      max: maxVal,
+      divisions: divisions != null && divisions > 0 ? divisions : null,
+      label: label ?? val.toStringAsFixed(val == val.roundToDouble() ? 0 : 1),
+      activeColor: _parseColor(node['activeColor']),
+      onChanged: onChanged == null
+          ? null
+          : (v) => onAction(onChanged, {...payload, 'value': v}),
+      onChangeEnd: onChangeEnd == null
+          ? null
+          : (v) => onAction(onChangeEnd, {...payload, 'value': v}),
+    );
+    if (label == null || label.isEmpty) return slider;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(label, style: Theme.of(context).textTheme.labelMedium),
+              Text(
+                val.toStringAsFixed(val == val.roundToDouble() ? 0 : 1),
+                style: Theme.of(context)
+                    .textTheme
+                    .labelMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+        ),
+        slider,
+      ],
+    );
+  }
+
+  Widget _buildTabs(BuildContext context, Map<Object?, Object?> node) {
+    final keyStr = node['key'] as String?;
+    final rawTabs = node['tabs'];
+    if (rawTabs is! List || rawTabs.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final tabHeaders = <Tab>[];
+    final tabBodies = <Widget>[];
+    for (final raw in rawTabs) {
+      if (raw is Map<Object?, Object?>) {
+        final label = '${raw['label'] ?? raw['title'] ?? ''}';
+        final iconName = raw['icon'] as String?;
+        tabHeaders.add(
+          Tab(
+            text: label.isNotEmpty ? label : null,
+            icon: iconName != null ? Icon(_resolveIcon(iconName)) : null,
+          ),
+        );
+        tabBodies.add(
+          _renderChild(context, raw['content'] ?? raw['child'] ?? raw['body']),
+        );
+      } else {
+        tabHeaders.add(Tab(text: '$raw'));
+        tabBodies.add(const SizedBox.shrink());
+      }
+    }
+    final initialIndex =
+        (_asInt(node['initialIndex']) ?? 0).clamp(0, tabHeaders.length - 1);
+    final onChanged = node['onChanged'] as String?;
+    final payload = _asStringMap(node['payload']);
+    final height = _asDouble(node['height']) ?? 280.0;
+
+    return DefaultTabController(
+      key: keyStr != null ? ValueKey(keyStr) : null,
+      length: tabHeaders.length,
+      initialIndex: initialIndex,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TabBar(
+            tabs: tabHeaders,
+            isScrollable: node['isScrollable'] == true,
+            indicatorColor: _parseColor(node['indicatorColor']),
+            labelColor: _parseColor(node['labelColor']),
+            onTap: onChanged == null
+                ? null
+                : (idx) => onAction(onChanged, {...payload, 'index': idx}),
+          ),
+          SizedBox(
+            height: height,
+            child: TabBarView(children: tabBodies),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDialog(BuildContext context, Map<Object?, Object?> node) {
+    if (node['open'] == false) return const SizedBox.shrink();
+    final keyStr = node['key'] as String?;
+    final title = node['title'] as String?;
+    final subtitle = node['subtitle'] as String?;
+    final content =
+        node['content'] != null ? _renderChild(context, node['content']) : null;
+    final actions = _renderChildren(context, node['actions']);
+    final onDismiss = node['onDismiss'] as String?;
+    final payload = _asStringMap(node['payload']);
+    final barrier = _parseColor(node['barrierColor']) ??
+        Colors.black.withValues(alpha: 0.56);
+    final radius = _asDouble(node['radius']) ?? 24.0;
+
+    final card = Material(
+      key: keyStr != null ? ValueKey(keyStr) : null,
+      elevation: 12,
+      color: Theme.of(context).colorScheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (title != null && title.isNotEmpty)
+                Text(
+                  title,
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+              if (subtitle != null && subtitle.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+              ],
+              if (content != null) ...[
+                const SizedBox(height: 14),
+                content,
+              ],
+              if (actions.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: _withGap(actions, 8, vertical: false),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onDismiss == null ? null : () => onAction(onDismiss, payload),
+      child: Container(
+        color: barrier,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(24),
+        child: GestureDetector(
+          onTap: () {}, // Absorb taps inside dialog surface
+          child: card,
+        ),
+      ),
+    );
+  }
+
+  static Curve _parseCurve(String? name) => switch (name) {
+        'linear' => Curves.linear,
+        'easeIn' => Curves.easeIn,
+        'easeOut' => Curves.easeOut,
+        'fastOutSlowIn' => Curves.fastOutSlowIn,
+        'bounceOut' => Curves.bounceOut,
+        'elasticOut' => Curves.elasticOut,
+        _ => Curves.easeInOut,
+      };
+
+  static TextInputType? _parseKeyboardType(String? name) => switch (name) {
+        'number' || 'numeric' => TextInputType.number,
+        'email' => TextInputType.emailAddress,
+        'phone' => TextInputType.phone,
+        'multiline' => TextInputType.multiline,
+        'url' => TextInputType.url,
+        _ => null,
+      };
 
   Widget _buildCustom(BuildContext context, Map<Object?, Object?> node) {
     final name = '${node['name'] ?? ''}';

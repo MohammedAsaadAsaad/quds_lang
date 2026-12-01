@@ -274,4 +274,153 @@ render(data: Map) -> Map:
       }
     },
   );
+
+  testWidgets(
+    'quds:ui enterprise SDUI controls (listView, textField, switchInput, slider, tabs, animatedBox, dialog)',
+    (tester) async {
+      await tester.pumpWidget(
+        QudsCodePushApp.quick(
+          appId: 'enterprise_sdui_demo',
+          initialState: const {
+            'enabled': false,
+            'volume': 40.0,
+            'query': '',
+            'showDialog': false,
+          },
+          devSource: '''
+use quds:ui as ui
+
+render(data: Map) -> Map:
+  enabled = data["enabled"] == true
+  vol = data["volume"] ?? 40.0
+  q = data["query"] ?? ""
+  dlgOpen = data["showDialog"] == true
+
+  var dlg = null
+  if dlgOpen:
+    dlg = ui.dialog(
+      key: "confirm_dialog",
+      title: "Confirm Action",
+      content: ui.text(text: "Volume is {vol.toInt()}%"),
+      onDismiss: "close_dialog",
+      actions: [
+        ui.button(label: "Close", primary: true, onTap: "close_dialog"),
+      ],
+    )
+
+  tab1 = map:
+    "label": "Controls"
+    "content": ui.listView(
+      key: "controls_list",
+      gap: 10,
+      padding: 12,
+      children: [
+        ui.animatedBox(
+          key: "status_box",
+          durationMs: 200,
+          padding: 12,
+          radius: 12,
+          bg: 0xFF1E293B,
+          child: ui.text(text: "Query: {q} | Enabled: {enabled}", color: 0xFFFFFFFF),
+        ),
+        ui.textField(
+          key: "search",
+          label: "Search",
+          value: q,
+          prefixIcon: "search",
+          onChanged: "set_query",
+        ),
+        ui.switchInput(
+          key: "main_switch",
+          value: enabled,
+          onChanged: "set_enabled",
+        ),
+        ui.slider(
+          key: "vol_slider",
+          label: "Volume",
+          value: vol,
+          min: 0.0,
+          max: 100.0,
+          divisions: 10,
+          onChanged: "set_vol",
+        ),
+        ui.button(
+          label: "Open Dialog",
+          primary: true,
+          onTap: "open_dialog",
+        ),
+      ],
+    )
+
+  tab2 = map:
+    "label": "Summary"
+    "content": ui.center(child: ui.text(text: "Tab 2 Active"))
+
+  return ui.page(
+    title: "Enterprise SDUI",
+    dialog: dlg,
+    body: ui.tabs(
+      key: "main_tabs",
+      height: 460,
+      tabs: [tab1, tab2],
+    ),
+  )
+
+onAction(action: String, data: Map, payload: Map) -> Map:
+  if action == "set_enabled":
+    data["enabled"] = payload["value"] == true
+  else if action == "set_vol":
+    data["volume"] = payload["value"]
+  else if action == "set_query":
+    data["query"] = payload["value"]
+  else if action == "open_dialog":
+    data["showDialog"] = true
+  else if action == "close_dialog":
+    data["showDialog"] = false
+  return data
+''',
+        ),
+      );
+
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+        if (find.text('Enterprise SDUI').evaluate().isNotEmpty) break;
+      }
+
+      expect(find.text('Enterprise SDUI'), findsOneWidget);
+      expect(find.byKey(const Key('controls_list')), findsOneWidget);
+      expect(find.byKey(const Key('status_box')), findsOneWidget);
+      expect(find.byKey(const Key('main_switch')), findsOneWidget);
+      expect(find.byKey(const Key('vol_slider')), findsOneWidget);
+
+      Future<void> settleAction() async {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      // Toggle standalone Switch
+      await tester.tap(find.byKey(const Key('main_switch')));
+      await settleAction();
+      expect(find.text('Query:  | Enabled: true'), findsOneWidget);
+
+      // Open & dismiss declarative modal Dialog
+      await tester.tap(find.text('Open Dialog'));
+      await settleAction();
+      expect(find.byKey(const Key('confirm_dialog')), findsOneWidget);
+      expect(find.text('Volume is 40%'), findsOneWidget);
+
+      await tester.tap(find.text('Close'));
+      await settleAction();
+      expect(find.byKey(const Key('confirm_dialog')), findsNothing);
+
+      // Switch to second Tab
+      await tester.tap(find.text('Summary'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tab 2 Active'), findsOneWidget);
+    },
+  );
 }

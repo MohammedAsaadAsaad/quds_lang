@@ -30,6 +30,12 @@ export 'src/interpreter/audio_module.dart' show buildQudsAudioModule;
 export 'src/interpreter/data_module.dart' show buildQudsDataModule;
 export 'src/interpreter/decorators_module.dart' show buildQudsDecoratorsModule;
 export 'src/interpreter/engine3d_module.dart' show buildQudsEngine3DModule;
+export 'src/interpreter/model3d_loader.dart'
+    show
+        QudsModel3DData,
+        parseGlbBase64Model3D,
+        parseGlbModel3D,
+        parseObjModel3D;
 export 'src/interpreter/game_module.dart' show buildQudsGameModule;
 export 'src/interpreter/physics_module.dart'
     show
@@ -123,6 +129,7 @@ export 'src/interpreter/outputs.dart'
         QudsPlotAnnotation,
         QudsPlotSeries,
         QudsScatter3D,
+        QudsSprite3D,
         QudsSurface3DOutput,
         QudsTableOutput,
         QudsTelemetryReading,

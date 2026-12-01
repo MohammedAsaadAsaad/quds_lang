@@ -60,6 +60,7 @@ QudsHostModule buildQudsUiModule() {
         'fab': named['fab'],
         'actions': named['actions'],
         'bottomBar': named['bottomBar'],
+        'dialog': named['dialog'],
         'bg': named['bg'],
         'rtl': named['rtl'],
         'scroll': named['scroll'],
@@ -69,7 +70,7 @@ QudsHostModule buildQudsUiModule() {
     'page',
     (pos, named, _) => buildPage(pos, named),
     documentation:
-        'Creates a top-level screen scaffold with optional title, body, actions, and FAB.',
+        'Creates a top-level screen scaffold with optional title, body, actions, FAB, bottomBar, and modal dialog.',
   );
   b.function(
     'scaffold',
@@ -155,7 +156,8 @@ QudsHostModule buildQudsUiModule() {
       'flex': named['flex'] ?? 1,
       'child': named['child'] ?? firstPos(pos),
     }),
-    documentation: 'Allows a child to shrink gracefully inside a row or column.',
+    documentation:
+        'Allows a child to shrink gracefully inside a row or column.',
   );
 
   b.function(
@@ -163,37 +165,54 @@ QudsHostModule buildQudsUiModule() {
     (pos, named, _) => node('ltr', {
       'child': named['child'] ?? firstPos(pos),
     }),
-    documentation: 'Forces Left-to-Right layout direction (e.g. directional game pads).',
+    documentation:
+        'Forces Left-to-Right layout direction (e.g. directional game pads).',
   );
+
+  Map<Object?, Object?> buildBox(
+    List<Object?> pos,
+    Map<String, Object?> named, {
+    int? defaultDurationMs,
+  }) =>
+      node('box', {
+        'key': named['key'],
+        'child': named['child'] ?? firstPos(pos),
+        'width': named['width'],
+        'height': named['height'],
+        'padding': named['padding'],
+        'px': named['px'],
+        'py': named['py'],
+        'radius': named['radius'],
+        'circle': named['circle'],
+        'bg': named['bg'],
+        'gradient': named['gradient'],
+        'gradientDir': named['gradientDir'],
+        'borderColor': named['borderColor'],
+        'borderWidth': named['borderWidth'],
+        'shadowColor': named['shadowColor'],
+        'shadowBlur': named['shadowBlur'],
+        'opacity': named['opacity'],
+        'align': named['align'],
+        'durationMs': named['durationMs'] ?? defaultDurationMs,
+        'curve': named['curve'],
+        'onTap': named['onTap'],
+        'onPressStart': named['onPressStart'],
+        'onPressEnd': named['onPressEnd'],
+        'payload': named['payload'],
+      });
 
   b.function(
     'box',
-    (pos, named, _) => node('box', {
-      'key': named['key'],
-      'child': named['child'] ?? firstPos(pos),
-      'width': named['width'],
-      'height': named['height'],
-      'padding': named['padding'],
-      'px': named['px'],
-      'py': named['py'],
-      'radius': named['radius'],
-      'circle': named['circle'],
-      'bg': named['bg'],
-      'gradient': named['gradient'],
-      'gradientDir': named['gradientDir'],
-      'borderColor': named['borderColor'],
-      'borderWidth': named['borderWidth'],
-      'shadowColor': named['shadowColor'],
-      'shadowBlur': named['shadowBlur'],
-      'opacity': named['opacity'],
-      'align': named['align'],
-      'onTap': named['onTap'],
-      'onPressStart': named['onPressStart'],
-      'onPressEnd': named['onPressEnd'],
-      'payload': named['payload'],
-    }),
+    (pos, named, _) => buildBox(pos, named),
     documentation:
-        'Styled container with solid/gradient background, border, glow shadow, radius/circle, tap & hold-press actions.',
+        'Styled container with solid/gradient background, border, glow shadow, radius/circle, optional AnimatedContainer durationMs/curve, tap & hold-press actions.',
+  );
+
+  b.function(
+    'animatedBox',
+    (pos, named, _) => buildBox(pos, named, defaultDurationMs: 260),
+    documentation:
+        'Smoothly animated container (`AnimatedContainer` + `AnimatedOpacity`) transitioning size, color, border, radius, and opacity.',
   );
 
   b.function(
@@ -253,14 +272,32 @@ QudsHostModule buildQudsUiModule() {
     documentation: 'Horizontal divider line.',
   );
 
+  Map<Object?, Object?> buildListView(
+    List<Object?> pos,
+    Map<String, Object?> named,
+  ) =>
+      node('listView', {
+        'key': named['key'],
+        'children': named['children'] ?? firstPos(pos) ?? const <Object?>[],
+        'gap': named['gap'] ?? 8,
+        'padding': named['padding'],
+        'scrollDirection': named['scrollDirection'] ?? named['direction'],
+        'shrinkWrap': named['shrinkWrap'] ?? false,
+        'reverse': named['reverse'] ?? false,
+        'height': named['height'],
+      });
+
   b.function(
     'list',
-    (pos, named, _) => node('list', {
-      'children': named['children'] ?? firstPos(pos) ?? const <Object?>[],
-      'gap': named['gap'] ?? 8,
-      'padding': named['padding'],
-    }),
-    documentation: 'Scrollable vertical list of children.',
+    (pos, named, _) => buildListView(pos, named),
+    documentation: 'Scrollable vertical or horizontal ListView of children.',
+  );
+
+  b.function(
+    'listView',
+    (pos, named, _) => buildListView(pos, named),
+    documentation:
+        'Full scrollable ListView supporting gap, padding, scrollDirection (vertical|horizontal), shrinkWrap, and reverse.',
   );
 
   b.function(
@@ -290,7 +327,8 @@ QudsHostModule buildQudsUiModule() {
       'shadowBlur': named['shadowBlur'],
       'tabular': named['tabular'],
     }),
-    documentation: 'Styled text element with optional glow shadow & tabular digits.',
+    documentation:
+        'Styled text element with optional glow shadow & tabular digits.',
   );
 
   b.function(
@@ -440,7 +478,8 @@ QudsHostModule buildQudsUiModule() {
       'radius': named['radius'],
       'fit': named['fit'],
     }),
-    documentation: 'Asset or network image with optional rounded corners and box fit.',
+    documentation:
+        'Asset or network image with optional rounded corners and box fit.',
   );
 
   // --- Interactive Inputs & Actions ---
@@ -481,12 +520,19 @@ QudsHostModule buildQudsUiModule() {
       'value': named['value'],
       'key': named['key'] ?? named['name'],
       'onChanged': named['onChanged'],
-      'onSubmit': named['onSubmit'],
+      'onSubmit': named['onSubmit'] ?? named['onSubmitted'],
       'obscure': named['obscure'] ?? false,
-      'keyboard': named['keyboard'],
+      'keyboard': named['keyboard'] ?? named['keyboardType'],
+      'maxLines': named['maxLines'],
+      'prefixIcon': named['prefixIcon'],
+      'suffixIcon': named['suffixIcon'],
+      'errorText': named['errorText'],
+      'helperText': named['helperText'],
+      'enabled': named['enabled'],
+      'filled': named['filled'],
     }),
     documentation:
-        'Text input field firing onChanged / onSubmit with `{"value": text}`.',
+        'Material 3 text input field supporting validation errorText, icons, keyboard types, multiline, and onChanged/onSubmit actions.',
   );
 
   Map<Object?, Object?> buildToggle(
@@ -494,9 +540,11 @@ QudsHostModule buildQudsUiModule() {
     Map<String, Object?> named,
   ) =>
       node('toggle', {
+        'key': named['key'],
         'label': '${named['label'] ?? (pos.isNotEmpty ? pos[0] : '')}',
         'subtitle': named['subtitle'],
         'value': named['value'] ?? false,
+        'activeColor': named['activeColor'],
         'onChanged': named['onChanged'] ?? named['onTap'],
         'payload': named['payload'],
       });
@@ -511,6 +559,72 @@ QudsHostModule buildQudsUiModule() {
     'switchTile',
     (pos, named, _) => buildToggle(pos, named),
     documentation: 'Alias for ui.toggle(...).',
+  );
+
+  b.function(
+    'switchInput',
+    (pos, named, _) => node('switchInput', {
+      'key': named['key'],
+      'value': named['value'] ?? firstPos(pos) ?? false,
+      'activeColor': named['activeColor'],
+      'onChanged': named['onChanged'] ?? named['onTap'],
+      'payload': named['payload'],
+    }),
+    documentation:
+        'Standalone Material 3 Switch firing onChanged with `{"value": bool}`.',
+  );
+
+  b.function(
+    'slider',
+    (pos, named, _) => node('slider', {
+      'key': named['key'],
+      'value': named['value'] ?? firstPos(pos) ?? 0.0,
+      'min': named['min'] ?? 0.0,
+      'max': named['max'] ?? 100.0,
+      'divisions': named['divisions'],
+      'label': named['label'],
+      'activeColor': named['activeColor'],
+      'onChanged': named['onChanged'],
+      'onChangeEnd': named['onChangeEnd'],
+      'payload': named['payload'],
+    }),
+    documentation:
+        'Material 3 Slider firing onChanged / onChangeEnd with `{"value": double}`.',
+  );
+
+  b.function(
+    'tabs',
+    (pos, named, _) => node('tabs', {
+      'key': named['key'],
+      'tabs': named['tabs'] ?? firstPos(pos) ?? const <Object?>[],
+      'initialIndex': named['initialIndex'] ?? 0,
+      'indicatorColor': named['indicatorColor'],
+      'labelColor': named['labelColor'],
+      'isScrollable': named['isScrollable'] ?? false,
+      'height': named['height'],
+      'onChanged': named['onChanged'],
+      'payload': named['payload'],
+    }),
+    documentation:
+        'Material 3 TabBar + TabBarView. Each entry in `tabs` is `{label, icon?, content}`.',
+  );
+
+  b.function(
+    'dialog',
+    (pos, named, _) => node('dialog', {
+      'key': named['key'],
+      'title': named['title'] ?? firstPos(pos),
+      'subtitle': named['subtitle'],
+      'content': named['content'] ?? named['child'] ?? named['body'],
+      'actions': named['actions'],
+      'open': named['open'] ?? true,
+      'onDismiss': named['onDismiss'],
+      'barrierColor': named['barrierColor'],
+      'radius': named['radius'],
+      'payload': named['payload'],
+    }),
+    documentation:
+        'Declarative Material 3 modal dialog overlay (usable directly or via `ui.page(..., dialog: ui.dialog(...))`).',
   );
 
   b.function(

@@ -6,11 +6,13 @@
 library;
 
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import '../source.dart';
 import 'assets_module.dart';
 import 'exceptions.dart';
 import 'host_bridge.dart';
+import 'model3d_loader.dart';
 import 'outputs.dart';
 import 'physics_module.dart';
 import 'values.dart';
@@ -28,6 +30,7 @@ QudsHostModule buildQudsEngine3DModule({
   final interactiveRegistry =
       sharedInteractiveRegistry ?? <String, QudsInteractiveInput>{};
   final textureCache = <String, (int, String)>{};
+  final modelCache = <String, QudsModel3DData>{};
   QudsAnimationSpec? activeAnimation;
 
   void checkOutputQuota(SourceSpan span) {
@@ -1278,10 +1281,31 @@ QudsHostModule buildQudsEngine3DModule({
           final tgt = vec3(n['target'] ?? (p.isNotEmpty ? p[0] : null), c.span);
           final off = vec3(n['offset'], c.span, dx: 0.0, dy: 4.5, dz: -10.5);
           final ahead = vec3(n['lookAhead'], c.span, dx: 0.0, dy: 1.0, dz: 8.0);
+          var desiredX = tgt.$1 + off.$1;
+          var desiredY = tgt.$2 + off.$2;
+          var desiredZ = tgt.$3 + off.$3;
+          final smooth = n['smooth'] != null
+              ? _num3d(n['smooth'], c.span).clamp(0.0, 30.0)
+              : 0.0;
+          if (smooth > 0.0) {
+            final dt = (activeAnimation?.dt ?? 0.0167).clamp(0.001, 0.1);
+            final alpha = (1.0 - math.exp(-smooth * dt)).clamp(0.01, 1.0);
+            final prev = simState['__quds_follow_cam'] as List<double>?;
+            if (prev != null && prev.length == 3) {
+              desiredX = prev[0] + (desiredX - prev[0]) * alpha;
+              desiredY = prev[1] + (desiredY - prev[1]) * alpha;
+              desiredZ = prev[2] + (desiredZ - prev[2]) * alpha;
+            }
+            simState['__quds_follow_cam'] = <double>[
+              desiredX,
+              desiredY,
+              desiredZ,
+            ];
+          }
           camera = QudsCamera3D(
-            x: tgt.$1 + off.$1,
-            y: tgt.$2 + off.$2,
-            z: tgt.$3 + off.$3,
+            x: desiredX,
+            y: desiredY,
+            z: desiredZ,
             tx: tgt.$1 + ahead.$1,
             ty: tgt.$2 + ahead.$2,
             tz: tgt.$3 + ahead.$3,
@@ -1289,6 +1313,169 @@ QudsHostModule buildQudsEngine3DModule({
             near: _num3d(n['near'] ?? 0.25, c.span).clamp(0.05, 5.0),
             far: _num3d(n['far'] ?? 180.0, c.span).clamp(20.0, 600.0),
           );
+          return sceneObj;
+        }),
+        'cameraOrbit': QudsNativeFunction('scene3d.cameraOrbit', (p, n, c) {
+          final tgt = vec3(n['target'] ?? (p.isNotEmpty ? p[0] : null), c.span);
+          final radius = _num3d(n['radius'] ?? 12.0, c.span).clamp(1.0, 200.0);
+          final angle = n['angle'] != null
+              ? _num3d(n['angle'], c.span)
+              : ((activeAnimation?.time ?? 0.0) *
+                  _num3d(n['speed'] ?? 0.6, c.span));
+          final height = _num3d(n['height'] ?? 4.5, c.span);
+          camera = QudsCamera3D(
+            x: tgt.$1 + math.sin(angle) * radius,
+            y: tgt.$2 + height,
+            z: tgt.$3 - math.cos(angle) * radius,
+            tx: tgt.$1,
+            ty: tgt.$2,
+            tz: tgt.$3,
+            fov: _num3d(n['fov'] ?? 60.0, c.span).clamp(25.0, 110.0),
+            near: _num3d(n['near'] ?? 0.25, c.span).clamp(0.05, 5.0),
+            far: _num3d(n['far'] ?? 180.0, c.span).clamp(20.0, 600.0),
+          );
+          return sceneObj;
+        }),
+        'model': QudsNativeFunction('scene3d.model', (p, n, c) {
+          final id = (n['id'] as String?) ??
+              (p.isNotEmpty && p[0] is String
+                  ? p[0] as String
+                  : 'model_${meshSeq++}');
+          final normalize = (n['normalize'] as bool?) ?? true;
+          final maxTri = n['maxTriangles'] is num
+              ? (n['maxTriangles'] as num).toInt().clamp(1, 20000)
+              : 8000;
+          QudsModel3DData? parsed;
+
+          if (n['vertices'] is List && n['indices'] is List) {
+            final vs = [
+              for (final v in (n['vertices'] as List)) _num3d(v, c.span)
+            ];
+            final idxs = [
+              for (final i in (n['indices'] as List)) (i as num).toInt()
+            ];
+            parsed = QudsModel3DData(vertices: vs, indices: idxs);
+          } else if (n['obj'] is String) {
+            final objSrc = n['obj'] as String;
+            final key = 'obj:${objSrc.hashCode}:$normalize';
+            parsed = modelCache.putIfAbsent(
+              key,
+              () => parseObjModel3D(
+                objSrc,
+                normalize: normalize,
+                maxTriangles: maxTri,
+              ),
+            );
+          } else if (n['glb'] is Uint8List || n['glb'] is List) {
+            final rawGlb = n['glb'];
+            final bytes = rawGlb is Uint8List
+                ? rawGlb
+                : Uint8List.fromList([
+                    for (final b in (rawGlb as List)) (b as num).toInt() & 0xFF
+                  ]);
+            parsed = parseGlbModel3D(
+              bytes,
+              normalize: normalize,
+              maxTriangles: maxTri,
+            );
+          } else if (n['glb'] is String) {
+            final glbStr = n['glb'] as String;
+            final key = 'glb:${glbStr.hashCode}:$normalize';
+            parsed = modelCache.putIfAbsent(
+              key,
+              () => parseGlbBase64Model3D(
+                glbStr,
+                normalize: normalize,
+                maxTriangles: maxTri,
+              ),
+            );
+          } else if (n['source'] is String || n['path'] is String) {
+            final rawSrc = (n['source'] ?? n['path']) as String;
+            final key = 'src:${rawSrc.hashCode}:$normalize';
+            parsed = modelCache[key];
+            if (parsed == null) {
+              if (rawSrc.startsWith('data:model/gltf-binary')) {
+                parsed = parseGlbBase64Model3D(
+                  rawSrc,
+                  normalize: normalize,
+                  maxTriangles: maxTri,
+                );
+              } else if (rawSrc.contains('\nv ') || rawSrc.startsWith('v ')) {
+                parsed = parseObjModel3D(
+                  rawSrc,
+                  normalize: normalize,
+                  maxTriangles: maxTri,
+                );
+              } else {
+                final ws = getWorkspace?.call();
+                final norm = QudsWorkspace.normalizePath(rawSrc);
+                if (ws != null && ws.hasAnyFile(norm)) {
+                  final rawBytes = ws.readAssetBytes(norm);
+                  if (rawBytes != null) {
+                    if (norm.toLowerCase().endsWith('.glb')) {
+                      parsed = parseGlbModel3D(
+                        rawBytes,
+                        normalize: normalize,
+                        maxTriangles: maxTri,
+                      );
+                    } else {
+                      final rawText = String.fromCharCodes(rawBytes);
+                      parsed = parseObjModel3D(
+                        rawText,
+                        normalize: normalize,
+                        maxTriangles: maxTri,
+                      );
+                    }
+                  }
+                }
+              }
+              if (parsed != null) modelCache[key] = parsed;
+            }
+          }
+
+          if (parsed == null || parsed.triangleCount == 0) {
+            throw QudsRuntimeException(
+              'scene.model("$id") requires valid obj:, glb:, source:/path:, or vertices:/indices: geometry.',
+              c.span,
+            );
+          }
+
+          final posArg = n['pos'] ?? (p.length > 1 ? p[1] : null);
+          final p3 = vec3(posArg, c.span);
+          final rot3 = vec3(n['rot'], c.span);
+          final scale3 = vec3(
+            n['scale'] ?? n['size'],
+            c.span,
+            dx: 1.0,
+            dy: 1.0,
+            dz: 1.0,
+          );
+          meshes.add(QudsMesh3D(
+            id: id,
+            kind: 'mesh',
+            x: p3.$1,
+            y: p3.$2,
+            z: p3.$3,
+            rx: rot3.$1,
+            ry: rot3.$2,
+            rz: rot3.$3,
+            sx: scale3.$1,
+            sy: scale3.$2,
+            sz: scale3.$3,
+            color: (n['color'] as String?) ?? '#38BDF8',
+            accentColor:
+                (n['accent'] as String?) ?? (n['accentColor'] as String?),
+            emissive: _num3d(n['emissive'] ?? 0.0, c.span).clamp(0.0, 1.0),
+            wireframe: (n['wireframe'] as bool?) ?? false,
+            glow: (n['glow'] as bool?) ?? false,
+            castShadow: (n['castShadow'] as bool?) ?? true,
+            opacity: _num3d(n['opacity'] ?? 1.0, c.span).clamp(0.05, 1.0),
+            material: (n['material'] as String?) ?? 'metal',
+            roughness: _num3d(n['roughness'] ?? 0.35, c.span).clamp(0.04, 1.0),
+            metallic: _num3d(n['metallic'] ?? 0.35, c.span).clamp(0.0, 1.0),
+            vertices: parsed.vertices,
+            indices: parsed.indices,
+          ));
           return sceneObj;
         }),
         'box': QudsNativeFunction('scene3d.box', (p, n, c) {

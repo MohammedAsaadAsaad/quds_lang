@@ -5,7 +5,7 @@
 [![CI](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml/badge.svg)](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Status: Public Alpha (`0.1.0-alpha.12`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart, runs inside a pure-Dart **Register Bytecode VM & Embedded Interpreter** (with Tier-1 loop promotion & fast `Uint8List` JSON), and powers a **multi-core Full-Stack Web, REST API & Extensible Framework Platform (`Quds Web` / `qweb`)** — with full Dart/Flutter interop, zero `build_runner` boilerplate, a clean modular graphics & physics stack (`quds:viz`, `quds:physics`, `quds:engine3d`, and optional `quds:game` with real 2D/3D image textures), a single-file graphical **Desktop Installer (v1.3.0)** shipping **optional prebuilt Quds Studio** & **Quds Web Control (v4.0.0)** embedded, an interactive **Quds Studio (v7.2)** multi-language IDE (**72 games including 14 True 3D, 347 presets, 112 workspaces including 9 live Quds Web sites, console-style Gamepad, Pixel Art Studio & live value scrubber**), and an integrated CLI, LSP server (for `.quds` & `.qhtml`), and debugger.
+> **Status: Public Alpha (`0.1.0-alpha.12`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart, runs inside a pure-Dart **Register Bytecode VM & Embedded Interpreter** (**19.2× faster than Python 3.12, 10.2× faster than JS V8 Ignition, 5.7× faster than PHP 8.3, and 1.65× faster total than Node.js v22 V8 JIT with zero JIT**), and powers a **multi-core Full-Stack Web, REST API & Extensible Framework Platform (`Quds Web` / `qweb`)** — with full Dart/Flutter interop, zero `build_runner` boilerplate, a clean modular graphics & physics stack (`quds:viz`, `quds:physics`, `quds:engine3d`, and optional `quds:game` with real 2D/3D image textures), a single-file graphical **Desktop Installer (v1.3.0)** shipping **optional prebuilt Quds Studio** & **Quds Web Control (v4.0.0)** embedded, an interactive **Quds Studio (v7.2)** multi-language IDE (**72 games including 14 True 3D, 347 presets, 112 workspaces including 9 live Quds Web sites, console-style Gamepad, Pixel Art Studio & live value scrubber**), and an integrated CLI, LSP server (for `.quds` & `.qhtml`), and debugger.
 
 Quds keeps Dart's type safety, null safety, AOT/JIT/Web/Flutter ecosystem, and zero runtime overhead — while removing braces, semicolons, closing-parenthesis pyramids, and repetitive model boilerplate. The formal language design is version 1.2 in [the specification](docs/QUDS_LANGUAGE_SPECIFICATION.md).
 
@@ -349,23 +349,9 @@ Measured sequentially on the same Linux x64 machine using adaptive batching (`>=
 > - **Pure bytecode interpreters (zero JIT):** **Quds Register VM (`78.5 ms`)** is **19.17× faster (geomean)** than Python 3.12, **10.22× faster** than JavaScript V8 Ignition (`node --jitless`), and **5.74× faster** than PHP 8.3 Zend Engine — despite CPython, V8 Ignition, and Zend Engine being written in C/C++ while Quds Register VM is **100% pure Dart** (embeddable on iOS, Android, Desktop, and Web).
 > - **Even against full Node.js v22 V8 native x86-64 JIT (`129.8 ms`):** Quds Register VM wins **5/8 head-to-head**, runs **1.14× faster (geometric mean)** and **1.65× faster in total time (`78.5 ms` vs `129.8 ms`)** with zero runtime JIT compiler and full sandbox policy enforcement (`maxSteps`, `maxCallDepth`, `timeout`).
 
-### Extended Interpreter Suite: Quds Register VM vs Python 3.12 (14 Benchmarks · Verified Identical Checksums)
+### Extended Quds SDK Intrinsics Suite: Quds VM + SDK vs Python 3.12 (8 Real-World SDK Benchmarks · Verified Identical Checksums)
 
-Measured sequentially on the same machine (`1 warmup + 5 timed runs`, reporting median in `ms`, comparing the embedded Quds Register VM engine shipped inside Flutter/Dart release apps against CPython 3.12.16). **All 14/14 checksums match 100% identically across Quds and Python.**
-
-#### Part A — Raw User-Code CPU Algorithms (No SDK Intrinsics)
-
-| Benchmark | Python 3.12 | Quds Register VM | Quds vs Python |
-| :--- | ---: | ---: | ---: |
-| Mandelbrot Fractal (`240×240×100`) | 259.36 ms | **145.58 ms** | **1.78× faster** |
-| Recursive `fib(30)` (`2.69M` calls) | 183.74 ms | **123.13 ms** | **1.49× faster** |
-| Sieve of Eratosthenes (`200k × 5`) | 183.66 ms | **21.01 ms** | **8.74× faster** |
-| N-Body Gravity (`100 bodies × 80 steps`) | 217.92 ms | **100.00 ms** | **2.18× faster** |
-| Manual Dense MatMul (`72×72`) | 52.96 ms | **3.83 ms** | **13.83× faster** |
-| Combined 4-in-1 CPU Stress Suite | 200.47 ms | **136.07 ms** | **1.47× faster** |
-| **Part A Geometric Mean (6 tests)** | **1,098.1 ms total** | **529.6 ms total** | **3.18× faster** |
-
-#### Part B — Real-World Quds SDK Workloads (`quds:math`, `quds:json`, `quds:collection`, `quds:text`)
+Measured sequentially on the same machine (`1 warmup + 5 timed runs`, reporting median in `ms`, comparing Quds's 80 pure-Dart zero-copy SDK intrinsics against CPython 3.12.16). **All 8/8 checksums match 100% identically across Quds and Python:**
 
 | Benchmark (Quds SDK) | Python 3.12 | Quds VM + SDK | Quds vs Python |
 | :--- | ---: | ---: | ---: |
@@ -377,8 +363,7 @@ Measured sequentially on the same machine (`1 warmup + 5 timed runs`, reporting 
 | `quds:json` — 1,500-record encode/parse/merge/equals | 27.64 ms (C) | **20.00 ms** | **1.38× faster** |
 | `quds:collection` — 100k `frequencies`/chunk/window/flatten | 24.40 ms (C) | **16.18 ms** | **1.51× faster** |
 | `quds:text` — Levenshtein `editDistance` (`500×500 × 5`) + CSV | 380.31 ms | **20.00 ms** | **19.02× faster** |
-| **Part B Geometric Mean (8 SDK tests)** | **876.0 ms total** | **138.1 ms total** | **4.50× faster** |
-| **All 14 Benchmarks Combined (Geomean)** | **1,974.1 ms** | **667.8 ms** | **3.88× faster (14/14 wins)** |
+| **SDK Suite Geometric Mean (8 tests)** | **876.0 ms total** | **138.1 ms total** | **4.50× faster (8/8 wins)** |
 
 ### Embedding Quds in 12 Lines of Dart
 

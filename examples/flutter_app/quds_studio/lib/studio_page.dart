@@ -332,9 +332,13 @@ class _QudsStudioPageState extends State<QudsStudioPage>
     };
     final sel = _codeController.selection;
     final offset = sel.isValid ? sel.baseOffset : text.length;
-    final completions = isQudsFile
-        ? _engine.completeAt(text, offset, file: fileName)
-        : const <QudsCompletionItem>[];
+    final completions = completeMultiLanguageDocument(
+      text,
+      offset,
+      lang.documentLanguage,
+      filePath: fileName,
+      qudsEngine: isQudsFile ? _engine : null,
+    );
     final sig = isQudsFile
         ? _engine.signatureHelpAt(text, offset, file: fileName)
         : null;
@@ -345,12 +349,12 @@ class _QudsStudioPageState extends State<QudsStudioPage>
     if (mounted) {
       setState(() {
         _analysis = analysis;
-        _completions = completions.take(10).toList();
+        _completions = completions.take(12).toList();
         _signatureHelp = sig;
       });
     } else {
       _analysis = analysis;
-      _completions = completions.take(10).toList();
+      _completions = completions.take(12).toList();
       _signatureHelp = sig;
     }
   }
@@ -1747,15 +1751,26 @@ MANDEL_ITER = 64
     final pos = _codeController.selection.isValid
         ? _codeController.selection.baseOffset.clamp(0, text.length)
         : text.length;
-    final before = text.substring(0, pos);
-    final wordMatch = RegExp(r'([A-Za-z0-9_]*)$').firstMatch(before);
-    final replaceStart = pos - (wordMatch?.group(1)?.length ?? 0);
+    final int replaceStart;
+    if (item.replaceLength != null) {
+      replaceStart = (pos - item.replaceLength!).clamp(0, pos);
+    } else {
+      final before = text.substring(0, pos);
+      final lineStart = before.lastIndexOf('\n') + 1;
+      final currentLine = before.substring(lineStart);
+      final wordMatch =
+          RegExp(r'([A-Za-z0-9_@:./-]*)$').firstMatch(currentLine);
+      replaceStart =
+          wordMatch != null ? (pos - wordMatch.group(1)!.length) : pos;
+    }
     final updated = text.replaceRange(replaceStart, pos, item.insertText);
+    final caretDelta = (item.cursorOffset ?? item.insertText.length)
+        .clamp(0, item.insertText.length);
     _codeController.value = TextEditingValue(
       text: updated,
-      selection: TextSelection.collapsed(
-          offset: replaceStart + item.insertText.length),
+      selection: TextSelection.collapsed(offset: replaceStart + caretDelta),
     );
+    _editorFocus.requestFocus();
   }
 
   void _applyQuickFix(QudsQuickFix fix) {

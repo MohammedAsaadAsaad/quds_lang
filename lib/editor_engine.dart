@@ -30,4 +30,9 @@ export 'src/editor_engine/models.dart'
         QudsSignatureHelp,
         QudsTextEdit,
         QudsTokenCategory;
+export 'src/editor_engine/multi_language_completer.dart'
+    show
+        QudsDocumentLanguage,
+        completeMultiLanguageDocument,
+        qudsCompletionKindFromCode;
 export 'src/editor_engine/sdk_catalog.dart' show QudsSdkCatalog, QudsSdkSymbol;

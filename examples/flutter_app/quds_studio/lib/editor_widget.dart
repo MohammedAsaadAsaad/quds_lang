@@ -27,9 +27,14 @@ enum StudioEditorLanguage {
   quds,
   json,
   qhtml,
+  html,
   css,
+  javascript,
   yaml,
+  sql,
+  dart,
   env,
+  markdown,
   csv,
   plain;
 
@@ -45,16 +50,31 @@ enum StudioEditorLanguage {
     }
     if (base.endsWith('.quds')) return StudioEditorLanguage.quds;
     if (base.endsWith('.json')) return StudioEditorLanguage.json;
-    if (base.endsWith('.qhtml') ||
-        base.endsWith('.html') ||
+    if (base.endsWith('.qhtml')) return StudioEditorLanguage.qhtml;
+    if (base.endsWith('.html') ||
         base.endsWith('.htm') ||
         base.endsWith('.svg') ||
         base.endsWith('.xml')) {
-      return StudioEditorLanguage.qhtml;
+      return StudioEditorLanguage.html;
     }
-    if (base.endsWith('.css')) return StudioEditorLanguage.css;
+    if (base.endsWith('.css') || base.endsWith('.scss')) {
+      return StudioEditorLanguage.css;
+    }
+    if (base.endsWith('.js') ||
+        base.endsWith('.mjs') ||
+        base.endsWith('.cjs') ||
+        base.endsWith('.ts') ||
+        base.endsWith('.jsx') ||
+        base.endsWith('.tsx')) {
+      return StudioEditorLanguage.javascript;
+    }
     if (base.endsWith('.yaml') || base.endsWith('.yml')) {
       return StudioEditorLanguage.yaml;
+    }
+    if (base.endsWith('.sql')) return StudioEditorLanguage.sql;
+    if (base.endsWith('.dart')) return StudioEditorLanguage.dart;
+    if (base.endsWith('.md') || base.endsWith('.markdown')) {
+      return StudioEditorLanguage.markdown;
     }
     if (base.endsWith('.csv') || base.endsWith('.tsv')) {
       return StudioEditorLanguage.csv;
@@ -62,13 +82,36 @@ enum StudioEditorLanguage {
     return StudioEditorLanguage.plain;
   }
 
+  /// Maps to [QudsDocumentLanguage] for shared multi-language autocomplete.
+  QudsDocumentLanguage get documentLanguage => switch (this) {
+        StudioEditorLanguage.quds => QudsDocumentLanguage.quds,
+        StudioEditorLanguage.qhtml => QudsDocumentLanguage.qhtml,
+        StudioEditorLanguage.html => QudsDocumentLanguage.html,
+        StudioEditorLanguage.css => QudsDocumentLanguage.css,
+        StudioEditorLanguage.javascript => QudsDocumentLanguage.javascript,
+        StudioEditorLanguage.json => QudsDocumentLanguage.json,
+        StudioEditorLanguage.yaml => QudsDocumentLanguage.yaml,
+        StudioEditorLanguage.sql => QudsDocumentLanguage.sql,
+        StudioEditorLanguage.dart => QudsDocumentLanguage.dart,
+        StudioEditorLanguage.env => QudsDocumentLanguage.env,
+        StudioEditorLanguage.markdown => QudsDocumentLanguage.markdown,
+        StudioEditorLanguage.csv ||
+        StudioEditorLanguage.plain =>
+          QudsDocumentLanguage.text,
+      };
+
   String get badgeLabel => switch (this) {
         StudioEditorLanguage.quds => 'QUDS',
         StudioEditorLanguage.json => 'JSON',
         StudioEditorLanguage.qhtml => 'QHTML',
+        StudioEditorLanguage.html => 'HTML',
         StudioEditorLanguage.css => 'CSS',
+        StudioEditorLanguage.javascript => 'JS/TS',
         StudioEditorLanguage.yaml => 'YAML',
+        StudioEditorLanguage.sql => 'SQL',
+        StudioEditorLanguage.dart => 'DART',
         StudioEditorLanguage.env => '.ENV',
+        StudioEditorLanguage.markdown => 'MD',
         StudioEditorLanguage.csv => 'CSV',
         StudioEditorLanguage.plain => 'TEXT',
       };
@@ -76,10 +119,15 @@ enum StudioEditorLanguage {
   Color get badgeColor => switch (this) {
         StudioEditorLanguage.quds => const Color(0xFF38BDF8),
         StudioEditorLanguage.json => const Color(0xFFF59E0B),
-        StudioEditorLanguage.qhtml => const Color(0xFFF97316),
+        StudioEditorLanguage.qhtml => const Color(0xFF38BDF8),
+        StudioEditorLanguage.html => const Color(0xFFF97316),
         StudioEditorLanguage.css => const Color(0xFFA855F7),
+        StudioEditorLanguage.javascript => const Color(0xFFFACC15),
         StudioEditorLanguage.yaml => const Color(0xFF10B981),
+        StudioEditorLanguage.sql => const Color(0xFF2DD4BF),
+        StudioEditorLanguage.dart => const Color(0xFF0EA5E9),
         StudioEditorLanguage.env => const Color(0xFFEC4899),
+        StudioEditorLanguage.markdown => const Color(0xFF94A3B8),
         StudioEditorLanguage.csv => const Color(0xFF14B8A6),
         StudioEditorLanguage.plain => const Color(0xFF94A3B8),
       };
@@ -87,10 +135,15 @@ enum StudioEditorLanguage {
   IconData get icon => switch (this) {
         StudioEditorLanguage.quds => Icons.code_rounded,
         StudioEditorLanguage.json => Icons.data_object_rounded,
-        StudioEditorLanguage.qhtml => Icons.html_rounded,
+        StudioEditorLanguage.qhtml => Icons.web_rounded,
+        StudioEditorLanguage.html => Icons.html_rounded,
         StudioEditorLanguage.css => Icons.style_rounded,
+        StudioEditorLanguage.javascript => Icons.javascript_rounded,
         StudioEditorLanguage.yaml => Icons.tune_rounded,
+        StudioEditorLanguage.sql => Icons.storage_rounded,
+        StudioEditorLanguage.dart => Icons.flutter_dash_rounded,
         StudioEditorLanguage.env => Icons.vpn_key_outlined,
+        StudioEditorLanguage.markdown => Icons.article_outlined,
         StudioEditorLanguage.csv => Icons.table_chart_outlined,
         StudioEditorLanguage.plain => Icons.description_outlined,
       };
@@ -100,9 +153,16 @@ enum StudioEditorLanguage {
           isArabic ? 'محرر كود Quds' : 'Quds Code Editor',
         StudioEditorLanguage.json => isArabic ? 'محرر JSON' : 'JSON Editor',
         StudioEditorLanguage.qhtml => isArabic ? 'محرر QHTML' : 'QHTML Editor',
+        StudioEditorLanguage.html => isArabic ? 'محرر HTML' : 'HTML Editor',
         StudioEditorLanguage.css => isArabic ? 'محرر CSS' : 'CSS Editor',
+        StudioEditorLanguage.javascript =>
+          isArabic ? 'محرر JavaScript' : 'JS/TS Editor',
         StudioEditorLanguage.yaml => isArabic ? 'محرر YAML' : 'YAML Editor',
+        StudioEditorLanguage.sql => isArabic ? 'محرر SQL' : 'SQL Editor',
+        StudioEditorLanguage.dart => isArabic ? 'محرر Dart' : 'Dart Editor',
         StudioEditorLanguage.env => isArabic ? 'إعدادات .ENV' : '.ENV Config',
+        StudioEditorLanguage.markdown =>
+          isArabic ? 'محرر Markdown' : 'Markdown Editor',
         StudioEditorLanguage.csv => isArabic ? 'بيانات CSV' : 'CSV Editor',
         StudioEditorLanguage.plain => isArabic ? 'محرر نص' : 'Text Editor',
       };
@@ -228,14 +288,220 @@ class QudsSyntaxTextController extends TextEditingController {
       StudioEditorLanguage.quds =>
         _buildQudsSpans(source, baseStyle, inError, flagLexErrors: true),
       StudioEditorLanguage.json => _buildJsonSpans(source, baseStyle, inError),
-      StudioEditorLanguage.qhtml =>
+      StudioEditorLanguage.qhtml ||
+      StudioEditorLanguage.html =>
         _buildQhtmlSpans(source, baseStyle, inError),
       StudioEditorLanguage.css => _buildCssSpans(source, baseStyle, inError),
+      StudioEditorLanguage.javascript => _buildKeywordLangSpans(
+          source,
+          baseStyle,
+          inError,
+          keywords: const {
+            'const',
+            'let',
+            'var',
+            'function',
+            'async',
+            'await',
+            'return',
+            'if',
+            'else',
+            'for',
+            'while',
+            'class',
+            'new',
+            'import',
+            'export',
+            'from',
+            'default',
+            'try',
+            'catch',
+            'finally',
+            'throw',
+            'true',
+            'false',
+            'null',
+            'undefined',
+            'interface',
+            'type',
+          },
+          lineComment: '//',
+        ),
+      StudioEditorLanguage.sql => _buildKeywordLangSpans(
+          source,
+          baseStyle,
+          inError,
+          keywords: const {
+            'select',
+            'from',
+            'where',
+            'insert',
+            'into',
+            'values',
+            'update',
+            'set',
+            'delete',
+            'create',
+            'table',
+            'alter',
+            'drop',
+            'index',
+            'join',
+            'left',
+            'inner',
+            'on',
+            'group',
+            'order',
+            'by',
+            'limit',
+            'and',
+            'or',
+            'not',
+            'null',
+            'primary',
+            'key',
+            'as',
+          },
+          lineComment: '--',
+          caseInsensitive: true,
+        ),
+      StudioEditorLanguage.dart => _buildKeywordLangSpans(
+          source,
+          baseStyle,
+          inError,
+          keywords: const {
+            'import',
+            'export',
+            'library',
+            'class',
+            'enum',
+            'mixin',
+            'extends',
+            'implements',
+            'final',
+            'const',
+            'var',
+            'late',
+            'void',
+            'async',
+            'await',
+            'return',
+            'if',
+            'else',
+            'for',
+            'while',
+            'switch',
+            'case',
+            'try',
+            'catch',
+            'true',
+            'false',
+            'null',
+            'override',
+            'required',
+          },
+          lineComment: '//',
+        ),
       StudioEditorLanguage.yaml => _buildYamlSpans(source, baseStyle, inError),
       StudioEditorLanguage.env => _buildEnvSpans(source, baseStyle, inError),
+      StudioEditorLanguage.markdown =>
+        _buildMarkdownSpans(source, baseStyle, inError),
       StudioEditorLanguage.csv => _buildCsvSpans(source, baseStyle, inError),
       StudioEditorLanguage.plain => TextSpan(style: baseStyle, text: source),
     };
+  }
+
+  TextSpan _buildKeywordLangSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError, {
+    required Set<String> keywords,
+    required String lineComment,
+    bool caseInsensitive = false,
+  }) {
+    final kwStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.keyword)),
+      fontWeight: FontWeight.w600,
+    );
+    final strStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final numStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.number)),
+    );
+    final commentStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.comment)),
+      fontStyle: FontStyle.italic,
+    );
+    final commentEsc = RegExp.escape(lineComment);
+    final rx = RegExp(
+      '$commentEsc[^\\n]*|/\\*[\\s\\S]*?\\*/|`(?:\\\\.|[^`])*`|"(?:\\\\.|[^"\\n])*"|\'(?:\\\\.|[^\'\\n])*\'|\\b\\d+(?:\\.\\d+)?\\b|\\b[A-Za-z_\$][A-Za-z0-9_\$]*\\b',
+    );
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final m in rx.allMatches(source)) {
+      if (m.start > cursor) {
+        spans.add(TextSpan(
+          text: source.substring(cursor, m.start),
+          style: _withErr(baseStyle, inError(cursor, m.start)),
+        ));
+      }
+      final tok = m.group(0)!;
+      TextStyle style = baseStyle;
+      if (tok.startsWith(lineComment) || tok.startsWith('/*')) {
+        style = commentStyle;
+      } else if (tok.startsWith('"') ||
+          tok.startsWith("'") ||
+          tok.startsWith('`')) {
+        style = strStyle;
+      } else if (RegExp(r'^\d').hasMatch(tok)) {
+        style = numStyle;
+      } else {
+        final key = caseInsensitive ? tok.toLowerCase() : tok;
+        if (keywords.contains(key)) {
+          style = kwStyle;
+        }
+      }
+      spans.add(TextSpan(
+        text: tok,
+        style: _withErr(style, inError(m.start, m.end)),
+      ));
+      cursor = m.end;
+    }
+    if (cursor < source.length) {
+      spans.add(TextSpan(
+        text: source.substring(cursor),
+        style: _withErr(baseStyle, inError(cursor, source.length)),
+      ));
+    }
+    return TextSpan(style: baseStyle, children: spans);
+  }
+
+  TextSpan _buildMarkdownSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final headStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.keyword)),
+      fontWeight: FontWeight.w700,
+    );
+    final codeStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final lines = source.split('\n');
+    final spans = <InlineSpan>[];
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      final trimmed = line.trimLeft();
+      final style = trimmed.startsWith('#')
+          ? headStyle
+          : (trimmed.startsWith('```') ? codeStyle : baseStyle);
+      spans.add(TextSpan(text: line, style: style));
+      if (i + 1 < lines.length)
+        spans.add(TextSpan(text: '\n', style: baseStyle));
+    }
+    return TextSpan(style: _withErr(baseStyle, inError(0, 0)), children: spans);
   }
 
   TextStyle _withErr(TextStyle style, bool hasErr) {
@@ -970,7 +1236,6 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
 
   bool get _isDesktopPopupVisible =>
       _isDesktopLayout &&
-      widget.controller.language == StudioEditorLanguage.quds &&
       !_completionsDismissed &&
       widget.completions.isNotEmpty &&
       widget.focusNode.hasFocus;
@@ -1125,6 +1390,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
         QudsCompletionKind.section => ('SEC', const Color(0xFFFB923C)),
         QudsCompletionKind.snippet => ('SNP', const Color(0xFF60A5FA)),
         QudsCompletionKind.constant => ('CST', const Color(0xFFA78BFA)),
+        QudsCompletionKind.tag => ('TAG', const Color(0xFFF472B6)),
+        QudsCompletionKind.attribute => ('ATR', const Color(0xFF2DD4BF)),
+        QudsCompletionKind.value => ('VAL', const Color(0xFFFBBF24)),
       };
 
   Offset _computeCaretOffset({
@@ -1785,9 +2053,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
           ),
 
           // Context-aware Autocomplete suggestion strip (Mobile compact chips; Desktop uses cursor-anchored dropdown above)
-          if (!isDesktop &&
-              lang == StudioEditorLanguage.quds &&
-              widget.completions.isNotEmpty)
+          if (!isDesktop && widget.completions.isNotEmpty)
             Container(
               height: 40,
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
@@ -1942,6 +2208,13 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
         addKey('=', '=');
         addKey('/', '/');
         addKey('---', '---\n');
+      case StudioEditorLanguage.html:
+        addKey('<>', '<>', cursorBack: 1);
+        addKey('</>', '</>', cursorBack: 1);
+        addKey('class=""', 'class=""', cursorBack: 1);
+        addKey('id=""', 'id=""', cursorBack: 1);
+        addKey('href=""', 'href=""', cursorBack: 1);
+        addKey('q-get=""', 'q-get=""', cursorBack: 1);
       case StudioEditorLanguage.css:
         addKey('{}', '{}', cursorBack: 1);
         addKey(':', ': ');
@@ -1951,6 +2224,27 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
         addKey('#', '#');
         addKey('.', '.');
         addKey('px', 'px');
+      case StudioEditorLanguage.javascript:
+        addKey('const ', 'const ');
+        addKey('() => {}', '() => {}', cursorBack: 1);
+        addKey('await ', 'await ');
+        addKey('()', '()', cursorBack: 1);
+        addKey('{}', '{}', cursorBack: 1);
+        addKey('[]', '[]', cursorBack: 1);
+        addKey('===', ' === ');
+      case StudioEditorLanguage.sql:
+        addKey('SELECT ', 'SELECT ');
+        addKey('FROM ', 'FROM ');
+        addKey('WHERE ', 'WHERE ');
+        addKey('()', '()', cursorBack: 1);
+        addKey(';', ';');
+      case StudioEditorLanguage.dart:
+        addKey('final ', 'final ');
+        addKey('const ', 'const ');
+        addKey('=>', ' => ');
+        addKey('()', '()', cursorBack: 1);
+        addKey('{}', '{}', cursorBack: 1);
+        addKey(';', ';');
       case StudioEditorLanguage.yaml:
       case StudioEditorLanguage.env:
         addKey(':', ': ');
@@ -1965,6 +2259,12 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
               : 'Toggle Comment (Ctrl+/)',
           onPressed: widget.onToggleComment,
         );
+      case StudioEditorLanguage.markdown:
+        addKey('# ', '# ');
+        addKey('## ', '## ');
+        addKey('**', '****', cursorBack: 2);
+        addKey('`', '``', cursorBack: 1);
+        addKey('[]()', '[]()', cursorBack: 3);
       case StudioEditorLanguage.csv:
       case StudioEditorLanguage.plain:
         addKey(',', ',');

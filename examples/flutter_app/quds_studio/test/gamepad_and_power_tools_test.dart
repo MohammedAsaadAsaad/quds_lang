@@ -421,5 +421,125 @@ void main() {
       await tester.pump();
       expect(find.byKey(const Key('desktop_completion_popup')), findsNothing);
     });
+
+    testWidgets(
+        'Quds Studio editor supports multi-format autocomplete (HTML/QHTML, CSS, JS, YAML, SQL, ENV) with cursor-anchored desktop dropdown',
+        (tester) async {
+      // 1. Multi-language engine parity across formats
+      final htmlComps = completeMultiLanguageDocument(
+        '<di',
+        3,
+        QudsDocumentLanguage.html,
+        filePath: 'public/index.html',
+      );
+      final divItem = htmlComps.firstWhere((c) => c.label == '<div>');
+      expect(divItem.insertText, equals('<div></div>'));
+      expect(divItem.replaceLength, equals(3));
+      expect(divItem.cursorOffset, equals(5));
+
+      final qhtmlComps = completeMultiLanguageDocument(
+        '<div q-',
+        7,
+        QudsDocumentLanguage.qhtml,
+        filePath: 'app/index.qhtml',
+      );
+      expect(qhtmlComps.any((c) => c.label == 'q-get'), isTrue);
+
+      final cssComps = completeMultiLanguageDocument(
+        '.box { display: fl',
+        18,
+        QudsDocumentLanguage.css,
+        filePath: 'public/app.css',
+      );
+      expect(cssComps.any((c) => c.label == 'flex'), isTrue);
+
+      final jsComps = completeMultiLanguageDocument(
+        'document.qu',
+        11,
+        QudsDocumentLanguage.javascript,
+        filePath: 'public/app.js',
+      );
+      expect(jsComps.any((c) => c.label.contains('querySelector')), isTrue);
+
+      final sqlComps = completeMultiLanguageDocument(
+        'SEL',
+        3,
+        QudsDocumentLanguage.sql,
+        filePath: 'db/schema.sql',
+      );
+      expect(sqlComps.any((c) => c.label.startsWith('SELECT')), isTrue);
+
+      final yamlComps = completeMultiLanguageDocument(
+        'sta',
+        3,
+        QudsDocumentLanguage.yaml,
+        filePath: 'quds_web.yaml',
+      );
+      expect(yamlComps.any((c) => c.label.contains('startup')), isTrue);
+
+      // 2. QudsCodeEditorView shows desktop floating dropdown for non-.quds files too (HTML/QHTML)
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final engine = QudsEditorEngine();
+      final ctrl = QudsSyntaxTextController(
+        engine: engine,
+        palette: QudsEditorThemePalette.dark(),
+        language: StudioEditorLanguage.qhtml,
+        text: '<di',
+      );
+      ctrl.selection = const TextSelection.collapsed(offset: 3);
+      final focus = FocusNode();
+      addTearDown(() {
+        ctrl.dispose();
+        focus.dispose();
+      });
+
+      QudsCompletionItem? picked;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: QudsCodeEditorView(
+              controller: ctrl,
+              focusNode: focus,
+              palette: QudsEditorThemePalette.dark(),
+              analysis: const QudsEditorAnalysis(
+                highlights: [],
+                diagnostics: [],
+                symbols: [],
+                foldRanges: [],
+                validSyntax: true,
+              ),
+              breakpoints: const {},
+              pausedLine: null,
+              completions: htmlComps,
+              signatureHelp: null,
+              onToggleBreakpoint: (_) {},
+              onApplyCompletion: (item) => picked = item,
+              onApplyQuickFix: (_) {},
+              onSmartEnter: () {},
+              onSmartTab: (_) {},
+              onFormat: () {},
+              onToggleComment: () {},
+              isArabic: true,
+            ),
+          ),
+        ),
+      );
+
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('desktop_completion_popup')), findsOneWidget);
+      expect(find.byKey(const Key('completion_<div>')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('completion_<div>')));
+      await tester.pump();
+      expect(picked?.label, equals('<div>'));
+      expect(picked?.cursorOffset, equals(5));
+    });
   });
 }

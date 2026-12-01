@@ -225,9 +225,13 @@ enum QudsCompletionKind {
   snippet,
   constant,
   property,
+  tag,
+  attribute,
+  value,
 }
 
-/// One autocomplete suggestion returned by [QudsEditorEngine.completeAt].
+/// One autocomplete suggestion returned by [QudsEditorEngine.completeAt] or
+/// [completeMultiLanguageDocument].
 class QudsCompletionItem {
   const QudsCompletionItem({
     required this.label,
@@ -237,6 +241,8 @@ class QudsCompletionItem {
     this.documentation,
     this.sortPriority = 50,
     this.isSnippet = false,
+    this.replaceLength,
+    this.cursorOffset,
   });
 
   final String label;
@@ -247,12 +253,34 @@ class QudsCompletionItem {
   final int sortPriority;
   final bool isSnippet;
 
+  /// Exact number of UTF-16 code units before the caret to replace on apply.
+  /// When null, falls back to the trailing identifier token.
+  final int? replaceLength;
+
+  /// Optional caret offset inside [insertText] after applying the completion
+  /// (for example placing the cursor between `<div>` and `</div>`).
+  final int? cursorOffset;
+
+  QudsCompletionItem withReplaceLength(int length) => QudsCompletionItem(
+        label: label,
+        insertText: insertText,
+        kind: kind,
+        detail: detail,
+        documentation: documentation,
+        sortPriority: sortPriority,
+        isSnippet: isSnippet,
+        replaceLength: length,
+        cursorOffset: cursorOffset,
+      );
+
   Map<String, Object?> toJson() => {
         'label': label,
         'insertText': insertText,
         'kind': kind.name,
         if (detail != null) 'detail': detail,
         if (documentation != null) 'documentation': documentation,
+        if (replaceLength != null) 'replaceLength': replaceLength,
+        if (cursorOffset != null) 'cursorOffset': cursorOffset,
       };
 }
 

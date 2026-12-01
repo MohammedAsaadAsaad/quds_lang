@@ -880,6 +880,21 @@ class QudsEdgeGateway {
     rt.requestsHandled++;
 
     final query = req.uri.hasQuery ? '?${req.uri.query}' : '';
+
+    // Bidirectional WebSocket upgrade proxy.
+    if (WebSocketTransformer.isUpgradeRequest(req)) {
+      await _proxyWebSocket(
+        req: req,
+        site: site,
+        worker: worker,
+        effectivePath: effectivePath,
+        query: query,
+        clientIp: clientIp,
+        isHttps: isHttps,
+      );
+      return;
+    }
+
     final upstreamUri =
         Uri.parse('http://${worker.host}:${worker.port}$effectivePath$query');
 
@@ -939,6 +954,68 @@ class QudsEdgeGateway {
         !rt.recyclingInProgress) {
       unawaited(recycleSite(site.name));
     }
+  }
+
+  Future<void> _proxyWebSocket({
+    required HttpRequest req,
+    required QudsSiteDefinition site,
+    required QudsSiteWorkerHandle worker,
+    required String effectivePath,
+    required String query,
+    required String clientIp,
+    required bool isHttps,
+  }) async {
+    final upstreamUrl =
+        'ws://${worker.host}:${worker.port}$effectivePath$query';
+    final wsHeaders = <String, dynamic>{
+      'x-forwarded-for': clientIp,
+      'x-forwarded-proto': isHttps ? 'https' : 'http',
+      'x-quds-site': site.name,
+    };
+    final origHost = req.headers.value(HttpHeaders.hostHeader);
+    if (origHost != null && origHost.isNotEmpty) {
+      wsHeaders['x-forwarded-host'] = origHost;
+    }
+    final cookie = req.headers.value(HttpHeaders.cookieHeader);
+    if (cookie != null && cookie.isNotEmpty) {
+      wsHeaders['cookie'] = cookie;
+    }
+    final auth = req.headers.value(HttpHeaders.authorizationHeader);
+    if (auth != null && auth.isNotEmpty) {
+      wsHeaders['authorization'] = auth;
+    }
+
+    final upstreamWs = await WebSocket.connect(upstreamUrl, headers: wsHeaders);
+    final clientWs = await WebSocketTransformer.upgrade(req);
+
+    final c2u = clientWs.listen(
+      (data) {
+        if (upstreamWs.readyState == WebSocket.open) {
+          upstreamWs.add(data);
+        }
+      },
+      onDone: () => unawaited(upstreamWs.close()),
+      onError: (_) => unawaited(upstreamWs.close()),
+    );
+    final u2c = upstreamWs.listen(
+      (data) {
+        if (clientWs.readyState == WebSocket.open) {
+          clientWs.add(data);
+        }
+      },
+      onDone: () => unawaited(clientWs.close()),
+      onError: (_) => unawaited(clientWs.close()),
+    );
+
+    await Future.any([clientWs.done, upstreamWs.done]);
+    await c2u.cancel();
+    await u2c.cancel();
+    try {
+      await clientWs.close();
+    } catch (_) {}
+    try {
+      await upstreamWs.close();
+    } catch (_) {}
   }
 
   void _applySiteHeaders(HttpHeaders headers, QudsSiteDefinition site) {

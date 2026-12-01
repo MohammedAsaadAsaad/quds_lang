@@ -13,10 +13,12 @@ import 'dart:typed_data';
 import '../interpreter/host_bridge.dart';
 import 'ffi_loader.dart';
 import 'framework_manifest.dart';
+import 'multipart_parser.dart';
 import 'startup_runner.dart';
 import 'web_config.dart';
 import 'web_engine.dart';
 import 'web_plugin.dart';
+import 'web_router.dart';
 import 'web_types.dart';
 
 /// Filesystem-backed [QudsWebFileSource] with fast mtime+size+content version
@@ -1015,7 +1017,7 @@ class QudsHttpServer {
     }
 
     // 2. Stop accepting new connections and close active real-time streams.
-    await engine.eventBus.closeAll();
+    await engine.shutdown();
     final srv = _server;
     _server = null;
     if (srv != null) {
@@ -1318,6 +1320,13 @@ class QudsHttpServer {
         return;
       }
 
+      // Streaming file download / HTTP Range (206 Partial Content) support.
+      final fsSpec = webRes.fileStreamSpec;
+      if (fsSpec != null) {
+        await _serveFileStream(ioReq, webRes, fsSpec, requestId);
+        return;
+      }
+
       // Chunked Streaming SSR (`res.writeChunk(...)` / `res.flush()`).
       if (webRes.isStreaming &&
           webRes.statusCode != 304 &&
@@ -1560,6 +1569,16 @@ class QudsHttpServer {
     }
 
     final ws = await WebSocketTransformer.upgrade(ioReq);
+    final hubConn = engine.hub.connect(
+      (frame) {
+        if (ws.readyState == WebSocket.open) {
+          ws.add(frame);
+        }
+      },
+      userId: ioReq.headers.value('x-quds-user-id'),
+    );
+    engine.hub.join(hubConn.connectionId, spec.channel);
+
     late final StreamSubscription<QudsWebRealtimeEvent> busSub;
     busSub = engine.eventBus.subscribe(spec.channel).listen(
       (ev) {
@@ -1582,11 +1601,90 @@ class QudsHttpServer {
         engine.eventBus.publish(spec.channel, 'ws_message', incoming);
       }
     } finally {
+      engine.hub.disconnect(hubConn.connectionId);
       await busSub.cancel();
       try {
         await ws.close();
       } catch (_) {}
     }
+  }
+
+  Future<void> _serveFileStream(
+    HttpRequest ioReq,
+    QudsWebResponse webRes,
+    QudsFileStreamSpec spec,
+    String requestId,
+  ) async {
+    final res = ioReq.response;
+    res.headers.set('x-request-id', requestId);
+    _applySecurityHeaders(res);
+    for (final entry in webRes.headers.entries) {
+      res.headers.set(entry.key, entry.value);
+    }
+
+    final rawPath = spec.filePath.trim();
+    final File file;
+    if (File(rawPath).isAbsolute) {
+      file = File(rawPath);
+    } else {
+      final norm = rawPath.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
+      if (norm.split('/').contains('..')) {
+        res.statusCode = HttpStatus.forbidden;
+        res.write('Forbidden path.');
+        await res.close();
+        return;
+      }
+      file = File('$rootDir${Platform.pathSeparator}${norm.replaceAll('/', Platform.pathSeparator)}');
+    }
+
+    if (!file.existsSync()) {
+      res.statusCode = HttpStatus.notFound;
+      res.write('File not found.');
+      await res.close();
+      return;
+    }
+
+    final totalLength = file.lengthSync();
+    final mime = spec.contentType ?? QudsWebRouter.mimeTypeFor(file.path);
+    res.headers.set(HttpHeaders.contentTypeHeader, mime);
+    res.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+    if (!spec.inline) {
+      final name = (spec.downloadFilename ??
+              file.path.split(Platform.pathSeparator).last)
+          .replaceAll('"', '_');
+      res.headers.set('content-disposition', 'attachment; filename="$name"');
+    }
+
+    final rangeHeader = ioReq.headers.value(HttpHeaders.rangeHeader);
+    QudsByteRange? range;
+    if (rangeHeader != null && rangeHeader.trim().isNotEmpty) {
+      try {
+        range = QudsByteRange.parse(rangeHeader, totalLength);
+      } on RangeError {
+        res.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+        res.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$totalLength');
+        await res.close();
+        return;
+      }
+    }
+
+    if (range != null) {
+      res.statusCode = HttpStatus.partialContent;
+      res.headers.set(HttpHeaders.contentRangeHeader, range.contentRangeHeader);
+      res.headers.contentLength = range.length;
+      if (ioReq.method.toUpperCase() != 'HEAD') {
+        await res.addStream(file.openRead(range.start, range.end + 1));
+        _bytesSent += range.length;
+      }
+    } else {
+      res.statusCode = webRes.statusCode;
+      res.headers.contentLength = totalLength;
+      if (ioReq.method.toUpperCase() != 'HEAD') {
+        await res.addStream(file.openRead());
+        _bytesSent += totalLength;
+      }
+    }
+    await res.close();
   }
 
   static Future<Uint8List> _readAllBytes(

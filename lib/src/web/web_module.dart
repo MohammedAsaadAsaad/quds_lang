@@ -14,8 +14,17 @@ import '../interpreter/exceptions.dart';
 import '../interpreter/host_bridge.dart';
 import '../interpreter/outputs.dart';
 import '../interpreter/values.dart';
+import 'background_jobs.dart';
 import 'env_loader.dart';
+import 'multipart_parser.dart';
+import 'realtime_hub.dart';
+import 'request_telemetry.dart';
+import 'service_container.dart';
+import 'shared_store.dart';
+import 'web_auth.dart';
+import 'web_i18n.dart';
 import 'web_types.dart';
+import 'web_validation.dart';
 
 /// Internal signal thrown by `res.abort(...)`, `res.redirect(...)`, or
 /// `req.require(...)` to halt route execution immediately with a prepared response.
@@ -37,12 +46,26 @@ class QudsExplicitRouteDef {
     required String method,
     required this.pattern,
     required this.handler,
+    this.summary,
+    this.description,
+    this.tags = const [],
+    this.authRequired = false,
+    this.roles = const [],
+    this.requestSchema,
+    this.responseSchema,
   })  : method = method.toUpperCase(),
         _compiled = _compilePattern(pattern);
 
   final String method;
   final String pattern;
   final Object handler; // QudsCallable or function name
+  final String? summary;
+  final String? description;
+  final List<String> tags;
+  final bool authRequired;
+  final List<String> roles;
+  final Map<String, Object?>? requestSchema;
+  final Map<String, Object?>? responseSchema;
   final _CompiledRoutePattern _compiled;
 
   Map<String, String>? matchPath(String requestPath) =>
@@ -136,6 +159,14 @@ QudsHostModule buildQudsWebModule({
   Map<String, Object?> templateData = const {},
   bool enforceEnvCapability = false,
   QudsWebEventBus? eventBus,
+  QudsAuthPolicyRegistry? authPolicies,
+  QudsServiceScope? serviceScope,
+  QudsJobScheduler? jobScheduler,
+  QudsRealtimeHub? realtimeHub,
+  QudsSharedStore? sharedStore,
+  QudsWebI18n? i18n,
+  String? activeLocale,
+  QudsRequestTrace? requestTrace,
 }) {
   final envCap = enforceEnvCapability ? 'sys.env' : null;
 
@@ -387,12 +418,33 @@ QudsHostModule buildQudsWebModule({
         );
       }
       final rawHandler = p[1]!;
+      final tags = <String>[
+        if (n['tags'] is List)
+          for (final t in n['tags'] as List) '$t',
+      ];
+      final roles = <String>[
+        if (n['roles'] is List)
+          for (final r in n['roles'] as List) '$r',
+      ];
+      final reqSchema = n['schema'] is Map
+          ? (n['schema'] as Map).map((k, v) => MapEntry('$k', v))
+          : null;
+      final respSchema = n['responseSchema'] is Map
+          ? (n['responseSchema'] as Map).map((k, v) => MapEntry('$k', v))
+          : null;
       routeRegistry.routes.add(QudsExplicitRouteDef(
         method: method,
         pattern: fullPattern,
         handler: rawHandler is QudsCallable
             ? adaptRouteHandler(rawHandler)
             : rawHandler,
+        summary: n['summary']?.toString(),
+        description: n['description']?.toString(),
+        tags: tags,
+        authRequired: n['auth'] == true || roles.isNotEmpty,
+        roles: roles,
+        requestSchema: reqSchema,
+        responseSchema: respSchema,
       ));
       return routerNs;
     }
@@ -538,6 +590,74 @@ QudsHostModule buildQudsWebModule({
         return env.getBool(k, def);
       },
       requiredCapability: envCap,
+    ),
+    'file': QudsNativeFunction('req.file', (p, n, c) {
+      final k = p.isNotEmpty ? '${p[0]}' : '';
+      final f = request.file(k);
+      return f == null ? null : _uploadedFileToMap(f);
+    }),
+    'files': QudsNativeFunction('req.files', (p, n, c) {
+      final list = p.isNotEmpty && p[0] != null
+          ? request.filesForField('${p[0]}')
+          : request.uploadedFiles;
+      return [for (final f in list) _uploadedFileToMap(f)];
+    }),
+    'validate': QudsNativeFunction('req.validate', (p, n, c) {
+      final rawSchema = p.isNotEmpty && p[0] is Map
+          ? (p[0] as Map).map((k, v) => MapEntry('$k', v))
+          : <String, Object?>{};
+      final source = p.length > 1 && p[1] is Map
+          ? (p[1] as Map).map((k, v) => MapEntry('$k', v))
+          : _collectRequestInputMap(request);
+      final result = QudsSchemaValidator.validate(source, rawSchema);
+      if (!result.isValid) {
+        final pd = result.toProblemDetails(instance: request.path).toJson();
+        response.statusCode = 422;
+        response.setBodyText(
+          jsonEncode(pd),
+          contentType: 'application/problem+json; charset=utf-8',
+        );
+        response.aborted = true;
+        throw QudsWebAbortSignal(
+          statusCode: 422,
+          message: 'Validation failed.',
+          jsonPayload: pd,
+        );
+      }
+      return result.data;
+    }),
+    'bearerToken': QudsNativeFunction(
+      'req.bearerToken',
+      (p, n, c) => QudsJwt.extractBearerToken(request.header('authorization')),
+    ),
+    'locale': QudsNativeFunction(
+      'req.locale',
+      (p, n, c) => activeLocale ?? i18n?.resolveLocale(request) ?? 'en',
+    ),
+    'dir': QudsNativeFunction(
+      'req.dir',
+      (p, n, c) => QudsWebI18n.directionFor(
+        activeLocale ?? i18n?.resolveLocale(request) ?? 'en',
+      ),
+    ),
+    'requestId': QudsNativeFunction(
+      'req.requestId',
+      (p, n, c) =>
+          requestTrace?.requestId ?? request.header('x-request-id') ?? '',
+    ),
+    'service': QudsNativeFunction(
+      'req.service',
+      (p, n, c) async {
+        final name = p.isNotEmpty ? '${p[0]}' : '';
+        if (serviceScope == null) {
+          throw QudsRuntimeException(
+            'No service scope is active for resolving "$name".',
+            c.span,
+          );
+        }
+        return serviceScope.resolve(name);
+      },
+      isSync: false,
     ),
   });
 
@@ -694,6 +814,94 @@ QudsHostModule buildQudsWebModule({
       response.realtimeSpec = QudsWebRealtimeSpec(
         kind: QudsWebRealtimeKind.webSocket,
         channel: channel.isEmpty ? 'default' : channel,
+      );
+      response.hasExplicitBody = true;
+      return null;
+    }),
+    'outputCache': QudsNativeFunction('res.outputCache', (p, n, c) {
+      final ttl = (n['ttl'] as num?)?.toInt() ??
+          (p.isNotEmpty && p[0] is num ? (p[0] as num).toInt() : 60);
+      final tags = <String>[
+        if (n['tags'] is List)
+          for (final t in n['tags'] as List) '$t',
+      ];
+      final varyQ = <String>[
+        if (n['varyByQuery'] is List)
+          for (final q in n['varyByQuery'] as List) '$q',
+      ];
+      final varyH = <String>[
+        if (n['varyByHeaders'] is List)
+          for (final h in n['varyByHeaders'] as List) '$h',
+      ];
+      response.outputCachePolicy = QudsOutputCachePolicy(
+        ttlSeconds: ttl.clamp(1, 86400 * 7),
+        tags: tags,
+        varyByQuery: varyQ,
+        varyByHeaders: varyH,
+      );
+      return null;
+    }),
+    'problem': QudsNativeFunction('res.problem', (p, n, c) {
+      final status = (n['status'] as num?)?.toInt() ??
+          (p.isNotEmpty && p[0] is num ? (p[0] as num).toInt() : 400);
+      final title = n['title']?.toString() ??
+          (p.length > 1 ? '${p[1]}' : 'Request Error');
+      final detail =
+          n['detail']?.toString() ?? (p.length > 2 ? p[2]?.toString() : null);
+      final type = n['type']?.toString() ?? 'about:blank';
+      final errMap = <String, List<String>>{};
+      final rawErrs = n['errors'];
+      if (rawErrs is Map) {
+        rawErrs.forEach((k, v) {
+          if (v is List) {
+            errMap['$k'] = [for (final item in v) '$item'];
+          } else {
+            errMap['$k'] = ['$v'];
+          }
+        });
+      }
+      final pd = QudsProblemDetails(
+        status: status,
+        title: title,
+        detail: detail,
+        type: type,
+        instance: request.path,
+        errors: errMap,
+      ).toJson();
+      response.statusCode = status;
+      response.setBodyText(
+        jsonEncode(pd),
+        contentType: 'application/problem+json; charset=utf-8',
+      );
+      response.aborted = true;
+      throw QudsWebAbortSignal(
+        statusCode: status,
+        message: title,
+        jsonPayload: pd,
+      );
+    }),
+    'download': QudsNativeFunction('res.download', (p, n, c) {
+      final filePath = p.isNotEmpty ? '${p[0]}' : '';
+      final filename = n['filename']?.toString() ??
+          (p.length > 1 && p[1] != null ? '${p[1]}' : null);
+      final ct = n['contentType']?.toString();
+      response.fileStreamSpec = QudsFileStreamSpec(
+        filePath: filePath,
+        downloadFilename: filename,
+        contentType: ct,
+        inline: false,
+      );
+      response.hasExplicitBody = true;
+      return null;
+    }),
+    'streamFile': QudsNativeFunction('res.streamFile', (p, n, c) {
+      final filePath = p.isNotEmpty ? '${p[0]}' : '';
+      final ct = n['contentType']?.toString() ??
+          (p.length > 1 && p[1] != null ? '${p[1]}' : null);
+      response.fileStreamSpec = QudsFileStreamSpec(
+        filePath: filePath,
+        contentType: ct,
+        inline: true,
       );
       response.hasExplicitBody = true;
       return null;
@@ -1051,6 +1259,227 @@ QudsHostModule buildQudsWebModule({
     return current;
   });
 
+  // Built-in JWT (HS256) & Named Authorization Policy helpers
+  String resolveJwtSecret(Map<String, Object?> named, [Object? positional]) {
+    final fromArg = named['secret']?.toString() ?? positional?.toString();
+    if (fromArg != null && fromArg.isNotEmpty) return fromArg;
+    return env.get('JWT_SECRET') ?? env.get('APP_SECRET') ?? '';
+  }
+
+  Object? resolveAuthenticatedPrincipal([String? sessionKey]) {
+    final existing = request.locals['user'] ??
+        sessionData.values['__quds_auth_user'] ??
+        (sessionKey != null ? sessionData.values[sessionKey] : null);
+    if (existing != null) return existing;
+    final bearer = QudsJwt.extractBearerToken(request.header('authorization'));
+    final secret = env.get('JWT_SECRET') ?? env.get('APP_SECRET') ?? '';
+    if (bearer != null && secret.isNotEmpty) {
+      final verified = QudsJwt.verify(bearer, secret: secret);
+      if (verified != null) {
+        request.locals['user'] = verified.payload;
+        return verified.payload;
+      }
+    }
+    return null;
+  }
+
+  b.function('signJwt', (p, n, c) {
+    final claims = p.isNotEmpty && p[0] is Map
+        ? (p[0] as Map).map((k, v) => MapEntry('$k', _toJsonSafe(v)))
+        : <String, Object?>{};
+    final secret = resolveJwtSecret(n, p.length > 1 ? p[1] : null);
+    final expSec = (n['expiresIn'] as num?)?.toInt() ??
+        (p.length > 2 && p[2] is num ? (p[2] as num).toInt() : 3600);
+    return QudsJwt.sign(
+      claims,
+      secret: secret,
+      expiresInSeconds: expSec,
+      issuer: n['issuer']?.toString(),
+      audience: n['audience']?.toString(),
+      subject: n['subject']?.toString(),
+    );
+  });
+  b.function('verifyJwt', (p, n, c) {
+    if (p.isEmpty || p[0] == null) return null;
+    final secret = resolveJwtSecret(n, p.length > 1 ? p[1] : null);
+    final verified = QudsJwt.verify(
+      '${p[0]}',
+      secret: secret,
+      expectedIssuer: n['issuer']?.toString(),
+      expectedAudience: n['audience']?.toString(),
+    );
+    return verified?.payload;
+  });
+  b.function(
+    'bearerToken',
+    (p, n, c) => QudsJwt.extractBearerToken(request.header('authorization')),
+  );
+  b.function('requirePolicy', (p, n, c) {
+    final policyName = p.isNotEmpty ? '${p[0]}' : '';
+    final principal = resolveAuthenticatedPrincipal();
+    if (principal == null) {
+      final pd = QudsProblemDetails(
+        status: 401,
+        title: 'Authentication required.',
+        instance: request.path,
+      ).toJson();
+      response.statusCode = 401;
+      response.setBodyText(
+        jsonEncode(pd),
+        contentType: 'application/problem+json; charset=utf-8',
+      );
+      response.aborted = true;
+      throw QudsWebAbortSignal(
+        statusCode: 401,
+        message: 'Authentication required.',
+        jsonPayload: pd,
+      );
+    }
+    final userMap = principal is Map
+        ? principal.map((k, v) => MapEntry('$k', v))
+        : <String, Object?>{'value': principal};
+    final ok = authPolicies != null &&
+        authPolicies.evaluate(policyName, userMap, request);
+    if (!ok) {
+      final pd = QudsProblemDetails(
+        status: 403,
+        title: 'Policy authorization denied.',
+        detail: 'Policy "$policyName" rejected this request.',
+        instance: request.path,
+      ).toJson();
+      response.statusCode = 403;
+      response.setBodyText(
+        jsonEncode(pd),
+        contentType: 'application/problem+json; charset=utf-8',
+      );
+      response.aborted = true;
+      throw QudsWebAbortSignal(
+        statusCode: 403,
+        message: 'Policy "$policyName" denied.',
+        jsonPayload: pd,
+      );
+    }
+    return userMap;
+  });
+
+  // DI service resolution helper
+  b.function(
+    'service',
+    (p, n, c) async {
+      final name = p.isNotEmpty ? '${p[0]}' : '';
+      if (serviceScope == null) {
+        throw QudsRuntimeException(
+          'No service scope is active for resolving "$name".',
+          c.span,
+        );
+      }
+      return serviceScope.resolve(name);
+    },
+    isSync: false,
+  );
+
+  // Background Jobs & Queue helpers
+  b.function('enqueueJob', (p, n, c) {
+    if (jobScheduler == null) {
+      throw QudsRuntimeException('Background job scheduler is unavailable.', c.span);
+    }
+    final name = p.isNotEmpty ? '${p[0]}' : '';
+    final payload = p.length > 1 && p[1] is Map
+        ? (p[1] as Map).map((k, v) => MapEntry('$k', _toJsonSafe(v)))
+        : <String, Object?>{};
+    final maxRetries = (n['maxRetries'] as num?)?.toInt() ?? 2;
+    final delayMs = (n['delayMs'] as num?)?.toInt() ?? 0;
+    final job = jobScheduler.enqueue(
+      name,
+      payload: payload,
+      maxRetries: maxRetries,
+      delay: Duration(milliseconds: delayMs.clamp(0, 600000)),
+    );
+    return job.toJson();
+  });
+  b.function(
+    'jobStats',
+    (p, n, c) => jobScheduler?.stats() ?? const <String, Object?>{},
+  );
+
+  // Realtime Hub (Rooms / User Presence / Broadcast)
+  b.function('hubBroadcast', (p, n, c) {
+    if (realtimeHub == null) return 0;
+    final room = p.isNotEmpty ? '${p[0]}' : 'default';
+    final event = p.length > 1 ? '${p[1]}' : 'message';
+    final data = p.length > 2 ? _toJsonSafe(p[2]) : null;
+    return realtimeHub.broadcast(room, event, data);
+  });
+  b.function('hubSendToUser', (p, n, c) {
+    if (realtimeHub == null || p.length < 2) return 0;
+    final userId = '${p[0]}';
+    final event = '${p[1]}';
+    final data = p.length > 2 ? _toJsonSafe(p[2]) : null;
+    return realtimeHub.sendToUser(userId, event, data);
+  });
+  b.function('hubRooms', (p, n, c) => realtimeHub?.rooms() ?? const <String>[]);
+  b.function('hubMembers', (p, n, c) {
+    final room = p.isNotEmpty ? '${p[0]}' : '';
+    return realtimeHub?.members(room) ?? const <Map<String, Object?>>[];
+  });
+
+  // Shared Cache & Tag Invalidation
+  b.function('cacheGet', (p, n, c) {
+    if (sharedStore == null || p.isEmpty) return null;
+    return sharedStore.get('${p[0]}');
+  });
+  b.function('cacheSet', (p, n, c) {
+    if (sharedStore == null || p.length < 2) return false;
+    final ttlSec = (n['ttl'] as num?)?.toInt() ??
+        (p.length > 2 && p[2] is num ? (p[2] as num).toInt() : null);
+    final tags = <String>[
+      if (n['tags'] is List)
+        for (final t in n['tags'] as List) '$t',
+    ];
+    sharedStore.set(
+      '${p[0]}',
+      _toJsonSafe(p[1]),
+      ttl: ttlSec != null ? Duration(seconds: ttlSec) : null,
+      tags: tags,
+    );
+    return true;
+  });
+  b.function('cacheDelete', (p, n, c) {
+    if (sharedStore == null || p.isEmpty) return false;
+    return sharedStore.delete('${p[0]}');
+  });
+  b.function('cacheInvalidateTag', (p, n, c) {
+    if (sharedStore == null || p.isEmpty) return 0;
+    return sharedStore.invalidateTag('${p[0]}');
+  });
+
+  // Built-in i18n / Localization & Request Tracing
+  b.function('t', (p, n, c) {
+    final key = p.isNotEmpty ? '${p[0]}' : '';
+    final params = p.length > 1 && p[1] is Map
+        ? (p[1] as Map).map((k, v) => MapEntry('$k', v))
+        : <String, Object?>{};
+    final loc = activeLocale ?? i18n?.resolveLocale(request) ?? 'en';
+    final fallback = n['fallback']?.toString();
+    return i18n?.translate(loc, key, params: params, fallback: fallback) ??
+        fallback ??
+        key;
+  });
+  b.function(
+    'locale',
+    (p, n, c) => activeLocale ?? i18n?.resolveLocale(request) ?? 'en',
+  );
+  b.function(
+    'dir',
+    (p, n, c) => QudsWebI18n.directionFor(
+      activeLocale ?? i18n?.resolveLocale(request) ?? 'en',
+    ),
+  );
+  b.function(
+    'requestId',
+    (p, n, c) => requestTrace?.requestId ?? request.header('x-request-id') ?? '',
+  );
+
   // ---------------------------------------------------------------------------
   // QUDS-116 Declarative Route, Controller & Middleware Decorators
   // ---------------------------------------------------------------------------
@@ -1153,16 +1582,20 @@ QudsHostModule buildQudsWebModule({
     QudsNativeFunction wrapAuth(
       QudsCallable target, {
       String? role,
+      List<String> roles = const [],
+      String? policy,
       String? sessionKey,
       String? redirectTo,
     }) {
       final adapted = adaptRouteHandler(target);
+      final allRoles = <String>[
+        if (role != null && role.isNotEmpty) role,
+        ...roles,
+      ];
       return QudsNativeFunction(
         target.name,
         (callPos, callNamed, callCtx) async {
-          final current = request.locals['user'] ??
-              sessionData.values['__quds_auth_user'] ??
-              (sessionKey != null ? sessionData.values[sessionKey] : null);
+          final current = resolveAuthenticatedPrincipal(sessionKey);
           if (current == null) {
             if (redirectTo != null && redirectTo.isNotEmpty) {
               response.statusCode = 302;
@@ -1187,18 +1620,31 @@ QudsHostModule buildQudsWebModule({
               jsonPayload: payload,
             );
           }
-          if (role != null && role.isNotEmpty) {
-            var allowed = false;
-            if (current is Map) {
-              if (current['role']?.toString() == role) allowed = true;
-              final roles = current['roles'];
-              if (roles is List && roles.any((r) => '$r' == role)) {
-                allowed = true;
-              }
-            }
-            if (!allowed) {
+          final userMap = current is Map
+              ? current.map((k, v) => MapEntry('$k', v))
+              : <String, Object?>{'value': current};
+          if (allRoles.isNotEmpty &&
+              !QudsAuthPolicyRegistry.userHasAnyRole(userMap, allRoles)) {
+            final payload = {
+              'error': 'Forbidden: requires role "${allRoles.join(', ')}".',
+              'status': 403,
+            };
+            response.statusCode = 403;
+            response.setBodyText(jsonEncode(payload),
+                contentType: 'application/json; charset=utf-8');
+            response.aborted = true;
+            throw QudsWebAbortSignal(
+              statusCode: 403,
+              message: 'Forbidden: requires role "${allRoles.join(', ')}".',
+              jsonPayload: payload,
+            );
+          }
+          if (policy != null && policy.isNotEmpty) {
+            final ok = authPolicies != null &&
+                authPolicies.evaluate(policy, userMap, request);
+            if (!ok) {
               final payload = {
-                'error': 'Forbidden: requires role "$role".',
+                'error': 'Forbidden: policy "$policy" denied.',
                 'status': 403,
               };
               response.statusCode = 403;
@@ -1207,7 +1653,7 @@ QudsHostModule buildQudsWebModule({
               response.aborted = true;
               throw QudsWebAbortSignal(
                 statusCode: 403,
-                message: 'Forbidden: requires role "$role".',
+                message: 'Forbidden: policy "$policy" denied.',
                 jsonPayload: payload,
               );
             }
@@ -1223,6 +1669,11 @@ QudsHostModule buildQudsWebModule({
       return wrapAuth(p[0] as QudsCallable);
     }
     final role = n['role']?.toString() ?? (p.isNotEmpty ? '${p[0]}' : null);
+    final roles = <String>[
+      if (n['roles'] is List)
+        for (final r in n['roles'] as List) '$r',
+    ];
+    final policy = n['policy']?.toString();
     final sessionKey = n['sessionKey']?.toString();
     final redirectTo = n['redirect']?.toString();
     return QudsNativeFunction(
@@ -1238,6 +1689,8 @@ QudsHostModule buildQudsWebModule({
         return wrapAuth(
           innerPos[0] as QudsCallable,
           role: role,
+          roles: roles,
+          policy: policy,
           sessionKey: sessionKey,
           redirectTo: redirectTo,
         );
@@ -1569,4 +2022,26 @@ Object? _toJsonSafe(Object? value) {
     };
   }
   return value.toString();
+}
+
+Map<String, Object?> _uploadedFileToMap(QudsUploadedFile f) => {
+      'fieldName': f.fieldName,
+      'filename': f.filename,
+      'safeFilename': f.safeFilename,
+      'extension': f.extension,
+      'contentType': f.contentType,
+      'size': f.size,
+      'text': f.readAsString(),
+      'bytes': f.bytes.toList(),
+    };
+
+Map<String, Object?> _collectRequestInputMap(QudsWebRequest request) {
+  final out = <String, Object?>{};
+  request.routeParams.forEach((k, v) => out[k] = v);
+  request.queryParams.forEach((k, v) => out[k] = v);
+  request.formFields.forEach((k, v) => out[k] = v);
+  if (request.jsonBody is Map) {
+    (request.jsonBody as Map).forEach((k, v) => out['$k'] = v);
+  }
+  return out;
 }

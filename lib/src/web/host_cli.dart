@@ -12,11 +12,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../interpreter/host_bridge.dart';
+import '../interpreter/session.dart';
 import 'edge_gateway.dart';
 import 'host_catalog.dart';
+import 'io_server.dart';
 import 'server_manager.dart';
 import 'service_exporter.dart';
 import 'web_config.dart';
+import 'web_engine.dart';
+import 'web_test_client.dart';
 
 /// Runs `quds web site|pool|gateway|service ...` and returns a POSIX exit code.
 Future<int> runQudsWebHostCli(
@@ -1093,4 +1098,205 @@ Future<int> _handleService(
   err.writeln('Unknown `quds web service` action: $action');
   printUsage(err);
   return 64;
+}
+
+/// Runs in-memory Quds Web integration tests (`tests/*_test.quds`) for a
+/// project directory without opening any TCP port (`quds web test [dir]`).
+Future<int> runQudsWebTestRunner(
+  List<String> args, {
+  StringSink? out,
+  StringSink? err,
+}) async {
+  final stdoutSink = out ?? stdout;
+  final stderrSink = err ?? stderr;
+  var projectDir = '.';
+  var asJson = false;
+
+  for (final a in args) {
+    if (a == '-h' || a == '--help') {
+      stdoutSink.writeln('Usage: quds web test [projectDir] [--json]');
+      return 0;
+    } else if (a == '--json') {
+      asJson = true;
+    } else if (!a.startsWith('-')) {
+      projectDir = a;
+    } else {
+      stderrSink.writeln('Unknown option for `quds web test`: $a');
+      return 64;
+    }
+  }
+
+  final absDir = Directory(projectDir).absolute;
+  if (!absDir.existsSync()) {
+    stderrSink.writeln('Project directory does not exist: ${absDir.path}');
+    return 1;
+  }
+
+  final testsDir = Directory('${absDir.path}${Platform.pathSeparator}tests');
+  final testFiles = <File>[];
+  if (testsDir.existsSync()) {
+    for (final entity in testsDir.listSync(recursive: true)) {
+      if (entity is File && entity.path.endsWith('_test.quds')) {
+        testFiles.add(entity);
+      }
+    }
+  }
+  testFiles.sort((a, b) => a.path.compareTo(b.path));
+
+  final engine = QudsWebEngine(
+    files: DirectoryWebFileSource(absDir.path),
+    systemEnv: Platform.environment,
+  );
+  final client = QudsWebTestClient(engine);
+
+  final results = <Map<String, Object?>>[];
+  var passed = 0;
+  var failed = 0;
+
+  try {
+    if (testFiles.isEmpty) {
+      // Built-in smoke check: verify OpenAPI spec generation & home/health route.
+      final openapi = await client.get('/_quds/openapi.json');
+      final ok = openapi.statusCode == 200;
+      results.add({
+        'file': '(builtin-smoke)',
+        'ok': ok,
+        'status': openapi.statusCode,
+      });
+      if (ok) {
+        passed++;
+      } else {
+        failed++;
+      }
+    } else {
+      for (final file in testFiles) {
+        final sw = Stopwatch()..start();
+        final session = QudsSession();
+        session.registerHostModule(_buildWebTestHostModule(client));
+        try {
+          final res = await session.run(
+            file.readAsStringSync(),
+            file: file.path,
+          );
+          sw.stop();
+          if (res.succeeded) {
+            passed++;
+            results.add({
+              'file': file.path,
+              'ok': true,
+              'durationMs': sw.elapsedMilliseconds,
+            });
+          } else {
+            failed++;
+            results.add({
+              'file': file.path,
+              'ok': false,
+              'error': '${res.error}',
+              'durationMs': sw.elapsedMilliseconds,
+            });
+          }
+        } catch (e) {
+          sw.stop();
+          failed++;
+          results.add({
+            'file': file.path,
+            'ok': false,
+            'error': '$e',
+            'durationMs': sw.elapsedMilliseconds,
+          });
+        } finally {
+          await session.dispose();
+        }
+      }
+    }
+  } finally {
+    await engine.shutdown();
+  }
+
+  if (asJson) {
+    stdoutSink.writeln(const JsonEncoder.withIndent('  ').convert({
+      'ok': failed == 0,
+      'passed': passed,
+      'failed': failed,
+      'results': results,
+    }));
+  } else {
+    for (final r in results) {
+      final mark = r['ok'] == true ? 'PASS' : 'FAIL';
+      stdoutSink.writeln('[$mark] ${r['file']}${r['error'] != null ? ' — ${r['error']}' : ''}');
+    }
+    stdoutSink.writeln('Summary: $passed passed, $failed failed.');
+  }
+  return failed == 0 ? 0 : 1;
+}
+
+QudsHostModule _buildWebTestHostModule(QudsWebTestClient client) {
+  Map<String, Object?> respToMap(QudsTestResponse r) {
+    Object? parsedJson;
+    try {
+      parsedJson = r.json();
+    } catch (_) {}
+    return {
+      'status': r.statusCode,
+      'text': r.text,
+      'json': parsedJson,
+      'headers': r.headers,
+      'contentType': r.contentType,
+    };
+  }
+
+  final b = QudsHostModule.builder(
+    'quds:web_test',
+    description: 'In-memory HTTP integration test client for Quds Web projects.',
+  );
+  b.function(
+    'get',
+    (p, n, c) async {
+      final path = p.isNotEmpty ? '${p[0]}' : '/';
+      final headers = n['headers'] is Map
+          ? (n['headers'] as Map).map((k, v) => MapEntry('$k', '$v'))
+          : const <String, String>{};
+      return respToMap(await client.get(path, headers: headers));
+    },
+    isSync: false,
+  );
+  b.function(
+    'post',
+    (p, n, c) async {
+      final path = p.isNotEmpty ? '${p[0]}' : '/';
+      final body = p.length > 1 ? p[1] : n['json'];
+      final headers = n['headers'] is Map
+          ? (n['headers'] as Map).map((k, v) => MapEntry('$k', '$v'))
+          : const <String, String>{};
+      return respToMap(
+        await client.post(path, jsonBody: body, headers: headers),
+      );
+    },
+    isSync: false,
+  );
+  b.function('setBearer', (p, n, c) {
+    client.setBearerToken(p.isNotEmpty ? p[0]?.toString() : null);
+    return null;
+  });
+  b.function('clearCookies', (p, n, c) {
+    client.clearCookies();
+    return null;
+  });
+  b.function('assertEq', (p, n, c) {
+    if (p.length < 2 || p[0] != p[1]) {
+      throw StateError(
+        'Assertion failed: expected ${p.length > 1 ? p[1] : null}, got ${p.isNotEmpty ? p[0] : null}',
+      );
+    }
+    return true;
+  });
+  b.function('assertTrue', (p, n, c) {
+    if (p.isEmpty || p[0] != true) {
+      throw StateError(
+        p.length > 1 ? '${p[1]}' : 'Assertion failed: expected true',
+      );
+    }
+    return true;
+  });
+  return b.build();
 }

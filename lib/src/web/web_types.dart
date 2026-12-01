@@ -9,6 +9,9 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'multipart_parser.dart';
+import 'shared_store.dart';
+
 /// Represents an HTTP `Set-Cookie` directive.
 class QudsWebCookie {
   const QudsWebCookie({
@@ -75,42 +78,77 @@ class QudsCacheDirective {
 
 /// Immutable incoming HTTP request processed by [QudsWebEngine].
 class QudsWebRequest {
-  QudsWebRequest({
+  factory QudsWebRequest({
     required String method,
-    required this.path,
+    required String path,
     Map<String, String> routeParams = const {},
     Map<String, String> queryParams = const {},
     Map<String, String> headers = const {},
     Map<String, String>? cookies,
-    this.rawBody = '',
+    String rawBody = '',
     Uint8List? bodyBytes,
     Map<String, String>? formFields,
+    List<QudsUploadedFile>? uploadedFiles,
     Object? jsonBody,
-    this.remoteAddress = '127.0.0.1',
+    String remoteAddress = '127.0.0.1',
     Map<String, Object?>? locals,
-  })  : method = method.toUpperCase(),
-        routeParams = Map.unmodifiable(routeParams),
-        queryParams = Map.unmodifiable(queryParams),
-        headers = Map.unmodifiable({
-          for (final e in headers.entries) e.key.toLowerCase(): e.value,
-        }),
-        cookies = Map.unmodifiable(
-          cookies ?? parseCookieHeader(headers['cookie'] ?? headers['Cookie']),
-        ),
-        bodyBytes = bodyBytes ?? Uint8List.fromList(utf8.encode(rawBody)),
-        formFields = Map.unmodifiable(
-          formFields ??
-              _autoParseForm(
-                headers['content-type'] ?? headers['Content-Type'] ?? '',
-                rawBody,
-              ),
-        ),
-        jsonBody = jsonBody ??
-            _autoParseJson(
-              headers['content-type'] ?? headers['Content-Type'] ?? '',
-              rawBody,
-            ),
-        locals = locals ?? <String, Object?>{};
+  }) {
+    final normHeaders = Map<String, String>.unmodifiable({
+      for (final e in headers.entries) e.key.toLowerCase(): e.value,
+    });
+    final ct = normHeaders['content-type'] ?? '';
+    final bytes = bodyBytes ?? Uint8List.fromList(utf8.encode(rawBody));
+
+    Map<String, String> resolvedFields;
+    List<QudsUploadedFile> resolvedFiles;
+    if (formFields != null || uploadedFiles != null) {
+      resolvedFields = Map<String, String>.unmodifiable(formFields ?? const {});
+      resolvedFiles =
+          List<QudsUploadedFile>.unmodifiable(uploadedFiles ?? const []);
+    } else if (ct.toLowerCase().contains('multipart/form-data')) {
+      final mp = QudsMultipartParser.parse(contentType: ct, bodyBytes: bytes);
+      resolvedFields = Map<String, String>.unmodifiable(mp.fields);
+      resolvedFiles = List<QudsUploadedFile>.unmodifiable(mp.files);
+    } else {
+      resolvedFields =
+          Map<String, String>.unmodifiable(_autoParseForm(ct, rawBody));
+      resolvedFiles = const [];
+    }
+
+    return QudsWebRequest._(
+      method: method.toUpperCase(),
+      path: path,
+      routeParams: Map.unmodifiable(routeParams),
+      queryParams: Map.unmodifiable(queryParams),
+      headers: normHeaders,
+      cookies: Map.unmodifiable(
+        cookies ?? parseCookieHeader(normHeaders['cookie']),
+      ),
+      rawBody: rawBody,
+      bodyBytes: bytes,
+      formFields: resolvedFields,
+      uploadedFiles: resolvedFiles,
+      jsonBody: jsonBody ?? _autoParseJson(ct, rawBody),
+      remoteAddress: remoteAddress,
+      locals: locals ?? <String, Object?>{},
+    );
+  }
+
+  QudsWebRequest._({
+    required this.method,
+    required this.path,
+    required this.routeParams,
+    required this.queryParams,
+    required this.headers,
+    required this.cookies,
+    required this.rawBody,
+    required this.bodyBytes,
+    required this.formFields,
+    required this.uploadedFiles,
+    required this.jsonBody,
+    required this.remoteAddress,
+    required this.locals,
+  });
 
   final String method;
   final String path;
@@ -121,6 +159,7 @@ class QudsWebRequest {
   final String rawBody;
   final Uint8List bodyBytes;
   final Map<String, String> formFields;
+  final List<QudsUploadedFile> uploadedFiles;
   final Object? jsonBody;
   final String remoteAddress;
 
@@ -129,6 +168,16 @@ class QudsWebRequest {
   final Map<String, Object?> locals;
 
   String? header(String name) => headers[name.toLowerCase()];
+
+  QudsUploadedFile? file(String fieldName) {
+    for (final f in uploadedFiles) {
+      if (f.fieldName == fieldName) return f;
+    }
+    return null;
+  }
+
+  List<QudsUploadedFile> filesForField(String fieldName) =>
+      uploadedFiles.where((f) => f.fieldName == fieldName).toList();
 
   bool get isJson =>
       (header('content-type') ?? '').toLowerCase().contains('application/json');
@@ -143,16 +192,17 @@ class QudsWebRequest {
   /// Optional DOM selector requested by the client (`X-Quds-Target`).
   String? get partialTarget => header('x-quds-target');
 
-  QudsWebRequest withRouteParams(Map<String, String> params) => QudsWebRequest(
+  QudsWebRequest withRouteParams(Map<String, String> params) => QudsWebRequest._(
         method: method,
         path: path,
-        routeParams: params,
+        routeParams: Map.unmodifiable(params),
         queryParams: queryParams,
         headers: headers,
         cookies: cookies,
         rawBody: rawBody,
         bodyBytes: bodyBytes,
         formFields: formFields,
+        uploadedFiles: uploadedFiles,
         jsonBody: jsonBody,
         remoteAddress: remoteAddress,
         locals: locals,
@@ -213,6 +263,22 @@ class QudsWebRequest {
   }
 }
 
+/// Declarative file download / byte-range streaming directive attached to
+/// [QudsWebResponse] via `res.download(...)` or `res.streamFile(...)`.
+class QudsFileStreamSpec {
+  const QudsFileStreamSpec({
+    required this.filePath,
+    this.downloadFilename,
+    this.contentType,
+    this.inline = true,
+  });
+
+  final String filePath;
+  final String? downloadFilename;
+  final String? contentType;
+  final bool inline;
+}
+
 /// Mutable HTTP response assembled during request execution.
 class QudsWebResponse {
   QudsWebResponse({
@@ -229,6 +295,8 @@ class QudsWebResponse {
 
   String? etag;
   QudsCacheDirective? cacheDirective;
+  QudsOutputCachePolicy? outputCachePolicy;
+  QudsFileStreamSpec? fileStreamSpec;
   String? layoutPath;
   Map<String, Object?> layoutData = const {};
   bool hasExplicitBody = false;
@@ -387,16 +455,20 @@ class QudsWebEventBus {
   }
 }
 
-/// Pure-Dart in-memory session store with TTL, flash messages, and CSRF tokens.
+/// Pure-Dart session store with TTL, flash messages, CSRF tokens, and optional
+/// [QudsSharedStore] backing for cross-worker session sharing.
 class QudsSessionStore {
   QudsSessionStore({
     Duration ttl = const Duration(minutes: 60),
     int maxSessions = 10000,
+    QudsSharedStore? backingStore,
   })  : _ttl = ttl,
-        _maxSessions = maxSessions;
+        _maxSessions = maxSessions,
+        _backingStore = backingStore;
 
   Duration _ttl;
   int _maxSessions;
+  QudsSharedStore? _backingStore;
   final Map<String, _SessionRecord> _sessions = {};
   final math.Random _rng = math.Random.secure();
   int _opsSincePurge = 0;
@@ -404,11 +476,17 @@ class QudsSessionStore {
   Duration get ttl => _ttl;
   int get maxSessions => _maxSessions;
   int get length => _sessions.length;
+  QudsSharedStore? get backingStore => _backingStore;
 
-  /// Updates TTL and capacity limits dynamically (e.g. from `.env` hot-swap).
-  void configure({Duration? ttl, int? maxSessions}) {
+  /// Updates TTL, capacity limits, or shared backing store dynamically.
+  void configure({
+    Duration? ttl,
+    int? maxSessions,
+    QudsSharedStore? backingStore,
+  }) {
     if (ttl != null) _ttl = ttl;
     if (maxSessions != null && maxSessions >= 0) _maxSessions = maxSessions;
+    if (backingStore != null) _backingStore = backingStore;
     _enforceBounds();
   }
 
@@ -417,13 +495,23 @@ class QudsSessionStore {
       _opsSincePurge = 0;
       _purgeExpired();
     }
-    if (existingId != null && _sessions.containsKey(existingId)) {
-      final rec = _sessions.remove(existingId)!;
-      if (DateTime.now().difference(rec.lastTouched) <= _ttl) {
-        rec.lastTouched = DateTime.now();
-        // Re-insert at tail to preserve LRU order.
-        _sessions[existingId] = rec;
-        return rec.data;
+    if (existingId != null && existingId.isNotEmpty) {
+      if (_backingStore != null) {
+        final raw = _backingStore!.get('__quds_sess:$existingId');
+        if (raw is Map) {
+          final loaded = _deserializeSession(existingId, raw.cast<String, Object?>());
+          _sessions[existingId] = _SessionRecord(loaded);
+          return loaded;
+        }
+      }
+      if (_sessions.containsKey(existingId)) {
+        final rec = _sessions.remove(existingId)!;
+        if (DateTime.now().difference(rec.lastTouched) <= _ttl) {
+          rec.lastTouched = DateTime.now();
+          // Re-insert at tail to preserve LRU order.
+          _sessions[existingId] = rec;
+          return rec.data;
+        }
       }
     }
     final id = _randomHex(32);
@@ -433,8 +521,45 @@ class QudsSessionStore {
     return data;
   }
 
+  /// Writes [data] back to [backingStore] when cross-worker persistence is enabled.
+  void persist(QudsWebSessionData data) {
+    final store = _backingStore;
+    if (store == null) return;
+    store.set(
+      '__quds_sess:${data.id}',
+      {
+        'id': data.id,
+        'csrfToken': data.csrfToken,
+        'values': data.values,
+        'flash': data.flash,
+      },
+      ttl: _ttl,
+      tags: const ['__quds_sessions'],
+    );
+  }
+
   void destroy(String id) {
     _sessions.remove(id);
+    _backingStore?.delete('__quds_sess:$id');
+  }
+
+  static QudsWebSessionData _deserializeSession(
+    String id,
+    Map<String, Object?> raw,
+  ) {
+    final s = QudsWebSessionData(
+      id: id,
+      csrfToken: '${raw['csrfToken'] ?? ''}',
+    )..isNew = false;
+    final vals = raw['values'];
+    if (vals is Map) {
+      vals.forEach((k, v) => s.values['$k'] = v);
+    }
+    final fl = raw['flash'];
+    if (fl is Map) {
+      fl.forEach((k, v) => s.flash['$k'] = v);
+    }
+    return s;
   }
 
   /// Purges expired sessions and optionally trims active sessions under memory pressure.

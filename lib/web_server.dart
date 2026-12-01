@@ -37,7 +37,8 @@ export 'src/web/host_catalog.dart'
         QudsSiteIpFilter,
         QudsSiteState,
         QudsVirtualDir;
-export 'src/web/host_cli.dart' show runQudsWebHostCli;
+export 'src/web/file_shared_store.dart' show FileSharedStore;
+export 'src/web/host_cli.dart' show runQudsWebHostCli, runQudsWebTestRunner;
 export 'src/web/io_server.dart' show DirectoryWebFileSource, QudsHttpServer;
 export 'src/web/server_manager.dart'
     show

@@ -29,10 +29,19 @@ import '../interpreter/policy.dart';
 import '../interpreter/session.dart';
 import '../interpreter/values.dart';
 import '../interpreter/workspace.dart';
+import 'background_jobs.dart';
 import 'env_loader.dart';
 import 'live_runtime.dart';
+import 'openapi_generator.dart';
 import 'qhtml_transpiler.dart';
+import 'realtime_hub.dart';
+import 'request_telemetry.dart';
+import 'rpc_bridge.dart';
+import 'service_container.dart';
+import 'shared_store.dart';
+import 'web_auth.dart';
 import 'web_config.dart';
+import 'web_i18n.dart';
 import 'web_module.dart';
 import 'web_plugin.dart';
 import 'web_router.dart';
@@ -78,6 +87,14 @@ class QudsWebEngine {
     List<QudsWebPlugin> plugins = const [],
     QudsSessionStore? sessionStore,
     QudsWebEventBus? eventBus,
+    QudsAuthPolicyRegistry? authPolicies,
+    QudsServiceContainer? services,
+    QudsJobScheduler? jobs,
+    QudsRealtimeHub? hub,
+    QudsSharedStore? sharedStore,
+    QudsWebI18n? i18n,
+    QudsRequestTracer? tracer,
+    QudsRpcRegistry? rpc,
     QudsExecutionPolicy? policy,
     this.modeOverride,
     this.hostOverride,
@@ -113,15 +130,25 @@ class QudsWebEngine {
     this.reactivityOverride,
   })  : _systemEnv = Map.unmodifiable(systemEnv),
         _explicitConfig = config,
-        _sessionStore = sessionStore ?? QudsSessionStore(),
+        sharedStore = sharedStore ?? MemorySharedStore(),
         eventBus = eventBus ?? QudsWebEventBus(),
-        _explicitPolicy = policy {
+        authPolicies = authPolicies ?? QudsAuthPolicyRegistry(),
+        services = services ?? QudsServiceContainer(),
+        jobs = jobs ?? QudsJobScheduler(),
+        i18n = i18n ?? QudsWebI18n(),
+        tracer = tracer ?? QudsRequestTracer(),
+        rpc = rpc ?? QudsRpcRegistry(),
+        _explicitPolicy = policy,
+        _sessionStore = sessionStore ??
+            QudsSessionStore(backingStore: sharedStore) {
+    this.hub = hub ?? QudsRealtimeHub(eventBus: this.eventBus);
     _hostModules.addAll(hostModules);
     for (final p in plugins) {
       _plugins.add(p);
       _hostModules.addAll(p.modules);
     }
     _refreshEnvAndConfig();
+    this.i18n.loadFromFileSource(files);
   }
 
   final QudsWebFileSource files;
@@ -130,6 +157,14 @@ class QudsWebEngine {
   final QudsWebConfig? _explicitConfig;
   final QudsSessionStore _sessionStore;
   final QudsWebEventBus eventBus;
+  final QudsAuthPolicyRegistry authPolicies;
+  final QudsServiceContainer services;
+  final QudsJobScheduler jobs;
+  late final QudsRealtimeHub hub;
+  final QudsSharedStore sharedStore;
+  final QudsWebI18n i18n;
+  final QudsRequestTracer tracer;
+  final QudsRpcRegistry rpc;
   final QudsExecutionPolicy? _explicitPolicy;
 
   final QudsWebMode? modeOverride;
@@ -268,6 +303,27 @@ class QudsWebEngine {
     _refreshEnvAndConfig();
     _refreshLibWorkspace();
 
+    final trace = QudsRequestTrace(
+      requestId: tracer.resolveOrGenerateId(request.header('x-request-id')),
+      method: request.method,
+      path: request.path,
+      remoteAddress: request.remoteAddress,
+    );
+    final activeLocale = i18n.resolveLocale(request);
+    trace.locale = activeLocale;
+    final scope = services.createScope();
+    request.locals['__quds_service_scope'] = scope;
+    request.locals['__quds_locale'] = activeLocale;
+    request.locals['__quds_trace'] = trace;
+
+    QudsWebResponse finishTrace(QudsWebResponse res) {
+      tracer.complete(trace, res.statusCode);
+      res.headers['x-request-id'] = trace.requestId;
+      res.headers['server-timing'] = trace.toServerTimingHeader();
+      res.headers.putIfAbsent('content-language', () => activeLocale);
+      return res;
+    }
+
     final response = QudsWebResponse(
       contentType: _config.mode == QudsWebMode.apiOnly
           ? 'application/json; charset=utf-8'
@@ -275,127 +331,322 @@ class QudsWebEngine {
     );
     response.headers['x-powered-by'] = 'Quds-Web';
 
-    // Apply CORS headers if configured
-    final cors = _config.corsOrigin;
-    if (cors != null && cors.isNotEmpty) {
-      response.headers['access-control-allow-origin'] = cors;
-      response.headers['access-control-allow-methods'] =
-          'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD';
-      response.headers['access-control-allow-headers'] =
-          'Content-Type, Authorization, X-CSRF-Token, If-None-Match';
-      if (request.method == 'OPTIONS') {
-        response.statusCode = 204;
-        response.setBodyText('', contentType: 'text/plain; charset=utf-8');
-        return response;
-      }
-    }
-
-    // Built-in lightweight client reactivity runtime (/_quds/live.js)
-    if (request.path == '/_quds/live.js' &&
-        (request.method == 'GET' || request.method == 'HEAD')) {
-      return _serveLiveRuntime(request, response);
-    }
-
-    // Strict HTTP protection for .env, quds_web.yaml, plugins/, native/, etc.
-    if (isProtectedWebPath(request.path)) {
-      return _buildNotFound(request, response);
-    }
-
-    final sessionData =
-        _sessionStore.getOrCreate(request.cookies['QUDS_SESSID']);
-    final hadSessionCookie = request.cookies.containsKey('QUDS_SESSID');
-
     try {
-      // 1. Check explicit routes declared in `routes.quds` first
-      if (files.exists('routes.quds')) {
-        final handled = await _tryHandleExplicitRoutes(
-          request,
-          response,
-          sessionData,
+      // Apply CORS headers if configured
+      final cors = _config.corsOrigin;
+      if (cors != null && cors.isNotEmpty) {
+        response.headers['access-control-allow-origin'] = cors;
+        response.headers['access-control-allow-methods'] =
+            'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD';
+        response.headers['access-control-allow-headers'] =
+            'Content-Type, Authorization, X-CSRF-Token, If-None-Match, X-Request-Id';
+        if (request.method == 'OPTIONS') {
+          response.statusCode = 204;
+          response.setBodyText('', contentType: 'text/plain; charset=utf-8');
+          return finishTrace(response);
+        }
+      }
+
+      // Built-in lightweight client reactivity runtime (/_quds/live.js)
+      if (request.path == '/_quds/live.js' &&
+          (request.method == 'GET' || request.method == 'HEAD')) {
+        return finishTrace(_serveLiveRuntime(request, response));
+      }
+
+      // Built-in OpenAPI 3.1.0 spec (/_quds/openapi.json) & Interactive Docs (/_quds/docs)
+      if (request.path == '/_quds/openapi.json' &&
+          (request.method == 'GET' || request.method == 'HEAD')) {
+        final spec = await buildOpenApiSpec(
+          title: _env.get('APP_NAME') ?? 'Quds Web API',
         );
-        if (handled) {
-          return _finalizeResponse(
+        response.statusCode = 200;
+        response.setBodyText(
+          const JsonEncoder.withIndent('  ').convert(spec),
+          contentType: 'application/json; charset=utf-8',
+        );
+        return finishTrace(response);
+      }
+      if (request.path == '/_quds/docs' &&
+          (request.method == 'GET' || request.method == 'HEAD')) {
+        response.statusCode = 200;
+        response.reactivityOverride = false;
+        response.setBodyText(
+          QudsOpenApiGenerator.renderDocsHtml(
+            title: _env.get('APP_NAME') ?? 'Quds Web API',
+          ),
+          contentType: 'text/html; charset=utf-8',
+        );
+        return finishTrace(response);
+      }
+
+      // Framed Binary RPC transport (/rpc/<Service>/<Method>)
+      if (request.path.startsWith('/rpc/')) {
+        final rpcRes = await rpc.dispatch(request);
+        if (rpcRes != null) {
+          return finishTrace(rpcRes);
+        }
+      }
+
+      // Strict HTTP protection for .env, quds_web.yaml, plugins/, native/, etc.
+      if (isProtectedWebPath(request.path)) {
+        return finishTrace(await _buildNotFound(request, response));
+      }
+
+      // Shared Output Cache lookup for GET / HEAD
+      if (request.method == 'GET' || request.method == 'HEAD') {
+        final outKey = _outputCacheKey(request);
+        final cachedRaw = sharedStore.get(outKey);
+        final cachedOut = QudsCachedHttpOutput.fromJson(cachedRaw);
+        if (cachedOut != null) {
+          trace.cacheHit = true;
+          response.statusCode = cachedOut.statusCode;
+          response.headers.addAll(cachedOut.headers);
+          response.headers['x-quds-output-cache'] = 'HIT';
+          response.setBodyBytes(
+            cachedOut.bodyBytes,
+            contentType: cachedOut.contentType,
+          );
+          if (cachedOut.etag != null) {
+            response.headers['etag'] = cachedOut.etag!;
+          }
+          return finishTrace(response);
+        }
+      }
+
+      final sessionData =
+          _sessionStore.getOrCreate(request.cookies['QUDS_SESSID']);
+      final hadSessionCookie = request.cookies.containsKey('QUDS_SESSID');
+
+      try {
+        // 1. Check explicit routes declared in `routes.quds` first
+        if (files.exists('routes.quds')) {
+          final sw = Stopwatch()..start();
+          final handled = await _tryHandleExplicitRoutes(
             request,
             response,
             sessionData,
-            hadSessionCookie,
           );
+          trace.recordPhase('handler', sw.elapsedMicroseconds / 1000.0);
+          if (handled) {
+            return finishTrace(_finalizeResponse(
+              request,
+              response,
+              sessionData,
+              hadSessionCookie,
+            ));
+          }
         }
-      }
 
-      // 2. Resolve file-based routes (`routes/` or root) and `public/` assets
-      final match = QudsWebRouter.resolveFileRoute(
-        request.path,
-        files,
-        _config,
-      );
-      if (match == null) {
-        return await _buildNotFound(request, response,
-            sessionData: sessionData);
-      }
-
-      if (match.kind == QudsFileMatchKind.staticAsset) {
-        return _serveStaticAsset(request, response, match.filePath);
-      }
-
-      final boundReq = request.withRouteParams(match.routeParams);
-
-      // Run `_guard.quds` chain (root -> leaf)
-      for (final guardPath in match.guards) {
-        final aborted = await _runGuard(
-          guardPath,
-          boundReq,
-          response,
-          sessionData,
+        // 2. Resolve file-based routes (`routes/` or root) and `public/` assets
+        final routeSw = Stopwatch()..start();
+        final match = QudsWebRouter.resolveFileRoute(
+          request.path,
+          files,
+          _config,
         );
-        if (aborted) {
-          return _finalizeResponse(
+        trace.recordPhase('routing', routeSw.elapsedMicroseconds / 1000.0);
+        if (match == null) {
+          return finishTrace(await _buildNotFound(request, response,
+              sessionData: sessionData));
+        }
+
+        if (match.kind == QudsFileMatchKind.staticAsset) {
+          return finishTrace(
+              _serveStaticAsset(request, response, match.filePath));
+        }
+
+        trace.routePattern = match.filePath;
+        final boundReq = request.withRouteParams(match.routeParams);
+
+        // Run `_guard.quds` chain (root -> leaf)
+        final mwSw = Stopwatch()..start();
+        for (final guardPath in match.guards) {
+          final aborted = await _runGuard(
+            guardPath,
             boundReq,
             response,
             sessionData,
-            hadSessionCookie,
+          );
+          if (aborted) {
+            trace.recordPhase('middleware', mwSw.elapsedMicroseconds / 1000.0);
+            return finishTrace(_finalizeResponse(
+              boundReq,
+              response,
+              sessionData,
+              hadSessionCookie,
+            ));
+          }
+        }
+        trace.recordPhase('middleware', mwSw.elapsedMicroseconds / 1000.0);
+
+        final handlerSw = Stopwatch()..start();
+        if (match.kind == QudsFileMatchKind.qudsRoute) {
+          await _executeQudsRouteFile(
+            match.filePath,
+            boundReq,
+            response,
+            sessionData,
+          );
+        } else {
+          await _executeQhtmlFile(
+            match.filePath,
+            boundReq,
+            response,
+            sessionData,
+            defaultLayouts: match.layouts,
           );
         }
-      }
+        trace.recordPhase('handler', handlerSw.elapsedMicroseconds / 1000.0);
 
-      if (match.kind == QudsFileMatchKind.qudsRoute) {
-        await _executeQudsRouteFile(
-          match.filePath,
+        return finishTrace(_finalizeResponse(
           boundReq,
           response,
           sessionData,
-        );
-      } else {
-        await _executeQhtmlFile(
-          match.filePath,
-          boundReq,
-          response,
-          sessionData,
-          defaultLayouts: match.layouts,
-        );
+          hadSessionCookie,
+        ));
+      } on QudsWebAbortSignal catch (abort) {
+        response.statusCode = abort.statusCode;
+        if (!response.hasExplicitBody && abort.jsonPayload != null) {
+          response.setBodyText(
+            jsonEncode(abort.jsonPayload),
+            contentType: 'application/json; charset=utf-8',
+          );
+        } else if (!response.hasExplicitBody && abort.message != null) {
+          _writeErrorPayload(response, abort.statusCode, abort.message!);
+        }
+        return finishTrace(_finalizeResponse(
+            request, response, sessionData, hadSessionCookie));
+      } catch (e, st) {
+        return finishTrace(_buildServerError(request, response, e, st));
       }
-
-      return _finalizeResponse(
-        boundReq,
-        response,
-        sessionData,
-        hadSessionCookie,
-      );
-    } on QudsWebAbortSignal catch (abort) {
-      response.statusCode = abort.statusCode;
-      if (!response.hasExplicitBody && abort.jsonPayload != null) {
-        response.setBodyText(
-          jsonEncode(abort.jsonPayload),
-          contentType: 'application/json; charset=utf-8',
-        );
-      } else if (!response.hasExplicitBody && abort.message != null) {
-        _writeErrorPayload(response, abort.statusCode, abort.message!);
-      }
-      return _finalizeResponse(
-          request, response, sessionData, hadSessionCookie);
-    } catch (e, st) {
-      return _buildServerError(request, response, e, st);
+    } finally {
+      await scope.dispose();
     }
+  }
+
+  /// Generates an OpenAPI 3.1.0 specification from explicit `routes.quds`
+  /// definitions, file-based routes, and registered RPC methods.
+  Future<Map<String, Object?>> buildOpenApiSpec({
+    String? title,
+    String version = '1.0.0',
+    String? serverUrl,
+  }) async {
+    final endpoints = <QudsApiEndpointDoc>[];
+
+    // 1. Discover explicit routes declared in `routes.quds`
+    if (files.exists('routes.quds')) {
+      try {
+        final cached = _getCachedQudsSource('routes.quds');
+        final reg = QudsWebRouteRegistry();
+        final probeReq = QudsWebRequest(method: 'GET', path: '/_quds/openapi.json');
+        final probeRes = QudsWebResponse();
+        final probeSess = QudsWebSessionData(id: 'probe', csrfToken: 'probe');
+        final session = _createRequestSession(
+          request: probeReq,
+          response: probeRes,
+          sessionData: probeSess,
+          capturedOutputs: [],
+          routeRegistry: reg,
+        );
+        try {
+          await session.run(cached.source, file: 'routes.quds', resetVizQuota: false);
+        } finally {
+          await session.dispose();
+        }
+        for (final r in reg.routes) {
+          endpoints.add(QudsApiEndpointDoc(
+            method: r.method == '*' ? 'GET' : r.method,
+            path: r.pattern,
+            summary: r.summary,
+            description: r.description,
+            tags: r.tags,
+            authRequired: r.authRequired,
+            roles: r.roles,
+            requestSchema: r.requestSchema,
+            responseSchema: r.responseSchema,
+          ));
+        }
+      } catch (_) {}
+    }
+
+    // 2. Discover file-based `.quds` routes under configured routesDir
+    final routesPrefix = _config.routesDir ?? '';
+    for (final filePath in files.listFiles(prefix: routesPrefix)) {
+      if (!filePath.endsWith('.quds')) continue;
+      final base = filePath.split('/').last;
+      if (base.startsWith('_') || base == 'routes.quds') continue;
+      var routePath = routesPrefix.isNotEmpty && filePath.startsWith('$routesPrefix/')
+          ? filePath.substring(routesPrefix.length + 1)
+          : filePath;
+      routePath = routePath.substring(0, routePath.length - 5);
+      if (routePath == 'index') {
+        routePath = '/';
+      } else if (routePath.endsWith('/index')) {
+        routePath = '/${routePath.substring(0, routePath.length - 6)}';
+      } else {
+        routePath = '/$routePath';
+      }
+      final src = files.readFile(filePath)?.textContent ?? '';
+      const verbMarkers = {
+        'GET': 'onGet(',
+        'POST': 'onPost(',
+        'PUT': 'onPut(',
+        'PATCH': 'onPatch(',
+        'DELETE': 'onDelete(',
+      };
+      var foundAny = false;
+      for (final e in verbMarkers.entries) {
+        if (src.contains(e.value)) {
+          foundAny = true;
+          endpoints.add(QudsApiEndpointDoc(
+            method: e.key,
+            path: routePath,
+            summary: '${e.key} $routePath',
+          ));
+        }
+      }
+      if (!foundAny && src.contains('handle(')) {
+        endpoints.add(QudsApiEndpointDoc(
+          method: 'GET',
+          path: routePath,
+          summary: 'GET $routePath',
+        ));
+      }
+    }
+
+    // 3. Document registered Framed RPC methods
+    for (final m in rpc.registeredMethods) {
+      endpoints.add(QudsApiEndpointDoc(
+        method: 'POST',
+        path: '/rpc/$m',
+        summary: 'RPC $m',
+        tags: const ['rpc'],
+      ));
+    }
+
+    return QudsOpenApiGenerator.generateSpec(
+      title: title ?? _env.get('APP_NAME') ?? 'Quds Web API',
+      version: version,
+      serverUrl: serverUrl,
+      endpoints: endpoints,
+    );
+  }
+
+  /// Gracefully shuts down background jobs, realtime hubs, event bus, and
+  /// singleton DI services.
+  Future<void> shutdown() async {
+    await jobs.shutdown();
+    await hub.closeAll();
+    await eventBus.closeAll();
+    await services.disposeSingletons();
+  }
+
+  String _outputCacheKey(QudsWebRequest req) {
+    final sortedQuery = req.queryParams.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    final qStr = sortedQuery.map((e) => '${e.key}=${e.value}').join('&');
+    final loc = req.locals['__quds_locale'] ?? '';
+    return '__quds_out:${req.method}:${req.path}?$qStr|loc=$loc';
   }
 
   bool _refreshEnvAndConfig() {
@@ -679,6 +930,14 @@ class QudsWebEngine {
       templateData: templateData,
       enforceEnvCapability: _config.sandbox,
       eventBus: eventBus,
+      authPolicies: authPolicies,
+      serviceScope: request.locals['__quds_service_scope'] as QudsServiceScope?,
+      jobScheduler: jobs,
+      realtimeHub: hub,
+      sharedStore: sharedStore,
+      i18n: i18n,
+      activeLocale: request.locals['__quds_locale']?.toString(),
+      requestTrace: request.locals['__quds_trace'] as QudsRequestTrace?,
     );
     session.registerHostModule(webMod);
     for (final mod in _hostModules) {
@@ -916,6 +1175,15 @@ class QudsWebEngine {
         ),
         enforceEnvCapability: _config.sandbox,
         eventBus: eventBus,
+        authPolicies: authPolicies,
+        serviceScope:
+            boundReq.locals['__quds_service_scope'] as QudsServiceScope?,
+        jobScheduler: jobs,
+        realtimeHub: hub,
+        sharedStore: sharedStore,
+        i18n: i18n,
+        activeLocale: boundReq.locals['__quds_locale']?.toString(),
+        requestTrace: boundReq.locals['__quds_trace'] as QudsRequestTrace?,
       );
 
       execSession.setVariable('__web_handler', liveRoute.handler);
@@ -990,6 +1258,15 @@ class QudsWebEngine {
           assetResolver: _resolveVersionedAssetUrl,
           enforceEnvCapability: _config.sandbox,
           eventBus: eventBus,
+          authPolicies: authPolicies,
+          serviceScope:
+              request.locals['__quds_service_scope'] as QudsServiceScope?,
+          jobScheduler: jobs,
+          realtimeHub: hub,
+          sharedStore: sharedStore,
+          i18n: i18n,
+          activeLocale: request.locals['__quds_locale']?.toString(),
+          requestTrace: request.locals['__quds_trace'] as QudsRequestTrace?,
         );
         session.setVariable('__web_req', webMod.exports['req']);
         session.setVariable('__web_res', webMod.exports['res']);
@@ -1101,6 +1378,15 @@ class QudsWebEngine {
           ),
           enforceEnvCapability: _config.sandbox,
           eventBus: eventBus,
+          authPolicies: authPolicies,
+          serviceScope:
+              request.locals['__quds_service_scope'] as QudsServiceScope?,
+          jobScheduler: jobs,
+          realtimeHub: hub,
+          sharedStore: sharedStore,
+          i18n: i18n,
+          activeLocale: request.locals['__quds_locale']?.toString(),
+          requestTrace: request.locals['__quds_trace'] as QudsRequestTrace?,
         );
         session.setVariable('__web_req', webMod.exports['req']);
         session.setVariable('__web_res', webMod.exports['res']);
@@ -1328,13 +1614,16 @@ class QudsWebEngine {
     QudsWebSessionData sessionData,
     bool hadSessionCookie,
   ) {
-    if (sessionData.dirty && !hadSessionCookie) {
-      response.setCookies.add(QudsWebCookie(
-        name: 'QUDS_SESSID',
-        value: sessionData.id,
-        httpOnly: true,
-        sameSite: 'Lax',
-      ));
+    if (sessionData.dirty) {
+      _sessionStore.persist(sessionData);
+      if (!hadSessionCookie) {
+        response.setCookies.add(QudsWebCookie(
+          name: 'QUDS_SESSID',
+          value: sessionData.id,
+          httpOnly: true,
+          sameSite: 'Lax',
+        ));
+      }
     }
 
     // Opt-out client reactivity injection (default: config.reactivity = true).
@@ -1389,6 +1678,29 @@ class QudsWebEngine {
         response.binaryBody = Uint8List(0);
         response.bodyBuffer.clear();
       }
+    }
+
+    // Shared Output Cache storage when route declared `res.outputCache(...)`
+    final outPolicy = response.outputCachePolicy;
+    if (outPolicy != null &&
+        cacheableMethod &&
+        response.statusCode == 200 &&
+        response.realtimeSpec == null &&
+        response.fileStreamSpec == null) {
+      final entry = QudsCachedHttpOutput(
+        statusCode: response.statusCode,
+        contentType: response.contentType,
+        headers: Map<String, String>.from(response.headers),
+        bodyBytes: response.buildBodyBytes(),
+        etag: response.etag,
+      );
+      sharedStore.set(
+        _outputCacheKey(request),
+        entry.toJson(),
+        ttl: Duration(seconds: outPolicy.ttlSeconds),
+        tags: outPolicy.tags,
+      );
+      response.headers['x-quds-output-cache'] = 'MISS';
     }
 
     if (request.method == 'HEAD') {

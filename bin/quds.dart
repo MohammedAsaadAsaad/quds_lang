@@ -5391,6 +5391,7 @@ Future<void> _webCommand(List<String> args) async {
     sink.writeln('  quds web pool <add|list|info|recycle|remove>');
     sink.writeln('  quds web gateway <start|status|reload|stop>');
     sink.writeln('  quds web service <generate|web-config>');
+    sink.writeln('  quds web test [dir] [--json]');
   }
 
   if (args.isEmpty || args.first == '-h' || args.first == '--help') {
@@ -5398,6 +5399,10 @@ Future<void> _webCommand(List<String> args) async {
     return;
   }
   final sub = args.first;
+  if (sub == 'test') {
+    exitCode = await runQudsWebTestRunner(args.skip(1).toList());
+    return;
+  }
   if (sub == 'site' ||
       sub == 'sites' ||
       sub == 'pool' ||

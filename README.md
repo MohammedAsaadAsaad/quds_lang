@@ -5,7 +5,7 @@
 [![CI](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml/badge.svg)](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Status: Public Alpha (`0.1.0-alpha.12`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart, runs inside a pure-Dart **Register Bytecode VM & Embedded Interpreter** (with Tier-1 loop promotion & fast `Uint8List` JSON), and powers a **multi-core Full-Stack Web, REST API & Extensible Framework Platform (`Quds Web` / `qweb`)** — with full Dart/Flutter interop, zero `build_runner` boilerplate, a clean modular graphics & physics stack (`quds:viz`, `quds:physics`, `quds:engine3d`, and optional `quds:game` with real 2D/3D image textures), a single-file graphical **Desktop Installer (v1.3.0)** shipping **optional prebuilt Quds Studio** & **Quds Web Control (v4.0.0)** embedded, an interactive **Quds Studio (v7.2)** multi-language IDE (**72 games including 14 True 3D, 347 presets, 110 workspaces, console-style Gamepad, Pixel Art Studio & live value scrubber**), and an integrated CLI, LSP server (for `.quds` & `.qhtml`), and debugger.
+> **Status: Public Alpha (`0.1.0-alpha.12`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart, runs inside a pure-Dart **Register Bytecode VM & Embedded Interpreter** (with Tier-1 loop promotion & fast `Uint8List` JSON), and powers a **multi-core Full-Stack Web, REST API & Extensible Framework Platform (`Quds Web` / `qweb`)** — with full Dart/Flutter interop, zero `build_runner` boilerplate, a clean modular graphics & physics stack (`quds:viz`, `quds:physics`, `quds:engine3d`, and optional `quds:game` with real 2D/3D image textures), a single-file graphical **Desktop Installer (v1.3.0)** shipping **optional prebuilt Quds Studio** & **Quds Web Control (v4.0.0)** embedded, an interactive **Quds Studio (v7.2)** multi-language IDE (**72 games including 14 True 3D, 347 presets, 112 workspaces including 9 live Quds Web sites, console-style Gamepad, Pixel Art Studio & live value scrubber**), and an integrated CLI, LSP server (for `.quds` & `.qhtml`), and debugger.
 
 Quds keeps Dart's type safety, null safety, AOT/JIT/Web/Flutter ecosystem, and zero runtime overhead — while removing braces, semicolons, closing-parenthesis pyramids, and repetitive model boilerplate. The formal language design is version 1.2 in [the specification](docs/QUDS_LANGUAGE_SPECIFICATION.md).
 
@@ -328,7 +328,30 @@ Embed Quds directly inside **Flutter (Android, iOS, macOS, Windows, Linux, Web)*
 3. **Interactive Workspace, Policy Sandbox & Native Debugger (`QudsSession`, `QudsExecutionPolicy`, `QudsDebugController`)**
    Persistent MATLAB/Jupyter-style sessions, fine-grained security policies (`strictSandbox`, `scientific`, `systemBridge`, custom step/memory/call-depth limits & capability guards), custom `QudsHostModule` APIs, breakpoints/stepping/live expression watch, and `quds:viz` interactive 2D geometry & plotting (with draggable handles, sliders, JSON & SVG export).
 
-### Interpreter Benchmarks: Quds Register VM vs Python 3.12 (14 Benchmarks · Verified Identical Checksums)
+### Cross-Language Benchmarks: Quds (Compiled AOT & Register VM) vs JavaScript (Node.js v22 V8) vs Python 3.12
+
+Measured sequentially on the same Linux x64 machine using adaptive batching (`>= 120 ms` per batch, `1 warmup + 5 timed runs`, reporting median in `ms`) across four runtimes:
+- **Python 3.12.16** (CPython)
+- **JavaScript — Node.js v22.23.5** (V8 optimizing JIT)
+- **Quds Register VM** (embedded pure-Dart bytecode VM + SDK intrinsics — **no JIT**, runs inside Flutter/Android/iOS/Web apps)
+- **Quds Compiled Native AOT** (`quds build` → Dart AOT native executable — **no JIT**)
+
+| Benchmark | Python 3.12 | Quds Register VM | Quds Compiled AOT | JavaScript (Node v22 V8) | Highlights |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| Mandelbrot Fractal (`240×240×100`) | 302.27 ms | 156.01 ms | **7.50 ms** | 8.75 ms | Quds AOT **1.17× faster than V8**, **40.3× vs Python** |
+| Recursive `fib(30)` (`2.69M` calls) | 200.01 ms | 148.01 ms | **7.88 ms** | 19.76 ms | Quds AOT **2.51× faster than V8**, **25.4× vs Python** |
+| Sieve of Eratosthenes (`200k × 5`) | 268.01 ms | **18.00 ms** | 25.00 ms | 38.00 ms | Quds VM **2.11× faster than V8**; AOT **1.52× vs V8** |
+| N-Body Gravity (`100 bodies × 80`) | 256.01 ms | 108.67 ms | 5.38 ms | **4.02 ms** | Quds AOT **47.6× vs Python** (near V8 JIT) |
+| Manual Dense MatMul (`72×72`) | 60.93 ms | 3.62 ms | 2.06 ms | **0.67 ms** | Quds VM **16.8×**, AOT **29.6× vs Python** |
+| JSON Roundtrip (`1,500` records) | 21.45 ms | 8.58 ms | 7.00 ms | **3.13 ms** | Quds VM **2.50×**, AOT **3.06× vs Python** |
+| Levenshtein (`500×500 × 5`) | 394.59 ms | **10.50 ms** | 24.00 ms | 15.50 ms | Quds VM **1.48× faster than V8**, **37.6× vs Python** |
+| Stats 100k (`mean`/`stddev`/`median`) | 101.83 ms | **39.00 ms** | 60.00 ms | 40.00 ms | Quds VM **1.03× faster than V8**, **2.61× vs Python** |
+| **Total (8 Benchmarks)** | **1,605.1 ms** | **492.4 ms** | **138.8 ms** | **129.8 ms** | **Quds AOT within 1.07× total of V8 JIT** |
+| **Geomean Speedup vs Python 3.12** | **1.00×** | **4.98× (8/8 wins)** | **13.81× (8/8 wins)** | **16.80×** | **Quds beats V8 on 3/8 (AOT) & 3/8 (VM)** |
+
+> **Key takeaway:** Compiled **Quds AOT** runs **13.81× faster than Python 3.12** (geometric mean) and sits within **1.22× geomean (1.07× total)** of Node.js v22's V8 JIT — beating V8 outright on **Mandelbrot (`1.17×`)**, **`fib(30)` (`2.51×`)**, and **Sieve (`1.52×`)** with zero runtime JIT. Meanwhile, the pure-Dart **Quds Register VM** (zero JIT, embeddable on iOS/Android/Web) runs **4.98× faster than Python 3.12** and even beats Node.js V8 on **Sieve (`2.11×`)**, **Levenshtein (`1.48×`)**, and **Stats 100k (`1.03×`)**.
+
+### Extended Interpreter Suite: Quds Register VM vs Python 3.12 (14 Benchmarks · Verified Identical Checksums)
 
 Measured sequentially on the same machine (`1 warmup + 5 timed runs`, reporting median in `ms`, comparing the embedded Quds Register VM engine shipped inside Flutter/Dart release apps against CPython 3.12.16). **All 14/14 checksums match 100% identically across Quds and Python.**
 
@@ -540,12 +563,12 @@ flutter run -d linux   # or -d android / -d macos / -d windows
 [**Quds Studio**](examples/flutter_app/quds_studio/README.md) is a full cross-platform Flutter IDE (Android, Linux, macOS, Windows, Web) powered entirely by `package:quds/interpreter.dart`, `package:quds/editor_engine.dart`, and `package:quds/web.dart` — and now ships **prebuilt inside the Desktop Installers (optional toggle in Step 2)** so any developer can explore Quds interactively without installing Flutter:
 
 - **347 Distinct Curated Presets across 26 Categories (340 VM-Accelerated):** Euclidean & analytic geometry, 60fps physics simulations, chemistry, fractals, 3D surface plots, vector fields, FFT signal processing, machine learning, finance, touch games, and live Register VM benchmarks — with persistent **Opened / Unopened** progress tracking and filter chips.
-- **110 Multi-Folder `.qproj` Workspaces with Assets:**
+- **112 Multi-Folder `.qproj` Workspaces with Assets:**
   - **72 Distinct Interactive Games (58 2D + 14 True 3D):** Powered by `quds:viz`, `quds:physics`, `quds:engine3d`, and the independent `quds:game` package — including real `.bmp`/`.png`/`.jpg` image-textured 2D sprites & 3D surfaces, realistic billiards/bowling/golf/catapult/rally physics, and an open side-scrolling 3D platformer.
-  - **Console-Style Gamepad Controller:** Games automatically render an ergonomic 4-way Cross D-Pad or smooth progressive-curve Analog Thumbstick + tactile ABXY action buttons + Start/Select utility pills locked to the real-time 60fps Ticker.
+  - **Console-Style Gamepad Controller:** Games automatically render an ergonomic 4-way Cross D-Pad or smooth progressive-curve Analog Thumbstick + tactile ABXY action buttons + Start/Select utility pills locked to the real-time 60fps Ticker, with customizable desktop keyboard bindings (`↑ ↓ ← →`, `WASD`, `Space`, `X`, `C`, `V`, `R`).
   - **Developer Joy Power Tools:** Built-in **16×16 Pixel Art Studio & Image Asset Importer** (saves directly into `assets/` + 1-tap code insert), **Inline Value Scrubber & Hex Color Picker** with **State-Preserving Live Hot-Reload**, **Tap-to-Inspect Scene Explorer** with Jump-to-Code, **5 ultra-short (~20 line) Starter Blueprints**, **`.qproj` Share/Import & QR badge**, and **2-Minute Interactive Quests**.
-  - **7 Complete Local Quds Web Websites:** Launch full responsive `.qhtml` + REST API sites (**Quds Med Portal**, Store, Blog, Restaurant, LMS, Task Board, Booking) directly on your device via the embedded `dart:io` HTTP server with live hot-swap while editing.
-- **Multi-Language Code Editor (`QUDS` · `JSON` · `QHTML` · `CSS` · `YAML` · `.ENV` · `CSV` · `TEXT`):** Automatic file-type detection, live `assets/` image & `sfx("...")` / `preset:` autocomplete, bilingual friendly error explanations (`QudsEditorEngine.explainDiagnostic`) with 1-tap `E202` Quick Fixes, and real JSON validation (`JSON01`).
+  - **9 Complete Local Quds Web Websites:** Launch full responsive `.qhtml` + REST API sites — including a **Twitter Bootstrap 5 Light Corporate Portal**, an interactive **WhatsApp Web Simulator**, **Quds Med Portal**, Store, Blog, Restaurant, LMS, Kanban Task Board, and URL Shortener — directly on your device via the embedded `dart:io` HTTP server with live hot-swap while editing.
+- **Multi-Language Smart Code Editor (12 Formats: `QUDS` · `QHTML` · `HTML` · `CSS` · `JS/TS` · `JSON` · `YAML` · `SQL` · `Dart` · `.ENV` · `Markdown` · `TEXT`):** Shared cursor-anchored IDE autocomplete dropdown (`Enter`/`Tab` accept, `Ctrl+Space` summon, `Ctrl+X` smart full-line cut), live `assets/` image & `sfx("...")` / `preset:` completion, bilingual friendly error explanations (`QudsEditorEngine.explainDiagnostic`) with 1-tap `E202` Quick Fixes, and real JSON validation (`JSON01`).
 - **Built-in AST Debugger & Policy Sandbox:** Set breakpoints in `.quds` code, inspect stack frames, evaluate live expressions while paused, and switch live between `Standard`, `Strict Sandbox`, `System Bridge`, `Benchmark`, and `Custom` policies.
 
 <table>

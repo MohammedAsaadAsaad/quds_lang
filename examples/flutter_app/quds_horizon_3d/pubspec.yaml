@@ -1,5 +1,5 @@
 name: quds_horizon_3d
-description: Professional 3D Textured Starfighter Game written 100% in interpreted Quds (.quds) with pure quds:ui, real sound effects, and persistent Ed25519-signed .qbc CodePush OTA updates.
+description: 100% pure Quds (.quds) 3D Starfighter Game powered by quds_game_flutter (quds:engine3d + quds:ui + persistent Ed25519 CodePush OTA + native audio).
 publish_to: none
 version: 1.0.0+1
 
@@ -9,16 +9,14 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  flutter_localizations:
-    sdk: flutter
-  quds:
-    path: ../../..
-  quds_codepush_flutter:
-    path: ../../../packages/quds_codepush_flutter
+  quds_game_flutter:
+    path: ../../../packages/quds_game_flutter
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  quds:
+    path: ../../..
 
 flutter:
   uses-material-design: true

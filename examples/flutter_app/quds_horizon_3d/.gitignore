@@ -46,3 +46,8 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Compiler-generated Dart outputs from .quds sources
+lib/quds_gen/
+lib/.dart_tool/
+lib/main.dart

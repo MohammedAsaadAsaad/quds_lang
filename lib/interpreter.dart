@@ -233,6 +233,25 @@ export 'src/interpreter/qbc_format.dart'
         QbcPayloadKind,
         QbcVerificationResult,
         QudsBytecodeVerifier;
+export 'src/codepush/codepush_protocol.dart'
+    show
+        QudsCodePushActivationMode,
+        QudsCodePushCheckResponse,
+        QudsCodePushDeltaPatch,
+        QudsCodePushReleaseManifest,
+        QudsCodePushRollout,
+        QudsCodePushSlotStatus,
+        QudsCodePushStorage,
+        QudsCodePushTransport,
+        QudsCodePushVersion,
+        QudsMemoryCodePushStorage;
+export 'src/codepush/codepush_client.dart'
+    show
+        QudsCodePushBootResult,
+        QudsCodePushClient,
+        QudsCodePushSlotInfo,
+        QudsCodePushState,
+        QudsCodePushSyncResult;
 export 'src/interpreter/module_loader.dart' show QudsSharedCompileCache;
 export 'src/interpreter/workspace.dart'
     show

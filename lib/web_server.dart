@@ -108,6 +108,8 @@ export 'src/web/project_scaffold.dart'
         resolveFrameworkDirForProject,
         scaffoldQudsWebProject,
         syncFrameworkDependenciesToProject;
+export 'src/web/codepush_server.dart'
+    show QudsCodePushServer, QudsFileCodePushStorage, QudsHttpCodePushTransport;
 export 'src/web/startup_runner.dart'
     show
         QudsStartupRunResult,

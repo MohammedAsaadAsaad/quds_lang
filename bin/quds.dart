@@ -159,6 +159,8 @@ Future<void> main(List<String> rawArguments) async {
       await _verifyQbcCommand(arguments.skip(1).toList());
     case 'run-qbc':
       await _runQbcCommand(arguments.skip(1).toList());
+    case 'push':
+      await _pushCommand(arguments.skip(1).toList());
     default:
       _usage();
   }
@@ -6462,4 +6464,183 @@ Future<void> _runQbcCommand(List<String> args) async {
     stdout.writeln(qudsFormatValue(res.value));
   }
   await session.dispose();
+}
+
+// ---------------------------------------------------------------------------
+// Quds CodePush OTA CLI (`quds push serve|release|rollout|rollback|status`)
+// ---------------------------------------------------------------------------
+
+Future<void> _pushCommand(List<String> args) async {
+  if (args.isEmpty || args.first == '-h' || args.first == '--help') {
+    stdout.writeln('Quds CodePush OTA CLI:');
+    stdout.writeln(
+        '  quds push serve [--host 127.0.0.1] [--port 8790] [--data .quds_codepush] [--token <secret>] [--pubkey <pub>]');
+    stdout.writeln(
+        '  quds push release <dir|file.quds> --app <id> --version <v> [--channel prod] [--min-native 1.0.0] [--rollout 100] --sign <key> --server <url> [--token <secret>]');
+    stdout.writeln(
+        '  quds push rollout --app <id> --release <relId> --percent <0..100> [--channel prod] --server <url> [--token <secret>]');
+    stdout.writeln(
+        '  quds push rollback --app <id> [--channel prod] [--release <relId>] --server <url> [--token <secret>]');
+    stdout.writeln('  quds push status --app <id> --server <url>');
+    return;
+  }
+
+  final sub = args.first;
+  final rest = args.skip(1).toList();
+  String? opt(String name, [String? alias]) {
+    for (var i = 0; i < rest.length - 1; i++) {
+      if (rest[i] == name || (alias != null && rest[i] == alias)) {
+        return rest[i + 1];
+      }
+    }
+    return null;
+  }
+
+  if (sub == 'serve') {
+    final host = opt('--host') ?? '127.0.0.1';
+    final port = int.tryParse(opt('--port', '-p') ?? '8790') ?? 8790;
+    final dataDir = opt('--data') ?? '.quds_codepush';
+    final token = opt('--token');
+    final pubPath = opt('--pubkey');
+    final pubKey = pubPath != null ? _loadKeyFileOrBase64(pubPath, 32) : null;
+    final server = QudsCodePushServer(
+      dataDir: dataDir,
+      adminToken: token,
+      trustedPublishPublicKey: pubKey,
+    );
+    final uri = await server.start(host: host, port: port);
+    stdout.writeln('Quds CodePush Server listening at $uri');
+    stdout.writeln('  Data dir: $dataDir');
+    final done = Completer<void>();
+    final subInt = ProcessSignal.sigint.watch().listen((_) {
+      if (!done.isCompleted) done.complete();
+    });
+    await done.future;
+    await subInt.cancel();
+    await server.close();
+    return;
+  }
+
+  final serverUrl = opt('--server') ?? 'http://127.0.0.1:8790';
+  final token = opt('--token');
+  final http = HttpClient();
+  try {
+    Future<(int, String)> postJson(
+        String path, Map<String, Object?> body) async {
+      final req = await http.postUrl(Uri.parse(serverUrl).resolve(path));
+      req.headers.contentType = ContentType.json;
+      if (token != null && token.isNotEmpty) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
+      req.write(jsonEncode(body));
+      final res = await req.close();
+      final text = await utf8.decoder.bind(res).join();
+      return (res.statusCode, text);
+    }
+
+    switch (sub) {
+      case 'release':
+        if (rest.isEmpty) {
+          stderr.writeln(
+              'Missing input file or directory for `quds push release`.');
+          exitCode = 64;
+          return;
+        }
+        final input = rest.first;
+        final appId = opt('--app') ?? '';
+        final version = opt('--version') ?? '1.0.0';
+        final channel = opt('--channel') ?? 'prod';
+        final minNative = opt('--min-native') ?? '1.0.0';
+        final rollout = int.tryParse(opt('--rollout') ?? '100') ?? 100;
+        final releaseId =
+            opt('--release') ?? 'rel_${DateTime.now().millisecondsSinceEpoch}';
+        final signPath = opt('--sign');
+        if (appId.isEmpty || signPath == null) {
+          stderr.writeln('Both --app <id> and --sign <keyfile> are required.');
+          exitCode = 64;
+          return;
+        }
+        final seed = _loadKeyFileOrBase64(signPath, 32);
+        final files = <String, String>{};
+        var entryPoint = opt('--entry') ?? 'main.quds';
+        final dir = Directory(input);
+        if (dir.existsSync()) {
+          for (final ent in dir.listSync(recursive: true)) {
+            if (ent is File && ent.path.endsWith('.quds')) {
+              final rel = ent.path
+                  .substring(dir.path.length)
+                  .replaceAll('\\', '/')
+                  .replaceFirst(RegExp(r'^/'), '');
+              files[rel] = ent.readAsStringSync();
+            }
+          }
+          if (!files.containsKey(entryPoint) && files.isNotEmpty) {
+            entryPoint = files.keys.first;
+          }
+        } else {
+          final f = File(input);
+          entryPoint = f.uri.pathSegments.last;
+          files[entryPoint] = f.readAsStringSync();
+        }
+        final bundle = QbcBundle.compileFromSources(
+          entryPoint: entryPoint,
+          files: files,
+          metadata: {'appId': appId, 'version': version},
+        );
+        final qbcBytes = QbcCodec.encodeBundle(bundle, signingSeed: seed);
+        final manifest = QudsCodePushReleaseManifest(
+          appId: appId,
+          channel: channel,
+          releaseId: releaseId,
+          version: version,
+          minNativeVersion: minNative,
+          rolloutPercent: rollout,
+          bundleSha256: qudsSha256Hex(qbcBytes),
+          bundleSizeBytes: qbcBytes.length,
+          fileHashes: bundle.computeFileHashes(),
+          createdAtIso: DateTime.now().toUtc().toIso8601String(),
+        ).sign(seed);
+        final (code, text) = await postJson('/api/codepush/releases', {
+          'manifest': manifest.toJson(),
+          'qbcBase64': base64Encode(qbcBytes),
+        });
+        stdout.writeln(text);
+        if (code < 200 || code >= 300) exitCode = 1;
+
+      case 'rollout':
+        final (code, text) = await postJson('/api/codepush/rollout', {
+          'appId': opt('--app') ?? '',
+          'channel': opt('--channel') ?? 'prod',
+          'releaseId': opt('--release') ?? '',
+          'rolloutPercent': int.tryParse(opt('--percent') ?? '100') ?? 100,
+        });
+        stdout.writeln(text);
+        if (code < 200 || code >= 300) exitCode = 1;
+
+      case 'rollback':
+        final (code, text) = await postJson('/api/codepush/rollback', {
+          'appId': opt('--app') ?? '',
+          'channel': opt('--channel') ?? 'prod',
+          if (opt('--release') != null) 'releaseId': opt('--release'),
+        });
+        stdout.writeln(text);
+        if (code < 200 || code >= 300) exitCode = 1;
+
+      case 'status':
+        final appId = opt('--app') ?? '';
+        final req = await http.getUrl(
+          Uri.parse(serverUrl)
+              .resolve('/api/codepush/status/${Uri.encodeComponent(appId)}'),
+        );
+        final res = await req.close();
+        stdout.writeln(await utf8.decoder.bind(res).join());
+        if (res.statusCode < 200 || res.statusCode >= 300) exitCode = 1;
+
+      default:
+        stderr.writeln('Unknown `quds push` subcommand: $sub');
+        exitCode = 64;
+    }
+  } finally {
+    http.close(force: true);
+  }
 }

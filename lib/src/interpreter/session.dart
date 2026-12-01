@@ -7,6 +7,7 @@ library;
 
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import '../ast.dart';
 import '../lexer.dart';
@@ -31,6 +32,7 @@ import 'pen_module.dart';
 import 'physics_module.dart';
 import 'policy.dart';
 import 'profiler.dart';
+import 'qbc_format.dart';
 import 'values.dart';
 import 'viz_module.dart';
 import 'workspace.dart';
@@ -778,6 +780,141 @@ class QudsSession {
           declaredType: entry.value.declaredType,
         );
       }
+    }
+  }
+
+  /// Verifies and executes a binary `.qbc` artifact (either a standalone Tier-1
+  /// [QudsBytecodeProgram] with zero lex/parse/compile, or a multi-file
+  /// [QbcBundle]).
+  ///
+  /// When [trustedPublicKey] is supplied (or [requireSignature] is `true`),
+  /// rejects unsigned, corrupted, or untrusted artifacts with [QbcException].
+  Future<QudsRunResult> runQbc(
+    Uint8List qbcBytes, {
+    Uint8List? trustedPublicKey,
+    bool requireSignature = false,
+    bool verifyBytecode = true,
+    Map<String, Object?>? interactiveInputs,
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    final printed = <String>[];
+    try {
+      final kind = QbcCodec.peekKind(qbcBytes);
+      if (kind == QbcPayloadKind.tier1Program) {
+        final decoded = QbcCodec.decodeProgram(
+          qbcBytes,
+          trustedPublicKey: trustedPublicKey,
+          requireSignature: requireSignature,
+          verifyBytecode: verifyBytecode,
+        );
+        final compiled = decoded.program;
+        final vmRes = QudsBytecodeVm.run(
+          compiled,
+          maxSteps: policy.maxSteps,
+          maxCallDepth: policy.maxCallDepth,
+          maxCollectionLength: policy.maxCollectionLength,
+          timeout: policy.timeout,
+          onPrint: (line) {
+            printed.add(line);
+            _events.add(QudsPrintEvent(line));
+          },
+        );
+        for (final entry in vmRes.globals.entries) {
+          _globalEnv.define(
+            entry.key,
+            entry.value,
+            mutable: compiled.globalMutable[entry.key] ?? false,
+          );
+        }
+        stopwatch.stop();
+        if (!vmRes.succeeded && vmRes.error != null) {
+          _events.add(QudsErrorEvent(vmRes.error!));
+        }
+        return QudsRunResult(
+          succeeded: vmRes.succeeded,
+          value: vmRes.value,
+          printedLines: List.unmodifiable(printed),
+          outputs: const [],
+          stepsExecuted: vmRes.stepsExecuted,
+          elapsed: stopwatch.elapsed,
+          error: vmRes.error,
+          usedBytecodeVm: true,
+        );
+      }
+
+      // Multi-file QbcBundle: mount into a QudsWorkspace and run entryPoint.
+      final decoded = QbcCodec.decodeBundle(
+        qbcBytes,
+        trustedPublicKey: trustedPublicKey,
+        requireSignature: requireSignature,
+        verifyEmbeddedBytecode: verifyBytecode,
+      );
+      final bundle = decoded.bundle;
+      final entrySource = bundle.files[bundle.entryPoint];
+      if (entrySource == null) {
+        throw QbcException(
+          'QBC02',
+          'Bundle entry point `${bundle.entryPoint}` not found in bundle files.',
+        );
+      }
+      // Single-file bundle with embedded precompiled Tier-1 bytecode: run directly!
+      final precompiledEntry = bundle.compiledPrograms[bundle.entryPoint];
+      if (bundle.files.length == 1 && precompiledEntry != null) {
+        final vmRes = QudsBytecodeVm.run(
+          precompiledEntry,
+          maxSteps: policy.maxSteps,
+          maxCallDepth: policy.maxCallDepth,
+          maxCollectionLength: policy.maxCollectionLength,
+          timeout: policy.timeout,
+          onPrint: (line) {
+            printed.add(line);
+            _events.add(QudsPrintEvent(line));
+          },
+        );
+        for (final entry in vmRes.globals.entries) {
+          _globalEnv.define(
+            entry.key,
+            entry.value,
+            mutable: precompiledEntry.globalMutable[entry.key] ?? false,
+          );
+        }
+        stopwatch.stop();
+        if (!vmRes.succeeded && vmRes.error != null) {
+          _events.add(QudsErrorEvent(vmRes.error!));
+        }
+        return QudsRunResult(
+          succeeded: vmRes.succeeded,
+          value: vmRes.value,
+          printedLines: List.unmodifiable(printed),
+          outputs: const [],
+          stepsExecuted: vmRes.stepsExecuted,
+          elapsed: stopwatch.elapsed,
+          error: vmRes.error,
+          usedBytecodeVm: true,
+        );
+      }
+
+      final ws = QudsWorkspace(
+        name: '${bundle.metadata['name'] ?? 'qbc_bundle'}',
+        entryPoint: bundle.entryPoint,
+        files: bundle.files,
+      );
+      attachWorkspace(ws);
+      return await run(
+        entrySource,
+        file: bundle.entryPoint,
+        interactiveInputs: interactiveInputs,
+      );
+    } catch (err) {
+      stopwatch.stop();
+      _events.add(QudsErrorEvent(err));
+      return QudsRunResult(
+        succeeded: false,
+        printedLines: List.unmodifiable(printed),
+        outputs: const [],
+        elapsed: stopwatch.elapsed,
+        error: err,
+      );
     }
   }
 

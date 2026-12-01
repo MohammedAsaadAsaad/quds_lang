@@ -550,8 +550,8 @@ abstract final class _Bank {
   static const int none = 5;
 }
 
-class _CallSite {
-  const _CallSite({
+class QudsBytecodeCallSite {
+  const QudsBytecodeCallSite({
     required this.srcBanks,
     required this.srcRegs,
     required this.dstBanks,
@@ -566,16 +566,16 @@ class _CallSite {
   final int retBank;
 }
 
-class _GlobalExport {
-  const _GlobalExport(this.globalSlot, this.bank, this.reg);
+class QudsBytecodeGlobalExport {
+  const QudsBytecodeGlobalExport(this.globalSlot, this.bank, this.reg);
   final int globalSlot;
   final int bank;
   final int reg;
 }
 
 /// Compile-time descriptor for a 1-int-arg pure-int self-recursive function.
-class _PureIntSelfRecSpec {
-  const _PureIntSelfRecSpec({
+class QudsPureIntSelfRecSpec {
+  const QudsPureIntSelfRecSpec({
     required this.baseK,
     required this.isBinaryAddRec,
     this.delta1 = 0,
@@ -633,11 +633,11 @@ class QudsBytecodeFunction {
   final Int64List iConsts;
   final Float64List fConsts;
   final List<Object?> oConsts;
-  final List<_CallSite> callSites;
-  final List<_GlobalExport> exports;
+  final List<QudsBytecodeCallSite> callSites;
+  final List<QudsBytecodeGlobalExport> exports;
   final int resultBank;
   final int resultReg;
-  final _PureIntSelfRecSpec? pureIntSelfRec;
+  final QudsPureIntSelfRecSpec? pureIntSelfRec;
 
   String disassemble() {
     final buf = StringBuffer(
@@ -1630,7 +1630,7 @@ class _RegFnCompiler {
   final List<double> _fConsts = [];
   final Map<double, int> _fConstMap = {};
   final List<Object?> _oConsts = [];
-  final List<_CallSite> _callSites = [];
+  final List<QudsBytecodeCallSite> _callSites = [];
   final List<_LoopPatch> _loopStack = [];
 
   final Map<String, _RegKind> _varKinds = {};
@@ -2032,7 +2032,7 @@ class _RegFnCompiler {
       }
     }
 
-    _PureIntSelfRecSpec? selfRecSpec;
+    QudsPureIntSelfRecSpec? selfRecSpec;
     if (_isPureIntSelfRec &&
         _fMax == 0 &&
         _oMax == 0 &&
@@ -2060,12 +2060,12 @@ class _RegFnCompiler {
       iConsts: Int64List.fromList(_iConsts),
       fConsts: Float64List.fromList(_fConsts),
       oConsts: List<Object?>.unmodifiable(_oConsts),
-      callSites: List<_CallSite>.unmodifiable(_callSites),
+      callSites: List<QudsBytecodeCallSite>.unmodifiable(_callSites),
       pureIntSelfRec: selfRecSpec,
     );
   }
 
-  static _PureIntSelfRecSpec? _analyzePureIntSelfRec(List<int> code) {
+  static QudsPureIntSelfRecSpec? _analyzePureIntSelfRec(List<int> code) {
     if (code.length < 4) return null;
     for (var ip = 0; ip < code.length; ip += 2) {
       final op = code[ip] & 0xFF;
@@ -2143,7 +2143,7 @@ class _RegFnCompiler {
             ((addB == r1 && c3 == r2) || (addB == r2 && c3 == r1)) &&
             d1 < 0 &&
             d2 < 0) {
-          return _PureIntSelfRecSpec(
+          return QudsPureIntSelfRecSpec(
             baseK: baseK,
             isBinaryAddRec: true,
             delta1: d1,
@@ -2152,7 +2152,7 @@ class _RegFnCompiler {
         }
       }
     }
-    return _PureIntSelfRecSpec(baseK: baseK, isBinaryAddRec: false);
+    return QudsPureIntSelfRecSpec(baseK: baseK, isBinaryAddRec: false);
   }
 
   QudsBytecodeFunction compileMain(List<Statement> stmts) {
@@ -2173,13 +2173,13 @@ class _RegFnCompiler {
       }
     }
 
-    final exports = <_GlobalExport>[];
+    final exports = <QudsBytecodeGlobalExport>[];
     for (final entry in compiler._globalSlots.entries) {
       if (compiler._sharedGlobals.contains(entry.key)) continue;
       final reg = _varRegs[entry.key];
       final kind = _varKinds[entry.key];
       if (reg != null && kind != null) {
-        exports.add(_GlobalExport(entry.value, _bankFor(kind), reg));
+        exports.add(QudsBytecodeGlobalExport(entry.value, _bankFor(kind), reg));
       }
     }
 
@@ -2201,7 +2201,7 @@ class _RegFnCompiler {
       iConsts: Int64List.fromList(_iConsts),
       fConsts: Float64List.fromList(_fConsts),
       oConsts: List<Object?>.unmodifiable(_oConsts),
-      callSites: List<_CallSite>.unmodifiable(_callSites),
+      callSites: List<QudsBytecodeCallSite>.unmodifiable(_callSites),
       exports: exports,
       resultBank: resBank,
       resultReg: resReg,
@@ -5888,7 +5888,7 @@ class _RegFnCompiler {
             };
           }
           final siteIdx = _callSites.length;
-          _callSites.add(_CallSite(
+          _callSites.add(QudsBytecodeCallSite(
             srcBanks: srcBanks,
             srcRegs: srcRegs,
             dstBanks: dstBanks,
@@ -8078,7 +8078,7 @@ class QudsBytecodeVm {
         (target.returnBank == _Bank.il || target.returnBank == _Bank.fl)
             ? _Bank.o
             : target.returnBank;
-    final site = _CallSite(
+    final site = QudsBytecodeCallSite(
       srcBanks: srcBanks,
       srcRegs: srcRegs,
       dstBanks: target.paramBanks,
@@ -8133,7 +8133,7 @@ class QudsBytecodeVm {
   /// 110-case main VM switch and float/object/list register bank spilling.
   static (int value, int steps) _execPureIntSelfRec(
     QudsBytecodeFunction fn,
-    _PureIntSelfRecSpec spec,
+    QudsPureIntSelfRecSpec spec,
     int argVal, {
     required Int64List iReg,
     required int iBpStart,

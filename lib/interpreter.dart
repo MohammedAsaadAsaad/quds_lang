@@ -207,6 +207,33 @@ export 'src/interpreter/plugin_host.dart'
 export 'src/interpreter/report_engine.dart'
     show QudsCompiledReport, QudsReportEngine, QudsReportKpi;
 export 'src/interpreter/viz_module.dart' show buildQudsVizModule;
+export 'src/crypto/ed25519.dart'
+    show
+        QudsEd25519KeyPair,
+        constantTimeBytesEqual,
+        constantTimeStringEqual,
+        decodeBase64UrlStrict,
+        ed25519PublicKeyFromSeed,
+        ed25519Sign,
+        ed25519Verify,
+        generateEd25519KeyPair,
+        qudsSha256Bytes,
+        qudsSha256Hex,
+        secureRandomBase64Url,
+        secureRandomBytes,
+        secureRandomHex;
+export 'src/interpreter/qbc_format.dart'
+    show
+        QbcBundle,
+        QbcCodec,
+        QbcDecodedBundle,
+        QbcDecodedProgram,
+        QbcException,
+        QbcInspectInfo,
+        QbcPayloadKind,
+        QbcVerificationResult,
+        QudsBytecodeVerifier;
+export 'src/interpreter/module_loader.dart' show QudsSharedCompileCache;
 export 'src/interpreter/workspace.dart'
     show
         QudsCodePushResult,

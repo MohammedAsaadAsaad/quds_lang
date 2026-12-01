@@ -151,6 +151,14 @@ Future<void> main(List<String> rawArguments) async {
       await _webCommand(arguments.skip(1).toList());
     case 'craft':
       await _craftCommand(arguments.skip(1).toList());
+    case 'keygen':
+      await _keygenCommand(arguments.skip(1).toList());
+    case 'compile-qbc':
+      await _compileQbcCommand(arguments.skip(1).toList());
+    case 'verify-qbc':
+      await _verifyQbcCommand(arguments.skip(1).toList());
+    case 'run-qbc':
+      await _runQbcCommand(arguments.skip(1).toList());
     default:
       _usage();
   }
@@ -5387,7 +5395,8 @@ Future<void> _webCommand(List<String> args) async {
     sink.writeln('  quds web framework <install|list|remove|run> [args...]');
     sink.writeln('  quds web startup [dir] [--force] [--status] [--reset]');
     sink.writeln('  quds web craft [command] [args]');
-    sink.writeln('  quds web site <add|list|info|start|stop|restart|recycle|remove|bind|unbind|vdir|rewrite|header|ip>');
+    sink.writeln(
+        '  quds web site <add|list|info|start|stop|restart|recycle|remove|bind|unbind|vdir|rewrite|header|ip>');
     sink.writeln('  quds web pool <add|list|info|recycle|remove>');
     sink.writeln('  quds web gateway <start|status|reload|stop>');
     sink.writeln('  quds web service <generate|web-config>');
@@ -6218,4 +6227,239 @@ Future<void> _webPanel(List<String> args) async {
   await done.future;
   await sigInt.cancel();
   await sigTerm?.cancel();
+}
+
+// ---------------------------------------------------------------------------
+// QBC Binary Bytecode & Ed25519 Keygen CLI Commands
+// ---------------------------------------------------------------------------
+
+Uint8List _loadKeyFileOrBase64(String pathOrEncoded, int expectedBytes) {
+  final f = File(pathOrEncoded);
+  final raw =
+      f.existsSync() ? f.readAsStringSync().trim() : pathOrEncoded.trim();
+  final decoded = decodeBase64UrlStrict(raw);
+  if (decoded.length != expectedBytes) {
+    throw FormatException(
+      'Expected $expectedBytes-byte key in `$pathOrEncoded`, got ${decoded.length} bytes.',
+    );
+  }
+  return decoded;
+}
+
+Future<void> _keygenCommand(List<String> args) async {
+  var prefix = 'quds_signing';
+  for (var i = 0; i < args.length; i++) {
+    if ((args[i] == '-o' || args[i] == '--out') && i + 1 < args.length) {
+      prefix = args[++i];
+    } else if (args[i] == '-h' || args[i] == '--help') {
+      stdout.writeln('Usage: quds keygen [-o <prefix>]');
+      stdout.writeln(
+          'Generates an RFC 8032 Ed25519 signing key pair (<prefix>.key and <prefix>.pub).');
+      return;
+    }
+  }
+  final pair = generateEd25519KeyPair();
+  final keyFile = File('$prefix.key');
+  final pubFile = File('$prefix.pub');
+  keyFile.parent.createSync(recursive: true);
+  keyFile.writeAsStringSync('${pair.seedBase64Url}\n');
+  pubFile.writeAsStringSync('${pair.publicKeyBase64Url}\n');
+  stdout.writeln('Generated Ed25519 key pair:');
+  stdout.writeln('  Private seed: ${keyFile.path} (KEEP SECRET)');
+  stdout.writeln('  Public key:   ${pubFile.path}');
+  stdout.writeln('  Fingerprint:  ${pair.fingerprint}');
+}
+
+Future<void> _compileQbcCommand(List<String> args) async {
+  if (args.isEmpty || args.contains('-h') || args.contains('--help')) {
+    stdout.writeln(
+        'Usage: quds compile-qbc <input.quds|dir> [-o <out.qbc>] [--sign <keyfile>] [--bundle]');
+    return;
+  }
+  final inputPath = args.first;
+  String? outPath;
+  String? signPath;
+  var forceBundle = false;
+  var entryPoint = 'main.quds';
+  for (var i = 1; i < args.length; i++) {
+    final a = args[i];
+    if ((a == '-o' || a == '--out') && i + 1 < args.length) {
+      outPath = args[++i];
+    } else if ((a == '--sign' || a == '-s') && i + 1 < args.length) {
+      signPath = args[++i];
+    } else if (a == '--entry' && i + 1 < args.length) {
+      entryPoint = args[++i];
+    } else if (a == '--bundle') {
+      forceBundle = true;
+    }
+  }
+
+  Uint8List? signingSeed;
+  if (signPath != null) {
+    signingSeed = _loadKeyFileOrBase64(signPath, 32);
+  }
+
+  final dir = Directory(inputPath);
+  Uint8List bytes;
+  String kindLabel;
+  if (dir.existsSync()) {
+    final files = <String, String>{};
+    for (final entity in dir.listSync(recursive: true)) {
+      if (entity is File && entity.path.endsWith('.quds')) {
+        final rel = entity.path
+            .substring(dir.path.length)
+            .replaceAll('\\', '/')
+            .replaceFirst(RegExp(r'^/'), '');
+        files[rel] = entity.readAsStringSync();
+      }
+    }
+    if (files.isEmpty) {
+      stderr.writeln('No .quds files found in `$inputPath`.');
+      exitCode = 1;
+      return;
+    }
+    if (!files.containsKey(entryPoint)) {
+      entryPoint = files.keys.first;
+    }
+    final bundle = QbcBundle.compileFromSources(
+      entryPoint: entryPoint,
+      files: files,
+    );
+    bytes = QbcCodec.encodeBundle(bundle, signingSeed: signingSeed);
+    kindLabel =
+        'bundle (${files.length} files, ${bundle.compiledPrograms.length} Tier-1)';
+    outPath ??= '${dir.path.replaceAll(RegExp(r'[/\\]+$'), '')}.qbc';
+  } else {
+    final f = File(inputPath);
+    if (!f.existsSync()) {
+      stderr.writeln('File not found: `$inputPath`.');
+      exitCode = 1;
+      return;
+    }
+    final src = f.readAsStringSync();
+    final baseName = f.uri.pathSegments.last;
+    outPath ??= inputPath.endsWith('.quds')
+        ? '${inputPath.substring(0, inputPath.length - 5)}.qbc'
+        : '$inputPath.qbc';
+    final tier1 = forceBundle
+        ? null
+        : QudsBytecodeCompiler.tryCompileSource(src, file: baseName);
+    if (tier1 != null) {
+      bytes = QbcCodec.encodeProgram(tier1, signingSeed: signingSeed);
+      kindLabel = 'tier1 (${tier1.functions.length} functions)';
+    } else {
+      final bundle = QbcBundle.compileFromSources(
+        entryPoint: baseName,
+        files: {baseName: src},
+      );
+      bytes = QbcCodec.encodeBundle(bundle, signingSeed: signingSeed);
+      kindLabel = 'bundle (1 file)';
+    }
+  }
+
+  final outFile = File(outPath);
+  outFile.parent.createSync(recursive: true);
+  outFile.writeAsBytesSync(bytes);
+  final info = QbcCodec.inspect(bytes);
+  stdout.writeln(
+      'Compiled $kindLabel -> ${outFile.path} (${bytes.length} bytes)');
+  stdout.writeln('  SHA-256:   ${info.sha256Hex}');
+  if (info.isSigned) {
+    stdout.writeln('  Signed by: ${info.signerFingerprint}');
+  }
+}
+
+Future<void> _verifyQbcCommand(List<String> args) async {
+  if (args.isEmpty || args.contains('-h') || args.contains('--help')) {
+    stdout.writeln('Usage: quds verify-qbc <file.qbc> [--pubkey <pubfile>]');
+    return;
+  }
+  final path = args.first;
+  String? pubPath;
+  for (var i = 1; i < args.length; i++) {
+    if ((args[i] == '--pubkey' || args[i] == '-k') && i + 1 < args.length) {
+      pubPath = args[++i];
+    }
+  }
+  final f = File(path);
+  if (!f.existsSync()) {
+    stderr.writeln('File not found: `$path`.');
+    exitCode = 1;
+    return;
+  }
+  final pubKey = pubPath != null ? _loadKeyFileOrBase64(pubPath, 32) : null;
+  final info = QbcCodec.inspect(f.readAsBytesSync(), trustedPublicKey: pubKey);
+  stdout
+      .writeln('QBC Verification: ${info.validEnvelope ? "VALID" : "INVALID"}');
+  stdout.writeln(
+      '  Format:    QBC v${info.formatVersion} (${info.kind?.name ?? "unknown"})');
+  stdout.writeln('  Payload:   ${info.payloadBytes} bytes');
+  stdout.writeln(
+      '  SHA-256:   ${info.sha256Hex} (${info.sha256Valid ? "ok" : "MISMATCH"})');
+  stdout.writeln(
+      '  Signed:    ${info.isSigned ? "yes (${info.signerFingerprint})" : "no"}');
+  if (info.signatureValid != null) {
+    stdout.writeln('  Signature: ${info.signatureValid! ? "ok" : "INVALID"}');
+  }
+  if (info.trustedSignerMatch != null) {
+    stdout.writeln(
+        '  Trusted:   ${info.trustedSignerMatch! ? "yes" : "UNTRUSTED"}');
+  }
+  if (info.bytecodeValid != null) {
+    stdout.writeln(
+        '  Bytecode:  ${info.bytecodeValid! ? "verified" : "INVALID"}');
+  }
+  if (info.functionNames.isNotEmpty) {
+    stdout.writeln('  Functions: ${info.functionNames.join(", ")}');
+  }
+  if (info.filePaths.isNotEmpty) {
+    stdout.writeln('  Files:     ${info.filePaths.join(", ")}');
+  }
+  if (info.errors.isNotEmpty) {
+    for (final err in info.errors) {
+      stderr.writeln('  ERROR: $err');
+    }
+    exitCode = 1;
+  }
+}
+
+Future<void> _runQbcCommand(List<String> args) async {
+  if (args.isEmpty || args.contains('-h') || args.contains('--help')) {
+    stdout.writeln(
+        'Usage: quds run-qbc <file.qbc> [--pubkey <pubfile>] [--require-signature]');
+    return;
+  }
+  final path = args.first;
+  String? pubPath;
+  var requireSig = false;
+  for (var i = 1; i < args.length; i++) {
+    if ((args[i] == '--pubkey' || args[i] == '-k') && i + 1 < args.length) {
+      pubPath = args[++i];
+    } else if (args[i] == '--require-signature') {
+      requireSig = true;
+    }
+  }
+  final f = File(path);
+  if (!f.existsSync()) {
+    stderr.writeln('File not found: `$path`.');
+    exitCode = 1;
+    return;
+  }
+  final pubKey = pubPath != null ? _loadKeyFileOrBase64(pubPath, 32) : null;
+  final session = QudsSession(policy: QudsExecutionPolicy.standard());
+  final res = await session.runQbc(
+    f.readAsBytesSync(),
+    trustedPublicKey: pubKey,
+    requireSignature: requireSig,
+  );
+  for (final line in res.printedLines) {
+    stdout.writeln(line);
+  }
+  if (!res.succeeded) {
+    stderr.writeln('Execution failed: ${res.error}');
+    exitCode = 1;
+  } else if (res.printedLines.isEmpty && res.value != null) {
+    stdout.writeln(qudsFormatValue(res.value));
+  }
+  await session.dispose();
 }

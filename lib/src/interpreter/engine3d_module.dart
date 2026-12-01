@@ -1443,6 +1443,18 @@ QudsHostModule buildQudsEngine3DModule({
             glowColor: (n['glowColor'] as String?) ??
                 (n['glow'] is String ? n['glow'] as String : null),
             tint: n['tint'] as String?,
+            thrusterColor: n['thrusterColor'] as String?,
+            thrusterPower: n['thrusterPower'] != null
+                ? _num3d(n['thrusterPower'], c.span).clamp(0.0, 3.0)
+                : 0.0,
+            thrusterSpread: n['thrusterSpread'] != null
+                ? _num3d(n['thrusterSpread'], c.span)
+                : 0.08,
+            thrusterY:
+                n['thrusterY'] != null ? _num3d(n['thrusterY'], c.span) : 0.29,
+            thrusterRadius: n['thrusterRadius'] != null
+                ? _num3d(n['thrusterRadius'], c.span)
+                : 0.046,
           ));
           return sceneObj;
         }),

@@ -76,7 +76,9 @@ void main() {
     expect(stepStart.succeeded, isTrue);
     expect(sfxPlayed, contains('launch'));
     final scene1 = stepStart.outputs.whereType<QudsGame3DSceneOutput>().last;
-    expect(scene1.sprites.any((s) => s.id == 'playerJet'), isTrue);
+    final playerJet = scene1.sprites.firstWhere((s) => s.id == 'playerJet');
+    expect(playerJet.thrusterColor, isNotNull);
+    expect(playerJet.thrusterPower, greaterThan(0.5));
     expect(scene1.sprites.any((s) => s.id.startsWith('drone_')), isTrue);
     expect(scene1.sprites.any((s) => s.id == 'giftCrate'), isTrue);
     expect(scene1.sprites.any((s) => s.id.startsWith('coin_')), isTrue);

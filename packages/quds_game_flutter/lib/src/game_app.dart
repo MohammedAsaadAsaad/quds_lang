@@ -18,10 +18,38 @@ typedef QudsAssetTextLoader = Future<String> Function(String assetPath);
 /// Deterministic 32-byte demo publisher seed so signed `.qbc` slots persisted on
 /// device storage verify cleanly across full app restarts and reboots.
 final Uint8List _defaultPublisherSeed = Uint8List.fromList(const [
-  0x51, 0x75, 0x64, 0x73, 0x48, 0x6F, 0x72, 0x69,
-  0x7A, 0x6F, 0x6E, 0x33, 0x44, 0x4F, 0x54, 0x41,
-  0x4B, 0x65, 0x79, 0x50, 0x75, 0x62, 0x32, 0x30,
-  0x32, 0x36, 0x56, 0x32, 0xAA, 0xBB, 0xCC, 0xDD,
+  0x51,
+  0x75,
+  0x64,
+  0x73,
+  0x48,
+  0x6F,
+  0x72,
+  0x69,
+  0x7A,
+  0x6F,
+  0x6E,
+  0x33,
+  0x44,
+  0x4F,
+  0x54,
+  0x41,
+  0x4B,
+  0x65,
+  0x79,
+  0x50,
+  0x75,
+  0x62,
+  0x32,
+  0x30,
+  0x32,
+  0x36,
+  0x56,
+  0x32,
+  0xAA,
+  0xBB,
+  0xCC,
+  0xDD,
 ]);
 
 /// Describes a real `.quds` CodePush release folder (e.g. `quds/ota_releases/v1_1_0`).
@@ -135,7 +163,8 @@ class QudsGameHostBridge {
 
     b.function('tex', (pos, named, _) {
       final name = '${named['name'] ?? (pos.isNotEmpty ? pos[0] : 'road')}';
-      return textures[name] ?? (textures.isNotEmpty ? textures.values.first : '');
+      return textures[name] ??
+          (textures.isNotEmpty ? textures.values.first : '');
     });
 
     b.function('pollCommand', (pos, named, _) {
@@ -644,9 +673,8 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
   Future<String> _loadTextureDataUri(String assetPath) async {
     final bd = await rootBundle.load(assetPath);
     final bytes = bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes);
-    final mime = assetPath.toLowerCase().endsWith('.png')
-        ? 'image/png'
-        : 'image/jpeg';
+    final mime =
+        assetPath.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
     return 'data:$mime;base64,${base64Encode(bytes)}';
   }
 
@@ -672,9 +700,8 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
   }
 
   void _setBgm(bool enabled) {
-    _nativeChannel
-        .invokeMethod<void>('setBgm', {'enabled': enabled && !_muted})
-        .catchError((_) {});
+    _nativeChannel.invokeMethod<void>(
+        'setBgm', {'enabled': enabled && !_muted}).catchError((_) {});
   }
 
   Future<void> _initRuntime() async {
@@ -721,6 +748,32 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
       _client = client;
       _bridge = bridge;
       _session = session;
+
+      // If the user installed a newer APK over an existing install while on a
+      // persisted release (e.g. v1.1.0), keep their upgraded version AND
+      // refresh the slot's compiled .qbc so new graphics/fixes apply immediately.
+      final preState = await client.loadState();
+      if ((preState.activeSlot == 'a' || preState.activeSlot == 'b') &&
+          preState.activeReleaseId != null) {
+        final match = widget.config.releases
+            .where(
+                (r) => r.version == preState.activeReleaseId && !r.isFaultyDemo)
+            .firstOrNull;
+        if (match != null) {
+          final existingBytes =
+              await storage.readSlotBytes(preState.activeSlot);
+          final freshManifest = await server.publishSpec(match);
+          final freshBytes = await server.downloadReleaseBytes(
+            appId: widget.config.appId,
+            releaseId: match.version,
+          );
+          server.clearActiveRemoteRelease();
+          if (existingBytes == null ||
+              qudsSha256Hex(existingBytes) != freshManifest.bundleSha256) {
+            await storage.writeSlotBytesAtomic(preState.activeSlot, freshBytes);
+          }
+        }
+      }
 
       final boot = await client.bootIntoSession(
         session,
@@ -976,8 +1029,8 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
         await Future<void>.delayed(const Duration(milliseconds: 8));
       }
       server.clearActiveRemoteRelease();
-      await storage.writeStateJsonAtomic(
-          jsonEncode(const QudsCodePushState().toJson()));
+      await storage
+          .writeStateJsonAtomic(jsonEncode(const QudsCodePushState().toJson()));
       bridge.steerDir = 0.0;
       session.clear();
       final boot = await _client!.bootIntoSession(

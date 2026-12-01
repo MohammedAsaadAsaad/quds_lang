@@ -2966,6 +2966,11 @@ class QudsSprite3D {
     this.castShadow = true,
     this.glowColor,
     this.tint,
+    this.thrusterColor,
+    this.thrusterPower = 0.0,
+    this.thrusterSpread = 0.08,
+    this.thrusterY = 0.29,
+    this.thrusterRadius = 0.046,
   });
 
   final String id;
@@ -2977,6 +2982,11 @@ class QudsSprite3D {
   final bool castShadow;
   final String? glowColor;
   final String? tint;
+  final String? thrusterColor;
+  final double thrusterPower;
+  final double thrusterSpread;
+  final double thrusterY;
+  final double thrusterRadius;
 
   Map<String, Object?> toJson() => {
         'id': id,
@@ -2988,6 +2998,13 @@ class QudsSprite3D {
         'castShadow': castShadow,
         if (glowColor != null) 'glowColor': glowColor,
         if (tint != null) 'tint': tint,
+        if (thrusterColor != null && thrusterPower > 0.0) ...{
+          'thrusterColor': thrusterColor,
+          'thrusterPower': thrusterPower,
+          'thrusterSpread': thrusterSpread,
+          'thrusterY': thrusterY,
+          'thrusterRadius': thrusterRadius,
+        },
       };
 }
 

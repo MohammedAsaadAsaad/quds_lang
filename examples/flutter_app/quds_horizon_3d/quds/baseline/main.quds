@@ -286,10 +286,10 @@ if st.mode != "menu":
     s.sprite("giftCrate", pos: [st.giftX, gy, st.giftZ], texture: texGift, width: 2.5, height: 2.35, roll: gRoll, castShadow: true, glowColor: "#34D399")
 
 # ==============================================================================
-# المقاتلة الشبحية الواقعية عالية الدقة + لهب المحركات الديناميكي المتحرّك!
+# المقاتلة الشبحية الواقعية (منظور مطاردة خلفي أفقي) + نيران محركات بلازما مزدوجة من الفوهتين!
 # ==============================================================================
 px = jetX
-py = 1.45 + math.sin(clk.time * 4.2) * 0.08
+py = 1.18 + math.sin(clk.time * 4.2) * 0.07
 b = st.bank
 
 var jetGlow = "#0EA5E9"
@@ -299,28 +299,24 @@ var jetTint = null
 if st.hitFlash > 0.2:
   jetTint = "#FF2233"
 
-s.sprite("playerJet", pos: [px, py, 0.0], texture: texJet, width: 5.2, height: 3.9, roll: b, castShadow: true, glowColor: jetGlow, tint: jetTint)
+s.sprite(
+  "playerJet",
+  pos: [px, py, 0.0],
+  texture: texJet,
+  width: 5.5,
+  height: 2.5,
+  roll: b,
+  castShadow: true,
+  glowColor: jetGlow,
+  tint: jetTint,
+  thrusterColor: "#0EA5E9",
+  thrusterPower: 1.0,
+  thrusterSpread: 0.075,
+  thrusterY: 0.308,
+  thrusterRadius: 0.045,
+)
 
-# نيران محركات بلازما ديناميكية نابضة تخرج من الفوهتين الخلفيتين!
-flickA = 0.85 + math.sin(clk.time * 38.0) * 0.24 + math.cos(clk.time * 57.0) * 0.12
-flickB = 0.85 + math.cos(clk.time * 33.0) * 0.24 + math.sin(clk.time * 49.0) * 0.12
-outerLenL = 1.1 * flickA
-outerLenR = 1.1 * flickB
-coreLenL = 0.65 * flickB
-coreLenR = 0.65 * flickA
-
-s.cone("flameOutL", pos: [px - 0.56, py - 0.36, -1.55 - outerLenL * 0.42], radius: 0.18, height: outerLenL, segments: 12, rot: [-1.57, 0.0, b], color: "#0EA5E9", material: "neon", castShadow: false)
-s.cone("flameOutR", pos: [px + 0.56, py - 0.36, -1.55 - outerLenR * 0.42], radius: 0.18, height: outerLenR, segments: 12, rot: [-1.57, 0.0, b], color: "#0EA5E9", material: "neon", castShadow: false)
-s.cone("flameCoreL", pos: [px - 0.56, py - 0.36, -1.52 - coreLenL * 0.38], radius: 0.1, height: coreLenL, segments: 10, rot: [-1.57, 0.0, b], color: "#F0F9FF", material: "neon", castShadow: false)
-s.cone("flameCoreR", pos: [px + 0.56, py - 0.36, -1.52 - coreLenR * 0.38], radius: 0.1, height: coreLenR, segments: 10, rot: [-1.57, 0.0, b], color: "#F0F9FF", material: "neon", castShadow: false)
-
-s.light(pos: [px, py + 0.25, -2.0], color: "#38BDF8", intensity: 1.7 + flickA * 0.6, radius: 13.0)
-for sp in 0..5:
-  phase = (clk.time * 11.0 + sp * 0.85) % 3.0
-  sz = math.max(0.05, 0.13 - phase * 0.028)
-  wobble = math.sin(clk.time * 18.0 + sp * 2.1) * 0.12
-  s.particle(pos: [px - 0.56 + wobble, py - 0.36 + math.cos(clk.time * 15.0 + sp) * 0.05, -1.8 - phase * 1.15], size: sz, color: "#7DD3FC", glow: true)
-  s.particle(pos: [px + 0.56 - wobble, py - 0.36 + math.sin(clk.time * 15.0 + sp) * 0.05, -1.8 - phase * 1.15], size: sz, color: "#7DD3FC", glow: true)
+s.light(pos: [px, py + 0.2, -2.0], color: "#38BDF8", intensity: 1.8 + math.sin(clk.time * 32.0) * 0.35, radius: 14.0)
 
 if st.hitFlash > 0.2:
   s.shake(amount: st.hitFlash * 0.45)

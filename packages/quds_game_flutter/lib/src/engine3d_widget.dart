@@ -204,6 +204,11 @@ class _DrawPoly {
     this.spriteGlowColor,
     this.spriteTintColor,
     this.spriteFogColor,
+    this.spriteThrusterColor,
+    this.spriteThrusterPower = 0.0,
+    this.spriteThrusterSpread = 0.08,
+    this.spriteThrusterY = 0.29,
+    this.spriteThrusterRadius = 0.046,
   });
   final List<Offset> points;
   final double depth;
@@ -239,6 +244,11 @@ class _DrawPoly {
   final Color? spriteGlowColor;
   final Color? spriteTintColor;
   final Color? spriteFogColor;
+  final Color? spriteThrusterColor;
+  final double spriteThrusterPower;
+  final double spriteThrusterSpread;
+  final double spriteThrusterY;
+  final double spriteThrusterRadius;
 }
 
 class _DrawLine {
@@ -1199,6 +1209,12 @@ class _QudsGame3DPainter extends CustomPainter {
         spriteGlowColor: sp.glowColor != null ? _parseHex(sp.glowColor) : null,
         spriteTintColor: sp.tint != null ? _parseHex(sp.tint) : null,
         spriteFogColor: fogColor,
+        spriteThrusterColor:
+            sp.thrusterColor != null ? _parseHex(sp.thrusterColor) : null,
+        spriteThrusterPower: sp.thrusterPower,
+        spriteThrusterSpread: sp.thrusterSpread,
+        spriteThrusterY: sp.thrusterY,
+        spriteThrusterRadius: sp.thrusterRadius,
       ));
     }
 
@@ -1483,6 +1499,163 @@ class _QudsGame3DPainter extends CustomPainter {
         Rect.fromCenter(center: Offset.zero, width: drawW, height: drawH);
     final src = Rect.fromLTWH(0, 0, iw, ih);
     canvas.drawImageRect(img, src, dst, paint);
+
+    // 2. Pixel-locked Volumetric Twin Afterburner Engine Plumes (inside rotated sprite frame!)
+    if (poly.spriteThrusterColor != null && poly.spriteThrusterPower > 0.01) {
+      final t = scene.animation?.time ?? 0.0;
+      final tc = poly.spriteThrusterColor!;
+      final power = poly.spriteThrusterPower.clamp(0.1, 3.0);
+      final nr = math.max(3.5, drawW * poly.spriteThrusterRadius);
+      final ny = drawH * poly.spriteThrusterY;
+      final nxAbs = drawW * poly.spriteThrusterSpread;
+      final hotMid = Color.lerp(tc, const Color(0xFFFFFBEB), 0.52) ?? tc;
+
+      for (var sideIdx = 0; sideIdx < 2; sideIdx++) {
+        final sign = sideIdx == 0 ? -1.0 : 1.0;
+        final nx = sign * nxAbs;
+        final phaseShift = sideIdx * 1.9;
+        final flick = 0.88 +
+            math.sin(t * 42.0 + phaseShift) * 0.14 +
+            math.cos(t * 67.0 - phaseShift) * 0.08;
+        final flickCore = 0.90 +
+            math.cos(t * 53.0 + phaseShift) * 0.14 +
+            math.sin(t * 79.0) * 0.07;
+
+        final plumeLen = nr * (2.5 + power * 2.1) * flick;
+        final plumeW = nr * (0.92 + power * 0.10);
+
+        // 2a. Soft atmospheric plasma heat bloom around nozzle
+        final bloomCenter = Offset(nx, ny + plumeLen * 0.22);
+        final bloomR = nr * (2.3 + power * 0.75) * flick;
+        canvas.drawCircle(
+          bloomCenter,
+          bloomR,
+          Paint()
+            ..blendMode = BlendMode.plus
+            ..shader = ui.Gradient.radial(
+              bloomCenter,
+              bloomR,
+              [
+                tc.withValues(alpha: (0.48 * vis).clamp(0.0, 0.55)),
+                tc.withValues(alpha: (0.16 * vis).clamp(0.0, 0.22)),
+                tc.withValues(alpha: 0.0),
+              ],
+              const [0.0, 0.45, 1.0],
+            ),
+        );
+
+        // 2b. Outer volumetric plasma exhaust teardrop shooting cleanly out of the nozzle
+        final outerPath = Path()
+          ..moveTo(nx - plumeW * 0.78, ny - nr * 0.12)
+          ..quadraticBezierTo(
+            nx - plumeW * 0.96,
+            ny + plumeLen * 0.36,
+            nx,
+            ny + plumeLen,
+          )
+          ..quadraticBezierTo(
+            nx + plumeW * 0.96,
+            ny + plumeLen * 0.36,
+            nx + plumeW * 0.78,
+            ny - nr * 0.12,
+          )
+          ..close();
+        canvas.drawPath(
+          outerPath,
+          Paint()
+            ..isAntiAlias = true
+            ..blendMode = BlendMode.plus
+            ..maskFilter =
+                MaskFilter.blur(BlurStyle.normal, math.max(1.5, nr * 0.22))
+            ..shader = ui.Gradient.linear(
+              Offset(nx, ny - nr * 0.1),
+              Offset(nx, ny + plumeLen),
+              [
+                hotMid.withValues(alpha: (0.92 * vis).clamp(0.0, 0.96)),
+                tc.withValues(alpha: (0.78 * vis).clamp(0.0, 0.85)),
+                tc.withValues(alpha: (0.28 * vis).clamp(0.0, 0.35)),
+                tc.withValues(alpha: 0.0),
+              ],
+              const [0.0, 0.38, 0.76, 1.0],
+            ),
+        );
+
+        // 2c. White-hot supersonic Mach shock-diamond inner core
+        final coreLen = plumeLen * 0.56 * flickCore;
+        final coreW = plumeW * 0.48;
+        final corePath = Path()
+          ..moveTo(nx - coreW, ny)
+          ..quadraticBezierTo(
+            nx - coreW * 0.85,
+            ny + coreLen * 0.48,
+            nx,
+            ny + coreLen,
+          )
+          ..quadraticBezierTo(
+            nx + coreW * 0.85,
+            ny + coreLen * 0.48,
+            nx + coreW,
+            ny,
+          )
+          ..close();
+        canvas.drawPath(
+          corePath,
+          Paint()
+            ..isAntiAlias = true
+            ..blendMode = BlendMode.plus
+            ..shader = ui.Gradient.linear(
+              Offset(nx, ny),
+              Offset(nx, ny + coreLen),
+              [
+                Colors.white.withValues(alpha: (0.95 * vis).clamp(0.0, 1.0)),
+                hotMid.withValues(alpha: (0.72 * vis).clamp(0.0, 0.82)),
+                tc.withValues(alpha: 0.0),
+              ],
+              const [0.0, 0.55, 1.0],
+            ),
+        );
+
+        // 2d. Incandescent circular turbine inferno filling inside the circular nozzle ring
+        final nozzleCenter = Offset(nx, ny);
+        canvas.drawCircle(
+          nozzleCenter,
+          nr * 0.82,
+          Paint()
+            ..blendMode = BlendMode.plus
+            ..shader = ui.Gradient.radial(
+              nozzleCenter,
+              nr * 0.82,
+              [
+                Colors.white.withValues(alpha: (0.94 * vis).clamp(0.0, 0.96)),
+                hotMid.withValues(alpha: (0.72 * vis).clamp(0.0, 0.80)),
+                tc.withValues(alpha: (0.24 * vis).clamp(0.0, 0.32)),
+                tc.withValues(alpha: 0.0),
+              ],
+              const [0.0, 0.38, 0.78, 1.0],
+            ),
+        );
+
+        // 2e. Fast-streaming glowing exhaust embers shooting out of the nozzle
+        for (var sp = 0; sp < 4; sp++) {
+          final p =
+              (t * (4.2 + power * 1.4) + sp * 0.25 + sideIdx * 0.13) % 1.0;
+          final ex =
+              nx + math.sin(t * 24.0 + sp * 3.1 + sideIdx) * nr * 0.36 * p;
+          final ey = ny + nr * 0.25 + p * plumeLen * 1.38;
+          final er = math.max(1.2, nr * 0.22 * (1.0 - p * 0.72));
+          final ea = ((1.0 - p) * 0.88 * vis).clamp(0.0, 0.9);
+          canvas.drawCircle(
+            Offset(ex, ey),
+            er,
+            Paint()
+              ..blendMode = BlendMode.plus
+              ..color =
+                  (sp.isEven ? Colors.white : hotMid).withValues(alpha: ea),
+          );
+        }
+      }
+    }
+
     canvas.restore();
   }
 

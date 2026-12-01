@@ -409,10 +409,10 @@ if st.mode != "menu":
       s.particle(pos: [st.boomX + math.cos(ang) * rad, 1.65 + math.sin(ang) * rad * 0.7, st.boomZ], size: 0.3, color: "#F472B6", glow: true)
 
 # ==============================================================================
-# المقاتلة السيبرانية الواقعية (v1.2.0) + لهب بلازما بنفسجي نابض!
+# المقاتلة السيبرانية الواقعية (منظور مطاردة خلفي أفقي) + نيران بلازما مزدوجة من الفوهتين!
 # ==============================================================================
 px = jetX
-py = 1.45 + math.sin(clk.time * 4.8) * 0.08
+py = 1.18 + math.sin(clk.time * 4.8) * 0.07
 b = st.bank
 
 var jetGlow = "#C084FC"
@@ -424,33 +424,30 @@ var jetTint = null
 if st.hitFlash > 0.2:
   jetTint = "#FF2233"
 
-s.sprite("playerJet", pos: [px, py, 0.0], texture: texJet, width: 5.2, height: 4.1, roll: b, castShadow: true, glowColor: jetGlow, tint: jetTint)
-
-flickA = 0.85 + math.sin(clk.time * 44.0) * 0.25 + math.cos(clk.time * 65.0) * 0.12
-flickB = 0.85 + math.cos(clk.time * 39.0) * 0.25 + math.sin(clk.time * 55.0) * 0.12
-var flameMult = 1.0
+var flamePower = 1.12
 var outerCol = "#EC4899"
 if turboActive:
-  flameMult = 2.25
+  flamePower = 2.25
   outerCol = "#38BDF8"
 
-outerLenL = 1.3 * flameMult * flickA
-outerLenR = 1.3 * flameMult * flickB
-coreLenL = 0.76 * flameMult * flickB
-coreLenR = 0.76 * flameMult * flickA
+s.sprite(
+  "playerJet",
+  pos: [px, py, 0.0],
+  texture: texJet,
+  width: 5.8,
+  height: 2.4,
+  roll: b,
+  castShadow: true,
+  glowColor: jetGlow,
+  tint: jetTint,
+  thrusterColor: outerCol,
+  thrusterPower: flamePower,
+  thrusterSpread: 0.074,
+  thrusterY: 0.266,
+  thrusterRadius: 0.046,
+)
 
-s.cone("flameOutL", pos: [px - 0.56, py - 0.38, -1.6 - outerLenL * 0.42], radius: 0.21, height: outerLenL, segments: 12, rot: [-1.57, 0.0, b], color: outerCol, material: "neon", castShadow: false)
-s.cone("flameOutR", pos: [px + 0.56, py - 0.38, -1.6 - outerLenR * 0.42], radius: 0.21, height: outerLenR, segments: 12, rot: [-1.57, 0.0, b], color: outerCol, material: "neon", castShadow: false)
-s.cone("flameCoreL", pos: [px - 0.56, py - 0.38, -1.56 - coreLenL * 0.38], radius: 0.11, height: coreLenL, segments: 10, rot: [-1.57, 0.0, b], color: "#FFFFFF", material: "neon", castShadow: false)
-s.cone("flameCoreR", pos: [px + 0.56, py - 0.38, -1.56 - coreLenR * 0.38], radius: 0.11, height: coreLenR, segments: 10, rot: [-1.57, 0.0, b], color: "#FFFFFF", material: "neon", castShadow: false)
-
-s.light(pos: [px, py + 0.25, -2.1], color: outerCol, intensity: 2.1 + flickA * 0.7, radius: 15.0)
-for sp in 0..6:
-  phase = (clk.time * 13.5 + sp * 0.8) % 3.2
-  sz = math.max(0.05, 0.14 * flameMult - phase * 0.03)
-  wobble = math.sin(clk.time * 22.0 + sp * 2.3) * 0.14
-  s.particle(pos: [px - 0.56 + wobble, py - 0.38 + math.cos(clk.time * 18.0 + sp) * 0.05, -1.9 - phase * 1.25], size: sz, color: "#E879F9", glow: true)
-  s.particle(pos: [px + 0.56 - wobble, py - 0.38 + math.sin(clk.time * 18.0 + sp) * 0.05, -1.9 - phase * 1.25], size: sz, color: "#38BDF8", glow: true)
+s.light(pos: [px, py + 0.2, -2.1], color: outerCol, intensity: 2.1 + math.sin(clk.time * 38.0) * 0.45, radius: 15.0)
 
 if st.hitFlash > 0.2:
   s.shake(amount: st.hitFlash * 0.5)

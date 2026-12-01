@@ -242,7 +242,7 @@ buildTopHud(
         py: 2,
         radius: 10,
         bg: 0xCC0E7490,
-        child: ui.text(text: "🛡️ {shieldTimer.toInt()}s", size: 10, weight: "900", color: 0xFFFFFFFF),
+        child: ui.text(text: "🛡️ {(shieldTimer + 0.99).toInt()}s", size: 10, weight: "900", color: 0xFFFFFFFF),
       ),
     )
   if multiTimer > 0.0:
@@ -252,7 +252,7 @@ buildTopHud(
         py: 2,
         radius: 10,
         bg: 0xCC059669,
-        child: ui.text(text: "🔥 ×3 {multiTimer.toInt()}s", size: 10, weight: "900", color: 0xFFFFFFFF),
+        child: ui.text(text: "🔥 ×3 {(multiTimer + 0.99).toInt()}s", size: 10, weight: "900", color: 0xFFFFFFFF),
       ),
     )
 

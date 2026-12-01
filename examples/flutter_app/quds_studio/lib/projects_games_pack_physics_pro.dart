@@ -115,25 +115,22 @@ use dart:math as math
 
 clk = viz.animate(fps: 60)
 ptr = viz.pointer()
-nextBtn = viz.button("next", label: "⏭️ الطاولة التالية")
-resetBtn = viz.button("reset", label: "🔄 إعادة الطاولة")
 
-var lastNext = viz.state("lastNext", 0)
-var lastReset = viz.state("lastReset", 0)
-var stage = viz.state("stage", 1)
-var score = viz.state("score", 0)
-var shots = viz.state("shots", 0)
-var combo = viz.state("combo", 0)
-var aiming = viz.state("aiming", false)
-var aimAng = viz.state("aimAng", 1.570796)
-var aimPow = viz.state("aimPow", 0.0)
-var strikeT = viz.state("strikeT", 0.0)
-var trail = viz.state("trail", [])
-var rings = viz.state("rings", [])
-var msg = viz.state("msg", "اسحب للخلف من أي مكان للتصويب وأفلت لضرب الكرة البيضاء!")
-var initDone = viz.state("init", false)
+st = viz.store(
+  stage: 1,
+  score: 0,
+  shots: 0,
+  combo: 0,
+  aiming: false,
+  aimAng: 1.570796,
+  aimPow: 0.0,
+  strikeT: 0.0,
+  trail: [],
+  rings: [],
+  msg: "اسحب للخلف من أي مكان للتصويب وأفلت لضرب الكرة البيضاء!",
+  init: false
+)
 
-# Championship table interior bounds: X in [-4.4, 4.4], Y in [-6.8, 6.8]
 halfW = 4.4
 halfH = 6.8
 ballR = 0.34
@@ -157,92 +154,57 @@ world = phys.world(
   bounds: [-halfW, halfW, -halfH, halfH, -1.0, 1.0]
 )
 
-setupTable(st: int):
+setupTable(tbl: int):
   world.reset()
   world.sphere("cue", [0.0, -3.6, 0.0], radius: ballR, mass: 1.0, restitution: 0.95, friction: 0.04, tag: "cue", color: "#F8FAFC")
-  if st == 1:
-    # Classic Pro 6-ball + 8-ball rack
-    pts = [
-      [0.0, 1.8],
-      [-0.38, 2.48], [0.38, 2.48],
-      [-0.76, 3.16], [0.0, 3.16], [0.76, 3.16],
-      [0.0, 3.84]
-    ]
-    for i in 0..<pts.length:
-      col = if i == 4: "#111827" else: ballPalette[i]
-      tag = if i == 4: "eight" else: "obj"
-      world.sphere("b{i}", [pts[i][0], pts[i][1], 0.0], radius: ballR, mass: 1.0, restitution: 0.95, friction: 0.04, tag: tag, color: col)
-  else if st == 2:
-    # Full 9-Ball Diamond Rack!
-    pts = [
-      [0.0, 1.3],
-      [-0.38, 1.98], [0.38, 1.98],
-      [-0.76, 2.66], [0.0, 2.66], [0.76, 2.66],
-      [-0.38, 3.34], [0.38, 3.34],
-      [0.0, 4.02]
-    ]
-    for i in 0..<pts.length:
-      col = if i == 4: "#111827" else: ballPalette[i % ballPalette.length]
-      tag = if i == 4: "eight" else: "obj"
-      world.sphere("b{i}", [pts[i][0], pts[i][1], 0.0], radius: ballR, mass: 1.0, restitution: 0.95, friction: 0.04, tag: tag, color: col)
-  else if st == 3:
-    # Corner Pocket Lineup
-    pts = [
-      [-3.1, 5.2], [3.1, 5.2], [-3.2, 0.2], [3.2, 0.2],
-      [0.0, 2.6], [-1.5, 3.9], [1.5, 3.9]
-    ]
-    for i in 0..<pts.length:
-      col = if i == 4: "#111827" else: ballPalette[i]
-      tag = if i == 4: "eight" else: "obj"
-      world.sphere("b{i}", [pts[i][0], pts[i][1], 0.0], radius: ballR, mass: 1.0, restitution: 0.95, friction: 0.04, tag: tag, color: col)
-  else if st == 4:
-    # Bank-Shot Twins
-    pts = [
-      [-2.2, 1.8], [-1.4, 1.8], [1.4, 1.8], [2.2, 1.8],
-      [0.0, 3.4], [-1.6, 5.0], [1.6, 5.0]
-    ]
-    for i in 0..<pts.length:
-      col = if i == 4: "#111827" else: ballPalette[i]
-      tag = if i == 4: "eight" else: "obj"
-      world.sphere("b{i}", [pts[i][0], pts[i][1], 0.0], radius: ballR, mass: 1.0, restitution: 0.95, friction: 0.04, tag: tag, color: col)
-  else:
-    # Grand Championship Star
-    pts = [
-      [0.0, 1.2], [-0.9, 2.0], [0.9, 2.0],
-      [-1.8, 3.2], [0.0, 2.9], [1.8, 3.2],
-      [-0.9, 4.4], [0.9, 4.4]
-    ]
-    for i in 0..<pts.length:
-      col = if i == 4: "#111827" else: ballPalette[i]
-      tag = if i == 4: "eight" else: "obj"
-      world.sphere("b{i}", [pts[i][0], pts[i][1], 0.0], radius: ballR, mass: 1.0, restitution: 0.95, friction: 0.04, tag: tag, color: col)
+  pts = if tbl == 1: [
+    [0.0, 1.8], [-0.38, 2.48], [0.38, 2.48],
+    [-0.76, 3.16], [0.0, 3.16], [0.76, 3.16], [0.0, 3.84]
+  ] else if tbl == 2: [
+    [0.0, 1.3], [-0.38, 1.98], [0.38, 1.98],
+    [-0.76, 2.66], [0.0, 2.66], [0.76, 2.66],
+    [-0.38, 3.34], [0.38, 3.34], [0.0, 4.02]
+  ] else if tbl == 3: [
+    [-3.1, 5.2], [3.1, 5.2], [-3.2, 0.2], [3.2, 0.2],
+    [0.0, 2.6], [-1.5, 3.9], [1.5, 3.9]
+  ] else if tbl == 4: [
+    [-2.2, 1.8], [-1.4, 1.8], [1.4, 1.8], [2.2, 1.8],
+    [0.0, 3.4], [-1.6, 5.0], [1.6, 5.0]
+  ] else: [
+    [0.0, 1.2], [-0.9, 2.0], [0.9, 2.0],
+    [-1.8, 3.2], [0.0, 2.9], [1.8, 3.2],
+    [-0.9, 4.4], [0.9, 4.4]
+  ]
+  for i in 0..<pts.length:
+    bid = if i == 4: "b8" else: "b{i}"
+    col = if i == 4: "#111827" else: ballPalette[i % ballPalette.length]
+    tag = if i == 4: "eight" else: "obj"
+    world.sphere(bid, [pts[i][0], pts[i][1], 0.0], radius: ballR, mass: 1.0, restitution: 0.95, friction: 0.04, tag: tag, color: col)
 
-if not initDone:
-  setupTable(stage)
-  initDone = true
+if not st.init:
+  setupTable(st.stage)
+  st.init = true
 
-if resetBtn > lastReset:
-  lastReset = resetBtn
-  shots = 0
-  combo = 0
-  aiming = false
-  trail = []
-  rings = []
-  setupTable(stage)
-  msg = "تمت إعادة ترتيب الكرات — صوّب واسحب للخلف!"
-  audio.sfx("powerup")
-
-if nextBtn > lastNext:
-  lastNext = nextBtn
-  stage = if stage >= 5: 1 else: stage + 1
-  shots = 0
-  combo = 0
-  aiming = false
-  trail = []
-  rings = []
-  setupTable(stage)
-  msg = "🎱 الطاولة {stage}/5 جاهزة!"
+if viz.pressed("next", label: "⏭️ الطاولة التالية"):
+  st.stage = if st.stage >= 5: 1 else: st.stage + 1
+  st.shots = 0
+  st.combo = 0
+  st.aiming = false
+  st.trail = []
+  st.rings = []
+  setupTable(st.stage)
+  st.msg = "🎱 الطاولة {st.stage}/5 جاهزة!"
   audio.sfx("levelup")
+
+if viz.pressed("reset", label: "🔄 إعادة الطاولة"):
+  st.shots = 0
+  st.combo = 0
+  st.aiming = false
+  st.trail = []
+  st.rings = []
+  setupTable(st.stage)
+  st.msg = "تمت إعادة ترتيب الكرات — صوّب واسحب للخلف!"
+  audio.sfx("powerup")
 
 dt = phys.clamp(clk.dt, 0.005, 0.04)
 stopped = world.allStopped(threshold: 0.14, sleep: true)
@@ -250,49 +212,46 @@ cue = world.body("cue")
 
 if stopped and cue != null:
   if ptr.down:
-    aiming = true
-    # Pull back away from cue ball to aim forward (slingshot feel!)
+    st.aiming = true
     dx = cue.x - ptr.x
     dy = cue.y - ptr.y
     dist = math.sqrt(dx * dx + dy * dy)
     if dist > 0.15:
-      aimAng = math.atan2(dy, dx)
-      aimPow = phys.clamp((dist - 0.25) / 3.8, 0.12, 1.0)
-  else if aiming:
-    aiming = false
-    if aimPow > 0.14:
-      spd = 5.0 + aimPow * 17.5
-      world.setVel("cue", [math.cos(aimAng) * spd, math.sin(aimAng) * spd, 0.0])
-      shots = shots + 1
-      strikeT = 0.22
-      trail = []
-      msg = "💥 ضربة بقوة {(aimPow * 100.0).round()}%!"
-      audio.tone(240.0 + aimPow * 260.0, ms: 50, wave: "triangle", volume: 0.55)
+      st.aimAng = math.atan2(dy, dx)
+      st.aimPow = phys.clamp((dist - 0.25) / 3.8, 0.12, 1.0)
+  else if st.aiming:
+    st.aiming = false
+    if st.aimPow > 0.14:
+      spd = 5.0 + st.aimPow * 17.5
+      world.setVel("cue", [math.cos(st.aimAng) * spd, math.sin(st.aimAng) * spd, 0.0])
+      st.shots = st.shots + 1
+      st.strikeT = 0.22
+      st.trail = []
+      st.msg = "💥 ضربة بقوة {(st.aimPow * 100.0).round()}%!"
+      audio.tone(240.0 + st.aimPow * 260.0, ms: 50, wave: "triangle", volume: 0.55)
 
-if strikeT > 0.0:
-  strikeT = math.max(0.0, strikeT - dt)
+if st.strikeT > 0.0:
+  st.strikeT = math.max(0.0, st.strikeT - dt)
 
 evs = world.step(dt)
 for ev in evs:
   if ev.impact > 0.65:
     if ev.tagB == "cushion":
       audio.tone(170.0, ms: 28, wave: "sine", volume: 0.3)
-      rings.add([ev.x, ev.y, 0.18, "#34D399"])
+      st.rings.add([ev.x, ev.y, 0.18, "#34D399"])
     else:
       audio.tone(540.0 + phys.clamp(ev.impact * 30.0, 0.0, 320.0), ms: 25, wave: "triangle", volume: 0.45)
-      rings.add([ev.x, ev.y, 0.16, "#FDE047"])
+      st.rings.add([ev.x, ev.y, 0.16, "#FDE047"])
 
-# Update cue motion trail
 cueNow = world.body("cue")
 if cueNow != null and cueNow.speed > 1.5:
-  trail.add([cueNow.x, cueNow.y])
-  if trail.length > 14:
+  st.trail.add([cueNow.x, cueNow.y])
+  if st.trail.length > 14:
     var nt = []
-    for ti in 1..<trail.length:
-      nt.add(trail[ti])
-    trail = nt
+    for ti in 1..<st.trail.length:
+      nt.add(st.trail[ti])
+    st.trail = nt
 
-# Check all 6 pockets
 var remObj = 0
 var scratched = false
 for b in world.bodies():
@@ -302,16 +261,16 @@ for b in world.bodies():
     pdy = b.y - pk[1]
     if pdx * pdx + pdy * pdy < 0.68 * 0.68:
       sunk = true
-      rings.add([pk[0], pk[1], 0.25, "#FACC15"])
+      st.rings.add([pk[0], pk[1], 0.25, "#FACC15"])
   if sunk:
     if b.id == "cue":
       scratched = true
     else:
       world.remove(b.id)
-      combo = combo + 1
-      pts = if b.tag == "eight": 300 else: (120 + combo * 35)
-      score = score + pts
-      msg = "✨ كرة في الجيب! +{pts} (سلسلة x{combo})"
+      st.combo = st.combo + 1
+      pts = if b.tag == "eight": 300 else: (120 + st.combo * 35)
+      st.score = st.score + pts
+      st.msg = "✨ كرة في الجيب! +{pts} (سلسلة x{st.combo})"
       audio.sfx("coin")
   else if b.id != "cue":
     remObj = remObj + 1
@@ -319,84 +278,62 @@ for b in world.bodies():
 if scratched:
   world.setPos("cue", [0.0, -3.6, 0.0])
   world.setVel("cue", [0.0, 0.0, 0.0])
-  combo = 0
-  score = math.max(0, score - 50)
-  msg = "⚠️ خطأ: سقطت الكرة البيضاء! أُعيدت لنقطة البداية (-50)"
+  st.combo = 0
+  st.score = math.max(0, st.score - 50)
+  st.msg = "⚠️ خطأ: سقطت الكرة البيضاء! أُعيدت لنقطة البداية (-50)"
   audio.sfx("hit")
 
 if remObj == 0:
-  score = score + 500
-  stage = if stage >= 5: 1 else: stage + 1
-  shots = 0
-  setupTable(stage)
-  msg = "🏆 مسحت الطاولة بالكامل! +500 — طاولة {stage}/5"
+  st.score = st.score + 500
+  st.stage = if st.stage >= 5: 1 else: st.stage + 1
+  st.shots = 0
+  setupTable(st.stage)
+  st.msg = "🏆 مسحت الطاولة بالكامل! +500 — طاولة {st.stage}/5"
   audio.sfx("success")
 
-# Animate spark rings
 var nextRings = []
-for rg in rings:
+for rg in st.rings:
   nr = rg[2] + dt * 3.4
   if nr < 1.15:
     nextRings.add([rg[0], rg[1], nr, rg[3]])
-rings = nextRings
-
-viz.setState("lastNext", lastNext)
-viz.setState("lastReset", lastReset)
-viz.setState("stage", stage)
-viz.setState("score", score)
-viz.setState("shots", shots)
-viz.setState("combo", combo)
-viz.setState("aiming", aiming)
-viz.setState("aimAng", aimAng)
-viz.setState("aimPow", aimPow)
-viz.setState("strikeT", strikeT)
-viz.setState("trail", trail)
-viz.setState("rings", rings)
-viz.setState("msg", msg)
-viz.setState("init", initDone)
+st.rings = nextRings
 
 # RENDER CHAMPIONSHIP 2D BILLIARDS TABLE
 scene = viz.scene(
-  title: "🎱 بلياردو 8-Ball الاحترافي — طاولة {stage}/5",
+  title: "🎱 بلياردو 8-Ball الاحترافي — طاولة {st.stage}/5",
   grid: false,
   axes: false,
   bounds: [-5.7, 5.7, -8.1, 8.1],
   touch: true
 )
 
-# Dark mahogany room + polished wooden outer rail + emerald tournament felt
 scene.rect("room_bg", 0.0, 0.0, 11.4, 16.2, radius: 0.3, fillGradient: ["#090D16", "#111827", "#030712"], stroke: "#1E293B", strokeWidth: 1.5)
 scene.rect("wood_outer", 0.0, 0.0, 10.1, 14.9, radius: 0.55, fillGradient: ["#7C2D12", "#5C210B", "#431407"], stroke: "#D97706", strokeWidth: 2.6, dropShadow: true)
 scene.rect("felt_cloth", 0.0, 0.0, 8.85, 13.65, radius: 0.28, fillGradient: ["#10B981", "#059669", "#065F46"], stroke: "#047857", strokeWidth: 2.2)
 
-# Baulk line, D-arc & foot spot
 scene.segment("baulk", [-4.3, -3.6], [4.3, -3.6], color: "#A7F3D066", strokeWidth: 1.4)
 scene.circle("center_spot", [0.0, 0.0], 0.10, fill: "#A7F3D088", stroke: "#00000000")
 scene.circle("foot_spot", [0.0, 1.8], 0.11, fill: "#FDE047AA", stroke: "#00000000")
 
-# Rail ivory diamond sights
 for s in -2..2:
   sy = s * 2.5
   scene.circle("dl_{s}", [-4.76, sy], 0.075, fill: "#FDE68A", stroke: "#92400E", strokeWidth: 0.6)
   scene.circle("dr_{s}", [4.76, sy], 0.075, fill: "#FDE68A", stroke: "#92400E", strokeWidth: 0.6)
 
-# 6 Pockets with brass jaws
 for pi in 0..<pockets.length:
   pk = pockets[pi]
   scene.circle("pk_brass_{pi}", [pk[0], pk[1]], 0.60, fill: "#B45309", stroke: "#F59E0B", strokeWidth: 1.4)
   scene.circle("pk_hole_{pi}", [pk[0], pk[1]], 0.48, fill: "#020617", stroke: "#0F172A", strokeWidth: 1.0)
 
-# Cue motion comet trail
-for ti in 0..<trail.length:
-  tp = trail[ti]
-  frac = (ti + 1) / (trail.length + 1)
+for ti in 0..<st.trail.length:
+  tp = st.trail[ti]
+  frac = (ti + 1) / (st.trail.length + 1)
   scene.circle("tr_{ti}", [tp[0], tp[1]], ballR * 0.62 * frac, fill: "#F8FAFC33", stroke: "#00000000")
 
-# Ghost-Ball SphereCast Aiming Guide + Animated Wooden Cue Stick!
 cueRender = world.body("cue")
-if cueRender != null and (stopped or strikeT > 0.0):
-  dxA = math.cos(aimAng)
-  dyA = math.sin(aimAng)
+if cueRender != null and (stopped or st.strikeT > 0.0):
+  dxA = math.cos(st.aimAng)
+  dyA = math.sin(st.aimAng)
   if stopped:
     cast = world.sphereCast([cueRender.x, cueRender.y, 0.0], [dxA, dyA, 0.0], ballR, maxDist: 18.0, excludeId: "cue")
     scene.segment("aim_line", [cueRender.x, cueRender.y], [cast.x, cast.y], color: "#FDE047CC", strokeWidth: 1.8, dashed: true)
@@ -404,8 +341,7 @@ if cueRender != null and (stopped or strikeT > 0.0):
     gCol = if cast.kind == "body": "#34D399EE" else: "#F472B6DD"
     scene.segment("deflect_line", [cast.x, cast.y], [cast.x + cast.targetDx * 2.7, cast.y + cast.targetDy * 2.7], color: gCol, strokeWidth: 2.2)
 
-  # Wooden cue stick with smooth pullback & strike snap!
-  pullDist = if strikeT > 0.0: (0.14 - strikeT * 3.0) else: (0.48 + aimPow * 1.85)
+  pullDist = if st.strikeT > 0.0: (0.14 - st.strikeT * 3.0) else: (0.48 + st.aimPow * 1.85)
   tipX = cueRender.x - dxA * pullDist
   tipY = cueRender.y - dyA * pullDist
   buttX = cueRender.x - dxA * (pullDist + 5.6)
@@ -416,34 +352,26 @@ if cueRender != null and (stopped or strikeT > 0.0):
   scene.segment("cue_grip", [midX, midY], [buttX, buttY], color: "#78350F", strokeWidth: 6.2)
   scene.circle("cue_chalk", [tipX, tipY], 0.09, fill: "#38BDF8", stroke: "#E0F2FE", strokeWidth: 0.8)
 
-# Render all glossy balls with shadows + specular shine dots + 8-ball center ring!
-for b in world.bodies():
-  col = if b.id == "cue": "#F8FAFC" else: (if b.tag == "eight": "#111827" else: "#F59E0B")
-  # Use body's assigned color if available
-  bCol = if b.id == "cue": "#F8FAFC" else: (if b.tag == "eight": "#111827" else: b.color)
-  scene.circle("sh_{b.id}", [b.x + 0.08, b.y - 0.09], ballR * 1.02, fill: "#02061755", stroke: "#00000000")
-  scene.circle("bl_{b.id}", [b.x, b.y], ballR, fill: bCol, stroke: "#F8FAFC66", strokeWidth: 1.1)
-  # Specular light reflection dot
-  scene.circle("sp_{b.id}", [b.x - ballR * 0.30, b.y + ballR * 0.30], ballR * 0.25, fill: "#FFFFFFAA", stroke: "#00000000")
-  if b.tag == "eight":
-    scene.circle("e8_{b.id}", [b.x, b.y], ballR * 0.42, fill: "#F8FAFC", stroke: "#00000000")
+# 1-Line Glossy 2D Physics Sync (shadows + balls + specular highlights!)
+scene.syncPhysics(world, gloss: true, dropShadow: true, glowTags: ["cue"])
+b8 = world.body("b8")
+if b8 != null:
+  scene.circle("e8_spot", [b8.x, b8.y], ballR * 0.42, fill: "#F8FAFC", stroke: "#00000000")
 
-# Spark burst rings
-for ri in 0..<rings.length:
-  rg = rings[ri]
+for ri in 0..<st.rings.length:
+  rg = st.rings[ri]
   scene.circle("fx_{ri}", [rg[0], rg[1]], rg[2], fill: "#00000000", stroke: rg[3], strokeWidth: 2.0)
 
-# Power meter bar at bottom when aiming
-if aiming:
-  pCol = if aimPow > 0.78: "#EF4444" else: (if aimPow > 0.45: "#F59E0B" else: "#10B981")
+if st.aiming:
+  pCol = if st.aimPow > 0.78: "#EF4444" else: (if st.aimPow > 0.45: "#F59E0B" else: "#10B981")
   scene.rect("pwr_bg", 0.0, -7.55, 6.2, 0.42, radius: 0.16, fill: "#0F172ADD", stroke: "#475569", strokeWidth: 1.2)
-  pw = math.max(0.2, 6.0 * aimPow)
+  pw = math.max(0.2, 6.0 * st.aimPow)
   scene.rect("pwr_fill", -3.0 + pw * 0.5, -7.55, pw, 0.30, radius: 0.12, fill: pCol, stroke: "#00000000")
 
-scene.label("hdr", [0.0, 7.58], msg, color: "#A7F3D0", fontSize: 11.5, align: "center", bold: true)
-scene.readout("النقاط", score, decimals: 0, color: "#10B981")
+scene.label("hdr", [0.0, 7.58], st.msg, color: "#A7F3D0", fontSize: 11.5, align: "center", bold: true)
+scene.readout("النقاط", st.score, decimals: 0, color: "#10B981")
 scene.readout("المتبقية", remObj, decimals: 0, color: "#FACC15")
-scene.readout("الضربات", shots, decimals: 0, color: "#38BDF8")
+scene.readout("الضربات", st.shots, decimals: 0, color: "#38BDF8")
 scene.render()
 ''');
   return ws;

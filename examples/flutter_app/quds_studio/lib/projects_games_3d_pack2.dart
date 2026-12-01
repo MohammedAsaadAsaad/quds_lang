@@ -114,33 +114,26 @@ use dart:math as math
 
 clk = e3d.animate(fps: 60)
 ptr = e3d.pointer()
-shootBtn = e3d.button("shoot", caption: "🎱 اضرب الكرة")
-powBtn = e3d.button("power", caption: "⚡ تبديل القوة")
-camBtn = e3d.button("cam", caption: "📷 تبديل الكاميرا")
-nextBtn = e3d.button("next", caption: "⏭️ الطاولة التالية")
-resetBtn = e3d.button("reset", caption: "🔄 إعادة")
 
-var lastShoot = e3d.state("lastShoot", 0)
-var lastPow = e3d.state("lastPow", 0)
-var lastCam = e3d.state("lastCam", 0)
-var lastNext = e3d.state("lastNext", 0)
-var lastReset = e3d.state("lastReset", 0)
-
-var stage = e3d.state("stage", 1)
-var score = e3d.state("score", 0)
-var shots = e3d.state("shots", 0)
-var combo = e3d.state("combo", 0)
-var aimAng = e3d.state("aimAng", 0.0)
-var powerPct = e3d.state("powerPct", 72.0)
-var camMode = e3d.state("camMode", 0)
-var strikeAnim = e3d.state("strikeAnim", 0.0)
-var wasDown = e3d.state("wasDown", false)
-var lastPtrX = e3d.state("lastPtrX", 0.0)
-var lastPtrY = e3d.state("lastPtrY", 0.0)
-var sparkPts = e3d.state("sparkPts", [])
-var sparkT = e3d.state("sparkT", 0.0)
-var statusMsg = e3d.state("msg", "اسحب لتصويب العصا واضغط 🎱 اضرب الكرة!")
-var initialized = e3d.state("init", false)
+st = e3d.store(
+  stage: 1,
+  score: 0,
+  shots: 0,
+  combo: 0,
+  aimAng: 0.0,
+  powerPct: 72.0,
+  camMode: 0,
+  strikeAnim: 0.0,
+  shake: 0.0,
+  wasDown: false,
+  startPtrY: 0.0,
+  lastPtrX: 0.0,
+  lastPtrY: 0.0,
+  sparkPts: [],
+  sparkT: 0.0,
+  msg: "اسحب يمين/يسار للتصويب وللأسفل لشحن القوة ثم أفلت أو اضغط 🎱!",
+  init: false
+)
 
 # Table interior bounds: X in [-4.5, 4.5], Z in [-8.2, 8.2], Ball radius = 0.36
 halfW = 4.5
@@ -167,139 +160,107 @@ world = phys.world(
   bounds: [-halfW, halfW, 0.0, 2.5, -halfL, halfL]
 )
 
-setupRack(st: int):
+setupRack(tbl: int):
   world.reset()
   world.sphere("cue", [0.0, ballY, -4.4], radius: ballR, mass: 1.0, restitution: 0.94, friction: 0.04, tag: "cue", color: "#F8FAFC")
-  if st == 1:
-    # Classic 6-ball + 8-ball Pro Triangle
-    coords = [
-      [0.0, 2.2],
-      [-0.40, 2.92], [0.40, 2.92],
-      [-0.80, 3.64], [0.0, 3.64], [0.80, 3.64],
-      [0.0, 4.36]
-    ]
-    for i in 0..<coords.length:
-      tag = if i == 4: "eight" else: "obj"
-      col = if i == 4: "#111827" else: ballColors[i]
-      world.sphere("b{i}", [coords[i][0], ballY, coords[i][1]], radius: ballR, mass: 1.0, restitution: 0.94, friction: 0.04, tag: tag, color: col)
-  else if st == 2:
-    # Diamond Formation
-    coords = [
-      [0.0, 1.8], [-0.55, 2.55], [0.55, 2.55],
-      [-1.10, 3.30], [0.0, 3.30], [1.10, 3.30], [0.0, 4.20]
-    ]
-    for i in 0..<coords.length:
-      tag = if i == 4: "eight" else: "obj"
-      col = if i == 4: "#111827" else: ballColors[i]
-      world.sphere("b{i}", [coords[i][0], ballY, coords[i][1]], radius: ballR, mass: 1.0, restitution: 0.94, friction: 0.04, tag: tag, color: col)
-  else if st == 3:
-    # Pocket Snipers (balls lined near pockets!)
-    coords = [
-      [-3.1, 6.4], [3.1, 6.4], [-3.2, 0.3], [3.2, 0.3],
-      [0.0, 3.2], [-1.5, 4.6], [1.5, 4.6]
-    ]
-    for i in 0..<coords.length:
-      tag = if i == 4: "eight" else: "obj"
-      col = if i == 4: "#111827" else: ballColors[i]
-      world.sphere("b{i}", [coords[i][0], ballY, coords[i][1]], radius: ballR, mass: 1.0, restitution: 0.94, friction: 0.04, tag: tag, color: col)
-  else if st == 4:
-    # Dual Cluster Cross
-    coords = [
-      [-1.8, 2.4], [-1.0, 2.4], [1.0, 2.4], [1.8, 2.4],
-      [0.0, 3.6], [-0.9, 5.2], [0.9, 5.2]
-    ]
-    for i in 0..<coords.length:
-      tag = if i == 4: "eight" else: "obj"
-      col = if i == 4: "#111827" else: ballColors[i]
-      world.sphere("b{i}", [coords[i][0], ballY, coords[i][1]], radius: ballR, mass: 1.0, restitution: 0.94, friction: 0.04, tag: tag, color: col)
-  else:
-    # Championship Grand Star
-    coords = [
-      [0.0, 1.5], [-0.85, 2.25], [0.85, 2.25],
-      [-1.65, 3.6], [0.0, 3.2], [1.65, 3.6], [0.0, 5.2]
-    ]
-    for i in 0..<coords.length:
-      tag = if i == 4: "eight" else: "obj"
-      col = if i == 4: "#111827" else: ballColors[i]
-      world.sphere("b{i}", [coords[i][0], ballY, coords[i][1]], radius: ballR, mass: 1.0, restitution: 0.94, friction: 0.04, tag: tag, color: col)
+  coords = if tbl == 1: [
+    [0.0, 2.2], [-0.40, 2.92], [0.40, 2.92],
+    [-0.80, 3.64], [0.0, 3.64], [0.80, 3.64], [0.0, 4.36]
+  ] else if tbl == 2: [
+    [0.0, 1.8], [-0.55, 2.55], [0.55, 2.55],
+    [-1.10, 3.30], [0.0, 3.30], [1.10, 3.30], [0.0, 4.20]
+  ] else if tbl == 3: [
+    [-3.1, 6.4], [3.1, 6.4], [-3.2, 0.3], [3.2, 0.3],
+    [0.0, 3.2], [-1.5, 4.6], [1.5, 4.6]
+  ] else if tbl == 4: [
+    [-1.8, 2.4], [-1.0, 2.4], [1.0, 2.4], [1.8, 2.4],
+    [0.0, 3.6], [-0.9, 5.2], [0.9, 5.2]
+  ] else: [
+    [0.0, 1.5], [-0.85, 2.25], [0.85, 2.25],
+    [-1.65, 3.6], [0.0, 3.2], [1.65, 3.6], [0.0, 5.2]
+  ]
+  for i in 0..<coords.length:
+    bid = if i == 4: "b8" else: "b{i}"
+    tag = if i == 4: "eight" else: "obj"
+    col = if i == 4: "#111827" else: ballColors[i]
+    world.sphere(bid, [coords[i][0], ballY, coords[i][1]], radius: ballR, mass: 1.0, restitution: 0.94, friction: 0.04, tag: tag, color: col)
 
-if not initialized:
-  setupRack(stage)
-  initialized = true
+if not st.init:
+  setupRack(st.stage)
+  st.init = true
 
-if resetBtn > lastReset:
-  lastReset = resetBtn
-  stage = 1
-  score = 0
-  shots = 0
-  combo = 0
-  aimAng = 0.0
-  powerPct = 72.0
+shootPressed = e3d.pressed("shoot", caption: "🎱 اضرب الكرة")
+powPressed = e3d.pressed("power", caption: "⚡ تبديل القوة")
+camPressed = e3d.pressed("cam", caption: "📷 تبديل الكاميرا")
+nextPressed = e3d.pressed("next", caption: "⏭️ الطاولة التالية")
+resetPressed = e3d.pressed("reset", caption: "🔄 إعادة")
+
+if resetPressed:
+  st.stage = 1
+  st.score = 0
+  st.shots = 0
+  st.combo = 0
+  st.aimAng = 0.0
+  st.powerPct = 72.0
   setupRack(1)
-  statusMsg = "طاولة جديدة! صوّب الكرة البيضاء واسحق المثلث"
+  st.msg = "طاولة جديدة! صوّب الكرة البيضاء واسحق المثلث"
   audio.sfx("powerup")
 
-if nextBtn > lastNext:
-  lastNext = nextBtn
-  stage = if stage >= 5: 1 else: stage + 1
-  shots = 0
-  combo = 0
-  aimAng = 0.0
-  setupRack(stage)
-  statusMsg = "الطاولة {stage}/5 جاهزة — حظاً موفقاً!"
+if nextPressed:
+  st.stage = if st.stage >= 5: 1 else: st.stage + 1
+  st.shots = 0
+  st.combo = 0
+  st.aimAng = 0.0
+  setupRack(st.stage)
+  st.msg = "الطاولة {st.stage}/5 جاهزة — حظاً موفقاً!"
   audio.sfx("levelup")
 
-if camBtn > lastCam:
-  lastCam = camBtn
-  camMode = (camMode + 1) % 2
-  statusMsg = if camMode == 0: "📷 كاميرا احترافية خلف العصا" else: "📷 كاميرا تكتيكية علوية"
+if camPressed:
+  st.camMode = (st.camMode + 1) % 2
+  st.msg = if st.camMode == 0: "📷 كاميرا احترافية خلف العصا" else: "📷 كاميرا تكتيكية علوية"
   audio.sfx("click")
 
-if powBtn > lastPow:
-  lastPow = powBtn
-  if powerPct < 55.0:
-    powerPct = 72.0
-  else if powerPct < 88.0:
-    powerPct = 100.0
-  else:
-    powerPct = 40.0
+if powPressed:
+  st.powerPct = if st.powerPct < 55.0: 72.0 else: (if st.powerPct < 88.0: 100.0 else: 40.0)
   audio.sfx("click")
 
 stopped = world.allStopped(threshold: 0.16, sleep: true)
+var fireNow = shootPressed
 
-# Smooth drag-to-aim & vertical power adjustment when balls are settled
+# Smooth drag-to-aim & pull-down-to-shoot on the 3D table!
 if stopped:
   if ptr.down:
-    if wasDown:
-      dxP = ptr.x - lastPtrX
-      dyP = ptr.y - lastPtrY
-      aimAng = aimAng + dxP * 2.55
-      powerPct = phys.clamp(powerPct + dyP * 75.0, 22.0, 100.0)
-    wasDown = true
-    lastPtrX = ptr.x
-    lastPtrY = ptr.y
-  else:
-    wasDown = false
+    if st.wasDown:
+      dxP = ptr.x - st.lastPtrX
+      dyP = ptr.y - st.lastPtrY
+      st.aimAng = st.aimAng + dxP * 2.55
+      st.powerPct = phys.clamp(st.powerPct - dyP * 75.0, 22.0, 100.0)
+    else:
+      st.startPtrY = ptr.y
+    st.wasDown = true
+    st.lastPtrX = ptr.x
+    st.lastPtrY = ptr.y
+  else if st.wasDown:
+    st.wasDown = false
+    if st.startPtrY - st.lastPtrY > 0.28:
+      fireNow = true
 
-# Fire cue ball!
-if shootBtn > lastShoot:
-  lastShoot = shootBtn
-  if stopped:
-    cueNow = world.body("cue")
-    if cueNow != null:
-      spd = 7.5 + (powerPct / 100.0) * 16.5
-      vx = math.sin(aimAng) * spd
-      vz = math.cos(aimAng) * spd
-      world.setVel("cue", [vx, 0.0, vz])
-      shots = shots + 1
-      strikeAnim = 0.24
-      statusMsg = "💥 ضربة بقوة {powerPct.round()}%!"
-      audio.tone(240.0 + powerPct * 2.4, ms: 55, wave: "triangle", volume: 0.55)
+if fireNow and stopped:
+  cueNow = world.body("cue")
+  if cueNow != null:
+    spd = 7.5 + (st.powerPct / 100.0) * 16.5
+    world.setVel("cue", [math.sin(st.aimAng) * spd, 0.0, math.cos(st.aimAng) * spd])
+    st.shots = st.shots + 1
+    st.strikeAnim = 0.24
+    st.shake = (st.powerPct / 100.0) * 0.42
+    st.msg = "💥 ضربة بقوة {st.powerPct.round()}%!"
+    audio.tone(240.0 + st.powerPct * 2.4, ms: 55, wave: "triangle", volume: 0.55)
 
-if strikeAnim > 0.0:
-  strikeAnim = math.max(0.0, strikeAnim - clk.dt)
+if st.strikeAnim > 0.0:
+  st.strikeAnim = math.max(0.0, st.strikeAnim - clk.dt)
+if st.shake > 0.0:
+  st.shake = math.max(0.0, st.shake - clk.dt * 2.4)
 
-# Step rigid-body 3D physics world
 events = world.step(clk.dt)
 for ev in events:
   if ev.impact > 0.7:
@@ -307,24 +268,23 @@ for ev in events:
       audio.tone(160.0, ms: 32, wave: "sine", volume: 0.3)
     else:
       audio.tone(520.0 + phys.clamp(ev.impact * 28.0, 0.0, 320.0), ms: 28, wave: "triangle", volume: 0.42)
-      sparkPts = [
+      if ev.impact > 5.0:
+        st.shake = math.max(st.shake, phys.clamp(ev.impact * 0.045, 0.15, 0.65))
+      st.sparkPts = [
         [ev.x, ballY + 0.15, ev.z],
         [ev.x + 0.18, ballY + 0.35, ev.z + 0.12],
         [ev.x - 0.16, ballY + 0.32, ev.z - 0.14]
       ]
-      sparkT = 0.22
+      st.sparkT = 0.22
 
-if sparkT > 0.0:
-  sparkT = math.max(0.0, sparkT - clk.dt)
+if st.sparkT > 0.0:
+  st.sparkT = math.max(0.0, st.sparkT - clk.dt)
 
-# Check all 6 pockets for sunk balls!
 allB = world.bodies()
 var remainingObjs = 0
-var sunkThisFrame = 0
 var cueScratched = false
 
 for b in allB:
-  # Keep strictly on table felt plane
   if b.y != ballY:
     world.setPos(b.id, [b.x, ballY, b.z])
   var inPocket = false
@@ -333,23 +293,23 @@ for b in allB:
     pdz = b.z - pk[1]
     if pdx * pdx + pdz * pdz < 0.72 * 0.72:
       inPocket = true
-      sparkPts = [
+      st.sparkPts = [
         [pk[0], 0.45, pk[1]],
         [pk[0] + 0.28, 0.78, pk[1] - 0.2],
         [pk[0] - 0.28, 0.72, pk[1] + 0.2],
         [pk[0], 0.95, pk[1]]
       ]
-      sparkT = 0.45
+      st.sparkT = 0.45
   if inPocket:
     if b.id == "cue":
       cueScratched = true
     else:
       world.remove(b.id)
-      sunkThisFrame = sunkThisFrame + 1
-      combo = combo + 1
-      pts = if b.tag == "eight": 300 else: (120 + combo * 35)
-      score = score + pts
-      statusMsg = "✨ كرة في الجيب! +{pts} (سلسلة x{combo})"
+      st.combo = st.combo + 1
+      pts = if b.tag == "eight": 300 else: (120 + st.combo * 35)
+      st.score = st.score + pts
+      st.shake = math.max(st.shake, 0.28)
+      st.msg = "✨ كرة في الجيب! +{pts} (سلسلة x{st.combo})"
       audio.sfx("coin")
   else if b.id != "cue":
     remainingObjs = remainingObjs + 1
@@ -357,40 +317,19 @@ for b in allB:
 if cueScratched:
   world.setPos("cue", [0.0, ballY, -4.4])
   world.setVel("cue", [0.0, 0.0, 0.0])
-  combo = 0
-  score = math.max(0, score - 50)
-  statusMsg = "⚠️ سقطت الكرة البيضاء! أُعيدت لنقطة البداية (-50)"
+  st.combo = 0
+  st.score = math.max(0, st.score - 50)
+  st.shake = 0.45
+  st.msg = "⚠️ سقطت الكرة البيضاء! أُعيدت لنقطة البداية (-50)"
   audio.sfx("hit")
 
 if remainingObjs == 0:
-  score = score + 500
-  stage = if stage >= 5: 1 else: stage + 1
-  shots = 0
-  setupRack(stage)
-  statusMsg = "🏆 مسحت الطاولة بالكامل! +500 — انتقال للطاولة {stage}/5"
+  st.score = st.score + 500
+  st.stage = if st.stage >= 5: 1 else: st.stage + 1
+  st.shots = 0
+  setupRack(st.stage)
+  st.msg = "🏆 مسحت الطاولة بالكامل! +500 — انتقال للطاولة {st.stage}/5"
   audio.sfx("success")
-
-# Save persistent state
-e3d.setState("lastShoot", lastShoot)
-e3d.setState("lastPow", lastPow)
-e3d.setState("lastCam", lastCam)
-e3d.setState("lastNext", lastNext)
-e3d.setState("lastReset", lastReset)
-e3d.setState("stage", stage)
-e3d.setState("score", score)
-e3d.setState("shots", shots)
-e3d.setState("combo", combo)
-e3d.setState("aimAng", aimAng)
-e3d.setState("powerPct", powerPct)
-e3d.setState("camMode", camMode)
-e3d.setState("strikeAnim", strikeAnim)
-e3d.setState("wasDown", wasDown)
-e3d.setState("lastPtrX", lastPtrX)
-e3d.setState("lastPtrY", lastPtrY)
-e3d.setState("sparkPts", sparkPts)
-e3d.setState("sparkT", sparkT)
-e3d.setState("msg", statusMsg)
-e3d.setState("init", initialized)
 
 # ============================================================================
 # RENDER 3D CHAMPIONSHIP BILLIARDS HALL
@@ -398,20 +337,22 @@ e3d.setState("init", initialized)
 cue = world.body("cue")
 cx = if cue != null: cue.x else: 0.0
 cz = if cue != null: cue.z else: -4.4
-dirX = math.sin(aimAng)
-dirZ = math.cos(aimAng)
+dirX = math.sin(st.aimAng)
+dirZ = math.cos(st.aimAng)
 
 scene = e3d.scene(
-  title: "🎱 بلياردو 8-Ball ثلاثي الأبعاد — طاولة {stage}/5",
+  title: "🎱 بلياردو 8-Ball ثلاثي الأبعاد — طاولة {st.stage}/5",
   sky: ["#060913", "#0F172A", "#1E293B"],
   fogColor: "#0F172A",
   fogNear: 26.0,
   fogFar: 90.0,
   ambient: 0.56
 )
+if st.shake > 0.01:
+  scene.shake(st.shake)
 
 # Dual 3D Cameras: Behind-the-Cue Pro Cam vs Elevated Tactical Overview
-if camMode == 0:
+if st.camMode == 0:
   camDist = 7.4
   camX = phys.clamp(cx - dirX * camDist, -9.5, 9.5)
   camZ = phys.clamp(cz - dirZ * camDist, -14.5, 14.5)
@@ -459,7 +400,7 @@ for pi in 0..<pockets.length:
 scene.syncPhysics(world, glowTags: ["cue"])
 
 # Ghost-Ball SphereCast Aiming Guide + Animated 3D Wooden Cue Stick when ready!
-if stopped or strikeAnim > 0.0:
+if stopped or st.strikeAnim > 0.0:
   cast = world.sphereCast([cx, ballY, cz], [dirX, 0.0, dirZ], ballR, maxDist: 22.0, excludeId: "cue")
   if stopped:
     # Laser aim dots from cue ball to Ghost-Ball impact point
@@ -478,13 +419,13 @@ if stopped or strikeAnim > 0.0:
       scene.particle(pos: [cast.x + cast.targetDx * td, ballY + 0.05, cast.z + cast.targetDz * td], size: 0.10, color: guideCol, glow: true)
 
   # Animated 3D Wooden Cue Stick (pulls back with power, snaps forward on strike!)
-  pull = if strikeAnim > 0.0: (0.15 - strikeAnim * 4.5) else: (0.55 + (powerPct / 100.0) * 1.45)
+  pull = if st.strikeAnim > 0.0: (0.15 - st.strikeAnim * 4.5) else: (0.55 + (st.powerPct / 100.0) * 1.45)
   cueLen = 6.2
   cueMid = pull + cueLen * 0.5
   scene.cylinder(
     "cue_stick",
     pos: [cx - dirX * cueMid, ballY + 0.32, cz - dirZ * cueMid],
-    rot: [-1.47, aimAng, 0.0],
+    rot: [-1.47, st.aimAng, 0.0],
     radius: 0.075,
     height: cueLen,
     color: "#D97706",
@@ -502,15 +443,15 @@ if stopped or strikeAnim > 0.0:
   )
 
 # Impact & pocket celebration sparks
-if sparkT > 0.0 and sparkPts.length > 0:
-  scene.particles(sparkPts, size: 0.24, color: "#FDE047", glow: true)
+if st.sparkT > 0.0 and st.sparkPts.length > 0:
+  scene.particles(st.sparkPts, size: 0.24, color: "#FDE047", glow: true)
 
 # Crisp HUD & Telemetry
-scene.hud("🎱 طاولة {stage}/5  |  النقاط: {score}  |  المتبقية: {remainingObjs}", x: 0.5, y: 0.04, size: 13.5, color: "#F8FAFC", bg: "#0F172ACC")
-scene.hud(statusMsg, x: 0.5, y: 0.11, size: 11.5, color: "#A7F3D0", bg: "#020617AA")
-scene.hudBar("⚡ القوة", powerPct, 100.0, x: 0.04, y: 0.18, width: 0.34, color: "#F59E0B")
-scene.readout("النقاط", score, color: "#10B981")
-scene.readout("الضربات", shots, color: "#38BDF8")
+scene.hud("🎱 طاولة {st.stage}/5  |  النقاط: {st.score}  |  المتبقية: {remainingObjs}", x: 0.5, y: 0.04, size: 13.5, color: "#F8FAFC", bg: "#0F172ACC")
+scene.hud(st.msg, x: 0.5, y: 0.11, size: 11.5, color: "#A7F3D0", bg: "#020617AA")
+scene.hudBar("⚡ القوة", st.powerPct, 100.0, x: 0.04, y: 0.18, width: 0.34, color: "#F59E0B")
+scene.readout("النقاط", st.score, color: "#10B981")
+scene.readout("الضربات", st.shots, color: "#38BDF8")
 scene.readout("الكرات المتبقية", remainingObjs, color: "#FACC15")
 scene.render()
 ''');
@@ -907,6 +848,8 @@ scene = e3d.scene(
   fogFar: 95.0,
   ambient: 0.54
 )
+if hitFlash > 0.0:
+  scene.shake(hitFlash * 2.2)
 scene.camera(pos: [0.0, 15.8, -14.2], target: [0.0, 0.0, 0.8], fov: 54.0)
 scene.light(pos: [0.0, 10.0, 4.0], color: "#EC4899", intensity: 1.6, radius: 26.0)
 scene.light(pos: [0.0, 9.0, -5.0], color: "#38BDF8", intensity: 1.5, radius: 22.0)
@@ -1306,6 +1249,8 @@ scene = e3d.scene(
   fogFar: 95.0,
   ambient: 0.54
 )
+if shockT > 0.0:
+  scene.shake(shockT * 2.4)
 scene.camera(pos: [0.0, 12.8, -12.6], target: [0.0, 0.3, 0.2], fov: 54.0)
 scene.light(pos: [0.0, 10.0, 0.0], color: "#38BDF8", intensity: 1.7, radius: 26.0)
 

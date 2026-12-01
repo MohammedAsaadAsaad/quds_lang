@@ -12,6 +12,7 @@ import '../source.dart';
 import 'exceptions.dart';
 import 'host_bridge.dart';
 import 'outputs.dart';
+import 'physics_module.dart';
 import 'values.dart';
 
 /// Builds the `quds:viz` [QudsHostModule] honoring [maxPrimitives] and
@@ -332,6 +333,38 @@ QudsHostModule buildQudsVizModule({
         'Declares an interactive action button returning its tap count.',
   );
 
+  // Edge-triggered action button: returns true ONLY on the frame it was clicked
+  builder.function(
+    'pressed',
+    (pos, named, ctx) {
+      final id = '${pos[0]}';
+      final label = (named['label'] as String?) ??
+          (named['caption'] as String?) ??
+          (pos.length > 1 ? '${pos[1]}' : id);
+      final override = ctx.interactiveInputs[id];
+      final clicks = override is num ? override.toInt() : 0;
+      interactiveRegistry[id] = QudsInteractiveInput(
+        id: id,
+        kind: 'button',
+        label: label,
+        value: clicks,
+      );
+      final prevKey = '__quds_btn_prev_$id';
+      final prev = (simState[prevKey] as num?)?.toInt() ?? 0;
+      if (clicks > prev) {
+        simState[prevKey] = clicks;
+        return true;
+      }
+      if (clicks < prev) {
+        simState[prevKey] = clicks;
+      }
+      return false;
+    },
+    signature: 'pressed(id: String, label: String?) -> bool',
+    documentation:
+        'Declares an interactive button and returns true only on the frame it was tapped.',
+  );
+
   // Frame-stepped animation loop: viz.animate(fps: 60, duration: 10.0, loop: true, autoPlay: true)
   builder.function(
     'animate',
@@ -417,6 +450,75 @@ QudsHostModule buildQudsVizModule({
     signature: 'setState(key: String, value: Object?) -> Object?',
     documentation:
         'Updates persistent simulation state preserved into the next animation frame.',
+  );
+
+  // Reactive persistent state store: st = viz.store(score: 0, stage: 1) or viz.store({"score": 0})
+  builder.function(
+    'store',
+    (pos, named, ctx) {
+      final prefix =
+          (pos.isNotEmpty && pos[0] is String) ? '${pos[0]}::' : '__store::';
+      final defaults = <String, Object?>{};
+      for (final arg in pos) {
+        if (arg is Map) {
+          for (final entry in arg.entries) {
+            defaults['${entry.key}'] = entry.value;
+          }
+        }
+      }
+      for (final entry in named.entries) {
+        defaults[entry.key] = entry.value;
+      }
+
+      Object? cloneDefault(Object? v) {
+        if (v is List) return List<Object?>.from(v);
+        if (v is Map) return Map<Object?, Object?>.from(v);
+        return v;
+      }
+
+      final liveMembers = <String, Object?>{};
+      for (final entry in defaults.entries) {
+        final fullKey = '$prefix${entry.key}';
+        if (!simState.containsKey(fullKey)) {
+          simState[fullKey] = cloneDefault(entry.value);
+        }
+        liveMembers[entry.key] = simState[fullKey];
+      }
+      for (final entry in simState.entries) {
+        if (entry.key.startsWith(prefix)) {
+          final shortKey = entry.key.substring(prefix.length);
+          liveMembers.putIfAbsent(shortKey, () => entry.value);
+        }
+      }
+
+      late final QudsNamespace storeNs;
+      liveMembers['reset'] = QudsNativeFunction('store.reset', (p, n, c) {
+        for (final entry in defaults.entries) {
+          final fresh = cloneDefault(entry.value);
+          simState['$prefix${entry.key}'] = fresh;
+          storeNs.members[entry.key] = fresh;
+        }
+        return storeNs;
+      });
+      liveMembers['toMap'] = QudsNativeFunction('store.toMap', (p, n, c) {
+        return <String, Object?>{
+          for (final k in defaults.keys) k: simState['$prefix$k'],
+        };
+      });
+
+      storeNs = QudsNamespace(
+        'StateStore',
+        liveMembers,
+        onSetMember: (member, value, span) {
+          simState['$prefix$member'] = value;
+          storeNs.members[member] = value;
+        },
+      );
+      return storeNs;
+    },
+    signature: 'store(defaults: Map? / named fields) -> StateStore',
+    documentation:
+        'Creates a reactive persistent state store automatically synced across 60fps frames (st.score += 10).',
   );
 
   builder.function(
@@ -969,6 +1071,129 @@ QudsHostModule buildQudsVizModule({
             ),
             c.span,
           );
+          return sceneObj;
+        }),
+        'syncPhysics': QudsNativeFunction('scene.syncPhysics', (p, n, c) {
+          if (p.isEmpty) {
+            throw QudsRuntimeException(
+              'scene.syncPhysics(world, ...) expects a quds:physics world object.',
+              c.span,
+            );
+          }
+          final first = p[0];
+          final Object? rawWorld = first is QudsNamespace
+              ? first.members['__quds_physics_world__']
+              : (first is Map ? first['__quds_physics_world__'] : null);
+          if (rawWorld is! QudsPhysicsWorld) {
+            throw QudsRuntimeException(
+              'scene.syncPhysics(world, ...) received an invalid physics world.',
+              c.span,
+            );
+          }
+          final styles = (n['styles'] ?? (p.length > 1 ? p[1] : null));
+          final styleMap = styles is Map ? styles : const <Object?, Object?>{};
+          final excludeTags = <String>{
+            if (n['excludeTags'] is List)
+              for (final t in (n['excludeTags'] as List)) '$t',
+          };
+          final excludeIds = <String>{
+            if (n['excludeIds'] is List)
+              for (final t in (n['excludeIds'] as List)) '$t',
+          };
+          final glowTags = <String>{
+            if (n['glowTags'] is List)
+              for (final t in (n['glowTags'] as List)) '$t',
+          };
+          final defaultGloss = (n['gloss'] as bool?) ?? true;
+          final defaultShadow =
+              (n['dropShadow'] as bool?) ?? (n['shadow'] as bool?) ?? true;
+          final useXZ = ((n['plane'] as String?) ?? 'xy').toLowerCase() == 'xz';
+
+          for (final b in rawWorld.bodies.values) {
+            if (!b.alive) continue;
+            if (excludeTags.contains(b.tag) || excludeIds.contains(b.id)) {
+              continue;
+            }
+            final tagStyle = styleMap[b.id] is Map
+                ? styleMap[b.id] as Map
+                : (styleMap[b.tag] is Map ? styleMap[b.tag] as Map : null);
+            final px = b.x;
+            final py = useXZ ? b.z : b.y;
+            final fill = (tagStyle?['fill'] as String?) ??
+                (tagStyle?['color'] as String?) ??
+                b.color ??
+                (b.isStatic ? '#475569' : '#38BDF8');
+            final stroke = (tagStyle?['stroke'] as String?) ?? '#0F172ACC';
+            final strokeWidth =
+                (tagStyle?['strokeWidth'] as num?)?.toDouble() ?? 1.5;
+            final glow = (tagStyle?['glow'] as bool?) ??
+                (glowTags.contains(b.tag) || glowTags.contains(b.id));
+            final shadow = (tagStyle?['shadow'] as bool?) ??
+                (!b.isStatic && defaultShadow);
+            final gloss = (tagStyle?['gloss'] as bool?) ?? defaultGloss;
+
+            if (b.shape == 'sphere') {
+              final r = (tagStyle?['radius'] as num?)?.toDouble() ?? b.radius;
+              if (shadow) {
+                addPrim(
+                  QudsGeoCircle(
+                    id: 'phys_sh_${b.id}',
+                    cx: px + r * 0.16,
+                    cy: py - r * 0.18,
+                    radius: r * 1.02,
+                    stroke: '#00000000',
+                    fill: '#00000044',
+                  ),
+                  c.span,
+                );
+              }
+              addPrim(
+                QudsGeoCircle(
+                  id: 'phys_${b.id}',
+                  cx: px,
+                  cy: py,
+                  radius: r,
+                  stroke: stroke,
+                  fill: fill,
+                  strokeWidth: strokeWidth,
+                  glow: glow,
+                ),
+                c.span,
+              );
+              if (gloss) {
+                addPrim(
+                  QudsGeoCircle(
+                    id: 'phys_hi_${b.id}',
+                    cx: px - r * 0.30,
+                    cy: py + r * 0.30,
+                    radius: math.max(0.04, r * 0.27),
+                    stroke: '#00000000',
+                    fill: '#FFFFFFAA',
+                  ),
+                  c.span,
+                );
+              }
+            } else {
+              final bw = b.w;
+              final bh = useXZ ? b.d : b.h;
+              addPrim(
+                QudsGeoRect(
+                  id: 'phys_${b.id}',
+                  x: px,
+                  y: py,
+                  width: bw,
+                  height: bh,
+                  radius: (tagStyle?['radius'] as num?)?.toDouble() ?? 0.08,
+                  stroke: stroke,
+                  fill: fill,
+                  strokeWidth: strokeWidth,
+                  glow: glow,
+                  shadow: shadow,
+                ),
+                c.span,
+              );
+            }
+          }
           return sceneObj;
         }),
         'render': QudsNativeFunction('scene.render', (p, n, c) {

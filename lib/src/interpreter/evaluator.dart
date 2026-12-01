@@ -1608,6 +1608,11 @@ class QudsEvaluator {
       await _notifyStateChanged();
       return;
     }
+    if (receiver is QudsNamespace && receiver.onSetMember != null) {
+      receiver.onSetMember!(name, newValue, span);
+      await _notifyStateChanged();
+      return;
+    }
     throw QudsRuntimeException(
         'Cannot assign member `$name` on `${qudsTypeName(receiver)}`.', span);
   }
@@ -7358,6 +7363,11 @@ class QudsEvaluator {
         }
       }
       receiver.staticFields[name] = finalValue;
+      await _notifyStateChanged();
+      return;
+    }
+    if (receiver is QudsNamespace && receiver.onSetMember != null) {
+      receiver.onSetMember!(name, newValue, span);
       await _notifyStateChanged();
       return;
     }

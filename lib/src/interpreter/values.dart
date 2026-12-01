@@ -438,11 +438,16 @@ class QudsNamespace {
     this.name,
     Map<String, Object?> members, {
     this.onGetMember,
+    this.onSetMember,
   }) : members = Map<String, Object?>.from(members);
 
   final String name;
   final Map<String, Object?> members;
   final Object? Function(String memberName)? onGetMember;
+  final void Function(String memberName, Object? value, SourceSpan span)?
+      onSetMember;
+
+  bool get isMutable => onSetMember != null;
 
   bool hasMember(String member) =>
       member == 'loadLibrary' ||

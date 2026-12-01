@@ -194,5 +194,77 @@ print("ok")
       expect(res.succeeded, isTrue, reason: '${res.error}');
       expect(res.printedLines, ['ok']);
     });
+
+    test(
+        'e3d.store, e3d.pressed, scene.shake, viz.store, viz.pressed & 2D scene.syncPhysics work across frames',
+        () async {
+      // 1. 3D store + edge-triggered pressed + cameraShake
+      final s3d = QudsSession();
+      const src3d = '''
+use quds:engine3d as e3d
+clk = e3d.animate(fps: 60)
+st = e3d.store(score: 0, taps: 0)
+if e3d.pressed("fire", caption: "Fire"):
+  st.score += 100
+  st.taps += 1
+if e3d.pressed("reset", caption: "Reset"):
+  st.reset()
+sc = e3d.scene(title: "Test")
+if st.taps > 0:
+  sc.shake(0.65)
+sc.render()
+print("{st.score}|{st.taps}")
+''';
+      final r0 = await s3d.run(src3d, preferBytecode: true);
+      expect(r0.succeeded, isTrue, reason: '${r0.error}');
+      expect(r0.printedLines, ['0|0']);
+      expect(r0.lastGame3DScene!.cameraShake, equals(0.0));
+
+      // Frame 1: click "fire" -> pressed returns true ONCE
+      s3d.patchInteractiveInputs({'fire': 1});
+      final r1 = await s3d.stepFrame(1 / 60, source: src3d);
+      expect(r1.succeeded, isTrue, reason: '${r1.error}');
+      expect(r1.printedLines, ['100|1']);
+      expect(r1.lastGame3DScene!.cameraShake, closeTo(0.65, 1e-6));
+
+      // Frame 2: same click count -> pressed returns false, score persists!
+      final r2 = await s3d.stepFrame(1 / 60, source: src3d);
+      expect(r2.succeeded, isTrue, reason: '${r2.error}');
+      expect(r2.printedLines, ['100|1']);
+
+      // Frame 3: click "reset" -> st.reset() restores defaults!
+      s3d.patchInteractiveInputs({'reset': 1});
+      final r3 = await s3d.stepFrame(1 / 60, source: src3d);
+      expect(r3.succeeded, isTrue, reason: '${r3.error}');
+      expect(r3.printedLines, ['0|0']);
+      await s3d.dispose();
+
+      // 2. 2D viz.store + viz.pressed + scene.syncPhysics
+      final s2d = QudsSession();
+      const src2d = '''
+use quds:viz as viz
+use quds:physics as phys
+st = viz.store(points: 5)
+if viz.pressed("add", label: "+10"):
+  st.points += 10
+w = phys.world("sync2d", gravity: [0.0, 0.0, 0.0])
+w.reset()
+w.sphere("ball", [1.0, 2.0, 0.0], radius: 0.4, color: "#EF4444")
+w.box("wall", [0.0, -3.0, 0.0], size: [4.0, 0.5, 1.0], fixed: true, color: "#475569")
+sc = viz.scene(title: "Sync2D", bounds: [-5.0, 5.0, -5.0, 5.0])
+sc.syncPhysics(w, gloss: true, dropShadow: true)
+sc.render()
+print("pts={st.points}")
+''';
+      final v0 = await s2d.run(src2d, preferBytecode: true);
+      expect(v0.succeeded, isTrue, reason: '${v0.error}');
+      expect(v0.printedLines, ['pts=5']);
+      final ids = {for (final p in v0.lastGeometryScene!.primitives) p.id};
+      expect(ids.contains('phys_sh_ball'), isTrue);
+      expect(ids.contains('phys_ball'), isTrue);
+      expect(ids.contains('phys_hi_ball'), isTrue);
+      expect(ids.contains('phys_wall'), isTrue);
+      await s2d.dispose();
+    });
   });
 }

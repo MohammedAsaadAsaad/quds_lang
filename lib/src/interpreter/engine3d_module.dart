@@ -202,6 +202,76 @@ QudsHostModule buildQudsEngine3DModule({
     documentation: 'Updates persistent 3D game state for the next frame.',
   );
 
+  // Reactive persistent state store: st = e3d.store(score: 0, stage: 1) or e3d.store({"score": 0})
+  builder.function(
+    'store',
+    (pos, named, ctx) {
+      final prefix =
+          (pos.isNotEmpty && pos[0] is String) ? '${pos[0]}::' : '__store::';
+      final defaults = <String, Object?>{};
+      for (final arg in pos) {
+        if (arg is Map) {
+          for (final entry in arg.entries) {
+            defaults['${entry.key}'] = entry.value;
+          }
+        }
+      }
+      for (final entry in named.entries) {
+        defaults[entry.key] = entry.value;
+      }
+
+      Object? cloneDefault(Object? v) {
+        if (v is List) return List<Object?>.from(v);
+        if (v is Map) return Map<Object?, Object?>.from(v);
+        return v;
+      }
+
+      final liveMembers = <String, Object?>{};
+      for (final entry in defaults.entries) {
+        final fullKey = '$prefix${entry.key}';
+        if (!simState.containsKey(fullKey)) {
+          simState[fullKey] = cloneDefault(entry.value);
+        }
+        liveMembers[entry.key] = simState[fullKey];
+      }
+      // Also surface any dynamically written keys from previous frames
+      for (final entry in simState.entries) {
+        if (entry.key.startsWith(prefix)) {
+          final shortKey = entry.key.substring(prefix.length);
+          liveMembers.putIfAbsent(shortKey, () => entry.value);
+        }
+      }
+
+      late final QudsNamespace storeNs;
+      liveMembers['reset'] = QudsNativeFunction('store.reset', (p, n, c) {
+        for (final entry in defaults.entries) {
+          final fresh = cloneDefault(entry.value);
+          simState['$prefix${entry.key}'] = fresh;
+          storeNs.members[entry.key] = fresh;
+        }
+        return storeNs;
+      });
+      liveMembers['toMap'] = QudsNativeFunction('store.toMap', (p, n, c) {
+        return <String, Object?>{
+          for (final k in defaults.keys) k: simState['$prefix$k'],
+        };
+      });
+
+      storeNs = QudsNamespace(
+        'StateStore',
+        liveMembers,
+        onSetMember: (member, value, span) {
+          simState['$prefix$member'] = value;
+          storeNs.members[member] = value;
+        },
+      );
+      return storeNs;
+    },
+    signature: 'store(defaults: Map? / named fields) -> StateStore',
+    documentation:
+        'Creates a reactive persistent state store automatically synced across 60fps frames (st.score += 10).',
+  );
+
   // Interactive action button (shared registry with Quds Studio controls)
   builder.function(
     'button',
@@ -223,6 +293,38 @@ QudsHostModule buildQudsEngine3DModule({
     signature: 'button(id: String, caption: String?) -> int',
     documentation:
         'Declares an interactive 3D game action button and returns its click count.',
+  );
+
+  // Edge-triggered button: returns true ONLY on the frame the button was clicked
+  builder.function(
+    'pressed',
+    (pos, named, ctx) {
+      final id = '${pos[0]}';
+      final label = (named['caption'] as String?) ??
+          (named['label'] as String?) ??
+          (pos.length > 1 ? '${pos[1]}' : id);
+      final raw = ctx.interactiveInputs[id];
+      final clicks = raw is num ? raw.toInt() : 0;
+      interactiveRegistry[id] = QudsInteractiveInput(
+        id: id,
+        kind: 'button',
+        label: label,
+        value: clicks,
+      );
+      final prevKey = '__quds_btn_prev_$id';
+      final prev = (simState[prevKey] as num?)?.toInt() ?? 0;
+      if (clicks > prev) {
+        simState[prevKey] = clicks;
+        return true;
+      }
+      if (clicks < prev) {
+        simState[prevKey] = clicks;
+      }
+      return false;
+    },
+    signature: 'pressed(id: String, caption: String?) -> bool',
+    documentation:
+        'Declares an interactive button and returns true only on the frame it was tapped.',
   );
 
   // Interactive slider (shared registry with Quds Studio controls)
@@ -310,6 +412,7 @@ QudsHostModule buildQudsEngine3DModule({
       }
 
       var camera = const QudsCamera3D();
+      var cameraShake = 0.0;
       final meshes = <QudsMesh3D>[];
       final lights = <QudsLight3D>[];
       final particles = <QudsParticle3D>[];
@@ -703,6 +806,14 @@ QudsHostModule buildQudsEngine3DModule({
           }
           return sceneObj;
         }),
+        'shake': QudsNativeFunction('scene3d.shake', (p, n, c) {
+          final amt = _num3d(
+            n['amount'] ?? n['intensity'] ?? (p.isNotEmpty ? p[0] : 0.35),
+            c.span,
+          ).clamp(0.0, 2.0);
+          if (amt > cameraShake) cameraShake = amt;
+          return sceneObj;
+        }),
         'render': QudsNativeFunction('scene3d.render', (p, n, c) {
           checkOutputQuota(c.span);
           final out = QudsGame3DSceneOutput(
@@ -728,6 +839,7 @@ QudsHostModule buildQudsEngine3DModule({
               interactiveRegistry.values,
             ),
             readings: List<QudsTelemetryReading>.unmodifiable(readings),
+            cameraShake: cameraShake,
             animation: activeAnimation,
           );
           c.emitOutput(out);

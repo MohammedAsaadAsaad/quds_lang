@@ -148,6 +148,13 @@ class _DrawPoly {
     this.strokeColor,
     this.strokeWidth = 0.7,
     this.wireframe = false,
+    this.sphereCenter,
+    this.sphereRadius = 0.0,
+    this.sphereHighlight,
+    this.sphereShade,
+    this.sphereLightOffset = const Offset(-0.32, -0.34),
+    this.sphereSpecAlpha = 0.75,
+    this.isEightBall = false,
   });
   final List<Offset> points;
   final double depth;
@@ -155,6 +162,13 @@ class _DrawPoly {
   final Color? strokeColor;
   final double strokeWidth;
   final bool wireframe;
+  final Offset? sphereCenter;
+  final double sphereRadius;
+  final Color? sphereHighlight;
+  final Color? sphereShade;
+  final Offset sphereLightOffset;
+  final double sphereSpecAlpha;
+  final bool isEightBall;
 }
 
 class _DrawLine {
@@ -235,8 +249,21 @@ class _QudsGame3DPainter extends CustomPainter {
 
     // 2. Camera Basis (Right-Handed LookAt: +X right, +Y up, +Z forward)
     final cam = scene.camera;
-    final camPos = _V3(cam.x, cam.y, cam.z);
-    final camTarget = _V3(cam.tx, cam.ty, cam.tz);
+    var camPos = _V3(cam.x, cam.y, cam.z);
+    var camTarget = _V3(cam.tx, cam.ty, cam.tz);
+    if (scene.cameraShake > 0.001) {
+      final t = scene.animation?.time ?? 0.0;
+      final amp = scene.cameraShake.clamp(0.0, 2.0) * 0.28;
+      final jx = math.sin(t * 73.0 + 1.1) * amp;
+      final jy = math.cos(t * 89.0 + 2.7) * amp * 0.75;
+      final jz = math.sin(t * 61.0 + 0.4) * amp * 0.45;
+      camPos = _V3(camPos.x + jx, camPos.y + jy, camPos.z + jz);
+      camTarget = _V3(
+        camTarget.x + jx * 0.45,
+        camTarget.y + jy * 0.45,
+        camTarget.z,
+      );
+    }
     var forward = (camTarget - camPos).normalized();
     var upHint = _V3(cam.ux, cam.uy, cam.uz).normalized();
     var right = upHint.cross(forward);
@@ -546,6 +573,86 @@ class _QudsGame3DPainter extends CustomPainter {
         }
       }
 
+      // Render uniform non-wireframe spheres as silky radial-shaded specular 3D spheres!
+      if (m.kind == 'sphere' &&
+          !m.wireframe &&
+          (m.sx - m.sy).abs() < 0.05 &&
+          (m.sx - m.sz).abs() < 0.05) {
+        final c = toCam(_V3(m.x, m.y, m.z));
+        if (c.z >= near && c.z <= far) {
+          final centerPx = project(c);
+          final rPx = (m.sx * focal / c.z);
+          if (centerPx.dx.isFinite &&
+              centerPx.dy.isFinite &&
+              rPx >= 1.2 &&
+              centerPx.dx + rPx >= -20 &&
+              centerPx.dx - rPx <= w + 20 &&
+              centerPx.dy + rPx >= -20 &&
+              centerPx.dy - rPx <= h + 20) {
+            final fogT = ((c.z - fogNear) / fogSpan).clamp(0.0, 1.0);
+            var baseCol = _parseHex(m.color);
+            // Apply dynamic point light tinting
+            var pr = 0.0;
+            var pg = 0.0;
+            var pb = 0.0;
+            for (final lt in scene.lights) {
+              final d = _V3(lt.x - m.x, lt.y - m.y, lt.z - m.z).len;
+              if (d < lt.radius) {
+                final att = (1.0 - d / lt.radius) * lt.intensity * 0.42;
+                final lc = _parseHex(lt.color);
+                pr += (lc.r * 255.0) * att;
+                pg += (lc.g * 255.0) * att;
+                pb += (lc.b * 255.0) * att;
+              }
+            }
+            if (pr > 0.1 || pg > 0.1 || pb > 0.1) {
+              baseCol = Color.fromARGB(
+                (baseCol.a * 255.0).round().clamp(0, 255),
+                ((baseCol.r * 255.0) + pr * 0.25).round().clamp(0, 255),
+                ((baseCol.g * 255.0) + pg * 0.25).round().clamp(0, 255),
+                ((baseCol.b * 255.0) + pb * 0.25).round().clamp(0, 255),
+              );
+            }
+            final foggedBase =
+                Color.lerp(baseCol, fogColor, fogT * 0.65) ?? baseCol;
+            final hiCol = Color.lerp(
+                  foggedBase,
+                  sunCol,
+                  (0.58 + m.emissive * 0.24).clamp(0.0, 0.90),
+                ) ??
+                Colors.white;
+            final shadeCol = Color.lerp(
+                  foggedBase,
+                  Colors.black,
+                  (0.56 - m.emissive * 0.34).clamp(0.08, 0.66),
+                ) ??
+                Colors.black;
+
+            // Project sun vector into camera space for live specular highlight direction
+            var lx = sunDir.dot(right).clamp(-0.55, 0.55);
+            var ly = (-sunDir.dot(camUp)).clamp(-0.55, 0.55);
+            if (lx * lx + ly * ly < 0.05) {
+              lx = -0.32;
+              ly = -0.35;
+            }
+            polys.add(_DrawPoly(
+              points: const [],
+              depth: c.z,
+              fillColor: foggedBase.withValues(alpha: m.opacity),
+              sphereCenter: centerPx,
+              sphereRadius: rPx,
+              sphereHighlight: hiCol.withValues(alpha: m.opacity),
+              sphereShade: shadeCol.withValues(alpha: m.opacity),
+              sphereLightOffset: Offset(lx, ly),
+              sphereSpecAlpha:
+                  (0.82 * (1.0 - fogT * 0.7) * m.opacity).clamp(0.0, 0.9),
+              isEightBall: m.id == 'b8' || m.id == 'ball_8',
+            ));
+          }
+        }
+        continue;
+      }
+
       final faces = _buildMeshFaces(m);
       for (final f in faces) {
         submitFace(f);
@@ -623,9 +730,77 @@ class _QudsGame3DPainter extends CustomPainter {
       );
     }
 
-    // 6. Depth-Sort & Paint All 3D Object Faces (Painter's Algorithm: far -> near)
+    // 6. Depth-Sort & Paint All 3D Object Faces & Specular Spheres (Painter's Algorithm: far -> near)
     polys.sort((a, b) => b.depth.compareTo(a.depth));
     for (final poly in polys) {
+      if (poly.sphereCenter != null) {
+        final c = poly.sphereCenter!;
+        final r = poly.sphereRadius;
+        final hiCenter = Offset(
+          c.dx + poly.sphereLightOffset.dx * r * 0.55,
+          c.dy + poly.sphereLightOffset.dy * r * 0.55,
+        );
+        // Smooth radial 3D sphere shading
+        canvas.drawCircle(
+          c,
+          r,
+          Paint()
+            ..isAntiAlias = true
+            ..shader = ui.Gradient.radial(
+              hiCenter,
+              r * 1.48,
+              [
+                poly.sphereHighlight ?? Colors.white,
+                poly.fillColor,
+                poly.sphereShade ?? Colors.black,
+              ],
+              const [0.0, 0.44, 1.0],
+            ),
+        );
+        // Iconic white badge on the 8-ball!
+        if (poly.isEightBall && r >= 5.0) {
+          canvas.drawCircle(
+            c,
+            r * 0.36,
+            Paint()
+              ..isAntiAlias = true
+              ..color = const Color(0xE6F8FAFC),
+          );
+          canvas.drawCircle(
+            c,
+            r * 0.14,
+            Paint()
+              ..isAntiAlias = true
+              ..color = const Color(0xFF0F172A),
+          );
+        }
+        // Crisp glossy specular pinpoint highlight
+        if (r >= 3.0 && poly.sphereSpecAlpha > 0.05) {
+          final specCenter = Offset(
+            c.dx + poly.sphereLightOffset.dx * r * 0.46,
+            c.dy + poly.sphereLightOffset.dy * r * 0.46,
+          );
+          canvas.drawCircle(
+            specCenter,
+            math.max(1.2, r * 0.22),
+            Paint()
+              ..isAntiAlias = true
+              ..color = Colors.white.withValues(alpha: poly.sphereSpecAlpha),
+          );
+        }
+        // Subtle crisp rim contour
+        canvas.drawCircle(
+          c,
+          r,
+          Paint()
+            ..isAntiAlias = true
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.85
+            ..color = Colors.black.withValues(alpha: 0.26),
+        );
+        continue;
+      }
+
       final path = Path()..moveTo(poly.points.first.dx, poly.points.first.dy);
       for (var i = 1; i < poly.points.length; i++) {
         path.lineTo(poly.points[i].dx, poly.points[i].dy);

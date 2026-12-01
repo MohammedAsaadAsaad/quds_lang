@@ -12,9 +12,15 @@ library;
 
 import '../ast.dart';
 import '../format.dart';
+import '../interpreter/audio_module.dart';
+import '../interpreter/dart_stdlib_bridge.dart';
+import '../interpreter/data_module.dart';
 import '../interpreter/decorators_module.dart';
+import '../interpreter/engine3d_module.dart';
 import '../interpreter/environment.dart';
 import '../interpreter/host_bridge.dart';
+import '../interpreter/pen_module.dart';
+import '../interpreter/physics_module.dart';
 import '../interpreter/policy.dart';
 import '../interpreter/session.dart';
 import '../interpreter/values.dart';
@@ -26,6 +32,7 @@ import '../library_uri.dart';
 import '../loop_context_docs.dart';
 import '../parser.dart';
 import '../sdk_sources.dart';
+import '../walk.dart';
 import 'highlighter.dart';
 import 'models.dart';
 import 'sdk_catalog.dart';
@@ -53,12 +60,20 @@ class QudsEditorEngine {
   QudsWorkspace? get _effectiveWorkspace =>
       _explicitWorkspace ?? session?.projectWorkspace;
 
+  static final List<QudsHostModule> _cachedBuiltInHostModules = [
+    buildQudsVizModule(),
+    buildQudsDecoratorsModule(),
+    buildQudsPhysicsModule(),
+    buildQudsEngine3DModule(),
+    buildQudsAudioModule(),
+    buildQudsDataModule(),
+    buildQudsPenModule(),
+  ];
+
   List<QudsHostModule> get _effectiveHostModules {
-    final byUri = <String, QudsHostModule>{};
-    final builtInViz = buildQudsVizModule();
-    byUri[builtInViz.uri] = builtInViz;
-    final builtInDec = buildQudsDecoratorsModule();
-    byUri[builtInDec.uri] = builtInDec;
+    final byUri = <String, QudsHostModule>{
+      for (final m in _cachedBuiltInHostModules) m.uri: m,
+    };
     if (session != null) {
       for (final m in session!.hostModules) {
         byUri[m.uri] = m;
@@ -1250,6 +1265,238 @@ class QudsEditorEngine {
     }
 
     checkStatements(statements, isTopLevel: true);
+    _checkImportedModuleMembers(statements, source, lineStarts, diagnostics);
+  }
+
+  static const Set<String> _dartMathNumericMethods = {
+    'abs',
+    'floor',
+    'ceil',
+    'round',
+    'truncate',
+    'sign',
+    'toInt',
+    'toDouble',
+  };
+
+  void _checkImportedModuleMembers(
+    List<Statement> statements,
+    String source,
+    List<int> lineStarts,
+    List<QudsEditorDiagnostic> diagnostics,
+  ) {
+    final hostByUri = <String, Set<String>>{
+      for (final m in _effectiveHostModules) m.uri: m.exports.keys.toSet(),
+    };
+    final aliases =
+        <String, ({String uri, ImportDeclaration decl, Set<String> exports})>{};
+    for (final stmt in statements) {
+      if (stmt is ImportDeclaration && stmt.prefix != null) {
+        Set<String>? exports = hostByUri[stmt.uri];
+        if (exports == null) {
+          final dartStd = resolveDartStdlib(stmt.uri);
+          if (dartStd != null) {
+            exports = dartStd.keys.toSet();
+          }
+        }
+        if (exports != null) {
+          aliases[stmt.prefix!] = (uri: stmt.uri, decl: stmt, exports: exports);
+        }
+      }
+    }
+    if (aliases.isEmpty) return;
+
+    final program = Program(statements, statements.first.span);
+    final shadowedNames = <String>{};
+    walkAst(program, (node) {
+      if (node is Binding && aliases.containsKey(node.name)) {
+        shadowedNames.add(node.name);
+      } else if (node is FunctionDeclaration) {
+        for (final p in node.parameters) {
+          if (aliases.containsKey(p.name)) shadowedNames.add(p.name);
+        }
+      }
+    });
+
+    // Track direct CallExpression parents so `math.abs(x)` can offer `x.abs()` QuickFix
+    final callParents = <MemberAccess, CallExpression>{};
+    walkAst(program, (node) {
+      if (node is CallExpression && node.callee is MemberAccess) {
+        callParents[node.callee as MemberAccess] = node;
+      }
+    });
+
+    final qudsMathExports =
+        QudsSdkCatalog.symbolsOf('math').map((s) => s.name).toSet();
+
+    walkAst(program, (node) {
+      if (node is MemberAccess && node.object is Identifier) {
+        final alias = (node.object as Identifier).name;
+        if (shadowedNames.contains(alias)) return;
+        final info = aliases[alias];
+        if (info == null) return;
+        if (node.name == 'loadLibrary' || info.exports.contains(node.name)) {
+          return;
+        }
+
+        final accessStart = _offsetFromLineStarts(
+          lineStarts,
+          node.span.line,
+          node.span.column,
+          source.length,
+        );
+        final dotIdx = source.indexOf('.${node.name}', accessStart);
+        final memberStart = dotIdx >= 0 ? dotIdx + 1 : accessStart;
+        final memberEnd = (memberStart + node.name.length).clamp(
+          memberStart,
+          source.length,
+        );
+
+        final fixes = <QudsQuickFix>[];
+        String? help;
+
+        // 1. dart:math numeric method fix: `math.abs(x)` -> `x.abs()` or `(expr).abs()`
+        if (info.uri == 'dart:math' &&
+            _dartMathNumericMethods.contains(node.name)) {
+          final parentCall = callParents[node];
+          if (parentCall != null &&
+              parentCall.arguments.length == 1 &&
+              parentCall.arguments.first.name == null) {
+            final callStart = _offsetFromLineStarts(
+              lineStarts,
+              parentCall.span.line,
+              parentCall.span.column,
+              source.length,
+            );
+            final openParen = source.indexOf('(', memberEnd);
+            if (openParen >= 0) {
+              var depth = 0;
+              var closeParen = -1;
+              for (var i = openParen; i < source.length; i++) {
+                final ch = source.codeUnitAt(i);
+                if (ch == 40) {
+                  depth++;
+                } else if (ch == 41) {
+                  depth--;
+                  if (depth == 0) {
+                    closeParen = i;
+                    break;
+                  }
+                }
+              }
+              if (closeParen > openParen) {
+                final argSrc =
+                    source.substring(openParen + 1, closeParen).trim();
+                final argNode = parentCall.arguments.first.value;
+                final needsParens = argNode is! Identifier &&
+                    argNode is! MemberAccess &&
+                    argNode is! IndexExpression &&
+                    argNode is! CallExpression;
+                final receiverSrc = needsParens ? '($argSrc)' : argSrc;
+                final replacement = '$receiverSrc.${node.name}()';
+                fixes.add(QudsQuickFix(
+                  title: 'Replace with `$replacement`',
+                  edits: [
+                    QudsTextEdit(
+                      startOffset: callStart,
+                      endOffset: closeParen + 1,
+                      replacement: replacement,
+                    ),
+                  ],
+                ));
+                help =
+                    'In `dart:math`, `${node.name}` is a method on numbers: use `$replacement` or import `quds:math`.';
+              }
+            }
+          }
+        }
+
+        // 2. dart:math symbol available in quds:math -> offer switching import
+        if (info.uri == 'dart:math' && qudsMathExports.contains(node.name)) {
+          final impStart = _offsetFromLineStarts(
+            lineStarts,
+            info.decl.span.line,
+            info.decl.span.column,
+            source.length,
+          );
+          final dartMathPos = source.indexOf('dart:math', impStart);
+          if (dartMathPos >= 0 && dartMathPos - impStart < 60) {
+            fixes.add(QudsQuickFix(
+              title: 'Switch import to `quds:math`',
+              edits: [
+                QudsTextEdit(
+                  startOffset: dartMathPos,
+                  endOffset: dartMathPos + 'dart:math'.length,
+                  replacement: 'quds:math',
+                ),
+              ],
+            ));
+            help ??=
+                '`${node.name}` is exported by `quds:math` (not `dart:math`).';
+          }
+        }
+
+        // 3. Close spelling suggestion in the same module
+        String? closest;
+        var bestDist = 3;
+        for (final candidate in info.exports) {
+          final d = _editDistance(node.name, candidate);
+          if (d < bestDist) {
+            bestDist = d;
+            closest = candidate;
+          }
+        }
+        if (closest != null) {
+          fixes.add(QudsQuickFix(
+            title: 'Did you mean `$alias.$closest`?',
+            edits: [
+              QudsTextEdit(
+                startOffset: memberStart,
+                endOffset: memberEnd,
+                replacement: closest,
+              ),
+            ],
+          ));
+          help ??= 'Did you mean `$alias.$closest`?';
+        }
+
+        diagnostics.add(QudsEditorDiagnostic(
+          code: 'E211',
+          message:
+              'Module `$alias` (`${info.uri}`) has no exported member `${node.name}`.',
+          severity: QudsDiagnosticSeverity.error,
+          line: node.span.line,
+          column: node.span.column,
+          startOffset: memberStart,
+          endOffset: memberEnd,
+          help: help,
+          quickFixes: fixes,
+        ));
+      }
+    });
+  }
+
+  static int _editDistance(String a, String b) {
+    if (a == b) return 0;
+    if ((a.length - b.length).abs() > 2) return 3;
+    final m = a.length;
+    final n = b.length;
+    var prev = List<int>.generate(n + 1, (j) => j);
+    var curr = List<int>.filled(n + 1, 0);
+    for (var i = 1; i <= m; i++) {
+      curr[0] = i;
+      for (var j = 1; j <= n; j++) {
+        final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
+        final del = prev[j] + 1;
+        final ins = curr[j - 1] + 1;
+        final sub = prev[j - 1] + cost;
+        curr[j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+      }
+      final tmp = prev;
+      prev = curr;
+      curr = tmp;
+    }
+    return prev[n];
   }
 
   void _extractSymbols(

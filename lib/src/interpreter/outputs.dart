@@ -2731,7 +2731,8 @@ class QudsMesh3D {
   });
 
   final String id;
-  final String kind; // box, sphere, cylinder, cone, pyramid, plane, ship, car, ring
+  final String
+      kind; // box, sphere, cylinder, cone, pyramid, plane, ship, car, ring
   final double x, y, z;
   final double rx, ry, rz;
   final double sx, sy, sz;
@@ -2923,6 +2924,7 @@ class QudsGame3DSceneOutput extends QudsOutput {
     this.interactiveTouch = true,
     this.interactiveInputs = const [],
     this.readings = const [],
+    this.cameraShake = 0.0,
     this.animation,
   });
 
@@ -2944,6 +2946,7 @@ class QudsGame3DSceneOutput extends QudsOutput {
   final bool interactiveTouch;
   final List<QudsInteractiveInput> interactiveInputs;
   final List<QudsTelemetryReading> readings;
+  final double cameraShake;
   final QudsAnimationSpec? animation;
 
   @override
@@ -2970,7 +2973,7 @@ class QudsGame3DSceneOutput extends QudsOutput {
         'interactiveTouch': interactiveTouch,
         'interactiveInputs': [for (final i in interactiveInputs) i.toJson()],
         'readings': [for (final r in readings) r.toJson()],
+        if (cameraShake > 0.0) 'cameraShake': cameraShake,
         if (animation != null) 'animation': animation!.toJson(),
       };
 }
-

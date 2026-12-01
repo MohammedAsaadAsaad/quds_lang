@@ -368,5 +368,50 @@ router = web.router()
       expect(denied.diagnostics.any((d) => d.code == 'P102'), isTrue);
       await sandboxSession.dispose();
     });
+
+    test(
+        'flags missing built-in module members with E211 and applies QuickFixes (math.abs -> .abs(), quds:math switch, typo fix)',
+        () {
+      final engine = QudsEditorEngine();
+
+      // 1. dart:math math.abs(a - b) -> E211 with .abs() method QuickFix
+      const badMath =
+          'use dart:math as math\na = 3\nb = 8\nd = math.abs(a - b)\n';
+      final res = engine.analyze(badMath);
+      final e211 = res.diagnostics.where((d) => d.code == 'E211').toList();
+      expect(e211, hasLength(1));
+      expect(e211.first.quickFixes, isNotEmpty);
+
+      final methodFix =
+          e211.first.quickFixes.firstWhere((f) => f.title.contains('.abs()'));
+      final fixed1 = engine.applyEdits(badMath, methodFix.edits);
+      expect(fixed1, contains('(a - b).abs()'));
+      expect(engine.analyze(fixed1).diagnostics, isEmpty);
+
+      // 2. dart:math math.ln(10.0) -> E211 with QuickFix switching import to quds:math
+      const badLn = 'use dart:math as math\ny = math.ln(10.0)\n';
+      final resLn = engine.analyze(badLn);
+      final lnDiag = resLn.diagnostics.firstWhere((d) => d.code == 'E211');
+      final importFix =
+          lnDiag.quickFixes.firstWhere((f) => f.title.contains('quds:math'));
+      final fixed2 = engine.applyEdits(badLn, importFix.edits);
+      expect(fixed2, contains('use quds:math as math'));
+      expect(engine.analyze(fixed2).diagnostics, isEmpty);
+
+      // 3. Typo on quds:engine3d -> E211 with spelling QuickFix
+      const typoSrc = 'use quds:engine3d as e3d\nok = e3d.presed("go")\n';
+      final typoRes = engine.analyze(typoSrc);
+      final typoDiag = typoRes.diagnostics.firstWhere((d) => d.code == 'E211');
+      expect(
+        typoDiag.quickFixes.any((f) => f.title.contains('e3d.pressed')),
+        isTrue,
+      );
+      final fixedTypo = engine.applyEdits(
+        typoSrc,
+        typoDiag.quickFixes.first.edits,
+      );
+      expect(fixedTypo, contains('e3d.pressed("go")'));
+      expect(engine.analyze(fixedTypo).diagnostics, isEmpty);
+    });
   });
 }

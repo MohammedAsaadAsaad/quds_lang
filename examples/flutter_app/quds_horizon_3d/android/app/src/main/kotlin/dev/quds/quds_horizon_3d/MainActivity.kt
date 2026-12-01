@@ -64,7 +64,7 @@ class MainActivity : FlutterActivity() {
             .setAudioAttributes(attrs)
             .build()
 
-        val names = listOf("launch", "ring", "turbo", "laser", "boom", "hit", "codepush")
+        val names = listOf("launch", "ring", "turbo", "laser", "boom", "hit", "codepush", "reward")
         for (n in names) {
             try {
                 val afd = assets.openFd("flutter_assets/assets/sfx/sfx_$n.wav")

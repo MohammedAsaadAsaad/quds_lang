@@ -28,6 +28,12 @@ flutter:
     - assets/textures/magma_lava.jpg
     - assets/textures/cyber_grid.jpg
     - assets/textures/obstacle_armor.jpg
+    - assets/sprites/jet_v1.png
+    - assets/sprites/jet_v2_gold.png
+    - assets/sprites/jet_v3_cyber.png
+    - assets/sprites/enemy_drone.png
+    - assets/sprites/gift_crate.png
+    - assets/sprites/coin_star.png
     - assets/sfx/sfx_launch.wav
     - assets/sfx/sfx_ring.wav
     - assets/sfx/sfx_turbo.wav
@@ -35,6 +41,7 @@ flutter:
     - assets/sfx/sfx_boom.wav
     - assets/sfx/sfx_hit.wav
     - assets/sfx/sfx_codepush.wav
+    - assets/sfx/sfx_reward.wav
     - assets/sfx/sfx_bgm.wav
     - quds/baseline/main.quds
     - quds/baseline/hud.quds

@@ -196,6 +196,14 @@ class _DrawPoly {
     this.sphereLightOffset = const Offset(-0.32, -0.34),
     this.sphereSpecAlpha = 0.80,
     this.isEightBall = false,
+    this.spriteCenter,
+    this.spriteWidth = 0.0,
+    this.spriteHeight = 0.0,
+    this.spriteRoll = 0.0,
+    this.spriteOpacity = 1.0,
+    this.spriteGlowColor,
+    this.spriteTintColor,
+    this.spriteFogColor,
   });
   final List<Offset> points;
   final double depth;
@@ -223,6 +231,14 @@ class _DrawPoly {
   final Offset sphereLightOffset;
   final double sphereSpecAlpha;
   final bool isEightBall;
+  final Offset? spriteCenter;
+  final double spriteWidth;
+  final double spriteHeight;
+  final double spriteRoll;
+  final double spriteOpacity;
+  final Color? spriteGlowColor;
+  final Color? spriteTintColor;
+  final Color? spriteFogColor;
 }
 
 class _DrawLine {
@@ -1118,6 +1134,74 @@ class _QudsGame3DPainter extends CustomPainter {
       }
     }
 
+    // 3b. Project 3D Image Sprites (photorealistic RGBA PNG assets with shadows & Z-sorting)
+    for (final sp in scene.sprites) {
+      final c = toCam(_V3(sp.x, sp.y, sp.z));
+      if (c.z < near || c.z > far) continue;
+      final fogT = ((c.z - fogNear) / fogSpan).clamp(0.0, 1.0);
+      if (fogT >= 0.985) continue;
+      final centerPx = project(c);
+      if (!centerPx.dx.isFinite || !centerPx.dy.isFinite) continue;
+      final pxW = (sp.width * focal / c.z).clamp(3.0, w * 1.4);
+      final pxH = (sp.height * focal / c.z).clamp(3.0, h * 1.4);
+
+      if (sp.castShadow && sp.y > primarySurfaceY + 0.04) {
+        final elev = (sp.y - primarySurfaceY).clamp(0.0, 14.0);
+        final shRx = sp.width * (0.42 + elev * 0.03);
+        final shRz = sp.width * (0.28 + elev * 0.025);
+        final shPts = <_V3>[];
+        for (var i = 0; i < 8; i++) {
+          final a = 2.0 * math.pi * i / 8.0;
+          shPts.add(toCam(_V3(
+            sp.x + math.cos(a) * shRx,
+            primarySurfaceY + 0.025,
+            sp.z + math.sin(a) * shRz,
+          )));
+        }
+        final clipped = clipNear(shPts);
+        if (clipped.length >= 3) {
+          final pts2 = <Offset>[];
+          var dSum = 0.0;
+          var ok = true;
+          for (final cv in clipped) {
+            final pp = project(cv);
+            if (!pp.dx.isFinite || !pp.dy.isFinite) {
+              ok = false;
+              break;
+            }
+            pts2.add(pp);
+            dSum += cv.z;
+          }
+          if (ok) {
+            final shAlpha =
+                (0.42 / (1.0 + elev * 0.22)) * (1.0 - fogT * 0.85) * sp.opacity;
+            shadowPolys.add(_DrawPoly(
+              points: pts2,
+              depth: dSum / clipped.length,
+              fillColor:
+                  Colors.black.withValues(alpha: shAlpha.clamp(0.0, 0.45)),
+            ));
+          }
+        }
+      }
+
+      polys.add(_DrawPoly(
+        points: const [],
+        depth: c.z,
+        fillColor: Colors.transparent,
+        fogFactor: fogT,
+        texture: sp.texture,
+        spriteCenter: centerPx,
+        spriteWidth: pxW,
+        spriteHeight: pxH,
+        spriteRoll: sp.roll,
+        spriteOpacity: sp.opacity,
+        spriteGlowColor: sp.glowColor != null ? _parseHex(sp.glowColor) : null,
+        spriteTintColor: sp.tint != null ? _parseHex(sp.tint) : null,
+        spriteFogColor: fogColor,
+      ));
+    }
+
     // 4. Draw Ground Layers strictly from LOWEST elevation to HIGHEST elevation!
     // Each plane's grid lines render ONLY on its own layer so lower grids never
     // bleed through upper tables/tracks!
@@ -1177,9 +1261,13 @@ class _QudsGame3DPainter extends CustomPainter {
       );
     }
 
-    // 6. Depth-Sort & Paint All 3D Object Faces & Realistic Spheres (far -> near)
+    // 6. Depth-Sort & Paint All 3D Object Faces, Realistic Spheres & 3D Sprites (far -> near)
     polys.sort((a, b) => b.depth.compareTo(a.depth));
     for (final poly in polys) {
+      if (poly.spriteCenter != null) {
+        _paintSprite3D(canvas, poly);
+        continue;
+      }
       if (poly.sphereCenter != null) {
         _paintRealisticSphere(canvas, poly);
         continue;
@@ -1314,6 +1402,88 @@ class _QudsGame3DPainter extends CustomPainter {
         bg: hl.bg != null ? _parseHex(hl.bg) : null,
       );
     }
+  }
+
+  /// Paints a perspective-scaled 3D transparent image sprite with optional
+  /// radial glow aura, banking roll rotation, hit tint, and horizon fog fade.
+  void _paintSprite3D(Canvas canvas, _DrawPoly poly) {
+    final c = poly.spriteCenter!;
+    final vis =
+        (1.0 - poly.fogFactor * 0.85).clamp(0.0, 1.0) * poly.spriteOpacity;
+    if (vis <= 0.01) return;
+
+    // 1. Optional glowing bloom aura behind the sprite (shields, gifts, coins, danger)
+    if (poly.spriteGlowColor != null) {
+      final glowR = math.max(poly.spriteWidth, poly.spriteHeight) * 0.68;
+      final gc = poly.spriteGlowColor!;
+      canvas.drawCircle(
+        c,
+        glowR,
+        Paint()
+          ..shader = ui.Gradient.radial(
+            c,
+            glowR,
+            [
+              gc.withValues(alpha: (0.48 * vis).clamp(0.0, 0.55)),
+              gc.withValues(alpha: (0.18 * vis).clamp(0.0, 0.25)),
+              gc.withValues(alpha: 0.0),
+            ],
+            const [0.0, 0.52, 1.0],
+          ),
+      );
+    }
+
+    final img = poly.texture != null
+        ? QudsTextureCache.instance.resolve(
+            poly.texture,
+            scene.textures,
+            onDecoded: onTextureDecoded,
+          )
+        : null;
+    if (img == null) return;
+
+    final iw = img.width.toDouble();
+    final ih = img.height.toDouble();
+    if (iw <= 0 || ih <= 0) return;
+
+    // Preserve natural aspect ratio (BoxFit.contain inside world-projected box)
+    final aspect = iw / ih;
+    var drawW = poly.spriteWidth;
+    var drawH = poly.spriteHeight;
+    if (drawW / math.max(1.0, drawH) > aspect) {
+      drawW = drawH * aspect;
+    } else {
+      drawH = drawW / aspect;
+    }
+
+    final paint = Paint()
+      ..isAntiAlias = true
+      ..filterQuality = FilterQuality.medium
+      ..color = Colors.white.withValues(alpha: vis.clamp(0.0, 1.0));
+
+    if (poly.spriteTintColor != null) {
+      paint.colorFilter = ColorFilter.mode(
+        poly.spriteTintColor!.withValues(alpha: 0.52),
+        BlendMode.srcATop,
+      );
+    } else if (poly.fogFactor > 0.12 && poly.spriteFogColor != null) {
+      paint.colorFilter = ColorFilter.mode(
+        poly.spriteFogColor!
+            .withValues(alpha: (poly.fogFactor * 0.65).clamp(0.0, 0.72)),
+        BlendMode.srcATop,
+      );
+    }
+
+    canvas.save();
+    canvas.translate(c.dx, c.dy);
+    if (poly.spriteRoll.abs() > 0.0005) {
+      canvas.rotate(-poly.spriteRoll);
+    }
+    final dst =
+        Rect.fromCenter(center: Offset.zero, width: drawW, height: drawH);
+    final src = Rect.fromLTWH(0, 0, iw, ih);
+    canvas.drawImageRect(img, src, dst, paint);
+    canvas.restore();
   }
 
   /// Paints a realistic glossy 3D sphere with 4-stop hemisphere shading,

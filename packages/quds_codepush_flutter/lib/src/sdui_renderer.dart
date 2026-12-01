@@ -368,7 +368,8 @@ class QudsSduiRenderer {
       padding: insets,
       alignment: _alignment(node['align']),
       decoration: decoration,
-      child: node['child'] != null ? _renderChild(context, node['child']) : null,
+      child:
+          node['child'] != null ? _renderChild(context, node['child']) : null,
     );
 
     final tap = node['onTap'] as String?;
@@ -476,8 +477,9 @@ class QudsSduiRenderer {
         fontSize: _asDouble(node['size']),
         fontWeight: weight,
         color: _parseColor(node['color']) ?? toneColor,
-        fontFeatures:
-            node['tabular'] == true ? const [FontFeature.tabularFigures()] : null,
+        fontFeatures: node['tabular'] == true
+            ? const [FontFeature.tabularFigures()]
+            : null,
         shadows: shadowCol != null
             ? [
                 Shadow(
@@ -1082,6 +1084,11 @@ class QudsSduiRenderer {
         'lock' => Icons.lock_rounded,
         'volume_up' => Icons.volume_up_rounded,
         'volume_off' => Icons.volume_off_rounded,
+        'pause' => Icons.pause_rounded,
+        'menu' => Icons.menu_rounded,
+        'gift' => Icons.card_giftcard_rounded,
+        'trophy' => Icons.emoji_events_rounded,
+        'coin' => Icons.monetization_on_rounded,
         _ => Icons.circle_outlined,
       };
 }

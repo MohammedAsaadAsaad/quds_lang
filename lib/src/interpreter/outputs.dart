@@ -2950,6 +2950,47 @@ class QudsParticle3D {
       };
 }
 
+/// World-space 3D perspective-scaled transparent image sprite with banking roll,
+/// soft ground contact shadow, glow aura, and atmospheric fog blending.
+class QudsSprite3D {
+  const QudsSprite3D({
+    required this.id,
+    required this.texture,
+    this.x = 0.0,
+    this.y = 0.0,
+    this.z = 0.0,
+    this.width = 2.0,
+    this.height = 2.0,
+    this.roll = 0.0,
+    this.opacity = 1.0,
+    this.castShadow = true,
+    this.glowColor,
+    this.tint,
+  });
+
+  final String id;
+  final String texture;
+  final double x, y, z;
+  final double width, height;
+  final double roll;
+  final double opacity;
+  final bool castShadow;
+  final String? glowColor;
+  final String? tint;
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'texture': texture,
+        'pos': [x, y, z],
+        'size': [width, height],
+        if (roll != 0.0) 'roll': roll,
+        if (opacity != 1.0) 'opacity': opacity,
+        'castShadow': castShadow,
+        if (glowColor != null) 'glowColor': glowColor,
+        if (tint != null) 'tint': tint,
+      };
+}
+
 /// World-space 3D floating label / billboard.
 class QudsBillboard3D {
   const QudsBillboard3D({
@@ -3077,6 +3118,7 @@ class QudsGame3DSceneOutput extends QudsOutput {
     this.meshes = const [],
     this.lights = const [],
     this.particles = const [],
+    this.sprites = const [],
     this.billboards = const [],
     this.hudLabels = const [],
     this.hudBars = const [],
@@ -3100,6 +3142,7 @@ class QudsGame3DSceneOutput extends QudsOutput {
   final List<QudsMesh3D> meshes;
   final List<QudsLight3D> lights;
   final List<QudsParticle3D> particles;
+  final List<QudsSprite3D> sprites;
   final List<QudsBillboard3D> billboards;
   final List<QudsHudLabel3D> hudLabels;
   final List<QudsHudBar3D> hudBars;
@@ -3128,6 +3171,8 @@ class QudsGame3DSceneOutput extends QudsOutput {
         'meshes': [for (final m in meshes) m.toJson()],
         'lights': [for (final l in lights) l.toJson()],
         'particles': [for (final p in particles) p.toJson()],
+        if (sprites.isNotEmpty)
+          'sprites': [for (final s in sprites) s.toJson()],
         'billboards': [for (final b in billboards) b.toJson()],
         'hudLabels': [for (final h in hudLabels) h.toJson()],
         'hudBars': [for (final b in hudBars) b.toJson()],

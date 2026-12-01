@@ -1127,6 +1127,7 @@ QudsHostModule buildQudsEngine3DModule({
       var cameraShake = 0.0;
       final meshes = <QudsMesh3D>[];
       final particles = <QudsParticle3D>[];
+      final sprites = <QudsSprite3D>[];
       final billboards = <QudsBillboard3D>[];
       final hudLabels = <QudsHudLabel3D>[];
       final hudBars = <QudsHudBar3D>[];
@@ -1391,6 +1392,58 @@ QudsHostModule buildQudsEngine3DModule({
               ));
             }
           }
+          return sceneObj;
+        }),
+        'sprite': QudsNativeFunction('scene3d.sprite', (p, n, c) {
+          final id = (n['id'] as String?) ??
+              (p.isNotEmpty && p[0] is String
+                  ? p[0] as String
+                  : 'sprite_${meshSeq++}');
+          final sp = vec3(
+            n['pos'] ?? (p.length > 1 ? p[1] : null),
+            c.span,
+          );
+          final rawTex = (n['texture'] as String?) ??
+              (n['image'] as String?) ??
+              (p.length > 2 ? '${p[2]}' : null);
+          final resolvedTex = resolveQudsTextureAsset(
+            rawTex,
+            getWorkspace?.call(),
+            textures,
+            textureCache,
+          );
+          if (resolvedTex == null || resolvedTex.isEmpty) {
+            return sceneObj;
+          }
+          var sw = 2.0;
+          var sh = 2.0;
+          final rawSize = n['size'];
+          if (rawSize is num) {
+            sw = rawSize.toDouble();
+            sh = rawSize.toDouble();
+          } else if (rawSize is List && rawSize.isNotEmpty) {
+            sw = _num3d(rawSize[0], c.span);
+            sh = rawSize.length > 1 ? _num3d(rawSize[1], c.span) : sw;
+          }
+          if (n['width'] != null) sw = _num3d(n['width'], c.span);
+          if (n['height'] != null) sh = _num3d(n['height'], c.span);
+          sprites.add(QudsSprite3D(
+            id: id,
+            texture: resolvedTex,
+            x: sp.$1,
+            y: sp.$2,
+            z: sp.$3,
+            width: sw,
+            height: sh,
+            roll: n['roll'] != null ? _num3d(n['roll'], c.span) : 0.0,
+            opacity: n['opacity'] != null
+                ? _num3d(n['opacity'], c.span).clamp(0.0, 1.0)
+                : 1.0,
+            castShadow: (n['castShadow'] as bool?) ?? true,
+            glowColor: (n['glowColor'] as String?) ??
+                (n['glow'] is String ? n['glow'] as String : null),
+            tint: n['tint'] as String?,
+          ));
           return sceneObj;
         }),
         'billboard': QudsNativeFunction('scene3d.billboard', (p, n, c) {
@@ -1724,6 +1777,7 @@ QudsHostModule buildQudsEngine3DModule({
             meshes: List<QudsMesh3D>.unmodifiable(meshes),
             lights: List<QudsLight3D>.unmodifiable(lights),
             particles: List<QudsParticle3D>.unmodifiable(particles),
+            sprites: List<QudsSprite3D>.unmodifiable(sprites),
             billboards: List<QudsBillboard3D>.unmodifiable(billboards),
             hudLabels: List<QudsHudLabel3D>.unmodifiable(hudLabels),
             hudBars: List<QudsHudBar3D>.unmodifiable(hudBars),

@@ -47,6 +47,12 @@ void main() {
         'magma': 'data:image/jpeg;base64,AA==',
         'cyber': 'data:image/jpeg;base64,AA==',
         'armor': 'data:image/jpeg;base64,AA==',
+        'jet1': 'data:image/png;base64,AA==',
+        'jet2': 'data:image/png;base64,AA==',
+        'jet3': 'data:image/png;base64,AA==',
+        'drone': 'data:image/png;base64,AA==',
+        'gift': 'data:image/png;base64,AA==',
+        'coin': 'data:image/png;base64,AA==',
       },
       language: 'ar',
       onSfx: sfxPlayed.add,
@@ -57,7 +63,8 @@ void main() {
     // 1. Boot v1.0.0 baseline
     final boot1 = await client.bootIntoSession(
       session,
-      healthCheck: (r) => r.outputs.whereType<QudsGame3DSceneOutput>().isNotEmpty,
+      healthCheck: (r) =>
+          r.outputs.whereType<QudsGame3DSceneOutput>().isNotEmpty,
     );
     expect(boot1.runResult.succeeded, isTrue,
         reason: 'v1.0.0 failed: ${boot1.runResult.error}');
@@ -68,6 +75,11 @@ void main() {
     final stepStart = await session.stepFrame(1.0 / 60.0);
     expect(stepStart.succeeded, isTrue);
     expect(sfxPlayed, contains('launch'));
+    final scene1 = stepStart.outputs.whereType<QudsGame3DSceneOutput>().last;
+    expect(scene1.sprites.any((s) => s.id == 'playerJet'), isTrue);
+    expect(scene1.sprites.any((s) => s.id.startsWith('drone_')), isTrue);
+    expect(scene1.sprites.any((s) => s.id == 'giftCrate'), isTrue);
+    expect(scene1.sprites.any((s) => s.id.startsWith('coin_')), isTrue);
 
     bridge.steerDir = 1.0;
     for (var i = 0; i < 4; i++) {
@@ -82,7 +94,8 @@ void main() {
     session.clear();
     final boot110 = await client.bootIntoSession(
       session,
-      healthCheck: (r) => r.outputs.whereType<QudsGame3DSceneOutput>().isNotEmpty,
+      healthCheck: (r) =>
+          r.outputs.whereType<QudsGame3DSceneOutput>().isNotEmpty,
     );
     expect(boot110.runResult.succeeded, isTrue);
     expect(bridge.latestUi.version, '1.1.0');
@@ -95,7 +108,8 @@ void main() {
     session.clear();
     final boot120 = await client.bootIntoSession(
       session,
-      healthCheck: (r) => r.outputs.whereType<QudsGame3DSceneOutput>().isNotEmpty,
+      healthCheck: (r) =>
+          r.outputs.whereType<QudsGame3DSceneOutput>().isNotEmpty,
     );
     expect(boot120.runResult.succeeded, isTrue);
     expect(bridge.latestUi.version, '1.2.0');
@@ -126,7 +140,8 @@ void main() {
         QudsSession(hostModules: [bridgeAfterRestart.toHostModule()]);
     final reboot = await clientAfterRestart.bootIntoSession(
       sessionAfterRestart,
-      healthCheck: (r) => r.outputs.whereType<QudsGame3DSceneOutput>().isNotEmpty,
+      healthCheck: (r) =>
+          r.outputs.whereType<QudsGame3DSceneOutput>().isNotEmpty,
     );
     expect(reboot.runResult.succeeded, isTrue);
     expect(reboot.activeSlot, 'b');
@@ -139,7 +154,8 @@ void main() {
     sessionAfterRestart.clear();
     final bootBroken = await clientAfterRestart.bootIntoSession(
       sessionAfterRestart,
-      healthCheck: (r) => r.outputs.whereType<QudsGame3DSceneOutput>().isNotEmpty,
+      healthCheck: (r) =>
+          r.outputs.whereType<QudsGame3DSceneOutput>().isNotEmpty,
     );
     expect(bootBroken.rolledBack, isTrue);
     expect(bridgeAfterRestart.latestUi.version, '1.2.0');

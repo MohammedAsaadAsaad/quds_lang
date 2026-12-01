@@ -8,6 +8,12 @@ horizonTextures() -> Map<String, String>:
     "magma": "assets/textures/magma_lava.jpg"
     "cyber": "assets/textures/cyber_grid.jpg"
     "armor": "assets/textures/obstacle_armor.jpg"
+    "jet1": "assets/sprites/jet_v1.png"
+    "jet2": "assets/sprites/jet_v2_gold.png"
+    "jet3": "assets/sprites/jet_v3_cyber.png"
+    "drone": "assets/sprites/enemy_drone.png"
+    "gift": "assets/sprites/gift_crate.png"
+    "coin": "assets/sprites/coin_star.png"
 
 horizonReleases() -> List<QudsGameReleaseSpec>:
   v110 = QudsGameReleaseSpec(

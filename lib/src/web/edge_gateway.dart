@@ -1,6 +1,6 @@
-/// Built-in IIS-equivalent Multi-Site Edge Gateway, Reverse Proxy, Virtual
-/// Directory Server, URL Rewrite Engine, Zero-Downtime Rolling Recycler, and
-/// App Pool Watchdog with Rapid-Fail Protection for Quds Web.
+/// Built-in Multi-Site Edge Gateway, Reverse Proxy, Virtual Directory Server,
+/// URL Rewrite Engine, Zero-Downtime Rolling Recycler, and App Pool Watchdog
+/// with Rapid-Fail Protection for Quds Web.
 ///
 /// Routes a single shared HTTP (and optional HTTPS) port to multiple isolated
 /// Quds Web sites by `Host:` header, with loopback IPC control (`gateway.json`)
@@ -499,7 +499,7 @@ class QudsEdgeGateway {
     }
   }
 
-  /// Performs an **IIS-grade Zero-Downtime Rolling Recycle** for [siteName]:
+  /// Performs a **Zero-Downtime Rolling Recycle** for [siteName]:
   /// 1. Starts a fresh worker on a new ephemeral loopback port.
   /// 2. Polls `pool.healthCheckPath` until HTTP 200.
   /// 3. Atomically swaps live upstream traffic to the new worker.
@@ -931,7 +931,7 @@ class QudsEdgeGateway {
     await req.response.addStream(upResp);
     await req.response.close();
 
-    // Request-count-based automatic rolling recycle (IIS AppPool Request Limit).
+    // Request-count-based automatic rolling recycle (AppPool Request Limit).
     final pool = catalog.getPool(site.pool);
     if (pool != null &&
         pool.recycleMaxRequests > 0 &&

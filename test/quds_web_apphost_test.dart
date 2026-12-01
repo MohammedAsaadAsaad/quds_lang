@@ -90,7 +90,7 @@ class _CrashableWorker implements QudsSiteWorkerHandle {
 }
 
 void main() {
-  group('IIS-Equivalent Quds Web AppHost, Edge Gateway, CLI & Panel', () {
+  group('Quds Web Multi-Site AppHost, Edge Gateway, CLI & Panel', () {
     late Directory tempRoot;
     late String registryDir;
     late Directory shopDir;
@@ -98,7 +98,7 @@ void main() {
     late Directory vdirFolder;
 
     setUp(() {
-      tempRoot = Directory.systemTemp.createTempSync('quds_iis_test_');
+      tempRoot = Directory.systemTemp.createTempSync('quds_apphost_test_');
       registryDir = '${tempRoot.path}${Platform.pathSeparator}registry';
       shopDir = Directory('${tempRoot.path}${Platform.pathSeparator}shop');
       clinicDir = Directory('${tempRoot.path}${Platform.pathSeparator}clinic');
@@ -236,7 +236,7 @@ void main() {
                 type: QudsRewriteType.rewrite,
               ),
             ],
-            customHeaders: const {'X-Quds-Edge': 'IIS-Parity'},
+            customHeaders: const {'X-Quds-Edge': 'Quds-Gateway'},
             removeHeaders: const ['x-powered-by'],
           ),
         );
@@ -265,7 +265,7 @@ void main() {
         final shopResp = await _httpGet(port, '/', hostHeader: 'shop.local');
         expect(shopResp.status, equals(200));
         expect(shopResp.body, contains('SHOP_SITE'));
-        expect(shopResp.headers.value('x-quds-edge'), equals('IIS-Parity'));
+        expect(shopResp.headers.value('x-quds-edge'), equals('Quds-Gateway'));
 
         final wildcardResp =
             await _httpGet(port, '/', hostHeader: 'cdn.shop.local');
@@ -438,7 +438,7 @@ void main() {
     });
 
     test(
-        'Headless CLI (`site`, `pool`, `service`) & OS/IIS Exporters work with zero GUI',
+        'Headless CLI (`site`, `pool`, `service`) & OS/web.config exporters work with zero GUI',
         () async {
       final out = StringBuffer();
       final err = StringBuffer();
@@ -446,7 +446,7 @@ void main() {
       Future<int> cli(String sub, List<String> args) async {
         out.clear();
         err.clear();
-        return runQudsWebIisCli(
+        return runQudsWebHostCli(
           sub,
           args,
           registryDir: registryDir,
@@ -529,7 +529,7 @@ void main() {
           equals('DENY'));
       expect(infoJson['ipDeny'], contains('198.51.100.0/24'));
 
-      // Service & Windows IIS web.config exporters.
+      // Service & XML web.config exporters.
       expect(
         await cli('service',
             ['generate', '--target', 'systemd', '--http-port', '80']),
@@ -551,8 +551,8 @@ void main() {
       expect(out.toString(), contains('<key>KeepAlive</key>'));
 
       expect(
-        await cli(
-            'service', ['export-iis', shopDir.path, '--mode', 'http-platform']),
+        await cli('service',
+            ['web-config', shopDir.path, '--mode', 'managed-process']),
         equals(0),
       );
       expect(out.toString(), contains('httpPlatformHandler'));
@@ -560,7 +560,7 @@ void main() {
 
       expect(
         await cli('service', [
-          'export-iis',
+          'web-config',
           shopDir.path,
           '--mode',
           'reverse-proxy',
@@ -689,13 +689,15 @@ void main() {
       expect(recycleRes.status, equals(200));
       expect(recycleRes.body['ok'], isTrue);
 
-      // Fetch gateway + sites + IIS web.config export via Panel REST API.
+      // Fetch gateway + sites + web.config export via Panel REST API.
       final gwRes = await signedCall('GET', '/api/host/gateway');
       expect(gwRes.status, equals(200));
       expect((gwRes.body['gateway'] as Map)['running'], isTrue);
 
-      final exportRes =
-          await signedCall('GET', '/api/host/export-service?target=iis-http');
+      final exportRes = await signedCall(
+        'GET',
+        '/api/host/export-service?target=web-config-process',
+      );
       expect(exportRes.status, equals(200));
       expect(exportRes.body['filename'], equals('web.config'));
       expect('${exportRes.body['content']}', contains('httpPlatformHandler'));

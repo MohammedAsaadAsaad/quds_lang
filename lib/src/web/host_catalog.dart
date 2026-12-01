@@ -1,4 +1,4 @@
-/// Persistent IIS-equivalent Application Host configuration (`apphost.json`),
+/// Persistent Application Host configuration (`apphost.json`),
 /// Application Pools, Named Sites, Virtual Directories, URL Rewrite / Redirect
 /// rules, Custom Response Headers, and IP/CIDR access rules for Quds Web.
 ///
@@ -23,7 +23,7 @@ enum QudsSiteState {
   failed,
 }
 
-/// Action performed by a URL rewrite rule (IIS URL Rewrite module parity).
+/// Action performed by a URL rewrite or redirect rule.
 enum QudsRewriteType {
   /// Internal path rewrite proxied transparently to the upstream site.
   rewrite,
@@ -35,7 +35,7 @@ enum QudsRewriteType {
   redirect302,
 }
 
-/// IIS-equivalent Application Pool isolation, resource, and recycling policy.
+/// Application Pool isolation, resource, and recycling policy.
 class QudsAppPoolConfig {
   const QudsAppPoolConfig({
     required this.name,
@@ -68,7 +68,7 @@ class QudsAppPoolConfig {
   /// Automatically respawn crashed worker processes.
   final bool autoRestart;
 
-  /// IIS Rapid-Fail Protection: max crashes allowed within
+  /// Rapid-Fail Protection: max crashes allowed within
   /// [rapidFailWindowSeconds] before tripping the pool/site to `failed` (503).
   final int rapidFailMaxCrashes;
   final int rapidFailWindowSeconds;
@@ -148,7 +148,7 @@ class QudsAppPoolConfig {
       );
 }
 
-/// Host/port/protocol binding for a site (IIS Site Bindings parity).
+/// Host, port, and protocol binding for a hosted site.
 class QudsSiteBinding {
   const QudsSiteBinding({
     this.protocol = 'http',
@@ -267,8 +267,8 @@ class QudsSiteBinding {
   }
 }
 
-/// IIS-equivalent Virtual Directory mapping a URL prefix directly to a
-/// physical directory on disk (with optional directory browsing).
+/// Virtual Directory mapping a URL prefix directly to a physical directory
+/// on disk (with optional directory browsing).
 class QudsVirtualDir {
   const QudsVirtualDir({
     required this.urlPrefix,
@@ -302,7 +302,7 @@ class QudsVirtualDir {
       );
 }
 
-/// IIS URL Rewrite / Redirect rule evaluated in declaration order.
+/// URL Rewrite / Redirect rule evaluated in declaration order.
 class QudsRewriteRule {
   const QudsRewriteRule({
     required this.name,

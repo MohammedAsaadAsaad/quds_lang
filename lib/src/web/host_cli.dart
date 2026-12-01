@@ -1,8 +1,8 @@
-/// Headless IIS-equivalent CLI command suite for `quds web` / `qweb`:
+/// Headless Web Host CLI command suite for `quds web` / `qweb`:
 /// - `quds web site <add|list|info|start|stop|restart|recycle|remove|bind|unbind|vdir|rewrite|header|ip>`
 /// - `quds web pool <add|list|info|recycle|remove>`
 /// - `quds web gateway <start|status|reload|stop>`
-/// - `quds web service <generate|export-iis>`
+/// - `quds web service <generate|web-config>`
 ///
 /// Designed for 100% headless server administration (Linux SSH, Windows Server
 /// Core, Docker, CI/CD) with `--json` output on query commands.
@@ -19,7 +19,7 @@ import 'service_exporter.dart';
 import 'web_config.dart';
 
 /// Runs `quds web site|pool|gateway|service ...` and returns a POSIX exit code.
-Future<int> runQudsWebIisCli(
+Future<int> runQudsWebHostCli(
   String subcommand,
   List<String> args, {
   String? registryDir,
@@ -53,7 +53,7 @@ Future<int> runQudsWebIisCli(
     case 'svc':
       return _handleService(args, catalog, stdoutSink, stderrSink);
     default:
-      stderrSink.writeln('Unknown IIS AppHost subcommand: $subcommand');
+      stderrSink.writeln('Unknown web host subcommand: $subcommand');
       return 64;
   }
 }
@@ -961,7 +961,7 @@ Future<int> _handleService(
       '  generate [--target systemd|windows|launchd] [--name quds-web] [--quds-bin quds] [--http-port 80] [--https-port <p>] [--tls-cert <pem> --tls-key <pem>] [--user <osUser>] [--out <file>]',
     );
     sink.writeln(
-      '  export-iis [siteDir] [--mode http-platform|reverse-proxy] [--quds-bin C:\\quds\\quds.exe] [--upstream-port 8080] [--out <file>]',
+      '  web-config [siteDir] [--mode managed-process|reverse-proxy] [--quds-bin C:\\quds\\quds.exe] [--upstream-port 8080] [--out <file>]',
     );
   }
 
@@ -1044,9 +1044,9 @@ Future<int> _handleService(
     return 0;
   }
 
-  if (action == 'export-iis' || action == 'iis') {
+  if (action == 'web-config') {
     var siteDir = '.';
-    var mode = QudsIisExportMode.httpPlatform;
+    var mode = QudsWebConfigMode.managedProcess;
     var qudsBin = r'C:\quds\quds.exe';
     var upstreamPort = 8080;
     String? outPath;
@@ -1055,9 +1055,9 @@ Future<int> _handleService(
       final a = rest[i];
       if (a == '--mode' && i + 1 < rest.length) {
         final m = rest[++i].toLowerCase();
-        mode = (m == 'reverse-proxy' || m == 'arr' || m == 'proxy')
-            ? QudsIisExportMode.reverseProxy
-            : QudsIisExportMode.httpPlatform;
+        mode = (m == 'reverse-proxy' || m == 'proxy')
+            ? QudsWebConfigMode.reverseProxy
+            : QudsWebConfigMode.managedProcess;
       } else if (a == '--quds-bin' && i + 1 < rest.length) {
         qudsBin = rest[++i];
       } else if (a == '--upstream-port' && i + 1 < rest.length) {
@@ -1067,12 +1067,12 @@ Future<int> _handleService(
       } else if (!a.startsWith('-')) {
         siteDir = a;
       } else {
-        err.writeln('Unknown option for `service export-iis`: $a');
+        err.writeln('Unknown option for `service web-config`: $a');
         return 64;
       }
     }
 
-    final exported = QudsServiceExporter.generateIisWebConfig(
+    final exported = QudsServiceExporter.generateWebConfig(
       siteDir: siteDir,
       mode: mode,
       qudsExecutable: qudsBin,
@@ -1083,7 +1083,7 @@ Future<int> _handleService(
       f.parent.createSync(recursive: true);
       f.writeAsStringSync(exported.content);
       out.writeln('Wrote ${f.path}');
-      out.writeln('IIS hint: ${exported.installHint}');
+      out.writeln('Hint: ${exported.installHint}');
     } else {
       out.write(exported.content);
     }

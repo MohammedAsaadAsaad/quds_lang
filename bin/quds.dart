@@ -5390,7 +5390,7 @@ Future<void> _webCommand(List<String> args) async {
     sink.writeln('  quds web site <add|list|info|start|stop|restart|recycle|remove|bind|unbind|vdir|rewrite|header|ip>');
     sink.writeln('  quds web pool <add|list|info|recycle|remove>');
     sink.writeln('  quds web gateway <start|status|reload|stop>');
-    sink.writeln('  quds web service <generate|export-iis>');
+    sink.writeln('  quds web service <generate|web-config>');
   }
 
   if (args.isEmpty || args.first == '-h' || args.first == '--help') {
@@ -5414,7 +5414,7 @@ Future<void> _webCommand(List<String> args) async {
         cliScript = sibling;
       }
     }
-    exitCode = await runQudsWebIisCli(
+    exitCode = await runQudsWebHostCli(
       sub,
       args.skip(1).toList(),
       qudsCliEntrypoint: cliScript,

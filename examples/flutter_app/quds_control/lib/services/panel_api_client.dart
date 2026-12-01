@@ -854,7 +854,7 @@ class QudsPanelApiClient {
   }
 
   // ---------------------------------------------------------------------------
-  // IIS-Equivalent AppHost, Application Pools & Edge Gateway API (`/api/host/*`)
+  // Multi-Site AppHost, Application Pools & Edge Gateway API (`/api/host/*`)
   // ---------------------------------------------------------------------------
 
   Future<Map<String, Object?>> fetchHostGateway(QudsControlNode node) =>

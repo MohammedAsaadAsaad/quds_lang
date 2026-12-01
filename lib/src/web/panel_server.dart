@@ -2722,18 +2722,21 @@ WantedBy=multi-user.target
         return true;
       }
 
-      // Service & IIS web.config export preview
+      // Service & XML web.config export preview
       if (method == 'GET' && path == '/api/host/export-service') {
-        final target = (req.uri.queryParameters['target'] ?? 'systemd').toLowerCase();
+        final target =
+            (req.uri.queryParameters['target'] ?? 'systemd').toLowerCase();
         final httpPort =
             int.tryParse(req.uri.queryParameters['httpPort'] ?? '') ?? 80;
         final QudsExportedServiceFile exported;
-        if (target == 'iis' || target == 'iis-http' || target == 'iis-proxy') {
-          exported = QudsServiceExporter.generateIisWebConfig(
+        if (target == 'web-config' ||
+            target == 'web-config-process' ||
+            target == 'web-config-proxy') {
+          exported = QudsServiceExporter.generateWebConfig(
             siteDir: req.uri.queryParameters['siteDir'] ?? Directory.current.path,
-            mode: target == 'iis-proxy'
-                ? QudsIisExportMode.reverseProxy
-                : QudsIisExportMode.httpPlatform,
+            mode: target == 'web-config-proxy'
+                ? QudsWebConfigMode.reverseProxy
+                : QudsWebConfigMode.managedProcess,
             upstreamPort: httpPort,
           );
         } else {

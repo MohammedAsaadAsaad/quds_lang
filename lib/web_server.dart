@@ -37,7 +37,7 @@ export 'src/web/host_catalog.dart'
         QudsSiteIpFilter,
         QudsSiteState,
         QudsVirtualDir;
-export 'src/web/iis_cli.dart' show runQudsWebIisCli;
+export 'src/web/host_cli.dart' show runQudsWebHostCli;
 export 'src/web/io_server.dart' show DirectoryWebFileSource, QudsHttpServer;
 export 'src/web/server_manager.dart'
     show
@@ -48,9 +48,9 @@ export 'src/web/server_manager.dart'
 export 'src/web/service_exporter.dart'
     show
         QudsExportedServiceFile,
-        QudsIisExportMode,
         QudsServiceExporter,
-        QudsServiceTarget;
+        QudsServiceTarget,
+        QudsWebConfigMode;
 export 'src/web/panel_crypto.dart'
     show
         QudsEd25519KeyPair,

@@ -1,6 +1,5 @@
-/// IIS-equivalent AppHost, Application Pools, Multi-Site Host Bindings,
-/// Zero-Downtime Recycle, and Headless OS Service / Windows IIS Exporter tab
-/// for Quds Control.
+/// Multi-Site AppHost, Application Pools, Host Bindings, Zero-Downtime
+/// Recycle, and OS Service / Web Config Exporter tab for Quds Control.
 library;
 
 import 'package:flutter/material.dart';
@@ -146,7 +145,7 @@ class _QudsAppHostTabState extends State<QudsAppHostTab> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
           backgroundColor: QudsColors.surface,
-          title: Text(t('إضافة موقع IIS AppHost', 'Add AppHost Site')),
+          title: Text(t('إضافة موقع مستضاف', 'Add Hosted Site')),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -563,12 +562,11 @@ class _QudsAppHostTabState extends State<QudsAppHostTab> {
 
           const SizedBox(height: 18),
 
-          // IIS AppHost Sites Section
+          // Hosted Sites Section
           Row(
             children: [
               Text(
-                t('المواقع المسجلة (IIS AppHost Sites)',
-                    'Registered AppHost Sites'),
+                t('المواقع المسجلة (Hosted Sites)', 'Registered Hosted Sites'),
                 style:
                     const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
               ),
@@ -593,7 +591,7 @@ class _QudsAppHostTabState extends State<QudsAppHostTab> {
               child: Text(
                 t(
                   'لا توجد مواقع مسجلة بعد. أضف موقعاً من هنا أو عبر الطرفية:\nquds web site add shop --root ./shop --host shop.local:8080',
-                  'No AppHost sites yet. Add one here or headless via CLI:\nquds web site add shop --root ./shop --host shop.local:8080',
+                  'No hosted sites yet. Add one here or headless via CLI:\nquds web site add shop --root ./shop --host shop.local:8080',
                 ),
                 style: const TextStyle(
                     fontSize: 12.5, color: QudsColors.textSecondary),
@@ -604,10 +602,10 @@ class _QudsAppHostTabState extends State<QudsAppHostTab> {
 
           const SizedBox(height: 18),
 
-          // OS Services & Windows IIS Exporter
+          // OS Services & XML web.config Exporter
           Text(
-            t('تصدير خدمات النظام وتكامل Windows IIS',
-                'OS Services & Windows IIS Exporter'),
+            t('تصدير خدمات النظام وملف web.config',
+                'OS Services & web.config Exporter'),
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 8),
@@ -635,15 +633,15 @@ class _QudsAppHostTabState extends State<QudsAppHostTab> {
               ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.cloud_done_rounded, size: 17),
-                label: const Text('IIS web.config (HttpPlatform)'),
-                onPressed: () =>
-                    _showExportDialog('iis-http', 'IIS HttpPlatformHandler'),
+                label: const Text('web.config (Managed Process)'),
+                onPressed: () => _showExportDialog(
+                    'web-config-process', 'web.config (Managed Process)'),
               ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.alt_route_rounded, size: 17),
-                label: const Text('IIS web.config (ARR Proxy)'),
-                onPressed: () =>
-                    _showExportDialog('iis-proxy', 'IIS ARR Reverse Proxy'),
+                label: const Text('web.config (Reverse Proxy)'),
+                onPressed: () => _showExportDialog(
+                    'web-config-proxy', 'web.config (Reverse Proxy)'),
               ),
             ],
           ),

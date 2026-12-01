@@ -1,5 +1,5 @@
 name: quds_horizon_3d
-description: Professional 3D Textured Starfighter Game written in interpreted Quds (.quds) with live signed .qbc CodePush OTA updates adding 3D levels and transforming the quds:ui interface.
+description: Professional 3D Textured Starfighter Game written 100% in interpreted Quds (.quds) with pure quds:ui, real sound effects, and persistent Ed25519-signed .qbc CodePush OTA updates.
 publish_to: none
 version: 1.0.0+1
 
@@ -29,6 +29,15 @@ flutter:
     - assets/textures/hull_jet.jpg
     - assets/textures/magma_lava.jpg
     - assets/textures/cyber_grid.jpg
+    - assets/textures/obstacle_armor.jpg
+    - assets/sfx/sfx_launch.wav
+    - assets/sfx/sfx_ring.wav
+    - assets/sfx/sfx_turbo.wav
+    - assets/sfx/sfx_laser.wav
+    - assets/sfx/sfx_boom.wav
+    - assets/sfx/sfx_hit.wav
+    - assets/sfx/sfx_codepush.wav
+    - assets/sfx/sfx_bgm.wav
     - quds/baseline/main.quds
     - quds/baseline/hud.quds
     - quds/ota_releases/v1_1_0/main.quds

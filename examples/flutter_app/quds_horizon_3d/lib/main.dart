@@ -1,16 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:quds/interpreter.dart';
+import 'package:quds/web_server.dart' show QudsFileCodePushStorage;
 import 'package:quds_codepush_flutter/quds_codepush_flutter.dart';
 
 import 'codepush_simulator.dart';
 import 'engine3d_widget.dart';
-import 'game_ui_widgets.dart';
+
+const MethodChannel _nativeChannel = MethodChannel('quds.horizon/native');
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,10 +32,17 @@ void main() {
 }
 
 class QudsHorizon3DApp extends StatefulWidget {
-  const QudsHorizon3DApp({super.key, this.assetTextLoader});
+  const QudsHorizon3DApp({
+    super.key,
+    this.assetTextLoader,
+    this.storageOverride,
+  });
 
-  /// Optional override used by widget tests; defaults to Flutter `rootBundle.loadString`.
+  /// Optional override used by tests; defaults to Flutter `rootBundle.loadString`.
   final QudsAssetTextLoader? assetTextLoader;
+
+  /// Optional storage override for tests; on Android uses persistent `QudsFileCodePushStorage`.
+  final QudsCodePushStorage? storageOverride;
 
   @override
   State<QudsHorizon3DApp> createState() => _QudsHorizon3DAppState();
@@ -80,11 +90,10 @@ class _QudsHorizon3DAppState extends State<QudsHorizon3DApp> {
         fontFamily: 'Cairo',
         scaffoldBackgroundColor: const Color(0xFF020617),
       ),
-      // Dedicated Home Screen INSIDE MaterialApp so Navigator / showModalBottomSheet
-      // ALWAYS has a valid MaterialApp Navigator ancestor!
       home: _HorizonGameScreen(
         isArabic: _isArabic,
         assetTextLoader: widget.assetTextLoader,
+        storageOverride: widget.storageOverride,
         onToggleLanguage: _toggleLanguage,
         onThemeChanged: _updateTheme,
       ),
@@ -98,12 +107,14 @@ class _HorizonGameScreen extends StatefulWidget {
     required this.onToggleLanguage,
     required this.onThemeChanged,
     this.assetTextLoader,
+    this.storageOverride,
   });
 
   final bool isArabic;
   final VoidCallback onToggleLanguage;
   final void Function(Color primary, Color accent) onThemeChanged;
   final QudsAssetTextLoader? assetTextLoader;
+  final QudsCodePushStorage? storageOverride;
 
   @override
   State<_HorizonGameScreen> createState() => _HorizonGameScreenState();
@@ -112,7 +123,7 @@ class _HorizonGameScreen extends StatefulWidget {
 class _HorizonGameScreenState extends State<_HorizonGameScreen>
     with SingleTickerProviderStateMixin {
   HorizonSimulatedCodePushServer? _server;
-  QudsMemoryCodePushStorage? _storage;
+  QudsCodePushStorage? _storage;
   QudsCodePushClient? _client;
   HorizonHostBridge? _bridge;
   QudsSession? _session;
@@ -123,6 +134,7 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
   Map<String, String> _activeQudsFiles = const {};
 
   bool _loading = true;
+  bool _muted = false;
   bool _frameBusy = false;
   bool _otaBusy = false;
   String? _bannerMessage;
@@ -159,6 +171,7 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
   void dispose() {
     _toastTimer?.cancel();
     _ticker.dispose();
+    _setBgm(false);
     _session?.dispose();
     super.dispose();
   }
@@ -169,6 +182,34 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
     return 'data:image/jpeg;base64,${base64Encode(bytes)}';
   }
 
+  Future<QudsCodePushStorage> _resolvePersistentStorage() async {
+    if (widget.storageOverride != null) return widget.storageOverride!;
+    try {
+      final dir = await _nativeChannel.invokeMethod<String>('getStorageDir');
+      if (dir != null && dir.isNotEmpty) {
+        return QudsFileCodePushStorage(dir);
+      }
+    } catch (_) {
+      // Fallback for non-Android platforms (desktop/tests)
+    }
+    return QudsFileCodePushStorage(
+      '${Directory.systemTemp.path}/quds_horizon_3d_codepush',
+    );
+  }
+
+  void _playSfx(String name) {
+    if (_muted) return;
+    _nativeChannel.invokeMethod<void>('playSfx', {'name': name}).catchError(
+      (_) {},
+    );
+  }
+
+  void _setBgm(bool enabled) {
+    _nativeChannel
+        .invokeMethod<void>('setBgm', {'enabled': enabled && !_muted})
+        .catchError((_) {});
+  }
+
   Future<void> _initRuntime() async {
     try {
       final textures = <String, String>{
@@ -176,11 +217,12 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
         'hull': await _loadTextureDataUri('assets/textures/hull_jet.jpg'),
         'magma': await _loadTextureDataUri('assets/textures/magma_lava.jpg'),
         'cyber': await _loadTextureDataUri('assets/textures/cyber_grid.jpg'),
+        'armor': await _loadTextureDataUri('assets/textures/obstacle_armor.jpg'),
       };
 
       final loader = widget.assetTextLoader ?? rootBundle.loadString;
       final server = await HorizonSimulatedCodePushServer.create(loader);
-      final storage = QudsMemoryCodePushStorage();
+      final storage = await _resolvePersistentStorage();
       final client = QudsCodePushClient(
         appId: 'quds_horizon_3d',
         nativeVersion: '1.0.0',
@@ -195,7 +237,9 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
       final bridge = HorizonHostBridge(
         textures: textures,
         language: widget.isArabic ? 'ar' : 'en',
+        muted: _muted,
         onHaptic: _triggerHaptic,
+        onSfx: _playSfx,
       );
 
       final session = QudsSession(
@@ -208,6 +252,7 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
       _bridge = bridge;
       _session = session;
 
+      // Boots the persisted A/B CodePush slot if upgraded previously, or baseline v1.0.0!
       final boot = await client.bootIntoSession(
         session,
         healthCheck: (r) =>
@@ -229,7 +274,7 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
         }
       });
       widget.onThemeChanged(Color(_ui.primaryHex), Color(_ui.accentHex));
-
+      _setBgm(true);
       _ticker.start();
     } catch (err) {
       if (!mounted) return;
@@ -327,11 +372,33 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
     String action, [
     Map<String, Object?> payload = const {},
   ]) async {
-    if (action == 'open_codepush') {
-      _openCodePushConsole();
-      return;
+    switch (action) {
+      case 'open_codepush':
+        _openCodePushConsole();
+        return;
+      case 'open_code':
+        _openQudsSourceViewer();
+        return;
+      case 'toggle_lang':
+        widget.onToggleLanguage();
+        return;
+      case 'toggle_mute':
+        setState(() => _muted = !_muted);
+        _bridge?.muted = _muted;
+        _setBgm(!_muted);
+        return;
+      case 'hold_left':
+        _bridge?.steerDir = -1.0;
+        return;
+      case 'hold_right':
+        _bridge?.steerDir = 1.0;
+        return;
+      case 'release_steer':
+        _bridge?.steerDir = 0.0;
+        return;
+      default:
+        _bridge?.enqueueCommand(action);
     }
-    _bridge?.enqueueCommand(action);
   }
 
   void _showToast(String msg, Color color) {
@@ -376,7 +443,8 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
         return msg;
       }
 
-      // 3. Atomic hot-swap into the live QudsSession!
+      // 3. Atomic hot-swap into the live QudsSession & persist confirmed slot on disk!
+      bridge.steerDir = 0.0;
       session.clear();
       final boot = await client.bootIntoSession(
         session,
@@ -398,6 +466,7 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
 
       if (boot.rolledBack) {
         HapticFeedback.heavyImpact();
+        _playSfx('hit');
         final msg = widget.isArabic
             ? '🛡️ تم اكتشاف انهيار في v${boot.rolledBackFromReleaseId} — حُظر تلقائياً وتم التراجع إلى v${_ui.version}!'
             : '🛡️ Crash in v${boot.rolledBackFromReleaseId} — blacklisted & auto-rolled back to v${_ui.version}!';
@@ -406,13 +475,14 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
       }
 
       HapticFeedback.mediumImpact();
+      _playSfx('codepush');
       final deltaTag = sync.usedDelta
           ? (widget.isArabic ? 'عبر Delta Patch ذكي' : 'via Smart Delta Patch')
           : (widget.isArabic ? 'حزمة .qbc موقّعة' : 'Signed .qbc');
       final kb = (manifest.bundleSizeBytes / 1024.0).toStringAsFixed(1);
       final msg = widget.isArabic
-          ? '🚀 تم تفعيل v${spec.version} حياً ($deltaTag · $kb KB · Slot ${boot.activeSlot.toUpperCase()})!'
-          : '🚀 Activated v${spec.version} live ($deltaTag · $kb KB · Slot ${boot.activeSlot.toUpperCase()})!';
+          ? '🚀 تم تفعيل وحفظ v${spec.version} دائماً ($deltaTag · $kb KB · Slot ${boot.activeSlot.toUpperCase()})!'
+          : '🚀 Activated & persisted v${spec.version} ($deltaTag · $kb KB · Slot ${boot.activeSlot.toUpperCase()})!';
       _showToast(msg, Color(spec.badgeColorHex));
       return msg;
     } finally {
@@ -441,6 +511,7 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
       server.clearActiveRemoteRelease();
       await storage.writeStateJsonAtomic(
           jsonEncode(const QudsCodePushState().toJson()));
+      bridge.steerDir = 0.0;
       session.clear();
       final boot = await _client!.bootIntoSession(
         session,
@@ -458,6 +529,7 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
         _otaState = nextState;
       });
       widget.onThemeChanged(Color(_ui.primaryHex), Color(_ui.accentHex));
+      _playSfx('launch');
       _showToast(
         widget.isArabic
             ? '↩️ تمت العودة للإصدار الأصلي v1.0.0 (2 مراحل)'
@@ -515,16 +587,8 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
 
   @override
   Widget build(BuildContext context) {
-    final renderer = QudsSduiRenderer(
-      onAction: _handleQudsUiAction,
-      customWidgets: buildHorizonCustomWidgets(
-        isArabic: widget.isArabic,
-        activeSlot: _otaState.activeSlot,
-        frameMs: _frameMs,
-        onToggleLanguage: widget.onToggleLanguage,
-        onOpenSource: _openQudsSourceViewer,
-      ),
-    );
+    // 100% PURE quds:ui renderer — ZERO custom game UI widgets in Dart!
+    final renderer = QudsSduiRenderer(onAction: _handleQudsUiAction);
 
     return Directionality(
       textDirection: widget.isArabic ? TextDirection.rtl : TextDirection.ltr,
@@ -556,8 +620,8 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
                 const SizedBox(height: 14),
                 Text(
                   widget.isArabic
-                      ? 'جارٍ تشغيل محرك قدس 3D وتجميع ملفات .quds...'
-                      : 'Booting Quds 3D VM & compiling .quds...',
+                      ? 'جارٍ تشغيل محرك قدس 3D واستعادة آخر تحديث محفوظ...'
+                      : 'Booting Quds 3D VM & restoring persisted release...',
                   style: const TextStyle(
                       color: Colors.white, fontWeight: FontWeight.w700),
                 ),
@@ -592,10 +656,10 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
             },
           ),
 
-        // 2. Full-Screen Cinematic Intro & Lobby rendered directly from hud.quds!
+        // 2. 100% Pure quds:ui Intro Screen rendered from hud.quds!
         if (inMenu) renderer.render(context, _ui.introScreen!),
 
-        // 3. In-Game Slim Translucent Cockpit HUD rendered from hud.quds!
+        // 3. 100% Pure quds:ui Top Cockpit HUD rendered from hud.quds!
         if (!inMenu && _ui.topHud != null)
           Positioned(
             top: 0,
@@ -610,7 +674,7 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
             ),
           ),
 
-        // 4. In-Game Ergonomic Corner Thumb Controls rendered from hud.quds!
+        // 4. 100% Pure quds:ui Hold-to-Steer & Ability Controls rendered from hud.quds!
         if (!inMenu && _ui.bottomControls != null)
           Positioned(
             left: 0,
@@ -625,7 +689,7 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
             ),
           ),
 
-        // 5. Game Over Mission Debrief Modal rendered from hud.quds!
+        // 5. 100% Pure quds:ui Game Over Modal rendered from hud.quds!
         if (!inMenu && _ui.gameOverCard != null)
           Container(
             color: Colors.black.withValues(alpha: 0.68),
@@ -637,7 +701,7 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
             ),
           ),
 
-        // 6. Floating CodePush Live Status Toast (visible in BOTH Intro & Gameplay!)
+        // 6. Floating CodePush Live Status Toast
         if (_bannerMessage != null)
           Positioned(
             top: inMenu ? 64 : 118,
@@ -693,8 +757,8 @@ class _HorizonGameScreenState extends State<_HorizonGameScreen>
                   const SizedBox(height: 14),
                   Text(
                     widget.isArabic
-                        ? 'جارٍ تجميع ملفات .quds وتوقيع .qbc وتبديل A/B Slot...'
-                        : 'Compiling .quds, signing .qbc & swapping A/B slot...',
+                        ? 'جارٍ تجميع .quds وتوقيع .qbc وحفظ الـ A/B Slot دائماً...'
+                        : 'Compiling .quds, signing .qbc & persisting A/B slot...',
                     style: const TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.w800,
@@ -785,8 +849,8 @@ class _CodePushConsoleSheet extends StatelessWidget {
                       ),
                       Text(
                         isArabic
-                            ? 'تحديث فوري لملفات main.quds و hud.quds عبر .qbc موقّع'
-                            : 'Instant live updates for main.quds & hud.quds via signed .qbc',
+                            ? 'تُحفَظ ملفات main.quds و hud.quds الموقّعة على القرص وتبقى بعد إعادة التشغيل!'
+                            : 'Signed main.quds & hud.quds bundles persist on device across restarts!',
                         style: TextStyle(
                           fontSize: 11.5,
                           color: Colors.white.withValues(alpha: 0.65),
@@ -798,8 +862,6 @@ class _CodePushConsoleSheet extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 14),
-
-            // Live Engine & Slot Telemetry Chips
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -827,8 +889,8 @@ class _CodePushConsoleSheet extends StatelessWidget {
                     color: const Color(0xFFA855F7),
                   ),
                   const _StatusChip(
-                    label: 'Ed25519',
-                    value: 'Verified ✓',
+                    label: 'Storage',
+                    value: 'Disk Persistent ✓',
                     color: Color(0xFF22C55E),
                   ),
                   if (otaState.blacklistedReleases.isNotEmpty)
@@ -841,7 +903,6 @@ class _CodePushConsoleSheet extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 16),
-
             for (final spec in horizonOtaCatalog) ...[
               _ReleaseCard(
                 spec: spec,
@@ -853,7 +914,6 @@ class _CodePushConsoleSheet extends StatelessWidget {
               ),
               const SizedBox(height: 12),
             ],
-
             if (activeVersion != '1.0.0' ||
                 otaState.blacklistedReleases.isNotEmpty)
               OutlinedButton.icon(
@@ -872,7 +932,6 @@ class _CodePushConsoleSheet extends StatelessWidget {
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
-
             if (telemetryLog.isNotEmpty) ...[
               const SizedBox(height: 18),
               Text(

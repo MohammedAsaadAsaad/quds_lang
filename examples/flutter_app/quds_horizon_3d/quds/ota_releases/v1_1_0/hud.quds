@@ -1,17 +1,5 @@
-# أفق القدس 3D — تحديث CodePush v1.1.0: واجهة العاصفة الشمسية الذهبية (quds:ui)
+# أفق القدس 3D — تحديث CodePush v1.1.0: واجهة العاصفة الشمسية (100% quds:ui بدون Dart!)
 use quds:ui as ui
-
-stageCard(id: int, name: String, unlocked: bool, color: int) -> Map:
-  return map:
-    "id": id
-    "name": name
-    "unlocked": unlocked
-    "color": color
-
-stageChip(id: int, title: String) -> Map:
-  return map:
-    "id": id
-    "label": title
 
 themeConfig() -> Map:
   return map:
@@ -22,9 +10,63 @@ themeConfig() -> Map:
     "accent": 0xFFEF4444
     "maxStages": 4
 
-buildIntroScreen(lang: String) -> Map:
+iconCircle(iconName: String, action: String, keyName: String, iconCol: int, borderCol: int) -> Map:
+  return ui.box(
+    key: keyName,
+    width: 36,
+    height: 36,
+    circle: true,
+    bg: 0xAA0F172A,
+    borderColor: borderCol,
+    borderWidth: 1.2,
+    align: "center",
+    onTap: action,
+    child: ui.icon(name: iconName, size: 18, color: iconCol),
+  )
+
+stageCard(id: int, title: String, unlocked: bool, col: int) -> Map:
+  var bgCol = 0x16FFFFFF
+  var bCol = 0x3DFFFFFF
+  var txtCol = 0xB8FFFFFF
+  var tapAction = "open_codepush"
+  if unlocked:
+    bgCol = 0x38291406
+    bCol = col
+    txtCol = 0xFFFFFFFF
+    tapAction = "level:{id}"
+  return ui.box(
+    px: 14,
+    py: 10,
+    radius: 14,
+    bg: bgCol,
+    borderColor: bCol,
+    borderWidth: 1.2,
+    align: "center",
+    onTap: tapAction,
+    child: ui.text(text: title, size: 12.5, weight: "800", color: txtCol),
+  )
+
+stageChip(id: int, title: String, activeStage: int) -> Map:
+  var bgCol = 0xAA060E1F
+  var bCol = 0x77F59E0B
+  if id == activeStage:
+    bgCol = 0xFFF59E0B
+    bCol = 0xEEFFFFFF
+  return ui.box(
+    px: 12,
+    py: 5,
+    radius: 20,
+    bg: bgCol,
+    borderColor: bCol,
+    borderWidth: 1.1,
+    align: "center",
+    onTap: "level:{id}",
+    child: ui.text(text: title, size: 11, weight: "900", color: 0xFFFFFFFF),
+  )
+
+buildIntroScreen(lang: String, muted: bool) -> Map:
   var title = "أفق القدس 3D"
-  var subtitle = "توسعة العاصفة الشمسية — 4 مراحل ثلاثية الأبعاد + محرك التيربو!"
+  var subtitle = "توسعة العاصفة الشمسية — 4 مراحل 3D + محرك التيربو + أصوات وتأثيرات نارية!"
   var badge = "تحديث CodePush v1.1 ⚡ · 4 مراحل مفتوحة"
   var playBtn = "إقلاع في بركان المدار 🔥"
   var otaBtn = "مركز تحديثات CodePush"
@@ -40,38 +82,135 @@ buildIntroScreen(lang: String) -> Map:
     badge = "CodePush v1.1 ⚡ · 4 Stages Unlocked"
     playBtn = "LAUNCH LAVA CORE 🔥"
     otaBtn = "CodePush OTA Center"
-    otaHint = "Push v1.2 Cyber Overdrive to unlock Stage 5 & 3D Laser!"
+    otaHint = "Push v1.2 Cyber Overdrive to unlock Stage 5 & 3D Plasma Laser!"
     s1 = "1 · Dawn Canyon"
     s2 = "2 · Cloud Bridge"
     s3 = "3 · Lava Core 🔥"
     s4 = "4 · Star Citadel ⭐"
     locked = "🔒 5 · Cyber Overdrive (v1.2)"
 
-  stages = [
-    stageCard(1, s1, true, 0xFF06B6D4),
-    stageCard(2, s2, true, 0xFFF59E0B),
-    stageCard(3, s3, true, 0xFFEF4444),
-    stageCard(4, s4, true, 0xFFFBBF24),
-    stageCard(5, locked, false, 0xFF64748B),
-  ]
-  props = map:
-    "version": "1.1.0"
-    "badge": badge
-    "title": title
-    "subtitle": subtitle
-    "playLabel": playBtn
-    "otaLabel": otaBtn
-    "otaHint": otaHint
-    "primary": 0xFFF59E0B
-    "accent": 0xFFEF4444
-    "stages": stages
-  return ui.custom(name: "intro_screen", props: props)
+  var soundIcon = "volume_up"
+  if muted:
+    soundIcon = "volume_off"
 
-buildTopHud(score: int, hp: double, nitro: double, combo: int, stage: int, stageName: String, progress: double, lang: String) -> Map:
+  return ui.stack(
+    fit: "expand",
+    children: [
+      ui.image(asset: "assets/textures/splash_hero.jpg", fit: "cover"),
+      ui.box(
+        gradient: [0xDD1A0505, 0x441A0505, 0x601A0505, 0xF0090404, 0xFA090404],
+        gradientDir: "vertical",
+      ),
+      ui.safeArea(
+        child: ui.pad(
+          horizontal: 18,
+          vertical: 14,
+          child: ui.column(
+            mainSize: "max",
+            crossAlign: "stretch",
+            children: [
+              ui.row(
+                mainSize: "max",
+                gap: 6,
+                crossAlign: "center",
+                children: [
+                  ui.expanded(
+                    child: ui.box(
+                      px: 12,
+                      py: 6,
+                      radius: 24,
+                      bg: 0x38F59E0B,
+                      borderColor: 0xCCF59E0B,
+                      borderWidth: 1.2,
+                      child: ui.text(text: badge, size: 11.5, weight: "800", color: 0xFFFFFFFF, maxLines: 1),
+                    ),
+                  ),
+                  iconCircle(soundIcon, "toggle_mute", "intro_mute_btn", 0xFFFFFFFF, 0x44FFFFFF),
+                  iconCircle("code", "open_code", "intro_code_btn", 0xFFFFFFFF, 0x44FFFFFF),
+                  iconCircle("translate", "toggle_lang", "intro_lang_btn", 0xFFFFFFFF, 0x44FFFFFF),
+                ],
+              ),
+              ui.spacer(),
+              ui.center(
+                child: ui.box(
+                  padding: 3,
+                  radius: 24,
+                  gradient: [0xFFF59E0B, 0xFFEF4444],
+                  shadowColor: 0x88F59E0B,
+                  shadowBlur: 22,
+                  child: ui.image(asset: "assets/textures/hero_icon.jpg", width: 76, height: 76, radius: 21),
+                ),
+              ),
+              ui.sizedBox(height: 12),
+              ui.text(text: title, size: 34, weight: "900", color: 0xFFFFFFFF, align: "center", shadowColor: 0xDDF59E0B, shadowBlur: 20),
+              ui.sizedBox(height: 6),
+              ui.text(text: subtitle, size: 13, weight: "600", color: 0xE0FFFFFF, align: "center"),
+              ui.sizedBox(height: 16),
+              ui.scrollRow(
+                height: 48,
+                gap: 8,
+                children: [
+                  stageCard(1, s1, true, 0xFF06B6D4),
+                  stageCard(2, s2, true, 0xFFF59E0B),
+                  stageCard(3, s3, true, 0xFFEF4444),
+                  stageCard(4, s4, true, 0xFFFBBF24),
+                  stageCard(5, locked, false, 0xFF64748B),
+                ],
+              ),
+              ui.sizedBox(height: 16),
+              ui.box(
+                key: "intro_play_btn",
+                py: 15,
+                px: 18,
+                radius: 18,
+                gradient: [0xFFF59E0B, 0xFFEF4444],
+                shadowColor: 0x88F59E0B,
+                shadowBlur: 20,
+                onTap: "start",
+                child: ui.row(
+                  align: "center",
+                  crossAlign: "center",
+                  gap: 8,
+                  children: [
+                    ui.icon(name: "play", size: 26, color: 0xFFFFFFFF),
+                    ui.flexible(child: ui.text(text: playBtn, size: 17, weight: "900", color: 0xFFFFFFFF, maxLines: 1)),
+                  ],
+                ),
+              ),
+              ui.sizedBox(height: 10),
+              ui.box(
+                key: "intro_codepush_btn",
+                py: 13,
+                px: 16,
+                radius: 16,
+                bg: 0xCC180A08,
+                borderColor: 0xDDFF6B35,
+                borderWidth: 1.5,
+                onTap: "open_codepush",
+                child: ui.row(
+                  align: "center",
+                  crossAlign: "center",
+                  gap: 10,
+                  children: [
+                    ui.icon(name: "rocket", size: 20, color: 0xFFFBBF24),
+                    ui.flexible(child: ui.text(text: otaBtn, size: 14.5, weight: "800", color: 0xFFFFFFFF, maxLines: 1)),
+                  ],
+                ),
+              ),
+              ui.sizedBox(height: 8),
+              ui.text(text: otaHint, size: 11.5, color: 0xB0FFFFFF, align: "center"),
+            ],
+          ),
+        ),
+      ),
+    ],
+  )
+
+buildTopHud(score: int, hp: double, nitro: double, combo: int, stage: int, stageName: String, lang: String, muted: bool) -> Map:
   var stageText = "مرحلة {stage}/4 · {stageName}"
   var scoreLabel = "النقاط"
-  var shieldLabel = "الدرع"
-  var nitroLabel = "النيترو"
+  var shieldLabel = "الدرع {hp.toInt()}%"
+  var nitroLabel = "النيترو ⚡ {nitro.toInt()}%"
   var s1 = "1 فجر"
   var s2 = "2 سحاب"
   var s3 = "3 بركان 🔥"
@@ -79,56 +218,204 @@ buildTopHud(score: int, hp: double, nitro: double, combo: int, stage: int, stage
   if lang == "en":
     stageText = "Stage {stage}/4 · {stageName}"
     scoreLabel = "SCORE"
-    shieldLabel = "SHIELD"
-    nitroLabel = "NITRO"
+    shieldLabel = "SHIELD {hp.toInt()}%"
+    nitroLabel = "NITRO ⚡ {nitro.toInt()}%"
     s1 = "1 Dawn"
     s2 = "2 Cloud"
     s3 = "3 Lava 🔥"
     s4 = "4 Citadel ⭐"
 
-  stages = [
-    stageChip(1, s1),
-    stageChip(2, s2),
-    stageChip(3, s3),
-    stageChip(4, s4),
+  var hpCol = 0xFF10B981
+  if hp <= 55.0:
+    hpCol = 0xFFF59E0B
+  if hp <= 28.0:
+    hpCol = 0xFFEF4444
+
+  var soundIcon = "volume_up"
+  if muted:
+    soundIcon = "volume_off"
+
+  var scoreRow = [
+    ui.text(text: scoreLabel, size: 11, weight: "700", color: 0xAAFFFFFF),
+    ui.text(text: "{score}", size: 16, weight: "900", color: 0xFFFBBF24, tabular: true),
   ]
-  props = map:
-    "version": "v1.1 ⚡"
-    "stage": stage
-    "maxStages": 4
-    "stageText": stageText
-    "score": score
-    "scoreLabel": scoreLabel
-    "hp": hp
-    "shieldLabel": shieldLabel
-    "nitro": nitro
-    "nitroLabel": nitroLabel
-    "combo": combo
-    "progress": progress
-    "primary": 0xFFF59E0B
-    "accent": 0xFFEF4444
-    "hasNitro": true
-    "hasCombo": true
-    "hasKills": false
-    "showUpdateDot": true
-    "stages": stages
-  return ui.custom(name: "hud_bar", props: props)
+  if combo > 1:
+    scoreRow = [
+      ui.text(text: scoreLabel, size: 11, weight: "700", color: 0xAAFFFFFF),
+      ui.text(text: "{score}", size: 16, weight: "900", color: 0xFFFBBF24, tabular: true),
+      ui.box(
+        px: 7,
+        py: 2,
+        radius: 8,
+        gradient: [0xFFF59E0B, 0xFFEF4444],
+        child: ui.text(text: "×{combo}", size: 11, weight: "900", color: 0xFFFFFFFF),
+      ),
+    ]
+
+  return ui.column(
+    gap: 6,
+    crossAlign: "stretch",
+    children: [
+      ui.box(
+        px: 12,
+        py: 9,
+        radius: 18,
+        bg: 0xBA140A06,
+        borderColor: 0xAAF59E0B,
+        borderWidth: 1.2,
+        shadowColor: 0x33F59E0B,
+        shadowBlur: 16,
+        child: ui.column(
+          gap: 7,
+          crossAlign: "stretch",
+          children: [
+            ui.row(
+              mainSize: "max",
+              gap: 6,
+              crossAlign: "center",
+              children: [
+                ui.expanded(
+                  child: ui.column(
+                    gap: 3,
+                    crossAlign: "start",
+                    children: [
+                      ui.row(
+                        gap: 6,
+                        crossAlign: "center",
+                        children: [
+                          ui.box(
+                            px: 7,
+                            py: 2,
+                            radius: 6,
+                            bg: 0x40F59E0B,
+                            borderColor: 0xCCF59E0B,
+                            borderWidth: 1.0,
+                            child: ui.text(text: "v1.1 ⚡", size: 10.5, weight: "900", color: 0xFFFFFFFF),
+                          ),
+                          ui.flexible(child: ui.text(text: stageText, size: 12, weight: "800", color: 0xFFFFFFFF, maxLines: 1)),
+                        ],
+                      ),
+                      ui.row(gap: 6, wrap: true, children: scoreRow),
+                    ],
+                  ),
+                ),
+                iconCircle("home", "menu", "hud_menu_btn", 0xFFFFFFFF, 0x38FFFFFF),
+                iconCircle(soundIcon, "toggle_mute", "hud_mute_btn", 0xFFFFFFFF, 0x38FFFFFF),
+                iconCircle("rocket", "open_codepush", "hud_codepush_btn", 0xFFEF4444, 0xCCEF4444),
+                iconCircle("code", "open_code", "hud_code_btn", 0xFFFFFFFF, 0x38FFFFFF),
+              ],
+            ),
+            ui.row(
+              mainSize: "max",
+              gap: 10,
+              children: [
+                ui.expanded(child: ui.bar(value: hp / 100.0, label: shieldLabel, color: hpCol, height: 7)),
+                ui.expanded(child: ui.bar(value: nitro / 100.0, label: nitroLabel, color: 0xFFF59E0B, height: 7)),
+              ],
+            ),
+          ],
+        ),
+      ),
+      ui.scrollRow(
+        height: 30,
+        gap: 6,
+        children: [
+          stageChip(1, s1, stage),
+          stageChip(2, s2, stage),
+          stageChip(3, s3, stage),
+          stageChip(4, s4, stage),
+        ],
+      ),
+    ],
+  )
 
 buildBottomControls(over: bool, nitro: double, boostActive: bool, lang: String) -> Map:
   var turboText = "تيربو"
   if lang == "en":
     turboText = "TURBO"
+  var ready = not over and nitro >= 22.0
+  var op = 0.4
+  if ready:
+    op = 1.0
+  var grad = [0xFFF59E0B, 0xFFEA580C]
+  if boostActive:
+    grad = [0xFFFFFFFF, 0xFFFBBF24]
 
-  props = map:
-    "primary": 0xFFF59E0B
-    "accent": 0xFFEF4444
-    "over": over
-    "hasTurbo": true
-    "turboLabel": turboText
-    "nitro": nitro
-    "boostActive": boostActive
-    "hasLaser": false
-  return ui.custom(name: "action_dock", props: props)
+  return ui.ltr(
+    child: ui.row(
+      mainSize: "max",
+      align: "between",
+      crossAlign: "end",
+      children: [
+        ui.box(
+          padding: 5,
+          radius: 40,
+          bg: 0x99140A06,
+          borderColor: 0x88F59E0B,
+          borderWidth: 1.2,
+          child: ui.row(
+            gap: 8,
+            children: [
+              ui.box(
+                key: "steer_left_btn",
+                width: 56,
+                height: 56,
+                circle: true,
+                bg: 0x38F59E0B,
+                borderColor: 0xCCF59E0B,
+                borderWidth: 1.4,
+                align: "center",
+                onPressStart: "hold_left",
+                onPressEnd: "release_steer",
+                child: ui.icon(name: "left", size: 34, color: 0xFFFFFFFF),
+              ),
+              ui.box(
+                key: "steer_right_btn",
+                width: 56,
+                height: 56,
+                circle: true,
+                bg: 0x38F59E0B,
+                borderColor: 0xCCF59E0B,
+                borderWidth: 1.4,
+                align: "center",
+                onPressStart: "hold_right",
+                onPressEnd: "release_steer",
+                child: ui.icon(name: "right", size: 34, color: 0xFFFFFFFF),
+              ),
+            ],
+          ),
+        ),
+        ui.box(
+          key: "dock_turbo_btn",
+          opacity: op,
+          onTap: "turbo",
+          child: ui.circleProgress(
+            value: nitro / 100.0,
+            size: 68,
+            stroke: 3.5,
+            color: 0xFFF59E0B,
+            child: ui.box(
+              width: 58,
+              height: 58,
+              circle: true,
+              gradient: grad,
+              shadowColor: 0x88F59E0B,
+              shadowBlur: 16,
+              align: "center",
+              child: ui.column(
+                align: "center",
+                crossAlign: "center",
+                children: [
+                  ui.icon(name: "bolt", size: 22, color: 0xFFFFFFFF),
+                  ui.text(text: turboText, size: 9.5, weight: "900", color: 0xFFFFFFFF),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  )
 
 buildGameOverCard(score: int, stageName: String, combo: int, lang: String) -> Map:
   var titleText = "انتهت العاصفة الشمسية"
@@ -143,16 +430,97 @@ buildGameOverCard(score: int, stageName: String, combo: int, lang: String) -> Ma
     menuText = "Lobby"
     otaText = "Push v1.2 Cyber Overdrive"
 
-  props = map:
-    "title": titleText
-    "subtitle": subText
-    "score": score
-    "kills": 0
-    "combo": combo
-    "hasCombatStats": true
-    "retryLabel": retryText
-    "menuLabel": menuText
-    "otaLabel": otaText
-    "primary": 0xFFF59E0B
-    "accent": 0xFFEF4444
-  return ui.custom(name: "game_over_modal", props: props)
+  return ui.box(
+    padding: 22,
+    radius: 24,
+    bg: 0xEE140A06,
+    borderColor: 0xCCF59E0B,
+    borderWidth: 1.5,
+    shadowColor: 0x55F59E0B,
+    shadowBlur: 28,
+    child: ui.column(
+      gap: 14,
+      crossAlign: "stretch",
+      children: [
+        ui.text(text: titleText, size: 23, weight: "900", color: 0xFFFFFFFF, align: "center"),
+        ui.text(text: subText, size: 13, color: 0xB8FFFFFF, align: "center"),
+        ui.box(
+          py: 12,
+          px: 16,
+          radius: 16,
+          bg: 0x26F59E0B,
+          borderColor: 0x66F59E0B,
+          child: ui.row(
+            mainSize: "max",
+            align: "evenly",
+            children: [
+              ui.column(
+                crossAlign: "center",
+                children: [
+                  ui.text(text: "{score}", size: 22, weight: "900", color: 0xFFFBBF24, tabular: true),
+                  ui.text(text: "SCORE", size: 10.5, weight: "700", color: 0x99FFFFFF),
+                ],
+              ),
+              ui.column(
+                crossAlign: "center",
+                children: [
+                  ui.text(text: "×{combo}", size: 22, weight: "900", color: 0xFFEF4444),
+                  ui.text(text: "COMBO", size: 10.5, weight: "700", color: 0x99FFFFFF),
+                ],
+              ),
+            ],
+          ),
+        ),
+        ui.row(
+          mainSize: "max",
+          gap: 8,
+          children: [
+            ui.expanded(
+              flex: 2,
+              child: ui.box(
+                py: 13,
+                radius: 14,
+                bg: 0xFFF59E0B,
+                onTap: "restart",
+                child: ui.row(
+                  align: "center",
+                  gap: 6,
+                  children: [
+                    ui.icon(name: "replay", size: 18, color: 0xFFFFFFFF),
+                    ui.text(text: retryText, size: 14, weight: "900", color: 0xFFFFFFFF),
+                  ],
+                ),
+              ),
+            ),
+            ui.expanded(
+              child: ui.box(
+                py: 13,
+                radius: 14,
+                bg: 0x1AFFFFFF,
+                borderColor: 0x44FFFFFF,
+                onTap: "menu",
+                align: "center",
+                child: ui.text(text: menuText, size: 13.5, weight: "800", color: 0xFFFFFFFF),
+              ),
+            ),
+          ],
+        ),
+        ui.box(
+          py: 12,
+          radius: 14,
+          bg: 0x22EF4444,
+          borderColor: 0xCCEF4444,
+          borderWidth: 1.4,
+          onTap: "open_codepush",
+          child: ui.row(
+            align: "center",
+            gap: 8,
+            children: [
+              ui.icon(name: "rocket", size: 18, color: 0xFFFCA5A5),
+              ui.flexible(child: ui.text(text: otaText, size: 13.5, weight: "800", color: 0xFFFFFFFF, maxLines: 1)),
+            ],
+          ),
+        ),
+      ],
+    ),
+  )

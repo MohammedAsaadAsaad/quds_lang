@@ -37,6 +37,41 @@ class QudsSduiRenderer {
         return _buildColumn(context, node);
       case 'row':
         return _buildRow(context, node);
+      case 'stack':
+        return _buildStack(context, node);
+      case 'positioned':
+        return Positioned(
+          top: _asDouble(node['top']),
+          bottom: _asDouble(node['bottom']),
+          left: _asDouble(node['left']),
+          right: _asDouble(node['right']),
+          child: _renderChild(context, node['child']),
+        );
+      case 'safeArea':
+        return SafeArea(
+          top: node['top'] != false,
+          bottom: node['bottom'] != false,
+          child: _renderChild(context, node['child']),
+        );
+      case 'expanded':
+        return Expanded(
+          flex: (_asInt(node['flex']) ?? 1).clamp(1, 12),
+          child: _renderChild(context, node['child']),
+        );
+      case 'flexible':
+        return Flexible(
+          flex: (_asInt(node['flex']) ?? 1).clamp(1, 12),
+          child: _renderChild(context, node['child']),
+        );
+      case 'ltr':
+        return Directionality(
+          textDirection: TextDirection.ltr,
+          child: _renderChild(context, node['child']),
+        );
+      case 'box':
+        return _buildBox(context, node);
+      case 'scrollRow':
+        return _buildScrollRow(context, node);
       case 'center':
         return Center(child: _renderChild(context, node['child']));
       case 'padding':
@@ -62,6 +97,16 @@ class QudsSduiRenderer {
         return _buildGrid(context, node);
       case 'text':
         return _buildText(context, node);
+      case 'icon':
+        return Icon(
+          _resolveIcon('${node['name'] ?? 'star'}'),
+          size: _asDouble(node['size']) ?? 20,
+          color: _parseColor(node['color']),
+        );
+      case 'bar':
+        return _buildBar(context, node);
+      case 'circleProgress':
+        return _buildCircleProgress(context, node);
       case 'heading':
         return _buildHeading(context, node);
       case 'card':
@@ -190,7 +235,8 @@ class QudsSduiRenderer {
     final rawChildren = _renderChildren(context, node['children']);
     final spaced = _withGap(rawChildren, gap, vertical: true);
     Widget col = Column(
-      mainAxisSize: MainAxisSize.min,
+      mainAxisSize:
+          node['mainSize'] == 'max' ? MainAxisSize.max : MainAxisSize.min,
       mainAxisAlignment: _mainAxis(node['align']),
       crossAxisAlignment: _crossAxis(node['crossAlign']),
       children: spaced,
@@ -213,19 +259,157 @@ class QudsSduiRenderer {
       out = Wrap(
         spacing: gap,
         runSpacing: gap,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: rawChildren,
       );
     } else {
       out = Row(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize:
+            node['mainSize'] == 'max' ? MainAxisSize.max : MainAxisSize.min,
         mainAxisAlignment: _mainAxis(node['align']),
-        crossAxisAlignment: _crossAxis(node['crossAlign']),
+        crossAxisAlignment: node['crossAlign'] == null
+            ? CrossAxisAlignment.center
+            : _crossAxis(node['crossAlign']),
         children: _withGap(rawChildren, gap, vertical: false),
       );
     }
     final pad = _asDouble(node['padding']);
     if (pad != null && pad > 0) {
       out = Padding(padding: EdgeInsets.all(pad), child: out);
+    }
+    return out;
+  }
+
+  Widget _buildStack(BuildContext context, Map<Object?, Object?> node) {
+    final fit = switch ('${node['fit'] ?? 'loose'}') {
+      'expand' => StackFit.expand,
+      'passthrough' => StackFit.passthrough,
+      _ => StackFit.loose,
+    };
+    return Stack(
+      fit: fit,
+      alignment: _alignment(node['align']) ?? AlignmentDirectional.topStart,
+      children: _renderChildren(context, node['children']),
+    );
+  }
+
+  Widget _buildScrollRow(BuildContext context, Map<Object?, Object?> node) {
+    final gap = _asDouble(node['gap']) ?? 8;
+    final items = _renderChildren(context, node['children']);
+    final pad = _asDouble(node['padding']) ?? 0;
+    Widget scroller = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: pad > 0 ? EdgeInsets.symmetric(horizontal: pad) : null,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: _withGap(items, gap, vertical: false),
+      ),
+    );
+    final h = _asDouble(node['height']);
+    if (h != null) {
+      scroller = SizedBox(height: h, child: scroller);
+    }
+    return scroller;
+  }
+
+  Widget _buildBox(BuildContext context, Map<Object?, Object?> node) {
+    final keyStr = node['key'] as String?;
+    final w = _asDouble(node['width']);
+    final h = _asDouble(node['height']);
+    final pad = _asDouble(node['padding']);
+    final px = _asDouble(node['px']);
+    final py = _asDouble(node['py']);
+    final insets = (px != null || py != null)
+        ? EdgeInsets.symmetric(horizontal: px ?? 0, vertical: py ?? 0)
+        : (pad != null ? EdgeInsets.all(pad) : null);
+    final isCircle = node['circle'] == true;
+    final radius = _asDouble(node['radius']) ?? 0;
+    final bg = _parseColor(node['bg']);
+    final borderCol = _parseColor(node['borderColor']);
+    final borderW = _asDouble(node['borderWidth']) ?? 1.2;
+    final shadowCol = _parseColor(node['shadowColor']);
+    final shadowBlur = _asDouble(node['shadowBlur']) ?? 16;
+
+    LinearGradient? gradient;
+    final rawGrad = node['gradient'];
+    if (rawGrad is List && rawGrad.length >= 2) {
+      final cols = <Color>[];
+      for (final c in rawGrad) {
+        final parsed = _parseColor(c);
+        if (parsed != null) cols.add(parsed);
+      }
+      if (cols.length >= 2) {
+        final vertical = node['gradientDir'] == 'vertical';
+        gradient = LinearGradient(
+          begin: vertical ? Alignment.topCenter : Alignment.centerLeft,
+          end: vertical ? Alignment.bottomCenter : Alignment.centerRight,
+          colors: cols,
+        );
+      }
+    }
+
+    final decoration = BoxDecoration(
+      color: gradient == null ? bg : null,
+      gradient: gradient,
+      shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
+      borderRadius:
+          !isCircle && radius > 0 ? BorderRadius.circular(radius) : null,
+      border: borderCol != null
+          ? Border.all(color: borderCol, width: borderW)
+          : null,
+      boxShadow: shadowCol != null
+          ? [BoxShadow(color: shadowCol, blurRadius: shadowBlur)]
+          : null,
+    );
+
+    Widget out = Container(
+      width: w,
+      height: h,
+      padding: insets,
+      alignment: _alignment(node['align']),
+      decoration: decoration,
+      child: node['child'] != null ? _renderChild(context, node['child']) : null,
+    );
+
+    final tap = node['onTap'] as String?;
+    final pressStart = node['onPressStart'] as String?;
+    final pressEnd = node['onPressEnd'] as String?;
+    final payload = _asStringMap(node['payload']);
+
+    if (pressStart != null || pressEnd != null) {
+      out = Listener(
+        key: keyStr != null ? ValueKey(keyStr) : null,
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) {
+          if (pressStart != null) onAction(pressStart, payload);
+        },
+        onPointerUp: (_) {
+          if (pressEnd != null) onAction(pressEnd, payload);
+        },
+        onPointerCancel: (_) {
+          if (pressEnd != null) onAction(pressEnd, payload);
+        },
+        child: out,
+      );
+    } else if (tap != null) {
+      out = Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: keyStr != null ? ValueKey(keyStr) : null,
+          customBorder: isCircle ? const CircleBorder() : null,
+          borderRadius:
+              !isCircle && radius > 0 ? BorderRadius.circular(radius) : null,
+          onTap: () => onAction(tap, payload),
+          child: out,
+        ),
+      );
+    } else if (keyStr != null) {
+      out = KeyedSubtree(key: ValueKey(keyStr), child: out);
+    }
+
+    final opacity = _asDouble(node['opacity']);
+    if (opacity != null && opacity < 1.0) {
+      out = Opacity(opacity: opacity.clamp(0.0, 1.0), child: out);
     }
     return out;
   }
@@ -274,6 +458,14 @@ class QudsSduiRenderer {
   Widget _buildText(BuildContext context, Map<Object?, Object?> node) {
     final theme = Theme.of(context);
     final toneColor = _toneColor(context, node['tone'] as String?);
+    final shadowCol = _parseColor(node['shadowColor']);
+    final weight = switch ('${node['weight'] ?? ''}') {
+      'black' || '900' => FontWeight.w900,
+      'extrabold' || '800' => FontWeight.w800,
+      'bold' || '700' => FontWeight.w700,
+      'semibold' || '600' => FontWeight.w600,
+      _ => node['bold'] == true ? FontWeight.w700 : null,
+    };
     return Text(
       '${node['text'] ?? ''}',
       textAlign: _textAlign(node['align'] as String?),
@@ -282,8 +474,19 @@ class QudsSduiRenderer {
           node['maxLines'] != null ? TextOverflow.ellipsis : TextOverflow.clip,
       style: theme.textTheme.bodyMedium?.copyWith(
         fontSize: _asDouble(node['size']),
-        fontWeight: node['bold'] == true ? FontWeight.w700 : null,
+        fontWeight: weight,
         color: _parseColor(node['color']) ?? toneColor,
+        fontFeatures:
+            node['tabular'] == true ? const [FontFeature.tabularFigures()] : null,
+        shadows: shadowCol != null
+            ? [
+                Shadow(
+                  color: shadowCol,
+                  blurRadius: _asDouble(node['shadowBlur']) ?? 16,
+                ),
+                const Shadow(color: Colors.black, blurRadius: 6),
+              ]
+            : null,
       ),
     );
   }
@@ -551,15 +754,107 @@ class QudsSduiRenderer {
     );
   }
 
-  Widget _buildImage(BuildContext context, Map<Object?, Object?> node) {
-    final url = '${node['url'] ?? ''}';
-    final img = Image.network(
-      url,
-      width: _asDouble(node['width']),
-      height: _asDouble(node['height']),
-      fit: node['fit'] == 'contain' ? BoxFit.contain : BoxFit.cover,
-      errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
+  Widget _buildBar(BuildContext context, Map<Object?, Object?> node) {
+    final value = (_asDouble(node['value']) ?? 0.0).clamp(0.0, 1.0);
+    final label = node['label'] as String?;
+    final color = _parseColor(node['color']) ?? const Color(0xFF10B981);
+    final bg = _parseColor(node['bg']) ?? Colors.white.withValues(alpha: 0.14);
+    final h = _asDouble(node['height']) ?? 7.0;
+    final labelCol = _parseColor(node['labelColor']) ?? Colors.white;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (label != null && label.isNotEmpty) ...[
+          Text(
+            label,
+            style: TextStyle(
+              color: labelCol,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 3),
+        ],
+        ClipRRect(
+          borderRadius: BorderRadius.circular(h),
+          child: Stack(
+            children: [
+              Container(height: h, color: bg),
+              FractionallySizedBox(
+                widthFactor: value,
+                child: Container(
+                  height: h,
+                  decoration: BoxDecoration(
+                    color: color,
+                    boxShadow: [
+                      BoxShadow(
+                          color: color.withValues(alpha: 0.8), blurRadius: 6),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
+  }
+
+  Widget _buildCircleProgress(
+      BuildContext context, Map<Object?, Object?> node) {
+    final value = (_asDouble(node['value']) ?? 1.0).clamp(0.0, 1.0);
+    final size = _asDouble(node['size']) ?? 64.0;
+    final stroke = _asDouble(node['stroke']) ?? 3.5;
+    final color = _parseColor(node['color']) ?? const Color(0xFFF59E0B);
+    final bg = _parseColor(node['bg']) ?? Colors.white12;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          SizedBox(
+            width: size,
+            height: size,
+            child: CircularProgressIndicator(
+              value: value,
+              strokeWidth: stroke,
+              backgroundColor: bg,
+              valueColor: AlwaysStoppedAnimation<Color>(color),
+            ),
+          ),
+          if (node['child'] != null) _renderChild(context, node['child']),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildImage(BuildContext context, Map<Object?, Object?> node) {
+    final asset = node['asset'] as String?;
+    final url = '${node['url'] ?? ''}';
+    final fit = switch ('${node['fit'] ?? 'cover'}') {
+      'contain' => BoxFit.contain,
+      'fill' => BoxFit.fill,
+      _ => BoxFit.cover,
+    };
+    final img = (asset != null && asset.isNotEmpty)
+        ? Image.asset(
+            asset,
+            width: _asDouble(node['width']),
+            height: _asDouble(node['height']),
+            fit: fit,
+            errorBuilder: (_, __, ___) =>
+                const Icon(Icons.broken_image_outlined),
+          )
+        : Image.network(
+            url,
+            width: _asDouble(node['width']),
+            height: _asDouble(node['height']),
+            fit: fit,
+            errorBuilder: (_, __, ___) =>
+                const Icon(Icons.broken_image_outlined),
+          );
     final radius = _asDouble(node['radius']);
     if (radius != null && radius > 0) {
       return ClipRRect(borderRadius: BorderRadius.circular(radius), child: img);
@@ -747,6 +1042,19 @@ class QudsSduiRenderer {
         _ => 'info',
       };
 
+  static AlignmentGeometry? _alignment(Object? v) => switch ('$v') {
+        'center' => Alignment.center,
+        'topCenter' => Alignment.topCenter,
+        'bottomCenter' => Alignment.bottomCenter,
+        'centerStart' => AlignmentDirectional.centerStart,
+        'centerEnd' => AlignmentDirectional.centerEnd,
+        'topStart' => AlignmentDirectional.topStart,
+        'topEnd' => AlignmentDirectional.topEnd,
+        'bottomStart' => AlignmentDirectional.bottomStart,
+        'bottomEnd' => AlignmentDirectional.bottomEnd,
+        _ => null,
+      };
+
   static IconData _resolveIcon(String name) => switch (name) {
         'add' || 'plus' => Icons.add,
         'remove' || 'minus' => Icons.remove,
@@ -755,14 +1063,25 @@ class QudsSduiRenderer {
         'error' => Icons.error_outline,
         'info' => Icons.info_outline,
         'sparkle' || 'star' => Icons.auto_awesome,
-        'refresh' || 'sync' => Icons.refresh,
+        'refresh' || 'sync' || 'replay' => Icons.replay_rounded,
         'cart' || 'shop' => Icons.shopping_cart_outlined,
         'settings' => Icons.settings_outlined,
-        'home' => Icons.home_outlined,
+        'home' => Icons.home_rounded,
         'search' => Icons.search,
         'send' => Icons.send,
-        'bolt' => Icons.bolt,
+        'bolt' => Icons.bolt_rounded,
         'cloud' => Icons.cloud_download_outlined,
+        'play' => Icons.play_arrow_rounded,
+        'rocket' => Icons.rocket_launch_rounded,
+        'code' => Icons.code_rounded,
+        'translate' => Icons.translate_rounded,
+        'left' => Icons.chevron_left_rounded,
+        'right' => Icons.chevron_right_rounded,
+        'fire' || 'laser' => Icons.local_fire_department_rounded,
+        'shield' => Icons.shield_rounded,
+        'lock' => Icons.lock_rounded,
+        'volume_up' => Icons.volume_up_rounded,
+        'volume_off' => Icons.volume_off_rounded,
         _ => Icons.circle_outlined,
       };
 }

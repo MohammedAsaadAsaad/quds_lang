@@ -6,6 +6,15 @@ import 'package:quds/interpreter.dart';
 /// `rootBundle.loadString` in the app or `File.readAsString` in tests).
 typedef QudsAssetTextLoader = Future<String> Function(String assetPath);
 
+/// Deterministic 32-byte demo publisher seed so signed `.qbc` slots persisted on
+/// Android internal storage verify cleanly across full app restarts and reboots!
+final Uint8List _horizonPublisherSeed = Uint8List.fromList(const [
+  0x51, 0x75, 0x64, 0x73, 0x48, 0x6F, 0x72, 0x69,
+  0x7A, 0x6F, 0x6E, 0x33, 0x44, 0x4F, 0x54, 0x41,
+  0x4B, 0x65, 0x79, 0x50, 0x75, 0x62, 0x32, 0x30,
+  0x32, 0x36, 0x56, 0x32, 0xAA, 0xBB, 0xCC, 0xDD,
+]);
+
 /// Metadata describing an OTA `.quds` package stored under `quds/ota_releases/`.
 class HorizonOtaReleaseSpec {
   const HorizonOtaReleaseSpec({
@@ -31,8 +40,6 @@ class HorizonOtaReleaseSpec {
   final int levelCount;
   final int badgeColorHex;
   final bool isFaultyDemo;
-
-  List<String> get qudsFiles => const ['main.quds', 'hud.quds'];
 }
 
 /// Catalog of real `.quds` CodePush packages bundled in `quds/ota_releases/`
@@ -44,13 +51,13 @@ const List<HorizonOtaReleaseSpec> horizonOtaCatalog = [
     titleAr: 'توسعة العاصفة الشمسية v1.1.0',
     titleEn: 'Solar Storm Expansion v1.1.0',
     summaryAr:
-        '+المرحلتان 3 و4 (بركان المدار + قلعة النجوم) + واجهة quds:ui ذهبية + منتقي مراحل وتيربو وكومبو!',
+        '+المرحلتان 3 و4 (بركان المدار + قلعة النجوم) + واجهة quds:ui ذهبية 100% بقدس + تيربو وكومبو!',
     summaryEn:
-        '+Levels 3 & 4 (Lava Core & Star Citadel) + Royal Gold quds:ui HUD + Stage Picker, Turbo & Combo!',
+        '+Levels 3 & 4 (Lava Core & Star Citadel) + 100% pure Quds Gold HUD + Turbo & Combo!',
     highlightsAr: [
-      'يُحدّث main.quds: إضافة المرحلة 3 (بركان المدار بحمم magma_lava.jpg) والمرحلة 4 (قلعة النجوم)',
-      'يُحدّث hud.quds: تغيير واجهة quds:ui بالكامل إلى الثيم الذهبي + منتقي المراحل (1..4)',
-      'إضافة زر التيربو ⚡ لتحطيم العقبات وشريط النيترو وشارة COMBO ×5',
+      'يُحدّث main.quds: إضافة المرحلة 3 (بركان المدار) والمرحلة 4 (قلعة النجوم) مع لهب تيربو ديناميكي',
+      'يُحدّث hud.quds (100% قدس بدون Dart): واجهة ذهبية + منتقي مراحل (1..4) + شريط نيترو وزر تيربو دائري',
+      'يُحفَظ التحديث دائماً على ذاكرة الجهاز (يبقى محفوظاً حتى بعد إغلاق التطبيق وإعادة فتحه!)',
     ],
     levelCount: 4,
     badgeColorHex: 0xFFD97706,
@@ -61,13 +68,13 @@ const List<HorizonOtaReleaseSpec> horizonOtaCatalog = [
     titleAr: 'توسعة النيون السيبراني v1.2.0',
     titleEn: 'Cyber Overdrive v1.2.0',
     summaryAr:
-        '+المرحلة 5 السيبرانية + مدفع بلازما 3D لتفجير العقبات + واجهة quds:ui Cyberpunk بنفسجية!',
+        '+المرحلة 5 السيبرانية + مدفع بلازما مزدوج 3D بأصوات ليزر وانفجارات + واجهة Cyberpunk 100% بقدس!',
     summaryEn:
-        '+Level 5 Cyber Overdrive + Twin 3D Plasma Laser Cannon + Neon Violet Cyberpunk quds:ui HUD!',
+        '+Level 5 Cyber Overdrive + Twin 3D Plasma Laser with SFX + 100% pure Quds Cyberpunk UI!',
     highlightsAr: [
-      'يُحدّث main.quds: إضافة المرحلة 5 (المسار السيبراني بخامة cyber_grid.jpg) ومدفع الليزر 3D',
-      'يُحدّث hud.quds: واجهة Cyberpunk البنفسجية + منتقي (1..5) + عدّاد التدمير 💥 + زر 🔥 ليزر 3D',
-      'يُطبّق التحديث عبر Delta Patch فعلي على ملفات .quds داخل الحزمة الموقّعة',
+      'يُحدّث main.quds: إضافة المرحلة 5 (المسار السيبراني) + مدفع ليزر 3D لتفجير الحواجز المصفّحة',
+      'يُحدّث hud.quds (100% قدس): واجهة Cyberpunk البنفسجية + منتقي (1..5) + عدّاد التدمير وزر 🔥 ليزر',
+      'يُطبّق عبر Delta Patch فعلي على ملفات .quds داخل الحزمة الموقّعة ويُحفَظ دائماً على الجهاز',
     ],
     levelCount: 5,
     badgeColorHex: 0xFF9333EA,
@@ -129,14 +136,19 @@ class HorizonHostBridge {
   HorizonHostBridge({
     required this.textures,
     this.onHaptic,
+    this.onSfx,
     this.language = 'ar',
+    this.muted = false,
   });
 
   final Map<String, String> textures;
   final void Function(String kind)? onHaptic;
+  final void Function(String name)? onSfx;
   String language;
+  bool muted;
 
   String _pendingCommand = '';
+  double steerDir = 0.0;
   HorizonUiSnapshot latestUi = const HorizonUiSnapshot();
 
   void enqueueCommand(String cmd) {
@@ -147,7 +159,7 @@ class HorizonHostBridge {
     final b = QudsHostModule.builder(
       'host:horizon',
       description:
-          'Native texture, input, haptic, and quds:ui bridge for Quds Horizon 3D.',
+          'Native texture, audio, smooth steering, haptic, and quds:ui bridge for Quds Horizon 3D.',
     );
 
     b.function('tex', (pos, named, _) {
@@ -161,11 +173,22 @@ class HorizonHostBridge {
       return cmd;
     });
 
+    b.function('steerDir', (pos, named, _) => steerDir);
+
     b.function('lang', (pos, named, _) => language);
+
+    b.function('muted', (pos, named, _) => muted);
 
     b.function('haptic', (pos, named, _) {
       final kind = '${named['kind'] ?? (pos.isNotEmpty ? pos[0] : 'light')}';
       onHaptic?.call(kind);
+      return null;
+    });
+
+    b.function('sfx', (pos, named, _) {
+      if (muted) return null;
+      final name = '${named['name'] ?? (pos.isNotEmpty ? pos[0] : '')}';
+      if (name.isNotEmpty) onSfx?.call(name);
       return null;
     });
 
@@ -203,7 +226,8 @@ class HorizonHostBridge {
 }
 
 /// Real in-process CodePush Server + Transport backed by real `.quds` project
-/// files, RFC 8032 Ed25519 signed `.qbc` binary bundles, and compact Delta patches.
+/// files, deterministic RFC 8032 Ed25519 signing (so persisted disk slots
+/// survive full app restarts!), and compact Delta patches.
 class HorizonSimulatedCodePushServer implements QudsCodePushTransport {
   HorizonSimulatedCodePushServer._({
     required this.keys,
@@ -215,12 +239,13 @@ class HorizonSimulatedCodePushServer implements QudsCodePushTransport {
     _bundles['1.0.0'] = baselineBytes;
   }
 
-  /// Loads `quds/baseline/main.quds` and `quds/baseline/hud.quds` and compiles
-  /// the signed baseline `.qbc` bundle.
   static Future<HorizonSimulatedCodePushServer> create(
     QudsAssetTextLoader loadText,
   ) async {
-    final keys = generateEd25519KeyPair();
+    final keys = QudsEd25519KeyPair(
+      seed: _horizonPublisherSeed,
+      publicKey: ed25519PublicKeyFromSeed(_horizonPublisherSeed),
+    );
     final baselineFiles = await _loadQudsDirectory(loadText, 'quds/baseline');
     final bundle = QbcBundle.compileFromSources(
       entryPoint: 'main.quds',
@@ -261,9 +286,24 @@ class HorizonSimulatedCodePushServer implements QudsCodePushTransport {
 
   final List<String> telemetryLog = [];
 
-  /// Loads the real `.quds` files from [spec.assetDir], compiles them into a
-  /// signed `.qbc` bundle, signs the release manifest with Ed25519, and marks
-  /// it live on the simulated CodePush server.
+  Future<QbcBundle?> _ensureRawBundle(String version) async {
+    final existing = _rawBundles[version];
+    if (existing != null) return existing;
+    for (final spec in horizonOtaCatalog) {
+      if (spec.version == version) {
+        final files = await _loadQudsDirectory(loadText, spec.assetDir);
+        final bundle = QbcBundle.compileFromSources(
+          entryPoint: 'main.quds',
+          files: files,
+          metadata: {'name': 'quds_horizon_3d', 'version': spec.version},
+        );
+        _rawBundles[version] = bundle;
+        return bundle;
+      }
+    }
+    return null;
+  }
+
   Future<QudsCodePushReleaseManifest> publishSpec(
     HorizonOtaReleaseSpec spec,
   ) async {
@@ -319,8 +359,9 @@ class HorizonSimulatedCodePushServer implements QudsCodePushTransport {
     if (manifest == null) {
       return const QudsCodePushCheckResponse(updateAvailable: false);
     }
-    final canDelta =
-        currentReleaseId != null && _rawBundles.containsKey(currentReleaseId);
+    final canDelta = currentReleaseId != null &&
+        (currentReleaseId == '1.0.0' ||
+            horizonOtaCatalog.any((s) => s.version == currentReleaseId));
     return QudsCodePushCheckResponse(
       updateAvailable: true,
       manifest: manifest,
@@ -348,8 +389,8 @@ class HorizonSimulatedCodePushServer implements QudsCodePushTransport {
     required String fromReleaseId,
     required String toReleaseId,
   }) async {
-    final fromB = _rawBundles[fromReleaseId];
-    final toB = _rawBundles[toReleaseId];
+    final fromB = await _ensureRawBundle(fromReleaseId);
+    final toB = await _ensureRawBundle(toReleaseId);
     if (fromB == null || toB == null) return null;
     return QudsCodePushDeltaPatch.compute(
       fromReleaseId: fromReleaseId,

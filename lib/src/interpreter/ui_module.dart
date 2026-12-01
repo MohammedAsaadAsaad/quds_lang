@@ -86,6 +86,7 @@ QudsHostModule buildQudsUiModule() {
       'padding': named['padding'],
       'align': named['align'],
       'crossAlign': named['crossAlign'],
+      'mainSize': named['mainSize'],
       'scroll': named['scroll'],
     }),
     documentation:
@@ -100,10 +101,110 @@ QudsHostModule buildQudsUiModule() {
       'padding': named['padding'],
       'align': named['align'],
       'crossAlign': named['crossAlign'],
+      'mainSize': named['mainSize'],
       'wrap': named['wrap'],
     }),
     documentation:
         'Horizontal layout container with optional gap, wrap, and alignment.',
+  );
+
+  b.function(
+    'stack',
+    (pos, named, _) => node('stack', {
+      'children': named['children'] ?? firstPos(pos) ?? const <Object?>[],
+      'fit': named['fit'],
+      'align': named['align'],
+    }),
+    documentation: 'Overlays multiple widgets on top of each other.',
+  );
+
+  b.function(
+    'positioned',
+    (pos, named, _) => node('positioned', {
+      'top': named['top'],
+      'bottom': named['bottom'],
+      'left': named['left'],
+      'right': named['right'],
+      'child': named['child'] ?? firstPos(pos),
+    }),
+    documentation: 'Positions a child inside a ui.stack.',
+  );
+
+  b.function(
+    'safeArea',
+    (pos, named, _) => node('safeArea', {
+      'top': named['top'] ?? true,
+      'bottom': named['bottom'] ?? true,
+      'child': named['child'] ?? firstPos(pos),
+    }),
+    documentation: 'Insets a child to avoid OS status bars and notches.',
+  );
+
+  b.function(
+    'expanded',
+    (pos, named, _) => node('expanded', {
+      'flex': named['flex'] ?? 1,
+      'child': named['child'] ?? firstPos(pos),
+    }),
+    documentation: 'Expands a child inside a row or column.',
+  );
+
+  b.function(
+    'flexible',
+    (pos, named, _) => node('flexible', {
+      'flex': named['flex'] ?? 1,
+      'child': named['child'] ?? firstPos(pos),
+    }),
+    documentation: 'Allows a child to shrink gracefully inside a row or column.',
+  );
+
+  b.function(
+    'ltr',
+    (pos, named, _) => node('ltr', {
+      'child': named['child'] ?? firstPos(pos),
+    }),
+    documentation: 'Forces Left-to-Right layout direction (e.g. directional game pads).',
+  );
+
+  b.function(
+    'box',
+    (pos, named, _) => node('box', {
+      'key': named['key'],
+      'child': named['child'] ?? firstPos(pos),
+      'width': named['width'],
+      'height': named['height'],
+      'padding': named['padding'],
+      'px': named['px'],
+      'py': named['py'],
+      'radius': named['radius'],
+      'circle': named['circle'],
+      'bg': named['bg'],
+      'gradient': named['gradient'],
+      'gradientDir': named['gradientDir'],
+      'borderColor': named['borderColor'],
+      'borderWidth': named['borderWidth'],
+      'shadowColor': named['shadowColor'],
+      'shadowBlur': named['shadowBlur'],
+      'opacity': named['opacity'],
+      'align': named['align'],
+      'onTap': named['onTap'],
+      'onPressStart': named['onPressStart'],
+      'onPressEnd': named['onPressEnd'],
+      'payload': named['payload'],
+    }),
+    documentation:
+        'Styled container with solid/gradient background, border, glow shadow, radius/circle, tap & hold-press actions.',
+  );
+
+  b.function(
+    'scrollRow',
+    (pos, named, _) => node('scrollRow', {
+      'children': named['children'] ?? firstPos(pos) ?? const <Object?>[],
+      'gap': named['gap'] ?? 8,
+      'height': named['height'],
+      'padding': named['padding'],
+    }),
+    documentation: 'Horizontally scrollable row of items.',
   );
 
   b.function(
@@ -180,12 +281,52 @@ QudsHostModule buildQudsUiModule() {
       'text': '${named['text'] ?? firstPos(pos) ?? ''}',
       'size': named['size'],
       'bold': named['bold'],
+      'weight': named['weight'],
       'color': named['color'],
       'tone': named['tone'],
       'align': named['align'],
       'maxLines': named['maxLines'],
+      'shadowColor': named['shadowColor'],
+      'shadowBlur': named['shadowBlur'],
+      'tabular': named['tabular'],
     }),
-    documentation: 'Styled text element.',
+    documentation: 'Styled text element with optional glow shadow & tabular digits.',
+  );
+
+  b.function(
+    'icon',
+    (pos, named, _) => node('icon', {
+      'name': '${named['name'] ?? firstPos(pos) ?? 'star'}',
+      'size': named['size'] ?? 20,
+      'color': named['color'],
+    }),
+    documentation: 'Crisp vector icon.',
+  );
+
+  b.function(
+    'bar',
+    (pos, named, _) => node('bar', {
+      'value': named['value'] ?? firstPos(pos) ?? 0.0,
+      'label': named['label'],
+      'color': named['color'],
+      'bg': named['bg'],
+      'height': named['height'] ?? 7,
+      'labelColor': named['labelColor'],
+    }),
+    documentation: 'High-contrast glowing horizontal gauge bar.',
+  );
+
+  b.function(
+    'circleProgress',
+    (pos, named, _) => node('circleProgress', {
+      'value': named['value'] ?? firstPos(pos) ?? 1.0,
+      'size': named['size'] ?? 64,
+      'stroke': named['stroke'] ?? 3.5,
+      'color': named['color'],
+      'bg': named['bg'],
+      'child': named['child'],
+    }),
+    documentation: 'Circular progress ring wrapping an optional child.',
   );
 
   b.function(
@@ -292,19 +433,21 @@ QudsHostModule buildQudsUiModule() {
   b.function(
     'image',
     (pos, named, _) => node('image', {
-      'url': '${named['url'] ?? firstPos(pos) ?? ''}',
+      'url': named['url'] ?? (named['asset'] == null ? firstPos(pos) : null),
+      'asset': named['asset'],
       'width': named['width'],
       'height': named['height'],
       'radius': named['radius'],
       'fit': named['fit'],
     }),
-    documentation: 'Network image with optional rounded corners and box fit.',
+    documentation: 'Asset or network image with optional rounded corners and box fit.',
   );
 
   // --- Interactive Inputs & Actions ---
   b.function(
     'button',
     (pos, named, _) => node('button', {
+      'key': named['key'],
       'label': '${named['label'] ?? firstPos(pos) ?? 'Action'}',
       'onTap': named['onTap'] ?? (pos.length > 1 ? pos[1] : null),
       'payload': named['payload'],
@@ -351,7 +494,7 @@ QudsHostModule buildQudsUiModule() {
     Map<String, Object?> named,
   ) =>
       node('toggle', {
-        'label': '${named['label'] ?? firstPos(pos) ?? ''}',
+        'label': '${named['label'] ?? (pos.isNotEmpty ? pos[0] : '')}',
         'subtitle': named['subtitle'],
         'value': named['value'] ?? false,
         'onChanged': named['onChanged'] ?? named['onTap'],

@@ -266,29 +266,31 @@ else:
   scene.camera(pos: [0.0, 16.5, -10.8], target: [0.0, 0.2, 0.4], fov: 54.0)
 
 scene.plane("hall_floor", pos: [0.0, -0.55, 0.0], size: [38.0, 44.0], color: "#0B1120", gridColor: "#1E293B", gridStep: 3.0, material: "stone", roughness: 0.78)
-scene.plane("felt_surface", pos: [0.0, 0.0, 0.0], size: [9.0, 16.4], color: "#0C6F47", gridStep: 1.8, material: "felt", roughness: 0.88)
-scene.box("baulk_line", pos: [0.0, 0.02, -4.4], size: [8.8, 0.02, 0.05], color: "#A7F3D0", emissive: 0.22, castShadow: false, material: "matte")
-scene.cylinder("foot_spot", pos: [0.0, 0.02, 2.2], radius: 0.14, height: 0.02, color: "#FDE047", emissive: 0.35, castShadow: false, material: "matte")
+scene.plane("felt_surface", pos: [0.0, 0.0, 0.0], size: [9.2, 16.6], color: "#0C6F47", gridStep: 1.4, material: "felt", roughness: 0.88)
+scene.box("baulk_line", pos: [0.0, 0.015, -4.4], size: [8.8, 0.02, 0.05], color: "#A7F3D0", emissive: 0.22, castShadow: false, material: "matte")
+scene.cylinder("foot_spot", pos: [0.0, 0.015, 2.2], radius: 0.14, height: 0.02, color: "#FDE047", accent: "#FDE047", emissive: 0.35, castShadow: false, material: "matte")
 
-# Mahogany Wooden Rails & Inner Emerald Cushions
-scene.box("rail_l", pos: [-4.95, 0.34, 0.0], size: [0.90, 0.72, 18.0], color: "#5A2A14", accent: "#7C3F1E", material: "wood", roughness: 0.26)
-scene.box("rail_r", pos: [4.95, 0.34, 0.0], size: [0.90, 0.72, 18.0], color: "#5A2A14", accent: "#7C3F1E", material: "wood", roughness: 0.26)
-scene.box("rail_b", pos: [0.0, 0.34, -8.65], size: [10.8, 0.72, 0.90], color: "#5A2A14", accent: "#7C3F1E", material: "wood", roughness: 0.26)
-scene.box("rail_t", pos: [0.0, 0.34, 8.65], size: [10.8, 0.72, 0.90], color: "#5A2A14", accent: "#7C3F1E", material: "wood", roughness: 0.26)
-scene.box("cush_l", pos: [-4.58, 0.28, 0.0], size: [0.16, 0.40, 14.8], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
-scene.box("cush_r", pos: [4.58, 0.28, 0.0], size: [0.16, 0.40, 14.8], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
-scene.box("cush_b", pos: [0.0, 0.28, -8.28], size: [7.6, 0.40, 0.16], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
-scene.box("cush_t", pos: [0.0, 0.28, 8.28], size: [7.6, 0.40, 0.16], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
+# Seamless Mahogany Wooden Rails & Non-Overlapping Split Emerald Cushions
+scene.box("rail_l", pos: [-5.06, 0.34, 0.0], size: [0.84, 0.72, 18.2], color: "#5A2A14", accent: "#7C3F1E", material: "wood", roughness: 0.26)
+scene.box("rail_r", pos: [5.06, 0.34, 0.0], size: [0.84, 0.72, 18.2], color: "#5A2A14", accent: "#7C3F1E", material: "wood", roughness: 0.26)
+scene.box("rail_b", pos: [0.0, 0.34, -8.78], size: [10.96, 0.72, 0.84], color: "#5A2A14", accent: "#7C3F1E", material: "wood", roughness: 0.26)
+scene.box("rail_t", pos: [0.0, 0.34, 8.78], size: [10.96, 0.72, 0.84], color: "#5A2A14", accent: "#7C3F1E", material: "wood", roughness: 0.26)
+scene.box("cush_l1", pos: [-4.56, 0.26, -4.15], size: [0.16, 0.42, 6.7], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
+scene.box("cush_l2", pos: [-4.56, 0.26, 4.15], size: [0.16, 0.42, 6.7], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
+scene.box("cush_r1", pos: [4.56, 0.26, -4.15], size: [0.16, 0.42, 6.7], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
+scene.box("cush_r2", pos: [4.56, 0.26, 4.15], size: [0.16, 0.42, 6.7], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
+scene.box("cush_b", pos: [0.0, 0.26, -8.28], size: [7.4, 0.42, 0.16], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
+scene.box("cush_t", pos: [0.0, 0.26, 8.28], size: [7.4, 0.42, 0.16], color: "#085E3B", castShadow: false, material: "felt", roughness: 0.86)
 
-for d in -2..2:
+for d in [-2, -1, 1, 2]:
   dz = d * 3.1
-  scene.box("sight_l_{d}", pos: [-4.95, 0.72, dz], size: [0.12, 0.04, 0.18], color: "#EAB308", emissive: 0.18, castShadow: false, material: "metal", metallic: 0.9, roughness: 0.18)
-  scene.box("sight_r_{d}", pos: [4.95, 0.72, dz], size: [0.12, 0.04, 0.18], color: "#EAB308", emissive: 0.18, castShadow: false, material: "metal", metallic: 0.9, roughness: 0.18)
+  scene.box("sight_l_{d}", pos: [-5.06, 0.72, dz], size: [0.12, 0.04, 0.18], color: "#EAB308", emissive: 0.18, castShadow: false, material: "metal", metallic: 0.9, roughness: 0.18)
+  scene.box("sight_r_{d}", pos: [5.06, 0.72, dz], size: [0.12, 0.04, 0.18], color: "#EAB308", emissive: 0.18, castShadow: false, material: "metal", metallic: 0.9, roughness: 0.18)
 
 for pi in 0..<pockets.length:
   pk = pockets[pi]
-  scene.cylinder("pk_hole_{pi}", pos: [pk[0], 0.03, pk[1]], radius: 0.60, height: 0.06, color: "#020617", castShadow: false, material: "matte")
-  scene.ring("pk_rim_{pi}", pos: [pk[0], 0.08, pk[1]], rot: [1.5708, 0.0, 0.0], radius: 0.64, thickness: 0.09, color: "#D97706", emissive: 0.18, material: "metal", metallic: 0.88, roughness: 0.20)
+  scene.cylinder("pk_hole_{pi}", pos: [pk[0], 0.02, pk[1]], radius: 0.58, height: 0.04, color: "#020617", accent: "#020617", castShadow: false, material: "matte")
+  scene.ring("pk_rim_{pi}", pos: [pk[0], 0.05, pk[1]], rot: [1.5708, 0.0, 0.0], radius: 0.62, thickness: 0.09, color: "#D97706", emissive: 0.18, castShadow: false, material: "metal", metallic: 0.88, roughness: 0.20)
 
 scene.attach(world, glowTags: ["cue"])
 
@@ -298,7 +300,7 @@ if stopped or st.strikeAnim > 0.0:
     for s in 1..10:
       f = s / 10.0
       scene.particle(pos: [cx + (cast.x - cx) * f, ballY + 0.05, cz + (cast.z - cz) * f], size: 0.11, color: "#FDE047", glow: true)
-    scene.ring("ghost_ball", pos: [cast.x, 0.06, cast.z], rot: [1.5708, 0.0, 0.0], radius: ballR, thickness: 0.06, color: "#38BDF8", emissive: 0.85, material: "neon")
+    scene.ring("ghost_ball", pos: [cast.x, 0.05, cast.z], rot: [1.5708, 0.0, 0.0], radius: ballR, thickness: 0.06, color: "#38BDF8", emissive: 0.85, castShadow: false, material: "neon")
     guideCol = if cast.kind == "body": "#34D399" else: "#F472B6"
     for t in 1..5:
       td = t * 0.68
@@ -306,7 +308,7 @@ if stopped or st.strikeAnim > 0.0:
 
   pull = if st.strikeAnim > 0.0: (0.15 - st.strikeAnim * 4.5) else: (0.55 + (aim.power / 100.0) * 1.45)
   cueMid = pull + 3.1
-  scene.cylinder("cue_stick", pos: [cx - aim.dirX * cueMid, ballY + 0.32, cz - aim.dirZ * cueMid], rot: [-1.47, aim.angle, 0.0], radius: 0.075, height: 6.2, color: "#C68642", accent: "#6F3818", material: "wood", roughness: 0.24)
+  scene.cylinder("cue_stick", pos: [cx - aim.dirX * cueMid, ballY + 0.32, cz - aim.dirZ * cueMid], rot: [-1.47, aim.angle, 0.0], radius: 0.075, height: 6.2, color: "#C68642", accent: "#6F3818", castShadow: false, material: "wood", roughness: 0.24)
   scene.sphere("cue_tip", pos: [cx - aim.dirX * (pull + 0.08), ballY + 0.05, cz - aim.dirZ * (pull + 0.08)], radius: 0.08, color: "#38BDF8", emissive: 0.45, castShadow: false, material: "matte")
 
 if st.sparkT > 0.0 and st.sparkPts.length > 0:
@@ -727,8 +729,8 @@ scene.box("edge_r", pos: [4.85, 0.35, 0.2], size: [0.45, 0.7, 16.6], color: "#C2
 scene.box("edge_b", pos: [0.0, 0.35, -8.05], size: [10.1, 0.7, 0.45], color: "#C26D27", accent: "#8A4614", material: "stone", roughness: 0.78)
 scene.box("edge_t", pos: [0.0, 0.35, 8.45], size: [10.1, 0.7, 0.45], color: "#C26D27", accent: "#8A4614", material: "stone", roughness: 0.78)
 
-scene.cylinder("cup", pos: [hp[0], 0.03, hp[1]], radius: 0.54, height: 0.06, color: "#020617", castShadow: false, material: "matte")
-scene.ring("cup_rim", pos: [hp[0], 0.07, hp[1]], rot: [1.5708, 0.0, 0.0], radius: 0.56, thickness: 0.07, color: "#FACC15", emissive: 0.35, material: "metal", metallic: 0.88)
+scene.cylinder("cup", pos: [hp[0], 0.02, hp[1]], radius: 0.54, height: 0.04, color: "#020617", accent: "#020617", castShadow: false, material: "matte")
+scene.ring("cup_rim", pos: [hp[0], 0.05, hp[1]], rot: [1.5708, 0.0, 0.0], radius: 0.56, thickness: 0.07, color: "#FACC15", emissive: 0.35, castShadow: false, material: "metal", metallic: 0.88)
 scene.cylinder("pole", pos: [hp[0], 1.75, hp[1]], radius: 0.06, height: 3.5, color: "#E2E8F0", material: "metal", metallic: 0.85, roughness: 0.20)
 scene.box("flag", pos: [hp[0] + 0.55, 3.05, hp[1] + math.sin(clk.t * 6.0) * 0.14], size: [1.05, 0.65, 0.08], color: "#EF4444", emissive: 0.25, material: "felt", roughness: 0.78)
 
@@ -861,8 +863,8 @@ scene.camera(pos: [0.0, 12.8, -12.6], target: [0.0, 0.3, 0.2], fov: 54.0)
 
 scene.plane("void_grid", pos: [0.0, -3.2, 0.0], size: [55.0, 55.0], color: "#030712", gridColor: "#1E293B", gridStep: 4.0, material: "matte")
 scene.cylinder("sumo_platform", pos: [0.0, -0.35, 0.0], radius: arenaR, height: 0.70, color: "#1E293B", accent: "#334155", segments: 18, material: "marble", roughness: 0.24)
-scene.ring("outer_ring", pos: [0.0, 0.06, 0.0], rot: [1.5708, 0.0, 0.0], radius: arenaR, thickness: 0.20, color: "#F43F5E", emissive: 0.85, segments: 20, material: "neon")
-scene.ring("inner_ring", pos: [0.0, 0.05, 0.0], rot: [1.5708, 0.0, 0.0], radius: arenaR * 0.48, thickness: 0.12, color: "#38BDF8", emissive: 0.55, segments: 18, material: "neon")
+scene.ring("outer_ring", pos: [0.0, 0.06, 0.0], rot: [1.5708, 0.0, 0.0], radius: arenaR, thickness: 0.20, color: "#F43F5E", emissive: 0.85, segments: 20, castShadow: false, material: "neon")
+scene.ring("inner_ring", pos: [0.0, 0.05, 0.0], rot: [1.5708, 0.0, 0.0], radius: arenaR * 0.48, thickness: 0.12, color: "#38BDF8", emissive: 0.55, segments: 18, castShadow: false, material: "neon")
 
 scene.attach(world, glowTags: ["hero"])
 if st.shockT > 0.0 and st.shockPts.length > 0:

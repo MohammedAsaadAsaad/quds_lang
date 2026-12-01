@@ -137,6 +137,7 @@ class _Face3D {
     this.planeY = 0.0,
     this.seed = 0,
     this.hasExplicitGrid = false,
+    this.seamless = false,
   });
   final List<_V3> verts;
   final Color color;
@@ -151,6 +152,7 @@ class _Face3D {
   final double planeY;
   final int seed;
   final bool hasExplicitGrid;
+  final bool seamless;
 }
 
 class _DrawPoly {
@@ -710,8 +712,8 @@ class _QudsGame3DPainter extends CustomPainter {
       final shaded = _blendFog(lit, fogColor, fogT);
 
       // Compute directional light-to-shadow gradient colors for organic depth
-      // (Skipped on flat subdivided ground planes to prevent per-tile sawtooth seams)
-      final gradAmp = isGround
+      // (Skipped on flat ground planes and subdivided rails/walls to prevent brick seams)
+      final gradAmp = (isGround || face.seamless)
           ? 0.0
           : switch (mat) {
               'metal' => 0.24,
@@ -736,8 +738,8 @@ class _QudsGame3DPainter extends CustomPainter {
         edgeCol = shaded;
       } else if (face.hasExplicitGrid && face.edgeColor != null) {
         edgeCol = _blendFog(face.edgeColor!, fogColor, fogT);
-      } else if (isGround) {
-        // Seamless anti-alias crack killer between adjacent ground quads
+      } else if (isGround || face.seamless) {
+        // Seamless anti-alias crack killer between adjacent ground quads or rail segments
         edgeCol = shaded;
         edgeW = 0.75;
       } else {
@@ -984,9 +986,19 @@ class _QudsGame3DPainter extends CustomPainter {
           m.sy <= 1.2 &&
           m.rx.abs() < 0.05 &&
           m.rz.abs() < 0.05;
+      final isFloorDecal = !m.castShadow &&
+          ((m.kind == 'cylinder' &&
+                  m.sy <= 0.16 &&
+                  m.y <= primarySurfaceY + 0.18) ||
+              (m.kind == 'box' &&
+                  m.sy <= 0.06 &&
+                  m.y <= primarySurfaceY + 0.10) ||
+              (m.kind == 'ring' &&
+                  (m.rx.abs() - 1.5708).abs() < 0.25 &&
+                  m.y <= primarySurfaceY + 0.20));
       final faces = _buildMeshFaces(m, mat, mi);
       for (final f in faces) {
-        submitFace(f, isGround: isPlatformCylinder);
+        submitFace(f, isGround: isPlatformCylinder || isFloorDecal);
       }
     }
 
@@ -1218,23 +1230,45 @@ class _QudsGame3DPainter extends CustomPainter {
         ),
     );
 
-    // 2. Iconic crisp badge on the 8-ball
-    if (poly.isEightBall && r >= 5.0) {
+    // 2. Iconic crisp "8" badge on the 8-ball
+    if (poly.isEightBall && r >= 5.5) {
       final badgeCenter = Offset(c.dx + r * 0.08, c.dy - r * 0.06);
       canvas.drawCircle(
         badgeCenter,
-        r * 0.36,
+        r * 0.38,
         Paint()
           ..isAntiAlias = true
-          ..color = const Color(0xECF8FAFC),
+          ..color = const Color(0xF2F8FAFC),
       );
-      canvas.drawCircle(
-        badgeCenter,
-        r * 0.14,
-        Paint()
-          ..isAntiAlias = true
-          ..color = const Color(0xFF0F172A),
-      );
+      if (r >= 8.0) {
+        final tp = TextPainter(
+          text: TextSpan(
+            text: '8',
+            style: TextStyle(
+              color: const Color(0xFF0F172A),
+              fontSize: (r * 0.56).clamp(6.0, 20.0),
+              fontWeight: FontWeight.w900,
+              height: 1.0,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(
+          canvas,
+          Offset(
+            badgeCenter.dx - tp.width * 0.5,
+            badgeCenter.dy - tp.height * 0.5,
+          ),
+        );
+      } else {
+        canvas.drawCircle(
+          badgeCenter,
+          r * 0.14,
+          Paint()
+            ..isAntiAlias = true
+            ..color = const Color(0xFF0F172A),
+        );
+      }
     }
 
     // 3. Soft overhead environment reflection sheen (simulates studio/hall lamp)
@@ -1534,9 +1568,11 @@ class _QudsGame3DPainter extends CustomPainter {
     final baseCol = _parseHex(m.color, const Color(0xFF0F172A));
     final checker = m.checkerColor != null ? _parseHex(m.checkerColor) : null;
 
-    // Fine subdivision ensures silky near-plane clipping & radial lamp falloff
-    final nx = (m.sx / math.max(1.8, m.gridStep)).round().clamp(4, 14);
-    final nz = (m.sz / math.max(1.8, m.gridStep)).round().clamp(6, 18);
+    // Fine subdivision ensures silky near-plane clipping & smooth lamp falloff
+    final minNx = (mat == 'felt' || mat == 'wood') ? 8 : 4;
+    final minNz = (mat == 'felt' || mat == 'wood') ? 10 : 6;
+    final nx = (m.sx / math.max(1.2, m.gridStep)).round().clamp(minNx, 14);
+    final nz = (m.sz / math.max(1.4, m.gridStep)).round().clamp(minNz, 18);
     final dx = m.sx / nx;
     final dz = m.sz / nz;
     final x0 = m.x - halfW;
@@ -1549,17 +1585,17 @@ class _QudsGame3DPainter extends CustomPainter {
         final pz0 = z0 + iz * dz;
         var col = (checker != null && ((ix + iz) & 1) == 1) ? checker : baseCol;
 
-        // Subtle overhead pool-lamp / arena-center vignette on felt & wood planes
+        // Gentle continuous overhead lamp falloff on felt & wood planes
         if (mat == 'felt' || mat == 'wood') {
           final nxNorm = ((ix + 0.5) / nx) * 2.0 - 1.0;
           final nzNorm = ((iz + 0.5) / nz) * 2.0 - 1.0;
           final radial = (nxNorm * nxNorm + nzNorm * nzNorm).clamp(0.0, 1.6);
-          if (radial < 0.65) {
+          if (radial < 0.70) {
             col = Color.lerp(
-                    col, const Color(0xFFFEF3C7), (0.65 - radial) * 0.09) ??
+                    col, const Color(0xFFFEF3C7), (0.70 - radial) * 0.045) ??
                 col;
           } else {
-            col = Color.lerp(col, Colors.black, (radial - 0.65) * 0.16) ?? col;
+            col = Color.lerp(col, Colors.black, (radial - 0.70) * 0.075) ?? col;
           }
         }
 
@@ -1614,10 +1650,11 @@ class _QudsGame3DPainter extends CustomPainter {
     }
   }
 
-  _V3 _transformLocal(_V3 v, QudsMesh3D m) {
-    var x = v.x * m.sx;
-    var y = v.y * m.sy;
-    var z = v.z * m.sz;
+  /// Rotates and translates a pre-scaled world-unit local vector [v] by [m]'s pose.
+  _V3 _transformWorld(_V3 v, QudsMesh3D m) {
+    var x = v.x;
+    var y = v.y;
+    var z = v.z;
     if (m.rz != 0.0) {
       final c = math.cos(m.rz), s = math.sin(m.rz);
       final nx = x * c - y * s;
@@ -1642,6 +1679,9 @@ class _QudsGame3DPainter extends CustomPainter {
     return _V3(x + m.x, y + m.y, z + m.z);
   }
 
+  _V3 _transformLocal(_V3 v, QudsMesh3D m) =>
+      _transformWorld(_V3(v.x * m.sx, v.y * m.sy, v.z * m.sz), m);
+
   List<_Face3D> _buildMeshFaces(QudsMesh3D m, String mat, int meshIndex) {
     final col = _parseHex(m.color);
     final acc = m.accentColor != null
@@ -1659,6 +1699,11 @@ class _QudsGame3DPainter extends CustomPainter {
       double? em,
       String? subMat,
       int seedOffset = 0,
+      bool seamless = false,
+      bool emitNegZ = true,
+      bool emitPosZ = true,
+      bool emitPosX = true,
+      bool emitNegX = true,
     }) {
       final hx = bx * 0.5, hy = by * 0.5, hz = bz * 0.5;
       final v = [
@@ -1674,23 +1719,30 @@ class _QudsGame3DPainter extends CustomPainter {
       final e = em ?? m.emissive;
       final fm = subMat ?? mat;
       final sd = meshIndex * 19 + seedOffset;
+      final topPlaneY = m.y + m.sy * 0.5;
       return [
-        _Face3D([v[0], v[3], v[2], v[1]], c,
-            emissive: e,
-            wireframe: m.wireframe,
-            opacity: m.opacity,
-            material: fm,
-            roughness: m.roughness,
-            metallic: m.metallic,
-            seed: sd + 1),
-        _Face3D([v[4], v[5], v[6], v[7]], c,
-            emissive: e,
-            wireframe: m.wireframe,
-            opacity: m.opacity,
-            material: fm,
-            roughness: m.roughness,
-            metallic: m.metallic,
-            seed: sd + 2),
+        if (emitNegZ)
+          _Face3D([v[0], v[3], v[2], v[1]], c,
+              emissive: e,
+              wireframe: m.wireframe,
+              opacity: m.opacity,
+              material: fm,
+              roughness: m.roughness,
+              metallic: m.metallic,
+              planeY: topPlaneY,
+              seed: sd + 1,
+              seamless: seamless),
+        if (emitPosZ)
+          _Face3D([v[4], v[5], v[6], v[7]], c,
+              emissive: e,
+              wireframe: m.wireframe,
+              opacity: m.opacity,
+              material: fm,
+              roughness: m.roughness,
+              metallic: m.metallic,
+              planeY: topPlaneY,
+              seed: sd + 2,
+              seamless: seamless),
         _Face3D([v[3], v[7], v[6], v[2]], c,
             emissive: e,
             wireframe: m.wireframe,
@@ -1698,7 +1750,9 @@ class _QudsGame3DPainter extends CustomPainter {
             material: fm,
             roughness: m.roughness,
             metallic: m.metallic,
-            seed: sd + 3),
+            planeY: topPlaneY,
+            seed: sd + 3,
+            seamless: seamless),
         _Face3D([v[0], v[1], v[5], v[4]], c,
             emissive: e,
             wireframe: m.wireframe,
@@ -1706,30 +1760,39 @@ class _QudsGame3DPainter extends CustomPainter {
             material: fm,
             roughness: m.roughness,
             metallic: m.metallic,
-            seed: sd + 4),
-        _Face3D([v[1], v[2], v[6], v[5]], c,
-            emissive: e,
-            wireframe: m.wireframe,
-            opacity: m.opacity,
-            material: fm,
-            roughness: m.roughness,
-            metallic: m.metallic,
-            seed: sd + 5),
-        _Face3D([v[4], v[7], v[3], v[0]], c,
-            emissive: e,
-            wireframe: m.wireframe,
-            opacity: m.opacity,
-            material: fm,
-            roughness: m.roughness,
-            metallic: m.metallic,
-            seed: sd + 6),
+            planeY: topPlaneY,
+            seed: sd + 4,
+            seamless: seamless),
+        if (emitPosX)
+          _Face3D([v[1], v[2], v[6], v[5]], c,
+              emissive: e,
+              wireframe: m.wireframe,
+              opacity: m.opacity,
+              material: fm,
+              roughness: m.roughness,
+              metallic: m.metallic,
+              planeY: topPlaneY,
+              seed: sd + 5,
+              seamless: seamless),
+        if (emitNegX)
+          _Face3D([v[4], v[7], v[3], v[0]], c,
+              emissive: e,
+              wireframe: m.wireframe,
+              opacity: m.opacity,
+              material: fm,
+              roughness: m.roughness,
+              metallic: m.metallic,
+              planeY: topPlaneY,
+              seed: sd + 6,
+              seamless: seamless),
       ];
     }
 
     switch (m.kind) {
       case 'box':
-        // Auto-subdivide elongated boxes (rails, cushions, walls, cue sticks)
-        // along their long axis so Painter's depth sorting stays exact next to balls!
+        // Auto-subdivide elongated boxes (rails, cushions, walls) along their
+        // long axis with outer-only seamless faces so depth sorting stays exact
+        // next to balls while wood grain & shading remain completely continuous!
         final segX = m.sx > 3.6 ? (m.sx / 2.6).ceil().clamp(2, 6) : 1;
         final segZ = m.sz > 3.6 ? (m.sz / 2.6).ceil().clamp(2, 6) : 1;
         if (segX == 1 && segZ == 1) {
@@ -1738,14 +1801,26 @@ class _QudsGame3DPainter extends CustomPainter {
         final faces = <_Face3D>[];
         final stepX = 1.0 / segX;
         final stepZ = 1.0 / segZ;
-        var idx = 0;
         for (var ix = 0; ix < segX; ix++) {
           for (var iz = 0; iz < segZ; iz++) {
             final cx = -0.5 + (ix + 0.5) * stepX;
             final cz = -0.5 + (iz + 0.5) * stepZ;
             faces.addAll(
-              boxFaces(cx, 0, cz, stepX, 1.0, stepZ, col,
-                  seedOffset: idx++ * 7),
+              boxFaces(
+                cx,
+                0,
+                cz,
+                stepX,
+                1.0,
+                stepZ,
+                col,
+                seedOffset: 0,
+                seamless: true,
+                emitNegX: ix == 0,
+                emitPosX: ix == segX - 1,
+                emitNegZ: iz == 0,
+                emitPosZ: iz == segZ - 1,
+              ),
             );
           }
         }
@@ -1910,38 +1985,45 @@ class _QudsGame3DPainter extends CustomPainter {
 
       case 'ring':
         final faces = <_Face3D>[];
-        final seg = math.max(12, m.segments);
-        final tube = (m.sy / math.max(0.2, m.sx)).clamp(0.06, 0.35);
+        final seg = math.max(14, m.segments);
+        final r = math.max(0.08, m.sx);
+        final halfT = (m.sy * 0.5).clamp(0.02, r * 0.42);
+        final innerR = math.max(0.02, r - halfT);
+        final outerR = r + halfT;
         for (var i = 0; i < seg; i++) {
           final a0 = 2 * math.pi * i / seg;
           final a1 = 2 * math.pi * ((i + 1) % seg) / seg;
           final c0 = math.cos(a0), s0 = math.sin(a0);
           final c1 = math.cos(a1), s1 = math.sin(a1);
-          final innerR = 1.0 - tube;
-          final outerR = 1.0 + tube;
-          final p0 = _transformLocal(_V3(c0 * innerR, s0 * innerR, -tube), m);
-          final p1 = _transformLocal(_V3(c0 * outerR, s0 * outerR, -tube), m);
-          final p2 = _transformLocal(_V3(c1 * outerR, s1 * outerR, -tube), m);
-          final p3 = _transformLocal(_V3(c1 * innerR, s1 * innerR, -tube), m);
-          final q0 = _transformLocal(_V3(c0 * innerR, s0 * innerR, tube), m);
-          final q1 = _transformLocal(_V3(c0 * outerR, s0 * outerR, tube), m);
-          final q2 = _transformLocal(_V3(c1 * outerR, s1 * outerR, tube), m);
-          final q3 = _transformLocal(_V3(c1 * innerR, s1 * innerR, tube), m);
+          final p0 = _transformWorld(_V3(c0 * innerR, s0 * innerR, -halfT), m);
+          final p1 = _transformWorld(_V3(c0 * outerR, s0 * outerR, -halfT), m);
+          final p2 = _transformWorld(_V3(c1 * outerR, s1 * outerR, -halfT), m);
+          final p3 = _transformWorld(_V3(c1 * innerR, s1 * innerR, -halfT), m);
+          final q0 = _transformWorld(_V3(c0 * innerR, s0 * innerR, halfT), m);
+          final q1 = _transformWorld(_V3(c0 * outerR, s0 * outerR, halfT), m);
+          final q2 = _transformWorld(_V3(c1 * outerR, s1 * outerR, halfT), m);
+          final q3 = _transformWorld(_V3(c1 * innerR, s1 * innerR, halfT), m);
           faces.add(_Face3D([p0, p1, p2, p3], col,
-              emissive: math.max(0.25, m.emissive),
+              emissive: math.max(0.22, m.emissive),
               doubleSided: true,
               material: mat,
-              metallic: 0.7));
+              metallic: 0.7,
+              planeY: m.y,
+              seamless: true));
           faces.add(_Face3D([q0, q3, q2, q1], col,
-              emissive: math.max(0.25, m.emissive),
+              emissive: math.max(0.22, m.emissive),
               doubleSided: true,
               material: mat,
-              metallic: 0.7));
+              metallic: 0.7,
+              planeY: m.y,
+              seamless: true));
           faces.add(_Face3D([p1, q1, q2, p2], acc,
-              emissive: math.max(0.25, m.emissive),
+              emissive: math.max(0.22, m.emissive),
               doubleSided: true,
               material: mat,
-              metallic: 0.7));
+              metallic: 0.7,
+              planeY: m.y,
+              seamless: true));
         }
         return faces;
 

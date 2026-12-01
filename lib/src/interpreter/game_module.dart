@@ -636,6 +636,183 @@ QudsHostModule buildQudsGameModule({
         'Reusable smoothed touch steering controller for 2D or 3D games.',
   );
 
+  // Helper: read current frame dt from persistent clock state
+  double currentDt() {
+    final raw = simState['__quds_dt'];
+    if (raw is num && raw > 0 && raw < 0.25) return raw.toDouble();
+    return 1.0 / 60.0;
+  }
+
+  Map<String, Object?> savesBucket() {
+    final existing = simState['__quds_game_saves__'];
+    if (existing is Map<String, Object?>) return existing;
+    final created = <String, Object?>{};
+    simState['__quds_game_saves__'] = created;
+    return created;
+  }
+
+  List<Map<String, Object?>> particleBucket(String id) {
+    final key = '__quds_game_particles__$id';
+    final existing = simState[key];
+    if (existing is List<Map<String, Object?>>) return existing;
+    final created = <Map<String, Object?>>[];
+    simState[key] = created;
+    return created;
+  }
+
+  void spawnBurst(
+    String bucketId,
+    List<Object?> posArgs,
+    Map<String, Object?> named,
+    SourceSpan span,
+  ) {
+    final p =
+        vec3(named['pos'] ?? (posArgs.isNotEmpty ? posArgs[0] : null), span);
+    final color = (named['color'] as String?) ?? '#FACC15';
+    final count = (numVal(named['count'], span, 14).round()).clamp(1, 48);
+    final speed = numVal(named['speed'], span, 5.2).abs();
+    final size = numVal(named['size'], span, 0.16).clamp(0.03, 2.5);
+    final life = numVal(named['life'], span, 0.55).clamp(0.08, 4.0);
+    final gravity = numVal(named['gravity'], span, -9.0);
+    final list = particleBucket(bucketId);
+    final seedBase =
+        ((simState['__quds_frame'] as num?)?.toInt() ?? 0) * 37 + list.length;
+    for (var i = 0; i < count; i++) {
+      final a = (i / count) * math.pi * 2.0 + ((seedBase + i * 13) % 7) * 0.11;
+      final spd = speed * (0.55 + ((seedBase + i * 29) % 10) * 0.08);
+      final vz = (((seedBase + i * 17) % 11) - 5) * 0.14 * speed;
+      list.add(<String, Object?>{
+        'x': p.$1,
+        'y': p.$2,
+        'z': p.$3,
+        'vx': math.cos(a) * spd,
+        'vy': math.sin(a) * spd + speed * 0.25,
+        'vz': vz,
+        'life': life,
+        'maxLife': life,
+        'size': size,
+        'color': color,
+        'g': gravity,
+      });
+    }
+    while (list.length > 160) {
+      list.removeAt(0);
+    }
+  }
+
+  double evalEase(String ease, double t) {
+    final u = t.clamp(0.0, 1.0);
+    return switch (ease.toLowerCase()) {
+      'easein' || 'in' => u * u,
+      'easeout' || 'out' => 1.0 - (1.0 - u) * (1.0 - u),
+      'easeinout' ||
+      'inout' =>
+        u < 0.5 ? 2.0 * u * u : 1.0 - math.pow(-2.0 * u + 2.0, 2) / 2.0,
+      'bounce' => () {
+          if (u < 1 / 2.75) return 7.5625 * u * u;
+          if (u < 2 / 2.75) {
+            final x = u - 1.5 / 2.75;
+            return 7.5625 * x * x + 0.75;
+          }
+          if (u < 2.5 / 2.75) {
+            final x = u - 2.25 / 2.75;
+            return 7.5625 * x * x + 0.9375;
+          }
+          final x = u - 2.625 / 2.75;
+          return 7.5625 * x * x + 0.984375;
+        }(),
+      _ => u,
+    };
+  }
+
+  double computeTween(
+    String id,
+    double from,
+    double to,
+    double duration,
+    String ease,
+    bool loop,
+    bool pingPong,
+  ) {
+    final key = '__quds_game_tween__$id';
+    final elapsed = ((simState[key] as num?)?.toDouble() ?? 0.0) + currentDt();
+    simState[key] = elapsed;
+    final dur = duration <= 0.001 ? 0.001 : duration;
+    double norm;
+    if (pingPong) {
+      final cycle = elapsed / dur;
+      final seg = cycle.floor();
+      final frac = cycle - seg;
+      norm = (seg % 2 == 0) ? frac : (1.0 - frac);
+    } else if (loop) {
+      norm = (elapsed % dur) / dur;
+    } else {
+      norm = (elapsed / dur).clamp(0.0, 1.0);
+    }
+    return from + (to - from) * evalEase(ease, norm);
+  }
+
+  QudsNamespace readDpad(String id, QudsCallContext ctx) {
+    final upId = '${id}_up';
+    final dnId = '${id}_down';
+    final ltId = '${id}_left';
+    final rtId = '${id}_right';
+
+    bool readBtnEdgeOrHold(String btnId, String label) {
+      final patched = ctx.interactiveInputs[btnId];
+      final cur = interactiveRegistry[btnId];
+      final val = patched is num
+          ? patched.toInt()
+          : (cur?.value is num ? (cur!.value as num).toInt() : 0);
+      interactiveRegistry[btnId] = QudsInteractiveInput(
+        id: btnId,
+        kind: 'button',
+        label: label,
+        value: val,
+      );
+      final prevKey = '__quds_dpad_prev__$btnId';
+      final prev = (simState[prevKey] as num?)?.toInt() ?? 0;
+      simState[prevKey] = val;
+      return val > prev;
+    }
+
+    var up = readBtnEdgeOrHold(upId, '⬆️');
+    var down = readBtnEdgeOrHold(dnId, '⬇️');
+    var left = readBtnEdgeOrHold(ltId, '⬅️');
+    var right = readBtnEdgeOrHold(rtId, '➡️');
+
+    var dx = (right ? 1.0 : 0.0) - (left ? 1.0 : 0.0);
+    var dy = (up ? 1.0 : 0.0) - (down ? 1.0 : 0.0);
+
+    // Also accept continuous analog/D-Pad stick state pushed by the Studio Gamepad
+    final rawStick = ctx.interactiveInputs['__quds_dpad'] ??
+        interactiveRegistry['__quds_dpad']?.value;
+    if (rawStick is Map) {
+      final sx = (rawStick['x'] as num?)?.toDouble() ?? 0.0;
+      final sy = (rawStick['y'] as num?)?.toDouble() ?? 0.0;
+      if (sx.abs() > 0.15) {
+        dx = sx.clamp(-1.0, 1.0);
+        if (dx < -0.25) left = true;
+        if (dx > 0.25) right = true;
+      }
+      if (sy.abs() > 0.15) {
+        dy = sy.clamp(-1.0, 1.0);
+        if (dy > 0.25) up = true;
+        if (dy < -0.25) down = true;
+      }
+    }
+
+    return QudsNamespace('DPadState', <String, Object?>{
+      'x': dx,
+      'y': dy,
+      'up': up,
+      'down': down,
+      'left': left,
+      'right': right,
+      'active': dx.abs() > 0.05 || dy.abs() > 0.05,
+    });
+  }
+
   // Lifecycle & input decorators: @game.on, @game.once, @game.loop, @game.state
   for (final decName in const ['on', 'once', 'loop', 'state']) {
     final targetDec = vizMod.exports[decName] as QudsCallable;
@@ -647,6 +824,150 @@ QudsHostModule buildQudsGameModule({
       isSync: decName == 'on',
     );
   }
+
+  // @game.every(seconds) decorator OR direct game.every(id, seconds, fn)
+  builder.decorator(
+    'every',
+    (pos, named, ctx) async {
+      // Decorator factory form: @game.every(1.5)
+      if (pos.length == 1 && pos[0] is num) {
+        final interval = numVal(pos[0], ctx.span, 1.0).clamp(0.016, 3600.0);
+        final customId = named['id'] as String?;
+        return QudsNativeFunction('game.every.wrapper', (wp, wn, wc) async {
+          if (wp.isEmpty || wp[0] is! QudsCallable) {
+            return wp.isNotEmpty ? wp[0] : null;
+          }
+          final fn = wp[0] as QudsCallable;
+          final tid =
+              customId ?? 'dec_${fn.name}_${interval.toStringAsFixed(3)}';
+          final key = '__quds_game_every__$tid';
+          final acc =
+              ((simState[key] as num?)?.toDouble() ?? 0.0) + currentDt();
+          if (acc >= interval) {
+            simState[key] = acc - interval;
+            await wc.invokeCallable(fn, const [], const {}, wc.span);
+          } else {
+            simState[key] = acc;
+          }
+          return fn;
+        });
+      }
+      // Direct call form: game.every("spawn", 1.5, spawnFn)
+      final id = pos.isNotEmpty ? '${pos[0]}' : '${named['id'] ?? 'timer'}';
+      final interval = numVal(
+              pos.length > 1 ? pos[1] : named['seconds'] ?? named['every'],
+              ctx.span,
+              1.0)
+          .clamp(0.016, 3600.0);
+      final fn = (pos.length > 2 ? pos[2] : named['fn']) as QudsCallable?;
+      final key = '__quds_game_every__$id';
+      final acc = ((simState[key] as num?)?.toDouble() ?? 0.0) + currentDt();
+      if (acc >= interval) {
+        simState[key] = acc - interval;
+        if (fn != null) {
+          await ctx.invokeCallable(fn, const [], const {}, ctx.span);
+        }
+        return true;
+      }
+      simState[key] = acc;
+      return false;
+    },
+    signature:
+        '@game.every(seconds: double) / every(id: String, seconds: double, fn: Function?) -> bool',
+    documentation:
+        'Runs a function or returns true periodically every `seconds` without manual timer boilerplate.',
+  );
+
+  builder.function(
+    'after',
+    (pos, named, ctx) async {
+      final id = pos.isNotEmpty ? '${pos[0]}' : '${named['id'] ?? 'after'}';
+      final delay = numVal(
+              pos.length > 1 ? pos[1] : named['seconds'] ?? named['delay'],
+              ctx.span,
+              1.0)
+          .clamp(0.0, 3600.0);
+      final fn = (pos.length > 2 ? pos[2] : named['fn']) as QudsCallable?;
+      final doneKey = '__quds_game_after_done__$id';
+      if (simState[doneKey] == true) return false;
+      final key = '__quds_game_after__$id';
+      final acc = ((simState[key] as num?)?.toDouble() ?? 0.0) + currentDt();
+      simState[key] = acc;
+      if (acc >= delay) {
+        simState[doneKey] = true;
+        if (fn != null) {
+          await ctx.invokeCallable(fn, const [], const {}, ctx.span);
+        }
+        return true;
+      }
+      return false;
+    },
+    signature: 'after(id: String, seconds: double, fn: Function?) -> bool',
+    documentation:
+        'Fires a one-shot delayed action after `seconds` have elapsed.',
+  );
+
+  builder.function(
+    'tween',
+    (pos, named, ctx) {
+      final id = pos.isNotEmpty ? '${pos[0]}' : '${named['id'] ?? 'tw'}';
+      final from =
+          numVal(pos.length > 1 ? pos[1] : named['from'], ctx.span, 0.0);
+      final to = numVal(pos.length > 2 ? pos[2] : named['to'], ctx.span, 1.0);
+      final dur = numVal(
+          pos.length > 3 ? pos[3] : named['duration'] ?? named['dur'],
+          ctx.span,
+          1.0);
+      final ease = (named['ease'] as String?) ?? 'easeOut';
+      final loop = (named['loop'] as bool?) ?? false;
+      final pingPong = (named['pingPong'] as bool?) ?? false;
+      return computeTween(id, from, to, dur, ease, loop, pingPong);
+    },
+    signature:
+        'tween(id: String, from: double, to: double, duration: double = 1.0, ease: String = "easeOut", loop: bool = false, pingPong: bool = false) -> double',
+    documentation:
+        'Returns a smoothly eased value transitioning between `from` and `to`.',
+  );
+
+  builder.function(
+    'save',
+    (pos, named, ctx) {
+      if (pos.isEmpty) return false;
+      final key = '${pos[0]}';
+      final value = pos.length > 1 ? pos[1] : named['value'];
+      savesBucket()[key] = value;
+      return true;
+    },
+    signature: 'save(key: String, value: Object?) -> bool',
+    documentation:
+        'Persists a game value (such as high score or unlocked stage) across runs.',
+  );
+
+  builder.function(
+    'load',
+    (pos, named, ctx) {
+      if (pos.isEmpty) return named['default'];
+      final key = '${pos[0]}';
+      final fallback = pos.length > 1 ? pos[1] : named['default'];
+      final bucket = savesBucket();
+      return bucket.containsKey(key) ? bucket[key] : fallback;
+    },
+    signature: 'load(key: String, defaultValue: Object? = null) -> Object?',
+    documentation:
+        'Loads a previously saved game value, or returns `defaultValue`.',
+  );
+
+  builder.function(
+    'dpad',
+    (pos, named, ctx) {
+      final id =
+          (pos.isNotEmpty ? '${pos[0]}' : named['id'] as String?) ?? 'dpad';
+      return readDpad(id, ctx);
+    },
+    signature: 'dpad(id: String = "dpad") -> DPadState',
+    documentation:
+        'Reads directional input (`x`, `y`, `up`, `down`, `left`, `right`, `active`) and activates the on-screen Gamepad D-Pad in Quds Studio.',
+  );
 
   // Built-in audio SFX shortcut (no separate quds:audio import required)
   builder.function(
@@ -771,8 +1092,8 @@ QudsHostModule buildQudsGameModule({
         if (named['substeps'] != null) 'substeps': named['substeps'],
         if (named['worldBounds'] != null) 'bounds': named['worldBounds'],
       };
-      final world =
-          await ctx.invokeCallable(worldFn, [worldId], worldNamed, ctx.span);
+      final world = await ctx.invokeCallable(
+          worldFn, [worldId], worldNamed, ctx.span) as QudsNamespace;
 
       final sceneNamed = <String, Object?>{
         'title': title,
@@ -809,6 +1130,272 @@ QudsHostModule buildQudsGameModule({
           ));
           return gameHandle;
         }),
+        'burst': QudsNativeFunction('game.burst', (p, n, c) {
+          spawnBurst(worldId, p, n, c.span);
+          return gameHandle;
+        }),
+        'save': QudsNativeFunction('game.save', (p, n, c) {
+          if (p.isEmpty) return false;
+          savesBucket()['${p[0]}'] = p.length > 1 ? p[1] : n['value'];
+          return true;
+        }),
+        'load': QudsNativeFunction('game.load', (p, n, c) {
+          if (p.isEmpty) return n['default'];
+          final k = '${p[0]}';
+          final bucket = savesBucket();
+          return bucket.containsKey(k)
+              ? bucket[k]
+              : (p.length > 1 ? p[1] : n['default']);
+        }),
+        'dpad': QudsNativeFunction('game.dpad', (p, n, c) {
+          final did = (p.isNotEmpty ? '${p[0]}' : n['id'] as String?) ?? 'dpad';
+          return readDpad(did, c);
+        }),
+        'every': QudsNativeFunction('game.every', (p, n, c) async {
+          final id = p.isNotEmpty ? '${p[0]}' : '${n['id'] ?? 'timer'}';
+          final interval = numVal(
+                  p.length > 1 ? p[1] : n['seconds'] ?? n['every'], c.span, 1.0)
+              .clamp(0.016, 3600.0);
+          final fn = (p.length > 2 ? p[2] : n['fn']) as QudsCallable?;
+          final key = '__quds_game_every__${worldId}_$id';
+          final acc =
+              ((simState[key] as num?)?.toDouble() ?? 0.0) + currentDt();
+          if (acc >= interval) {
+            simState[key] = acc - interval;
+            if (fn != null) {
+              await c.invokeCallable(fn, const [], const {}, c.span);
+            }
+            return true;
+          }
+          simState[key] = acc;
+          return false;
+        }),
+        'after': QudsNativeFunction('game.after', (p, n, c) async {
+          final id = p.isNotEmpty ? '${p[0]}' : '${n['id'] ?? 'after'}';
+          final delay = numVal(
+                  p.length > 1 ? p[1] : n['seconds'] ?? n['delay'], c.span, 1.0)
+              .clamp(0.0, 3600.0);
+          final fn = (p.length > 2 ? p[2] : n['fn']) as QudsCallable?;
+          final doneKey = '__quds_game_after_done__${worldId}_$id';
+          if (simState[doneKey] == true) return false;
+          final key = '__quds_game_after__${worldId}_$id';
+          final acc =
+              ((simState[key] as num?)?.toDouble() ?? 0.0) + currentDt();
+          simState[key] = acc;
+          if (acc >= delay) {
+            simState[doneKey] = true;
+            if (fn != null) {
+              await c.invokeCallable(fn, const [], const {}, c.span);
+            }
+            return true;
+          }
+          return false;
+        }),
+        'tween': QudsNativeFunction('game.tween', (p, n, c) {
+          final id = p.isNotEmpty ? '${p[0]}' : '${n['id'] ?? 'tw'}';
+          final from = numVal(p.length > 1 ? p[1] : n['from'], c.span, 0.0);
+          final to = numVal(p.length > 2 ? p[2] : n['to'], c.span, 1.0);
+          final dur = numVal(
+              p.length > 3 ? p[3] : n['duration'] ?? n['dur'], c.span, 1.0);
+          final ease = (n['ease'] as String?) ?? 'easeOut';
+          final loop = (n['loop'] as bool?) ?? false;
+          final pingPong = (n['pingPong'] as bool?) ?? false;
+          return computeTween(
+              '${worldId}_$id', from, to, dur, ease, loop, pingPong);
+        }),
+        'tilemap': QudsNativeFunction('game.tilemap', (p, n, c) async {
+          final rawMap = p.isNotEmpty
+              ? '${p[0]}'
+              : (n['map'] as String? ?? n['ascii'] as String? ?? '');
+          final ts =
+              numVal(n['tileSize'] ?? n['size'], c.span, 1.0).clamp(0.2, 20.0);
+          final depth = numVal(n['depth'], c.span, ts).clamp(0.2, 20.0);
+          final topDown = (n['topDown'] as bool?) ?? false;
+          final layer = (n['layer'] as String?) ?? 'tm';
+          final addPhysics = (n['physics'] as bool?) ?? true;
+          final legend = n['legend'] is Map ? (n['legend'] as Map) : const {};
+
+          final rawLines = rawMap.replaceAll('\r\n', '\n').split('\n');
+          while (rawLines.isNotEmpty && rawLines.first.trim().isEmpty) {
+            rawLines.removeAt(0);
+          }
+          while (rawLines.isNotEmpty && rawLines.last.trim().isEmpty) {
+            rawLines.removeLast();
+          }
+          var minIndent = 9999;
+          for (final l in rawLines) {
+            if (l.trim().isEmpty) continue;
+            final ind = l.length - l.trimLeft().length;
+            if (ind < minIndent) minIndent = ind;
+          }
+          if (minIndent == 9999) minIndent = 0;
+          final lines = [
+            for (final l in rawLines)
+              l.length >= minIndent ? l.substring(minIndent) : l.trimLeft(),
+          ];
+          final rows = lines.length;
+          var cols = 0;
+          for (final l in lines) {
+            if (l.length > cols) cols = l.length;
+          }
+          final defaultOx = -cols * ts * 0.5 + ts * 0.5;
+          final defaultOy =
+              is3D && topDown ? 0.5 * ts : -rows * ts * 0.5 + ts * 0.5;
+          final origin =
+              vec3(n['origin'], c.span, dx: defaultOx, dy: defaultOy, dz: 0.0);
+
+          final spawns = <List<double>>[];
+          final coins = <List<double>>[];
+          final enemies = <List<double>>[];
+          final goals = <List<double>>[];
+          final byChar = <String, List<List<double>>>{};
+          var tileCount = 0;
+
+          final boxFn = world.members['box'] as QudsCallable?;
+
+          for (var r = 0; r < rows; r++) {
+            final line = lines[r];
+            for (var col = 0; col < line.length; col++) {
+              final ch = line[col];
+              if (ch == '.' || ch == ' ') continue;
+              final wx = origin.$1 + col * ts;
+              final wy = (is3D && topDown)
+                  ? origin.$2
+                  : origin.$2 + (rows - 1 - r) * ts;
+              final wz = (is3D && topDown)
+                  ? origin.$3 + (r - rows * 0.5 + 0.5) * ts
+                  : origin.$3;
+              final pt = is3D ? [wx, wy, wz] : [wx, wy];
+              byChar.putIfAbsent(ch, () => <List<double>>[]).add(pt);
+
+              final custom = legend[ch];
+              String kind;
+              String? color;
+              String? texture;
+              bool isFixed = true;
+              double mass = 1.4;
+              String tag = 'tile';
+
+              if (custom is Map) {
+                kind = '${custom['kind'] ?? 'wall'}'.toLowerCase();
+                color = custom['color'] as String?;
+                texture = (custom['texture'] as String?) ??
+                    (custom['image'] as String?);
+                isFixed = (custom['fixed'] as bool?) ??
+                    (kind != 'crate' && kind != 'box');
+                mass = numVal(custom['mass'], c.span, 1.4);
+                tag = '${custom['tag'] ?? kind}';
+              } else if (custom is String) {
+                if (custom.contains('/') || custom.contains('.')) {
+                  kind = 'wall';
+                  texture = custom;
+                } else if (custom.startsWith('#')) {
+                  kind = 'wall';
+                  color = custom;
+                } else {
+                  kind = custom.toLowerCase();
+                }
+              } else {
+                kind = switch (ch) {
+                  '#' || '=' => 'wall',
+                  'B' => 'crate',
+                  'P' => 'spawn',
+                  'C' => 'coin',
+                  'E' => 'enemy',
+                  'G' => 'goal',
+                  _ => 'wall',
+                };
+                if (kind == 'crate') isFixed = false;
+              }
+
+              switch (kind) {
+                case 'spawn':
+                  spawns.add(pt);
+                case 'coin':
+                  coins.add(pt);
+                case 'enemy':
+                  enemies.add(pt);
+                case 'goal':
+                  goals.add(pt);
+                default:
+                  tileCount++;
+                  final bid = '${layer}_${r}_$col';
+                  final fill = color ??
+                      (kind == 'crate'
+                          ? '#D97706'
+                          : (ch == '=' ? '#16A34A' : '#475569'));
+                  if (addPhysics && boxFn != null) {
+                    await c.invokeCallable(
+                      boxFn,
+                      [
+                        bid,
+                        [wx, wy, wz],
+                        [ts, ts, depth],
+                      ],
+                      <String, Object?>{
+                        'fixed': isFixed,
+                        if (!isFixed) 'mass': mass,
+                        'tag': tag,
+                        'color': fill,
+                        if (texture != null) 'texture': texture,
+                        'replace': true,
+                      },
+                      c.span,
+                    );
+                  } else if (is3D && scene.members['box'] is QudsCallable) {
+                    await c.invokeCallable(
+                      scene.members['box'] as QudsCallable,
+                      [bid],
+                      <String, Object?>{
+                        'pos': [wx, wy, wz],
+                        'size': [ts, ts, depth],
+                        'color': fill,
+                        if (texture != null) 'texture': texture,
+                      },
+                      c.span,
+                    );
+                  } else if (!is3D && scene.members['rect'] is QudsCallable) {
+                    await c.invokeCallable(
+                      scene.members['rect'] as QudsCallable,
+                      [
+                        bid,
+                        [wx, wy],
+                        ts,
+                        ts,
+                      ],
+                      <String, Object?>{
+                        'fill': fill,
+                        if (texture != null) 'texture': texture,
+                        'radius': ts * 0.08,
+                      },
+                      c.span,
+                    );
+                  }
+              }
+            }
+          }
+
+          return QudsNamespace('TilemapResult', <String, Object?>{
+            'spawn': spawns.isNotEmpty
+                ? spawns.first
+                : (is3D
+                    ? [origin.$1, origin.$2, origin.$3]
+                    : [origin.$1, origin.$2]),
+            'spawns': spawns,
+            'coins': coins,
+            'enemies': enemies,
+            'goals': goals,
+            'rows': rows,
+            'cols': cols,
+            'width': cols * ts,
+            'height': rows * ts,
+            'count': tileCount,
+            'positions': QudsNativeFunction('tilemap.positions', (pp, nn, cc) {
+              if (pp.isEmpty) return <Object?>[];
+              return byChar['${pp[0]}'] ?? <Object?>[];
+            }),
+          });
+        }),
         'attach': QudsNativeFunction('game.attach', (p, n, c) async {
           final attachFn = scene.members['attach'] as QudsCallable;
           final args = p.isEmpty ? <Object?>[world] : p;
@@ -820,6 +1407,75 @@ QudsHostModule buildQudsGameModule({
           final kind = '${p[0]}'.toLowerCase();
           await dispatchPrefab(kind, [scene, ...p.sublist(1)], n, c);
           return gameHandle;
+        }),
+        'render': QudsNativeFunction('game.render', (p, n, c) async {
+          // Automatically step & draw any active burst particles before finalizing render!
+          final particles = particleBucket(worldId);
+          if (particles.isNotEmpty) {
+            final dt = currentDt();
+            final alive = <Map<String, Object?>>[];
+            final drawFn = (is3D
+                ? scene.members['sphere']
+                : scene.members['circle']) as QudsCallable?;
+            for (var i = 0; i < particles.length; i++) {
+              final pt = particles[i];
+              final life = (pt['life'] as double) - dt;
+              if (life <= 0) continue;
+              final g = pt['g'] as double;
+              final vx = pt['vx'] as double;
+              final vy = (pt['vy'] as double) + g * dt;
+              final vz = pt['vz'] as double;
+              final nx = (pt['x'] as double) + vx * dt;
+              final ny = (pt['y'] as double) + vy * dt;
+              final nz = (pt['z'] as double) + vz * dt;
+              pt['life'] = life;
+              pt['vy'] = vy;
+              pt['x'] = nx;
+              pt['y'] = ny;
+              pt['z'] = nz;
+              alive.add(pt);
+              if (drawFn != null) {
+                final frac =
+                    (life / (pt['maxLife'] as double)).clamp(0.15, 1.0);
+                final r = (pt['size'] as double) * frac;
+                if (is3D) {
+                  await c.invokeCallable(
+                    drawFn,
+                    ['__gp_$i'],
+                    <String, Object?>{
+                      'pos': [nx, ny, nz],
+                      'radius': r,
+                      'color': pt['color'],
+                      'material': 'neon',
+                      'emissive': 0.85,
+                      'glow': true,
+                      'castShadow': false,
+                    },
+                    c.span,
+                  );
+                } else {
+                  await c.invokeCallable(
+                    drawFn,
+                    [
+                      '__gp_$i',
+                      [nx, ny],
+                      r,
+                    ],
+                    <String, Object?>{
+                      'fill': pt['color'],
+                      'glow': true,
+                    },
+                    c.span,
+                  );
+                }
+              }
+            }
+            particles
+              ..clear()
+              ..addAll(alive);
+          }
+          final renderFn = scene.members['render'] as QudsCallable;
+          return c.invokeCallable(renderFn, p, n, c.span);
         }),
       };
 
@@ -851,7 +1507,7 @@ QudsHostModule buildQudsGameModule({
     signature:
         'create(title: String, mode: String = "3d", preset: String?, gravity: List?, bounds: List?, fps: int = 60) -> QudsGame',
     documentation:
-        'Creates a unified 2D or 3D game handle with auto-wired physics world, scene, animation clock, pointer, audio SFX, and prefabs.',
+        'Creates a unified 2D or 3D game handle with auto-wired physics world, scene, animation clock, pointer, audio SFX, tilemaps, burst particles, timers, saves, D-Pad, and prefabs.',
   );
 
   return builder.build();

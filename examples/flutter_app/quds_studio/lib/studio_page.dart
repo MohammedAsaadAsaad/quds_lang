@@ -20,13 +20,16 @@ import 'benchmark_card.dart';
 import 'compile_lab_panel.dart';
 import 'editor_widget.dart';
 import 'engine3d_widget.dart';
+import 'gamepad_controller.dart';
 import 'games_hub_page.dart';
 import 'notebook_panel.dart';
+import 'pixel_art_studio_dialog.dart';
 import 'preset_gallery.dart';
 import 'preset_history_store.dart';
 import 'presets.dart';
 import 'project_templates.dart';
 import 'standalone_app_page.dart';
+import 'studio_power_tools.dart';
 import 'studio_web_server.dart';
 import 'viz2_widgets.dart';
 import 'viz_widgets.dart';
@@ -119,6 +122,10 @@ class _QudsStudioPageState extends State<QudsStudioPage>
   double _animSpeed = 1.0;
   QudsLineStyleSettings _lineStyle = QudsLineStyleSettings.balanced;
   bool _showLineQualityPanel = false;
+  bool _hotReloadEnabled = true;
+  Timer? _hotReloadTimer;
+  QudsInteractiveQuest? _activeQuest;
+  final Set<String> _completedQuests = <String>{};
 
   int _mobileTabIndex = 0;
 
@@ -411,6 +418,7 @@ class _QudsStudioPageState extends State<QudsStudioPage>
       QudsAudioEngine.instance.processOutputs(res.audioOutputs);
     }
     _reanalyze();
+    _checkActiveQuestCompletion(res);
     final anim = res.lastGame3DScene?.animation ??
         res.lastGeometryScene?.animation ??
         res.lastPlot?.animation ??
@@ -421,6 +429,171 @@ class _QudsStudioPageState extends State<QudsStudioPage>
         (anim?.autoPlay ?? false)) {
       _startAnimTimer();
     }
+  }
+
+  void _checkActiveQuestCompletion(QudsRunResult res) {
+    final quest = _activeQuest;
+    if (quest == null || _completedQuests.contains(quest.id)) return;
+    if (quest.verify(_codeController.text, res)) {
+      setState(() => _completedQuests.add(quest.id));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF047857),
+            content: Text(
+              _isArabic
+                  ? '🏆 أحسنت! أتممت التحدي: ${quest.titleAr}'
+                  : '🏆 Awesome! Quest completed: ${quest.titleEn}',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  /// Debounced State-Preserving Live Hot-Reload (updates live visuals/physics
+  /// without wiping `viz.store` / `game.store` / physics body positions).
+  void _scheduleHotReload() {
+    if (!_hotReloadEnabled) return;
+    _hotReloadTimer?.cancel();
+    _hotReloadTimer = Timer(const Duration(milliseconds: 140), () {
+      _hotReloadPreserveState();
+    });
+  }
+
+  Future<void> _hotReloadPreserveState() async {
+    if (!mounted || _running) return;
+    if (_workspaceMode &&
+        !_projectWorkspace.isBinaryFile(_activeWorkspaceFile)) {
+      _projectWorkspace.writeFile(_activeWorkspaceFile, _codeController.text);
+    }
+    final res = _workspaceMode
+        ? await _session.runProject(preferBytecode: _preferBytecode)
+        : await _session.run(
+            _codeController.text,
+            file: _preset.fileName,
+            preferBytecode: _preferBytecode,
+          );
+    if (!mounted || !res.succeeded) return;
+    _lastResult = res;
+    _visualResult.value = res;
+    _checkActiveQuestCompletion(res);
+    setState(() {});
+  }
+
+  Future<void> _openPixelArtStudio() async {
+    final res = await showQudsPixelArtStudioDialog(
+      context: context,
+      isArabic: _isArabic,
+      isDark: _isDark,
+    );
+    if (res == null || !mounted) return;
+    if (!_workspaceMode) {
+      _projectWorkspace = QudsWorkspace(
+        name: _isArabic ? _preset.titleAr : _preset.titleEn,
+      );
+      _projectWorkspace.writeFile('main.quds', _codeController.text);
+      _session.attachWorkspace(_projectWorkspace);
+      _workspaceMode = true;
+      _activeWorkspaceFile = 'main.quds';
+    }
+    _projectWorkspace.writeAssetBytes(res.assetPath, res.bytes);
+    if (res.insertSnippet != null && res.insertSnippet!.isNotEmpty) {
+      final text = _codeController.text;
+      final sel = _codeController.selection;
+      final offset = sel.isValid && sel.baseOffset >= 0
+          ? sel.baseOffset.clamp(0, text.length)
+          : text.length;
+      final snippet = res.insertSnippet!;
+      final updated = text.replaceRange(offset, offset, snippet);
+      _codeController.value = TextEditingValue(
+        text: updated,
+        selection: TextSelection.collapsed(offset: offset + snippet.length),
+      );
+      _projectWorkspace.writeFile(_activeWorkspaceFile, updated);
+    }
+    _reanalyze();
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _isArabic
+              ? '🎨 تم حفظ الصورة في ${res.assetPath}'
+              : '🎨 Saved image to ${res.assetPath}',
+        ),
+      ),
+    );
+    _scheduleHotReload();
+  }
+
+  Future<void> _openStarterBlueprints() async {
+    final ws = await showQudsStarterBlueprintsDialog(
+      context: context,
+      isArabic: _isArabic,
+      isDark: _isDark,
+    );
+    if (ws == null || !mounted) return;
+    _activeQuest = null;
+    _importQprojWorkspace(ws);
+  }
+
+  Future<void> _openShareProject() async {
+    if (_workspaceMode &&
+        !_projectWorkspace.isBinaryFile(_activeWorkspaceFile)) {
+      _projectWorkspace.writeFile(_activeWorkspaceFile, _codeController.text);
+    } else if (!_workspaceMode) {
+      _projectWorkspace = QudsWorkspace(
+        name: _isArabic ? _preset.titleAr : _preset.titleEn,
+      )..writeFile('main.quds', _codeController.text);
+    }
+    final imported = await showQudsShareProjectDialog(
+      context: context,
+      workspace: _projectWorkspace,
+      isArabic: _isArabic,
+      isDark: _isDark,
+    );
+    if (imported != null && mounted) {
+      _activeQuest = null;
+      _importQprojWorkspace(imported);
+    }
+  }
+
+  Future<void> _openQuestsSheet() async {
+    final quest = await showQudsQuestsSheet(
+      context: context,
+      isArabic: _isArabic,
+      isDark: _isDark,
+      completedQuestIds: _completedQuests,
+    );
+    if (quest == null || !mounted) return;
+    setState(() => _activeQuest = quest);
+    _importQprojWorkspace(quest.starterWorkspace());
+  }
+
+  void _openSceneInspector({
+    QudsGeometrySceneOutput? scene2d,
+    QudsGame3DSceneOutput? scene3d,
+  }) {
+    showQudsSceneInspectorSheet(
+      context: context,
+      isArabic: _isArabic,
+      isDark: _isDark,
+      scene2d: scene2d,
+      scene3d: scene3d,
+      onJumpToCode: (entityId) {
+        final text = _codeController.text;
+        var idx = text.indexOf('"$entityId"');
+        if (idx < 0) idx = text.indexOf(entityId);
+        if (idx >= 0) {
+          _codeController.selection = TextSelection(
+            baseOffset: idx,
+            extentOffset: (idx + entityId.length + 2).clamp(0, text.length),
+          );
+        }
+        setState(() => _mobileTabIndex = 0);
+        _editorFocus.requestFocus();
+      },
+    );
   }
 
   void _recordBenchmarkRun(
@@ -1658,6 +1831,7 @@ MANDEL_ITER = 64
 
   @override
   void dispose() {
+    _hotReloadTimer?.cancel();
     _stopAnimTimer();
     _webServer.dispose();
     _pauseSub?.cancel();
@@ -1670,6 +1844,119 @@ MANDEL_ITER = 64
     _debugger.dispose();
     _session.dispose();
     super.dispose();
+  }
+
+  Widget _buildPowerToolsStrip(ThemeData theme) {
+    final surface = _isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
+    final borderCol = theme.dividerColor.withValues(alpha: 0.22);
+    Widget chip({
+      required Key key,
+      required IconData icon,
+      required String label,
+      required Color color,
+      required VoidCallback onTap,
+      bool active = false,
+    }) {
+      return InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: active
+                ? color.withValues(alpha: 0.22)
+                : color.withValues(alpha: _isDark ? 0.12 : 0.08),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: color.withValues(alpha: active ? 0.75 : 0.35),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 13, color: color),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: _isDark
+                      ? const Color(0xFFE2E8F0)
+                      : const Color(0xFF0F172A),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: borderCol),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            chip(
+              key: const Key('btn_starter_blueprints'),
+              icon: Icons.bolt_rounded,
+              label: _isArabic ? 'قالب سريع' : 'Blueprints',
+              color: const Color(0xFFFACC15),
+              onTap: _openStarterBlueprints,
+            ),
+            const SizedBox(width: 6),
+            chip(
+              key: const Key('btn_pixel_art_studio'),
+              icon: Icons.brush_rounded,
+              label: _isArabic ? 'رسم/صورة' : 'Pixel/Img',
+              color: const Color(0xFF38BDF8),
+              onTap: _openPixelArtStudio,
+            ),
+            const SizedBox(width: 6),
+            chip(
+              key: const Key('btn_interactive_quests'),
+              icon: Icons.emoji_events_rounded,
+              label: _isArabic
+                  ? 'تحديات (${_completedQuests.length})'
+                  : 'Quests (${_completedQuests.length})',
+              color: const Color(0xFF10B981),
+              onTap: _openQuestsSheet,
+              active: _activeQuest != null,
+            ),
+            const SizedBox(width: 6),
+            chip(
+              key: const Key('btn_share_qproj'),
+              icon: Icons.qr_code_2_rounded,
+              label: _isArabic ? 'مشاركة' : 'Share',
+              color: const Color(0xFFA855F7),
+              onTap: _openShareProject,
+            ),
+            const SizedBox(width: 6),
+            chip(
+              key: const Key('btn_toggle_hot_reload'),
+              icon: _hotReloadEnabled
+                  ? Icons.flash_on_rounded
+                  : Icons.flash_off_rounded,
+              label: _isArabic ? 'تحديث حي' : 'Hot Reload',
+              color: _hotReloadEnabled
+                  ? const Color(0xFF22C55E)
+                  : const Color(0xFF64748B),
+              active: _hotReloadEnabled,
+              onTap: () =>
+                  setState(() => _hotReloadEnabled = !_hotReloadEnabled),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -1720,6 +2007,61 @@ MANDEL_ITER = 64
 
             final editorView = Column(
               children: [
+                _buildPowerToolsStrip(theme),
+                if (_activeQuest != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: (_completedQuests.contains(_activeQuest!.id)
+                              ? const Color(0xFF10B981)
+                              : const Color(0xFFF59E0B))
+                          .withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: (_completedQuests.contains(_activeQuest!.id)
+                                ? const Color(0xFF10B981)
+                                : const Color(0xFFF59E0B))
+                            .withValues(alpha: 0.55),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _completedQuests.contains(_activeQuest!.id)
+                              ? Icons.check_circle_rounded
+                              : Icons.flag_rounded,
+                          size: 16,
+                          color: _completedQuests.contains(_activeQuest!.id)
+                              ? const Color(0xFF10B981)
+                              : const Color(0xFFF59E0B),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _isArabic
+                                ? '${_activeQuest!.titleAr}: ${_activeQuest!.goalAr}'
+                                : '${_activeQuest!.titleEn}: ${_activeQuest!.goalEn}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints:
+                              const BoxConstraints(minWidth: 24, minHeight: 24),
+                          icon: const Icon(Icons.close_rounded, size: 15),
+                          onPressed: () => setState(() => _activeQuest = null),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (_workspaceMode)
                   Container(
                     key: const Key('workspace_active_file_bar'),
@@ -1789,6 +2131,7 @@ MANDEL_ITER = 64
                     onSmartTab: _smartTab,
                     onFormat: _formatCode,
                     onToggleComment: _toggleComment,
+                    onInlineValueEdited: _scheduleHotReload,
                     isArabic: _isArabic,
                   ),
                 ),
@@ -2799,6 +3142,38 @@ MANDEL_ITER = 64
                 ),
               ),
             ),
+            if (scene != null || game3d != null) ...[
+              const SizedBox(width: 5),
+              InkWell(
+                key: const Key('btn_scene_inspector'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => _openSceneInspector(
+                  scene2d: scene,
+                  scene3d: game3d,
+                ),
+                child: Tooltip(
+                  message: _isArabic
+                      ? 'فحص كائنات المشهد (Tap-to-Inspect)'
+                      : 'Inspect Scene Entities',
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF38BDF8).withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: const Color(0xFF38BDF8).withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.radar_rounded,
+                      size: 13,
+                      color: Color(0xFF38BDF8),
+                    ),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(width: 5),
             InkWell(
               key: const Key('btn_launch_standalone_app'),
@@ -3021,6 +3396,19 @@ MANDEL_ITER = 64
                       ),
                       child: QudsInteractiveControlsBar(
                         inputs: interactiveInputs,
+                        gamepadMode: game3d != null ||
+                            (scene != null && scene.interactiveTouch),
+                        onAnalogStick: (game3d != null ||
+                                (scene != null && scene.interactiveTouch))
+                            ? (nx, ny, down) => _updateInteractive(
+                                  buildGamepadSteeringPatch(
+                                    nx: nx,
+                                    ny: ny,
+                                    down: down,
+                                    scene2d: game3d == null ? scene : null,
+                                  ),
+                                )
+                            : null,
                         onChanged: (id, val) => _updateInteractive({id: val}),
                       ),
                     ),
@@ -3063,10 +3451,23 @@ MANDEL_ITER = 64
               if (interactiveInputs.isNotEmpty) ...[
                 const SizedBox(height: 6),
                 ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 110),
+                  constraints: const BoxConstraints(maxHeight: 168),
                   child: SingleChildScrollView(
                     child: QudsInteractiveControlsBar(
                       inputs: interactiveInputs,
+                      gamepadMode: game3d != null ||
+                          (scene != null && scene.interactiveTouch),
+                      onAnalogStick: (game3d != null ||
+                              (scene != null && scene.interactiveTouch))
+                          ? (nx, ny, down) => _updateInteractive(
+                                buildGamepadSteeringPatch(
+                                  nx: nx,
+                                  ny: ny,
+                                  down: down,
+                                  scene2d: game3d == null ? scene : null,
+                                ),
+                              )
+                          : null,
                       onChanged: (id, val) => _updateInteractive({id: val}),
                     ),
                   ),

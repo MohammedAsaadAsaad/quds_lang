@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
 
 import 'charts_pro_widgets.dart';
+import 'gamepad_controller.dart';
 import 'quds_texture_cache.dart';
 
 /// Quick rendering quality presets for curves, plots, and geometry strokes.
@@ -1844,189 +1845,230 @@ class QudsInteractiveControlsBar extends StatelessWidget {
     super.key,
     required this.inputs,
     required this.onChanged,
+    this.gamepadMode = false,
+    this.onAnalogStick,
   });
 
   final List<QudsInteractiveInput> inputs;
   final void Function(String id, Object? value) onChanged;
+  final bool gamepadMode;
+  final void Function(double x, double y, bool down)? onAnalogStick;
 
   @override
   Widget build(BuildContext context) {
     final visible = inputs.where((i) => i.kind != 'draggablePoint').toList();
     if (visible.isEmpty) return const SizedBox.shrink();
 
-    return Wrap(
-      spacing: 12,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    final buttonInputs = visible.where((i) => i.kind == 'button').toList();
+    final otherInputs = visible.where((i) => i.kind != 'button').toList();
+    final slots = QudsGamepadSlots.classify(buttonInputs);
+    final useGamepad =
+        buttonInputs.isNotEmpty && (gamepadMode || slots.hasDiscreteDpad);
+    final nonGamepadItems = useGamepad ? otherInputs : visible;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final input in visible)
-          switch (input.kind) {
-            'slider' => SizedBox(
-                width: 210,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        if (nonGamepadItems.isNotEmpty)
+          Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final input in nonGamepadItems)
+                switch (input.kind) {
+                  'slider' => SizedBox(
+                      width: 210,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  input.label ?? input.id,
+                                  style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              Text(
+                                (input.value as num).toStringAsFixed(2),
+                                style: const TextStyle(
+                                  fontFamily: 'JetBrainsMono',
+                                  fontFamilyFallback: ['IBMPlexSansArabic'],
+                                  fontSize: 11,
+                                  color: Color(0xFF38BDF8),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                          SizedBox(
+                            height: 26,
+                            child: SliderTheme(
+                              data: SliderTheme.of(context).copyWith(
+                                trackHeight: 3,
+                                thumbShape: const RoundSliderThumbShape(
+                                    enabledThumbRadius: 6.5),
+                                overlayShape: const RoundSliderOverlayShape(
+                                    overlayRadius: 12),
+                              ),
+                              child: Slider(
+                                key: Key('slider_${input.id}'),
+                                value: (input.value as num)
+                                    .toDouble()
+                                    .clamp(input.min ?? 0.0, input.max ?? 10.0),
+                                min: input.min ?? 0.0,
+                                max: input.max ?? 10.0,
+                                onChanged: (v) => onChanged(input.id, v),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  'toggle' => Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Flexible(
-                          child: Text(
-                            input.label ?? input.id,
-                            style: const TextStyle(
-                                fontSize: 11.5, fontWeight: FontWeight.w600),
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                        Switch(
+                          key: Key('toggle_${input.id}'),
+                          value: input.value == true,
+                          onChanged: (v) => onChanged(input.id, v),
                         ),
-                        Text(
-                          (input.value as num).toStringAsFixed(2),
-                          style: const TextStyle(
-                            fontFamily: 'JetBrainsMono',
-                            fontFamilyFallback: ['IBMPlexSansArabic'],
-                            fontSize: 11,
-                            color: Color(0xFF38BDF8),
-                            fontWeight: FontWeight.w600,
-                          ),
+                        Text(input.label ?? input.id,
+                            style: const TextStyle(fontSize: 12)),
+                      ],
+                    ),
+                  'select' => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('${input.label ?? input.id}: ',
+                            style: const TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w600)),
+                        DropdownButton<String>(
+                          key: Key('select_${input.id}'),
+                          value: '${input.value}',
+                          isDense: true,
+                          items: [
+                            for (final opt in input.options)
+                              DropdownMenuItem(
+                                value: '$opt',
+                                child: Text('$opt',
+                                    style: const TextStyle(fontSize: 12)),
+                              ),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) onChanged(input.id, v);
+                          },
                         ),
                       ],
                     ),
-                    SizedBox(
-                      height: 26,
-                      child: SliderTheme(
-                        data: SliderTheme.of(context).copyWith(
-                          trackHeight: 3,
-                          thumbShape: const RoundSliderThumbShape(
-                              enabledThumbRadius: 6.5),
-                          overlayShape:
-                              const RoundSliderOverlayShape(overlayRadius: 12),
+                  'textInput' || 'numberInput' => SizedBox(
+                      width: 165,
+                      child: TextFormField(
+                        key: Key('input_${input.id}_${input.value}'),
+                        initialValue: '${input.value ?? ''}',
+                        keyboardType: input.kind == 'numberInput'
+                            ? const TextInputType.numberWithOptions(
+                                decimal: true)
+                            : TextInputType.text,
+                        style: const TextStyle(fontSize: 12),
+                        decoration: InputDecoration(
+                          labelText: input.label ?? input.id,
+                          isDense: true,
+                          border: const OutlineInputBorder(),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 8),
                         ),
-                        child: Slider(
-                          key: Key('slider_${input.id}'),
-                          value: (input.value as num)
-                              .toDouble()
-                              .clamp(input.min ?? 0.0, input.max ?? 10.0),
-                          min: input.min ?? 0.0,
-                          max: input.max ?? 10.0,
-                          onChanged: (v) => onChanged(input.id, v),
-                        ),
+                        onFieldSubmitted: (v) {
+                          if (input.kind == 'numberInput') {
+                            final parsed = double.tryParse(v);
+                            if (parsed != null) onChanged(input.id, parsed);
+                          } else {
+                            onChanged(input.id, v);
+                          }
+                        },
                       ),
                     ),
-                  ],
-                ),
-              ),
-            'toggle' => Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Switch(
-                    key: Key('toggle_${input.id}'),
-                    value: input.value == true,
-                    onChanged: (v) => onChanged(input.id, v),
-                  ),
-                  Text(input.label ?? input.id,
-                      style: const TextStyle(fontSize: 12)),
-                ],
-              ),
-            'select' => Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('${input.label ?? input.id}: ',
-                      style: const TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.w600)),
-                  DropdownButton<String>(
-                    key: Key('select_${input.id}'),
-                    value: '${input.value}',
-                    isDense: true,
-                    items: [
-                      for (final opt in input.options)
-                        DropdownMenuItem(
-                          value: '$opt',
-                          child: Text('$opt',
-                              style: const TextStyle(fontSize: 12)),
-                        ),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) onChanged(input.id, v);
-                    },
-                  ),
-                ],
-              ),
-            'textInput' || 'numberInput' => SizedBox(
-                width: 165,
-                child: TextFormField(
-                  key: Key('input_${input.id}_${input.value}'),
-                  initialValue: '${input.value ?? ''}',
-                  keyboardType: input.kind == 'numberInput'
-                      ? const TextInputType.numberWithOptions(decimal: true)
-                      : TextInputType.text,
-                  style: const TextStyle(fontSize: 12),
-                  decoration: InputDecoration(
-                    labelText: input.label ?? input.id,
-                    isDense: true,
-                    border: const OutlineInputBorder(),
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                  ),
-                  onFieldSubmitted: (v) {
-                    if (input.kind == 'numberInput') {
-                      final parsed = double.tryParse(v);
-                      if (parsed != null) onChanged(input.id, parsed);
-                    } else {
-                      onChanged(input.id, v);
-                    }
-                  },
-                ),
-              ),
-            'color' => Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('${input.label ?? input.id}: ',
-                      style: const TextStyle(fontSize: 12)),
-                  for (final hex in const [
-                    '#2563EB',
-                    '#10B981',
-                    '#F59E0B',
-                    '#EF4444',
-                    '#8B5CF6',
-                  ])
-                    GestureDetector(
-                      onTap: () => onChanged(input.id, hex),
-                      child: Container(
-                        width: 18,
-                        height: 18,
-                        margin: const EdgeInsets.symmetric(horizontal: 2),
-                        decoration: BoxDecoration(
-                          color: Color(
-                              int.parse('FF${hex.substring(1)}', radix: 16)),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: '${input.value}' == hex
-                                ? Colors.white
-                                : Colors.transparent,
-                            width: 2,
+                  'color' => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('${input.label ?? input.id}: ',
+                            style: const TextStyle(fontSize: 12)),
+                        for (final hex in const [
+                          '#2563EB',
+                          '#10B981',
+                          '#F59E0B',
+                          '#EF4444',
+                          '#8B5CF6',
+                        ])
+                          GestureDetector(
+                            onTap: () => onChanged(input.id, hex),
+                            child: Container(
+                              width: 18,
+                              height: 18,
+                              margin: const EdgeInsets.symmetric(horizontal: 2),
+                              decoration: BoxDecoration(
+                                color: Color(int.parse('FF${hex.substring(1)}',
+                                    radix: 16)),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: '${input.value}' == hex
+                                      ? Colors.white
+                                      : Colors.transparent,
+                                  width: 2,
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
+                      ],
+                    ),
+                  'button' => FilledButton.tonal(
+                      key: Key('btn_input_${input.id}'),
+                      onPressed: () {
+                        final next = (input.value is num
+                                ? (input.value as num).toInt()
+                                : 0) +
+                            1;
+                        onChanged(input.id, next);
+                      },
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: Text(
+                        '${input.label ?? input.id} (${input.value ?? 0})',
+                        style: const TextStyle(fontSize: 12),
                       ),
                     ),
-                ],
-              ),
-            'button' => FilledButton.tonal(
-                key: Key('btn_input_${input.id}'),
-                onPressed: () {
-                  final next =
-                      (input.value is num ? (input.value as num).toInt() : 0) +
-                          1;
-                  onChanged(input.id, next);
+                  _ => const SizedBox.shrink(),
                 },
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                ),
-                child: Text(
-                  '${input.label ?? input.id} (${input.value ?? 0})',
-                  style: const TextStyle(fontSize: 12),
-                ),
-              ),
-            _ => const SizedBox.shrink(),
-          },
+            ],
+          ),
+        if (useGamepad) ...[
+          if (nonGamepadItems.isNotEmpty) const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: QudsGamepadController(
+              buttons: buttonInputs,
+              isDark: Theme.of(context).brightness == Brightness.dark,
+              compact: true,
+              keyPrefix: 'btn_input_',
+              showAnalogStickWhenNoDpad:
+                  onAnalogStick != null && slots.actions.isNotEmpty,
+              onTriggerButton: (btn) {
+                final next =
+                    (btn.value is num ? (btn.value as num).toInt() : 0) + 1;
+                onChanged(btn.id, next);
+              },
+              onAnalogStick: onAnalogStick,
+            ),
+          ),
+        ],
       ],
     );
   }

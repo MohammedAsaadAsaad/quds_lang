@@ -177,6 +177,26 @@ class QudsEditorEngine {
       return _completeDecorator(source, atMatch.group(1)!);
     }
 
+    // 2b. String-literal completions: live `assets/`, `sfx("...")`, `preset: "..."`
+    final sfxMatch = RegExp(r'\bsfx\s*\(\s*"([^"]*)$').firstMatch(currentLine);
+    if (sfxMatch != null) {
+      return _completeSfxName(sfxMatch.group(1)!);
+    }
+    final presetMatch =
+        RegExp(r'\bpreset\s*:\s*"([^"]*)$').firstMatch(currentLine);
+    if (presetMatch != null) {
+      return _completePresetName(presetMatch.group(1)!);
+    }
+    final assetMatch = RegExp(
+      r'(?:(?:texture|image|src|path|file|loadText|loadJson|loadCsv|loadBytes)\s*[:(]\s*"([^"]*)|"(assets/[^"]*))$',
+    ).firstMatch(currentLine);
+    if (assetMatch != null) {
+      final typedAsset = assetMatch.group(1) ?? assetMatch.group(2) ?? '';
+      final imagesOnly = RegExp(r'(?:texture|image)\s*:').hasMatch(currentLine);
+      final assetItems = _completeAssetPath(typedAsset, imagesOnly: imagesOnly);
+      if (assetItems.isNotEmpty) return assetItems;
+    }
+
     // 3. Member completion after `.` or `?.`
     final memberMatch =
         RegExp(r'([A-Za-z_\$][A-Za-z0-9_]*)\??\.([A-Za-z0-9_]*)$')
@@ -192,6 +212,105 @@ class QudsEditorEngine {
         RegExp(r'([A-Za-z_][A-Za-z0-9_]*)$').firstMatch(currentLine);
     final prefix = wordMatch?.group(1) ?? '';
     return _completeGeneral(source, prefix, file: file);
+  }
+
+  List<QudsCompletionItem> _completeAssetPath(
+    String typed, {
+    bool imagesOnly = false,
+  }) {
+    final ws = _effectiveWorkspace;
+    if (ws == null) return const [];
+    final lower = typed.toLowerCase();
+    final items = <QudsCompletionItem>[];
+    final paths = <String>{
+      ...ws.files.keys,
+      ...ws.binaryAssets.keys,
+    }.toList()
+      ..sort();
+    for (final p in paths) {
+      if (!p.startsWith('assets/') && !lower.startsWith(p.toLowerCase())) {
+        continue;
+      }
+      final pl = p.toLowerCase();
+      final isImg = pl.endsWith('.png') ||
+          pl.endsWith('.jpg') ||
+          pl.endsWith('.jpeg') ||
+          pl.endsWith('.bmp') ||
+          pl.endsWith('.webp') ||
+          pl.endsWith('.svg');
+      if (imagesOnly && !isImg) continue;
+      if (pl.contains(lower) || lower.isEmpty) {
+        items.add(QudsCompletionItem(
+          label: p,
+          insertText: p,
+          kind: QudsCompletionKind.snippet,
+          detail: isImg ? 'Image asset' : 'Workspace asset',
+          documentation: 'Workspace resource `$p`.',
+          sortPriority: isImg ? 5 : 12,
+        ));
+      }
+    }
+    return items;
+  }
+
+  List<QudsCompletionItem> _completeSfxName(String typed) {
+    final lower = typed.toLowerCase();
+    const sfxCatalog = <(String, String)>[
+      ('jump', 'Upward jump whoosh / قفز'),
+      ('coin', 'Bright collectible chime / عملة'),
+      ('hit', 'Impact thud / اصطدام'),
+      ('laser', 'Sci-fi laser zap / ليزر'),
+      ('explosion', 'Explosion rumble / انفجار'),
+      ('powerup', 'Rising power-up arpeggio / ترقية'),
+      ('levelup', 'Victory fanfare / مستوى جديد'),
+      ('success', 'Completion chime / نجاح'),
+      ('click', 'Crisp UI tap / نقرة'),
+      ('pop', 'Bubble pop / فرقعة'),
+      ('bounce', 'Elastic spring bounce / ارتداد'),
+      ('whoosh', 'Fast air swoosh / اندفاع'),
+    ];
+    return [
+      for (final (name, desc) in sfxCatalog)
+        if (name.startsWith(lower))
+          QudsCompletionItem(
+            label: name,
+            insertText: name,
+            kind: QudsCompletionKind.constant,
+            detail: desc,
+            documentation: 'Built-in procedural SFX "$name" — $desc',
+            sortPriority: 8,
+          ),
+    ];
+  }
+
+  List<QudsCompletionItem> _completePresetName(String typed) {
+    final lower = typed.toLowerCase();
+    const presets = <(String, String)>[
+      ('sky', 'Bright blue sky gradient / سماء مشرقة'),
+      ('outdoor', 'Daylight outdoor 3D sun & sky / نهار خارجي'),
+      ('night', 'Starry midnight theme / ليلي'),
+      ('neon', 'Dark neon arcade theme / نيون'),
+      ('cyber', 'Cyberpunk 3D arena lighting / سايبر'),
+      ('space', 'Deep space cosmos / فضاء'),
+      ('table', 'Warm tabletop wood & felt / طاولة ألعاب'),
+      ('sunset', 'Warm golden sunset / غروب'),
+      ('desert', 'Sunny canyon desert / صحراء'),
+      ('forest', 'Lush emerald forest / غابة'),
+      ('paper', 'Clean light notebook canvas / ورقي فاتح'),
+      ('studio', 'Neutral soft studio lighting / استوديو'),
+    ];
+    return [
+      for (final (name, desc) in presets)
+        if (name.startsWith(lower))
+          QudsCompletionItem(
+            label: name,
+            insertText: name,
+            kind: QudsCompletionKind.constant,
+            detail: desc,
+            documentation: 'Built-in scene preset "$name" — $desc',
+            sortPriority: 8,
+          ),
+    ];
   }
 
   List<QudsCompletionItem> _completeDecorator(String source, String typed) {
@@ -223,8 +342,53 @@ class QudsEditorEngine {
       addItem(name, name, 'decorator $name($params)', priority: 5);
     }
 
-    // Built-in `quds:decorators` & `quds:web` suggestions
+    // Built-in `quds:game`, `quds:viz`, `quds:engine3d`, `quds:decorators` & `quds:web`
     for (final entry in const [
+      (
+        'game.once',
+        'game.once',
+        'Run game setup once on first frame (quds:game)'
+      ),
+      (
+        'game.on',
+        'game.on("jump", caption: "⬆️ قفز")',
+        'Bind button handler (quds:game)'
+      ),
+      (
+        'game.every',
+        'game.every(1.5)',
+        'Run handler periodically every N seconds (quds:game)'
+      ),
+      ('game.loop', 'game.loop', 'Run game update every frame (quds:game)'),
+      (
+        'game.state',
+        'game.state',
+        'Persistent reactive game state (quds:game)'
+      ),
+      ('viz.once', 'viz.once', 'Run 2D setup once on first frame (quds:viz)'),
+      (
+        'viz.on',
+        'viz.on("action", caption: "⚡ تنفيذ")',
+        'Bind 2D button handler (quds:viz)'
+      ),
+      ('viz.loop', 'viz.loop', 'Run 2D update every frame (quds:viz)'),
+      ('viz.state', 'viz.state', 'Persistent reactive 2D state (quds:viz)'),
+      (
+        'e3d.once',
+        'e3d.once',
+        'Run 3D setup once on first frame (quds:engine3d)'
+      ),
+      (
+        'e3d.on',
+        'e3d.on("jump", caption: "⬆️ قفز")',
+        'Bind 3D button handler (quds:engine3d)'
+      ),
+      ('e3d.loop', 'e3d.loop', 'Run 3D update every frame (quds:engine3d)'),
+      (
+        'e3d.state',
+        'e3d.state',
+        'Persistent reactive 3D state (quds:engine3d)'
+      ),
       (
         'dec.memo',
         'dec.memo',
@@ -2648,5 +2812,43 @@ class QudsEditorEngine {
       return 'Bindings without `var` are immutable. Prefix with `var` to reassign.';
     }
     return null;
+  }
+
+  /// Returns a warm, beginner-friendly explanation of [diag] in Arabic or
+  /// English so developers understand *why* an issue occurred and how to fix it.
+  static String explainDiagnostic(
+    QudsEditorDiagnostic diag, {
+    bool isArabic = false,
+  }) {
+    final code = diag.code;
+    final msg = diag.message;
+    if (code == 'E202') {
+      final m = RegExp(r'`([^`]+)`|"([^"]+)"|binding\s+(\w+)').firstMatch(msg);
+      final name = m?.group(1) ?? m?.group(2) ?? m?.group(3) ?? 'x';
+      return isArabic
+          ? 'المتغير `$name` ثابت (غير قابل للتغيير). أضف كلمة `var` قبل تعريفه (`var $name = ...`) أو اضغط إصلاح تلقائي.'
+          : 'Binding `$name` is immutable by default. Add `var` before its declaration (`var $name = ...`) or tap Auto-Fix.';
+    }
+    if (code == 'E201') {
+      return isArabic
+          ? 'تم تعريف هذه الدالة أو المتغير بنفس التوقيع أكثر من مرة في نفس النطاق. غيّر الاسم أو المعاملات.'
+          : 'This function or binding signature is declared more than once in the same scope. Rename it or vary its parameters.';
+    }
+    if (code == 'E211') {
+      return isArabic
+          ? 'هذا العضو غير موجود في الحزمة المستوردة. تأكد من الإملاء أو جرّب الإكمال التلقائي بعد النقطة.'
+          : 'That member is not exported by the imported module. Check spelling or use autocomplete after `.`.';
+    }
+    if (msg.contains('Expected :')) {
+      return isArabic
+          ? 'الكتل في Quds تبدأ بنقطتين `:` متبوعةً بمسافتين بادئتين في السطر التالي.'
+          : 'Blocks in Quds start with `:` followed by an indented block on the next line.';
+    }
+    if (msg.contains('indent') || msg.contains('indentation')) {
+      return isArabic
+          ? 'تأكّد من تناسق المسافات البادئة (مسافتان لكل مستوى).'
+          : 'Check block indentation consistency (2 spaces per nesting level).';
+    }
+    return msg;
   }
 }

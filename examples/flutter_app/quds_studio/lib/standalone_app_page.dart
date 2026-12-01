@@ -16,6 +16,7 @@ import 'ai_agent_lab.dart' show buildAiToolsHostModule;
 import 'app_screen_renderer.dart';
 import 'audio_engine.dart';
 import 'engine3d_widget.dart';
+import 'gamepad_controller.dart';
 import 'viz2_widgets.dart';
 import 'viz_widgets.dart';
 
@@ -797,121 +798,65 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                                       ),
                   ),
 
-                  // Bottom Thumb-Reach Tactile Arcade Action Pads (for games/tools)
+                  // Bottom Real Gamepad Controller Deck (D-Pad / Thumbstick + ABXY + Utilities)
                   if (buttonInputs.isNotEmpty && appScreen == null)
-                    Container(
-                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-                      decoration: BoxDecoration(
-                        color: barBg,
-                        border: Border(top: BorderSide(color: borderCol)),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.28),
-                            blurRadius: 10,
-                            offset: const Offset(0, -3),
-                          ),
-                        ],
-                      ),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        alignment: WrapAlignment.center,
-                        children: [
-                          for (var bi = 0; bi < buttonInputs.length; bi++)
-                            Builder(builder: (context) {
-                              final btn = buttonInputs[bi];
-                              final lbl = btn.label ?? btn.id;
-                              final isUtility = btn.id == 'reset' ||
-                                  btn.id == 'cam' ||
-                                  btn.id == 'next' ||
-                                  lbl.contains('🔄') ||
-                                  lbl.contains('📷') ||
-                                  lbl.contains('⏭️');
-                              final isPrimary = !isUtility &&
-                                  (bi == 0 ||
-                                      btn.id == 'shoot' ||
-                                      btn.id == 'throw' ||
-                                      btn.id == 'putt' ||
-                                      btn.id == 'dash' ||
-                                      btn.id == 'launch' ||
-                                      btn.id == 'flipL' ||
-                                      btn.id == 'flipR');
-                              return Material(
-                                color: Colors.transparent,
-                                child: InkWell(
-                                  key: Key('standalone_btn_${btn.id}'),
-                                  borderRadius: BorderRadius.circular(14),
-                                  onTap: () {
-                                    final prev = btn.value is num
-                                        ? (btn.value as num).toInt()
-                                        : 0;
-                                    _updateInteractive({btn.id: prev + 1});
-                                  },
-                                  child: Container(
-                                    constraints: BoxConstraints(
-                                      minHeight: isPrimary ? 44 : 38,
-                                      minWidth: isPrimary ? 96 : 68,
-                                    ),
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: isPrimary ? 16 : 12,
-                                      vertical: isPrimary ? 10 : 8,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(14),
-                                      gradient: isPrimary
-                                          ? const LinearGradient(
-                                              colors: [
-                                                Color(0xFF0284C7),
-                                                Color(0xFF2563EB),
-                                              ],
-                                              begin: Alignment.topLeft,
-                                              end: Alignment.bottomRight,
-                                            )
-                                          : null,
-                                      color: isPrimary
-                                          ? null
-                                          : (widget.isDark
-                                              ? const Color(0xFF1E293B)
-                                              : const Color(0xFFE2E8F0)),
-                                      border: Border.all(
-                                        color: isPrimary
-                                            ? const Color(0xFF38BDF8)
-                                            : borderCol,
-                                        width: isPrimary ? 1.4 : 1.0,
-                                      ),
-                                      boxShadow: isPrimary
-                                          ? [
-                                              BoxShadow(
-                                                color: const Color(0xFF0284C7)
-                                                    .withValues(alpha: 0.35),
-                                                blurRadius: 8,
-                                                offset: const Offset(0, 2),
-                                              ),
-                                            ]
-                                          : null,
-                                    ),
-                                    child: Center(
-                                      widthFactor: 1.0,
-                                      child: Text(
-                                        lbl,
-                                        style: TextStyle(
-                                          fontSize: isPrimary ? 13.5 : 12.0,
-                                          fontWeight: FontWeight.w800,
-                                          color: isPrimary
-                                              ? Colors.white
-                                              : (widget.isDark
-                                                  ? const Color(0xFFE2E8F0)
-                                                  : const Color(0xFF0F172A)),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              );
-                            }),
-                        ],
-                      ),
-                    ),
+                    Builder(builder: (context) {
+                      final slots = QudsGamepadSlots.classify(buttonInputs);
+                      final isGameScene = game3d != null ||
+                          slots.hasDiscreteDpad ||
+                          (scene != null && scene.interactiveTouch);
+                      if (isGameScene) {
+                        final hasTouchSteer = game3d != null ||
+                            (scene != null && scene.interactiveTouch);
+                        return QudsGamepadController(
+                          buttons: buttonInputs,
+                          isDark: widget.isDark,
+                          showAnalogStickWhenNoDpad:
+                              hasTouchSteer && slots.actions.isNotEmpty,
+                          onTriggerButton: (btn) {
+                            final prev = btn.value is num
+                                ? (btn.value as num).toInt()
+                                : 0;
+                            _updateInteractive({btn.id: prev + 1});
+                          },
+                          onAnalogStick: hasTouchSteer
+                              ? (nx, ny, down) {
+                                  _updateInteractive(buildGamepadSteeringPatch(
+                                    nx: nx,
+                                    ny: ny,
+                                    down: down,
+                                    scene2d: game3d == null ? scene : null,
+                                  ));
+                                }
+                              : null,
+                        );
+                      }
+                      return Container(
+                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                        decoration: BoxDecoration(
+                          color: barBg,
+                          border: Border(top: BorderSide(color: borderCol)),
+                        ),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            for (final btn in buttonInputs)
+                              FilledButton.tonal(
+                                key: Key('standalone_btn_${btn.id}'),
+                                onPressed: () {
+                                  final prev = btn.value is num
+                                      ? (btn.value as num).toInt()
+                                      : 0;
+                                  _updateInteractive({btn.id: prev + 1});
+                                },
+                                child: Text(btn.label ?? btn.id),
+                              ),
+                          ],
+                        ),
+                      );
+                    }),
                 ],
               );
             },

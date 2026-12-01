@@ -20,6 +20,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds/editor_engine.dart';
 
+import 'studio_power_tools.dart';
+
 /// File-type mode for [QudsSyntaxTextController] and [QudsCodeEditorView].
 enum StudioEditorLanguage {
   quds,
@@ -930,6 +932,7 @@ class QudsCodeEditorView extends StatefulWidget {
     required this.onFormat,
     required this.onToggleComment,
     required this.isArabic,
+    this.onInlineValueEdited,
   });
 
   final QudsSyntaxTextController controller;
@@ -948,6 +951,7 @@ class QudsCodeEditorView extends StatefulWidget {
   final VoidCallback onFormat;
   final VoidCallback onToggleComment;
   final bool isArabic;
+  final VoidCallback? onInlineValueEdited;
 
   @override
   State<QudsCodeEditorView> createState() => _QudsCodeEditorViewState();
@@ -1318,6 +1322,36 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
             ),
           ),
 
+          // Inline Live Value Scrubber / Color Swatch Bar (when cursor rests on a number or #hex color)
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: widget.controller,
+            builder: (context, val, _) {
+              final sel = val.selection;
+              if (!sel.isValid || sel.baseOffset < 0) {
+                return const SizedBox.shrink();
+              }
+              final tok = QudsInlineToken.detectAt(val.text, sel.baseOffset);
+              if (tok == null) return const SizedBox.shrink();
+              return QudsInlineValueBar(
+                token: tok,
+                isDark: Theme.of(context).brightness == Brightness.dark,
+                isArabic: isArabic,
+                onReplaceLiteral: (start, end, replacement) {
+                  final text = widget.controller.text;
+                  if (start < 0 || end > text.length || start > end) return;
+                  final updated = text.replaceRange(start, end, replacement);
+                  widget.controller.value = TextEditingValue(
+                    text: updated,
+                    selection: TextSelection.collapsed(
+                      offset: start + replacement.length,
+                    ),
+                  );
+                  widget.onInlineValueEdited?.call();
+                },
+              );
+            },
+          ),
+
           // Adaptive Quick-Keys & Indent Bar (essential for mobile phones!)
           Container(
             height: 40,
@@ -1401,7 +1435,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                     child: Text(
                       'L${analysis.diagnostics.first.line}: '
                       '${analysis.diagnostics.first.code} — '
-                      '${analysis.diagnostics.first.message}',
+                      '${QudsEditorEngine.explainDiagnostic(analysis.diagnostics.first, isArabic: isArabic)}',
                       style: TextStyle(
                         fontSize: 12,
                         color: Color(palette.foreground),
@@ -1423,7 +1457,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                             horizontal: 10, vertical: 4),
                       ),
                       child: Text(
-                        isArabic ? 'إصلاح سريع' : 'Quick Fix',
+                        isArabic ? '⚡ إصلاح سريع' : '⚡ Quick Fix',
                         style: const TextStyle(fontSize: 11.5),
                       ),
                     ),

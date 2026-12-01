@@ -23,6 +23,7 @@ import 'engine3d_module.dart';
 import 'environment.dart';
 import 'evaluator.dart';
 import 'exceptions.dart';
+import 'game_module.dart';
 import 'host_bridge.dart';
 import 'module_loader.dart';
 import 'outputs.dart';
@@ -626,6 +627,7 @@ class QudsSession {
           maxOutputs: policy.maxOutputCount,
           persistentState: _simulationState,
           sharedInteractiveRegistry: sharedInteractive,
+          getWorkspace: () => _projectWorkspace,
         );
     _lazyBuiltInFactories['quds:pen'] = () => buildQudsPenModule(
           maxPrimitives: policy.maxPrimitives,
@@ -639,6 +641,15 @@ class QudsSession {
           maxOutputs: policy.maxOutputCount,
           persistentState: _simulationState,
           sharedInteractiveRegistry: sharedInteractive,
+          getWorkspace: () => _projectWorkspace,
+        );
+    _lazyBuiltInFactories['quds:game'] = () => buildQudsGameModule(
+          maxPrimitives: policy.maxPrimitives,
+          maxOutputs: policy.maxOutputCount,
+          persistentState: _simulationState,
+          sharedInteractiveRegistry: sharedInteractive,
+          getWorkspace: () => _projectWorkspace,
+          allowMutation: () => policy.allowMutation,
         );
     _lazyBuiltInFactories['quds:data'] = buildQudsDataModule;
     _lazyBuiltInFactories['quds:decorators'] = buildQudsDecoratorsModule;

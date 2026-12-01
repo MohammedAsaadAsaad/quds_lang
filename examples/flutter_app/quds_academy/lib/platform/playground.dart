@@ -1410,6 +1410,13 @@ class _AcademyGeoPainter extends CustomPainter {
               ..style = PaintingStyle.stroke
               ..strokeWidth = 2,
           );
+        case QudsGeoSprite():
+          final tl = toScreen(p.x - p.width / 2, p.y + p.height / 2);
+          final br = toScreen(p.x + p.width / 2, p.y - p.height / 2);
+          canvas.drawRect(
+            Rect.fromLTRB(tl.dx, tl.dy, br.dx, br.dy),
+            Paint()..color = const Color(0xFF334155),
+          );
         case QudsGeoSegment():
           canvas.drawLine(
             toScreen(p.x1, p.y1),

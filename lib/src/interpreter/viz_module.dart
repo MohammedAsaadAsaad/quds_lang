@@ -9,11 +9,13 @@ library;
 import 'dart:math' as math;
 
 import '../source.dart';
+import 'assets_module.dart';
 import 'exceptions.dart';
 import 'host_bridge.dart';
 import 'outputs.dart';
 import 'physics_module.dart';
 import 'values.dart';
+import 'workspace.dart';
 
 /// Builds the `quds:viz` [QudsHostModule] honoring [maxPrimitives] and
 /// [maxOutputs] from the active [QudsExecutionPolicy].
@@ -22,9 +24,11 @@ QudsHostModule buildQudsVizModule({
   int? maxOutputs,
   Map<String, Object?>? persistentState,
   Map<String, QudsInteractiveInput>? sharedInteractiveRegistry,
+  QudsWorkspace? Function()? getWorkspace,
 }) {
   var outputCounter = 0;
   final simState = persistentState ?? <String, Object?>{};
+  final textureCache = <String, (int, String)>{};
 
   void checkOutputQuota(SourceSpan span) {
     outputCounter++;
@@ -419,26 +423,6 @@ QudsHostModule buildQudsVizModule({
         'Enables frame-stepped real-time simulation/animation and returns {t, dt, frame, fps, duration, progress, playing}.',
   );
 
-  // Persistent cross-frame simulation state: viz.state("theta", 0.9) & viz.setState("theta", nextTheta)
-  builder.function(
-    'state',
-    (pos, named, ctx) {
-      final key = '${pos[0]}';
-      final initial = pos.length > 1 ? pos[1] : named['initial'];
-      final frame =
-          (ctx.interactiveInputs['__quds_anim_frame'] as num?)?.toInt() ?? 0;
-      if (frame == 0 && !simState.containsKey(key)) {
-        simState[key] = initial;
-      } else if (!simState.containsKey(key)) {
-        simState[key] = initial;
-      }
-      return simState[key];
-    },
-    signature: 'state(key: String, initial: Object?) -> Object?',
-    documentation:
-        'Reads persistent simulation state across animation frames, initializing it on frame 0.',
-  );
-
   builder.function(
     'setState',
     (pos, named, ctx) {
@@ -451,6 +435,69 @@ QudsHostModule buildQudsVizModule({
     documentation:
         'Updates persistent simulation state preserved into the next animation frame.',
   );
+
+  Object? cloneDefault(Object? v) {
+    if (v is List) return List<Object?>.from(v);
+    if (v is Map) return Map<Object?, Object?>.from(v);
+    return v;
+  }
+
+  QudsNamespace createStore(String prefix, Map<String, Object?> defaults) {
+    final initKey = '${prefix}__quds_init_once__';
+    final liveMembers = <String, Object?>{};
+    for (final entry in defaults.entries) {
+      final fullKey = '$prefix${entry.key}';
+      if (!simState.containsKey(fullKey)) {
+        simState[fullKey] = cloneDefault(entry.value);
+      }
+      liveMembers[entry.key] = simState[fullKey];
+    }
+    for (final entry in simState.entries) {
+      if (entry.key.startsWith(prefix) && entry.key != initKey) {
+        final shortKey = entry.key.substring(prefix.length);
+        liveMembers.putIfAbsent(shortKey, () => entry.value);
+      }
+    }
+
+    late final QudsNamespace storeNs;
+    liveMembers['reset'] = QudsNativeFunction('store.reset', (p, n, c) {
+      for (final entry in defaults.entries) {
+        final fresh = cloneDefault(entry.value);
+        simState['$prefix${entry.key}'] = fresh;
+        storeNs.members[entry.key] = fresh;
+      }
+      if (n['reinit'] == true) {
+        simState.remove(initKey);
+      }
+      return storeNs;
+    });
+    liveMembers['initOnce'] =
+        QudsNativeFunction('store.initOnce', (p, n, c) async {
+      if (simState[initKey] == true) return false;
+      simState[initKey] = true;
+      final fn =
+          (p.isNotEmpty && p[0] is QudsCallable) ? p[0] as QudsCallable : null;
+      if (fn != null) {
+        await c.invokeCallable(fn, const [], const {}, c.span);
+      }
+      return true;
+    });
+    liveMembers['toMap'] = QudsNativeFunction('store.toMap', (p, n, c) {
+      return <String, Object?>{
+        for (final k in defaults.keys) k: simState['$prefix$k'],
+      };
+    });
+
+    storeNs = QudsNamespace(
+      'StateStore',
+      liveMembers,
+      onSetMember: (member, value, span) {
+        simState['$prefix$member'] = value;
+        storeNs.members[member] = value;
+      },
+    );
+    return storeNs;
+  }
 
   // Reactive persistent state store: st = viz.store(score: 0, stage: 1) or viz.store({"score": 0})
   builder.function(
@@ -469,56 +516,520 @@ QudsHostModule buildQudsVizModule({
       for (final entry in named.entries) {
         defaults[entry.key] = entry.value;
       }
-
-      Object? cloneDefault(Object? v) {
-        if (v is List) return List<Object?>.from(v);
-        if (v is Map) return Map<Object?, Object?>.from(v);
-        return v;
-      }
-
-      final liveMembers = <String, Object?>{};
-      for (final entry in defaults.entries) {
-        final fullKey = '$prefix${entry.key}';
-        if (!simState.containsKey(fullKey)) {
-          simState[fullKey] = cloneDefault(entry.value);
-        }
-        liveMembers[entry.key] = simState[fullKey];
-      }
-      for (final entry in simState.entries) {
-        if (entry.key.startsWith(prefix)) {
-          final shortKey = entry.key.substring(prefix.length);
-          liveMembers.putIfAbsent(shortKey, () => entry.value);
-        }
-      }
-
-      late final QudsNamespace storeNs;
-      liveMembers['reset'] = QudsNativeFunction('store.reset', (p, n, c) {
-        for (final entry in defaults.entries) {
-          final fresh = cloneDefault(entry.value);
-          simState['$prefix${entry.key}'] = fresh;
-          storeNs.members[entry.key] = fresh;
-        }
-        return storeNs;
-      });
-      liveMembers['toMap'] = QudsNativeFunction('store.toMap', (p, n, c) {
-        return <String, Object?>{
-          for (final k in defaults.keys) k: simState['$prefix$k'],
-        };
-      });
-
-      storeNs = QudsNamespace(
-        'StateStore',
-        liveMembers,
-        onSetMember: (member, value, span) {
-          simState['$prefix$member'] = value;
-          storeNs.members[member] = value;
-        },
-      );
-      return storeNs;
+      return createStore(prefix, defaults);
     },
     signature: 'store(defaults: Map? / named fields) -> StateStore',
     documentation:
-        'Creates a reactive persistent state store automatically synced across 60fps frames (st.score += 10).',
+        'Creates a reactive persistent state store automatically synced across 60fps frames (st.score += 10, st.initOnce(fn), st.reset()).',
+  );
+
+  // Reusable persistent 2D drag-to-aim & slingshot controller
+  builder.function(
+    'aimControl',
+    (pos, named, ctx) {
+      pointerRequested = true;
+      String id = 'default';
+      Object? rawPtr;
+      if (pos.isNotEmpty && pos[0] is String) {
+        id = pos[0] as String;
+        if (pos.length > 1) rawPtr = pos[1];
+      } else if (pos.isNotEmpty) {
+        rawPtr = pos[0];
+      }
+      rawPtr ??= named['ptr'] ?? named['pointer'];
+      final active = (named['active'] as bool?) ?? true;
+      final origin = named['origin'] != null
+          ? _extractPoint(named['origin'], ctx.span)
+          : (0.0, 0.0);
+      final slingshot = (named['slingshot'] as bool?) ?? true;
+      final minPower = _toDouble(named['minPower'] ?? 2.0, ctx.span);
+      final maxPower = _toDouble(named['maxPower'] ?? 28.0, ctx.span);
+      final powerScale = _toDouble(named['powerScale'] ?? 3.6, ctx.span);
+      final minPull = _toDouble(named['minPull'] ?? 0.35, ctx.span);
+      final defAngle = _toDouble(named['defaultAngle'] ?? 0.65, ctx.span);
+      final defPower = _toDouble(named['defaultPower'] ?? 14.0, ctx.span)
+          .clamp(minPower, maxPower);
+
+      double readPtrNum(String k) {
+        if (rawPtr is QudsNamespace && rawPtr.members[k] is num) {
+          return (rawPtr.members[k] as num).toDouble();
+        }
+        if (rawPtr is Map && rawPtr[k] is num) {
+          return (rawPtr[k] as num).toDouble();
+        }
+        final raw = ctx.interactiveInputs['__quds_pointer'];
+        if (raw is Map && raw[k] is num) return (raw[k] as num).toDouble();
+        return 0.0;
+      }
+
+      bool readPtrDown() {
+        if (rawPtr is QudsNamespace && rawPtr.members['down'] is bool) {
+          return rawPtr.members['down'] as bool;
+        }
+        if (rawPtr is Map && rawPtr['down'] is bool) {
+          return rawPtr['down'] as bool;
+        }
+        final raw = ctx.interactiveInputs['__quds_pointer'];
+        if (raw is Map && raw['down'] is bool) return raw['down'] as bool;
+        return false;
+      }
+
+      final key = '__quds_viz_aim_$id';
+      final data = (simState[key] as Map<String, Object?>?) ??
+          <String, Object?>{
+            'angle': defAngle,
+            'power': defPower,
+            'wasDown': false,
+            'startX': origin.$1,
+            'startY': origin.$2,
+            'lastX': origin.$1,
+            'lastY': origin.$2,
+            'pullDist': 0.0,
+          };
+      simState[key] = data;
+
+      var angle = (data['angle'] as num).toDouble();
+      var power = (data['power'] as num).toDouble();
+      var wasDown = data['wasDown'] as bool;
+      var startX = (data['startX'] as num).toDouble();
+      var startY = (data['startY'] as num).toDouble();
+      var lastX = (data['lastX'] as num).toDouble();
+      var lastY = (data['lastY'] as num).toDouble();
+      var pullDist = (data['pullDist'] as num).toDouble();
+      var fired = false;
+
+      if (active) {
+        final down = readPtrDown();
+        final px = readPtrNum('x');
+        final py = readPtrNum('y');
+        if (down) {
+          if (!wasDown) {
+            startX = named['origin'] != null ? origin.$1 : px;
+            startY = named['origin'] != null ? origin.$2 : py;
+          }
+          final dx = slingshot ? (startX - px) : (px - startX);
+          final dy = slingshot ? (startY - py) : (py - startY);
+          pullDist = math.sqrt(dx * dx + dy * dy);
+          if (pullDist > 0.08) {
+            angle = math.atan2(dy, dx);
+            power = (pullDist * powerScale).clamp(minPower, maxPower);
+          }
+          wasDown = true;
+          lastX = px;
+          lastY = py;
+        } else if (wasDown) {
+          wasDown = false;
+          if (pullDist >= minPull) {
+            fired = true;
+          }
+          pullDist = 0.0;
+        }
+      } else {
+        wasDown = false;
+        pullDist = 0.0;
+      }
+
+      data['angle'] = angle;
+      data['power'] = power;
+      data['wasDown'] = wasDown;
+      data['startX'] = startX;
+      data['startY'] = startY;
+      data['lastX'] = lastX;
+      data['lastY'] = lastY;
+      data['pullDist'] = pullDist;
+
+      final dirX = math.cos(angle);
+      final dirY = math.sin(angle);
+      late final QudsNamespace aimNs;
+      void syncFields() {
+        final a = (data['angle'] as num).toDouble();
+        final pw = (data['power'] as num).toDouble();
+        aimNs.members['angle'] = a;
+        aimNs.members['power'] = pw;
+        aimNs.members['dirX'] = math.cos(a);
+        aimNs.members['dirY'] = math.sin(a);
+        aimNs.members['vx'] = math.cos(a) * pw;
+        aimNs.members['vy'] = math.sin(a) * pw;
+      }
+
+      aimNs = QudsNamespace(
+        'AimControl2D($id)',
+        <String, Object?>{
+          'angle': angle,
+          'power': power,
+          'dirX': dirX,
+          'dirY': dirY,
+          'vx': dirX * power,
+          'vy': dirY * power,
+          'pullDist': pullDist,
+          'pulling': wasDown,
+          'fired': fired,
+          'vector': QudsNativeFunction('aim.vector', (p, n, c) {
+            final spd = _toDouble(
+              n['speed'] ?? (p.isNotEmpty ? p[0] : data['power']),
+              c.span,
+            );
+            final a = (data['angle'] as num).toDouble();
+            return <double>[math.cos(a) * spd, math.sin(a) * spd];
+          }),
+          'reset': QudsNativeFunction('aim.reset', (p, n, c) {
+            data['angle'] = defAngle;
+            data['power'] = defPower;
+            data['wasDown'] = false;
+            data['pullDist'] = 0.0;
+            syncFields();
+            return aimNs;
+          }),
+        },
+        onSetMember: (m, v, span) {
+          if (m == 'angle') {
+            data['angle'] = _toDouble(v, span);
+            syncFields();
+          } else if (m == 'power') {
+            data['power'] = _toDouble(v, span).clamp(minPower, maxPower);
+            syncFields();
+          }
+        },
+      );
+      return aimNs;
+    },
+    signature:
+        'aimControl(id: String?, ptr: PointerState?, origin: List?, slingshot: bool = true, minPower: double = 2.0, maxPower: double = 28.0, powerScale: double = 3.6) -> AimControl2D',
+    documentation:
+        'Persistent 2D slingshot/drag-to-aim controller returning {angle, power, dirX, dirY, vx, vy, pulling, fired, vector(speed), reset()}.',
+  );
+
+  // Reusable smoothed 2D touch movement controller
+  builder.function(
+    'moveControl',
+    (pos, named, ctx) {
+      pointerRequested = true;
+      String id = 'default';
+      Object? rawPtr;
+      if (pos.isNotEmpty && pos[0] is String) {
+        id = pos[0] as String;
+        if (pos.length > 1) rawPtr = pos[1];
+      } else if (pos.isNotEmpty) {
+        rawPtr = pos[0];
+      }
+      rawPtr ??= named['ptr'] ?? named['pointer'];
+      final active = (named['active'] as bool?) ?? true;
+      final minX = _toDouble(
+        named['minX'] ??
+            (named['clampX'] != null
+                ? -_toDouble(named['clampX'], ctx.span).abs()
+                : -100.0),
+        ctx.span,
+      );
+      final maxX = _toDouble(
+        named['maxX'] ??
+            (named['clampX'] != null
+                ? _toDouble(named['clampX'], ctx.span).abs()
+                : 100.0),
+        ctx.span,
+      );
+      final minY = _toDouble(
+        named['minY'] ??
+            (named['clampY'] != null
+                ? -_toDouble(named['clampY'], ctx.span).abs()
+                : -100.0),
+        ctx.span,
+      );
+      final maxY = _toDouble(
+        named['maxY'] ??
+            (named['clampY'] != null
+                ? _toDouble(named['clampY'], ctx.span).abs()
+                : 100.0),
+        ctx.span,
+      );
+      final smooth = _toDouble(named['smooth'] ?? 12.0, ctx.span);
+      final initX = _toDouble(named['x'] ?? 0.0, ctx.span).clamp(minX, maxX);
+      final initY = _toDouble(named['y'] ?? 0.0, ctx.span).clamp(minY, maxY);
+      final dt = _toDouble(
+        named['dt'] ?? activeAnimation?.dt ?? 0.0167,
+        ctx.span,
+      );
+
+      double readPtrNum(String k) {
+        if (rawPtr is QudsNamespace && rawPtr.members[k] is num) {
+          return (rawPtr.members[k] as num).toDouble();
+        }
+        if (rawPtr is Map && rawPtr[k] is num) {
+          return (rawPtr[k] as num).toDouble();
+        }
+        final raw = ctx.interactiveInputs['__quds_pointer'];
+        if (raw is Map && raw[k] is num) return (raw[k] as num).toDouble();
+        return 0.0;
+      }
+
+      bool readPtrBool(String k) {
+        if (rawPtr is QudsNamespace && rawPtr.members[k] is bool) {
+          return rawPtr.members[k] as bool;
+        }
+        if (rawPtr is Map && rawPtr[k] is bool) {
+          return rawPtr[k] as bool;
+        }
+        final raw = ctx.interactiveInputs['__quds_pointer'];
+        if (raw is Map && raw[k] is bool) return raw[k] as bool;
+        return false;
+      }
+
+      final key = '__quds_viz_move_$id';
+      final data = (simState[key] as Map<String, Object?>?) ??
+          <String, Object?>{'x': initX, 'y': initY};
+      simState[key] = data;
+
+      var x = (data['x'] as num).toDouble();
+      var y = (data['y'] as num).toDouble();
+      final px = readPtrNum('x');
+      final py = readPtrNum('y');
+      final ptrActive = readPtrBool('active');
+      final ptrDown = readPtrBool('down');
+
+      if (active && (ptrDown || ptrActive)) {
+        final targetX = px.clamp(minX, maxX);
+        final targetY = py.clamp(minY, maxY);
+        final alpha = (dt * smooth).clamp(0.05, 1.0);
+        x += (targetX - x) * alpha;
+        y += (targetY - y) * alpha;
+      }
+      x = x.clamp(minX, maxX);
+      y = y.clamp(minY, maxY);
+      data['x'] = x;
+      data['y'] = y;
+
+      late final QudsNamespace mvNs;
+      mvNs = QudsNamespace('MoveControl2D($id)', <String, Object?>{
+        'x': x,
+        'y': y,
+        'rawX': px,
+        'rawY': py,
+        'down': ptrDown,
+        'active': ptrActive,
+        'reset': QudsNativeFunction('move.reset', (p, n, c) {
+          data['x'] = initX;
+          data['y'] = initY;
+          mvNs.members['x'] = initX;
+          mvNs.members['y'] = initY;
+          return mvNs;
+        }),
+      });
+      return mvNs;
+    },
+    signature:
+        'moveControl(id: String?, ptr: PointerState?, minX: double?, maxX: double?, minY: double?, maxY: double?, smooth: double = 12.0) -> MoveControl2D',
+    documentation:
+        'Persistent smoothed 2D touch movement controller returning {x, y, rawX, rawY, down, active, reset()}.',
+  );
+
+  // =========================================================================
+  // Native Runtime Decorators: @viz.on, @viz.once, @viz.loop, @viz.state
+  // =========================================================================
+
+  builder.decorator(
+    'on',
+    (pos, named, ctx) {
+      final id =
+          pos.isNotEmpty ? '${pos[0]}' : (named['id'] as String?) ?? 'action';
+      final label = (named['caption'] as String?) ??
+          (named['label'] as String?) ??
+          (pos.length > 1 ? '${pos[1]}' : id);
+      return QudsNativeFunction(
+        'viz.on($id)',
+        (innerPos, _, innerCtx) async {
+          if (innerPos.isEmpty || innerPos[0] is! QudsCallable) {
+            throw QudsRuntimeException(
+              '@viz.on("$id") must decorate a function.',
+              innerCtx.span,
+            );
+          }
+          final fn = innerPos[0] as QudsCallable;
+          final raw = innerCtx.interactiveInputs[id];
+          final clicks = raw is num ? raw.toInt() : 0;
+          interactiveRegistry[id] = QudsInteractiveInput(
+            id: id,
+            kind: 'button',
+            label: label,
+            value: clicks,
+          );
+          final prevKey = '__quds_btn_prev_$id';
+          final prev = (simState[prevKey] as num?)?.toInt() ?? 0;
+          if (clicks > prev) {
+            simState[prevKey] = clicks;
+            await innerCtx.invokeCallable(
+                fn, const [], const {}, innerCtx.span);
+          } else if (clicks < prev) {
+            simState[prevKey] = clicks;
+          }
+          return fn;
+        },
+        isDecorator: true,
+      );
+    },
+    signature: '@viz.on(id: String, caption: String?)',
+    documentation:
+        'Registers an interactive action button and automatically invokes the decorated function on tap frames.',
+    isSync: true,
+  );
+
+  builder.decorator(
+    'once',
+    (pos, named, ctx) {
+      Future<Object?> applyOnce(
+          QudsCallable fn, String? explicitKey, QudsCallContext c) async {
+        final key = '__quds_once_${explicitKey ?? fn.name}';
+        if (simState[key] != true) {
+          simState[key] = true;
+          await c.invokeCallable(fn, const [], const {}, c.span);
+        }
+        return fn;
+      }
+
+      if (pos.length == 1 && pos[0] is QudsCallable && named.isEmpty) {
+        return applyOnce(pos[0] as QudsCallable, null, ctx);
+      }
+      final keyName =
+          (named['key'] as String?) ?? (pos.isNotEmpty ? '${pos[0]}' : null);
+      return QudsNativeFunction(
+        'viz.once',
+        (innerPos, _, innerCtx) async {
+          if (innerPos.isEmpty || innerPos[0] is! QudsCallable) {
+            throw QudsRuntimeException(
+              '@viz.once must decorate a function.',
+              innerCtx.span,
+            );
+          }
+          return applyOnce(innerPos[0] as QudsCallable, keyName, innerCtx);
+        },
+        isDecorator: true,
+      );
+    },
+    signature: '@viz.once([key: String])',
+    documentation:
+        'Automatically executes the decorated setup function once on the first frame.',
+  );
+
+  builder.decorator(
+    'loop',
+    (pos, named, ctx) {
+      Future<Object?> applyLoop(
+          QudsCallable fn, int fps, QudsCallContext c) async {
+        final t =
+            (c.interactiveInputs['__quds_anim_t'] as num?)?.toDouble() ?? 0.0;
+        final dt =
+            (c.interactiveInputs['__quds_anim_dt'] as num?)?.toDouble() ??
+                (1.0 / fps);
+        final frame =
+            (c.interactiveInputs['__quds_anim_frame'] as num?)?.toInt() ?? 0;
+        final playing =
+            (c.interactiveInputs['__quds_anim_playing'] as bool?) ?? true;
+        activeAnimation = QudsAnimationSpec(
+          fps: fps,
+          playing: playing,
+          time: t,
+          dt: dt,
+          frame: frame,
+        );
+        final argCount = fn is QudsUserFunction ? fn.parameters.length : 1;
+        if (argCount == 0) {
+          await c.invokeCallable(fn, const [], const {}, c.span);
+        } else if (argCount == 1) {
+          final pName =
+              fn is QudsUserFunction ? fn.parameters.first.name : 'dt';
+          if (pName == 'clk' || pName == 'clock') {
+            final clkNs = QudsNamespace('AnimationClock', {
+              't': t,
+              'time': t,
+              'dt': dt,
+              'frame': frame,
+              'fps': fps,
+              'playing': playing,
+            });
+            await c.invokeCallable(fn, [clkNs], const {}, c.span);
+          } else {
+            await c.invokeCallable(fn, [dt], const {}, c.span);
+          }
+        } else {
+          await c.invokeCallable(fn, [dt, t], const {}, c.span);
+        }
+        return fn;
+      }
+
+      if (pos.length == 1 && pos[0] is QudsCallable && named.isEmpty) {
+        return applyLoop(pos[0] as QudsCallable, 60, ctx);
+      }
+      final fps = ((named['fps'] ?? (pos.isNotEmpty ? pos[0] : 60)) as num)
+          .toInt()
+          .clamp(1, 120);
+      return QudsNativeFunction(
+        'viz.loop($fps)',
+        (innerPos, _, innerCtx) async {
+          if (innerPos.isEmpty || innerPos[0] is! QudsCallable) {
+            throw QudsRuntimeException(
+              '@viz.loop must decorate a function.',
+              innerCtx.span,
+            );
+          }
+          return applyLoop(innerPos[0] as QudsCallable, fps, innerCtx);
+        },
+        isDecorator: true,
+      );
+    },
+    signature: '@viz.loop(fps: int = 60)',
+    documentation:
+        'Enables the real-time animation clock and runs the decorated update function every frame.',
+  );
+
+  // Dual-mode persistent state: legacy viz.state("key", initial) OR @viz.state decorator!
+  builder.decorator(
+    'state',
+    (pos, named, ctx) {
+      Future<Object?> applyState(
+          QudsCallable fn, String? explicitPrefix, QudsCallContext c) async {
+        final prefix = '${explicitPrefix ?? fn.name}::';
+        final raw = await c.invokeCallable(fn, const [], const {}, c.span);
+        final defaults = <String, Object?>{};
+        if (raw is Map) {
+          for (final e in raw.entries) {
+            defaults['${e.key}'] = e.value;
+          }
+        }
+        return createStore(prefix, defaults);
+      }
+
+      if (pos.isNotEmpty &&
+          pos[0] is String &&
+          (pos.length >= 2 || named.containsKey('initial'))) {
+        final key = '${pos[0]}';
+        final initial = pos.length > 1 ? pos[1] : named['initial'];
+        if (!simState.containsKey(key)) {
+          simState[key] = initial;
+        }
+        return simState[key];
+      }
+      if (pos.length == 1 && pos[0] is QudsCallable && named.isEmpty) {
+        return applyState(pos[0] as QudsCallable, null, ctx);
+      }
+      final pfx =
+          (named['name'] as String?) ?? (pos.isNotEmpty ? '${pos[0]}' : null);
+      return QudsNativeFunction(
+        'viz.state',
+        (innerPos, _, innerCtx) async {
+          if (innerPos.isEmpty || innerPos[0] is! QudsCallable) {
+            throw QudsRuntimeException(
+              '@viz.state must decorate a blueprint function returning a map of default fields.',
+              innerCtx.span,
+            );
+          }
+          return applyState(innerPos[0] as QudsCallable, pfx, innerCtx);
+        },
+        isDecorator: true,
+      );
+    },
+    signature:
+        'state(key: String, initial: Object?) | @viz.state([name: String])',
+    documentation:
+        'Reads persistent simulation state across animation frames, or decorates a state-blueprint function into a live StateStore.',
   );
 
   builder.function(
@@ -621,10 +1132,86 @@ QudsHostModule buildQudsVizModule({
     (pos, named, ctx) {
       final title =
           (named['title'] as String?) ?? (pos.isNotEmpty ? '${pos[0]}' : null);
-      final showGrid = (named['grid'] as bool?) ?? true;
-      final showAxes = (named['axes'] as bool?) ?? true;
+      var showGrid = (named['grid'] as bool?) ?? true;
+      var showAxes = (named['axes'] as bool?) ?? true;
       final interactive = (named['interactive'] as bool?) ?? true;
       final explicitTouch = named['touch'] as bool?;
+      String? backgroundColor =
+          (named['bg'] as String?) ?? (named['background'] as String?);
+      var backgroundGradient = <String>[
+        if (named['bgGradient'] is Iterable)
+          for (final c in (named['bgGradient'] as Iterable)) '$c',
+      ];
+
+      void applyPreset(String presetName) {
+        switch (presetName.trim().toLowerCase()) {
+          case 'daylight':
+          case 'meadow':
+            backgroundGradient = const ['#0EA5E9', '#38BDF8', '#BAE6FD'];
+            backgroundColor = '#0EA5E9';
+            if (!named.containsKey('grid')) showGrid = false;
+            if (!named.containsKey('axes')) showAxes = false;
+          case 'canyon':
+          case 'sunset':
+            backgroundGradient = const ['#1E1B4B', '#9D174D', '#F59E0B'];
+            backgroundColor = '#1E1B4B';
+            if (!named.containsKey('grid')) showGrid = false;
+            if (!named.containsKey('axes')) showAxes = false;
+          case 'space':
+          case 'cyber':
+          case 'neon':
+            backgroundGradient = const ['#020617', '#0F172A', '#1E1B4B'];
+            backgroundColor = '#020617';
+            if (!named.containsKey('grid')) showGrid = false;
+            if (!named.containsKey('axes')) showAxes = false;
+          case 'arcade':
+          case 'dark':
+            backgroundGradient = const ['#0B1120', '#0F172A', '#1E293B'];
+            backgroundColor = '#0B1120';
+            if (!named.containsKey('grid')) showGrid = false;
+            if (!named.containsKey('axes')) showAxes = false;
+          case 'court':
+            backgroundGradient = const ['#0F172A', '#1E293B', '#334155'];
+            backgroundColor = '#0F172A';
+            if (!named.containsKey('grid')) showGrid = false;
+            if (!named.containsKey('axes')) showAxes = false;
+          case 'table':
+          case 'felt':
+            backgroundGradient = const ['#064E3B', '#065F46', '#047857'];
+            backgroundColor = '#064E3B';
+            if (!named.containsKey('grid')) showGrid = false;
+            if (!named.containsKey('axes')) showAxes = false;
+          case 'ocean':
+            backgroundGradient = const ['#082F49', '#0C4A6E', '#0369A1'];
+            backgroundColor = '#082F49';
+            if (!named.containsKey('grid')) showGrid = false;
+            if (!named.containsKey('axes')) showAxes = false;
+        }
+      }
+
+      if (named['preset'] is String) {
+        applyPreset(named['preset'] as String);
+      }
+
+      if (named['fps'] is num && activeAnimation == null) {
+        final fps = (named['fps'] as num).toInt().clamp(1, 120);
+        final t =
+            (ctx.interactiveInputs['__quds_anim_t'] as num?)?.toDouble() ?? 0.0;
+        final dt =
+            (ctx.interactiveInputs['__quds_anim_dt'] as num?)?.toDouble() ??
+                (1.0 / fps);
+        final frame =
+            (ctx.interactiveInputs['__quds_anim_frame'] as num?)?.toInt() ?? 0;
+        final playing =
+            (ctx.interactiveInputs['__quds_anim_playing'] as bool?) ?? true;
+        activeAnimation = QudsAnimationSpec(
+          fps: fps,
+          playing: playing,
+          time: t,
+          dt: dt,
+          frame: frame,
+        );
+      }
 
       QudsGeoBounds? fixedBounds;
       if (named['bounds'] is Iterable) {
@@ -653,6 +1240,9 @@ QudsHostModule buildQudsVizModule({
 
       final primitives = <QudsGeoPrimitive>[];
       final readings = <QudsTelemetryReading>[];
+      final hudLabels = <QudsHudLabel3D>[];
+      final hudBars = <QudsHudBar3D>[];
+      final textures = <String, String>{};
 
       void addPrim(QudsGeoPrimitive prim, SourceSpan span) {
         if (maxPrimitives != null && primitives.length >= maxPrimitives) {
@@ -751,6 +1341,12 @@ QudsHostModule buildQudsVizModule({
           final fillGradient = rawGrad is Iterable
               ? [for (final col in rawGrad) '$col']
               : const <String>[];
+          final tex = resolveQudsTextureAsset(
+            (n['texture'] as String?) ?? (n['image'] as String?),
+            getWorkspace?.call(),
+            textures,
+            textureCache,
+          );
           addPrim(
             QudsGeoCircle(
               id: id,
@@ -766,6 +1362,7 @@ QudsHostModule buildQudsVizModule({
               shadow:
                   (n['dropShadow'] as bool?) ?? (n['shadow'] as bool?) ?? false,
               dashed: (n['dashed'] as bool?) ?? false,
+              texture: tex,
             ),
             c.span,
           );
@@ -790,6 +1387,12 @@ QudsHostModule buildQudsVizModule({
           final fillGradient = rawGrad is Iterable
               ? [for (final col in rawGrad) '$col']
               : const <String>[];
+          final tex = resolveQudsTextureAsset(
+            (n['texture'] as String?) ?? (n['image'] as String?),
+            getWorkspace?.call(),
+            textures,
+            textureCache,
+          );
           addPrim(
             QudsGeoRect(
               id: id,
@@ -806,6 +1409,61 @@ QudsHostModule buildQudsVizModule({
               glow: (n['glow'] as bool?) ?? false,
               shadow:
                   (n['dropShadow'] as bool?) ?? (n['shadow'] as bool?) ?? false,
+              texture: tex,
+            ),
+            c.span,
+          );
+          return sceneObj;
+        }),
+        'sprite': QudsNativeFunction('scene.sprite', (p, n, c) {
+          final id = '${p[0]}';
+          double x, y, w, h;
+          if (p.length >= 5 && p[1] is num) {
+            x = _toDouble(p[1], c.span);
+            y = _toDouble(p[2], c.span);
+            w = _toDouble(p[3], c.span);
+            h = _toDouble(p[4], c.span);
+          } else {
+            final pt = _extractPoint(n['pos'] ?? p[1], c.span);
+            x = pt.$1;
+            y = pt.$2;
+            if (n['size'] is List && (n['size'] as List).length >= 2) {
+              final s = n['size'] as List;
+              w = _toDouble(s[0], c.span);
+              h = _toDouble(s[1], c.span);
+            } else {
+              w = _toDouble(
+                  n['w'] ?? n['width'] ?? (p.length > 2 ? p[2] : 1.0), c.span);
+              h = _toDouble(
+                  n['h'] ?? n['height'] ?? (p.length > 3 ? p[3] : w), c.span);
+            }
+          }
+          final rawImg = (n['image'] as String?) ??
+              (n['texture'] as String?) ??
+              (n['src'] as String?) ??
+              (p.length > 4 && p[4] is String ? p[4] as String : '');
+          final resolved = resolveQudsTextureAsset(
+                rawImg,
+                getWorkspace?.call(),
+                textures,
+                textureCache,
+              ) ??
+              rawImg;
+          addPrim(
+            QudsGeoSprite(
+              id: id,
+              x: x,
+              y: y,
+              width: w,
+              height: h,
+              image: resolved,
+              rotation: _toDouble(n['rot'] ?? n['rotation'] ?? 0.0, c.span),
+              opacity: _toDouble(n['opacity'] ?? 1.0, c.span).clamp(0.0, 1.0),
+              flipX: (n['flipX'] as bool?) ?? false,
+              flipY: (n['flipY'] as bool?) ?? false,
+              radius: (n['radius'] as num?)?.toDouble() ?? 0.0,
+              tint: n['tint'] as String?,
+              label: n['label'] as String?,
             ),
             c.span,
           );
@@ -1127,10 +1785,20 @@ QudsHostModule buildQudsVizModule({
             final strokeWidth =
                 (tagStyle?['strokeWidth'] as num?)?.toDouble() ?? 1.5;
             final glow = (tagStyle?['glow'] as bool?) ??
+                b.glow ??
                 (glowTags.contains(b.tag) || glowTags.contains(b.id));
             final shadow = (tagStyle?['shadow'] as bool?) ??
                 (!b.isStatic && defaultShadow);
             final gloss = (tagStyle?['gloss'] as bool?) ?? defaultGloss;
+            final rawTex = (tagStyle?['texture'] as String?) ??
+                (tagStyle?['image'] as String?) ??
+                b.texture;
+            final resolvedTex = resolveQudsTextureAsset(
+              rawTex,
+              getWorkspace?.call(),
+              textures,
+              textureCache,
+            );
 
             if (b.shape == 'sphere') {
               final r = (tagStyle?['radius'] as num?)?.toDouble() ?? b.radius;
@@ -1157,10 +1825,11 @@ QudsHostModule buildQudsVizModule({
                   fill: fill,
                   strokeWidth: strokeWidth,
                   glow: glow,
+                  texture: resolvedTex,
                 ),
                 c.span,
               );
-              if (gloss) {
+              if (gloss && resolvedTex == null) {
                 addPrim(
                   QudsGeoCircle(
                     id: 'phys_hi_${b.id}',
@@ -1189,10 +1858,184 @@ QudsHostModule buildQudsVizModule({
                   strokeWidth: strokeWidth,
                   glow: glow,
                   shadow: shadow,
+                  texture: resolvedTex,
                 ),
                 c.span,
               );
             }
+          }
+          return sceneObj;
+        }),
+        'attach': QudsNativeFunction('scene.attach', (p, n, c) async {
+          if (p.isEmpty) {
+            throw QudsRuntimeException(
+              'scene.attach(world, ...) expects a quds:physics world object.',
+              c.span,
+            );
+          }
+          final first = p[0];
+          if (n['step'] == true || n['dt'] != null) {
+            final dt = _toDouble(
+              n['dt'] ?? activeAnimation?.dt ?? 0.0167,
+              c.span,
+            );
+            if (first is QudsNamespace &&
+                first.members['step'] is QudsCallable) {
+              await c.invokeCallable(
+                first.members['step'] as QudsCallable,
+                [dt],
+                const {},
+                c.span,
+              );
+            }
+          }
+          final syncFn = sceneObj.members['syncPhysics'] as QudsCallable;
+          await c.invokeCallable(syncFn, p, n, c.span);
+          return sceneObj;
+        }),
+        'preset': QudsNativeFunction('scene.preset', (p, n, c) {
+          final name =
+              (n['name'] as String?) ?? (p.isNotEmpty ? '${p[0]}' : 'arcade');
+          applyPreset(name);
+          return sceneObj;
+        }),
+        'hud': QudsNativeFunction('scene.hud', (p, n, c) {
+          final text = '${n['text'] ?? (p.isNotEmpty ? p[0] : '')}';
+          hudLabels.add(QudsHudLabel3D(
+            text: text,
+            x: _toDouble(n['x'] ?? 0.5, c.span),
+            y: _toDouble(n['y'] ?? 0.06, c.span),
+            color: (n['color'] as String?) ?? '#F8FAFC',
+            fontSize: _toDouble(n['size'] ?? n['fontSize'] ?? 13.5, c.span),
+            bold: (n['bold'] as bool?) ?? true,
+            align: (n['align'] as String?) ?? 'center',
+            bg: n['bg'] as String?,
+          ));
+          return sceneObj;
+        }),
+        'hudBar': QudsNativeFunction('scene.hudBar', (p, n, c) {
+          final label =
+              '${n['caption'] ?? n['label'] ?? (p.isNotEmpty ? p[0] : '')}';
+          final val =
+              _toDouble(n['value'] ?? (p.length > 1 ? p[1] : 0.0), c.span);
+          final maxVal =
+              _toDouble(n['max'] ?? (p.length > 2 ? p[2] : 100.0), c.span);
+          hudBars.add(QudsHudBar3D(
+            label: label,
+            value: val,
+            maxValue: maxVal <= 0 ? 100.0 : maxVal,
+            x: _toDouble(n['x'] ?? 0.04, c.span),
+            y: _toDouble(n['y'] ?? 0.04, c.span),
+            width: _toDouble(n['width'] ?? 0.34, c.span),
+            color: (n['color'] as String?) ?? '#10B981',
+          ));
+          return sceneObj;
+        }),
+        'overlay': QudsNativeFunction('scene.overlay', (p, n, c) {
+          final hdr = (n['title'] as String?) ??
+              (p.isNotEmpty && p[0] is String ? p[0] as String : null);
+          if (hdr != null && hdr.isNotEmpty) {
+            hudLabels.add(QudsHudLabel3D(
+              text: hdr,
+              x: _toDouble(n['titleX'] ?? 0.5, c.span),
+              y: _toDouble(n['titleY'] ?? 0.045, c.span),
+              color: (n['titleColor'] as String?) ?? '#F8FAFC',
+              fontSize: _toDouble(n['titleSize'] ?? 13.0, c.span),
+              bold: true,
+              align: (n['titleAlign'] as String?) ?? 'center',
+              bg: (n['titleBg'] as String?) ?? '#0F172ACC',
+            ));
+          }
+          final sub = (n['subtitle'] as String?) ?? (n['msg'] as String?);
+          if (sub != null && sub.isNotEmpty) {
+            hudLabels.add(QudsHudLabel3D(
+              text: sub,
+              x: 0.5,
+              y: 0.11,
+              color: (n['subtitleColor'] as String?) ?? '#A7F3D0',
+              fontSize: 11.2,
+              bold: true,
+              align: 'center',
+              bg: (n['subtitleBg'] as String?) ?? '#020617AA',
+            ));
+          }
+          void addBarFromSpec(Object? spec, int idx, double startY) {
+            if (spec is List && spec.length >= 2) {
+              final lbl = '${spec[0]}';
+              final val = _toDouble(spec[1], c.span);
+              final maxV =
+                  spec.length >= 3 ? _toDouble(spec[2], c.span) : 100.0;
+              final col = spec.length >= 4 ? '${spec[3]}' : '#10B981';
+              hudBars.add(QudsHudBar3D(
+                label: lbl,
+                value: val,
+                maxValue: maxV <= 0 ? 100.0 : maxV,
+                x: 0.04,
+                y: startY + idx * 0.055,
+                width: 0.34,
+                color: col,
+              ));
+            }
+          }
+
+          final barStartY = sub != null && sub.isNotEmpty
+              ? 0.18
+              : (hdr != null && hdr.isNotEmpty ? 0.11 : 0.04);
+          var barIdx = 0;
+          if (n['bar'] != null) {
+            addBarFromSpec(n['bar'], barIdx++, barStartY);
+          }
+          if (n['bars'] is List) {
+            for (final bSpec in (n['bars'] as List)) {
+              addBarFromSpec(bSpec, barIdx++, barStartY);
+            }
+          }
+          final rawStats = n['stats'] ?? n['readouts'];
+          if (rawStats is List) {
+            for (final item in rawStats) {
+              if (item is List && item.length >= 2) {
+                readings.add(QudsTelemetryReading(
+                  label: '${item[0]}',
+                  value: '${item[1]}',
+                  color: item.length >= 3 ? '${item[2]}' : null,
+                  unit: item.length >= 4 ? '${item[3]}' : null,
+                ));
+              }
+            }
+          } else if (rawStats is Map) {
+            for (final e in rawStats.entries) {
+              readings.add(QudsTelemetryReading(
+                label: '${e.key}',
+                value: '${e.value}',
+                color: '#38BDF8',
+              ));
+            }
+          }
+          final hint = n['hint'] as String?;
+          if (hint != null && hint.isNotEmpty) {
+            hudLabels.add(QudsHudLabel3D(
+              text: hint,
+              x: 0.5,
+              y: 0.94,
+              color: (n['hintColor'] as String?) ?? '#CBD5E1',
+              fontSize: 11.2,
+              bold: true,
+              align: 'center',
+              bg: (n['hintBg'] as String?) ?? '#0F172ABB',
+            ));
+          }
+          final banner = n['banner'] as String?;
+          if (banner != null && banner.isNotEmpty) {
+            hudLabels.add(QudsHudLabel3D(
+              text: banner,
+              x: 0.5,
+              y: 0.48,
+              color: (n['bannerColor'] as String?) ?? '#FEF08A',
+              fontSize: 16.0,
+              bold: true,
+              align: 'center',
+              bg: (n['bannerBg'] as String?) ?? '#065F46',
+            ));
           }
           return sceneObj;
         }),
@@ -1203,6 +2046,11 @@ QudsHostModule buildQudsVizModule({
             bounds: fixedBounds ?? _computeBounds(primitives),
             interactiveInputs: List.unmodifiable(interactiveRegistry.values),
             readings: List.unmodifiable(readings),
+            hudLabels: List.unmodifiable(hudLabels),
+            hudBars: List.unmodifiable(hudBars),
+            textures: Map<String, String>.unmodifiable(textures),
+            backgroundColor: backgroundColor,
+            backgroundGradient: List<String>.unmodifiable(backgroundGradient),
             animation: activeAnimation,
             title: title,
             showGrid: showGrid,
@@ -1217,9 +2065,9 @@ QudsHostModule buildQudsVizModule({
       return sceneObj;
     },
     signature:
-        'scene(title: String?, grid: bool = true, axes: bool = true, interactive: bool = true, bounds: List<double>?)',
+        'scene(title: String?, preset: String?, grid: bool = true, axes: bool = true, interactive: bool = true, bounds: List<double>?, fps: int?)',
     documentation:
-        'Creates an interactive 2D geometry & animation scene builder with optional fixed world bounds and live telemetry readouts.',
+        'Creates an interactive 2D geometry, sprite, & animation scene builder with presets, HUD overlays, physics attachment, and real image textures.',
   );
 
   // Quick 2D plot: viz.plot(xs, ys, title: ..., kind: "line")
@@ -2587,6 +3435,9 @@ QudsGeoBounds _computeBounds(List<QudsGeoPrimitive> primitives) {
         include(p.cx - p.radius, p.cy - p.radius);
         include(p.cx + p.radius, p.cy + p.radius);
       case QudsGeoRect():
+        include(p.x - p.width / 2, p.y - p.height / 2);
+        include(p.x + p.width / 2, p.y + p.height / 2);
+      case QudsGeoSprite():
         include(p.x - p.width / 2, p.y - p.height / 2);
         include(p.x + p.width / 2, p.y + p.height / 2);
       case QudsGeoArc():

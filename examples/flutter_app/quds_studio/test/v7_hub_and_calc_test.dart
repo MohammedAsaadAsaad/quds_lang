@@ -336,21 +336,21 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
     });
 
     test(
-        'Games Hub has 70 distinct games balanced across all 7 genres (including 13 True 3D)',
+        'Games Hub has 72 distinct games balanced across all 7 genres (including 14 True 3D)',
         () {
       final games = studioGameTemplates;
-      expect(games.length, 70);
+      expect(games.length, 72);
       final ids = games.map((g) => g.id).toSet();
-      expect(ids.length, 70, reason: 'All 70 game IDs must be unique');
+      expect(ids.length, 72, reason: 'All 72 game IDs must be unique');
       final byGenre = <GameGenre, int>{
         for (final g in GameGenre.values)
           g: games.where((t) => resolveGameGenre(t) == g).length,
       };
-      expect(byGenre[GameGenre.games3d], 13);
+      expect(byGenre[GameGenre.games3d], 14);
       expect(byGenre[GameGenre.actionSpace], 10);
       expect(byGenre[GameGenre.puzzlesLogic], 10);
       expect(byGenre[GameGenre.boardStrategy], 9);
-      expect(byGenre[GameGenre.racingPlatformer], 9);
+      expect(byGenre[GameGenre.racingPlatformer], 10);
       expect(byGenre[GameGenre.defensePhysics], 10);
       expect(byGenre[GameGenre.arcadeMind], 9);
     });
@@ -374,7 +374,7 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
       expect(tester.takeException(), isNull);
       expect(find.byKey(const Key('games_hub_search')), findsOneWidget);
       expect(find.byKey(const Key('games_genre_all')), findsOneWidget);
-      expect(find.textContaining('70'), findsWidgets);
+      expect(find.textContaining('72'), findsWidgets);
     });
 
     testWidgets(

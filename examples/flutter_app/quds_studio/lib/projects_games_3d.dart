@@ -98,6 +98,7 @@ QudsWorkspace _buildCyberRacer3D() {
   ws.writeFile('main.quds', r'''
 # 🏎️ سباق النيون ثلاثي الأبعاد 3D
 use quds:engine3d as e3d
+use quds:game as game
 use quds:physics as phys
 use quds:audio as audio
 use dart:math as math
@@ -188,7 +189,7 @@ for k in 0..7:
     s.box("dashR_{k}", pos: [1.6, 0.04, pz], size: [0.16, 0.04, 3.2], color: "#38BDF8", emissive: 0.8, castShadow: false, material: "neon")
 
 s.sphere("synthSun", pos: [0, 15.0, 88.0], radius: 11.0, color: "#F43F5E", emissive: 0.95, glow: true, castShadow: false, segments: 12)
-s.car("hero", pos: [steer.x, 0.05, 0.0], rot: [0.0, ptr.x * 0.14, -(ptr.x * 0.22)], scale: 1.05, color: if st.boost > 0.0: "#FDE047" else: "#38BDF8", accent: "#EC4899", emissive: 0.22, glow: st.boost > 0.0)
+game.car(s, "hero", pos: [steer.x, 0.05, 0.0], rot: [0.0, ptr.x * 0.14, -(ptr.x * 0.22)], scale: 1.05, color: if st.boost > 0.0: "#FDE047" else: "#38BDF8", accent: "#EC4899", emissive: 0.22, glow: st.boost > 0.0)
 s.light(pos: [steer.x, 2.2, 2.5], color: "#38BDF8", intensity: 1.8, radius: 16.0)
 
 for sp in 0..3:
@@ -197,7 +198,7 @@ for sp in 0..3:
 rivalColors = ["#F43F5E", "#F59E0B", "#A855F7", "#10B981", "#FB7185"]
 for i in 0..4:
   if st.rz[i] > -4.0 and st.rz[i] < 92.0:
-    s.car("rival_{i}", pos: [st.rl[i], 0.05, st.rz[i]], rot: [0, 3.14159, 0], scale: 1.0, color: rivalColors[i], accent: "#0F172A", emissive: 0.16)
+    game.car(s, "rival_{i}", pos: [st.rl[i], 0.05, st.rz[i]], rot: [0, 3.14159, 0], scale: 1.0, color: rivalColors[i], accent: "#0F172A", emissive: 0.16)
 
 for j in 0..2:
   if st.ringZ[j] > -2.0 and st.ringZ[j] < 92.0:
@@ -221,12 +222,13 @@ QudsWorkspace _buildStarTrench3D() {
   final ws = QudsWorkspace(name: 'Star Trench 3D');
   ws.writeFile('assets/config.json', '''{
   "game": "Star Trench 3D",
-  "engine": "quds:engine3d",
+  "engine": "quds:engine3d + quds:game",
   "stages": 5
 }''');
   ws.writeFile('main.quds', r'''
 # 🚀 معركة الفضاء ثلاثية الأبعاد 3D
 use quds:engine3d as e3d
+use quds:game as game
 use quds:physics as phys
 use quds:audio as audio
 use dart:math as math
@@ -342,7 +344,7 @@ for r in 0..7:
     s.box("stripR_{r}", pos: [7.0, 4.2, rz], size: [0.16, 0.25, 4.5], color: "#38BDF8", emissive: 0.9, castShadow: false, material: "neon")
 
 shipColor = if st.shieldT > 0.0: "#34D399" else: "#38BDF8"
-s.ship("hero", pos: [ship.x, ship.y, 0.0], rot: [ptr.y * 0.22, 0.0, -ptr.x * 0.45], scale: 1.05, color: shipColor, accent: "#F43F5E", emissive: 0.28, glow: true)
+game.ship(s, "hero", pos: [ship.x, ship.y, 0.0], rot: [ptr.y * 0.22, 0.0, -ptr.x * 0.45], scale: 1.05, color: shipColor, accent: "#F43F5E", emissive: 0.28, glow: true)
 s.light(pos: [ship.x, ship.y, 2.0], color: shipColor, intensity: 1.8, radius: 18.0)
 
 for b in 0..3:

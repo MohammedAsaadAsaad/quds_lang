@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
 
 import 'charts_pro_widgets.dart';
+import 'quds_texture_cache.dart';
 
 /// Quick rendering quality presets for curves, plots, and geometry strokes.
 enum QudsLineRenderPreset {
@@ -633,6 +634,10 @@ class _QudsGeometryCanvasState extends State<QudsGeometryCanvas> {
                 draggingId: _draggingId,
                 isDark: widget.isDark,
                 lineStyle: widget.lineStyle,
+                textureVersion: QudsTextureCache.instance.version,
+                onTextureDecoded: () {
+                  if (mounted) setState(() {});
+                },
               ),
             ),
           ),
@@ -809,6 +814,8 @@ class _GeometryScenePainter extends CustomPainter {
     required this.draggingId,
     required this.isDark,
     required this.lineStyle,
+    this.textureVersion = 0,
+    this.onTextureDecoded,
   });
 
   final QudsGeometrySceneOutput scene;
@@ -816,19 +823,38 @@ class _GeometryScenePainter extends CustomPainter {
   final String? draggingId;
   final bool isDark;
   final QudsLineStyleSettings lineStyle;
+  final int textureVersion;
+  final VoidCallback? onTextureDecoded;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final bgPaint = Paint()
-      ..color = isDark ? const Color(0xFF0B1120) : const Color(0xFFF8FAFC);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(10)),
-      bgPaint,
-    );
+    final bgRect = Offset.zero & size;
+    final bgRRect = RRect.fromRectAndRadius(bgRect, const Radius.circular(10));
+    if (scene.backgroundGradient.length >= 2) {
+      final cols = [for (final c in scene.backgroundGradient) _parseColor(c)];
+      final stops = List<double>.generate(
+        cols.length,
+        (i) => i / (cols.length - 1),
+      );
+      canvas.drawRRect(
+        bgRRect,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            Offset(size.width * 0.5, 0),
+            Offset(size.width * 0.5, size.height),
+            cols,
+            stops,
+          ),
+      );
+    } else {
+      final bgPaint = Paint()
+        ..color = scene.backgroundColor != null
+            ? _parseColor(scene.backgroundColor!)
+            : (isDark ? const Color(0xFF0B1120) : const Color(0xFFF8FAFC));
+      canvas.drawRRect(bgRRect, bgPaint);
+    }
     canvas.save();
-    canvas.clipRRect(
-      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(10)),
-    );
+    canvas.clipRRect(bgRRect);
 
     final gridColor =
         isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
@@ -882,7 +908,10 @@ class _GeometryScenePainter extends CustomPainter {
           final path = Path();
           final first = viewport.toScreen(p.points.first.$1, p.points.first.$2);
           path.moveTo(first.dx, first.dy);
-          var minX = first.dx, maxX = first.dx, minY = first.dy, maxY = first.dy;
+          var minX = first.dx,
+              maxX = first.dx,
+              minY = first.dy,
+              maxY = first.dy;
           for (var i = 1; i < p.points.length; i++) {
             final pt = viewport.toScreen(p.points[i].$1, p.points[i].$2);
             path.lineTo(pt.dx, pt.dy);
@@ -1015,13 +1044,39 @@ class _GeometryScenePainter extends CustomPainter {
                   ),
               );
             }
-          } else if (p.fill != null) {
-            canvas.drawRRect(
-              rrect,
-              Paint()
-                ..isAntiAlias = lineStyle.antiAlias
-                ..color = _parseColor(p.fill!),
-            );
+          } else {
+            final rectTex = p.texture != null
+                ? QudsTextureCache.instance.resolve(
+                    p.texture,
+                    scene.textures,
+                    onDecoded: onTextureDecoded,
+                  )
+                : null;
+            if (rectTex != null) {
+              canvas.save();
+              canvas.clipRRect(rrect);
+              canvas.drawImageRect(
+                rectTex,
+                Rect.fromLTWH(
+                  0,
+                  0,
+                  rectTex.width.toDouble(),
+                  rectTex.height.toDouble(),
+                ),
+                rect,
+                Paint()
+                  ..isAntiAlias = lineStyle.antiAlias
+                  ..filterQuality = FilterQuality.medium,
+              );
+              canvas.restore();
+            } else if (p.fill != null) {
+              canvas.drawRRect(
+                rrect,
+                Paint()
+                  ..isAntiAlias = lineStyle.antiAlias
+                  ..color = _parseColor(p.fill!),
+              );
+            }
           }
           final rectStrokeCol = _parseColor(p.stroke);
           final rectW = (p.strokeWidth * lineStyle.strokeScale).clamp(0.7, 8.0);
@@ -1045,6 +1100,70 @@ class _GeometryScenePainter extends CustomPainter {
                 ..strokeWidth = rectW,
             );
           }
+        case QudsGeoSprite():
+          final center = viewport.toScreen(p.x, p.y);
+          final rw = p.width * viewport.scale;
+          final rh = p.height * viewport.scale;
+          if (!center.dx.isFinite ||
+              !center.dy.isFinite ||
+              rw <= 0.2 ||
+              rh <= 0.2) {
+            break;
+          }
+          final dst =
+              Rect.fromCenter(center: Offset.zero, width: rw, height: rh);
+          final spriteImg = QudsTextureCache.instance.resolve(
+            p.image,
+            scene.textures,
+            onDecoded: onTextureDecoded,
+          );
+          canvas.save();
+          canvas.translate(center.dx, center.dy);
+          if (p.rotation != 0.0) {
+            canvas.rotate(-p.rotation);
+          }
+          if (p.flipX || p.flipY) {
+            canvas.scale(p.flipX ? -1.0 : 1.0, p.flipY ? -1.0 : 1.0);
+          }
+          if (p.radius > 0.0) {
+            final cr =
+                (p.radius * viewport.scale).clamp(0.0, math.min(rw, rh) * 0.5);
+            canvas.clipRRect(RRect.fromRectAndRadius(dst, Radius.circular(cr)));
+          }
+          if (spriteImg != null) {
+            final spPaint = Paint()
+              ..isAntiAlias = lineStyle.antiAlias
+              ..filterQuality = FilterQuality.medium
+              ..color =
+                  Colors.white.withValues(alpha: p.opacity.clamp(0.0, 1.0));
+            if (p.tint != null) {
+              spPaint.colorFilter = ColorFilter.mode(
+                _parseColor(p.tint!).withValues(alpha: 0.45),
+                BlendMode.srcATop,
+              );
+            }
+            canvas.drawImageRect(
+              spriteImg,
+              Rect.fromLTWH(
+                0,
+                0,
+                spriteImg.width.toDouble(),
+                spriteImg.height.toDouble(),
+              ),
+              dst,
+              spPaint,
+            );
+          } else {
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(dst, const Radius.circular(6)),
+              Paint()
+                ..color = (p.tint != null
+                        ? _parseColor(p.tint!)
+                        : const Color(0xFF334155))
+                    .withValues(alpha: (p.opacity * 0.85).clamp(0.0, 1.0)),
+            );
+          }
+          canvas.restore();
         case QudsGeoCircle():
           final c = viewport.toScreen(p.cx, p.cy);
           final r = p.radius * viewport.scale;
@@ -1072,12 +1191,43 @@ class _GeometryScenePainter extends CustomPainter {
                 ..shader = ui.Gradient.radial(
                   c,
                   math.max(1.0, r * 1.38),
-                  [glowCol.withValues(alpha: 0.34), glowCol.withValues(alpha: 0.0)],
+                  [
+                    glowCol.withValues(alpha: 0.34),
+                    glowCol.withValues(alpha: 0.0)
+                  ],
                 ),
             );
           }
-          if (p.fillGradient.length >= 2) {
-            final gColors = [for (final col in p.fillGradient) _parseColor(col)];
+          final circTex = p.texture != null
+              ? QudsTextureCache.instance.resolve(
+                  p.texture,
+                  scene.textures,
+                  onDecoded: onTextureDecoded,
+                )
+              : null;
+          if (circTex != null) {
+            canvas.save();
+            canvas.clipPath(
+              Path()..addOval(Rect.fromCircle(center: c, radius: r)),
+            );
+            canvas.drawImageRect(
+              circTex,
+              Rect.fromLTWH(
+                0,
+                0,
+                circTex.width.toDouble(),
+                circTex.height.toDouble(),
+              ),
+              Rect.fromCircle(center: c, radius: r),
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..filterQuality = FilterQuality.medium,
+            );
+            canvas.restore();
+          } else if (p.fillGradient.length >= 2) {
+            final gColors = [
+              for (final col in p.fillGradient) _parseColor(col)
+            ];
             final gStops = List<double>.generate(
               gColors.length,
               (i) => i / (gColors.length - 1),
@@ -1462,9 +1612,98 @@ class _GeometryScenePainter extends CustomPainter {
       }
     }
 
-    if (scene.title != null && scene.title!.isNotEmpty) {
+    if (scene.hudLabels.isEmpty &&
+        scene.title != null &&
+        scene.title!.isNotEmpty) {
       _drawLabel(canvas, scene.title!, const Offset(14, 12), textColor,
           fontSize: 13, bold: true);
+    }
+
+    // Screen-space HUD progress bars (from sc.overlay / sc.hudBar)
+    for (final bar in scene.hudBars) {
+      final bx = bar.x * size.width;
+      final by = bar.y * size.height;
+      final bw = (bar.width * size.width).clamp(64.0, size.width * 0.65);
+      const bh = 16.0;
+      final ratio =
+          bar.maxValue > 0 ? (bar.value / bar.maxValue).clamp(0.0, 1.0) : 0.0;
+      final track = RRect.fromRectAndRadius(
+        Rect.fromLTWH(bx, by, bw, bh),
+        const Radius.circular(8),
+      );
+      canvas.drawRRect(track, Paint()..color = const Color(0xBB0F172A));
+      if (ratio > 0.01) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(bx + 1.5, by + 1.5, (bw - 3) * ratio, bh - 3),
+            const Radius.circular(7),
+          ),
+          Paint()..color = _parseColor(bar.color),
+        );
+      }
+      canvas.drawRRect(
+        track,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0
+          ..color = Colors.white.withValues(alpha: 0.25),
+      );
+      if (bar.label.isNotEmpty) {
+        _drawLabel(
+          canvas,
+          bar.label,
+          Offset(bx + 7, by + 1.5),
+          const Color(0xFFF8FAFC),
+          fontSize: 10.5,
+          bold: true,
+        );
+      }
+    }
+
+    // Screen-space HUD pill labels (from sc.overlay / sc.hud)
+    for (final hud in scene.hudLabels) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: hud.text,
+          style: TextStyle(
+            color: _parseColor(hud.color),
+            fontSize: hud.fontSize,
+            fontWeight: hud.bold ? FontWeight.w800 : FontWeight.w600,
+            fontFamily: 'IBMPlexSansArabic',
+            fontFamilyFallback: const ['JetBrainsMono'],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: size.width - 24);
+      final cx = hud.x * size.width;
+      final cy = hud.y * size.height;
+      final dx = (switch (hud.align) {
+        'right' => cx - tp.width,
+        'left' => cx,
+        _ => cx - tp.width * 0.5,
+      })
+          .clamp(8.0, math.max(8.0, size.width - tp.width - 8.0))
+          .toDouble();
+      final dy = (cy - tp.height * 0.5)
+          .clamp(6.0, math.max(6.0, size.height - tp.height - 6.0))
+          .toDouble();
+      if (hud.bg != null) {
+        const padH = 10.0;
+        const padV = 4.5;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(
+              dx - padH,
+              dy - padV,
+              tp.width + padH * 2,
+              tp.height + padV * 2,
+            ),
+            const Radius.circular(10),
+          ),
+          Paint()..color = _parseColor(hud.bg!),
+        );
+      }
+      tp.paint(canvas, Offset(dx, dy));
     }
 
     canvas.restore();
@@ -1512,7 +1751,8 @@ class _GeometryScenePainter extends CustomPainter {
       old.scene != scene ||
       old.draggingId != draggingId ||
       old.isDark != isDark ||
-      old.lineStyle != lineStyle;
+      old.lineStyle != lineStyle ||
+      old.textureVersion != textureVersion;
 }
 
 /// Builds a smooth Catmull-Rom -> Cubic Bezier [Path] passing strictly through

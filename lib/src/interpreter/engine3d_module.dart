@@ -8,22 +8,26 @@ library;
 import 'dart:math' as math;
 
 import '../source.dart';
+import 'assets_module.dart';
 import 'exceptions.dart';
 import 'host_bridge.dart';
 import 'outputs.dart';
 import 'physics_module.dart';
 import 'values.dart';
+import 'workspace.dart';
 
 /// Builds the `quds:engine3d` [QudsHostModule].
 QudsHostModule buildQudsEngine3DModule({
   int? maxOutputs,
   Map<String, Object?>? persistentState,
   Map<String, QudsInteractiveInput>? sharedInteractiveRegistry,
+  QudsWorkspace? Function()? getWorkspace,
 }) {
   var outputCounter = 0;
   final simState = persistentState ?? <String, Object?>{};
   final interactiveRegistry =
       sharedInteractiveRegistry ?? <String, QudsInteractiveInput>{};
+  final textureCache = <String, (int, String)>{};
   QudsAnimationSpec? activeAnimation;
 
   void checkOutputQuota(SourceSpan span) {
@@ -1127,6 +1131,7 @@ QudsHostModule buildQudsEngine3DModule({
       final hudLabels = <QudsHudLabel3D>[];
       final hudBars = <QudsHudBar3D>[];
       final readings = <QudsTelemetryReading>[];
+      final textures = <String, String>{};
       var meshSeq = 0;
 
       late final QudsNamespace sceneObj;
@@ -1198,6 +1203,18 @@ QudsHostModule buildQudsEngine3DModule({
           sz = _num3d(list[1], span);
         }
 
+        final rawTex = (n['texture'] as String?) ?? (n['image'] as String?);
+        final resolvedTex = resolveQudsTextureAsset(
+          rawTex,
+          getWorkspace?.call(),
+          textures,
+          textureCache,
+        );
+        final uvScale = _num3d(
+          n['uvScale'] ?? n['uvRepeat'] ?? n['textureScale'] ?? 1.0,
+          span,
+        ).clamp(0.1, 32.0);
+
         final mesh = QudsMesh3D(
           id: id,
           kind: kind,
@@ -1226,6 +1243,8 @@ QudsHostModule buildQudsEngine3DModule({
           material: (n['material'] as String?) ?? 'auto',
           roughness: _num3d(n['roughness'] ?? 0.45, span).clamp(0.04, 1.0),
           metallic: _num3d(n['metallic'] ?? 0.0, span).clamp(0.0, 1.0),
+          texture: resolvedTex,
+          uvScale: uvScale,
         );
         meshes.add(mesh);
         return mesh;
@@ -1319,16 +1338,6 @@ QudsHostModule buildQudsEngine3DModule({
               defaultCastShadow: false);
           return sceneObj;
         }),
-        'ship': QudsNativeFunction('scene3d.ship', (p, n, c) {
-          addMesh('ship', p, n, c.span,
-              defaultColor: '#38BDF8', defaultCastShadow: true);
-          return sceneObj;
-        }),
-        'car': QudsNativeFunction('scene3d.car', (p, n, c) {
-          addMesh('car', p, n, c.span,
-              defaultColor: '#F43F5E', defaultCastShadow: true);
-          return sceneObj;
-        }),
         'ring': QudsNativeFunction('scene3d.ring', (p, n, c) {
           addMesh('ring', p, n, c.span,
               defaultSx: 2.0,
@@ -1337,29 +1346,6 @@ QudsHostModule buildQudsEngine3DModule({
               defaultColor: '#F59E0B',
               defaultCastShadow: false,
               defaultSegments: 14);
-          return sceneObj;
-        }),
-        'hero': QudsNativeFunction('scene3d.hero', (p, n, c) {
-          addMesh('hero', p, n, c.span,
-              defaultColor: '#EF4444', defaultCastShadow: true);
-          return sceneObj;
-        }),
-        'tree': QudsNativeFunction('scene3d.tree', (p, n, c) {
-          addMesh('tree', p, n, c.span,
-              defaultSx: 1.0,
-              defaultSy: 1.0,
-              defaultSz: 1.0,
-              defaultColor: '#16A34A',
-              defaultCastShadow: true);
-          return sceneObj;
-        }),
-        'coin': QudsNativeFunction('scene3d.coin', (p, n, c) {
-          addMesh('coin', p, n, c.span,
-              defaultSx: 0.55,
-              defaultSy: 0.16,
-              defaultSz: 0.55,
-              defaultColor: '#FACC15',
-              defaultCastShadow: false);
           return sceneObj;
         }),
         'light': QudsNativeFunction('scene3d.light', (p, n, c) {
@@ -1652,6 +1638,16 @@ QudsHostModule buildQudsEngine3DModule({
                     (n['metallic'] is num
                         ? (n['metallic'] as num).toDouble().clamp(0.0, 1.0)
                         : 0.0));
+            final rawTex = (tagStyle?['texture'] as String?) ??
+                (tagStyle?['image'] as String?) ??
+                b.texture;
+            final resolvedTex = resolveQudsTextureAsset(
+              rawTex,
+              getWorkspace?.call(),
+              textures,
+              textureCache,
+            );
+            final uvScale = (tagStyle?['uvScale'] as num?)?.toDouble() ?? 1.0;
 
             meshes.add(QudsMesh3D(
               id: b.id,
@@ -1670,6 +1666,8 @@ QudsHostModule buildQudsEngine3DModule({
               material: material,
               roughness: roughness,
               metallic: metallic,
+              texture: resolvedTex,
+              uvScale: uvScale,
             ));
           }
           return sceneObj;
@@ -1729,6 +1727,7 @@ QudsHostModule buildQudsEngine3DModule({
             billboards: List<QudsBillboard3D>.unmodifiable(billboards),
             hudLabels: List<QudsHudLabel3D>.unmodifiable(hudLabels),
             hudBars: List<QudsHudBar3D>.unmodifiable(hudBars),
+            textures: Map<String, String>.unmodifiable(textures),
             interactiveTouch: interactiveTouch,
             interactiveInputs: List<QudsInteractiveInput>.unmodifiable(
               interactiveRegistry.values,

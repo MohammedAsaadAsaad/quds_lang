@@ -742,6 +742,7 @@ sealed class QudsGeoPrimitive {
           glow: (json['glow'] as bool?) ?? false,
           shadow: (json['shadow'] as bool?) ?? false,
           dashed: (json['dashed'] as bool?) ?? false,
+          texture: json['texture'] as String?,
         ),
       'rect' => QudsGeoRect(
           id: json['id'] as String,
@@ -759,6 +760,22 @@ sealed class QudsGeoPrimitive {
           strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 1.8,
           glow: (json['glow'] as bool?) ?? false,
           shadow: (json['shadow'] as bool?) ?? false,
+          texture: json['texture'] as String?,
+        ),
+      'sprite' => QudsGeoSprite(
+          id: json['id'] as String,
+          x: (json['x'] as num).toDouble(),
+          y: (json['y'] as num).toDouble(),
+          width: (json['width'] as num).toDouble(),
+          height: (json['height'] as num).toDouble(),
+          image: json['image'] as String,
+          rotation: (json['rotation'] as num?)?.toDouble() ?? 0.0,
+          opacity: (json['opacity'] as num?)?.toDouble() ?? 1.0,
+          flipX: (json['flipX'] as bool?) ?? false,
+          flipY: (json['flipY'] as bool?) ?? false,
+          radius: (json['radius'] as num?)?.toDouble() ?? 0.0,
+          tint: json['tint'] as String?,
+          label: json['label'] as String?,
         ),
       'arc' => QudsGeoArc(
           id: json['id'] as String,
@@ -960,6 +977,7 @@ class QudsGeoCircle extends QudsGeoPrimitive {
     this.glow = false,
     this.shadow = false,
     this.dashed = false,
+    this.texture,
   });
 
   final double cx, cy, radius;
@@ -970,6 +988,7 @@ class QudsGeoCircle extends QudsGeoPrimitive {
   final bool glow;
   final bool shadow;
   final bool dashed;
+  final String? texture;
 
   @override
   String get kind => 'circle';
@@ -989,6 +1008,7 @@ class QudsGeoCircle extends QudsGeoPrimitive {
         if (glow) 'glow': glow,
         if (shadow) 'shadow': shadow,
         'dashed': dashed,
+        if (texture != null) 'texture': texture,
       };
 }
 
@@ -1007,6 +1027,7 @@ class QudsGeoRect extends QudsGeoPrimitive {
     this.strokeWidth = 1.8,
     this.glow = false,
     this.shadow = false,
+    this.texture,
   });
 
   /// Center `(x, y)` and `(width, height)` in world coordinates.
@@ -1017,6 +1038,7 @@ class QudsGeoRect extends QudsGeoPrimitive {
   final double strokeWidth;
   final bool glow;
   final bool shadow;
+  final String? texture;
 
   @override
   String get kind => 'rect';
@@ -1037,6 +1059,57 @@ class QudsGeoRect extends QudsGeoPrimitive {
         if (strokeWidth != 1.8) 'strokeWidth': strokeWidth,
         if (glow) 'glow': glow,
         if (shadow) 'shadow': shadow,
+        if (texture != null) 'texture': texture,
+      };
+}
+
+/// 2D textured image sprite placed at `(x, y)` with `(width, height)` in world
+/// coordinates, backed by a workspace asset path or Base64 data URI.
+class QudsGeoSprite extends QudsGeoPrimitive {
+  const QudsGeoSprite({
+    required super.id,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    required this.image,
+    this.rotation = 0.0,
+    this.opacity = 1.0,
+    this.flipX = false,
+    this.flipY = false,
+    this.radius = 0.0,
+    this.tint,
+    super.label,
+  });
+
+  final double x, y, width, height;
+  final String image;
+  final double rotation;
+  final double opacity;
+  final bool flipX;
+  final bool flipY;
+  final double radius;
+  final String? tint;
+
+  @override
+  String get kind => 'sprite';
+
+  @override
+  Map<String, Object?> toJson() => {
+        'kind': kind,
+        'id': id,
+        'x': x,
+        'y': y,
+        'width': width,
+        'height': height,
+        'image': image,
+        if (rotation != 0.0) 'rotation': rotation,
+        if (opacity != 1.0) 'opacity': opacity,
+        if (flipX) 'flipX': flipX,
+        if (flipY) 'flipY': flipY,
+        if (radius != 0.0) 'radius': radius,
+        if (tint != null) 'tint': tint,
+        if (label != null) 'label': label,
       };
 }
 
@@ -1351,6 +1424,11 @@ class QudsGeometrySceneOutput extends QudsOutput {
     required this.bounds,
     this.interactiveInputs = const [],
     this.readings = const [],
+    this.hudLabels = const [],
+    this.hudBars = const [],
+    this.textures = const {},
+    this.backgroundColor,
+    this.backgroundGradient = const [],
     this.animation,
     this.title,
     this.showGrid = true,
@@ -1363,6 +1441,11 @@ class QudsGeometrySceneOutput extends QudsOutput {
   final QudsGeoBounds bounds;
   final List<QudsInteractiveInput> interactiveInputs;
   final List<QudsTelemetryReading> readings;
+  final List<QudsHudLabel3D> hudLabels;
+  final List<QudsHudBar3D> hudBars;
+  final Map<String, String> textures;
+  final String? backgroundColor;
+  final List<String> backgroundGradient;
   final QudsAnimationSpec? animation;
   final String? title;
   final bool showGrid;
@@ -1395,11 +1478,19 @@ class QudsGeometrySceneOutput extends QudsOutput {
         'showAxes': showAxes,
         'interactive': interactive,
         if (interactiveTouch) 'interactiveTouch': interactiveTouch,
+        if (backgroundColor != null) 'backgroundColor': backgroundColor,
+        if (backgroundGradient.isNotEmpty)
+          'backgroundGradient': backgroundGradient,
         'bounds': bounds.toJson(),
         if (animation != null) 'animation': animation!.toJson(),
         'interactiveInputs': [for (final i in interactiveInputs) i.toJson()],
         if (readings.isNotEmpty)
           'readings': [for (final r in readings) r.toJson()],
+        if (hudLabels.isNotEmpty)
+          'hudLabels': [for (final h in hudLabels) h.toJson()],
+        if (hudBars.isNotEmpty)
+          'hudBars': [for (final b in hudBars) b.toJson()],
+        if (textures.isNotEmpty) 'textures': textures,
         'primitives': [for (final p in primitives) p.toJson()],
       };
 
@@ -1410,6 +1501,11 @@ class QudsGeometrySceneOutput extends QudsOutput {
         showAxes: (json['showAxes'] as bool?) ?? true,
         interactive: (json['interactive'] as bool?) ?? true,
         interactiveTouch: (json['interactiveTouch'] as bool?) ?? false,
+        backgroundColor: json['backgroundColor'] as String?,
+        backgroundGradient: [
+          for (final c in (json['backgroundGradient'] as List? ?? const []))
+            '$c',
+        ],
         bounds: QudsGeoBounds.fromJson(
             (json['bounds'] as Map).cast<String, Object?>()),
         animation: json['animation'] is Map
@@ -1424,6 +1520,18 @@ class QudsGeometrySceneOutput extends QudsOutput {
           for (final raw in (json['readings'] as List? ?? const []))
             QudsTelemetryReading.fromJson((raw as Map).cast<String, Object?>()),
         ],
+        hudLabels: [
+          for (final raw in (json['hudLabels'] as List? ?? const []))
+            QudsHudLabel3D.fromJson((raw as Map).cast<String, Object?>()),
+        ],
+        hudBars: [
+          for (final raw in (json['hudBars'] as List? ?? const []))
+            QudsHudBar3D.fromJson((raw as Map).cast<String, Object?>()),
+        ],
+        textures: {
+          for (final e in ((json['textures'] as Map?) ?? const {}).entries)
+            '${e.key}': '${e.value}',
+        },
         primitives: [
           for (final raw in (json['primitives'] as List? ?? const []))
             QudsGeoPrimitive.fromJson((raw as Map).cast<String, Object?>()),
@@ -1447,7 +1555,8 @@ class QudsGeometrySceneOutput extends QudsOutput {
     final buf = StringBuffer()
       ..writeln(
           '<svg xmlns="http://www.w3.org/2000/svg" width="$width" height="$height" viewBox="0 0 $width $height">')
-      ..writeln('<rect width="100%" height="100%" fill="#0F172A"/>');
+      ..writeln(
+          '<rect width="100%" height="100%" fill="${_esc(backgroundColor ?? '#0F172A')}"/>');
 
     if (showAxes) {
       final ox = sx(0);
@@ -1484,6 +1593,14 @@ class QudsGeometrySceneOutput extends QudsOutput {
           final cr = p.radius * scale;
           buf.writeln(
               '<rect data-id="${_esc(p.id)}" x="${rx.toStringAsFixed(2)}" y="${ry.toStringAsFixed(2)}" width="${rw.toStringAsFixed(2)}" height="${rh.toStringAsFixed(2)}" rx="${cr.toStringAsFixed(2)}" fill="${_esc(p.fill ?? (p.fillGradient.isNotEmpty ? p.fillGradient.first : 'none'))}" stroke="${_esc(p.stroke)}" stroke-width="${p.strokeWidth}"/>');
+        case QudsGeoSprite():
+          final rx = sx(p.x - p.width / 2);
+          final ry = sy(p.y + p.height / 2);
+          final rw = p.width * scale;
+          final rh = p.height * scale;
+          final href = textures[p.image] ?? p.image;
+          buf.writeln(
+              '<image data-id="${_esc(p.id)}" x="${rx.toStringAsFixed(2)}" y="${ry.toStringAsFixed(2)}" width="${rw.toStringAsFixed(2)}" height="${rh.toStringAsFixed(2)}" href="${_esc(href)}" opacity="${p.opacity.toStringAsFixed(2)}"/>');
         case QudsGeoSegment():
           buf.writeln(
               '<line data-id="${_esc(p.id)}" x1="${sx(p.x1).toStringAsFixed(2)}" y1="${sy(p.y1).toStringAsFixed(2)}" x2="${sx(p.x2).toStringAsFixed(2)}" y2="${sy(p.y2).toStringAsFixed(2)}" stroke="${_esc(p.color)}" stroke-width="${p.strokeWidth}"${p.dashed ? ' stroke-dasharray="5,4"' : ''}/>');
@@ -2731,11 +2848,12 @@ class QudsMesh3D {
     this.material = 'auto',
     this.roughness = 0.45,
     this.metallic = 0.0,
+    this.texture,
+    this.uvScale = 1.0,
   });
 
   final String id;
-  final String
-      kind; // box, sphere, cylinder, cone, pyramid, plane, ship, car, ring
+  final String kind; // box, sphere, cylinder, cone, pyramid, plane, ring
   final double x, y, z;
   final double rx, ry, rz;
   final double sx, sy, sz;
@@ -2757,6 +2875,12 @@ class QudsMesh3D {
   final double roughness;
   final double metallic;
 
+  /// Optional image texture asset key (resolved in `QudsGame3DSceneOutput.textures`).
+  final String? texture;
+
+  /// Texture UV repeat multiplier (default `1.0`).
+  final double uvScale;
+
   Map<String, Object?> toJson() => {
         'id': id,
         'kind': kind,
@@ -2773,6 +2897,8 @@ class QudsMesh3D {
         'material': material,
         'roughness': roughness,
         'metallic': metallic,
+        if (texture != null) 'texture': texture,
+        if (uvScale != 1.0) 'uvScale': uvScale,
       };
 }
 
@@ -2851,7 +2977,7 @@ class QudsBillboard3D {
       };
 }
 
-/// Screen-space normalized HUD text overlay inside a 3D game scene.
+/// Screen-space normalized HUD text overlay inside a 2D or 3D scene.
 class QudsHudLabel3D {
   const QudsHudLabel3D({
     required this.text,
@@ -2882,9 +3008,20 @@ class QudsHudLabel3D {
         'align': align,
         if (bg != null) 'bg': bg,
       };
+
+  static QudsHudLabel3D fromJson(Map<String, Object?> json) => QudsHudLabel3D(
+        text: '${json['text'] ?? ''}',
+        x: (json['x'] as num?)?.toDouble() ?? 0.5,
+        y: (json['y'] as num?)?.toDouble() ?? 0.08,
+        color: (json['color'] as String?) ?? '#F8FAFC',
+        fontSize: (json['fontSize'] as num?)?.toDouble() ?? 14.0,
+        bold: (json['bold'] as bool?) ?? true,
+        align: (json['align'] as String?) ?? 'center',
+        bg: json['bg'] as String?,
+      );
 }
 
-/// Screen-space normalized progress/energy bar overlay inside a 3D game scene.
+/// Screen-space normalized progress/energy bar overlay inside a 2D or 3D scene.
 class QudsHudBar3D {
   const QudsHudBar3D({
     required this.label,
@@ -2911,6 +3048,16 @@ class QudsHudBar3D {
         'width': width,
         'color': color,
       };
+
+  static QudsHudBar3D fromJson(Map<String, Object?> json) => QudsHudBar3D(
+        label: '${json['label'] ?? ''}',
+        value: (json['value'] as num?)?.toDouble() ?? 0.0,
+        maxValue: (json['maxValue'] as num?)?.toDouble() ?? 100.0,
+        x: (json['x'] as num?)?.toDouble() ?? 0.04,
+        y: (json['y'] as num?)?.toDouble() ?? 0.04,
+        width: (json['width'] as num?)?.toDouble() ?? 0.34,
+        color: (json['color'] as String?) ?? '#10B981',
+      );
 }
 
 /// Real-time interactive 3D game scene emitted by `quds:engine3d`.
@@ -2933,6 +3080,7 @@ class QudsGame3DSceneOutput extends QudsOutput {
     this.billboards = const [],
     this.hudLabels = const [],
     this.hudBars = const [],
+    this.textures = const {},
     this.interactiveTouch = true,
     this.interactiveInputs = const [],
     this.readings = const [],
@@ -2955,6 +3103,7 @@ class QudsGame3DSceneOutput extends QudsOutput {
   final List<QudsBillboard3D> billboards;
   final List<QudsHudLabel3D> hudLabels;
   final List<QudsHudBar3D> hudBars;
+  final Map<String, String> textures;
   final bool interactiveTouch;
   final List<QudsInteractiveInput> interactiveInputs;
   final List<QudsTelemetryReading> readings;
@@ -2982,6 +3131,7 @@ class QudsGame3DSceneOutput extends QudsOutput {
         'billboards': [for (final b in billboards) b.toJson()],
         'hudLabels': [for (final h in hudLabels) h.toJson()],
         'hudBars': [for (final b in hudBars) b.toJson()],
+        if (textures.isNotEmpty) 'textures': textures,
         'interactiveTouch': interactiveTouch,
         'interactiveInputs': [for (final i in interactiveInputs) i.toJson()],
         'readings': [for (final r in readings) r.toJson()],

@@ -1,8 +1,11 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
+
+import 'quds_texture_cache.dart';
 
 /// Pure-Dart 60fps interactive 3D viewport for [QudsGame3DSceneOutput] emitted
 /// by `quds:engine3d`.
@@ -11,9 +14,9 @@ import 'package:quds/interpreter.dart';
 /// elevation-layered ground sorting, automatic subdivision for elongated boxes,
 /// hemisphere + key/fill + Fresnel rim lighting, procedural perspective surface
 /// materials (`wood`, `felt`, `metal`, `glossy`, `grass`, `asphalt`, `stone`,
-/// `marble`, `glass`, `neon`, `matte`), dual-layer contact & directional
-/// shadows, realistic specular spheres, particles, billboards, HUD overlays,
-/// and normalized `[-1, 1]` touch/mouse pointer streaming.
+/// `marble`, `glass`, `neon`, `matte`), real UV-mapped image textures, dual-layer
+/// contact & directional shadows, realistic specular spheres, particles,
+/// billboards, HUD overlays, and normalized `[-1, 1]` touch/mouse pointer streaming.
 class QudsGame3DCanvas extends StatefulWidget {
   const QudsGame3DCanvas({
     super.key,
@@ -90,7 +93,13 @@ class _QudsGame3DCanvasState extends State<QudsGame3DCanvas> {
             child: ClipRect(
               child: CustomPaint(
                 size: size,
-                painter: _QudsGame3DPainter(widget.scene),
+                painter: _QudsGame3DPainter(
+                  widget.scene,
+                  textureVersion: QudsTextureCache.instance.version,
+                  onTextureDecoded: () {
+                    if (mounted) setState(() {});
+                  },
+                ),
               ),
             ),
           );
@@ -138,6 +147,8 @@ class _Face3D {
     this.seed = 0,
     this.hasExplicitGrid = false,
     this.seamless = false,
+    this.texture,
+    this.uvScale = 1.0,
   });
   final List<_V3> verts;
   final Color color;
@@ -153,6 +164,8 @@ class _Face3D {
   final int seed;
   final bool hasExplicitGrid;
   final bool seamless;
+  final String? texture;
+  final double uvScale;
 }
 
 class _DrawPoly {
@@ -172,6 +185,9 @@ class _DrawPoly {
     this.planeY = 0.0,
     this.seed = 0,
     this.isUpFacing = false,
+    this.texture,
+    this.uvs,
+    this.lightTint,
     this.sphereCenter,
     this.sphereRadius = 0.0,
     this.sphereHighlight,
@@ -196,6 +212,9 @@ class _DrawPoly {
   final double planeY;
   final int seed;
   final bool isUpFacing;
+  final String? texture;
+  final List<Offset>? uvs;
+  final Color? lightTint;
   final Offset? sphereCenter;
   final double sphereRadius;
   final Color? sphereHighlight;
@@ -240,9 +259,15 @@ class _GroundLayer {
 }
 
 class _QudsGame3DPainter extends CustomPainter {
-  _QudsGame3DPainter(this.scene);
+  _QudsGame3DPainter(
+    this.scene, {
+    this.textureVersion = 0,
+    this.onTextureDecoded,
+  });
 
   final QudsGame3DSceneOutput scene;
+  final int textureVersion;
+  final VoidCallback? onTextureDecoded;
 
   static Color _parseHex(String? raw,
       [Color fallback = const Color(0xFF38BDF8)]) {
@@ -605,7 +630,7 @@ class _QudsGame3DPainter extends CustomPainter {
         normal = normal * -1.0;
       }
 
-      // Transform & near-clip
+      // Transform & near-clip (with UV interpolation when face carries a real image texture)
       final camVerts = [for (final v in face.verts) toCam(v)];
       var allBehind = true;
       var allTooFar = true;
@@ -615,7 +640,64 @@ class _QudsGame3DPainter extends CustomPainter {
       }
       if (allBehind || allTooFar) return;
 
-      final clipped = clipNear(camVerts);
+      final List<_V3> clipped;
+      List<Offset>? clippedUvs;
+      if (face.texture != null) {
+        final s = face.uvScale;
+        final baseUvs = camVerts.length == 4
+            ? <Offset>[
+                const Offset(0.0, 0.0),
+                Offset(s, 0.0),
+                Offset(s, s),
+                Offset(0.0, s),
+              ]
+            : camVerts.length == 3
+                ? <Offset>[
+                    const Offset(0.0, 0.0),
+                    Offset(s, 0.0),
+                    Offset(s * 0.5, s),
+                  ]
+                : List<Offset>.generate(camVerts.length, (i) {
+                    final ang = (2 * math.pi * i) / camVerts.length;
+                    return Offset(
+                      (0.5 + 0.5 * math.cos(ang)) * s,
+                      (0.5 + 0.5 * math.sin(ang)) * s,
+                    );
+                  });
+        final outV = <_V3>[];
+        final outU = <Offset>[];
+        for (var i = 0; i < camVerts.length; i++) {
+          final a = camVerts[i];
+          final b = camVerts[(i + 1) % camVerts.length];
+          final ua = baseUvs[i];
+          final ub = baseUvs[(i + 1) % baseUvs.length];
+          final aIn = a.z >= near;
+          final bIn = b.z >= near;
+          if (aIn) {
+            outV.add(a);
+            outU.add(ua);
+          }
+          if (aIn != bIn) {
+            final dz = b.z - a.z;
+            if (dz.abs() > 1e-6) {
+              final t = (near - a.z) / dz;
+              outV.add(_V3(
+                a.x + (b.x - a.x) * t,
+                a.y + (b.y - a.y) * t,
+                near,
+              ));
+              outU.add(Offset(
+                ua.dx + (ub.dx - ua.dx) * t,
+                ua.dy + (ub.dy - ua.dy) * t,
+              ));
+            }
+          }
+        }
+        clipped = outV;
+        clippedUvs = outU;
+      } else {
+        clipped = clipNear(camVerts);
+      }
       if (clipped.length < 3) return;
 
       var depthSum = 0.0;
@@ -727,6 +809,20 @@ class _QudsGame3DPainter extends CustomPainter {
       final fogT = ((depth - fogNear) / fogSpan).clamp(0.0, 1.0);
       final shaded = _blendFog(lit, fogColor, fogT);
 
+      // Neutral white-balanced lighting modulation color for image-textured faces
+      final Color? lightTint = face.texture != null
+          ? _blendFog(
+              Color.fromARGB(
+                a,
+                ((lr + spec * 0.45) * 255.0).round().clamp(45, 255),
+                ((lg + spec * 0.45) * 255.0).round().clamp(45, 255),
+                ((lb + spec * 0.45) * 255.0).round().clamp(45, 255),
+              ),
+              fogColor,
+              fogT,
+            )
+          : null;
+
       // Compute directional light-to-shadow gradient colors for organic depth
       // (Skipped on flat ground planes and subdivided rails/walls to prevent brick seams)
       final gradAmp = (isGround || face.seamless)
@@ -756,7 +852,7 @@ class _QudsGame3DPainter extends CustomPainter {
         edgeCol = _blendFog(face.edgeColor!, fogColor, fogT);
       } else if (isGround || face.seamless) {
         // Seamless anti-alias crack killer between adjacent ground quads or rail segments
-        edgeCol = shaded;
+        edgeCol = face.texture != null ? null : shaded;
         edgeW = 0.75;
       } else {
         if (mat == 'glass' || mat == 'neon') {
@@ -787,6 +883,9 @@ class _QudsGame3DPainter extends CustomPainter {
         planeY: face.planeY,
         seed: face.seed,
         isUpFacing: normal.y > 0.65,
+        texture: face.texture,
+        uvs: clippedUvs,
+        lightTint: lightTint,
       );
       if (isGround) {
         layerForY(face.planeY).polys.add(drawPoly);
@@ -982,6 +1081,7 @@ class _QudsGame3DPainter extends CustomPainter {
               roughness: m.roughness,
               metallic: m.metallic,
               fogFactor: fogT,
+              texture: m.texture,
               sphereCenter: centerPx,
               sphereRadius: rPx,
               sphereHighlight: hiCol.withValues(alpha: m.opacity),
@@ -1226,24 +1326,68 @@ class _QudsGame3DPainter extends CustomPainter {
       c.dy + poly.sphereLightOffset.dy * r * 0.56,
     );
 
-    // 1. Primary 4-stop volumetric body shading with subtle lower bounce-light rim
-    canvas.drawCircle(
-      c,
-      r,
-      Paint()
-        ..isAntiAlias = true
-        ..shader = ui.Gradient.radial(
-          hiCenter,
-          r * 1.56,
-          [
-            poly.sphereHighlight ?? Colors.white,
-            poly.fillColor,
-            poly.sphereShade ?? Colors.black,
-            poly.sphereBounce ?? poly.sphereShade ?? Colors.black,
-          ],
-          const [0.0, 0.42, 0.84, 1.0],
+    // 1. Real image texture (if attached & decoded) or 4-stop volumetric body shading
+    final sphereTex = poly.texture != null
+        ? QudsTextureCache.instance.resolve(
+            poly.texture,
+            scene.textures,
+            onDecoded: onTextureDecoded,
+          )
+        : null;
+    if (sphereTex != null) {
+      final bounds = Rect.fromCircle(center: c, radius: r);
+      canvas.save();
+      canvas.clipPath(Path()..addOval(bounds));
+      canvas.drawImageRect(
+        sphereTex,
+        Rect.fromLTWH(
+          0,
+          0,
+          sphereTex.width.toDouble(),
+          sphereTex.height.toDouble(),
         ),
-    );
+        bounds,
+        Paint()
+          ..isAntiAlias = true
+          ..filterQuality = FilterQuality.medium,
+      );
+      // Overlay spherical ambient shadow falloff so the textured sphere looks truly 3D
+      canvas.drawCircle(
+        c,
+        r,
+        Paint()
+          ..isAntiAlias = true
+          ..shader = ui.Gradient.radial(
+            hiCenter,
+            r * 1.56,
+            [
+              Colors.white.withValues(alpha: 0.14),
+              Colors.transparent,
+              Colors.black.withValues(alpha: 0.44),
+            ],
+            const [0.0, 0.48, 1.0],
+          ),
+      );
+      canvas.restore();
+    } else {
+      canvas.drawCircle(
+        c,
+        r,
+        Paint()
+          ..isAntiAlias = true
+          ..shader = ui.Gradient.radial(
+            hiCenter,
+            r * 1.56,
+            [
+              poly.sphereHighlight ?? Colors.white,
+              poly.fillColor,
+              poly.sphereShade ?? Colors.black,
+              poly.sphereBounce ?? poly.sphereShade ?? Colors.black,
+            ],
+            const [0.0, 0.42, 0.84, 1.0],
+          ),
+      );
+    }
 
     // 2. Iconic crisp "8" badge on the 8-ball
     if (poly.isEightBall && r >= 5.5) {
@@ -1339,9 +1483,27 @@ class _QudsGame3DPainter extends CustomPainter {
     );
   }
 
-  /// Paints a 3D polygon with directional gradient shading and procedural
-  /// perspective-aligned surface micro-detail (wood grain, velvet felt, metal
-  /// sheen, grass stripes, asphalt speckles, stone veins, glass reflection).
+  static final Float64List _identityMatrix4 = Float64List.fromList(<double>[
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+  ]);
+
+  /// Paints a 3D polygon with real UV-mapped image textures (when attached) or
+  /// directional gradient shading + procedural perspective surface micro-detail.
   void _paintRealisticPoly(Canvas canvas, _DrawPoly poly) {
     final pts = poly.points;
     if (pts.length < 3) return;
@@ -1352,55 +1514,100 @@ class _QudsGame3DPainter extends CustomPainter {
     path.close();
 
     if (!poly.wireframe) {
-      final p0 = pts.first;
-      final pOpp = pts[pts.length ~/ 2];
-      final spanSq = (pOpp.dx - p0.dx) * (pOpp.dx - p0.dx) +
-          (pOpp.dy - p0.dy) * (pOpp.dy - p0.dy);
-
-      if (spanSq > 16.0 && poly.gradLight != null && poly.gradDark != null) {
-        if (poly.material == 'metal') {
-          // Metallic 3-band specular horizon reflection
-          final mid = Color.lerp(poly.gradLight!, Colors.white, 0.34) ??
-              poly.gradLight!;
-          canvas.drawPath(
-            path,
-            Paint()
-              ..style = PaintingStyle.fill
-              ..isAntiAlias = true
-              ..shader = ui.Gradient.linear(
-                p0,
-                pOpp,
-                [poly.gradDark!, mid, poly.fillColor, poly.gradDark!],
-                const [0.0, 0.36, 0.68, 1.0],
-              ),
+      final texImg = poly.texture != null
+          ? QudsTextureCache.instance.resolve(
+              poly.texture,
+              scene.textures,
+              onDecoded: onTextureDecoded,
+            )
+          : null;
+      final uvs = poly.uvs;
+      if (texImg != null && uvs != null && uvs.length == pts.length) {
+        final iw = texImg.width.toDouble();
+        final ih = texImg.height.toDouble();
+        final tint = poly.lightTint ?? Colors.white;
+        final positions = <Offset>[];
+        final texCoords = <Offset>[];
+        final colors = <Color>[];
+        // Triangulate convex polygon fan (0, i, i+1)
+        for (var i = 1; i < pts.length - 1; i++) {
+          positions.add(pts[0]);
+          positions.add(pts[i]);
+          positions.add(pts[i + 1]);
+          texCoords.add(Offset(uvs[0].dx * iw, uvs[0].dy * ih));
+          texCoords.add(Offset(uvs[i].dx * iw, uvs[i].dy * ih));
+          texCoords.add(Offset(uvs[i + 1].dx * iw, uvs[i + 1].dy * ih));
+          colors.add(tint);
+          colors.add(tint);
+          colors.add(tint);
+        }
+        final verts = ui.Vertices(
+          ui.VertexMode.triangles,
+          positions,
+          textureCoordinates: texCoords,
+          colors: colors,
+        );
+        final texPaint = Paint()
+          ..isAntiAlias = true
+          ..shader = ui.ImageShader(
+            texImg,
+            TileMode.repeated,
+            TileMode.repeated,
+            _identityMatrix4,
+            filterQuality: FilterQuality.low,
           );
+        canvas.drawVertices(verts, BlendMode.modulate, texPaint);
+      } else {
+        final p0 = pts.first;
+        final pOpp = pts[pts.length ~/ 2];
+        final spanSq = (pOpp.dx - p0.dx) * (pOpp.dx - p0.dx) +
+            (pOpp.dy - p0.dy) * (pOpp.dy - p0.dy);
+
+        if (spanSq > 16.0 && poly.gradLight != null && poly.gradDark != null) {
+          if (poly.material == 'metal') {
+            // Metallic 3-band specular horizon reflection
+            final mid = Color.lerp(poly.gradLight!, Colors.white, 0.34) ??
+                poly.gradLight!;
+            canvas.drawPath(
+              path,
+              Paint()
+                ..style = PaintingStyle.fill
+                ..isAntiAlias = true
+                ..shader = ui.Gradient.linear(
+                  p0,
+                  pOpp,
+                  [poly.gradDark!, mid, poly.fillColor, poly.gradDark!],
+                  const [0.0, 0.36, 0.68, 1.0],
+                ),
+            );
+          } else {
+            canvas.drawPath(
+              path,
+              Paint()
+                ..style = PaintingStyle.fill
+                ..isAntiAlias = true
+                ..shader = ui.Gradient.linear(
+                  p0,
+                  pOpp,
+                  [poly.gradLight!, poly.fillColor, poly.gradDark!],
+                  const [0.0, 0.52, 1.0],
+                ),
+            );
+          }
         } else {
           canvas.drawPath(
             path,
             Paint()
+              ..color = poly.fillColor
               ..style = PaintingStyle.fill
-              ..isAntiAlias = true
-              ..shader = ui.Gradient.linear(
-                p0,
-                pOpp,
-                [poly.gradLight!, poly.fillColor, poly.gradDark!],
-                const [0.0, 0.52, 1.0],
-              ),
+              ..isAntiAlias = true,
           );
         }
-      } else {
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = poly.fillColor
-            ..style = PaintingStyle.fill
-            ..isAntiAlias = true,
-        );
-      }
 
-      // Perspective-mapped procedural surface texture overlay (only when close enough to see!)
-      if (spanSq > 140.0 && poly.fogFactor < 0.82) {
-        _paintSurfaceTexture(canvas, path, poly);
+        // Perspective-mapped procedural surface texture overlay (only when close enough to see!)
+        if (spanSq > 140.0 && poly.fogFactor < 0.82) {
+          _paintSurfaceTexture(canvas, path, poly);
+        }
       }
     }
 
@@ -1695,6 +1902,8 @@ class _QudsGame3DPainter extends CustomPainter {
           hasExplicitGrid: hasGrid,
           edgeColor:
               hasGrid ? _parseHex(m.gridColor).withValues(alpha: 0.22) : null,
+          texture: m.texture,
+          uvScale: m.uvScale,
         ));
       }
     }
@@ -1808,7 +2017,9 @@ class _QudsGame3DPainter extends CustomPainter {
               metallic: m.metallic,
               planeY: topPlaneY,
               seed: sd + 1,
-              seamless: seamless),
+              seamless: seamless,
+              texture: m.texture,
+              uvScale: m.uvScale),
         if (emitPosZ)
           _Face3D([v[4], v[5], v[6], v[7]], c,
               emissive: e,
@@ -1819,7 +2030,9 @@ class _QudsGame3DPainter extends CustomPainter {
               metallic: m.metallic,
               planeY: topPlaneY,
               seed: sd + 2,
-              seamless: seamless),
+              seamless: seamless,
+              texture: m.texture,
+              uvScale: m.uvScale),
         _Face3D([v[3], v[7], v[6], v[2]], c,
             emissive: e,
             wireframe: m.wireframe,
@@ -1829,7 +2042,9 @@ class _QudsGame3DPainter extends CustomPainter {
             metallic: m.metallic,
             planeY: topPlaneY,
             seed: sd + 3,
-            seamless: seamless),
+            seamless: seamless,
+            texture: m.texture,
+            uvScale: m.uvScale),
         _Face3D([v[0], v[1], v[5], v[4]], c,
             emissive: e,
             wireframe: m.wireframe,
@@ -1839,7 +2054,9 @@ class _QudsGame3DPainter extends CustomPainter {
             metallic: m.metallic,
             planeY: topPlaneY,
             seed: sd + 4,
-            seamless: seamless),
+            seamless: seamless,
+            texture: m.texture,
+            uvScale: m.uvScale),
         if (emitPosX)
           _Face3D([v[1], v[2], v[6], v[5]], c,
               emissive: e,
@@ -1850,7 +2067,9 @@ class _QudsGame3DPainter extends CustomPainter {
               metallic: m.metallic,
               planeY: topPlaneY,
               seed: sd + 5,
-              seamless: seamless),
+              seamless: seamless,
+              texture: m.texture,
+              uvScale: m.uvScale),
         if (emitNegX)
           _Face3D([v[4], v[7], v[3], v[0]], c,
               emissive: e,
@@ -1861,7 +2080,9 @@ class _QudsGame3DPainter extends CustomPainter {
               metallic: m.metallic,
               planeY: topPlaneY,
               seed: sd + 6,
-              seamless: seamless),
+              seamless: seamless,
+              texture: m.texture,
+              uvScale: m.uvScale),
       ];
     }
 
@@ -2285,5 +2506,6 @@ class _QudsGame3DPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _QudsGame3DPainter oldDelegate) =>
-      !identical(oldDelegate.scene, scene);
+      !identical(oldDelegate.scene, scene) ||
+      oldDelegate.textureVersion != textureVersion;
 }

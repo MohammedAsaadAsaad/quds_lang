@@ -43,6 +43,7 @@ class QudsPhysicsBody {
     this.metallic,
     this.emissive,
     this.glow,
+    this.texture,
   });
 
   final String id;
@@ -72,6 +73,7 @@ class QudsPhysicsBody {
   double? metallic;
   double? emissive;
   bool? glow;
+  String? texture;
   bool grounded = false;
   bool alive = true;
 
@@ -106,6 +108,7 @@ class QudsPhysicsBody {
         if (metallic != null) 'metallic': metallic,
         if (emissive != null) 'emissive': emissive,
         if (glow != null) 'glow': glow,
+        if (texture != null) 'texture': texture,
       });
 }
 
@@ -1058,6 +1061,7 @@ QudsHostModule buildQudsPhysicsModule({
               ? (n['emissive'] as num).toDouble().clamp(0.0, 1.0)
               : null,
           glow: n['glow'] as bool?,
+          texture: (n['texture'] as String?) ?? (n['image'] as String?),
         );
         world.bodies[id] = b;
         return b.toQudsMap();
@@ -1108,6 +1112,7 @@ QudsHostModule buildQudsPhysicsModule({
               ? (n['emissive'] as num).toDouble().clamp(0.0, 1.0)
               : null,
           glow: n['glow'] as bool?,
+          texture: (n['texture'] as String?) ?? (n['image'] as String?),
         );
         world.bodies[id] = b;
         return b.toQudsMap();

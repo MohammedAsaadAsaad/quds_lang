@@ -18,6 +18,7 @@ import '../interpreter/data_module.dart';
 import '../interpreter/decorators_module.dart';
 import '../interpreter/engine3d_module.dart';
 import '../interpreter/environment.dart';
+import '../interpreter/game_module.dart';
 import '../interpreter/host_bridge.dart';
 import '../interpreter/pen_module.dart';
 import '../interpreter/physics_module.dart';
@@ -65,6 +66,7 @@ class QudsEditorEngine {
     buildQudsDecoratorsModule(),
     buildQudsPhysicsModule(),
     buildQudsEngine3DModule(),
+    buildQudsGameModule(),
     buildQudsAudioModule(),
     buildQudsDataModule(),
     buildQudsPenModule(),
@@ -1656,7 +1658,11 @@ class QudsEditorEngine {
       ),
       (
         'quds:engine3d',
-        'Real-time 3D game engine with cameras, meshes, lighting, particles, and physics sync'
+        'Real-time 3D graphics engine with cameras, general primitives, lighting, particles, and textures'
+      ),
+      (
+        'quds:game',
+        'Independent 2D & 3D game engine package unifying scenes, physics, audio SFX, textures, input controls, decorators, and game prefabs'
       ),
       (
         'quds:web',

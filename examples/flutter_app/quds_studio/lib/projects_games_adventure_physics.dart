@@ -14,8 +14,8 @@ import 'package:quds/interpreter.dart';
 
 import 'project_templates.dart';
 
-/// 5 new showcase games (3 True-3D + 2 Advanced 2D Physics) bringing total
-/// Games Hub games to 70 (13 True-3D!).
+/// 7 showcase games (4 True-3D + 3 Advanced 2D Physics & Image Textures)
+/// bringing total Games Hub games to 72 (14 True-3D!).
 List<StudioProjectTemplate> get adventurePhysicsGameTemplates => [
       StudioProjectTemplate(
         id: 'game_3d_sky_kingdom_adventure',
@@ -63,6 +63,21 @@ List<StudioProjectTemplate> get adventurePhysicsGameTemplates => [
         builder: _buildFortressSiege3D,
       ),
       StudioProjectTemplate(
+        id: 'game_3d_textured_craft_arena',
+        nameAr: '🧱 ساحة القلعة بالصور والخامات 3D',
+        nameEn: '🧱 3D Real Image-Textured Arena',
+        subtitleAr:
+            'تطبيق صور حقيقية (assets/*.bmp/png) على أسطح 3D عبر quds:game · طوب، صناديق خشبية، عشب وأهداف مصورة!',
+        subtitleEn:
+            'Real image textures (assets/*.bmp) UV-mapped onto 3D planes, crates, brick towers & spheres via quds:game',
+        icon: Icons.texture_rounded,
+        accentColor: const Color(0xFF38BDF8),
+        section: WorkspaceSection.gamesHub,
+        gameGenre: GameGenre.games3d,
+        stagesCount: 5,
+        builder: _buildTexturedCraftArena3D,
+      ),
+      StudioProjectTemplate(
         id: 'game_2d_hill_climb_physics',
         nameAr: '🏎️ سباق التلال الفيزيائي 2D',
         nameEn: '🏎️ 2D Physics Hill Climb',
@@ -92,6 +107,21 @@ List<StudioProjectTemplate> get adventurePhysicsGameTemplates => [
         stagesCount: 5,
         builder: _buildTrickHoopsPhysics2D,
       ),
+      StudioProjectTemplate(
+        id: 'game_2d_sprite_quest',
+        nameAr: '🖼️ مغامرة الصور والسبرايت 2D',
+        nameEn: '🖼️ 2D Image Sprites & Tiles Quest',
+        subtitleAr:
+            'محرك quds:game الثنائي الأبعاد مع سبرايت صور حقيقية (assets/*.bmp) ومنصات مصورة بـ 70 سطراً فقط!',
+        subtitleEn:
+            'Ultra-concise quds:game 2D platformer using real assets/*.bmp sprites, textured tiles & physics in ~70 lines',
+        icon: Icons.image_rounded,
+        accentColor: const Color(0xFFA855F7),
+        section: WorkspaceSection.gamesHub,
+        gameGenre: GameGenre.racingPlatformer,
+        stagesCount: 5,
+        builder: _buildSpriteQuest2D,
+      ),
     ];
 
 // ============================================================================
@@ -107,6 +137,7 @@ QudsWorkspace _buildSkyKingdomAdventure3D() {
   ws.writeFile('main.quds', r'''
 # 🏃‍♂️ مغامرة المملكة الأفقية 3D — عالم أفقي ثلاثي الأبعاد متحرك!
 use quds:engine3d as e3d
+use quds:game as game
 use quds:physics as phys
 use quds:audio as audio
 use dart:math as math
@@ -332,7 +363,7 @@ for ti in 0..<treeXs.length:
   tx = treeXs[ti]
   if (tx - hx).abs() < 26.0:
     sc = 1.05 + (ti % 3) * 0.22
-    s.tree("bg_tree_{ti}", pos: [tx, 0.0, 4.2 + (ti % 2) * 2.2], scale: [sc, sc, sc], color: if ti % 2 == 0: "#15803D" else: "#16A34A")
+    game.tree(s, "bg_tree_{ti}", pos: [tx, 0.0, 4.2 + (ti % 2) * 2.2], scale: [sc, sc, sc], color: if ti % 2 == 0: "#15803D" else: "#16A34A")
 
 # Glossy Emerald Warp Pipes with flared top rims
 for i in 0..<pipes.length:
@@ -354,7 +385,7 @@ for ci in 0..<coinPos.length:
   if not st.coinGot[ci]:
     cp = coinPos[ci]
     if (cp[0] - hx).abs() < 24.0:
-      s.coin("coin_{ci}", pos: [cp[0], cp[1] + math.sin(clk.t * 3.8 + ci) * 0.18, 0.0], rot: [0.0, clk.t * 3.4 + ci, 0.0], color: "#FACC15", accent: "#D97706")
+      game.coin(s, "coin_{ci}", pos: [cp[0], cp[1] + math.sin(clk.t * 3.8 + ci) * 0.18, 0.0], rot: [0.0, clk.t * 3.4 + ci, 0.0], color: "#FACC15", accent: "#D97706")
 
 # Patrolling 3D Enemies
 for mi in 0..<4:
@@ -374,7 +405,7 @@ if (goalX - hx).abs() < 28.0:
 # Our Animated 3D Adventurer Hero!
 heroYaw = if st.facing > 0.0: 1.45 else: -1.45
 runTilt = if vx.abs() > 1.0: math.sin(clk.t * 14.0) * 0.12 else: 0.0
-s.hero("hero_3d", pos: [hx, hy, 0.0], rot: [runTilt, heroYaw, 0.0], scale: 1.05, color: "#EF4444", accent: "#DC2626")
+game.hero(s, "hero_3d", pos: [hx, hy, 0.0], rot: [runTilt, heroYaw, 0.0], scale: 1.05, color: "#EF4444", accent: "#DC2626")
 
 if st.sparkT > 0.0 and st.sparkPts.length > 0:
   s.particles(st.sparkPts, size: 0.28, color: "#FDE047", glow: true)
@@ -403,6 +434,7 @@ QudsWorkspace _buildOpenRallyWorld3D() {
   ws.writeFile('main.quds', r'''
 # 🚙 عالم القيادة المفتوح 3D — خريطة مفتوحة بالكامل بفيزياء quds:physics!
 use quds:engine3d as e3d
+use quds:game as game
 use quds:physics as phys
 use quds:audio as audio
 use dart:math as math
@@ -529,7 +561,7 @@ for ti in 0..<trees.length:
   tr = trees[ti]
   if (tr[0] - cx).abs() < 46.0 and (tr[1] - cz).abs() < 46.0:
     sc = 1.2 + (ti % 3) * 0.35
-    s.tree("pine_{ti}", pos: [tr[0], 0.0, tr[1]], scale: [sc, sc, sc], color: if ti % 2 == 0: "#15803D" else: "#166534")
+    game.tree(s, "pine_{ti}", pos: [tr[0], 0.0, tr[1]], scale: [sc, sc, sc], color: if ti % 2 == 0: "#15803D" else: "#166534")
 
 for rk in world.bodies(tag: "rock"):
   s.box(rk.id, pos: [rk.x, rk.y, rk.z], size: [rk.w, rk.h, rk.d], color: rk.color, material: "stone")
@@ -540,7 +572,7 @@ s.ring("cp_ring", pos: [nextCp[0], 2.2, nextCp[1]], radius: 2.3, thickness: 0.28
 s.billboard("🏁 الهدف", pos: [nextCp[0], 5.2, nextCp[1]], color: "#FEF08A", size: 13.0)
 
 # Hero 3D Rally Car + live guide dot pointing toward next gate!
-s.car("hero_rally", pos: [cx, math.max(0.05, cy - 0.80), cz], rot: [0.0, st.yaw, -(ptr.x * 0.14)], scale: 1.15, color: if st.boostT > 0.0: "#FACC15" else: "#EF4444", accent: "#F8FAFC", glow: st.boostT > 0.0)
+game.car(s, "hero_rally", pos: [cx, math.max(0.05, cy - 0.80), cz], rot: [0.0, st.yaw, -(ptr.x * 0.14)], scale: 1.15, color: if st.boostT > 0.0: "#FACC15" else: "#EF4444", accent: "#F8FAFC", glow: st.boostT > 0.0)
 gdx = nextCp[0] - cx
 gdz = nextCp[1] - cz
 gLen = math.sqrt(gdx * gdx + gdz * gdz) + 0.001
@@ -568,12 +600,13 @@ QudsWorkspace _buildFortressSiege3D() {
   final ws = QudsWorkspace(name: '3D Explosive Fortress Siege');
   ws.writeFile('assets/config.json', '''{
   "game": "3D Explosive Fortress Siege",
-  "engine": "quds:engine3d + quds:physics",
+  "engine": "quds:engine3d + quds:game + quds:physics",
   "castles": 5
 }''');
   ws.writeFile('main.quds', r'''
 # 🏰 حصار القلاع المتفجرة 3D — تفجيرات فيزيائية متسلسلة عبر quds:physics!
 use quds:engine3d as e3d
+use quds:game as game
 use quds:physics as phys
 use quds:audio as audio
 use dart:math as math
@@ -709,8 +742,8 @@ if st.shake > 0.01:
 s.camera(pos: [aimYaw * 4.2, 6.8, -11.2], target: [0.0, 3.4, 14.5], fov: 58.0)
 
 s.plane("courtyard", pos: [0.0, 0.0, 14.0], size: [42.0, 62.0], color: "#3A2D23", gridStep: 3.2, material: "stone", roughness: 0.86)
-s.tree("side_t1", pos: [-10.0, 0.0, 12.0], scale: 1.35, color: "#15803D")
-s.tree("side_t2", pos: [10.5, 0.0, 14.0], scale: 1.45, color: "#166534")
+game.tree(s, "side_t1", pos: [-10.0, 0.0, 12.0], scale: 1.35, color: "#15803D")
+game.tree(s, "side_t2", pos: [10.5, 0.0, 14.0], scale: 1.45, color: "#166534")
 s.box("catapult_base", pos: [0.0, 0.55, -3.0], size: [2.4, 1.1, 2.4], color: "#6B3A1E", material: "wood", roughness: 0.35)
 s.cylinder("catapult_arm", pos: [muzzle[0] * 0.5, 1.4, -2.6], radius: 0.36, height: 2.3, rot: [1.57 - aimPitch, aimYaw, 0.0], color: "#1E293B", material: "metal", metallic: 0.9)
 s.particles(points: phys.ballisticArc(muzzle, [vx, vy, vz], gravity: [0.0, -19.0, 0.0], steps: 14, dt: 0.065), size: 0.22, color: if st.ammo == 1: "#F97316" else: "#FDE047", glow: true)
@@ -732,20 +765,128 @@ s.render()
 }
 
 // ============================================================================
-// 4. 2D PHYSICS HILL CLIMB — Horizontal Scrolling Terrain + Suspension + Flips
+// 4. 3D REAL IMAGE-TEXTURED CRAFT ARENA (`quds:game` + real assets/*.bmp!)
+// ============================================================================
+QudsWorkspace _buildTexturedCraftArena3D() {
+  final ws = QudsWorkspace(name: '3D Real Image-Textured Arena');
+  ws.writeFile('assets/config.json', '''{
+  "game": "3D Real Image-Textured Arena",
+  "engine": "quds:game (3D + Real Image Textures)",
+  "stages": 5,
+  "textures": ["assets/grass.bmp", "assets/brick.bmp", "assets/crate.bmp", "assets/wood.bmp", "assets/target.bmp"]
+}''');
+  // Pre-seed real binary BMP image files inside assets/ — developers can also
+  // drop any .png / .jpg / .bmp image into assets/ and reference it by path!
+  ws.writeAssetBytes(
+      'assets/grass.bmp', generateQudsProceduralTextureBmp('grass', size: 64));
+  ws.writeAssetBytes(
+      'assets/brick.bmp', generateQudsProceduralTextureBmp('brick', size: 64));
+  ws.writeAssetBytes(
+      'assets/crate.bmp', generateQudsProceduralTextureBmp('crate', size: 64));
+  ws.writeAssetBytes(
+      'assets/wood.bmp', generateQudsProceduralTextureBmp('wood', size: 64));
+  ws.writeAssetBytes('assets/target.bmp',
+      generateQudsProceduralTextureBmp('target', size: 64));
+
+  ws.writeFile('main.quds', r'''
+# 🧱 ساحة القلعة بالصور والخامات الحقيقية 3D — عبر حزمة quds:game المستقلة!
+# يمكنك استبدال أي ملف في مجلد assets/ بصورة PNG/JPG/BMP خاصة بك وتطبيقها عبر texture: "assets/..."
+use quds:game as game
+use quds:physics as phys
+use dart:math as math
+
+g = game.create("🧱 ساحة الخامات والصور 3D", mode: "3d", preset: "meadow", gravity: [0.0, -18.0, 0.0], damping: 0.992)
+st = game.store(stage: 1, score: 0, shots: 0, seq: 0, cleared: false, msg: "اسحب للتصويب واضغط 🔥 إطلاق لهدم برج الصناديق والطوب المُكسى بالصور!")
+
+buildArena(lv: int):
+  g.world.reset()
+  g.world.plane("floor", normal: [0.0, 1.0, 0.0], offset: 0.0, restitution: 0.35, friction: 0.52)
+  z = 13.0 + (lv % 2) * 1.5
+  for row in 0..2:
+    y = 0.8 + row * 1.55
+    g.world.box("brick_l_{row}", [-2.2, y, z], size: [1.5, 1.5, 1.5], mass: 1.4, tag: "brick", color: "#B94A34", texture: "assets/brick.bmp")
+    g.world.box("brick_r_{row}", [2.2, y, z], size: [1.5, 1.5, 1.5], mass: 1.4, tag: "brick", color: "#B94A34", texture: "assets/brick.bmp")
+  g.world.box("plank_top", [0.0, 4.75, z], size: [6.0, 0.6, 1.5], mass: 1.5, tag: "wood", color: "#A86C38", texture: "assets/wood.bmp")
+  g.world.box("crate_mid", [0.0, 0.8, z], size: [1.5, 1.5, 1.5], mass: 1.1, tag: "crate", color: "#C28442", texture: "assets/crate.bmp")
+  g.world.sphere("bull_orb", [0.0, 5.75, z], r: 0.72, mass: 0.9, tag: "target", color: "#EF4444", texture: "assets/target.bmp")
+  st.shots = 0
+  st.cleared = false
+
+@game.once
+initArena():
+  buildArena(st.stage)
+
+yaw = phys.clamp(g.ptr.x * 0.45, -0.45, 0.45)
+pitch = phys.clamp(0.32 + g.ptr.y * 0.25, 0.14, 0.62)
+spd = 25.0
+vel = [math.sin(yaw) * math.cos(pitch) * spd, math.sin(pitch) * spd, math.cos(yaw) * math.cos(pitch) * spd]
+muzzle = [math.sin(yaw) * 1.2, 1.5, -2.5]
+
+@game.on("fire", caption: "🔥 إطلاق")
+onFire():
+  st.seq += 1
+  st.shots += 1
+  g.world.sphere("shot_{st.seq}", muzzle, r: 0.58, vel: vel, mass: 5.0, restitution: 0.45, tag: "shot", color: "#38BDF8", texture: "assets/target.bmp")
+  g.sfx("explosion")
+
+@game.on("next", caption: "⏭️ التالي")
+onNext():
+  st.stage = (st.stage % 5) + 1
+  buildArena(st.stage)
+  g.sfx("levelup")
+
+@game.on("reset", caption: "🔄 إعادة")
+onReset():
+  buildArena(st.stage)
+  g.sfx("powerup")
+
+onHit(ev: Object):
+  st.score += (ev.impact * 4).toInt()
+  g.sfx("hit")
+
+g.world.onHit(onHit, minImpact: 2.8)
+g.world.step(g.clk.dt)
+
+orb = g.world.body("bull_orb")
+if not st.cleared and orb != null and orb.y < 1.2:
+  st.cleared = true
+  st.score += 500
+  st.msg = "🏆 أصبت الهدف المُصوّر وهدمت القلعة! +500"
+  g.sfx("success")
+
+g.camera(pos: [yaw * 3.8, 6.2, -10.5], target: [0.0, 2.8, 12.5], fov: 58.0)
+g.plane("ground_tex", pos: [0.0, 0.0, 12.0], size: [38.0, 52.0], color: "#2EA043", texture: "assets/grass.bmp", uvScale: 2.0)
+g.box("cannon_base", pos: [0.0, 0.5, -3.0], size: [2.2, 1.0, 2.2], color: "#A86C38", texture: "assets/wood.bmp")
+g.tree("t_left", pos: [-8.5, 0.0, 11.0], scale: 1.25)
+g.tree("t_right", pos: [8.5, 0.0, 13.0], scale: 1.35)
+g.particles(points: phys.ballisticArc(muzzle, vel, gravity: [0.0, -18.0, 0.0], steps: 12, dt: 0.065), size: 0.2, color: "#FDE047")
+g.attach()
+g.overlay(
+  title: "🧱 مرحلة {st.stage}/5  |  النقاط: {st.score}  |  الطلقات: {st.shots}",
+  subtitle: st.msg,
+  banner: if st.cleared: "🏆 فوز! اضغط ⏭️ التالي" else: null,
+  stats: [["المرحلة", "{st.stage} / 5", "#38BDF8"], ["النقاط", st.score, "#FACC15"], ["الخامات", "5 صور BMP", "#22C55E"]]
+)
+g.render()
+''');
+  return ws;
+}
+
+// ============================================================================
+// 5. 2D PHYSICS HILL CLIMB — Concise quds:viz (6 Features + Game Car Prefab!)
 // ============================================================================
 QudsWorkspace _buildHillClimbPhysics2D() {
   final ws = QudsWorkspace(name: '2D Physics Hill Climb');
   ws.writeFile('assets/config.json', '''{
   "game": "2D Physics Hill Climb",
-  "engine": "quds:viz + quds:physics",
+  "engine": "quds:viz + quds:game + quds:physics",
   "biomes": 5
 }''');
   ws.writeFile('main.quds', r'''
-# 🏎️ سباق التلال الفيزيائي 2D — تضاريس أفقية متحركة بفيزياء الميل والشقلبات!
+# 🏎️ سباق التلال الفيزيائي 2D — مختصر عبر ميزات quds:viz الست!
 use quds:viz as viz
+use quds:game as game
 use quds:physics as phys
-use quds:audio as audio
 use dart:math as math
 
 clk = viz.animate(fps: 60)
@@ -757,54 +898,49 @@ st = viz.store(
   msg: "المس يمين الشاشة للانطلاق ويسارها للفرملة والشقلبة الهوائية!"
 )
 
-# Continuous procedural rolling hills height function
 terrainY(wx: double, b: int) -> double:
   amp = 1.6 + b * 0.35
   return -2.2 + math.sin(wx * 0.14) * amp + math.cos(wx * 0.31) * (amp * 0.42)
 
-terrainSlope(wx: double, b: int) -> double:
-  return (terrainY(wx + 0.3, b) - terrainY(wx - 0.3, b)) / 0.6
-
-if viz.pressed("boost", label: "⚡ تيربو"):
+@viz.on("boost", caption: "⚡ تيربو")
+onBoost():
   if not st.over and st.fuel >= 15.0:
     st.vx += 10.5
     st.vy += 4.2
     st.fuel -= 12.0
-    audio.sfx("laser")
+    game.sfx("laser")
 
-if viz.pressed("flip", label: "🔄 شقلبة"):
+@viz.on("flip", caption: "🔄 شقلبة")
+onFlip():
   if not st.over:
     st.vy = math.max(st.vy, 7.5)
     st.vang += 6.2
-    audio.sfx("jump")
+    game.sfx("jump")
 
-if viz.pressed("reset", label: "🔁 إعادة"):
+@viz.on("reset", caption: "🔁 إعادة")
+onReset():
   st.reset()
-  audio.sfx("powerup")
+  game.sfx("powerup")
 
 if not st.over:
   st.biome = phys.clamp((st.x / 95.0).floor() + 1.0, 1.0, 5.0).toInt()
   gas = ptr.down and ptr.x >= 0.0
   brake = ptr.down and ptr.x < 0.0
-
   gY = terrainY(st.x, st.biome)
-  slope = terrainSlope(st.x, st.biome)
-  onGround = st.y <= gY + 0.92
+  slope = (terrainY(st.x + 0.3, st.biome) - terrainY(st.x - 0.3, st.biome)) / 0.6
 
-  if onGround:
+  if st.y <= gY + 0.92:
     if st.airSpin.abs() > 5.0:
       st.flips += 1
       st.score += 350
       st.msg = "🔥 شقلبة هوائية مثالية! +350"
-      audio.sfx("success")
+      game.sfx("success")
     st.airSpin = 0.0
-    targetAng = math.atan(slope)
-    st.ang = phys.lerp(st.ang, targetAng, phys.clamp(clk.dt * 12.0, 0.0, 1.0))
+    st.ang = phys.lerp(st.ang, math.atan(slope), phys.clamp(clk.dt * 12.0, 0.0, 1.0))
     st.vang = 0.0
     st.y = gY + 0.85
     if st.vy < 0.0:
       st.vy = 0.0
-    # Slope gravity pull + engine thrust
     st.vx -= slope * 13.5 * clk.dt
     if gas and st.fuel > 0.0:
       st.vx = math.min(20.0, st.vx + 22.0 * clk.dt)
@@ -815,91 +951,63 @@ if not st.over:
       st.vx = st.vx * 0.985
   else:
     st.vy -= 21.0 * clk.dt
-    if gas:
-      st.vang -= 4.2 * clk.dt
-    else if brake:
-      st.vang += 4.6 * clk.dt
+    st.vang = (st.vang + (if gas: -4.2 else: (if brake: 4.6 else: 0.0)) * clk.dt) * 0.96
     st.ang += st.vang * clk.dt
     st.airSpin += st.vang * clk.dt
-    st.vang = st.vang * 0.96
 
   st.x += st.vx * clk.dt
   st.y += st.vy * clk.dt
   st.fuel = math.max(0.0, st.fuel - 1.4 * clk.dt)
   if st.x > 0.0:
     st.score = math.max(st.score, (st.x * 4.0).toInt() + st.coins * 50 + st.flips * 350)
-
-  # Collect coins along hills
   if (st.x - st.nextCoinX).abs() < 1.8:
     st.coins += 1
     st.score += 80
     st.nextCoinX = st.x + 11.0 + ((clk.frame % 5) * 2.0)
-    audio.sfx("coin")
+    game.sfx("coin")
   else if st.nextCoinX < st.x - 10.0:
     st.nextCoinX = st.x + 12.0
-
-  # Collect fuel canisters
   if (st.x - st.nextFuelX).abs() < 2.0:
     st.fuel = 100.0
     st.nextFuelX = st.x + 36.0
     st.msg = "⛽ تم تعبئة الوقود 100%!"
-    audio.sfx("powerup")
+    game.sfx("powerup")
   else if st.nextFuelX < st.x - 10.0:
     st.nextFuelX = st.x + 28.0
-
   if st.fuel <= 0.0 and st.vx.abs() < 0.35:
     st.over = true
     st.msg = "⛽ نفد الوقود! اضغط 🔁 إعادة للبدء من جديد"
-    audio.sfx("gameover")
+    game.sfx("gameover")
 
-# RENDER HORIZONTAL SCROLLING 2D PHYSICS WORLD
 camX = st.x + 4.0
-bgCols = ["#0C4A6E", "#7C2D12", "#1E3A8A", "#3B0764", "#0F172A"]
-groundCols = ["#15803D", "#D97706", "#E2E8F0", "#7C3AED", "#64748B"]
+presets = ["meadow", "canyon", "ocean", "space", "arcade"]
+groundCols = ["#15803D", "#D97706", "#0284C7", "#7C3AED", "#475569"]
 bIdx = (st.biome - 1) % 5
 
-sc = viz.scene(
-  title: "🏎️ سباق التلال الفيزيائي — بيئة {st.biome}/5",
-  bounds: [camX - 12.0, camX + 12.0, -7.5, 8.5],
-  bg: bgCols[bIdx]
-)
-
-# Sun / Moon glow
+sc = viz.scene(preset: presets[bIdx], bounds: [camX - 12.0, camX + 12.0, -7.5, 8.5])
 sc.circle("sun", [camX + 7.5, 5.8], 1.5, fill: "#FEF08A", glow: true)
-
-# Smooth scrolling terrain polygon + lush grass/snow top edge
 var polyPts = [[camX - 13.0, -8.5]]
 for i in 0..26:
   tx = camX - 13.0 + i * 1.0
   polyPts.add([tx, terrainY(tx, st.biome)])
 polyPts.add([camX + 13.0, -8.5])
 sc.polygon("hills", polyPts, fill: groundCols[bIdx], stroke: "#FEF3C7", strokeWidth: 2.6)
-
-# Floating golden coin & red fuel canister ahead on the hills
-sc.circle("coin", [st.nextCoinX, terrainY(st.nextCoinX, st.biome) + 1.55], 0.58, fill: "#FACC15", stroke: "#FEF08A", strokeWidth: 2.0, glow: true)
-sc.rect("fuel", [st.nextFuelX - 0.55, terrainY(st.nextFuelX, st.biome) + 0.4], 1.1, 1.3, radius: 0.2, fill: "#EF4444", stroke: "#FEE2E2", strokeWidth: 1.8, glow: true)
-
-# Buggy chassis + front/rear wheels rotated by real slope angle!
-ca = math.cos(st.ang)
-sa = math.sin(st.ang)
-sc.circle("w_back", [st.x - ca * 1.15, st.y - 0.35 - sa * 1.15], 0.52, fill: "#0F172A", stroke: "#94A3B8", strokeWidth: 2.2)
-sc.circle("w_front", [st.x + ca * 1.15, st.y - 0.35 + sa * 1.15], 0.52, fill: "#0F172A", stroke: "#94A3B8", strokeWidth: 2.2)
-sc.rect("chassis", [st.x - 1.4, st.y - 0.15], 2.8, 0.85, radius: 0.3, fill: "#EF4444", stroke: "#FCA5A5", strokeWidth: 2.0, dropShadow: true)
-sc.circle("driver", [st.x - 0.1, st.y + 0.95], 0.42, fill: "#FDE047", stroke: "#0F172A", strokeWidth: 1.6)
-
-# HUD
-sc.label("hdr", [camX, 7.6], "بيئة {st.biome}/5 • مسافة {math.max(0, st.x).toInt()}m • وقود {st.fuel.toInt()}% • شقلبات {st.flips}", color: "#F8FAFC", fontSize: 12.2, bold: true, align: "center", bg: "#0F172ACC")
-sc.label("sub", [camX, 6.5], st.msg, color: "#FDE047", fontSize: 10.8, align: "center", bg: "#020617AA")
-sc.readout("النقاط", st.score, color: "#22C55E")
-sc.readout("الوقود", "{st.fuel.toInt()}%", color: "#EF4444")
-sc.readout("الشقلبات", st.flips, color: "#FACC15")
+game.coin(sc, "coin", pos: [st.nextCoinX, terrainY(st.nextCoinX, st.biome) + 1.55], scale: 1.3)
+sc.rect("fuel", [st.nextFuelX, terrainY(st.nextFuelX, st.biome) + 1.0], 1.1, 1.3, radius: 0.2, fill: "#EF4444", stroke: "#FEE2E2", glow: true)
+game.car(sc, "buggy", pos: [st.x, st.y + 0.15], scale: 1.15, color: "#EF4444")
+sc.overlay(
+  title: "🏎️ بيئة {st.biome}/5 • مسافة {math.max(0, st.x).toInt()}m • شقلبات {st.flips}",
+  subtitle: st.msg,
+  bar: ["⛽ الوقود", st.fuel, 100.0, "#EF4444"],
+  stats: [["النقاط", st.score, "#22C55E"], ["الوقود", "{st.fuel.toInt()}%", "#EF4444"], ["الشقلبات", st.flips, "#FACC15"]]
+)
 sc.render()
 ''');
   return ws;
 }
 
 // ============================================================================
-// 5. 2D PHYSICS TRICK-SHOT HOOPS — Backboard/Rim Collisions + Wind + Trampoline
+// 6. 2D PHYSICS TRICK-SHOT HOOPS — Concise quds:viz (6 Features + Attach!)
 // ============================================================================
 QudsWorkspace _buildTrickHoopsPhysics2D() {
   final ws = QudsWorkspace(name: '2D Physics Trick-Shot Hoops');
@@ -909,7 +1017,7 @@ QudsWorkspace _buildTrickHoopsPhysics2D() {
   "courts": 5
 }''');
   ws.writeFile('main.quds', r'''
-# 🏀 كرة السلة الفيزيائية 2D — تصويب باليستي + ارتداد اللوحة والحلقة + رياح متغيرة!
+# 🏀 كرة السلة الفيزيائية 2D — مختصرة بـ @viz.once / @viz.on / sc.attach / sc.overlay!
 use quds:viz as viz
 use quds:physics as phys
 use quds:audio as audio
@@ -917,130 +1025,225 @@ use dart:math as math
 
 clk = viz.animate(fps: 60)
 ptr = viz.pointer()
-st = viz.store(
-  court: 1, score: 0, streak: 0, shots: 0, flying: false, flyT: 0.0,
-  scoredThisShot: false, windX: 0.0,
-  msg: "اسحب لتوجيه القوس الذهبي واضغط 🏀 ارمِ الكرة!"
-)
+st = viz.store(court: 1, score: 0, streak: 0, shots: 0, flying: false, flyT: 0.0, scored: false, windX: 0.0, msg: "اسحب لتوجيه القوس الذهبي واضغط 🏀 ارمِ الكرة!")
 
 w = phys.world("hoops_2d", gravity: [0.0, -18.5, 0.0], damping: 0.996, substeps: 6, bounds: [-9.5, 9.5, -5.8, 9.0, -2.0, 2.0])
-
 hoopX = 5.4
 hoopY = 1.6 + math.sin(clk.t * (0.8 + st.court * 0.4)) * (if st.court >= 3: 1.4 else: 0.0)
-launchPos = [-6.2, -2.6]
+launch = [-6.2, -2.6]
 
 setupCourt(c: int):
   w.reset()
   w.plane("floor", normal: [0.0, 1.0, 0.0], offset: -5.5, restitution: 0.78, friction: 0.25)
-  w.sphere("bball", [launchPos[0], launchPos[1], 0.0], r: 0.56, mass: 1.0, restitution: 0.78, friction: 0.15, tag: "ball", color: "#F97316")
-  # Backboard + Front & Back Rim bumpers + Bouncy Trampoline Pad!
-  w.box("board", [hoopX + 1.45, hoopY + 1.15, 0.0], size: [0.32, 2.8, 1.0], fixed: true, restitution: 0.75, tag: "board", color: "#E2E8F0")
+  w.sphere("bball", [launch[0], launch[1], 0.0], r: 0.56, mass: 1.0, restitution: 0.78, friction: 0.15, tag: "ball", color: "#F97316")
+  w.box("board", [hoopX + 1.45, hoopY + 1.15, 0.0], size: [0.32, 2.8, 1.0], fixed: true, restitution: 0.75, tag: "board", color: "#F8FAFC")
   w.sphere("rim_l", [hoopX - 0.95, hoopY, 0.0], r: 0.16, fixed: true, restitution: 0.72, tag: "rim", color: "#EF4444")
   w.sphere("rim_r", [hoopX + 1.05, hoopY, 0.0], r: 0.16, fixed: true, restitution: 0.72, tag: "rim", color: "#EF4444")
-  w.box("trampoline", [-0.5, -5.2, 0.0], size: [3.2, 0.45, 1.0], fixed: true, restitution: 1.28, tag: "tramp", color: "#38BDF8")
+  w.box("tramp", [-0.5, -5.2, 0.0], size: [3.2, 0.45, 1.0], fixed: true, restitution: 1.28, tag: "tramp", color: "#0EA5E9", glow: true)
   st.windX = if c >= 2: ((c % 2) * 2 - 1) * (1.2 + c * 0.65) else: 0.0
   st.flying = false
   st.flyT = 0.0
-  st.scoredThisShot = false
+  st.scored = false
 
-if st.shots == 0 and w.body("bball") == null:
+@viz.once
+initHoops():
   setupCourt(st.court)
 
-# Sync moving hoop parts
 w.setPos("board", [hoopX + 1.45, hoopY + 1.15, 0.0])
 w.setPos("rim_l", [hoopX - 0.95, hoopY, 0.0])
 w.setPos("rim_r", [hoopX + 1.05, hoopY, 0.0])
 w.setGravity(st.windX, -18.5, 0.0)
 
-aimAng = phys.clamp(0.78 + ptr.y * 0.42, 0.35, 1.28)
-aimSpd = phys.clamp(16.5 + ptr.x * 5.5, 11.0, 23.0)
-vx = math.cos(aimAng) * aimSpd
-vy = math.sin(aimAng) * aimSpd
+ang = phys.clamp(0.78 + ptr.y * 0.42, 0.35, 1.28)
+spd = phys.clamp(16.5 + ptr.x * 5.5, 11.0, 23.0)
+vel = [math.cos(ang) * spd, math.sin(ang) * spd, 0.0]
 
-if viz.pressed("shoot", label: "🏀 ارمِ الكرة!"):
+@viz.on("shoot", caption: "🏀 ارمِ الكرة!")
+onShoot():
   if not st.flying:
-    w.setPos("bball", [launchPos[0], launchPos[1], 0.0])
-    w.setVel("bball", [vx, vy, 0.0])
+    w.setPos("bball", [launch[0], launch[1], 0.0])
+    w.setVel("bball", vel)
     st.flying = true
     st.flyT = 0.0
-    st.scoredThisShot = false
+    st.scored = false
     st.shots += 1
     audio.sfx("launch")
 
-if viz.pressed("next", label: "⏭️ الملعب التالي"):
+@viz.on("next", caption: "⏭️ الملعب التالي")
+onNext():
   st.court = (st.court % 5) + 1
   setupCourt(st.court)
   audio.sfx("levelup")
 
-if viz.pressed("reset", label: "🔄 إعادة"):
+@viz.on("reset", caption: "🔄 إعادة")
+onReset():
   st.reset()
   setupCourt(1)
   audio.sfx("powerup")
 
+onBounce(ev: Object):
+  if ev.tagA == "tramp" or ev.tagB == "tramp":
+    audio.sfx("jump")
+  else:
+    audio.tone(320.0, ms: 35, wave: "triangle", volume: 0.45)
+
 if st.flying:
   st.flyT += clk.dt
-  evs = w.step(clk.dt)
-  for ev in evs:
-    if ev.impact > 1.2:
-      if ev.tagA == "tramp" or ev.tagB == "tramp":
-        audio.sfx("jump")
-      else:
-        audio.tone(320.0, ms: 35, wave: "triangle", volume: 0.45)
-
+  w.onHit(onBounce, minImpact: 1.2)
+  w.step(clk.dt)
   b = w.body("bball")
-  if b != null and not st.scoredThisShot:
-    if (b.x - hoopX).abs() < 0.82 and (b.y - (hoopY - 0.35)).abs() < 0.62 and b.vy < 0.0:
-      st.scoredThisShot = true
-      st.streak += 1
-      pts = 150 + st.streak * 50
-      st.score += pts
-      st.msg = "🔥 سلة مثالية SWISH! +{pts} (سلسلة x{st.streak})"
-      audio.sfx("success")
-      if st.streak % 3 == 0:
-        st.court = (st.court % 5) + 1
-        setupCourt(st.court)
-
+  if b != null and not st.scored and (b.x - hoopX).abs() < 0.82 and (b.y - (hoopY - 0.35)).abs() < 0.62 and b.vy < 0.0:
+    st.scored = true
+    st.streak += 1
+    pts = 150 + st.streak * 50
+    st.score += pts
+    st.msg = "🔥 سلة مثالية SWISH! +{pts} (سلسلة x{st.streak})"
+    audio.sfx("success")
+    if st.streak % 3 == 0:
+      st.court = (st.court % 5) + 1
+      setupCourt(st.court)
   if st.flyT > 3.6 or (b != null and b.speed < 0.45 and st.flyT > 0.8):
-    if not st.scoredThisShot:
+    if not st.scored:
       st.streak = 0
-      st.msg = "حاول مجدداً — راقب اتجاه الرياح أو ارتد على المنصة الزرقاء!"
+      st.msg = "حاول مجدداً — راقب الرياح أو ارتد على المنصة الزرقاء!"
     st.flying = false
-    w.setPos("bball", [launchPos[0], launchPos[1], 0.0])
+    w.setPos("bball", [launch[0], launch[1], 0.0])
     w.setVel("bball", [0.0, 0.0, 0.0])
 
-# RENDER 2D ARENA WITH BALLISTIC ARC & LIVE PHYSICS
-sc = viz.scene(title: "🏀 كرة السلة الفيزيائية — ملعب {st.court}/5", bounds: [-9.5, 9.5, -6.2, 8.2], bg: "#0B1120")
-
-# Court floor & glowing trampoline pad
-sc.rect("court_floor", [-9.5, -6.2], 19.0, 0.75, fill: "#78350F", stroke: "#F59E0B", strokeWidth: 2.0)
-sc.rect("tramp_pad", [-2.1, -5.45], 3.2, 0.45, radius: 0.18, fill: "#0EA5E9", stroke: "#BAE6FD", strokeWidth: 2.0, glow: true)
-
-# Hoop pole, backboard, net lines & rim
-sc.rect("pole", [hoopX + 1.7, -5.5], 0.35, hoopY + 6.8, fill: "#475569")
-sc.rect("backboard", [hoopX + 1.3, hoopY - 0.25], 0.32, 2.8, radius: 0.08, fill: "#F8FAFC", stroke: "#38BDF8", strokeWidth: 2.0)
-sc.segment("net_l", [hoopX - 0.9, hoopY], [hoopX - 0.55, hoopY - 1.35], color: "#E2E8F0", width: 1.8)
-sc.segment("net_r", [hoopX + 1.0, hoopY], [hoopX + 0.65, hoopY - 1.35], color: "#E2E8F0", width: 1.8)
-sc.segment("rim_bar", [hoopX - 0.95, hoopY], [hoopX + 1.05, hoopY], color: "#EF4444", width: 4.5)
-
-# Live ballistic trajectory preview when ready!
+sc = viz.scene(preset: "court", bounds: [-9.5, 9.5, -6.2, 8.2])
+sc.rect("floor", [0.0, -5.85], 19.0, 0.7, fill: "#78350F", stroke: "#F59E0B")
+sc.rect("pole", [hoopX + 1.85, -1.6], 0.32, 7.6, fill: "#475569")
+sc.segment("net_l", [hoopX - 0.9, hoopY], [hoopX - 0.55, hoopY - 1.35], color: "#E2E8F0", strokeWidth: 1.8)
+sc.segment("net_r", [hoopX + 1.0, hoopY], [hoopX + 0.65, hoopY - 1.35], color: "#E2E8F0", strokeWidth: 1.8)
+sc.segment("rim_bar", [hoopX - 0.95, hoopY], [hoopX + 1.05, hoopY], color: "#EF4444", strokeWidth: 4.5)
 if not st.flying:
-  arc = phys.ballisticArc([launchPos[0], launchPos[1], 0.0], [vx, vy, 0.0], gravity: [st.windX, -18.5, 0.0], steps: 14, dt: 0.08)
+  arc = phys.ballisticArc([launch[0], launch[1], 0.0], vel, gravity: [st.windX, -18.5, 0.0], steps: 14, dt: 0.08)
   for ai in 1..<arc.length:
-    ap = arc[ai]
-    sc.circle("arc_{ai}", [ap[0], ap[1]], 0.14, fill: "#FDE047", glow: true)
-
-bNow = w.body("bball")
-bx = if bNow != null: bNow.x else: launchPos[0]
-by = if bNow != null: bNow.y else: launchPos[1]
-sc.circle("ball_2d", [bx, by], 0.56, fill: "#F97316", stroke: "#431407", strokeWidth: 2.2, dropShadow: true, glow: st.streak >= 2)
-
+    sc.circle("arc_{ai}", [arc[ai][0], arc[ai][1]], 0.14, fill: "#FDE047", glow: true)
+sc.attach(w, glowTags: ["tramp"])
 windTxt = if st.windX.abs() < 0.2: "هادئة" else: (if st.windX > 0.0: "➡️ +{st.windX.toStringAsFixed(1)}" else: "⬅️ {st.windX.toStringAsFixed(1)}")
-sc.label("hdr", [0.0, 7.3], "🏀 ملعب {st.court}/5  |  النقاط: {st.score}  |  سلسلة: x{st.streak}  |  الرياح: {windTxt}", color: "#F8FAFC", fontSize: 11.8, bold: true, align: "center", bg: "#0F172ACC")
-sc.label("sub", [0.0, 6.2], st.msg, color: "#FDE047", fontSize: 10.6, align: "center", bg: "#020617AA")
-sc.readout("النقاط", st.score, color: "#F59E0B")
-sc.readout("السلسلة", "x{st.streak}", color: "#22C55E")
-sc.readout("الرياح", windTxt, color: "#38BDF8")
+sc.overlay(
+  title: "🏀 ملعب {st.court}/5  |  النقاط: {st.score}  |  سلسلة: x{st.streak}  |  الرياح: {windTxt}",
+  subtitle: st.msg,
+  stats: [["النقاط", st.score, "#F59E0B"], ["السلسلة", "x{st.streak}", "#22C55E"], ["الرياح", windTxt, "#38BDF8"]]
+)
 sc.render()
+''');
+  return ws;
+}
+
+// ============================================================================
+// 7. 2D REAL IMAGE SPRITES & TILES QUEST (`quds:game` 2D Mode in ~70 lines!)
+// ============================================================================
+QudsWorkspace _buildSpriteQuest2D() {
+  final ws = QudsWorkspace(name: '2D Image Sprites & Tiles Quest');
+  ws.writeFile('assets/config.json', '''{
+  "game": "2D Image Sprites & Tiles Quest",
+  "engine": "quds:game (2D Sprites + Textured Tiles)",
+  "stages": 5,
+  "sprites": ["assets/hero.bmp", "assets/coin.bmp", "assets/brick.bmp", "assets/crate.bmp", "assets/grass.bmp"]
+}''');
+  ws.writeAssetBytes(
+      'assets/hero.bmp', generateQudsProceduralTextureBmp('hero', size: 48));
+  ws.writeAssetBytes(
+      'assets/coin.bmp', generateQudsProceduralTextureBmp('coin', size: 48));
+  ws.writeAssetBytes(
+      'assets/brick.bmp', generateQudsProceduralTextureBmp('brick', size: 48));
+  ws.writeAssetBytes(
+      'assets/crate.bmp', generateQudsProceduralTextureBmp('crate', size: 48));
+  ws.writeAssetBytes(
+      'assets/grass.bmp', generateQudsProceduralTextureBmp('grass', size: 48));
+
+  ws.writeFile('main.quds', r'''
+# 🖼️ مغامرة الصور والسبرايت 2D — عبر quds:game مع صور assets/*.bmp حقيقية!
+use quds:game as game
+use quds:physics as phys
+use dart:math as math
+
+st = game.store(
+  stage: 1, score: 0, coins: 0, facing: 1.0, jumps: 2,
+  got: [false, false, false, false, false, false],
+  msg: "المس يميناً/يساراً لتحريك البطل المُصوّر واضغط ⬆️ قفز لجمع العملات!"
+)
+
+g = game.create("🖼️ مغامرة السبرايت 2D", mode: "2d", preset: "meadow", gravity: [0.0, -24.0, 0.0], bounds: [-11.0, 11.0, -6.5, 7.5])
+coinPts = [[-5.5, -1.2], [-1.0, 0.8], [3.5, 2.4], [7.2, 0.6], [0.5, -3.5], [6.5, -3.5]]
+
+setupLevel(lv: int):
+  g.world.reset()
+  g.world.box("ground", [0.0, -5.4, 0.0], size: [22.0, 1.8, 1.0], fixed: true, tag: "ground", color: "#2EA043", texture: "assets/grass.bmp")
+  g.world.box("plat1", [-5.5, -2.5, 0.0], size: [4.2, 0.9, 1.0], fixed: true, tag: "brick", color: "#B94A34", texture: "assets/brick.bmp")
+  g.world.box("plat2", [-0.8, -0.5, 0.0], size: [4.0, 0.9, 1.0], fixed: true, tag: "brick", color: "#B94A34", texture: "assets/brick.bmp")
+  g.world.box("plat3", [4.2, 1.2, 0.0], size: [4.4, 0.9, 1.0], fixed: true, tag: "crate", color: "#C28442", texture: "assets/crate.bmp")
+  g.world.box("crate_b", [7.2, -1.0, 0.0], size: [2.2, 0.9, 1.0], fixed: true, tag: "crate", color: "#C28442", texture: "assets/crate.bmp")
+  g.world.box("hero", [-8.2, -3.2, 0.0], size: [1.1, 1.35, 1.0], mass: 1.0, restitution: 0.05, friction: 0.1, tag: "hero", color: "#EF4444")
+  st.got = [false, false, false, false, false, false]
+
+@game.once
+initQuest():
+  setupLevel(st.stage)
+
+var h = g.world.body("hero")
+var vx = 0.0
+if h != null:
+  if h.grounded or h.vy.abs() < 0.08:
+    st.jumps = 2
+  if g.ptr.down:
+    dir = if g.ptr.x > h.x + 0.4: 1.0 else: (if g.ptr.x < h.x - 0.4: -1.0 else: 0.0)
+    if dir != 0.0:
+      st.facing = dir
+      vx = dir * (7.5 + st.stage * 0.4)
+  g.world.setVelocity("hero", [vx, h.vy, 0.0])
+
+@game.on("jump", caption: "⬆️ قفز")
+onJump():
+  hb = g.world.body("hero")
+  if hb != null and st.jumps > 0:
+    g.world.setVelocity("hero", [vx, 12.8, 0.0])
+    st.jumps -= 1
+    g.sfx("jump")
+
+@game.on("reset", caption: "🔄 إعادة")
+onReset():
+  st.reset()
+  setupLevel(1)
+  g.sfx("powerup")
+
+g.world.step(g.clk.dt)
+h = g.world.body("hero")
+hx = if h != null: phys.clamp(h.x, -10.2, 10.2) else: -8.0
+hy = if h != null: h.y else: -3.2
+if h != null and (h.x != hx or hy < -6.5):
+  g.world.setPos("hero", [hx, if hy < -6.5: -2.0 else: hy, 0.0])
+
+var rem = 0
+for i in 0..<coinPts.length:
+  if not st.got[i]:
+    cp = coinPts[i]
+    if (hx - cp[0]).abs() < 1.15 and (hy - cp[1]).abs() < 1.25:
+      st.got[i] = true
+      st.coins += 1
+      st.score += 120
+      g.sfx("coin")
+    else:
+      rem += 1
+      g.sprite("coin_{i}", [cp[0], cp[1] + math.sin(g.clk.t * 4.2 + i) * 0.18], 1.15, 1.15, image: "assets/coin.bmp", radius: 0.55)
+
+if rem == 0:
+  st.stage = (st.stage % 5) + 1
+  st.score += 400
+  st.msg = "🏆 جمعت كل العملات! +400 — انتقال للمرحلة {st.stage}/5"
+  setupLevel(st.stage)
+  g.sfx("success")
+
+g.attach(excludeIds: ["hero"])
+g.sprite("hero_spr", [hx, hy], 1.45, 1.65, image: "assets/hero.bmp", flipX: st.facing < 0.0, radius: 0.18)
+g.overlay(
+  title: "🖼️ مرحلة {st.stage}/5  |  النقاط: {st.score}  |  العملات: {st.coins}",
+  subtitle: st.msg,
+  stats: [["المرحلة", "{st.stage} / 5", "#A855F7"], ["العملات", st.coins, "#FACC15"], ["النقاط", st.score, "#22C55E"]]
+)
+g.render()
 ''');
   return ws;
 }

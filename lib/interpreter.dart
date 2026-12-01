@@ -21,11 +21,16 @@ export 'src/interpreter/universal_vm.dart'
         QudsUniversalOp,
         QudsUniversalVm;
 export 'src/interpreter/assets_module.dart'
-    show buildQudsAssetsModule, encodeQudsBmp24;
+    show
+        buildQudsAssetsModule,
+        encodeQudsBmp24,
+        generateQudsProceduralTextureBmp,
+        resolveQudsTextureAsset;
 export 'src/interpreter/audio_module.dart' show buildQudsAudioModule;
 export 'src/interpreter/data_module.dart' show buildQudsDataModule;
 export 'src/interpreter/decorators_module.dart' show buildQudsDecoratorsModule;
 export 'src/interpreter/engine3d_module.dart' show buildQudsEngine3DModule;
+export 'src/interpreter/game_module.dart' show buildQudsGameModule;
 export 'src/interpreter/physics_module.dart'
     show
         QudsPhysicsBody,
@@ -99,6 +104,7 @@ export 'src/interpreter/outputs.dart'
         QudsGeoPrimitive,
         QudsGeoRect,
         QudsGeoSegment,
+        QudsGeoSprite,
         QudsGeoVector,
         QudsGeometrySceneOutput,
         QudsGraphEdge,

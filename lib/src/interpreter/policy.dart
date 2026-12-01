@@ -292,6 +292,7 @@ class QudsExecutionPolicy {
       'quds:pen',
       'quds:physics',
       'quds:engine3d',
+      'quds:game',
       'quds:data',
       'quds:assets',
       'dart:math',

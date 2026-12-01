@@ -487,6 +487,8 @@ class QudsSuperAppHost {
           allowed.add('quds:physics');
         case 'engine3d':
           allowed.add('quds:engine3d');
+        case 'game':
+          allowed.add('quds:game');
         case 'decorators':
           allowed.add('quds:decorators');
         default:

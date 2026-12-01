@@ -77,6 +77,123 @@ QudsCompletionKind qudsCompletionKindFromCode(String code) => switch (code) {
       _ => QudsCompletionKind.snippet,
     };
 
+/// Returns `true` when the text immediately preceding [offset] represents an
+/// active typing trigger (an identifier prefix or language-specific trigger
+/// like `.`, `<`, `</`, `::`, `quds:`, `@`, `var(--`, CSS/YAML property `: `,
+/// or an open HTML tag attribute position) so the autocomplete popup opens
+/// ONLY when the user is actively typing with meaningful context—never on a
+/// blank line or mere cursor click.
+bool shouldAutoTriggerCompletion(
+  String source,
+  int offset,
+  QudsDocumentLanguage language,
+) {
+  final clamped = offset.clamp(0, source.length);
+  if (clamped == 0) return false;
+  final prevChar = source[clamped - 1];
+  if (prevChar == '\n' || prevChar == '\r') return false;
+
+  final before = source.substring(0, clamped);
+  final lineStart = before.lastIndexOf('\n') + 1;
+  final currentLine = before.substring(lineStart);
+  if (currentLine.trim().isEmpty) return false;
+
+  // Never auto-pop inside a line comment
+  final trimmedLeft = currentLine.trimLeft();
+  if ((language == QudsDocumentLanguage.quds ||
+          language == QudsDocumentLanguage.yaml ||
+          language == QudsDocumentLanguage.env) &&
+      trimmedLeft.startsWith('#')) {
+    return false;
+  }
+  if ((language == QudsDocumentLanguage.javascript ||
+          language == QudsDocumentLanguage.dart) &&
+      trimmedLeft.startsWith('//')) {
+    return false;
+  }
+  if (language == QudsDocumentLanguage.sql && trimmedLeft.startsWith('--')) {
+    return false;
+  }
+
+  // Trailing identifier / word prefix (works across all 12 formats)
+  if (RegExp(r'[A-Za-z0-9_$]$').hasMatch(currentLine)) {
+    // Avoid popping on standalone numbers like `42` or `3.14`
+    final m = RegExp(r'([A-Za-z0-9_$-]+)$').firstMatch(currentLine);
+    final tok = m?.group(1) ?? '';
+    if (RegExp(r'^\d+$').hasMatch(tok)) return false;
+    return true;
+  }
+
+  // Member dot / Quds section / Quds import / decorator triggers
+  if (currentLine.endsWith('.') ||
+      currentLine.endsWith('::') ||
+      currentLine.endsWith('@') ||
+      currentLine.endsWith('quds:')) {
+    return true;
+  }
+
+  // Quoted asset / import path triggers
+  if (language == QudsDocumentLanguage.quds &&
+      RegExp(r'(?:use\s+|import\s+|assets/|sfx\(|preset\()["\x27]?$')
+          .hasMatch(currentLine)) {
+    return true;
+  }
+
+  // HTML / QHTML triggers: `<`, `</`, `{{`, `{%`, or attribute space inside `<tag `
+  if (language == QudsDocumentLanguage.html ||
+      language == QudsDocumentLanguage.qhtml) {
+    if (currentLine.endsWith('<') ||
+        currentLine.endsWith('</') ||
+        currentLine.endsWith('{{') ||
+        currentLine.endsWith('{{ ') ||
+        currentLine.endsWith('{%') ||
+        currentLine.endsWith('{% ') ||
+        currentLine.endsWith('-')) {
+      return true;
+    }
+    // Attribute completion right after space inside an unclosed `<tag ... `
+    final lastLt = currentLine.lastIndexOf('<');
+    final lastGt = currentLine.lastIndexOf('>');
+    if (lastLt >= 0 && lastLt > lastGt && currentLine.endsWith(' ')) {
+      return true;
+    }
+  }
+
+  // CSS property value triggers: `display: `, `var(--`, `:`
+  if (language == QudsDocumentLanguage.css) {
+    if (currentLine.endsWith('var(--') ||
+        currentLine.endsWith('--') ||
+        RegExp(r'[A-Za-z-]+\s*:\s*$').hasMatch(currentLine)) {
+      return true;
+    }
+  }
+
+  // YAML / JSON / ENV key-value triggers
+  if (language == QudsDocumentLanguage.yaml ||
+      language == QudsDocumentLanguage.json) {
+    if (RegExp(r'["A-Za-z0-9_-]+\s*:\s*$').hasMatch(currentLine)) {
+      return true;
+    }
+  }
+  if (language == QudsDocumentLanguage.env &&
+      RegExp(r'[A-Z0-9_]+=$').hasMatch(currentLine)) {
+    return true;
+  }
+
+  return false;
+}
+
+/// Extracts the typed prefix immediately before [offset] for visual highlight
+/// inside the IDE autocomplete dropdown.
+String extractCompletionPrefix(String source, int offset) {
+  final clamped = offset.clamp(0, source.length);
+  final before = source.substring(0, clamped);
+  final lineStart = before.lastIndexOf('\n') + 1;
+  final currentLine = before.substring(lineStart);
+  final m = RegExp(r'([</@#-]*[A-Za-z0-9_$-]+)$').firstMatch(currentLine);
+  return m?.group(1) ?? '';
+}
+
 /// Computes rich, context-aware autocomplete suggestions at UTF-16 [offset]
 /// for any supported document format (`.quds`, `.qhtml`, `.html`, `.css`,
 /// `.js`/`.ts`, `.json`, `.yaml`, `.sql`, `.dart`, `.env`, `.md`, `.txt`).

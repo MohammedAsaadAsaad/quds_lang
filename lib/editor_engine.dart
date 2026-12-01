@@ -34,5 +34,7 @@ export 'src/editor_engine/multi_language_completer.dart'
     show
         QudsDocumentLanguage,
         completeMultiLanguageDocument,
-        qudsCompletionKindFromCode;
+        extractCompletionPrefix,
+        qudsCompletionKindFromCode,
+        shouldAutoTriggerCompletion;
 export 'src/editor_engine/sdk_catalog.dart' show QudsSdkCatalog, QudsSdkSymbol;

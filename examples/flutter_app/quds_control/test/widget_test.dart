@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/web_server.dart';
 import 'package:quds_control/main.dart';
@@ -619,12 +620,18 @@ void main() {
       // 2. Desktop layout (>= 700px): cursor-anchored floating IDE dropdown
       tester.view.physicalSize = const Size(1280, 800);
       ctrl.value = const TextEditingValue(
-        text: '<di',
-        selection: TextSelection.collapsed(offset: 3),
+        text: '\n',
+        selection: TextSelection.collapsed(offset: 1),
       );
       await tester.pumpAndSettle();
-      // Tap editor to focus and open the cursor-anchored dropdown
+      // Focusing on an empty line must NOT auto-open the completion popup
       await tester.tap(find.byType(TextField));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('desktop_completion_popup')), findsNothing);
+
+      // Actively typing `<di` opens the cursor-anchored dropdown
+      await tester.enterText(find.byType(TextField), '<di');
+      ctrl.selection = const TextSelection.collapsed(offset: 3);
       await tester.pump(const Duration(milliseconds: 220));
       await tester.pumpAndSettle();
 
@@ -632,10 +639,25 @@ void main() {
       expect(find.byType(ActionChip), findsNothing);
       final popupItem = find.byKey(const Key('desktop_completion_<div>'));
       expect(popupItem, findsOneWidget);
+
+      // Clicking or pressing Enter inserts `<div></div>` AND immediately hides the popup!
       await tester.tap(popupItem);
       await tester.pumpAndSettle();
       expect(ctrl.text, '<div></div>');
       expect(ctrl.selection.baseOffset, 5);
+      expect(find.byKey(const Key('desktop_completion_popup')), findsNothing);
+
+      // Typing `<di` again and pressing Tab inserts AND immediately hides the popup!
+      await tester.enterText(find.byType(TextField), '<di');
+      ctrl.selection = const TextSelection.collapsed(offset: 3);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('desktop_completion_popup')), findsOneWidget);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(ctrl.text, '<div></div>');
+      expect(ctrl.selection.baseOffset, 5);
+      expect(find.byKey(const Key('desktop_completion_popup')), findsNothing);
     });
   });
 

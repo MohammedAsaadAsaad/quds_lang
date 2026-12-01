@@ -348,7 +348,7 @@ void main() {
       final ctrl = QudsSyntaxTextController(
         engine: engine,
         palette: QudsEditorThemePalette.dark(),
-        text: 'import "quds:viz"\npri',
+        text: 'import "quds:viz"\n',
       );
       ctrl.selection = TextSelection.collapsed(offset: ctrl.text.length);
       final focus = FocusNode();
@@ -398,15 +398,22 @@ void main() {
         ),
       );
 
-      // Focus the code editor so desktop floating popup appears at caret
+      // Simply focusing on an empty line must NOT open the popup!
       focus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('desktop_completion_popup')), findsNothing);
+
+      // Actively typing `pri` opens the cursor-anchored floating popup
+      await tester.enterText(find.byKey(const Key('quds_code_textfield')),
+          'import "quds:viz"\npri');
+      ctrl.selection = TextSelection.collapsed(offset: ctrl.text.length);
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('desktop_completion_popup')), findsOneWidget);
       expect(find.byKey(const Key('completion_print')), findsOneWidget);
       expect(find.byKey(const Key('completion_printf')), findsOneWidget);
 
-      // ArrowDown selects second item ('printf'), Enter accepts it
+      // ArrowDown selects second item ('printf'), Enter accepts it AND hides the popup immediately!
       await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
@@ -414,8 +421,14 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
       await tester.pump();
       expect(applied?.label, equals('printf'));
+      expect(find.byKey(const Key('desktop_completion_popup')), findsNothing);
 
-      // Escape dismisses the floating popup
+      // Typing again re-opens the popup; Escape dismisses it cleanly
+      await tester.enterText(find.byKey(const Key('quds_code_textfield')),
+          'import "quds:viz"\npr');
+      ctrl.selection = TextSelection.collapsed(offset: ctrl.text.length);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('desktop_completion_popup')), findsOneWidget);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
       await tester.pump();
@@ -425,7 +438,30 @@ void main() {
     testWidgets(
         'Quds Studio editor supports multi-format autocomplete (HTML/QHTML, CSS, JS, YAML, SQL, ENV) with cursor-anchored desktop dropdown',
         (tester) async {
-      // 1. Multi-language engine parity across formats
+      // 1. Multi-language engine parity + auto-trigger checks across formats
+      expect(
+        shouldAutoTriggerCompletion('\n', 1, QudsDocumentLanguage.quds),
+        isFalse,
+      );
+      expect(
+        shouldAutoTriggerCompletion('   ', 3, QudsDocumentLanguage.html),
+        isFalse,
+      );
+      expect(
+        shouldAutoTriggerCompletion('<di', 3, QudsDocumentLanguage.html),
+        isTrue,
+      );
+      expect(
+        shouldAutoTriggerCompletion(
+            '.box { display: ', 16, QudsDocumentLanguage.css),
+        isTrue,
+      );
+      expect(
+        shouldAutoTriggerCompletion(
+            'document.', 9, QudsDocumentLanguage.javascript),
+        isTrue,
+      );
+
       final htmlComps = completeMultiLanguageDocument(
         '<di',
         3,
@@ -477,7 +513,7 @@ void main() {
       );
       expect(yamlComps.any((c) => c.label.contains('startup')), isTrue);
 
-      // 2. QudsCodeEditorView shows desktop floating dropdown for non-.quds files too (HTML/QHTML)
+      // 2. QudsCodeEditorView shows desktop floating dropdown while typing in non-.quds files too (HTML/QHTML)
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -490,9 +526,8 @@ void main() {
         engine: engine,
         palette: QudsEditorThemePalette.dark(),
         language: StudioEditorLanguage.qhtml,
-        text: '<di',
+        text: '',
       );
-      ctrl.selection = const TextSelection.collapsed(offset: 3);
       final focus = FocusNode();
       addTearDown(() {
         ctrl.dispose();
@@ -533,13 +568,23 @@ void main() {
 
       focus.requestFocus();
       await tester.pumpAndSettle();
+      // Blank file must not show popup automatically
+      expect(find.byKey(const Key('desktop_completion_popup')), findsNothing);
+
+      // Typing `<di` opens the popup; Tab accepts `<div>` and hides the popup immediately!
+      await tester.enterText(
+          find.byKey(const Key('quds_code_textfield')), '<di');
+      ctrl.selection = const TextSelection.collapsed(offset: 3);
+      await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('desktop_completion_popup')), findsOneWidget);
       expect(find.byKey(const Key('completion_<div>')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('completion_<div>')));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       expect(picked?.label, equals('<div>'));
       expect(picked?.cursorOffset, equals(5));
+      expect(find.byKey(const Key('desktop_completion_popup')), findsNothing);
     });
   });
 }

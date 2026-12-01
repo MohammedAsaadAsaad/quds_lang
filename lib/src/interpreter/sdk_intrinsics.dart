@@ -11,6 +11,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../source.dart';
+import 'bytecode_vm.dart' show QudsTypedFloatList;
 import 'environment.dart';
 import 'exceptions.dart';
 import 'values.dart';
@@ -1897,6 +1898,15 @@ int? _asciiBoundedEditDistance(String left, String right, int maxDistance) {
 }
 
 Float64List _asFloat64Copy(Object? raw, SourceSpan span) {
+  if (raw is QudsTypedFloatList) {
+    final src = raw.unboxedFloat64Raw;
+    if (src != null) {
+      final len = raw.length;
+      final out = Float64List(len);
+      if (len > 0) out.setRange(0, len, src);
+      return out;
+    }
+  }
   if (raw is! List) {
     throw QudsRuntimeException('Expected List<double>.', span);
   }
@@ -1975,6 +1985,13 @@ double _selectFloat64(Float64List a, int k) {
 }
 
 List<double> _asVector(Object? raw, SourceSpan span, {bool copy = false}) {
+  if (raw is QudsTypedFloatList) {
+    final view = raw.unboxedFloat64View;
+    if (view != null) {
+      if (!copy) return view;
+      return List<double>.from(view, growable: true);
+    }
+  }
   if (raw is! List) {
     throw QudsRuntimeException('Expected List<double>.', span);
   }

@@ -2110,6 +2110,7 @@ class QudsEvaluator {
         return _applyConversion(v, type, safe, expr.span);
 
       case ListExpression(:final elements, :final nullAware):
+        if (elements.isEmpty) return QudsTypedFloatList.empty();
         final out = <Object?>[];
         for (var i = 0; i < elements.length; i++) {
           await _collectElement(
@@ -5710,9 +5711,14 @@ class QudsEvaluator {
     var outIdx = 0;
     for (var i = 0; i < emptyListRefs.length; i++) {
       final produced = out[outIdx++];
-      if (produced is Iterable) {
-        emptyListRefs[i].addAll(produced);
-        _checkCollectionSize(emptyListRefs[i].length, stmt.span);
+      final target = emptyListRefs[i];
+      if (target is QudsTypedFloatList &&
+          produced is QudsTypedFloatList &&
+          target.adoptUnboxedFrom(produced)) {
+        _checkCollectionSize(target.length, stmt.span);
+      } else if (produced is Iterable) {
+        target.addAll(produced);
+        _checkCollectionSize(target.length, stmt.span);
       }
     }
     for (var i = 0; i < mutatedScalarNames.length; i++) {
@@ -6123,6 +6129,7 @@ class QudsEvaluator {
         }
         return _evalMemberReadFast(recv, name, nullAware, expr.span);
       case ListExpression(:final elements, :final nullAware):
+        if (elements.isEmpty) return QudsTypedFloatList.empty();
         if (nullAware.any((e) => e)) return _evalExpr(expr, env);
         final out = <Object?>[];
         for (var i = 0; i < elements.length; i++) {

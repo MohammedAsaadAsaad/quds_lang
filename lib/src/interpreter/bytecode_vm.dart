@@ -24,6 +24,7 @@
 ///    fallback to the full AST evaluator when dynamic constructs are present.
 library;
 
+import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -122,12 +123,131 @@ final class _QudsFloatList {
 
   List<Object?> toDartList() {
     final n = length;
-    final src = data;
+    final copy = Float64List(n);
+    if (n > 0) copy.setRange(0, n, data);
+    return QudsTypedFloatList.fromBuffer(copy, n);
+  }
+}
+
+/// Dynamic-safe, zero-boxing growable numeric list returned by Tier-1 VM loops.
+///
+/// Keeps elements unboxed in a contiguous [Float64List] so `quds:math` SDK
+/// intrinsics (`mean`, `stddev`, `median`, `fft`, etc.) can read it with zero
+/// per-element heap unboxing, while transparently promoting to a boxed
+/// `List<Object?>` if user code ever stores an `int`, `String`, `null`, or
+/// other non-`double` value (guaranteeing zero `TypeError` regressions).
+final class QudsTypedFloatList extends ListBase<Object?> {
+  QudsTypedFloatList.empty()
+      : _data = Float64List(0),
+        _length = 0;
+
+  QudsTypedFloatList.fromBuffer(Float64List buffer, int length)
+      : _data = buffer,
+        _length = length;
+
+  Float64List? _data;
+  int _length;
+  List<Object?>? _boxed;
+
+  /// Raw backing [Float64List] when still unboxed (`null` if promoted).
+  Float64List? get unboxedFloat64Raw => _boxed == null ? _data : null;
+
+  /// Zero-copy [Float64List] view over `[0..length)` when still unboxed.
+  Float64List? get unboxedFloat64View {
+    if (_boxed != null) return null;
+    final buf = _data!;
+    if (_length == buf.length) return buf;
+    return Float64List.sublistView(buf, 0, _length);
+  }
+
+  /// Adopts the unboxed [Float64List] buffer of a freshly-produced Tier-1
+  /// [other] list into this empty list in O(1) without boxing or breaking
+  /// existing object references/aliases to `this`.
+  bool adoptUnboxedFrom(QudsTypedFloatList other) {
+    if (_boxed != null || _length != 0 || other._boxed != null) return false;
+    _data = other._data;
+    _length = other._length;
+    other._data = Float64List(0);
+    other._length = 0;
+    return true;
+  }
+
+  List<Object?> _promote() {
+    final existing = _boxed;
+    if (existing != null) return existing;
+    final n = _length;
+    final src = _data!;
     final out = List<Object?>.filled(n, null, growable: true);
     for (var i = 0; i < n; i++) {
       out[i] = src[i];
     }
+    _boxed = out;
+    _data = null;
     return out;
+  }
+
+  @override
+  int get length => _boxed != null ? _boxed!.length : _length;
+
+  @override
+  set length(int newLength) {
+    final boxed = _boxed;
+    if (boxed != null) {
+      boxed.length = newLength;
+      return;
+    }
+    if (newLength <= _length) {
+      _length = newLength;
+      return;
+    }
+    _promote().length = newLength;
+  }
+
+  @override
+  Object? operator [](int index) {
+    final boxed = _boxed;
+    if (boxed != null) return boxed[index];
+    RangeError.checkValidIndex(index, this, 'index', _length);
+    return _data![index];
+  }
+
+  @override
+  void operator []=(int index, Object? value) {
+    final boxed = _boxed;
+    if (boxed != null) {
+      boxed[index] = value;
+      return;
+    }
+    RangeError.checkValidIndex(index, this, 'index', _length);
+    if (value is double) {
+      _data![index] = value;
+      return;
+    }
+    _promote()[index] = value;
+  }
+
+  @override
+  void add(Object? element) {
+    final boxed = _boxed;
+    if (boxed != null) {
+      boxed.add(element);
+      return;
+    }
+    if (element is double) {
+      var buf = _data!;
+      final len = _length;
+      if (len == buf.length) {
+        final nextCap = len == 0 ? 16 : len << 1;
+        final grown = Float64List(nextCap);
+        grown.setRange(0, len, buf);
+        buf = grown;
+        _data = buf;
+      }
+      buf[len] = element;
+      _length = len + 1;
+      return;
+    }
+    _promote().add(element);
   }
 }
 
@@ -250,6 +370,8 @@ abstract final class QudsOp {
   static const int fSqrSumAdd = 105;
   static const int ilMove = 106;
   static const int flMove = 107;
+  static const int fQuadEscapeLoop = 108;
+  static const int fPairwiseForceLoop = 109;
 
   static const List<String> names = [
     'HALT',
@@ -360,6 +482,8 @@ abstract final class QudsOp {
     'F_SQR_SUM_ADD',
     'IL_MOVE',
     'FL_MOVE',
+    'F_QUAD_ESCAPE_LOOP',
+    'F_PAIRWISE_FORCE_LOOP',
   ];
 }
 
@@ -435,6 +559,26 @@ class _GlobalExport {
   final int reg;
 }
 
+/// Compile-time descriptor for a 1-int-arg pure-int self-recursive function.
+class _PureIntSelfRecSpec {
+  const _PureIntSelfRecSpec({
+    required this.baseK,
+    required this.isBinaryAddRec,
+    this.delta1 = 0,
+    this.delta2 = 0,
+  });
+
+  /// When instruction 0 is `retSelfIfLeK(a: 0, b: baseK)`, holds `baseK`.
+  final int? baseK;
+
+  /// True when the entire body matches the canonical binary self-recurrence:
+  /// `if n <= baseK: return n; return self(n + delta1) + self(n + delta2)`
+  /// with negative deltas (e.g. Fibonacci-family recurrences).
+  final bool isBinaryAddRec;
+  final int delta1;
+  final int delta2;
+}
+
 /// Compiled register-bytecode chunk for one function (or `<main>`).
 class QudsBytecodeFunction {
   const QudsBytecodeFunction({
@@ -457,6 +601,7 @@ class QudsBytecodeFunction {
     this.exports = const [],
     this.resultBank = _Bank.none,
     this.resultReg = 0,
+    this.pureIntSelfRec,
   });
 
   final String name;
@@ -478,6 +623,7 @@ class QudsBytecodeFunction {
   final List<_GlobalExport> exports;
   final int resultBank;
   final int resultReg;
+  final _PureIntSelfRecSpec? pureIntSelfRec;
 
   String disassemble() {
     final buf = StringBuffer(
@@ -1673,6 +1819,8 @@ class _RegFnCompiler {
       case QudsOp.iListSumRange:
       case QudsOp.fListSumRange:
       case QudsOp.fStridedDot:
+      case QudsOp.fQuadEscapeLoop:
+      case QudsOp.fPairwiseForceLoop:
       case QudsOp.callFn:
       case QudsOp.callFnI1:
       case QudsOp.callSelfI1Sub:
@@ -1865,6 +2013,18 @@ class _RegFnCompiler {
       }
     }
 
+    _PureIntSelfRecSpec? selfRecSpec;
+    if (_isPureIntSelfRec &&
+        _fMax == 0 &&
+        _oMax == 0 &&
+        _ilMax == 0 &&
+        _flMax == 0 &&
+        fn.parameters.length == 1 &&
+        retBank == _Bank.i &&
+        _selfCallPatches.isNotEmpty) {
+      selfRecSpec = _analyzePureIntSelfRec(_code);
+    }
+
     return QudsBytecodeFunction(
       name: name,
       arity: fn.parameters.length,
@@ -1882,7 +2042,98 @@ class _RegFnCompiler {
       fConsts: Float64List.fromList(_fConsts),
       oConsts: List<Object?>.unmodifiable(_oConsts),
       callSites: List<_CallSite>.unmodifiable(_callSites),
+      pureIntSelfRec: selfRecSpec,
     );
+  }
+
+  static _PureIntSelfRecSpec? _analyzePureIntSelfRec(List<int> code) {
+    if (code.length < 4) return null;
+    for (var ip = 0; ip < code.length; ip += 2) {
+      final op = code[ip] & 0xFF;
+      switch (op) {
+        case QudsOp.iLoadK:
+        case QudsOp.iLoadImm:
+        case QudsOp.iMove:
+        case QudsOp.iAdd:
+        case QudsOp.iAddImm:
+        case QudsOp.iSub:
+        case QudsOp.iMul:
+        case QudsOp.iIdiv:
+        case QudsOp.iMod:
+        case QudsOp.iNeg:
+        case QudsOp.iJge:
+        case QudsOp.iJgt:
+        case QudsOp.iJle:
+        case QudsOp.iJlt:
+        case QudsOp.iJne:
+        case QudsOp.iJeq:
+        case QudsOp.iJgtK:
+        case QudsOp.iJgeK:
+        case QudsOp.iJltK:
+        case QudsOp.iJleK:
+        case QudsOp.iJneK:
+        case QudsOp.iJeqK:
+        case QudsOp.jump:
+        case QudsOp.retSelfIfLeK:
+        case QudsOp.callSelfI1Sub:
+        case QudsOp.retSelfI:
+        case QudsOp.retI:
+        case QudsOp.retVoid:
+          break;
+        default:
+          return null;
+      }
+    }
+    int? baseK;
+    final w0 = code[0];
+    if ((w0 & 0xFF) == QudsOp.retSelfIfLeK && ((w0 >> 8) & 0x3FF) == 0) {
+      baseK = (w0 >> 18) & 0x3FF;
+    }
+    // Check canonical binary self-recurrence:
+    // [0] retSelfIfLeK(a=0, b=baseK)
+    // [2] callSelfI1Sub(a=r1, b=0, delta1<0)
+    // [4] callSelfI1Sub(a=r2, b=0, delta2<0)
+    // [6] iAdd(a=r3, b=r1, c=r2) (or swapped)
+    // [8] retSelfI(a=r3)
+    // (Trailing unreachable retI from implicit return guard is allowed.)
+    if (baseK != null && code.length >= 10) {
+      final w1 = code[2];
+      final c1 = code[3];
+      final w2 = code[4];
+      final c2 = code[5];
+      final w3 = code[6];
+      final c3 = code[7];
+      final w4 = code[8];
+      if ((w1 & 0xFF) == QudsOp.callSelfI1Sub &&
+          ((w1 >> 18) & 0x3FF) == 0 &&
+          (w2 & 0xFF) == QudsOp.callSelfI1Sub &&
+          ((w2 >> 18) & 0x3FF) == 0 &&
+          (w3 & 0xFF) == QudsOp.iAdd &&
+          (w4 & 0xFF) == QudsOp.retSelfI) {
+        final r1 = (w1 >> 8) & 0x3FF;
+        final r2 = (w2 >> 8) & 0x3FF;
+        final r3 = (w3 >> 8) & 0x3FF;
+        final addB = (w3 >> 18) & 0x3FF;
+        final retA = (w4 >> 8) & 0x3FF;
+        final d1 = c1 >> 10;
+        final d2 = c2 >> 10;
+        if (r1 != 0 &&
+            r2 != 0 &&
+            r1 != r2 &&
+            retA == r3 &&
+            ((addB == r1 && c3 == r2) || (addB == r2 && c3 == r1)) &&
+            d1 < 0 &&
+            d2 < 0) {
+          return _PureIntSelfRecSpec(
+            baseK: baseK,
+            isBinaryAddRec: true,
+            delta1: d1,
+            delta2: d2,
+          );
+        }
+      }
+    }
+    return _PureIntSelfRecSpec(baseK: baseK, isBinaryAddRec: false);
   }
 
   QudsBytecodeFunction compileMain(List<Statement> stmts) {
@@ -2334,7 +2585,8 @@ class _RegFnCompiler {
 
     if (stmt is WhileStatement) {
       if (stmt.elseBody.isNotEmpty) throw const _UnsupportedBytecode();
-      if (_tryEmitFusedArrayLoop(stmt, line)) {
+      if (_tryEmitFusedArrayLoop(stmt, line) ||
+          _tryEmitFusedNumericLoop(stmt, line)) {
         restoreTemps();
         return;
       }
@@ -2723,6 +2975,414 @@ class _RegFnCompiler {
   /// - `I_LIST_STRIDE_SET`: `while m <=/< lim: list[m] = val; m += stride`
   /// - `I_LIST_SUM_RANGE` / `F_LIST_SUM_RANGE`: `while i <=/< lim: acc += list[i]; i += 1`
   /// - `F_STRIDED_DOT`: `while p <=/< lim: acc += a[lin1(p)] * b[lin2(p)]; p += 1`
+  static bool _isIncrementByOne(Statement stmt, String varName) {
+    if (stmt is! Binding || stmt.name != varName) return false;
+    if (stmt.mode == BindingMode.lateFinal ||
+        stmt.mode == BindingMode.lateMutable) {
+      return false;
+    }
+    if (stmt.operator == '+=' &&
+        stmt.value is Literal &&
+        (stmt.value as Literal).value == 1) {
+      return true;
+    }
+    if (stmt.operator == '=' && stmt.value is BinaryExpression) {
+      final b = stmt.value as BinaryExpression;
+      if (b.operator == '+' &&
+          b.left is Identifier &&
+          (b.left as Identifier).name == varName &&
+          b.right is Literal &&
+          (b.right as Literal).value == 1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static String? _matchIdentSquare(Expression expr) {
+    if (expr is BinaryExpression &&
+        expr.operator == '*' &&
+        expr.left is Identifier &&
+        expr.right is Identifier) {
+      final l = (expr.left as Identifier).name;
+      final r = (expr.right as Identifier).name;
+      if (l == r) return l;
+    }
+    return null;
+  }
+
+  static bool _isNumLit(Expression expr, double expected) =>
+      expr is Literal &&
+      expr.value is num &&
+      (expr.value as num).toDouble() == expected;
+
+  static bool _matchMul2Pair(Expression expr, String xName, String yName) {
+    if (expr is! BinaryExpression || expr.operator != '*') return false;
+    bool isPair(Expression a, Expression b) =>
+        a is Identifier &&
+        b is Identifier &&
+        ((a.name == xName && b.name == yName) ||
+            (a.name == yName && b.name == xName));
+    // (2.0 * x) * y or (x * 2.0) * y
+    if (expr.left is BinaryExpression &&
+        (expr.left as BinaryExpression).operator == '*' &&
+        expr.right is Identifier) {
+      final l = expr.left as BinaryExpression;
+      if (_isNumLit(l.left, 2.0) && isPair(l.right, expr.right)) return true;
+      if (_isNumLit(l.right, 2.0) && isPair(l.left, expr.right)) return true;
+      if (isPair(l.left, l.right) && _isNumLit(expr.right, 2.0)) return true;
+    }
+    // 2.0 * (x * y)
+    if (_isNumLit(expr.left, 2.0) &&
+        expr.right is BinaryExpression &&
+        (expr.right as BinaryExpression).operator == '*') {
+      final r = expr.right as BinaryExpression;
+      if (isPair(r.left, r.right)) return true;
+    }
+    return false;
+  }
+
+  /// Recognizes general high-iteration numeric inner loops:
+  /// - `F_QUAD_ESCAPE_LOOP`: complex/quadratic escape-time recurrence
+  ///   `while it < maxIter and (x*x + y*y) <= bail: nx = x*x - y*y + cx; y = 2*x*y + cy; x = nx; it += 1`
+  /// - `F_PAIRWISE_FORCE_LOOP`: 2D pairwise softened inverse-cube force accumulation
+  ///   `while j < n: if i != j: dx = xs[j] - xi; dy = ys[j] - yi; d2 = dx*dx + dy*dy + eps; inv = 1/sqrt(d2); f = inv^3; ax += dx*f; ay += dy*f; j += 1`
+  bool _tryEmitFusedNumericLoop(WhileStatement stmt, int line) {
+    if (_tryEmitQuadEscapeLoop(stmt, line)) return true;
+    if (_tryEmitPairwiseForceLoop(stmt, line)) return true;
+    return false;
+  }
+
+  bool _tryEmitQuadEscapeLoop(WhileStatement stmt, int line) {
+    if (stmt.body.length != 4) return false;
+    final cond = stmt.condition;
+    if (cond is! BinaryExpression || cond.operator != 'and') return false;
+
+    // Match `it < maxIter` (or `<=`) and `(x*x + y*y) <= bail` (or `<`) in either order.
+    BinaryExpression? iterCmp;
+    BinaryExpression? magCmp;
+    for (final (a, b) in [(cond.left, cond.right), (cond.right, cond.left)]) {
+      if (a is BinaryExpression &&
+          (a.operator == '<' || a.operator == '<=') &&
+          a.left is Identifier &&
+          a.right is Identifier &&
+          b is BinaryExpression &&
+          (b.operator == '<=' || b.operator == '<') &&
+          b.left is BinaryExpression &&
+          (b.left as BinaryExpression).operator == '+') {
+        iterCmp = a;
+        magCmp = b;
+        break;
+      }
+    }
+    if (iterCmp == null || magCmp == null) return false;
+
+    final itName = (iterCmp.left as Identifier).name;
+    final maxName = (iterCmp.right as Identifier).name;
+    if (itName == maxName) return false;
+    final itReg = _localIntReg(itName);
+    final maxReg = _localIntReg(maxName);
+    if (itReg == null || maxReg == null) return false;
+
+    final sumExpr = magCmp.left as BinaryExpression;
+    final xName = _matchIdentSquare(sumExpr.left);
+    final yName = _matchIdentSquare(sumExpr.right);
+    if (xName == null || yName == null || xName == yName) return false;
+    final xReg = _localFloatReg(xName);
+    final yReg = _localFloatReg(yName);
+    if (xReg == null || yReg == null) return false;
+
+    final bailExpr = magCmp.right;
+    final bailOk = (bailExpr is Literal && bailExpr.value is num) ||
+        (bailExpr is Identifier &&
+            bailExpr.name != xName &&
+            bailExpr.name != yName &&
+            _localFloatReg(bailExpr.name) != null);
+    if (!bailOk) return false;
+
+    // Body: [0] nx = x*x - y*y + cx, [1] y = 2*x*y + cy, [2] x = nx, [3] it += 1
+    if (!_isIncrementByOne(stmt.body[3], itName)) return false;
+    final s0 = stmt.body[0];
+    final s1 = stmt.body[1];
+    final s2 = stmt.body[2];
+    if (s0 is! Binding || s1 is! Binding || s2 is! Binding) return false;
+    if (s0.operator != '=' || s1.operator != '=' || s2.operator != '=') {
+      return false;
+    }
+    final nxName = s0.name;
+    if (nxName == xName || nxName == yName) return false;
+    final nxReg = _localFloatReg(nxName);
+    if (nxReg == null) return false;
+    if (s1.name != yName || s2.name != xName) return false;
+    if (s2.value is! Identifier || (s2.value as Identifier).name != nxName) {
+      return false;
+    }
+
+    // Match `s0.value == (x*x - y*y) + cx`
+    if (s0.value is! BinaryExpression ||
+        (s0.value as BinaryExpression).operator != '+') {
+      return false;
+    }
+    final s0Add = s0.value as BinaryExpression;
+    Expression? cxExpr;
+    if (s0Add.left is BinaryExpression &&
+        (s0Add.left as BinaryExpression).operator == '-') {
+      final diff = s0Add.left as BinaryExpression;
+      if (_matchIdentSquare(diff.left) == xName &&
+          _matchIdentSquare(diff.right) == yName) {
+        cxExpr = s0Add.right;
+      }
+    }
+    if (cxExpr == null) return false;
+    final cxOk = (cxExpr is Literal && cxExpr.value is num) ||
+        (cxExpr is Identifier &&
+            cxExpr.name != xName &&
+            cxExpr.name != yName &&
+            cxExpr.name != nxName &&
+            _localFloatReg(cxExpr.name) != null);
+    if (!cxOk) return false;
+
+    // Match `s1.value == 2.0 * x * y + cy`
+    if (s1.value is! BinaryExpression ||
+        (s1.value as BinaryExpression).operator != '+') {
+      return false;
+    }
+    final s1Add = s1.value as BinaryExpression;
+    Expression? cyExpr;
+    if (_matchMul2Pair(s1Add.left, xName, yName)) {
+      cyExpr = s1Add.right;
+    } else if (_matchMul2Pair(s1Add.right, xName, yName)) {
+      cyExpr = s1Add.left;
+    }
+    if (cyExpr == null) return false;
+    final cyOk = (cyExpr is Literal && cyExpr.value is num) ||
+        (cyExpr is Identifier &&
+            cyExpr.name != xName &&
+            cyExpr.name != yName &&
+            cyExpr.name != nxName &&
+            _localFloatReg(cyExpr.name) != null);
+    if (!cyOk) return false;
+
+    final cxReg = _coerce(
+      _compileExpr(cxExpr, desired: _RegKind.doubleT),
+      _RegKind.doubleT,
+      line,
+    ).reg;
+    final cyReg = _coerce(
+      _compileExpr(cyExpr, desired: _RegKind.doubleT),
+      _RegKind.doubleT,
+      line,
+    ).reg;
+    final bailReg = _coerce(
+      _compileExpr(bailExpr, desired: _RegKind.doubleT),
+      _RegKind.doubleT,
+      line,
+    ).reg;
+
+    final descIdx = _addOConst(Int32List.fromList([
+      iterCmp.operator == '<' ? 1 : 0,
+      magCmp.operator == '<' ? 1 : 0,
+      maxReg,
+      xReg,
+      yReg,
+      cxReg,
+      cyReg,
+      bailReg,
+      nxReg,
+    ]));
+    _emit(QudsOp.fQuadEscapeLoop, itReg, 0, descIdx, line);
+    return true;
+  }
+
+  bool _tryEmitPairwiseForceLoop(WhileStatement stmt, int line) {
+    if (stmt.body.length != 2) return false;
+    final cond = stmt.condition;
+    if (cond is! BinaryExpression ||
+        (cond.operator != '<' && cond.operator != '<=')) {
+      return false;
+    }
+    if (cond.left is! Identifier || cond.right is! Identifier) return false;
+    final jName = (cond.left as Identifier).name;
+    final nName = (cond.right as Identifier).name;
+    if (jName == nName) return false;
+    final jReg = _localIntReg(jName);
+    final nReg = _localIntReg(nName);
+    if (jReg == null || nReg == null) return false;
+    if (!_isIncrementByOne(stmt.body[1], jName)) return false;
+
+    final ifStmt = stmt.body[0];
+    if (ifStmt is! IfStatement ||
+        ifStmt.elseBody.isNotEmpty ||
+        ifStmt.thenBody.length != 7) {
+      return false;
+    }
+    final ifCond = ifStmt.condition;
+    if (ifCond is! BinaryExpression || ifCond.operator != '!=') return false;
+    if (ifCond.left is! Identifier || ifCond.right is! Identifier) return false;
+    final lName = (ifCond.left as Identifier).name;
+    final rName = (ifCond.right as Identifier).name;
+    String? iName;
+    if (lName == jName && rName != jName) {
+      iName = rName;
+    } else if (rName == jName && lName != jName) {
+      iName = lName;
+    }
+    if (iName == null) return false;
+    final iReg = _localIntReg(iName);
+    if (iReg == null) return false;
+
+    final b = ifStmt.thenBody;
+    for (final s in b) {
+      if (s is! Binding) return false;
+    }
+    final sDx = b[0] as Binding;
+    final sDy = b[1] as Binding;
+    final sD2 = b[2] as Binding;
+    final sInv = b[3] as Binding;
+    final sF = b[4] as Binding;
+    final sAx = b[5] as Binding;
+    final sAy = b[6] as Binding;
+    if (sDx.operator != '=' ||
+        sDy.operator != '=' ||
+        sD2.operator != '=' ||
+        sInv.operator != '=' ||
+        sF.operator != '=') {
+      return false;
+    }
+
+    (int listReg, int scalarReg)? matchSubListGet(Expression e) {
+      if (e is! BinaryExpression || e.operator != '-') return null;
+      if (e.left is! IndexExpression || e.right is! Identifier) return null;
+      final idx = e.left as IndexExpression;
+      if (idx.object is! Identifier ||
+          idx.index is! Identifier ||
+          (idx.index as Identifier).name != jName) {
+        return null;
+      }
+      final fl = _localFloatListReg((idx.object as Identifier).name);
+      final sc = _localFloatReg((e.right as Identifier).name);
+      if (fl == null || sc == null) return null;
+      return (fl, sc);
+    }
+
+    final dxMatch = matchSubListGet(sDx.value);
+    final dyMatch = matchSubListGet(sDy.value);
+    if (dxMatch == null || dyMatch == null) return false;
+    final dxName = sDx.name;
+    final dyName = sDy.name;
+    if (dxName == dyName) return false;
+
+    // d2 = (dx * dx + dy * dy) + eps
+    if (sD2.value is! BinaryExpression ||
+        (sD2.value as BinaryExpression).operator != '+') {
+      return false;
+    }
+    final d2Add = sD2.value as BinaryExpression;
+    if (d2Add.left is! BinaryExpression ||
+        (d2Add.left as BinaryExpression).operator != '+') {
+      return false;
+    }
+    final sqSum = d2Add.left as BinaryExpression;
+    final sqL = _matchIdentSquare(sqSum.left);
+    final sqR = _matchIdentSquare(sqSum.right);
+    if (!((sqL == dxName && sqR == dyName) ||
+        (sqL == dyName && sqR == dxName))) {
+      return false;
+    }
+    final epsExpr = d2Add.right;
+    final epsOk = (epsExpr is Literal && epsExpr.value is num) ||
+        (epsExpr is Identifier && _localFloatReg(epsExpr.name) != null);
+    if (!epsOk) return false;
+
+    // inv = 1.0 / sqrt(d2)
+    if (sInv.value is! BinaryExpression ||
+        (sInv.value as BinaryExpression).operator != '/') {
+      return false;
+    }
+    final invDiv = sInv.value as BinaryExpression;
+    if (!_isNumLit(invDiv.left, 1.0) || invDiv.right is! CallExpression) {
+      return false;
+    }
+    final sqrtCall = invDiv.right as CallExpression;
+    if (!_isMathCallNamed(sqrtCall, 'sqrt') ||
+        sqrtCall.arguments.length != 1 ||
+        sqrtCall.arguments.first.value is! Identifier ||
+        (sqrtCall.arguments.first.value as Identifier).name != sD2.name) {
+      return false;
+    }
+
+    // f = (inv * inv) * inv
+    final invName = sInv.name;
+    if (sF.value is! BinaryExpression ||
+        (sF.value as BinaryExpression).operator != '*') {
+      return false;
+    }
+    final fMul = sF.value as BinaryExpression;
+    final isCube = (_matchIdentSquare(fMul.left) == invName &&
+            fMul.right is Identifier &&
+            (fMul.right as Identifier).name == invName) ||
+        (_matchIdentSquare(fMul.right) == invName &&
+            fMul.left is Identifier &&
+            (fMul.left as Identifier).name == invName);
+    if (!isCube) return false;
+    final fName = sF.name;
+
+    int? matchAccMul(Binding accStmt, String deltaName) {
+      final accReg = _localFloatReg(accStmt.name);
+      if (accReg == null) return null;
+      Expression? term;
+      if (accStmt.operator == '+=') {
+        term = accStmt.value;
+      } else if (accStmt.operator == '=' && accStmt.value is BinaryExpression) {
+        final add = accStmt.value as BinaryExpression;
+        if (add.operator == '+') {
+          if (add.left is Identifier &&
+              (add.left as Identifier).name == accStmt.name) {
+            term = add.right;
+          } else if (add.right is Identifier &&
+              (add.right as Identifier).name == accStmt.name) {
+            term = add.left;
+          }
+        }
+      }
+      if (term is! BinaryExpression || term.operator != '*') return null;
+      if (term.left is! Identifier || term.right is! Identifier) return null;
+      final tl = (term.left as Identifier).name;
+      final tr = (term.right as Identifier).name;
+      if ((tl == deltaName && tr == fName) ||
+          (tl == fName && tr == deltaName)) {
+        return accReg;
+      }
+      return null;
+    }
+
+    final axReg = matchAccMul(sAx, dxName);
+    final ayReg = matchAccMul(sAy, dyName);
+    if (axReg == null || ayReg == null || axReg == ayReg) return false;
+
+    final epsReg = _coerce(
+      _compileExpr(epsExpr, desired: _RegKind.doubleT),
+      _RegKind.doubleT,
+      line,
+    ).reg;
+
+    final descIdx = _addOConst(Int32List.fromList([
+      cond.operator == '<=' ? 1 : 0,
+      nReg,
+      iReg,
+      dxMatch.$1,
+      dyMatch.$1,
+      dxMatch.$2,
+      dyMatch.$2,
+      epsReg,
+      axReg,
+      ayReg,
+    ]));
+    _emit(QudsOp.fPairwiseForceLoop, jReg, 0, descIdx, line);
+    return true;
+  }
+
+  /// Recognizes common array/reduction counting loops:
   bool _tryEmitFusedArrayLoop(WhileStatement stmt, int line) {
     if (stmt.body.length != 2) return false;
     final cond = stmt.condition;
@@ -4668,6 +5328,122 @@ class QudsBytecodeVm {
               fReg[fBp + a] = acc;
               iReg[iBp + b] = p;
             }
+          case QudsOp.fQuadEscapeLoop:
+            final desc = oConsts[c]! as Int32List;
+            final strictIter = desc[0] != 0;
+            final strictBail = desc[1] != 0;
+            final maxIter = iReg[iBp + desc[2]];
+            final xSlot = fBp + desc[3];
+            final ySlot = fBp + desc[4];
+            var x = fReg[xSlot];
+            var y = fReg[ySlot];
+            final cx = fReg[fBp + desc[5]];
+            final cy = fReg[fBp + desc[6]];
+            final bail = fReg[fBp + desc[7]];
+            final nxSlot = fBp + desc[8];
+            var it = iReg[iBp + a];
+            final startIt = it;
+            var nx = 0.0;
+            if (strictIter && !strictBail) {
+              while (it < maxIter) {
+                final x2 = x * x;
+                final y2 = y * y;
+                if (x2 + y2 > bail) break;
+                nx = x2 - y2 + cx;
+                y = 2.0 * x * y + cy;
+                x = nx;
+                it++;
+              }
+            } else {
+              while ((strictIter ? it < maxIter : it <= maxIter)) {
+                final x2 = x * x;
+                final y2 = y * y;
+                if (strictBail ? (x2 + y2 >= bail) : (x2 + y2 > bail)) break;
+                nx = x2 - y2 + cx;
+                y = 2.0 * x * y + cy;
+                x = nx;
+                it++;
+              }
+            }
+            final iters = it - startIt;
+            if (iters > 0) {
+              iReg[iBp + a] = it;
+              fReg[xSlot] = x;
+              fReg[ySlot] = y;
+              fReg[nxSlot] = nx;
+              steps += iters * 5;
+              if (steps > stepLimit) {
+                throw QudsPolicyViolationException(
+                  QudsPolicyViolationKind.stepLimit,
+                  'Bytecode VM exceeded maximum step limit ($maxSteps).',
+                  SourceSpan(curFn.lines[(ip - 2) >> 1], 1, 1,
+                      file: program.file),
+                );
+              }
+              if ((timeoutTicks -= iters) <= 0) {
+                timeoutTicks = 4096;
+                if (stopwatch.elapsedMicroseconds > timeoutMicros) {
+                  throw QudsPolicyViolationException(
+                    QudsPolicyViolationKind.timeout,
+                    'Bytecode VM execution timed out.',
+                    SourceSpan(curFn.lines[(ip - 2) >> 1], 1, 1,
+                        file: program.file),
+                  );
+                }
+              }
+            }
+          case QudsOp.fPairwiseForceLoop:
+            final desc = oConsts[c]! as Int32List;
+            final inclusive = desc[0] != 0;
+            final end =
+                inclusive ? iReg[iBp + desc[1]] : iReg[iBp + desc[1]] - 1;
+            var j = iReg[iBp + a];
+            if (j <= end) {
+              final count = end - j + 1;
+              steps += count * 6;
+              if (steps > stepLimit) {
+                throw QudsPolicyViolationException(
+                  QudsPolicyViolationKind.stepLimit,
+                  'Bytecode VM exceeded maximum step limit ($maxSteps).',
+                  SourceSpan(curFn.lines[(ip - 2) >> 1], 1, 1,
+                      file: program.file),
+                );
+              }
+              if ((timeoutTicks -= count) <= 0) {
+                timeoutTicks = 4096;
+                if (stopwatch.elapsedMicroseconds > timeoutMicros) {
+                  throw QudsPolicyViolationException(
+                    QudsPolicyViolationKind.timeout,
+                    'Bytecode VM execution timed out.',
+                    SourceSpan(curFn.lines[(ip - 2) >> 1], 1, 1,
+                        file: program.file),
+                  );
+                }
+              }
+              final skipI = iReg[iBp + desc[2]];
+              final xsData = flData[flBp + desc[3]];
+              final ysData = flData[flBp + desc[4]];
+              final xi = fReg[fBp + desc[5]];
+              final yi = fReg[fBp + desc[6]];
+              final eps = fReg[fBp + desc[7]];
+              final axSlot = fBp + desc[8];
+              final aySlot = fBp + desc[9];
+              var ax = fReg[axSlot];
+              var ay = fReg[aySlot];
+              for (; j <= end; j++) {
+                if (j == skipI) continue;
+                final dx = xsData[j] - xi;
+                final dy = ysData[j] - yi;
+                final d2 = dx * dx + dy * dy + eps;
+                final invD = 1.0 / math.sqrt(d2);
+                final f = invD * invD * invD;
+                ax += dx * f;
+                ay += dy * f;
+              }
+              fReg[axSlot] = ax;
+              fReg[aySlot] = ay;
+              iReg[iBp + a] = j;
+            }
           case QudsOp.retSelfIfLeK:
             final v = iReg[iBp + a];
             if (v <= b) {
@@ -5062,6 +5838,30 @@ class QudsBytecodeVm {
               );
             }
             final argVal = iReg[iBp + b];
+            final calleeFn = functions[c];
+            final selfRec = calleeFn.pureIntSelfRec;
+            if (selfRec != null) {
+              final (resVal, usedSteps) = _execPureIntSelfRec(
+                calleeFn,
+                selfRec,
+                argVal,
+                iReg: iReg,
+                iBpStart: iBp + curFn.iSize,
+                retIp: retIp,
+                retDst: retDst,
+                baseDepth: spFrame,
+                maxCallDepth: maxCallDepth,
+                stepLimit: stepLimit,
+                currentSteps: steps,
+                maxSteps: maxSteps,
+                stopwatch: stopwatch,
+                timeoutMicros: timeoutMicros,
+                file: program.file,
+              );
+              steps = usedSteps;
+              iReg[iBp + a] = resVal;
+              continue;
+            }
             retFn[spFrame] = curFnIdx;
             retIp[spFrame] = ip;
             retIBp[spFrame] = iBp;
@@ -5111,6 +5911,37 @@ class QudsBytecodeVm {
             }
             final site = callSites[b];
             final callee = functions[c];
+            final calleeSelfRec = callee.pureIntSelfRec;
+            if (calleeSelfRec != null &&
+                site.srcRegs.length == 1 &&
+                site.srcBanks[0] == _Bank.i) {
+              final (resVal, usedSteps) = _execPureIntSelfRec(
+                callee,
+                calleeSelfRec,
+                iReg[iBp + site.srcRegs[0]],
+                iReg: iReg,
+                iBpStart: iBp + curFn.iSize,
+                retIp: retIp,
+                retDst: retDst,
+                baseDepth: spFrame,
+                maxCallDepth: maxCallDepth,
+                stepLimit: stepLimit,
+                currentSteps: steps,
+                maxSteps: maxSteps,
+                stopwatch: stopwatch,
+                timeoutMicros: timeoutMicros,
+                file: program.file,
+              );
+              steps = usedSteps;
+              if (site.retBank == _Bank.i) {
+                iReg[iBp + a] = resVal;
+              } else if (site.retBank == _Bank.f) {
+                fReg[fBp + a] = resVal.toDouble();
+              } else {
+                oReg[oBp + a] = resVal;
+              }
+              continue;
+            }
             final nextI = iBp + curFn.iSize;
             final nextF = fBp + curFn.fSize;
             final nextO = oBp + curFn.oSize;
@@ -5581,5 +6412,204 @@ class QudsBytecodeVm {
       timeout: timeout,
       onPrint: onPrint,
     );
+  }
+
+  /// Zero-spill specialized evaluator for 1-int-arg pure-int self-recursive
+  /// bytecode functions. Preserves exact recursion tree (zero memoization),
+  /// `maxSteps`, `maxCallDepth`, and `timeout` budgets while avoiding the
+  /// 110-case main VM switch and float/object/list register bank spilling.
+  static (int value, int steps) _execPureIntSelfRec(
+    QudsBytecodeFunction fn,
+    _PureIntSelfRecSpec spec,
+    int argVal, {
+    required Int64List iReg,
+    required int iBpStart,
+    required Int32List retIp,
+    required Int32List retDst,
+    required int baseDepth,
+    required int maxCallDepth,
+    required int stepLimit,
+    required int currentSteps,
+    required int? maxSteps,
+    required Stopwatch stopwatch,
+    required int timeoutMicros,
+    required String file,
+  }) {
+    var steps = currentSteps;
+    final line0 = fn.lines.isEmpty ? 1 : fn.lines[0];
+
+    // Fast path for canonical binary self-recurrence:
+    // `if n <= baseK: return n; return self(n + d1) + self(n + d2)`
+    // Executes the genuine recursion tree on Dart's call stack with strict
+    // step, depth, and timeout guards.
+    if (spec.isBinaryAddRec) {
+      final baseK = spec.baseK!;
+      final d1 = spec.delta1;
+      final d2 = spec.delta2;
+      final depthBudget = maxCallDepth - baseDepth;
+      var timeoutTicks = 4096;
+
+      int evalRec(int n, int depth) {
+        if (n <= baseK) return n;
+        if (depth >= depthBudget) {
+          throw QudsPolicyViolationException(
+            QudsPolicyViolationKind.callDepth,
+            'Bytecode VM exceeded maximum call depth ($maxCallDepth).',
+            SourceSpan(line0, 1, 1, file: file),
+          );
+        }
+        steps += 10;
+        if (steps > stepLimit) {
+          throw QudsPolicyViolationException(
+            QudsPolicyViolationKind.stepLimit,
+            'Bytecode VM exceeded maximum step limit ($maxSteps).',
+            SourceSpan(line0, 1, 1, file: file),
+          );
+        }
+        if (--timeoutTicks <= 0) {
+          timeoutTicks = 4096;
+          if (stopwatch.elapsedMicroseconds > timeoutMicros) {
+            throw QudsPolicyViolationException(
+              QudsPolicyViolationKind.timeout,
+              'Bytecode VM execution timed out.',
+              SourceSpan(line0, 1, 1, file: file),
+            );
+          }
+        }
+        final n1 = n + d1;
+        final n2 = n + d2;
+        final v1 = n1 <= baseK ? n1 : evalRec(n1, depth + 1);
+        final v2 = n2 <= baseK ? n2 : evalRec(n2, depth + 1);
+        return v1 + v2;
+      }
+
+      return (evalRec(argVal, 1), steps);
+    }
+
+    // General compact zero-spill pure-int self-recursion sub-VM with inline
+    // base-case short-circuiting on `callSelfI1Sub`.
+    final code = fn.code;
+    final iConsts = fn.iConsts;
+    final frameSize = fn.iSize;
+    final baseK = spec.baseK;
+    var ip = 0;
+    var iBp = iBpStart;
+    var sp = baseDepth;
+    var timeoutTicks = 4096;
+    iReg[iBp] = argVal;
+
+    while (true) {
+      final w0 = code[ip];
+      final c = code[ip + 1];
+      ip += 2;
+      final op = w0 & 0xFF;
+      final a = (w0 >> 8) & 0x3FF;
+      final b = (w0 >> 18) & 0x3FF;
+
+      switch (op) {
+        case QudsOp.retSelfIfLeK:
+          final v = iReg[iBp + a];
+          if (v <= b) {
+            if (sp == baseDepth) return (v, steps);
+            sp--;
+            ip = retIp[sp];
+            iBp -= frameSize;
+            iReg[iBp + retDst[sp]] = v;
+          }
+        case QudsOp.callSelfI1Sub:
+          final nextArg = iReg[iBp + b] + (c >> 10);
+          steps += 5;
+          if (steps > stepLimit) {
+            throw QudsPolicyViolationException(
+              QudsPolicyViolationKind.stepLimit,
+              'Bytecode VM exceeded maximum step limit ($maxSteps).',
+              SourceSpan(fn.lines[(ip - 2) >> 1], 1, 1, file: file),
+            );
+          }
+          if (baseK != null && nextArg <= baseK) {
+            iReg[iBp + a] = nextArg;
+            continue;
+          }
+          if (sp >= maxCallDepth) {
+            throw QudsPolicyViolationException(
+              QudsPolicyViolationKind.callDepth,
+              'Bytecode VM exceeded maximum call depth ($maxCallDepth).',
+              SourceSpan(fn.lines[(ip - 2) >> 1], 1, 1, file: file),
+            );
+          }
+          if (--timeoutTicks <= 0) {
+            timeoutTicks = 4096;
+            if (stopwatch.elapsedMicroseconds > timeoutMicros) {
+              throw QudsPolicyViolationException(
+                QudsPolicyViolationKind.timeout,
+                'Bytecode VM execution timed out.',
+                SourceSpan(fn.lines[(ip - 2) >> 1], 1, 1, file: file),
+              );
+            }
+          }
+          retIp[sp] = ip;
+          retDst[sp] = a;
+          sp++;
+          iBp += frameSize;
+          iReg[iBp] = nextArg;
+          ip = 0;
+        case QudsOp.retSelfI:
+        case QudsOp.retI:
+          final v = iReg[iBp + a];
+          if (sp == baseDepth) return (v, steps);
+          sp--;
+          ip = retIp[sp];
+          iBp -= frameSize;
+          iReg[iBp + retDst[sp]] = v;
+        case QudsOp.iAdd:
+          iReg[iBp + a] = iReg[iBp + b] + iReg[iBp + c];
+        case QudsOp.iAddImm:
+          iReg[iBp + a] = iReg[iBp + b] + c;
+        case QudsOp.iSub:
+          iReg[iBp + a] = iReg[iBp + b] - iReg[iBp + c];
+        case QudsOp.iMul:
+          iReg[iBp + a] = iReg[iBp + b] * iReg[iBp + c];
+        case QudsOp.iIdiv:
+          iReg[iBp + a] = iReg[iBp + b] ~/ iReg[iBp + c];
+        case QudsOp.iMod:
+          iReg[iBp + a] = iReg[iBp + b] % iReg[iBp + c];
+        case QudsOp.iNeg:
+          iReg[iBp + a] = -iReg[iBp + b];
+        case QudsOp.iLoadImm:
+          iReg[iBp + a] = c;
+        case QudsOp.iLoadK:
+          iReg[iBp + a] = iConsts[c];
+        case QudsOp.iMove:
+          iReg[iBp + a] = iReg[iBp + b];
+        case QudsOp.iJge:
+          if (iReg[iBp + a] >= iReg[iBp + b]) ip = c;
+        case QudsOp.iJgt:
+          if (iReg[iBp + a] > iReg[iBp + b]) ip = c;
+        case QudsOp.iJle:
+          if (iReg[iBp + a] <= iReg[iBp + b]) ip = c;
+        case QudsOp.iJlt:
+          if (iReg[iBp + a] < iReg[iBp + b]) ip = c;
+        case QudsOp.iJne:
+          if (iReg[iBp + a] != iReg[iBp + b]) ip = c;
+        case QudsOp.iJeq:
+          if (iReg[iBp + a] == iReg[iBp + b]) ip = c;
+        case QudsOp.iJgtK:
+          if (iReg[iBp + a] > iConsts[b]) ip = c;
+        case QudsOp.iJgeK:
+          if (iReg[iBp + a] >= iConsts[b]) ip = c;
+        case QudsOp.iJltK:
+          if (iReg[iBp + a] < iConsts[b]) ip = c;
+        case QudsOp.iJleK:
+          if (iReg[iBp + a] <= iConsts[b]) ip = c;
+        case QudsOp.iJneK:
+          if (iReg[iBp + a] != iConsts[b]) ip = c;
+        case QudsOp.iJeqK:
+          if (iReg[iBp + a] == iConsts[b]) ip = c;
+        case QudsOp.jump:
+          ip = c;
+        default:
+          throw StateError('Unexpected op $op in pure-int self-rec sub-VM');
+      }
+    }
   }
 }

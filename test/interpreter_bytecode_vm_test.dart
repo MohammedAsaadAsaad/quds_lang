@@ -257,9 +257,8 @@ f14 + ms + ss
       expect(dis, contains('I_LIST_STRIDE_SET'));
       expect(dis, contains('I_LIST_SUM_RANGE'));
       expect(dis, contains('I_INC_JLT'));
-      expect(dis, contains('F_MUL_ADD'));
-      expect(dis, contains('F_INV_SQRT'));
-      expect(dis, contains('F_CUBE'));
+      expect(dis, contains('F_QUAD_ESCAPE_LOOP'));
+      expect(dis, contains('F_PAIRWISE_FORCE_LOOP'));
 
       final astSession = QudsSession(policy: QudsExecutionPolicy.standard());
       final vmSession = QudsSession(policy: QudsExecutionPolicy.standard());
@@ -639,6 +638,81 @@ print("{tg[3]}|{tg.length}|{ints[1]}|{ints.length}|{fl[0]}|{fl[2]}")
       expect(astRes.succeeded, isTrue, reason: 'AST failed: ${astRes.error}');
       expect(vmRes.printedLines, equals(astRes.printedLines));
       expect(vmRes.printedLines, ['0|5|2.5|4|7.0|0.0']);
+      await vmSess.dispose();
+      await astSess.dispose();
+    });
+
+    test(
+        'Fused loop superinstructions, pure-int self-recursion policy guards, and QudsTypedFloatList aliasing preserve exact semantics',
+        () async {
+      // 1. Verify standalone F_MUL_ADD / F_INV_SQRT / F_CUBE still emit.
+      const standalone = '''
+use dart:math as m
+calc(x: double, y: double) -> double:
+  inv = 1.0 / m.sqrt(x * x + y * y + 0.1)
+  f = inv * inv * inv
+  var acc = 1.0
+  acc = acc + x * f
+  return acc
+calc(3.0, 4.0)
+''';
+      final standaloneBc = QudsBytecodeCompiler.tryCompileSource(standalone);
+      expect(standaloneBc, isNotNull);
+      final standaloneDis = standaloneBc!.disassemble();
+      expect(standaloneDis, contains('F_INV_SQRT'));
+      expect(standaloneDis, contains('F_CUBE'));
+      expect(standaloneDis, contains('F_MUL_ADD'));
+
+      // 2. Verify pure-int self-recursion enforces maxCallDepth & maxSteps cleanly.
+      const fibSrc = '''
+fib(n: int):
+  if n <= 1:
+    return n
+  return fib(n - 1) + fib(n - 2)
+fib(25)
+''';
+      final depthSess = QudsSession(
+        policy: QudsExecutionPolicy.standard(maxCallDepth: 8),
+      );
+      final depthRes = await depthSess.run(fibSrc, preferBytecode: true);
+      expect(depthRes.succeeded, isFalse);
+      expect(depthRes.error.toString(), contains('call depth'));
+      await depthSess.dispose();
+
+      final stepSess = QudsSession(
+        policy: QudsExecutionPolicy.standard(maxSteps: 500),
+      );
+      final stepRes = await stepSess.run(fibSrc, preferBytecode: true);
+      expect(stepRes.succeeded, isFalse);
+      expect(stepRes.error.toString(), contains('step limit'));
+      await stepSess.dispose();
+
+      // 3. Verify QudsTypedFloatList preserves aliasing & zero-copy stats + dynamic writes.
+      const aliasSrc = '''
+use quds:math
+run_alias():
+  n = 1000
+  var xs = []
+  alias = xs
+  var i = 0
+  while i < n:
+    xs.add(((i * 73 + 19) % 100) * 0.25)
+    i = i + 1
+  mu = mean(xs)
+  sd = stddev(alias)
+  med = median(xs)
+  xs.add("ok")
+  return "{alias.length}|{xs[1000]}|{mu.toStringAsFixed(2)}|{sd.toStringAsFixed(2)}|{med.toStringAsFixed(2)}"
+run_alias()
+''';
+      final vmSess = QudsSession();
+      final astSess = QudsSession();
+      final vmRes = await vmSess.run(aliasSrc, preferBytecode: true);
+      final astRes = await astSess.run(aliasSrc, preferBytecode: false);
+      expect(vmRes.succeeded, isTrue, reason: '${vmRes.error}');
+      expect(astRes.succeeded, isTrue, reason: '${astRes.error}');
+      expect(vmRes.value, equals(astRes.value));
+      expect(vmRes.value.toString(), startsWith('1001|ok|'));
       await vmSess.dispose();
       await astSess.dispose();
     });

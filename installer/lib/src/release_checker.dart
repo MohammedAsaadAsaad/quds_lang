@@ -80,12 +80,14 @@ class QudsWebControlReleaseChecker {
   const QudsWebControlReleaseChecker({
     this.repoSlug = 'MohammedAsaadAsaad/quds_lang',
     this.bundledControlVersion = '4.0.0+7',
+    this.bundledStudioVersion = '1.2.0',
     this.fetchReleasesOverride,
     this.downloadBytesOverride,
   });
 
   final String repoSlug;
   final String bundledControlVersion;
+  final String bundledStudioVersion;
 
   /// Optional test hook returning parsed GitHub releases list JSON.
   final Future<List<Map<String, Object?>>> Function()? fetchReleasesOverride;
@@ -94,6 +96,7 @@ class QudsWebControlReleaseChecker {
   final Future<List<int>> Function(String url)? downloadBytesOverride;
 
   static const String versionStampFileName = 'quds_web_control_version.json';
+  static const String studioVersionStampFileName = 'quds_studio_version.json';
 
   static String expectedAssetName(DesktopOs os) => switch (os) {
     DesktopOs.windows => 'Quds-Web-Control-Windows-x64.zip',
@@ -101,10 +104,23 @@ class QudsWebControlReleaseChecker {
     DesktopOs.linux => 'Quds-Web-Control-Linux-x64.tar.gz',
   };
 
+  static String expectedStudioAssetName(DesktopOs os) => switch (os) {
+    DesktopOs.windows => 'Quds-Studio-Windows-x64.zip',
+    DesktopOs.macos => 'Quds-Studio-macOS.zip',
+    DesktopOs.linux => 'Quds-Studio-Linux-x64.tar.gz',
+  };
+
   /// Reads the installed version stamp from [installDir] (or returns `null`).
-  static String? readInstalledVersion(String installDir) {
+  static String? readInstalledVersion(String installDir) =>
+      _readStamp(installDir, versionStampFileName);
+
+  /// Reads the installed Quds Studio version stamp from [installDir].
+  static String? readInstalledStudioVersion(String installDir) =>
+      _readStamp(installDir, studioVersionStampFileName);
+
+  static String? _readStamp(String installDir, String fileName) {
     final sep = Platform.pathSeparator;
-    final stampFile = File('$installDir$sep$versionStampFileName');
+    final stampFile = File('$installDir$sep$fileName');
     if (stampFile.existsSync()) {
       try {
         final decoded = jsonDecode(stampFile.readAsStringSync());
@@ -132,20 +148,71 @@ class QudsWebControlReleaseChecker {
     String installDir, {
     required String version,
     String source = 'installer',
+  }) => _writeStamp(
+    installDir,
+    fileName: versionStampFileName,
+    appName: 'Quds Web Control',
+    version: version,
+    source: source,
+  );
+
+  /// Writes `quds_studio_version.json` inside [installDir].
+  static void writeInstalledStudioVersion(
+    String installDir, {
+    required String version,
+    String source = 'installer',
+  }) => _writeStamp(
+    installDir,
+    fileName: studioVersionStampFileName,
+    appName: 'Quds Studio',
+    version: version,
+    source: source,
+  );
+
+  static void _writeStamp(
+    String installDir, {
+    required String fileName,
+    required String appName,
+    required String version,
+    required String source,
   }) {
     final sep = Platform.pathSeparator;
-    final stampFile = File('$installDir$sep$versionStampFileName');
+    final stampFile = File('$installDir$sep$fileName');
     stampFile.parent.createSync(recursive: true);
     stampFile.writeAsStringSync(
-      '${const JsonEncoder.withIndent('  ').convert({'name': 'Quds Web Control', 'version': version, 'source': source, 'installedAtIso': DateTime.now().toUtc().toIso8601String()})}\n',
+      '${const JsonEncoder.withIndent('  ').convert({'name': appName, 'version': version, 'source': source, 'installedAtIso': DateTime.now().toUtc().toIso8601String()})}\n',
       flush: true,
     );
   }
 
   /// Queries GitHub Releases (with a short 4s timeout) for the newest release
   /// carrying a prebuilt `Quds Web Control` desktop archive for [os].
-  Future<QudsWebControlReleaseInfo?> fetchLatestForOs(DesktopOs os) async {
-    final targetAsset = expectedAssetName(os).toLowerCase();
+  Future<QudsWebControlReleaseInfo?> fetchLatestForOs(DesktopOs os) =>
+      _fetchAssetForOs(
+        targetAsset: expectedAssetName(os).toLowerCase(),
+        versionPattern: RegExp(
+          r'Quds\s+Web\s+Control\s+v?(\d+\.\d+\.\d+(?:\+\d+)?)',
+          caseSensitive: false,
+        ),
+        fallbackVersion: bundledControlVersion,
+      );
+
+  /// Queries GitHub Releases for the newest prebuilt `Quds Studio` archive for [os].
+  Future<QudsWebControlReleaseInfo?> fetchLatestStudioForOs(DesktopOs os) =>
+      _fetchAssetForOs(
+        targetAsset: expectedStudioAssetName(os).toLowerCase(),
+        versionPattern: RegExp(
+          r'Quds\s+Studio\s+v?(\d+\.\d+\.\d+(?:\+\d+)?)',
+          caseSensitive: false,
+        ),
+        fallbackVersion: bundledStudioVersion,
+      );
+
+  Future<QudsWebControlReleaseInfo?> _fetchAssetForOs({
+    required String targetAsset,
+    required RegExp versionPattern,
+    required String fallbackVersion,
+  }) async {
     try {
       final releases = fetchReleasesOverride != null
           ? await fetchReleasesOverride!()
@@ -171,16 +238,13 @@ class QudsWebControlReleaseChecker {
             .trim();
         if (downloadUrl.isEmpty) continue;
 
-        // Parse explicit `Quds Web Control vX.Y.Z(+N)` version from release body/name,
-        // falling back to bundledControlVersion or tag semver.
-        final verMatch = RegExp(
-          r'Quds\s+Web\s+Control\s+v?(\d+\.\d+\.\d+(?:\+\d+)?)',
-          caseSensitive: false,
-        ).firstMatch('${rel['name'] ?? ''}\n$body');
+        final verMatch = versionPattern.firstMatch(
+          '${rel['name'] ?? ''}\n$body',
+        );
         final ver =
             verMatch?.group(1) ??
             QudsSemver.tryParse(tag)?.toString() ??
-            bundledControlVersion;
+            fallbackVersion;
 
         return QudsWebControlReleaseInfo(
           version: ver,

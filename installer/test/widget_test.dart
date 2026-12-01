@@ -780,8 +780,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Step 1 shows qweb & Quds Web Control checks
+        // Step 1 shows qweb, optional Quds Studio & Quds Web Control checks
         expect(find.text('محرك الويب Quds Web (qweb)'), findsOneWidget);
+        expect(
+          find.text('استوديو قُدس التفاعلي Quds Studio (اختياري)'),
+          findsOneWidget,
+        );
         expect(find.text('تطبيق سطح المكتب Quds Web Control'), findsOneWidget);
 
         // Step 1 -> Step 2
@@ -790,6 +794,14 @@ void main() {
         expect(find.text('مصدر التثبيت'), findsOneWidget);
         expect(find.byKey(const Key('toggle-setup-qweb')), findsOneWidget);
         expect(find.byKey(const Key('toggle-qweb-panel')), findsOneWidget);
+        final studioSwitch = tester.widget<SwitchListTile>(
+          find.byKey(const Key('toggle-install-quds-studio')),
+        );
+        expect(
+          studioSwitch.value,
+          isFalse,
+          reason: 'Quds Studio installation must be optional (not forced)',
+        );
         expect(
           find.byKey(const Key('toggle-install-quds-control')),
           findsOneWidget,
@@ -809,5 +821,122 @@ void main() {
         expect(closed, isTrue);
       },
     );
+
+    test('installs optional prebuilt Quds Studio bundle, symlink, desktop entry & version stamp', () async {
+      final tmpHome = Directory.systemTemp.createTempSync('quds_studio_home_');
+      final fakeRepo = Directory('${tmpHome.path}/repo');
+      final fakeStudioDir = Directory(
+        '${fakeRepo.path}/examples/flutter_app/quds_studio',
+      )..createSync(recursive: true);
+      File('${fakeStudioDir.path}/pubspec.yaml')
+          .writeAsStringSync('name: quds_studio\n');
+      final prebuiltDir = Directory(
+        '${fakeStudioDir.path}/build/linux/x64/release/bundle',
+      )..createSync(recursive: true);
+      File('${prebuiltDir.path}/quds_studio')
+          .writeAsStringSync('#!/bin/sh\necho Quds Studio Ready\n');
+
+      try {
+        final runner = _FakeCommandRunner();
+        final engine = InstallerEngine(
+          runner: runner,
+          osOverride: DesktopOs.linux,
+          environmentOverride: {'HOME': tmpHome.path},
+          releaseChecker: QudsWebControlReleaseChecker(
+            fetchReleasesOverride: () async => const [],
+          ),
+        );
+        final report = SystemReport(
+          os: DesktopOs.linux,
+          osLabel: 'Linux',
+          homeDir: tmpHome.path,
+          pubCacheBin: '${tmpHome.path}/.pub-cache/bin',
+          pubCacheBinOnPath: true,
+          dartCheck: const SystemCheckItem(
+            id: 'dart',
+            nameAr: 'Dart',
+            nameEn: 'Dart',
+            status: CheckStatus.ready,
+            detailAr: 'OK',
+            detailEn: 'OK',
+            path: 'dart',
+            requiredForQuds: true,
+          ),
+          gitCheck: const SystemCheckItem(
+            id: 'git',
+            nameAr: 'Git',
+            nameEn: 'Git',
+            status: CheckStatus.ready,
+            detailAr: 'OK',
+            detailEn: 'OK',
+          ),
+          flutterCheck: const SystemCheckItem(
+            id: 'flutter',
+            nameAr: 'Flutter',
+            nameEn: 'Flutter',
+            status: CheckStatus.optional,
+            detailAr: 'Optional',
+            detailEn: 'Optional',
+          ),
+          qudsCheck: const SystemCheckItem(
+            id: 'quds',
+            nameAr: 'Quds',
+            nameEn: 'Quds',
+            status: CheckStatus.missing,
+            detailAr: 'Missing',
+            detailEn: 'Missing',
+          ),
+          legacyQudsLangActive: false,
+          editors: const [],
+          detectedLocalRepo: fakeRepo.path,
+          scannedAt: DateTime.now(),
+        );
+        final plan = InstallPlan(
+          source: InstallSource.pubDev,
+          qudsVersion: '',
+          localRepoPath: fakeRepo.path,
+          addToPath: false,
+          removeLegacyQudsLang: false,
+          installEditorSupport: false,
+          selectedEditorIds: const {},
+          runVerification: false,
+          setupQweb: false,
+          installQudsControl: false,
+          installQudsStudio: true,
+          createStudioShortcut: true,
+        );
+
+        final ok = await engine.execute(
+          report: report,
+          plan: plan,
+          onStepsChanged: (_) {},
+          onLog: (_) {},
+        );
+        expect(ok, isTrue);
+
+        final installedBin = File(
+          '${tmpHome.path}/.local/share/quds-studio/quds_studio',
+        );
+        expect(installedBin.existsSync(), isTrue);
+        expect(engine.lastInstalledQudsStudioPath, installedBin.path);
+        expect(
+          Link('${tmpHome.path}/.local/bin/quds-studio').existsSync(),
+          isTrue,
+        );
+        final desktopFile = File(
+          '${tmpHome.path}/.local/share/applications/quds-studio.desktop',
+        );
+        expect(desktopFile.existsSync(), isTrue);
+        expect(desktopFile.readAsStringSync(), contains('Name=Quds Studio'));
+        expect(
+          QudsWebControlReleaseChecker.readInstalledStudioVersion(
+            '${tmpHome.path}/.local/share/quds-studio',
+          ),
+          isNotNull,
+        );
+      } finally {
+        tmpHome.deleteSync(recursive: true);
+      }
+    });
   });
 }

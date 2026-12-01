@@ -27,6 +27,9 @@ class InstallerEngine {
   /// Path to the Quds Web Control executable/app installed in the most recent run.
   String? lastInstalledQudsControlPath;
 
+  /// Path to the optional Quds Studio executable/app installed in the most recent run.
+  String? lastInstalledQudsStudioPath;
+
   /// Path to the generated `qweb.conf.json` in the most recent run.
   String? lastQwebConfigPath;
 
@@ -84,6 +87,21 @@ class InstallerEngine {
           titleEn: plan.configureQwebPanel
               ? 'Install & configure Quds Web (qweb) and qweb panel'
               : 'Install & verify Quds Web CLI (qweb)',
+          state: StepRunState.pending,
+        ),
+      );
+    }
+    if (plan.installQudsStudio) {
+      final hasStudioBundled = hasPrebuiltQudsStudioBundle();
+      steps.add(
+        InstallStepProgress(
+          id: 'quds_studio',
+          titleAr: hasStudioBundled
+              ? 'تثبيت استوديو قُدس التفاعلي Quds Studio (اختياري — نسخة جاهزة مضمّنة)'
+              : 'تثبيت استوديو قُدس التفاعلي Quds Studio (اختياري)',
+          titleEn: hasStudioBundled
+              ? 'Install Quds Studio interactive IDE (optional — bundled)'
+              : 'Install Quds Studio interactive IDE (optional)',
           state: StepRunState.pending,
         ),
       );
@@ -201,6 +219,7 @@ class InstallerEngine {
     required void Function(LogEntry entry) onLog,
   }) async {
     lastInstalledQudsControlPath = report.qudsControlCheck.path;
+    lastInstalledQudsStudioPath = report.qudsStudioCheck.path;
     lastQwebConfigPath = null;
     lastQwebStartScriptPath = null;
 
@@ -311,7 +330,19 @@ class InstallerEngine {
       updateStep('qweb_setup', qwebState);
     }
 
-    // 5. Build & install Quds Control desktop app on this device.
+    // 5a. Install optional Quds Studio interactive IDE desktop app.
+    if (plan.installQudsStudio) {
+      updateStep('quds_studio', StepRunState.running);
+      final studioState = await _installQudsStudio(
+        report: report,
+        plan: plan,
+        runInShell: runInShell,
+        log: log,
+      );
+      updateStep('quds_studio', studioState);
+    }
+
+    // 5b. Build & install Quds Control desktop app on this device.
     if (plan.installQudsControl) {
       updateStep('quds_control', StepRunState.running);
       final controlState = await _installQudsControl(
@@ -607,8 +638,9 @@ class InstallerEngine {
           downloadedStageDir = Directory.systemTemp.createTempSync(
             'quds_web_control_dl_',
           );
-          final archiveName =
-              QudsWebControlReleaseChecker.expectedAssetName(_os);
+          final archiveName = QudsWebControlReleaseChecker.expectedAssetName(
+            _os,
+          );
           final archiveFile = File(
             '${downloadedStageDir.path}$sep$archiveName',
           );
@@ -901,6 +933,322 @@ class InstallerEngine {
   /// beside this installer binary (so no Flutter SDK or Git clone is required).
   bool hasPrebuiltQudsControlBundle([String? controlProjectDir]) =>
       _findPrebuiltQudsControlBundle(controlProjectDir) != null;
+
+  /// Returns `true` when a prebuilt Quds Studio desktop bundle is packaged
+  /// beside this installer binary (optional, installs in seconds without Flutter).
+  bool hasPrebuiltQudsStudioBundle([String? studioProjectDir]) =>
+      _findPrebuiltQudsStudioBundle(studioProjectDir) != null;
+
+  Future<StepRunState> _installQudsStudio({
+    required SystemReport report,
+    required InstallPlan plan,
+    required bool runInShell,
+    required void Function(LogLevel level, String message) log,
+  }) async {
+    final sep = _os == DesktopOs.windows ? r'\' : '/';
+    final installDir = SystemAnalyzer.defaultQudsStudioInstallDir(
+      report.homeDir,
+      _os,
+      _env,
+    );
+
+    String? studioProjectDir;
+    for (final root in [
+      plan.localRepoPath,
+      report.detectedLocalRepo,
+      Directory.current.path,
+      Directory.current.parent.path,
+    ]) {
+      if (root == null || root.trim().isEmpty) continue;
+      final candidate = '$root${sep}examples${sep}flutter_app${sep}quds_studio';
+      if (File('$candidate${sep}pubspec.yaml').existsSync()) {
+        studioProjectDir = candidate;
+        break;
+      }
+    }
+
+    String? builtBundlePath;
+    Directory? downloadedStageDir;
+    var installSourceTag = 'installer';
+    final targetVersion =
+        report.qudsStudioCheck.latestVersion ??
+        _releaseChecker.bundledStudioVersion;
+
+    final localPrebuilt = _findPrebuiltQudsStudioBundle(studioProjectDir);
+    final remoteIsNewerThanBundled = QudsSemver.isNewer(
+      targetVersion,
+      _releaseChecker.bundledStudioVersion,
+    );
+
+    if (localPrebuilt != null && !remoteIsNewerThanBundled) {
+      builtBundlePath = localPrebuilt;
+      installSourceTag = 'bundled';
+    } else {
+      String? releaseUrl = report.qudsStudioCheck.downloadUrl;
+      if (releaseUrl == null || releaseUrl.isEmpty) {
+        final latest = await _releaseChecker.fetchLatestStudioForOs(_os);
+        releaseUrl = latest?.downloadUrl;
+      }
+      if (releaseUrl != null && releaseUrl.isNotEmpty) {
+        log(
+          LogLevel.info,
+          'Downloading prebuilt Quds Studio v$targetVersion from $releaseUrl',
+        );
+        try {
+          downloadedStageDir = Directory.systemTemp.createTempSync(
+            'quds_studio_dl_',
+          );
+          final archiveName =
+              QudsWebControlReleaseChecker.expectedStudioAssetName(_os);
+          final archiveFile = File(
+            '${downloadedStageDir.path}$sep$archiveName',
+          );
+          final ok = await _releaseChecker.downloadAsset(
+            releaseUrl,
+            archiveFile,
+          );
+          if (ok && archiveFile.existsSync()) {
+            final extractDir = Directory('${downloadedStageDir.path}${sep}out')
+              ..createSync(recursive: true);
+            final extracted = await _extractControlArchive(
+              archiveFile.path,
+              extractDir.path,
+              log,
+            );
+            if (extracted) {
+              builtBundlePath = _locateExtractedStudioRoot(extractDir);
+              installSourceTag = 'github_release';
+              log(
+                LogLevel.success,
+                'Downloaded & extracted Quds Studio v$targetVersion.',
+              );
+            }
+          }
+        } catch (e) {
+          log(
+            LogLevel.warning,
+            'Studio download skipped ($e); falling back to bundled/local build.',
+          );
+        }
+      }
+      builtBundlePath ??= localPrebuilt;
+    }
+
+    if (builtBundlePath == null) {
+      final flutterExe = report.flutterCheck.path;
+      if (flutterExe == null ||
+          report.flutterCheck.status != CheckStatus.ready ||
+          studioProjectDir == null) {
+        log(
+          LogLevel.warning,
+          'No prebuilt Quds Studio bundle found and Flutter SDK/source is unavailable.',
+        );
+        return StepRunState.warning;
+      }
+      final buildTarget = switch (_os) {
+        DesktopOs.windows => 'windows',
+        DesktopOs.macos => 'macos',
+        DesktopOs.linux => 'linux',
+      };
+      log(LogLevel.command, '\$ flutter pub get (in quds_studio)');
+      final pubCode = await _runner.stream(
+        flutterExe,
+        ['pub', 'get'],
+        workingDirectory: studioProjectDir,
+        runInShell: runInShell,
+        onLine: (line, {required isError}) =>
+            log(isError ? LogLevel.warning : LogLevel.info, line),
+      );
+      if (pubCode != 0) return StepRunState.warning;
+
+      log(
+        LogLevel.command,
+        '\$ flutter build $buildTarget --release (quds_studio)',
+      );
+      final buildCode = await _runner.stream(
+        flutterExe,
+        ['build', buildTarget, '--release'],
+        workingDirectory: studioProjectDir,
+        runInShell: runInShell,
+        onLine: (line, {required isError}) =>
+            log(isError ? LogLevel.warning : LogLevel.info, line),
+      );
+      if (buildCode != 0) return StepRunState.warning;
+      builtBundlePath = _expectedBuiltStudioBundlePath(studioProjectDir);
+      installSourceTag = 'flutter_source';
+    } else if (installSourceTag != 'github_release') {
+      log(LogLevel.info, 'Using prebuilt Quds Studio bundle: $builtBundlePath');
+    }
+
+    final nativePathAllowed =
+        _os == _detectOs() || Directory(report.homeDir).existsSync();
+    if (!nativePathAllowed || !Directory(builtBundlePath).existsSync()) {
+      final targetExe = _installedStudioExecutablePath(installDir);
+      lastInstalledQudsStudioPath = targetExe;
+      log(
+        LogLevel.success,
+        'Quds Studio v$targetVersion prepared for $targetExe.',
+      );
+      return StepRunState.done;
+    }
+
+    try {
+      final destDir = Directory(installDir);
+      if (destDir.existsSync()) {
+        destDir.deleteSync(recursive: true);
+      }
+      destDir.createSync(recursive: true);
+      _copyDirectorySync(Directory(builtBundlePath), destDir);
+
+      QudsWebControlReleaseChecker.writeInstalledStudioVersion(
+        installDir,
+        version: targetVersion,
+        source: installSourceTag,
+      );
+
+      final installedExe = _installedStudioExecutablePath(installDir);
+      lastInstalledQudsStudioPath = installedExe;
+
+      if (_os == DesktopOs.linux) {
+        if (File(installedExe).existsSync()) {
+          await _runner.run('chmod', ['+x', installedExe]);
+        }
+        final localBin = Directory('${report.homeDir}/.local/bin')
+          ..createSync(recursive: true);
+        final linkPath = '${localBin.path}/quds-studio';
+        final existingLink = Link(linkPath);
+        if (existingLink.existsSync()) existingLink.deleteSync();
+        final existingFile = File(linkPath);
+        if (existingFile.existsSync()) existingFile.deleteSync();
+        Link(linkPath).createSync(installedExe);
+
+        if (plan.createStudioShortcut) {
+          final desktopContent =
+              '[Desktop Entry]\n'
+              'Type=Application\n'
+              'Name=Quds Studio\n'
+              'GenericName=Quds Interactive IDE & Playground\n'
+              'Comment=Explore Quds code, 72 interactive 2D/3D games, physics labs, and 347 examples\n'
+              'Exec=$installedExe\n'
+              'Icon=applications-development\n'
+              'Terminal=false\n'
+              'Categories=Development;IDE;Education;\n';
+          final appsDir = Directory(
+            '${report.homeDir}/.local/share/applications',
+          )..createSync(recursive: true);
+          final desktopFile = File('${appsDir.path}/quds-studio.desktop');
+          desktopFile.writeAsStringSync(desktopContent);
+          await _runner.run('chmod', ['+x', desktopFile.path]);
+
+          final userDesktop = Directory('${report.homeDir}/Desktop');
+          if (userDesktop.existsSync()) {
+            final shortcut = File('${userDesktop.path}/quds-studio.desktop');
+            shortcut.writeAsStringSync(desktopContent);
+            await _runner.run('chmod', ['+x', shortcut.path]);
+          }
+        }
+      } else if (_os == DesktopOs.windows && plan.createStudioShortcut) {
+        final escapedExe = installedExe.replaceAll("'", "''");
+        final escapedDir = installDir.replaceAll("'", "''");
+        final startMenuDir =
+            '${_env['APPDATA'] ?? '${report.homeDir}\\AppData\\Roaming'}\\Microsoft\\Windows\\Start Menu\\Programs';
+        final escapedStart = '$startMenuDir\\Quds Studio.lnk'.replaceAll(
+          "'",
+          "''",
+        );
+        final script =
+            '''
+\$wsh = New-Object -ComObject WScript.Shell
+\$s = \$wsh.CreateShortcut('$escapedStart')
+\$s.TargetPath = '$escapedExe'
+\$s.WorkingDirectory = '$escapedDir'
+\$s.Description = 'Quds Studio - Interactive IDE, 72 Games & 347 Live Examples'
+\$s.Save()
+''';
+        log(
+          LogLevel.command,
+          '\$ powershell -NoProfile -Command <create Quds Studio shortcut>',
+        );
+        await _runner.stream(
+          'powershell',
+          ['-NoProfile', '-Command', script],
+          onLine: (line, {required isError}) =>
+              log(isError ? LogLevel.warning : LogLevel.info, line),
+        );
+      }
+
+      log(
+        LogLevel.success,
+        'Quds Studio v$targetVersion installed at $installedExe',
+      );
+      return StepRunState.done;
+    } catch (e) {
+      log(LogLevel.warning, 'Could not finish installing Quds Studio: $e');
+      return StepRunState.warning;
+    } finally {
+      if (downloadedStageDir != null && downloadedStageDir.existsSync()) {
+        try {
+          downloadedStageDir.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    }
+  }
+
+  String _locateExtractedStudioRoot(Directory extractDir) {
+    final entries = extractDir.listSync(followLinks: false);
+    if (entries.length == 1 && entries.first is Directory) {
+      final only = entries.first as Directory;
+      if (_os == DesktopOs.macos && only.path.endsWith('.app')) {
+        return only.path;
+      }
+      final innerExe = _installedStudioExecutablePath(only.path);
+      if (File(innerExe).existsSync()) return only.path;
+    }
+    return extractDir.path;
+  }
+
+  String? _findPrebuiltQudsStudioBundle(String? studioProjectDir) {
+    final sep = _os == DesktopOs.windows ? r'\' : '/';
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final candidates = <String>[
+      '$exeDir${sep}quds_studio_bundle',
+      if (_os == DesktopOs.macos) '$exeDir/../Resources/quds_studio_bundle',
+      if (studioProjectDir != null)
+        _expectedBuiltStudioBundlePath(studioProjectDir),
+    ];
+    for (final dir in candidates) {
+      if (!Directory(dir).existsSync()) continue;
+      final expectedBin = _installedStudioExecutablePath(dir);
+      if (File(expectedBin).existsSync() ||
+          (_os == DesktopOs.macos &&
+              Directory('$dir/Contents/MacOS').existsSync())) {
+        return dir;
+      }
+    }
+    return null;
+  }
+
+  String _expectedBuiltStudioBundlePath(String studioProjectDir) {
+    return switch (_os) {
+      DesktopOs.windows =>
+        '$studioProjectDir\\build\\windows\\x64\\runner\\Release',
+      DesktopOs.macos => () {
+        final nice =
+            '$studioProjectDir/build/macos/Build/Products/Release/Quds Studio.app';
+        if (Directory(nice).existsSync()) return nice;
+        return '$studioProjectDir/build/macos/Build/Products/Release/quds_studio.app';
+      }(),
+      DesktopOs.linux => '$studioProjectDir/build/linux/x64/release/bundle',
+    };
+  }
+
+  String _installedStudioExecutablePath(String installDir) {
+    return switch (_os) {
+      DesktopOs.windows => '$installDir\\quds_studio.exe',
+      DesktopOs.macos => installDir,
+      DesktopOs.linux => '$installDir/quds_studio',
+    };
+  }
 
   Future<bool> _extractControlArchive(
     String archivePath,

@@ -119,6 +119,8 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
   );
   bool _installQudsControl = false;
   bool _createControlShortcut = true;
+  bool _installQudsStudio = false;
+  bool _createStudioShortcut = true;
   bool _installEditors = true;
   bool _showAllEditors = false;
   final Set<String> _selectedEditors = {};
@@ -247,6 +249,8 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
         : _qwebAdminUserController.text.trim(),
     installQudsControl: _installQudsControl,
     createDesktopShortcut: _createControlShortcut,
+    installQudsStudio: _installQudsStudio,
+    createStudioShortcut: _createStudioShortcut,
   );
 
   Future<void> _startInstallation() async {
@@ -765,6 +769,8 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                 _buildQudsRow(report),
                 const Divider(),
                 _buildCheckRow(report.qwebCheck),
+                const Divider(),
+                _buildCheckRow(report.qudsStudioCheck),
                 const Divider(),
                 _buildCheckRow(report.qudsControlCheck),
                 const Divider(),
@@ -1585,6 +1591,82 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
           ),
           const SizedBox(height: 20),
           _sectionLabel(
+            t(
+              'استوديو قُدس التفاعلي Quds Studio (اختياري)',
+              'Quds Studio Interactive IDE (Optional)',
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: Column(
+              children: [
+                SwitchListTile(
+                  key: const Key('toggle-install-quds-studio'),
+                  value: _installQudsStudio,
+                  onChanged: (v) => setState(() => _installQudsStudio = v),
+                  title: Text(
+                    report.qudsStudioCheck.updateAvailable
+                        ? t(
+                            'تحديث Quds Studio إلى الإصدار v${report.qudsStudioCheck.latestVersion ?? '1.2.0'} (اختياري)',
+                            'Update Quds Studio to v${report.qudsStudioCheck.latestVersion ?? '1.2.0'} (Optional)',
+                          )
+                        : t(
+                            'تثبيت Quds Studio لتجربة اللغة ومشاهدة أكوادها (اختياري)',
+                            'Install Quds Studio to explore Quds & live code (Optional)',
+                          ),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    widget.engine.hasPrebuiltQudsStudioBundle()
+                        ? t(
+                            'نسخة جاهزة ومضمّنة داخل المثبّت (تثبيت اختياري غير إلزامي) — تضم 72 لعبة تفاعلية 2D/3D، 347 مثالاً، قوالب انطلاق سريعة، ومحرر Pixel Art بدون الحاجة لـ Flutter SDK.',
+                            'Prebuilt copy bundled inside this installer (strictly optional) — includes 72 interactive 2D/3D games, 347 examples, 20-line blueprints & Pixel Art studio without requiring Flutter SDK.',
+                          )
+                        : t(
+                            'اختياري (غير إلزامي) — بيئة تفاعلية كاملة لتجربة لغة قُدس ومشاهدة أكوادها الحية مع 72 لعبة و347 مثالاً.',
+                            'Optional (not required) — interactive playground to try Quds and inspect live code across 72 games & 347 examples.',
+                          ),
+                    style: TextStyle(fontSize: 12, color: _textSecondary),
+                  ),
+                ),
+                if (_installQudsStudio) ...[
+                  const Divider(),
+                  SwitchListTile(
+                    key: const Key('toggle-quds-studio-shortcut'),
+                    value: _createStudioShortcut,
+                    onChanged: (v) => setState(() => _createStudioShortcut = v),
+                    title: Text(
+                      t(
+                        'إنشاء اختصار لـ Quds Studio في قائمة التطبيقات / سطح المكتب',
+                        'Create Quds Studio shortcut in Applications / Start Menu',
+                      ),
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      SystemAnalyzer.defaultQudsStudioInstallDir(
+                        report.homeDir,
+                        report.os,
+                      ),
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontFamily: QudsPalette.fontMono,
+                        fontSize: 11.5,
+                        color: _textMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          _sectionLabel(
             t('تطبيق التحكم Quds Web Control', 'Quds Web Control Desktop App'),
           ),
           const SizedBox(height: 8),
@@ -1943,10 +2025,17 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
   // ---------------------------------------------------------------------------
   Widget _buildStepComplete() {
     final controlExe = widget.engine.lastInstalledQudsControlPath;
+    final studioExe = widget.engine.lastInstalledQudsStudioPath;
     final portText = _qwebPortController.text.trim().isEmpty
         ? '9090'
         : _qwebPortController.text.trim();
     final quickCommands = [
+      if (studioExe != null)
+        (
+          cmd: 'quds-studio',
+          descAr: 'تشغيل Quds Studio لتجربة اللغة و72 لعبة و347 مثالاً',
+          descEn: 'Launch Quds Studio to try Quds, 72 games & 347 examples',
+        ),
       (
         cmd: 'quds create hello_quds',
         descAr: 'إنشاء مشروع Dart جديد بلغة قدس',
@@ -2045,6 +2134,18 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                     runSpacing: 8,
                     alignment: WrapAlignment.center,
                     children: [
+                      if (studioExe != null)
+                        FilledButton.icon(
+                          key: const Key('launch-quds-studio-btn'),
+                          onPressed: () => widget.analyzer.launchApp(studioExe),
+                          icon: const Icon(
+                            Icons.play_circle_filled_rounded,
+                            size: 16,
+                          ),
+                          label: Text(
+                            t('تشغيل Quds Studio', 'Launch Quds Studio'),
+                          ),
+                        ),
                       if (controlExe != null)
                         FilledButton.icon(
                           key: const Key('launch-quds-control-btn'),

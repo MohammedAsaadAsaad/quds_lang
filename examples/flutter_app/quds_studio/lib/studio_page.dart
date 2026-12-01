@@ -3400,16 +3400,27 @@ MANDEL_ITER = 64
                             (scene != null && scene.interactiveTouch),
                         onAnalogStick: (game3d != null ||
                                 (scene != null && scene.interactiveTouch))
-                            ? (nx, ny, down) => _updateInteractive(
-                                  buildGamepadSteeringPatch(
-                                    nx: nx,
-                                    ny: ny,
-                                    down: down,
-                                    scene2d: game3d == null ? scene : null,
-                                  ),
-                                )
+                            ? (nx, ny, down) {
+                                final patch = buildGamepadSteeringPatch(
+                                  nx: nx,
+                                  ny: ny,
+                                  down: down,
+                                  scene2d: game3d == null ? scene : null,
+                                );
+                                if (_animPlaying) {
+                                  _session.patchInteractiveInputs(patch);
+                                } else {
+                                  _updateInteractive(patch);
+                                }
+                              }
                             : null,
-                        onChanged: (id, val) => _updateInteractive({id: val}),
+                        onChanged: (id, val) {
+                          if (_animPlaying) {
+                            _session.patchInteractiveInputs({id: val});
+                          } else {
+                            _updateInteractive({id: val});
+                          }
+                        },
                       ),
                     ),
                   ],
@@ -3459,16 +3470,27 @@ MANDEL_ITER = 64
                           (scene != null && scene.interactiveTouch),
                       onAnalogStick: (game3d != null ||
                               (scene != null && scene.interactiveTouch))
-                          ? (nx, ny, down) => _updateInteractive(
-                                buildGamepadSteeringPatch(
-                                  nx: nx,
-                                  ny: ny,
-                                  down: down,
-                                  scene2d: game3d == null ? scene : null,
-                                ),
-                              )
+                          ? (nx, ny, down) {
+                              final patch = buildGamepadSteeringPatch(
+                                nx: nx,
+                                ny: ny,
+                                down: down,
+                                scene2d: game3d == null ? scene : null,
+                              );
+                              if (_animPlaying) {
+                                _session.patchInteractiveInputs(patch);
+                              } else {
+                                _updateInteractive(patch);
+                              }
+                            }
                           : null,
-                      onChanged: (id, val) => _updateInteractive({id: val}),
+                      onChanged: (id, val) {
+                        if (_animPlaying) {
+                          _session.patchInteractiveInputs({id: val});
+                        } else {
+                          _updateInteractive({id: val});
+                        }
+                      },
                     ),
                   ),
                 ),

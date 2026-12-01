@@ -66,11 +66,11 @@ jobs:
         working-directory: installer/launcher
         run: go test ./...
 
-      - name: Build single-file Windows installer (.exe with Quds icon + bundled Quds Web Control) & standalone archive
+      - name: Build single-file Windows installer (.exe with Quds icon + bundled Quds Studio & Quds Web Control) & standalone archives
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          # 1. Prebuild Quds Web Control desktop app & package standalone update archive
+          # 1. Prebuild Quds Web Control desktop app & package standalone archive
           Push-Location examples\flutter_app\quds_control
           flutter pub get
           flutter build windows --release
@@ -78,17 +78,29 @@ jobs:
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\Quds-Web-Control-Windows-x64.zip" -Force
           Pop-Location
 
-          # 2. Build Quds Installer and embed prebuilt Quds Web Control inside the single payload
+          # 2. Prebuild optional Quds Studio interactive desktop app & package standalone archive
+          Push-Location examples\flutter_app\quds_studio
+          flutter pub get
+          flutter build windows --release
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\Quds-Studio-Windows-x64.zip" -Force
+          Pop-Location
+
+          # 3. Build Quds Installer and embed prebuilt Quds Web Control + optional Quds Studio inside the single payload
           Push-Location installer
           flutter build windows --release
           $bundleDest = "build\windows\x64\runner\Release\quds_web_control_bundle"
           if (Test-Path $bundleDest) { Remove-Item -Recurse -Force $bundleDest }
           Copy-Item -Recurse -Force "..\examples\flutter_app\quds_control\build\windows\x64\runner\Release" $bundleDest
 
+          $studioDest = "build\windows\x64\runner\Release\quds_studio_bundle"
+          if (Test-Path $studioDest) { Remove-Item -Recurse -Force $studioDest }
+          Copy-Item -Recurse -Force "..\examples\flutter_app\quds_studio\build\windows\x64\runner\Release" $studioDest
+
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "launcher\payload.zip" -Force
 
-          # 3. Embed official Quds app icon + Windows manifest directly into the single .exe
+          # 4. Embed official Quds app icon + Windows manifest directly into the single .exe
           go install github.com/akavel/rsrc@latest
           $gopath = (go env GOPATH)
           & "$gopath\bin\rsrc.exe" -arch amd64 -ico "windows\runner\resources\app_icon.ico" -manifest "windows\runner\runner.exe.manifest" -o "launcher\rsrc_windows_amd64.syso"
@@ -98,19 +110,21 @@ jobs:
           Pop-Location
           Pop-Location
 
-      - name: Build single-file Linux installer (standalone ELF + bundled Quds Web Control) & standalone archive
+      - name: Build single-file Linux installer (standalone ELF + bundled Quds Studio & Quds Web Control) & standalone archives
         if: matrix.platform == 'linux'
         run: |
           (cd examples/flutter_app/quds_control && flutter pub get && flutter build linux --release && mkdir -p dist && tar -czf dist/Quds-Web-Control-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
+          (cd examples/flutter_app/quds_studio && flutter pub get && flutter build linux --release && mkdir -p dist && tar -czf dist/Quds-Studio-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
           (cd installer && flutter build linux --release)
-          rm -rf installer/build/linux/x64/release/bundle/quds_web_control_bundle installer/build/linux/x64/release/bundle/quds_control_bundle
+          rm -rf installer/build/linux/x64/release/bundle/quds_web_control_bundle installer/build/linux/x64/release/bundle/quds_control_bundle installer/build/linux/x64/release/bundle/quds_studio_bundle
           cp -R examples/flutter_app/quds_control/build/linux/x64/release/bundle installer/build/linux/x64/release/bundle/quds_web_control_bundle
+          cp -R examples/flutter_app/quds_studio/build/linux/x64/release/bundle installer/build/linux/x64/release/bundle/quds_studio_bundle
           mkdir -p installer/dist
           (cd installer/build/linux/x64/release/bundle && zip -ry ../../../../../launcher/payload.zip .)
           (cd installer/launcher && go build -tags bundle -ldflags="-s -w" -o ../dist/Quds-Installer-Linux-x64 .)
           chmod +x installer/dist/Quds-Installer-Linux-x64
 
-      - name: Build single-file macOS installer (.dmg with Quds Installer.app + bundled Quds Web Control) & standalone archive
+      - name: Build single-file macOS installer (.dmg with Quds Installer.app + bundled Quds Studio & Quds Web Control) & standalone archives
         if: matrix.platform == 'macos'
         run: |
           (cd examples/flutter_app/quds_control && flutter pub get && flutter build macos --release)
@@ -120,11 +134,21 @@ jobs:
           fi
           mkdir -p examples/flutter_app/quds_control/dist
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" examples/flutter_app/quds_control/dist/Quds-Web-Control-macOS.zip
+
+          (cd examples/flutter_app/quds_studio && flutter pub get && flutter build macos --release)
+          STUDIO_APP_PATH="examples/flutter_app/quds_studio/build/macos/Build/Products/Release/Quds Studio.app"
+          if [ ! -d "$STUDIO_APP_PATH" ]; then
+            STUDIO_APP_PATH="examples/flutter_app/quds_studio/build/macos/Build/Products/Release/quds_studio.app"
+          fi
+          mkdir -p examples/flutter_app/quds_studio/dist
+          ditto -c -k --sequesterRsrc --keepParent "$STUDIO_APP_PATH" examples/flutter_app/quds_studio/dist/Quds-Studio-macOS.zip
+
           (cd installer && flutter build macos --release)
           mkdir -p installer/dist installer/dmg_stage
           cp -R "installer/build/macos/Build/Products/Release/Quds Installer.app" installer/dmg_stage/
           mkdir -p "installer/dmg_stage/Quds Installer.app/Contents/Resources"
           cp -R "$APP_PATH" "installer/dmg_stage/Quds Installer.app/Contents/Resources/quds_web_control_bundle"
+          cp -R "$STUDIO_APP_PATH" "installer/dmg_stage/Quds Installer.app/Contents/Resources/quds_studio_bundle"
           ln -s /Applications installer/dmg_stage/Applications
           hdiutil create -volname "Quds Installer" -srcfolder installer/dmg_stage -ov -format UDZO installer/dist/Quds-Installer-macOS.dmg
 
@@ -135,7 +159,7 @@ jobs:
           path: installer/dist/${{ matrix.artifact_name }}
           if-no-files-found: error
 
-      - name: Attach installer & Quds Web Control archives to GitHub Release (if tag exists)
+      - name: Attach installer, Quds Studio & Quds Web Control archives to GitHub Release (if tag exists)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
@@ -148,10 +172,13 @@ jobs:
               gh release upload "$TAG" "$ARTIFACT" --clobber
               if [ "$PLATFORM" = "windows" ]; then
                 gh release upload "$TAG" examples/flutter_app/quds_control/dist/Quds-Web-Control-Windows-x64.zip --clobber
+                gh release upload "$TAG" examples/flutter_app/quds_studio/dist/Quds-Studio-Windows-x64.zip --clobber
               elif [ "$PLATFORM" = "linux" ]; then
                 gh release upload "$TAG" examples/flutter_app/quds_control/dist/Quds-Web-Control-Linux-x64.tar.gz --clobber
+                gh release upload "$TAG" examples/flutter_app/quds_studio/dist/Quds-Studio-Linux-x64.tar.gz --clobber
               elif [ "$PLATFORM" = "macos" ]; then
                 gh release upload "$TAG" examples/flutter_app/quds_control/dist/Quds-Web-Control-macOS.zip --clobber
+                gh release upload "$TAG" examples/flutter_app/quds_studio/dist/Quds-Studio-macOS.zip --clobber
               fi
             else
               echo "Release $TAG does not exist yet; skipping release upload."

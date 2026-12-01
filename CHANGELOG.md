@@ -2,6 +2,24 @@
 
 All notable changes to the Quds compiler, SDK, and CLI are documented here.
 
+## 0.1.0-alpha.12
+
+Major interactive & developer-joy release featuring the independent `quds:game` package, 6 `quds:viz` 2D code-shortening features, real 2D/3D image textures & sprites, Quds Studio (`v7.2`) with real Gamepad controls & Power Tools, and Desktop Installer (`v1.3.0`) with **optional prebuilt Quds Studio** bundled inside:
+
+### Clean Core Graphics + Independent `quds:game` Package
+- **Pure Core Graphics Modules:** Kept `quds:engine3d` and `quds:viz` strictly general-purpose primitives (`box`, `sphere`, `cylinder`, `cone`, `pyramid`, `plane`, `ring`, `rect`, `circle`, `polygon`, `line`, `sprite`, cameras, lighting, textures, HUD) with zero baked-in game entities.
+- **Modular `quds:game` Package:** Added an opt-in independent game engine package (`use quds:game as game`) unifying 2D & 3D `game.create(...)`, composable prefabs built on standard primitives (`game.car`, `game.ship`, `game.hero`, `game.tree`, `game.coin`), ASCII `g.tilemap(...)` level builder, 1-line `g.burst(...)` automatic GPU particles, `@game.every(seconds)` / `g.after` / `g.tween`, `g.save`/`g.load`, `g.sfx`, `g.makeTexture`, and 1-line `g.dpad()`.
+- **6 `quds:viz` 2D Ergonomics:** Added `sc.attach(world, ...)`, scene theme presets (`preset:`), reactive `viz.store` (`initOnce`/`reset`), `viz.aimControl` & `viz.moveControl`, 1-line `sc.overlay(...)` + `sc.hud`/`sc.hudBar`, and native `@viz.once`/`@viz.on`/`@viz.loop`/`@viz.state` decorators (reducing 2D physics game code by ~44–50%).
+- **Real 2D & 3D Image Textures & Sprites:** Added `QudsGeoSprite`, `texture:`/`image:` + `uvScale:` support across 2D `quds:viz`, `quds:physics`, and 3D `quds:engine3d` (`assets/*.png`, `*.jpg`, `*.bmp`, or Data URIs) with cached GPU texture rendering.
+
+### Smart Editor Engine & Quds Studio (`v7.2`)
+- **Live Context Completions & Friendly Diagnostics:** Upgraded `QudsEditorEngine` with live workspace `assets/` image path autocomplete, `sfx("...")` sound catalog autocomplete, `preset: "..."` autocomplete, `@game.*`/`@viz.*`/`@e3d.*` decorator completions, and bilingual `explainDiagnostic` explanations with 1-tap `E202` Quick Fixes.
+- **Console-Style Gamepad Controller:** Added `QudsGamepadController` (sculpted 4-way Cross D-Pad / smooth deadzone + progressive-curve Analog Thumbstick, tactile circular ABXY action buttons, Start/Select utility bar) wired to the real-time 60fps Ticker without extra physics steps.
+- **Studio Power Tools & 72 Games / 110 Projects:** Added Inline Value Scrubber & Hex Color Picker with State-Preserving Hot-Reload, Built-in 16×16 Pixel Art Studio & Image Asset Importer, Tap-to-Inspect Scene Explorer with Jump-to-Code, 5 ultra-short (~20 line) Starter Blueprints, `.qproj` Share/Import & QR matrix modal, 2-Minute Interactive Quests, and 2 new image-textured showcase games (`game_3d_textured_craft_arena` & `game_2d_sprite_quest`).
+
+### Desktop Installer (`v1.3.0`) with Optional Prebuilt Quds Studio
+- **Prebuilt Quds Studio Embedded (Optional — Not Mandatory):** Single-file desktop installers (`Quds-Installer-Windows-x64.exe`, `Quds-Installer-macOS.dmg`, `Quds-Installer-Linux-x64`) now ship with a prebuilt **Quds Studio** desktop app embedded alongside `Quds Web Control`, exposed as an opt-in switch in Step 2 so developers can immediately explore Quds and inspect live code without needing Flutter SDK.
+
 ## 0.1.0-alpha.11
 
 Public GitHub Release & updated README download links for single-file installers (`v1.1.1` with prebuilt Quds Control `v3.3.0`) and VS Code / Cursor / Antigravity extension (`quds-0.1.3.vsix`):

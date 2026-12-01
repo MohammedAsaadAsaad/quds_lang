@@ -136,7 +136,8 @@ func extractZip(payload []byte, dest string) error {
 		if mode == 0 {
 			mode = 0o644
 		}
-		if runtime.GOOS != "windows" && filepath.Base(outPath) == "quds_installer" {
+		base := filepath.Base(outPath)
+		if runtime.GOOS != "windows" && (base == "quds_installer" || base == "quds_studio" || base == "quds_control") {
 			mode |= 0o755
 		}
 

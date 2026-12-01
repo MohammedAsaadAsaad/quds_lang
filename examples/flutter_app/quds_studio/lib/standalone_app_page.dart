@@ -817,16 +817,26 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                             final prev = btn.value is num
                                 ? (btn.value as num).toInt()
                                 : 0;
-                            _updateInteractive({btn.id: prev + 1});
+                            final patch = {btn.id: prev + 1};
+                            if (_animPlaying) {
+                              _session.patchInteractiveInputs(patch);
+                            } else {
+                              _updateInteractive(patch);
+                            }
                           },
                           onAnalogStick: hasTouchSteer
                               ? (nx, ny, down) {
-                                  _updateInteractive(buildGamepadSteeringPatch(
+                                  final patch = buildGamepadSteeringPatch(
                                     nx: nx,
                                     ny: ny,
                                     down: down,
                                     scene2d: game3d == null ? scene : null,
-                                  ));
+                                  );
+                                  if (_animPlaying) {
+                                    _session.patchInteractiveInputs(patch);
+                                  } else {
+                                    _updateInteractive(patch);
+                                  }
                                 }
                               : null,
                         );

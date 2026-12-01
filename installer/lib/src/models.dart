@@ -110,6 +110,14 @@ class SystemReport {
       detailAr: 'تطبيق إدارة سيرفرات قدس البعيدة (QR / Ed25519).',
       detailEn: 'Desktop control plane for remote qweb panel servers.',
     ),
+    this.qudsStudioCheck = const SystemCheckItem(
+      id: 'quds_studio',
+      nameAr: 'استوديو قُدس التفاعلي Quds Studio (اختياري)',
+      nameEn: 'Quds Studio Interactive IDE (Optional)',
+      status: CheckStatus.optional,
+      detailAr: 'بيئة تفاعلية لتجربة اللغة مع 72 لعبة و347 مثالاً (اختياري).',
+      detailEn: 'Interactive playground with 72 games & 347 examples to explore Quds (optional).',
+    ),
     required this.legacyQudsLangActive,
     required this.editors,
     this.detectedLocalRepo,
@@ -127,6 +135,7 @@ class SystemReport {
   final SystemCheckItem qudsCheck;
   final SystemCheckItem qwebCheck;
   final SystemCheckItem qudsControlCheck;
+  final SystemCheckItem qudsStudioCheck;
   final bool legacyQudsLangActive;
   final List<EditorStatus> editors;
   final String? detectedLocalRepo;
@@ -136,6 +145,7 @@ class SystemReport {
     dartCheck,
     qudsCheck,
     qwebCheck,
+    qudsStudioCheck,
     qudsControlCheck,
     gitCheck,
     flutterCheck,
@@ -173,6 +183,8 @@ class InstallPlan {
     this.qwebAdminUser = 'admin',
     this.installQudsControl = false,
     this.createDesktopShortcut = true,
+    this.installQudsStudio = false,
+    this.createStudioShortcut = true,
   });
 
   final InstallSource source;
@@ -207,6 +219,12 @@ class InstallPlan {
 
   /// Whether to create OS launcher / Desktop / Start Menu shortcuts for Quds Control.
   final bool createDesktopShortcut;
+
+  /// Whether to install the optional prebuilt Quds Studio interactive app.
+  final bool installQudsStudio;
+
+  /// Whether to create OS launcher / Desktop / Start Menu shortcuts for Quds Studio.
+  final bool createStudioShortcut;
 }
 
 enum StepRunState { pending, running, done, warning, failed }

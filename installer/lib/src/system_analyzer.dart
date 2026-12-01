@@ -5,7 +5,7 @@ import 'models.dart';
 import 'release_checker.dart';
 
 /// Default Quds version targeted on pub.dev by the installer.
-const defaultQudsVersion = '0.1.0-alpha.11';
+const defaultQudsVersion = '0.1.0-alpha.12';
 
 /// Abstraction for launching external processes so tests can simulate any OS.
 abstract class CommandRunner {
@@ -285,6 +285,23 @@ class SystemAnalyzer {
     }
   }
 
+  /// Default OS-standard install directory for the optional Quds Studio app.
+  static String defaultQudsStudioInstallDir(
+    String home,
+    DesktopOs os, [
+    Map<String, String> env = const {},
+  ]) {
+    switch (os) {
+      case DesktopOs.windows:
+        final localAppData = env['LOCALAPPDATA'] ?? '$home\\AppData\\Local';
+        return '$localAppData\\QudsStudio';
+      case DesktopOs.macos:
+        return '$home/Applications/Quds Studio.app';
+      case DesktopOs.linux:
+        return '$home/.local/share/quds-studio';
+    }
+  }
+
   /// Launches a desktop application cleanly in the background.
   Future<bool> launchApp(String targetPath) async {
     try {
@@ -343,6 +360,7 @@ class SystemAnalyzer {
     final qudsResult = await _checkQuds(pubBin, dartCheck.path);
     final qwebCheck = await _checkQweb(home, pubBin);
     final qudsControlCheck = await _checkQudsControl(home);
+    final qudsStudioCheck = await _checkQudsStudio(home);
     final editors = await _scanEditors(home);
     final localRepo = _detectLocalQudsRepo();
 
@@ -364,6 +382,7 @@ class SystemAnalyzer {
       qudsCheck: qudsResult.$1,
       qwebCheck: qwebCheck,
       qudsControlCheck: qudsControlCheck,
+      qudsStudioCheck: qudsStudioCheck,
       legacyQudsLangActive: qudsResult.$2,
       editors: editors,
       detectedLocalRepo: localRepo,
@@ -938,6 +957,95 @@ class SystemAnalyzer {
       detailEn: latest != null
           ? 'Not installed yet — v$latestVer is ready for direct download in Setup Options.'
           : 'Not installed yet — enable installation in Setup Options.',
+    );
+  }
+
+  Future<SystemCheckItem> _checkQudsStudio(String home) async {
+    final installDir = defaultQudsStudioInstallDir(home, _os, _env);
+    String? detectedPath;
+    String? detectedDir;
+
+    switch (_os) {
+      case DesktopOs.windows:
+        final exe = File('$installDir\\quds_studio.exe');
+        if (exe.existsSync()) {
+          detectedPath = exe.path;
+          detectedDir = installDir;
+        }
+      case DesktopOs.macos:
+        final sysApp = Directory('/Applications/Quds Studio.app');
+        final userApp = Directory(installDir);
+        if (sysApp.existsSync()) {
+          detectedPath = sysApp.path;
+          detectedDir = sysApp.path;
+        } else if (userApp.existsSync()) {
+          detectedPath = userApp.path;
+          detectedDir = userApp.path;
+        }
+      case DesktopOs.linux:
+        final bin = File('$installDir/quds_studio');
+        final sym = File('$home/.local/bin/quds-studio');
+        if (bin.existsSync()) {
+          detectedPath = bin.path;
+          detectedDir = installDir;
+        } else if (sym.existsSync()) {
+          detectedPath = sym.path;
+          detectedDir = installDir;
+        }
+    }
+
+    final latest = await _releaseChecker.fetchLatestStudioForOs(_os);
+    final latestVer = latest?.version ?? _releaseChecker.bundledStudioVersion;
+
+    if (detectedPath != null) {
+      final installedVer = detectedDir != null
+          ? QudsWebControlReleaseChecker.readInstalledStudioVersion(detectedDir)
+          : null;
+      final hasUpdate = QudsSemver.isNewer(latestVer, installedVer);
+      if (hasUpdate) {
+        final curLabel = installedVer ?? '0.9.0';
+        return SystemCheckItem(
+          id: 'quds_studio',
+          nameAr: 'استوديو قُدس التفاعلي Quds Studio (اختياري)',
+          nameEn: 'Quds Studio Interactive IDE (Optional)',
+          status: CheckStatus.warning,
+          version: curLabel,
+          latestVersion: latestVer,
+          updateAvailable: true,
+          downloadUrl: latest?.downloadUrl,
+          path: detectedPath,
+          detailAr:
+              'وُجد إصدار أقدم ($curLabel) — يتوفر تحديث جديد إلى Quds Studio v$latestVer.',
+          detailEn:
+              'Older version ($curLabel) found — update available to Quds Studio v$latestVer.',
+        );
+      }
+      return SystemCheckItem(
+        id: 'quds_studio',
+        nameAr: 'استوديو قُدس التفاعلي Quds Studio (اختياري)',
+        nameEn: 'Quds Studio Interactive IDE (Optional)',
+        status: CheckStatus.ready,
+        version: installedVer ?? latestVer,
+        latestVersion: latestVer,
+        updateAvailable: false,
+        downloadUrl: latest?.downloadUrl,
+        path: detectedPath,
+        detailAr:
+            'مثبّت وجاهز (v${installedVer ?? latestVer}) — استعرض 72 لعبة و347 مثالاً للغة قُدس.',
+        detailEn:
+            'Installed and ready (v${installedVer ?? latestVer}) — explore 72 games & 347 examples.',
+      );
+    }
+
+    return SystemCheckItem(
+      id: 'quds_studio',
+      nameAr: 'استوديو قُدس التفاعلي Quds Studio (اختياري)',
+      nameEn: 'Quds Studio Interactive IDE (Optional)',
+      status: CheckStatus.optional,
+      latestVersion: latestVer,
+      downloadUrl: latest?.downloadUrl,
+      detailAr: 'اختياري (غير إلزامي) — نسخة جاهزة لتجربة اللغة ومشاهدة أكوادها مباشرةً.',
+      detailEn: 'Optional (not required) — prebuilt interactive IDE to try Quds and inspect live code.',
     );
   }
 

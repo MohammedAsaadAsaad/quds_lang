@@ -256,15 +256,19 @@ class _QudsGamepadControllerState extends State<QudsGamepadController> {
 
     if (target != null) {
       _triggerInput(target);
-      widget.onAnalogStick?.call(ax, ay, true);
+      widget.onAnalogStick?.call(ax * 0.72, ay * 0.72, true);
       final heldTarget = target;
-      _repeatTimer = Timer.periodic(const Duration(milliseconds: 130), (_) {
-        if (!mounted || _heldDir != dir) {
-          _repeatTimer?.cancel();
-          return;
-        }
-        widget.onTriggerButton(heldTarget);
-        widget.onAnalogStick?.call(ax, ay, true);
+      // Comfortable initial hold delay (240ms) before calm repeat (210ms)
+      _repeatTimer = Timer(const Duration(milliseconds: 240), () {
+        if (!mounted || _heldDir != dir) return;
+        _repeatTimer = Timer.periodic(const Duration(milliseconds: 210), (_) {
+          if (!mounted || _heldDir != dir) {
+            _repeatTimer?.cancel();
+            return;
+          }
+          widget.onTriggerButton(heldTarget);
+          widget.onAnalogStick?.call(ax * 0.72, ay * 0.72, true);
+        });
       });
     } else {
       widget.onAnalogStick?.call(0.0, 0.0, false);
@@ -275,7 +279,7 @@ class _QudsGamepadControllerState extends State<QudsGamepadController> {
       Offset localPos, double size, QudsGamepadSlots slots) {
     final center = Offset(size / 2, size / 2);
     final delta = localPos - center;
-    if (delta.distance < size * 0.12) {
+    if (delta.distance < size * 0.14) {
       _setHeldDirection(null, slots);
       return;
     }
@@ -298,6 +302,16 @@ class _QudsGamepadControllerState extends State<QudsGamepadController> {
     }
   }
 
+  double _applyStickCurve(double raw) {
+    const deadzone = 0.14;
+    final mag = raw.abs();
+    if (mag <= deadzone) return 0.0;
+    final scaled = ((mag - deadzone) / (1.0 - deadzone)).clamp(0.0, 1.0);
+    // Gentle progressive curve for fine precision near center and comfortable max speed
+    final curved = math.pow(scaled, 1.45).toDouble() * 0.78;
+    return raw < 0 ? -curved : curved;
+  }
+
   void _handleAnalogPointer(Offset localPos, double size) {
     final center = Offset(size / 2, size / 2);
     final maxRadius = size * 0.36;
@@ -305,8 +319,8 @@ class _QudsGamepadControllerState extends State<QudsGamepadController> {
     if (delta.distance > maxRadius) {
       delta = Offset.fromDirection(delta.direction, maxRadius);
     }
-    final nx = (delta.dx / maxRadius).clamp(-1.0, 1.0);
-    final ny = (-delta.dy / maxRadius).clamp(-1.0, 1.0);
+    final nx = _applyStickCurve((delta.dx / maxRadius).clamp(-1.0, 1.0));
+    final ny = _applyStickCurve((-delta.dy / maxRadius).clamp(-1.0, 1.0));
     setState(() {
       _stickOffset = delta;
       _stickDown = true;
@@ -327,9 +341,9 @@ class _QudsGamepadControllerState extends State<QudsGamepadController> {
     setState(() => _pressedActions.add(btn.id));
     _triggerInput(btn);
     _actionTimers[btn.id]?.cancel();
-    // Hold-to-repeat for continuous fire/boost/jump actions
+    // Calm hold-to-repeat for continuous fire/boost actions
     _actionTimers[btn.id] =
-        Timer.periodic(const Duration(milliseconds: 190), (_) {
+        Timer.periodic(const Duration(milliseconds: 280), (_) {
       if (!mounted || !_pressedActions.contains(btn.id)) {
         _actionTimers[btn.id]?.cancel();
         return;
@@ -896,8 +910,8 @@ Map<String, Object?> buildGamepadSteeringPatch({
       'tapX': px,
       'tapY': py,
       'taps': 0,
-      'vx': nx * 8.0,
-      'vy': ny * 8.0,
+      'vx': nx * 3.5,
+      'vy': ny * 3.5,
       'active': down,
     },
   };

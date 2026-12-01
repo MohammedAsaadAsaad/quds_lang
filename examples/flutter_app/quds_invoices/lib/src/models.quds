@@ -1,0 +1,40 @@
+value class ProductItem:
+  id: int required
+  sku: String required
+  name: String required
+  category: String required
+  price: double required
+  stock: int required
+
+value class InvoiceLine:
+  sku: String required
+  name: String required
+  qty: int required
+  unitPrice: double required
+
+  lineTotal() -> double = qty * unitPrice
+
+value class InvoiceRecord:
+  id: int required
+  invoiceNo: String required
+  customer: String required
+  date: String required
+  status: String required
+  subtotal: double required
+  vat: double required
+  total: double required
+  items: List<InvoiceLine> required
+
+value class CategoryTotal:
+  category: String required
+  revenue: double required
+  units: int required
+
+value class DashboardStats:
+  totalRevenue: double required
+  paidRevenue: double required
+  unpaidCount: int required
+  invoiceCount: int required
+  productCount: int required
+  lowStockCount: int required
+  inventoryValue: double required

@@ -1,0 +1,130 @@
+use package:flutter/material.dart
+use package:quds_reports/quds_reports.dart
+
+class ReportPagePainter extends CustomPainter:
+  page: ReportPageLayout required
+  pageWidth: double required
+  pageHeight: double required
+
+  paint(canvas: Canvas, size: Size) -> void:
+    scaleX = size.width / pageWidth
+    scaleY = size.height / pageHeight
+    canvas.save()
+    canvas.scale(scaleX, scaleY)
+
+    bgPaint = Paint()
+    bgPaint.color = Colors.white
+    canvas.drawRect(Rect.fromLTWH(0.0, 0.0, pageWidth, pageHeight), bgPaint)
+
+    for prim in page.primitives:
+      if prim is ReportRectPrimitive:
+        _drawRect(canvas, prim)
+      else if prim is ReportLinePrimitive:
+        _drawLine(canvas, prim)
+      else if prim is ReportPathPrimitive:
+        _drawPath(canvas, prim)
+      else if prim is ReportBarcodePrimitive:
+        _drawBarcode(canvas, prim)
+      else if prim is ReportTextPrimitive:
+        _drawText(canvas, prim)
+
+    canvas.restore()
+
+  _drawRect(canvas: Canvas, prim: ReportRectPrimitive) -> void:
+    r = Rect.fromLTWH(prim.bounds.left, prim.bounds.top, prim.bounds.width, prim.bounds.height)
+    if let fill = prim.fill:
+      p = Paint()
+      p.color = Color(fill.argb)
+      p.style = PaintingStyle.fill
+      if prim.ellipse:
+        canvas.drawOval(r, p)
+      else if prim.radius > 0.0:
+        canvas.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(prim.radius)), p)
+      else:
+        canvas.drawRect(r, p)
+    if let stroke = prim.stroke:
+      if prim.strokeWidth > 0.0:
+        sp = Paint()
+        sp.color = Color(stroke.argb)
+        sp.style = PaintingStyle.stroke
+        sp.strokeWidth = prim.strokeWidth
+        if prim.ellipse:
+          canvas.drawOval(r, sp)
+        else if prim.radius > 0.0:
+          canvas.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(prim.radius)), sp)
+        else:
+          canvas.drawRect(r, sp)
+
+  _drawLine(canvas: Canvas, prim: ReportLinePrimitive) -> void:
+    p = Paint()
+    p.color = Color(prim.color.argb)
+    p.strokeWidth = prim.width
+    canvas.drawLine(Offset(prim.x1, prim.y1), Offset(prim.x2, prim.y2), p)
+
+  _drawPath(canvas: Canvas, prim: ReportPathPrimitive) -> void:
+    if prim.points.length < 2: return
+    path = Path()
+    path.moveTo(prim.points[0], prim.points[1])
+    var i = 2
+    while i + 1 < prim.points.length:
+      path.lineTo(prim.points[i], prim.points[i + 1])
+      i = i + 2
+    if prim.closed:
+      path.close()
+    if let fill = prim.fill:
+      fp = Paint()
+      fp.color = Color(fill.argb)
+      fp.style = PaintingStyle.fill
+      canvas.drawPath(path, fp)
+    if let stroke = prim.stroke:
+      if prim.strokeWidth > 0.0:
+        sp = Paint()
+        sp.color = Color(stroke.argb)
+        sp.style = PaintingStyle.stroke
+        sp.strokeWidth = prim.strokeWidth
+        canvas.drawPath(path, sp)
+
+  _drawBarcode(canvas: Canvas, prim: ReportBarcodePrimitive) -> void:
+    p = Paint()
+    p.color = Color(prim.color.argb)
+    p.style = PaintingStyle.fill
+    for rect in prim.darkRects:
+      canvas.drawRect(Rect.fromLTWH(rect.left, rect.top, rect.width, rect.height), p)
+
+  _drawText(canvas: Canvas, prim: ReportTextPrimitive) -> void:
+    if prim.text.isEmpty: return
+    align = _textAlign(prim.align)
+    direction = (if (prim.rtl): (TextDirection.rtl) else: (TextDirection.ltr))
+    weight = (if (prim.font.bold): (FontWeight.w700) else: (FontWeight.w400))
+    tp = TextPainter(
+      text: TextSpan(
+        text: prim.text,
+        style: TextStyle(
+          fontFamily: "Cairo",
+          fontSize: prim.font.size,
+          fontWeight: weight,
+          color: Color(prim.color.argb),
+          height: 1.2,
+        ),
+      ),
+    )
+    tp.textDirection = direction
+    tp.textAlign = align
+    tp.layout(minWidth: prim.contentRect.width, maxWidth: prim.contentRect.width)
+    var dy = prim.contentRect.top
+    if prim.verticalAlign == ReportVerticalAlign.middle:
+      dy = prim.contentRect.top + (prim.contentRect.height - tp.height) / 2.0
+    else if prim.verticalAlign == ReportVerticalAlign.bottom:
+      dy = prim.contentRect.top + prim.contentRect.height - tp.height
+    canvas.save()
+    canvas.clipRect(Rect.fromLTWH(prim.bounds.left, prim.bounds.top, prim.bounds.width, prim.bounds.height))
+    tp.paint(canvas, Offset(prim.contentRect.left, dy))
+    canvas.restore()
+
+  _textAlign(a: ReportTextAlign) -> TextAlign:
+    if a == ReportTextAlign.center: return TextAlign.center
+    if a == ReportTextAlign.right: return TextAlign.right
+    if a == ReportTextAlign.justify: return TextAlign.justify
+    return TextAlign.left
+
+  shouldRepaint(oldDelegate: ReportPagePainter) -> bool = oldDelegate.page != page

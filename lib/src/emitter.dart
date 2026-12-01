@@ -4629,7 +4629,9 @@ class DartEmitter {
             : null;
         final isBareTypeBinding = typeBindingRef != null &&
             typeBindingRef.classCase == null &&
-            typeBindingRef.classDeclaration != null;
+            (typeBindingRef.classDeclaration != null ||
+                typeBindingRef.nativeClass != null ||
+                typeBindingRef.external);
         final guardSuffix =
             node.guard == null ? '' : ' when ${expression(node.guard!)}';
         if (node.guard == null &&
@@ -4956,7 +4958,9 @@ class DartEmitter {
     }
     if (symbol != null &&
         symbol.classCase == null &&
-        symbol.classDeclaration != null) {
+        (symbol.classDeclaration != null ||
+            symbol.nativeClass != null ||
+            symbol.external)) {
       return '${_dartType(symbol.dartName)} _';
     }
     return 'final ${model.declarations[pattern]!.dartName}';

@@ -1,0 +1,224 @@
+use dart:io
+use dart:typed_data
+use package:path_provider/path_provider.dart
+use package:sqlite_plus/sqlite_plus.dart
+use models
+
+class InvoiceDatabase:
+  db: MutableSqliteDatabase required
+  dbPath: String required
+
+  initialize() async -> void:
+    await db.execute("CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT NOT NULL UNIQUE, name TEXT NOT NULL, category TEXT NOT NULL, price REAL NOT NULL, stock INTEGER NOT NULL)")
+    await db.execute("CREATE TABLE IF NOT EXISTS invoices (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_no TEXT NOT NULL UNIQUE, customer TEXT NOT NULL, date TEXT NOT NULL, status TEXT NOT NULL, subtotal REAL NOT NULL, vat REAL NOT NULL, total REAL NOT NULL)")
+    await db.execute("CREATE TABLE IF NOT EXISTS invoice_items (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL, sku TEXT NOT NULL, name TEXT NOT NULL, qty INTEGER NOT NULL, unit_price REAL NOT NULL)")
+    countRes = await db.query("SELECT COUNT(*) FROM products")
+    existing = _asInt(countRes.rows[0][0])
+    if existing == 0:
+      await _seedSampleData()
+    await persist()
+
+  _seedSampleData() async -> void:
+    await db.execute("INSERT INTO products (sku, name, category, price, stock) VALUES (?, ?, ?, ?, ?)", ["LAP-01", "حاسوب محمول برو 14", "حواسيب", 3450.0, 9])
+    await db.execute("INSERT INTO products (sku, name, category, price, stock) VALUES (?, ?, ?, ?, ?)", ["MON-27", "شاشة 4K احترافية 27 بوصة", "شاشات", 1280.0, 14])
+    await db.execute("INSERT INTO products (sku, name, category, price, stock) VALUES (?, ?, ?, ?, ?)", ["KEY-M1", "لوحة مفاتيح ميكانيكية عربية", "ملحقات", 320.0, 22])
+    await db.execute("INSERT INTO products (sku, name, category, price, stock) VALUES (?, ?, ?, ?, ?)", ["MOU-X9", "فأرة لاسلكية دقيقة", "ملحقات", 185.0, 4])
+    await db.execute("INSERT INTO products (sku, name, category, price, stock) VALUES (?, ?, ?, ?, ?)", ["SSD-2T", "قرص NVMe بسعة 2 تيرابايت", "تخزين", 640.0, 11])
+    await db.execute("INSERT INTO products (sku, name, category, price, stock) VALUES (?, ?, ?, ?, ?)", ["HUB-C8", "موزّع USB-C متعدد المنافذ", "ملحقات", 210.0, 3])
+
+    await _insertSeedInvoice("INV-2026-101", "شركة الأفق للتقنية", "2026-11-28", "paid", [
+      InvoiceLine(sku: "LAP-01", name: "حاسوب محمول برو 14", qty: 2, unitPrice: 3450.0),
+      InvoiceLine(sku: "MON-27", name: "شاشة 4K احترافية 27 بوصة", qty: 2, unitPrice: 1280.0),
+    ])
+    await _insertSeedInvoice("INV-2026-102", "مؤسسة البناء الذكي", "2026-11-29", "paid", [
+      InvoiceLine(sku: "KEY-M1", name: "لوحة مفاتيح ميكانيكية عربية", qty: 5, unitPrice: 320.0),
+      InvoiceLine(sku: "MOU-X9", name: "فأرة لاسلكية دقيقة", qty: 5, unitPrice: 185.0),
+      InvoiceLine(sku: "HUB-C8", name: "موزّع USB-C متعدد المنافذ", qty: 3, unitPrice: 210.0),
+    ])
+    await _insertSeedInvoice("INV-2026-103", "مختبرات النور الهندسية", "2026-11-30", "unpaid", [
+      InvoiceLine(sku: "LAP-01", name: "حاسوب محمول برو 14", qty: 1, unitPrice: 3450.0),
+      InvoiceLine(sku: "SSD-2T", name: "قرص NVMe بسعة 2 تيرابايت", qty: 4, unitPrice: 640.0),
+    ])
+    await _insertSeedInvoice("INV-2026-104", "أكاديمية المستقبل", "2026-12-01", "paid", [
+      InvoiceLine(sku: "MON-27", name: "شاشة 4K احترافية 27 بوصة", qty: 3, unitPrice: 1280.0),
+      InvoiceLine(sku: "KEY-M1", name: "لوحة مفاتيح ميكانيكية عربية", qty: 3, unitPrice: 320.0),
+    ])
+
+  _insertSeedInvoice(invoiceNo: String, customer: String, date: String, status: String, items: List<InvoiceLine>) async -> void:
+    var subtotal = 0.0
+    for item in items:
+      subtotal = subtotal + item.lineTotal()
+    vat = subtotal * 0.15
+    total = subtotal + vat
+    await db.execute("INSERT INTO invoices (invoice_no, customer, date, status, subtotal, vat, total) VALUES (?, ?, ?, ?, ?, ?, ?)", [invoiceNo, customer, date, status, subtotal, vat, total])
+    idRes = await db.query("SELECT id FROM invoices WHERE invoice_no = ?", [invoiceNo])
+    invId = _asInt(idRes.rows[0][0])
+    for item in items:
+      await db.execute("INSERT INTO invoice_items (invoice_id, sku, name, qty, unit_price) VALUES (?, ?, ?, ?, ?)", [invId, item.sku, item.name, item.qty, item.unitPrice])
+
+  persist() async -> void:
+    bytes = db.exportImage()
+    file = File(dbPath)
+    await file.parent.create(recursive: true)
+    await file.writeAsBytes(bytes, flush: true)
+
+  listProducts() async -> List<ProductItem>:
+    res = await db.query("SELECT id, sku, name, category, price, stock FROM products ORDER BY id DESC")
+    items: List<ProductItem> = []
+    for row in res.rows:
+      items.add(ProductItem(
+        id: _asInt(row[0]),
+        sku: "{row[1]}",
+        name: "{row[2]}",
+        category: "{row[3]}",
+        price: _asDouble(row[4]),
+        stock: _asInt(row[5]),
+      ))
+    return items
+
+  addProduct(sku: String, name: String, category: String, price: double, stock: int) async -> void:
+    await db.execute("INSERT OR REPLACE INTO products (sku, name, category, price, stock) VALUES (?, ?, ?, ?, ?)", [sku, name, category, price, stock])
+    await persist()
+
+  adjustStock(productId: int, delta: int) async -> void:
+    res = await db.query("SELECT stock FROM products WHERE id = ?", [productId])
+    if res.rows.isEmpty: return
+    next = _asInt(res.rows[0][0]) + delta
+    clamped = (if (next < 0): (0) else: (next))
+    await db.execute("UPDATE products SET stock = ? WHERE id = ?", [clamped, productId])
+    await persist()
+
+  listInvoices(statusFilter: String, query: String) async -> List<InvoiceRecord>:
+    res = await db.query("SELECT id, invoice_no, customer, date, status, subtotal, vat, total FROM invoices ORDER BY id DESC")
+    needle = query.trim().toLowerCase()
+    records: List<InvoiceRecord> = []
+    for row in res.rows:
+      invId = _asInt(row[0])
+      invNo = "{row[1]}"
+      customer = "{row[2]}"
+      date = "{row[3]}"
+      status = "{row[4]}"
+      if statusFilter != "all" and status != statusFilter:
+        continue
+      if needle.isNotEmpty and not customer.toLowerCase().contains(needle) and not invNo.toLowerCase().contains(needle):
+        continue
+      itemRes = await db.query("SELECT sku, name, qty, unit_price FROM invoice_items WHERE invoice_id = ? ORDER BY id", [invId])
+      lines: List<InvoiceLine> = []
+      for ir in itemRes.rows:
+        lines.add(InvoiceLine(
+          sku: "{ir[0]}",
+          name: "{ir[1]}",
+          qty: _asInt(ir[2]),
+          unitPrice: _asDouble(ir[3]),
+        ))
+      records.add(InvoiceRecord(
+        id: invId,
+        invoiceNo: invNo,
+        customer: customer,
+        date: date,
+        status: status,
+        subtotal: _asDouble(row[5]),
+        vat: _asDouble(row[6]),
+        total: _asDouble(row[7]),
+        items: lines,
+      ))
+    return records
+
+  createInvoice(customer: String, items: List<InvoiceLine>, paid: bool) async -> InvoiceRecord:
+    cntRes = await db.query("SELECT COUNT(*) FROM invoices")
+    seq = _asInt(cntRes.rows[0][0]) + 101
+    invNo = "INV-2026-{seq}"
+    now = DateTime.now()
+    mm = "{now.month}".padLeft(2, "0")
+    dd = "{now.day}".padLeft(2, "0")
+    date = "{now.year}-{mm}-{dd}"
+    status = (if (paid): ("paid") else: ("unpaid"))
+    var subtotal = 0.0
+    for item in items:
+      subtotal = subtotal + item.lineTotal()
+    vat = subtotal * 0.15
+    total = subtotal + vat
+    await db.execute("INSERT INTO invoices (invoice_no, customer, date, status, subtotal, vat, total) VALUES (?, ?, ?, ?, ?, ?, ?)", [invNo, customer, date, status, subtotal, vat, total])
+    idRes = await db.query("SELECT id FROM invoices WHERE invoice_no = ?", [invNo])
+    invId = _asInt(idRes.rows[0][0])
+    for item in items:
+      await db.execute("INSERT INTO invoice_items (invoice_id, sku, name, qty, unit_price) VALUES (?, ?, ?, ?, ?)", [invId, item.sku, item.name, item.qty, item.unitPrice])
+      await db.execute("UPDATE products SET stock = CASE WHEN stock - ? < 0 THEN 0 ELSE stock - ? END WHERE sku = ?", [item.qty, item.qty, item.sku])
+    await persist()
+    return InvoiceRecord(
+      id: invId,
+      invoiceNo: invNo,
+      customer: customer,
+      date: date,
+      status: status,
+      subtotal: subtotal,
+      vat: vat,
+      total: total,
+      items: items,
+    )
+
+  toggleInvoiceStatus(invoiceId: int) async -> void:
+    res = await db.query("SELECT status FROM invoices WHERE id = ?", [invoiceId])
+    if res.rows.isEmpty: return
+    cur = "{res.rows[0][0]}"
+    next = (if (cur == "paid"): ("unpaid") else: ("paid"))
+    await db.execute("UPDATE invoices SET status = ? WHERE id = ?", [next, invoiceId])
+    await persist()
+
+  deleteInvoice(invoiceId: int) async -> void:
+    await db.execute("DELETE FROM invoice_items WHERE invoice_id = ?", [invoiceId])
+    await db.execute("DELETE FROM invoices WHERE id = ?", [invoiceId])
+    await persist()
+
+  loadCategorySales() async -> List<CategoryTotal>:
+    res = await db.query("SELECT COALESCE(p.category, 'عام') AS cat, SUM(ii.qty * ii.unit_price) AS rev, SUM(ii.qty) AS qty FROM invoice_items ii LEFT JOIN products p ON p.sku = ii.sku GROUP BY COALESCE(p.category, 'عام') ORDER BY rev DESC")
+    totals: List<CategoryTotal> = []
+    for row in res.rows:
+      totals.add(CategoryTotal(
+        category: "{row[0]}",
+        revenue: _asDouble(row[1]),
+        units: _asInt(row[2]),
+      ))
+    return totals
+
+  loadDashboardStats() async -> DashboardStats:
+    invRes = await db.query("SELECT COUNT(*), COALESCE(SUM(total), 0), COALESCE(SUM(CASE WHEN status = 'paid' THEN total ELSE 0 END), 0), COALESCE(SUM(CASE WHEN status != 'paid' THEN 1 ELSE 0 END), 0) FROM invoices")
+    prodRes = await db.query("SELECT COUNT(*), COALESCE(SUM(CASE WHEN stock <= 5 THEN 1 ELSE 0 END), 0), COALESCE(SUM(price * stock), 0) FROM products")
+    ir = invRes.rows[0]
+    pr = prodRes.rows[0]
+    return DashboardStats(
+      invoiceCount: _asInt(ir[0]),
+      totalRevenue: _asDouble(ir[1]),
+      paidRevenue: _asDouble(ir[2]),
+      unpaidCount: _asInt(ir[3]),
+      productCount: _asInt(pr[0]),
+      lowStockCount: _asInt(pr[1]),
+      inventoryValue: _asDouble(pr[2]),
+    )
+
+  close() async -> void:
+    await db.close()
+
+_asInt(v: Object?) -> int:
+  if v is int: return v
+  if v is double: return v.round()
+  return int.tryParse("{v}") ?? 0
+
+_asDouble(v: Object?) -> double:
+  if v is double: return v
+  if v is int: return v.toDouble()
+  return double.tryParse("{v}") ?? 0.0
+
+openInvoiceDatabase() async -> InvoiceDatabase:
+  dir = await getApplicationDocumentsDirectory()
+  path = "{dir.path}/quds_invoices.db"
+  file = File(path)
+  var database: MutableSqliteDatabase? = null
+  if await file.exists():
+    bytes = await file.readAsBytes()
+    if bytes.isNotEmpty:
+      database = await MutableSqliteDatabase.fromImage(Uint8List.fromList(bytes))
+  finalDb = database ?? await openInMemory()
+  store = InvoiceDatabase(db: finalDb, dbPath: path)
+  await store.initialize()
+  return store

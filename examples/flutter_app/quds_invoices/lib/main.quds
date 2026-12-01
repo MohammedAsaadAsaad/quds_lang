@@ -1,0 +1,929 @@
+use package:flutter/material.dart
+use package:flutter_localizations/flutter_localizations.dart
+use package:quds_reports/quds_reports.dart
+use src.models
+use src.store
+use src.reports
+use src.preview_painter
+
+main() -> void:
+  WidgetsFlutterBinding.ensureInitialized()
+  runApp(QudsInvoicesApp())
+
+class QudsInvoicesApp extends StatefulWidget:
+  createState() -> State<QudsInvoicesApp> = _QudsInvoicesAppState()
+
+class _QudsInvoicesAppState extends State<QudsInvoicesApp>:
+  var arabic: bool = true
+  var darkMode: bool = false
+
+  toggleLang() -> void:
+    change = () -> :
+      arabic = not arabic
+    setState(change)
+
+  toggleTheme() -> void:
+    change = () -> :
+      darkMode = not darkMode
+    setState(change)
+
+  build(context: BuildContext) -> Widget:
+    seed = Color(0xFF0F766E)
+    lightTheme = ThemeData(
+      useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.light),
+      fontFamily: "Cairo",
+      scaffoldBackgroundColor: Color(0xFFF6FAF9),
+    )
+    darkTheme = ThemeData(
+      useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.dark),
+      fontFamily: "Cairo",
+    )
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: (if (arabic): ("فواتير القدس") else: ("Quds Invoices")),
+      locale: (if (arabic): (Locale("ar")) else: (Locale("en"))),
+      supportedLocales: [Locale("ar"), Locale("en")],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: lightTheme,
+      darkTheme: darkTheme,
+      themeMode: (if (darkMode): (ThemeMode.dark) else: (ThemeMode.light)),
+      home: InvoicesHomePage(
+        arabic: arabic,
+        darkMode: darkMode,
+        onToggleLang: toggleLang,
+        onToggleTheme: toggleTheme,
+      ),
+    )
+
+class InvoicesHomePage extends StatefulWidget:
+  arabic: bool required
+  darkMode: bool required
+  onToggleLang: () -> void required
+  onToggleTheme: () -> void required
+
+  createState() -> State<InvoicesHomePage> = _InvoicesHomePageState()
+
+class _InvoicesHomePageState extends State<InvoicesHomePage>:
+  reports: InvoiceReportsService = InvoiceReportsService()
+  var store: InvoiceDatabase? = null
+  var loading: bool = true
+  var busyReport: bool = false
+  var tabIndex: int = 0
+  var statusFilter: String = "all"
+  var searchQuery: String = ""
+  var products: List<ProductItem> = []
+  var invoices: List<InvoiceRecord> = []
+  var categories: List<CategoryTotal> = []
+  var recentExports: List<ExportedFileInfo> = []
+  var stats: DashboardStats = DashboardStats(
+    totalRevenue: 0.0,
+    paidRevenue: 0.0,
+    unpaidCount: 0,
+    invoiceCount: 0,
+    productCount: 0,
+    lowStockCount: 0,
+    inventoryValue: 0.0,
+  )
+
+  tr(ar: String, en: String) -> String:
+    return (if (widget.arabic): (ar) else: (en))
+
+  initState() -> void:
+    super.initState()
+    _boot()
+
+  _boot() async -> void:
+    db = await openInvoiceDatabase()
+    store = db
+    await _reload()
+
+  _reload() async -> void:
+    let db = store else: return
+    nextProducts = await db.listProducts()
+    nextInvoices = await db.listInvoices(statusFilter, searchQuery)
+    nextCats = await db.loadCategorySales()
+    nextStats = await db.loadDashboardStats()
+    if not mounted: return
+    change = () -> :
+      products = nextProducts
+      invoices = nextInvoices
+      categories = nextCats
+      stats = nextStats
+      loading = false
+    setState(change)
+
+  dispose() -> void:
+    if let db = store:
+      db.close()
+    super.dispose()
+
+  _setBusy(v: bool) -> void:
+    if not mounted: return
+    change = () -> :
+      busyReport = v
+    setState(change)
+
+  _openReport(report: BuiltReport) async -> void:
+    exported = await Navigator.of(context).push<ExportedFileInfo>(
+      MaterialPageRoute<ExportedFileInfo>(
+        builder: (ctx: BuildContext) -> ReportPreviewPage(
+          report: report,
+          reports: reports,
+          arabic: widget.arabic,
+        ),
+      ),
+    )
+    if let fileInfo = exported:
+      if mounted:
+        change = () -> :
+          recentExports.insert(0, fileInfo)
+        setState(change)
+
+  _previewInvoice(inv: InvoiceRecord) async -> void:
+    _setBusy(true)
+    try:
+      built = await reports.buildInvoiceReport(inv, widget.arabic)
+      if mounted:
+        await _openReport(built)
+    finally:
+      _setBusy(false)
+
+  _previewSalesReport() async -> void:
+    _setBusy(true)
+    try:
+      db = store
+      allInvoices = await db!.listInvoices("all", "")
+      built = await reports.buildSalesReport(stats, allInvoices, categories, widget.arabic)
+      if mounted:
+        await _openReport(built)
+    finally:
+      _setBusy(false)
+
+  _previewInventoryReport() async -> void:
+    _setBusy(true)
+    try:
+      built = await reports.buildInventoryReport(stats, products, widget.arabic)
+      if mounted:
+        await _openReport(built)
+    finally:
+      _setBusy(false)
+
+  _openCreateInvoiceDialog() async -> void:
+    if products.isEmpty: return
+    customerCtrl = TextEditingController(text: tr("عميل جديد", "New Customer"))
+    var selectedProduct = products[0]
+    var qty = 1
+    var markPaid = true
+    sheetBuilder = (sheetCtx: BuildContext) -> :
+      innerBuilder = (ctx: BuildContext, setSheet: (() -> void) -> void) -> :
+        onProductChanged = (val: int?) -> :
+          for p in products:
+            if p.id == val:
+              ch = () -> :
+                selectedProduct = p
+              setSheet(ch)
+        onDec = () -> :
+          ch = () -> :
+            qty = (if (qty <= 1): (1) else: (qty - 1))
+          setSheet(ch)
+        onInc = () -> :
+          ch = () -> :
+            qty = qty + 1
+          setSheet(ch)
+        onPaidChanged = (v: bool) -> :
+          ch = () -> :
+            markPaid = v
+          setSheet(ch)
+        onSave = () -> :
+          _saveNewInvoice(ctx, customerCtrl.text, selectedProduct, qty, markPaid)
+        return Padding(
+          padding: EdgeInsets.fromLTRB(20.0, 8.0, 20.0, MediaQuery.of(ctx).viewInsets.bottom + 24.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(tr("إنشاء فاتورة جديدة", "Create New Invoice"), style: Theme.of(ctx).textTheme.titleLarge),
+              SizedBox(height: 14.0),
+              TextField(
+                controller: customerCtrl,
+                decoration: InputDecoration(
+                  labelText: tr("اسم العميل", "Customer Name"),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              SizedBox(height: 12.0),
+              DropdownButtonFormField<int>(
+                value: selectedProduct.id,
+                decoration: InputDecoration(
+                  labelText: tr("الصنف من المخزون (sqlite_plus)", "Product from sqlite_plus"),
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for p in products:
+                    DropdownMenuItem<int>(
+                      value: p.id,
+                      child: Text("{p.name} ({p.price.toStringAsFixed(0)} SAR)"),
+                    ),
+                ],
+                onChanged: onProductChanged,
+              ),
+              SizedBox(height: 12.0),
+              Row(
+                children: [
+                  Text(tr("الكمية:", "Quantity:"), style: Theme.of(ctx).textTheme.titleMedium),
+                  Spacer(),
+                  IconButton.filledTonal(onPressed: onDec, icon: Icon(Icons.remove)),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 14.0),
+                    child: Text("{qty}", style: Theme.of(ctx).textTheme.titleLarge),
+                  ),
+                  IconButton.filledTonal(onPressed: onInc, icon: Icon(Icons.add)),
+                ],
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(tr("تم الدفع نقداً", "Mark as Paid")),
+                value: markPaid,
+                onChanged: onPaidChanged,
+              ),
+              Container(
+                padding: EdgeInsets.all(12.0),
+                decoration: BoxDecoration(
+                  color: Theme.of(ctx).colorScheme.primaryContainer.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(12.0),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr("الإجمالي شامل الضريبة (15%): {(selectedProduct.price * qty * 1.15).toStringAsFixed(2)} ر.س", "Total incl. 15% VAT: {(selectedProduct.price * qty * 1.15).toStringAsFixed(2)} SAR"),
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    SizedBox(height: 4.0),
+                    Text(
+                      reports.tafqeetSar(selectedProduct.price * qty * 1.15),
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(height: 16.0),
+              FilledButton.icon(
+                icon: Icon(Icons.save_rounded),
+                label: Text(tr("حفظ الفاتورة في SQLite", "Save Invoice to SQLite")),
+                onPressed: onSave,
+              ),
+            ],
+          ),
+        )
+      return StatefulBuilder(builder: innerBuilder)
+    created = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: sheetBuilder,
+    )
+    if created == true:
+      await _reload()
+
+  _saveNewInvoice(ctx: BuildContext, customer: String, prod: ProductItem, qty: int, paid: bool) async -> void:
+    let db = store else: return
+    name = customer.trim()
+    finalCustomer = (if (name.isEmpty): (tr("عميل نقدي", "Walk-in Customer")) else: (name))
+    await db.createInvoice(
+      finalCustomer,
+      [InvoiceLine(sku: prod.sku, name: prod.name, qty: qty, unitPrice: prod.price)],
+      paid,
+    )
+    if ctx.mounted:
+      Navigator.of(ctx).pop(true)
+
+  _openAddProductDialog() async -> void:
+    skuCtrl = TextEditingController(text: "PRD-{products.length + 10}")
+    nameCtrl = TextEditingController()
+    catCtrl = TextEditingController(text: tr("إلكترونيات", "Electronics"))
+    priceCtrl = TextEditingController(text: "250")
+    stockCtrl = TextEditingController(text: "10")
+    dlgBuilder = (ctx: BuildContext) -> :
+      onCancel = () -> Navigator.of(ctx).pop(false)
+      onSave = () -> _saveNewProduct(ctx, skuCtrl.text, nameCtrl.text, catCtrl.text, priceCtrl.text, stockCtrl.text)
+      return AlertDialog(
+        title: Text(tr("إضافة منتج للمخزون", "Add Inventory Product")),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: skuCtrl, decoration: InputDecoration(labelText: tr("الرمز SKU", "SKU"))),
+              TextField(controller: nameCtrl, decoration: InputDecoration(labelText: tr("اسم المنتج", "Product Name"))),
+              TextField(controller: catCtrl, decoration: InputDecoration(labelText: tr("التصنيف", "Category"))),
+              TextField(controller: priceCtrl, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr("السعر (ر.س)", "Price (SAR)"))),
+              TextField(controller: stockCtrl, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr("الكمية", "Stock Qty"))),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: onCancel, child: Text(tr("إلغاء", "Cancel"))),
+          FilledButton(onPressed: onSave, child: Text(tr("حفظ", "Save"))),
+        ],
+      )
+    saved = await showDialog<bool>(context: context, builder: dlgBuilder)
+    if saved == true:
+      await _reload()
+
+  _saveNewProduct(ctx: BuildContext, sku: String, name: String, cat: String, priceText: String, stockText: String) async -> void:
+    let db = store else: return
+    cleanName = name.trim()
+    if cleanName.isEmpty: return
+    price = double.tryParse(priceText.trim()) ?? 100.0
+    stock = int.tryParse(stockText.trim()) ?? 1
+    await db.addProduct(sku.trim(), cleanName, cat.trim(), price, stock)
+    if ctx.mounted:
+      Navigator.of(ctx).pop(true)
+
+  _openInvoiceActions(inv: InvoiceRecord) -> void:
+    sheetBuilder = (ctx: BuildContext) -> :
+      onPreview = () -> :
+        Navigator.of(ctx).pop()
+        _previewInvoice(inv)
+      onToggle = () -> _togglePaidAndClose(ctx, inv.id)
+      onDelete = () -> _deleteAndClose(ctx, inv.id)
+      return Padding(
+        padding: EdgeInsets.fromLTRB(20.0, 4.0, 20.0, 24.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text("{inv.invoiceNo} — {inv.customer}", style: Theme.of(ctx).textTheme.titleMedium),
+            SizedBox(height: 6.0),
+            Text(
+              "{inv.total.toStringAsFixed(2)} {tr('ر.س', 'SAR')} • {reports.tafqeetSar(inv.total)}",
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
+            SizedBox(height: 12.0),
+            for item in inv.items:
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(item.name),
+                subtitle: Text("{item.sku} × {item.qty}"),
+                trailing: Text("{item.lineTotal().toStringAsFixed(2)}"),
+              ),
+            Divider(),
+            FilledButton.icon(
+              icon: Icon(Icons.picture_as_pdf_rounded),
+              label: Text(tr("معاينة وتصدير الفاتورة (PDF / Excel / Word)", "Preview & Export (PDF / Excel / Word)")),
+              onPressed: onPreview,
+            ),
+            SizedBox(height: 8.0),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: Icon(Icons.check_circle_outline),
+                    label: Text(tr("تغيير الحالة", "Toggle Paid")),
+                    onPressed: onToggle,
+                  ),
+                ),
+                SizedBox(width: 8.0),
+                OutlinedButton.icon(
+                  icon: Icon(Icons.delete_outline, color: Colors.red),
+                  label: Text(tr("حذف", "Delete"), style: TextStyle(color: Colors.red)),
+                  onPressed: onDelete,
+                ),
+              ],
+            ),
+          ],
+        ),
+      )
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: sheetBuilder,
+    )
+
+  _togglePaidAndClose(ctx: BuildContext, invId: int) async -> void:
+    await store!.toggleInvoiceStatus(invId)
+    if ctx.mounted:
+      Navigator.of(ctx).pop()
+    await _reload()
+
+  _deleteAndClose(ctx: BuildContext, invId: int) async -> void:
+    await store!.deleteInvoice(invId)
+    if ctx.mounted:
+      Navigator.of(ctx).pop()
+    await _reload()
+
+  _adjustProductStock(productId: int, delta: int) async -> void:
+    await store!.adjustStock(productId, delta)
+    await _reload()
+
+  _selectTab(idx: int) -> void:
+    change = () -> :
+      tabIndex = idx
+    setState(change)
+
+  build(context: BuildContext) -> Widget:
+    cs = Theme.of(context).colorScheme
+    themeIcon = (if (widget.darkMode): (Icons.light_mode_rounded) else: (Icons.dark_mode_rounded))
+    bodyWidget = (if (loading): (Center(child: CircularProgressIndicator())) else: (Stack(
+      children: [
+        _buildCurrentTab(cs),
+        if busyReport:
+          Container(
+            color: Colors.black.withValues(alpha: 0.25),
+            child: Center(
+              child: Card(
+                child: Padding(
+                  padding: EdgeInsets.all(20.0),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircularProgressIndicator(),
+                      SizedBox(height: 12.0),
+                      Text(tr("جاري توليد التقرير عبر quds_reports...", "Generating report with quds_reports...")),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    )))
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(tr("فواتير القدس", "Quds Invoices"), style: TextStyle(fontWeight: FontWeight.w800)),
+            Text(
+              tr("مبني بقدس • sqlite_plus + quds_reports", "Built in Quds • sqlite_plus + quds_reports"),
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: tr("تبديل اللغة", "Switch Language"),
+            icon: Icon(Icons.translate_rounded),
+            onPressed: widget.onToggleLang,
+          ),
+          IconButton(
+            tooltip: tr("المظهر", "Toggle Theme"),
+            icon: Icon(themeIcon),
+            onPressed: widget.onToggleTheme,
+          ),
+        ],
+      ),
+      body: bodyWidget,
+      floatingActionButton: _buildFab(),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: tabIndex,
+        onDestinationSelected: _selectTab,
+        destinations: [
+          NavigationDestination(
+            icon: Icon(Icons.receipt_long_outlined),
+            selectedIcon: Icon(Icons.receipt_long_rounded),
+            label: tr("الفواتير", "Invoices"),
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.inventory_2_outlined),
+            selectedIcon: Icon(Icons.inventory_2_rounded),
+            label: tr("المخزون", "Inventory"),
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.assessment_outlined),
+            selectedIcon: Icon(Icons.assessment_rounded),
+            label: tr("التقارير", "Reports"),
+          ),
+        ],
+      ),
+    )
+
+  _buildFab() -> Widget?:
+    if tabIndex == 0:
+      return FloatingActionButton.extended(
+        onPressed: _openCreateInvoiceDialog,
+        icon: Icon(Icons.add_rounded),
+        label: Text(tr("فاتورة جديدة", "New Invoice")),
+      )
+    if tabIndex == 1:
+      return FloatingActionButton.extended(
+        onPressed: _openAddProductDialog,
+        icon: Icon(Icons.add_box_rounded),
+        label: Text(tr("منتج جديد", "Add Product")),
+      )
+    return null
+
+  _buildCurrentTab(cs: ColorScheme) -> Widget:
+    if tabIndex == 0: return _buildInvoicesTab(cs)
+    if tabIndex == 1: return _buildInventoryTab(cs)
+    return _buildReportsTab(cs)
+
+  _buildInvoicesTab(cs: ColorScheme) -> Widget:
+    return ListView(
+      padding: EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 96.0),
+      children: [
+        Container(
+          padding: EdgeInsets.all(18.0),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [Color(0xFF0F766E), Color(0xFF115E59)],
+            ),
+            borderRadius: BorderRadius.circular(18.0),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.account_balance_wallet_rounded, color: Colors.white),
+                  SizedBox(width: 8.0),
+                  Text(tr("إجمالي المبيعات (SQLite)", "Total Sales (SQLite)"), style: TextStyle(color: Colors.white70)),
+                  Spacer(),
+                  Chip(
+                    label: Text("{stats.invoiceCount} {tr('فاتورة', 'inv')}", style: TextStyle(fontSize: 11.0)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+              SizedBox(height: 8.0),
+              Text(
+                "{stats.totalRevenue.toStringAsFixed(2)} {tr('ر.س', 'SAR')}",
+                style: TextStyle(color: Colors.white, fontSize: 26.0, fontWeight: FontWeight.w800),
+              ),
+              SizedBox(height: 4.0),
+              Text(
+                reports.tafqeetSar(stats.totalRevenue),
+                style: TextStyle(color: Color(0xFFFDE68A), fontSize: 12.0, fontWeight: FontWeight.w600),
+              ),
+              SizedBox(height: 12.0),
+              Row(
+                children: [
+                  Expanded(child: Text("{tr('المحصّل:', 'Paid:')} {stats.paidRevenue.toStringAsFixed(0)}", style: TextStyle(color: Colors.white))),
+                  Expanded(child: Text("{tr('فواتير معلقة:', 'Pending:')} {stats.unpaidCount}", style: TextStyle(color: Colors.white))),
+                ],
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: 14.0),
+        TextField(
+          decoration: InputDecoration(
+            prefixIcon: Icon(Icons.search_rounded),
+            hintText: tr("بحث برقم الفاتورة أو اسم العميل...", "Search by invoice # or customer..."),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14.0)),
+            isDense: true,
+          ),
+          onChanged: _updateSearch,
+        ),
+        SizedBox(height: 10.0),
+        Wrap(
+          spacing: 8.0,
+          children: [
+            ChoiceChip(
+              label: Text(tr("الكل", "All")),
+              selected: statusFilter == "all",
+              onSelected: (sel: bool) -> _updateFilter("all"),
+            ),
+            ChoiceChip(
+              label: Text(tr("مدفوعة", "Paid")),
+              selected: statusFilter == "paid",
+              onSelected: (sel: bool) -> _updateFilter("paid"),
+            ),
+            ChoiceChip(
+              label: Text(tr("معلقة", "Pending")),
+              selected: statusFilter == "unpaid",
+              onSelected: (sel: bool) -> _updateFilter("unpaid"),
+            ),
+          ],
+        ),
+        SizedBox(height: 12.0),
+        for inv in invoices:
+          _invoiceTile(inv, cs),
+      ],
+    )
+
+  _invoiceTile(inv: InvoiceRecord, cs: ColorScheme) -> Widget:
+    isPaid = inv.status == "paid"
+    bg = (if (isPaid): (Colors.green.withValues(alpha: 0.16)) else: (Colors.amber.withValues(alpha: 0.2)))
+    icon = (if (isPaid): (Icons.check_rounded) else: (Icons.schedule_rounded))
+    iconColor = (if (isPaid): (Colors.green.shade700) else: (Colors.amber.shade800))
+    statusText = (if (isPaid): (tr("مدفوعة", "Paid")) else: (tr("معلقة", "Pending")))
+    return Card(
+      margin: EdgeInsets.only(bottom: 10.0),
+      child: ListTile(
+        onTap: () -> _openInvoiceActions(inv),
+        leading: CircleAvatar(
+          backgroundColor: bg,
+          child: Icon(icon, color: iconColor),
+        ),
+        title: Text(inv.customer, style: TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Text("{inv.invoiceNo} • {inv.date} • {inv.items.length} {tr('أصناف', 'items')}"),
+        trailing: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text("{inv.total.toStringAsFixed(2)}", style: TextStyle(fontWeight: FontWeight.w800, color: cs.primary)),
+            Text(statusText, style: TextStyle(fontSize: 11.0)),
+          ],
+        ),
+      ),
+    )
+
+  _updateSearch(val: String) -> void:
+    searchQuery = val
+    _reload()
+
+  _updateFilter(next: String) -> void:
+    statusFilter = next
+    _reload()
+
+  _buildInventoryTab(cs: ColorScheme) -> Widget:
+    return ListView(
+      padding: EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 96.0),
+      children: [
+        Card(
+          color: cs.secondaryContainer.withValues(alpha: 0.45),
+          child: Padding(
+            padding: EdgeInsets.all(14.0),
+            child: Row(
+              children: [
+                Icon(Icons.inventory_rounded, color: cs.primary),
+                SizedBox(width: 12.0),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        tr("قيمة المخزون: {stats.inventoryValue.toStringAsFixed(2)} ر.س", "Stock Value: {stats.inventoryValue.toStringAsFixed(2)} SAR"),
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        tr("{stats.productCount} صنف • {stats.lowStockCount} قرب النفاد", "{stats.productCount} SKUs • {stats.lowStockCount} low stock"),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SizedBox(height: 12.0),
+        for p in products:
+          Card(
+            margin: EdgeInsets.only(bottom: 10.0),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 14.0, vertical: 10.0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(p.name, style: TextStyle(fontWeight: FontWeight.w700)),
+                        SizedBox(height: 2.0),
+                        Text("{p.sku} • {p.category} • {p.price.toStringAsFixed(0)} {tr('ر.س', 'SAR')}", style: Theme.of(context).textTheme.bodySmall),
+                        if p.stock <= 5:
+                          Padding(
+                            padding: EdgeInsets.only(top: 4.0),
+                            child: Text(tr("تنبيه: مخزون منخفض", "Low Stock Alert"), style: TextStyle(color: Colors.amber.shade800, fontSize: 11.0, fontWeight: FontWeight.w700)),
+                          ),
+                      ],
+                    ),
+                  ),
+                  IconButton.outlined(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () -> _adjustProductStock(p.id, -1),
+                    icon: Icon(Icons.remove, size: 18.0),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 10.0),
+                    child: Text("{p.stock}", style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.0)),
+                  ),
+                  IconButton.filledTonal(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () -> _adjustProductStock(p.id, 1),
+                    icon: Icon(Icons.add, size: 18.0),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    )
+
+  _buildReportsTab(cs: ColorScheme) -> Widget:
+    return ListView(
+      padding: EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 32.0),
+      children: [
+        Text(tr("مركز تقارير quds_reports", "quds_reports Center"), style: Theme.of(context).textTheme.titleLarge),
+        SizedBox(height: 4.0),
+        Text(
+          tr("كل التقارير تُبنى مباشرة من قاعدة بيانات sqlite_plus وتدعم المعاينة الحية والتصدير إلى PDF و Excel و Word مع خط Cairo والتفقيط و QR Code.", "All reports are generated directly from live sqlite_plus queries with interactive A4 preview and PDF / Excel / Word export."),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        SizedBox(height: 14.0),
+        _reportCard(
+          Icons.bar_chart_rounded,
+          tr("تقرير تحليل المبيعات والرسوم البيانية", "Sales Analytics & Charts Report"),
+          tr("بطاقات KPI + رسم أعمدة ودائري حسب التصنيف + جدول الفواتير", "KPI cards + Bar & Donut charts by category + Invoice table"),
+          _previewSalesReport,
+        ),
+        _reportCard(
+          Icons.warehouse_rounded,
+          tr("تقرير جرد وتقييم المخزون", "Inventory Valuation Report"),
+          tr("رسم بياني أفقي لقيمة كل صنف + جدول الجرد الكامل", "Horizontal bar chart of stock valuation + full SKU table"),
+          _previewInventoryReport,
+        ),
+        if invoices.isNotEmpty:
+          _reportCard(
+            Icons.qr_code_2_rounded,
+            tr("أحدث فاتورة ضريبية ({invoices[0].invoiceNo})", "Latest Tax Invoice ({invoices[0].invoiceNo})"),
+            tr("فاتورة RTL كاملة مع QR Code + ضريبة 15% + التفقيط بالعربية", "Full RTL Tax Invoice with QR Code + 15% VAT + Arabic Tafqeet"),
+            () -> _previewInvoice(invoices[0]),
+          ),
+        if recentExports.isNotEmpty:
+          Padding(
+            padding: EdgeInsets.only(top: 16.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(tr("الملفات المصدّرة مؤخراً", "Recently Exported Files"), style: Theme.of(context).textTheme.titleMedium),
+                SizedBox(height: 8.0),
+                for f in recentExports:
+                  Card(
+                    child: ListTile(
+                      leading: Icon(Icons.description_rounded, color: cs.primary),
+                      title: Text("{f.formatLabel} ({(f.sizeBytes / 1024.0).toStringAsFixed(1)} KB)"),
+                      subtitle: Text(f.path, maxLines: 2, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    )
+
+  _reportCard(icon: IconData, title: String, subtitle: String, onTap: () -> void) -> Widget:
+    return Card(
+      margin: EdgeInsets.only(bottom: 12.0),
+      child: ListTile(
+        contentPadding: EdgeInsets.all(14.0),
+        leading: CircleAvatar(radius: 24.0, child: Icon(icon)),
+        title: Text(title, style: TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Padding(
+          padding: EdgeInsets.only(top: 4.0),
+          child: Text(subtitle),
+        ),
+        trailing: Icon(Icons.chevron_right_rounded),
+        onTap: onTap,
+      ),
+    )
+
+class ReportPreviewPage extends StatefulWidget:
+  report: BuiltReport required
+  reports: InvoiceReportsService required
+  arabic: bool required
+
+  createState() -> State<ReportPreviewPage> = _ReportPreviewPageState()
+
+class _ReportPreviewPageState extends State<ReportPreviewPage>:
+  var pageIdx: int = 0
+  var exporting: bool = false
+  var lastExport: ExportedFileInfo? = null
+
+  tr(ar: String, en: String) -> String:
+    return (if (widget.arabic): (ar) else: (en))
+
+  _setExporting(v: bool) -> void:
+    if not mounted: return
+    change = () -> :
+      exporting = v
+    setState(change)
+
+  _export(format: ReportExportFormat) async -> void:
+    _setExporting(true)
+    try:
+      info = await widget.reports.exportReport(widget.report, format)
+      if not mounted: return
+      change = () -> :
+        lastExport = info
+      setState(change)
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            tr("تم تصدير {info.formatLabel} بنجاح ({(info.sizeBytes / 1024.0).toStringAsFixed(1)} KB)", "Exported {info.formatLabel} ({(info.sizeBytes / 1024.0).toStringAsFixed(1)} KB)"),
+          ),
+        ),
+      )
+    finally:
+      _setExporting(false)
+
+  _goPage(next: int) -> void:
+    change = () -> :
+      pageIdx = next
+    setState(change)
+
+  build(context: BuildContext) -> Widget:
+    layout = widget.report.layout
+    pages = layout.pages
+    safeIdx = (if (pages.isEmpty): (0) else: (if (pageIdx < pages.length): (pageIdx) else: (pages.length - 1)))
+    aspect = layout.pageWidth / layout.pageHeight
+    onPdf = (if (exporting): (null) else: (() -> _export(ReportExportFormat.pdf)))
+    onXlsx = (if (exporting): (null) else: (() -> _export(ReportExportFormat.xlsx)))
+    onDocx = (if (exporting): (null) else: (() -> _export(ReportExportFormat.docx)))
+    onPrev = (if (safeIdx == 0): (null) else: (() -> _goPage(safeIdx - 1)))
+    onNext = (if (safeIdx >= pages.length - 1): (null) else: (() -> _goPage(safeIdx + 1)))
+    pageViewer = (if (pages.isEmpty): (Center(child: Text(tr("لا توجد صفحات", "No pages")))) else: (InteractiveViewer(
+      minScale: 0.7,
+      maxScale: 4.0,
+      child: Center(
+        child: Padding(
+          padding: EdgeInsets.all(14.0),
+          child: AspectRatio(
+            aspectRatio: aspect,
+            child: Material(
+              elevation: 6.0,
+              borderRadius: BorderRadius.circular(6.0),
+              clipBehavior: Clip.antiAlias,
+              child: CustomPaint(
+                painter: ReportPagePainter(
+                  page: pages[safeIdx],
+                  pageWidth: layout.pageWidth,
+                  pageHeight: layout.pageHeight,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    )))
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.report.title),
+        leading: IconButton(
+          icon: Icon(Icons.arrow_back_rounded),
+          onPressed: () -> Navigator.of(context).pop(lastExport),
+        ),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 14.0, vertical: 8.0),
+            child: Wrap(
+              spacing: 8.0,
+              runSpacing: 8.0,
+              children: [
+                FilledButton.icon(
+                  onPressed: onPdf,
+                  icon: Icon(Icons.picture_as_pdf_rounded, size: 18.0),
+                  label: Text("PDF"),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: onXlsx,
+                  icon: Icon(Icons.table_chart_rounded, size: 18.0),
+                  label: Text("Excel (.xlsx)"),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onDocx,
+                  icon: Icon(Icons.article_rounded, size: 18.0),
+                  label: Text("Word (.docx)"),
+                ),
+              ],
+            ),
+          ),
+          if lastExport != null:
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: 14.0, vertical: 4.0),
+              child: Container(
+                width: double.infinity,
+                padding: EdgeInsets.all(10.0),
+                decoration: BoxDecoration(
+                  color: Colors.green.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10.0),
+                ),
+                child: Text(
+                  "{lastExport!.formatLabel}: {lastExport!.path}",
+                  style: TextStyle(fontSize: 11.0),
+                ),
+              ),
+            ),
+          Expanded(child: pageViewer),
+          if pages.length > 1:
+            Padding(
+              padding: EdgeInsets.only(bottom: 12.0),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton(onPressed: onPrev, icon: Icon(Icons.chevron_left_rounded)),
+                  Text("{safeIdx + 1} / {pages.length}"),
+                  IconButton(onPressed: onNext, icon: Icon(Icons.chevron_right_rounded)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    )

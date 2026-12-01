@@ -6843,6 +6843,8 @@ class Analyzer {
           final typeSym = _typeSymbol(pattern.name);
           if (typeSym != null &&
               (typeSym.classDeclaration != null ||
+                  typeSym.nativeClass != null ||
+                  typeSym.external ||
                   model.aliases.containsKey(pattern.name))) {
             model.references[pattern] = typeSym;
             return;

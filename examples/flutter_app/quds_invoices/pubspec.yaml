@@ -1,0 +1,27 @@
+name: quds_invoices
+description: Offline-first Arabic/English Invoice, Inventory & Business Reports Flutter app written in Quds using sqlite_plus and quds_reports.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  sqlite_plus: ^0.1.14
+  quds_reports: ^1.5.1
+  path_provider: ^2.1.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: Cairo
+      fonts:
+        - asset: assets/fonts/Cairo.ttf

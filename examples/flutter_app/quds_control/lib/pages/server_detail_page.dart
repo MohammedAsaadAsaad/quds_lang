@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:quds/web_server.dart';
 
 import '../models/panel_node.dart';
+import '../services/browser_launcher.dart';
 import '../services/panel_api_client.dart';
 import '../theme/quds_theme.dart';
 import 'project_files_tab.dart';
@@ -498,6 +499,24 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
           ],
         ),
         actions: [
+          if (_server.running)
+            IconButton(
+              key: const Key('btn_appbar_open_browser'),
+              tooltip: t('فتح الموقع في المتصفح', 'Open Site in Browser'),
+              icon: const Icon(
+                Icons.open_in_browser_rounded,
+                color: QudsColors.sky,
+                size: 22,
+              ),
+              onPressed: () {
+                final url = resolveBrowsableServerUrl(widget.node, _server);
+                openOrCopyUrlInBrowser(
+                  context,
+                  url: url,
+                  isArabic: widget.isArabic,
+                );
+              },
+            ),
           Padding(
             padding: const EdgeInsetsDirectional.only(end: 14),
             child: QudsStatusPill(
@@ -563,6 +582,7 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
 
   Widget _buildControlsView() {
     final canOperate = widget.node.canAtLeast(QudsPanelRole.operator);
+    final siteUrl = resolveBrowsableServerUrl(widget.node, _server);
     final ramRatio = _server.maxMemoryMb > 0
         ? (_server.rssMb / _server.maxMemoryMb).clamp(0.0, 1.0)
         : 0.0;
@@ -625,9 +645,115 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
               ],
             ),
           ),
+          const SizedBox(height: 14),
+
+          // Live Website URL & Open in Browser Card
+          QudsSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: _server.running
+                      ? () => openOrCopyUrlInBrowser(
+                            context,
+                            url: siteUrl,
+                            isArabic: widget.isArabic,
+                          )
+                      : null,
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.language_rounded,
+                          size: 18,
+                          color: _server.running
+                              ? QudsColors.sky
+                              : QudsColors.textMuted,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          siteUrl,
+                          key: const Key('server_browsable_url_text'),
+                          textDirection: TextDirection.ltr,
+                          style: qudsMonoStyle(
+                            size: 13.5,
+                            color: _server.running
+                                ? QudsColors.sky
+                                : QudsColors.textMuted,
+                            weight: FontWeight.w700,
+                          ).copyWith(
+                            decoration: _server.running
+                                ? TextDecoration.underline
+                                : null,
+                            decorationColor: QudsColors.sky,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      key: const Key('btn_open_server_browser'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: QudsColors.sky,
+                        foregroundColor: const Color(0xFF04101D),
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
+                      ),
+                      onPressed: _server.running
+                          ? () => openOrCopyUrlInBrowser(
+                                context,
+                                url: siteUrl,
+                                isArabic: widget.isArabic,
+                              )
+                          : null,
+                      icon: const Icon(Icons.open_in_browser_rounded, size: 18),
+                      label: Text(
+                        t('فتح الموقع في المتصفح', 'Open in Browser'),
+                        style: const TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('btn_copy_server_url'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        side: const BorderSide(color: QudsColors.border),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                      ),
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: siteUrl));
+                        _snack(
+                            t('تم نسخ الرابط: $siteUrl', 'Copied: $siteUrl'));
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 15),
+                      label: Text(
+                        t('نسخ الرابط', 'Copy URL'),
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 18),
 
-          // 2x2 Uniform Quick Actions Grid
+          // Responsive Quick Actions Grid
           if (canOperate) ...[
             QudsSectionHeader(title: t('إجراءات التشغيل', 'Server Controls')),
             GridView(

@@ -11,6 +11,7 @@ import 'package:quds/web_server.dart';
 import 'models/panel_node.dart';
 import 'pages/apphost_tab.dart';
 import 'pages/server_detail_page.dart';
+import 'services/browser_launcher.dart';
 import 'services/local_panel_controller.dart';
 import 'services/node_vault.dart';
 import 'services/panel_api_client.dart';
@@ -1876,6 +1877,24 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                 ],
               ),
             ),
+            if (s.running)
+              IconButton(
+                key: Key('btn_row_open_browser_${s.port}'),
+                tooltip: t('فتح الموقع في المتصفح', 'Open Site in Browser'),
+                icon: const Icon(
+                  Icons.open_in_browser_rounded,
+                  color: QudsColors.sky,
+                  size: 21,
+                ),
+                onPressed: () {
+                  final url = resolveBrowsableServerUrl(node, s);
+                  openOrCopyUrlInBrowser(
+                    context,
+                    url: url,
+                    isArabic: widget.isArabic,
+                  );
+                },
+              ),
             if (showQuickToggle && node.canAtLeast(QudsPanelRole.operator))
               IconButton(
                 tooltip: s.running ? t('إيقاف', 'Stop') : t('تشغيل', 'Start'),

@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:quds/web_server.dart';
 
 import '../models/panel_node.dart';
+import '../services/browser_launcher.dart';
 import '../services/local_workspace_service.dart';
 import '../services/panel_api_client.dart';
 import '../theme/quds_theme.dart';
@@ -559,9 +560,29 @@ class _LocalWorkspacePageState extends State<LocalWorkspacePage> {
                   icon: const Icon(Icons.note_add_outlined, size: 16),
                   label: Text(t('ملف جديد', 'New File')),
                 ),
-                if (_localServer != null)
+                if (_localServer != null) ...[
+                  FilledButton.icon(
+                    key: const Key('btn_open_local_test_browser'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: QudsColors.sky,
+                      foregroundColor: const Color(0xFF04101D),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => openOrCopyUrlInBrowser(
+                      context,
+                      url: '${_localServer!.uri}',
+                      isArabic: widget.isArabic,
+                    ),
+                    icon: const Icon(Icons.open_in_browser_rounded, size: 17),
+                    label: Text(
+                      t('فتح الموقع في المتصفح', 'Open in Browser'),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
                   ActionChip(
                     backgroundColor: QudsColors.emerald.withValues(alpha: 0.14),
+                    avatar: const Icon(Icons.copy_rounded,
+                        size: 14, color: QudsColors.emerald),
                     label: Text(
                       '${_localServer!.uri}',
                       textDirection: TextDirection.ltr,
@@ -577,6 +598,7 @@ class _LocalWorkspacePageState extends State<LocalWorkspacePage> {
                           'Local test URL copied'));
                     },
                   ),
+                ],
               ],
             ),
           ),

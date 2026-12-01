@@ -607,9 +607,21 @@ Future<bool> openLocalUrlInBrowser(String url) async {
       return true;
     }
     if (Platform.isWindows) {
-      await Process.start('cmd', ['/c', 'start', '', url],
-          mode: ProcessStartMode.detached);
-      return true;
+      try {
+        await Process.start(
+          'rundll32.exe',
+          ['url.dll,FileProtocolHandler', url],
+          mode: ProcessStartMode.detached,
+        );
+        return true;
+      } catch (_) {
+        await Process.start(
+          'explorer.exe',
+          [url],
+          mode: ProcessStartMode.detached,
+        );
+        return true;
+      }
     }
   } catch (_) {}
   return false;
@@ -762,14 +774,36 @@ class QudsStudioWebServerCard extends StatelessWidget {
                     children: [
                       Directionality(
                         textDirection: TextDirection.ltr,
-                        child: SelectableText(
-                          url,
-                          key: const Key('quds_web_local_url_text'),
-                          style: const TextStyle(
-                            fontFamily: 'JetBrainsMono',
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF38BDF8),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () => openOrCopy(url),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    url,
+                                    key: const Key('quds_web_local_url_text'),
+                                    style: const TextStyle(
+                                      fontFamily: 'JetBrainsMono',
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF38BDF8),
+                                      decoration: TextDecoration.underline,
+                                      decorationColor: Color(0xFF38BDF8),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                const Icon(
+                                  Icons.open_in_new_rounded,
+                                  size: 15,
+                                  color: Color(0xFF38BDF8),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -1210,7 +1244,9 @@ QudsHostModule _buildStudioStoreModule() {
         final col = p.isNotEmpty ? '${p[0]}' : 'default';
         final target = p.length > 1 ? '${p[1]}' : '';
         for (final m in colOf(col)) {
-          if ('${m['id']}' == target || '${m['slug']}' == target || '${m['code']}' == target) {
+          if ('${m['id']}' == target ||
+              '${m['slug']}' == target ||
+              '${m['code']}' == target) {
             return Map<String, Object?>.from(m);
           }
         }
@@ -1233,7 +1269,9 @@ QudsHostModule _buildStudioStoreModule() {
         final target = p.length > 1 ? '${p[1]}' : '';
         final patch = p.length > 2 && p[2] is Map ? p[2] as Map : const {};
         for (final m in colOf(col)) {
-          if ('${m['id']}' == target || '${m['slug']}' == target || '${m['code']}' == target) {
+          if ('${m['id']}' == target ||
+              '${m['slug']}' == target ||
+              '${m['code']}' == target) {
             patch.forEach((k, v) => m['$k'] = v);
             return Map<String, Object?>.from(m);
           }

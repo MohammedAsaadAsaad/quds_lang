@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/web_server.dart';
 import 'package:quds_control/main.dart';
 import 'package:quds_control/models/panel_node.dart';
+import 'package:quds_control/pages/server_detail_page.dart';
+import 'package:quds_control/services/browser_launcher.dart';
 import 'package:quds_control/services/local_panel_controller.dart';
 import 'package:quds_control/services/local_workspace_service.dart';
 import 'package:quds_control/services/node_vault.dart';
@@ -756,6 +758,135 @@ void main() {
 
       await ctrl.stop();
       expect(ctrl.isRunning, isFalse);
+    });
+
+    test('resolveBrowsableServerUrl maps wildcard and remote hosts cleanly',
+        () {
+      const localNode = QudsControlNode(
+        id: 'n1',
+        label: 'Local',
+        baseUrl: 'http://127.0.0.1:9443',
+        deviceId: 'd1',
+        role: 'admin',
+        seedBase64Url: '',
+        publicKeyBase64Url: '',
+        fingerprint: 'fp',
+        pairedAtIso: '2026-01-01T00:00:00Z',
+      );
+      const remoteNode = QudsControlNode(
+        id: 'n2',
+        label: 'Remote LAN',
+        baseUrl: 'http://192.168.1.42:9443',
+        deviceId: 'd2',
+        role: 'admin',
+        seedBase64Url: '',
+        publicKeyBase64Url: '',
+        fingerprint: 'fp2',
+        pairedAtIso: '2026-01-01T00:00:00Z',
+      );
+
+      const wildcardSrv = QudsManagedServer(
+        id: 't1',
+        rootDir: '/srv/shop',
+        host: '0.0.0.0',
+        port: 8080,
+        uri: 'http://0.0.0.0:8080',
+        mode: 'full',
+        workers: 1,
+        production: false,
+        running: true,
+        pid: 123,
+        rssMb: 20,
+        maxMemoryMb: 256,
+        totalRequests: 5,
+        activeConnections: 1,
+        cacheHits: 4,
+        cacheMisses: 1,
+      );
+      expect(
+        resolveBrowsableServerUrl(localNode, wildcardSrv),
+        equals('http://127.0.0.1:8080'),
+      );
+      expect(
+        resolveBrowsableServerUrl(remoteNode, wildcardSrv),
+        equals('http://192.168.1.42:8080'),
+      );
+
+      const loopbackSrv = QudsManagedServer(
+        id: 't2',
+        rootDir: '/srv/blog',
+        host: '127.0.0.1',
+        port: 8787,
+        uri: 'http://127.0.0.1:8787',
+        mode: 'full',
+        workers: 1,
+        production: false,
+        running: true,
+        pid: 124,
+        rssMb: 18,
+        maxMemoryMb: 256,
+      );
+      expect(
+        resolveBrowsableServerUrl(localNode, loopbackSrv),
+        equals('http://127.0.0.1:8787'),
+      );
+      expect(
+        resolveBrowsableServerUrl(remoteNode, loopbackSrv),
+        equals('http://192.168.1.42:8787'),
+      );
+    });
+
+    testWidgets(
+        'ServerDetailPage renders browsable URL and Open Site in Browser button',
+        (tester) async {
+      const node = QudsControlNode(
+        id: 'n1',
+        label: 'Local',
+        baseUrl: 'http://127.0.0.1:9443',
+        deviceId: 'd1',
+        role: 'admin',
+        seedBase64Url: '',
+        publicKeyBase64Url: '',
+        fingerprint: 'fp',
+        pairedAtIso: '2026-01-01T00:00:00Z',
+      );
+      const server = QudsManagedServer(
+        id: 't1',
+        rootDir: '/srv/quds_shop',
+        host: '0.0.0.0',
+        port: 8085,
+        uri: 'http://0.0.0.0:8085',
+        mode: 'full',
+        workers: 1,
+        production: false,
+        running: true,
+        pid: 420,
+        rssMb: 24,
+        maxMemoryMb: 256,
+        totalRequests: 12,
+        activeConnections: 2,
+        cacheHits: 9,
+        cacheMisses: 1,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ServerDetailPage(
+            node: node,
+            initialServer: server,
+            apiClient: QudsPanelApiClient(),
+            isArabic: true,
+            onChanged: () async {},
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byKey(const Key('btn_open_server_browser')), findsOneWidget);
+      expect(find.byKey(const Key('btn_appbar_open_browser')), findsOneWidget);
+      expect(find.byKey(const Key('btn_copy_server_url')), findsOneWidget);
+      expect(find.text('http://127.0.0.1:8085'), findsOneWidget);
+      expect(find.text('فتح الموقع في المتصفح'), findsOneWidget);
     });
   });
 }

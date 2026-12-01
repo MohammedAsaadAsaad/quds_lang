@@ -9,7 +9,7 @@
 
 Quds keeps Dart's type safety, null safety, AOT/JIT/Web/Flutter ecosystem, and zero runtime overhead — while removing braces, semicolons, closing-parenthesis pyramids, and repetitive model boilerplate. The formal language design is version 1.2 in [the specification](docs/QUDS_LANGUAGE_SPECIFICATION.md).
 
-[Install & Desktop Installer](#install-quds) · [Quick Start](#quick-start) · [Why Quds?](#why-quds-side-by-side-with-dart) · [Embedded VM & Benchmarks](#embedded-interpreter-register-bytecode-vm--benchmarks) · [Quds Web (`qweb`)](#quds-web-engine--production-server) · [Quds Web Control](#quds-web-control--local--remote-server-smart-editor--sync-control-plane-v400) · [Quds Studio](#quds-studio--interactive-scientific-game--web-ide-v72) · [Standard SDK](#built-in-quds-standard-sdk) · [Documentation](#documentation)
+[Install & Desktop Installer](#install-quds) · [Quick Start](#quick-start) · [Why Quds?](#why-quds-side-by-side-with-dart) · [Embedded VM & Benchmarks](#embedded-interpreter-register-bytecode-vm--benchmarks) · [Platform Stack (CodePush, Edge Workers, .qpkg)](#quds-platform-stack--qbc-bytecode-codepush-ota-edge-workers--qpkg-plugins) · [Quds Web (`qweb`)](#quds-web-engine--production-server) · [Quds Web Control](#quds-web-control--local--remote-server-smart-editor--sync-control-plane-v400) · [Quds Studio](#quds-studio--interactive-scientific-game--web-ide-v72) · [Standard SDK](#built-in-quds-standard-sdk) · [Documentation](#documentation)
 
 ---
 
@@ -383,6 +383,45 @@ print "det={determinant(a)}, x={solveLinear(a, [4.0, 11.0])}"
 ```
 
 Pair it with **`package:quds/editor_engine.dart`** for pure-Dart syntax & semantic highlighting, official formatting (`formatQuds`), real-time diagnostics with one-click Quick Fixes, context-aware autocomplete, signature help, outline, and folding. See [docs/INTERPRETER_AND_EDITOR_GUIDE.md](docs/INTERPRETER_AND_EDITOR_GUIDE.md) and [example/scientific_interpreter_demo.dart](example/scientific_interpreter_demo.dart).
+
+---
+
+## Quds Platform Stack — `.qbc` Bytecode, CodePush OTA, Edge Workers & `.qpkg` Plugins
+
+Built directly on top of the Register Bytecode VM and a **100% pure-Dart RFC 8032 Ed25519 + SHA-256** cryptographic layer (`lib/src/crypto/ed25519.dart`), Quds ships a complete production infrastructure stack with zero external native dependencies:
+
+| Layer / Technology | Pure-Dart Client / Core | Server & CLI | Highlights |
+| --- | --- | --- | --- |
+| **Layer 0: `.qbc` Signed Bytecode & Static Verifier** | `QbcCodec`, `QbcBundle`, `QudsBytecodeVerifier`, `QudsSession.runQbc` | `quds keygen`, `compile-qbc`, `verify-qbc`, `run-qbc` | Pre-compiled Tier-1 bytecode + multi-file bundles, SHA-256 + Ed25519 signature verification, static register/jump/opcode verifier (`QBC01`–`QBC05`) |
+| **1. Quds CodePush (Flutter OTA Updates)** | `QudsCodePushClient` (`package:quds/interpreter.dart`) | `QudsCodePushServer` (`package:quds/web_server.dart`), `quds push serve\|release\|rollout\|rollback\|status` | **Zero-fork Flutter OTA** (works on iOS/Android/Desktop/Web), A/B atomic slots, HTTP `Range` resumable staging, binary Delta patches, 3-layer crypto+bytecode verification, crash-loop blacklisting, instant auto-rollback & server **Auto-Halt Rollout** |
+| **2. Quds Edge Workers (Multi-Tenant Serverless)** | `QudsEdgeWorkerRuntime`, `QudsWorkerKvNamespace`, `QudsWorkerQuota` | `QudsEdgeWorkerServer` (`qweb`), `quds worker serve\|deploy\|list\|logs\|delete` | Sub-millisecond cold start (`QudsSharedCompileCache`), isolated per-tenant KV (`kv.get/set/delete/incr/keys` with TTL) & `env` secrets, strict CPU `maxSteps` + `timeoutMs` + Token-Bucket RPS quotas, signed `.qbc` deploy, zero-downtime atomic hot-swap & live `p99` telemetry |
+| **3. `.qpkg` Universal Signed Plugin Platform** | `QpkgCodec`, `QpkgPackage`, `QudsPluginHost.loadQpkg` | `quds plugin init\|pack\|inspect` | Tamper-evident `QPKG1` signed plugin packages (`manifest.json` + `.qbc` + embedded binary/text `assets/`), Ed25519 trust store, strict capability-based security (`QPKG06`), `waterfall`/`broadcast`/`firstMatch` hook pipelines, rollback-safe atomic hot-swap & circuit breakers |
+
+### Quick CLI Tour
+
+```sh
+# 0) Generate an RFC 8032 Ed25519 signing key pair & compile/verify signed .qbc bytecode
+quds keygen -o release_key
+quds compile-qbc app.quds -o app.qbc --sign release_key.key
+quds verify-qbc app.qbc --pubkey release_key.pub
+quds run-qbc app.qbc --pubkey release_key.pub
+
+# 1) Quds CodePush — self-hosted Flutter OTA release & staged rollout
+quds push serve --port 8787 --dir ./codepush_data --token "$ADMIN_TOKEN"
+quds push release ./ota_bundle --app my_app --channel prod --version 1.2.0 \
+  --sign release_key.key --rollout 10 --token "$ADMIN_TOKEN"
+quds push rollout my_app prod 1.2.0 --percent 100 --token "$ADMIN_TOKEN"
+
+# 2) Quds Edge Workers — multi-tenant serverless functions on qweb
+quds worker serve --port 8791 --token "$EDGE_TOKEN" --pubkey release_key.pub
+quds worker deploy pricing worker.qbc --tenant acme --max-steps 500000 --rps 200 --token "$EDGE_TOKEN"
+quds worker logs pricing
+
+# 3) Universal .qpkg Signed Plugins — scaffold, sign, inspect & hot-load
+quds plugin init "Regional Tax" --dir regional_tax
+quds plugin pack regional_tax -o regional_tax.qpkg --sign release_key.key
+quds plugin inspect regional_tax.qpkg --pubkey release_key.pub
+```
 
 ---
 

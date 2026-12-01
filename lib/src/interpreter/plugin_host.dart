@@ -6,8 +6,13 @@
 /// `firstMatch`) with fault isolation and circuit breakers.
 library;
 
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'host_bridge.dart';
+import 'module_loader.dart';
 import 'policy.dart';
+import 'qpkg_format.dart';
 import 'session.dart';
 import 'workspace.dart';
 
@@ -177,6 +182,8 @@ class _InstalledPlugin {
     required this.session,
     this.source,
     this.workspace,
+    this.assets = const {},
+    this.qpkgInfo,
   });
 
   QudsPluginManifest manifest;
@@ -184,20 +191,51 @@ class _InstalledPlugin {
   QudsSession session;
   String? source;
   QudsWorkspace? workspace;
+  final Map<String, Uint8List> assets;
+  final QpkgDecodeResult? qpkgInfo;
   bool enabled = true;
   bool initialized = false;
   final QudsPluginMetrics metrics = QudsPluginMetrics();
 }
 
 /// Sandboxed, fault-isolated Plugin & Extensions Host Engine.
+///
+/// Supports both raw `.quds` plugins ([installPlugin]) and cryptographically
+/// verified `.qpkg` signed universal plugin packages ([loadQpkg]) with
+/// capability-based security, atomic zero-downtime hot-swap, embedded asset
+/// access, and circuit breakers.
 class QudsPluginHost {
-  QudsPluginHost({this.maxConsecutiveFaults = 3});
+  QudsPluginHost({
+    this.maxConsecutiveFaults = 3,
+    List<Uint8List> trustedPublicKeys = const [],
+    this.requireSignedQpkg = false,
+  }) : _trustedPublicKeys = [
+          for (final k in trustedPublicKeys) Uint8List.fromList(k),
+        ];
 
   /// Consecutive failures before automatically tripping a plugin's circuit breaker.
   final int maxConsecutiveFaults;
 
+  /// When `true`, [loadQpkg] rejects unsigned `.qpkg` packages even when
+  /// [trustedPublicKeys] is empty.
+  final bool requireSignedQpkg;
+
+  final List<Uint8List> _trustedPublicKeys;
+  final QudsSharedCompileCache _compileCache = QudsSharedCompileCache();
   final Map<String, QudsHostModule> _capabilities = {};
   final Map<String, _InstalledPlugin> _plugins = {};
+
+  /// Registers a trusted Ed25519 public key (32 bytes) for verifying signed
+  /// `.qpkg` plugins.
+  void addTrustedPublicKey(Uint8List publicKey) {
+    if (publicKey.length != 32) {
+      throw ArgumentError('Ed25519 public key must be exactly 32 bytes.');
+    }
+    _trustedPublicKeys.add(Uint8List.fromList(publicKey));
+  }
+
+  List<Uint8List> get trustedPublicKeys =>
+      List.unmodifiable(_trustedPublicKeys);
 
   /// Registers a host capability module (e.g. `host:pricing`, `host:audit`)
   /// that plugins may access ONLY when both requested and explicitly granted.
@@ -211,7 +249,128 @@ class QudsPluginHost {
 
   QudsPluginMetrics? metricsOf(String pluginId) => _plugins[pluginId]?.metrics;
 
+  QpkgDecodeResult? qpkgInfoOf(String pluginId) => _plugins[pluginId]?.qpkgInfo;
+
+  Uint8List? getPluginAsset(String pluginId, String assetPath) =>
+      _plugins[pluginId]?.assets[assetPath];
+
+  String? getPluginTextAsset(String pluginId, String assetPath) {
+    final bytes = getPluginAsset(pluginId, assetPath);
+    return bytes == null ? null : utf8.decode(bytes);
+  }
+
+  List<String> listPluginAssets(String pluginId) {
+    final assets = _plugins[pluginId]?.assets;
+    if (assets == null) return const [];
+    return assets.keys.toList()..sort();
+  }
+
   bool isEnabled(String pluginId) => _plugins[pluginId]?.enabled ?? false;
+
+  /// Verifies and loads a signed or unsigned `.qpkg` universal plugin package.
+  ///
+  /// Verification pipeline:
+  /// 1. `QPKG1` container framing + SHA-256 payload integrity
+  /// 2. Ed25519 signature authenticity & [trustedPublicKeys] check
+  /// 3. Embedded `.qbc` bytecode verification via [QudsBytecodeVerifier]
+  /// 4. Capability policy enforcement (when [strictCapabilities] is `true`,
+  ///    rejects any plugin requesting capabilities outside [grantedCapabilities])
+  /// 5. Atomic hot-swap: if [pluginId] is already installed and [allowHotSwap]
+  ///    is `true`, the new version is initialized FIRST; on failure, the old
+  ///    plugin remains live uninterrupted!
+  Future<QudsRunResult> loadQpkg(
+    Uint8List qpkgBytes, {
+    Set<String>? grantedCapabilities,
+    bool strictCapabilities = false,
+    bool allowHotSwap = true,
+  }) async {
+    final decoded = QpkgCodec.decode(
+      qpkgBytes,
+      trustedPublicKeys: _trustedPublicKeys.isEmpty ? null : _trustedPublicKeys,
+      requireSignature: requireSignedQpkg || _trustedPublicKeys.isNotEmpty,
+      verifyEmbeddedBytecode: true,
+    );
+
+    final pkg = decoded.package;
+    final manifest = pkg.manifest;
+
+    if (strictCapabilities) {
+      final allowed = grantedCapabilities ?? const <String>{};
+      final denied = [
+        for (final req in manifest.requestedCapabilities)
+          if (!allowed.contains(req)) req,
+      ];
+      if (denied.isNotEmpty) {
+        throw QpkgException(
+          'QPKG06',
+          'Plugin `${manifest.id}` requested ungranted capabilities: ${denied.join(', ')}.',
+        );
+      }
+    }
+
+    final existing = _plugins[manifest.id];
+    if (existing != null && !allowHotSwap) {
+      throw StateError(
+        'Plugin "${manifest.id}" is already installed and allowHotSwap=false.',
+      );
+    }
+
+    final effectiveCaps = <String>{
+      for (final c in manifest.requestedCapabilities)
+        if (grantedCapabilities == null || grantedCapabilities.contains(c)) c,
+    };
+
+    final session = _buildScopedSession(manifest, effectiveCaps);
+    QudsWorkspace? workspace;
+    String? entrySource;
+    QudsRunResult initRes;
+
+    if (pkg.bundle.files.length > 1) {
+      workspace = QudsWorkspace(
+        name: manifest.id,
+        entryPoint: manifest.entryPoint,
+        files: Map<String, String>.from(pkg.bundle.files),
+      );
+      session.attachWorkspace(workspace);
+      initRes = await session.runProject();
+    } else {
+      entrySource = pkg.bundle.files[manifest.entryPoint]!;
+      initRes = await session.run(
+        entrySource,
+        file:
+            '__qpkg__/${manifest.id}/${manifest.version}/${manifest.entryPoint}',
+      );
+    }
+
+    // Atomic hot-swap rollback safety: keep previous healthy version running if
+    // the newly loaded .qpkg fails initialization!
+    if (!initRes.succeeded && existing != null) {
+      await session.dispose();
+      return initRes;
+    }
+
+    final entry = _InstalledPlugin(
+      manifest: manifest,
+      grantedCapabilities: effectiveCaps,
+      session: session,
+      source: entrySource,
+      workspace: workspace,
+      assets: pkg.assets,
+      qpkgInfo: decoded,
+    );
+    entry.initialized = initRes.succeeded;
+    if (!initRes.succeeded) {
+      entry.metrics.failures++;
+      entry.metrics.consecutiveFailures++;
+      entry.metrics.lastError = '${initRes.error}';
+    }
+
+    _plugins[manifest.id] = entry;
+    if (existing != null) {
+      await existing.session.dispose();
+    }
+    return initRes;
+  }
 
   /// Installs a `.quds` plugin (single [source] or multi-file [workspace]) with
   /// strict capability scoping.
@@ -452,6 +611,7 @@ class QudsPluginHost {
     final session = QudsSession(
       policy: policy,
       allowTopLevelRebind: true,
+      sharedCompileCache: _compileCache,
     );
     for (final cap in effectiveCaps) {
       final mod = _capabilities[cap];

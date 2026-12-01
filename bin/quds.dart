@@ -163,6 +163,8 @@ Future<void> main(List<String> rawArguments) async {
       await _pushCommand(arguments.skip(1).toList());
     case 'worker':
       await _workerCommand(arguments.skip(1).toList());
+    case 'plugin':
+      await _pluginCommand(arguments.skip(1).toList());
     default:
       _usage();
   }
@@ -6790,5 +6792,232 @@ Future<void> _workerCommand(List<String> args) async {
     }
   } finally {
     http.close(force: true);
+  }
+}
+
+// ============================================================================
+// Quds Universal Plugin Platform CLI (`quds plugin init|pack|inspect`)
+// ============================================================================
+
+Future<void> _pluginCommand(List<String> args) async {
+  if (args.isEmpty || args.first == '-h' || args.first == '--help') {
+    stdout.writeln('Quds Universal Plugin Platform (.qpkg) commands:');
+    stdout
+        .writeln('  quds plugin init <name> [--dir <path>] [--author <name>]');
+    stdout.writeln(
+        '  quds plugin pack <dir> [-o <out.qpkg>] [--sign <keyfile>] [--no-bytecode]');
+    stdout.writeln(
+        '  quds plugin inspect <file.qpkg> [--pubkey <pubfile>] [--json]');
+    return;
+  }
+
+  final sub = args.first;
+  final tail = args.skip(1).toList();
+  String? opt(String flag, [String? short]) {
+    for (var i = 0; i < tail.length - 1; i++) {
+      if (tail[i] == flag || (short != null && tail[i] == short)) {
+        return tail[i + 1];
+      }
+    }
+    return null;
+  }
+
+  final hasFlag = (String flag) => tail.contains(flag);
+  final positional = <String>[];
+  const valueFlags = {
+    '--dir',
+    '--author',
+    '-o',
+    '--out',
+    '--sign',
+    '-s',
+    '--pubkey',
+    '-p'
+  };
+  for (var i = 0; i < tail.length; i++) {
+    if (valueFlags.contains(tail[i])) {
+      i++;
+    } else if (!tail[i].startsWith('-')) {
+      positional.add(tail[i]);
+    }
+  }
+
+  switch (sub) {
+    case 'init':
+      if (positional.isEmpty) {
+        stderr.writeln('Usage: quds plugin init <name> [--dir <path>]');
+        exitCode = 64;
+        return;
+      }
+      final rawName = positional.first;
+      final id = rawName
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9_-]+'), '_')
+          .replaceAll(RegExp(r'^_+|_+$'), '');
+      final targetDir = Directory(opt('--dir') ?? id);
+      targetDir.createSync(recursive: true);
+      final assetsDir = Directory('${targetDir.path}/assets')
+        ..createSync(recursive: true);
+
+      final manifest = QudsPluginManifest(
+        id: id.isEmpty ? 'quds_plugin' : id,
+        name: rawName,
+        version: '1.0.0',
+        author: opt('--author') ?? 'Quds Developer',
+        description: 'Universal .qpkg plugin for Quds host applications',
+        entryPoint: 'main.quds',
+        hooks: const ['onTransform'],
+        requestedCapabilities: const ['quds:math'],
+        priority: 10,
+      );
+      File('${targetDir.path}/plugin.json').writeAsStringSync(
+        '${const JsonEncoder.withIndent('  ').convert(manifest.toJson())}\n',
+      );
+      File('${targetDir.path}/main.quds').writeAsStringSync('''
+# Quds Universal Plugin — ${manifest.name}
+onTransform(payload: Map) -> Map:
+  value = payload["value"] ?? 0
+  return map:
+    "value": value
+    "plugin": "${manifest.id}"
+    "version": "${manifest.version}"
+''');
+      File('${assetsDir.path}/README.txt').writeAsStringSync(
+        'Bundled asset for plugin ${manifest.id} v${manifest.version}\n',
+      );
+      stdout.writeln('Initialized Quds plugin at ${targetDir.path}/');
+      stdout.writeln('  plugin.json');
+      stdout.writeln('  main.quds');
+      stdout.writeln('  assets/README.txt');
+
+    case 'pack':
+      if (positional.isEmpty) {
+        stderr.writeln(
+            'Usage: quds plugin pack <dir> [-o <out.qpkg>] [--sign <keyfile>]');
+        exitCode = 64;
+        return;
+      }
+      final dir = Directory(positional.first);
+      if (!dir.existsSync()) {
+        stderr.writeln('Plugin directory not found: ${dir.path}');
+        exitCode = 1;
+        return;
+      }
+      final manifestFile = File('${dir.path}/plugin.json');
+      if (!manifestFile.existsSync()) {
+        stderr.writeln('Missing plugin.json inside ${dir.path}');
+        exitCode = 1;
+        return;
+      }
+      final manifestJson = Map<String, Object?>.from(
+        jsonDecode(manifestFile.readAsStringSync()) as Map,
+      );
+      final manifest = QudsPluginManifest.fromJson(manifestJson);
+
+      final files = <String, String>{};
+      final assets = <String, Uint8List>{};
+      final dirPrefix =
+          dir.path.replaceAll('\\', '/').replaceFirst(RegExp(r'/$'), '');
+      for (final entity in dir.listSync(recursive: true)) {
+        if (entity is! File) continue;
+        final full = entity.path.replaceAll('\\', '/');
+        final rel = full.startsWith('$dirPrefix/')
+            ? full.substring(dirPrefix.length + 1)
+            : full;
+        if (rel == 'plugin.json' || rel.endsWith('.qpkg')) continue;
+        if (rel.startsWith('assets/')) {
+          assets[rel.substring('assets/'.length)] = entity.readAsBytesSync();
+        } else if (rel.endsWith('.quds')) {
+          files[rel] = entity.readAsStringSync();
+        }
+      }
+
+      Uint8List? signingSeed;
+      final signPath = opt('--sign', '-s');
+      if (signPath != null) {
+        signingSeed = _loadKeyFileOrBase64(signPath, 32);
+      }
+
+      final pkg = QpkgPackage.build(
+        manifest: manifest,
+        files: files,
+        assets: assets,
+        includeBytecode: !hasFlag('--no-bytecode'),
+      );
+      final encoded = QpkgCodec.encode(pkg, signingSeed: signingSeed);
+      final outPath =
+          opt('--out', '-o') ?? '${manifest.id}-${manifest.version}.qpkg';
+      File(outPath)
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync(encoded);
+      final info = QpkgCodec.inspect(encoded);
+      stdout.writeln('Packed .qpkg -> $outPath (${encoded.length} bytes)');
+      stdout.writeln('  Plugin:   ${manifest.id} v${manifest.version}');
+      stdout.writeln('  Hooks:    ${manifest.hooks.join(', ')}');
+      stdout.writeln(
+          '  Files:    ${info.sourceFileCount} source(s), ${info.assetCount} asset(s)');
+      stdout.writeln(
+          '  Bytecode: ${info.hasTier1Bytecode ? 'Tier-1 (${info.bytecodeFunctionCount} fns)' : 'Universal VM'}');
+      stdout.writeln(
+          '  Signed:   ${info.isSigned ? 'Ed25519 verified' : 'unsigned'}');
+      stdout.writeln('  SHA-256:  ${info.payloadSha256Hex}');
+
+    case 'inspect':
+      if (positional.isEmpty) {
+        stderr.writeln(
+            'Usage: quds plugin inspect <file.qpkg> [--pubkey <pubfile>] [--json]');
+        exitCode = 64;
+        return;
+      }
+      final file = File(positional.first);
+      if (!file.existsSync()) {
+        stderr.writeln('File not found: ${file.path}');
+        exitCode = 1;
+        return;
+      }
+      final pubPath = opt('--pubkey', '-p');
+      final trusted = pubPath != null
+          ? <Uint8List>[_loadKeyFileOrBase64(pubPath, 32)]
+          : null;
+      try {
+        final info = QpkgCodec.inspect(
+          file.readAsBytesSync(),
+          trustedPublicKeys: trusted,
+        );
+        if (hasFlag('--json')) {
+          stdout.writeln(
+              const JsonEncoder.withIndent('  ').convert(info.toJson()));
+        } else {
+          stdout.writeln(
+              'Quds .qpkg Package: ${file.path} (${info.totalBytes} bytes)');
+          stdout.writeln(
+              '  ID / Name:    ${info.manifest.id} (${info.manifest.name}) v${info.manifest.version}');
+          stdout.writeln('  Entry Point:  ${info.manifest.entryPoint}');
+          stdout.writeln('  Hooks:        ${info.manifest.hooks.join(', ')}');
+          stdout.writeln(
+              '  Capabilities: ${info.manifest.requestedCapabilities.join(', ')}');
+          stdout.writeln(
+              '  Assets:       ${info.assetPaths.isEmpty ? '(none)' : info.assetPaths.join(', ')}');
+          stdout.writeln(
+              '  Tier-1 QBC:   ${info.hasTier1Bytecode} (${info.bytecodeFunctionCount} functions)');
+          stdout.writeln('  SHA-256:      ${info.payloadSha256Hex}');
+          stdout.writeln(
+              '  Signed:       ${info.isSigned} (verified=${info.signatureVerified}, trusted=${info.trustedSigner})');
+          if (info.signerPublicKeyHex != null) {
+            stdout.writeln('  Signer Key:   ${info.signerPublicKeyHex}');
+          }
+        }
+        if (trusted != null && !info.trustedSigner) {
+          stderr.writeln('ERROR: Signer key does not match --pubkey.');
+          exitCode = 1;
+        }
+      } on QpkgException catch (e) {
+        stderr.writeln('INVALID .qpkg: $e');
+        exitCode = 1;
+      }
+
+    default:
+      stderr.writeln('Unknown `quds plugin` subcommand: $sub');
+      exitCode = 64;
   }
 }

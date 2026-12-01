@@ -233,6 +233,13 @@ export 'src/interpreter/qbc_format.dart'
         QbcPayloadKind,
         QbcVerificationResult,
         QudsBytecodeVerifier;
+export 'src/interpreter/qpkg_format.dart'
+    show
+        QpkgCodec,
+        QpkgDecodeResult,
+        QpkgException,
+        QpkgInspectInfo,
+        QpkgPackage;
 export 'src/codepush/codepush_protocol.dart'
     show
         QudsCodePushActivationMode,

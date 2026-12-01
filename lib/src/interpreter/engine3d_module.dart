@@ -5,6 +5,8 @@
 /// and `quds:audio` so rich 3D games can be written cleanly in interpreted Quds.
 library;
 
+import 'dart:math' as math;
+
 import '../source.dart';
 import 'exceptions.dart';
 import 'host_bridge.dart';
@@ -174,21 +176,7 @@ QudsHostModule buildQudsEngine3DModule({
         'Enables frame-stepped real-time 3D game simulation and returns {t, dt, frame, fps, progress, playing}.',
   );
 
-  // Persistent state across 60fps frames (shared with viz.state and phys.world)
-  builder.function(
-    'state',
-    (pos, named, ctx) {
-      final key = '${pos[0]}';
-      final initial = pos.length > 1 ? pos[1] : named['initial'];
-      if (!simState.containsKey(key)) {
-        simState[key] = initial;
-      }
-      return simState[key];
-    },
-    signature: 'state(key: String, initial: Object?) -> Object?',
-    documentation:
-        'Reads persistent 3D game state preserved across animation frames.',
-  );
+  // Persistent state setter (pairs with unified e3d.state)
 
   builder.function(
     'setState',
@@ -201,6 +189,69 @@ QudsHostModule buildQudsEngine3DModule({
     signature: 'setState(key: String, value: Object?) -> Object?',
     documentation: 'Updates persistent 3D game state for the next frame.',
   );
+
+  Object? cloneStoreValue(Object? v) {
+    if (v is List) return List<Object?>.from(v);
+    if (v is Map) return Map<Object?, Object?>.from(v);
+    return v;
+  }
+
+  QudsNamespace createStore(String prefix, Map<String, Object?> defaults) {
+    final initKey = '${prefix}__quds_init_once__';
+    final liveMembers = <String, Object?>{};
+    for (final entry in defaults.entries) {
+      final fullKey = '$prefix${entry.key}';
+      if (!simState.containsKey(fullKey)) {
+        simState[fullKey] = cloneStoreValue(entry.value);
+      }
+      liveMembers[entry.key] = simState[fullKey];
+    }
+    for (final entry in simState.entries) {
+      if (entry.key.startsWith(prefix) && entry.key != initKey) {
+        final shortKey = entry.key.substring(prefix.length);
+        liveMembers.putIfAbsent(shortKey, () => entry.value);
+      }
+    }
+
+    late final QudsNamespace storeNs;
+    liveMembers['reset'] = QudsNativeFunction('store.reset', (p, n, c) {
+      for (final entry in defaults.entries) {
+        final fresh = cloneStoreValue(entry.value);
+        simState['$prefix${entry.key}'] = fresh;
+        storeNs.members[entry.key] = fresh;
+      }
+      if (n['reinit'] == true) {
+        simState.remove(initKey);
+      }
+      return storeNs;
+    });
+    liveMembers['initOnce'] =
+        QudsNativeFunction('store.initOnce', (p, n, c) async {
+      if (simState[initKey] == true) return false;
+      simState[initKey] = true;
+      final fn =
+          (p.isNotEmpty && p[0] is QudsCallable) ? p[0] as QudsCallable : null;
+      if (fn != null) {
+        await c.invokeCallable(fn, const [], const {}, c.span);
+      }
+      return true;
+    });
+    liveMembers['toMap'] = QudsNativeFunction('store.toMap', (p, n, c) {
+      return <String, Object?>{
+        for (final k in defaults.keys) k: simState['$prefix$k'],
+      };
+    });
+
+    storeNs = QudsNamespace(
+      'StateStore',
+      liveMembers,
+      onSetMember: (member, value, span) {
+        simState['$prefix$member'] = value;
+        storeNs.members[member] = value;
+      },
+    );
+    return storeNs;
+  }
 
   // Reactive persistent state store: st = e3d.store(score: 0, stage: 1) or e3d.store({"score": 0})
   builder.function(
@@ -219,57 +270,525 @@ QudsHostModule buildQudsEngine3DModule({
       for (final entry in named.entries) {
         defaults[entry.key] = entry.value;
       }
-
-      Object? cloneDefault(Object? v) {
-        if (v is List) return List<Object?>.from(v);
-        if (v is Map) return Map<Object?, Object?>.from(v);
-        return v;
-      }
-
-      final liveMembers = <String, Object?>{};
-      for (final entry in defaults.entries) {
-        final fullKey = '$prefix${entry.key}';
-        if (!simState.containsKey(fullKey)) {
-          simState[fullKey] = cloneDefault(entry.value);
-        }
-        liveMembers[entry.key] = simState[fullKey];
-      }
-      // Also surface any dynamically written keys from previous frames
-      for (final entry in simState.entries) {
-        if (entry.key.startsWith(prefix)) {
-          final shortKey = entry.key.substring(prefix.length);
-          liveMembers.putIfAbsent(shortKey, () => entry.value);
-        }
-      }
-
-      late final QudsNamespace storeNs;
-      liveMembers['reset'] = QudsNativeFunction('store.reset', (p, n, c) {
-        for (final entry in defaults.entries) {
-          final fresh = cloneDefault(entry.value);
-          simState['$prefix${entry.key}'] = fresh;
-          storeNs.members[entry.key] = fresh;
-        }
-        return storeNs;
-      });
-      liveMembers['toMap'] = QudsNativeFunction('store.toMap', (p, n, c) {
-        return <String, Object?>{
-          for (final k in defaults.keys) k: simState['$prefix$k'],
-        };
-      });
-
-      storeNs = QudsNamespace(
-        'StateStore',
-        liveMembers,
-        onSetMember: (member, value, span) {
-          simState['$prefix$member'] = value;
-          storeNs.members[member] = value;
-        },
-      );
-      return storeNs;
+      return createStore(prefix, defaults);
     },
     signature: 'store(defaults: Map? / named fields) -> StateStore',
     documentation:
-        'Creates a reactive persistent state store automatically synced across 60fps frames (st.score += 10).',
+        'Creates a reactive persistent state store automatically synced across 60fps frames (st.score += 10, st.initOnce(fn), st.reset()).',
+  );
+
+  // Reusable persistent drag-to-aim & pull-to-shoot controller (Billiards, Golf, Cannon)
+  builder.function(
+    'aimControl',
+    (pos, named, ctx) {
+      String id = 'default';
+      Object? rawPtr;
+      if (pos.isNotEmpty && pos[0] is String) {
+        id = pos[0] as String;
+        if (pos.length > 1) rawPtr = pos[1];
+      } else if (pos.isNotEmpty) {
+        rawPtr = pos[0];
+      }
+      rawPtr ??= named['ptr'] ?? named['pointer'];
+      final active = (named['active'] as bool?) ?? true;
+      final sensitivity = _num3d(named['sensitivity'] ?? 2.55, ctx.span);
+      final powerSens = _num3d(named['powerSensitivity'] ?? 75.0, ctx.span);
+      final minPow = _num3d(named['minPower'] ?? 22.0, ctx.span);
+      final maxPow = _num3d(named['maxPower'] ?? 100.0, ctx.span);
+      final defPow =
+          _num3d(named['defaultPower'] ?? 72.0, ctx.span).clamp(minPow, maxPow);
+      final pullToShoot = _num3d(named['pullToShoot'] ?? 0.28, ctx.span);
+      final usePowerDrag = (named['powerDrag'] as bool?) ?? true;
+
+      double readPtrNum(String k) {
+        if (rawPtr is QudsNamespace && rawPtr.members[k] is num) {
+          return (rawPtr.members[k] as num).toDouble();
+        }
+        if (rawPtr is Map && rawPtr[k] is num) {
+          return (rawPtr[k] as num).toDouble();
+        }
+        final raw = ctx.interactiveInputs['__quds_pointer'];
+        if (raw is Map && raw[k] is num) return (raw[k] as num).toDouble();
+        return 0.0;
+      }
+
+      bool readPtrDown() {
+        if (rawPtr is QudsNamespace && rawPtr.members['down'] is bool) {
+          return rawPtr.members['down'] as bool;
+        }
+        if (rawPtr is Map && rawPtr['down'] is bool) {
+          return rawPtr['down'] as bool;
+        }
+        final raw = ctx.interactiveInputs['__quds_pointer'];
+        if (raw is Map && raw['down'] is bool) return raw['down'] as bool;
+        return false;
+      }
+
+      final key = '__quds_aim_$id';
+      final data = (simState[key] as Map<String, Object?>?) ??
+          <String, Object?>{
+            'angle': 0.0,
+            'power': defPow,
+            'wasDown': false,
+            'startY': 0.0,
+            'lastX': 0.0,
+            'lastY': 0.0,
+          };
+      simState[key] = data;
+
+      var angle = (data['angle'] as num).toDouble();
+      var power = (data['power'] as num).toDouble();
+      var wasDown = data['wasDown'] as bool;
+      var startY = (data['startY'] as num).toDouble();
+      var lastX = (data['lastX'] as num).toDouble();
+      var lastY = (data['lastY'] as num).toDouble();
+      var fired = false;
+
+      if (active) {
+        final down = readPtrDown();
+        final px = readPtrNum('x');
+        final py = readPtrNum('y');
+        if (down) {
+          if (wasDown) {
+            angle += (px - lastX) * sensitivity;
+            if (usePowerDrag) {
+              power = (power - (py - lastY) * powerSens).clamp(minPow, maxPow);
+            }
+          } else {
+            startY = py;
+          }
+          wasDown = true;
+          lastX = px;
+          lastY = py;
+        } else if (wasDown) {
+          wasDown = false;
+          if (pullToShoot > 0.0 && (startY - lastY) > pullToShoot) {
+            fired = true;
+          }
+        }
+      } else {
+        wasDown = false;
+      }
+
+      data['angle'] = angle;
+      data['power'] = power;
+      data['wasDown'] = wasDown;
+      data['startY'] = startY;
+      data['lastX'] = lastX;
+      data['lastY'] = lastY;
+
+      late final QudsNamespace aimNs;
+      void syncFields() {
+        final a = (data['angle'] as num).toDouble();
+        final p = (data['power'] as num).toDouble();
+        aimNs.members['angle'] = a;
+        aimNs.members['power'] = p;
+        aimNs.members['dirX'] = math.sin(a);
+        aimNs.members['dirZ'] = math.cos(a);
+      }
+
+      aimNs = QudsNamespace(
+        'AimControl($id)',
+        <String, Object?>{
+          'angle': angle,
+          'power': power,
+          'dirX': math.sin(angle),
+          'dirZ': math.cos(angle),
+          'fired': fired,
+          'pulling': wasDown,
+          'vector': QudsNativeFunction('aim.vector', (p, n, c) {
+            final spd = _num3d(
+              n['speed'] ?? (p.isNotEmpty ? p[0] : 12.0),
+              c.span,
+            );
+            final a = (data['angle'] as num).toDouble();
+            return <double>[math.sin(a) * spd, 0.0, math.cos(a) * spd];
+          }),
+          'cyclePower': QudsNativeFunction('aim.cyclePower', (p, n, c) {
+            final steps = (p.isNotEmpty && p[0] is List)
+                ? [for (final v in (p[0] as List)) _num3d(v, c.span)]
+                : const <double>[40.0, 72.0, 100.0];
+            final cur = (data['power'] as num).toDouble();
+            var next = steps.first;
+            for (final s in steps) {
+              if (s > cur + 4.0) {
+                next = s;
+                break;
+              }
+            }
+            data['power'] = next.clamp(minPow, maxPow);
+            syncFields();
+            return data['power'];
+          }),
+          'setAngle': QudsNativeFunction('aim.setAngle', (p, n, c) {
+            data['angle'] = _num3d(p[0], c.span);
+            syncFields();
+            return aimNs;
+          }),
+          'setPower': QudsNativeFunction('aim.setPower', (p, n, c) {
+            data['power'] = _num3d(p[0], c.span).clamp(minPow, maxPow);
+            syncFields();
+            return aimNs;
+          }),
+          'reset': QudsNativeFunction('aim.reset', (p, n, c) {
+            data['angle'] = 0.0;
+            data['power'] = defPow;
+            data['wasDown'] = false;
+            syncFields();
+            return aimNs;
+          }),
+        },
+        onSetMember: (m, v, span) {
+          if (m == 'angle') {
+            data['angle'] = _num3d(v, span);
+            syncFields();
+          } else if (m == 'power') {
+            data['power'] = _num3d(v, span).clamp(minPow, maxPow);
+            syncFields();
+          }
+        },
+      );
+      return aimNs;
+    },
+    signature:
+        'aimControl(id: String?, ptr: PointerState?, active: bool = true, sensitivity: double = 2.55, defaultPower: double = 72.0, pullToShoot: double = 0.28) -> AimControl',
+    documentation:
+        'Persistent drag-to-aim and pull-to-shoot controller returning {angle, power, dirX, dirZ, fired, pulling, vector(speed), cyclePower(), reset()}.',
+  );
+
+  // Reusable smoothed touch movement controller (Racer, Bowling, Star Trench, Parkour)
+  builder.function(
+    'moveControl',
+    (pos, named, ctx) {
+      String id = 'default';
+      Object? rawPtr;
+      if (pos.isNotEmpty && pos[0] is String) {
+        id = pos[0] as String;
+        if (pos.length > 1) rawPtr = pos[1];
+      } else if (pos.isNotEmpty) {
+        rawPtr = pos[0];
+      }
+      rawPtr ??= named['ptr'] ?? named['pointer'];
+      final active = (named['active'] as bool?) ?? true;
+      final scaleX = _num3d(named['scaleX'] ?? named['speed'] ?? 5.0, ctx.span);
+      final scaleY = _num3d(named['scaleY'] ?? named['speed'] ?? 5.0, ctx.span);
+      final minX = _num3d(
+        named['minX'] ??
+            -(named['clampX'] is num
+                ? (named['clampX'] as num).toDouble()
+                : scaleX),
+        ctx.span,
+      );
+      final maxX = _num3d(
+        named['maxX'] ??
+            (named['clampX'] is num
+                ? (named['clampX'] as num).toDouble()
+                : scaleX),
+        ctx.span,
+      );
+      final minY = _num3d(
+        named['minY'] ??
+            -(named['clampY'] is num
+                ? (named['clampY'] as num).toDouble()
+                : scaleY),
+        ctx.span,
+      );
+      final maxY = _num3d(
+        named['maxY'] ??
+            (named['clampY'] is num
+                ? (named['clampY'] as num).toDouble()
+                : scaleY),
+        ctx.span,
+      );
+      final offsetY = _num3d(named['offsetY'] ?? 0.0, ctx.span);
+      final smooth = _num3d(named['smooth'] ?? 10.0, ctx.span);
+      final dt = _num3d(
+        named['dt'] ?? activeAnimation?.dt ?? 0.0167,
+        ctx.span,
+      );
+      final initX = _num3d(named['initX'] ?? 0.0, ctx.span);
+      final initY = _num3d(named['initY'] ?? offsetY, ctx.span);
+
+      double readPtrNum(String k) {
+        if (rawPtr is QudsNamespace && rawPtr.members[k] is num) {
+          return (rawPtr.members[k] as num).toDouble();
+        }
+        if (rawPtr is Map && rawPtr[k] is num) {
+          return (rawPtr[k] as num).toDouble();
+        }
+        final raw = ctx.interactiveInputs['__quds_pointer'];
+        if (raw is Map && raw[k] is num) return (raw[k] as num).toDouble();
+        return 0.0;
+      }
+
+      bool readPtrBool(String k) {
+        if (rawPtr is QudsNamespace && rawPtr.members[k] is bool) {
+          return rawPtr.members[k] as bool;
+        }
+        if (rawPtr is Map && rawPtr[k] is bool) return rawPtr[k] as bool;
+        final raw = ctx.interactiveInputs['__quds_pointer'];
+        if (raw is Map && raw[k] is bool) return raw[k] as bool;
+        return false;
+      }
+
+      final key = '__quds_move_$id';
+      final data = (simState[key] as Map<String, Object?>?) ??
+          <String, Object?>{'x': initX, 'y': initY};
+      simState[key] = data;
+
+      var x = (data['x'] as num).toDouble();
+      var y = (data['y'] as num).toDouble();
+      final px = readPtrNum('x');
+      final py = readPtrNum('y');
+      final ptrActive = readPtrBool('down') || readPtrBool('active');
+
+      if (active) {
+        final tx = (px * scaleX).clamp(minX, maxX);
+        final ty = (offsetY + py * scaleY).clamp(minY, maxY);
+        final alpha = (dt * smooth).clamp(0.0, 1.0);
+        x = x + (tx - x) * alpha;
+        y = y + (ty - y) * alpha;
+        data['x'] = x;
+        data['y'] = y;
+      }
+
+      late final QudsNamespace mvNs;
+      mvNs = QudsNamespace('MoveControl($id)', <String, Object?>{
+        'x': x,
+        'y': y,
+        'z': y,
+        'rawX': px,
+        'rawY': py,
+        'active': ptrActive,
+        'reset': QudsNativeFunction('move.reset', (p, n, c) {
+          data['x'] = initX;
+          data['y'] = initY;
+          mvNs.members['x'] = initX;
+          mvNs.members['y'] = initY;
+          mvNs.members['z'] = initY;
+          return mvNs;
+        }),
+      });
+      return mvNs;
+    },
+    signature:
+        'moveControl(id: String?, ptr: PointerState?, scaleX: double = 5.0, scaleY: double = 5.0, clampX: double?, clampY: double?, smooth: double = 10.0) -> MoveControl',
+    documentation:
+        'Persistent smoothed touch steering controller returning {x, y, z, rawX, rawY, active, reset()}.',
+  );
+
+  // =========================================================================
+  // Native Runtime Game Decorators: @e3d.on, @e3d.once, @e3d.loop, @e3d.state
+  // =========================================================================
+
+  // @e3d.on("btnId", caption: "Label") — registers button & invokes fn when tapped!
+  builder.decorator(
+    'on',
+    (pos, named, ctx) {
+      final id =
+          pos.isNotEmpty ? '${pos[0]}' : (named['id'] as String?) ?? 'action';
+      final label = (named['caption'] as String?) ??
+          (named['label'] as String?) ??
+          (pos.length > 1 ? '${pos[1]}' : id);
+      return QudsNativeFunction(
+        'e3d.on($id)',
+        (innerPos, _, innerCtx) async {
+          if (innerPos.isEmpty || innerPos[0] is! QudsCallable) {
+            throw QudsRuntimeException(
+              '@e3d.on("$id") must decorate a function.',
+              innerCtx.span,
+            );
+          }
+          final fn = innerPos[0] as QudsCallable;
+          final raw = innerCtx.interactiveInputs[id];
+          final clicks = raw is num ? raw.toInt() : 0;
+          interactiveRegistry[id] = QudsInteractiveInput(
+            id: id,
+            kind: 'button',
+            label: label,
+            value: clicks,
+          );
+          final prevKey = '__quds_btn_prev_$id';
+          final prev = (simState[prevKey] as num?)?.toInt() ?? 0;
+          if (clicks > prev) {
+            simState[prevKey] = clicks;
+            await innerCtx.invokeCallable(
+                fn, const [], const {}, innerCtx.span);
+          } else if (clicks < prev) {
+            simState[prevKey] = clicks;
+          }
+          return fn;
+        },
+        isDecorator: true,
+      );
+    },
+    signature: '@e3d.on(id: String, caption: String?)',
+    documentation:
+        'Registers an interactive game button and automatically runs the decorated function on tap frames.',
+    isSync: true,
+  );
+
+  // @e3d.once or @e3d.once("key") — runs the decorated setup function ONCE across frames
+  builder.decorator(
+    'once',
+    (pos, named, ctx) {
+      Future<Object?> applyOnce(
+          QudsCallable fn, String? explicitKey, QudsCallContext c) async {
+        final key = '__quds_once_${explicitKey ?? fn.name}';
+        if (simState[key] != true) {
+          simState[key] = true;
+          await c.invokeCallable(fn, const [], const {}, c.span);
+        }
+        return fn;
+      }
+
+      if (pos.length == 1 && pos[0] is QudsCallable && named.isEmpty) {
+        return applyOnce(pos[0] as QudsCallable, null, ctx);
+      }
+      final keyName =
+          (named['key'] as String?) ?? (pos.isNotEmpty ? '${pos[0]}' : null);
+      return QudsNativeFunction(
+        'e3d.once',
+        (innerPos, _, innerCtx) async {
+          if (innerPos.isEmpty || innerPos[0] is! QudsCallable) {
+            throw QudsRuntimeException(
+              '@e3d.once must decorate a function.',
+              innerCtx.span,
+            );
+          }
+          return applyOnce(innerPos[0] as QudsCallable, keyName, innerCtx);
+        },
+        isDecorator: true,
+      );
+    },
+    signature: '@e3d.once([key: String])',
+    documentation:
+        'Automatically executes the decorated setup function once on the first frame.',
+  );
+
+  // @e3d.loop(fps: 60) — enables animation clock and automatically calls fn(dt) or fn() each frame
+  builder.decorator(
+    'loop',
+    (pos, named, ctx) {
+      Future<Object?> applyLoop(
+          QudsCallable fn, int fps, QudsCallContext c) async {
+        final t =
+            (c.interactiveInputs['__quds_anim_t'] as num?)?.toDouble() ?? 0.0;
+        final dt =
+            (c.interactiveInputs['__quds_anim_dt'] as num?)?.toDouble() ??
+                (1.0 / fps);
+        final frame =
+            (c.interactiveInputs['__quds_anim_frame'] as num?)?.toInt() ?? 0;
+        final playing =
+            (c.interactiveInputs['__quds_anim_playing'] as bool?) ?? true;
+        activeAnimation = QudsAnimationSpec(
+          fps: fps,
+          playing: playing,
+          time: t,
+          dt: dt,
+          frame: frame,
+        );
+        final argCount = fn is QudsUserFunction ? fn.parameters.length : 1;
+        if (argCount == 0) {
+          await c.invokeCallable(fn, const [], const {}, c.span);
+        } else if (argCount == 1) {
+          final pName =
+              fn is QudsUserFunction ? fn.parameters.first.name : 'dt';
+          if (pName == 'clk' || pName == 'clock') {
+            final clkNs = QudsNamespace('AnimationClock', {
+              't': t,
+              'time': t,
+              'dt': dt,
+              'frame': frame,
+              'fps': fps,
+              'playing': playing,
+            });
+            await c.invokeCallable(fn, [clkNs], const {}, c.span);
+          } else {
+            await c.invokeCallable(fn, [dt], const {}, c.span);
+          }
+        } else {
+          await c.invokeCallable(fn, [dt, t], const {}, c.span);
+        }
+        return fn;
+      }
+
+      if (pos.length == 1 && pos[0] is QudsCallable && named.isEmpty) {
+        return applyLoop(pos[0] as QudsCallable, 60, ctx);
+      }
+      final fps = ((named['fps'] ?? (pos.isNotEmpty ? pos[0] : 60)) as num)
+          .toInt()
+          .clamp(1, 120);
+      return QudsNativeFunction(
+        'e3d.loop($fps)',
+        (innerPos, _, innerCtx) async {
+          if (innerPos.isEmpty || innerPos[0] is! QudsCallable) {
+            throw QudsRuntimeException(
+              '@e3d.loop must decorate a function.',
+              innerCtx.span,
+            );
+          }
+          return applyLoop(innerPos[0] as QudsCallable, fps, innerCtx);
+        },
+        isDecorator: true,
+      );
+    },
+    signature: '@e3d.loop(fps: int = 60)',
+    documentation:
+        'Enables the real-time animation clock and runs the decorated update function every frame.',
+  );
+
+  // @e3d.state or @e3d.state("prefix") — binds a state-blueprint function directly to a persistent StateStore!
+  builder.decorator(
+    'state',
+    (pos, named, ctx) {
+      Future<Object?> applyState(
+          QudsCallable fn, String? explicitPrefix, QudsCallContext c) async {
+        final prefix = '${explicitPrefix ?? fn.name}::';
+        final raw = await c.invokeCallable(fn, const [], const {}, c.span);
+        final defaults = <String, Object?>{};
+        if (raw is Map) {
+          for (final e in raw.entries) {
+            defaults['${e.key}'] = e.value;
+          }
+        }
+        return createStore(prefix, defaults);
+      }
+
+      // Legacy functional call: e3d.state("key", initialValue)
+      if (pos.isNotEmpty &&
+          pos[0] is String &&
+          (pos.length >= 2 || named.containsKey('initial'))) {
+        final key = '${pos[0]}';
+        final initial = pos.length > 1 ? pos[1] : named['initial'];
+        if (!simState.containsKey(key)) {
+          simState[key] = initial;
+        }
+        return simState[key];
+      }
+      if (pos.length == 1 && pos[0] is QudsCallable && named.isEmpty) {
+        return applyState(pos[0] as QudsCallable, null, ctx);
+      }
+      final pfx =
+          (named['name'] as String?) ?? (pos.isNotEmpty ? '${pos[0]}' : null);
+      return QudsNativeFunction(
+        'e3d.state',
+        (innerPos, _, innerCtx) async {
+          if (innerPos.isEmpty || innerPos[0] is! QudsCallable) {
+            throw QudsRuntimeException(
+              '@e3d.state must decorate a blueprint function returning a map of default fields.',
+              innerCtx.span,
+            );
+          }
+          return applyState(innerPos[0] as QudsCallable, pfx, innerCtx);
+        },
+        isDecorator: true,
+      );
+    },
+    signature:
+        'state(key: String, initial: Object?) | @e3d.state([name: String])',
+    documentation:
+        'Reads persistent state or decorates a state-blueprint function into a live StateStore.',
   );
 
   // Interactive action button (shared registry with Quds Studio controls)
@@ -370,25 +889,212 @@ QudsHostModule buildQudsEngine3DModule({
     (pos, named, ctx) {
       final title =
           (named['title'] as String?) ?? (pos.isNotEmpty ? '${pos[0]}' : null);
-      final rawSky = named['sky'] ?? named['skyColors'];
-      final skyColors = rawSky is List && rawSky.length >= 2
-          ? [for (final c in rawSky) '$c']
-          : const ['#030712', '#0B1730', '#172E56'];
-      final fogColor = (named['fog'] as String?) ??
-          (named['fogColor'] as String?) ??
-          skyColors.last;
-      final fogNear = _num3d(named['fogNear'] ?? 24.0, ctx.span);
-      final fogFar = _num3d(named['fogFar'] ?? 95.0, ctx.span);
-      final ambient = _num3d(named['ambient'] ?? 0.36, ctx.span);
-      final sun = vec3(
-        named['sun'] ?? named['sunDir'],
-        ctx.span,
-        dx: 0.45,
-        dy: 0.85,
-        dz: -0.35,
-      );
-      final sunColor = (named['sunColor'] as String?) ?? '#FFFBEB';
+      var skyColors = const ['#030712', '#0B1730', '#172E56'];
+      var fogColor = '#172E56';
+      var fogNear = 24.0;
+      var fogFar = 95.0;
+      var ambient = 0.36;
+      var sun = (0.45, 0.85, -0.35);
+      var sunColor = '#FFFBEB';
       final interactiveTouch = (named['touch'] as bool?) ?? true;
+      final lights = <QudsLight3D>[];
+
+      void applyPreset(String presetName) {
+        switch (presetName.toLowerCase().trim()) {
+          case 'hall':
+          case 'billiards':
+            skyColors = const ['#060913', '#0F172A', '#1E293B'];
+            fogColor = '#0F172A';
+            fogNear = 26.0;
+            fogFar = 90.0;
+            ambient = 0.56;
+            sun = (0.22, 0.92, -0.32);
+            sunColor = '#FFFBEB';
+            lights.add(const QudsLight3D(
+                x: 0.0,
+                y: 9.5,
+                z: -3.5,
+                color: '#FEF3C7',
+                intensity: 1.55,
+                radius: 26.0));
+            lights.add(const QudsLight3D(
+                x: 0.0,
+                y: 9.5,
+                z: 3.5,
+                color: '#E0F2FE',
+                intensity: 1.45,
+                radius: 26.0));
+            break;
+          case 'alley':
+          case 'bowling':
+            skyColors = const ['#050712', '#0F172A', '#1E1B4B'];
+            fogColor = '#0F172A';
+            fogNear = 28.0;
+            fogFar = 95.0;
+            ambient = 0.52;
+            sun = (0.25, 0.88, -0.35);
+            sunColor = '#FEF9C3';
+            lights.add(const QudsLight3D(
+                x: 0.0,
+                y: 8.0,
+                z: 8.0,
+                color: '#FEF08A',
+                intensity: 1.5,
+                radius: 24.0));
+            lights.add(const QudsLight3D(
+                x: 0.0,
+                y: 6.0,
+                z: 20.0,
+                color: '#38BDF8',
+                intensity: 1.6,
+                radius: 18.0));
+            break;
+          case 'pinball':
+          case 'arcade':
+            skyColors = const ['#040610', '#0F172A', '#1E1B4B'];
+            fogColor = '#090D1F';
+            fogNear = 28.0;
+            fogFar = 95.0;
+            ambient = 0.54;
+            sun = (0.3, 0.88, -0.3);
+            sunColor = '#F8FAFC';
+            lights.add(const QudsLight3D(
+                x: 0.0,
+                y: 10.0,
+                z: 4.0,
+                color: '#EC4899',
+                intensity: 1.6,
+                radius: 26.0));
+            lights.add(const QudsLight3D(
+                x: 0.0,
+                y: 9.0,
+                z: -5.0,
+                color: '#38BDF8',
+                intensity: 1.5,
+                radius: 22.0));
+            break;
+          case 'canyon':
+            skyColors = const ['#0C4A6E', '#0369A1', '#F59E0B'];
+            fogColor = '#92400E';
+            fogNear = 30.0;
+            fogFar = 105.0;
+            ambient = 0.62;
+            sun = (0.45, 0.85, -0.35);
+            sunColor = '#FEF3C7';
+            lights.add(const QudsLight3D(
+                x: 6.0,
+                y: 14.0,
+                z: -4.0,
+                color: '#FEF3C7',
+                intensity: 1.6,
+                radius: 34.0));
+            break;
+          case 'arena':
+            skyColors = const ['#040610', '#0F172A', '#1E1B4B'];
+            fogColor = '#0B1120';
+            fogNear = 28.0;
+            fogFar = 95.0;
+            ambient = 0.54;
+            sun = (0.35, 0.88, -0.35);
+            sunColor = '#E0F2FE';
+            lights.add(const QudsLight3D(
+                x: 0.0,
+                y: 10.0,
+                z: 0.0,
+                color: '#38BDF8',
+                intensity: 1.7,
+                radius: 26.0));
+            break;
+          case 'night_neon':
+          case 'cyber':
+            skyColors = const ['#030712', '#170B3B', '#4C1D95', '#DB2777'];
+            fogColor = '#2E1065';
+            fogNear = 28.0;
+            fogFar = 98.0;
+            ambient = 0.42;
+            sun = (0.25, 0.7, 0.65);
+            sunColor = '#FDE047';
+            break;
+          case 'space':
+            skyColors = const ['#020617', '#07132B', '#0F294A'];
+            fogColor = '#07132B';
+            fogNear = 26.0;
+            fogFar = 96.0;
+            ambient = 0.36;
+            sun = (-0.4, 0.8, -0.3);
+            sunColor = '#E0F2FE';
+            break;
+          case 'marble':
+          case 'twilight':
+            skyColors = const ['#020617', '#1E1B4B', '#3B0764'];
+            fogColor = '#1E1B4B';
+            fogNear = 22.0;
+            fogFar = 75.0;
+            ambient = 0.42;
+            sun = (0.45, 0.85, -0.3);
+            sunColor = '#FFFBEB';
+            break;
+          case 'sunset':
+            skyColors = const ['#0F172A', '#1E293B', '#7C2D12', '#F59E0B'];
+            fogColor = '#431407';
+            fogNear = 26.0;
+            fogFar = 90.0;
+            ambient = 0.42;
+            sun = (0.5, 0.75, -0.4);
+            sunColor = '#FEF08A';
+            lights.add(const QudsLight3D(
+                x: 0.0,
+                y: 8.0,
+                z: 12.0,
+                color: '#F59E0B',
+                intensity: 1.5,
+                radius: 22.0));
+            break;
+          case 'sky':
+          case 'daylight':
+            skyColors = const ['#0C4A6E', '#0284C7', '#38BDF8', '#BAE6FD'];
+            fogColor = '#7DD3FC';
+            fogNear = 28.0;
+            fogFar = 92.0;
+            ambient = 0.48;
+            sun = (0.45, 0.9, -0.35);
+            sunColor = '#FFFBEB';
+            break;
+        }
+      }
+
+      if (named['preset'] is String) {
+        applyPreset(named['preset'] as String);
+      }
+
+      final rawSky = named['sky'] ?? named['skyColors'];
+      if (rawSky is List && rawSky.length >= 2) {
+        skyColors = [for (final c in rawSky) '$c'];
+        if (named['fog'] == null && named['fogColor'] == null) {
+          fogColor = skyColors.last;
+        }
+      }
+      if (named['fog'] is String) fogColor = named['fog'] as String;
+      if (named['fogColor'] is String) fogColor = named['fogColor'] as String;
+      if (named['fogNear'] != null) {
+        fogNear = _num3d(named['fogNear'], ctx.span);
+      }
+      if (named['fogFar'] != null) {
+        fogFar = _num3d(named['fogFar'], ctx.span);
+      }
+      if (named['ambient'] != null) {
+        ambient = _num3d(named['ambient'], ctx.span);
+      }
+      if (named['sun'] != null || named['sunDir'] != null) {
+        sun = vec3(
+          named['sun'] ?? named['sunDir'],
+          ctx.span,
+          dx: sun.$1,
+          dy: sun.$2,
+          dz: sun.$3,
+        );
+      }
+      if (named['sunColor'] is String) sunColor = named['sunColor'] as String;
 
       // Allow optional fps on scene() itself if caller didn't call animate()
       if (named['fps'] is num && activeAnimation == null) {
@@ -414,7 +1120,6 @@ QudsHostModule buildQudsEngine3DModule({
       var camera = const QudsCamera3D();
       var cameraShake = 0.0;
       final meshes = <QudsMesh3D>[];
-      final lights = <QudsLight3D>[];
       final particles = <QudsParticle3D>[];
       final billboards = <QudsBillboard3D>[];
       final hudLabels = <QudsHudLabel3D>[];
@@ -722,6 +1427,119 @@ QudsHostModule buildQudsEngine3DModule({
           ));
           return sceneObj;
         }),
+        'preset': QudsNativeFunction('scene3d.preset', (p, n, c) {
+          final name =
+              (n['name'] as String?) ?? (p.isNotEmpty ? '${p[0]}' : 'daylight');
+          applyPreset(name);
+          return sceneObj;
+        }),
+        'overlay': QudsNativeFunction('scene3d.overlay', (p, n, c) {
+          final hdr = (n['title'] as String?) ??
+              (p.isNotEmpty && p[0] is String ? p[0] as String : null);
+          if (hdr != null && hdr.isNotEmpty) {
+            hudLabels.add(QudsHudLabel3D(
+              text: hdr,
+              x: _num3d(n['titleX'] ?? 0.5, c.span),
+              y: _num3d(n['titleY'] ?? 0.045, c.span),
+              color: (n['titleColor'] as String?) ?? '#F8FAFC',
+              fontSize: _num3d(n['titleSize'] ?? 13.5, c.span),
+              bold: true,
+              align: (n['titleAlign'] as String?) ?? 'center',
+              bg: (n['titleBg'] as String?) ?? '#0F172ACC',
+            ));
+          }
+          final sub = (n['subtitle'] as String?) ?? (n['msg'] as String?);
+          if (sub != null && sub.isNotEmpty) {
+            hudLabels.add(QudsHudLabel3D(
+              text: sub,
+              x: 0.5,
+              y: 0.11,
+              color: (n['subtitleColor'] as String?) ?? '#A7F3D0',
+              fontSize: 11.4,
+              bold: true,
+              align: 'center',
+              bg: (n['subtitleBg'] as String?) ?? '#020617AA',
+            ));
+          }
+          void addBarFromSpec(Object? spec, int idx, double startY) {
+            if (spec is List && spec.length >= 2) {
+              final lbl = '${spec[0]}';
+              final val = _num3d(spec[1], c.span);
+              final maxV = spec.length >= 3 ? _num3d(spec[2], c.span) : 100.0;
+              final col = spec.length >= 4 ? '${spec[3]}' : '#10B981';
+              hudBars.add(QudsHudBar3D(
+                label: lbl,
+                value: val,
+                maxValue: maxV <= 0 ? 100.0 : maxV,
+                x: 0.04,
+                y: startY + idx * 0.055,
+                width: 0.34,
+                color: col,
+              ));
+            }
+          }
+
+          final barStartY = sub != null && sub.isNotEmpty
+              ? 0.18
+              : (hdr != null && hdr.isNotEmpty ? 0.11 : 0.04);
+          var barIdx = 0;
+          if (n['bar'] != null) {
+            addBarFromSpec(n['bar'], barIdx++, barStartY);
+          }
+          if (n['bars'] is List) {
+            for (final bSpec in (n['bars'] as List)) {
+              addBarFromSpec(bSpec, barIdx++, barStartY);
+            }
+          }
+          final rawStats = n['stats'] ?? n['readouts'];
+          if (rawStats is List) {
+            for (final item in rawStats) {
+              if (item is List && item.length >= 2) {
+                readings.add(QudsTelemetryReading(
+                  label: '${item[0]}',
+                  value: '${item[1]}',
+                  color: item.length >= 3 ? '${item[2]}' : null,
+                  unit: item.length >= 4 ? '${item[3]}' : null,
+                ));
+              }
+            }
+          } else if (rawStats is Map) {
+            for (final e in rawStats.entries) {
+              readings.add(QudsTelemetryReading(
+                label: '${e.key}',
+                value: '${e.value}',
+                color: '#38BDF8',
+              ));
+            }
+          }
+          final hint = n['hint'] as String?;
+          if (hint != null && hint.isNotEmpty) {
+            hudLabels.add(QudsHudLabel3D(
+              text: hint,
+              x: 0.5,
+              y: 0.94,
+              color: (n['hintColor'] as String?) ?? '#CBD5E1',
+              fontSize: 11.5,
+              bold: true,
+              align: 'center',
+              bg: n['hintBg'] as String?,
+            ));
+          }
+          final banner = n['banner'] as String?;
+          if (banner != null && banner.isNotEmpty) {
+            hudLabels.add(QudsHudLabel3D(
+              text: banner,
+              x: 0.5,
+              y: 0.48,
+              color: (n['bannerColor'] as String?) ?? '#FEF08A',
+              fontSize: 16.5,
+              bold: true,
+              align: 'center',
+              bg: (n['bannerBg'] as String?) ?? '#065F46',
+            ));
+          }
+          return sceneObj;
+        }),
         'readout': QudsNativeFunction('scene3d.readout', (p, n, c) {
           final label =
               '${n['caption'] ?? n['label'] ?? (p.isNotEmpty ? p[0] : '')}';
@@ -778,31 +1596,37 @@ QudsHostModule buildQudsEngine3DModule({
             final color = b.color ??
                 (tagStyle?['color'] as String?) ??
                 (b.isStatic ? '#334155' : '#38BDF8');
-            final accent = tagStyle?['accent'] as String?;
+            final accent = (tagStyle?['accent'] as String?) ?? b.accent;
             final emissive = tagStyle?['emissive'] is num
                 ? (tagStyle!['emissive'] as num).toDouble()
-                : (emissiveTags.contains(b.tag) || emissiveTags.contains(b.id)
-                    ? 0.45
-                    : defaultEmissive);
+                : (b.emissive ??
+                    (emissiveTags.contains(b.tag) || emissiveTags.contains(b.id)
+                        ? 0.45
+                        : defaultEmissive));
             final glow = (tagStyle?['glow'] as bool?) ??
+                b.glow ??
                 (glowTags.contains(b.tag) || glowTags.contains(b.id));
             final castShadow = (tagStyle?['castShadow'] as bool?) ??
                 (!b.isStatic &&
                     !noShadowTags.contains(b.tag) &&
                     !noShadowTags.contains(b.id));
+            final bodyMat = b.material != 'auto' ? b.material : null;
             final material = (tagStyle?['material'] as String?) ??
+                bodyMat ??
                 (n['material'] as String?) ??
                 (kind == 'sphere' ? 'glossy' : 'auto');
             final roughness = tagStyle?['roughness'] is num
                 ? (tagStyle!['roughness'] as num).toDouble().clamp(0.04, 1.0)
-                : (n['roughness'] is num
-                    ? (n['roughness'] as num).toDouble().clamp(0.04, 1.0)
-                    : (kind == 'sphere' ? 0.14 : 0.45));
+                : (b.roughness ??
+                    (n['roughness'] is num
+                        ? (n['roughness'] as num).toDouble().clamp(0.04, 1.0)
+                        : (kind == 'sphere' ? 0.14 : 0.45)));
             final metallic = tagStyle?['metallic'] is num
                 ? (tagStyle!['metallic'] as num).toDouble().clamp(0.0, 1.0)
-                : (n['metallic'] is num
-                    ? (n['metallic'] as num).toDouble().clamp(0.0, 1.0)
-                    : 0.0);
+                : (b.metallic ??
+                    (n['metallic'] is num
+                        ? (n['metallic'] as num).toDouble().clamp(0.0, 1.0)
+                        : 0.0));
 
             meshes.add(QudsMesh3D(
               id: b.id,
@@ -823,6 +1647,33 @@ QudsHostModule buildQudsEngine3DModule({
               metallic: metallic,
             ));
           }
+          return sceneObj;
+        }),
+        'attach': QudsNativeFunction('scene3d.attach', (p, n, c) async {
+          if (p.isEmpty) {
+            throw QudsRuntimeException(
+              'scene.attach(world, ...) expects a quds:physics world object.',
+              c.span,
+            );
+          }
+          final first = p[0];
+          if (n['step'] == true || n['dt'] != null) {
+            final dt = _num3d(
+              n['dt'] ?? activeAnimation?.dt ?? 0.0167,
+              c.span,
+            );
+            if (first is QudsNamespace &&
+                first.members['step'] is QudsCallable) {
+              await c.invokeCallable(
+                first.members['step'] as QudsCallable,
+                [dt],
+                const {},
+                c.span,
+              );
+            }
+          }
+          final syncFn = sceneObj.members['syncPhysics'] as QudsCallable;
+          await c.invokeCallable(syncFn, p, n, c.span);
           return sceneObj;
         }),
         'shake': QudsNativeFunction('scene3d.shake', (p, n, c) {

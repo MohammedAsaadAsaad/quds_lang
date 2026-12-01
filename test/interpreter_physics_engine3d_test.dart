@@ -300,5 +300,93 @@ sc.render()
       expect(meshes['cue']!.roughness, closeTo(0.10, 1e-6));
       await s.dispose();
     });
+
+    test(
+        'all 6 code-shortening features (body materials/attach, presets, initOnce, aim/move/onHit/inZones, overlay, and @e3d decorators) work across frames on Bytecode VM',
+        () async {
+      final s = QudsSession();
+      const src = '''
+use quds:engine3d as e3d
+use quds:physics as phys
+
+ptr = e3d.pointer()
+st = e3d.store(score: 0, hits: 0, setups: 0, zoneHits: 0, loopCount: 0)
+world = phys.world("short_test", gravity: [0.0, 0.0, 0.0], bounds: [-5.0, 5.0, 0.0, 2.0, -5.0, 5.0])
+
+@e3d.once
+setupWorld():
+  st.setups += 1
+  world.reset()
+  world.sphere("ball", [0.0, 0.4, 0.0], r: 0.4, color: "#F8FAFC", material: "glossy", roughness: 0.08, tag: "ball")
+  world.sphere("bumper", [1.0, 0.4, 0.0], r: 0.5, fixed: true, color: "#EC4899", material: "metal", metallic: 0.9, tag: "bumper")
+
+aim = e3d.aimControl("a1", ptr, defaultPower: 70.0)
+mv = e3d.moveControl("m1", ptr, scaleX: 4.0, clampX: 3.0)
+
+@e3d.on("fire", caption: "🔥 Fire")
+onFire():
+  world.setVel("ball", [12.0, 0.0, 0.0])
+  st.score += 10
+
+onBumper(ev: Object):
+  st.hits += 1
+
+@e3d.loop(fps: 60)
+tick(dt: double):
+  st.loopCount += 1
+  world.onHit("ball", "bumper", onBumper)
+  world.step(dt)
+  world.keepY(0.4)
+  hits = world.inZones([[0.0, 0.0]], r: 0.6)
+  if hits.length > 0:
+    st.zoneHits += 1
+
+sc = e3d.scene("Short Test", preset: "hall")
+sc.attach(world)
+sc.overlay(
+  title: "Score: {st.score}",
+  subtitle: "Hits: {st.hits}",
+  bar: ["Power", aim.power, 100.0, "#F59E0B"],
+  stats: [["Score", st.score, "#10B981"], ["Setups", st.setups, "#38BDF8"]],
+  hint: "Drag to aim"
+)
+sc.render()
+print("{st.setups}|{st.score}|{st.hits}|{st.zoneHits}|{st.loopCount}")
+''';
+      final f0 = await s.run(src, preferBytecode: true);
+      expect(f0.succeeded, isTrue, reason: 'f0: ${f0.error}');
+      expect(f0.usedBytecodeVm, isTrue);
+      expect(f0.printedLines, ['1|0|0|1|1']);
+
+      final sc0 = f0.lastGame3DScene!;
+      // Preset "hall" automatically populates dual overhead lamps & dark hall sky
+      expect(sc0.lights.length, equals(2));
+      expect(sc0.skyColors, equals(['#060913', '#0F172A', '#1E293B']));
+      // Overlay auto-populated title, subtitle, hint, bar, and 2 readouts
+      expect(sc0.hudLabels.length, equals(3));
+      expect(sc0.hudBars.length, equals(1));
+      expect(sc0.readings.length, equals(2));
+      // Body-level materials preserved through scene.attach(world)
+      final meshes = {for (final m in sc0.meshes) m.id: m};
+      expect(meshes['ball']!.material, equals('glossy'));
+      expect(meshes['ball']!.roughness, closeTo(0.08, 1e-6));
+      expect(meshes['bumper']!.material, equals('metal'));
+      expect(meshes['bumper']!.metallic, closeTo(0.9, 1e-6));
+
+      // Tap "fire" -> @e3d.on("fire") launches ball into bumper; @e3d.once does NOT re-run!
+      s.patchInteractiveInputs({'fire': 1});
+      QudsRunResult last = f0;
+      for (var i = 0; i < 6; i++) {
+        last = await s.stepFrame(1 / 60, source: src);
+        expect(last.succeeded, isTrue, reason: 'frame $i: ${last.error}');
+      }
+      final parts = last.printedLines.last.split('|').map(int.parse).toList();
+      expect(parts[0], equals(1)); // @e3d.once ran exactly once
+      expect(parts[1], equals(10)); // @e3d.on("fire") ran exactly once
+      expect(
+          parts[2], greaterThanOrEqualTo(1)); // world.onHit fired on collision!
+      expect(parts[4], equals(7)); // @e3d.loop ran every frame
+      await s.dispose();
+    });
   });
 }

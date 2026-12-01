@@ -37,6 +37,12 @@ class QudsPhysicsBody {
     this.isStatic = false,
     this.tag = '',
     this.color,
+    this.accent,
+    this.material = 'auto',
+    this.roughness,
+    this.metallic,
+    this.emissive,
+    this.glow,
   });
 
   final String id;
@@ -60,6 +66,12 @@ class QudsPhysicsBody {
   bool isStatic;
   String tag;
   String? color;
+  String? accent;
+  String material;
+  double? roughness;
+  double? metallic;
+  double? emissive;
+  bool? glow;
   bool grounded = false;
   bool alive = true;
 
@@ -87,7 +99,13 @@ class QudsPhysicsBody {
         'speed': speed,
         'grounded': grounded,
         'alive': alive,
+        'material': material,
         if (color != null) 'color': color,
+        if (accent != null) 'accent': accent,
+        if (roughness != null) 'roughness': roughness,
+        if (metallic != null) 'metallic': metallic,
+        if (emissive != null) 'emissive': emissive,
+        if (glow != null) 'glow': glow,
       });
 }
 
@@ -152,6 +170,8 @@ class QudsPhysicsWorld {
   final Map<String, QudsPhysicsBody> bodies = <String, QudsPhysicsBody>{};
   final Map<String, QudsPhysicsPlane> planes = <String, QudsPhysicsPlane>{};
   final List<QudsPhysicsSpring> springs = <QudsPhysicsSpring>[];
+  final Map<String, (String, String, QudsCallable, double)> hitHandlers =
+      <String, (String, String, QudsCallable, double)>{};
 
   void reset() {
     bodies.clear();
@@ -1005,7 +1025,8 @@ QudsHostModule buildQudsPhysicsModule({
         }
         final pos = vec3(n['pos'] ?? (p.length > 1 ? p[1] : null), c.span);
         final vel = vec3(n['vel'], c.span);
-        final r = _num(n['radius'] ?? (p.length > 2 ? p[2] : 0.5), c.span);
+        final r =
+            _num(n['radius'] ?? n['r'] ?? (p.length > 2 ? p[2] : 0.5), c.span);
         final b = QudsPhysicsBody(
           id: id,
           shape: 'sphere',
@@ -1025,6 +1046,18 @@ QudsHostModule buildQudsPhysicsModule({
           isStatic: (n['fixed'] as bool?) ?? (n['static'] as bool?) ?? false,
           tag: (n['tag'] as String?) ?? '',
           color: n['color'] as String?,
+          accent: (n['accent'] as String?) ?? (n['accentColor'] as String?),
+          material: (n['material'] as String?) ?? 'auto',
+          roughness: n['roughness'] is num
+              ? (n['roughness'] as num).toDouble().clamp(0.04, 1.0)
+              : null,
+          metallic: n['metallic'] is num
+              ? (n['metallic'] as num).toDouble().clamp(0.0, 1.0)
+              : null,
+          emissive: n['emissive'] is num
+              ? (n['emissive'] as num).toDouble().clamp(0.0, 1.0)
+              : null,
+          glow: n['glow'] as bool?,
         );
         world.bodies[id] = b;
         return b.toQudsMap();
@@ -1063,6 +1096,18 @@ QudsHostModule buildQudsPhysicsModule({
           isStatic: (n['fixed'] as bool?) ?? (n['static'] as bool?) ?? false,
           tag: (n['tag'] as String?) ?? '',
           color: n['color'] as String?,
+          accent: (n['accent'] as String?) ?? (n['accentColor'] as String?),
+          material: (n['material'] as String?) ?? 'auto',
+          roughness: n['roughness'] is num
+              ? (n['roughness'] as num).toDouble().clamp(0.04, 1.0)
+              : null,
+          metallic: n['metallic'] is num
+              ? (n['metallic'] as num).toDouble().clamp(0.0, 1.0)
+              : null,
+          emissive: n['emissive'] is num
+              ? (n['emissive'] as num).toDouble().clamp(0.0, 1.0)
+              : null,
+          glow: n['glow'] as bool?,
         );
         world.bodies[id] = b;
         return b.toQudsMap();
@@ -1205,9 +1250,173 @@ QudsHostModule buildQudsPhysicsModule({
         }
         return cnt;
       }),
+      'onHit': QudsNativeFunction('world.onHit', (p, n, c) {
+        // Forms:
+        //   world.onHit("ball", "bumper", handler, minImpact: 0.5)
+        //   world.onHit("bumper", handler, minImpact: 0.5)  // matches either side
+        //   world.onHit(handler, minImpact: 0.5)            // matches any collision
+        var tagA = '*';
+        var tagB = '*';
+        QudsCallable? fn;
+        if (p.length >= 3 && p[2] is QudsCallable) {
+          tagA = '${p[0]}';
+          tagB = '${p[1]}';
+          fn = p[2] as QudsCallable;
+        } else if (p.length >= 2 && p[1] is QudsCallable) {
+          tagA = '${p[0]}';
+          tagB = '*';
+          fn = p[1] as QudsCallable;
+        } else if (p.length == 1 && p[0] is QudsCallable) {
+          fn = p[0] as QudsCallable;
+        } else if (n['handler'] is QudsCallable || n['fn'] is QudsCallable) {
+          tagA = (n['tagA'] as String?) ?? (n['tag'] as String?) ?? '*';
+          tagB = (n['tagB'] as String?) ?? '*';
+          fn = (n['handler'] ?? n['fn']) as QudsCallable;
+        }
+        if (fn == null) {
+          throw QudsRuntimeException(
+            'world.onHit(...) expects a callback function.',
+            c.span,
+          );
+        }
+        final minImpact = _num(n['minImpact'] ?? 0.0, c.span);
+        world.hitHandlers['$tagA|$tagB'] = (tagA, tagB, fn, minImpact);
+        return obj;
+      }),
+      'clearHits': QudsNativeFunction('world.clearHits', (p, n, c) {
+        world.hitHandlers.clear();
+        return obj;
+      }),
+      'keepY': QudsNativeFunction('world.keepY', (p, n, c) {
+        final y = _num(n['y'] ?? (p.isNotEmpty ? p[0] : 0.0), c.span);
+        final tagFilter = n['tag'] as String?;
+        for (final b in world.bodies.values) {
+          if (!b.alive || b.isStatic) continue;
+          if (tagFilter != null && b.tag != tagFilter) continue;
+          b.y = y;
+          b.vy = 0.0;
+        }
+        return obj;
+      }),
+      'inZones': QudsNativeFunction('world.inZones', (p, n, c) {
+        final rawZones = n['zones'] ?? (p.isNotEmpty ? p[0] : null);
+        final radius =
+            _num(n['radius'] ?? n['r'] ?? (p.length > 1 ? p[1] : 0.72), c.span);
+        final tagFilter = n['tag'] as String?;
+        final rSq = radius * radius;
+        final matches = <QudsNamespace>[];
+        if (rawZones is List) {
+          final snapshot = [
+            for (final b in world.bodies.values)
+              if (b.alive && (tagFilter == null || b.tag == tagFilter)) b,
+          ];
+          for (final b in snapshot) {
+            for (var zi = 0; zi < rawZones.length; zi++) {
+              final z = rawZones[zi];
+              if (z is! List || z.length < 2) continue;
+              final zx = _num(z[0], c.span);
+              final zz = _num(z.length >= 3 ? z[2] : z[1], c.span);
+              final dx = b.x - zx;
+              final dz = b.z - zz;
+              if (dx * dx + dz * dz <= rSq) {
+                matches.add(QudsNamespace('ZoneHit', <String, Object?>{
+                  'body': b.toQudsMap(),
+                  'id': b.id,
+                  'tag': b.tag,
+                  'zone': zi,
+                  'x': zx,
+                  'z': zz,
+                }));
+                break;
+              }
+            }
+          }
+        }
+        return matches;
+      }),
+      'onEnterZone': QudsNativeFunction('world.onEnterZone', (p, n, c) async {
+        final rawZones = n['zones'] ?? (p.isNotEmpty ? p[0] : null);
+        final radius = _num(
+            n['radius'] ??
+                n['r'] ??
+                (p.length > 1 && p[1] is num ? p[1] : 0.72),
+            c.span);
+        final tagFilter = n['tag'] as String?;
+        QudsCallable? fn;
+        if (n['onEnter'] is QudsCallable) {
+          fn = n['onEnter'] as QudsCallable;
+        } else if (n['fn'] is QudsCallable) {
+          fn = n['fn'] as QudsCallable;
+        } else {
+          for (final arg in p) {
+            if (arg is QudsCallable) {
+              fn = arg;
+              break;
+            }
+          }
+        }
+        final rSq = radius * radius;
+        final matches = <QudsNamespace>[];
+        if (rawZones is List) {
+          final snapshot = [
+            for (final b in world.bodies.values)
+              if (b.alive && (tagFilter == null || b.tag == tagFilter)) b,
+          ];
+          for (final b in snapshot) {
+            for (var zi = 0; zi < rawZones.length; zi++) {
+              final z = rawZones[zi];
+              if (z is! List || z.length < 2) continue;
+              final zx = _num(z[0], c.span);
+              final zz = _num(z.length >= 3 ? z[2] : z[1], c.span);
+              final dx = b.x - zx;
+              final dz = b.z - zz;
+              if (dx * dx + dz * dz <= rSq) {
+                final bMap = b.toQudsMap();
+                final hit = QudsNamespace('ZoneHit', <String, Object?>{
+                  'body': bMap,
+                  'id': b.id,
+                  'tag': b.tag,
+                  'zone': zi,
+                  'x': zx,
+                  'z': zz,
+                });
+                matches.add(hit);
+                if (fn != null) {
+                  await c.invokeCallable(fn, [bMap, zi], const {}, c.span);
+                }
+                break;
+              }
+            }
+          }
+        }
+        return matches;
+      }),
       'step': QudsNativeFunction('world.step', (p, n, c) {
         final dt = _num(p.isNotEmpty ? p[0] : 0.0167, c.span);
-        return world.step(dt);
+        final events = world.step(dt);
+        if (world.hitHandlers.isEmpty || events.isEmpty) {
+          return events;
+        }
+        return () async {
+          for (final ev in events) {
+            final tA = '${ev.members['tagA'] ?? ''}';
+            final tB = '${ev.members['tagB'] ?? ''}';
+            final imp = (ev.members['impact'] as num?)?.toDouble() ?? 0.0;
+            for (final entry in world.hitHandlers.values) {
+              final (fA, fB, fn, minImp) = entry;
+              if (imp < minImp) continue;
+              final matches = (fA == '*' && fB == '*') ||
+                  (fA == '*' && (tA == fB || tB == fB)) ||
+                  (fB == '*' && (tA == fA || tB == fA)) ||
+                  (tA == fA && tB == fB) ||
+                  (tA == fB && tB == fA);
+              if (matches) {
+                await c.invokeCallable(fn, [ev], const {}, c.span);
+              }
+            }
+          }
+          return events;
+        }();
       }),
       'raycast': QudsNativeFunction('world.raycast', (p, n, c) {
         final o = vec3(p[0], c.span);

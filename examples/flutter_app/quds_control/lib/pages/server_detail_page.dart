@@ -190,8 +190,7 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
         info.lastOk == false
             ? t('فشل تشغيل Startup: ${info.lastError ?? ''}',
                 'Startup failed: ${info.lastError ?? ''}')
-            : t('تم تنفيذ أمر Startup بنجاح',
-                'Startup executed successfully'),
+            : t('تم تنفيذ أمر Startup بنجاح', 'Startup executed successfully'),
         isError: info.lastOk == false,
       );
     } catch (e) {
@@ -204,7 +203,8 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
   Future<void> _openStartupConfigDialog() async {
     final cur = _startup ?? const QudsStartupInfo();
     var mode = cur.mode;
-    final scriptCtrl = TextEditingController(text: cur.script ?? 'startup.quds');
+    final scriptCtrl =
+        TextEditingController(text: cur.script ?? 'startup.quds');
     final cmdsCtrl = TextEditingController(text: cur.commands.join('\n'));
     var resetState = false;
     var busy = false;
@@ -308,7 +308,8 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
                             .map((s) => s.trim())
                             .where((s) => s.isNotEmpty)
                             .toList();
-                        final updated = await widget.apiClient.updateStartupConfig(
+                        final updated =
+                            await widget.apiClient.updateStartupConfig(
                           widget.node,
                           _server.targetId,
                           mode: mode,
@@ -629,13 +630,16 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
           // 2x2 Uniform Quick Actions Grid
           if (canOperate) ...[
             QudsSectionHeader(title: t('إجراءات التشغيل', 'Server Controls')),
-            GridView.count(
-              crossAxisCount: 2,
+            GridView(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 2.35,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount:
+                    MediaQuery.of(context).size.width >= 720 ? 4 : 2,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                mainAxisExtent: 54,
+              ),
               children: [
                 _controlButton(
                   icon: _server.running
@@ -762,8 +766,7 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
         children: [
           Row(
             children: [
-              const Icon(Icons.bolt_rounded,
-                  color: QudsColors.amber, size: 20),
+              const Icon(Icons.bolt_rounded, color: QudsColors.amber, size: 20),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -776,8 +779,8 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
                   textDirection: TextDirection.ltr,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: qudsMonoStyle(
-                      size: 12, color: QudsColors.textSecondary),
+                  style:
+                      qudsMonoStyle(size: 12, color: QudsColors.textSecondary),
                 ),
               ),
               QudsStatusPill(label: statusLabel, color: statusColor),
@@ -828,8 +831,8 @@ class _ServerDetailPageState extends State<ServerDetailPage> {
                 child: SelectableText(
                   s.lastOutput.trim(),
                   textDirection: TextDirection.ltr,
-                  style: qudsMonoStyle(
-                      size: 11, color: QudsColors.textSecondary),
+                  style:
+                      qudsMonoStyle(size: 11, color: QudsColors.textSecondary),
                 ),
               ),
             ),

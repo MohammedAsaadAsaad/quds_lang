@@ -569,8 +569,16 @@ void main() {
     });
 
     testWidgets(
-        'renders QudsWebSmartEditor with HTML tag tap-insertion & caret placement',
+        'renders QudsWebSmartEditor with mobile ActionChip bar and desktop cursor-anchored floating dropdown',
         (tester) async {
+      // 1. Mobile layout (< 700px): horizontal ActionChip strip
+      tester.view.physicalSize = const Size(430, 840);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
       final ctrl = SmartCodeTextController(
         text: '<di',
         language: WebEditorLanguage.html,
@@ -605,6 +613,27 @@ void main() {
       expect(find.text('الحزم'), findsOneWidget);
       await tester.tap(find.text('الحزم'));
       expect(packagesOpened, isTrue);
+
+      // 2. Desktop layout (>= 700px): cursor-anchored floating IDE dropdown
+      tester.view.physicalSize = const Size(1280, 800);
+      ctrl.value = const TextEditingValue(
+        text: '<di',
+        selection: TextSelection.collapsed(offset: 3),
+      );
+      await tester.pumpAndSettle();
+      // Tap editor to focus and open the cursor-anchored dropdown
+      await tester.tap(find.byType(TextField));
+      await tester.pump(const Duration(milliseconds: 220));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('desktop_completion_popup')), findsOneWidget);
+      expect(find.byType(ActionChip), findsNothing);
+      final popupItem = find.byKey(const Key('desktop_completion_<div>'));
+      expect(popupItem, findsOneWidget);
+      await tester.tap(popupItem);
+      await tester.pumpAndSettle();
+      expect(ctrl.text, '<div></div>');
+      expect(ctrl.selection.baseOffset, 5);
     });
   });
 

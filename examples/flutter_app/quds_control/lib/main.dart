@@ -1289,7 +1289,8 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                       const Center(child: QudsBrandIcon(size: 84, glow: true)),
                       const SizedBox(height: 22),
                       Text(
-                        t('مرحباً في Quds Web Control', 'Welcome to Quds Web Control'),
+                        t('مرحباً في Quds Web Control',
+                            'Welcome to Quds Web Control'),
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                             fontSize: 23, fontWeight: FontWeight.w800),
@@ -1348,8 +1349,7 @@ class _QudsControlHomeState extends State<QudsControlHome> {
     if (node == null || _refreshingHost) return;
     setState(() => _refreshingHost = true);
     try {
-      final specs =
-          await widget.apiClient.fetchHostSpecs(node, refresh: true);
+      final specs = await widget.apiClient.fetchHostSpecs(node, refresh: true);
       if (!mounted) return;
       setState(() {
         _manualHostSpecs = specs;
@@ -1440,9 +1440,8 @@ class _QudsControlHomeState extends State<QudsControlHome> {
                   child: Icon(
                     Icons.refresh_rounded,
                     size: 17,
-                    color: _refreshingHost
-                        ? QudsColors.textMuted
-                        : QudsColors.sky,
+                    color:
+                        _refreshingHost ? QudsColors.textMuted : QudsColors.sky,
                   ),
                 ),
               ),
@@ -1573,13 +1572,15 @@ class _QudsControlHomeState extends State<QudsControlHome> {
 
           // 2. Clean 2x2 Metrics Grid
           QudsSectionHeader(title: t('القياسات الحية', 'Live Telemetry')),
-          GridView.count(
-            crossAxisCount: MediaQuery.of(context).size.width >= 720 ? 4 : 2,
+          GridView(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.75,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: MediaQuery.of(context).size.width >= 720 ? 4 : 2,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              mainAxisExtent: 96,
+            ),
             children: [
               _metricCell(
                 label: t('إجمالي الطلبات', 'Requests'),

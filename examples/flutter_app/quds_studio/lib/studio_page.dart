@@ -2618,12 +2618,12 @@ MANDEL_ITER = 64
                   ),
                   borderRadius: BorderRadius.circular(7),
                 ),
-                child: const Icon(Icons.functions_rounded,
+                child: const Icon(Icons.code_rounded,
                     color: Colors.white, size: 17),
               ),
               const SizedBox(width: 8),
               Text(
-                _isArabic ? 'استوديو قُدس العلمي' : 'Quds Scientific Studio',
+                _isArabic ? 'استوديو قُدس' : 'Quds Studio',
                 style: const TextStyle(
                     fontWeight: FontWeight.w700, fontSize: 14.5),
               ),

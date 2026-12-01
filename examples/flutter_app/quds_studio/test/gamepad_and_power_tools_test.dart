@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quds/editor_engine.dart';
 import 'package:quds/interpreter.dart';
+import 'package:quds_studio/editor_widget.dart';
 import 'package:quds_studio/gamepad_controller.dart';
 import 'package:quds_studio/studio_power_tools.dart';
 
@@ -193,6 +196,230 @@ void main() {
       final r4 = await s4.runProject();
       expect(q4.verify(solved4, r4), isTrue);
       await s4.dispose();
+    });
+
+    testWidgets(
+        'Desktop keyboard arrows & Space control QudsGamepadController and support custom rebinding',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        QudsGamepadKeyBindings.instance.resetDefaults();
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final triggered = <String>[];
+      final inputs = const [
+        QudsInteractiveInput(
+            id: 'dpad_up', kind: 'button', label: '⬆️', value: 0),
+        QudsInteractiveInput(
+            id: 'dpad_down', kind: 'button', label: '⬇️', value: 0),
+        QudsInteractiveInput(
+            id: 'dpad_left', kind: 'button', label: '⬅️', value: 0),
+        QudsInteractiveInput(
+            id: 'dpad_right', kind: 'button', label: '➡️', value: 0),
+        QudsInteractiveInput(
+            id: 'jump', kind: 'button', label: '⬆️ قفز', value: 0),
+        QudsInteractiveInput(
+            id: 'reset', kind: 'button', label: '🔄 إعادة', value: 0),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: QudsGamepadController(
+                buttons: inputs,
+                isDark: true,
+                isArabic: true,
+                onTriggerButton: (b) => triggered.add(b.id),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Default ArrowRight + Space + R trigger directional, A, and Reset!
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyR);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyR);
+      await tester.pump();
+      expect(triggered, equals(['dpad_right', 'jump', 'reset']));
+
+      // Open Key Bindings customizer dialog and rebind Right -> KeyL
+      await tester.tap(find.byKey(const Key('btn_gamepad_key_bindings')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('quds_key_bindings_dialog')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('rebind_right')));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyL);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyL);
+      await tester.pumpAndSettle();
+
+      expect(
+        QudsGamepadKeyBindings.instance.keyFor(QudsGamepadControl.right),
+        equals(LogicalKeyboardKey.keyL),
+      );
+
+      // Close dialog and verify new custom KeyL triggers dpad_right
+      await tester.tap(find.text('تم'));
+      await tester.pumpAndSettle();
+      triggered.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyL);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyL);
+      await tester.pump();
+      expect(triggered, equals(['dpad_right']));
+    });
+
+    testWidgets(
+        'Desktop keyboard arrows drive Analog Thumbstick smoothly and do NOT hijack focused TextField',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        QudsGamepadKeyBindings.instance.resetDefaults();
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final stickEvents = <(double, double, bool)>[];
+      final inputs = const [
+        QudsInteractiveInput(
+            id: 'jump', kind: 'button', label: '⬆️ قفز', value: 0),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                const TextField(key: Key('code_input_guard')),
+                const Spacer(),
+                QudsGamepadController(
+                  buttons: inputs,
+                  isDark: true,
+                  onTriggerButton: (_) {},
+                  onAnalogStick: (x, y, down) => stickEvents.add((x, y, down)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      // Unfocused TextField -> ArrowLeft drives analog stick smoothly
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(stickEvents, isNotEmpty);
+      expect(stickEvents.last.$1, lessThan(0));
+      expect(stickEvents.last.$3, isTrue);
+
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(stickEvents.last.$3, isFalse);
+
+      // Focus TextField -> ArrowLeft must NOT trigger gamepad!
+      stickEvents.clear();
+      await tester.tap(find.byKey(const Key('code_input_guard')));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(stickEvents, isEmpty);
+    });
+
+    testWidgets(
+        'QudsCodeEditorView shows cursor-anchored floating completion dropdown on desktop and supports keyboard navigation',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final engine = QudsEditorEngine();
+      final ctrl = QudsSyntaxTextController(
+        engine: engine,
+        palette: QudsEditorThemePalette.dark(),
+        text: 'import "quds:viz"\npri',
+      );
+      ctrl.selection = TextSelection.collapsed(offset: ctrl.text.length);
+      final focus = FocusNode();
+      addTearDown(() {
+        ctrl.dispose();
+        focus.dispose();
+      });
+
+      QudsCompletionItem? applied;
+      const completions = [
+        QudsCompletionItem(
+          label: 'print',
+          insertText: 'print()',
+          kind: QudsCompletionKind.function,
+          detail: 'Print value',
+        ),
+        QudsCompletionItem(
+          label: 'printf',
+          insertText: 'printf()',
+          kind: QudsCompletionKind.function,
+          detail: 'Formatted print',
+        ),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: QudsCodeEditorView(
+              controller: ctrl,
+              focusNode: focus,
+              palette: QudsEditorThemePalette.dark(),
+              analysis: engine.analyze(ctrl.text),
+              breakpoints: const {},
+              pausedLine: null,
+              completions: completions,
+              signatureHelp: null,
+              onToggleBreakpoint: (_) {},
+              onApplyCompletion: (item) => applied = item,
+              onApplyQuickFix: (_) {},
+              onSmartEnter: () {},
+              onSmartTab: (_) {},
+              onFormat: () {},
+              onToggleComment: () {},
+              isArabic: true,
+            ),
+          ),
+        ),
+      );
+
+      // Focus the code editor so desktop floating popup appears at caret
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('desktop_completion_popup')), findsOneWidget);
+      expect(find.byKey(const Key('completion_print')), findsOneWidget);
+      expect(find.byKey(const Key('completion_printf')), findsOneWidget);
+
+      // ArrowDown selects second item ('printf'), Enter accepts it
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(applied?.label, equals('printf'));
+
+      // Escape dismisses the floating popup
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.byKey(const Key('desktop_completion_popup')), findsNothing);
     });
   });
 }

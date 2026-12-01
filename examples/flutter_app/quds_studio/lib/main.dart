@@ -47,7 +47,7 @@ class _QudsStudioAppState extends State<QudsStudioApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Quds Scientific Studio',
+      title: 'Quds Studio',
       debugShowCheckedModeBanner: false,
       theme: buildQudsStudioTheme(isDark: false),
       darkTheme: buildQudsStudioTheme(isDark: true),

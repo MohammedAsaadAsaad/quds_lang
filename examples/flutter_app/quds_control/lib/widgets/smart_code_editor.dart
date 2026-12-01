@@ -6,6 +6,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -603,22 +604,41 @@ class QudsWebSmartEditor extends StatefulWidget {
 class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
   final ScrollController _codeScroll = ScrollController();
   final ScrollController _gutterScroll = ScrollController();
-  final FocusNode _focusNode = FocusNode();
+  late final FocusNode _focusNode =
+      FocusNode(onKeyEvent: _handleEditorKeyEvent);
 
   Timer? _debounce;
   List<WebEditorDiagnostic> _diagnostics = const [];
   List<WebCompletionSuggestion> _completions = const [];
   bool _showDiagnosticsPanel = false;
+  int _selectedCompletionIndex = 0;
+  bool _completionsDismissed = false;
+  bool _isDesktopLayout = false;
+  String _lastText = '';
+  int _lastCursorOffset = -1;
 
   String t(String ar, String en) => widget.isArabic ? ar : en;
+
+  bool get _isDesktopPopupVisible =>
+      _isDesktopLayout &&
+      !widget.readOnly &&
+      !_completionsDismissed &&
+      _completions.isNotEmpty &&
+      _focusNode.hasFocus;
 
   @override
   void initState() {
     super.initState();
+    _lastText = widget.controller.text;
+    _lastCursorOffset = widget.controller.selection.baseOffset;
     widget.controller.addListener(_onControllerChange);
+    _focusNode.addListener(_onFocusChange);
     _codeScroll.addListener(() {
       if (_gutterScroll.hasClients) {
         _gutterScroll.jumpTo(_codeScroll.offset);
+      }
+      if (_isDesktopPopupVisible && mounted) {
+        setState(() {});
       }
     });
     _refreshIntelligence(immediate: true);
@@ -630,6 +650,10 @@ class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerChange);
       widget.controller.addListener(_onControllerChange);
+      _lastText = widget.controller.text;
+      _lastCursorOffset = widget.controller.selection.baseOffset;
+      _completionsDismissed = false;
+      _selectedCompletionIndex = 0;
       _refreshIntelligence(immediate: true);
     }
   }
@@ -638,14 +662,64 @@ class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
   void dispose() {
     _debounce?.cancel();
     widget.controller.removeListener(_onControllerChange);
+    _focusNode.removeListener(_onFocusChange);
     _codeScroll.dispose();
     _gutterScroll.dispose();
     _focusNode.dispose();
     super.dispose();
   }
 
+  void _onFocusChange() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
   void _onControllerChange() {
+    final text = widget.controller.text;
+    final offset = widget.controller.selection.baseOffset;
+    if (text != _lastText || offset != _lastCursorOffset) {
+      _lastText = text;
+      _lastCursorOffset = offset;
+      _completionsDismissed = false;
+      _selectedCompletionIndex = 0;
+    }
     _refreshIntelligence();
+  }
+
+  KeyEventResult _handleEditorKeyEvent(FocusNode node, KeyEvent event) {
+    if (!_isDesktopPopupVisible) return KeyEventResult.ignored;
+    final visibleCount = math.min(_completions.length, 10);
+    if (visibleCount == 0) return KeyEventResult.ignored;
+
+    final isDownOrRepeat = event is KeyDownEvent || event is KeyRepeatEvent;
+    if (event.logicalKey == LogicalKeyboardKey.arrowDown && isDownOrRepeat) {
+      setState(() {
+        _selectedCompletionIndex =
+            (_selectedCompletionIndex + 1) % visibleCount;
+      });
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp && isDownOrRepeat) {
+      setState(() {
+        _selectedCompletionIndex =
+            (_selectedCompletionIndex - 1 + visibleCount) % visibleCount;
+      });
+      return KeyEventResult.handled;
+    }
+    if (event is KeyDownEvent &&
+        (event.logicalKey == LogicalKeyboardKey.tab ||
+            event.logicalKey == LogicalKeyboardKey.enter ||
+            event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+      final idx = _selectedCompletionIndex.clamp(0, visibleCount - 1);
+      _applyCompletion(_completions[idx]);
+      return KeyEventResult.handled;
+    }
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      setState(() => _completionsDismissed = true);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   void _refreshIntelligence({bool immediate = false}) {
@@ -671,13 +745,16 @@ class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
       setState(() {
         _diagnostics = diags;
         _completions = comps;
+        if (_selectedCompletionIndex >= comps.length) {
+          _selectedCompletionIndex = 0;
+        }
       });
     }
 
     if (immediate) {
       run();
     } else {
-      _debounce = Timer(const Duration(milliseconds: 180), run);
+      _debounce = Timer(const Duration(milliseconds: 140), run);
     }
   }
 
@@ -774,6 +851,226 @@ class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
     _focusNode.requestFocus();
   }
 
+  Color _completionKindColor(String kind) => switch (kind) {
+        'tag' => const Color(0xFFF472B6),
+        'attr' => const Color(0xFF2DD4BF),
+        'fn' || 'mod' => const Color(0xFF38BDF8),
+        'val' || 'var' => const Color(0xFFFBBF24),
+        'kw' || 'key' => const Color(0xFFC084FC),
+        _ => QudsColors.emerald,
+      };
+
+  Offset _computeCaretPosition({
+    required String text,
+    required int offset,
+    required TextStyle style,
+    required double maxTextWidth,
+    required TextScaler textScaler,
+  }) {
+    final safeOffset = offset.clamp(0, text.length);
+    final painter = TextPainter(
+      text: TextSpan(text: text.isEmpty ? ' ' : text, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+    )..layout(maxWidth: math.max(40.0, maxTextWidth));
+    final caret = painter.getOffsetForCaret(
+      TextPosition(offset: safeOffset),
+      Rect.zero,
+    );
+    painter.dispose();
+    return caret;
+  }
+
+  Widget _buildDesktopCompletionPopup({
+    required BoxConstraints constraints,
+    required double gutterWidth,
+    required TextStyle codeStyle,
+    required TextScaler textScaler,
+  }) {
+    final visible = _completions.take(10).toList();
+    if (visible.isEmpty) return const SizedBox.shrink();
+
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final offset =
+        (sel.isValid ? sel.baseOffset : text.length).clamp(0, text.length);
+    final availTextWidth = constraints.maxWidth - gutterWidth - 1 - 24;
+    final caret = _computeCaretPosition(
+      text: text,
+      offset: offset,
+      style: codeStyle,
+      maxTextWidth: availTextWidth,
+      textScaler: textScaler,
+    );
+    final lineHeightPx = textScaler.scale(codeStyle.fontSize ?? 13.0) *
+        (codeStyle.height ?? 1.55);
+    final scrollY = _codeScroll.hasClients ? _codeScroll.offset : 0.0;
+
+    final caretX = gutterWidth + 1 + 12 + caret.dx;
+    final caretY = 14 + caret.dy - scrollY;
+
+    final popupWidth =
+        math.min(340.0, math.max(220.0, constraints.maxWidth - 20));
+    const rowHeight = 34.0;
+    const footerHeight = 24.0;
+    final listHeight = math.min(visible.length, 6) * rowHeight;
+    final popupHeight = listHeight + footerHeight + 10;
+
+    final minLeft = gutterWidth + 6.0;
+    final maxLeft = math.max(minLeft, constraints.maxWidth - popupWidth - 10.0);
+    final left = caretX.clamp(minLeft, maxLeft);
+
+    final belowTop = caretY + lineHeightPx + 4.0;
+    final fitsBelow = belowTop + popupHeight <= constraints.maxHeight - 8.0;
+    final rawTop = fitsBelow ? belowTop : (caretY - popupHeight - 4.0);
+    final maxTop = math.max(6.0, constraints.maxHeight - popupHeight - 6.0);
+    final top = rawTop.clamp(6.0, maxTop);
+
+    final selectedIdx = _selectedCompletionIndex.clamp(0, visible.length - 1);
+
+    return Positioned(
+      left: left,
+      top: top,
+      width: popupWidth,
+      child: TextFieldTapRegion(
+        child: Material(
+          key: const Key('desktop_completion_popup'),
+          color: const Color(0xFF0D1526),
+          elevation: 14,
+          shadowColor: Colors.black.withValues(alpha: 0.65),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(
+              color: QudsColors.sky.withValues(alpha: 0.35),
+              width: 1,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: listHeight + 6),
+                child: ListView.builder(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  shrinkWrap: true,
+                  itemCount: visible.length,
+                  itemExtent: rowHeight,
+                  itemBuilder: (_, i) {
+                    final c = visible[i];
+                    final isSelected = i == selectedIdx;
+                    final kindColor = _completionKindColor(c.kind);
+                    return MouseRegion(
+                      onEnter: (_) {
+                        if (_selectedCompletionIndex != i) {
+                          setState(() => _selectedCompletionIndex = i);
+                        }
+                      },
+                      child: InkWell(
+                        key: Key('desktop_completion_${c.label}'),
+                        canRequestFocus: false,
+                        onTap: () => _applyCompletion(c),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          color: isSelected
+                              ? QudsColors.sky.withValues(alpha: 0.18)
+                              : Colors.transparent,
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 32,
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 4, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: kindColor.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  c.kind.toUpperCase(),
+                                  style: qudsMonoStyle(
+                                    size: 8.5,
+                                    color: kindColor,
+                                    weight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                flex: 3,
+                                child: Text(
+                                  c.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: qudsMonoStyle(
+                                    size: 12,
+                                    color: isSelected
+                                        ? Colors.white
+                                        : QudsColors.textPrimary,
+                                    weight: isSelected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                flex: 2,
+                                child: Text(
+                                  c.detail,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.end,
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    color: QudsColors.textMuted,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              Container(
+                height: footerHeight,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: const BoxDecoration(
+                  color: Color(0xFF080E1B),
+                  border: Border(
+                    top: BorderSide(color: QudsColors.divider, width: 0.8),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      '↑↓  Tab/↵  Esc',
+                      style: qudsMonoStyle(
+                        size: 9.5,
+                        color: QudsColors.textMuted,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${selectedIdx + 1}/${visible.length}',
+                      style: qudsMonoStyle(
+                        size: 9.5,
+                        color: QudsColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final lang = widget.controller.language;
@@ -783,6 +1080,13 @@ class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
     final warnCount = _diagnostics.length - errCount;
     final gutterDigits = lineCount.toString().length.clamp(2, 6);
     final gutterWidth = (gutterDigits * 9.5 + 18.0).clamp(38.0, 80.0);
+    final isDesktop = MediaQuery.of(context).size.width >= 700;
+    _isDesktopLayout = isDesktop;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final codeStyle = qudsMonoStyle(
+      size: 13,
+      color: QudsColors.textPrimary,
+    ).copyWith(height: 1.55);
 
     return Column(
       children: [
@@ -961,8 +1265,8 @@ class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
             ),
           ),
 
-        // 3. Context-Aware Autocomplete Strip
-        if (_completions.isNotEmpty && !widget.readOnly)
+        // 3. Context-Aware Autocomplete Strip (Mobile compact chips; Desktop uses cursor-anchored dropdown below)
+        if (!isDesktop && _completions.isNotEmpty && !widget.readOnly)
           Container(
             height: 38,
             color: const Color(0xFF0A111D),
@@ -973,14 +1277,7 @@ class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
               separatorBuilder: (_, __) => const SizedBox(width: 6),
               itemBuilder: (_, i) {
                 final c = _completions[i];
-                final chipColor = switch (c.kind) {
-                  'tag' => const Color(0xFFF472B6),
-                  'attr' => const Color(0xFF2DD4BF),
-                  'fn' || 'mod' => const Color(0xFF38BDF8),
-                  'val' || 'var' => const Color(0xFFFBBF24),
-                  'kw' || 'key' => const Color(0xFFC084FC),
-                  _ => QudsColors.emerald,
-                };
+                final chipColor = _completionKindColor(c.kind);
                 return ActionChip(
                   visualDensity: VisualDensity.compact,
                   backgroundColor: QudsColors.surface,
@@ -1014,88 +1311,108 @@ class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
             ),
           ),
 
-        // 4. Main Code Area with Synchronized Dynamic Line-Number Gutter
+        // 4. Main Code Area with Synchronized Dynamic Line-Number Gutter & Desktop Floating Autocomplete
         Expanded(
           child: Directionality(
             textDirection: TextDirection.ltr,
-            child: Container(
-              color: const Color(0xFF05080F),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Gutter
-                  Container(
-                    width: gutterWidth,
-                    color: const Color(0xFF080D18),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    child: IgnorePointer(
-                      child: SingleChildScrollView(
-                        controller: _gutterScroll,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            for (var i = 1; i <= lineCount; i++)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: Text(
-                                  '$i',
-                                  style: qudsMonoStyle(
-                                    size: 12.5,
-                                    color: _diagnostics.any((d) => d.line == i)
-                                        ? QudsColors.coral
-                                        : QudsColors.textMuted,
-                                  ).copyWith(height: 1.55),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return Container(
+                  color: const Color(0xFF05080F),
+                  child: Stack(
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // Gutter
+                          Container(
+                            width: gutterWidth,
+                            color: const Color(0xFF080D18),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            child: IgnorePointer(
+                              child: SingleChildScrollView(
+                                controller: _gutterScroll,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    for (var i = 1; i <= lineCount; i++)
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.only(right: 8),
+                                        child: Text(
+                                          '$i',
+                                          style: qudsMonoStyle(
+                                            size: 12.5,
+                                            color: _diagnostics
+                                                    .any((d) => d.line == i)
+                                                ? QudsColors.coral
+                                                : QudsColors.textMuted,
+                                          ).copyWith(height: 1.55),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const VerticalDivider(
-                      width: 1, thickness: 1, color: QudsColors.divider),
-                  // Editable Highlighted Text
-                  Expanded(
-                    child: CallbackShortcuts(
-                      bindings: {
-                        if (!widget.readOnly)
-                          const SingleActivator(LogicalKeyboardKey.tab): () {
-                            if (_completions.isNotEmpty) {
-                              _applyCompletion(_completions.first);
-                            } else {
-                              _insertQuickKey('    ');
-                            }
-                          },
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 14),
-                        child: TextField(
-                          controller: widget.controller,
-                          focusNode: _focusNode,
-                          scrollController: _codeScroll,
-                          readOnly: widget.readOnly,
-                          maxLines: null,
-                          expands: true,
-                          keyboardType: TextInputType.multiline,
-                          style: qudsMonoStyle(
-                            size: 13,
-                            color: QudsColors.textPrimary,
-                          ).copyWith(height: 1.55),
-                          decoration: const InputDecoration(
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            filled: false,
-                            contentPadding: EdgeInsets.zero,
+                            ),
                           ),
-                          onChanged: widget.onChanged,
-                        ),
+                          const VerticalDivider(
+                              width: 1,
+                              thickness: 1,
+                              color: QudsColors.divider),
+                          // Editable Highlighted Text
+                          Expanded(
+                            child: CallbackShortcuts(
+                              bindings: {
+                                if (!widget.readOnly)
+                                  const SingleActivator(LogicalKeyboardKey.tab):
+                                      () {
+                                    if (_completions.isNotEmpty &&
+                                        !_completionsDismissed) {
+                                      final idx = _selectedCompletionIndex
+                                          .clamp(0, _completions.length - 1);
+                                      _applyCompletion(_completions[idx]);
+                                    } else {
+                                      _insertQuickKey('    ');
+                                    }
+                                  },
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 14),
+                                child: TextField(
+                                  controller: widget.controller,
+                                  focusNode: _focusNode,
+                                  scrollController: _codeScroll,
+                                  readOnly: widget.readOnly,
+                                  maxLines: null,
+                                  expands: true,
+                                  keyboardType: TextInputType.multiline,
+                                  style: codeStyle,
+                                  decoration: const InputDecoration(
+                                    border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    filled: false,
+                                    contentPadding: EdgeInsets.zero,
+                                  ),
+                                  onChanged: widget.onChanged,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
+                      if (_isDesktopPopupVisible)
+                        _buildDesktopCompletionPopup(
+                          constraints: constraints,
+                          gutterWidth: gutterWidth,
+                          codeStyle: codeStyle,
+                          textScaler: textScaler,
+                        ),
+                    ],
                   ),
-                ],
-              ),
+                );
+              },
             ),
           ),
         ),

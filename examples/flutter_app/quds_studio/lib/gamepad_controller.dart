@@ -179,6 +179,371 @@ class QudsGamepadSlots {
   }
 }
 
+/// Controllable gamepad slots that can be mapped to desktop keyboard keys.
+enum QudsGamepadControl {
+  up,
+  down,
+  left,
+  right,
+  actionA,
+  actionB,
+  actionX,
+  actionY,
+  reset;
+
+  String label({required bool isArabic}) => switch (this) {
+        QudsGamepadControl.up => isArabic ? 'أعلى (↑)' : 'Up',
+        QudsGamepadControl.down => isArabic ? 'أسفل (↓)' : 'Down',
+        QudsGamepadControl.left => isArabic ? 'يسار (←)' : 'Left',
+        QudsGamepadControl.right => isArabic ? 'يمين (→)' : 'Right',
+        QudsGamepadControl.actionA => isArabic ? 'زر الفعل A' : 'Action A',
+        QudsGamepadControl.actionB => isArabic ? 'زر الفعل B' : 'Action B',
+        QudsGamepadControl.actionX => isArabic ? 'زر الفعل X' : 'Action X',
+        QudsGamepadControl.actionY => isArabic ? 'زر الفعل Y' : 'Action Y',
+        QudsGamepadControl.reset => isArabic ? 'إعادة / بدء' : 'Reset / Start',
+      };
+}
+
+/// Global customizable keyboard mapping for [QudsGamepadController].
+///
+/// Defaults to Arrow Keys (`↑ ↓ ← →`) for directions, `Space` for `A`, `X` for
+/// `B`, `C` for `X`, `V` for `Y`, and `R` for `Reset`, with an optional
+/// secondary `WASD` + `Enter` fallback that users can customize or toggle from
+/// the Key Bindings dialog.
+class QudsGamepadKeyBindings extends ChangeNotifier {
+  QudsGamepadKeyBindings._();
+
+  static final QudsGamepadKeyBindings instance = QudsGamepadKeyBindings._();
+
+  static final Map<QudsGamepadControl, LogicalKeyboardKey> _defaults = {
+    QudsGamepadControl.up: LogicalKeyboardKey.arrowUp,
+    QudsGamepadControl.down: LogicalKeyboardKey.arrowDown,
+    QudsGamepadControl.left: LogicalKeyboardKey.arrowLeft,
+    QudsGamepadControl.right: LogicalKeyboardKey.arrowRight,
+    QudsGamepadControl.actionA: LogicalKeyboardKey.space,
+    QudsGamepadControl.actionB: LogicalKeyboardKey.keyX,
+    QudsGamepadControl.actionX: LogicalKeyboardKey.keyC,
+    QudsGamepadControl.actionY: LogicalKeyboardKey.keyV,
+    QudsGamepadControl.reset: LogicalKeyboardKey.keyR,
+  };
+
+  final Map<QudsGamepadControl, LogicalKeyboardKey> _bindings =
+      Map<QudsGamepadControl, LogicalKeyboardKey>.from(_defaults);
+
+  bool _enableWasdFallback = true;
+  bool isCapturingRebind = false;
+
+  bool get enableWasdFallback => _enableWasdFallback;
+
+  set enableWasdFallback(bool value) {
+    if (_enableWasdFallback == value) return;
+    _enableWasdFallback = value;
+    notifyListeners();
+  }
+
+  LogicalKeyboardKey keyFor(QudsGamepadControl control) =>
+      _bindings[control] ?? _defaults[control]!;
+
+  void setKey(QudsGamepadControl control, LogicalKeyboardKey key) {
+    final previous = _bindings[control];
+    // Swap if another control already owns this key so bindings stay unambiguous.
+    for (final entry in _bindings.entries) {
+      if (entry.key != control && entry.value == key && previous != null) {
+        _bindings[entry.key] = previous;
+        break;
+      }
+    }
+    _bindings[control] = key;
+    notifyListeners();
+  }
+
+  void resetDefaults() {
+    _bindings
+      ..clear()
+      ..addAll(_defaults);
+    _enableWasdFallback = true;
+    notifyListeners();
+  }
+
+  /// Resolves [key] to a [QudsGamepadControl] using primary bindings first,
+  /// then the optional `WASD` + `Enter` secondary bindings.
+  QudsGamepadControl? matchKey(LogicalKeyboardKey key) {
+    for (final entry in _bindings.entries) {
+      if (entry.value == key) return entry.key;
+    }
+    if (_enableWasdFallback) {
+      if (key == LogicalKeyboardKey.keyW) return QudsGamepadControl.up;
+      if (key == LogicalKeyboardKey.keyS) return QudsGamepadControl.down;
+      if (key == LogicalKeyboardKey.keyA) return QudsGamepadControl.left;
+      if (key == LogicalKeyboardKey.keyD) return QudsGamepadControl.right;
+      if (key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter) {
+        return QudsGamepadControl.actionA;
+      }
+    }
+    return null;
+  }
+
+  /// Formats a [LogicalKeyboardKey] into a crisp keycap badge label.
+  static String formatKeyLabel(LogicalKeyboardKey key) {
+    if (key == LogicalKeyboardKey.arrowUp) return '↑';
+    if (key == LogicalKeyboardKey.arrowDown) return '↓';
+    if (key == LogicalKeyboardKey.arrowLeft) return '←';
+    if (key == LogicalKeyboardKey.arrowRight) return '→';
+    if (key == LogicalKeyboardKey.space) return 'Space';
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      return 'Enter';
+    }
+    if (key == LogicalKeyboardKey.shiftLeft ||
+        key == LogicalKeyboardKey.shiftRight) {
+      return 'Shift';
+    }
+    if (key == LogicalKeyboardKey.tab) return 'Tab';
+    final lbl = key.keyLabel.trim();
+    if (lbl.isNotEmpty) {
+      return lbl.length == 1 ? lbl.toUpperCase() : lbl;
+    }
+    return key.debugName ?? '?';
+  }
+}
+
+/// Interactive dialog letting desktop players rebind any gamepad control key.
+Future<void> showQudsGamepadKeyBindingsDialog(
+  BuildContext context, {
+  required bool isArabic,
+  required bool isDark,
+}) async {
+  final store = QudsGamepadKeyBindings.instance;
+  QudsGamepadControl? listeningFor;
+
+  await showDialog<void>(
+    context: context,
+    builder: (dialogCtx) {
+      return StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          bool captureHandler(KeyEvent event) {
+            if (listeningFor == null || event is! KeyDownEvent) return false;
+            final key = event.logicalKey;
+            if (key == LogicalKeyboardKey.escape) {
+              store.isCapturingRebind = false;
+              setDialogState(() => listeningFor = null);
+              return true;
+            }
+            // Ignore bare modifier-only presses except Shift
+            if (key == LogicalKeyboardKey.controlLeft ||
+                key == LogicalKeyboardKey.controlRight ||
+                key == LogicalKeyboardKey.altLeft ||
+                key == LogicalKeyboardKey.altRight ||
+                key == LogicalKeyboardKey.metaLeft ||
+                key == LogicalKeyboardKey.metaRight) {
+              return true;
+            }
+            store.setKey(listeningFor!, key);
+            store.isCapturingRebind = false;
+            setDialogState(() => listeningFor = null);
+            return true;
+          }
+
+          return _KeyCaptureScope(
+            active: listeningFor != null,
+            onKey: captureHandler,
+            child: Directionality(
+              textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+              child: AlertDialog(
+                key: const Key('quds_key_bindings_dialog'),
+                backgroundColor:
+                    isDark ? const Color(0xFF0F172A) : Colors.white,
+                title: Row(
+                  children: [
+                    const Icon(Icons.keyboard_rounded,
+                        color: Color(0xFF38BDF8), size: 22),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isArabic
+                            ? 'تخصيص مفاتيح التحكم (لوحة المفاتيح)'
+                            : 'Customize Gamepad Key Bindings',
+                        style: const TextStyle(
+                            fontSize: 15.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+                content: SizedBox(
+                  width: 390,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          isArabic
+                              ? 'اضغط على أي مفتاح ثم اضغط المفتاح الجديد على الكيبورد للتعديل (Esc للإلغاء).'
+                              : 'Click any control below, then press a new keyboard key to rebind (Esc to cancel).',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isDark
+                                ? const Color(0xFF94A3B8)
+                                : const Color(0xFF475569),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        for (final ctrl in QudsGamepadControl.values) ...[
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 6),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: listeningFor == ctrl
+                                  ? const Color(0xFF38BDF8)
+                                      .withValues(alpha: 0.16)
+                                  : (isDark
+                                      ? const Color(0xFF1E293B)
+                                      : const Color(0xFFF1F5F9)),
+                              borderRadius: BorderRadius.circular(9),
+                              border: Border.all(
+                                color: listeningFor == ctrl
+                                    ? const Color(0xFF38BDF8)
+                                    : (isDark
+                                        ? const Color(0xFF334155)
+                                        : const Color(0xFFCBD5E1)),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    ctrl.label(isArabic: isArabic),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                OutlinedButton(
+                                  key: Key('rebind_${ctrl.name}'),
+                                  style: OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 4),
+                                    side: BorderSide(
+                                      color: listeningFor == ctrl
+                                          ? const Color(0xFF38BDF8)
+                                          : const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    store.isCapturingRebind = true;
+                                    setDialogState(() => listeningFor = ctrl);
+                                  },
+                                  child: Text(
+                                    listeningFor == ctrl
+                                        ? (isArabic
+                                            ? 'اضغط مفتاحاً...'
+                                            : 'Press a key...')
+                                        : QudsGamepadKeyBindings.formatKeyLabel(
+                                            store.keyFor(ctrl),
+                                          ),
+                                    textDirection: TextDirection.ltr,
+                                    style: TextStyle(
+                                      fontFamily: 'JetBrainsMono',
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: listeningFor == ctrl
+                                          ? const Color(0xFF38BDF8)
+                                          : null,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 4),
+                        SwitchListTile.adaptive(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          value: store.enableWasdFallback,
+                          title: Text(
+                            isArabic
+                                ? 'تفعيل مفاتيح WASD كبديل إضافي للاتجاهات'
+                                : 'Enable WASD secondary movement keys',
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                          onChanged: (v) {
+                            store.enableWasdFallback = v;
+                            setDialogState(() {});
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                actions: [
+                  TextButton.icon(
+                    key: const Key('btn_reset_key_bindings'),
+                    onPressed: () {
+                      store.isCapturingRebind = false;
+                      store.resetDefaults();
+                      setDialogState(() => listeningFor = null);
+                    },
+                    icon: const Icon(Icons.restore_rounded, size: 16),
+                    label:
+                        Text(isArabic ? 'استعادة الافتراضي' : 'Reset Defaults'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      store.isCapturingRebind = false;
+                      Navigator.of(dialogCtx).pop();
+                    },
+                    child: Text(isArabic ? 'تم' : 'Done'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+  store.isCapturingRebind = false;
+}
+
+class _KeyCaptureScope extends StatefulWidget {
+  const _KeyCaptureScope({
+    required this.active,
+    required this.onKey,
+    required this.child,
+  });
+
+  final bool active;
+  final KeyEventCallback onKey;
+  final Widget child;
+
+  @override
+  State<_KeyCaptureScope> createState() => _KeyCaptureScopeState();
+}
+
+class _KeyCaptureScopeState extends State<_KeyCaptureScope> {
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_handle);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handle);
+    super.dispose();
+  }
+
+  bool _handle(KeyEvent event) => widget.active && widget.onKey(event);
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// Real console-style Gamepad Controller deck for Quds Studio games.
 class QudsGamepadController extends StatefulWidget {
   const QudsGamepadController({
@@ -190,19 +555,23 @@ class QudsGamepadController extends StatefulWidget {
     this.showAnalogStickWhenNoDpad = true,
     this.compact = false,
     this.keyPrefix = 'standalone_btn_',
+    this.isArabic = true,
+    this.enableKeyboardControls = true,
   });
 
   final List<QudsInteractiveInput> buttons;
   final void Function(QudsInteractiveInput btn) onTriggerButton;
 
   /// Called continuously with normalized `(x, y, down)` where `x, y in [-1, 1]`
-  /// (y positive = up) when the user drags the left-side Analog Thumbstick or
-  /// Cross D-Pad.
+  /// (y positive = up) when the user drags the left-side Analog Thumbstick,
+  /// Cross D-Pad, or desktop keyboard arrow keys.
   final void Function(double x, double y, bool down)? onAnalogStick;
   final bool showAnalogStickWhenNoDpad;
   final bool isDark;
   final bool compact;
   final String keyPrefix;
+  final bool isArabic;
+  final bool enableKeyboardControls;
 
   @override
   State<QudsGamepadController> createState() => _QudsGamepadControllerState();
@@ -215,14 +584,175 @@ class _QudsGamepadControllerState extends State<QudsGamepadController> {
   bool _stickDown = false;
   final Set<String> _pressedActions = <String>{};
   final Map<String, Timer> _actionTimers = <String, Timer>{};
+  final Set<String> _kbHeldDirs = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addEarlyKeyEventHandler(_handleEarlyKeyEvent);
+    QudsGamepadKeyBindings.instance.addListener(_onKeyBindingsChanged);
+  }
 
   @override
   void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_handleEarlyKeyEvent);
+    QudsGamepadKeyBindings.instance.removeListener(_onKeyBindingsChanged);
     _repeatTimer?.cancel();
     for (final t in _actionTimers.values) {
       t.cancel();
     }
     super.dispose();
+  }
+
+  void _onKeyBindingsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool _isEditableTextFocused() {
+    final focusCtx = FocusManager.instance.primaryFocus?.context;
+    if (focusCtx == null) return false;
+    if (focusCtx.widget is EditableText) return true;
+    return focusCtx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  bool _shouldIgnoreHardwareKey() {
+    if (!mounted || !widget.enableKeyboardControls) return true;
+    if (QudsGamepadKeyBindings.instance.isCapturingRebind) return true;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return true;
+    if (_isEditableTextFocused()) return true;
+    final hw = HardwareKeyboard.instance;
+    if (hw.isControlPressed || hw.isMetaPressed || hw.isAltPressed) {
+      return true;
+    }
+    return false;
+  }
+
+  void _syncKeyboardAnalogStick() {
+    double dx = 0.0;
+    double dy = 0.0;
+    if (_kbHeldDirs.contains('left')) dx -= 1.0;
+    if (_kbHeldDirs.contains('right')) dx += 1.0;
+    if (_kbHeldDirs.contains('up')) dy += 1.0;
+    if (_kbHeldDirs.contains('down')) dy -= 1.0;
+
+    if (dx == 0.0 && dy == 0.0) {
+      _releaseAnalog();
+      return;
+    }
+    final len = math.sqrt(dx * dx + dy * dy);
+    if (len > 1.0) {
+      dx /= len;
+      dy /= len;
+    }
+    final padSize = widget.compact ? 94.0 : 114.0;
+    final visualRadius = padSize * 0.28;
+    setState(() {
+      _stickOffset = Offset(dx * visualRadius, -dy * visualRadius);
+      _stickDown = true;
+    });
+    // Calm, comfortable desktop keyboard steering speed
+    widget.onAnalogStick?.call(dx * 0.68, dy * 0.68, true);
+  }
+
+  KeyEventResult _handleEarlyKeyEvent(KeyEvent event) =>
+      _handleHardwareKey(event)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+
+  bool _handleHardwareKey(KeyEvent event) {
+    if (_shouldIgnoreHardwareKey()) return false;
+    final control = QudsGamepadKeyBindings.instance.matchKey(event.logicalKey);
+    if (control == null) return false;
+
+    final slots = QudsGamepadSlots.classify(widget.buttons);
+
+    String? dirName;
+    switch (control) {
+      case QudsGamepadControl.up:
+        dirName = 'up';
+      case QudsGamepadControl.down:
+        dirName = 'down';
+      case QudsGamepadControl.left:
+        dirName = 'left';
+      case QudsGamepadControl.right:
+        dirName = 'right';
+      default:
+        dirName = null;
+    }
+
+    if (dirName != null) {
+      final hasDirTarget =
+          slots.hasDiscreteDpad || widget.onAnalogStick != null;
+      if (!hasDirTarget) return false;
+      if (event is KeyDownEvent) {
+        _kbHeldDirs.add(dirName);
+        if (slots.hasDiscreteDpad) {
+          _setHeldDirection(dirName, slots);
+        } else {
+          _syncKeyboardAnalogStick();
+        }
+        return true;
+      } else if (event is KeyUpEvent) {
+        _kbHeldDirs.remove(dirName);
+        if (slots.hasDiscreteDpad) {
+          _setHeldDirection(
+              _kbHeldDirs.isEmpty ? null : _kbHeldDirs.last, slots);
+        } else {
+          _syncKeyboardAnalogStick();
+        }
+        return true;
+      } else if (event is KeyRepeatEvent) {
+        return true;
+      }
+      return false;
+    }
+
+    QudsInteractiveInput? actionTarget;
+    switch (control) {
+      case QudsGamepadControl.actionA:
+        if (slots.actions.isNotEmpty) actionTarget = slots.actions[0];
+      case QudsGamepadControl.actionB:
+        if (slots.actions.length > 1) actionTarget = slots.actions[1];
+      case QudsGamepadControl.actionX:
+        if (slots.actions.length > 2) actionTarget = slots.actions[2];
+      case QudsGamepadControl.actionY:
+        if (slots.actions.length > 3) actionTarget = slots.actions[3];
+      case QudsGamepadControl.reset:
+        if (slots.utilities.isNotEmpty) {
+          actionTarget = slots.utilities.firstWhere(
+            (u) =>
+                u.id.toLowerCase().contains('reset') ||
+                u.id.toLowerCase().contains('restart') ||
+                (u.label ?? '').contains('🔄'),
+            orElse: () => slots.utilities.first,
+          );
+        }
+      default:
+        break;
+    }
+
+    if (actionTarget == null) return false;
+    if (control == QudsGamepadControl.reset) {
+      if (event is KeyDownEvent) {
+        _triggerInput(actionTarget);
+        return true;
+      }
+      return false;
+    }
+
+    if (event is KeyDownEvent) {
+      if (!_pressedActions.contains(actionTarget.id)) {
+        _pressAction(actionTarget);
+      }
+      return true;
+    } else if (event is KeyUpEvent) {
+      _releaseAction(actionTarget);
+      return true;
+    } else if (event is KeyRepeatEvent) {
+      return true;
+    }
+    return false;
   }
 
   void _triggerInput(QudsInteractiveInput btn) {
@@ -360,11 +890,106 @@ class _QudsGamepadControllerState extends State<QudsGamepadController> {
     }
   }
 
+  Widget _buildKeyHintsBar(QudsGamepadSlots slots) {
+    final bindings = QudsGamepadKeyBindings.instance;
+    final dirHint =
+        '${QudsGamepadKeyBindings.formatKeyLabel(bindings.keyFor(QudsGamepadControl.left))}'
+        '${QudsGamepadKeyBindings.formatKeyLabel(bindings.keyFor(QudsGamepadControl.up))}'
+        '${QudsGamepadKeyBindings.formatKeyLabel(bindings.keyFor(QudsGamepadControl.down))}'
+        '${QudsGamepadKeyBindings.formatKeyLabel(bindings.keyFor(QudsGamepadControl.right))}';
+    final aKey = QudsGamepadKeyBindings.formatKeyLabel(
+      bindings.keyFor(QudsGamepadControl.actionA),
+    );
+    final bKey = QudsGamepadKeyBindings.formatKeyLabel(
+      bindings.keyFor(QudsGamepadControl.actionB),
+    );
+    final muted =
+        widget.isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _keycapChip(dirHint, muted),
+        if (slots.actions.isNotEmpty) _keycapChip('A:$aKey', muted),
+        if (slots.actions.length > 1) _keycapChip('B:$bKey', muted),
+        InkWell(
+          key: const Key('btn_gamepad_key_bindings'),
+          canRequestFocus: false,
+          borderRadius: BorderRadius.circular(999),
+          onTap: () => showQudsGamepadKeyBindingsDialog(
+            context,
+            isArabic: widget.isArabic,
+            isDark: widget.isDark,
+          ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(999),
+              color: const Color(0xFF38BDF8).withValues(alpha: 0.14),
+              border: Border.all(
+                color: const Color(0xFF38BDF8).withValues(alpha: 0.42),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.keyboard_rounded,
+                    size: 12, color: Color(0xFF38BDF8)),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    widget.isArabic ? 'المفاتيح' : 'Keys',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF38BDF8),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _keycapChip(String text, Color fg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(5),
+        color: widget.isDark
+            ? const Color(0xFF1E293B).withValues(alpha: 0.9)
+            : const Color(0xFFF8FAFC),
+        border: Border.all(
+          color:
+              widget.isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
+        ),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontFamily: 'JetBrainsMono',
+          fontSize: 9.5,
+          fontWeight: FontWeight.w700,
+          color: fg,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final slots = QudsGamepadSlots.classify(widget.buttons);
     final showLeftPad = slots.hasDiscreteDpad ||
         (widget.showAnalogStickWhenNoDpad && widget.onAnalogStick != null);
+    final isDesktopViewport = MediaQuery.of(context).size.width >= 700;
     final padSize = widget.compact ? 94.0 : 114.0;
     final deckBgTop =
         widget.isDark ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0);
@@ -400,42 +1025,96 @@ class _QudsGamepadControllerState extends State<QudsGamepadController> {
             ),
           ],
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Top Start / Select Utility Pills (Reset, Next, Camera, Mode)
-            if (slots.utilities.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.only(bottom: widget.compact ? 4 : 6),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  alignment: WrapAlignment.center,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final useWideDeck = constraints.maxWidth >= 500;
+            if (useWideDeck) {
+              return Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      if (showLeftPad)
+                        slots.hasDiscreteDpad
+                            ? _buildCrossDpad(slots, padSize)
+                            : _buildAnalogStick(padSize),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (slots.utilities.isNotEmpty) ...[
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    for (final u in slots.utilities)
+                                      _buildUtilityPill(u),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                              ],
+                              if (widget.enableKeyboardControls)
+                                _buildKeyHintsBar(slots),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (slots.actions.isNotEmpty)
+                        Flexible(
+                          child: _buildActionCluster(slots.actions),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Top Start / Select Utility Pills (Reset, Next, Camera, Mode)
+                if (slots.utilities.isNotEmpty)
+                  Padding(
+                    padding: EdgeInsets.only(bottom: widget.compact ? 4 : 6),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        for (final u in slots.utilities) _buildUtilityPill(u),
+                      ],
+                    ),
+                  ),
+                // Main Controller Row: Left D-Pad/Stick + Right ABXY Action Cluster
+                Row(
+                  mainAxisAlignment: showLeftPad && slots.actions.isNotEmpty
+                      ? MainAxisAlignment.spaceBetween
+                      : MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    for (final u in slots.utilities) _buildUtilityPill(u),
+                    if (showLeftPad)
+                      slots.hasDiscreteDpad
+                          ? _buildCrossDpad(slots, padSize)
+                          : _buildAnalogStick(padSize),
+                    if (showLeftPad && slots.actions.isNotEmpty)
+                      const SizedBox(width: 12),
+                    if (slots.actions.isNotEmpty)
+                      Flexible(
+                        child: _buildActionCluster(slots.actions),
+                      ),
                   ],
                 ),
-              ),
-            // Main Controller Row: Left D-Pad/Stick + Right ABXY Action Cluster
-            Row(
-              mainAxisAlignment: showLeftPad && slots.actions.isNotEmpty
-                  ? MainAxisAlignment.spaceBetween
-                  : MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                if (showLeftPad)
-                  slots.hasDiscreteDpad
-                      ? _buildCrossDpad(slots, padSize)
-                      : _buildAnalogStick(padSize),
-                if (showLeftPad && slots.actions.isNotEmpty)
-                  const SizedBox(width: 12),
-                if (slots.actions.isNotEmpty)
-                  Flexible(
-                    child: _buildActionCluster(slots.actions),
-                  ),
+                if (isDesktopViewport && widget.enableKeyboardControls) ...[
+                  const SizedBox(height: 6),
+                  _buildKeyHintsBar(slots),
+                ],
               ],
-            ),
-          ],
+            );
+          },
         ),
       ),
     );
@@ -846,6 +1525,7 @@ class _QudsGamepadControllerState extends State<QudsGamepadController> {
       color: Colors.transparent,
       child: InkWell(
         key: Key('${widget.keyPrefix}${u.id}'),
+        canRequestFocus: false,
         borderRadius: BorderRadius.circular(999),
         onTap: () => _triggerInput(u),
         child: Container(

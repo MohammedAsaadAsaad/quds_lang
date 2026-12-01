@@ -960,6 +960,131 @@ class QudsCodeEditorView extends StatefulWidget {
 class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   bool _wordWrap = false;
   final ScrollController _hScrollController = ScrollController();
+  final ScrollController _vScrollController = ScrollController();
+  int _selectedCompletionIndex = 0;
+  bool _completionsDismissed = false;
+  bool _isDesktopLayout = false;
+  String _lastText = '';
+  int _lastCursorOffset = -1;
+  FocusOnKeyEventCallback? _chainedOnKeyEvent;
+
+  bool get _isDesktopPopupVisible =>
+      _isDesktopLayout &&
+      widget.controller.language == StudioEditorLanguage.quds &&
+      !_completionsDismissed &&
+      widget.completions.isNotEmpty &&
+      widget.focusNode.hasFocus;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastText = widget.controller.text;
+    _lastCursorOffset = widget.controller.selection.baseOffset;
+    widget.controller.addListener(_onControllerChanged);
+    _attachFocusNode(widget.focusNode);
+    _hScrollController.addListener(_onScrollChanged);
+    _vScrollController.addListener(_onScrollChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant QudsCodeEditorView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+      _lastText = widget.controller.text;
+      _lastCursorOffset = widget.controller.selection.baseOffset;
+      _completionsDismissed = false;
+      _selectedCompletionIndex = 0;
+    }
+    if (oldWidget.focusNode != widget.focusNode) {
+      _detachFocusNode(oldWidget.focusNode);
+      _attachFocusNode(widget.focusNode);
+    }
+    if (oldWidget.completions != widget.completions) {
+      final len = math.min(widget.completions.length, 10);
+      if (len == 0 || _selectedCompletionIndex >= len) {
+        _selectedCompletionIndex = 0;
+      }
+    }
+  }
+
+  void _attachFocusNode(FocusNode node) {
+    node.addListener(_onFocusChanged);
+    _chainedOnKeyEvent = node.onKeyEvent;
+    node.onKeyEvent = _handleEditorKeyEvent;
+  }
+
+  void _detachFocusNode(FocusNode node) {
+    node.removeListener(_onFocusChanged);
+    if (node.onKeyEvent == _handleEditorKeyEvent) {
+      node.onKeyEvent = _chainedOnKeyEvent;
+    }
+    _chainedOnKeyEvent = null;
+  }
+
+  void _onFocusChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onScrollChanged() {
+    if (_isDesktopPopupVisible && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _onControllerChanged() {
+    final text = widget.controller.text;
+    final offset = widget.controller.selection.baseOffset;
+    if (text != _lastText || offset != _lastCursorOffset) {
+      _lastText = text;
+      _lastCursorOffset = offset;
+      if (_completionsDismissed || _selectedCompletionIndex != 0) {
+        setState(() {
+          _completionsDismissed = false;
+          _selectedCompletionIndex = 0;
+        });
+      }
+    }
+  }
+
+  KeyEventResult _handleEditorKeyEvent(FocusNode node, KeyEvent event) {
+    if (_isDesktopPopupVisible) {
+      final visibleCount = math.min(widget.completions.length, 10);
+      if (visibleCount > 0) {
+        final isDownOrRepeat = event is KeyDownEvent || event is KeyRepeatEvent;
+        if (event.logicalKey == LogicalKeyboardKey.arrowDown &&
+            isDownOrRepeat) {
+          setState(() {
+            _selectedCompletionIndex =
+                (_selectedCompletionIndex + 1) % visibleCount;
+          });
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowUp && isDownOrRepeat) {
+          setState(() {
+            _selectedCompletionIndex =
+                (_selectedCompletionIndex - 1 + visibleCount) % visibleCount;
+          });
+          return KeyEventResult.handled;
+        }
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.tab ||
+                event.logicalKey == LogicalKeyboardKey.enter ||
+                event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+          final idx = _selectedCompletionIndex.clamp(0, visibleCount - 1);
+          widget.onApplyCompletion(widget.completions[idx]);
+          return KeyEventResult.handled;
+        }
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape) {
+          setState(() => _completionsDismissed = true);
+          return KeyEventResult.handled;
+        }
+      }
+    }
+    return _chainedOnKeyEvent?.call(node, event) ?? KeyEventResult.ignored;
+  }
 
   void _toggleWordWrap() => setState(() => _wordWrap = !_wordWrap);
 
@@ -987,9 +1112,263 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     return math.max(minWidth, maxLineWidth + 96.0);
   }
 
+  (String, Color) _completionKindBadge(QudsCompletionKind kind) =>
+      switch (kind) {
+        QudsCompletionKind.keyword => ('KW', const Color(0xFFC084FC)),
+        QudsCompletionKind.function => ('FN', const Color(0xFF38BDF8)),
+        QudsCompletionKind.method => ('MTH', const Color(0xFF38BDF8)),
+        QudsCompletionKind.variable => ('VAR', const Color(0xFFFBBF24)),
+        QudsCompletionKind.field => ('FLD', const Color(0xFF2DD4BF)),
+        QudsCompletionKind.property => ('PRP', const Color(0xFF2DD4BF)),
+        QudsCompletionKind.classType => ('CLS', const Color(0xFFF472B6)),
+        QudsCompletionKind.module => ('MOD', const Color(0xFF10B981)),
+        QudsCompletionKind.section => ('SEC', const Color(0xFFFB923C)),
+        QudsCompletionKind.snippet => ('SNP', const Color(0xFF60A5FA)),
+        QudsCompletionKind.constant => ('CST', const Color(0xFFA78BFA)),
+      };
+
+  Offset _computeCaretOffset({
+    required String text,
+    required int offset,
+    required TextStyle style,
+    required double maxTextWidth,
+    required TextScaler textScaler,
+  }) {
+    final safeOffset = offset.clamp(0, text.length);
+    final painter = TextPainter(
+      text: TextSpan(text: text.isEmpty ? ' ' : text, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+    )..layout(
+        maxWidth: _wordWrap ? math.max(40.0, maxTextWidth) : double.infinity,
+      );
+    final caret = painter.getOffsetForCaret(
+      TextPosition(offset: safeOffset),
+      Rect.zero,
+    );
+    painter.dispose();
+    return caret;
+  }
+
+  Widget _buildDesktopCompletionPopup({
+    required BoxConstraints constraints,
+    required double gutterWidth,
+    required double rowHeight,
+    required TextStyle codeStyle,
+    required TextScaler textScaler,
+    required QudsEditorThemePalette palette,
+  }) {
+    final visible = widget.completions.take(10).toList();
+    if (visible.isEmpty) return const SizedBox.shrink();
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final offset =
+        (sel.isValid ? sel.baseOffset : text.length).clamp(0, text.length);
+    final availTextWidth = constraints.maxWidth - gutterWidth - 20;
+    final caret = _computeCaretOffset(
+      text: text,
+      offset: offset,
+      style: codeStyle,
+      maxTextWidth: availTextWidth,
+      textScaler: textScaler,
+    );
+    final scrollX = (!_wordWrap && _hScrollController.hasClients)
+        ? _hScrollController.offset
+        : 0.0;
+    final scrollY =
+        _vScrollController.hasClients ? _vScrollController.offset : 0.0;
+
+    final caretX = gutterWidth + 10 + caret.dx - scrollX;
+    final caretY = 10 + caret.dy - scrollY;
+
+    final popupWidth =
+        math.min(350.0, math.max(220.0, constraints.maxWidth - 20));
+    const itemHeight = 34.0;
+    const footerHeight = 24.0;
+    final listHeight = math.min(visible.length, 6) * itemHeight;
+    final popupHeight = listHeight + footerHeight + 10;
+
+    final minLeft = gutterWidth + 6.0;
+    final maxLeft = math.max(minLeft, constraints.maxWidth - popupWidth - 10.0);
+    final left = caretX.clamp(minLeft, maxLeft);
+
+    final belowTop = caretY + rowHeight + 4.0;
+    final fitsBelow = belowTop + popupHeight <= constraints.maxHeight - 8.0;
+    final rawTop = fitsBelow ? belowTop : (caretY - popupHeight - 4.0);
+    final maxTop = math.max(6.0, constraints.maxHeight - popupHeight - 6.0);
+    final top = rawTop.clamp(6.0, maxTop);
+
+    final selectedIdx = _selectedCompletionIndex.clamp(0, visible.length - 1);
+    final surfaceBg =
+        isDark ? const Color(0xFF0E1729) : const Color(0xFFFFFFFF);
+    final footerBg = isDark ? const Color(0xFF09101E) : const Color(0xFFF1F5F9);
+    final borderColor = isDark
+        ? const Color(0xFF38BDF8).withValues(alpha: 0.35)
+        : const Color(0xFF2563EB).withValues(alpha: 0.30);
+    final mutedColor = Color(palette.gutterForeground);
+
+    return Positioned(
+      left: left,
+      top: top,
+      width: popupWidth,
+      child: TextFieldTapRegion(
+        child: Material(
+          key: const Key('desktop_completion_popup'),
+          color: surfaceBg,
+          elevation: 14,
+          shadowColor: Colors.black.withValues(alpha: isDark ? 0.65 : 0.22),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(color: borderColor, width: 1),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: listHeight + 6),
+                child: ListView.builder(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  shrinkWrap: true,
+                  itemCount: visible.length,
+                  itemExtent: itemHeight,
+                  itemBuilder: (_, index) {
+                    final item = visible[index];
+                    final isSelected = index == selectedIdx;
+                    final (badge, badgeColor) = _completionKindBadge(item.kind);
+                    final detail = item.detail ?? item.documentation ?? '';
+                    return MouseRegion(
+                      onEnter: (_) {
+                        if (_selectedCompletionIndex != index) {
+                          setState(() => _selectedCompletionIndex = index);
+                        }
+                      },
+                      child: InkWell(
+                        key: Key('completion_${item.label}'),
+                        canRequestFocus: false,
+                        onTap: () => widget.onApplyCompletion(item),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          color: isSelected
+                              ? const Color(0xFF2563EB)
+                                  .withValues(alpha: isDark ? 0.28 : 0.14)
+                              : Colors.transparent,
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 32,
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 4, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: badgeColor.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  badge,
+                                  style: TextStyle(
+                                    fontFamily: 'JetBrainsMono',
+                                    fontSize: 8.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: badgeColor,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                flex: 3,
+                                child: Text(
+                                  item.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontFamily: 'JetBrainsMono',
+                                    fontFamilyFallback: const [
+                                      'IBMPlexSansArabic'
+                                    ],
+                                    fontSize: 12,
+                                    fontWeight: isSelected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: Color(palette.foreground),
+                                  ),
+                                ),
+                              ),
+                              if (detail.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 2,
+                                  child: Text(
+                                    detail,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.end,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: mutedColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              Container(
+                height: footerHeight,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: footerBg,
+                  border: Border(
+                    top: BorderSide(
+                      color: mutedColor.withValues(alpha: 0.2),
+                      width: 0.8,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      '↑↓  Tab/↵  Esc',
+                      style: TextStyle(
+                        fontFamily: 'JetBrainsMono',
+                        fontSize: 9.5,
+                        color: mutedColor,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${selectedIdx + 1}/${visible.length}',
+                      style: TextStyle(
+                        fontFamily: 'JetBrainsMono',
+                        fontSize: 9.5,
+                        color: mutedColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    _detachFocusNode(widget.focusNode);
+    _hScrollController.removeListener(_onScrollChanged);
+    _vScrollController.removeListener(_onScrollChanged);
     _hScrollController.dispose();
+    _vScrollController.dispose();
     super.dispose();
   }
 
@@ -1003,10 +1382,14 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     final bg = Color(palette.background);
     final gutterBg = Color(palette.gutterBackground);
     final gutterFg = Color(palette.gutterForeground);
+    final isDesktop = MediaQuery.of(context).size.width >= 700;
+    _isDesktopLayout = isDesktop;
     const fontSize = 13.0;
     const lineHeight = 1.62;
     final textScaler = MediaQuery.textScalerOf(context);
     final rowHeight = textScaler.scale(fontSize) * lineHeight;
+    final gutterWidth = (lang.supportsBreakpoints ? 44.0 : 30.0) +
+        math.max(2, lineCount.toString().length) * 8.5;
     final codeStyle = TextStyle(
       fontFamily: 'JetBrainsMono',
       fontFamilyFallback: const ['IBMPlexSansArabic'],
@@ -1206,118 +1589,148 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
               ),
             ),
 
-          // Main LTR Code Canvas + Line Number / Breakpoint Gutter
+          // Main LTR Code Canvas + Line Number / Breakpoint Gutter + Desktop Floating Autocomplete
           Expanded(
             child: Directionality(
               textDirection: TextDirection.ltr,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Line numbers & optional clickable breakpoint gutter
-                    Container(
-                      width: (lang.supportsBreakpoints ? 44.0 : 30.0) +
-                          math.max(2, lineCount.toString().length) * 8.5,
-                      color: gutterBg,
-                      padding: const EdgeInsets.only(right: 8, left: 6),
-                      child: Column(
-                        children: [
-                          for (var line = 1; line <= lineCount; line++)
-                            InkWell(
-                              key: Key('gutter_line_$line'),
-                              onTap: lang.supportsBreakpoints
-                                  ? () => widget.onToggleBreakpoint(line)
-                                  : null,
-                              child: Container(
-                                height: rowHeight,
-                                alignment: Alignment.centerRight,
-                                decoration: lang.supportsBreakpoints &&
-                                        widget.pausedLine == line
-                                    ? BoxDecoration(
-                                        color:
-                                            Color(palette.pausedLineBackground),
-                                        borderRadius: BorderRadius.circular(4),
-                                      )
-                                    : null,
-                                child: Row(
-                                  mainAxisAlignment: lang.supportsBreakpoints
-                                      ? MainAxisAlignment.spaceBetween
-                                      : MainAxisAlignment.end,
-                                  children: [
-                                    if (lang.supportsBreakpoints)
-                                      SizedBox(
-                                        width: 14,
-                                        child: Center(
-                                          child: widget.breakpoints
-                                                  .contains(line)
-                                              ? Container(
-                                                  key: Key('bp_dot_$line'),
-                                                  width: 9,
-                                                  height: 9,
-                                                  decoration: BoxDecoration(
-                                                    color: Color(palette
-                                                        .breakpointColor),
-                                                    shape: BoxShape.circle,
-                                                  ),
-                                                )
-                                              : widget.pausedLine == line
-                                                  ? const Icon(
-                                                      Icons.play_arrow_rounded,
-                                                      size: 13,
-                                                      color: Color(0xFFF59E0B),
-                                                    )
-                                                  : null,
+              child: LayoutBuilder(
+                builder: (context, canvasConstraints) {
+                  return Stack(
+                    children: [
+                      SingleChildScrollView(
+                        controller: _vScrollController,
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Line numbers & optional clickable breakpoint gutter
+                            Container(
+                              width: gutterWidth,
+                              color: gutterBg,
+                              padding: const EdgeInsets.only(right: 8, left: 6),
+                              child: Column(
+                                children: [
+                                  for (var line = 1; line <= lineCount; line++)
+                                    InkWell(
+                                      key: Key('gutter_line_$line'),
+                                      onTap: lang.supportsBreakpoints
+                                          ? () =>
+                                              widget.onToggleBreakpoint(line)
+                                          : null,
+                                      child: Container(
+                                        height: rowHeight,
+                                        alignment: Alignment.centerRight,
+                                        decoration: lang.supportsBreakpoints &&
+                                                widget.pausedLine == line
+                                            ? BoxDecoration(
+                                                color: Color(palette
+                                                    .pausedLineBackground),
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
+                                              )
+                                            : null,
+                                        child: Row(
+                                          mainAxisAlignment: lang
+                                                  .supportsBreakpoints
+                                              ? MainAxisAlignment.spaceBetween
+                                              : MainAxisAlignment.end,
+                                          children: [
+                                            if (lang.supportsBreakpoints)
+                                              SizedBox(
+                                                width: 14,
+                                                child: Center(
+                                                  child: widget.breakpoints
+                                                          .contains(line)
+                                                      ? Container(
+                                                          key: Key(
+                                                              'bp_dot_$line'),
+                                                          width: 9,
+                                                          height: 9,
+                                                          decoration:
+                                                              BoxDecoration(
+                                                            color: Color(palette
+                                                                .breakpointColor),
+                                                            shape:
+                                                                BoxShape.circle,
+                                                          ),
+                                                        )
+                                                      : widget.pausedLine ==
+                                                              line
+                                                          ? const Icon(
+                                                              Icons
+                                                                  .play_arrow_rounded,
+                                                              size: 13,
+                                                              color: Color(
+                                                                  0xFFF59E0B),
+                                                            )
+                                                          : null,
+                                                ),
+                                              ),
+                                            Text(
+                                              '$line',
+                                              style: TextStyle(
+                                                fontFamily: 'JetBrainsMono',
+                                                fontFamilyFallback: const [
+                                                  'IBMPlexSansArabic'
+                                                ],
+                                                fontSize: 11.5,
+                                                color:
+                                                    lang.supportsBreakpoints &&
+                                                            widget.pausedLine ==
+                                                                line
+                                                        ? const Color(
+                                                            0xFFF59E0B)
+                                                        : gutterFg,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                    Text(
-                                      '$line',
-                                      style: TextStyle(
-                                        fontFamily: 'JetBrainsMono',
-                                        fontFamilyFallback: const [
-                                          'IBMPlexSansArabic'
-                                        ],
-                                        fontSize: 11.5,
-                                        color: lang.supportsBreakpoints &&
-                                                widget.pausedLine == line
-                                            ? const Color(0xFFF59E0B)
-                                            : gutterFg,
-                                      ),
                                     ),
-                                  ],
-                                ),
+                                ],
                               ),
                             ),
-                        ],
-                      ),
-                    ),
 
-                    // Syntax-highlighted editable text surface
-                    Expanded(
-                      child: _wordWrap
-                          ? editorField
-                          : LayoutBuilder(
-                              builder: (context, constraints) {
-                                final canvasWidth = _measureCanvasWidth(
-                                  widget.controller.text,
-                                  codeStyle,
-                                  constraints.maxWidth,
-                                  textScaler,
-                                );
-                                return SingleChildScrollView(
-                                  key: const Key('studio_editor_hscroll'),
-                                  controller: _hScrollController,
-                                  scrollDirection: Axis.horizontal,
-                                  child: SizedBox(
-                                    width: canvasWidth,
-                                    child: editorField,
-                                  ),
-                                );
-                              },
+                            // Syntax-highlighted editable text surface
+                            Expanded(
+                              child: _wordWrap
+                                  ? editorField
+                                  : LayoutBuilder(
+                                      builder: (context, constraints) {
+                                        final canvasWidth = _measureCanvasWidth(
+                                          widget.controller.text,
+                                          codeStyle,
+                                          constraints.maxWidth,
+                                          textScaler,
+                                        );
+                                        return SingleChildScrollView(
+                                          key: const Key(
+                                              'studio_editor_hscroll'),
+                                          controller: _hScrollController,
+                                          scrollDirection: Axis.horizontal,
+                                          child: SizedBox(
+                                            width: canvasWidth,
+                                            child: editorField,
+                                          ),
+                                        );
+                                      },
+                                    ),
                             ),
-                    ),
-                  ],
-                ),
+                          ],
+                        ),
+                      ),
+                      if (_isDesktopPopupVisible)
+                        _buildDesktopCompletionPopup(
+                          constraints: canvasConstraints,
+                          gutterWidth: gutterWidth,
+                          rowHeight: rowHeight,
+                          codeStyle: codeStyle,
+                          textScaler: textScaler,
+                          palette: palette,
+                        ),
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -1371,8 +1784,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
             ),
           ),
 
-          // Context-aware Autocomplete suggestion strip (Quds mode)
-          if (lang == StudioEditorLanguage.quds &&
+          // Context-aware Autocomplete suggestion strip (Mobile compact chips; Desktop uses cursor-anchored dropdown above)
+          if (!isDesktop &&
+              lang == StudioEditorLanguage.quds &&
               widget.completions.isNotEmpty)
             Container(
               height: 40,

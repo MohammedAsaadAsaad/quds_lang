@@ -811,8 +811,8 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                         return QudsGamepadController(
                           buttons: buttonInputs,
                           isDark: widget.isDark,
-                          showAnalogStickWhenNoDpad:
-                              hasTouchSteer && slots.actions.isNotEmpty,
+                          isArabic: widget.isArabic,
+                          showAnalogStickWhenNoDpad: hasTouchSteer,
                           onTriggerButton: (btn) {
                             final prev = btn.value is num
                                 ? (btn.value as num).toInt()

@@ -2056,10 +2056,10 @@ class QudsInteractiveControlsBar extends StatelessWidget {
             child: QudsGamepadController(
               buttons: buttonInputs,
               isDark: Theme.of(context).brightness == Brightness.dark,
+              isArabic: Directionality.of(context) == TextDirection.rtl,
               compact: true,
               keyPrefix: 'btn_input_',
-              showAnalogStickWhenNoDpad:
-                  onAnalogStick != null && slots.actions.isNotEmpty,
+              showAnalogStickWhenNoDpad: onAnalogStick != null,
               onTriggerButton: (btn) {
                 final next =
                     (btn.value is num ? (btn.value as num).toInt() : 0) + 1;

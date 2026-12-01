@@ -174,18 +174,40 @@ class QudsEditorEngine {
     // 2. `@decorator` / `@annotation` completion
     final atMatch = RegExp(r'@([A-Za-z0-9_.]*)$').firstMatch(currentLine);
     if (atMatch != null) {
-      return _completeDecorator(source, atMatch.group(1)!);
+      final raw = _completeDecorator(source, atMatch.group(1)!);
+      final withAtLen = atMatch.group(0)!.length;
+      final afterAtLen = atMatch.group(1)!.length;
+      return [
+        for (final item in raw)
+          item.replaceLength != null
+              ? item
+              : item.withReplaceLength(
+                  item.insertText.startsWith('@') ? withAtLen : afterAtLen,
+                ),
+      ];
     }
 
     // 2b. String-literal completions: live `assets/`, `sfx("...")`, `preset: "..."`
     final sfxMatch = RegExp(r'\bsfx\s*\(\s*"([^"]*)$').firstMatch(currentLine);
     if (sfxMatch != null) {
-      return _completeSfxName(sfxMatch.group(1)!);
+      final typed = sfxMatch.group(1)!;
+      return [
+        for (final item in _completeSfxName(typed))
+          item.replaceLength != null
+              ? item
+              : item.withReplaceLength(typed.length),
+      ];
     }
     final presetMatch =
         RegExp(r'\bpreset\s*:\s*"([^"]*)$').firstMatch(currentLine);
     if (presetMatch != null) {
-      return _completePresetName(presetMatch.group(1)!);
+      final typed = presetMatch.group(1)!;
+      return [
+        for (final item in _completePresetName(typed))
+          item.replaceLength != null
+              ? item
+              : item.withReplaceLength(typed.length),
+      ];
     }
     final assetMatch = RegExp(
       r'(?:(?:texture|image|src|path|file|loadText|loadJson|loadCsv|loadBytes)\s*[:(]\s*"([^"]*)|"(assets/[^"]*))$',
@@ -194,7 +216,14 @@ class QudsEditorEngine {
       final typedAsset = assetMatch.group(1) ?? assetMatch.group(2) ?? '';
       final imagesOnly = RegExp(r'(?:texture|image)\s*:').hasMatch(currentLine);
       final assetItems = _completeAssetPath(typedAsset, imagesOnly: imagesOnly);
-      if (assetItems.isNotEmpty) return assetItems;
+      if (assetItems.isNotEmpty) {
+        return [
+          for (final item in assetItems)
+            item.replaceLength != null
+                ? item
+                : item.withReplaceLength(typedAsset.length),
+        ];
+      }
     }
 
     // 3. Member completion after `.` or `?.`
@@ -204,14 +233,25 @@ class QudsEditorEngine {
     if (memberMatch != null) {
       final receiver = memberMatch.group(1)!;
       final prefix = memberMatch.group(2)!;
-      return _completeMember(source, receiver, prefix, file: file);
+      return [
+        for (final item
+            in _completeMember(source, receiver, prefix, file: file))
+          item.replaceLength != null
+              ? item
+              : item.withReplaceLength(prefix.length),
+      ];
     }
 
     // 4. General identifier / keyword / workspace / imported symbol completion
     final wordMatch =
         RegExp(r'([A-Za-z_][A-Za-z0-9_]*)$').firstMatch(currentLine);
     final prefix = wordMatch?.group(1) ?? '';
-    return _completeGeneral(source, prefix, file: file);
+    return [
+      for (final item in _completeGeneral(source, prefix, file: file))
+        item.replaceLength != null
+            ? item
+            : item.withReplaceLength(prefix.length),
+    ];
   }
 
   List<QudsCompletionItem> _completeAssetPath(
@@ -1740,7 +1780,8 @@ class QudsEditorEngine {
     if (typed.contains('::')) {
       final idx = typed.indexOf('::');
       final libUri = typed.substring(0, idx);
-      final secPrefix = typed.substring(idx + 2).toLowerCase();
+      final rawSecPrefix = typed.substring(idx + 2);
+      final secPrefix = rawSecPrefix.toLowerCase();
       final libName = sdkLibraryName(libUri);
       if (libName != null) {
         for (final sec in QudsSdkCatalog.sectionsOf(libName)) {
@@ -1751,6 +1792,7 @@ class QudsEditorEngine {
               kind: QudsCompletionKind.section,
               detail: '$libUri::$sec',
               sortPriority: 10,
+              replaceLength: rawSecPrefix.length,
             ));
           }
         }
@@ -1765,6 +1807,7 @@ class QudsEditorEngine {
                 kind: QudsCompletionKind.section,
                 detail: '$wsPath::$sec',
                 sortPriority: 10,
+                replaceLength: rawSecPrefix.length,
               ));
             }
           }
@@ -1798,6 +1841,7 @@ class QudsEditorEngine {
             documentation:
                 'Quds workspace file `$filePath` in `${workspace.name}`.',
             sortPriority: 5,
+            replaceLength: typed.length,
           ));
         }
       }
@@ -1872,6 +1916,7 @@ class QudsEditorEngine {
           detail: desc,
           documentation: desc,
           sortPriority: 10,
+          replaceLength: typed.length,
         ));
       }
     }

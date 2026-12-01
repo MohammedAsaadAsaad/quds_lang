@@ -762,13 +762,79 @@ class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
     }
   }
 
+  bool _cutCurrentLineIfNoSelection() {
+    if (widget.readOnly) return false;
+    final sel = widget.controller.selection;
+    if (!sel.isValid || !sel.isCollapsed) return false;
+    final text = widget.controller.text;
+    if (text.isEmpty) return true;
+    final pos = sel.baseOffset.clamp(0, text.length);
+    final lineStart = pos == 0 ? 0 : text.lastIndexOf('\n', pos - 1) + 1;
+    final nextNl = text.indexOf('\n', pos);
+
+    final String copied;
+    final String newText;
+    final int newCaret;
+    if (nextNl >= 0) {
+      copied = text.substring(lineStart, nextNl + 1);
+      newText = text.replaceRange(lineStart, nextNl + 1, '');
+      newCaret = lineStart.clamp(0, newText.length);
+    } else {
+      copied = '${text.substring(lineStart)}\n';
+      if (lineStart > 0) {
+        newText = text.replaceRange(lineStart - 1, text.length, '');
+        final prevLineStart =
+            newText.isEmpty ? 0 : newText.lastIndexOf('\n') + 1;
+        newCaret = prevLineStart.clamp(0, newText.length);
+      } else {
+        newText = '';
+        newCaret = 0;
+      }
+    }
+
+    Clipboard.setData(ClipboardData(text: copied));
+    _suppressNextTextChange = true;
+    if (_popupTriggered && mounted) {
+      setState(() {
+        _popupTriggered = false;
+        _selectedCompletionIndex = 0;
+      });
+    }
+    widget.controller.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(offset: newCaret),
+    );
+    _lastText = newText;
+    _lastCursorOffset = newCaret;
+    _suppressNextTextChange = false;
+    widget.onChanged?.call(newText);
+    return true;
+  }
+
   KeyEventResult _handleEditorKeyEvent(FocusNode node, KeyEvent event) {
+    final hw = HardwareKeyboard.instance;
+
+    // Smart Cut (Ctrl+X / Cmd+X): cut full line when no text is selected;
+    // when text is selected, fall through to standard selection cut.
+    if (!widget.readOnly &&
+        event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.keyX &&
+        (hw.isControlPressed || hw.isMetaPressed) &&
+        !hw.isAltPressed &&
+        !hw.isShiftPressed &&
+        widget.controller.selection.isValid &&
+        widget.controller.selection.isCollapsed) {
+      if (_cutCurrentLineIfNoSelection()) {
+        return KeyEventResult.handled;
+      }
+    }
+
     // Manual summon via Ctrl+Space on desktop
     if (_isDesktopLayout &&
         !widget.readOnly &&
         event is KeyDownEvent &&
         event.logicalKey == LogicalKeyboardKey.space &&
-        HardwareKeyboard.instance.isControlPressed) {
+        hw.isControlPressed) {
       _refreshIntelligence(immediate: true);
       if (_completions.isNotEmpty) {
         setState(() {
@@ -862,7 +928,7 @@ class _QudsWebSmartEditorState extends State<QudsWebSmartEditor> {
       final before = text.substring(0, offset);
       final lineStart = before.lastIndexOf('\n') + 1;
       final currentLine = before.substring(lineStart);
-      final m = RegExp(r'([A-Za-z0-9_@:./-]*)$').firstMatch(currentLine);
+      final m = RegExp(r'([A-Za-z0-9_$-]*)$').firstMatch(currentLine);
       replaceStart = m != null ? (offset - m.group(1)!.length) : offset;
     }
     final after = text.substring(offset);

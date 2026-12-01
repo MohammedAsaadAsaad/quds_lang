@@ -1758,8 +1758,7 @@ MANDEL_ITER = 64
       final before = text.substring(0, pos);
       final lineStart = before.lastIndexOf('\n') + 1;
       final currentLine = before.substring(lineStart);
-      final wordMatch =
-          RegExp(r'([A-Za-z0-9_@:./-]*)$').firstMatch(currentLine);
+      final wordMatch = RegExp(r'([A-Za-z0-9_$-]*)$').firstMatch(currentLine);
       replaceStart =
           wordMatch != null ? (pos - wordMatch.group(1)!.length) : pos;
     }

@@ -586,5 +586,112 @@ void main() {
       expect(picked?.cursorOffset, equals(5));
       expect(find.byKey(const Key('desktop_completion_popup')), findsNothing);
     });
+
+    testWidgets(
+        'use quds:math:: section completion preserves parent module and Ctrl+X cuts whole line only when nothing is selected',
+        (tester) async {
+      // 1. Section & member replaceLength preservation
+      final secComps = completeMultiLanguageDocument(
+        'use quds:math::',
+        15,
+        QudsDocumentLanguage.quds,
+        filePath: 'main.quds',
+      );
+      final intervalItem = secComps.firstWhere((c) => c.label == 'interval');
+      expect(intervalItem.replaceLength, equals(0));
+      const src1 = 'use quds:math::';
+      final applied1 = src1.replaceRange(
+        src1.length - intervalItem.replaceLength!,
+        src1.length,
+        intervalItem.insertText,
+      );
+      expect(applied1, equals('use quds:math::interval'));
+
+      final secPrefixComps = completeMultiLanguageDocument(
+        'use quds:math::int',
+        18,
+        QudsDocumentLanguage.quds,
+        filePath: 'main.quds',
+      );
+      final intervalPrefix =
+          secPrefixComps.firstWhere((c) => c.label == 'interval');
+      expect(intervalPrefix.replaceLength, equals(3));
+      const src2 = 'use quds:math::int';
+      final applied2 = src2.replaceRange(
+        src2.length - intervalPrefix.replaceLength!,
+        src2.length,
+        intervalPrefix.insertText,
+      );
+      expect(applied2, equals('use quds:math::interval'));
+
+      // 2. Ctrl+X cuts the full current line when selection is collapsed
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final engine = QudsEditorEngine();
+      final ctrl = QudsSyntaxTextController(
+        engine: engine,
+        palette: QudsEditorThemePalette.dark(),
+        text: 'line1 = 1\nline2 = 2\nline3 = 3',
+      );
+      final focus = FocusNode();
+      addTearDown(() {
+        ctrl.dispose();
+        focus.dispose();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: QudsCodeEditorView(
+              controller: ctrl,
+              focusNode: focus,
+              palette: QudsEditorThemePalette.dark(),
+              analysis: engine.analyze(ctrl.text),
+              breakpoints: const {},
+              pausedLine: null,
+              completions: const [],
+              signatureHelp: null,
+              onToggleBreakpoint: (_) {},
+              onApplyCompletion: (_) {},
+              onApplyQuickFix: (_) {},
+              onSmartEnter: () {},
+              onSmartTab: (_) {},
+              onFormat: () {},
+              onToggleComment: () {},
+              isArabic: true,
+            ),
+          ),
+        ),
+      );
+
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+
+      // Place caret inside `line2 = 2` with NO selection -> Ctrl+X cuts entire line 2
+      ctrl.selection = const TextSelection.collapsed(offset: 14);
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyX);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyX);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(ctrl.text, equals('line1 = 1\nline3 = 3'));
+
+      // Now select ONLY `line1` (0..5) -> our line-cutter must NOT cut the whole line
+      ctrl.selection = const TextSelection(baseOffset: 0, extentOffset: 5);
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyX);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyX);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      // Line 1's ` = 1` remains intact (either untouched or standard cut removed only `line1`)
+      expect(ctrl.text, contains(' = 1\nline3 = 3'));
+    });
   });
 }

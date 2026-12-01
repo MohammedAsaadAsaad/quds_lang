@@ -658,6 +658,19 @@ void main() {
       expect(ctrl.text, '<div></div>');
       expect(ctrl.selection.baseOffset, 5);
       expect(find.byKey(const Key('desktop_completion_popup')), findsNothing);
+
+      // 3. Ctrl+X cuts full current line when no text is selected
+      ctrl.value = const TextEditingValue(
+        text: '<p>one</p>\n<p>two</p>\n<p>three</p>',
+        selection: TextSelection.collapsed(offset: 14),
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyX);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyX);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(ctrl.text, '<p>one</p>\n<p>three</p>');
     });
   });
 

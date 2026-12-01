@@ -1,0 +1,147 @@
+# Executable Quds conformance suite certifying 16 OOP, async, and expression rules:
+# QUDS-007, 009, 010, 012, 013, 015, 016, 017, 023, 027, 028, 029, 034, 035, 039, 049.
+
+# QUDS-007: typed functions & expression-bodied functions
+addPair(a: int, b: int) -> int = a + b
+
+# QUDS-015 & QUDS-016: properties with get/set + public/private/protected visibility
+class Account:
+  private var stored: int = 0
+  protected kind: String = "std"
+  property balance: int:
+    get = stored
+    set(v):
+      stored = v
+  private secretTag() -> String = "priv"
+  readTag() -> String = secretTag()
+
+# QUDS-017, QUDS-027, QUDS-035: abstract class, interface, mixin, extends/implements/with, super
+interface Describable:
+  describe() -> String = ""
+
+abstract class BaseUnit:
+  code: String required
+  baseInfo() -> String = "unit:{code}"
+
+mixin NamedMixin on BaseUnit:
+  tag() -> String = "mix:{code}"
+
+class Drone extends BaseUnit with NamedMixin implements Describable:
+  level: int required
+  describe() -> String = "{super.baseInfo()}:{tag()}:L{level}"
+
+# QUDS-028: deterministic cleanup with using
+class Handle:
+  title: String required
+  log: List<String> required
+  dispose():
+    log.add("closed:{title}")
+
+# QUDS-034: extension on existing type + extension type wrapping
+extend int:
+  doubled() -> int = this * 2
+
+type Meter wraps int:
+  require value >= 0
+
+# QUDS-010: async & async* stream
+fetchDouble(n: int) async -> int:
+  return n * 2
+
+emitTwo() async* -> int:
+  yield 5
+  yield 6
+
+# QUDS-012 & QUDS-049: typed catch, stack trace, rethrow
+failNow() -> void:
+  throw "bad-input"
+
+rethrowCheck() -> String:
+  try:
+    try:
+      failNow()
+    catch err, stack:
+      if "{stack}".length > 0:
+        rethrow
+  catch err: String:
+    return "caught:{err}"
+  return "none"
+
+main() async:
+  # QUDS-007 & QUDS-009: expression function + unified named-block constructor call
+  sum7 = addPair(4, 6)
+  drone = Drone:
+    code: "D1"
+    level: 3
+
+  # QUDS-010: async + async*
+  doubledAsync = await fetchDouble(7)
+  streamVals: List<int> = []
+  await for v in emitTwo():
+    streamVals.add(v)
+
+  # QUDS-012 & QUDS-049: try/catch/finally + typed catch + stack trace + rethrow
+  var finRan = false
+  try:
+    failNow()
+  catch err: String:
+    finRan = err.isEmpty
+  finally:
+    finRan = true
+  rethrowMsg = rethrowCheck()
+
+  # QUDS-013: Dart null safety (?, ?., ??, promotion)
+  maybeName: String? = null
+  safeLen = maybeName?.length ?? -1
+  nonNull: String? = "hi"
+  promotedLen = if nonNull != null: nonNull.length else: 0
+
+  # QUDS-015 & QUDS-016: property get/set + visibility
+  acc = Account()
+  acc.balance = 42
+  tag16 = acc.readTag()
+
+  # QUDS-017, QUDS-027, QUDS-035: extends/with/implements + with object update
+  drone2 = with drone:
+    level: 9
+  desc = drone2.describe()
+
+  # QUDS-023: single-line & multi-line lambdas
+  inc = (x: int) -> x + 1
+  compute: (int) -> int = (x: int) -> :
+    y = x * 2
+    return y + 3
+
+  # QUDS-028: using deterministic cleanup
+  usingLog: List<String> = []
+  using h = Handle(title: "f1", log: usingLog):
+    usingLog.add("open:{h.title}")
+
+  # QUDS-029: match patterns (values, guards, list, wildcard)
+  matchScore = match 15:
+    n when n > 10: "big:{n}"
+    _: "small"
+  listTag = match [1, 2, 3]:
+    [first, ...rest]: "{first}+{rest.length}"
+    _: "empty"
+
+  # QUDS-034: extension & wrapped type
+  extVal = 6.doubled()
+  dist = Meter(12)
+
+  # QUDS-039: comprehension & spread
+  base = [1, 2, 3]
+  comp = [x * 10 for x in base if x != 2]
+  spreadList = [0, ...comp, 99]
+
+  print "007_009:{sum7}:{drone.code}"
+  print "010:{doubledAsync}:{streamVals.join(',')}"
+  print "012_049:{finRan}:{rethrowMsg}"
+  print "013:{safeLen}:{promotedLen}"
+  print "015_016:{acc.balance}:{tag16}"
+  print "017_027_035:{desc}"
+  print "023:{inc(5)}:{compute(4)}"
+  print "028:{usingLog.join(',')}"
+  print "029:{matchScore}:{listTag}"
+  print "034:{extVal}:{dist}"
+  print "039:{spreadList.join(',')}"

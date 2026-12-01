@@ -1,0 +1,103 @@
+# Executable Quds conformance suite certifying core language rules:
+# QUDS-001, 002, 003, 005, 019, 020, 021, 031, 032, 048, 053, 084, 090, 102, 106.
+use dart:math as dmath
+
+/// Custom compile-time annotation for QUDS-019.
+annotation Tag(label: String)
+
+const BASE_OFFSET: int = 10
+
+/* Multiline block comment (QUDS-019) */
+@Tag(label: "core")
+doubleIt(n: int) -> int = n * 2
+
+addMutParam(var x: int, y: int) -> int:
+  x += y
+  return x
+
+describeFlag(flag: bool) -> String:
+  picked = if flag: "yes" else: "no"
+  return picked
+
+nullableLen(s: String?) -> int:
+  if let text = s:
+    return text.length
+  else:
+    return -1
+
+deferTrace() -> List<String>:
+  trace: List<String> = []
+  defer trace.add("first")
+  defer trace.add("second")
+  trace.add("body")
+  return trace
+
+scopeAndShadow() -> String:
+  var outer = 1
+  if true:
+    outer += 4
+    shadow outer = 99
+    if outer != 99:
+      throw StateError("shadow failed")
+  return "{outer}"
+
+checkedInput(n: int) -> int:
+  require n > 0, "n must be positive"
+  check n < 1000, "n too large"
+  assert n != 13
+  return n
+
+safeNullOps(s: String?) -> String:
+  var target: String? = s
+  target ??= "fallback"
+  len = s?.length ?? 0
+  return "{target}:{len}"
+
+doBlockCalc(seed: int) -> int:
+  calcVal = do:
+    var acc = seed
+    acc *= 3
+    acc -= 1
+    result acc
+  return calcVal
+
+main():
+  # QUDS-001 + QUDS-002 + QUDS-003 + dart:math interop
+  items: List<int> = [1, 2, 3]
+  lookup: Map<String, int> = map:
+    "a": 1
+    "b": 2
+  uniq: Set<int> = set:
+    1
+    2
+  pair = (10, tag: "quds")
+
+  # QUDS-020: interpolation, escaped braces, raw and triple strings
+  rawStr = r"raw\n{not_interp}"
+  escaped = "brace:\{ok\}:{pair.tag}:{dmath.max(items[1], BASE_OFFSET)}"
+
+  # QUDS-021: compound assignments
+  var acc = 20
+  acc += 5
+  acc -= 3
+  acc *= 2
+  acc = acc ~/ 4
+  var ratio = 9.0
+  ratio /= 3.0
+
+  # QUDS-084: var parameter only mutates locally
+  var callerVal = 7
+  mutResult = addMutParam(callerVal, 5)
+
+  print "001_002:{BASE_OFFSET}:{doubleIt(6)}"
+  print "003:{items.length}:{lookup['b']}:{uniq.length}:{pair.$1}:{pair.tag}"
+  print "005:{describeFlag(true)}:{describeFlag(false)}"
+  print "020:{escaped}:{rawStr}"
+  print "021:{acc}:{ratio.toInt()}"
+  print "031:{nullableLen('hello')}:{nullableLen(null)}"
+  print "048:{checkedInput(42)}"
+  print "053:{deferTrace().join(',')}"
+  print "084:{mutResult}:{callerVal}"
+  print "090:{scopeAndShadow()}"
+  print "102:{safeNullOps(null)}:{safeNullOps('abc')}"
+  print "106:{doBlockCalc(4)}"

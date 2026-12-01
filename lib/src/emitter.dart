@@ -4618,8 +4618,16 @@ class DartEmitter {
         break;
       case IfCaseStatement():
         final scrutinee = expression(node.scrutinee);
+        final symbol = node.scrutinee is Identifier
+            ? model.references[node.scrutinee]
+            : null;
+        final storedUnion = symbol != null ? _resolveType(symbol.type) : null;
         final rawMatched = model.types[node.scrutinee];
-        final matched = rawMatched == null ? null : _resolveType(rawMatched);
+        final matched = (storedUnion != null &&
+                storedUnion.contains(' | ') &&
+                functionTypeParts(storedUnion) == null)
+            ? storedUnion
+            : (rawMatched == null ? null : _resolveType(rawMatched));
         final savedMatched = _matched;
         if (matched != null && matched.contains(' | ')) _matched = matched;
         final typed =
@@ -4647,15 +4655,11 @@ class DartEmitter {
           line('if ($scrutinee case ${_pattern(node.pattern)}$guardSuffix) {');
         }
         _matched = savedMatched;
-        final symbol = node.scrutinee is Identifier
-            ? model.references[node.scrutinee]
-            : null;
         final alreadyPromoted =
             symbol != null && _unionCaseBindings.contains(symbol);
         if (matched != null &&
             matched.contains(' | ') &&
-            typed != null &&
-            typed.name == null) {
+            ((typed != null && typed.name == null) || isBareTypeBinding)) {
           if (symbol != null) _unionCaseBindings.add(symbol);
         }
         _depth++;
@@ -4961,6 +4965,11 @@ class DartEmitter {
         (symbol.classDeclaration != null ||
             symbol.nativeClass != null ||
             symbol.external)) {
+      if (_matched != null && _matched!.contains(' | ')) {
+        final cls =
+            '${_dartType(_matched!)}_${_alt(_dartType(symbol.dartName))}';
+        return '$cls()';
+      }
       return '${_dartType(symbol.dartName)} _';
     }
     return 'final ${model.declarations[pattern]!.dartName}';

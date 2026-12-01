@@ -1,0 +1,128 @@
+# Executable Quds conformance suite certifying 15 advanced language rules:
+# QUDS-036, 037, 038, 041, 042, 046, 047, 050, 051, 097, 098, 103, 105, 108, 109.
+
+# QUDS-036: operator overloading + QUDS-042: static & class const
+class Vec2:
+  x: int required
+  y: int required
+  static const originX: int = 0
+  static var created: int = 0
+
+  operator +(other: Vec2) -> Vec2 = Vec2(x: x + other.x, y: y + other.y)
+
+# QUDS-046: callable class via call
+class Multiplier:
+  factor: int required
+  call(v: int) -> int = v * factor
+
+# QUDS-047: with and with? immutable object update
+class Config:
+  host: String required
+  port: int required
+
+# QUDS-050 & QUDS-051: value class structural equality & auto copyWith
+value class Profile:
+  name: String required
+  bio: String? = null
+
+# QUDS-097 & QUDS-098: sealed type ADT & exhaustive match expression
+sealed type Shape:
+  Circle(radius: int)
+  Rect(w: int, h: int)
+
+areaScore(s: Shape) -> int = match s:
+  Circle(r): r * r * 3
+  Rect(w, h): w * h
+
+# QUDS-103: extension type wrapping with checked invariant
+type PositiveInt wraps int:
+  require value > 0
+
+# QUDS-037: sync* generator with yield and yield*
+countPair(n: int) sync* -> int:
+  yield n
+  yield n + 1
+
+countAll() sync* -> int:
+  yield* countPair(1)
+  yield 10
+
+# QUDS-105: pipeline helpers
+inc(n: int) -> int = n + 1
+triple(n: int) -> int = n * 3
+
+# QUDS-108 & QUDS-109: Result<T, E> and ? propagation
+parsePositive(n: int) -> Result<int, String>:
+  if n <= 0:
+    return Error("non-positive")
+  return Ok(n)
+
+sumPositives(a: int, b: int) -> Result<int, String>:
+  x = parsePositive(a)?
+  y = parsePositive(b)?
+  return Ok(x + y)
+
+main():
+  # QUDS-036 + QUDS-042
+  Vec2.created = 2
+  sumV = Vec2(x: 2, y: 3) + Vec2(x: 4, y: 5)
+
+  # QUDS-037
+  genItems = countAll().toList()
+
+  # QUDS-038: record & destructuring
+  rec = (10, 20, tag: "ok")
+  (a, b, tag: t) = rec
+
+  # QUDS-041: late binding (including branch-assigned late)
+  late greeting: String
+  greeting = "quds"
+
+  # QUDS-046: callable class
+  m3 = Multiplier(factor: 3)
+
+  # QUDS-047: with & with?
+  baseCfg = Config(host: "local", port: 80)
+  updatedCfg = with baseCfg:
+    port: 443
+  maybeCfg: Config? = null
+  skippedCfg = with? maybeCfg:
+    port: 9000
+
+  # QUDS-050 & QUDS-051: value class equality & copyWith (omitted vs explicit null)
+  p1 = Profile(name: "Ali", bio: "dev")
+  p2 = Profile(name: "Ali", bio: "dev")
+  pKept = p1.copyWith(name: "Omar")
+  pCleared = p1.copyWith(bio: null)
+
+  # QUDS-097 & QUDS-098
+  a1 = areaScore(Circle(2))
+  a2 = areaScore(Rect(3, 4))
+
+  # QUDS-103
+  pos = PositiveInt(9)
+
+  # QUDS-105: pipeline
+  piped = 4 |> inc |> triple
+
+  # QUDS-108 & QUDS-109
+  okRes = sumPositives(3, 4)
+  errRes = sumPositives(3, -1)
+  okTxt = match okRes:
+    Ok(v): "ok:{v}"
+    Error(e): "err:{e}"
+  errTxt = match errRes:
+    Ok(v): "ok:{v}"
+    Error(e): "err:{e}"
+
+  print "036_042:{sumV.x},{sumV.y}:{Vec2.originX}:{Vec2.created}"
+  print "037:{genItems.join(',')}"
+  print "038:{a}:{b}:{t}"
+  print "041:{greeting}"
+  print "046:{m3(7)}"
+  print "047:{updatedCfg.host}:{updatedCfg.port}:{skippedCfg}"
+  print "050_051:{p1 == p2}:{pKept.name},{pKept.bio}:{pCleared.name},{pCleared.bio}"
+  print "097_098:{a1}:{a2}"
+  print "103:{pos}"
+  print "105:{piped}"
+  print "108_109:{okTxt}|{errTxt}"

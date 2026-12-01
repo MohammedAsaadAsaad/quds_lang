@@ -993,6 +993,7 @@ class Analyzer {
   String? _methodLibrary;
   final _promoted = <String, String>{};
   final _consumed = <Symbol, SourceSpan>{};
+  final _lateAssigned = <Symbol>{};
   final _analyzedLazy = <FieldDeclaration>{};
   final _fieldSymbols = <Symbol>{};
   var _readonlyMethod = false;
@@ -1641,6 +1642,14 @@ class Analyzer {
       _typeNames.removeAll(added);
       late final String dartName;
       if (method.isOperator) {
+        if (method.name == '==') {
+          if (method.parameters.length != 1) {
+            fail('operator == requires exactly one parameter', method);
+          }
+          if (effective != '<infer>' && effective != 'bool') {
+            fail('operator == must return bool', method);
+          }
+        }
         final sigKey =
             '${method.name}(${method.parameters.map((p) => p.type.trim()).join(",")})';
         if (!seenOperatorSigs.add(sigKey)) {
@@ -5033,6 +5042,7 @@ class Analyzer {
         savedReturn = _returnType;
     final savedPromoted = Map<String, String>.from(_promoted);
     final savedConsumed = Map<Symbol, SourceSpan>.from(_consumed);
+    final savedLateAssigned = Set<Symbol>.from(_lateAssigned);
     _promoted.clear();
     _consumed.clear();
     // A top-level function does not close over the caller's locals. Calls
@@ -5144,6 +5154,9 @@ class Analyzer {
     _consumed
       ..clear()
       ..addAll(savedConsumed);
+    _lateAssigned
+      ..clear()
+      ..addAll(savedLateAssigned);
     _checking.remove(function);
     _checked.add(function);
     _typeNames
@@ -5326,6 +5339,44 @@ class Analyzer {
     _scope = saved;
   }
 
+  /// Extracts the matched arm type from an unguarded `if name is Arm` statement
+  /// (covering both `TypedPattern` and bare nominal class `BindingPattern`).
+  Map<String, String>? _remainingUnionArm(IfCaseStatement node) {
+    if (node.guard != null) return null;
+    final scrutinee = node.scrutinee;
+    if (scrutinee is! Identifier) return null;
+    final symbol = model.references[scrutinee];
+    if (symbol == null) return null;
+    String? rawArm;
+    final pattern = node.pattern;
+    if (pattern is TypedPattern) {
+      rawArm = pattern.type;
+    } else if (pattern is BindingPattern) {
+      final ref = model.references[pattern];
+      if (ref != null &&
+          ref.classCase == null &&
+          (ref.classDeclaration != null ||
+              ref.nativeClass != null ||
+              ref.external)) {
+        rawArm = ref.type.isNotEmpty ? ref.type : ref.name;
+      }
+    }
+    if (rawArm == null) return null;
+    final visible = _resolveType(_promoted[scrutinee.name] ?? symbol.type);
+    final arm = _resolveType(rawArm);
+    if (!visible.contains(' | ') || functionTypeParts(visible) != null) {
+      return null;
+    }
+    final parts = [for (final part in visible.split(' | ')) part.trim()];
+    if (!parts.contains(arm)) return null;
+    final rest = [
+      for (final part in parts)
+        if (part != arm) part
+    ];
+    if (rest.isEmpty) return null;
+    return {scrutinee.name: rest.join(' | ')};
+  }
+
   /// After `if name is Arm: return`, a two-arm union leaves the other arm.
   /// After `guard cond else: return`, the condition holds for the rest of the block.
   /// The fact belongs to this statement list, so a nested block cannot leak it.
@@ -5340,24 +5391,12 @@ class Analyzer {
         !_alwaysExits(node.body)) {
       return null;
     }
-    final scrutinee = node.scrutinee;
-    final pattern = node.pattern;
-    if (scrutinee is! Identifier || pattern is! TypedPattern) return null;
-    final symbol = model.references[scrutinee];
-    if (symbol == null) return null;
-    final visible = _resolveType(_promoted[scrutinee.name] ?? symbol.type);
-    final arm = _resolveType(pattern.type);
-    if (!visible.contains(' | ') || functionTypeParts(visible) != null) {
-      return null;
-    }
-    final parts = [for (final part in visible.split(' | ')) part.trim()];
-    if (!parts.contains(arm)) return null;
-    final rest = [
-      for (final part in parts)
-        if (part != arm) part
-    ];
-    if (rest.length != 1) return null;
-    return {scrutinee.name: rest.single};
+    final remaining = _remainingUnionArm(node);
+    if (remaining == null) return null;
+    // Keep post-exit promotion conservative when multiple arms remain unless
+    // further narrowed; single remaining arm promotes directly.
+    if (remaining.values.single.contains(' | ')) return null;
+    return remaining;
   }
 
   bool _alwaysExits(List<Statement> body) {
@@ -5465,6 +5504,12 @@ class Analyzer {
           if (!existing.mutable && !existing.lateOpen) {
             fail('Cannot assign immutable binding ${node.name}', node);
           }
+          if (!existing.mutable && existing.lateOpen) {
+            if (_lateAssigned.contains(existing)) {
+              fail('Cannot reassign immutable late binding ${node.name}', node);
+            }
+            _lateAssigned.add(existing);
+          }
           if (node.operator == '??=') {
             _checkIfNull(existing.type, type, node);
           } else {
@@ -5569,29 +5614,40 @@ class Analyzer {
       case IfStatement():
         _requireBool(node.condition, 'if condition must be bool');
         final beforeIf = Map<Symbol, SourceSpan>.from(_consumed);
+        final beforeLate = Set<Symbol>.from(_lateAssigned);
         _withPromotions(_promotions(node.condition, whenTrue: true),
             () => statements(node.thenBody, nested: true));
         final afterThen = Map<Symbol, SourceSpan>.from(_consumed);
+        final lateAfterThen = Set<Symbol>.from(_lateAssigned);
         final thenExits = _alwaysExits(node.thenBody);
         _consumed
           ..clear()
           ..addAll(beforeIf);
+        _lateAssigned
+          ..clear()
+          ..addAll(beforeLate);
         _withPromotions(_promotions(node.condition, whenTrue: false),
             () => statements(node.elseBody, nested: true));
         final afterElse = Map<Symbol, SourceSpan>.from(_consumed);
+        final lateAfterElse = Set<Symbol>.from(_lateAssigned);
         final elseExits =
             node.elseBody.isNotEmpty && _alwaysExits(node.elseBody);
         _consumed.clear();
+        _lateAssigned.clear();
         if (thenExits && elseExits) {
           _consumed.addAll(beforeIf);
+          _lateAssigned.addAll(beforeLate);
         } else if (thenExits) {
           _consumed.addAll(afterElse);
+          _lateAssigned.addAll(lateAfterElse);
         } else if (elseExits) {
           _consumed.addAll(afterThen);
+          _lateAssigned.addAll(lateAfterThen);
         } else {
           _consumed
             ..addAll(afterThen)
             ..addAll(afterElse);
+          _lateAssigned.addAll(lateAfterThen.intersection(lateAfterElse));
         }
       case ForStatement():
         final asValue = _armValueLoop;
@@ -6128,7 +6184,14 @@ class Analyzer {
           _consumed
             ..clear()
             ..addAll(beforeCase);
-          statements(node.elseBody, nested: true);
+          final elseFacts = _remainingUnionArm(node);
+          if (elseFacts != null) {
+            _withPromotions(elseFacts, () {
+              statements(node.elseBody, nested: true);
+            });
+          } else {
+            statements(node.elseBody, nested: true);
+          }
           final afterCaseElse = Map<Symbol, SourceSpan>.from(_consumed);
           final caseElseExits = _alwaysExits(node.elseBody);
           _consumed.clear();
@@ -6926,9 +6989,26 @@ class Analyzer {
             }
           }
           var posIdx = 0;
+          var positionalCount = 0;
           for (var i = 0; i < pattern.fields.length; i++) {
             final fieldName =
                 i < pattern.names.length ? pattern.names[i] : null;
+            if (fieldName == null) positionalCount++;
+          }
+          if ((_assignPattern || _mutablePattern) &&
+              positionalCount != positional.length) {
+            fail(
+                'Record pattern expects $positionalCount positional fields, but $type has ${positional.length}',
+                pattern);
+          }
+          for (var i = 0; i < pattern.fields.length; i++) {
+            final fieldName =
+                i < pattern.names.length ? pattern.names[i] : null;
+            if (fieldName != null &&
+                (_assignPattern || _mutablePattern) &&
+                !named.containsKey(fieldName)) {
+              fail('Record type $type has no named field $fieldName', pattern);
+            }
             final fieldType = fieldName != null
                 ? (named[fieldName] ?? 'dynamic')
                 : (posIdx < positional.length ? positional[posIdx++] : type);
@@ -10648,6 +10728,18 @@ class Analyzer {
     if (node.name == r'$') {
       error('E300', 'Use a loop context property such as \$.index', node);
     }
+    if (node.name == 'super') {
+      if (_thisType == null) {
+        fail('super is only valid inside a subclass or mixin method', node);
+      }
+      final current = _typeSymbol(_genericHead(_thisType!))?.classDeclaration;
+      final superType = current?.superclass ?? current?.onType;
+      if (superType == null) {
+        fail('Class ${_thisType!} has no superclass for super', node);
+      }
+      model.references[node] = Symbol('super', 'super', superType);
+      return _readonlyMethod ? 'readonly $superType' : superType;
+    }
     final symbol = _scope.lookup(node.name);
     if (symbol == null && _thisType != null) {
       final current = _thisType!;
@@ -12417,20 +12509,50 @@ class Analyzer {
       if (node.arguments.length != 1) {
         fail('${symbol.name} expects one value', node);
       }
-      final type = expression(node.arguments.single.value);
       model.argumentOrder[node] = [0];
-      final expected = _expected == null ? null : stripReadonlyType(_expected!);
-      final returned =
-          _returnType == null ? null : stripReadonlyType(_returnType!);
-      final target = expected != null && expected.startsWith('Result<')
-          ? expected
-          : returned != null && returned.startsWith('Result<')
-              ? returned
-              : null;
-      if (target != null) {
-        return target.startsWith('Future<')
-            ? target.substring(7, target.length - 1)
-            : target;
+      String? unwrapResultTarget(String? raw) {
+        if (raw == null) return null;
+        var t = stripReadonlyType(raw);
+        if (t.startsWith('Future<') && t.endsWith('>')) {
+          t = t.substring(7, t.length - 1).trim();
+        }
+        return t.startsWith('Result<') && t.endsWith('>') ? t : null;
+      }
+
+      final expectedTarget = unwrapResultTarget(_expected);
+      if (expectedTarget != null) {
+        final parts =
+            _splitTypes(expectedTarget.substring(7, expectedTarget.length - 1));
+        if (parts.length == 2) {
+          final expectedArg = symbol.name == 'Ok' ? parts[0] : parts[1];
+          final savedExpected = _expected;
+          _expected = expectedArg;
+          final String type;
+          try {
+            type = expression(node.arguments.single.value);
+          } finally {
+            _expected = savedExpected;
+          }
+          if (!_acceptExpected(
+              node.arguments.single.value, type, expectedArg)) {
+            fail(
+                '${symbol.name} value of type $type is incompatible with $expectedArg',
+                node);
+          }
+          return expectedTarget;
+        }
+      }
+      final type = expression(node.arguments.single.value);
+      final returnedTarget = unwrapResultTarget(_returnType);
+      if (returnedTarget != null) {
+        final parts =
+            _splitTypes(returnedTarget.substring(7, returnedTarget.length - 1));
+        if (parts.length == 2) {
+          final expectedArg = symbol.name == 'Ok' ? parts[0] : parts[1];
+          if (compatible(type, expectedArg)) {
+            return returnedTarget;
+          }
+        }
       }
       return symbol.name == 'Ok'
           ? 'Result<$type, Object>'
@@ -14453,15 +14575,19 @@ class Analyzer {
     if (type.startsWith('readonly ')) {
       error('E307', 'A readonly reference cannot be mutated', node);
     }
+    if (!node.nullAware && isNullableType(type)) {
+      error('E308', 'Use with? for nullable receiver $type', node);
+    }
     final bare = unwrap(type);
     final declaration = _global.symbols[bare]?.classDeclaration;
     if (declaration == null) {
       error('E300', 'with requires a class value', node);
     }
-    model.shapes[node] = declaration.fields.map((field) => field.name).toList();
+    final allFields =
+        _fieldsOf(declaration).where((field) => !field.isStatic).toList();
+    model.shapes[node] = allFields.map((field) => field.name).toList();
     for (var i = 0; i < node.fields.length; i++) {
-      final fields =
-          declaration.fields.where((field) => field.name == node.fields[i]);
+      final fields = allFields.where((field) => field.name == node.fields[i]);
       if (fields.length != 1) {
         error('E300', 'No field ${node.fields[i]} on $bare', node);
       }

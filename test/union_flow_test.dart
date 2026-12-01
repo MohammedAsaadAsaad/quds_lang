@@ -102,4 +102,91 @@ main():
     expect(
         '${run.stdout}'.replaceAll('\r\n', '\n'), 's:sd|i:4|s:five|i:99|ok\n');
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+      'if-is-else narrows two-arm, chained 3-arm, and bare nominal class unions on VM and JS',
+      () async {
+    const source = '''
+class Box:
+  value: int required
+
+describeTwo(v: int | String) -> String:
+  if v is int:
+    return "n:{v + 1}"
+  else:
+    return "s:{v.length}"
+
+describeThree(v: int | String | double) -> String:
+  if v is int:
+    return "i:{v + 1}"
+  else if v is String:
+    return "s:{v.length}"
+  else:
+    return "d:{v.round()}"
+
+describeNominal(v: Box | String) -> String:
+  if v is Box:
+    return "b:{v.value}"
+  else:
+    return "t:{v.toUpperCase()}"
+
+describeNominalReturn(v: Box | String) -> int:
+  if v is Box:
+    return v.value
+  return v.length
+
+main():
+  print describeTwo(4)
+  print describeTwo("quds")
+  print describeThree(9)
+  print describeThree("hi")
+  print describeThree(3.7)
+  print describeNominal(Box(value: 42))
+  print describeNominal("ok")
+  print describeNominalReturn(Box(value: 7))
+  print describeNominalReturn("hello")
+''';
+    final result = compile(source, file: 'if_case_else_union.quds');
+    final root = Directory.systemTemp.createTempSync('quds-if-case-else-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final output = File('${root.path}/main.dart')
+      ..writeAsStringSync(result.dart);
+    writeSdkBundles(root.path, result);
+
+    final analysis = await Process.run(
+        Platform.resolvedExecutable, ['analyze', output.path]);
+    expect(analysis.exitCode, 0,
+        reason: '${analysis.stdout}${analysis.stderr}');
+
+    const expected = 'n:5\ns:4\ni:10\ns:2\nd:4\nb:42\nt:OK\n7\n5\n';
+    final vm = await Process.run(Platform.resolvedExecutable, [output.path]);
+    expect(vm.exitCode, 0, reason: '${vm.stdout}${vm.stderr}');
+    expect('${vm.stdout}'.replaceAll('\r\n', '\n'), expected);
+
+    final js = '${root.path}/main.js';
+    final build = await Process.run(
+        Platform.resolvedExecutable, ['compile', 'js', output.path, '-o', js]);
+    expect(build.exitCode, 0, reason: '${build.stdout}${build.stderr}');
+    final run = await Process.run('node',
+        ['-e', 'globalThis.self = globalThis; require(process.argv[1]);', js]);
+    expect(run.exitCode, 0, reason: '${run.stdout}${run.stderr}');
+    expect('${run.stdout}'.replaceAll('\r\n', '\n'), expected);
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('guarded if-is-else does not unsoundly narrow union in else branch', () {
+    const unsafe = '''
+read(v: int | String) -> int:
+  if v is int when v > 0:
+    return v
+  else:
+    return v.length
+main():
+  print read(-1)
+''';
+    expect(
+      () => compile(unsafe, file: 'guarded_else_unsafe.quds'),
+      throwsA(isA<CompilerException>().having(
+          (e) => e.span.file, 'Quds source', 'guarded_else_unsafe.quds')),
+    );
+  });
 }

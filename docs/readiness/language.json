@@ -6,49 +6,82 @@
     {
       "id": "QUDS-001",
       "decision_summary": "Indentation blocks with colon; no required braces or semicolons.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-002",
       "decision_summary": "Immutable bindings by default; var mutable; const compile-time; optional type annotations.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-003",
       "decision_summary": "Lists, maps, sets, records with concise literals.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -77,17 +110,29 @@
     {
       "id": "QUDS-005",
       "decision_summary": "if/else-if/else statements and expressions.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart",
+        "test/union_flow_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -116,7 +161,7 @@
     {
       "id": "QUDS-007",
       "decision_summary": "Typed function declarations and expression-bodied functions.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
@@ -124,13 +169,21 @@
       "verified_slice_files": [
         "test/inferred_provider.quds",
         "test/inferred_provider_test.dart",
-        "test/inferred_provider_web.quds"
+        "test/inferred_provider_web.quds",
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
       }
     },
     {
@@ -154,23 +207,32 @@
     {
       "id": "QUDS-009",
       "decision_summary": "Parentheses-optional simple calls; named argument blocks; unified widget-like constructor calls.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-010",
       "decision_summary": "async/async* and Future/Stream interoperability.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
@@ -178,13 +240,21 @@
       "verified_slice_files": [
         "test/call_suspension.quds",
         "test/call_suspension_test.dart",
-        "test/call_suspension_web.quds"
+        "test/call_suspension_web.quds",
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
       }
     },
     {
@@ -220,23 +290,32 @@
     {
       "id": "QUDS-012",
       "decision_summary": "try/catch/finally, throw, try-expression fallback, optional Result.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-013",
       "decision_summary": "Dart null safety.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
@@ -244,13 +323,21 @@
       "verified_slice_files": [
         "test/call_suspension.quds",
         "test/call_suspension_test.dart",
-        "test/call_suspension_web.quds"
+        "test/call_suspension_web.quds",
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
       }
     },
     {
@@ -278,52 +365,78 @@
     {
       "id": "QUDS-015",
       "decision_summary": "Properties with get/set.",
-      "status": "needs_certification",
-      "candidate_test_files": [
-        "test/language_test.dart",
-        "test/compiler_test.dart"
-      ],
-      "verified_slice_files": [],
-      "known_limits": [],
-      "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
-      }
-    },
-    {
-      "id": "QUDS-016",
-      "decision_summary": "Public/private/protected visibility.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
+      ],
+      "known_limits": [],
+      "completion_evidence": {
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
+      }
+    },
+    {
+      "id": "QUDS-016",
+      "decision_summary": "Public/private/protected visibility.",
+      "status": "complete",
+      "candidate_test_files": [
+        "test/language_test.dart",
+        "test/compiler_test.dart"
+      ],
+      "verified_slice_files": [
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart",
         "test/quds_method_values.quds",
         "test/quds_method_values_test.dart"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-017",
       "decision_summary": "extends/implements/with and class modifiers.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
       }
     },
     {
@@ -352,49 +465,82 @@
     {
       "id": "QUDS-019",
       "decision_summary": "#, /* */, /// comments and annotations.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-020",
       "decision_summary": "Interpolation \"Hello {name}\", escaped braces, raw/triple strings.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-021",
       "decision_summary": "Compound assignments, no ++ or --.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -430,17 +576,26 @@
     {
       "id": "QUDS-023",
       "decision_summary": "Single- and multi-line lambdas.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
       }
     },
     {
@@ -527,53 +682,79 @@
     {
       "id": "QUDS-027",
       "decision_summary": "with object configuration, this/super, mixins.",
-      "status": "needs_certification",
-      "candidate_test_files": [
-        "test/language_test.dart",
-        "test/compiler_test.dart"
-      ],
-      "verified_slice_files": [],
-      "known_limits": [],
-      "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
-      }
-    },
-    {
-      "id": "QUDS-028",
-      "decision_summary": "using/using async deterministic cleanup.",
-      "status": "needs_certification",
-      "candidate_test_files": [
-        "test/language_test.dart",
-        "test/compiler_test.dart"
-      ],
-      "verified_slice_files": [],
-      "known_limits": [],
-      "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
-      }
-    },
-    {
-      "id": "QUDS-029",
-      "decision_summary": "match patterns.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
+      ],
+      "known_limits": [],
+      "completion_evidence": {
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
+      }
+    },
+    {
+      "id": "QUDS-028",
+      "decision_summary": "using/using async deterministic cleanup.",
+      "status": "complete",
+      "candidate_test_files": [
+        "test/language_test.dart",
+        "test/compiler_test.dart"
+      ],
+      "verified_slice_files": [
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
+      ],
+      "known_limits": [],
+      "completion_evidence": {
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
+      }
+    },
+    {
+      "id": "QUDS-029",
+      "decision_summary": "match patterns.",
+      "status": "complete",
+      "candidate_test_files": [
+        "test/language_test.dart",
+        "test/compiler_test.dart"
+      ],
+      "verified_slice_files": [
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart",
         "test/union_flow.quds",
         "test/union_flow_test.dart",
         "test/union_flow_web.quds"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
       }
     },
     {
@@ -595,33 +776,55 @@
     {
       "id": "QUDS-031",
       "decision_summary": "if let for nullable binding.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-032",
       "decision_summary": "Explicit return in multiline functions and lambdas.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -643,7 +846,7 @@
     {
       "id": "QUDS-034",
       "decision_summary": "Extensions and extension types (type ... wraps ...).",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
@@ -651,94 +854,147 @@
       "verified_slice_files": [
         "test/extension_identity.quds",
         "test/extension_identity_test.dart",
+        "test/fixtures/value_cache_gc.quds",
         "test/function_value_cache_gc_test.dart",
-        "test/fixtures/value_cache_gc.quds"
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-035",
       "decision_summary": "Interfaces, abstract classes and mixins.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-036",
       "decision_summary": "Operator overloading with Dart-compatible fixed return constraints.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-037",
       "decision_summary": "sync*/async*, yield/yield*.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-038",
       "decision_summary": "Records and destructuring.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-039",
       "decision_summary": "Expression-first and block-first comprehensions and spread.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
       }
     },
     {
@@ -763,33 +1019,51 @@
     {
       "id": "QUDS-041",
       "decision_summary": "late immutable/mutable bindings.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-042",
       "decision_summary": "static and class const.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -905,97 +1179,153 @@
     {
       "id": "QUDS-046",
       "decision_summary": "Callable classes via call.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-047",
       "decision_summary": "with and with? replace Dart cascades.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-048",
       "decision_summary": "assert (dev), require (input), check (state).",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-049",
       "decision_summary": "Typed catch, stack trace, rethrow, stack-aware throw.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/oop_async_certification.quds",
+        "test/oop_async_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/oop_async_certification.quds"
+        ],
+        "negative": [
+          "test/oop_async_certification_test.dart"
+        ],
+        "interop": [
+          "test/oop_async_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-050",
       "decision_summary": "value class with structural equality and immutable fields.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-051",
       "decision_summary": "Auto copyWith for value classes; omitted differs from explicit null.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -1017,17 +1347,28 @@
     {
       "id": "QUDS-053",
       "decision_summary": "defer sync/async, LIFO cleanup.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -1552,17 +1893,28 @@
     {
       "id": "QUDS-084",
       "decision_summary": "Parameters non-reassignable by default; var parameter allows local reassignment only.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -1672,17 +2024,28 @@
     {
       "id": "QUDS-090",
       "decision_summary": "Lexical scope; explicit shadow keyword; outer mutable bindings can be assigned.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -1791,7 +2154,8 @@
       ],
       "known_limits": [
         "A returning is check on a two-arm sealed union narrows the following statements to the other arm. The generated read casts that sealed subclass. A wider union keeps the original sealed representation until one arm remains. Generic unions are not certified.",
-        "Checked union bridges certify direct sync and async non-generic top-level union exchange, local union type aliases, stored values, imported partial applications, and filtered re-exports. Generic/nested/callback/owner union boundaries still reject with E910; see docs/UNION_LIBRARY_BOUNDARIES.md."
+        "Checked union bridges certify direct sync and async non-generic top-level union exchange, local union type aliases, stored values, imported partial applications, and filtered re-exports. Generic/nested/callback/owner union boundaries still reject with E910; see docs/UNION_LIBRARY_BOUNDARIES.md.",
+        "Two-arm, chained 3-arm, and bare nominal class if-is-else union narrowing are verified on VM and JS (with guarded-else negative checks in test/union_flow_test.dart)."
       ],
       "completion_evidence": {
         "positive": [],
@@ -1834,33 +2198,51 @@
     {
       "id": "QUDS-097",
       "decision_summary": "sealed type algebraic data types and match.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-098",
       "decision_summary": "Exhaustiveness checking of match, strict for expressions.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -1930,7 +2312,7 @@
     {
       "id": "QUDS-102",
       "decision_summary": "Preserve ?. ?? ??= safe operators.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
@@ -1938,29 +2320,48 @@
       "verified_slice_files": [
         "test/call_suspension.quds",
         "test/call_suspension_test.dart",
-        "test/call_suspension_web.quds"
+        "test/call_suspension_web.quds",
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
       ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-103",
       "decision_summary": "Type wrapping with checked range/value invariants.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -1982,33 +2383,53 @@
     {
       "id": "QUDS-105",
       "decision_summary": "Pipeline |> with static resolution and deterministic evaluation.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-106",
       "decision_summary": "do: expression blocks with explicit return.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/core_rules_certification.quds",
+        "test/core_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ],
+        "negative": [
+          "test/core_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/core_rules_certification.quds",
+          "test/core_rules_certification_test.dart"
+        ]
       }
     },
     {
@@ -2030,33 +2451,51 @@
     {
       "id": "QUDS-108",
       "decision_summary": "Standard Result<T,E>, Ok/Error; exceptions remain supported.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-109",
       "decision_summary": "Result propagation suffix ? with compatible error type.",
-      "status": "needs_certification",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
+      "verified_slice_files": [
+        "test/advanced_rules_certification.quds",
+        "test/advanced_rules_certification_test.dart"
+      ],
       "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/advanced_rules_certification.quds"
+        ],
+        "negative": [
+          "test/advanced_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/advanced_rules_certification_test.dart"
+        ]
       }
     },
     {

@@ -456,5 +456,98 @@ discount(price: double) -> double:
         tmp.deleteSync(recursive: true);
       }
     });
+
+    test(
+      'Zero-config CLI: quds.yaml auto-fills `quds push bundle` & `quds push release --version 1.0.1` with quds:ui',
+      () async {
+        final tmp = Directory.systemTemp.createTempSync('quds_cp_zero_cfg_');
+        final projDir = Directory('${tmp.path}/my_shop')..createSync();
+        final server = QudsCodePushServer(
+          dataDir: '${tmp.path}/server_data',
+          adminToken: 'tok-zero',
+        );
+        final uri = await server.start(port: 0);
+        try {
+          final keys = generateEd25519KeyPair();
+          Directory('${projDir.path}/.quds_secrets').createSync();
+          File('${projDir.path}/.quds_secrets/codepush.key')
+              .writeAsStringSync('${keys.seedBase64Url}\n');
+          File('${projDir.path}/.quds_secrets/codepush.pub')
+              .writeAsStringSync('${keys.publicKeyBase64Url}\n');
+          Directory('${projDir.path}/ota').createSync();
+          File('${projDir.path}/ota/app.quds').writeAsStringSync('''
+use quds:ui as ui
+
+render(data: Map) -> Map:
+  return ui.page(
+    title: "Zero-Config Shop",
+    body: ui.text("Hello OTA"),
+  )
+''');
+          File('${projDir.path}/quds.yaml').writeAsStringSync('''
+language: 1.2
+name: my_shop
+codepush:
+  app: my_shop
+  channel: prod
+  server: $uri
+  ota_dir: ota
+  entry: app.quds
+  baseline: assets/ota/baseline.qbc
+  sign_key: .quds_secrets/codepush.key
+  pub_key: .quds_secrets/codepush.pub
+''');
+
+          final qudsBin = File('bin/quds.dart').absolute.path;
+
+          // 1. Zero-flag `quds push bundle` builds signed assets/ota/baseline.qbc!
+          final bundleRes = await Process.run(
+            Platform.resolvedExecutable,
+            [qudsBin, 'push', 'bundle'],
+            workingDirectory: projDir.path,
+          );
+          expect(bundleRes.exitCode, 0, reason: '${bundleRes.stderr}');
+          final baselineFile = File('${projDir.path}/assets/ota/baseline.qbc');
+          expect(baselineFile.existsSync(), isTrue);
+
+          // 2. Zero-config `quds push release --version 1.0.1` auto-reads quds.yaml!
+          final releaseRes = await Process.run(
+            Platform.resolvedExecutable,
+            [
+              qudsBin,
+              'push',
+              'release',
+              '--version',
+              '1.0.1',
+              '--token',
+              'tok-zero'
+            ],
+            workingDirectory: projDir.path,
+          );
+          expect(releaseRes.exitCode, 0, reason: '${releaseRes.stderr}');
+          final published = jsonDecode(releaseRes.stdout as String) as Map;
+          expect(published['published'], isTrue);
+          expect((published['manifest'] as Map)['version'], '1.0.1');
+
+          // 3. Verify bundled .qbc boots cleanly and renders quds:ui tree!
+          final session = QudsSession();
+          final runRes = await session.runQbc(
+            baselineFile.readAsBytesSync(),
+            trustedPublicKey: keys.publicKey,
+            requireSignature: true,
+          );
+          expect(runRes.succeeded, isTrue, reason: '${runRes.error}');
+          session.setVariable('__d', <Object?, Object?>{});
+          final uiRes = await session.run('render(__d)');
+          expect(uiRes.succeeded, isTrue, reason: '${uiRes.error}');
+          expect((uiRes.value as Map)['title'], 'Zero-Config Shop');
+          await session.dispose();
+        } finally {
+          await server.close(force: true);
+          tmp.deleteSync(recursive: true);
+        }
+      },
+      timeout: const Timeout(Duration(seconds: 60)),
+    );
   });
 }

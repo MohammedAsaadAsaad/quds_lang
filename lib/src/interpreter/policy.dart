@@ -295,6 +295,7 @@ class QudsExecutionPolicy {
       'quds:game',
       'quds:data',
       'quds:assets',
+      'quds:ui',
       'dart:math',
       'dart:convert',
     },

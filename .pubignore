@@ -10,5 +10,6 @@ install.sh
 installer/
 test/
 tool/
+packages/
 *.vsix
 *.apk

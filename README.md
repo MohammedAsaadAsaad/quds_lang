@@ -397,33 +397,54 @@ Built directly on top of the Register Bytecode VM and a **100% pure-Dart RFC 803
 | **2. Quds Edge Workers (Multi-Tenant Serverless)** | `QudsEdgeWorkerRuntime`, `QudsWorkerKvNamespace`, `QudsWorkerQuota` | `QudsEdgeWorkerServer` (`qweb`), `quds worker serve\|deploy\|list\|logs\|delete` | Sub-millisecond cold start (`QudsSharedCompileCache`), isolated per-tenant KV (`kv.get/set/delete/incr/keys` with TTL) & `env` secrets, strict CPU `maxSteps` + `timeoutMs` + Token-Bucket RPS quotas, signed `.qbc` deploy, zero-downtime atomic hot-swap & live `p99` telemetry |
 | **3. `.qpkg` Universal Signed Plugin Platform** | `QpkgCodec`, `QpkgPackage`, `QudsPluginHost.loadQpkg` | `quds plugin init\|pack\|inspect` | Tamper-evident `QPKG1` signed plugin packages (`manifest.json` + `.qbc` + embedded binary/text `assets/`), Ed25519 trust store, strict capability-based security (`QPKG06`), `waterfall`/`broadcast`/`firstMatch` hook pipelines, rollback-safe atomic hot-swap & circuit breakers |
 
-### 1. Quds CodePush — Zero-Fork Flutter OTA with A/B Atomic Rollback
+### 1. Quds CodePush — Zero-Fork Flutter OTA + `quds:ui` Server-Driven UI
 
-Push signed `.qbc` logic, pricing, flows, and dynamic UI updates to Flutter iOS/Android/Desktop/Web apps **without forking the Flutter engine**:
+Push signed `.qbc` logic, pricing, flows, and live native Material 3 screens (`quds:ui`) to Flutter iOS/Android/Desktop/Web apps **without forking the Flutter engine** — using either the ready-to-use **[`quds_codepush_flutter`](packages/quds_codepush_flutter/README.md)** package or the pure-Dart `QudsCodePushClient`:
+- **3-step zero-config DX for Quds apps:** `quds create --f my_shop --codepush` auto-generates Ed25519 keys, `quds.yaml`, `ota/app.quds`, `lib/main.quds`, and `assets/ota/baseline.qbc`. Edit `ota/app.quds` and ship updates with **`quds push release --version 1.0.1`**!
 - **Mid-download failure safe:** Downloads write into an isolated staging file and resume automatically from the exact byte offset using **HTTP `Range`** (or compact binary **Delta patches** when upgrading between adjacent releases).
 - **Zero-trust client verification:** Every downloaded bundle passes **3 gates** before activation: `SHA-256` integrity → `Ed25519` pinned public-key signature → static `QudsBytecodeVerifier`.
-- **Crash-loop protection & Auto-Halt:** New releases boot in `pending` state inside an **A/B atomic slot**; if startup throws or exceeds `maxBootAttempts`, the client instantly rolls back to the previous verified slot (or bundled baseline), blacklists the broken version locally, and reports telemetry so `QudsCodePushServer` can **Auto-Halt** the rollout fleet-wide.
+- **Crash-loop protection & Auto-Halt:** New releases boot in `pending` state inside an **A/B atomic slot**; if startup or `render()` throws, `QudsDynamicScreen`'s ErrorBoundary instantly rolls back to the previous verified slot (or bundled baseline), blacklists the broken version locally, and reports telemetry so `QudsCodePushServer` can **Auto-Halt** the rollout fleet-wide.
 
-```dart
-import 'package:quds/interpreter.dart';
-import 'package:quds/web_server.dart'; // QudsFileCodePushStorage, QudsHttpCodePushTransport
+```quds
+# lib/main.quds — 6-line Flutter app with live CodePush OTA + Server-Driven UI!
+use package:flutter/material.dart
+use package:quds_codepush_flutter/quds_codepush_flutter.dart
 
-final client = QudsCodePushClient(
-  appId: 'my_app',
-  channel: 'prod',
-  nativeVersion: '2.0.0',
-  deviceId: 'device-42',
-  trustedPublicKey: pinnedEd25519PubKey,
-  storage: QudsFileCodePushStorage(appSupportDir),
-  transport: QudsHttpCodePushTransport(Uri.parse('https://ota.example.com')),
-  bundledBaselineQbc: baselineQbcBytes,
-);
+main():
+  runApp:
+    QudsCodePushApp.quick:
+      appId: "my_shop"
+      serverUrl: "https://ota.myshop.com"
+      trustedPublicKey: "BASE64URL_ED25519_PUBLIC_KEY"
+      baselineAsset: "assets/ota/baseline.qbc"
+```
 
-// Boot immediately from the verified active slot (with automatic crash-loop rollback)
-final session = QudsSession();
-final boot = await client.bootIntoSession(session);
-// Check & stage the next signed release in the background (Delta + HTTP Range resume)
-final sync = await client.checkAndStageUpdate();
+```quds
+# ota/app.quds — updated live via `quds push release --version 1.0.1`!
+use quds:ui as ui
+
+render(data: Map) -> Map:
+  qty = data["qty"] ?? 1
+  return ui.page(
+    title: "My Shop",
+    body: ui.column(
+      padding: 16,
+      gap: 12,
+      children: [
+        ui.banner(title: "Flash Sale — 20% OFF", tone: "accent"),
+        ui.card(
+          title: "Annual Plan",
+          subtitle: "Qty: {qty} — Total: {qty * 49}",
+          trailing: ui.button(label: "+1", primary: true, onTap: "inc"),
+        ),
+      ],
+    ),
+  )
+
+onAction(action: String, data: Map, payload: Map) -> Map:
+  if action == "inc":
+    data["qty"] = (data["qty"] ?? 1) + 1
+  return data
 ```
 
 ### 2. Quds Edge Workers — Multi-Tenant Serverless Functions on `qweb`

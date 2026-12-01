@@ -1,0 +1,768 @@
+import 'package:flutter/material.dart';
+
+/// Dispatch callback passed into custom widgets and SDUI event handlers.
+typedef QudsSduiActionDispatcher = Future<void> Function(
+  String action, [
+  Map<String, Object?> payload,
+]);
+
+/// Builder for host-registered custom Flutter widgets referenced via
+/// `ui.custom(name: "...", props: ...)`.
+typedef QudsCustomWidgetBuilder = Widget Function(
+  BuildContext context,
+  Map<String, Object?> props,
+  QudsSduiActionDispatcher dispatch,
+);
+
+/// Pure Material 3 Flutter renderer turning declarative `quds:ui` node maps
+/// into native Flutter widgets with automatic Light/Dark theme & RTL support.
+class QudsSduiRenderer {
+  const QudsSduiRenderer({
+    required this.onAction,
+    this.customWidgets = const {},
+    this.topOverlay,
+  });
+
+  final QudsSduiActionDispatcher onAction;
+  final Map<String, QudsCustomWidgetBuilder> customWidgets;
+  final Widget? topOverlay;
+
+  Widget render(BuildContext context, Map<Object?, Object?> node) {
+    final type = '${node['type'] ?? 'text'}';
+    switch (type) {
+      case 'page':
+      case 'scaffold':
+        return _buildPage(context, node);
+      case 'column':
+        return _buildColumn(context, node);
+      case 'row':
+        return _buildRow(context, node);
+      case 'center':
+        return Center(child: _renderChild(context, node['child']));
+      case 'padding':
+        return _buildPadding(context, node);
+      case 'sizedBox':
+        return SizedBox(
+          width: _asDouble(node['width']),
+          height: _asDouble(node['height']),
+          child: node['child'] is Map
+              ? render(context, node['child'] as Map<Object?, Object?>)
+              : null,
+        );
+      case 'spacer':
+        return Spacer(flex: (_asInt(node['flex']) ?? 1).clamp(1, 12));
+      case 'divider':
+        return Divider(
+          height: _asDouble(node['height']),
+          thickness: _asDouble(node['thickness']),
+        );
+      case 'list':
+        return _buildList(context, node);
+      case 'grid':
+        return _buildGrid(context, node);
+      case 'text':
+        return _buildText(context, node);
+      case 'heading':
+        return _buildHeading(context, node);
+      case 'card':
+        return _buildCard(context, node);
+      case 'banner':
+        return _buildBanner(context, node);
+      case 'badge':
+        return _buildBadge(context, node);
+      case 'chip':
+        return _buildChip(context, node);
+      case 'metric':
+        return _buildMetric(context, node);
+      case 'listTile':
+        return _buildListTile(context, node);
+      case 'progress':
+        return _buildProgress(context, node);
+      case 'image':
+        return _buildImage(context, node);
+      case 'button':
+        return _buildButton(context, node);
+      case 'iconButton':
+        return _buildIconButton(context, node);
+      case 'textField':
+        return _buildTextField(context, node);
+      case 'toggle':
+      case 'switchTile':
+        return _buildToggle(context, node);
+      case 'custom':
+        return _buildCustom(context, node);
+      default:
+        return Text('${node['text'] ?? ''}');
+    }
+  }
+
+  Widget _renderChild(BuildContext context, Object? raw) {
+    if (raw is Map<Object?, Object?>) return render(context, raw);
+    if (raw is String) return Text(raw);
+    return const SizedBox.shrink();
+  }
+
+  List<Widget> _renderChildren(BuildContext context, Object? raw) {
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item != null) _renderChild(context, item),
+    ];
+  }
+
+  Widget _buildPage(BuildContext context, Map<Object?, Object?> node) {
+    final title = node['title'] as String?;
+    final subtitle = node['subtitle'] as String?;
+    final actions = _renderChildren(context, node['actions']);
+    final rawBody = _renderChild(context, node['body']);
+    final shouldScroll = node['scroll'] == true;
+    final bodyContent =
+        shouldScroll ? SingleChildScrollView(child: rawBody) : rawBody;
+
+    final body = topOverlay == null
+        ? bodyContent
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              topOverlay!,
+              Expanded(child: bodyContent),
+            ],
+          );
+
+    final fabNode = node['fab'];
+    Widget? fab;
+    if (fabNode is Map<Object?, Object?>) {
+      final label = fabNode['label'] as String?;
+      final icon = _resolveIcon('${fabNode['icon'] ?? 'add'}');
+      final action = fabNode['onTap'] as String?;
+      final payload = _asStringMap(fabNode['payload']);
+      fab = label != null
+          ? FloatingActionButton.extended(
+              onPressed:
+                  action == null ? null : () => onAction(action, payload),
+              icon: Icon(icon),
+              label: Text(label),
+            )
+          : FloatingActionButton(
+              onPressed:
+                  action == null ? null : () => onAction(action, payload),
+              child: Icon(icon),
+            );
+    }
+
+    final scaffold = Scaffold(
+      backgroundColor: _parseColor(node['bg']),
+      appBar: title != null || actions.isNotEmpty
+          ? AppBar(
+              title: subtitle != null
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title ?? ''),
+                        Text(
+                          subtitle,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    )
+                  : Text(title ?? ''),
+              actions: actions,
+            )
+          : null,
+      body: SafeArea(child: body),
+      floatingActionButton: fab,
+      bottomNavigationBar: node['bottomBar'] is Map<Object?, Object?>
+          ? render(context, node['bottomBar'] as Map<Object?, Object?>)
+          : null,
+    );
+
+    if (node['rtl'] == true) {
+      return Directionality(
+        textDirection: TextDirection.rtl,
+        child: scaffold,
+      );
+    }
+    return scaffold;
+  }
+
+  Widget _buildColumn(BuildContext context, Map<Object?, Object?> node) {
+    final gap = _asDouble(node['gap']) ?? 0;
+    final rawChildren = _renderChildren(context, node['children']);
+    final spaced = _withGap(rawChildren, gap, vertical: true);
+    Widget col = Column(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: _mainAxis(node['align']),
+      crossAxisAlignment: _crossAxis(node['crossAlign']),
+      children: spaced,
+    );
+    final pad = _asDouble(node['padding']);
+    if (pad != null && pad > 0) {
+      col = Padding(padding: EdgeInsets.all(pad), child: col);
+    }
+    if (node['scroll'] == true) {
+      col = SingleChildScrollView(child: col);
+    }
+    return col;
+  }
+
+  Widget _buildRow(BuildContext context, Map<Object?, Object?> node) {
+    final gap = _asDouble(node['gap']) ?? 0;
+    final rawChildren = _renderChildren(context, node['children']);
+    Widget out;
+    if (node['wrap'] == true) {
+      out = Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: rawChildren,
+      );
+    } else {
+      out = Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: _mainAxis(node['align']),
+        crossAxisAlignment: _crossAxis(node['crossAlign']),
+        children: _withGap(rawChildren, gap, vertical: false),
+      );
+    }
+    final pad = _asDouble(node['padding']);
+    if (pad != null && pad > 0) {
+      out = Padding(padding: EdgeInsets.all(pad), child: out);
+    }
+    return out;
+  }
+
+  Widget _buildPadding(BuildContext context, Map<Object?, Object?> node) {
+    final h = _asDouble(node['horizontal']);
+    final v = _asDouble(node['vertical']);
+    final all = _asDouble(node['padding']) ?? 12;
+    final insets = (h != null || v != null)
+        ? EdgeInsets.symmetric(horizontal: h ?? 0, vertical: v ?? 0)
+        : EdgeInsets.all(all);
+    return Padding(
+      padding: insets,
+      child: _renderChild(context, node['child']),
+    );
+  }
+
+  Widget _buildList(BuildContext context, Map<Object?, Object?> node) {
+    final gap = _asDouble(node['gap']) ?? 8;
+    final pad = _asDouble(node['padding']) ?? 12;
+    final items = _renderChildren(context, node['children']);
+    return ListView.separated(
+      padding: EdgeInsets.all(pad),
+      itemCount: items.length,
+      separatorBuilder: (_, __) => SizedBox(height: gap),
+      itemBuilder: (_, idx) => items[idx],
+    );
+  }
+
+  Widget _buildGrid(BuildContext context, Map<Object?, Object?> node) {
+    final cols = (_asInt(node['columns']) ?? 2).clamp(1, 6);
+    final gap = _asDouble(node['gap']) ?? 12;
+    final pad = _asDouble(node['padding']) ?? 0;
+    final items = _renderChildren(context, node['children']);
+    return GridView.count(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.all(pad),
+      crossAxisCount: cols,
+      mainAxisSpacing: gap,
+      crossAxisSpacing: gap,
+      children: items,
+    );
+  }
+
+  Widget _buildText(BuildContext context, Map<Object?, Object?> node) {
+    final theme = Theme.of(context);
+    final toneColor = _toneColor(context, node['tone'] as String?);
+    return Text(
+      '${node['text'] ?? ''}',
+      textAlign: _textAlign(node['align'] as String?),
+      maxLines: _asInt(node['maxLines']),
+      overflow:
+          node['maxLines'] != null ? TextOverflow.ellipsis : TextOverflow.clip,
+      style: theme.textTheme.bodyMedium?.copyWith(
+        fontSize: _asDouble(node['size']),
+        fontWeight: node['bold'] == true ? FontWeight.w700 : null,
+        color: _parseColor(node['color']) ?? toneColor,
+      ),
+    );
+  }
+
+  Widget _buildHeading(BuildContext context, Map<Object?, Object?> node) {
+    final level = (_asInt(node['level']) ?? 2).clamp(1, 3);
+    final textTheme = Theme.of(context).textTheme;
+    final style = switch (level) {
+      1 => textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
+      2 => textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+      _ => textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+    };
+    return Text(
+      '${node['text'] ?? ''}',
+      textAlign: _textAlign(node['align'] as String?),
+      style: style,
+    );
+  }
+
+  Widget _buildCard(BuildContext context, Map<Object?, Object?> node) {
+    final title = node['title'] as String?;
+    final subtitle = node['subtitle'] as String?;
+    final leading = node['leading'] is Map<Object?, Object?>
+        ? render(context, node['leading'] as Map<Object?, Object?>)
+        : null;
+    final trailing = node['trailing'] is Map<Object?, Object?>
+        ? render(context, node['trailing'] as Map<Object?, Object?>)
+        : null;
+    final body = node['body'] is Map<Object?, Object?>
+        ? render(context, node['body'] as Map<Object?, Object?>)
+        : null;
+    final actions = _renderChildren(context, node['actions']);
+    final pad = _asDouble(node['padding']) ?? 16;
+    final onTap = node['onTap'] as String?;
+    final payload = _asStringMap(node['payload']);
+
+    final content = Padding(
+      padding: EdgeInsets.all(pad),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (title != null || subtitle != null || trailing != null)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                if (leading != null) ...[
+                  leading,
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (title != null)
+                        Text(
+                          title,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          subtitle,
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (trailing != null) ...[
+                  const SizedBox(width: 12),
+                  trailing,
+                ],
+              ],
+            ),
+          if (body != null) ...[
+            if (title != null || subtitle != null) const SizedBox(height: 12),
+            body,
+          ],
+          if (actions.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: actions,
+            ),
+          ],
+        ],
+      ),
+    );
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      color: _toneSurface(context, node['tone'] as String?),
+      child: onTap != null
+          ? InkWell(
+              onTap: () => onAction(onTap, payload),
+              child: content,
+            )
+          : content,
+    );
+  }
+
+  Widget _buildBanner(BuildContext context, Map<Object?, Object?> node) {
+    final tone = '${node['tone'] ?? 'info'}';
+    final bg = _toneSurface(context, tone) ??
+        Theme.of(context).colorScheme.secondaryContainer;
+    final fg = _toneColor(context, tone) ??
+        Theme.of(context).colorScheme.onSecondaryContainer;
+    final actionLabel = node['actionLabel'] as String?;
+    final tap = node['onTap'] as String?;
+    final payload = _asStringMap(node['payload']);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: fg.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            _resolveIcon('${node['icon'] ?? _defaultToneIcon(tone)}'),
+            color: fg,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${node['title'] ?? ''}',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: fg,
+                      ),
+                ),
+                if (node['subtitle'] != null)
+                  Text(
+                    '${node['subtitle']}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+              ],
+            ),
+          ),
+          if (actionLabel != null && tap != null)
+            TextButton(
+              onPressed: () => onAction(tap, payload),
+              child: Text(actionLabel),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBadge(BuildContext context, Map<Object?, Object?> node) {
+    final tone = '${node['tone'] ?? 'accent'}';
+    final fg =
+        _toneColor(context, tone) ?? Theme.of(context).colorScheme.primary;
+    final bg = _toneSurface(context, tone) ??
+        Theme.of(context).colorScheme.primaryContainer;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        '${node['label'] ?? ''}',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: fg,
+              fontWeight: FontWeight.w700,
+            ),
+      ),
+    );
+  }
+
+  Widget _buildChip(BuildContext context, Map<Object?, Object?> node) {
+    final label = Text('${node['label'] ?? ''}');
+    final tap = node['onTap'] as String?;
+    final payload = _asStringMap(node['payload']);
+    final avatar = node['icon'] != null
+        ? Icon(_resolveIcon('${node['icon']}'), size: 16)
+        : null;
+    if (tap != null) {
+      return ActionChip(
+        avatar: avatar,
+        label: label,
+        onPressed: () => onAction(tap, payload),
+      );
+    }
+    return Chip(avatar: avatar, label: label);
+  }
+
+  Widget _buildMetric(BuildContext context, Map<Object?, Object?> node) {
+    final delta = node['delta'] as String?;
+    final toneColor = _toneColor(context, node['tone'] as String?);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '${node['label'] ?? ''}',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${node['value'] ?? ''}',
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: toneColor,
+                  ),
+            ),
+            if (delta != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                delta,
+                style: Theme.of(context)
+                    .textTheme
+                    .labelSmall
+                    ?.copyWith(color: toneColor),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildListTile(BuildContext context, Map<Object?, Object?> node) {
+    final tap = node['onTap'] as String?;
+    final payload = _asStringMap(node['payload']);
+    return ListTile(
+      leading:
+          node['icon'] != null ? Icon(_resolveIcon('${node['icon']}')) : null,
+      title: Text('${node['title'] ?? ''}'),
+      subtitle: node['subtitle'] != null ? Text('${node['subtitle']}') : null,
+      trailing: node['trailing'] is Map<Object?, Object?>
+          ? render(context, node['trailing'] as Map<Object?, Object?>)
+          : (node['trailing'] != null ? Text('${node['trailing']}') : null),
+      onTap: tap == null ? null : () => onAction(tap, payload),
+    );
+  }
+
+  Widget _buildProgress(BuildContext context, Map<Object?, Object?> node) {
+    final value = _asDouble(node['value']);
+    final label = node['label'] as String?;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (label != null) ...[
+          Text(label, style: Theme.of(context).textTheme.labelMedium),
+          const SizedBox(height: 6),
+        ],
+        LinearProgressIndicator(value: value?.clamp(0.0, 1.0)),
+      ],
+    );
+  }
+
+  Widget _buildImage(BuildContext context, Map<Object?, Object?> node) {
+    final url = '${node['url'] ?? ''}';
+    final img = Image.network(
+      url,
+      width: _asDouble(node['width']),
+      height: _asDouble(node['height']),
+      fit: node['fit'] == 'contain' ? BoxFit.contain : BoxFit.cover,
+      errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
+    );
+    final radius = _asDouble(node['radius']);
+    if (radius != null && radius > 0) {
+      return ClipRRect(borderRadius: BorderRadius.circular(radius), child: img);
+    }
+    return img;
+  }
+
+  Widget _buildButton(BuildContext context, Map<Object?, Object?> node) {
+    final label = '${node['label'] ?? 'Action'}';
+    final tap = node['onTap'] as String?;
+    final payload = _asStringMap(node['payload']);
+    final disabled = node['disabled'] == true || tap == null;
+    final onPressed = disabled ? null : () => onAction(tap, payload);
+    final icon =
+        node['icon'] != null ? Icon(_resolveIcon('${node['icon']}')) : null;
+    final primary = node['primary'] == true;
+    final outlined = node['outlined'] == true;
+
+    Widget btn;
+    if (outlined) {
+      btn = icon != null
+          ? OutlinedButton.icon(
+              onPressed: onPressed, icon: icon, label: Text(label))
+          : OutlinedButton(onPressed: onPressed, child: Text(label));
+    } else if (primary) {
+      btn = icon != null
+          ? FilledButton.icon(
+              onPressed: onPressed, icon: icon, label: Text(label))
+          : FilledButton(onPressed: onPressed, child: Text(label));
+    } else {
+      btn = icon != null
+          ? FilledButton.tonalIcon(
+              onPressed: onPressed, icon: icon, label: Text(label))
+          : FilledButton.tonal(onPressed: onPressed, child: Text(label));
+    }
+
+    if (node['fullWidth'] == true) {
+      return SizedBox(width: double.infinity, child: btn);
+    }
+    return btn;
+  }
+
+  Widget _buildIconButton(BuildContext context, Map<Object?, Object?> node) {
+    final tap = node['onTap'] as String?;
+    final payload = _asStringMap(node['payload']);
+    return IconButton(
+      tooltip: node['tooltip'] as String?,
+      icon: Icon(_resolveIcon('${node['icon'] ?? 'star'}')),
+      onPressed: tap == null ? null : () => onAction(tap, payload),
+    );
+  }
+
+  Widget _buildTextField(BuildContext context, Map<Object?, Object?> node) {
+    final onChanged = node['onChanged'] as String?;
+    final onSubmit = node['onSubmit'] as String?;
+    final fieldKey = node['key'] as String?;
+    return TextFormField(
+      key: fieldKey != null ? ValueKey('quds_tf_$fieldKey') : null,
+      initialValue: node['value']?.toString(),
+      obscureText: node['obscure'] == true,
+      decoration: InputDecoration(
+        labelText: node['label'] as String?,
+        hintText: node['hint'] as String?,
+        border: const OutlineInputBorder(),
+      ),
+      onChanged: onChanged == null
+          ? null
+          : (val) => onAction(
+              onChanged, {'value': val, if (fieldKey != null) 'key': fieldKey}),
+      onFieldSubmitted: onSubmit == null
+          ? null
+          : (val) => onAction(
+              onSubmit, {'value': val, if (fieldKey != null) 'key': fieldKey}),
+    );
+  }
+
+  Widget _buildToggle(BuildContext context, Map<Object?, Object?> node) {
+    final onChanged = node['onChanged'] as String?;
+    final payload = _asStringMap(node['payload']);
+    return SwitchListTile(
+      title: Text('${node['label'] ?? ''}'),
+      subtitle: node['subtitle'] != null ? Text('${node['subtitle']}') : null,
+      value: node['value'] == true,
+      onChanged: onChanged == null
+          ? null
+          : (v) => onAction(onChanged, {...payload, 'value': v}),
+    );
+  }
+
+  Widget _buildCustom(BuildContext context, Map<Object?, Object?> node) {
+    final name = '${node['name'] ?? ''}';
+    final builder = customWidgets[name];
+    if (builder == null) {
+      return const SizedBox.shrink();
+    }
+    return builder(context, _asStringMap(node['props']), onAction);
+  }
+
+  static List<Widget> _withGap(
+    List<Widget> children,
+    double gap, {
+    required bool vertical,
+  }) {
+    if (gap <= 0 || children.length <= 1) return children;
+    final out = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      if (i > 0) {
+        out.add(vertical ? SizedBox(height: gap) : SizedBox(width: gap));
+      }
+      out.add(children[i]);
+    }
+    return out;
+  }
+
+  static double? _asDouble(Object? v) => v is num ? v.toDouble() : null;
+  static int? _asInt(Object? v) => v is num ? v.toInt() : null;
+
+  static Map<String, Object?> _asStringMap(Object? raw) {
+    if (raw is! Map) return const {};
+    return {for (final e in raw.entries) '${e.key}': e.value};
+  }
+
+  static MainAxisAlignment _mainAxis(Object? v) => switch ('$v') {
+        'center' => MainAxisAlignment.center,
+        'end' => MainAxisAlignment.end,
+        'between' || 'spaceBetween' => MainAxisAlignment.spaceBetween,
+        'around' || 'spaceAround' => MainAxisAlignment.spaceAround,
+        'evenly' || 'spaceEvenly' => MainAxisAlignment.spaceEvenly,
+        _ => MainAxisAlignment.start,
+      };
+
+  static CrossAxisAlignment _crossAxis(Object? v) => switch ('$v') {
+        'center' => CrossAxisAlignment.center,
+        'end' => CrossAxisAlignment.end,
+        'start' => CrossAxisAlignment.start,
+        _ => CrossAxisAlignment.stretch,
+      };
+
+  static TextAlign? _textAlign(String? v) => switch (v) {
+        'center' => TextAlign.center,
+        'end' || 'right' => TextAlign.end,
+        'start' || 'left' => TextAlign.start,
+        _ => null,
+      };
+
+  static Color? _parseColor(Object? raw) {
+    if (raw is int) return Color(raw);
+    if (raw is String && raw.startsWith('#')) {
+      final hex = raw.substring(1);
+      final parsed = int.tryParse(hex.length == 6 ? 'FF$hex' : hex, radix: 16);
+      if (parsed != null) return Color(parsed);
+    }
+    return null;
+  }
+
+  static Color? _toneColor(BuildContext context, String? tone) {
+    final cs = Theme.of(context).colorScheme;
+    return switch (tone) {
+      'accent' || 'primary' => cs.primary,
+      'success' => Colors.green.shade700,
+      'warning' => Colors.amber.shade800,
+      'danger' || 'error' => cs.error,
+      'info' => cs.secondary,
+      _ => null,
+    };
+  }
+
+  static Color? _toneSurface(BuildContext context, String? tone) {
+    final cs = Theme.of(context).colorScheme;
+    return switch (tone) {
+      'accent' || 'primary' => cs.primaryContainer,
+      'success' => Colors.green.withValues(alpha: 0.14),
+      'warning' => Colors.amber.withValues(alpha: 0.16),
+      'danger' || 'error' => cs.errorContainer,
+      'info' => cs.secondaryContainer,
+      _ => null,
+    };
+  }
+
+  static String _defaultToneIcon(String tone) => switch (tone) {
+        'success' => 'check',
+        'warning' => 'warning',
+        'danger' || 'error' => 'error',
+        'accent' => 'sparkle',
+        _ => 'info',
+      };
+
+  static IconData _resolveIcon(String name) => switch (name) {
+        'add' || 'plus' => Icons.add,
+        'remove' || 'minus' => Icons.remove,
+        'check' => Icons.check_circle_outline,
+        'warning' => Icons.warning_amber_rounded,
+        'error' => Icons.error_outline,
+        'info' => Icons.info_outline,
+        'sparkle' || 'star' => Icons.auto_awesome,
+        'refresh' || 'sync' => Icons.refresh,
+        'cart' || 'shop' => Icons.shopping_cart_outlined,
+        'settings' => Icons.settings_outlined,
+        'home' => Icons.home_outlined,
+        'search' => Icons.search,
+        'send' => Icons.send,
+        'bolt' => Icons.bolt,
+        'cloud' => Icons.cloud_download_outlined,
+        _ => Icons.circle_outlined,
+      };
+}

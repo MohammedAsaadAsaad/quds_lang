@@ -33,6 +33,7 @@ import 'physics_module.dart';
 import 'policy.dart';
 import 'profiler.dart';
 import 'qbc_format.dart';
+import 'ui_module.dart';
 import 'values.dart';
 import 'viz_module.dart';
 import 'workspace.dart';
@@ -662,6 +663,7 @@ class QudsSession {
     _lazyBuiltInFactories['quds:audio'] = () => buildQudsAudioModule(
           maxOutputs: policy.maxOutputCount,
         );
+    _lazyBuiltInFactories['quds:ui'] = buildQudsUiModule;
 
     for (final entry in _lazyBuiltInFactories.entries) {
       final uri = entry.key;
@@ -857,9 +859,12 @@ class QudsSession {
           'Bundle entry point `${bundle.entryPoint}` not found in bundle files.',
         );
       }
-      // Single-file bundle with embedded precompiled Tier-1 bytecode: run directly!
+      // Single-file bundle with embedded precompiled Tier-1 bytecode and no
+      // exported user functions: run directly on Tier-1 Register VM!
       final precompiledEntry = bundle.compiledPrograms[bundle.entryPoint];
-      if (bundle.files.length == 1 && precompiledEntry != null) {
+      if (bundle.files.length == 1 &&
+          precompiledEntry != null &&
+          precompiledEntry.functions.length <= 1) {
         final vmRes = QudsBytecodeVm.run(
           precompiledEntry,
           maxSteps: policy.maxSteps,

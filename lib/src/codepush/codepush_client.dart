@@ -660,6 +660,20 @@ class QudsCodePushClient {
     return bundledBaselineQbc;
   }
 
+  /// Immediately rolls back the currently active OTA release to `lastGoodSlot`
+  /// (or `baseline`), blacklists the faulty release locally, and reports the
+  /// rollback telemetry to the server.
+  ///
+  /// Useful for Flutter UI ErrorBoundaries when a screen fails during render
+  /// or user interaction after initial boot.
+  Future<QudsCodePushState> rollbackActiveRelease({
+    required String reason,
+  }) async {
+    final state = await loadState();
+    if (state.activeSlot == 'baseline') return state;
+    return _rollbackState(state, reason: reason);
+  }
+
   Future<QudsCodePushState> _rollbackState(
     QudsCodePushState state, {
     required String reason,

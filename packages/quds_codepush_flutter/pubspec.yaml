@@ -1,0 +1,18 @@
+name: quds_codepush_flutter
+description: Zero-fork Flutter OTA (CodePush) + Server-Driven UI runtime powered by Quds signed .qbc bytecode.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+  flutter: '>=3.19.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  quds:
+    path: ../..
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

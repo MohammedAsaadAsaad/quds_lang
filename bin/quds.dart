@@ -2818,6 +2818,7 @@ Future<void> _create(List<String> arguments) async {
   var template = 'console';
   var force = false;
   var runPub = false;
+  var withCodePush = false;
   String? name;
   String? webHost;
   int? webPort;
@@ -2826,6 +2827,9 @@ Future<void> _create(List<String> arguments) async {
     final arg = arguments[i];
     if (arg == '--f' || arg == '-f' || arg == '--flutter') {
       template = 'flutter';
+    } else if (arg == '--codepush') {
+      withCodePush = true;
+      if (template == 'console') template = 'flutter';
     } else if (arg == '--web' || arg == '-w') {
       template = 'web';
     } else if (arg == '--api') {
@@ -2865,7 +2869,7 @@ Future<void> _create(List<String> arguments) async {
       name = arg;
     } else {
       stderr.writeln(
-          'Usage: quds create [--f | --web | --api | -t <console|cli|package|flutter|web|api>] [--force] [--[no-]pub] <name>');
+          'Usage: quds create [--f | --codepush | --web | --api | -t <console|cli|package|flutter|web|api>] [--force] [--[no-]pub] <name>');
       exitCode = 64;
       return;
     }
@@ -2876,7 +2880,7 @@ Future<void> _create(List<String> arguments) async {
         '       quds create web <dir> [--port 8080] [--host 127.0.0.1] [--force]');
     stderr.writeln(
         '       quds create api <dir> [--port 8080] [--host 127.0.0.1] [--force]');
-    stderr.writeln('       quds create --f <name>');
+    stderr.writeln('       quds create --f <name> [--codepush]');
     stderr.writeln(
         '       quds create -t <console|cli|package|flutter|web|api> <name>');
     exitCode = 64;
@@ -2905,7 +2909,7 @@ Future<void> _create(List<String> arguments) async {
     return;
   }
   if (template == 'flutter') {
-    await _createFlutter(name);
+    await _createFlutter(name, withCodePush: withCodePush);
     return;
   }
   final directory = Directory(name);
@@ -3090,7 +3094,7 @@ Future<void> _createPlatforms(List<String> arguments) async {
   ui.done('Flutter platform setup complete', elapsed: totalWatch.elapsed);
 }
 
-Future<void> _createFlutter(String name) async {
+Future<void> _createFlutter(String name, {bool withCodePush = false}) async {
   if (!RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(name)) {
     stderr.writeln(
         'A Flutter project name must start with a letter and use only lowercase letters, digits, and underscores: $name');
@@ -3125,6 +3129,116 @@ Future<void> _createFlutter(String name) async {
   final widgetTest = File('$name/test/widget_test.dart');
   if (widgetTest.existsSync()) widgetTest.deleteSync();
   Directory('$name/lib').createSync(recursive: true);
+
+  if (withCodePush) {
+    final keys = generateEd25519KeyPair();
+    Directory('$name/.quds_secrets').createSync(recursive: true);
+    File('$name/.quds_secrets/codepush.key')
+        .writeAsStringSync('${keys.seedBase64Url}\n');
+    File('$name/.quds_secrets/codepush.pub')
+        .writeAsStringSync('${keys.publicKeyBase64Url}\n');
+
+    final otaDir = Directory('$name/ota')..createSync(recursive: true);
+    const starterOta = '''
+use quds:ui as ui
+
+render(data: Map) -> Map:
+  qty = data["qty"] ?? 1
+  return ui.page(
+    title: "Quds CodePush App",
+    body: ui.column(
+      padding: 16,
+      gap: 12,
+      children: [
+        ui.banner(title: "Live OTA Ready!", tone: "accent"),
+        ui.card(
+          title: "Starter Screen",
+          subtitle: "Count: {qty}",
+          trailing: ui.button(label: "+1", primary: true, onTap: "inc"),
+        ),
+      ],
+    ),
+  )
+
+onAction(action: String, data: Map, payload: Map) -> Map:
+  if action == "inc":
+    data["qty"] = (data["qty"] ?? 1) + 1
+  return data
+''';
+    File('${otaDir.path}/app.quds').writeAsStringSync(starterOta);
+    final baselineBundle = QbcBundle.compileFromSources(
+      entryPoint: 'app.quds',
+      files: {'app.quds': starterOta},
+      metadata: {'appId': name, 'version': '1.0.0'},
+    );
+    final baselineBytes =
+        QbcCodec.encodeBundle(baselineBundle, signingSeed: keys.seed);
+    Directory('$name/assets/ota').createSync(recursive: true);
+    File('$name/assets/ota/baseline.qbc').writeAsBytesSync(baselineBytes);
+
+    File('$name/lib/main.quds').writeAsStringSync('''
+use package:flutter/material.dart
+use package:quds_codepush_flutter/quds_codepush_flutter.dart
+
+main():
+  runApp:
+    QudsCodePushApp.quick:
+      appId: "$name"
+      serverUrl: "http://127.0.0.1:8790"
+      trustedPublicKey: "${keys.publicKeyBase64Url}"
+      baselineAsset: "assets/ota/baseline.qbc"
+      title: "$name"
+''');
+    File('$name/quds.yaml').writeAsStringSync('''
+language: 1.2
+name: $name
+codepush:
+  app: $name
+  channel: prod
+  server: http://127.0.0.1:8790
+  ota_dir: ota
+  entry: app.quds
+  baseline: assets/ota/baseline.qbc
+  sign_key: .quds_secrets/codepush.key
+  pub_key: .quds_secrets/codepush.pub
+''');
+    final pubspecFile = File('$name/pubspec.yaml');
+    if (pubspecFile.existsSync()) {
+      var pubspec = pubspecFile.readAsStringSync();
+      final root = await _compilerRoot();
+      final localPkgDir = root == null
+          ? null
+          : Directory('${root.path}/packages/quds_codepush_flutter');
+      final depLine = localPkgDir != null && localPkgDir.existsSync()
+          ? '  quds_codepush_flutter:\n    path: ${localPkgDir.path.replaceAll('\\', '/')}\n'
+          : '  quds_codepush_flutter: ^0.1.0\n';
+      if (!pubspec.contains('quds_codepush_flutter:')) {
+        pubspec = pubspec.replaceFirst(
+          'dependencies:\n',
+          'dependencies:\n$depLine',
+        );
+      }
+      if (!pubspec.contains('assets/ota/baseline.qbc')) {
+        pubspec = pubspec.replaceFirst(
+          'uses-material-design: true',
+          'uses-material-design: true\n  assets:\n    - assets/ota/baseline.qbc',
+        );
+      }
+      pubspecFile.writeAsStringSync(pubspec);
+    }
+    _ignoreGenerated(name, extraEntries: const ['.quds_secrets/']);
+    stdout.writeln('Created CodePush-ready Quds Flutter project $name');
+    stdout.writeln('  1. Edit live OTA screen:  $name/ota/app.quds');
+    stdout.writeln('  2. Rebuild baseline .qbc: cd $name && quds push bundle');
+    stdout.writeln(
+        '  3. Push OTA update:       cd $name && quds push release --version 1.0.1');
+    ui.done(
+      'Created CodePush-ready Flutter project $name',
+      elapsed: totalWatch.elapsed,
+    );
+    return;
+  }
+
   File('$name/lib/main.quds').writeAsStringSync(flutterApp);
   File('$name/quds.yaml').writeAsStringSync('language: 1.2\nname: $name\n');
   _ignoreGenerated(name);
@@ -3133,17 +3247,16 @@ Future<void> _createFlutter(String name) async {
   ui.done('Created Flutter project $name', elapsed: totalWatch.elapsed);
 }
 
-void _ignoreGenerated(String name) {
+void _ignoreGenerated(String name, {List<String> extraEntries = const []}) {
   final ignore = File('$name/.gitignore');
-  const entry = 'lib/quds_gen/';
-  if (!ignore.existsSync()) {
-    ignore.writeAsStringSync('$entry\n');
-    return;
+  final entries = ['lib/quds_gen/', ...extraEntries];
+  var text = ignore.existsSync() ? ignore.readAsStringSync() : '';
+  for (final entry in entries) {
+    if (text.contains(entry)) continue;
+    final separator = text.isEmpty || text.endsWith('\n') ? '' : '\n';
+    text = '$text$separator$entry\n';
   }
-  final text = ignore.readAsStringSync();
-  if (text.contains(entry)) return;
-  final separator = text.isEmpty || text.endsWith('\n') ? '' : '\n';
-  ignore.writeAsStringSync('$text$separator$entry\n');
+  ignore.writeAsStringSync(text);
 }
 
 bool _flutterPackage(File input) => packageUsesFlutter(input.path);
@@ -6471,8 +6584,35 @@ Future<void> _runQbcCommand(List<String> args) async {
 }
 
 // ---------------------------------------------------------------------------
-// Quds CodePush OTA CLI (`quds push serve|release|rollout|rollback|status`)
+// Quds CodePush OTA CLI (`quds push serve|bundle|release|rollout|rollback|status`)
 // ---------------------------------------------------------------------------
+
+Map<String, String> _loadCodePushYamlConfig([String? dirPath]) {
+  final file = File(dirPath == null ? 'quds.yaml' : '$dirPath/quds.yaml');
+  if (!file.existsSync()) return const {};
+  final result = <String, String>{};
+  var inSection = false;
+  for (final rawLine in file.readAsLinesSync()) {
+    final trimmed = rawLine.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+    final indent = rawLine.length - rawLine.trimLeft().length;
+    if (indent == 0) {
+      inSection = trimmed == 'codepush:';
+      continue;
+    }
+    if (!inSection) continue;
+    final idx = trimmed.indexOf(':');
+    if (idx <= 0) continue;
+    final k = trimmed.substring(0, idx).trim();
+    var v = trimmed.substring(idx + 1).trim();
+    if ((v.startsWith('"') && v.endsWith('"')) ||
+        (v.startsWith("'") && v.endsWith("'"))) {
+      v = v.substring(1, v.length - 1);
+    }
+    result[k] = v;
+  }
+  return result;
+}
 
 Future<void> _pushCommand(List<String> args) async {
   if (args.isEmpty || args.first == '-h' || args.first == '--help') {
@@ -6480,21 +6620,58 @@ Future<void> _pushCommand(List<String> args) async {
     stdout.writeln(
         '  quds push serve [--host 127.0.0.1] [--port 8790] [--data .quds_codepush] [--token <secret>] [--pubkey <pub>]');
     stdout.writeln(
-        '  quds push release <dir|file.quds> --app <id> --version <v> [--channel prod] [--min-native 1.0.0] [--rollout 100] --sign <key> --server <url> [--token <secret>]');
+        '  quds push bundle [<ota_dir>] [-o <assets/ota/baseline.qbc>] [--sign <key>] [--entry <app.quds>]');
     stdout.writeln(
-        '  quds push rollout --app <id> --release <relId> --percent <0..100> [--channel prod] --server <url> [--token <secret>]');
+        '  quds push release [<dir|file.quds>] [--app <id>] [--version <v>] [--channel prod] [--min-native 1.0.0] [--rollout 100] [--sign <key>] [--server <url>] [--token <secret>]');
     stdout.writeln(
-        '  quds push rollback --app <id> [--channel prod] [--release <relId>] --server <url> [--token <secret>]');
-    stdout.writeln('  quds push status --app <id> --server <url>');
+        '  quds push rollout [--app <id>] --release <relId> --percent <0..100> [--channel prod] [--server <url>] [--token <secret>]');
+    stdout.writeln(
+        '  quds push rollback [--app <id>] [--channel prod] [--release <relId>] [--server <url>] [--token <secret>]');
+    stdout.writeln('  quds push status [--app <id>] [--server <url>]');
+    stdout.writeln(
+        '  (Inside a project with `codepush:` in quds.yaml, --app, --sign, --server, --channel, and ota_dir are filled automatically!)');
     return;
   }
 
   final sub = args.first;
   final rest = args.skip(1).toList();
+  final cfg = _loadCodePushYamlConfig();
+
   String? opt(String name, [String? alias]) {
     for (var i = 0; i < rest.length - 1; i++) {
       if (rest[i] == name || (alias != null && rest[i] == alias)) {
         return rest[i + 1];
+      }
+    }
+    return null;
+  }
+
+  String? firstPositional() {
+    const valueFlags = {
+      '--host',
+      '--port',
+      '-p',
+      '--data',
+      '--token',
+      '--pubkey',
+      '--server',
+      '--app',
+      '--version',
+      '--channel',
+      '--min-native',
+      '--rollout',
+      '--release',
+      '--sign',
+      '--entry',
+      '--percent',
+      '-o',
+      '--out',
+    };
+    for (var i = 0; i < rest.length; i++) {
+      if (valueFlags.contains(rest[i])) {
+        i++;
+      } else if (!rest[i].startsWith('-')) {
+        return rest[i];
       }
     }
     return null;
@@ -6505,8 +6682,10 @@ Future<void> _pushCommand(List<String> args) async {
     final port = int.tryParse(opt('--port', '-p') ?? '8790') ?? 8790;
     final dataDir = opt('--data') ?? '.quds_codepush';
     final token = opt('--token');
-    final pubPath = opt('--pubkey');
-    final pubKey = pubPath != null ? _loadKeyFileOrBase64(pubPath, 32) : null;
+    final pubPath = opt('--pubkey') ?? cfg['pub_key'];
+    final pubKey = pubPath != null && pubPath.isNotEmpty
+        ? _loadKeyFileOrBase64(pubPath, 32)
+        : null;
     final server = QudsCodePushServer(
       dataDir: dataDir,
       adminToken: token,
@@ -6525,7 +6704,66 @@ Future<void> _pushCommand(List<String> args) async {
     return;
   }
 
-  final serverUrl = opt('--server') ?? 'http://127.0.0.1:8790';
+  Map<String, String> collectQudsFiles(String inputPath, String defaultEntry) {
+    final files = <String, String>{};
+    final dir = Directory(inputPath);
+    if (dir.existsSync()) {
+      final prefix =
+          dir.path.replaceAll('\\', '/').replaceFirst(RegExp(r'/$'), '');
+      for (final ent in dir.listSync(recursive: true)) {
+        if (ent is File && ent.path.endsWith('.quds')) {
+          final full = ent.path.replaceAll('\\', '/');
+          final rel = full.startsWith('$prefix/')
+              ? full.substring(prefix.length + 1)
+              : full;
+          files[rel] = ent.readAsStringSync();
+        }
+      }
+    } else {
+      final f = File(inputPath);
+      if (!f.existsSync()) {
+        throw FileSystemException('OTA source not found', inputPath);
+      }
+      files[f.uri.pathSegments.last] = f.readAsStringSync();
+    }
+    return files;
+  }
+
+  if (sub == 'bundle') {
+    final input = firstPositional() ?? cfg['ota_dir'] ?? 'ota';
+    final outPath =
+        opt('--out', '-o') ?? cfg['baseline'] ?? 'assets/ota/baseline.qbc';
+    final appId = opt('--app') ?? cfg['app'] ?? 'quds_app';
+    final version = opt('--version') ?? '1.0.0';
+    final signPath = opt('--sign') ?? cfg['sign_key'];
+    final files = collectQudsFiles(input, cfg['entry'] ?? 'app.quds');
+    if (files.isEmpty) {
+      stderr.writeln('No .quds files found in $input');
+      exitCode = 1;
+      return;
+    }
+    var entryPoint = opt('--entry') ?? cfg['entry'] ?? 'app.quds';
+    if (!files.containsKey(entryPoint)) {
+      entryPoint = files.keys.first;
+    }
+    final seed = signPath != null && signPath.isNotEmpty
+        ? _loadKeyFileOrBase64(signPath, 32)
+        : null;
+    final bundle = QbcBundle.compileFromSources(
+      entryPoint: entryPoint,
+      files: files,
+      metadata: {'appId': appId, 'version': version},
+    );
+    final qbcBytes = QbcCodec.encodeBundle(bundle, signingSeed: seed);
+    final outFile = File(outPath)..parent.createSync(recursive: true);
+    outFile.writeAsBytesSync(qbcBytes);
+    stdout.writeln(
+      'Bundled OTA baseline -> ${outFile.path} (${qbcBytes.length} bytes, ${files.length} file(s), ${seed != null ? "Ed25519 signed" : "unsigned"})',
+    );
+    return;
+  }
+
+  final serverUrl = opt('--server') ?? cfg['server'] ?? 'http://127.0.0.1:8790';
   final token = opt('--token');
   final http = HttpClient();
   try {
@@ -6544,47 +6782,32 @@ Future<void> _pushCommand(List<String> args) async {
 
     switch (sub) {
       case 'release':
-        if (rest.isEmpty) {
+        final input = firstPositional() ?? cfg['ota_dir'];
+        if (input == null || input.isEmpty) {
           stderr.writeln(
-              'Missing input file or directory for `quds push release`.');
+              'Missing input file or directory for `quds push release` (or add `codepush: ota_dir:` in quds.yaml).');
           exitCode = 64;
           return;
         }
-        final input = rest.first;
-        final appId = opt('--app') ?? '';
+        final appId = opt('--app') ?? cfg['app'] ?? '';
         final version = opt('--version') ?? '1.0.0';
-        final channel = opt('--channel') ?? 'prod';
+        final channel = opt('--channel') ?? cfg['channel'] ?? 'prod';
         final minNative = opt('--min-native') ?? '1.0.0';
         final rollout = int.tryParse(opt('--rollout') ?? '100') ?? 100;
         final releaseId =
             opt('--release') ?? 'rel_${DateTime.now().millisecondsSinceEpoch}';
-        final signPath = opt('--sign');
-        if (appId.isEmpty || signPath == null) {
-          stderr.writeln('Both --app <id> and --sign <keyfile> are required.');
+        final signPath = opt('--sign') ?? cfg['sign_key'];
+        if (appId.isEmpty || signPath == null || signPath.isEmpty) {
+          stderr.writeln(
+              'Both --app <id> and --sign <keyfile> are required (or configure `codepush:` in quds.yaml).');
           exitCode = 64;
           return;
         }
         final seed = _loadKeyFileOrBase64(signPath, 32);
-        final files = <String, String>{};
-        var entryPoint = opt('--entry') ?? 'main.quds';
-        final dir = Directory(input);
-        if (dir.existsSync()) {
-          for (final ent in dir.listSync(recursive: true)) {
-            if (ent is File && ent.path.endsWith('.quds')) {
-              final rel = ent.path
-                  .substring(dir.path.length)
-                  .replaceAll('\\', '/')
-                  .replaceFirst(RegExp(r'^/'), '');
-              files[rel] = ent.readAsStringSync();
-            }
-          }
-          if (!files.containsKey(entryPoint) && files.isNotEmpty) {
-            entryPoint = files.keys.first;
-          }
-        } else {
-          final f = File(input);
-          entryPoint = f.uri.pathSegments.last;
-          files[entryPoint] = f.readAsStringSync();
+        final files = collectQudsFiles(input, cfg['entry'] ?? 'app.quds');
+        var entryPoint = opt('--entry') ?? cfg['entry'] ?? 'main.quds';
+        if (!files.containsKey(entryPoint) && files.isNotEmpty) {
+          entryPoint = files.keys.first;
         }
         final bundle = QbcBundle.compileFromSources(
           entryPoint: entryPoint,
@@ -6613,8 +6836,8 @@ Future<void> _pushCommand(List<String> args) async {
 
       case 'rollout':
         final (code, text) = await postJson('/api/codepush/rollout', {
-          'appId': opt('--app') ?? '',
-          'channel': opt('--channel') ?? 'prod',
+          'appId': opt('--app') ?? cfg['app'] ?? '',
+          'channel': opt('--channel') ?? cfg['channel'] ?? 'prod',
           'releaseId': opt('--release') ?? '',
           'rolloutPercent': int.tryParse(opt('--percent') ?? '100') ?? 100,
         });
@@ -6623,15 +6846,15 @@ Future<void> _pushCommand(List<String> args) async {
 
       case 'rollback':
         final (code, text) = await postJson('/api/codepush/rollback', {
-          'appId': opt('--app') ?? '',
-          'channel': opt('--channel') ?? 'prod',
+          'appId': opt('--app') ?? cfg['app'] ?? '',
+          'channel': opt('--channel') ?? cfg['channel'] ?? 'prod',
           if (opt('--release') != null) 'releaseId': opt('--release'),
         });
         stdout.writeln(text);
         if (code < 200 || code >= 300) exitCode = 1;
 
       case 'status':
-        final appId = opt('--app') ?? '';
+        final appId = opt('--app') ?? cfg['app'] ?? '';
         final req = await http.getUrl(
           Uri.parse(serverUrl)
               .resolve('/api/codepush/status/${Uri.encodeComponent(appId)}'),

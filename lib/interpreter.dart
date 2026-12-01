@@ -206,6 +206,7 @@ export 'src/interpreter/plugin_host.dart'
         QudsPluginMetrics;
 export 'src/interpreter/report_engine.dart'
     show QudsCompiledReport, QudsReportEngine, QudsReportKpi;
+export 'src/interpreter/ui_module.dart' show buildQudsUiModule;
 export 'src/interpreter/viz_module.dart' show buildQudsVizModule;
 export 'src/crypto/ed25519.dart'
     show

@@ -1,0 +1,29 @@
+/// **Quds CodePush Flutter** — Zero-fork Flutter OTA + Server-Driven UI
+/// powered by Ed25519-signed `.qbc` bytecode and `quds:ui`.
+///
+/// Works seamlessly in both **Quds Flutter apps** (`quds create --f --codepush`)
+/// and standard **Dart Flutter apps**.
+library quds_codepush_flutter;
+
+export 'package:quds/interpreter.dart'
+    show
+        QbcBundle,
+        QbcCodec,
+        QudsCodePushBootResult,
+        QudsCodePushClient,
+        QudsCodePushState,
+        QudsCodePushStorage,
+        QudsCodePushSyncResult,
+        QudsCodePushTransport,
+        QudsMemoryCodePushStorage,
+        buildQudsUiModule,
+        decodeBase64UrlStrict;
+
+export 'src/controller.dart'
+    show QudsCodePushConfig, QudsCodePushController, QudsHostActionHandler;
+export 'src/platform_storage.dart'
+    show createDefaultCodePushStorage, createDefaultCodePushTransport;
+export 'src/sdui_renderer.dart'
+    show QudsCustomWidgetBuilder, QudsSduiActionDispatcher, QudsSduiRenderer;
+export 'src/widgets.dart'
+    show QudsCodePushApp, QudsDynamicScreen, QudsUpdateBanner;

@@ -330,9 +330,11 @@ print "{p.formatCalcNum(uTemp)}|{p.formatCalcNum(uLen)}|{bHex}|{bBin}|{bOct}"
         for (final tpl in studioProjectTemplates)
           if (resolveWorkspaceSection(tpl) == WorkspaceSection.webSites) tpl,
       ];
-      expect(sites.length, greaterThanOrEqualTo(7));
+      expect(sites.length, greaterThanOrEqualTo(9));
       expect(sites.any((t) => t.id == 'quds_med_web_server'), isTrue);
       expect(sites.any((t) => t.id == 'quds_web_ecommerce'), isTrue);
+      expect(sites.any((t) => t.id == 'quds_web_bootstrap_portal'), isTrue);
+      expect(sites.any((t) => t.id == 'quds_web_whatsapp'), isTrue);
     });
 
     test(

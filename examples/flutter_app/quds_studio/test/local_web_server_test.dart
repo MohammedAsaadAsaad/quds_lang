@@ -256,7 +256,7 @@ void main() {
   );
 
   test(
-    'All 6 new Quds Web website templates serve real SSR pages, POST mutations, HTTP 302 redirects, and JSON APIs locally',
+    'All 8 extra Quds Web website templates (including Bootstrap 5 Light Portal & WhatsApp Web Simulator) serve real SSR pages, POST mutations, HTTP 302 redirects, and JSON APIs locally',
     () async {
       // 1. E-Commerce Store
       final shopWs = buildQudsEcommerceWebProject();
@@ -264,7 +264,8 @@ void main() {
       var activeWs = shopWs;
       final ctrl =
           StudioLocalWebServerController(workspaceGetter: () => activeWs);
-      expect(await ctrl.start(preferredPort: 0), isTrue, reason: ctrl.lastError);
+      expect(await ctrl.start(preferredPort: 0), isTrue,
+          reason: ctrl.lastError);
       final base = ctrl.localUrl!;
 
       try {
@@ -360,6 +361,109 @@ void main() {
             .cast<Map<String, dynamic>>();
         final docsLink = links.firstWhere((l) => l['code'] == 'docs');
         expect(docsLink['clicks'], 6);
+
+        // 7. Bootstrap 5 Light Corporate & SaaS Portal
+        activeWs = buildQudsBootstrapPortalWebProject();
+        await ctrl.syncWorkspaceIfNeeded();
+        expect(ctrl.quickRoutes.any((r) => r.$1 == '/projects'), isTrue);
+        final bsHome = await _httpRequest('GET', '$base/');
+        expect(bsHome.status, 200, reason: bsHome.body);
+        expect(bsHome.body, contains('Bootstrap 5'));
+        expect(bsHome.body, contains('bootstrap.rtl.min.css'));
+        expect(bsHome.body, contains('bg-light'));
+
+        final bsCss =
+            await _httpRequest('GET', '$base/css/bootstrap-local.css');
+        expect(bsCss.status, 200, reason: bsCss.body);
+        expect(bsCss.body, contains('--bs-primary: #0d6efd'));
+
+        final bsProjects = await _httpRequest('GET', '$base/projects');
+        expect(bsProjects.status, 200, reason: bsProjects.body);
+        expect(bsProjects.body, contains('بوابة الموارد البشرية'));
+
+        final bsPricing = await _httpRequest('GET', '$base/pricing');
+        expect(bsPricing.status, 200, reason: bsPricing.body);
+        expect(bsPricing.body, contains('\$29'));
+
+        final bsCreate = await _httpRequest(
+          'POST',
+          '$base/projects/create',
+          headers: {'content-type': 'application/x-www-form-urlencoded'},
+          body: 'name=Quds+Cloud+Portal&client=Acme&budget=15000',
+        );
+        expect(bsCreate.status, 302, reason: bsCreate.body);
+        final bsApi = await _httpRequest('GET', '$base/api/projects');
+        expect(bsApi.status, 200, reason: bsApi.body);
+        expect(bsApi.body, contains('Quds Cloud Portal'));
+
+        final bsTicket = await _httpRequest(
+          'POST',
+          '$base/contact/send',
+          headers: {'content-type': 'application/x-www-form-urlencoded'},
+          body: 'sender=Sami&email=sami@example.com&message=Hello+Bootstrap',
+        );
+        expect(bsTicket.status, 302, reason: bsTicket.body);
+        final bsTicketsApi = await _httpRequest('GET', '$base/api/tickets');
+        expect(bsTicketsApi.status, 200, reason: bsTicketsApi.body);
+        expect(bsTicketsApi.body, contains('Hello Bootstrap'));
+
+        // 8. WhatsApp Web Simulator (SSR + JS + Live JSON Send + Auto-Reply + New Chat)
+        activeWs = buildQudsWhatsAppSimWebProject();
+        await ctrl.syncWorkspaceIfNeeded();
+        expect(ctrl.quickRoutes.any((r) => r.$1 == '/api/chats'), isTrue);
+        final waHome = await _httpRequest('GET', '$base/');
+        expect(waHome.status, 200, reason: waHome.body);
+        expect(waHome.body, contains('واتساب قُدس'));
+        expect(waHome.body, contains('wa-bubble'));
+        expect(waHome.body, contains('✓✓'));
+
+        final waCss = await _httpRequest('GET', '$base/css/whatsapp.css');
+        expect(waCss.status, 200, reason: waCss.body);
+        expect(waCss.body, contains('#00a884'));
+        expect(waCss.body, contains('#d9fdd3'));
+
+        final waJs = await _httpRequest('GET', '$base/js/whatsapp.js');
+        expect(waJs.status, 200, reason: waJs.body);
+        expect(waJs.body, contains('/api/send'));
+
+        final waSend = await _httpRequest(
+          'POST',
+          '$base/api/send',
+          headers: {'content-type': 'application/json'},
+          body: jsonEncode({
+            'chatId': 'c1',
+            'text': 'مرحباً يا قدس',
+            'kind': 'text',
+          }),
+        );
+        expect(waSend.status, 200, reason: waSend.body);
+        final waSendJson = jsonDecode(waSend.body) as Map<String, dynamic>;
+        expect(waSendJson['ok'], isTrue);
+        expect((waSendJson['sent'] as Map)['text'], 'مرحباً يا قدس');
+        expect(waSendJson['reply'], isNotNull);
+
+        final waMsgs = await _httpRequest('GET', '$base/api/messages?chat=c1');
+        expect(waMsgs.status, 200, reason: waMsgs.body);
+        final waMsgsList = (jsonDecode(waMsgs.body)['messages'] as List)
+            .cast<Map<String, dynamic>>();
+        expect(waMsgsList.any((m) => m['text'] == 'مرحباً يا قدس'), isTrue);
+        // Verify messages are strictly ordered chronologically by seq
+        for (var i = 1; i < waMsgsList.length; i++) {
+          expect(
+            (waMsgsList[i]['seq'] as num) >= (waMsgsList[i - 1]['seq'] as num),
+            isTrue,
+          );
+        }
+
+        final waNewChat = await _httpRequest(
+          'POST',
+          '$base/api/chats/new',
+          headers: {'content-type': 'application/json'},
+          body: jsonEncode({'name': 'م. كريم', 'avatar': '🧑‍🚀'}),
+        );
+        expect(waNewChat.status, 200, reason: waNewChat.body);
+        final waChatsApi = await _httpRequest('GET', '$base/api/chats');
+        expect(waChatsApi.body, contains('م. كريم'));
       } finally {
         await ctrl.stop();
       }

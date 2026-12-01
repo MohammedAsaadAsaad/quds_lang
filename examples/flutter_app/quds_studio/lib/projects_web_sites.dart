@@ -11,6 +11,9 @@ import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
 
 import 'project_templates.dart';
+import 'projects_web_sites_light.dart';
+
+export 'projects_web_sites_light.dart';
 
 /// Shared modern responsive Arabic RTL base CSS parameterized by accent color.
 String _buildSiteCss({
@@ -1577,8 +1580,9 @@ router.get("/api/links", apiLinks)''',
       },
     );
 
-/// Registered list of all 6 new full-stack mobile-runnable Quds Web sites.
+/// Registered list of all full-stack mobile/desktop-runnable Quds Web sites.
 final List<StudioProjectTemplate> extraWebSiteProjectTemplates = [
+  ...lightAndSimWebSiteProjectTemplates,
   StudioProjectTemplate(
     id: 'quds_web_ecommerce',
     nameAr: 'موقع ويب حي: متجر قُدس الإلكتروني',

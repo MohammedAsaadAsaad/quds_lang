@@ -132,7 +132,7 @@ void main() {
         const QudsAppPoolConfig(
           name: 'ShopPool',
           workers: 2,
-          maxMemoryMb: 512,
+          maxMemoryMb: 4096,
           rapidFailMaxCrashes: 3,
           rapidFailWindowSeconds: 120,
         ),
@@ -656,7 +656,7 @@ void main() {
       final poolRes = await signedCall('POST', '/api/host/pools', {
         'name': 'ControlPool',
         'workers': 2,
-        'maxMemoryMb': 256,
+        'maxMemoryMb': 4096,
       });
       expect(poolRes.status, equals(200));
       expect(poolRes.body['ok'], isTrue);

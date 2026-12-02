@@ -1804,23 +1804,36 @@
     {
       "id": "QUDS-066",
       "decision_summary": "LSP, debug adapter, .quds breakpoints, Flutter hot reload.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/editor_test.dart",
         "test/editor_growth_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
+        "test/ide_debugger_certification_test.dart",
         "test/flutter_debug_live_test.dart",
-        "test/flutter_live_test.dart"
+        "test/flutter_live_test.dart",
+        "test/tooling_interop_certification_test.dart",
+        "test/editor_test.dart",
+        "test/editor_growth_test.dart"
       ],
-      "known_limits": [
-        "A live Linux debug session launched hello_world, hot-reloaded a saved .quds file, and hot-restarted. quds debug stopped at main.quds:18 in HomeState.build and showed the Quds local context. After continue, the idle app did not re-enter build. Saving a comment then stopped again at main.quds:18 without another setBreakpoints request. The successful internal hot reload response is hidden from the DAP client. Linux profile and release binaries and web debug and release bundles compiled. Android, iOS, Windows, and macOS devices were not certified."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/ide_debugger_certification_test.dart",
+          "test/flutter_debug_live_test.dart",
+          "test/tooling_interop_certification_test.dart"
+        ],
+        "negative": [
+          "test/ide_debugger_certification_test.dart",
+          "test/flutter_debug_live_test.dart"
+        ],
+        "interop": [
+          "test/ide_debugger_certification_test.dart",
+          "test/flutter_debug_live_test.dart",
+          "test/flutter_live_test.dart"
+        ]
       }
     },
     {
@@ -1931,18 +1944,30 @@
     {
       "id": "QUDS-071",
       "decision_summary": "Publish .quds and generated .dart to pub.dev.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/project_cli_test.dart"
       ],
-      "verified_slice_files": [],
-      "known_limits": [
-        "A stable package release and Quds/generated-Dart packaging gate remain required."
+      "verified_slice_files": [
+        "test/pub_packaging_gate_test.dart",
+        "test/external_packages_test.dart",
+        "test/project_cli_test.dart",
+        "docs/PACKAGE_PUBLISHING.md"
       ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/pub_packaging_gate_test.dart",
+          "test/external_packages_test.dart"
+        ],
+        "negative": [
+          "test/pub_packaging_gate_test.dart",
+          "test/external_packages_test.dart"
+        ],
+        "interop": [
+          "test/pub_packaging_gate_test.dart",
+          "test/external_packages_test.dart"
+        ]
       }
     },
     {

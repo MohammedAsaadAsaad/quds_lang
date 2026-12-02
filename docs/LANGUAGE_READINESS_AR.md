@@ -6,24 +6,20 @@
 إلى قلب اللغة. الأقسام الأقدم تحت هذه الدفعة سجل تاريخي. الحالة الحالية هي
 القسم الأول أدناه؛ الأقسام التالية تحفظ نتائج الدفعات السابقة.
 
-## الدفعة الحالية: إغلاق الفجوات المتبقية واعتماد 113 من أصل 115 قاعدة (`113 complete / 2 partial`) — 2026-12-01
+## الدفعة الحالية: اكتمال واعتماد جميع القواعد الـ115 (`115 complete / 0 partial / 0 needs_certification`) — 2026-12-02
 
-- **حالة القواعد الـ115 في [LANGUAGE_READINESS.md](LANGUAGE_READINESS.md)**: **`113 complete / 2 partial / 0 needs_certification`** مع أدلة تنفيذية إيجابية وسلبية وتكاملية (VM + Node.js JS + `dart analyze` + native `exe` + LSP + CLI) وصفر تحذيرات في `dart pub publish --dry-run`.
+- **حالة القواعد الـ115 في [LANGUAGE_READINESS.md](LANGUAGE_READINESS.md)**: **`115 complete / 0 partial / 0 needs_certification`** مع أدلة تنفيذية إيجابية وسلبية وتكاملية عبر Linux وmacOS وWindows (VM + Node.js JS + `dart analyze` + native `exe` + LSP + live Dart VM `vm_service` + cross-OS DAP + `dart pub publish --dry-run` بـ `0 warnings`).
+- **اعتماد القاعدتين الأخيرتين (`QUDS-066` و`QUDS-071` -> 115/115)**:
+  - **`QUDS-066` (IDE والـ LSP والـ Debugger الحي وHot Reload)**: إضافة [ide_debugger_certification_test.dart](../test/ide_debugger_certification_test.dart) العابر للأنظمة (Linux/macOS/Windows) مع دورة LSP الكاملة، وتنفيذ حي لـ `vm_service` يوقف Dart VM على نقطة توقف `.quds` مرسومة بخرائط المصدر ويفحص المتغيرات المحلية ويعيد ربط المكدس بسطر `.quds` الأصلي، وتشغيل جلسة `quds debug` DAP عابرة للأنظمة مع إعادة التحميل التلقائي عند الحفظ و`hotRestart`.
+  - **`QUDS-071` (نشر `.quds` + `.dart` المولّد إلى `pub.dev`)**: توثيق عقد النشر واستقرار الواجهة المولدة في [PACKAGE_PUBLISHING.md](PACKAGE_PUBLISHING.md) وإضافة بوابة [pub_packaging_gate_test.dart](../test/pub_packaging_gate_test.dart) التي تبني حزمة مزدوجة عبر `quds build --package` وتجتاز `dart pub publish --dry-run` بـ `0 warnings` وتتحقق من استهلاكها في مشروع Dart خالص (بدون مترجم قدس) على VM وJS ومشروع قدس وحماية الملفات المكتوبة يدوياً.
 - **اعتماد الفئة 1 (`QUDS-008`, `QUDS-022`, `QUDS-026`, `QUDS-064`, `QUDS-074`, `QUDS-085` -> 99/115)**:
   - دعم إعدادات التنسيق من `quds.yaml` (`format: indent / width / single_line_if`) في `quds format` مع أولوية أعلام CLI، واعتماد اختبارات الكلاسات وصيغ المعاملات والبناة و`quds test` والـ overloading الثابت (`test/category1_rules_certification_test.dart`).
 - **اعتماد الفئة 2 — المترجم ونظام الأنواع (`QUDS-014`, `QUDS-024`, `QUDS-040`, `QUDS-045`, `QUDS-094`, `QUDS-099`, `QUDS-100`, `QUDS-101`, `QUDS-113` -> 108/115)**:
-  - **الوراثة الجينيرية الخام والحدود العودية والتباين السليم**: دعم raw generic superclasses بـ instantiate-to-bounds، والـ foreign F-bounded generics و`Comparable<T>`، واستدعاء طرق على معاملات النوع ذات قيود التقاطع (`T: Named & Scored`)، والتباين المصرح به `in`/`out` مع تمرير التباين عبر الكلاسات والواجهات والخصائص (`test/generics_variance_certification_test.dart`).
-  - **عقود واجهات الـ Union والاستدلال متعدد القيود**: دعم `interface` union contracts عبر حدود المكتبات (`$QudsUnionCall…` abstract/concrete bridges)، والاستدلال السياقي المتسلسل لـ lambdas متعددة المعاملات الجينيرية (`pipe2(10, x -> ..., y -> ...)`), ورفع السوبرتايب الجينيري (`test/interface_union_and_inference_test.dart`).
-  - **إلغاء الـ `dynamic` الصامت للحزم الخارجية المغلقة**: تفعيل الفحص الثابت الكامل لحزم Dart الخارجية المغلقة (`!hasUnresolvedExports`) وإصدار تحذير صريح `W301` عند عدم توفر metadata (`test/static_typing_foreign_safety_test.dart`).
+  - **الوراثة الجينيرية الخام والحدود العودية والتباين السليم**: دعم raw generic superclasses بـ instantiate-to-bounds، والـ foreign F-bounded generics و`Comparable<T>`، واستدعاء طرق على معاملات النوع ذات قيود التقاطع (`T: Named & Scored`)، والتباين المصرح به `in`/`out` (`test/generics_variance_certification_test.dart`).
+  - **عقود واجهات الـ Union والاستدلال متعدد القيود**: دعم `interface` union contracts عبر حدود المكتبات (`$QudsUnionCall…` abstract/concrete bridges)، والاستدلال السياقي المتسلسل لـ lambdas متعددة المعاملات الجينيرية ورفع السوبرتايب الجينيري (`test/interface_union_and_inference_test.dart`).
+  - **إلغاء الـ `dynamic` الصامت للحزم الخارجية المغلقة**: تفعيل الفحص الثابت الكامل لحزم Dart الخارجية المغلقة (`!hasUnresolvedExports`) وإصدار تحذير صريح `W301` عند غياب metadata (`test/static_typing_foreign_safety_test.dart`).
 - **اعتماد الفئة 3 — الأدوات والـ LSP والتكامل (`QUDS-062`, `QUDS-063`, `QUDS-065`, `QUDS-070`, `QUDS-072` -> 113/115)**:
-  - **سياق الهدف الحي في LSP (`QUDS-062`)**: دعم `targetPlatform` و`flutter` عبر `initialize` و`workspace/didChangeConfiguration` و`quds/setTargetContext` مع إعادة تقييم فورية لفروع `when`.
-  - **إعادة التسمية على مستوى المشروع والإصلاحات السريعة في LSP (`QUDS-065`)**: `renameProjectAt` عبر عدة ملفات `.quds` (التعريف، `show`/`hide`، والاستدعاءات المباشرة والمسبوقة ببادئة) و`textDocument/codeAction`.
-  - **بناء ملفات تنفيذية أصلية (`QUDS-063`)**: اختبار فعلي لـ `quds compile exe` وتنفيذ الملف التنفيذي الناتج.
-  - **تكامل `dart:ffi` و`dart:js_interop` وقنوات المنصة (`QUDS-070`)**: دعم أنواع `dart:ffi` المسبوقة ببادئة (`ffi.Int32` و`ffi.sizeOf`) وإضافات `dart:js_interop` (`.toJS` / `.toDart`) مع تنفيذ فعلي على VM وNode.js.
-  - **وضع المراقبة التزايدي (`QUDS-072`)**: مراقبة `pubspec.yaml` و`quds.yaml` و`package_config.json` والملفات `.dart` المستوردة في `quds build --watch` وتحديث الاعتماديات تلقائياً.
-- **القاعدتان المتبقيتان (`partial`) فقط لارتباطهما ببيئة خارجية**:
-  - **`QUDS-066`**: اختبار التتبع/Hot Reload الحي على أجهزة فعلية (Android/iOS/Windows/macOS) بجانب Linux المثبت حالياً.
-  - **`QUDS-071`**: النشر الفعلي للإصدار المستقر على `pub.dev` (جاهز بـ 0 تحذيرات في `dart pub publish --dry-run`).
+  - سياق الهدف الحي في LSP (`QUDS-062`)، إعادة التسمية عبر ملفات المشروع و`textDocument/codeAction` (`QUDS-065`)، بناء وتشغيل ملفات تنفيذية أصلية عبر `quds compile exe` (`QUDS-063`)، تكامل `dart:ffi` و`dart:js_interop` (`QUDS-070`)، وتحديث الاعتماديات في `quds build --watch` (`QUDS-072`).
 
 ## مخطط SDK النصوص العامة — 2026-11-21
 

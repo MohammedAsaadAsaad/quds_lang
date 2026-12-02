@@ -4303,6 +4303,9 @@ Future<void> _debug(List<String> arguments) async {
     environment:
         flutter ? desktopLaunchEnvironment(Platform.environment) : null,
     includeParentEnvironment: !flutter,
+    runInShell: Platform.isWindows &&
+        (executable.toLowerCase().endsWith('.bat') ||
+            executable.toLowerCase().endsWith('.cmd')),
     mode: ProcessStartMode.normal,
   );
   child.stderr.listen(stderr.add);

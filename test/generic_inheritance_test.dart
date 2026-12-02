@@ -61,10 +61,14 @@ void main() {
         'E910',
     'class ClashParent:\n  value: int required\n  init(this.value):\n    require true\nclass BadClash extends ClashParent:\n  value: int = 1':
         'E910',
-    'class Unsupported extends Base:\n  tag: String required': 'E910',
     'class NamedBase<T>:\n  value: T required\n  init named(this.value):\n    require true\nclass Bad<U> extends NamedBase<U>:\n  init(super.value):\n    require true':
         'E700',
   };
+  test('allows raw generic superclass via instantiate-to-bounds', () {
+    final compiled = compile(
+        '${declarations}class RawChild extends Base:\n  tag: String required\n');
+    expect(compiled.dart, contains('class RawChild extends Base'));
+  });
   for (final entry in invalid.entries) {
     test('rejects unsafe inherited types: ${entry.key}', () {
       expect(() => compile('$declarations${entry.key}\n'),

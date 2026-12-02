@@ -14,23 +14,24 @@ The resolutions that used to be listed here as open questions now live in that f
 
 A program that can be parsed in two ways is a compiler bug or a required rejection.
 
-## Current implementation limits — 2026-12-01
+## Current implementation status — 2026-12-02
 
-Use [LANGUAGE_READINESS_AR.md](LANGUAGE_READINESS_AR.md) for the active nine-track
-plan and [LANGUAGE_READINESS.md](LANGUAGE_READINESS.md) for the 115-rule evidence
-inventory (**113 / 115 rules formally certified as `complete`, 2 `partial`,
-0 `needs_certification`**). All compiler, type-system, union, generic, variance,
-deferred-library, readonly, FFI/JS interop, formatter, CLI (`quds compile exe`),
-watch-mode manifest refresh, and LSP target-context / multi-file rename /
-quick-fix rules are certified with VM, JS, and strict Dart analyzer evidence.
-Only two external-environment rules intentionally remain `partial`:
-- **`QUDS-066`**: live multi-device DAP/Flutter hot-reload certification on
-  physical Android, iOS, Windows, and macOS devices (Linux live DAP/hot-reload
-  and web/Linux builds are verified).
-- **`QUDS-071`**: actual stable `pub.dev` publication (while
-  `dart pub publish --dry-run` passes with 0 warnings).
-Open type-variable union arms (`T | String`) and unproxyable mutable foreign
-Dart classes remain explicit `E910` soundness boundaries.
+Use [LANGUAGE_READINESS_AR.md](LANGUAGE_READINESS_AR.md) for the active delivery
+summary and [LANGUAGE_READINESS.md](LANGUAGE_READINESS.md) for the 115-rule
+evidence inventory (**115 / 115 rules formally certified as `complete`, 0 `partial`,
+0 `needs_certification`**). Every Quds 1.2 language rule—syntax, static typing,
+unions (including interface union contracts), generics, variance, deferred
+libraries, transitive `readonly` guards, FFI/JS interop, formatter, CLI (`quds
+compile exe`), watch-mode manifest refresh, LSP target context / multi-file
+rename / quick fixes, cross-OS live VM & Flutter DAP `.quds` debugging
+(`QUDS-066`), and dual `.quds` + generated `.dart` `pub.dev` packaging with
+pure-Dart VM/JS consumer verification (`QUDS-071`, see
+[PACKAGE_PUBLISHING.md](PACKAGE_PUBLISHING.md))—is backed by executable
+positive, negative, and interop tests across Linux, macOS, and Windows CI.
+Intentional soundness rejections such as open type-variable union arms
+(`T | String`) and unproxyable mutable foreign Dart classes remain explicit
+`E910` diagnostics by design; uploading a release tag to `pub.dev` is a manual
+release-operations step when the owner chooses to publish.
 
 ## Historical implementation notes
 

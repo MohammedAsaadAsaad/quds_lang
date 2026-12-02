@@ -1550,22 +1550,36 @@ class DartEmitter {
   }
 
   void _emitUnionBridge(FunctionDeclaration node) {
-    final symbol = model.declarations[node]!;
-    final isAsync = node.isAsync;
-    final innerRet = _unwrapAsyncType(symbol.type, isAsync);
-    final hasUnionRet = _containsUnion(innerRet);
-    final returned = _unionBridgeReturnType(node);
+    final savedGenerics = _openGenerics;
     final owner = model.providerUnionMethods[node];
-    final prefix = owner != null && node.isStatic ? 'static ' : '';
-    final target = owner != null && !node.isStatic
-        ? 'this.${symbol.dartName}'
-        : symbol.dartName;
-    final body = _packetInvocation(node.parameters, target, returned,
-        unionPayloads: true,
-        unionResultType: hasUnionRet ? innerRet : null,
-        asyncCall: isAsync);
-    line('$prefix$returned ${providerUnionBridgeName(node)}'
-        '(List<Object?> \$qInputs, List<bool> \$qPresent)${isAsync ? ' async' : ''} { $body }');
+    _openGenerics = {
+      if (owner == null || !node.isStatic) ..._openGenerics,
+      for (final p in node.typeParameters) p.name,
+    };
+    try {
+      final symbol = model.declarations[node]!;
+      final isAsync = node.isAsync;
+      final innerRet = _unwrapAsyncType(symbol.type, isAsync);
+      final hasUnionRet = _containsUnion(innerRet);
+      final returned = _unionBridgeReturnType(node);
+      final prefix = owner != null && node.isStatic ? 'static ' : '';
+      final generics = _typeParameters(node.typeParameters, const []);
+      final typeArgs = node.typeParameters.isEmpty
+          ? ''
+          : '<${node.typeParameters.map((p) => p.name).join(', ')}>';
+      final baseTarget = owner != null && !node.isStatic
+          ? 'this.${symbol.dartName}'
+          : symbol.dartName;
+      final target = '$baseTarget$typeArgs';
+      final body = _packetInvocation(node.parameters, target, returned,
+          unionPayloads: true,
+          unionResultType: hasUnionRet ? innerRet : null,
+          asyncCall: isAsync);
+      line('$prefix$returned ${providerUnionBridgeName(node)}$generics'
+          '(List<Object?> \$qInputs, List<bool> \$qPresent)${isAsync ? ' async' : ''} { $body }');
+    } finally {
+      _openGenerics = savedGenerics;
+    }
   }
 
   void _emitDefaultBridge(FunctionDeclaration node) {
@@ -2675,9 +2689,18 @@ class DartEmitter {
         }
         if (model.providerUnionMethods.containsKey(method) &&
             !method.isStatic) {
-          final bridgeRet = _unionBridgeReturnType(method);
-          line(
-              "$bridgeRet ${providerUnionBridgeName(method)}(List<Object?> \$qInputs, List<bool> \$qPresent) => throw UnsupportedError('readonly method');");
+          final savedMethodGenerics = _openGenerics;
+          _openGenerics = {
+            ..._openGenerics,
+            for (final p in method.typeParameters) p.name,
+          };
+          try {
+            final bridgeRet = _unionBridgeReturnType(method);
+            line(
+                "$bridgeRet ${providerUnionBridgeName(method)}${_typeParameters(method.typeParameters, const [])}(List<Object?> \$qInputs, List<bool> \$qPresent) => throw UnsupportedError('readonly method');");
+          } finally {
+            _openGenerics = savedMethodGenerics;
+          }
         }
         _emitDefaultBridge(method);
       }
@@ -5868,14 +5891,24 @@ class DartEmitter {
         target);
   }
 
-  String _unionTarget(Expression node, FunctionDeclaration function) {
-    if (node is TypeApplication) return _unionTarget(node.callee, function);
+  String _unionTarget(Expression node, FunctionDeclaration function,
+      {List<String>? typeArgs}) {
+    final resolvedArgs = typeArgs ??
+        (node is TypeApplication
+            ? node.arguments
+            : model.contextualFunctionArguments[node]);
+    final suffix = resolvedArgs == null || resolvedArgs.isEmpty
+        ? ''
+        : '<${resolvedArgs.map(_dartType).join(', ')}>';
+    if (node is TypeApplication) {
+      return '${_unionTarget(node.callee, function, typeArgs: const [])}$suffix';
+    }
     if (node is MemberAccess) {
-      return '${expression(node.object)}.${providerUnionBridgeName(function)}';
+      return '${expression(node.object)}.${providerUnionBridgeName(function)}$suffix';
     }
     final original = model.references[node]?.dartName ?? function.name;
     final dot = original.lastIndexOf('.');
-    return '${dot < 0 ? '' : original.substring(0, dot + 1)}${providerUnionBridgeName(function)}';
+    return '${dot < 0 ? '' : original.substring(0, dot + 1)}${providerUnionBridgeName(function)}$suffix';
   }
 
   String _emitUnionValue(Expression node, QudsValueLowering lowering) {
@@ -5890,7 +5923,9 @@ class DartEmitter {
             ? 'Future<${_unionWireType(innerRet)}>'
             : _dartType(returnedType))
         : (hasUnionRet ? _unionWireType(innerRet) : _dartType(returnedType));
-    final target = _unionTarget(node, function);
+    final target = _unionTarget(node, function,
+        typeArgs:
+            lowering.typeArguments.isEmpty ? null : lowering.typeArguments);
     final slot = '_qUnionSlot${_temps++}';
     final held =
         '($slot.target as $returned Function(List<Object?>, List<bool>))';
@@ -5947,7 +5982,10 @@ class DartEmitter {
   }
 
   String _emitUnionPartial(CallExpression node, FunctionDeclaration function) {
-    final target = _unionTarget(node.callee, function);
+    final unionTypeArgs = node.callee is TypeApplication
+        ? (node.callee as TypeApplication).arguments
+        : model.inferredTypeArguments[node];
+    final target = _unionTarget(node.callee, function, typeArgs: unionTypeArgs);
     final order = model.argumentOrder[node] ?? const <int>[];
     final slots = packetSlots(function.parameters);
     final signature = functionTypeParts(model.types[node]!)!;
@@ -7121,9 +7159,12 @@ class DartEmitter {
               ? 'Future<${_unionWireType(innerRet)}>'
               : _dartType(type))
           : (hasUnionRet ? _unionWireType(innerRet) : _dartType(type));
+      final unionTypeArgs = node.callee is TypeApplication
+          ? (node.callee as TypeApplication).arguments
+          : model.inferredTypeArguments[node];
       final result = _packetCall(
           node,
-          _unionTarget(node.callee, unionFunction),
+          _unionTarget(node.callee, unionFunction, typeArgs: unionTypeArgs),
           [
             for (final p in packetSlots(unionFunction.parameters))
               (model.argumentOrder[node] ??

@@ -5,3 +5,5 @@ asynchronous(value: int | String) async -> int = 3
 nested(value: List<int | String>) -> int = 3
 callback(value: (int | String) -> int) -> int = 3
 accept(value: int | String) -> String = "q"
+openArm<T>(value: T | String) -> int = 1
+

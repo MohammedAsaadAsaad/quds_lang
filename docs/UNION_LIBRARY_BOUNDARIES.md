@@ -102,7 +102,8 @@ The structural union wire marshaler (`_packUnionWire` / `_unpackUnionWire`) also
 
 - **Nested union containers**: `List<A | B>`, `Set<A | B>`, `Iterable<A | B>`, `Map<K, A | B>`, `Optional<A | B>`, `Result<A | B, E>`, and `Future<List<A | B>>` in both parameter and return positions (including collection literal element boxing).
 - **Union callbacks**: positional function values such as `(int | String) -> int` and `(int) -> int | String` (with contextual lambda return-type propagation and contravariant/covariant checked adapters at both sides of the boundary).
-- **Class & value-class union methods**: public non-generic instance and static methods on concrete and value classes (`box.format(v)`, `box.pack(v)`, `UnionBox.tag(v)`), with checked `$QudsUnionCall…` bridges on the class and readonly proxy stubs on `$QudsReadonly…`.
+- **Class & value-class union methods (including generic classes `<T>`)**: public instance, static, and generic methods on concrete and value classes (`box.format(v)`, `box.pack(v)`, `UnionBox.tag(v)`, `GenericUnionBox<T>.describe(v)`, `GenericUnionBox<T>.chooseWith<U>(v, extra)`), with checked `$QudsUnionCall…` bridges on the class and readonly proxy stubs on `$QudsReadonly…`.
+- **Generic union functions (`<T>`)**: imported generic top-level functions and generic class methods whose union arms are concrete types (e.g. `choose<T>(value: int | String, fallback: T) -> T` and `echoWithTag<T>(tag: T, v: int | String) -> int | String`), with both explicit type arguments and type inference across library boundaries.
 
 Additional evidence:
 - `test/fixtures/union_exchange/generalized.quds`
@@ -110,8 +111,9 @@ Additional evidence:
 
 ## Limits and next work
 
-Imported generic functions (`pick<T>(value: int | String, ...)`), variadics/mixed
-packet layouts, intersections combined with this ABI, generic class/interface
-union boundaries, and foreign Dart implementors remain explicitly rejected with
-Quds `E910` rather than being advertised as working.
+Open type-variable union arms (`openArm<T>(value: T | String)`), variadics/mixed
+packet layouts, intersections combined with this ABI, interface union contracts,
+and foreign Dart implementors remain explicitly rejected with Quds `E910` rather
+than being advertised as working.
+
 

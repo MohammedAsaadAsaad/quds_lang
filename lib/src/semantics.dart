@@ -117,14 +117,23 @@ bool directUnionType(String type) =>
 
 /// Returns true if [type] contains only union shapes that can be soundly
 /// marshaled across library boundaries via checked structural wire adapters.
-bool supportsUnionBoundaryType(String type) {
+bool supportsUnionBoundaryType(String type,
+    {Set<String> typeParams = const {}}) {
   final t = type.trim();
   if (t.isEmpty) return true;
   if (!t.contains(' | ')) return !t.contains(' & ');
   if (t.startsWith('readonly ') || t.contains(' & ')) return false;
-  if (directUnionType(t)) return true;
+  if (directUnionType(t)) {
+    if (typeParams.isEmpty) return true;
+    for (final arm in t.split(' | ')) {
+      final base = nonNullableType(arm.trim());
+      if (typeParams.contains(base)) return false;
+    }
+    return true;
+  }
   if (t.endsWith('?')) {
-    return supportsUnionBoundaryType(t.substring(0, t.length - 1));
+    return supportsUnionBoundaryType(t.substring(0, t.length - 1),
+        typeParams: typeParams);
   }
   final fn = functionTypeParts(t);
   if (fn != null) {
@@ -137,9 +146,12 @@ bool supportsUnionBoundaryType(String type) {
       final colon = rawParam.indexOf(':');
       final pType =
           colon >= 0 ? rawParam.substring(colon + 1).trim() : rawParam.trim();
-      if (!supportsUnionBoundaryType(pType)) return false;
+      if (!supportsUnionBoundaryType(pType, typeParams: typeParams)) {
+        return false;
+      }
     }
-    return ret.trim() == 'void' || supportsUnionBoundaryType(ret);
+    return ret.trim() == 'void' ||
+        supportsUnionBoundaryType(ret, typeParams: typeParams);
   }
   final open = t.indexOf('<');
   if (open > 0 && t.endsWith('>')) {
@@ -148,11 +160,11 @@ bool supportsUnionBoundaryType(String type) {
     if (const {'List', 'Set', 'Iterable', 'Future', 'Optional'}
             .contains(head) &&
         args.length == 1) {
-      return supportsUnionBoundaryType(args.single);
+      return supportsUnionBoundaryType(args.single, typeParams: typeParams);
     }
     if (const {'Map', 'Result'}.contains(head) && args.length == 2) {
-      return supportsUnionBoundaryType(args[0]) &&
-          supportsUnionBoundaryType(args[1]);
+      return supportsUnionBoundaryType(args[0], typeParams: typeParams) &&
+          supportsUnionBoundaryType(args[1], typeParams: typeParams);
     }
   }
   return false;
@@ -202,23 +214,33 @@ String _effectiveUnionReturnType(
 }
 
 bool supportsUnionBoundary(FunctionDeclaration function,
-    {Map<String, String> aliases = const {}}) {
+    {Map<String, String> aliases = const {},
+    Set<String> classTypeParams = const {}}) {
   if (function.visibility == 'private' ||
       function.name.startsWith('_') ||
       function.isOperator ||
-      function.typeParameters.isNotEmpty ||
       function.generator.isNotEmpty ||
       function.parameters.any((p) => p.variadic) ||
       packetValueLayout(function.parameters) ||
       !_providerDefaultsAreSynchronous(function)) {
     return false;
   }
+  if (function.typeParameters.any((p) =>
+      p.bound != null &&
+      (p.bound!.contains(' | ') || p.bound!.contains(' & ')))) {
+    return false;
+  }
+  final typeParams = <String>{
+    ...classTypeParams,
+    for (final p in function.typeParameters) p.name,
+  };
   final sigTypes = [
     _effectiveUnionReturnType(function, aliases),
     for (final p in function.parameters) _expandUnionAliases(p.type, aliases),
   ];
   return sigTypes.any((type) => type.contains(' | ')) &&
-      sigTypes.every(supportsUnionBoundaryType);
+      sigTypes.every(
+          (type) => supportsUnionBoundaryType(type, typeParams: typeParams));
 }
 
 String providerUnionBridgeName(FunctionDeclaration function) =>
@@ -1128,10 +1150,14 @@ class Analyzer {
         if (!bridgeOwners.contains(owner.kind) || owner.name.startsWith('_')) {
           continue;
         }
-        if (const {'class', 'value'}.contains(owner.kind) &&
-            owner.typeParameters.isEmpty) {
+        if (const {'class', 'value'}.contains(owner.kind)) {
+          final classTypeParams =
+              owner.typeParameters.map((p) => p.name).toSet();
           for (final method in owner.methods) {
-            if (supportsUnionBoundary(method, aliases: localAliases)) {
+            if (supportsUnionBoundary(method,
+                aliases: localAliases,
+                classTypeParams:
+                    method.isStatic ? const {} : classTypeParams)) {
               model.providerUnionFunctions.add(method);
               model.providerUnionMethods[method] = owner;
             }

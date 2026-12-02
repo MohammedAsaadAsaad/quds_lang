@@ -54,10 +54,19 @@ main() async:
   packed = box.pack(11)
   sTag = api.UnionBox.tag("st")
 
+  # 5. Generic union functions and generic class union methods
+  gExplicit = api.choose<int>(9, 42)
+  gInferred = api.choose("abc", true)
+  gRet = api.echoWithTag<String>("k", "hello")
+  gBox = api.GenericUnionBox<String>(tag: "G")
+  gDesc = gBox.describe(15)
+  gMethod = gBox.chooseWith<int>("ok", 99)
+
   print "list:{total}:{literalTotal}:{fmt(echoed[0])},{fmt(echoed[1])}:{fmt(asyncEchoed[0])},{fmt(asyncEchoed[1])}"
   print "map:{fmt(mA)}:{fmt(mB)}"
   print "cb:{cbRes1}:{cbRes2}:{fmt(made1)}:{fmt(made2)}"
   print "class:{bFmt1}:{bFmt2}:{fmt(packed[0])},{fmt(packed[1])}:{fmt(sTag)}"
+  print "generic:{gExplicit}:{gInferred}:{fmt(gRet)}:{gDesc}:{gMethod}"
 ''';
 
     final consumerQuds = File('${root.path}/main.quds')
@@ -85,7 +94,8 @@ main() async:
     const expected = 'list:12:12:n3,tabcd:n7,tok\n'
         'map:n4:txyz\n'
         'cb:12:5:tbig:9:n2\n'
-        'class:B:i:8:B:s:hi:n11,tB:tst\n';
+        'class:B:i:8:B:s:hi:n11,tB:tst\n'
+        'generic:42:true:thello:G:i:15:99\n';
 
     final vm =
         await Process.run(Platform.resolvedExecutable, [consumerDart.path]);

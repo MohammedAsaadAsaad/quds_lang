@@ -34,3 +34,13 @@ class UnionBox:
   format(v: int | String) -> String = "{prefix}:{describeArm(v)}"
   pack(v: int | String) -> List<int | String> = [v, prefix]
   static tag(v: int | String) -> int | String = v
+
+choose<T>(value: int | String, fallback: T) -> T = fallback
+
+echoWithTag<T>(tag: T, v: int | String) -> int | String = v
+
+class GenericUnionBox<T>:
+  tag: T required
+  describe(v: int | String) -> String = "{tag}:{describeArm(v)}"
+  chooseWith<U>(v: int | String, extra: U) -> U = extra
+

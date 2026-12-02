@@ -30,7 +30,7 @@ void main() {
     });
   }
   for (final statement in [
-    'api.generic<int>(3, 4)',
+    'api.openArm<int>(3)',
   ]) {
     test('uncertified union boundaries produce Quds E910: $statement', () {
       final file = File('test/union_exchange_bad.quds').absolute.path;
@@ -45,10 +45,12 @@ void main() {
     });
   }
   for (final statement in [
+    'api.generic<int>(3, 4)',
     'api.nested([3])',
     'api.callback((x: int | String) -> 1)',
   ]) {
-    test('generalized nested and callback union boundaries compile: $statement',
+    test(
+        'generalized generic, nested, and callback union boundaries compile: $statement',
         () {
       final file = File('test/union_exchange_ok.quds').absolute.path;
       final compiled = compile(

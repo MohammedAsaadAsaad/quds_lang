@@ -104,16 +104,18 @@ The structural union wire marshaler (`_packUnionWire` / `_unpackUnionWire`) also
 - **Union callbacks**: positional function values such as `(int | String) -> int` and `(int) -> int | String` (with contextual lambda return-type propagation and contravariant/covariant checked adapters at both sides of the boundary).
 - **Class & value-class union methods (including generic classes `<T>`)**: public instance, static, and generic methods on concrete and value classes (`box.format(v)`, `box.pack(v)`, `UnionBox.tag(v)`, `GenericUnionBox<T>.describe(v)`, `GenericUnionBox<T>.chooseWith<U>(v, extra)`), with checked `$QudsUnionCall…` bridges on the class and readonly proxy stubs on `$QudsReadonly…`.
 - **Generic union functions (`<T>`)**: imported generic top-level functions and generic class methods whose union arms are concrete types (e.g. `choose<T>(value: int | String, fallback: T) -> T` and `echoWithTag<T>(tag: T, v: int | String) -> int | String`), with both explicit type arguments and type inference across library boundaries.
+- **Interface union contracts**: imported Quds `interface` declarations with sync, `async`, and nested-container union methods (`abstract interface class` abstract `$QudsUnionCall…` bridges implemented by concrete provider classes and called polymorphically across libraries).
 
 Additional evidence:
 - `test/fixtures/union_exchange/generalized.quds`
 - `test/union_generalized_test.dart` (strict Dart analysis, VM/JS parity, and invalid foreign element rejection inside `List<Object?>`).
+- `test/interface_union_and_inference_test.dart` (cross-library interface union contracts, chained multi-constraint contextual lambda inference, supertype generic lifting, and negative `E302`/`E500`/`E910` checks).
 
 ## Limits and next work
 
 Open type-variable union arms (`openArm<T>(value: T | String)`), variadics/mixed
-packet layouts, intersections combined with this ABI, interface union contracts,
-and foreign Dart implementors remain explicitly rejected with Quds `E910` rather
-than being advertised as working.
+packet layouts, intersections combined with this ABI, and foreign Dart
+implementors remain explicitly rejected with Quds `E910` rather than being
+advertised as working.
 
 

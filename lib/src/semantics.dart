@@ -1151,7 +1151,7 @@ class Analyzer {
         if (!bridgeOwners.contains(owner.kind) || owner.name.startsWith('_')) {
           continue;
         }
-        if (const {'class', 'value'}.contains(owner.kind)) {
+        if (const {'class', 'value', 'interface'}.contains(owner.kind)) {
           final classTypeParams =
               owner.typeParameters.map((p) => p.name).toSet();
           for (final method in owner.methods) {
@@ -8475,9 +8475,11 @@ class Analyzer {
     final savedAwait = _lambdaAwait;
     _lambdaDepth++;
     _lambdaAwait = false;
-    final expectedReturn = _expected != null
+    final rawExpectedReturn = _expected != null
         ? functionTypeParts(nonNullableType(_resolveType(_expected!)))?.$2
         : null;
+    final expectedReturn =
+        rawExpectedReturn == '<infer>' ? null : rawExpectedReturn;
     String type;
     if (node.expressionBody case final value?) {
       final savedBodyExpected = _expected;
@@ -13702,6 +13704,14 @@ class Analyzer {
         final element = _nativeShape(source)?.listElement;
         if (element != null) source = '$head<$element>';
       }
+      if (!((_genericHead(source) == head ||
+              (_typeSymbol(head)?.classDeclaration != null &&
+                  identical(_typeSymbol(head)?.classDeclaration,
+                      _typeSymbol(_genericHead(source))?.classDeclaration))) &&
+          source.endsWith('>'))) {
+        final lifted = _liftSupertypeForHead(source, head);
+        if (lifted != null) source = lifted;
+      }
       if ((_genericHead(source) == head ||
               (_typeSymbol(head)?.classDeclaration != null &&
                   identical(_typeSymbol(head)?.classDeclaration,
@@ -13721,6 +13731,45 @@ class Analyzer {
       }
     }
     return compatible(actual, pattern);
+  }
+
+  String? _liftSupertypeForHead(String actual, String targetHead,
+      [Set<String> visited = const {}]) {
+    final currentHead = _genericHead(actual);
+    if (visited.contains(currentHead)) return null;
+    final nextVisited = {...visited, currentHead};
+    final targetDecl = _typeSymbol(targetHead)?.classDeclaration;
+    final decl = _typeSymbol(currentHead)?.classDeclaration;
+    if (decl != null) {
+      final sub = _genericSubstitution(actual, decl);
+      for (final edge in [
+        if (decl.superclass != null) decl.superclass!,
+        ...decl.interfaces,
+        ...decl.mixins,
+      ]) {
+        final parent = _expandRawGenericEdge(
+            _substitute(_classMemberType(edge, decl), sub));
+        final parentHead = _genericHead(parent);
+        if ((parentHead == targetHead ||
+                (targetDecl != null &&
+                    identical(targetDecl,
+                        _typeSymbol(parentHead)?.classDeclaration))) &&
+            parent.endsWith('>')) {
+          return parent;
+        }
+        final deeper = _liftSupertypeForHead(parent, targetHead, nextVisited);
+        if (deeper != null) return deeper;
+      }
+    }
+    final native = _nativeShape(actual);
+    if (native != null) {
+      for (final parent in native.instantiatedSupertypes) {
+        if (_genericHead(parent) == targetHead && parent.endsWith('>')) {
+          return parent;
+        }
+      }
+    }
+    return null;
   }
 
   String constructCase(CallExpression node, Symbol symbol) {
@@ -13860,7 +13909,14 @@ class Analyzer {
                 !_typeNames.contains(p.name) &&
                 RegExp('\\b${RegExp.escape(p.name)}\\b')
                     .hasMatch(_expected!))) {
-          _expected = null;
+          final fnParts = functionTypeParts(nonNullableType(_expected!));
+          final paramsResolved = fnParts != null &&
+              !function.typeParameters.any((p) =>
+                  !inferred.containsKey(p.name) &&
+                  !_typeNames.contains(p.name) &&
+                  RegExp('\\b${RegExp.escape(p.name)}\\b')
+                      .hasMatch(fnParts.$1));
+          _expected = paramsResolved ? '(${fnParts.$1}) -> <infer>' : null;
         }
       }
       var type = expression(argument.value);

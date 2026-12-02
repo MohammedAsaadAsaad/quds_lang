@@ -1586,6 +1586,11 @@ class DartEmitter {
       final returned = _unionBridgeReturnType(node);
       final prefix = owner != null && node.isStatic ? 'static ' : '';
       final generics = _typeParameters(node.typeParameters, const []);
+      if (owner?.kind == 'interface') {
+        line('$returned ${providerUnionBridgeName(node)}$generics'
+            '(List<Object?> \$qInputs, List<bool> \$qPresent);');
+        return;
+      }
       final typeArgs = node.typeParameters.isEmpty
           ? ''
           : '<${node.typeParameters.map((p) => p.name).join(', ')}>';

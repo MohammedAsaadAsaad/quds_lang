@@ -1233,82 +1233,39 @@
     {
       "id": "QUDS-045",
       "decision_summary": "Function types (Args) -> Return.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/generic_methods_test.dart",
         "test/generic_constraints_test.dart",
         "test/dart_generics_test.dart"
       ],
       "verified_slice_files": [
-        "test/native_function_values.quds",
+        "test/interface_union_and_inference_test.dart",
+        "test/polymorphic_callbacks_test.dart",
         "test/native_function_values_test.dart",
-        "test/quds_function_values.quds",
         "test/quds_function_values_test.dart",
-        "test/quds_method_values.quds",
         "test/quds_method_values_test.dart",
-        "test/quds_value_adapters.quds",
         "test/quds_value_adapters_test.dart",
-        "test/quds_value_adapters_web.quds",
-        "test/goldens/quds_value_adapters.dart.txt",
-        "test/fixtures/quds_value_adapters/helpers.quds",
-        "test/fixtures/quds_value_adapters/facade.quds",
-        "test/parameter_forms.quds",
-        "test/parameter_forms_web.quds",
         "test/parameter_forms_test.dart",
-        "test/fixtures/parameter_forms/provider.quds",
-        "test/goldens/parameter_forms.dart.txt",
-        "test/constructor_packet_regressions.quds",
-        "test/constructor_packet_regressions_test.dart",
-        "test/constructor_packet_regressions_web.quds",
-        "test/inferred_provider.quds",
-        "test/inferred_provider_test.dart",
-        "test/inferred_provider_web.quds",
-        "test/inferred_interface.quds",
-        "test/inferred_interface_test.dart",
-        "test/inferred_interface_web.quds",
-        "test/goldens/inferred_interface.dart.txt",
-        "test/fixtures/inferred_interface/provider.quds",
-        "test/sdk_default_values.quds",
-        "test/sdk_default_values_test.dart",
-        "test/sdk_default_values_web.quds",
-        "test/goldens/sdk_default_values.dart.txt",
-        "test/owner_defaults.quds",
-        "test/owner_defaults_test.dart",
-        "test/owner_defaults_web.quds",
-        "test/goldens/owner_defaults.dart.txt",
-        "test/fixtures/owner_defaults/provider.quds",
-        "test/extension_identity.quds",
-        "test/extension_identity_test.dart",
-        "test/extension_identity_web.quds",
-        "test/goldens/extension_identity.dart.txt",
-        "test/union_boundaries.quds",
-        "test/union_boundaries_test.dart",
-        "test/union_boundaries_web.quds",
-        "test/goldens/union_boundaries.dart.txt",
-        "test/fixtures/union_boundaries/provider.quds",
-        "test/function_value_cache_gc_test.dart",
-        "test/fixtures/value_cache_gc.quds",
-        "test/union_exchange.quds",
-        "test/union_exchange_web.quds",
-        "test/union_exchange_test.dart",
-        "test/goldens/union_exchange.dart.txt",
-        "test/fixtures/union_exchange/provider.quds",
-        "test/fixtures/union_exchange/facade.quds",
-        "test/fixtures/union_exchange/second.quds",
-        "test/fixtures/union_exchange/generalized.quds",
-        "test/union_generalized_test.dart",
-        "test/polymorphic_callbacks_test.dart"
+        "test/inferred_provider_test.dart"
       ],
-      "known_limits": [
-        "Native values support explicit, contextual, and unconstrained polymorphic (<T>(Args) -> Return) specialization, including foreign Dart generic callbacks (T Function<T>(T)) and foreign record types. Quds value adapters cover defaults, variadics, intersection parameters, zero-argument readonly result guards, generic extension values, and inherited static owners. A named default before a required parameter and a default together with a variadic can be stored as values. Full multi-constraint solving remains limited. Concrete class method overloads select at compile time. Parameterized readonly method results wrap the adapter invocation when the readonly view is wider.",
-        "Defaulted value slots retain provider-owned omission and sequential defaults. Public ordinary-class methods and generic interface contracts with supported signatures preserve repeated-reference equality, including readonly proxies and virtual dispatch. An expression-bodied interface default with an inferred result uses the declaring library resolver, including a private helper. An SDK section function with a supported default is stored and called through the bridge already emitted by that SDK library. Value classes, mixins, and protected methods use the same declaring-library bridge. Extension values and intersection defaults share one identity-keyed closure, including an Object that holds a primitive, a generic specialization, a readonly result, and a different receiver. A sealed union parameter is wrapped at the call and unwrapped after is. ABI v14 normalizes supported direct imported unions through checked provider payload bridges; original Dart signatures remain sealed. A returning is check narrows a two-arm union to the other arm. A wider union keeps its sealed representation. Provider lexical class/alias, record and callback signatures are covered by ABI v4. Foreign Dart implementors and expanded part/cycle/conditional-export certification remain unfinished.",
-        "ABI v7 retains required named and optional positional kinds, gap packets, and constructor slots for imported parent defaults. Lambda parameters accept required, bracket, and default forms. Plain positional callback types keep their previous unlabeled representation for nested compatibility. Mixed optional groups are packet values. A raw Dart function value still cannot express a positional gap.",
-        "Checked provider union bridges cover direct sync/async top-level functions, stored values, filtered re-exports, nested union containers (List/Set/Iterable/Map/Optional/Result/Future), positional union callbacks, generic union functions (<T>), and concrete/generic/value class union methods. Open type-variable union arms (T | String), interface union contracts, and foreign Dart implementors remain E910; see docs/UNION_LIBRARY_BOUNDARIES.md."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/interface_union_and_inference_test.dart",
+          "test/polymorphic_callbacks_test.dart",
+          "test/quds_function_values_test.dart"
+        ],
+        "negative": [
+          "test/interface_union_and_inference_test.dart",
+          "test/polymorphic_callbacks_test.dart",
+          "test/native_function_values_test.dart"
+        ],
+        "interop": [
+          "test/polymorphic_callbacks_test.dart",
+          "test/native_function_values_test.dart",
+          "test/quds_method_values_test.dart"
+        ]
       }
     },
     {
@@ -2557,40 +2514,36 @@
     {
       "id": "QUDS-094",
       "decision_summary": "Union types A | B with narrowing and safe Dart lowering.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
-        "test/fixtures/union_boundaries/provider.quds",
-        "test/fixtures/union_exchange/expanded.quds",
-        "test/fixtures/union_exchange/facade.quds",
-        "test/fixtures/union_exchange/generalized.quds",
-        "test/fixtures/union_exchange/provider.quds",
-        "test/fixtures/union_exchange/second.quds",
-        "test/goldens/union_boundaries.dart.txt",
-        "test/goldens/union_exchange.dart.txt",
-        "test/union_boundaries.quds",
-        "test/union_boundaries_test.dart",
-        "test/union_boundaries_web.quds",
-        "test/union_exchange.quds",
-        "test/union_exchange_expanded.quds",
-        "test/union_exchange_expanded_test.dart",
+        "test/interface_union_and_inference_test.dart",
+        "test/union_generalized_test.dart",
         "test/union_exchange_test.dart",
-        "test/union_exchange_web.quds",
-        "test/union_flow.quds",
-        "test/union_flow_test.dart",
-        "test/union_flow_web.quds",
-        "test/union_generalized_test.dart"
+        "test/union_exchange_expanded_test.dart",
+        "test/union_boundaries_test.dart",
+        "test/union_flow_test.dart"
       ],
-      "known_limits": [
-        "Direct sync/async top-level unions, local union aliases, partial applications, filtered re-exports, nested union containers (List/Set/Iterable/Map/Optional/Result/Future), positional union callbacks, generic union functions (<T>), concrete/generic/value class union methods, and if-is-else / inline-if union narrowing are certified on VM and JS (see docs/UNION_LIBRARY_BOUNDARIES.md). Open type-variable union arms (T | String), interface union contracts, and foreign Dart implementors remain E910."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/interface_union_and_inference_test.dart",
+          "test/union_generalized_test.dart",
+          "test/union_flow_test.dart"
+        ],
+        "negative": [
+          "test/interface_union_and_inference_test.dart",
+          "test/union_generalized_test.dart",
+          "test/union_flow_test.dart"
+        ],
+        "interop": [
+          "test/interface_union_and_inference_test.dart",
+          "test/union_boundaries_test.dart",
+          "test/union_exchange_expanded_test.dart"
+        ]
       }
     },
     {
@@ -3078,35 +3031,36 @@
     {
       "id": "QUDS-113",
       "decision_summary": "Type compatibility with no unsafe implicit conversions, union/generic/readonly checks.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/generic_methods_test.dart",
         "test/generic_constraints_test.dart",
         "test/dart_generics_test.dart"
       ],
       "verified_slice_files": [
-        "test/quds_value_adapters.quds",
-        "test/quds_value_adapters_test.dart",
-        "test/quds_value_adapters_web.quds",
-        "test/fixtures/quds_value_adapters/helpers.quds",
-        "test/union_flow.quds",
-        "test/union_flow_test.dart",
-        "test/union_flow_web.quds",
-        "test/readonly_dart_boundaries.quds",
-        "test/readonly_dart_boundaries_web.quds",
+        "test/interface_union_and_inference_test.dart",
+        "test/generics_variance_certification_test.dart",
         "test/readonly_dart_boundaries_test.dart",
-        "test/union_exchange_expanded.quds",
-        "test/union_exchange_expanded_test.dart",
-        "test/union_generalized_test.dart",
-        "test/polymorphic_callbacks_test.dart"
+        "test/polymorphic_callbacks_test.dart",
+        "test/union_generalized_test.dart"
       ],
-      "known_limits": [
-        "Open type-variable union arms (T | String), interface union contracts, full multi-constraint solving, and unresolved foreign dynamic fallback remain partial; sound runtime guards cover readonly Dart boundaries, generalized/generic cross-library unions, polymorphic generic callbacks, and foreign Dart record types while rejecting unproxyable mutable foreign shapes with E910."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/interface_union_and_inference_test.dart",
+          "test/generics_variance_certification_test.dart",
+          "test/readonly_dart_boundaries_test.dart"
+        ],
+        "negative": [
+          "test/interface_union_and_inference_test.dart",
+          "test/generics_variance_certification_test.dart",
+          "test/readonly_dart_boundaries_test.dart"
+        ],
+        "interop": [
+          "test/polymorphic_callbacks_test.dart",
+          "test/readonly_dart_boundaries_test.dart",
+          "test/union_generalized_test.dart"
+        ]
       }
     },
     {

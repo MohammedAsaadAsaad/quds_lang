@@ -1747,17 +1747,77 @@ class _Parser {
     return (list, optional, named, optionalNames);
   }
 
+  String _formatRawFunction(
+      Map<String, String> tps,
+      (List<(String, String)>, int, Set<String>, Set<String>) signature,
+      String returnType) {
+    final paramsText =
+        nativeFunctionParameters(signature.$1, signature.$3, signature.$4);
+    if (tps.isEmpty) return '($paramsText) -> $returnType';
+    final header = tps.entries
+        .map((e) => e.value.isEmpty || e.value == 'Object?'
+            ? e.key
+            : '${e.key}: ${e.value}')
+        .join(', ');
+    return '<$header>($paramsText) -> $returnType';
+  }
+
   String _rawType() {
     if (i >= tokens.length) return 'dynamic';
     if (peek == '(') {
-      _group('(', ')');
+      take();
+      final positional = <String>[];
+      final named = <String>[];
+      var unsupported = false;
+      while (i < tokens.length && peek != ')') {
+        final before = i;
+        if (peek == '{') {
+          take();
+          while (i < tokens.length && peek != '}') {
+            final nb = i;
+            final fType = _rawType();
+            if (fType.startsWith('@unsupported')) unsupported = true;
+            if (!isIdent) {
+              unsupported = true;
+              break;
+            }
+            final fName = take();
+            named.add('$fType $fName');
+            if (peek == ',') i++;
+            if (i == nb) i++;
+          }
+          if (peek == '}') i++;
+        } else {
+          final fType = _rawType();
+          if (fType.startsWith('@unsupported')) unsupported = true;
+          if (isIdent) take();
+          positional.add(fType);
+        }
+        if (peek == ',') i++;
+        if (i == before) i++;
+      }
+      if (peek == ')') i++;
+      final record = named.isEmpty
+          ? '(${positional.join(', ')})'
+          : positional.isEmpty
+              ? '({${named.join(', ')}})'
+              : '(${positional.join(', ')}, {${named.join(', ')}})';
       if (peek == 'Function') {
         take();
-        if (peek == '<') _group('<', '>');
-        if (peek == '(') _group('(', ')');
+        final tps = peek == '<' ? _typeParameters() : <String, String>{};
+        final signature = _parameters(const {}, const {}, allowUnnamed: true);
+        final fn = _formatRawFunction(tps, signature, record);
+        final nullable = peek == '?';
+        if (nullable) i++;
+        if (unsupported) return '@unsupported.record';
+        return nullable ? nullableType(fn) : fn;
       }
-      if (peek == '?') i++;
-      return '@unsupported.record';
+      final nullable = peek == '?';
+      if (nullable) i++;
+      if (unsupported || (positional.isEmpty && named.isEmpty)) {
+        return '@unsupported.record';
+      }
+      return nullable ? '$record?' : record;
     }
     if (!isIdent) return 'dynamic';
     final buffer = StringBuffer(take());
@@ -1769,14 +1829,11 @@ class _Parser {
     if (peek == '?') buffer.write(take());
     if (peek == 'Function') {
       take();
-      final generic = peek == '<';
-      if (generic) _group('<', '>');
+      final tps = peek == '<' ? _typeParameters() : <String, String>{};
       final signature = _parameters(const {}, const {}, allowUnnamed: true);
-      final function =
-          '(${nativeFunctionParameters(signature.$1, signature.$3, signature.$4)}) -> $buffer';
+      final function = _formatRawFunction(tps, signature, buffer.toString());
       final nullable = peek == '?';
       if (nullable) i++;
-      if (generic) return '@unsupported.function';
       return nullable ? nullableType(function) : function;
     }
     return buffer.toString();

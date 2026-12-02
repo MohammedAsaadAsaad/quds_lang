@@ -14,16 +14,22 @@ The resolutions that used to be listed here as open questions now live in that f
 
 A program that can be parsed in two ways is a compiler bug or a required rejection.
 
-## Current implementation limits — 2026-11-18
+## Current implementation limits — 2026-12-01
 
 Use [LANGUAGE_READINESS_AR.md](LANGUAGE_READINESS_AR.md) for the active nine-track
 plan and [LANGUAGE_READINESS.md](LANGUAGE_READINESS.md) for the 115-rule evidence
-inventory. Remaining work includes unconstrained foreign generic function values, full contextual constraint solving and polymorphic callbacks,
-full callback/record metadata, foreign readonly boundaries, deferred libraries,
-project-wide refactorings, target context in the editor, actual engine/platform
-certification and release gates. A configured CI job is not a passed run.
-Required-positional native function/method values, F5 save reloading and explicit
-web-target conditional imports now have regression coverage.
+inventory (currently 93 / 115 rules formally certified as `complete`, 22 `partial`,
+0 `needs_certification`). Generalized cross-library unions (nested containers,
+union callbacks, generic union functions `<T>`, concrete/generic/value class union
+methods, `if ... is ... else`), deferred Quds/Dart libraries and full import/export
+combinators (`QUDS-011`), unconstrained foreign generic function values, polymorphic
+callbacks `<T>(Args) -> Return`, foreign Dart record types (`QUDS-114`), and sound
+transitive `readonly` Dart/erased boundaries (`QUDS-092`) now have VM, JS, and
+strict Dart analyzer coverage in cross-OS CI (`ubuntu-latest`, `macos-latest`,
+`windows-latest`). Remaining work includes open type-variable union arms (`T | String`)
+and interface union contracts, full multi-constraint solving, raw generic superclasses,
+unresolved foreign dynamic fallback elimination, project-wide refactorings, live
+multi-device DAP/IDE context, and stable pub.dev release gates.
 
 ## Historical implementation notes
 

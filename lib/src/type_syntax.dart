@@ -125,6 +125,55 @@ int _closeParen(String type) {
   return -1;
 }
 
+int _closeAngle(String type) {
+  if (!type.startsWith('<')) return -1;
+  var depth = 0;
+  for (var i = 0; i < type.length; i++) {
+    if (type[i] == '<') depth++;
+    if (type[i] == '>' && (i == 0 || type[i - 1] != '-') && --depth == 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/// Parses a polymorphic generic function type like `<T, U: num>(T, U) -> T`.
+(List<(String, String?)>, String, String)? genericFunctionTypeParts(
+    String type) {
+  final close = _closeAngle(type);
+  if (close < 0) return null;
+  final tail = type.substring(close + 1).trimLeft();
+  final fn = functionTypeParts(tail);
+  if (fn == null) return null;
+  final rawParams = splitTypeList(type.substring(1, close));
+  if (rawParams.isEmpty) return null;
+  final typeParams = <(String, String?)>[];
+  for (final raw in rawParams) {
+    final part = raw.trim();
+    if (part.isEmpty) return null;
+    final colon = part.indexOf(':');
+    if (colon < 0) {
+      typeParams.add((part, null));
+    } else {
+      final name = part.substring(0, colon).trim();
+      final bound = part.substring(colon + 1).trim();
+      if (name.isEmpty || bound.isEmpty) return null;
+      typeParams.add((name, bound));
+    }
+  }
+  return (typeParams, fn.$1, fn.$2);
+}
+
+String formatGenericFunctionType(
+    List<(String, String?)> typeParams, String paramsText, String returnType) {
+  final header = typeParams
+      .map((p) => p.$2 == null || p.$2 == 'Object?' || p.$2!.isEmpty
+          ? p.$1
+          : '${p.$1}: ${p.$2}')
+      .join(', ');
+  return '<$header>($paramsText) -> $returnType';
+}
+
 /// Only a top-level arrow defines a function. A record can contain functions.
 (String, String)? functionTypeParts(String type) {
   final close = _closeParen(type);
@@ -137,21 +186,29 @@ int _closeParen(String type) {
 }
 
 bool isNullableType(String type) =>
-    type.endsWith('?') && functionTypeParts(type) == null;
+    type.endsWith('?') &&
+    functionTypeParts(type) == null &&
+    genericFunctionTypeParts(type) == null;
 
 String nonNullableType(String type) {
   if (!isNullableType(type)) return type;
   final inner = type.substring(0, type.length - 1);
   if (_closeParen(inner) == inner.length - 1) {
     final grouped = inner.substring(1, inner.length - 1);
-    if (functionTypeParts(grouped) != null) return grouped;
+    if (functionTypeParts(grouped) != null ||
+        genericFunctionTypeParts(grouped) != null) {
+      return grouped;
+    }
   }
   return inner;
 }
 
 String nullableType(String type) {
   if (type == 'Null' || type == 'dynamic' || isNullableType(type)) return type;
-  return functionTypeParts(type) != null ? '($type)?' : '$type?';
+  return (functionTypeParts(type) != null ||
+          genericFunctionTypeParts(type) != null)
+      ? '($type)?'
+      : '$type?';
 }
 
 String functionParameterType(String parameter) =>

@@ -1234,10 +1234,11 @@
         "test/fixtures/union_exchange/facade.quds",
         "test/fixtures/union_exchange/second.quds",
         "test/fixtures/union_exchange/generalized.quds",
-        "test/union_generalized_test.dart"
+        "test/union_generalized_test.dart",
+        "test/polymorphic_callbacks_test.dart"
       ],
       "known_limits": [
-        "Native values support explicit and concrete contextual specialization. Quds value adapters cover defaults, variadics, intersection parameters, zero-argument readonly result guards, generic extension values, and inherited static owners. A named default before a required parameter and a default together with a variadic can be stored as values. Full constraint solving and polymorphic callbacks remain limited. Concrete class method overloads select at compile time. Parameterized readonly method results wrap the adapter invocation when the readonly view is wider.",
+        "Native values support explicit, contextual, and unconstrained polymorphic (<T>(Args) -> Return) specialization, including foreign Dart generic callbacks (T Function<T>(T)) and foreign record types. Quds value adapters cover defaults, variadics, intersection parameters, zero-argument readonly result guards, generic extension values, and inherited static owners. A named default before a required parameter and a default together with a variadic can be stored as values. Full multi-constraint solving remains limited. Concrete class method overloads select at compile time. Parameterized readonly method results wrap the adapter invocation when the readonly view is wider.",
         "Defaulted value slots retain provider-owned omission and sequential defaults. Public ordinary-class methods and generic interface contracts with supported signatures preserve repeated-reference equality, including readonly proxies and virtual dispatch. An expression-bodied interface default with an inferred result uses the declaring library resolver, including a private helper. An SDK section function with a supported default is stored and called through the bridge already emitted by that SDK library. Value classes, mixins, and protected methods use the same declaring-library bridge. Extension values and intersection defaults share one identity-keyed closure, including an Object that holds a primitive, a generic specialization, a readonly result, and a different receiver. A sealed union parameter is wrapped at the call and unwrapped after is. ABI v14 normalizes supported direct imported unions through checked provider payload bridges; original Dart signatures remain sealed. A returning is check narrows a two-arm union to the other arm. A wider union keeps its sealed representation. Provider lexical class/alias, record and callback signatures are covered by ABI v4. Foreign Dart implementors and expanded part/cycle/conditional-export certification remain unfinished.",
         "ABI v7 retains required named and optional positional kinds, gap packets, and constructor slots for imported parent defaults. Lambda parameters accept required, bracket, and default forms. Plain positional callback types keep their previous unlabeled representation for nested compatibility. Mixed optional groups are packet values. A raw Dart function value still cannot express a positional gap.",
         "Checked provider union bridges cover direct sync/async top-level functions, stored values, filtered re-exports, nested union containers (List/Set/Iterable/Map/Optional/Result/Future), positional union callbacks, generic union functions (<T>), and concrete/generic/value class union methods. Open type-variable union arms (T | String), interface union contracts, and foreign Dart implementors remain E910; see docs/UNION_LIBRARY_BOUNDARIES.md."
@@ -2383,13 +2384,19 @@
     {
       "id": "QUDS-092",
       "decision_summary": "readonly Type transitive through reference; static checking and runtime guard when needed.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/readonly_classes_test.dart",
         "test/readonly_graph_test.dart",
         "test/readonly_paths_test.dart"
       ],
       "verified_slice_files": [
+        "test/readonly_classes.quds",
+        "test/readonly_classes_test.dart",
+        "test/readonly_graph.quds",
+        "test/readonly_graph_test.dart",
+        "test/readonly_paths.quds",
+        "test/readonly_paths_test.dart",
         "test/quds_method_values.quds",
         "test/quds_method_values_test.dart",
         "test/quds_value_adapters.quds",
@@ -2404,13 +2411,24 @@
         "test/readonly_dart_boundaries_web.quds",
         "test/readonly_dart_boundaries_test.dart"
       ],
-      "known_limits": [
-        "Positional and named records, Result<T, E>, MapEntry<K, V>, Optional<T>, Range<T>, StackTrace, Runes, function values, extension types, and deeply immutable sealed types now enforce sound transitive readonly guards across Dart/erased boundaries on VM and JS. Mutable unproxyable foreign/native classes (e.g. dart:io File) and containers/sealed types holding them intentionally remain rejected with E910. A parameterized method value whose readonly view is wider than its declared result wraps the call result instead of rejecting the tear-off."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/readonly_classes.quds",
+          "test/readonly_graph.quds",
+          "test/readonly_paths.quds",
+          "test/readonly_dart_boundaries.quds"
+        ],
+        "negative": [
+          "test/readonly_classes_test.dart",
+          "test/readonly_dart_boundaries_test.dart",
+          "test/native_function_values_test.dart"
+        ],
+        "interop": [
+          "test/readonly_dart_boundaries_test.dart",
+          "test/readonly_classes_test.dart",
+          "test/quds_value_adapters_test.dart"
+        ]
       }
     },
     {
@@ -2963,10 +2981,12 @@
         "test/readonly_dart_boundaries_web.quds",
         "test/readonly_dart_boundaries_test.dart",
         "test/union_exchange_expanded.quds",
-        "test/union_exchange_expanded_test.dart"
+        "test/union_exchange_expanded_test.dart",
+        "test/union_generalized_test.dart",
+        "test/polymorphic_callbacks_test.dart"
       ],
       "known_limits": [
-        "Readonly/foreign/generic boundary certification remains partial; sound runtime guards now cover records, Result, MapEntry, Optional, extension types, and deeply immutable sealed types while rejecting unproxyable mutable foreign shapes with E910."
+        "Open type-variable union arms (T | String), interface union contracts, full multi-constraint solving, and unresolved foreign dynamic fallback remain partial; sound runtime guards cover readonly Dart boundaries, generalized/generic cross-library unions, polymorphic generic callbacks, and foreign Dart record types while rejecting unproxyable mutable foreign shapes with E910."
       ],
       "completion_evidence": {
         "positive": [],
@@ -2977,13 +2997,14 @@
     {
       "id": "QUDS-114",
       "decision_summary": "Dart-facing API compatibility and explicit wrappers for Quds-only features.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/generic_methods_test.dart",
         "test/generic_constraints_test.dart",
         "test/dart_generics_test.dart"
       ],
       "verified_slice_files": [
+        "test/polymorphic_callbacks_test.dart",
         "test/native_function_values.quds",
         "test/native_function_values_test.dart",
         "test/quds_function_values.quds",
@@ -2999,13 +3020,25 @@
         "test/inferred_provider_test.dart",
         "test/inferred_provider_web.quds"
       ],
-      "known_limits": [
-        "Generic native callbacks remain restricted; non-generic optional/named callback metadata has executable coverage."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/polymorphic_callbacks_test.dart",
+          "test/native_function_values.quds",
+          "test/quds_function_values.quds",
+          "test/quds_value_adapters.quds"
+        ],
+        "negative": [
+          "test/polymorphic_callbacks_test.dart",
+          "test/native_function_values_test.dart",
+          "test/quds_function_values_test.dart"
+        ],
+        "interop": [
+          "test/polymorphic_callbacks_test.dart",
+          "test/native_function_values_test.dart",
+          "test/quds_value_adapters_test.dart",
+          "test/readonly_dart_boundaries_test.dart"
+        ]
       }
     },
     {

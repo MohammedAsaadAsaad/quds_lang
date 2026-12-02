@@ -2818,13 +2818,17 @@ class DartEmitter {
       type = type.replaceAll(pattern, entry.value);
     }
     if (type.startsWith('readonly ')) return _dartType(type.substring(9));
-    if (type.contains(' & ') && functionTypeParts(type) == null) {
+    if (type.contains(' & ') &&
+        functionTypeParts(type) == null &&
+        genericFunctionTypeParts(type) == null) {
       final parts = splitTopLevelTypeOp(type, ' & ');
       if (parts.length > 1) {
         return _dartType(parts.first);
       }
     }
-    if (type.contains(' | ') && functionTypeParts(type) == null) {
+    if (type.contains(' | ') &&
+        functionTypeParts(type) == null &&
+        genericFunctionTypeParts(type) == null) {
       final parts = splitTopLevelTypeOp(type, ' | ');
       if (parts.length > 1) {
         final name = _unionClass(type);
@@ -2837,6 +2841,41 @@ class DartEmitter {
     }
     if (isNullableType(type)) {
       return '${_dartType(nonNullableType(type))}?';
+    }
+    if (genericFunctionTypeParts(type) case final gen?) {
+      final (tps, parameters, returns) = gen;
+      final savedGenerics = _openGenerics;
+      _openGenerics = {..._openGenerics, for (final tp in tps) tp.$1};
+      try {
+        final tpHeader = tps
+            .map((tp) => tp.$2 == null || tp.$2 == 'Object?'
+                ? tp.$1
+                : '${tp.$1} extends ${_dartType(tp.$2!)}')
+            .join(', ');
+        final shapes = functionParameters(parameters);
+        final parts = <String>[
+          for (final p
+              in shapes.where((p) => !p.named && !p.optional && !p.variadic))
+            _dartType(p.type),
+        ];
+        final optional =
+            shapes.where((p) => !p.named && p.optional && !p.variadic).toList();
+        final named = shapes.where((p) => p.named && !p.variadic).toList();
+        final variadic = shapes.where((p) => p.variadic).toList();
+        if (optional.isNotEmpty) {
+          parts.add('[${optional.map((p) => _dartType(p.type)).join(', ')}]');
+        }
+        if (named.isNotEmpty) {
+          parts.add(
+              '{${named.map((p) => '${p.optional ? '' : 'required '}${_dartType(p.type)} ${p.name}').join(', ')}}');
+        }
+        for (final parameter in variadic) {
+          parts.add('List<${_dartType(parameter.type)}>');
+        }
+        return '${_dartType(returns)} Function<$tpHeader>(${parts.join(', ')})';
+      } finally {
+        _openGenerics = savedGenerics;
+      }
     }
     if (functionTypeParts(type) != null) {
       final (parameters, returns) = _splitFunctionType(type);
@@ -7227,12 +7266,15 @@ class DartEmitter {
       return _constructorGapCall(node, type, constantContext);
     }
     if (model.functionValueCalls.contains(node)) {
-      final target = expression(node.callee);
-      return _nativeInvocation(
-          node,
-          node.callee is Identifier ? target : '($target)',
-          null,
-          constantContext);
+      final base = expression(node.callee);
+      final wrapped = node.callee is Identifier ? base : '($base)';
+      final inferred = node.callee is TypeApplication
+          ? null
+          : model.inferredTypeArguments[node];
+      final target = inferred == null || inferred.isEmpty
+          ? wrapped
+          : '$wrapped<${inferred.map(_dartType).join(', ')}>';
+      return _nativeInvocation(node, target, null, constantContext);
     }
     if (model.references[node.callee] == null) {
       final callee = expression(node.callee, constantContext: constantContext);

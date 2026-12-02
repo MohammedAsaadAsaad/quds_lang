@@ -10,16 +10,18 @@ void main() {
     expect('${result.stdout}'.split('\n').where((l) => l.startsWith('ok ')),
         hasLength(13));
   });
-  for (final expression in ['native.identity']) {
-    test('unrepresented native signature stays rejected: $expression', () {
-      expect(
-          () => compile(
-              'use fixtures/function_values/api.dart as native\nmain():\n  saved = $expression\n',
-              file: 'test/native_reject_values.quds'),
-          throwsA(
-              isA<CompilerException>().having((e) => e.code, 'code', 'E910')));
-    });
-  }
+  test('unconstrained native generic function value compiles polymorphically',
+      () {
+    final compiled = compile(
+      'use fixtures/function_values/api.dart as native\n'
+      'main():\n'
+      '  saved = native.identity\n'
+      '  print saved(3)\n'
+      '  print saved("ok")\n',
+      file: 'test/native_poly_values.quds',
+    );
+    expect(compiled.dart, contains('Function<T>(T)'));
+  });
   final invalidCalls = <String, String>{
     'saved: (num) -> int = native.identity': 'E300',
     'saved: (int) -> String = native.identity': 'E300',

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'ast.dart';
 import 'library_uri.dart';
 import 'lexer.dart';
+import 'type_syntax.dart';
 
 class Parser {
   Parser(this.tokens);
@@ -261,6 +262,11 @@ class Parser {
   bool _skipType(int start, int end, void Function(int) move) {
     if (start >= end) return false;
     final token = tokens[start];
+    if (token.kind == TokenKind.less) {
+      final after = _skipAngles(start);
+      if (after < 0 || after >= end) return false;
+      return _skipType(after, end, move);
+    }
     if (token.kind == TokenKind.leftParen) {
       var depth = 0;
       var i = start;
@@ -1124,6 +1130,17 @@ class Parser {
       take();
       return 'readonly ${typeAtom()}';
     }
+    if (at(TokenKind.less)) {
+      final typeParams = typeParameterList();
+      final fn = groupedType();
+      if (functionTypeParts(fn) == null) {
+        fail('A generic type parameter list must precede a function type');
+      }
+      final header = typeParams
+          .map((p) => p.bound == null ? p.name : '${p.name}: ${p.bound}')
+          .join(', ');
+      return '<$header>$fn';
+    }
     if (at(TokenKind.leftParen)) return groupedType();
     var result = name().lexeme;
     while (match(TokenKind.dot)) {
@@ -1195,7 +1212,9 @@ class Parser {
     if (parameters.length == 1 && !parameters.single.contains(':')) {
       final inner = parameters.single;
       if (!match(TokenKind.question)) return inner;
-      return inner.startsWith('(') ? '($inner)?' : '$inner?';
+      return (inner.startsWith('(') || inner.startsWith('<'))
+          ? '($inner)?'
+          : '$inner?';
     }
     final positional = <String>[];
     final named = <String>[];

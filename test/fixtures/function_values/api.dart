@@ -68,3 +68,8 @@ int fixedResult<T>(T value) => 7;
 void unused<T>() {}
 Future<T> genericFuture<T>(T value) async => value;
 T? genericAbsent<T>() => null;
+String invokePoly(T Function<T>(T) fn) => '${fn<int>(5)}:${fn<String>("poly")}';
+num invokeBoundedPoly(T Function<T extends num>(T) fn) =>
+    fn<int>(4) + fn<double>(2.5);
+(int, String) makePair(int a, String b) => (a, b);
+({int x, String tag}) makeNamedRecord(int x, String tag) => (x: x, tag: tag);

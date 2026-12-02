@@ -4714,7 +4714,9 @@ class Analyzer {
         type == 'Invocation') {
       return;
     }
-    if (type.contains(' & ') && functionTypeParts(type) == null) {
+    if (type.contains(' & ') &&
+        functionTypeParts(type) == null &&
+        genericFunctionTypeParts(type) == null) {
       final parts = splitTopLevelTypeOp(type, ' & ');
       if (parts.length > 1) {
         _checkIntersection(parts, node);
@@ -4724,7 +4726,9 @@ class Analyzer {
         return;
       }
     }
-    if (type.contains(' | ') && functionTypeParts(type) == null) {
+    if (type.contains(' | ') &&
+        functionTypeParts(type) == null &&
+        genericFunctionTypeParts(type) == null) {
       final parts = splitTopLevelTypeOp(type, ' | ');
       if (parts.length > 1) {
         for (final part in parts) {
@@ -4735,6 +4739,24 @@ class Analyzer {
     }
     if (type.startsWith('(') && isNullableType(type)) {
       validateType(nonNullableType(type), node, allowVoid: false);
+      return;
+    }
+    if (genericFunctionTypeParts(type) case final gen?) {
+      final (tps, parameters, returns) = gen;
+      final savedNames = Set<String>.from(_typeNames);
+      for (final tp in tps) {
+        _typeNames.add(tp.$1);
+      }
+      try {
+        for (final tp in tps) {
+          if (tp.$2 != null) validateType(tp.$2!, node, allowVoid: false);
+        }
+        validateType('($parameters) -> $returns', node, allowVoid: false);
+      } finally {
+        _typeNames
+          ..clear()
+          ..addAll(savedNames);
+      }
       return;
     }
     if (functionTypeParts(type) != null) {
@@ -6527,6 +6549,28 @@ class Analyzer {
       _nativeInstantiationArguments = previousArguments;
     }
     final symbol = model.references[node.callee];
+    if (genericFunctionTypeParts(nonNullableType(type)) case final gen?) {
+      if (isNullableType(type)) {
+        error(
+            'E308',
+            'A nullable value is used where a non-null value is required',
+            node.callee);
+      }
+      final (tps, paramsText, returns) = gen;
+      final substitution = _checkTypeArguments(
+          symbol?.name ?? 'function',
+          [
+            for (final tp in tps)
+              TypeParameter(tp.$1, node.span, bound: tp.$2 ?? 'Object?')
+          ],
+          node.arguments,
+          node);
+      final specialized =
+          _substitute('($paramsText) -> $returns', substitution);
+      if (symbol != null) model.references[node] = symbol;
+      model.instantiatedFunctionValues.add(node);
+      return specialized;
+    }
     final top = symbol?.nativeTop;
     final method = symbol?.nativeMember;
     final nativeCallable = top != null && top.callable && !top.isType ||
@@ -7403,6 +7447,90 @@ class Analyzer {
       return from == 'Null' || compatible(unwrap(from), unwrap(to));
     }
     if (isNullableType(from) || from == 'Null') return false;
+    final fromGen = genericFunctionTypeParts(from);
+    final toGen = genericFunctionTypeParts(to);
+    if (fromGen != null || toGen != null) {
+      if (fromGen != null && toGen != null) {
+        final (fromTps, fromParams, fromReturn) = fromGen;
+        final (toTps, toParams, toReturn) = toGen;
+        if (fromTps.length != toTps.length) return false;
+        final rename = <String, String>{};
+        for (var i = 0; i < fromTps.length; i++) {
+          rename[fromTps[i].$1] = toTps[i].$1;
+        }
+        final savedBounds = Map<String, String>.from(_typeBounds);
+        final savedNames = Set<String>.from(_typeNames);
+        for (final tp in toTps) {
+          _typeNames.add(tp.$1);
+          _typeBounds.remove(tp.$1);
+          if (tp.$2 != null) _typeBounds[tp.$1] = tp.$2!;
+        }
+        try {
+          for (var i = 0; i < fromTps.length; i++) {
+            final fb = _substitute(fromTps[i].$2 ?? 'Object?', rename);
+            final tb = toTps[i].$2 ?? 'Object?';
+            if (fb != tb && !(compatible(fb, tb) && compatible(tb, fb))) {
+              return false;
+            }
+          }
+          final renamedFrom =
+              _substitute('($fromParams) -> $fromReturn', rename);
+          return compatible(renamedFrom, '($toParams) -> $toReturn');
+        } finally {
+          _typeBounds
+            ..clear()
+            ..addAll(savedBounds);
+          _typeNames
+            ..clear()
+            ..addAll(savedNames);
+        }
+      }
+      if (fromGen != null && functionTypeParts(to) != null) {
+        final (fromTps, fromParams, fromReturn) = fromGen;
+        final (toParams, toReturn) = _functionParts(to);
+        if (!functionParametersCompatible(
+            fromParams, toParams, (_, __) => true)) {
+          return false;
+        }
+        final sourceShapes = functionParameters(fromParams);
+        final targetShapes = functionParameters(toParams);
+        final positions = sourceShapes.where((p) => !p.named).toList();
+        final labels = {
+          for (final p in sourceShapes.where((p) => p.named)) p.name: p
+        };
+        final typeParams = [
+          for (final tp in fromTps)
+            TypeParameter(tp.$1, const SourceSpan(1, 1, 0, file: '<inferred>'),
+                bound: tp.$2)
+        ];
+        final inferred = <String, String>{};
+        var pos = 0;
+        for (final target in targetShapes) {
+          final original =
+              target.named ? labels[target.name]! : positions[pos++];
+          if (!_inferGeneric(
+              original.type, target.type, inferred, typeParams)) {
+            return false;
+          }
+        }
+        if (toReturn != 'void') {
+          final remReturn = _substitute(fromReturn, inferred);
+          if (!_inferGeneric(remReturn, toReturn, inferred, typeParams)) {
+            return false;
+          }
+        }
+        final subst = <String, String>{};
+        for (final tp in fromTps) {
+          final resolved = inferred[tp.$1];
+          if (resolved == null) return false;
+          if (tp.$2 != null && !compatible(resolved, tp.$2!)) return false;
+          subst[tp.$1] = resolved;
+        }
+        return compatible(
+            _substitute('($fromParams) -> $fromReturn', subst), to);
+      }
+      return false;
+    }
     if (functionTypeParts(from) != null || functionTypeParts(to) != null) {
       if (functionTypeParts(from) != null && functionTypeParts(to) != null) {
         final (fromParams, fromReturn) = _functionParts(from);
@@ -10385,7 +10513,10 @@ class Analyzer {
     }.contains(type)) {
       return true;
     }
-    if (functionTypeParts(type) != null) return true;
+    if (functionTypeParts(type) != null ||
+        genericFunctionTypeParts(type) != null) {
+      return true;
+    }
     if (_typedStorage(type)) return true;
     if (type.startsWith('(') && type.endsWith(')')) {
       final fields = splitRecordTypeFields(type);
@@ -11107,7 +11238,12 @@ class Analyzer {
     final expected =
         _expected == null ? null : nonNullableType(_resolveType(_expected!));
     final contextual = expected != null && functionTypeParts(expected) != null;
-    if (candidates.length > 1 && explicit == null && !contextual) {
+    final polymorphicExpected =
+        expected != null && genericFunctionTypeParts(expected) != null;
+    if (candidates.length > 1 &&
+        explicit == null &&
+        !contextual &&
+        !polymorphicExpected) {
       error('E311', 'An overload value needs one expected function signature',
           node);
     }
@@ -11131,6 +11267,42 @@ class Analyzer {
       final returned = lexical(declaration.type);
       List<String> arguments;
       try {
+        if (explicit == null &&
+            polymorphicExpected &&
+            candidate.typeParameters.isNotEmpty &&
+            !_valueNeedsLowering(candidate)) {
+          final paramTypes = [
+            for (final parameter in candidate.parameters)
+              lexical(parameter.type)
+          ];
+          final monoSig =
+              _callableSignature(candidate.parameters, paramTypes, returned);
+          final monoParts = functionTypeParts(monoSig)!;
+          final polySig = formatGenericFunctionType([
+            for (final tp in candidate.typeParameters)
+              (tp.name, tp.bound == null ? null : lexical(tp.bound!))
+          ], monoParts.$1, monoParts.$2);
+          if (!compatible(polySig, expected)) {
+            if (candidates.length == 1) {
+              fail('Function value $polySig is incompatible with $expected',
+                  node);
+            }
+            continue;
+          }
+          final selected = Symbol(
+                  symbol.name,
+                  symbol.library.isEmpty
+                      ? declaration.dartName
+                      : model.declarations[candidate]?.dartName ??
+                          symbol.dartName,
+                  returned,
+                  function: candidate,
+                  library: symbol.library,
+                  documentation: candidate.documentation)
+              .withFunction(candidate);
+          matches.add((selected, polySig, const [], paramTypes));
+          continue;
+        }
         if (explicit != null) {
           arguments = explicit;
         } else if (candidate.typeParameters.isEmpty) {
@@ -11271,17 +11443,28 @@ class Analyzer {
       error('E910', 'This native function value needs additional conformance',
           node);
     }
+    final expectedResolved =
+        _expected == null ? null : nonNullableType(_resolveType(_expected!));
     final contextual = explicit == null &&
         formals.isNotEmpty &&
-        _expected != null &&
-        functionTypeParts(nonNullableType(_resolveType(_expected!))) != null;
+        expectedResolved != null &&
+        functionTypeParts(expectedResolved) != null;
     if (contextual) {
       explicit = _inferNativeFunctionValue(
           symbol, node, parameters, named, optional, formals);
     }
     if (formals.isNotEmpty && explicit == null) {
-      error('E910', 'This native function value needs additional conformance',
-          node);
+      final polyType = formatGenericFunctionType([
+        for (final entry in formals.entries)
+          (entry.key, entry.value == 'Object?' ? null : entry.value)
+      ], nativeFunctionParameters(parameters, named, optional), symbol.type);
+      if (expectedResolved != null &&
+          genericFunctionTypeParts(expectedResolved) != null &&
+          !compatible(polyType, expectedResolved)) {
+        fail('Function value $polyType is incompatible with $expectedResolved',
+            node);
+      }
+      return polyType;
     }
     final substitution = explicit == null
         ? <String, String>{}
@@ -11299,7 +11482,7 @@ class Analyzer {
     final type =
         '(${nativeFunctionParameters(specialized, named, optional)}) -> ${_substitute(symbol.type, substitution)}';
     if (contextual) {
-      final expected = nonNullableType(_resolveType(_expected!));
+      final expected = expectedResolved;
       if (!compatible(type, expected)) {
         fail('Inferred function type $type is incompatible with $expected',
             node);
@@ -12136,7 +12319,9 @@ class Analyzer {
         }
         if (callableFieldType != null && callableSymbol != null) {
           final resolvedField = _resolveType(unwrap(callableFieldType));
-          if (functionTypeParts(nonNullableType(resolvedField)) != null) {
+          if (functionTypeParts(nonNullableType(resolvedField)) != null ||
+              genericFunctionTypeParts(nonNullableType(resolvedField)) !=
+                  null) {
             if (declaration != null) {
               _checkMember(declaration, callee.name, callee);
             }
@@ -12256,7 +12441,8 @@ class Analyzer {
             'A nullable value is used where a non-null value is required',
             callee);
       }
-      if (functionTypeParts(type) == null) {
+      if (functionTypeParts(type) == null &&
+          genericFunctionTypeParts(type) == null) {
         fail('Value is not callable', callee);
       }
       return _functionValueCall(node, type);
@@ -12296,7 +12482,8 @@ class Analyzer {
       final fieldType = memberType(_thisType!, callee.name);
       if (fieldType != null) {
         final resolvedField = _resolveType(unwrap(fieldType));
-        if (functionTypeParts(nonNullableType(resolvedField)) != null) {
+        if (functionTypeParts(nonNullableType(resolvedField)) != null ||
+            genericFunctionTypeParts(nonNullableType(resolvedField)) != null) {
           if (isNullableType(resolvedField)) {
             error(
               'E308',
@@ -12407,7 +12594,9 @@ class Analyzer {
     if (symbol.function == null &&
         symbol.overloads.isEmpty &&
         symbol.parameterTypes.isEmpty &&
-        functionTypeParts(unwrap(_resolveType(symbol.type))) != null) {
+        (functionTypeParts(unwrap(_resolveType(symbol.type))) != null ||
+            genericFunctionTypeParts(unwrap(_resolveType(symbol.type))) !=
+                null)) {
       final callable = _resolveType(_promoted[symbol.name] ?? symbol.type);
       if (isNullableType(callable)) {
         error(
@@ -12511,7 +12700,69 @@ class Analyzer {
     return symbol.type;
   }
 
-  String _functionValueCall(CallExpression node, String type) {
+  String _functionValueCall(CallExpression node, String type,
+      {List<String>? precomputedArgs}) {
+    if (genericFunctionTypeParts(type) case final gen?) {
+      final (tps, rawParamsText, rawReturns) = gen;
+      final rawParams = functionParameters(rawParamsText);
+      final positional = [
+        for (var i = 0; i < rawParams.length; i++)
+          if (!rawParams[i].named && !rawParams[i].variadic) i
+      ];
+      final variadicAt = rawParams.indexWhere((p) => p.variadic);
+      final tpNodes = [
+        for (final tp in tps)
+          TypeParameter(tp.$1, node.span, bound: tp.$2 ?? 'Object?')
+      ];
+      final argTypes = <String>[];
+      final inferred = <String, String>{};
+      var pos = 0;
+      for (var i = 0; i < node.arguments.length; i++) {
+        final arg = node.arguments[i];
+        final actual = arg.value is SpreadElement
+            ? expression((arg.value as SpreadElement).operand)
+            : expression(arg.value);
+        argTypes.add(actual);
+        if (arg.value is SpreadElement) {
+          if (variadicAt >= 0) {
+            final spread = arg.value as SpreadElement;
+            final elem =
+                _collectionElement(spread.nullAware ? unwrap(actual) : actual);
+            if (elem != null) {
+              _inferGeneric(
+                  rawParams[variadicAt].type, elem, inferred, tpNodes);
+            }
+          }
+          continue;
+        }
+        int target;
+        if (arg.name == null) {
+          target = pos < positional.length ? positional[pos++] : variadicAt;
+        } else {
+          target =
+              rawParams.indexWhere((p) => p.name == arg.name && !p.variadic);
+        }
+        if (target >= 0) {
+          _inferGeneric(rawParams[target].type, actual, inferred, tpNodes);
+        }
+      }
+      if (_expected != null && rawReturns != 'void') {
+        final remReturn = _substitute(rawReturns, inferred);
+        _inferGeneric(remReturn, _resolveType(_expected!), inferred, tpNodes);
+      }
+      final resolvedArgs = [
+        for (final tp in tps) inferred[tp.$1] ?? tp.$2 ?? 'dynamic'
+      ];
+      final substitution = _checkTypeArguments(
+          model.references[node.callee]?.name ?? 'function',
+          tpNodes,
+          resolvedArgs,
+          node);
+      model.inferredTypeArguments[node] = resolvedArgs;
+      final substituted =
+          _substitute('($rawParamsText) -> $rawReturns', substitution);
+      return _functionValueCall(node, substituted, precomputedArgs: argTypes);
+    }
     final (text, returns) = _functionParts(type);
     final parameters = functionParameters(text);
     final variadicAt = parameters.indexWhere((p) => p.variadic);
@@ -12530,7 +12781,9 @@ class Analyzer {
           fail('A spread belongs in the variadic argument', argument);
         }
         final spread = argument.value as SpreadElement;
-        final collection = expression(spread.operand);
+        final collection = precomputedArgs != null
+            ? precomputedArgs[i]
+            : expression(spread.operand);
         final element = _collectionElement(
             spread.nullAware ? unwrap(collection) : collection);
         if (element == null ||
@@ -12551,7 +12804,9 @@ class Analyzer {
           if (variadicAt < 0) fail('Too many positional arguments', argument);
           final saved = _expected;
           _expected = parameters[variadicAt].type;
-          final actual = expression(argument.value);
+          final actual = precomputedArgs != null
+              ? precomputedArgs[i]
+              : expression(argument.value);
           _expected = saved;
           if (!_acceptExpected(
               argument.value, actual, parameters[variadicAt].type)) {
@@ -12573,7 +12828,9 @@ class Analyzer {
       final expected = parameters[target].type;
       final saved = _expected;
       _expected = expected;
-      final actual = expression(argument.value);
+      final actual = precomputedArgs != null
+          ? precomputedArgs[i]
+          : expression(argument.value);
       _expected = saved;
       if (!_acceptExpected(argument.value, actual, expected)) {
         fail('Argument type $actual is incompatible with $expected', argument);
@@ -12938,7 +13195,34 @@ class Analyzer {
     final candidates = symbol.overloads.isEmpty && symbol.function != null
         ? [symbol.function!]
         : symbol.overloads;
-    if (candidates.isEmpty) fail('$name is not callable', node);
+    if (candidates.isEmpty) {
+      final callableType = _resolveType(_promoted[symbol.name] ?? symbol.type);
+      if (genericFunctionTypeParts(nonNullableType(callableType))
+          case final gen?) {
+        if (isNullableType(callableType)) {
+          error(
+              'E308',
+              'A nullable value is used where a non-null value is required',
+              applied.callee);
+        }
+        final (tps, paramsText, returns) = gen;
+        final substitution = _checkTypeArguments(
+            symbol.name,
+            [
+              for (final tp in tps)
+                TypeParameter(tp.$1, applied.span, bound: tp.$2 ?? 'Object?')
+            ],
+            applied.arguments,
+            node);
+        model.instantiatedFunctionValues.add(applied);
+        model.references[applied] = symbol;
+        model.references[applied.callee] = symbol;
+        final specialized =
+            _substitute('($paramsText) -> $returns', substitution);
+        return _functionValueCall(node, specialized);
+      }
+      fail('$name is not callable', node);
+    }
     if (candidates.length != 1) {
       fail('Choose one overload with a call or a typed context', node);
     }

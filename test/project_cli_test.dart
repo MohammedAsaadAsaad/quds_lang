@@ -123,9 +123,9 @@ void main() {
     expect(spec, contains('matcher'));
     expect(spec, contains('sdk: flutter'));
     success(await p.run(['run', '-d', 'linux', '--release']));
-    expect(p.calls.last, contains('lib/quds_gen/main.dart'));
+    expect(p.calls.last, contains('.dart_tool/quds/out/lib/main.dart'));
     expect(Directory('${p.root.path}/linux').existsSync(), true);
-    expect(p.file('.gitignore').readAsStringSync(), contains('lib/quds_gen/'));
+    expect(p.file('.gitignore').readAsStringSync(), contains('.dart_tool/'));
   });
   test(
       'create . removes newly generated Dart starters and invokes pub get unless disabled',
@@ -148,17 +148,17 @@ void main() {
       success(await p.run(
           ['run', '-d', 'linux', mode, '--dart-define=TITLE=hello world']));
       final args = p.calls.last;
-      expect(args, contains('lib/quds_gen/main.dart'));
+      expect(args, contains('.dart_tool/quds/out/lib/main.dart'));
       expect(args, contains(mode));
       expect(args, contains('linux'));
       expect(args.contains('--machine'), mode == '--debug');
-      expect(p.file('lib/quds_gen/main.dart').readAsStringSync(),
+      expect(p.file('.dart_tool/quds/out/lib/main.dart').readAsStringSync(),
           contains('project entry'));
     }
     p.file('lib/other.quds').writeAsStringSync('main():\n  print "other"\n');
     success(await p
         .run(['run', '--target=lib/other.quds', '-d', 'chrome', '--release']));
-    expect(p.calls.last, contains('lib/quds_gen/other.dart'));
+    expect(p.calls.last, contains('.dart_tool/quds/out/lib/other.dart'));
     expect((await p.run(['run', '--debug', '--release'])).exitCode, 64);
   }, timeout: const Timeout(Duration(minutes: 2)));
   test(
@@ -179,19 +179,19 @@ void main() {
         'build',
         target,
         '-t',
-        'lib/quds_gen/main.dart',
+        '.dart_tool/quds/out/lib/main.dart',
         '--release',
         '--build-number=3'
       ]);
       expect(
-          p.file('lib/quds_gen/main.dart').readAsStringSync(),
+          p.file('.dart_tool/quds/out/lib/main.dart').readAsStringSync(),
           contains(target == 'web'
               ? "import 'browser.dart'"
               : "import 'native.dart'"));
     }
     p.file('lib/second.quds').writeAsStringSync('main():\n  print "second"\n');
     success(await p.run(['build', 'appbundle', '-t', 'lib/second.quds']));
-    expect(p.calls.last, contains('lib/quds_gen/second.dart'));
+    expect(p.calls.last, contains('.dart_tool/quds/out/lib/second.dart'));
     p.file('fail').writeAsStringSync('fail');
     expect((await p.run(['build', 'linux'])).exitCode, 17);
   }, timeout: const Timeout(Duration(minutes: 2)));

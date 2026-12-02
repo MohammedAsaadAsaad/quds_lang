@@ -67,8 +67,8 @@ Future<void> main(List<String> args) async {
       if (command['method'] == 'app.stop') { exit(0); }
       if (command['method'] != 'app.restart') { throw StateError('Unexpected $command'); }
       final record = Map.of(command);
-      record['main'] = File('lib/quds_gen/main.dart').readAsStringSync();
-      record['helper'] = File('lib/quds_gen/helper.dart').readAsStringSync();
+      record['main'] = File('.dart_tool/quds/out/lib/main.dart').readAsStringSync();
+      record['helper'] = File('.dart_tool/quds/out/lib/helper.dart').readAsStringSync();
       File('requests').writeAsStringSync(jsonEncode(record)+'\n', mode:FileMode.append,flush:true);
       if (File('hold').existsSync()) {
         while (File('hold').existsSync()) { await Future<void>.delayed(Duration(milliseconds:20)); }
@@ -108,7 +108,7 @@ void main() {
       () async {
     final app = await launch();
     expect(jsonDecode(app.file('arguments').readAsStringSync()),
-        ['run', '--machine', '-t', 'lib/quds_gen/main.dart']);
+        ['run', '--machine', '-t', '.dart_tool/quds/out/lib/main.dart']);
     app
         .file('lib/helper.quds')
         .writeAsStringSync('message() -> String = "second"\n');
@@ -116,9 +116,10 @@ void main() {
     expect(app.requests[0]['helper'], contains('second'));
     expect(app.requests[0]['params']['fullRestart'], false);
     await app.until(() => app.output.contains('update completed'));
-    final previousMain = app.file('lib/quds_gen/main.dart').readAsStringSync();
+    final previousMain =
+        app.file('.dart_tool/quds/out/lib/main.dart').readAsStringSync();
     final previousHelper =
-        app.file('lib/quds_gen/helper.dart').readAsStringSync();
+        app.file('.dart_tool/quds/out/lib/helper.dart').readAsStringSync();
     app.file('lib/main.quds').writeAsStringSync(
         'use helper\nmain():\n  print "changed"\n  print message()\n');
     app
@@ -126,8 +127,9 @@ void main() {
         .writeAsStringSync('message() -> String = unknown\n');
     await app.until(() => app.output.contains('compilation failed'));
     expect(app.errors, contains('helper.quds'));
-    expect(app.file('lib/quds_gen/main.dart').readAsStringSync(), previousMain);
-    expect(app.file('lib/quds_gen/helper.dart').readAsStringSync(),
+    expect(app.file('.dart_tool/quds/out/lib/main.dart').readAsStringSync(),
+        previousMain);
+    expect(app.file('.dart_tool/quds/out/lib/helper.dart').readAsStringSync(),
         previousHelper);
     expect(app.requests.length, 1);
     // Atomic-save replacement and newly created imported module.
@@ -139,7 +141,7 @@ void main() {
         .writeAsStringSync('use extra\nmessage() -> String = extra()\n');
     app.file('lib/replacement').renameSync(app.file('lib/helper.quds').path);
     await app.until(() => app.requests.length == 2);
-    expect(app.file('lib/quds_gen/extra.dart').existsSync(), true);
+    expect(app.file('.dart_tool/quds/out/lib/extra.dart').existsSync(), true);
     expect(app.requests[1]['main'], contains('changed'));
     app.process.stdin.write('R');
     await app.process.stdin.flush();
@@ -152,8 +154,14 @@ void main() {
       'startup saves and overlapping saves serialize; Flutter rejection permits retry',
       () async {
     final app = await launch(delayed: true, arguments: ['--', '-d', 'linux']);
-    expect(jsonDecode(app.file('arguments').readAsStringSync()),
-        ['run', '--machine', '-t', 'lib/quds_gen/main.dart', '-d', 'linux']);
+    expect(jsonDecode(app.file('arguments').readAsStringSync()), [
+      'run',
+      '--machine',
+      '-t',
+      '.dart_tool/quds/out/lib/main.dart',
+      '-d',
+      'linux'
+    ]);
     app
         .file('lib/helper.quds')
         .writeAsStringSync('message() -> String = "startup save"\n');
@@ -186,18 +194,20 @@ void main() {
 
   test('foreign generated dependency is not overwritten or reloaded', () async {
     final app = await launch();
-    final main = app.file('lib/quds_gen/main.dart').readAsStringSync();
+    final main =
+        app.file('.dart_tool/quds/out/lib/main.dart').readAsStringSync();
     app
-        .file('lib/quds_gen/helper.dart')
+        .file('.dart_tool/quds/out/lib/helper.dart')
         .writeAsStringSync('// user-owned Dart\n');
     app
         .file('lib/helper.quds')
         .writeAsStringSync('message() -> String = "changed"\n');
     await app.until(() => app.output.contains('compilation failed'));
     expect(app.errors, contains('Refusing to overwrite'));
-    expect(app.file('lib/quds_gen/helper.dart').readAsStringSync(),
+    expect(app.file('.dart_tool/quds/out/lib/helper.dart').readAsStringSync(),
         '// user-owned Dart\n');
-    expect(app.file('lib/quds_gen/main.dart').readAsStringSync(), main);
+    expect(
+        app.file('.dart_tool/quds/out/lib/main.dart').readAsStringSync(), main);
     expect(app.requests, isEmpty);
     app.file('boot').deleteSync();
     final retry = await Process.run(Platform.resolvedExecutable, [
@@ -226,7 +236,7 @@ void main() {
   });
 
   test(
-      'quds run -d prints live step progress and isolates external Quds packages under lib/quds_gen/_packages',
+      'quds run -d prints live step progress and isolates external Quds packages under .dart_tool/quds/out/_packages',
       () async {
     final sandbox = Directory.systemTemp.createTempSync('quds-fl-ext-');
     addTearDown(() => sandbox.deleteSync(recursive: true));
@@ -296,21 +306,23 @@ void main(List<String> args) {
     expect(run.stdout,
         contains('Quds: compiling package:ext_kit/ext_kit.quds...'));
     expect(run.stdout, contains('Quds: emitting 3 generated Dart file(s)'));
-    expect(run.stdout, contains('Built lib/quds_gen/main.dart'));
-    expect(run.stdout,
-        contains('Quds: launching flutter run -t lib/quds_gen/main.dart'));
+    expect(run.stdout, contains('Built .dart_tool/quds/out/lib/main.dart'));
     expect(
-      File('${appDir.path}/lib/quds_gen/_packages/ext_kit/ext_kit.dart')
+        run.stdout,
+        contains(
+            'Quds: launching flutter run -t .dart_tool/quds/out/lib/main.dart'));
+    expect(
+      File('${appDir.path}/.dart_tool/quds/out/_packages/ext_kit/ext_kit.dart')
           .existsSync(),
       isTrue,
     );
     expect(
-      File('${appDir.path}/lib/quds_gen/_packages/ext_kit/src/core.dart')
+      File('${appDir.path}/.dart_tool/quds/out/_packages/ext_kit/src/core.dart')
           .existsSync(),
       isTrue,
     );
     expect(
-      Directory('${extPkg.path}/lib/quds_gen').existsSync(),
+      Directory('${extPkg.path}/.dart_tool/quds/out').existsSync(),
       isFalse,
       reason: 'External Quds packages must never be mutated by Flutter runs',
     );

@@ -1416,7 +1416,7 @@ bool _writeTree(File input, Set<String> seen,
     final result =
         initial ?? compile(source, file: input.path, packageConfigFrom: origin);
     final artifactRoot =
-        flutter ? Directory('${ownerRoot.path}/lib/quds_gen') : null;
+        flutter ? Directory('${ownerRoot.path}/.dart_tool/quds/out') : null;
     final destination = _outputFileForRoot(input, ownerRoot,
         flutter: flutter, configOrigin: origin);
     if (!_emitGenerated(input, result,
@@ -1633,9 +1633,7 @@ File _outputFileForRoot(File input, Directory ownerRoot,
     {bool flutter = false, String? configOrigin}) {
   final absolute = input.absolute;
   final sep = Platform.pathSeparator;
-  final baseOut = flutter
-      ? '${ownerRoot.path}${sep}lib${sep}quds_gen'
-      : '${ownerRoot.path}$sep.dart_tool${sep}quds${sep}out';
+  final baseOut = '${ownerRoot.path}$sep.dart_tool${sep}quds${sep}out';
   if (_isUnderDirectory(absolute.path, ownerRoot.path)) {
     if (flutter) return _flutterGenerated(input, ownerRoot);
     final fileCanon = _canonicalPathCli(absolute.path);
@@ -3320,7 +3318,7 @@ codepush:
 
 void _ignoreGenerated(String name, {List<String> extraEntries = const []}) {
   final ignore = File('$name/.gitignore');
-  final entries = ['lib/quds_gen/', ...extraEntries];
+  final entries = ['.dart_tool/', ...extraEntries];
   var text = ignore.existsSync() ? ignore.readAsStringSync() : '';
   for (final entry in entries) {
     if (text.contains(entry)) continue;
@@ -3444,8 +3442,8 @@ _FlutterPreparation _prepareFlutter(File input,
         }
       }
       onProgress?.call(
-          'Quds: emitting ${plan.length} generated Dart file(s) -> lib/quds_gen/...');
-      final artifactRoot = Directory(_join(root.path, 'lib/quds_gen'));
+          'Quds: emitting ${plan.length} generated Dart file(s) -> .dart_tool/quds/out/...');
+      final artifactRoot = Directory(_join(root.path, '.dart_tool/quds/out'));
       for (final (file, compiled) in plan) {
         final output =
             _outputFileForRoot(file, root, flutter: true, configOrigin: origin);
@@ -3466,7 +3464,9 @@ _FlutterPreparation _prepareFlutter(File input,
       final main = plan.first.$2;
       final generated = target.readAsStringSync();
       if (guardMain && main.sourceMap != null) {
-        final suffix = relative.substring(relative.indexOf('quds_gen/'));
+        final marker = '.dart_tool/quds/out/';
+        final idx = relative.indexOf(marker);
+        final suffix = idx >= 0 ? relative.substring(idx) : relative;
         target.writeAsStringSync(
             _guardGeneratedMain(generated, main.sourceMap!, suffix));
       }
@@ -3689,11 +3689,7 @@ File _flutterGenerated(File input, Directory root) {
   } else {
     relative = '$relative.dart';
   }
-  const libPrefix = 'lib/';
-  final under = relative.startsWith(libPrefix)
-      ? 'lib/quds_gen/${relative.substring(libPrefix.length)}'
-      : 'lib/quds_gen/$relative';
-  return File(_join(root.path, under));
+  return File(_join(root.path, '.dart_tool/quds/out/$relative'));
 }
 
 String _relativeGeneratedUri(Directory from, File to) {

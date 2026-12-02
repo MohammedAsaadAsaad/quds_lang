@@ -1557,7 +1557,7 @@ dependencies:
     expect(File('${root.path}/hello/pubspec.yaml').readAsStringSync(),
         contains('sdk: flutter'));
     expect(File('${root.path}/hello/.gitignore').readAsStringSync(),
-        contains('lib/quds_gen/'));
+        contains('.dart_tool/'));
     final source = File('${root.path}/hello/lib/main.quds').readAsStringSync();
     final compiled = compile(source, file: '${root.path}/hello/lib/main.quds');
     expect(compiled.dart, contains("import 'package:flutter/material.dart';"));
@@ -1605,7 +1605,7 @@ exit 0
       environment: env,
     );
     expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
-    final generated = File('${root.path}/lib/quds_gen/main.dart');
+    final generated = File('${root.path}/.dart_tool/quds/out/lib/main.dart');
     expect(generated.existsSync(), isTrue);
     final generatedText = generated.readAsStringSync();
     expect(generatedText, contains('void _qMain()'));
@@ -1617,7 +1617,7 @@ exit 0
     expect(generatedText, contains('main.quds'));
     expect(File('${root.path}/lib/main.dart').existsSync(), isFalse);
     expect(File('${root.path}/flutter-args').readAsStringSync().trim(),
-        'run --machine -t lib/quds_gen/main.dart');
+        'run --machine -t .dart_tool/quds/out/lib/main.dart');
   });
 
   test('declare adds a function and define adds a field', () async {

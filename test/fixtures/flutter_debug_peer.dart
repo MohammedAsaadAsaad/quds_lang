@@ -38,11 +38,13 @@ Future<void> main(List<String> args) async {
       }
       final command = request['command'];
       final record = <String, dynamic>{...request};
-      if (File('lib/quds_gen/main.dart').existsSync()) {
-        record['main'] = File('lib/quds_gen/main.dart').readAsStringSync();
+      if (File('.dart_tool/quds/out/lib/main.dart').existsSync()) {
+        record['main'] =
+            File('.dart_tool/quds/out/lib/main.dart').readAsStringSync();
       }
-      if (File('lib/quds_gen/helper.dart').existsSync()) {
-        record['helper'] = File('lib/quds_gen/helper.dart').readAsStringSync();
+      if (File('.dart_tool/quds/out/lib/helper.dart').existsSync()) {
+        record['helper'] =
+            File('.dart_tool/quds/out/lib/helper.dart').readAsStringSync();
       }
       File('dap-calls').writeAsStringSync('${jsonEncode(record)}\n',
           mode: FileMode.append, flush: true);

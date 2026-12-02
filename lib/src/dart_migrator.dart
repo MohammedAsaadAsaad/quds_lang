@@ -594,7 +594,7 @@ MigrationExecutionResult executeProjectMigration(
     report.projectRoot,
     [
       '.quds_backup/',
-      if (report.isFlutter) 'lib/quds_gen/',
+      if (report.isFlutter) '.dart_tool/',
     ],
   );
 

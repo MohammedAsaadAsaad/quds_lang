@@ -391,7 +391,7 @@ int add(int a, int b) {
       expect(analyzed.stdout, contains('No issues found!'));
     });
 
-    test('migrates Flutter project and adds lib/quds_gen/ to .gitignore',
+    test('migrates Flutter project and adds .dart_tool/ to .gitignore',
         () async {
       final dir = Directory.systemTemp.createTempSync('quds-migrate-flutter-');
       addTearDown(() => dir.deleteSync(recursive: true));
@@ -433,7 +433,7 @@ class DemoApp extends StatelessWidget {
       expect(File('${dir.path}/lib/main.dart').existsSync(), isTrue);
       final gitignore = File('${dir.path}/.gitignore').readAsStringSync();
       expect(gitignore, contains('.quds_backup/'));
-      expect(gitignore, contains('lib/quds_gen/'));
+      expect(gitignore, contains('.dart_tool/'));
       final qudsMain = File('${dir.path}/lib/main.quds').readAsStringSync();
       expect(qudsMain, contains('MaterialApp:'));
       expect(() => Parser(Lexer().tokenize(qudsMain)).parse(), returnsNormally);

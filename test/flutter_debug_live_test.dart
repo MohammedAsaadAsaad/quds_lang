@@ -96,7 +96,7 @@ void main() {
       expect(jsonDecode(file('adapter-args').readAsStringSync()),
           ['debug-adapter']);
       expect(calls().first['arguments']['program'],
-          endsWith('lib/quds_gen/main.dart'));
+          endsWith('.dart_tool/quds/out/lib/main.dart'));
       // Imported breakpoints must use the initial web graph's maps too; a
       // separate default-native compile would load the deliberately invalid file.
       send(10, 'setBreakpoints', {
@@ -107,7 +107,7 @@ void main() {
       });
       await until(() => calls().last['command'] == 'setBreakpoints');
       expect(calls().last['arguments']['source']['path'],
-          endsWith('lib/quds_gen/helper.dart'));
+          endsWith('.dart_tool/quds/out/lib/helper.dart'));
       file('lib/helper.quds').writeAsStringSync(
           '# shifted source\n\nmessage() -> String = "saved"\n');
       await until(() => calls().any((m) => m['command'] == 'hotReload'));
@@ -128,24 +128,26 @@ void main() {
       });
       await until(() => calls().last['command'] == 'setBreakpoints');
       final positions = SourcePositions.parse(
-          file('lib/quds_gen/helper.dart.map').readAsStringSync());
+          file('.dart_tool/quds/out/lib/helper.dart.map').readAsStringSync());
       final generatedLine =
           positions.generated(file('lib/helper.quds').path, 3);
       expect(generatedLine, isNotNull);
       expect(calls().last['arguments']['source']['path'],
-          endsWith('lib/quds_gen/helper.dart'));
+          endsWith('.dart_tool/quds/out/lib/helper.dart'));
       expect(calls().last['arguments']['breakpoints'], [
         {'line': generatedLine}
       ]);
 
-      final previous = file('lib/quds_gen/helper.dart').readAsStringSync();
+      final previous =
+          file('.dart_tool/quds/out/lib/helper.dart').readAsStringSync();
       final count = calls().length;
       file('lib/helper.quds')
           .writeAsStringSync('message() -> String = unknown\n');
       await until(() => messages.any((m) =>
           m['event'] == 'output' && '${m['body']}'.contains('helper.quds')));
       expect(calls().length, count);
-      expect(file('lib/quds_gen/helper.dart').readAsStringSync(), previous);
+      expect(file('.dart_tool/quds/out/lib/helper.dart').readAsStringSync(),
+          previous);
       send(4, 'hotReload');
       await until(() => messages
           .any((m) => m['type'] == 'response' && m['request_seq'] == 4));

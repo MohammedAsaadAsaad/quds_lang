@@ -184,7 +184,7 @@ Future<void> main(List<String> arguments) async {
   }
   if (result.gitignoreUpdated || backup.gitignoreUpdated) {
     stdout.writeln(
-        'Updated .gitignore (.quds_backup/${report.isFlutter ? ', lib/quds_gen/' : ''})');
+        'Updated .gitignore (.quds_backup/${report.isFlutter ? ', .dart_tool/' : ''})');
   }
   stdout.writeln('Backup saved at: ${backup.backupDirectory.path}');
   if (report.isFlutter) {

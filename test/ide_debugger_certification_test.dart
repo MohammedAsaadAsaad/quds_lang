@@ -362,7 +362,7 @@ main():
       expect(
           '${calls().last['arguments']['source']['path']}'
               .replaceAll('\\', '/'),
-          endsWith('lib/quds_gen/helper.dart'));
+          endsWith('.dart_tool/quds/out/lib/helper.dart'));
 
       // Saving a .quds edit triggers live hotReload automatically and hides internal seq.
       file('lib/helper.quds')

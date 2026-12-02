@@ -12,11 +12,21 @@ List<dynamic> lenses(LspSession session, String uri) => session.handle({
 
 void main() {
   test(
-      'Academy parses without E100 and exposes actions before background analysis',
+      'Bilingual Flutter Quds parses without E100 and exposes actions before background analysis',
       () {
-    final file =
-        File('examples/flutter_app/quds_academy/lib/main.quds').absolute;
-    final source = file.readAsStringSync();
+    final file = File('/tmp/quds-actions-academy/main.quds');
+    const source = '''
+# أكاديمية قدس التفاعلية
+use package:flutter/material.dart
+
+class Lesson:
+  title: String
+  xp: int
+
+main():
+  lessons = [Lesson(title: "الأساسيات", xp: 50), Lesson(title: "الدوال", xp: 80)]
+  print(lessons.length)
+''';
     final parser = Parser(Lexer().tokenize(source, file: file.path));
     parser.parse(partial: true);
     expect(parser.errors, isEmpty);

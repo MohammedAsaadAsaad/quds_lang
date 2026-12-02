@@ -9,7 +9,7 @@
 
 Quds keeps Dart's type safety, null safety, AOT/JIT/Web/Flutter ecosystem, and zero runtime overhead — while removing braces, semicolons, closing-parenthesis pyramids, and repetitive model boilerplate. The formal language design is version 1.2 in [the specification](docs/QUDS_LANGUAGE_SPECIFICATION.md).
 
-[Install & Desktop Installer](#install-quds) · [Quick Start](#quick-start) · [Why Quds?](#why-quds-side-by-side-with-dart) · [Embedded VM & Benchmarks](#embedded-interpreter-register-bytecode-vm--benchmarks) · [Platform Stack (CodePush, Edge Workers, .qpkg)](#quds-platform-stack--qbc-bytecode-codepush-ota-edge-workers--qpkg-plugins) · [Quds Web (`qweb`)](#quds-web-engine--production-server) · [Quds Web Control](#quds-web-control--local--remote-server-smart-editor--sync-control-plane-v400) · [Quds Studio](#quds-studio--interactive-scientific-game--web-ide-v72) · [Standard SDK](#built-in-quds-standard-sdk) · [Documentation](#documentation)
+[Install & Desktop Installer](#install-quds) · [Quick Start](#quick-start) · [Examples & Games (`quds_examples`)](https://github.com/MohammedAsaadAsaad/quds_examples) · [Why Quds?](#why-quds-side-by-side-with-dart) · [Embedded VM & Benchmarks](#embedded-interpreter-register-bytecode-vm--benchmarks) · [Platform Stack (CodePush, Edge Workers, .qpkg)](#quds-platform-stack--qbc-bytecode-codepush-ota-edge-workers--qpkg-plugins) · [Quds Web (`qweb`)](#quds-web-engine--production-server) · [Quds Web Control](#quds-web-control--local--remote-server-smart-editor--sync-control-plane-v400) · [Quds Studio](#quds-studio--interactive-scientific-game--web-ide-v72) · [Standard SDK](#built-in-quds-standard-sdk) · [Documentation](#documentation)
 
 ---
 

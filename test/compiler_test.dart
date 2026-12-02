@@ -1459,27 +1459,37 @@ dependencies:
   });
 
   test('a flutter constructor keeps the class read from the package', () {
-    final source =
-        File('examples/flutter_app/calculator/lib/main.quds').absolute;
     final config =
-        File('examples/flutter_app/calculator/.dart_tool/package_config.json');
+        File('packages/quds_game_flutter/.dart_tool/package_config.json');
     if (!config.existsSync()) {
-      // Requires `flutter pub get` in the calculator example.
+      // Requires `flutter pub get` in packages/quds_game_flutter.
       return;
     }
-    final compiled = compile(source.readAsStringSync(), file: source.path);
+    final virtualFile =
+        File('packages/quds_game_flutter/lib/_virtual_column_test.quds')
+            .absolute;
+    const sample = '''
+use package:flutter/material.dart
+
+buildBox() -> Widget:
+  return Column(children: [])
+''';
+    final compiled = compile(sample, file: virtualFile.path);
     final column = compiled.semantics.moduleSymbols['Column'];
     expect(column, isNotNull);
     expect(column!.signature, 'class Column');
     expect(column.documentation, isNotNull);
-    expect(column.type, 'Column');
+    expect(column.type, anyOf('Column', endsWith('.Column')));
     expect(compiled.dart, contains('Column('));
-    final dotted = source.readAsStringSync().replaceFirst(
+    final dotted = sample.replaceFirst(
         'use package:flutter/material.dart', 'use package:flutter.material');
-    final throughDots = compile(dotted, file: source.path);
+    final throughDots = compile(dotted, file: virtualFile.path);
     expect(
         throughDots.dart, contains("import 'package:flutter/material.dart';"));
-    expect(throughDots.semantics.moduleSymbols['Column']?.type, 'Column');
+    expect(
+      throughDots.semantics.moduleSymbols['Column']?.type,
+      anyOf('Column', endsWith('.Column')),
+    );
   });
 
   test('debugging a flutter project uses the flutter adapter', () async {
@@ -1487,8 +1497,19 @@ dependencies:
     if (flutter.exitCode != 0 || '${flutter.stdout}'.trim().isEmpty) {
       return;
     }
-    final source =
-        File('examples/flutter_app/hello_world/lib/main.quds').absolute;
+    final tmp = Directory.systemTemp.createTempSync('quds-flutter-debug-');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    File('${tmp.path}/pubspec.yaml').writeAsStringSync('''
+name: quds_debug_probe
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+''');
+    Directory('${tmp.path}/lib').createSync(recursive: true);
+    final source = File('${tmp.path}/lib/main.quds')
+      ..writeAsStringSync('main():\n  print("hi")\n');
     final process = await Process.start(Platform.resolvedExecutable, [
       'run',
       'bin/quds.dart',

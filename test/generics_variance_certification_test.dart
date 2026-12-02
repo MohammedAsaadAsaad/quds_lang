@@ -7,8 +7,9 @@ void main() {
   test(
       'QUDS-024/040/099/100 raw generic superclasses, foreign F-bounded generics, multi-bounds, and sound variance execute identically on VM and JS',
       () async {
-    final root = Directory.systemTemp.createTempSync('quds-gen-var-cert-');
-    addTearDown(() => root.deleteSync(recursive: true));
+    final rawRoot = Directory.systemTemp.createTempSync('quds-gen-var-cert-');
+    addTearDown(() => rawRoot.deleteSync(recursive: true));
+    final root = Directory(rawRoot.resolveSymbolicLinksSync());
 
     final apiSrc = File('test/fixtures/generics_variance/api.dart').absolute;
     final apiCopy = File('${root.path}/api.dart')

@@ -312,7 +312,10 @@ void _loadSdkImports(
 /// Parse and analyze [source]. Every recorded parse error is returned. A
 /// later failure is that one error. A successful program returns its warnings.
 List<CompilerException> diagnose(String source,
-    {String file = '<input>', bool emitDart = true}) {
+    {String file = '<input>',
+    bool emitDart = true,
+    String? targetPlatform,
+    bool flutter = false}) {
   Parser? parser;
   try {
     parser = Parser(Lexer().tokenize(source, file: file));
@@ -324,8 +327,13 @@ List<CompilerException> diagnose(String source,
     return [error];
   }
   try {
-    return List<CompilerException>.of(
-        compile(source, file: file, emitDart: emitDart).semantics.warnings);
+    return List<CompilerException>.of(compile(source,
+            file: file,
+            emitDart: emitDart,
+            targetPlatform: targetPlatform,
+            flutter: flutter)
+        .semantics
+        .warnings);
   } on CompilerException catch (error) {
     return [error];
   }

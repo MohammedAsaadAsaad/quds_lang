@@ -1685,41 +1685,60 @@
     {
       "id": "QUDS-062",
       "decision_summary": "Conditional imports and compile-time when.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
+        "test/tooling_interop_certification_test.dart",
         "test/target_platform_test.dart",
-        "test/project_cli_test.dart"
+        "test/platform_rules_certification_test.dart"
       ],
-      "known_limits": [
-        "Explicit VM/web/Flutter backend selection and conditional Quds imports are covered; live editor device-context certification remains open."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/tooling_interop_certification_test.dart",
+          "test/target_platform_test.dart"
+        ],
+        "negative": [
+          "test/tooling_interop_certification_test.dart",
+          "test/target_platform_test.dart"
+        ],
+        "interop": [
+          "test/tooling_interop_certification_test.dart",
+          "test/target_platform_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-063",
       "decision_summary": "quds create/add/remove/get/run/build/test/analyze/format CLI.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/project_cli_test.dart"
       ],
       "verified_slice_files": [
-        "test/project_cli_test.dart"
+        "test/tooling_interop_certification_test.dart",
+        "test/category1_rules_certification_test.dart",
+        "test/compiler_test.dart",
+        "test/external_packages_test.dart"
       ],
-      "known_limits": [
-        "Platform command transport is covered; native engine builds need CI evidence."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/tooling_interop_certification_test.dart",
+          "test/compiler_test.dart",
+          "test/external_packages_test.dart"
+        ],
+        "negative": [
+          "test/compiler_test.dart",
+          "test/category1_rules_certification_test.dart"
+        ],
+        "interop": [
+          "test/tooling_interop_certification_test.dart",
+          "test/external_packages_test.dart"
+        ]
       }
     },
     {
@@ -1756,20 +1775,30 @@
     {
       "id": "QUDS-065",
       "decision_summary": "Source-aware diagnostics, warnings, lint and fixes.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/editor_test.dart",
         "test/editor_growth_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
-      "known_limits": [
-        "Project-wide refactoring and quick-fix coverage are not complete."
+      "verified_slice_files": [
+        "test/tooling_interop_certification_test.dart",
+        "test/diagnostics_and_fix_test.dart",
+        "test/compiler_test.dart"
       ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/tooling_interop_certification_test.dart",
+          "test/diagnostics_and_fix_test.dart"
+        ],
+        "negative": [
+          "test/diagnostics_and_fix_test.dart",
+          "test/tooling_interop_certification_test.dart"
+        ],
+        "interop": [
+          "test/tooling_interop_certification_test.dart"
+        ]
       }
     },
     {
@@ -1873,19 +1902,30 @@
     {
       "id": "QUDS-070",
       "decision_summary": "Dart FFI, JS interop, platform channels, binding generation.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
-      "verified_slice_files": [],
-      "known_limits": [
-        "All FFI/JS interop and binding-generation shapes are not certified."
+      "verified_slice_files": [
+        "test/tooling_interop_certification_test.dart",
+        "test/target_platform_test.dart",
+        "test/compiler_test.dart"
       ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/tooling_interop_certification_test.dart",
+          "test/compiler_test.dart"
+        ],
+        "negative": [
+          "test/tooling_interop_certification_test.dart",
+          "test/language_test.dart"
+        ],
+        "interop": [
+          "test/tooling_interop_certification_test.dart",
+          "test/target_platform_test.dart"
+        ]
       }
     },
     {
@@ -1908,23 +1948,28 @@
     {
       "id": "QUDS-072",
       "decision_summary": "Incremental compilation, caching, watch and hot reload.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/editor_test.dart",
         "test/editor_growth_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
-        "test/flutter_debug_live_test.dart",
-        "test/flutter_live_test.dart"
+        "test/tooling_interop_certification_test.dart",
+        "test/compiler_test.dart"
       ],
-      "known_limits": [
-        "Quds save watching is covered; dependency/plugin changes require relaunch."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/tooling_interop_certification_test.dart",
+          "test/compiler_test.dart"
+        ],
+        "negative": [
+          "test/compiler_test.dart"
+        ],
+        "interop": [
+          "test/tooling_interop_certification_test.dart"
+        ]
       }
     },
     {

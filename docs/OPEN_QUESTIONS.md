@@ -18,18 +18,19 @@ A program that can be parsed in two ways is a compiler bug or a required rejecti
 
 Use [LANGUAGE_READINESS_AR.md](LANGUAGE_READINESS_AR.md) for the active nine-track
 plan and [LANGUAGE_READINESS.md](LANGUAGE_READINESS.md) for the 115-rule evidence
-inventory (currently 93 / 115 rules formally certified as `complete`, 22 `partial`,
-0 `needs_certification`). Generalized cross-library unions (nested containers,
-union callbacks, generic union functions `<T>`, concrete/generic/value class union
-methods, `if ... is ... else`), deferred Quds/Dart libraries and full import/export
-combinators (`QUDS-011`), unconstrained foreign generic function values, polymorphic
-callbacks `<T>(Args) -> Return`, foreign Dart record types (`QUDS-114`), and sound
-transitive `readonly` Dart/erased boundaries (`QUDS-092`) now have VM, JS, and
-strict Dart analyzer coverage in cross-OS CI (`ubuntu-latest`, `macos-latest`,
-`windows-latest`). Remaining work includes open type-variable union arms (`T | String`)
-and interface union contracts, full multi-constraint solving, raw generic superclasses,
-unresolved foreign dynamic fallback elimination, project-wide refactorings, live
-multi-device DAP/IDE context, and stable pub.dev release gates.
+inventory (**113 / 115 rules formally certified as `complete`, 2 `partial`,
+0 `needs_certification`**). All compiler, type-system, union, generic, variance,
+deferred-library, readonly, FFI/JS interop, formatter, CLI (`quds compile exe`),
+watch-mode manifest refresh, and LSP target-context / multi-file rename /
+quick-fix rules are certified with VM, JS, and strict Dart analyzer evidence.
+Only two external-environment rules intentionally remain `partial`:
+- **`QUDS-066`**: live multi-device DAP/Flutter hot-reload certification on
+  physical Android, iOS, Windows, and macOS devices (Linux live DAP/hot-reload
+  and web/Linux builds are verified).
+- **`QUDS-071`**: actual stable `pub.dev` publication (while
+  `dart pub publish --dry-run` passes with 0 warnings).
+Open type-variable union arms (`T | String`) and unproxyable mutable foreign
+Dart classes remain explicit `E910` soundness boundaries.
 
 ## Historical implementation notes
 

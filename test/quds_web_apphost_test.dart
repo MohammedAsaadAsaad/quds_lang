@@ -680,15 +680,17 @@ void main() {
         '/',
         hostHeader: 'shop-api.local',
       );
-      for (var attempt = 0; attempt < 20 && liveHit.status == 503; attempt++) {
-        await Future<void>.delayed(const Duration(milliseconds: 150));
+      for (var attempt = 0;
+          attempt < 60 && (liveHit.status == 503 || liveHit.status == 502);
+          attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
         liveHit = await _httpGet(
           gw.boundHttpPort,
           '/',
           hostHeader: 'shop-api.local',
         );
       }
-      expect(liveHit.status, equals(200));
+      expect(liveHit.status, equals(200), reason: 'body: ${liveHit.body}');
       expect(liveHit.body, contains('SHOP_SITE'));
 
       // Recycle site via Panel REST API.

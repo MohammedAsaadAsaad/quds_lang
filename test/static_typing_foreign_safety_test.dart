@@ -8,8 +8,9 @@ void main() {
   test(
       'QUDS-014/101 closed external Dart packages enforce strict static checking without silent dynamic fallback on VM and JS',
       () async {
-    final root = Directory.systemTemp.createTempSync('quds-closed-foreign-');
-    addTearDown(() => root.deleteSync(recursive: true));
+    final rawRoot = Directory.systemTemp.createTempSync('quds-closed-foreign-');
+    addTearDown(() => rawRoot.deleteSync(recursive: true));
+    final root = Directory(rawRoot.resolveSymbolicLinksSync());
 
     final pkgDir = Directory('${root.path}/calc_pkg/lib')
       ..createSync(recursive: true);

@@ -8,6 +8,7 @@ import 'doc_markup.dart';
 import 'compiler.dart';
 import 'semantics.dart';
 import 'complete.dart';
+import 'fix.dart';
 import 'format.dart';
 import 'lexer.dart';
 import 'libraries.dart';
@@ -35,6 +36,12 @@ class LspExchange {
 /// One language-server session. Open buffers win over the files on disk.
 class LspSession {
   final _documents = <String, _OpenDocument>{};
+
+  /// Active compile target context (`vm`, `web`, `android`, `ios`, `linux`,
+  /// `macos`, `windows`) and Flutter mode for live `when` evaluation.
+  String? targetPlatform;
+  bool flutter = false;
+  String? workspaceRoot;
 
   /// Live sessions answer completion from memory and analyze after a pause.
   var background = false;
@@ -86,6 +93,19 @@ class LspSession {
   LspExchange _handle(
       Map<String, dynamic> request, Object? method, Object? id) {
     if (method == 'initialize') {
+      final params = _params(request);
+      final rootUri = params['rootUri'];
+      final rootPath = params['rootPath'];
+      if (rootUri is String) {
+        final parsed = Uri.tryParse(rootUri);
+        if (parsed != null && parsed.scheme == 'file') {
+          workspaceRoot = parsed.toFilePath();
+        }
+      } else if (rootPath is String && rootPath.isNotEmpty) {
+        workspaceRoot = rootPath;
+      }
+      final initOpts = _map(params['initializationOptions']);
+      _applyTargetOptions(initOpts);
       return LspExchange(_result(id, {
         'capabilities': {
           'textDocumentSync': 1,
@@ -100,6 +120,7 @@ class LspSession {
             'retriggerCharacters': [',']
           },
           'codeLensProvider': {'resolveProvider': false},
+          'codeActionProvider': true,
           'semanticTokensProvider': {
             'legend': {
               'tokenTypes': semanticTokenTypes,
@@ -115,6 +136,16 @@ class LspSession {
     }
     if (method == 'initialized' || method == 'exit') return const LspExchange();
     if (method == 'shutdown') return LspExchange(_result(id, null));
+    if (method == 'workspace/didChangeConfiguration') {
+      final settings = _map(_params(request)['settings']);
+      final quds = _map(settings['quds']);
+      _applyTargetOptions(quds.isNotEmpty ? quds : settings);
+      return _reanalyzeAll(id: id);
+    }
+    if (method == 'quds/setTargetContext') {
+      _applyTargetOptions(_params(request));
+      return _reanalyzeAll(id: id);
+    }
     if (method == 'textDocument/didOpen') {
       return _didOpen(_params(request));
     }
@@ -157,6 +188,9 @@ class LspSession {
     if (method == 'textDocument/codeLens') {
       return LspExchange(_result(id, _codeLenses(_params(request))));
     }
+    if (method == 'textDocument/codeAction') {
+      return LspExchange(_result(id, _codeActions(_params(request))));
+    }
     if (method == 'textDocument/semanticTokens/full') {
       return LspExchange(_result(id, _semanticTokens(_params(request))));
     }
@@ -173,13 +207,52 @@ class LspSession {
     return LspExchange(_error(id, -32601, 'Method not found'));
   }
 
+  void _applyTargetOptions(Map<String, dynamic> options) {
+    final platform = options['targetPlatform'] ?? options['platform'];
+    if (platform is String && platform.isNotEmpty) {
+      targetPlatform = platform;
+    }
+    final isFlutter = options['flutter'];
+    if (isFlutter is bool) {
+      flutter = isFlutter;
+    }
+  }
+
+  LspExchange _reanalyzeAll({Object? id}) {
+    final notifications = <Map<String, dynamic>>[];
+    for (final doc in _documents.values) {
+      doc.targetPlatform = targetPlatform;
+      doc.flutter = flutter;
+      doc.invalidate();
+      if (background) {
+        if (isQhtmlFile(doc.uri)) {
+          emit?.call(_publish(doc));
+        } else {
+          _kick(doc, immediate: true);
+        }
+      } else {
+        notifications.add(_publish(doc));
+      }
+    }
+    return LspExchange(
+      id == null
+          ? null
+          : _result(id, {
+              'targetPlatform': targetPlatform ?? 'vm',
+              'flutter': flutter,
+            }),
+      notifications,
+    );
+  }
+
   LspExchange _didOpen(Map<String, dynamic> params) {
     final document = _map(params['textDocument']);
     final uri = document['uri'];
     final text = document['text'];
     if (uri is! String || text is! String) return const LspExchange();
-    final opened =
-        _OpenDocument(uri, (document['version'] as num?)?.toInt() ?? 0, text);
+    final opened = _OpenDocument(
+        uri, (document['version'] as num?)?.toInt() ?? 0, text,
+        targetPlatform: targetPlatform, flutter: flutter);
     _documents[uri] = opened;
     if (background) {
       if (isQhtmlFile(uri)) {
@@ -297,7 +370,13 @@ class LspSession {
 
   void _sendAnalysis(_OpenDocument document) {
     _queued[document.uri] = _AnalysisRequest(
-        document.uri, document.text, document.file, document.editingLine);
+      document.uri,
+      document.text,
+      document.file,
+      document.editingLine,
+      targetPlatform: document.targetPlatform,
+      flutter: document.flutter,
+    );
     _ensureWorker();
     _pumpAnalysis();
   }
@@ -679,6 +758,66 @@ class LspSession {
     return Uri.file(File(file).absolute.path).toString();
   }
 
+  List<Map<String, dynamic>> _codeActions(Map<String, dynamic> params) {
+    final document = _map(params['textDocument']);
+    final uri = document['uri'];
+    if (uri is! String || isQhtmlFile(uri)) return const [];
+    final opened = _documents[uri];
+    final path = opened?.file ?? _fileOfUri(uri) ?? '<input>';
+    final String source;
+    if (opened != null) {
+      source = opened.text;
+    } else {
+      final f = File(path);
+      if (!f.existsSync()) return const [];
+      source = f.readAsStringSync();
+    }
+    final fixed = fixQudsSource(source, file: path);
+    if (!fixed.changed) return const [];
+    final summary = fixed.fixes.length == 1
+        ? '${fixed.fixes.first.code}: ${fixed.fixes.first.description}'
+        : 'Apply ${fixed.fixes.length} Quds quick fixes';
+    return [
+      {
+        'title': summary,
+        'kind': 'quickfix',
+        'isPreferred': true,
+        'edit': {
+          'changes': {
+            uri: _edits(source, fixed.source),
+          },
+        },
+      },
+    ];
+  }
+
+  List<String> _workspaceQudsFiles(String currentFile) {
+    final files = <String>{};
+    for (final doc in _documents.values) {
+      if (doc.file.endsWith('.quds')) files.add(doc.file);
+    }
+    final rootDir = workspaceRoot != null
+        ? Directory(workspaceRoot!)
+        : (currentFile != '<input>' && !currentFile.startsWith('quds:'))
+            ? File(currentFile).parent
+            : null;
+    if (rootDir != null && rootDir.existsSync()) {
+      try {
+        for (final entity in rootDir.listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.quds')) continue;
+          final normalized = entity.path.replaceAll('\\', '/');
+          if (normalized.contains('/.dart_tool/') ||
+              normalized.contains('/build/')) {
+            continue;
+          }
+          files.add(entity.path);
+          if (files.length >= 256) break;
+        }
+      } catch (_) {}
+    }
+    return files.toList();
+  }
+
   Map<String, dynamic> _rename(Map<String, dynamic> params) {
     final located = _compile(params);
     final next = params['newName'];
@@ -687,12 +826,42 @@ class LspSession {
     final line = (position['line'] as num?)?.toInt() ?? 0;
     final character = (position['character'] as num?)?.toInt() ?? 0;
     final source = located.$3;
-    final renamed = renameAt(located.$1, source, line + 1, character + 1, next);
-    return {
-      'changes': {
-        located.$2: _edits(source, renamed),
-      }
+    final currentFile = _fileOfUri(located.$2) ?? '<input>';
+    final overrides = <String, String>{
+      for (final doc in _documents.values)
+        if (doc.file != '<input>') doc.file: doc.text,
     };
+    final updates = renameProjectAt(
+      located.$1,
+      currentFile,
+      source,
+      line + 1,
+      character + 1,
+      next,
+      workspaceFiles: _workspaceQudsFiles(currentFile),
+      overrides: overrides,
+      targetPlatform: targetPlatform,
+      flutter: flutter,
+    );
+    if (updates.isEmpty) {
+      final renamed =
+          renameAt(located.$1, source, line + 1, character + 1, next);
+      return {
+        'changes': {
+          located.$2: _edits(source, renamed),
+        }
+      };
+    }
+    final changes = <String, List<Map<String, dynamic>>>{};
+    for (final entry in updates.entries) {
+      final uri = _uriFor(entry.key, located.$2);
+      final before = _documents[uri]?.text ??
+          (File(entry.key).existsSync()
+              ? File(entry.key).readAsStringSync()
+              : source);
+      changes[uri] = _edits(before, entry.value);
+    }
+    return {'changes': changes};
   }
 
   Map<String, dynamic> _publish(_OpenDocument document,
@@ -765,15 +934,26 @@ class LspSession {
     final file = File(path);
     if (!file.existsSync()) return null;
     final text = file.readAsStringSync();
-    return (compile(text, file: path, emitDart: false), uri, text);
+    return (
+      compile(text,
+          file: path,
+          emitDart: false,
+          targetPlatform: targetPlatform,
+          flutter: flutter),
+      uri,
+      text
+    );
   }
 }
 
 class _OpenDocument {
-  _OpenDocument(this.uri, this.version, this.text);
+  _OpenDocument(this.uri, this.version, this.text,
+      {this.targetPlatform, this.flutter = false});
   final String uri;
   int version;
   String text;
+  String? targetPlatform;
+  bool flutter;
   String? _readyText;
   Compilation? _compilation;
   Compilation? _good;
@@ -787,6 +967,14 @@ class _OpenDocument {
   List<CompilerException> _diagnostics = const [];
 
   bool get isCurrent => _readyText == text;
+
+  void invalidate() {
+    _readyText = null;
+    _compilation = null;
+    _good = null;
+    _goodText = null;
+    _recovered.clear();
+  }
 
   String get file {
     final parsed = Uri.tryParse(uri);
@@ -871,7 +1059,11 @@ class _OpenDocument {
     if (_readyText == text) return;
     _recovered.clear();
     try {
-      final compiled = compile(text, file: file, emitDart: false);
+      final compiled = compile(text,
+          file: file,
+          emitDart: false,
+          targetPlatform: targetPlatform,
+          flutter: flutter);
       _compilation = compiled;
       _good = compiled;
       _goodText = text;
@@ -879,15 +1071,23 @@ class _OpenDocument {
     } on CompilerException {
       _compilation = null;
       try {
-        final partial =
-            compile(text, file: file, partial: true, emitDart: false);
+        final partial = compile(text,
+            file: file,
+            partial: true,
+            emitDart: false,
+            targetPlatform: targetPlatform,
+            flutter: flutter);
         _compilation = partial;
         _good = partial;
         _goodText = text;
       } on CompilerException {
         // The previous analysis still answers completion.
       }
-      _diagnostics = diagnose(text, file: file, emitDart: false);
+      _diagnostics = diagnose(text,
+          file: file,
+          emitDart: false,
+          targetPlatform: targetPlatform,
+          flutter: flutter);
     }
     _readyText = text;
   }
@@ -901,10 +1101,19 @@ class _OpenDocument {
     if (_recovered.containsKey(source)) return _recovered[source];
     Compilation? compiled;
     try {
-      compiled = compile(source, file: file, emitDart: false);
+      compiled = compile(source,
+          file: file,
+          emitDart: false,
+          targetPlatform: targetPlatform,
+          flutter: flutter);
     } on CompilerException {
       try {
-        compiled = compile(source, file: file, partial: true, emitDart: false);
+        compiled = compile(source,
+            file: file,
+            partial: true,
+            emitDart: false,
+            targetPlatform: targetPlatform,
+            flutter: flutter);
       } on CompilerException {
         compiled = null;
       }
@@ -919,13 +1128,21 @@ class _OpenDocument {
     _recovered.clear();
     _compilation = null;
     try {
-      final compiled = compile(text, file: file, emitDart: false);
+      final compiled = compile(text,
+          file: file,
+          emitDart: false,
+          targetPlatform: targetPlatform,
+          flutter: flutter);
       _compilation = compiled;
       _good = compiled;
       _goodText = text;
       _diagnostics = List<CompilerException>.of(compiled.semantics.warnings);
     } on CompilerException {
-      _diagnostics = diagnose(text, file: file, emitDart: false);
+      _diagnostics = diagnose(text,
+          file: file,
+          emitDart: false,
+          targetPlatform: targetPlatform,
+          flutter: flutter);
     }
     _readyText = text;
   }
@@ -1132,11 +1349,14 @@ Map<String, dynamic> _error(Object? id, int code, String message) => {
     };
 
 class _AnalysisRequest {
-  _AnalysisRequest(this.uri, this.source, this.file, this.editingLine);
+  _AnalysisRequest(this.uri, this.source, this.file, this.editingLine,
+      {this.targetPlatform, this.flutter = false});
   final String uri;
   final String source;
   final String file;
   final int? editingLine;
+  final String? targetPlatform;
+  final bool flutter;
 }
 
 class _Diag {
@@ -1251,11 +1471,19 @@ _AnalysisResult _analyzeBuffer(_AnalysisRequest request,
   var analysisSource = request.source;
   List<CompilerException> errors;
   try {
-    compiled = compile(request.source, file: request.file, emitDart: false);
+    compiled = compile(request.source,
+        file: request.file,
+        emitDart: false,
+        targetPlatform: request.targetPlatform,
+        flutter: request.flutter);
     errors = compiled.semantics.warnings;
   } on CompilerException catch (failure) {
     errors = failure.code == 'E100'
-        ? diagnose(request.source, file: request.file, emitDart: false)
+        ? diagnose(request.source,
+            file: request.file,
+            emitDart: false,
+            targetPlatform: request.targetPlatform,
+            flutter: request.flutter)
         : [failure];
     onDiagnostics?.call(errors);
     final lines = <int>{
@@ -1270,7 +1498,11 @@ _AnalysisResult _analyzeBuffer(_AnalysisRequest request,
       for (final recovered in variants) {
         try {
           compiled = compile(recovered,
-              file: request.file, partial: true, emitDart: false);
+              file: request.file,
+              partial: true,
+              emitDart: false,
+              targetPlatform: request.targetPlatform,
+              flutter: request.flutter);
           analysisSource = recovered;
           break;
         } on CompilerException {/* Keep diagnostics from the actual buffer. */}
@@ -1280,7 +1512,11 @@ _AnalysisResult _analyzeBuffer(_AnalysisRequest request,
     if (compiled == null) {
       try {
         compiled = compile(request.source,
-            file: request.file, partial: true, emitDart: false);
+            file: request.file,
+            partial: true,
+            emitDart: false,
+            targetPlatform: request.targetPlatform,
+            flutter: request.flutter);
       } on CompilerException {
         /* Previous successful analysis remains cached. */
       }

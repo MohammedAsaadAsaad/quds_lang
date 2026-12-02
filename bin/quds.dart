@@ -1330,14 +1330,59 @@ void _buildPackage(Directory target) {
 
 Future<void> _watch(File input) async {
   var stamp = '';
+  var manifestStamp = '';
+  final ownerRoot = _packageRoot(input.absolute.parent);
+  List<String> manifestFiles() => [
+        for (final name in const ['pubspec.yaml', 'quds.yaml'])
+          if (File('${ownerRoot.path}/$name').existsSync())
+            File('${ownerRoot.path}/$name')
+                .absolute
+                .uri
+                .normalizePath()
+                .toFilePath(),
+      ];
+
   while (exitCode == 0) {
-    if (_watched.isEmpty || _stamp(_watched.toList()) != stamp) {
+    final currentManifests = manifestFiles();
+    final nextManifestStamp = _stamp(currentManifests);
+    final manifestChanged =
+        manifestStamp.isNotEmpty && nextManifestStamp != manifestStamp;
+    if (manifestChanged) {
+      stdout.writeln('Dependencies changed; refreshing project...');
+      final pubspec = File('${ownerRoot.path}/pubspec.yaml');
+      if (pubspec.existsSync()) {
+        final offline = await Process.run(
+          Platform.resolvedExecutable,
+          ['pub', 'get', '--offline'],
+          workingDirectory: ownerRoot.path,
+        );
+        if (offline.exitCode != 0) {
+          await Process.run(
+            Platform.resolvedExecutable,
+            ['pub', 'get'],
+            workingDirectory: ownerRoot.path,
+          );
+        }
+      }
+    }
+    if (_watched.isEmpty ||
+        manifestChanged ||
+        _stamp(_watched.toList()) != stamp) {
       _watched.clear();
       _compiledHash.clear();
       if (!_writeTree(input, <String>{})) return;
+      for (final manifest in manifestFiles()) {
+        _watched.add(manifest);
+      }
+      final pkgConfig =
+          File('${ownerRoot.path}/.dart_tool/package_config.json');
+      if (pkgConfig.existsSync()) {
+        _watched.add(pkgConfig.absolute.uri.normalizePath().toFilePath());
+      }
       // The baseline is the bytes this build read. Re-reading after "Built"
       // would miss a write that landed while that line was still flushing.
       stamp = _baseline();
+      manifestStamp = _stamp(manifestFiles());
       await stdout.flush();
     }
     await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -1386,6 +1431,10 @@ bool _writeTree(File input, Set<String> seen,
     }
     _watched.add(path);
     for (final dependency in result.dependencies) {
+      if (dependency.endsWith('.dart')) {
+        _watched.add(dependency);
+        continue;
+      }
       if (!dependency.endsWith('.quds')) continue;
       _watched.add(dependency);
       if (dependency == path) continue;

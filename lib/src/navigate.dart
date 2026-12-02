@@ -157,6 +157,159 @@ String renameAt(
   return result;
 }
 
+/// Renames the symbol at 1-based [line]/[column] across [file] and all
+/// participating [workspaceFiles] (including `show`/`hide` combinators and
+/// prefixed `alias.name` references). Returns a map of canonical file paths to
+/// their updated source text for files that changed.
+Map<String, String> renameProjectAt(
+  Compilation compilation,
+  String file,
+  String source,
+  int line,
+  int column,
+  String next, {
+  Iterable<String> workspaceFiles = const [],
+  Map<String, String> overrides = const {},
+  String? targetPlatform,
+  bool flutter = false,
+}) {
+  if (!RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(next)) {
+    throw ArgumentError('A new name must be an identifier');
+  }
+  final symbol = _symbolAt(compilation, line, column);
+  if (symbol == null) return const {};
+  final oldName = symbol.name;
+  if (oldName == next) return const {};
+
+  String canonical(String path) => path == '<input>' || path.startsWith('quds:')
+      ? path
+      : File(path).absolute.uri.normalizePath().toFilePath();
+
+  final currentPath = canonical(file);
+  final declNode = _nodeForSymbol(compilation, symbol);
+  final rawDeclFile = declNode?.span.file ??
+      (symbol.library.isNotEmpty ? symbol.library : file);
+  final declFile = canonical(rawDeclFile);
+  final isLocalBinding = declNode != null &&
+      declFile == currentPath &&
+      !compilation.program.statements.contains(declNode);
+
+  if (isLocalBinding) {
+    final single = renameAt(compilation, source, line, column, next);
+    return single == source ? const {} : {currentPath: single};
+  }
+
+  bool sameSymbol(Compilation doc, Symbol? candidate) {
+    if (candidate == null || candidate.name != oldName) return false;
+    final node = _nodeForSymbol(doc, candidate);
+    final candidateFile = node?.span.file ??
+        (candidate.library.isNotEmpty
+            ? candidate.library
+            : doc.program.span.file);
+    return canonical(candidateFile) == declFile;
+  }
+
+  String renameInDoc(Compilation doc, String docPath, String text) {
+    final spans = <SourceSpan>[];
+    walkAst(doc.program, (node) {
+      if (node is Identifier &&
+          sameSymbol(doc, doc.semantics.references[node])) {
+        spans.add(node.span);
+      } else if (node is MemberAccess &&
+          node.name == oldName &&
+          sameSymbol(doc, doc.semantics.references[node])) {
+        final memberSpan = _nameSpan(text, node.span, oldName);
+        if (memberSpan != null) spans.add(memberSpan);
+      } else if (node is ImportDeclaration &&
+          (node.show.contains(oldName) || node.hide.contains(oldName))) {
+        final target = resolveLibraryPath(docPath, node.uri);
+        if (target != null && canonical(target) == declFile) {
+          final sliceStart = _stringIndex(text, node.span.offset);
+          final sliceEnd =
+              _stringIndex(text, node.span.offset + node.span.length);
+          final slice = text.substring(sliceStart, sliceEnd);
+          for (final match
+              in RegExp('\\b${RegExp.escape(oldName)}\\b').allMatches(slice)) {
+            final byteOffset = node.span.offset +
+                utf8.encode(slice.substring(0, match.start)).length;
+            final byteLen = utf8.encode(oldName).length;
+            spans.add(SourceSpan(node.span.line, node.span.column, byteLen,
+                file: docPath, offset: byteOffset));
+          }
+        }
+      }
+    });
+    if (docPath == declFile) {
+      for (final entry in doc.semantics.declarations.entries) {
+        if (!sameSymbol(doc, entry.value)) continue;
+        final name = _declaredName(entry.key);
+        if (name != oldName) continue;
+        final local = _nameSpan(text, entry.key.span, name!);
+        if (local != null) spans.add(local);
+      }
+    }
+    if (spans.isEmpty) return text;
+    spans.sort((a, b) => b.offset.compareTo(a.offset));
+    final seen = <int>{};
+    var result = text;
+    for (final span in spans) {
+      if (!seen.add(span.offset)) continue;
+      final start = _stringIndex(result, span.offset);
+      final end = _stringIndex(result, span.offset + span.length);
+      if (start >= 0 && end <= result.length && start <= end) {
+        result = result.replaceRange(start, end, next);
+      }
+    }
+    return result;
+  }
+
+  final canonicalOverrides = {
+    for (final e in overrides.entries) canonical(e.key): e.value,
+  };
+  final candidates = <String>{
+    currentPath,
+    if (declFile != '<input>' && !declFile.startsWith('quds:')) declFile,
+    for (final p in workspaceFiles) canonical(p),
+    ...canonicalOverrides.keys,
+  };
+
+  final updates = <String, String>{};
+  for (final candidatePath in candidates) {
+    if (candidatePath == '<input>' && candidatePath != currentPath) continue;
+    final String text;
+    if (candidatePath == currentPath) {
+      text = source;
+    } else if (canonicalOverrides.containsKey(candidatePath)) {
+      text = canonicalOverrides[candidatePath]!;
+    } else {
+      final f = File(candidatePath);
+      if (!f.existsSync()) continue;
+      text = f.readAsStringSync();
+    }
+    Compilation? doc;
+    if (candidatePath == currentPath) {
+      doc = compilation;
+    } else {
+      try {
+        doc = compile(
+          text,
+          file: candidatePath,
+          emitDart: false,
+          targetPlatform: targetPlatform,
+          flutter: flutter,
+        );
+      } on CompilerException {
+        continue;
+      }
+    }
+    final updated = renameInDoc(doc, candidatePath, text);
+    if (updated != text) {
+      updates[candidatePath] = updated;
+    }
+  }
+  return updates;
+}
+
 /// The smallest statement that starts on [line].
 SourceSpan? breakpointOnLine(Compilation compilation, int line) {
   Statement? hit;

@@ -1063,6 +1063,7 @@ class Analyzer {
   final _fieldSymbols = <Symbol>{};
   var _readonlyMethod = false;
   var _ffi = false;
+  var _jsInterop = false;
 
   /// True while binding a `quds:` library, so its own signatures are not uses.
   var _suppressSdkUse = false;
@@ -3427,6 +3428,7 @@ class Analyzer {
       return;
     }
     if (node.uri == 'dart:ffi') _ffi = true;
+    if (node.uri == 'dart:js_interop') _jsInterop = true;
     if (node.uri.startsWith('dart:')) {
       _bindDart(node);
       return;
@@ -4810,10 +4812,35 @@ class Analyzer {
       return;
     }
     if (allowVoid && type == 'void') return;
-    if (_ffi && _ffiNative.contains(type)) return;
-    if (_ffi && type.startsWith('Pointer<') && type.endsWith('>')) {
-      validateType(type.substring(8, type.length - 1), node, allowVoid: false);
-      return;
+    if (_ffi) {
+      final dot = type.indexOf('.');
+      final unqualified =
+          dot > 0 && _global.symbols[type.substring(0, dot)]?.type == 'prefix'
+              ? type.substring(dot + 1)
+              : type;
+      if (_ffiNative.contains(unqualified)) return;
+      if (unqualified.startsWith('Pointer<') && unqualified.endsWith('>')) {
+        validateType(unqualified.substring(8, unqualified.length - 1), node,
+            allowVoid: false);
+        return;
+      }
+    }
+    if (_jsInterop) {
+      final dot = type.indexOf('.');
+      final unqualified =
+          dot > 0 && _global.symbols[type.substring(0, dot)]?.type == 'prefix'
+              ? type.substring(dot + 1)
+              : type;
+      final head = _genericHead(unqualified);
+      if (_jsInteropTypes.contains(head)) {
+        if (unqualified.contains('<') && unqualified.endsWith('>')) {
+          for (final arg in _splitTypes(
+              unqualified.substring(head.length + 1, unqualified.length - 1))) {
+            validateType(arg, node, allowVoid: false);
+          }
+        }
+        return;
+      }
     }
     if (isNullableType(type)) {
       validateType(type.substring(0, type.length - 1), node, allowVoid: false);
@@ -4908,7 +4935,10 @@ class Analyzer {
     }
     // A class brought in from dart:math or another re-exported Dart library.
     // Its symbol is external, so it has no Quds class declaration.
-    if (named != null && model.dartShapes.containsKey(type)) {
+    if (named != null &&
+        (named.nativeTop?.isType == true ||
+            model.dartShapes.containsKey(type) ||
+            model.dartShapes.containsKey(named.type))) {
       _touch(named);
       return;
     }
@@ -5106,7 +5136,16 @@ class Analyzer {
   Symbol? _typeSymbol(String name) {
     final scoped = _scope.lookup(name);
     if (scoped?.classDeclaration != null) return scoped;
-    return _global.symbols[name] ?? scoped ?? model.internalTypes[name];
+    final direct = _global.symbols[name] ?? scoped ?? model.internalTypes[name];
+    if (direct != null) return direct;
+    final dot = name.indexOf('.');
+    if (dot > 0) {
+      final prefix = _global.symbols[name.substring(0, dot)] ??
+          _scope.lookup(name.substring(0, dot));
+      final member = prefix?.namespace?[name.substring(dot + 1)];
+      if (member != null) return member;
+    }
+    return null;
   }
 
   String _libraryType(String type, String home,
@@ -9020,6 +9059,47 @@ class Analyzer {
           ? nullableType(dartGetter)
           : dartGetter;
       return _readonlyView(raw, foundType);
+    }
+    if (_jsInterop) {
+      final jsTarget = _dartHead(nonNullableType(base));
+      final jsSimple = jsTarget.contains('.')
+          ? jsTarget.substring(jsTarget.lastIndexOf('.') + 1)
+          : jsTarget;
+      String? jsType;
+      if (node.name == 'toJS') {
+        if (jsSimple == 'String') {
+          jsType = _typeSymbol('JSString')?.type ?? 'JSString';
+        } else if (jsSimple == 'int' ||
+            jsSimple == 'double' ||
+            jsSimple == 'num') {
+          jsType = _typeSymbol('JSNumber')?.type ?? 'JSNumber';
+        } else if (jsSimple == 'bool') {
+          jsType = _typeSymbol('JSBoolean')?.type ?? 'JSBoolean';
+        }
+      } else if (node.name == 'toDart') {
+        if (jsSimple == 'JSString') {
+          jsType = 'String';
+        } else if (jsSimple == 'JSBoolean') {
+          jsType = 'bool';
+        } else if (jsSimple == 'JSBoxedDartObject') {
+          jsType = 'Object';
+        }
+      } else if (node.name == 'toDartInt' && jsSimple == 'JSNumber') {
+        jsType = 'int';
+      } else if (node.name == 'toDartDouble' && jsSimple == 'JSNumber') {
+        jsType = 'double';
+      } else if (node.name == 'toJSBox' && jsSimple != 'void') {
+        jsType = _typeSymbol('JSBoxedDartObject')?.type ?? 'JSBoxedDartObject';
+      } else if (node.name == 'isDefinedAndNotNull' ||
+          node.name == 'isUndefinedOrNull') {
+        jsType = 'bool';
+      }
+      if (jsType != null) {
+        model.references[node] = Symbol(node.name, node.name, jsType);
+        return node.nullAware || isNullableType(type)
+            ? nullableType(jsType)
+            : jsType;
+      }
     }
     if (node.name == 'hashCode' && type != 'void') {
       model.references[node] = Symbol('hashCode', 'hashCode', 'int');
@@ -14318,12 +14398,42 @@ class Analyzer {
     'Pointer',
   };
 
+  static const _jsInteropTypes = {
+    'JSAny',
+    'JSObject',
+    'JSFunction',
+    'JSExportedDartFunction',
+    'JSArray',
+    'JSPromise',
+    'JSBoxedDartObject',
+    'JSArrayBuffer',
+    'JSDataView',
+    'JSTypedArray',
+    'JSInt8Array',
+    'JSUint8Array',
+    'JSUint8ClampedArray',
+    'JSInt16Array',
+    'JSUint16Array',
+    'JSInt32Array',
+    'JSUint32Array',
+    'JSFloat32Array',
+    'JSFloat64Array',
+    'JSNumber',
+    'JSBoolean',
+    'JSString',
+    'JSSymbol',
+    'JSBigInt',
+    'ExternalDartReference',
+  };
+
   final _nativeInstantiations = <String, DartShape>{};
   DartShape? _nativeShape(String type) {
     final instance = nonNullableType(stripReadonlyType(_resolveType(type)));
     final head = _dartHead(instance);
-    if (_typeSymbol(head)?.classDeclaration != null) return null;
-    final shape = model.dartShapes[head];
+    final symbol = _typeSymbol(head);
+    if (symbol?.classDeclaration != null) return null;
+    final shape = model.dartShapes[head] ??
+        (symbol != null ? model.dartShapes[_dartHead(symbol.type)] : null);
     if (shape == null || shape.typeParameters.isEmpty) return shape;
     return _nativeInstantiations.putIfAbsent(
         instance, () => instantiateDartShape(shape, instance));

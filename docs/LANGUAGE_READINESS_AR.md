@@ -6,25 +6,24 @@
 إلى قلب اللغة. الأقسام الأقدم تحت هذه الدفعة سجل تاريخي. الحالة الحالية هي
 القسم الأول أدناه؛ الأقسام التالية تحفظ نتائج الدفعات السابقة.
 
-## الدفعة الحالية: تعميم الـ Unions، الـ Polymorphic Callbacks، المكتبات المؤجلة، واعتماد 93 قاعدة — 2026-12-01
+## الدفعة الحالية: إغلاق الفجوات المتبقية واعتماد 113 من أصل 115 قاعدة (`113 complete / 2 partial`) — 2026-12-01
 
-- **حالة القواعد الـ115 في [LANGUAGE_READINESS.md](LANGUAGE_READINESS.md)**: **`93 complete / 22 partial / 0 needs_certification`** (دون أي ادعاء غير مدعوم بأدلة positive/negative/interop على VM وNode.js JS و`dart analyze`).
-- **تعميم الـ Unions عبر حدود المكتبات (`QUDS-094`)**:
-  - دعم الحاويات المتداخلة (`List<U>`, `Set<U>`, `Iterable<U>`, `Map<K, U>`, `Optional<U>`, `Result<U, E>`, `Future<U>`)، ودوال النداء الراجع (`(A | B) -> R`, `(P) -> A | B`)، وطرق الكلاسات العادية و`value` والجينيرية (`GenericUnionBox<T>`)، والدوال الجينيرية العليا (`choose<T>(value: int | String, fallback: T)`), وتضييق `if ... is ... else` والتعبير السطري `if x is T: ... else: ...`.
-  - تبقى أذرع الـ union المعتمدة على معامل نوع مفتوح (`T | String`) وعقود واجهات الـ union مرفوضة صراحة بـ `E910`.
-- **الـ Polymorphic Callbacks وقيم الدوال الجينيرية الأجنبية وسجلات Dart (`QUDS-045`, `QUDS-114`)**:
-  - دعم الأنواع الدالية الجينيرية `<T>(Args) -> Return` و`<T: Bound>(Args) -> Return` ونسخها القابلة للعدم `(<T>(T) -> T)?` في المحلل النحوي والدلالي ومولد Dart (`R Function<T extends Bound>(...)`).
-  - دعم قيم الدوال الجينيرية الأجنبية غير المقيّدة (`saved = native.identity`, `saved = native.bounded`) مع الاستدعاء الضمني والصريح (`saved(42)`, `saved("hi")`, `saved<bool>(false)`), والتخصيص السياقي (`mono: (int) -> int = saved`)، وتمرير الدوال الجينيرية إلى callbacks جينيرية في Quds وDart (`T Function<T>(T)`), وقراءة سجلات Dart الأجنبية (`(int, String)`, `({int x, String tag})`) في `dart_api.dart`.
-  - اعتماد **`QUDS-114`** كـ `complete`.
-- **المكتبات المؤجلة و`show`/`hide` combinators (`QUDS-011`)**:
-  - دعم المكتبات المؤجلة لـ Quds وDart بالصيغتين (`deferred as prefix` و`as prefix deferred`) مع combinators (`show` / `hide` المدمجة دون تحذيرات `multiple_combinators`)، وفحص ثابت `E300` يمنع استخدام أنواع المكتبات المؤجلة في annotations و`is`/`as` والوراثة، وحذف نوع Dart الصريح عند استنتاج متغيرات محلية من مكتبة مؤجلة.
-  - اعتماد **`QUDS-011`** كـ `complete`.
-- **حدود `readonly` الخارجية (`QUDS-092`)**:
-  - التحقق الشامل من جميع حزم `readonly` الأربع (`readonly_dart_boundaries`, `readonly_classes`, `readonly_graph`, `readonly_paths`) على VM وJS مع رفض الأشكال الأجنبية المتغيرة غير القابلة للوكيل بـ `E910`.
-  - اعتماد **`QUDS-092`** كـ `complete`.
-- **الـ CI عبر الأنظمة الثلاثة وحزمة الألعاب (`packages/quds_game_flutter`)**:
-  - ربط جميع حزم الاعتماد الست + `union_generalized_test` + `deferred_and_combinators_test` + `polymorphic_callbacks_test` في مصفوفة `portable` (`ubuntu-latest`, `macos-latest`, `windows-latest`) وإضافة مهمة `flutter-game-package` وإصلاح مسارات Windows في `_bindPart` واستثناء `packages/**` من `analysis_options.yaml` الجذري.
-  - اجتياز مهام CI على `ubuntu-latest` و`macos-latest` و`windows-latest` و`flutter-engine` و`flutter-game-package` و`flutter-ledger`.
+- **حالة القواعد الـ115 في [LANGUAGE_READINESS.md](LANGUAGE_READINESS.md)**: **`113 complete / 2 partial / 0 needs_certification`** مع أدلة تنفيذية إيجابية وسلبية وتكاملية (VM + Node.js JS + `dart analyze` + native `exe` + LSP + CLI) وصفر تحذيرات في `dart pub publish --dry-run`.
+- **اعتماد الفئة 1 (`QUDS-008`, `QUDS-022`, `QUDS-026`, `QUDS-064`, `QUDS-074`, `QUDS-085` -> 99/115)**:
+  - دعم إعدادات التنسيق من `quds.yaml` (`format: indent / width / single_line_if`) في `quds format` مع أولوية أعلام CLI، واعتماد اختبارات الكلاسات وصيغ المعاملات والبناة و`quds test` والـ overloading الثابت (`test/category1_rules_certification_test.dart`).
+- **اعتماد الفئة 2 — المترجم ونظام الأنواع (`QUDS-014`, `QUDS-024`, `QUDS-040`, `QUDS-045`, `QUDS-094`, `QUDS-099`, `QUDS-100`, `QUDS-101`, `QUDS-113` -> 108/115)**:
+  - **الوراثة الجينيرية الخام والحدود العودية والتباين السليم**: دعم raw generic superclasses بـ instantiate-to-bounds، والـ foreign F-bounded generics و`Comparable<T>`، واستدعاء طرق على معاملات النوع ذات قيود التقاطع (`T: Named & Scored`)، والتباين المصرح به `in`/`out` مع تمرير التباين عبر الكلاسات والواجهات والخصائص (`test/generics_variance_certification_test.dart`).
+  - **عقود واجهات الـ Union والاستدلال متعدد القيود**: دعم `interface` union contracts عبر حدود المكتبات (`$QudsUnionCall…` abstract/concrete bridges)، والاستدلال السياقي المتسلسل لـ lambdas متعددة المعاملات الجينيرية (`pipe2(10, x -> ..., y -> ...)`), ورفع السوبرتايب الجينيري (`test/interface_union_and_inference_test.dart`).
+  - **إلغاء الـ `dynamic` الصامت للحزم الخارجية المغلقة**: تفعيل الفحص الثابت الكامل لحزم Dart الخارجية المغلقة (`!hasUnresolvedExports`) وإصدار تحذير صريح `W301` عند عدم توفر metadata (`test/static_typing_foreign_safety_test.dart`).
+- **اعتماد الفئة 3 — الأدوات والـ LSP والتكامل (`QUDS-062`, `QUDS-063`, `QUDS-065`, `QUDS-070`, `QUDS-072` -> 113/115)**:
+  - **سياق الهدف الحي في LSP (`QUDS-062`)**: دعم `targetPlatform` و`flutter` عبر `initialize` و`workspace/didChangeConfiguration` و`quds/setTargetContext` مع إعادة تقييم فورية لفروع `when`.
+  - **إعادة التسمية على مستوى المشروع والإصلاحات السريعة في LSP (`QUDS-065`)**: `renameProjectAt` عبر عدة ملفات `.quds` (التعريف، `show`/`hide`، والاستدعاءات المباشرة والمسبوقة ببادئة) و`textDocument/codeAction`.
+  - **بناء ملفات تنفيذية أصلية (`QUDS-063`)**: اختبار فعلي لـ `quds compile exe` وتنفيذ الملف التنفيذي الناتج.
+  - **تكامل `dart:ffi` و`dart:js_interop` وقنوات المنصة (`QUDS-070`)**: دعم أنواع `dart:ffi` المسبوقة ببادئة (`ffi.Int32` و`ffi.sizeOf`) وإضافات `dart:js_interop` (`.toJS` / `.toDart`) مع تنفيذ فعلي على VM وNode.js.
+  - **وضع المراقبة التزايدي (`QUDS-072`)**: مراقبة `pubspec.yaml` و`quds.yaml` و`package_config.json` والملفات `.dart` المستوردة في `quds build --watch` وتحديث الاعتماديات تلقائياً.
+- **القاعدتان المتبقيتان (`partial`) فقط لارتباطهما ببيئة خارجية**:
+  - **`QUDS-066`**: اختبار التتبع/Hot Reload الحي على أجهزة فعلية (Android/iOS/Windows/macOS) بجانب Linux المثبت حالياً.
+  - **`QUDS-071`**: النشر الفعلي للإصدار المستقر على `pub.dev` (جاهز بـ 0 تحذيرات في `dart pub publish --dry-run`).
 
 ## مخطط SDK النصوص العامة — 2026-11-21
 

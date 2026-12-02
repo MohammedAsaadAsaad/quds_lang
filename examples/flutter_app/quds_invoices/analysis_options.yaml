@@ -1,0 +1,8 @@
+analyzer:
+  errors:
+    deprecated_member_use: ignore
+    unused_element_parameter: ignore
+    unused_import: ignore
+  exclude:
+    - build/**
+    - android/**

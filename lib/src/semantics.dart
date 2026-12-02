@@ -3467,24 +3467,35 @@ class Analyzer {
   }
 
   void _bindExternalDartPackage(ImportDeclaration node, String dartUri) {
-    _externalDart = true;
     final library =
         packageDartFile(_file, dartUri, packageConfigFrom: _packageConfigFrom);
+    var resolvedClosed = false;
     if (library != null) {
       try {
         final surface = readDartFile(library, from: _file);
-        if (surface != null) _bindSurface(node, surface);
+        if (surface != null) {
+          _bindSurface(node, surface);
+          resolvedClosed = !surface.hasUnresolvedExports;
+        }
       } catch (_) {
-        // The file stays an external library. Unknown names remain dynamic.
+        resolvedClosed = false;
       }
     }
-    if (node.prefix != null) {
-      final space = _space(node.prefix!, node);
-      final current = _global.symbols[node.prefix!]!;
-      if (!current.external) {
-        _global.symbols[node.prefix!] = Symbol(
-            current.name, current.dartName, current.type,
-            namespace: space, external: true);
+    if (!resolvedClosed) {
+      _externalDart = true;
+      warn(
+        'W301',
+        'Foreign Dart package $dartUri has unresolved metadata; unknown symbols fall back to dynamic',
+        node,
+      );
+      if (node.prefix != null) {
+        final space = _space(node.prefix!, node);
+        final current = _global.symbols[node.prefix!]!;
+        if (!current.external) {
+          _global.symbols[node.prefix!] = Symbol(
+              current.name, current.dartName, current.type,
+              namespace: space, external: true);
+        }
       }
     }
   }

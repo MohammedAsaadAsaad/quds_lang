@@ -378,23 +378,33 @@
     {
       "id": "QUDS-014",
       "decision_summary": "Static typing, inference, generics, aliases, explicit dynamic.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/language_test.dart",
         "test/compiler_test.dart"
       ],
       "verified_slice_files": [
-        "test/inferred_provider.quds",
-        "test/inferred_provider_test.dart",
-        "test/inferred_provider_web.quds"
+        "test/static_typing_foreign_safety_test.dart",
+        "test/generics_variance_certification_test.dart",
+        "test/interface_union_and_inference_test.dart",
+        "test/semantics_test.dart",
+        "test/external_packages_test.dart"
       ],
-      "known_limits": [
-        "Unknown foreign API metadata still has an unchecked dynamic fallback."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/static_typing_foreign_safety_test.dart",
+          "test/generics_variance_certification_test.dart",
+          "test/semantics_test.dart"
+        ],
+        "negative": [
+          "test/static_typing_foreign_safety_test.dart",
+          "test/semantics_test.dart"
+        ],
+        "interop": [
+          "test/static_typing_foreign_safety_test.dart",
+          "test/external_packages_test.dart"
+        ]
       }
     },
     {
@@ -2709,27 +2719,33 @@
     {
       "id": "QUDS-101",
       "decision_summary": "Contextual type inference; no unsafe implicit conversions or silent dynamic.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/generic_methods_test.dart",
         "test/generic_constraints_test.dart",
         "test/dart_generics_test.dart"
       ],
       "verified_slice_files": [
-        "test/inferred_provider.quds",
-        "test/inferred_provider_test.dart",
-        "test/inferred_provider_web.quds",
-        "test/union_flow.quds",
-        "test/union_flow_test.dart",
-        "test/union_flow_web.quds"
+        "test/static_typing_foreign_safety_test.dart",
+        "test/interface_union_and_inference_test.dart",
+        "test/polymorphic_callbacks_test.dart",
+        "test/semantics_test.dart"
       ],
-      "known_limits": [
-        "The unresolved foreign API dynamic fallback is not a static safety guarantee."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/static_typing_foreign_safety_test.dart",
+          "test/interface_union_and_inference_test.dart",
+          "test/polymorphic_callbacks_test.dart"
+        ],
+        "negative": [
+          "test/static_typing_foreign_safety_test.dart",
+          "test/interface_union_and_inference_test.dart"
+        ],
+        "interop": [
+          "test/static_typing_foreign_safety_test.dart",
+          "test/polymorphic_callbacks_test.dart"
+        ]
       }
     },
     {

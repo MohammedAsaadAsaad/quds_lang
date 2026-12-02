@@ -229,12 +229,15 @@ DartShape instantiateDartShape(DartShape shape, String instance) {
 /// The public surface of one `dart:` library.
 class DartSurface {
   const DartSurface(this.names, this.types,
-      {this.declarationLibraries = const {}, this.libraryUris = const {}});
+      {this.declarationLibraries = const {},
+      this.libraryUris = const {},
+      this.hasUnresolvedExports = false});
 
   final Map<String, DartTop> names;
   final Map<String, DartShape> types;
   final Map<String, String> declarationLibraries;
   final Map<String, String> libraryUris;
+  final bool hasUnresolvedExports;
 }
 
 /// Preserve source metadata while giving external signature types a library identity.
@@ -313,6 +316,7 @@ DartSurface mapDartSurfaceTypes(
     },
     declarationLibraries: surface.declarationLibraries,
     libraryUris: surface.libraryUris,
+    hasUnresolvedExports: surface.hasUnresolvedExports,
   );
 }
 
@@ -453,11 +457,15 @@ _Loaded _load(File entry, {String? from}) {
   final seen = <String>{};
   final visibleNames = <String, Map<String, DartTop>>{};
   final visibleClasses = <String, Map<String, _Class>>{};
+  var hasUnresolvedExports = false;
 
   void load(File file, {String? owner}) {
     final path = file.absolute.uri.normalizePath().toFilePath();
     declarationLibraries[path] = owner ?? path;
-    if (!file.existsSync()) return;
+    if (!file.existsSync()) {
+      hasUnresolvedExports = true;
+      return;
+    }
     if (!seen.add(path)) {
       names.addAll(visibleNames[path] ?? const {});
       classes.addAll(visibleClasses[path] ?? const {});
@@ -476,6 +484,7 @@ _Loaded _load(File entry, {String? from}) {
         aliases,
       )..parse();
     } catch (_) {
+      hasUnresolvedExports = true;
       return;
     }
     final exportedNames = <String, DartTop>{
@@ -532,7 +541,9 @@ _Loaded _load(File entry, {String? from}) {
       bool keeps(String name) =>
           (directive.$2.isEmpty || directive.$2.contains(name)) &&
           !directive.$3.contains(name);
-      if (resolved != null) {
+      if (resolved == null || !resolved.existsSync()) {
+        hasUnresolvedExports = true;
+      } else {
         final target = resolved.absolute.uri.normalizePath().toFilePath();
         exportedNames.addAll({
           for (final entry
@@ -754,7 +765,9 @@ _Loaded _load(File entry, {String? from}) {
   }
 
   final surface = DartSurface(names, types,
-      declarationLibraries: declarationLibraries, libraryUris: libraryUris);
+      declarationLibraries: declarationLibraries,
+      libraryUris: libraryUris,
+      hasUnresolvedExports: hasUnresolvedExports);
   return _Loaded(mapDartSurfaceTypes(surface, expand), files);
 }
 

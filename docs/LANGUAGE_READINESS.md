@@ -133,16 +133,16 @@ Readonly erasure constraints and unsupported signatures must remain rejected unt
 
 - [lib/src/semantics.dart:2317](../lib/src/semantics.dart#L2317): `'E910', 'A generic superclass needs explicit type arguments in this subset', type); }`
 - [lib/src/semantics.dart:2359](../lib/src/semantics.dart#L2359): `'E910', 'Synthesizing a constructor over explicit parent constructors needs further conformance', type); }`
-- [lib/src/semantics.dart:6582](../lib/src/semantics.dart#L6582): `'E910', 'Explicit function values require a supported function or method', node); }`
-- [lib/src/semantics.dart:8948](../lib/src/semantics.dart#L8948): `error('E910', 'This method value needs unambiguous owner metadata', node); } final ownerDeclaration = owner.$2; if (method.isStatic && ownerDeclaration != declaration) {`
-- [lib/src/semantics.dart:10615](../lib/src/semantics.dart#L10615): `'E910', 'This readonly shape has no runtime guard for an erased or Dart boundary', node); }`
-- [lib/src/semantics.dart:11234](../lib/src/semantics.dart#L11234): `'E910', 'These Quds function values need a method/default/variadic adapter', node); }`
-- [lib/src/semantics.dart:11443](../lib/src/semantics.dart#L11443): `error('E910', 'This native function value needs additional conformance', node); } final expectedResolved =`
-- [lib/src/semantics.dart:12268](../lib/src/semantics.dart#L12268): `'E910', 'No supported generic native signature for ${callee.name}', callee); }`
-- [lib/src/semantics.dart:12860](../lib/src/semantics.dart#L12860): `'E910', 'A later optional positional argument requires earlier values explicitly', node); } else {`
-- [lib/src/semantics.dart:12892](../lib/src/semantics.dart#L12892): `error('E910', 'This Dart callback signature needs additional conformance', node); } final named = top?.namedParameters ?? member!.namedParameters;`
-- [lib/src/semantics.dart:12996](../lib/src/semantics.dart#L12996): `'E910', 'A later optional Dart positional argument requires earlier values explicitly', node); }`
-- [lib/src/semantics.dart:13917](../lib/src/semantics.dart#L13917): `'E910', 'This imported union signature needs additional boundary conformance', node); }`
+- [lib/src/semantics.dart:6588](../lib/src/semantics.dart#L6588): `'E910', 'Explicit function values require a supported function or method', node); }`
+- [lib/src/semantics.dart:8954](../lib/src/semantics.dart#L8954): `error('E910', 'This method value needs unambiguous owner metadata', node); } final ownerDeclaration = owner.$2; if (method.isStatic && ownerDeclaration != declaration) {`
+- [lib/src/semantics.dart:10621](../lib/src/semantics.dart#L10621): `'E910', 'This readonly shape has no runtime guard for an erased or Dart boundary', node); }`
+- [lib/src/semantics.dart:11240](../lib/src/semantics.dart#L11240): `'E910', 'These Quds function values need a method/default/variadic adapter', node); }`
+- [lib/src/semantics.dart:11449](../lib/src/semantics.dart#L11449): `error('E910', 'This native function value needs additional conformance', node); } final expectedResolved =`
+- [lib/src/semantics.dart:12274](../lib/src/semantics.dart#L12274): `'E910', 'No supported generic native signature for ${callee.name}', callee); }`
+- [lib/src/semantics.dart:12866](../lib/src/semantics.dart#L12866): `'E910', 'A later optional positional argument requires earlier values explicitly', node); } else {`
+- [lib/src/semantics.dart:12898](../lib/src/semantics.dart#L12898): `error('E910', 'This Dart callback signature needs additional conformance', node); } final named = top?.namedParameters ?? member!.namedParameters;`
+- [lib/src/semantics.dart:13002](../lib/src/semantics.dart#L13002): `'E910', 'A later optional Dart positional argument requires earlier values explicitly', node); }`
+- [lib/src/semantics.dart:13923](../lib/src/semantics.dart#L13923): `'E910', 'This imported union signature needs additional boundary conformance', node); }`
 - [lib/src/emitter.dart:2276](../lib/src/emitter.dart#L2276): `'E910', 'No sound runtime readonly boundary for $type', _span ?? const SourceSpan(1, 1, 1)); }`
 - [lib/src/emitter.dart:2306](../lib/src/emitter.dart#L2306): `'E910', 'No sound runtime readonly boundary for $type', _span ?? const SourceSpan(1, 1, 1)); }`
 

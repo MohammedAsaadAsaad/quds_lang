@@ -1436,8 +1436,21 @@ class QudsFnBytecodeVm {
           }
 
         case QudsFnOp.setIndex:
-          runtime.vmAssignIndexSync(
-              regs[dst], regs[a], regs[b], spans[spanIdx]);
+          final obj = regs[dst];
+          final idx = regs[a];
+          final val = regs[b];
+          if ((obj is List && idx is int) || obj is Map) {
+            runtime.vmAssignIndexSync(obj, idx, val, spans[spanIdx]);
+          } else {
+            return _resumeAfterVoid(
+              runtime.vmExecIndexAssign(obj, idx, '=', val, spans[spanIdx]),
+              compiled,
+              regs,
+              outerSlots,
+              runtime,
+              pc,
+            );
+          }
 
         case QudsFnOp.getLength:
           final obj = regs[a];

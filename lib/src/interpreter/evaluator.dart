@@ -2882,6 +2882,7 @@ class QudsEvaluator {
   bool get hasTier1BlockingExtensionOperators {
     if (_extensionOperators.isEmpty) return false;
     if (hasPrimitiveExtensionOperators) return true;
+    if (_extensionOperators.containsKey('String')) return true;
     final listOps = _extensionOperators['List'];
     if (listOps != null &&
         (listOps.containsKey('[]') || listOps.containsKey('[]='))) {

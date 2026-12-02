@@ -622,6 +622,15 @@ class Item:
   id: int required
 ```
 
+## `decorator`
+
+Declares a runtime function wrapper applied with `@Name` or `@Name(...)` to functions or methods.
+
+```quds
+decorator doubleResult(fn: (int) -> int) -> (int) -> int:
+  return (x: int) -> fn(x) * 2
+```
+
 ## `out`
 
 Declares output variance for a generic parameter. Uses must be sound in output positions.

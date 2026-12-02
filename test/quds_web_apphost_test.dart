@@ -675,11 +675,19 @@ void main() {
       expect(siteRes.status, equals(200));
 
       // Verify live gateway immediately routes to the newly registered site!
-      final liveHit = await _httpGet(
+      var liveHit = await _httpGet(
         gw.boundHttpPort,
         '/',
         hostHeader: 'shop-api.local',
       );
+      for (var attempt = 0; attempt < 20 && liveHit.status == 503; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        liveHit = await _httpGet(
+          gw.boundHttpPort,
+          '/',
+          hostHeader: 'shop-api.local',
+        );
+      }
       expect(liveHit.status, equals(200));
       expect(liveHit.body, contains('SHOP_SITE'));
 

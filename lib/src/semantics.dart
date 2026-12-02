@@ -5576,6 +5576,12 @@ class Analyzer {
       final promoted = _promotions(node.condition, whenTrue: true);
       return promoted.isEmpty ? null : promoted;
     }
+    if (node is IfStatement &&
+        node.elseBody.isEmpty &&
+        _alwaysExits(node.thenBody)) {
+      final promoted = _promotions(node.condition, whenTrue: false);
+      return promoted.isEmpty ? null : promoted;
+    }
     if (node is! IfCaseStatement ||
         node.guard != null ||
         node.elseBody.isNotEmpty ||

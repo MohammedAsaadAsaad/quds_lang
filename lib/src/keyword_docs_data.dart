@@ -125,6 +125,8 @@ const keywordDocumentation = <String, String>{
       "### operator\n\nDeclares an operator overload with a parameter list and body. Dart-fixed return types still apply.\n\n```quds\nclass Number:\n  value: int required\n  operator +(other: Number) -> Number = Number(value + other.value)\n```",
   "annotation":
       "### annotation\n\nDeclares constant metadata used with @Name or @Name(...). Metadata arguments must be constant expressions.\n\n```quds\nannotation Tag(name: String):\n@Tag(name: \"example\")\nclass Item:\n  id: int required\n```",
+  "decorator":
+      "### decorator\n\nDeclares a runtime function wrapper applied with `@Name` or `@Name(...)` to functions or methods.\n\n```quds\ndecorator doubleResult(fn: (int) -> int) -> (int) -> int:\n  return (x: int) -> fn(x) * 2\n```",
   "out":
       "### out\n\nDeclares output variance for a generic parameter. Uses must be sound in output positions.\n\n```quds\ninterface Source<out T>:\n  read() -> T:\n    throw StateError(\"Abstract member\")\n```",
   "use":

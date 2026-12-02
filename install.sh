@@ -210,41 +210,41 @@ setup_qweb() {
   local admin_user="${QUDS_PANEL_ADMIN:-admin}"
 
   mkdir -p "$panel_dir" "$sites_root"
-  cat >"$web_root/qweb.conf.json" <<JSON
-{
-  "version": 1,
-  "configuredBy": "install.sh",
-  "panel": {
-    "host": "$panel_host",
-    "port": $panel_port,
-    "dataDir": "$panel_dir",
-    "sitesRoot": "$sites_root",
-    "adminUser": "$admin_user"
-  }
-}
-JSON
-  cat >"$web_root/start-panel.sh" <<SH
-#!/usr/bin/env sh
-set -eu
-exec qweb panel --host "$panel_host" --port $panel_port --data-dir "$panel_dir" --sites-root "$sites_root" --admin-user "$admin_user" "\$@"
-SH
-  chmod +x "$web_root/start-panel.sh"
+  printf '%s\n' \
+    '{' \
+    '  "version": 1,' \
+    '  "configuredBy": "install.sh",' \
+    '  "panel": {' \
+    "    \"host\": \"$panel_host\"," \
+    "    \"port\": $panel_port," \
+    "    \"dataDir\": \"$panel_dir\"," \
+    "    \"sitesRoot\": \"$sites_root\"," \
+    "    \"adminUser\": \"$admin_user\"" \
+    '  }' \
+    '}' >"$web_root/qweb.conf.json"
+  printf '%s\n' \
+    '#!/usr/bin/env sh' \
+    'set -eu' \
+    "exec qweb panel --host \"$panel_host\" --port $panel_port --data-dir \"$panel_dir\" --sites-root \"$sites_root\" --admin-user \"$admin_user\" \"\$@\"" \
+    >"$web_root/start-panel.sh"
+  if command -v chmod >/dev/null 2>&1; then
+    chmod +x "$web_root/start-panel.sh"
+  fi
 
   mkdir -p "$HOME/.config/systemd/user"
-  cat >"$HOME/.config/systemd/user/qweb-panel.service" <<UNIT
-[Unit]
-Description=Quds Web Control Panel (qweb panel)
-After=network.target
-
-[Service]
-Type=simple
-ExecStart=$web_root/start-panel.sh
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=default.target
-UNIT
+  printf '%s\n' \
+    '[Unit]' \
+    'Description=Quds Web Control Panel (qweb panel)' \
+    'After=network.target' \
+    '' \
+    '[Service]' \
+    'Type=simple' \
+    "ExecStart=$web_root/start-panel.sh" \
+    'Restart=on-failure' \
+    'RestartSec=3' \
+    '' \
+    '[Install]' \
+    'WantedBy=default.target' >"$HOME/.config/systemd/user/qweb-panel.service"
 
   if command -v qweb >/dev/null 2>&1; then
     qweb --version

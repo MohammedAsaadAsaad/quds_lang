@@ -422,11 +422,15 @@ class DartEmitter {
                   for (final name in node.hide)
                     if (names.contains(name)) name,
                 ];
+          final effectiveSdkShow = [
+            for (final name in show)
+              if (!hide.contains(name)) name,
+          ];
           final combinator = show.isNotEmpty
-              ? ' show ${show.join(', ')}'
-              : hide.isNotEmpty
-                  ? ' hide ${hide.join(', ')}'
-                  : '';
+              ? (effectiveSdkShow.isEmpty
+                  ? ''
+                  : ' show ${effectiveSdkShow.join(', ')}')
+              : (hide.isNotEmpty ? ' hide ${hide.join(', ')}' : '');
           if (node.export) {
             _imports.add("export '$uri'$combinator;");
             continue;
@@ -449,13 +453,19 @@ class DartEmitter {
                 : target);
         final sectionNames = model.sectionImports[node];
         final home = model.importHomes[node];
+        final effectiveShow = [
+          for (final name in node.show)
+            if (!node.hide.contains(name)) name,
+        ];
         final combinator = sectionNames != null && home != null
             ? _sectionCombinator(node, sectionNames, home)
             : node.show.isNotEmpty
-                ? ' show ${_providerCombinator(node.show, node).join(', ')}'
-                : node.hide.isNotEmpty
+                ? (effectiveShow.isEmpty
+                    ? ''
+                    : ' show ${_providerCombinator(effectiveShow, node).join(', ')}')
+                : (node.hide.isNotEmpty
                     ? ' hide ${_providerCombinator(node.hide, node).join(', ')}'
-                    : '';
+                    : '');
         if (sectionNames != null && combinator.isEmpty) continue;
         final isLoadedQuds = model.importSynthetics.containsKey(node);
         final provided = model.importSynthetics[node] ?? const <String>{};
@@ -1301,6 +1311,18 @@ class DartEmitter {
   }
 
   bool _isUnionType(String type) => directUnionType(_resolveType(type));
+
+  bool _referencesDeferredPrefix(String dartType) {
+    for (final d in model.imports) {
+      if (d.deferred && d.prefix != null) {
+        final p = _dartImportPrefix(d.prefix!);
+        if (RegExp('\\b${RegExp.escape(p)}\\.').hasMatch(dartType)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
   bool _containsUnion(String type) => _resolveType(type).contains(' | ');
 
@@ -4527,7 +4549,12 @@ class DartEmitter {
           final declared = symbol.type == 'dynamic'
               ? (_externalConstructor(node.value) ?? _dartType(symbol.type))
               : _typeOf(symbol);
-          line('$modifier$declared ${symbol.dartName} = $initializer;');
+          if (_referencesDeferredPrefix(declared)) {
+            final kw = modifier.isEmpty ? 'var ' : modifier;
+            line('$kw${symbol.dartName} = $initializer;');
+          } else {
+            line('$modifier$declared ${symbol.dartName} = $initializer;');
+          }
         }
       case ReturnStatement():
         if (_inDo) {

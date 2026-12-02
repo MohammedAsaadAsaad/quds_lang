@@ -1347,15 +1347,29 @@ class Parser {
       buffer.write(take().lexeme);
     }
     String? prefix;
+    var deferred = false;
+    if (word('deferred')) {
+      take();
+      deferred = true;
+    }
     if (word('as')) {
       take();
       prefix = name().lexeme;
     }
-    final filters = _combinators();
-    final deferred = word('deferred');
-    if (deferred) {
+    final show = <String>[];
+    final hide = <String>[];
+    final before = _combinators();
+    show.addAll(before.$1);
+    hide.addAll(before.$2);
+    if (!deferred && word('deferred')) {
       take();
-      if (prefix == null) fail('A deferred import needs a prefix');
+      deferred = true;
+      final after = _combinators();
+      show.addAll(after.$1);
+      hide.addAll(after.$2);
+    }
+    if (deferred && prefix == null) {
+      fail('A deferred import needs a prefix');
     }
     Expression? condition;
     if (word('when')) {
@@ -1366,10 +1380,7 @@ class Parser {
     if (buffer.isEmpty) fail('Expected import uri', span);
     return ImportDeclaration(
         normalizeImportUri(_stripUri(buffer.toString())), prefix, extent(span),
-        condition: condition,
-        deferred: deferred,
-        show: filters.$1,
-        hide: filters.$2);
+        condition: condition, deferred: deferred, show: show, hide: hide);
   }
 
   ImportDeclaration exportDirective(SourceSpan span) {
@@ -1382,14 +1393,18 @@ class Parser {
   }
 
   (List<String>, List<String>) _combinators() {
-    if (!word('show') && !word('hide')) return (const [], const []);
-    final hiding = word('hide');
-    take();
-    final names = <String>[name().lexeme];
-    while (match(TokenKind.comma)) {
-      names.add(name().lexeme);
+    final show = <String>[];
+    final hide = <String>[];
+    while (word('show') || word('hide')) {
+      final hiding = word('hide');
+      take();
+      final target = hiding ? hide : show;
+      target.add(name().lexeme);
+      while (match(TokenKind.comma)) {
+        target.add(name().lexeme);
+      }
     }
-    return hiding ? (const <String>[], names) : (names, const <String>[]);
+    return (show, hide);
   }
 
   String _stripUri(String uri) {

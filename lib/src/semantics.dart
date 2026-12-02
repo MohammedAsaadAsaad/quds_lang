@@ -1279,6 +1279,7 @@ class Analyzer {
               statement);
       }
     }
+    _checkDeferredTypeUsage(program);
     // Initializers run in source order and see only consts already evaluated.
     // Function bodies then see every top-level const, same as other functions.
     for (final statement in topLevel) {
@@ -4107,7 +4108,7 @@ class Analyzer {
 
   bool _keeps(String name, ImportDeclaration? filter) {
     if (filter == null) return true;
-    if (filter.show.isNotEmpty) return filter.show.contains(name);
+    if (filter.show.isNotEmpty && !filter.show.contains(name)) return false;
     return !filter.hide.contains(name);
   }
 
@@ -4492,6 +4493,66 @@ class Analyzer {
 
   bool _deferredPrefix(String name) => model.imports
       .any((directive) => directive.deferred && directive.prefix == name);
+
+  void _checkDeferredTypeUsage(Program program) {
+    final deferredPrefixes = {
+      for (final d in model.imports)
+        if (d.deferred && d.prefix != null) d.prefix!,
+    };
+    if (deferredPrefixes.isEmpty) return;
+    final pattern = RegExp(
+        '\\b(${deferredPrefixes.map(RegExp.escape).join('|')})\\.[A-Za-z_]\\w*');
+    void checkTypeText(String? type, Node node) {
+      if (type == null || type.isEmpty) return;
+      final match = pattern.firstMatch(type);
+      if (match != null) {
+        error(
+            'E300',
+            'Deferred library type ${match.group(0)} cannot be used in a type annotation or type check',
+            node);
+      }
+    }
+
+    walkAst(program, (node) {
+      switch (node) {
+        case Binding():
+          checkTypeText(node.type, node);
+        case Parameter():
+          checkTypeText(node.type, node);
+        case FunctionDeclaration():
+          checkTypeText(node.returnType, node);
+          for (final tp in node.typeParameters) {
+            checkTypeText(tp.bound, tp);
+          }
+        case FieldDeclaration():
+          checkTypeText(node.type, node);
+        case PropertyDeclaration():
+          checkTypeText(node.type, node);
+        case AliasDeclaration():
+          checkTypeText(node.target, node);
+        case ClassDeclaration():
+          checkTypeText(node.superclass, node);
+          checkTypeText(node.onType, node);
+          for (final m in node.mixins) {
+            checkTypeText(m, node);
+          }
+          for (final i in node.interfaces) {
+            checkTypeText(i, node);
+          }
+          for (final tp in node.typeParameters) {
+            checkTypeText(tp.bound, tp);
+          }
+        case TypeTestExpression():
+          checkTypeText(node.type, node);
+        case TypeApplication():
+          for (final arg in node.arguments) {
+            checkTypeText(arg, node);
+          }
+        default:
+          break;
+      }
+    });
+  }
 
   void _bindParts(Program program) {
     if (_file == '<input>') return;

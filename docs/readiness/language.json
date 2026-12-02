@@ -652,28 +652,42 @@
     {
       "id": "QUDS-024",
       "decision_summary": "Generics.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/generic_methods_test.dart",
         "test/generic_constraints_test.dart",
         "test/dart_generics_test.dart"
       ],
       "verified_slice_files": [
-        "test/quds_function_values.quds",
+        "test/generics_variance_certification_test.dart",
+        "test/fixtures/generics_variance/api.dart",
+        "test/generic_methods.quds",
+        "test/generic_methods_test.dart",
+        "test/generic_constraints_test.dart",
+        "test/dart_generics.quds",
+        "test/dart_generics_test.dart",
+        "test/polymorphic_callbacks_test.dart",
         "test/quds_function_values_test.dart",
-        "test/quds_method_values.quds",
         "test/quds_method_values_test.dart",
-        "test/inferred_provider.quds",
-        "test/inferred_provider_test.dart",
-        "test/inferred_provider_web.quds"
+        "test/inferred_provider_test.dart"
       ],
-      "known_limits": [
-        "Some generic/native combinations remain explicitly rejected."
-      ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/generics_variance_certification_test.dart",
+          "test/generic_methods_test.dart",
+          "test/polymorphic_callbacks_test.dart"
+        ],
+        "negative": [
+          "test/generics_variance_certification_test.dart",
+          "test/generic_constraints_test.dart",
+          "test/polymorphic_callbacks_test.dart"
+        ],
+        "interop": [
+          "test/generics_variance_certification_test.dart",
+          "test/dart_generics_test.dart",
+          "test/polymorphic_callbacks_test.dart"
+        ]
       }
     },
     {
@@ -1083,20 +1097,37 @@
     {
       "id": "QUDS-040",
       "decision_summary": "Dart generic semantics.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/generic_methods_test.dart",
         "test/generic_constraints_test.dart",
         "test/dart_generics_test.dart"
       ],
-      "verified_slice_files": [],
-      "known_limits": [
-        "Raw generic superclasses and complex native signatures need more conformance."
+      "verified_slice_files": [
+        "test/generics_variance_certification_test.dart",
+        "test/fixtures/generics_variance/api.dart",
+        "test/dart_generics.quds",
+        "test/dart_generics_test.dart",
+        "test/generic_methods_test.dart",
+        "test/generic_constraints_test.dart",
+        "test/polymorphic_callbacks_test.dart"
       ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/generics_variance_certification_test.dart",
+          "test/dart_generics_test.dart",
+          "test/generic_methods_test.dart"
+        ],
+        "negative": [
+          "test/generics_variance_certification_test.dart",
+          "test/generic_constraints_test.dart"
+        ],
+        "interop": [
+          "test/generics_variance_certification_test.dart",
+          "test/dart_generics_test.dart",
+          "test/polymorphic_callbacks_test.dart"
+        ]
       }
     },
     {
@@ -2665,39 +2696,61 @@
     {
       "id": "QUDS-099",
       "decision_summary": "Generic bounds including multiple constraints.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/generic_methods_test.dart",
         "test/generic_constraints_test.dart",
         "test/dart_generics_test.dart"
       ],
-      "verified_slice_files": [],
-      "known_limits": [
-        "Full foreign recursive bounds and raw generic inheritance are not certified."
+      "verified_slice_files": [
+        "test/generics_variance_certification_test.dart",
+        "test/fixtures/generics_variance/api.dart",
+        "test/generic_constraints_test.dart",
+        "test/generic_methods_test.dart",
+        "test/dart_generics_test.dart"
       ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/generics_variance_certification_test.dart",
+          "test/generic_constraints_test.dart",
+          "test/generic_methods_test.dart"
+        ],
+        "negative": [
+          "test/generics_variance_certification_test.dart",
+          "test/generic_constraints_test.dart"
+        ],
+        "interop": [
+          "test/generics_variance_certification_test.dart",
+          "test/dart_generics_test.dart"
+        ]
       }
     },
     {
       "id": "QUDS-100",
       "decision_summary": "Safe declared in/out generic variance subject to Dart lowering constraints.",
-      "status": "partial",
+      "status": "complete",
       "candidate_test_files": [
         "test/generic_methods_test.dart",
         "test/generic_constraints_test.dart",
         "test/dart_generics_test.dart"
       ],
-      "verified_slice_files": [],
-      "known_limits": [
-        "Variance needs continued cross-feature/foreign boundary conformance."
+      "verified_slice_files": [
+        "test/generics_variance_certification_test.dart",
+        "test/language_test.dart"
       ],
+      "known_limits": [],
       "completion_evidence": {
-        "positive": [],
-        "negative": [],
-        "interop": []
+        "positive": [
+          "test/generics_variance_certification_test.dart"
+        ],
+        "negative": [
+          "test/generics_variance_certification_test.dart",
+          "test/language_test.dart"
+        ],
+        "interop": [
+          "test/generics_variance_certification_test.dart"
+        ]
       }
     },
     {

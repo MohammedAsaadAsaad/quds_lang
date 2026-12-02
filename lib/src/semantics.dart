@@ -507,6 +507,7 @@ class SemanticModel {
   final providerUnionFunctions = <FunctionDeclaration>{};
   final providerUnionMethods = <FunctionDeclaration, ClassDeclaration>{};
   final providerUnionImports = <ImportDeclaration, Set<FunctionDeclaration>>{};
+  final intersectionCasts = <MemberAccess, String>{};
   final reboxAs = <Expression, String>{};
   final providerDefaultImports =
       <ImportDeclaration, Set<FunctionDeclaration>>{};
@@ -2310,14 +2311,6 @@ class Analyzer {
         ? null
         : _typeSymbol(_genericHead(parentName))?.classDeclaration;
     if (parentName != null) validateType(parentName, type, allowVoid: false);
-    if (parent != null &&
-        parent.typeParameters.isNotEmpty &&
-        _genericHead(parentName!) == parentName) {
-      error(
-          'E910',
-          'A generic superclass needs explicit type arguments in this subset',
-          type);
-    }
     for (final constructor in type.constructors) {
       final sc = constructor.superCall;
       if (sc == null) continue;
@@ -2904,7 +2897,7 @@ class Analyzer {
             ? null
             : _typeSymbol(_genericHead(parentName))?.classDeclaration;
         subs = parent != null && parentName != null
-            ? _genericSubstitution(parentName, parent)
+            ? _genericSubstitution(parentName, parent, rawToBounds: true)
             : const <String, String>{};
         if (parent != null) {
           if (sc.name != null) {
@@ -7412,8 +7405,15 @@ class Analyzer {
       final targetArgs =
           splitTypeList(to.substring(toHead.length + 1, to.length - 1));
       return sourceArgs.length == targetArgs.length &&
-          List.generate(sourceArgs.length,
-              (i) => _sameType(sourceArgs[i], targetArgs[i])).every((v) => v);
+          List.generate(sourceArgs.length, (i) {
+            final variance = i < sourceOwner.typeParameters.length
+                ? sourceOwner.typeParameters[i].variance
+                : '';
+            if (variance == 'out') {
+              return compatible(sourceArgs[i], targetArgs[i]);
+            }
+            return _sameType(sourceArgs[i], targetArgs[i]);
+          }).every((v) => v);
     }
     if (from == 'Optional<Never>' && toHead == 'Optional') return true;
     if ((fromHead == toHead ||
@@ -7566,6 +7566,16 @@ class Analyzer {
       }
     }
     if (to == 'num' && (from == 'int' || from == 'double')) return true;
+    if (to.startsWith('Comparable<') && to.endsWith('>')) {
+      final arg = to.substring(11, to.length - 1).trim();
+      if ((from == 'num' || from == 'int' || from == 'double') &&
+          compatible('num', arg)) {
+        return true;
+      }
+      if (from == 'String' && compatible('String', arg)) return true;
+      if (from == 'DateTime' && compatible('DateTime', arg)) return true;
+      if (from == 'Duration' && compatible('Duration', arg)) return true;
+    }
 
     return false;
   }
@@ -7584,9 +7594,11 @@ class Analyzer {
       if (declaration.superclass != null) declaration.superclass!,
       ...declaration.interfaces
     ]) {
-      final parent =
-          _substitute(_classMemberType(edge, declaration), substitution);
+      final parent = _expandRawGenericEdge(
+          _substitute(_classMemberType(edge, declaration), substitution));
       if (_sameType(parent, to) ||
+          (_genericHead(parent) == _genericHead(to) &&
+              compatible(parent, to)) ||
           (_nativeShape(parent) != null && compatible(parent, to)) ||
           _implementsType(parent, to, {...visited, _genericHead(from)})) {
         return true;
@@ -7861,6 +7873,20 @@ class Analyzer {
         if (open > 0 && current.endsWith('>')) {
           final head = current.substring(0, open);
           final inner = current.substring(open + 1, current.length - 1);
+          final parts = _splitTypes(inner);
+          final target = _typeSymbol(head)?.classDeclaration;
+          if (target != null && parts.length == target.typeParameters.length) {
+            for (var i = 0; i < parts.length; i++) {
+              final declared = target.typeParameters[i].variance;
+              final nextPolarity = declared == 'out'
+                  ? polarity
+                  : declared == 'in'
+                      ? -polarity
+                      : 0;
+              visit(parts[i], nextPolarity);
+            }
+            return;
+          }
           final covariant = {
             'List',
             'Set',
@@ -7870,13 +7896,14 @@ class Analyzer {
             'Optional'
           }.contains(head);
           if (head == 'Map' || head == 'Result') {
-            final parts = _splitTypes(inner);
             if (parts.length == 2) {
               visit(parts[0], 0);
               visit(parts[1], polarity);
             }
           } else {
-            visit(inner, covariant ? polarity : 0);
+            for (final part in parts) {
+              visit(part, covariant ? polarity : 0);
+            }
           }
           return;
         }
@@ -7888,8 +7915,23 @@ class Analyzer {
         }
       }
 
+      if (type.superclass != null) visit(type.superclass!, 1);
+      for (final face in type.interfaces) {
+        visit(face, 1);
+      }
+      for (final mix in type.mixins) {
+        visit(mix, 1);
+      }
       for (final field in type.fields) {
         visit(field.type, field.mutable ? 0 : 1);
+      }
+      for (final property in type.properties) {
+        if (property.getter != null || property.getterBody != null) {
+          visit(property.type, 1);
+        }
+        if (property.setter != null || property.setterBody != null) {
+          visit(property.type, -1);
+        }
       }
       for (final method in type.methods) {
         if (method.returnType != null) visit(method.returnType!, 1);
@@ -8160,16 +8202,44 @@ class Analyzer {
     return open < 0 ? type : type.substring(0, open);
   }
 
+  Map<String, String> _instantiateToBounds(ClassDeclaration declaration) {
+    final fallback = {
+      for (final p in declaration.typeParameters) p.name: 'dynamic'
+    };
+    final result = <String, String>{};
+    for (final p in declaration.typeParameters) {
+      final bound = p.bound;
+      result[p.name] = bound == null || bound.isEmpty
+          ? 'dynamic'
+          : _substitute(bound, {...fallback, ...result});
+    }
+    return result;
+  }
+
+  String _expandRawGenericEdge(String edge) {
+    final open = edge.indexOf('<');
+    if (open > 0 && edge.endsWith('>')) return edge;
+    final decl = _typeSymbol(edge)?.classDeclaration;
+    if (decl == null || decl.typeParameters.isEmpty) return edge;
+    final sub = _instantiateToBounds(decl);
+    final args = [
+      for (final p in decl.typeParameters) sub[p.name] ?? 'dynamic'
+    ];
+    return '$edge<${args.join(', ')}>';
+  }
+
   Map<String, String> _genericSubstitution(
-      String type, ClassDeclaration? declaration) {
+      String type, ClassDeclaration? declaration,
+      {bool rawToBounds = false}) {
     if (declaration == null || declaration.typeParameters.isEmpty) {
       return const {};
     }
     final head = _genericHead(type);
     final named =
         head == declaration.name || head.endsWith('.${declaration.name}');
-    if (!named || !type.startsWith('$head<') || !type.endsWith('>')) {
-      return const {};
+    if (!named) return const {};
+    if (!type.startsWith('$head<') || !type.endsWith('>')) {
+      return rawToBounds ? _instantiateToBounds(declaration) : const {};
     }
     final inner = type.substring(head.length + 1, type.length - 1);
     final args = _splitTypes(inner);
@@ -8765,11 +8835,15 @@ class Analyzer {
     }
     final look = nullableExtension ? type : (_typeBounds[base] ?? base);
     if (look.contains(' & ')) {
-      for (final part in look.split(' & ')) {
-        final found = memberType(part.trim(), node.name);
+      final parts = look.split(' & ').map((p) => p.trim()).toList();
+      for (final part in parts) {
+        final found = memberType(part, node.name);
         if (found == null) continue;
+        if (part != parts.first) {
+          model.intersectionCasts[node] = part;
+        }
         model.references[node] =
-            Symbol(node.name, _dartMember(part.trim(), node.name), found);
+            Symbol(node.name, _dartMember(part, node.name), found);
         final foundType = node.nullAware || isNullableType(type)
             ? nullableType(found)
             : found;
@@ -9227,7 +9301,10 @@ class Analyzer {
       }
       if (declaration.superclass != null) {
         final inherited = memberType(
-            instantiate(declaration.superclass!), name, nextVisited, true);
+            _expandRawGenericEdge(instantiate(declaration.superclass!)),
+            name,
+            nextVisited,
+            true);
         if (inherited != null) return inherited;
       }
     }
@@ -9298,7 +9375,8 @@ class Analyzer {
       final parent = _typeSymbol(_genericHead(_classMemberType(edge, type)))
           ?.classDeclaration;
       if (parent != null) {
-        final substitution = _genericSubstitution(edge, parent);
+        final substitution =
+            _genericSubstitution(edge, parent, rawToBounds: true);
         for (final field in _fieldsOf(parent, {...visited, type})) {
           inherited.add(FieldDeclaration(
               field.name,
@@ -9925,7 +10003,8 @@ class Analyzer {
       if (declaration.superclass != null) declaration.superclass!
     ]) {
       final found = _methodReceiver(
-          _substitute(_classMemberType(edge, declaration), substitution),
+          _expandRawGenericEdge(
+              _substitute(_classMemberType(edge, declaration), substitution)),
           method,
           {...visited, head});
       if (found != null) return found;
@@ -12225,8 +12304,25 @@ class Analyzer {
         return _passExternal(
             node, Symbol(callee.name, callee.name, 'dynamic', external: true));
       }
-      final declaration =
-          _typeSymbol(_genericHead(objectType))?.classDeclaration;
+      final boundLook = _typeBounds[objectType] ?? objectType;
+      String effectiveObjectType = boundLook;
+      ClassDeclaration? declaration;
+      if (boundLook.contains(' & ')) {
+        final parts = boundLook.split(' & ').map((p) => p.trim()).toList();
+        for (final part in parts) {
+          final partDecl = _typeSymbol(_genericHead(part))?.classDeclaration;
+          if (partDecl != null && _methods(partDecl, callee.name).isNotEmpty) {
+            declaration = partDecl;
+            effectiveObjectType = part;
+            if (part != parts.first) {
+              model.intersectionCasts[callee] = part;
+            }
+            break;
+          }
+        }
+      } else {
+        declaration = _typeSymbol(_genericHead(boundLook))?.classDeclaration;
+      }
       final onType = _isTypeReference(callee.object);
       final visible = declaration == null
           ? const <FunctionDeclaration>[]
@@ -12243,8 +12339,8 @@ class Analyzer {
           visible.where((method) => method.isStatic == onType).toList();
       final function = candidates.length > 1
           ? _selectOverload(node, candidates, callee.name,
-              substitutionFor: (method) =>
-                  _methodClassSubstitution(objectType, method, declaration!))
+              substitutionFor: (method) => _methodClassSubstitution(
+                  effectiveObjectType, method, declaration!))
           : (candidates.isEmpty ? null : candidates.single);
       final resolved = function ??
           () {
@@ -12259,7 +12355,7 @@ class Analyzer {
           }();
       if (resolved == null) {
         if (explicitMethodTypes != null) {
-          final native = _dartCall(objectType, callee.name, node,
+          final native = _dartCall(effectiveObjectType, callee.name, node,
               explicitTypes: explicitMethodTypes);
           if (native != null) {
             if (rawObject.startsWith('readonly ')) {
@@ -12275,9 +12371,9 @@ class Analyzer {
               'No supported generic native signature for ${callee.name}',
               callee);
         }
-        if (_typedStorage(objectType) &&
-            _sdkMember(objectType, callee.name) != null) {
-          final result = _dartCall(objectType, callee.name, node);
+        if (_typedStorage(effectiveObjectType) &&
+            _sdkMember(effectiveObjectType, callee.name) != null) {
+          final result = _dartCall(effectiveObjectType, callee.name, node);
           if (result != null) {
             return rawObject.startsWith('readonly ') &&
                     callee.name.startsWith('as')
@@ -12285,20 +12381,20 @@ class Analyzer {
                 : result;
           }
         }
-        final builtin = _collectionCall(objectType, callee.name, node,
+        final builtin = _collectionCall(effectiveObjectType, callee.name, node,
             readonly: rawObject.startsWith('readonly '));
         if (builtin != null) return builtin;
-        final number = _numberCall(objectType, callee.name, node);
+        final number = _numberCall(effectiveObjectType, callee.name, node);
         if (number != null) return number;
         if (rawObject.startsWith('readonly ') &&
-            !_typedStorage(objectType) &&
+            !_typedStorage(effectiveObjectType) &&
             callee.name != 'toString') {
           error(
               'E307',
               'A readonly reference cannot call an unclassified Dart method',
               callee);
         }
-        final dartCall = _dartCall(objectType, callee.name, node);
+        final dartCall = _dartCall(effectiveObjectType, callee.name, node);
         if (dartCall != null) {
           if (rawObject.startsWith('readonly ') &&
               _typedStorage(objectType) &&
@@ -13321,7 +13417,8 @@ class Analyzer {
     if (parentConstructor != null) {
       final parent =
           _typeSymbol(_genericHead(type.superclass!))!.classDeclaration!;
-      final substitution = _genericSubstitution(type.superclass!, parent);
+      final substitution =
+          _genericSubstitution(type.superclass!, parent, rawToBounds: true);
       final parameters = [
         for (final parameter in parentConstructor.parameters)
           Parameter(

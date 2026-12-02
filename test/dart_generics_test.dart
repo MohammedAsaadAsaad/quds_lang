@@ -17,11 +17,8 @@ void main() {
     'NativeField<int>("wrong")': 'E300',
     'NativeParent.read()': 'E300',
     'NativeAbstract<int>()': 'E300',
-    'nativeRecord()': 'E910',
-    'nativeGenericCallback((value: int) -> value)': 'E910',
+    'nativeGenericCallback((value: int) -> value)': 'E300',
     'nativeOptionalCallback((value: int) -> value)': 'E300',
-    'saved = nativeIdentity': 'E910',
-    'saved = NativeChild<int>([1]).identity': 'E910',
     'nativeBounded<String>("wrong")': 'E300',
     'nativeIdentity<int, String>(1)': 'E300',
     'nativeIdentity<int>()': 'E500',
@@ -32,6 +29,21 @@ void main() {
     'NativeChild<int>([1]).bounded<String>("wrong")': 'E300',
     'NativeChild<int>([1]).identity<int>("wrong")': 'E300',
   };
+  test(
+      'native generics support foreign records and unconstrained generic function values',
+      () {
+    for (final stmt in [
+      'r = nativeRecord()\n  print r.\$1',
+      'saved = nativeIdentity\n  print saved(1)',
+      'saved = NativeChild<int>([1]).identity\n  print saved("ok")',
+    ]) {
+      final compiled = compile(
+        'use "fixtures/dart_generics/api.dart"\nmain():\n  $stmt\n',
+        file: 'test/native_accept.quds',
+      );
+      expect(compiled.dart, isNotEmpty);
+    }
+  });
   for (final entry in cases.entries) {
     test('native generics reject ${entry.key}', () {
       try {

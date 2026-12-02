@@ -191,11 +191,14 @@ Map<String, String> dartClassArguments(DartShape shape, String instance) {
       ? <String>[]
       : splitTypeList(instance.substring(open + 1, instance.length - 1));
   final result = <String, String>{};
+  final fallback = {
+    for (final key in shape.typeParameters.keys) key: 'dynamic'
+  };
   var index = 0;
   for (final parameter in shape.typeParameters.entries) {
     result[parameter.key] = index < arguments.length
         ? arguments[index]
-        : substituteDartType(parameter.value, result);
+        : substituteDartType(parameter.value, {...fallback, ...result});
     index++;
   }
   return result;

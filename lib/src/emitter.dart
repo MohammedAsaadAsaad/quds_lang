@@ -3812,14 +3812,23 @@ class DartEmitter {
     final substitution = <String, String>{};
     final spec = node.superclass!;
     final open = spec.indexOf('<');
-    if (owner != null &&
-        open > 0 &&
-        spec.endsWith('>') &&
-        owner.typeParameters.isNotEmpty) {
-      final args = splitTypeList(spec.substring(open + 1, spec.length - 1));
-      if (args.length == owner.typeParameters.length) {
-        for (var i = 0; i < args.length; i++) {
-          substitution[owner.typeParameters[i].name] = args[i];
+    if (owner != null && owner.typeParameters.isNotEmpty) {
+      if (open > 0 && spec.endsWith('>')) {
+        final args = splitTypeList(spec.substring(open + 1, spec.length - 1));
+        if (args.length == owner.typeParameters.length) {
+          for (var i = 0; i < args.length; i++) {
+            substitution[owner.typeParameters[i].name] = args[i];
+          }
+        }
+      } else {
+        final fallback = {
+          for (final p in owner.typeParameters) p.name: 'dynamic'
+        };
+        for (final p in owner.typeParameters) {
+          final bound = p.bound;
+          substitution[p.name] = bound == null || bound.isEmpty
+              ? 'dynamic'
+              : substituteBridgeType(bound, {...fallback, ...substitution});
         }
       }
     }
@@ -6404,7 +6413,10 @@ class DartEmitter {
       final value = '_qn${_temps++}';
       return '(() { final $value = $object; return $value == null ? null : _qPlain($value); })()';
     }
-    if (type != null && type.contains(' & ')) {
+    final castTarget = model.intersectionCasts[node];
+    if (castTarget != null) {
+      object = '($object as ${_dartType(castTarget)})';
+    } else if (type != null && type.contains(' & ')) {
       final parts = type.split(' & ').map((part) => part.trim()).toList();
       final owner = parts.cast<String?>().firstWhere(
           (part) => _declaresMember(part!, node.name),
@@ -7408,8 +7420,17 @@ class DartEmitter {
         : _constructed(node, targetSymbol.name);
     final inheritedStatic =
         member == null ? null : model.staticValueOwners[member];
+    final memberReceiver = member == null
+        ? ''
+        : () {
+            final base = inheritedStatic == null
+                ? expression(member.object, constantContext: constantContext)
+                : _dartType(inheritedStatic);
+            final cast = model.intersectionCasts[member];
+            return cast == null ? base : '($base as ${_dartType(cast)})';
+          }();
     var target = member != null
-        ? '${inheritedStatic == null ? expression(member.object, constantContext: constantContext) : _dartType(inheritedStatic)}.${model.references[member]?.dartName ?? member.name}'
+        ? '$memberReceiver.${model.references[member]?.dartName ?? member.name}'
         : node.callee is Identifier &&
                 model.implicitThis.contains(node.callee as Identifier)
             ? 'this.${targetSymbol.dartName}'

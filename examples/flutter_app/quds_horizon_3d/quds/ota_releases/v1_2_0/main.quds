@@ -1,4 +1,4 @@
-# أفق القدس 3D — تحديث CodePush v1.2.0 (النيون السيبراني: مقاتلة سيبرانية واقعية + ليزر بلازما 3D + 5 مراحل + هدايا وجوائز!)
+# أفق القدس 3D — توسعة النيون السيبراني v1.2.0 (الحملة الكاملة 5 فصول + 5 عوالم 3D عالية التفاصيل + مدفع بلازما مزدوج + معركة الزعيم 3D «الدرع المظلم»!)
 use quds:engine3d as e3d
 use quds:physics as phys
 use dart:math as math
@@ -20,8 +20,11 @@ texGift = host.tex("gift")
 texCoin = host.tex("coin")
 
 st = e3d.store(
-  mode: "play", dist: 1600.0, score: 0, coins: 0, gifts: 0, hp: 100.0,
-  nitro: 100.0, boost: 0.0, combo: 1, kills: 0, over: false, stage: 5, maxReached: 5,
+  mode: "play", prevMode: "play", briefChapter: 5, camMode: 0,
+  dist: 1800.0, score: 0, coins: 0, gifts: 0, rings: 0, hp: 100.0,
+  nitro: 100.0, boost: 0.0, pulseCharge: 100.0, pulseWave: 0.0,
+  kills: 0, over: false, stage: 5, maxReached: 5,
+  bossHp: 100.0, bossDefeated: false, bossHitFlash: 0.0, bossX: 0.0,
   targetX: 0.0, jetX: 0.0, bank: 0.0,
   boltActive: false, boltX: 0.0, boltZ: 0.0,
   boomTimer: 0.0, boomX: 0.0, boomZ: 20.0,
@@ -29,16 +32,72 @@ st = e3d.store(
   obsX: [-3.2, 0.0, 3.2, -1.8, 1.8],
   coinZ: [28.0, 56.0, 86.0],
   coinX: [0.0, -3.1, 3.1],
-  giftZ: 66.0, giftX: 0.0, giftCycle: 0,
+  ringZ: 64.0, ringX: 0.0,
+  giftZ: 74.0, giftX: 2.8, giftCycle: 0,
   shieldTimer: 0.0, multiTimer: 0.0,
   bannerText: "", bannerColor: 0xFFC084FC, bannerTimer: 0.0,
+  commsSpeaker: "", commsText: "", commsColor: 0xFFEC4899, commsTimer: 0.0,
   hitFlash: 0.0
 )
+
+if clk.frame == 1 and st.mode == "play" and st.commsTimer <= 0.0:
+  st.commsColor = 0xFFEC4899
+  st.commsTimer = 5.0
+  if lang == "en":
+    st.commsSpeaker = "Vanguard Null · Chapter 5 Boss"
+    st.commsText = "Welcome to the Cyber Nexus! Fire your Twin Plasma Cannon if you dare!"
+  else:
+    st.commsSpeaker = "الدرع المظلم · زعيم الفصل 5"
+    st.commsText = "أهلاً بك في قلب المصفوفة السيبرانية! جرّب مدفع البلازما ضد دروعي إن استطعت!"
 
 if cmd == "start" or cmd == "restart":
   st.reset()
   st.mode = "play"
+  st.stage = 5
+  st.maxReached = 5
+  st.dist = 1800.0
+  st.bossHp = 100.0
+  st.bossDefeated = false
+  st.commsColor = 0xFFEC4899
+  st.commsTimer = 4.8
+  if lang == "en":
+    st.commsSpeaker = "Commander Tariq · Final Showdown"
+    st.commsText = "Lock onto the Dreadnought Core and fire Twin Plasma to liberate Quds Horizon!"
+  else:
+    st.commsSpeaker = "القائد طارق · المعركة الحاسمة"
+    st.commsText = "وجّه مقاتلتك نحو نواة «الدرع المظلم» وأطلق مدفع البلازما لتحرير أفق القدس!"
   host.sfx("launch")
+else if cmd == "brief:1":
+  st.prevMode = st.mode
+  st.briefChapter = 1
+  st.mode = "briefing"
+else if cmd == "brief:2":
+  st.prevMode = st.mode
+  st.briefChapter = 2
+  st.mode = "briefing"
+else if cmd == "brief:3":
+  st.prevMode = st.mode
+  st.briefChapter = 3
+  st.mode = "briefing"
+else if cmd == "brief:4":
+  st.prevMode = st.mode
+  st.briefChapter = 4
+  st.mode = "briefing"
+else if cmd == "brief:5":
+  st.prevMode = st.mode
+  st.briefChapter = 5
+  st.mode = "briefing"
+else if cmd == "open_briefing":
+  st.prevMode = st.mode
+  st.briefChapter = st.stage
+  st.mode = "briefing"
+else if cmd == "resume_or_menu":
+  if st.prevMode == "play":
+    st.mode = "play"
+  else:
+    st.mode = "menu"
+else if cmd == "resume_victory":
+  st.mode = "play"
 else if cmd == "pause":
   if st.mode == "play" and not st.over:
     st.mode = "pause"
@@ -49,234 +108,299 @@ else if cmd == "menu":
   st.mode = "menu"
   st.over = false
   st.hp = 100.0
+else if cmd == "cycle_cam":
+  st.camMode = (st.camMode + 1) % 3
+  host.haptic("light")
 else if cmd == "turbo":
-  if st.mode == "play" and not st.over and st.nitro >= 22.0:
+  if st.mode == "play" and not st.over and st.nitro >= 28.0:
     st.boost = 2.4
-    st.nitro = st.nitro - 22.0
+    st.nitro = math.max(0.0, st.nitro - 42.0)
     host.haptic("medium")
     host.sfx("turbo")
-else if cmd == "fire":
+else if cmd == "pulse":
+  if st.mode == "play" and not st.over and st.pulseCharge >= 100.0:
+    st.pulseCharge = 0.0
+    st.pulseWave = 1.0
+    st.shieldTimer = math.max(st.shieldTimer, 2.8)
+    host.haptic("medium")
+    host.sfx("ring")
+else if cmd == "laser":
   if st.mode == "play" and not st.over:
     st.boltActive = true
     st.boltX = st.jetX
-    st.boltZ = 2.4
+    st.boltZ = 4.0
     host.haptic("light")
     host.sfx("laser")
 else if cmd == "left":
-  st.targetX = phys.clamp(st.targetX - 1.45, -4.3, 4.3)
+  st.targetX = phys.clamp(st.targetX - 1.35, -4.1, 4.1)
 else if cmd == "right":
-  st.targetX = phys.clamp(st.targetX + 1.45, -4.3, 4.3)
+  st.targetX = phys.clamp(st.targetX + 1.35, -4.1, 4.1)
 else if cmd == "level:1":
   st.reset()
   st.mode = "play"
-  st.dist = 0.0
   st.stage = 1
   st.maxReached = 1
+  st.dist = 0.0
+  st.bossHp = 100.0
+  st.bossDefeated = false
   host.sfx("launch")
 else if cmd == "level:2":
   st.reset()
   st.mode = "play"
-  st.dist = 400.0
   st.stage = 2
   st.maxReached = 2
+  st.dist = 450.0
+  st.bossHp = 100.0
+  st.bossDefeated = false
   host.sfx("launch")
 else if cmd == "level:3":
   st.reset()
   st.mode = "play"
-  st.dist = 800.0
   st.stage = 3
   st.maxReached = 3
+  st.dist = 900.0
+  st.bossHp = 100.0
+  st.bossDefeated = false
   host.sfx("launch")
 else if cmd == "level:4":
   st.reset()
   st.mode = "play"
-  st.dist = 1200.0
   st.stage = 4
   st.maxReached = 4
+  st.dist = 1350.0
+  st.bossHp = 100.0
+  st.bossDefeated = false
   host.sfx("launch")
 else if cmd == "level:5":
   st.reset()
   st.mode = "play"
-  st.dist = 1600.0
   st.stage = 5
   st.maxReached = 5
+  st.dist = 1800.0
+  st.bossHp = 100.0
+  st.bossDefeated = false
   host.sfx("launch")
 
 isPlaying = st.mode == "play" and not st.over
 
-if st.mode == "menu":
-  st.targetX = math.sin(clk.time * 0.92) * 2.7
+if st.mode == "menu" or st.mode == "briefing" or st.mode == "victory":
+  st.targetX = math.sin(clk.time * 0.72) * 2.4
 else if isPlaying:
   if ptr.down:
-    st.targetX = phys.clamp(ptr.x * 5.2, -4.3, 4.3)
+    st.targetX = phys.clamp(ptr.x * 5.0, -4.1, 4.1)
   else if steerInput != 0.0:
-    st.targetX = phys.clamp(st.targetX + steerInput * 11.8 * clk.dt, -4.3, 4.3)
+    st.targetX = phys.clamp(st.targetX + steerInput * 11.4 * clk.dt, -4.1, 4.1)
 
 prevX = st.jetX
 if st.mode != "pause":
-  st.jetX = st.jetX + (st.targetX - st.jetX) * math.min(1.0, clk.dt * 12.0)
+  st.jetX = st.jetX + (st.targetX - st.jetX) * math.min(1.0, clk.dt * 11.4)
   velX = (st.jetX - prevX) / math.max(0.008, clk.dt)
-  st.bank = st.bank + (phys.clamp(-velX * 0.055, -0.46, 0.46) - st.bank) * math.min(1.0, clk.dt * 12.5)
+  st.bank = st.bank + (phys.clamp(-velX * 0.058, -0.46, 0.46) - st.bank) * math.min(1.0, clk.dt * 11.5)
 jetX = st.jetX
 
-if st.dist >= 1600.0:
+if st.dist >= 1800.0:
   st.stage = 5
-else if st.dist >= 1200.0:
+else if st.dist >= 1350.0:
   st.stage = 4
-else if st.dist >= 800.0:
+else if st.dist >= 900.0:
   st.stage = 3
-else if st.dist >= 400.0:
+else if st.dist >= 450.0:
   st.stage = 2
 else:
   st.stage = 1
 
 if isPlaying and st.stage > st.maxReached:
   st.maxReached = st.stage
-  st.coins = st.coins + 800
+  st.coins = st.coins + 700
   st.score = st.score + 2000
-  st.hp = math.min(100.0, st.hp + 30.0)
+  st.hp = math.min(100.0, st.hp + 25.0)
   st.nitro = 100.0
-  st.bannerColor = 0xFFC084FC
-  st.bannerTimer = 3.2
+  st.bannerColor = 0xFFE879F9
+  st.bannerTimer = 3.4
+  st.commsColor = 0xFFE879F9
+  st.commsTimer = 4.8
   if lang == "en":
-    st.bannerText = "🏆 STAGE {st.stage} CLEAR! +800 🪙"
+    st.bannerText = "🏆 CHAPTER {st.stage - 1} CLEAR! +700 🪙"
+    st.commsSpeaker = "Navigator Layla · Chapter {st.stage}"
+    st.commsText = "Sector {st.stage} reached! Twin Plasma Cannon armed and locked!"
   else:
-    st.bannerText = "🏆 اجتياز المرحلة! مكافأة +800 🪙"
+    st.bannerText = "🏆 إتمام الفصل {st.stage - 1}! +700 🪙"
+    st.commsSpeaker = "الملاحة ليلى · الفصل {st.stage}"
+    st.commsText = "دخول القطاع الجديد! مدفع البلازما المزدوج جاهز للاشتباك!"
   host.haptic("medium")
   host.sfx("reward")
 
-var turboActive = false
+var speed = 26.0 + st.stage * 4.2
 if st.boost > 0.0 and isPlaying:
   st.boost = math.max(0.0, st.boost - clk.dt)
-  turboActive = true
-
+  speed = speed * 1.48
+else if isPlaying and st.nitro < 100.0:
+  st.nitro = math.min(100.0, st.nitro + clk.dt * 15.0)
+if st.pulseWave > 0.0:
+  st.pulseWave = math.max(0.0, st.pulseWave - clk.dt * 2.4)
 if st.hitFlash > 0.0:
   st.hitFlash = math.max(0.0, st.hitFlash - clk.dt * 2.8)
-if st.boomTimer > 0.0 and st.mode != "pause":
-  st.boomTimer = math.max(0.0, st.boomTimer - clk.dt * 2.5)
+if st.bossHitFlash > 0.0:
+  st.bossHitFlash = math.max(0.0, st.bossHitFlash - clk.dt * 3.5)
+if st.boomTimer > 0.0:
+  st.boomTimer = math.max(0.0, st.boomTimer - clk.dt * 2.6)
 if st.bannerTimer > 0.0 and st.mode != "pause":
   st.bannerTimer = math.max(0.0, st.bannerTimer - clk.dt)
+if st.commsTimer > 0.0 and st.mode != "pause":
+  st.commsTimer = math.max(0.0, st.commsTimer - clk.dt)
 if st.shieldTimer > 0.0 and isPlaying:
   st.shieldTimer = math.max(0.0, st.shieldTimer - clk.dt)
 if st.multiTimer > 0.0 and isPlaying:
   st.multiTimer = math.max(0.0, st.multiTimer - clk.dt)
+if isPlaying and st.pulseCharge < 100.0:
+  st.pulseCharge = math.min(100.0, st.pulseCharge + clk.dt * 13.0)
 
-var speed = 28.0 + st.stage * 4.4
-if turboActive:
-  speed = speed * 1.55
-
-var scoreMult = st.combo
+var scoreMult = 1
 if st.multiTimer > 0.0:
-  scoreMult = scoreMult * 3
+  scoreMult = 3
+if st.boost > 0.0:
+  scoreMult = scoreMult * 2
 
-if st.mode == "menu":
-  st.dist = st.dist + 24.0 * clk.dt
+bossActive = st.stage == 5 and not st.bossDefeated
+st.bossX = math.sin(clk.time * 1.25) * 3.6
+
+if st.mode == "menu" or st.mode == "briefing" or st.mode == "victory":
+  st.dist = st.dist + 22.0 * clk.dt
 else if isPlaying:
   st.dist = st.dist + speed * clk.dt
-  st.score = st.score + (speed * clk.dt * 1.7 * scoreMult).toInt()
-  st.nitro = math.min(100.0, st.nitro + clk.dt * 8.8)
+  st.score = st.score + (speed * clk.dt * 1.6 * scoreMult).toInt()
 
+  # شعاع البلازما المزدوج: يدمر الدرونات ويضرب نواة زعيم الفصل 5!
   if st.boltActive:
-    st.boltZ = st.boltZ + 120.0 * clk.dt
-    if st.boltZ > 106.0:
+    st.boltZ = st.boltZ + 128.0 * clk.dt
+    if bossActive and st.boltZ >= 40.0 and st.boltZ <= 52.0 and (st.boltX - st.bossX).abs() < 3.6:
+      st.boltActive = false
+      st.bossHp = math.max(0.0, st.bossHp - 20.0)
+      st.bossHitFlash = 1.0
+      st.boomTimer = 1.0
+      st.boomX = st.bossX
+      st.boomZ = 45.0
+      st.score = st.score + 600 * scoreMult
+      host.haptic("medium")
+      host.sfx("boom")
+      if st.bossHp <= 0.0:
+        st.bossDefeated = true
+        st.kills = st.kills + 1
+        st.coins = st.coins + 2000
+        st.score = st.score + 5000
+        st.mode = "victory"
+        host.haptic("heavy")
+        host.sfx("reward")
+      else if st.bossHp == 60.0:
+        st.commsColor = 0xFFEC4899
+        st.commsTimer = 4.2
+        if lang == "en":
+          st.commsSpeaker = "Vanguard Null · Core Damaged"
+          st.commsText = "Impossible! Outer shields at 60% — releasing interceptor wave!"
+        else:
+          st.commsSpeaker = "الدرع المظلم · درع متضرر"
+          st.commsText = "مستحيل! الدروع انخفضت إلى 60% — إطلاق سرب الاعتراض!"
+    else if st.boltZ > 110.0:
       st.boltActive = false
 
   for i in 0..4:
-    var oz = st.obsZ[i] - speed * 0.94 * clk.dt
+    var oz = st.obsZ[i] - speed * 0.92 * clk.dt
     var ox = st.obsX[i]
-    if st.stage >= 3:
-      ox = phys.clamp(ox + math.sin(clk.time * 2.4 + i * 1.5) * 1.3 * clk.dt, -4.1, 4.1)
-
-    if st.boltActive and (st.boltZ - oz).abs() < 6.2 and (st.boltX - ox).abs() < 2.3:
+    if st.boltActive and (oz - st.boltZ).abs() < 6.8 and (ox - st.boltX).abs() < 2.3:
       st.boltActive = false
+      st.kills = st.kills + 1
+      st.score = st.score + 420 * scoreMult
+      st.coins = st.coins + 90
       st.boomTimer = 1.0
       st.boomX = ox
       st.boomZ = oz
-      st.kills = st.kills + 1
-      st.coins = st.coins + 80
-      st.score = st.score + 420 * scoreMult
-      st.nitro = math.min(100.0, st.nitro + 12.0)
-      host.haptic("medium")
+      host.haptic("light")
       host.sfx("boom")
-      oz = 122.0 + i * 9.0
+      oz = 122.0 + i * 10.0
       ox = (((clk.frame + i * 7) % 3) - 1) * 3.1
     else if oz < 2.2 and oz > -1.8 and (ox - jetX).abs() < 1.65:
-      if turboActive or st.shieldTimer > 0.0:
+      if st.shieldTimer > 0.0 or st.boost > 0.0:
         st.kills = st.kills + 1
-        st.coins = st.coins + 60
-        st.score = st.score + 320 * scoreMult
+        st.score = st.score + 340 * scoreMult
         st.boomTimer = 1.0
         st.boomX = ox
-        st.boomZ = oz
-        host.haptic("medium")
+        st.boomZ = 4.0
+        host.haptic("light")
         host.sfx("boom")
-        oz = 122.0 + i * 9.0
+        oz = 122.0 + i * 10.0
       else:
-        st.hp = math.max(0.0, st.hp - 20.0)
-        st.combo = 1
+        st.hp = math.max(0.0, st.hp - 25.0)
         st.hitFlash = 1.0
         host.haptic("heavy")
         host.sfx("hit")
-        oz = 122.0 + i * 9.0
+        oz = 122.0 + i * 10.0
         if st.hp <= 0.0:
           st.over = true
     if oz < -8.0:
-      oz = 120.0 + ((clk.frame + i * 17) % 20)
-      ox = (((clk.frame + i * 5) % 3) - 1) * 3.1
+      oz = 118.0 + ((clk.frame + i * 19) % 20)
+      ox = (((clk.frame + i * 7) % 3) - 1) * 3.1
     st.obsZ[i] = oz
     st.obsX[i] = ox
 
   for j in 0..2:
     var cz = st.coinZ[j] - speed * clk.dt
     var cx = st.coinX[j]
-    if cz < 2.4 and cz > -2.0 and (cx - jetX).abs() < 2.25:
-      st.combo = math.min(6, st.combo + 1)
-      st.coins = st.coins + 150
+    if cz < 2.4 and cz > -2.0 and (cx - jetX).abs() < 2.1:
+      st.coins = st.coins + 140
       st.score = st.score + 260 * scoreMult
-      st.nitro = math.min(100.0, st.nitro + 20.0)
-      st.hp = math.min(100.0, st.hp + 5.0)
+      st.nitro = math.min(100.0, st.nitro + 12.0)
       host.haptic("light")
       host.sfx("ring")
-      cz = 108.0 + j * 15.0
-      cx = (((clk.frame + j * 7) % 3) - 1) * 3.1
+      cz = 96.0 + j * 16.0
+      cx = (((clk.frame + j * 5) % 3) - 1) * 3.0
     if cz < -8.0:
-      cz = 108.0 + j * 14.0
-      cx = (((clk.frame + j * 13) % 3) - 1) * 3.1
+      cz = 96.0 + j * 14.0
+      cx = (((clk.frame + j * 11) % 3) - 1) * 3.0
     st.coinZ[j] = cz
     st.coinX[j] = cx
 
-  var gz = st.giftZ - speed * 0.9 * clk.dt
+  var rz = st.ringZ - speed * 0.94 * clk.dt
+  var rx = st.ringX
+  if rz < 2.3 and rz > -2.0 and (rx - jetX).abs() < 2.45:
+    st.rings = st.rings + 1
+    st.score = st.score + 480 * scoreMult
+    st.coins = st.coins + 180
+    st.nitro = math.min(100.0, st.nitro + 35.0)
+    st.pulseCharge = math.min(100.0, st.pulseCharge + 35.0)
+    host.haptic("light")
+    host.sfx("ring")
+    rz = 118.0 + (clk.frame % 18)
+    rx = (((clk.frame + st.rings * 5) % 3) - 1) * 2.8
+  if rz < -8.0:
+    rz = 114.0 + (clk.frame % 22)
+    rx = (((clk.frame + 2) % 3) - 1) * 2.8
+  st.ringZ = rz
+  st.ringX = rx
+
+  var gz = st.giftZ - speed * 0.88 * clk.dt
   var gx = st.giftX
-  if gz < 2.5 and gz > -2.0 and (gx - jetX).abs() < 2.3:
+  if gz < 2.5 and gz > -2.0 and (gx - jetX).abs() < 2.2:
     st.gifts = st.gifts + 1
-    kind = st.giftCycle % 4
+    kind = st.giftCycle % 3
     st.giftCycle = st.giftCycle + 1
     if kind == 0:
-      st.shieldTimer = 7.0
+      st.shieldTimer = 6.5
       st.bannerColor = 0xFF06B6D4
       if lang == "en":
-        st.bannerText = "🎁 GIFT: 🛡️ CYBER SHIELD (7s)!"
+        st.bannerText = "🎁 GIFT: 🛡️ CYBER SHIELD (6s)!"
       else:
-        st.bannerText = "🎁 هدية: 🛡️ درع سيبراني منيع 7 ثوانٍ!"
+        st.bannerText = "🎁 هدية: 🛡️ درع سيبراني منيع!"
     else if kind == 1:
-      st.coins = st.coins + 750
-      st.score = st.score + 1000
+      st.coins = st.coins + 700
+      st.nitro = 100.0
       st.bannerColor = 0xFFF59E0B
       if lang == "en":
-        st.bannerText = "🎁 JACKPOT CHEST: +750 🪙!"
+        st.bannerText = "🎁 TREASURE: +700 🪙 + FULL NITRO!"
       else:
-        st.bannerText = "🎁 كنز سيبراني: +750 عملة 🪙!"
-    else if kind == 2:
-      st.nitro = 100.0
-      st.boost = 2.8
-      st.bannerColor = 0xFFE879F9
-      if lang == "en":
-        st.bannerText = "🎁 GIFT: ⚡ HYPER OVERDRIVE!"
-      else:
-        st.bannerText = "🎁 هدية: ⚡ شحن نيترو كامل + تيربو!"
+        st.bannerText = "🎁 كنز: +700 🪙 + شحن نيترو كامل!"
     else:
-      st.multiTimer = 9.0
-      st.bannerColor = 0xFF10B981
+      st.multiTimer = 8.0
+      st.bannerColor = 0xFFEC4899
       if lang == "en":
         st.bannerText = "🎁 GIFT: 🔥 3× SCORE BOOST!"
       else:
@@ -284,208 +408,247 @@ else if isPlaying:
     st.bannerTimer = 2.8
     host.haptic("medium")
     host.sfx("reward")
-    gz = 132.0
-    gx = (((clk.frame + st.gifts * 5) % 3) - 1) * 3.1
+    gz = 135.0
+    gx = (((clk.frame + st.gifts * 5) % 3) - 1) * 3.0
   if gz < -8.0:
-    gz = 126.0 + (clk.frame % 18)
-    gx = (((clk.frame + 3) % 3) - 1) * 3.1
+    gz = 128.0 + (clk.frame % 20)
+    gx = (((clk.frame + 3) % 3) - 1) * 3.0
   st.giftZ = gz
   st.giftX = gx
 
+# 5 عوالم 3D متمايزة التفاصيل بالكامل!
 var presetName = "cyber"
-var skyCols = ["#050214", "#1E0A3C", "#581C87", "#DB2777"]
+var skyCols = ["#090218", "#1E063B", "#4C0B5A", "#BE185D"]
 var fogCol = "#3B0764"
 var roadTex = texCyber
 var roadGrid = "#E879F9"
-var railCol = "#F472B6"
-var peakCol = "#2E1065"
-var planetCol = "#EC4899"
+var railCol = "#EC4899"
+var peakCol = "#1E0B36"
+var planetCol = "#F472B6"
 if st.stage == 1:
   presetName = "space"
-  skyCols = ["#020617", "#06182C", "#0C4A6E", "#0E7490"]
-  fogCol = "#082F49"
+  skyCols = ["#020B1C", "#082644", "#0C5A7E", "#14B8A6"]
+  fogCol = "#083344"
   roadTex = texRoad
   roadGrid = "#06B6D4"
   railCol = "#22D3EE"
-  peakCol = "#0F2942"
+  peakCol = "#13324D"
   planetCol = "#38BDF8"
 else if st.stage == 2:
   presetName = "sunset"
-  skyCols = ["#0F172A", "#1E3A5F", "#C2410C", "#F59E0B"]
-  fogCol = "#7C2D12"
+  skyCols = ["#111827", "#312E81", "#B45309", "#F59E0B"]
+  fogCol = "#78350F"
   roadTex = texRoad
   roadGrid = "#F59E0B"
   railCol = "#FBBF24"
   peakCol = "#451A03"
   planetCol = "#FDE047"
 else if st.stage == 3:
-  presetName = "sunset"
-  skyCols = ["#1A0505", "#450A0A", "#9A3412", "#F59E0B"]
+  presetName = "canyon"
+  skyCols = ["#180404", "#450A0A", "#9A3412", "#EA580C"]
   fogCol = "#7C2D12"
   roadTex = texMagma
   roadGrid = "#FB923C"
-  railCol = "#FDE047"
-  peakCol = "#451A03"
-  planetCol = "#F97316"
+  railCol = "#F97316"
+  peakCol = "#290D07"
+  planetCol = "#FB923C"
 else if st.stage == 4:
   presetName = "space"
-  skyCols = ["#020617", "#1E1B4B", "#4C1D95", "#F59E0B"]
-  fogCol = "#312E81"
+  skyCols = ["#020617", "#0F172A", "#1D4ED8", "#38BDF8"]
+  fogCol = "#1E3A8A"
   roadTex = texRoad
-  roadGrid = "#FDE047"
-  railCol = "#FBBF24"
-  peakCol = "#1E1B4B"
-  planetCol = "#FDE047"
+  roadGrid = "#60A5FA"
+  railCol = "#38BDF8"
+  peakCol = "#0F1E3E"
+  planetCol = "#93C5FD"
 
-s = e3d.scene("أفق القدس 3D", preset: presetName, sky: skyCols, fog: fogCol, fogNear: 36.0, fogFar: 120.0)
+s = e3d.scene("أفق القدس 3D", preset: presetName, sky: skyCols, fog: fogCol, fogNear: 36.0, fogFar: 124.0)
 
-var fov = 67.0
-if turboActive:
-  fov = 75.0
-s.camera(pos: [jetX * 0.5, 4.1, -9.2], target: [jetX * 0.32, 1.4, 30.0], fov: fov)
+var turboFov = 0.0
+if st.boost > 0.0:
+  turboFov = 11.0
+var camY = 4.15
+var camZ = -9.2
+var camFov = 65.0 + turboFov + st.pulseWave * 5.0
+if st.camMode == 1:
+  camY = 2.65
+  camZ = -6.2
+  camFov = 70.0 + turboFov
+else if st.camMode == 2:
+  camY = 5.4
+  camZ = -11.6
+  camFov = 62.0 + turboFov
+s.camera(pos: [jetX * 0.52, camY, camZ], target: [jetX * 0.3, 1.5, 32.0], fov: camFov)
 
-s.sphere("cyberOrb", pos: [14.0, 26.0, 98.0], radius: 10.2, segments: 24, color: planetCol, material: "glossy", roughness: 0.14, castShadow: false)
-s.ring("cyberRing", pos: [14.0, 26.0, 98.0], radius: 16.0, thickness: 0.7, segments: 28, rot: [1.18, 0.22, -0.35], color: "#38BDF8", material: "neon")
+s.sphere("planet", pos: [14.5, 25.0, 98.0], radius: 9.8, segments: 24, color: planetCol, material: "glossy", roughness: 0.2, castShadow: false)
+s.ring("planetRing", pos: [14.5, 25.0, 98.0], radius: 16.0, thickness: 0.72, segments: 28, rot: [1.15, 0.16, -0.32], color: railCol, material: "neon")
 
 tileLen = 15.0
 scroll = st.dist % tileLen
 for t in 0..6:
   tz = t * tileLen - scroll + 2.0
-  s.plane("road_{t}", pos: [0.0, 0.0, tz], size: [14.5, tileLen], texture: roadTex, uvScale: 1.0, color: "#120624", gridColor: roadGrid, gridStep: 7.25, material: "asphalt", roughness: 0.55)
-  s.box("railL_{t}", pos: [-7.5, 0.34, tz], size: [0.26, 0.5, tileLen], color: railCol, material: "neon", castShadow: false)
-  s.box("railR_{t}", pos: [7.5, 0.34, tz], size: [0.26, 0.5, tileLen], color: railCol, material: "neon", castShadow: false)
+  s.plane("road_{t}", pos: [0.0, 0.0, tz], size: [14.4, tileLen], texture: roadTex, uvScale: 1.0, color: "#0D061A", gridColor: roadGrid, gridStep: 7.2, material: "asphalt", roughness: 0.55)
+  s.box("railL_{t}", pos: [-7.4, 0.34, tz], size: [0.26, 0.5, tileLen], color: railCol, material: "neon", castShadow: false)
+  s.box("railR_{t}", pos: [7.4, 0.34, tz], size: [0.26, 0.5, tileLen], color: railCol, material: "neon", castShadow: false)
 
 for k in 0..5:
   pz = k * 17.0 - (st.dist % 17.0) + 6.0
   if pz > -4.0:
-    mh = 8.6 + ((k * 3) % 4) * 3.0
-    s.pyramid("peakL_{k}", pos: [-16.8, mh * 0.5, pz], size: [11.2, mh, 11.2], color: peakCol, material: "stone", roughness: 0.8)
-    s.pyramid("peakR_{k}", pos: [16.8, mh * 0.5, pz], size: [11.2, mh, 11.2], color: peakCol, material: "stone", roughness: 0.8)
-    s.cylinder("pylonL_{k}", pos: [-9.0, 3.5, pz], radius: 0.28, height: 7.0, color: railCol, material: "neon")
-    s.cylinder("pylonR_{k}", pos: [9.0, 3.5, pz], radius: 0.28, height: 7.0, color: railCol, material: "neon")
-    if st.stage == 5 and (k % 2 == 0):
-      s.box("cyberArch_{k}", pos: [0.0, 6.8, pz], size: [18.5, 0.42, 0.65], color: "#38BDF8", material: "neon")
+    mh = 10.0 + ((k * 3) % 4) * 4.2
+    if st.stage == 5:
+      # الفصل 5: ناطحات سحاب المصفوفة السيبرانية + شرائط نيون + جسور هولوغرامية شاهقة!
+      s.box("towerL_{k}", pos: [-14.2, mh * 0.5, pz], size: [5.4, mh, 5.4], color: peakCol, material: "metal", roughness: 0.35)
+      s.box("towerR_{k}", pos: [14.2, mh * 0.5, pz], size: [5.4, mh, 5.4], color: peakCol, material: "metal", roughness: 0.35)
+      s.box("neonStripL_{k}", pos: [-11.4, mh * 0.52, pz], size: [0.22, mh * 0.88, 0.36], color: "#EC4899", material: "neon")
+      s.box("neonStripR_{k}", pos: [11.4, mh * 0.52, pz], size: [0.22, mh * 0.88, 0.36], color: "#22D3EE", material: "neon")
+      s.box("roofBeaconL_{k}", pos: [-14.2, mh + 0.4, pz], size: [2.4, 0.4, 2.4], color: "#C084FC", material: "neon")
+      s.box("roofBeaconR_{k}", pos: [14.2, mh + 0.4, pz], size: [2.4, 0.4, 2.4], color: "#22D3EE", material: "neon")
+      if k % 2 == 0:
+        s.box("cyberGate_{k}", pos: [0.0, 9.2, pz], size: [22.6, 0.44, 0.6], color: "#E879F9", material: "neon")
+    else if st.stage == 3:
+      s.pyramid("volcL_{k}", pos: [-16.8, mh * 0.5, pz], size: [12.0, mh, 12.0], color: peakCol, material: "stone", roughness: 0.9)
+      s.pyramid("volcR_{k}", pos: [16.8, mh * 0.5, pz], size: [12.0, mh, 12.0], color: peakCol, material: "stone", roughness: 0.9)
+      s.sphere("lavaCapL_{k}", pos: [-16.8, mh + 0.4, pz], radius: 1.25, segments: 12, color: "#FB923C", material: "neon", castShadow: false)
+      s.sphere("lavaCapR_{k}", pos: [16.8, mh + 0.4, pz], radius: 1.25, segments: 12, color: "#FB923C", material: "neon", castShadow: false)
+    else if st.stage == 4:
+      s.box("crystalL_{k}", pos: [-11.5, mh * 0.52, pz], size: [2.2, mh, 2.2], color: "#1E3A8A", material: "glass", opacity: 0.85)
+      s.box("crystalR_{k}", pos: [11.5, mh * 0.52, pz], size: [2.2, mh, 2.2], color: "#1E3A8A", material: "glass", opacity: 0.85)
+      if k % 2 == 0:
+        s.ring("citadelArch_{k}", pos: [0.0, 4.6, pz], radius: 10.6, thickness: 0.34, segments: 24, rot: [0.0, 0.0, 0.0], color: "#60A5FA", material: "neon")
+    else:
+      s.pyramid("peakL_{k}", pos: [-17.2, mh * 0.5, pz], size: [11.5, mh, 11.5], color: peakCol, material: "stone", roughness: 0.85)
+      s.pyramid("peakR_{k}", pos: [17.2, mh * 0.5, pz], size: [11.5, mh, 11.5], color: peakCol, material: "stone", roughness: 0.85)
+      s.cylinder("pylonL_{k}", pos: [-9.1, 3.6, pz], radius: 0.36, height: 7.2, color: railCol, material: "neon")
+      s.cylinder("pylonR_{k}", pos: [9.1, 3.6, pz], radius: 0.36, height: 7.2, color: railCol, material: "neon")
 
-for p in 0..8:
-  spZ = 95.0 - ((st.dist * 2.1 + p * 11.0) % 95.0)
-  spX = (((p * 7) % 9) - 4) * 2.7
-  spY = 3.5 + (p % 4) * 1.9
-  s.particle(pos: [spX, spY, spZ], size: 0.16, color: "#E879F9", glow: true)
+for p in 0..9:
+  spZ = 98.0 - ((st.dist * 2.0 + p * 11.0) % 98.0)
+  spX = (((p * 5) % 9) - 4) * 3.0
+  spY = 2.8 + (p % 4) * 2.1
+  s.particle(pos: [spX, spY, spZ], size: 0.16, color: railCol, glow: true)
 
-if st.mode != "menu":
+if st.mode != "menu" and st.mode != "briefing":
+  if st.ringZ > -3.0 and st.ringZ < 104.0:
+    s.ring("energyGate", pos: [st.ringX, 1.95, st.ringZ], radius: 2.35, thickness: 0.28, segments: 24, rot: [0.0, 0.0, clk.time * 2.1], color: "#22D3EE", material: "neon")
+
+  # زعيم الفصل 5 التفاعلي 3D: مدمّرة «الدرع المظلم»!
+  if bossActive:
+    by = 4.2 + math.sin(clk.time * 2.4) * 0.45
+    var bossCoreCol = "#EC4899"
+    if st.bossHitFlash > 0.15:
+      bossCoreCol = "#FFFFFF"
+    s.sphere("bossCore", pos: [st.bossX, by, 45.0], radius: 2.35, segments: 20, color: bossCoreCol, material: "neon")
+    s.box("bossWingL", pos: [st.bossX - 4.4, by - 0.1, 45.0], size: [4.2, 0.75, 2.2], color: "#2E1065", material: "metal", roughness: 0.25)
+    s.box("bossWingR", pos: [st.bossX + 4.4, by - 0.1, 45.0], size: [4.2, 0.75, 2.2], color: "#2E1065", material: "metal", roughness: 0.25)
+    s.ring("bossHalo", pos: [st.bossX, by, 45.0], radius: 3.6, thickness: 0.28, segments: 24, rot: [0.4, clk.time * 1.4, clk.time * 0.8], color: "#22D3EE", material: "neon")
+
   for i in 0..4:
     oz = st.obsZ[i]
     ox = st.obsX[i]
     if oz > -3.0 and oz < 104.0:
-      oy = 1.68 + math.sin(clk.time * 5.0 + i * 1.4) * 0.16
-      dRoll = math.sin(clk.time * 3.2 + i) * 0.09
-      s.sprite("drone_{i}", pos: [ox, oy, oz], texture: texDrone, width: 3.45, height: 2.7, roll: dRoll, castShadow: true, glowColor: "#F43F5E")
+      oy = 1.65 + math.sin(clk.time * 4.5 + i * 1.4) * 0.16
+      dRoll = math.sin(clk.time * 2.8 + i) * 0.08
+      s.sprite("drone_{i}", pos: [ox, oy, oz], texture: texDrone, width: 3.35, height: 2.6, roll: dRoll, castShadow: true, glowColor: "#F43F5E")
 
   for j in 0..2:
     cz = st.coinZ[j]
     cx = st.coinX[j]
-    if cz > -3.0 and cz < 102.0:
-      cy = 1.62 + math.sin(clk.time * 4.4 + j * 1.7) * 0.22
-      cRoll = math.sin(clk.time * 3.5 + j) * 0.26
+    if cz > -3.0 and cz < 100.0:
+      cy = 1.6 + math.sin(clk.time * 4.0 + j * 1.7) * 0.22
+      cRoll = math.sin(clk.time * 3.2 + j) * 0.24
       s.sprite("coin_{j}", pos: [cx, cy, cz], texture: texCoin, width: 1.95, height: 1.95, roll: cRoll, castShadow: true, glowColor: "#FACC15")
 
-  if st.giftZ > -3.0 and st.giftZ < 104.0:
-    gy = 1.78 + math.sin(clk.time * 4.0) * 0.25
-    gRoll = math.sin(clk.time * 2.8) * 0.16
-    s.sprite("giftCrate", pos: [st.giftX, gy, st.giftZ], texture: texGift, width: 2.55, height: 2.4, roll: gRoll, castShadow: true, glowColor: "#34D399")
+  if st.giftZ > -3.0 and st.giftZ < 102.0:
+    gy = 1.75 + math.sin(clk.time * 3.8) * 0.25
+    gRoll = math.sin(clk.time * 2.6) * 0.16
+    s.sprite("giftCrate", pos: [st.giftX, gy, st.giftZ], texture: texGift, width: 2.5, height: 2.35, roll: gRoll, castShadow: true, glowColor: "#34D399")
 
-  # شعاع البلازما المزدوج 3D
   if st.boltActive:
-    s.cylinder("boltL", pos: [st.boltX - 0.85, 1.45, st.boltZ], radius: 0.14, height: 4.8, segments: 10, rot: [1.57, 0.0, 0.0], color: "#F472B6", material: "neon", castShadow: false)
-    s.cylinder("boltR", pos: [st.boltX + 0.85, 1.45, st.boltZ], radius: 0.14, height: 4.8, segments: 10, rot: [1.57, 0.0, 0.0], color: "#38BDF8", material: "neon", castShadow: false)
-    s.light(pos: [st.boltX, 1.6, st.boltZ], color: "#F472B6", intensity: 2.4, radius: 14.0)
+    s.box("plasmaBoltL", pos: [st.boltX - 0.85, 1.3, st.boltZ], size: [0.24, 0.24, 5.8], color: "#F472B6", material: "neon")
+    s.box("plasmaBoltR", pos: [st.boltX + 0.85, 1.3, st.boltZ], size: [0.24, 0.24, 5.8], color: "#22D3EE", material: "neon")
 
-  # انفجار بلازما لحظة تدمير طائرة العدو!
   if st.boomTimer > 0.05:
-    rad = (1.15 - st.boomTimer) * 3.6 + 0.5
-    s.sphere("boomCore", pos: [st.boomX, 1.65, st.boomZ], radius: rad * 0.52, color: "#FEF08A", material: "neon", castShadow: false)
-    for ex in 0..7:
-      ang = ex * 0.785 + clk.time * 6.0
-      s.particle(pos: [st.boomX + math.cos(ang) * rad, 1.65 + math.sin(ang) * rad * 0.7, st.boomZ], size: 0.3, color: "#F472B6", glow: true)
+    br = 1.2 + (1.0 - st.boomTimer) * 4.6
+    s.sphere("boomCore", pos: [st.boomX, 1.8, st.boomZ], radius: br * 0.55, segments: 14, color: "#FACC15", material: "neon", castShadow: false)
+    s.ring("boomRing", pos: [st.boomX, 1.8, st.boomZ], radius: br, thickness: 0.3, segments: 20, rot: [0.3, clk.time * 3.0, 0.0], color: "#EC4899", material: "neon")
 
-# ==============================================================================
-# المقاتلة السيبرانية الواقعية (منظور مطاردة خلفي أفقي) + نيران بلازما مزدوجة من الفوهتين!
-# ==============================================================================
 px = jetX
-py = 1.18 + math.sin(clk.time * 4.8) * 0.07
+py = 1.18 + math.sin(clk.time * 4.6) * 0.07
 b = st.bank
 
 var jetGlow = "#C084FC"
+var flameCol = "#E879F9"
+var flamePwr = 1.18
+if st.boost > 0.0:
+  flameCol = "#22D3EE"
+  flamePwr = 2.0
 if st.shieldTimer > 0.0:
   jetGlow = "#34D399"
-else if turboActive:
-  jetGlow = "#38BDF8"
 var jetTint = null
 if st.hitFlash > 0.2:
   jetTint = "#FF2233"
 
-var flamePower = 1.12
-var outerCol = "#EC4899"
-if turboActive:
-  flamePower = 2.25
-  outerCol = "#38BDF8"
+if st.pulseWave > 0.05:
+  s.ring("empWave", pos: [px, py, 0.2], radius: 1.8 + (1.0 - st.pulseWave) * 5.8, thickness: 0.22, segments: 24, rot: [1.57, 0.0, 0.0], color: "#5EEAD4", material: "neon")
 
 s.sprite(
   "playerJet",
   pos: [px, py, 0.0],
   texture: texJet,
-  width: 5.8,
-  height: 2.4,
+  width: 5.5,
+  height: 2.5,
   roll: b,
   castShadow: true,
   glowColor: jetGlow,
   tint: jetTint,
-  thrusterColor: outerCol,
-  thrusterPower: flamePower,
-  thrusterSpread: 0.074,
-  thrusterY: 0.266,
-  thrusterRadius: 0.046,
+  thrusterColor: flameCol,
+  thrusterPower: flamePwr,
+  thrusterSpread: 0.078,
+  thrusterY: 0.308,
+  thrusterRadius: 0.048,
 )
 
-s.light(pos: [px, py + 0.2, -2.1], color: outerCol, intensity: 2.1 + math.sin(clk.time * 38.0) * 0.45, radius: 15.0)
+s.light(pos: [px, py + 0.2, -2.0], color: flameCol, intensity: 2.1 + math.sin(clk.time * 36.0) * 0.35, radius: 16.0)
 
-if st.hitFlash > 0.2:
-  s.shake(amount: st.hitFlash * 0.5)
-else if st.boomTimer > 0.45:
-  s.shake(amount: 0.26)
-else if turboActive:
-  s.shake(amount: 0.09)
+if st.hitFlash > 0.2 or st.bossHitFlash > 0.2:
+  s.shake(amount: math.max(st.hitFlash, st.bossHitFlash) * 0.45)
+else if st.boost > 0.0:
+  s.shake(amount: 0.14)
 
 s.render()
 
 var stageName = "وادي الفجر"
+if lang == "en":
+  stageName = "Dawn Canyon"
 if st.stage == 2:
-  stageName = "جسر السحاب"
+  stageName = "جسر العاصفة"
+  if lang == "en":
+    stageName = "Monsoon Bridge"
 else if st.stage == 3:
-  stageName = "بركان المدار"
+  stageName = "فوهة البركان"
+  if lang == "en":
+    stageName = "Magma Rift"
 else if st.stage == 4:
   stageName = "قلعة النجوم"
-else if st.stage == 5:
-  stageName = "المسار السيبراني"
-if lang == "en":
-  if st.stage == 1:
-    stageName = "Dawn Canyon"
-  else if st.stage == 2:
-    stageName = "Cloud Bridge"
-  else if st.stage == 3:
-    stageName = "Lava Core"
-  else if st.stage == 4:
+  if lang == "en":
     stageName = "Star Citadel"
-  else:
-    stageName = "Cyber Overdrive"
+else if st.stage == 5:
+  stageName = "المصفوفة السيبرانية"
+  if lang == "en":
+    stageName = "Cyber Nexus"
 
-var stageProg = (st.dist % 400.0) / 400.0
-if st.stage == 5 and st.dist >= 2000.0:
-  stageProg = 1.0
+var stageProg = (st.dist % 450.0) / 450.0
+if st.stage == 5:
+  stageProg = (100.0 - st.bossHp) / 100.0
 
 var activeBanner = ""
 if st.bannerTimer > 0.0:
   activeBanner = st.bannerText
+var activeCommsSpeaker = ""
+var activeCommsText = ""
+if st.commsTimer > 0.0:
+  activeCommsSpeaker = st.commsSpeaker
+  activeCommsText = st.commsText
 
 var introUi = null
 var topUi = null
@@ -493,14 +656,31 @@ var bottomUi = null
 var overUi = null
 
 if st.mode == "menu":
-  introUi = hud.buildIntroScreen(lang, muted, st.coins)
+  introUi = hud.buildIntroScreen(lang, muted, st.coins, st.kills)
+else if st.mode == "briefing":
+  var bName = "المصفوفة السيبرانية — مواجهة الزعيم"
+  var bStory = "دخلنا قلب مدينة النيون السيبرانية حيث تحرس مدمّرة «الدرع المظلم» برج الإرسال المركزي. وجّه مدفع البلازما نحو نواتها المضيئة لتحرير الأفق!"
+  var bObj = "اضرب نواة «الدرع المظلم» بمدفع البلازما 5 مرات لتحقيق النصر النهائي للحملة."
+  var bSpk = "القائد طارق · الفصل الخامس والأخير"
+  var bLine = "أطلق البلازما عندما تتقاطع طائرتك مع خط الزعيم، واستخدم التيربو والدرع النبضي!"
+  var bCol = 0xFFEC4899
+  if lang == "en":
+    bName = "Cyber Nexus — Final Boss"
+    bStory = "Deep inside the neon megacity trench, the Vanguard Dreadnought guards the central relay. Strike its glowing core with Twin Plasma!"
+    bObj = "Hit the Vanguard Dreadnought core 5 times with Twin Plasma to win the Story Campaign."
+    bSpk = "Commander Tariq · Final Chapter"
+    bLine = "Line up your Twin Plasma shots with the Dreadnought and watch your EMP shield!"
+  overUi = hud.buildBriefingCard(st.briefChapter, bName, bStory, bObj, bSpk, bLine, bCol, lang)
+else if st.mode == "victory":
+  topUi = hud.buildTopHud(st.score, st.coins, st.kills, st.hp, st.nitro, st.stage, stageName, 1.0, false, 0.0, st.shieldTimer, st.multiTimer, activeBanner, st.bannerColor, activeCommsSpeaker, activeCommsText, st.commsColor, lang)
+  overUi = hud.buildVictoryCard(st.score, st.coins, st.kills, lang)
 else:
-  topUi = hud.buildTopHud(st.score, st.coins, st.hp, st.combo, st.kills, st.stage, stageName, stageProg, st.shieldTimer, st.multiTimer, activeBanner, st.bannerColor, lang)
+  topUi = hud.buildTopHud(st.score, st.coins, st.kills, st.hp, st.nitro, st.stage, stageName, stageProg, bossActive, st.bossHp, st.shieldTimer, st.multiTimer, activeBanner, st.bannerColor, activeCommsSpeaker, activeCommsText, st.commsColor, lang)
   if st.mode == "play" and not st.over:
-    bottomUi = hud.buildBottomControls(st.nitro, turboActive, lang)
+    bottomUi = hud.buildBottomControls(st.nitro, st.boost > 0.0, st.pulseCharge, st.camMode, lang)
   if st.mode == "pause":
     overUi = hud.buildPauseCard(st.stage, stageName, lang, muted)
   else if st.over:
-    overUi = hud.buildGameOverCard(st.score, st.coins, st.gifts, st.kills, st.stage, stageName, lang)
+    overUi = hud.buildGameOverCard(st.score, st.coins, st.kills, st.gifts, st.stage, stageName, lang)
 
 host.publishUi(topUi, bottomUi, overUi, hud.themeConfig(), introUi)

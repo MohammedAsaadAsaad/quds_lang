@@ -487,7 +487,7 @@ class _QudsGame3DPainter extends CustomPainter {
     final cxScreen = w * 0.5;
     final cyScreen = h * 0.5;
 
-    // Subtle atmospheric horizon glow line
+    // Atmospheric horizon glow band + distant sun/nebula bloom
     final horizonY = (cyScreen +
             (forward.y /
                     math.max(
@@ -500,45 +500,125 @@ class _QudsGame3DPainter extends CustomPainter {
         .clamp(h * 0.15, h * 0.85);
     final fogColor = _parseHex(scene.fogColor, skyList.last);
     final skyLuminance = skyList.first.computeLuminance();
+    final animT = scene.animation?.time ?? 0.0;
     canvas.drawRect(
-      Rect.fromLTWH(0, horizonY - 40, w, 80),
+      Rect.fromLTWH(0, horizonY - 56, w, 112),
       Paint()
         ..shader = ui.Gradient.linear(
-          Offset(0, horizonY - 40),
-          Offset(0, horizonY + 40),
+          Offset(0, horizonY - 56),
+          Offset(0, horizonY + 56),
           [
             fogColor.withValues(alpha: 0.0),
-            fogColor.withValues(alpha: 0.30),
+            fogColor.withValues(alpha: 0.42),
             fogColor.withValues(alpha: 0.0),
           ],
           const [0.0, 0.5, 1.0],
         ),
     );
 
-    // Subtle distant starfield in night skies OR sunlit drifting clouds in daytime skies
-    if (skyLuminance < 0.16) {
-      final starPaint = Paint()..color = const Color(0x55E2E8F0);
-      for (var i = 0; i < 24; i++) {
+    // Rich distant starfield + aurora ribbon in night/space skies OR layered sunlit clouds in daytime skies
+    if (skyLuminance < 0.18) {
+      // Soft atmospheric aurora/nebula ribbon across upper sky
+      final nebulaColor = Color.lerp(skyList.last, fogColor, 0.45) ?? fogColor;
+      final nebulaCenter = Offset(
+        w * (0.52 + math.sin(animT * 0.12) * 0.08),
+        horizonY * 0.42,
+      );
+      canvas.drawOval(
+        Rect.fromCenter(
+            center: nebulaCenter, width: w * 1.15, height: h * 0.24),
+        Paint()
+          ..shader = ui.Gradient.radial(
+            nebulaCenter,
+            w * 0.58,
+            [
+              nebulaColor.withValues(alpha: 0.22),
+              nebulaColor.withValues(alpha: 0.06),
+              nebulaColor.withValues(alpha: 0.0),
+            ],
+            const [0.0, 0.55, 1.0],
+          ),
+      );
+      for (var i = 0; i < 42; i++) {
         final sx = ((i * 97 + 19) % 100) * 0.01 * w;
-        final sy = ((i * 53 + 7) % 38) * 0.01 * h;
-        final r = (i % 3 == 0) ? 1.4 : 0.85;
-        canvas.drawCircle(Offset(sx, sy), r, starPaint);
+        final sy = ((i * 53 + 7) % 44) * 0.01 * h;
+        final twinkle =
+            0.45 + 0.55 * (0.5 + 0.5 * math.sin(animT * 2.4 + i * 1.7));
+        final r = (i % 5 == 0) ? 1.65 : ((i % 3 == 0) ? 1.2 : 0.78);
+        canvas.drawCircle(
+          Offset(sx, sy),
+          r,
+          Paint()
+            ..color = const Color(0xFFE2E8F0)
+                .withValues(alpha: 0.28 + 0.48 * twinkle),
+        );
       }
     } else {
-      final drift = ((scene.animation?.time ?? 0.0) * 8.0) % (w + 160.0);
-      final cloudPaint = Paint()..color = Colors.white.withValues(alpha: 0.34);
-      for (var i = 0; i < 5; i++) {
-        final cx = ((i * 217.0 + drift) % (w + 160.0)) - 80.0;
-        final cy = h * (0.09 + (i % 3) * 0.075);
-        final s = 18.0 + (i % 3) * 7.0;
+      // Warm solar atmospheric bloom near horizon
+      final sunCenter = Offset(w * 0.68, horizonY * 0.64);
+      canvas.drawCircle(
+        sunCenter,
+        w * 0.34,
+        Paint()
+          ..shader = ui.Gradient.radial(
+            sunCenter,
+            w * 0.34,
+            [
+              const Color(0x55FFFBEB),
+              skyList.last.withValues(alpha: 0.18),
+              const Color(0x00FFFBEB),
+            ],
+            const [0.0, 0.45, 1.0],
+          ),
+      );
+      final drift = (animT * 9.0) % (w + 180.0);
+      final cloudPaint = Paint()..color = Colors.white.withValues(alpha: 0.32);
+      for (var i = 0; i < 7; i++) {
+        final cx = ((i * 187.0 + drift) % (w + 180.0)) - 90.0;
+        final cy = h * (0.08 + (i % 4) * 0.062);
+        final s = 17.0 + (i % 3) * 8.0;
         canvas.drawOval(
-          Rect.fromCenter(center: Offset(cx, cy), width: s * 3.4, height: s),
+          Rect.fromCenter(center: Offset(cx, cy), width: s * 3.6, height: s),
           cloudPaint,
         );
         canvas.drawCircle(
-            Offset(cx - s * 0.7, cy - s * 0.25), s * 0.62, cloudPaint);
+            Offset(cx - s * 0.72, cy - s * 0.25), s * 0.64, cloudPaint);
         canvas.drawCircle(
-            Offset(cx + s * 0.45, cy - s * 0.32), s * 0.72, cloudPaint);
+            Offset(cx + s * 0.48, cy - s * 0.32), s * 0.74, cloudPaint);
+      }
+    }
+
+    // Two parallax distant mountain/skyline silhouette ridges along the horizon
+    if (hasElevatedSurface) {
+      final parallaxBase = -camPos.x * 2.2;
+      for (var layer = 0; layer < 2; layer++) {
+        final ridgePath = Path()..moveTo(-20, horizonY + 14);
+        final steps = 14;
+        final stepW = (w + 40) / steps;
+        final shift = parallaxBase * (layer == 0 ? 0.45 : 0.9);
+        final maxPeak = layer == 0 ? h * 0.085 : h * 0.052;
+        for (var i = 0; i <= steps; i++) {
+          final rx = -20 + i * stepW;
+          final phase =
+              i * (layer == 0 ? 1.35 : 2.1) + layer * 4.2 + shift * 0.015;
+          final ridgeH = maxPeak *
+              (0.28 +
+                  0.44 * (0.5 + 0.5 * math.sin(phase)) +
+                  0.28 * (0.5 + 0.5 * math.cos(phase * 1.9 + 0.7)));
+          ridgePath.lineTo(rx, horizonY - ridgeH + layer * 5.0);
+        }
+        ridgePath
+          ..lineTo(w + 20, horizonY + 14)
+          ..close();
+        final ridgeCol = Color.lerp(
+          fogColor,
+          skyList.first,
+          layer == 0 ? 0.42 : 0.62,
+        )!;
+        canvas.drawPath(
+          ridgePath,
+          Paint()..color = ridgeCol.withValues(alpha: layer == 0 ? 0.52 : 0.72),
+        );
       }
     }
 
@@ -1418,6 +1498,41 @@ class _QudsGame3DPainter extends CustomPainter {
         bg: hl.bg != null ? _parseHex(hl.bg) : null,
       );
     }
+
+    // 11. Dynamic High-Speed Afterburner Peripheral Speed-Lines & Cinematic Vignette
+    if (cam.fov > 69.0) {
+      final intensity = ((cam.fov - 69.0) / 10.0).clamp(0.0, 1.0);
+      final streakPaint = Paint()
+        ..color = Colors.white.withValues(alpha: 0.20 * intensity)
+        ..strokeWidth = 1.6
+        ..strokeCap = StrokeCap.round;
+      for (var i = 0; i < 14; i++) {
+        final angle = (i / 14.0) * math.pi * 2.0 + (animT * 0.4);
+        final phase = ((animT * 5.2 + i * 0.37) % 1.0);
+        final r0 = math.min(w, h) * (0.36 + phase * 0.16);
+        final r1 = r0 + math.min(w, h) * (0.14 + 0.12 * intensity);
+        final p0 = Offset(
+            cxScreen + math.cos(angle) * r0, cyScreen + math.sin(angle) * r0);
+        final p1 = Offset(
+            cxScreen + math.cos(angle) * r1, cyScreen + math.sin(angle) * r1);
+        canvas.drawLine(p0, p1, streakPaint);
+      }
+    }
+
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = ui.Gradient.radial(
+          Offset(cxScreen, cyScreen * 0.96),
+          math.max(w, h) * 0.78,
+          const [
+            Color(0x00000000),
+            Color(0x00000000),
+            Color(0x3D020617),
+          ],
+          const [0.0, 0.62, 1.0],
+        ),
+    );
   }
 
   /// Paints a perspective-scaled 3D transparent image sprite with optional

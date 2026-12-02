@@ -1,4 +1,4 @@
-# أفق القدس 3D — الإصدار الأصلي v1.0.0 (مقاتلة 3D واقعية + طائرات معادية + عملات ذهبية + هدايا وجوائز مراحل!)
+# أفق القدس 3D — الإصدار الأصلي v1.0.0 (حملة القصة: حراس النور · الفصول 1–2 · عالم 3D غني التفاصيل + بوابات طاقة + درع نبضي + 3 كاميرات!)
 use quds:engine3d as e3d
 use quds:physics as phys
 use dart:math as math
@@ -18,23 +18,45 @@ texGift = host.tex("gift")
 texCoin = host.tex("coin")
 
 st = e3d.store(
-  mode: "menu", dist: 0.0, score: 0, coins: 0, gifts: 0, hp: 100.0,
-  over: false, stage: 1, maxReached: 1,
+  mode: "menu", briefChapter: 1, camMode: 0,
+  dist: 0.0, score: 0, coins: 0, gifts: 0, rings: 0, hp: 100.0,
+  pulseCharge: 100.0, pulseWave: 0.0,
+  over: false, stage: 1, maxReached: 1, storyBeat: 0,
   targetX: 0.0, jetX: 0.0, bank: 0.0,
   obsZ: [36.0, 64.0, 92.0, 120.0],
   obsX: [-3.1, 0.0, 3.1, -2.6],
   coinZ: [28.0, 52.0, 78.0],
   coinX: [0.0, 3.0, -3.0],
-  giftZ: 74.0, giftX: 0.0, giftCycle: 0,
+  ringZ: 68.0, ringX: 0.0,
+  giftZ: 82.0, giftX: 2.8, giftCycle: 0,
   shieldTimer: 0.0, multiTimer: 0.0,
   bannerText: "", bannerColor: 0xFF10B981, bannerTimer: 0.0,
+  commsSpeaker: "", commsText: "", commsColor: 0xFF38BDF8, commsTimer: 0.0,
   hitFlash: 0.0
 )
 
 if cmd == "start" or cmd == "restart":
   st.reset()
   st.mode = "play"
+  st.storyBeat = 1
+  st.commsColor = 0xFF38BDF8
+  st.commsTimer = 4.6
+  if lang == "en":
+    st.commsSpeaker = "Commander Tariq · Squadron Lead"
+    st.commsText = "Dawn Observatory is under drone lockdown. Fly through energy rings and breach the canyon!"
+  else:
+    st.commsSpeaker = "القائد طارق · قائد سرب الأفق"
+    st.commsText = "مرصد وادي الفجر تحت حصار الدرونات! اخترق حلقات الطاقة وافتح الممر نحو الجسر!"
   host.sfx("launch")
+else if cmd == "brief:1":
+  st.briefChapter = 1
+  st.mode = "briefing"
+else if cmd == "brief:2":
+  st.briefChapter = 2
+  st.mode = "briefing"
+else if cmd == "open_briefing":
+  st.briefChapter = st.stage
+  st.mode = "briefing"
 else if cmd == "pause":
   if st.mode == "play" and not st.over:
     st.mode = "pause"
@@ -45,6 +67,22 @@ else if cmd == "menu":
   st.mode = "menu"
   st.over = false
   st.hp = 100.0
+else if cmd == "cycle_cam":
+  st.camMode = (st.camMode + 1) % 3
+  host.haptic("light")
+else if cmd == "pulse":
+  if st.mode == "play" and not st.over and st.pulseCharge >= 100.0:
+    st.pulseCharge = 0.0
+    st.pulseWave = 1.0
+    st.shieldTimer = math.max(st.shieldTimer, 2.8)
+    st.bannerColor = 0xFF14B8A6
+    st.bannerTimer = 2.0
+    if lang == "en":
+      st.bannerText = "🛡️ EMP SHIELD PULSE ACTIVE!"
+    else:
+      st.bannerText = "🛡️ تفعيل درع النبضة الكهرومغناطيسية!"
+    host.haptic("medium")
+    host.sfx("ring")
 else if cmd == "left":
   st.targetX = phys.clamp(st.targetX - 1.35, -4.1, 4.1)
 else if cmd == "right":
@@ -55,80 +93,133 @@ else if cmd == "level:1":
   st.stage = 1
   st.maxReached = 1
   st.dist = 0.0
+  st.storyBeat = 1
+  st.commsColor = 0xFF38BDF8
+  st.commsTimer = 4.6
+  if lang == "en":
+    st.commsSpeaker = "Commander Tariq · Chapter 1"
+    st.commsText = "Entering Dawn Canyon Gates. Watch the canyon pylons and hit every blue warp ring!"
+  else:
+    st.commsSpeaker = "القائد طارق · الفصل الأول"
+    st.commsText = "دخول بوابات وادي الفجر! تجنّب الدرونات واعبر حلقات الطاقة لرفع سرعتك."
   host.sfx("launch")
 else if cmd == "level:2":
   st.reset()
   st.mode = "play"
   st.stage = 2
   st.maxReached = 2
-  st.dist = 400.0
+  st.dist = 450.0
+  st.storyBeat = 3
+  st.commsColor = 0xFFF59E0B
+  st.commsTimer = 4.8
+  if lang == "en":
+    st.commsSpeaker = "Navigator Layla · Chapter 2"
+    st.commsText = "Welcome to Golden Monsoon Bridge! Electromagnetic storm ahead — hold steady!"
+  else:
+    st.commsSpeaker = "الملاحة ليلى · الفصل الثاني"
+    st.commsText = "وصلنا جسر العاصفة الذهبي! الإشارات تتشوش من السرب الاعتراضي — حافظ على توازنك!"
   host.sfx("launch")
 
 isPlaying = st.mode == "play" and not st.over
 
-# حركة ناعمة وانسيابية بالكامل (سحب على الشاشة أو ضغط مستمر على الأسهم!)
-if st.mode == "menu":
+if st.mode == "menu" or st.mode == "briefing":
   st.targetX = math.sin(clk.time * 0.72) * 2.4
 else if isPlaying:
   if ptr.down:
     st.targetX = phys.clamp(ptr.x * 5.0, -4.1, 4.1)
   else if steerInput != 0.0:
-    st.targetX = phys.clamp(st.targetX + steerInput * 10.5 * clk.dt, -4.1, 4.1)
+    st.targetX = phys.clamp(st.targetX + steerInput * 10.8 * clk.dt, -4.1, 4.1)
 
 prevX = st.jetX
 if st.mode != "pause":
-  st.jetX = st.jetX + (st.targetX - st.jetX) * math.min(1.0, clk.dt * 10.5)
+  st.jetX = st.jetX + (st.targetX - st.jetX) * math.min(1.0, clk.dt * 10.8)
   velX = (st.jetX - prevX) / math.max(0.008, clk.dt)
-  st.bank = st.bank + (phys.clamp(-velX * 0.055, -0.42, 0.42) - st.bank) * math.min(1.0, clk.dt * 11.0)
+  st.bank = st.bank + (phys.clamp(-velX * 0.056, -0.44, 0.44) - st.bank) * math.min(1.0, clk.dt * 11.5)
 jetX = st.jetX
 
-if st.dist >= 400.0:
+if st.dist >= 450.0:
   st.stage = 2
 else:
   st.stage = 1
 
-# مكافأة اجتياز المرحلة تلقائياً (+500 عملة + 1000 نقطة + تعبئة درع!)
+# نبضات القصة التفاعلية الحية أثناء الطيران!
+if isPlaying:
+  if st.storyBeat == 1 and st.dist >= 200.0:
+    st.storyBeat = 2
+    st.commsColor = 0xFF34D399
+    st.commsTimer = 4.4
+    if lang == "en":
+      st.commsSpeaker = "Quds-AI · Tactical Core"
+      st.commsText = "Halfway through Dawn Canyon! Observatory beacon unlocked — EMP Shield Pulse ready."
+    else:
+      st.commsSpeaker = "قدس-AI · الذكاء التكتيكي"
+      st.commsText = "نصف وادي الفجر خلفنا! منارة المرصد تفتح — زر الدرع النبضي جاهز للحالات الحرجة."
+  else if st.storyBeat == 3 and st.dist >= 690.0:
+    st.storyBeat = 4
+    st.commsColor = 0xFFF43F5E
+    st.commsTimer = 4.8
+    if lang == "en":
+      st.commsSpeaker = "Vanguard Null · Intercepted Signal"
+      st.commsText = "You crossed the bridge... but the Orbital Magma Rift awaits in CodePush v1.1!"
+    else:
+      st.commsSpeaker = "الدرع المظلم · بث معترض"
+      st.commsText = "تجاوزت الجسر... لكن فوهة البركان وقلعة النجوم بانتظارك في توسعة CodePush!"
+
 if isPlaying and st.stage > st.maxReached:
   st.maxReached = st.stage
+  st.storyBeat = 3
   st.coins = st.coins + 500
-  st.score = st.score + 1000
+  st.score = st.score + 1200
   st.hp = math.min(100.0, st.hp + 25.0)
   st.bannerColor = 0xFFF59E0B
-  st.bannerTimer = 3.2
+  st.bannerTimer = 3.4
+  st.commsColor = 0xFFF59E0B
+  st.commsTimer = 5.0
   if lang == "en":
-    st.bannerText = "🏆 STAGE CLEAR! +500 🪙"
+    st.bannerText = "🏆 CHAPTER 1 CLEAR! +500 🪙"
+    st.commsSpeaker = "Navigator Layla · Chapter 2"
+    st.commsText = "Dawn Canyon secured! Ascending into the Golden Monsoon Bridge!"
   else:
-    st.bannerText = "🏆 اجتياز المرحلة! مكافأة +500 🪙"
+    st.bannerText = "🏆 إتمام الفصل 1! مكافأة +500 🪙"
+    st.commsSpeaker = "الملاحة ليلى · الفصل الثاني"
+    st.commsText = "تم تحرير بوابات وادي الفجر! نصعد الآن نحو جسر العاصفة الذهبي!"
   host.haptic("medium")
   host.sfx("reward")
 
-speed = 24.0 + st.stage * 5.0
+speed = 24.5 + st.stage * 5.2
+if st.pulseWave > 0.0:
+  st.pulseWave = math.max(0.0, st.pulseWave - clk.dt * 2.4)
+  speed = speed + 8.0 * st.pulseWave
 if st.hitFlash > 0.0:
   st.hitFlash = math.max(0.0, st.hitFlash - clk.dt * 2.8)
 if st.bannerTimer > 0.0 and st.mode != "pause":
   st.bannerTimer = math.max(0.0, st.bannerTimer - clk.dt)
+if st.commsTimer > 0.0 and st.mode != "pause":
+  st.commsTimer = math.max(0.0, st.commsTimer - clk.dt)
 if st.shieldTimer > 0.0 and isPlaying:
   st.shieldTimer = math.max(0.0, st.shieldTimer - clk.dt)
 if st.multiTimer > 0.0 and isPlaying:
   st.multiTimer = math.max(0.0, st.multiTimer - clk.dt)
+if isPlaying and st.pulseCharge < 100.0:
+  st.pulseCharge = math.min(100.0, st.pulseCharge + clk.dt * 11.5)
 
 var scoreMult = 1
 if st.multiTimer > 0.0:
   scoreMult = 3
 
-if st.mode == "menu":
+if st.mode == "menu" or st.mode == "briefing":
   st.dist = st.dist + 18.0 * clk.dt
 else if isPlaying:
   st.dist = st.dist + speed * clk.dt
-  st.score = st.score + (speed * clk.dt * 1.4 * scoreMult).toInt()
+  st.score = st.score + (speed * clk.dt * 1.45 * scoreMult).toInt()
 
-  # طائرات الدرون المعادية المصفّحة
+  # طائرات الدرون القتالية المعادية
   for i in 0..3:
     var oz = st.obsZ[i] - speed * 0.92 * clk.dt
     var ox = st.obsX[i]
     if oz < 2.2 and oz > -1.8 and (ox - jetX).abs() < 1.65:
       if st.shieldTimer > 0.0:
-        st.score = st.score + 200 * scoreMult
+        st.score = st.score + 240 * scoreMult
         host.haptic("light")
         host.sfx("boom")
         oz = 112.0 + i * 10.0
@@ -146,7 +237,7 @@ else if isPlaying:
     st.obsZ[i] = oz
     st.obsX[i] = ox
 
-  # عملات النجمة الذهبية القابلة للجمع
+  # عملات النجمة الذهبية
   for j in 0..2:
     var cz = st.coinZ[j] - speed * clk.dt
     var cx = st.coinX[j]
@@ -164,7 +255,26 @@ else if isPlaying:
     st.coinZ[j] = cz
     st.coinX[j] = cx
 
-  # صندوق الهدايا الغامض (درع طاقة / +500 عملة / مضاعفة النقاط ×3!)
+  # بوابة حلقة الطاقة السماوية (تمنح شحن درع + نقاط + تقدم هدف!)
+  var rz = st.ringZ - speed * 0.94 * clk.dt
+  var rx = st.ringX
+  if rz < 2.3 and rz > -2.0 and (rx - jetX).abs() < 2.45:
+    st.rings = st.rings + 1
+    st.score = st.score + 350 * scoreMult
+    st.coins = st.coins + 120
+    st.pulseCharge = math.min(100.0, st.pulseCharge + 35.0)
+    st.pulseWave = 0.55
+    host.haptic("light")
+    host.sfx("ring")
+    rz = 118.0 + (clk.frame % 18)
+    rx = (((clk.frame + st.rings * 5) % 3) - 1) * 2.8
+  if rz < -8.0:
+    rz = 114.0 + (clk.frame % 22)
+    rx = (((clk.frame + 2) % 3) - 1) * 2.8
+  st.ringZ = rz
+  st.ringX = rx
+
+  # صندوق الهدايا الغامض
   var gz = st.giftZ - speed * 0.88 * clk.dt
   var gx = st.giftX
   if gz < 2.5 and gz > -2.0 and (gx - jetX).abs() < 2.2:
@@ -204,64 +314,101 @@ else if isPlaying:
   st.giftZ = gz
   st.giftX = gx
 
+# تنويع عالم اللعبة وتفاصيله المعمارية العالية لكل فصل!
 var presetName = "space"
-var skyCols = ["#020617", "#06182C", "#0C4A6E", "#0E7490"]
-var fogCol = "#082F49"
+var skyCols = ["#020B1C", "#082644", "#0C5A7E", "#14B8A6"]
+var fogCol = "#083344"
 var roadGrid = "#06B6D4"
 var railCol = "#22D3EE"
-var peakCol = "#0F2942"
+var peakCol = "#13324D"
+var capCol = "#38BDF8"
 var planetCol = "#38BDF8"
+var ringCol = "#38BDF8"
 if st.stage == 2:
   presetName = "sunset"
-  skyCols = ["#0F172A", "#1E3A5F", "#C2410C", "#F59E0B"]
-  fogCol = "#7C2D12"
+  skyCols = ["#111827", "#312E81", "#B45309", "#F59E0B"]
+  fogCol = "#78350F"
   roadGrid = "#F59E0B"
   railCol = "#FBBF24"
   peakCol = "#451A03"
+  capCol = "#FDE047"
   planetCol = "#FDE047"
+  ringCol = "#FBBF24"
 
-s = e3d.scene("أفق القدس 3D", preset: presetName, sky: skyCols, fog: fogCol, fogNear: 36.0, fogFar: 118.0)
+s = e3d.scene("أفق القدس 3D", preset: presetName, sky: skyCols, fog: fogCol, fogNear: 36.0, fogFar: 122.0)
 
-var camY = 4.1
+var camY = 4.15
 var camZ = -9.2
-if st.mode == "menu":
-  camY = 3.6 + math.sin(clk.time * 0.7) * 0.35
-  camZ = -8.2
-s.camera(pos: [jetX * 0.5, camY, camZ], target: [jetX * 0.32, 1.4, 28.0], fov: 65.0)
+var camFov = 65.0 + st.pulseWave * 7.5
+if st.camMode == 1:
+  camY = 2.65
+  camZ = -6.2
+  camFov = 70.0 + st.pulseWave * 7.0
+else if st.camMode == 2:
+  camY = 5.4
+  camZ = -11.6
+  camFov = 62.0 + st.pulseWave * 6.5
+if st.mode == "menu" or st.mode == "briefing":
+  camY = 3.65 + math.sin(clk.time * 0.7) * 0.35
+  camZ = -8.4
+  camFov = 64.0
+s.camera(pos: [jetX * 0.52, camY, camZ], target: [jetX * 0.3, 1.45, 30.0], fov: camFov)
 
-# كوكب حلقي ناعم عالي التفاصيل في الأفق
-s.sphere("planet", pos: [14.0, 26.0, 98.0], radius: 9.0, segments: 24, color: planetCol, material: "glossy", roughness: 0.2, castShadow: false)
-s.ring("planetRing", pos: [14.0, 26.0, 98.0], radius: 14.5, thickness: 0.6, segments: 28, rot: [1.15, 0.15, -0.32], color: railCol, material: "neon")
+# كوكب حلقي عملاق وقمر تابع في الأفق
+s.sphere("planet", pos: [14.5, 25.0, 98.0], radius: 9.2, segments: 24, color: planetCol, material: "glossy", roughness: 0.2, castShadow: false)
+s.ring("planetRing", pos: [14.5, 25.0, 98.0], radius: 15.0, thickness: 0.65, segments: 28, rot: [1.15, 0.16, -0.32], color: railCol, material: "neon")
+s.sphere("moon", pos: [-18.0, 21.0, 92.0], radius: 3.4, segments: 18, color: capCol, material: "glossy", roughness: 0.35, castShadow: false)
 
-# طريق 3D مصقول بحواف مضيئة
+# طريق 3D مصقول بحواف نيون مزدوجة وخطوط مسار مضيئة
 tileLen = 15.0
 scroll = st.dist % tileLen
 for t in 0..6:
   tz = t * tileLen - scroll + 2.0
-  s.plane("road_{t}", pos: [0.0, 0.0, tz], size: [14.2, tileLen], texture: texRoad, uvScale: 1.0, color: "#0B1526", gridColor: roadGrid, gridStep: 7.1, material: "asphalt", roughness: 0.65)
-  s.box("railL_{t}", pos: [-7.35, 0.32, tz], size: [0.24, 0.45, tileLen], color: railCol, material: "neon", castShadow: false)
-  s.box("railR_{t}", pos: [7.35, 0.32, tz], size: [0.24, 0.45, tileLen], color: railCol, material: "neon", castShadow: false)
+  s.plane("road_{t}", pos: [0.0, 0.0, tz], size: [14.4, tileLen], texture: texRoad, uvScale: 1.0, color: "#0B1526", gridColor: roadGrid, gridStep: 7.2, material: "asphalt", roughness: 0.6)
+  s.box("railL_{t}", pos: [-7.4, 0.34, tz], size: [0.26, 0.5, tileLen], color: railCol, material: "neon", castShadow: false)
+  s.box("railR_{t}", pos: [7.4, 0.34, tz], size: [0.26, 0.5, tileLen], color: railCol, material: "neon", castShadow: false)
+  s.box("curbL_{t}", pos: [-8.1, 0.14, tz], size: [1.0, 0.28, tileLen], color: peakCol, material: "stone", castShadow: false)
+  s.box("curbR_{t}", pos: [8.1, 0.14, tz], size: [1.0, 0.28, tileLen], color: peakCol, material: "stone", castShadow: false)
 
+# تفاصيل عالم غنية حسب الفصل (وادي الفجر vs جسر العاصفة الذهبي)
 for k in 0..5:
   pz = k * 17.0 - (st.dist % 17.0) + 6.0
   if pz > -4.0:
-    mh = 7.8 + ((k * 3) % 4) * 2.8
-    s.pyramid("peakL_{k}", pos: [-16.8, mh * 0.5, pz], size: [11.0, mh, 11.0], color: peakCol, material: "stone", roughness: 0.85)
-    s.pyramid("peakR_{k}", pos: [16.8, mh * 0.5, pz], size: [11.0, mh, 11.0], color: peakCol, material: "stone", roughness: 0.85)
-    s.cylinder("pylonL_{k}", pos: [-8.9, 3.0, pz], radius: 0.26, height: 6.0, color: railCol, material: "neon")
-    s.cylinder("pylonR_{k}", pos: [8.9, 3.0, pz], radius: 0.26, height: 6.0, color: railCol, material: "neon")
-    if st.stage == 2 and (k % 2 == 0):
-      s.box("bridgeArch_{k}", pos: [0.0, 6.4, pz], size: [18.2, 0.36, 0.55], color: "#FBBF24", material: "neon")
+    mh = 8.4 + ((k * 3) % 4) * 3.1
+    if st.stage == 1:
+      # الفصل 1: جبال وادي الفجر المدرجة + منارات بوابات القدس المضيئة + أقواس مرصد!
+      s.pyramid("peakL_{k}", pos: [-17.2, mh * 0.5, pz], size: [11.5, mh, 11.5], color: peakCol, material: "stone", roughness: 0.85)
+      s.pyramid("peakR_{k}", pos: [17.2, mh * 0.5, pz], size: [11.5, mh, 11.5], color: peakCol, material: "stone", roughness: 0.85)
+      s.cylinder("towerL_{k}", pos: [-9.2, 3.8, pz], radius: 0.58, height: 7.6, color: "#1E3A5F", material: "stone", roughness: 0.7)
+      s.cylinder("towerR_{k}", pos: [9.2, 3.8, pz], radius: 0.58, height: 7.6, color: "#1E3A5F", material: "stone", roughness: 0.7)
+      s.sphere("beaconL_{k}", pos: [-9.2, 8.0, pz], radius: 0.55, segments: 12, color: railCol, material: "neon", castShadow: false)
+      s.sphere("beaconR_{k}", pos: [9.2, 8.0, pz], radius: 0.55, segments: 12, color: railCol, material: "neon", castShadow: false)
+      if k % 2 == 0:
+        s.box("canyonArch_{k}", pos: [0.0, 8.1, pz], size: [18.8, 0.42, 0.65], color: capCol, material: "neon")
+    else:
+      # الفصل 2: أبراج تعليق جسر العاصفة الذهبي + جزر سحابية طافية + أقواس مزدوجة!
+      s.box("bridgePylonL_{k}", pos: [-9.4, 6.0, pz], size: [0.95, 12.0, 0.95], color: "#78350F", material: "metal", roughness: 0.4)
+      s.box("bridgePylonR_{k}", pos: [9.4, 6.0, pz], size: [0.95, 12.0, 0.95], color: "#78350F", material: "metal", roughness: 0.4)
+      s.box("bridgeTrimL_{k}", pos: [-8.9, 6.0, pz], size: [0.18, 11.5, 0.3], color: railCol, material: "neon")
+      s.box("bridgeTrimR_{k}", pos: [8.9, 6.0, pz], size: [0.18, 11.5, 0.3], color: railCol, material: "neon")
+      s.box("skyIslandL_{k}", pos: [-17.5, 4.5 + (k % 3) * 2.2, pz], size: [6.8, 2.0, 6.8], color: peakCol, material: "stone", roughness: 0.85)
+      s.box("skyIslandR_{k}", pos: [17.5, 4.5 + ((k + 1) % 3) * 2.2, pz], size: [6.8, 2.0, 6.8], color: peakCol, material: "stone", roughness: 0.85)
+      if k % 2 == 0:
+        s.box("bridgeArchTop_{k}", pos: [0.0, 11.6, pz], size: [19.4, 0.46, 0.65], color: "#FBBF24", material: "neon")
+        s.box("bridgeArchMid_{k}", pos: [0.0, 9.6, pz], size: [18.6, 0.24, 0.4], color: "#F59E0B", material: "neon")
 
-# نجوم وشرر سرعة في السماء
-for p in 0..6:
-  spZ = 95.0 - ((st.dist * 1.7 + p * 14.0) % 95.0)
-  spX = (((p * 5) % 9) - 4) * 2.8
-  spY = 3.8 + (p % 4) * 1.9
-  s.particle(pos: [spX, spY, spZ], size: 0.14, color: railCol, glow: true)
+# جسيمات جوية وشرر سرعة متنوعة
+for p in 0..8:
+  spZ = 98.0 - ((st.dist * 1.75 + p * 12.0) % 98.0)
+  spX = (((p * 5) % 9) - 4) * 3.0
+  spY = 3.2 + (p % 4) * 2.0
+  s.particle(pos: [spX, spY, spZ], size: 0.15, color: railCol, glow: true)
 
-if st.mode != "menu":
-  # طائرات درون قتالية مصفّحة واقعية (Sprites عالية الدقة بظل على الطريق وهالة خطر قرمزية!)
+if st.mode != "menu" and st.mode != "briefing":
+  # حلقة طاقة سماوية قابلة للاختراق
+  if st.ringZ > -3.0 and st.ringZ < 104.0:
+    s.ring("energyGate", pos: [st.ringX, 1.95, st.ringZ], radius: 2.35, thickness: 0.28, segments: 24, rot: [0.0, 0.0, clk.time * 1.8], color: ringCol, material: "neon")
+
   for i in 0..3:
     oz = st.obsZ[i]
     ox = st.obsX[i]
@@ -270,7 +417,6 @@ if st.mode != "menu":
       dRoll = math.sin(clk.time * 2.8 + i) * 0.08
       s.sprite("drone_{i}", pos: [ox, oy, oz], texture: texDrone, width: 3.35, height: 2.6, roll: dRoll, castShadow: true, glowColor: "#EF4444")
 
-  # عملات النجمة الذهبية اللامعة
   for j in 0..2:
     cz = st.coinZ[j]
     cx = st.coinX[j]
@@ -279,15 +425,11 @@ if st.mode != "menu":
       cRoll = math.sin(clk.time * 3.2 + j) * 0.24
       s.sprite("coin_{j}", pos: [cx, cy, cz], texture: texCoin, width: 1.95, height: 1.95, roll: cRoll, castShadow: true, glowColor: "#FACC15")
 
-  # صندوق الهدايا المضيء!
   if st.giftZ > -3.0 and st.giftZ < 102.0:
     gy = 1.75 + math.sin(clk.time * 3.8) * 0.25
     gRoll = math.sin(clk.time * 2.6) * 0.16
     s.sprite("giftCrate", pos: [st.giftX, gy, st.giftZ], texture: texGift, width: 2.5, height: 2.35, roll: gRoll, castShadow: true, glowColor: "#34D399")
 
-# ==============================================================================
-# المقاتلة الشبحية الواقعية (منظور مطاردة خلفي أفقي) + نيران محركات بلازما مزدوجة من الفوهتين!
-# ==============================================================================
 px = jetX
 py = 1.18 + math.sin(clk.time * 4.2) * 0.07
 b = st.bank
@@ -298,6 +440,9 @@ if st.shieldTimer > 0.0:
 var jetTint = null
 if st.hitFlash > 0.2:
   jetTint = "#FF2233"
+
+if st.pulseWave > 0.05:
+  s.ring("empWave", pos: [px, py, 0.2], radius: 1.8 + (1.0 - st.pulseWave) * 5.8, thickness: 0.22, segments: 24, rot: [1.57, 0.0, 0.0], color: "#5EEAD4", material: "neon")
 
 s.sprite(
   "playerJet",
@@ -310,34 +455,41 @@ s.sprite(
   glowColor: jetGlow,
   tint: jetTint,
   thrusterColor: "#0EA5E9",
-  thrusterPower: 1.0,
+  thrusterPower: 1.0 + st.pulseWave * 0.85,
   thrusterSpread: 0.075,
   thrusterY: 0.308,
   thrusterRadius: 0.045,
 )
 
-s.light(pos: [px, py + 0.2, -2.0], color: "#38BDF8", intensity: 1.8 + math.sin(clk.time * 32.0) * 0.35, radius: 14.0)
+s.light(pos: [px, py + 0.2, -2.0], color: "#38BDF8", intensity: 1.9 + math.sin(clk.time * 32.0) * 0.35, radius: 15.0)
 
 if st.hitFlash > 0.2:
   s.shake(amount: st.hitFlash * 0.45)
 
 s.render()
 
-var stageName = "وادي الفجر"
+var stageName = "بوابات وادي الفجر"
+var objText = "⚡ حلقات {st.rings}"
 if lang == "en":
-  stageName = "Dawn Canyon"
+  stageName = "Dawn Canyon Gates"
+  objText = "⚡ Rings {st.rings}"
 if st.stage == 2:
-  stageName = "جسر السحاب"
+  stageName = "جسر العاصفة الذهبي"
   if lang == "en":
-    stageName = "Cloud Bridge"
+    stageName = "Golden Monsoon Bridge"
 
-var stageProg = (st.dist % 400.0) / 400.0
-if st.stage == 2 and st.dist >= 800.0:
+var stageProg = (st.dist % 450.0) / 450.0
+if st.stage == 2 and st.dist >= 900.0:
   stageProg = 1.0
 
 var activeBanner = ""
 if st.bannerTimer > 0.0:
   activeBanner = st.bannerText
+var activeCommsSpeaker = ""
+var activeCommsText = ""
+if st.commsTimer > 0.0:
+  activeCommsSpeaker = st.commsSpeaker
+  activeCommsText = st.commsText
 
 var introUi = null
 var topUi = null
@@ -346,10 +498,37 @@ var overUi = null
 
 if st.mode == "menu":
   introUi = hud.buildIntroScreen(lang, muted, st.coins)
+else if st.mode == "briefing":
+  var bName = "بوابات وادي الفجر"
+  var bStory = "انقطعت إشارة مرصد وادي الفجر بعد انتشار أسطول الدرونات المتمردة فوق الجسر الجوي. مهمتك اختراق الوادي وفتح بوابات الطاقة السماوية."
+  var bObj = "اخترق 450م عبر وادي الفجر واعبر حلقات الطاقة للانتقال إلى جسر العاصفة."
+  var bSpk = "القائد طارق · قائد سرب الأفق"
+  var bLine = "أبقِ جناحيك مستقرين واستخدم درع النبضة EMP عند الزحام!"
+  var bCol = 0xFF06B6D4
+  if lang == "en":
+    bName = "Dawn Canyon Gates"
+    bStory = "Dawn Observatory went silent as rogue patrol drones locked down the canyon skyway. Breach the canyon gates and restore the beacon."
+    bObj = "Cover 450m through Dawn Canyon and pass through Energy Rings to reach Chapter 2."
+    bSpk = "Commander Tariq · Squadron Lead"
+    bLine = "Keep your wings steady and fire your EMP Shield Pulse when surrounded!"
+  if st.briefChapter == 2:
+    bName = "جسر العاصفة الذهبي"
+    bStory = "عاصفة كهرومغناطيسية ذهبية تلفّ الجسر السحابي المعلّق. الملاحة ليلى رصدت مصدر التشويش في المدار الأعلى."
+    bObj = "اعبر جسر العاصفة الذهبي واجمع الهدايا والعملات للتحضير لاقتحام البركان المداري."
+    bSpk = "الملاحة ليلى · خبيرة المدار"
+    bLine = "الأبراج المعلقة متوهجة — استغل الكاميرا الواسعة لقراءة المسار مبكرًا!"
+    bCol = 0xFFF59E0B
+    if lang == "en":
+      bName = "Golden Monsoon Bridge"
+      bStory = "A golden electromagnetic storm surrounds the suspended cloud bridge. Layla traced the jamming signal to the upper orbit."
+      bObj = "Cross the Golden Monsoon Bridge and gather energy rings to prepare for the Orbital Rift."
+      bSpk = "Navigator Layla · Orbital Recon"
+      bLine = "Suspension towers ahead — try the Wide camera view to read incoming lanes!"
+  overUi = hud.buildBriefingCard(st.briefChapter, bName, bStory, bObj, bSpk, bLine, bCol, lang)
 else:
-  topUi = hud.buildTopHud(st.score, st.coins, st.hp, st.stage, stageName, stageProg, st.shieldTimer, st.multiTimer, activeBanner, st.bannerColor, lang)
+  topUi = hud.buildTopHud(st.score, st.coins, st.hp, st.stage, stageName, stageProg, objText, st.shieldTimer, st.multiTimer, activeBanner, st.bannerColor, activeCommsSpeaker, activeCommsText, st.commsColor, lang)
   if st.mode == "play" and not st.over:
-    bottomUi = hud.buildBottomControls(lang)
+    bottomUi = hud.buildBottomControls(st.pulseCharge, st.camMode, lang)
   if st.mode == "pause":
     overUi = hud.buildPauseCard(st.stage, stageName, lang, muted)
   else if st.over:

@@ -1,11 +1,11 @@
-# أفق القدس 3D — واجهة توسعة النيون السيبراني v1.2.0 (خفيفة، نظيفة، 100% بقدس quds:ui!)
+# أفق القدس 3D — واجهة النيون السيبراني v1.2.0 (حملة القصة الكاملة 5 فصول + شريط الزعيم + قمرة قتال وبلازما 100% بقدس quds:ui!)
 use quds:ui as ui
 
 themeConfig() -> Map:
   return map:
     "version": "1.2.0"
-    "editionAr": "النيون السيبراني v1.2"
-    "editionEn": "Cyber Overdrive v1.2"
+    "editionAr": "النيون السيبراني · v1.2"
+    "editionEn": "Cyber Overdrive · v1.2"
     "primary": 0xFF9333EA
     "accent": 0xFFEC4899
     "maxStages": 5
@@ -16,49 +16,60 @@ iconCircle(iconName: String, action: String, keyName: String, iconCol: int, bord
     width: 36,
     height: 36,
     circle: true,
-    bg: 0x77120424,
+    bg: 0x88120424,
     borderColor: borderCol,
-    borderWidth: 1.1,
+    borderWidth: 1.2,
     align: "center",
     onTap: action,
     child: ui.icon(name: iconName, size: 18, color: iconCol),
   )
 
-stageCard(id: int, title: String, col: int) -> Map:
+chapterChip(id: int, code: String, title: String, subtitle: String, col: int) -> Map:
   return ui.box(
-    px: 14,
-    py: 10,
-    radius: 14,
-    bg: 0x42220B3D,
+    key: "chapter_chip_{id}",
+    px: 13,
+    py: 8,
+    radius: 15,
+    bg: 0x441B0832,
     borderColor: col,
-    borderWidth: 1.2,
-    align: "center",
-    onTap: "level:{id}",
-    child: ui.text(text: title, size: 12.5, weight: "800", color: 0xFFFFFFFF),
+    borderWidth: 1.3,
+    onTap: "brief:{id}",
+    child: ui.column(
+      gap: 2,
+      crossAlign: "start",
+      children: [
+        ui.text(text: "{code} · {title}", size: 12, weight: "900", color: 0xFFFFFFFF, maxLines: 1),
+        ui.text(text: subtitle, size: 10, weight: "600", color: 0xCCF5D0FE, maxLines: 1),
+      ],
+    ),
   )
 
-buildIntroScreen(lang: String, muted: bool, coins: int) -> Map:
+buildIntroScreen(lang: String, muted: bool, coins: int, kills: int) -> Map:
   var title = "أفق القدس 3D"
-  var subtitle = "توسعة النيون السيبراني v1.2 — 5 مراحل + مدفع ليزر 3D + هدايا وجوائز!"
-  var badge = "v1.2 · النيون السيبراني · 5 مراحل"
-  var playBtn = "إقلاع بالمسار السيبراني"
-  var otaBtn = "وحدة تحكّم CodePush OTA"
-  var s1 = "1 · وادي الفجر"
-  var s2 = "2 · جسر السحاب"
-  var s3 = "3 · بركان المدار"
-  var s4 = "4 · قلعة النجوم"
-  var s5 = "5 · المسار السيبراني"
+  var campaignTag = "الحملة الكاملة · 5 فصول + معركة الزعيم"
+  var subtitle = "توسعة v1.2.0 السيبرانية — 5 عوالم 3D متمايزة + مدفع بلازما مزدوج + مواجهة «الدرع المظلم» النهائية!"
+  var badge = "v1.2 · 5 فصول كاملة"
+  var playBtn = "اقتحام المصفوفة (فصل 5)"
+  var storyBtn = "ملف القصة"
+  var otaBtn = "إدارة التحديثات (CodePush)"
+  var ch1 = "وادي الفجر"
+  var ch2 = "جسر العاصفة"
+  var ch3 = "فوهة البركان"
+  var ch4 = "قلعة النجوم"
+  var ch5 = "الدرع المظلم"
   if lang == "en":
     title = "Quds Horizon 3D"
-    subtitle = "Cyber Overdrive v1.2 — All 5 Stages + Twin 3D Plasma Laser + Gifts & Rewards!"
-    badge = "v1.2 · Cyber Overdrive · 5 Stages"
-    playBtn = "LAUNCH CYBER OVERDRIVE"
-    otaBtn = "Open CodePush Console"
-    s1 = "1 · Dawn Canyon"
-    s2 = "2 · Cloud Bridge"
-    s3 = "3 · Lava Core"
-    s4 = "4 · Star Citadel"
-    s5 = "5 · Cyber Overdrive"
+    campaignTag = "FULL STORY CAMPAIGN · 5 CHAPTERS + BOSS"
+    subtitle = "Cyber Overdrive v1.2.0 — 5 Rich 3D Biomes, Twin Plasma Cannon & Final Dreadnought Boss Showdown!"
+    badge = "v1.2 · All 5 Chapters"
+    playBtn = "LAUNCH CH.5 BOSS"
+    storyBtn = "STORY"
+    otaBtn = "Manage OTA Releases (CodePush)"
+    ch1 = "Dawn Canyon"
+    ch2 = "Monsoon Bridge"
+    ch3 = "Magma Rift"
+    ch4 = "Star Citadel"
+    ch5 = "Cyber Boss"
 
   var soundIcon = "volume_up"
   if muted:
@@ -69,13 +80,13 @@ buildIntroScreen(lang: String, muted: bool, coins: int) -> Map:
     children: [
       ui.image(asset: "assets/textures/splash_hero.jpg", fit: "cover"),
       ui.box(
-        gradient: [0xDC120424, 0x48120424, 0x6E120424, 0xF2090214, 0xFC06010D],
+        gradient: [0xDC120424, 0x38120424, 0x6A120424, 0xF20C031A, 0xFC080212],
         gradientDir: "vertical",
       ),
       ui.safeArea(
         child: ui.pad(
           horizontal: 18,
-          vertical: 14,
+          vertical: 12,
           child: ui.column(
             mainSize: "max",
             crossAlign: "stretch",
@@ -85,29 +96,28 @@ buildIntroScreen(lang: String, muted: bool, coins: int) -> Map:
                 gap: 6,
                 crossAlign: "center",
                 children: [
-                  ui.expanded(
-                    child: ui.box(
-                      px: 11,
-                      py: 6,
-                      radius: 24,
-                      bg: 0x449333EA,
-                      borderColor: 0xCCE879F9,
-                      borderWidth: 1.2,
-                      child: ui.text(text: badge, size: 11, weight: "800", color: 0xFFFFFFFF, maxLines: 1),
-                    ),
+                  ui.box(
+                    px: 10,
+                    py: 5,
+                    radius: 24,
+                    bg: 0x449333EA,
+                    borderColor: 0xCCC084FC,
+                    borderWidth: 1.2,
+                    child: ui.text(text: badge, size: 11, weight: "800", color: 0xFFFFFFFF),
                   ),
                   ui.box(
                     px: 9,
-                    py: 6,
+                    py: 5,
                     radius: 24,
                     bg: 0x33F59E0B,
-                    borderColor: 0xBBFDE047,
+                    borderColor: 0xBBF59E0B,
                     borderWidth: 1.0,
-                    child: ui.text(text: "🪙 {coins}", size: 11, weight: "900", color: 0xFFFDE047, tabular: true),
+                    child: ui.text(text: "🪙 {coins} · 💥 {kills}", size: 11, weight: "900", color: 0xFFFDE047, tabular: true),
                   ),
-                  iconCircle(soundIcon, "toggle_mute", "intro_mute_btn", 0xFFFFFFFF, 0x66E879F9),
-                  iconCircle("code", "open_code", "intro_code_btn", 0xFFFFFFFF, 0x66E879F9),
-                  iconCircle("translate", "toggle_lang", "intro_lang_btn", 0xFFFFFFFF, 0x66E879F9),
+                  ui.spacer(),
+                  iconCircle(soundIcon, "toggle_mute", "intro_mute_btn", 0xFFFFFFFF, 0x44FFFFFF),
+                  iconCircle("code", "open_code", "intro_code_btn", 0xFFFFFFFF, 0x44FFFFFF),
+                  iconCircle("translate", "toggle_lang", "intro_lang_btn", 0xFFFFFFFF, 0x44FFFFFF),
                 ],
               ),
               ui.spacer(),
@@ -116,64 +126,110 @@ buildIntroScreen(lang: String, muted: bool, coins: int) -> Map:
                   padding: 3,
                   radius: 24,
                   gradient: [0xFF9333EA, 0xFFEC4899],
-                  shadowColor: 0x99EC4899,
+                  shadowColor: 0x99C084FC,
                   shadowBlur: 24,
-                  child: ui.image(asset: "assets/textures/hero_icon.jpg", width: 76, height: 76, radius: 21),
-                ),
-              ),
-              ui.sizedBox(height: 12),
-              ui.text(text: title, size: 34, weight: "900", color: 0xFFFFFFFF, align: "center", shadowColor: 0xDD9333EA, shadowBlur: 20),
-              ui.sizedBox(height: 6),
-              ui.text(text: subtitle, size: 12.8, weight: "600", color: 0xE6F5D0FE, align: "center"),
-              ui.sizedBox(height: 16),
-              ui.scrollRow(
-                height: 46,
-                gap: 8,
-                children: [
-                  stageCard(1, s1, 0xFF06B6D4),
-                  stageCard(2, s2, 0xFFF59E0B),
-                  stageCard(3, s3, 0xFFFB923C),
-                  stageCard(4, s4, 0xFFFDE047),
-                  stageCard(5, s5, 0xFFEC4899),
-                ],
-              ),
-              ui.sizedBox(height: 16),
-              ui.box(
-                key: "intro_play_btn",
-                py: 15,
-                px: 18,
-                radius: 18,
-                gradient: [0xFF9333EA, 0xFFEC4899],
-                shadowColor: 0x88EC4899,
-                shadowBlur: 20,
-                onTap: "start",
-                child: ui.row(
-                  align: "center",
-                  crossAlign: "center",
-                  gap: 8,
-                  children: [
-                    ui.icon(name: "fire", size: 26, color: 0xFFFFFFFF),
-                    ui.flexible(child: ui.text(text: playBtn, size: 16.5, weight: "900", color: 0xFFFFFFFF, maxLines: 1)),
-                  ],
+                  child: ui.image(asset: "assets/textures/hero_icon.jpg", width: 72, height: 72, radius: 21),
                 ),
               ),
               ui.sizedBox(height: 10),
+              ui.center(
+                child: ui.box(
+                  px: 12,
+                  py: 4,
+                  radius: 16,
+                  bg: 0x449333EA,
+                  borderColor: 0x99E879F9,
+                  borderWidth: 1.0,
+                  child: ui.row(
+                    gap: 6,
+                    crossAlign: "center",
+                    children: [
+                      ui.icon(name: "story", size: 14, color: 0xFFF0ABFC),
+                      ui.text(text: campaignTag, size: 10.5, weight: "800", color: 0xFFFAE8FF),
+                    ],
+                  ),
+                ),
+              ),
+              ui.sizedBox(height: 6),
+              ui.text(text: title, size: 32, weight: "900", color: 0xFFFFFFFF, align: "center", shadowColor: 0xDDC084FC, shadowBlur: 20),
+              ui.sizedBox(height: 5),
+              ui.text(text: subtitle, size: 12.2, weight: "600", color: 0xE0FFFFFF, align: "center", maxLines: 3),
+              ui.sizedBox(height: 13),
+              ui.scrollRow(
+                height: 56,
+                gap: 8,
+                children: [
+                  chapterChip(1, "01", ch1, "1", 0xFF06B6D4),
+                  chapterChip(2, "02", ch2, "2", 0xFFF59E0B),
+                  chapterChip(3, "03", ch3, "3", 0xFFEA580C),
+                  chapterChip(4, "04", ch4, "4", 0xFF38BDF8),
+                  chapterChip(5, "05", ch5, "BOSS", 0xFFEC4899),
+                ],
+              ),
+              ui.sizedBox(height: 13),
+              ui.row(
+                mainSize: "max",
+                gap: 8,
+                children: [
+                  ui.expanded(
+                    child: ui.box(
+                      key: "intro_play_btn",
+                      py: 14,
+                      px: 14,
+                      radius: 18,
+                      gradient: [0xFF9333EA, 0xFFEC4899],
+                      shadowColor: 0x99EC4899,
+                      shadowBlur: 20,
+                      onTap: "start",
+                      child: ui.row(
+                        align: "center",
+                        crossAlign: "center",
+                        gap: 7,
+                        children: [
+                          ui.icon(name: "flight", size: 22, color: 0xFFFFFFFF),
+                          ui.flexible(child: ui.text(text: playBtn, size: 15, weight: "900", color: 0xFFFFFFFF, maxLines: 1)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  ui.box(
+                    key: "intro_story_btn",
+                    py: 14,
+                    px: 14,
+                    radius: 18,
+                    bg: 0xDD1E0938,
+                    borderColor: 0xCCE879F9,
+                    borderWidth: 1.4,
+                    onTap: "brief:5",
+                    child: ui.row(
+                      align: "center",
+                      crossAlign: "center",
+                      gap: 6,
+                      children: [
+                        ui.icon(name: "story", size: 19, color: 0xFFF0ABFC),
+                        ui.text(text: storyBtn, size: 12.5, weight: "800", color: 0xFFFFFFFF),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              ui.sizedBox(height: 9),
               ui.box(
                 key: "intro_codepush_btn",
-                py: 13,
+                py: 12,
                 px: 16,
                 radius: 16,
-                bg: 0xCC18062D,
-                borderColor: 0xDDE879F9,
-                borderWidth: 1.5,
+                bg: 0xCC120424,
+                borderColor: 0xDD9333EA,
+                borderWidth: 1.4,
                 onTap: "open_codepush",
                 child: ui.row(
                   align: "center",
                   crossAlign: "center",
-                  gap: 10,
+                  gap: 9,
                   children: [
-                    ui.icon(name: "rocket", size: 20, color: 0xFFF472B6),
-                    ui.flexible(child: ui.text(text: otaBtn, size: 14, weight: "800", color: 0xFFFFFFFF, maxLines: 1)),
+                    ui.icon(name: "rocket", size: 19, color: 0xFFE879F9),
+                    ui.flexible(child: ui.text(text: otaBtn, size: 13.5, weight: "800", color: 0xFFFFFFFF, maxLines: 1)),
                   ],
                 ),
               ),
@@ -184,24 +240,182 @@ buildIntroScreen(lang: String, muted: bool, coins: int) -> Map:
     ],
   )
 
+buildBriefingCard(
+  chapter: int,
+  chapterName: String,
+  storyText: String,
+  objectiveText: String,
+  speakerName: String,
+  speakerLine: String,
+  accentCol: int,
+  lang: String,
+) -> Map:
+  var headerLbl = "ملف القصة · الفصل {chapter}"
+  var objLbl = "هدف المهمة"
+  var launchTxt = "إقلاع للفصل {chapter}"
+  var backTxt = "رجوع"
+  if lang == "en":
+    headerLbl = "STORY BRIEFING · CHAPTER {chapter}"
+    objLbl = "MISSION OBJECTIVE"
+    launchTxt = "LAUNCH CHAPTER {chapter}"
+    backTxt = "Back"
+
+  return ui.box(
+    key: "story_briefing_card",
+    padding: 20,
+    radius: 26,
+    bg: 0xF5120424,
+    borderColor: accentCol,
+    borderWidth: 1.6,
+    shadowColor: accentCol,
+    shadowBlur: 26,
+    child: ui.column(
+      gap: 11,
+      crossAlign: "stretch",
+      children: [
+        ui.row(
+          mainSize: "max",
+          align: "between",
+          crossAlign: "center",
+          children: [
+            ui.box(
+              px: 10,
+              py: 4,
+              radius: 14,
+              bg: 0x339333EA,
+              borderColor: accentCol,
+              borderWidth: 1.0,
+              child: ui.row(
+                gap: 6,
+                crossAlign: "center",
+                children: [
+                  ui.icon(name: "story", size: 14, color: accentCol),
+                  ui.text(text: headerLbl, size: 11, weight: "900", color: 0xFFFFFFFF),
+                ],
+              ),
+            ),
+            iconCircle("close", "resume_or_menu", "brief_close_btn", 0xFFFFFFFF, 0x55FFFFFF),
+          ],
+        ),
+        ui.text(text: chapterName, size: 22, weight: "900", color: 0xFFFFFFFF),
+        ui.text(text: storyText, size: 13, weight: "600", color: 0xDCF5D0FE),
+        ui.box(
+          px: 13,
+          py: 10,
+          radius: 14,
+          bg: 0x269333EA,
+          borderColor: 0x77E879F9,
+          borderWidth: 1.1,
+          child: ui.row(
+            gap: 9,
+            crossAlign: "center",
+            children: [
+              ui.icon(name: "radio", size: 20, color: 0xFFF0ABFC),
+              ui.expanded(
+                child: ui.column(
+                  gap: 2,
+                  crossAlign: "start",
+                  children: [
+                    ui.text(text: speakerName, size: 11, weight: "900", color: 0xFFF0ABFC),
+                    ui.text(text: "«{speakerLine}»", size: 12, weight: "700", color: 0xFFFFFFFF),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        ui.box(
+          px: 13,
+          py: 9,
+          radius: 14,
+          bg: 0x26EC4899,
+          borderColor: 0x88F472B6,
+          borderWidth: 1.1,
+          child: ui.row(
+            gap: 8,
+            crossAlign: "center",
+            children: [
+              ui.icon(name: "target", size: 18, color: 0xFFF472B6),
+              ui.expanded(
+                child: ui.column(
+                  gap: 2,
+                  crossAlign: "start",
+                  children: [
+                    ui.text(text: objLbl, size: 10.5, weight: "800", color: 0xFFFBCFE8),
+                    ui.text(text: objectiveText, size: 12.2, weight: "800", color: 0xFFFFFFFF),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        ui.row(
+          mainSize: "max",
+          gap: 8,
+          children: [
+            ui.expanded(
+              child: ui.box(
+                key: "brief_launch_btn",
+                py: 13,
+                radius: 16,
+                gradient: [accentCol, 0xFF9333EA],
+                shadowColor: accentCol,
+                shadowBlur: 18,
+                align: "center",
+                onTap: "level:{chapter}",
+                child: ui.row(
+                  align: "center",
+                  crossAlign: "center",
+                  gap: 8,
+                  children: [
+                    ui.icon(name: "flight", size: 20, color: 0xFFFFFFFF),
+                    ui.text(text: launchTxt, size: 14.5, weight: "900", color: 0xFFFFFFFF),
+                  ],
+                ),
+              ),
+            ),
+            ui.box(
+              py: 13,
+              px: 14,
+              radius: 16,
+              bg: 0x22FFFFFF,
+              borderColor: 0x44FFFFFF,
+              borderWidth: 1.0,
+              align: "center",
+              onTap: "resume_or_menu",
+              child: ui.text(text: backTxt, size: 13, weight: "800", color: 0xE6FFFFFF),
+            ),
+          ],
+        ),
+      ],
+    ),
+  )
+
 buildTopHud(
   score: int,
   coins: int,
-  hp: double,
-  combo: int,
   kills: int,
+  hp: double,
+  nitro: double,
   stage: int,
   stageName: String,
   stageProg: double,
+  bossActive: bool,
+  bossHp: double,
   shieldTimer: double,
   multiTimer: double,
   bannerText: String,
   bannerColor: int,
+  commsSpeaker: String,
+  commsText: String,
+  commsColor: int,
   lang: String,
 ) -> Map:
-  var stageTag = "م{stage}/5 · {stageName}"
+  var stageTag = "فصل {stage} · {stageName}"
+  var bossLbl = "🛡️ مدمّرة الدرع المظلم"
   if lang == "en":
-    stageTag = "S{stage}/5 · {stageName}"
+    stageTag = "CH {stage} · {stageName}"
+    bossLbl = "🛡️ VANGUARD DREADNOUGHT"
 
   var hpCol = 0xFF10B981
   if hp <= 55.0:
@@ -210,31 +424,18 @@ buildTopHud(
     hpCol = 0xFFEF4444
 
   var buffRow = [
+    ui.box(width: 90, child: ui.bar(value: hp / 100.0, color: hpCol, height: 5.5)),
+    ui.box(width: 52, child: ui.bar(value: nitro / 100.0, color: 0xFFF59E0B, height: 5.5)),
     ui.box(
-      width: 106,
-      child: ui.bar(value: hp / 100.0, color: hpCol, height: 5),
+      px: 7,
+      py: 2,
+      radius: 10,
+      bg: 0x881A062E,
+      borderColor: 0x77EC4899,
+      borderWidth: 0.9,
+      child: ui.text(text: "💥 {kills}", size: 10, weight: "900", color: 0xFFFBCFE8, tabular: true),
     ),
   ]
-  if kills > 0:
-    buffRow.add(
-      ui.box(
-        px: 6,
-        py: 2,
-        radius: 10,
-        bg: 0xBBDB2777,
-        child: ui.text(text: "💥 {kills}", size: 10, weight: "900", color: 0xFFFFFFFF),
-      ),
-    )
-  if combo > 1:
-    buffRow.add(
-      ui.box(
-        px: 6,
-        py: 2,
-        radius: 10,
-        bg: 0xBB9333EA,
-        child: ui.text(text: "×{combo}", size: 10, weight: "900", color: 0xFFFFFFFF),
-      ),
-    )
   if shieldTimer > 0.0:
     buffRow.add(
       ui.box(
@@ -260,7 +461,7 @@ buildTopHud(
     ui.bar(value: stageProg, color: 0xFFE879F9, height: 3.5),
     ui.row(
       mainSize: "max",
-      gap: 8,
+      gap: 6,
       crossAlign: "center",
       children: [
         ui.expanded(
@@ -269,35 +470,102 @@ buildTopHud(
             crossAlign: "start",
             children: [
               ui.row(
-                gap: 8,
+                gap: 7,
                 crossAlign: "center",
                 children: [
-                  ui.text(text: "{score}", size: 22, weight: "900", color: 0xFFFFFFFF, tabular: true, shadowColor: 0xCC120424, shadowBlur: 10),
+                  ui.text(text: "{score}", size: 21, weight: "900", color: 0xFFFFFFFF, tabular: true, shadowColor: 0xCC120424, shadowBlur: 10),
                   ui.box(
-                    px: 8,
-                    py: 3,
-                    radius: 14,
-                    bg: 0x66120424,
-                    borderColor: 0xAAFBBF24,
+                    px: 7,
+                    py: 2,
+                    radius: 12,
+                    bg: 0x77120424,
+                    borderColor: 0x99F59E0B,
                     borderWidth: 1.0,
-                    child: ui.text(text: "🪙 {coins}", size: 11.5, weight: "900", color: 0xFFFDE047, tabular: true),
+                    child: ui.text(text: "🪙 {coins}", size: 11, weight: "900", color: 0xFFFDE047, tabular: true),
                   ),
-                  ui.flexible(child: ui.text(text: stageTag, size: 11.5, weight: "800", color: 0xE6F5D0FE, maxLines: 1, shadowColor: 0xCC120424, shadowBlur: 8)),
+                  ui.flexible(child: ui.text(text: stageTag, size: 11, weight: "800", color: 0xEEFFFFFF, maxLines: 1, shadowColor: 0xCC120424, shadowBlur: 8)),
                 ],
               ),
-              ui.row(
-                gap: 6,
-                crossAlign: "center",
-                children: buffRow,
-              ),
+              ui.row(gap: 6, crossAlign: "center", children: buffRow),
             ],
           ),
         ),
-        iconCircle("rocket", "open_codepush", "hud_codepush_btn", 0xFFF472B6, 0xBBE879F9),
-        iconCircle("pause", "pause", "hud_pause_btn", 0xFFFFFFFF, 0x66E879F9),
+        iconCircle("story", "open_briefing", "hud_story_btn", 0xFFF0ABFC, 0x88C084FC),
+        iconCircle("rocket", "open_codepush", "hud_codepush_btn", 0xFFE879F9, 0xAAC084FC),
+        iconCircle("pause", "pause", "hud_pause_btn", 0xFFFFFFFF, 0x55FFFFFF),
       ],
     ),
   ]
+
+  # شريط صحة الزعيم الحي في الفصل 5!
+  if bossActive and bossHp > 0.0:
+    children.add(
+      ui.box(
+        key: "boss_hp_bar",
+        px: 12,
+        py: 6,
+        radius: 14,
+        bg: 0xCC210519,
+        borderColor: 0xCCEC4899,
+        borderWidth: 1.2,
+        child: ui.column(
+          gap: 4,
+          crossAlign: "stretch",
+          children: [
+            ui.row(
+              mainSize: "max",
+              align: "between",
+              children: [
+                ui.text(text: bossLbl, size: 10.5, weight: "900", color: 0xFFF9A8D4),
+                ui.text(text: "{bossHp.toInt()}%", size: 10.5, weight: "900", color: 0xFFFFFFFF, tabular: true),
+              ],
+            ),
+            ui.bar(value: bossHp / 100.0, color: 0xFFEC4899, height: 6),
+          ],
+        ),
+      ),
+    )
+
+  if commsText != "":
+    children.add(
+      ui.box(
+        key: "story_comms_bar",
+        px: 11,
+        py: 7,
+        radius: 15,
+        bg: 0xD8120424,
+        borderColor: commsColor,
+        borderWidth: 1.2,
+        shadowColor: commsColor,
+        shadowBlur: 12,
+        child: ui.row(
+          gap: 8,
+          crossAlign: "center",
+          children: [
+            ui.box(
+              width: 28,
+              height: 28,
+              circle: true,
+              bg: 0x33C084FC,
+              borderColor: commsColor,
+              borderWidth: 1.0,
+              align: "center",
+              child: ui.icon(name: "radio", size: 15, color: commsColor),
+            ),
+            ui.expanded(
+              child: ui.column(
+                gap: 1,
+                crossAlign: "start",
+                children: [
+                  ui.text(text: commsSpeaker, size: 10.5, weight: "900", color: commsColor, maxLines: 1),
+                  ui.text(text: commsText, size: 11.5, weight: "700", color: 0xF2FFFFFF, maxLines: 2),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    )
 
   if bannerText != "":
     children.add(
@@ -306,31 +574,48 @@ buildTopHud(
           px: 14,
           py: 6,
           radius: 20,
-          bg: 0xE016052A,
+          bg: 0xDD1A052B,
           borderColor: bannerColor,
           borderWidth: 1.4,
           shadowColor: bannerColor,
           shadowBlur: 14,
-          child: ui.text(text: bannerText, size: 12.5, weight: "900", color: 0xFFFFFFFF),
+          child: ui.text(text: bannerText, size: 12, weight: "900", color: 0xFFFFFFFF),
         ),
       ),
     )
 
-  return ui.column(
-    gap: 6,
-    crossAlign: "stretch",
-    children: children,
-  )
+  return ui.column(gap: 6, crossAlign: "stretch", children: children)
 
-buildBottomControls(nitro: double, turboActive: bool, lang: String) -> Map:
-  var turboBg = 0xAA6B21A8
-  var turboBorder = 0xFFE879F9
-  if turboActive:
-    turboBg = 0xEE06B6D4
-    turboBorder = 0xFFFFFFFF
-  else if nitro < 22.0:
-    turboBg = 0x55120424
-    turboBorder = 0x559333EA
+# قمرة القتال السيبرانية الكاملة: مناورة جناحية (يسار) + كاميرا + درع EMP + تيربو + مدفع البلازما المزدوج!
+buildBottomControls(nitro: double, boostActive: bool, pulseCharge: double, camMode: int, lang: String) -> Map:
+  var turboReady = nitro >= 28.0
+  var pulseReady = pulseCharge >= 100.0
+  var turboLbl = "تيربو"
+  var laserLbl = "بلازما"
+  var pulseLbl = "درع"
+  var leftLbl = "يسار"
+  var rightLbl = "يمين"
+  if lang == "en":
+    turboLbl = "TURBO"
+    laserLbl = "PLASMA"
+    pulseLbl = "EMP"
+    leftLbl = "BANK L"
+    rightLbl = "BANK R"
+
+  var turboGrad = [0x66451A03, 0x6678350F]
+  var turboBorder = 0x55F59E0B
+  if boostActive:
+    turboGrad = [0xFFEF4444, 0xFFF59E0B]
+    turboBorder = 0xFFFDE047
+  else if turboReady:
+    turboGrad = [0xDDD97706, 0xDDF59E0B]
+    turboBorder = 0xFFFDE047
+
+  var pulseGrad = [0x660F172A, 0x661E293B]
+  var pulseBorder = 0x5594A3B8
+  if pulseReady:
+    pulseGrad = [0xDD0891B2, 0xDD0D9488]
+    pulseBorder = 0xEE5EEAD4
 
   return ui.ltr(
     child: ui.row(
@@ -338,75 +623,140 @@ buildBottomControls(nitro: double, turboActive: bool, lang: String) -> Map:
       align: "between",
       crossAlign: "end",
       children: [
-        ui.row(
-          gap: 10,
-          children: [
-            ui.box(
-              key: "steer_left_btn",
-              width: 54,
-              height: 54,
-              circle: true,
-              bg: 0x4D120424,
-              borderColor: 0x99E879F9,
-              borderWidth: 1.3,
-              align: "center",
-              onPressStart: "hold_left",
-              onPressEnd: "release_steer",
-              child: ui.icon(name: "left", size: 32, color: 0xFFFFFFFF),
-            ),
-            ui.box(
-              key: "steer_right_btn",
-              width: 54,
-              height: 54,
-              circle: true,
-              bg: 0x4D120424,
-              borderColor: 0x99E879F9,
-              borderWidth: 1.3,
-              align: "center",
-              onPressStart: "hold_right",
-              onPressEnd: "release_steer",
-              child: ui.icon(name: "right", size: 32, color: 0xFFFFFFFF),
-            ),
-          ],
+        ui.box(
+          px: 7,
+          py: 6,
+          radius: 22,
+          bg: 0x66120424,
+          borderColor: 0x66C084FC,
+          borderWidth: 1.1,
+          child: ui.row(
+            gap: 7,
+            children: [
+              ui.box(
+                key: "steer_left_btn",
+                width: 56,
+                height: 54,
+                radius: 16,
+                gradient: [0x992E1065, 0x77120424],
+                borderColor: 0xAAC084FC,
+                borderWidth: 1.4,
+                align: "center",
+                onPressStart: "hold_left",
+                onPressEnd: "release_steer",
+                child: ui.column(
+                  align: "center",
+                  crossAlign: "center",
+                  gap: 1,
+                  children: [
+                    ui.icon(name: "left", size: 26, color: 0xFFF0ABFC),
+                    ui.text(text: leftLbl, size: 8, weight: "800", color: 0xCCFFFFFF),
+                  ],
+                ),
+              ),
+              ui.box(
+                key: "steer_right_btn",
+                width: 56,
+                height: 54,
+                radius: 16,
+                gradient: [0x992E1065, 0x77120424],
+                borderColor: 0xAAC084FC,
+                borderWidth: 1.4,
+                align: "center",
+                onPressStart: "hold_right",
+                onPressEnd: "release_steer",
+                child: ui.column(
+                  align: "center",
+                  crossAlign: "center",
+                  gap: 1,
+                  children: [
+                    ui.icon(name: "right", size: 26, color: 0xFFF0ABFC),
+                    ui.text(text: rightLbl, size: 8, weight: "800", color: 0xCCFFFFFF),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
         ui.row(
-          gap: 10,
+          gap: 6,
           crossAlign: "end",
           children: [
             ui.box(
+              key: "dock_cam_btn",
+              width: 42,
+              height: 44,
+              radius: 14,
+              bg: 0x88120424,
+              borderColor: 0x88C084FC,
+              borderWidth: 1.1,
+              align: "center",
+              onTap: "cycle_cam",
+              child: ui.icon(name: "camera", size: 19, color: 0xFFF0ABFC),
+            ),
+            ui.box(
+              key: "dock_pulse_btn",
+              width: 48,
+              height: 52,
+              radius: 16,
+              gradient: pulseGrad,
+              borderColor: pulseBorder,
+              borderWidth: 1.2,
+              align: "center",
+              onTap: "pulse",
+              child: ui.column(
+                align: "center",
+                crossAlign: "center",
+                gap: 2,
+                children: [
+                  ui.icon(name: "shield", size: 18, color: 0xFFFFFFFF),
+                  ui.text(text: pulseLbl, size: 8, weight: "900", color: 0xFFFFFFFF),
+                  ui.box(width: 30, child: ui.bar(value: pulseCharge / 100.0, color: 0xFF5EEAD4, height: 2.8)),
+                ],
+              ),
+            ),
+            ui.box(
               key: "dock_turbo_btn",
               width: 56,
-              height: 56,
-              circle: true,
-              bg: turboBg,
+              height: 58,
+              radius: 18,
+              gradient: turboGrad,
               borderColor: turboBorder,
-              borderWidth: 1.8,
-              shadowColor: 0x889333EA,
-              shadowBlur: 16,
+              borderWidth: 1.4,
               align: "center",
               onTap: "turbo",
               child: ui.column(
                 align: "center",
                 crossAlign: "center",
+                gap: 2,
                 children: [
-                  ui.icon(name: "bolt", size: 24, color: 0xFFFFFFFF),
-                  ui.text(text: "{nitro.toInt()}%", size: 9, weight: "900", color: 0xFFF5D0FE, tabular: true),
+                  ui.icon(name: "speed", size: 21, color: 0xFFFFFFFF),
+                  ui.text(text: turboLbl, size: 8.5, weight: "900", color: 0xFFFFFFFF),
+                  ui.box(width: 36, child: ui.bar(value: nitro / 100.0, color: 0xFFFEF08A, height: 3)),
                 ],
               ),
             ),
             ui.box(
               key: "dock_laser_btn",
-              width: 64,
-              height: 64,
-              circle: true,
-              gradient: [0xFFEC4899, 0xFF9333EA],
+              width: 72,
+              height: 72,
+              radius: 24,
+              gradient: [0xFF9333EA, 0xFFEC4899],
               borderColor: 0xFFF9A8D4,
-              borderWidth: 2.0,
-              shadowColor: 0x99EC4899,
-              shadowBlur: 18,
+              borderWidth: 1.9,
+              shadowColor: 0xCCEC4899,
+              shadowBlur: 22,
               align: "center",
-              onTap: "fire",
-              child: ui.icon(name: "fire", size: 32, color: 0xFFFFFFFF),
+              onTap: "laser",
+              child: ui.column(
+                align: "center",
+                crossAlign: "center",
+                gap: 2,
+                children: [
+                  ui.icon(name: "target", size: 27, color: 0xFFFFFFFF),
+                  ui.text(text: laserLbl, size: 10, weight: "900", color: 0xFFFFFFFF),
+                ],
+              ),
             ),
           ],
         ),
@@ -414,28 +764,88 @@ buildBottomControls(nitro: double, turboActive: bool, lang: String) -> Map:
     ),
   )
 
-buildPauseCard(stage: int, stageName: String, lang: String, muted: bool) -> Map:
-  var title = "إيقاف مؤقت · v1.2"
-  var resumeTxt = "استئناف الطيران"
-  var stagesLbl = "اختر المرحلة (1–5)"
-  var otaTxt = "وحدة تحكّم CodePush OTA"
-  var lobbyTxt = "القائمة الرئيسية"
-  var s1 = "1 · وادي الفجر"
-  var s2 = "2 · جسر السحاب"
-  var s3 = "3 · بركان المدار"
-  var s4 = "4 · قلعة النجوم"
-  var s5 = "5 · المسار السيبراني"
+# شاشة خاتمة القصة والانتصار النهائي بعد هزيمة «الدرع المظلم»!
+buildVictoryCard(score: int, coins: int, kills: int, lang: String) -> Map:
+  var title = "🏆 النصر النهائي — تحرّر أفق القدس!"
+  var storyEnd = "سقطت مدمّرة «الدرع المظلم» وعاد النور إلى المدار والمرصد! القائد طارق والملاحة ليلى يحيّيان شجاعتك."
+  var stats = "النقاط: {score}  ·  🪙 {coins}  ·  💥 {kills}"
+  var replay = "إعادة الحملة من الفصل 1"
+  var continueBtn = "طيران حر في المصفوفة"
   if lang == "en":
-    title = "PAUSED · v1.2"
+    title = "🏆 CAMPAIGN VICTORY — HORIZON FREED!"
+    storyEnd = "The Vanguard Dreadnought has fallen and light returns across all 5 orbital sectors! Tariq and Layla salute you."
+    stats = "Score: {score}  ·  🪙 {coins}  ·  💥 {kills}"
+    replay = "REPLAY CAMPAIGN (CH.1)"
+    continueBtn = "ENDLESS CYBER FLIGHT"
+
+  return ui.box(
+    key: "story_victory_card",
+    padding: 22,
+    radius: 26,
+    bg: 0xF5120424,
+    borderColor: 0xFFFACC15,
+    borderWidth: 1.8,
+    shadowColor: 0x88FACC15,
+    shadowBlur: 28,
+    child: ui.column(
+      gap: 12,
+      crossAlign: "stretch",
+      children: [
+        ui.center(child: ui.icon(name: "trophy", size: 42, color: 0xFFFACC15)),
+        ui.text(text: title, size: 21, weight: "900", color: 0xFFFFFFFF, align: "center"),
+        ui.text(text: storyEnd, size: 13, weight: "600", color: 0xE6FEF3C7, align: "center"),
+        ui.box(
+          py: 10,
+          px: 12,
+          radius: 14,
+          bg: 0x26FACC15,
+          align: "center",
+          child: ui.text(text: stats, size: 13.5, weight: "900", color: 0xFFFDE047, tabular: true),
+        ),
+        ui.box(
+          py: 13,
+          radius: 16,
+          gradient: [0xFF9333EA, 0xFFEC4899],
+          align: "center",
+          onTap: "level:1",
+          child: ui.text(text: replay, size: 14.5, weight: "900", color: 0xFFFFFFFF),
+        ),
+        ui.box(
+          py: 11,
+          radius: 14,
+          bg: 0x22FFFFFF,
+          borderColor: 0x66C084FC,
+          borderWidth: 1.1,
+          align: "center",
+          onTap: "resume_victory",
+          child: ui.text(text: continueBtn, size: 13.5, weight: "800", color: 0xFFFFFFFF),
+        ),
+      ],
+    ),
+  )
+
+buildPauseCard(stage: int, stageName: String, lang: String, muted: bool) -> Map:
+  var title = "إيقاف المهمة"
+  var resumeTxt = "استئناف الطيران"
+  var stagesLbl = "فصول القصة الكاملة (1–5)"
+  var otaTxt = "إدارة CodePush"
+  var lobbyTxt = "القائمة الرئيسية"
+  var s1 = "وادي الفجر"
+  var s2 = "جسر العاصفة"
+  var s3 = "فوهة البركان"
+  var s4 = "قلعة النجوم"
+  var s5 = "الدرع المظلم"
+  if lang == "en":
+    title = "MISSION PAUSED"
     resumeTxt = "RESUME FLIGHT"
-    stagesLbl = "Select Stage (1–5)"
-    otaTxt = "CodePush OTA Console"
+    stagesLbl = "Full Story Chapters (1–5)"
+    otaTxt = "CodePush Console"
     lobbyTxt = "Main Lobby"
-    s1 = "1 · Dawn Canyon"
-    s2 = "2 · Cloud Bridge"
-    s3 = "3 · Lava Core"
-    s4 = "4 · Star Citadel"
-    s5 = "5 · Cyber Overdrive"
+    s1 = "Dawn Canyon"
+    s2 = "Monsoon Bridge"
+    s3 = "Magma Rift"
+    s4 = "Star Citadel"
+    s5 = "Cyber Boss"
 
   var soundIcon = "volume_up"
   if muted:
@@ -445,9 +855,9 @@ buildPauseCard(stage: int, stageName: String, lang: String, muted: bool) -> Map:
     padding: 20,
     radius: 26,
     bg: 0xF2120424,
-    borderColor: 0xCCEC4899,
+    borderColor: 0xCCC084FC,
     borderWidth: 1.5,
-    shadowColor: 0x559333EA,
+    shadowColor: 0x44C084FC,
     shadowBlur: 24,
     child: ui.column(
       gap: 12,
@@ -462,162 +872,105 @@ buildPauseCard(stage: int, stageName: String, lang: String, muted: bool) -> Map:
             ui.row(
               gap: 6,
               children: [
-                iconCircle(soundIcon, "toggle_mute", "pause_mute_btn", 0xFFFFFFFF, 0x66E879F9),
-                iconCircle("code", "open_code", "pause_code_btn", 0xFFFFFFFF, 0x66E879F9),
-                iconCircle("translate", "toggle_lang", "pause_lang_btn", 0xFFFFFFFF, 0x66E879F9),
+                iconCircle(soundIcon, "toggle_mute", "pause_mute_btn", 0xFFFFFFFF, 0x55FFFFFF),
+                iconCircle("code", "open_code", "pause_code_btn", 0xFFFFFFFF, 0x55FFFFFF),
+                iconCircle("translate", "toggle_lang", "pause_lang_btn", 0xFFFFFFFF, 0x55FFFFFF),
               ],
             ),
           ],
         ),
-        ui.text(text: stagesLbl, size: 12, weight: "700", color: 0xCCF5D0FE),
+        ui.text(text: "{stagesLbl} — {stageName}", size: 12, weight: "700", color: 0xB8FFFFFF),
         ui.scrollRow(
-          height: 44,
+          height: 54,
           gap: 8,
           children: [
-            stageCard(1, s1, 0xFF06B6D4),
-            stageCard(2, s2, 0xFFF59E0B),
-            stageCard(3, s3, 0xFFFB923C),
-            stageCard(4, s4, 0xFFFDE047),
-            stageCard(5, s5, 0xFFEC4899),
+            chapterChip(1, "01", s1, "", 0xFF06B6D4),
+            chapterChip(2, "02", s2, "", 0xFFF59E0B),
+            chapterChip(3, "03", s3, "", 0xFFEA580C),
+            chapterChip(4, "04", s4, "", 0xFF38BDF8),
+            chapterChip(5, "05", s5, "BOSS", 0xFFEC4899),
           ],
         ),
         ui.box(
           py: 13,
           radius: 16,
           gradient: [0xFF9333EA, 0xFFEC4899],
+          align: "center",
           onTap: "resume",
-          align: "center",
-          child: ui.text(text: resumeTxt, size: 15.5, weight: "900", color: 0xFFFFFFFF),
-        ),
-        ui.box(
-          py: 12,
-          radius: 14,
-          bg: 0x26EC4899,
-          borderColor: 0xCCF472B6,
-          borderWidth: 1.2,
-          onTap: "open_codepush",
-          align: "center",
-          child: ui.text(text: "🚀 {otaTxt}", size: 13.5, weight: "800", color: 0xFFF9A8D4),
+          child: ui.text(text: resumeTxt, size: 15, weight: "900", color: 0xFFFFFFFF),
         ),
         ui.box(
           py: 11,
           radius: 14,
-          bg: 0x18FFFFFF,
-          borderColor: 0x33FFFFFF,
-          borderWidth: 1.0,
-          onTap: "menu",
+          bg: 0x339333EA,
+          borderColor: 0x99C084FC,
+          borderWidth: 1.2,
           align: "center",
-          child: ui.text(text: lobbyTxt, size: 13, weight: "800", color: 0xFFFFFFFF),
+          onTap: "open_codepush",
+          child: ui.text(text: otaTxt, size: 13, weight: "800", color: 0xFFFFFFFF),
+        ),
+        ui.box(
+          py: 10,
+          radius: 14,
+          bg: 0x1AFFFFFF,
+          align: "center",
+          onTap: "menu",
+          child: ui.text(text: lobbyTxt, size: 13, weight: "700", color: 0xCCFFFFFF),
         ),
       ],
     ),
   )
 
-buildGameOverCard(score: int, coins: int, gifts: int, kills: int, stage: int, stageName: String, lang: String) -> Map:
-  var titleText = "انتهت الغارة السيبرانية"
-  var subText = "المرحلة {stage}/5 · {stageName}"
-  var retryText = "إعادة الإقلاع"
-  var menuText = "القائمة"
-  var otaText = "تجربة v1.3 المعطوب (Rollback)"
+buildGameOverCard(score: int, coins: int, kills: int, gifts: int, stage: int, stageName: String, lang: String) -> Map:
+  var title = "انتهت المهمة"
+  var sub = "وصلت إلى الفصل {stage} ({stageName})"
+  var stats = "النقاط: {score}  ·  🪙 {coins}  ·  💥 {kills}  ·  🎁 {gifts}"
+  var retry = "إعادة الإقلاع"
+  var lobby = "القائمة الرئيسية"
   if lang == "en":
-    titleText = "CYBER RAID ENDED"
-    subText = "Stage {stage}/5 · {stageName}"
-    retryText = "FLY AGAIN"
-    menuText = "Lobby"
-    otaText = "Test v1.3 Broken (Rollback)"
-
-  var stars = "⭐"
-  if score >= 2500 or kills >= 3:
-    stars = "⭐⭐"
-  if score >= 6000 or kills >= 8:
-    stars = "⭐⭐⭐"
+    title = "MISSION FAILED"
+    sub = "Reached Chapter {stage} ({stageName})"
+    stats = "Score: {score}  ·  🪙 {coins}  ·  💥 {kills}  ·  🎁 {gifts}"
+    retry = "RELAUNCH MISSION"
+    lobby = "Main Lobby"
 
   return ui.box(
     padding: 22,
     radius: 26,
     bg: 0xF2120424,
-    borderColor: 0xCCEC4899,
+    borderColor: 0xCCEF4444,
     borderWidth: 1.5,
-    shadowColor: 0x55EC4899,
-    shadowBlur: 26,
+    shadowColor: 0x44EF4444,
+    shadowBlur: 24,
     child: ui.column(
-      gap: 10,
+      gap: 11,
       crossAlign: "stretch",
       children: [
-        ui.text(text: stars, size: 28, align: "center"),
-        ui.text(text: titleText, size: 23, weight: "900", color: 0xFFFFFFFF, align: "center"),
-        ui.text(text: subText, size: 12.5, weight: "700", color: 0xFFF5D0FE, align: "center"),
-        ui.text(text: "{score}", size: 38, weight: "900", color: 0xFFE879F9, align: "center", tabular: true),
-        ui.row(
-          mainSize: "max",
+        ui.text(text: title, size: 24, weight: "900", color: 0xFFFFFFFF, align: "center"),
+        ui.text(text: sub, size: 13, weight: "700", color: 0xCCFFFFFF, align: "center"),
+        ui.box(
+          py: 10,
+          px: 12,
+          radius: 14,
+          bg: 0x22FFFFFF,
           align: "center",
-          gap: 10,
-          children: [
-            ui.box(
-              px: 10,
-              py: 6,
-              radius: 14,
-              bg: 0x26F59E0B,
-              borderColor: 0x99F59E0B,
-              borderWidth: 1.0,
-              child: ui.text(text: "🪙 {coins}", size: 12.5, weight: "900", color: 0xFFFDE047),
-            ),
-            ui.box(
-              px: 10,
-              py: 6,
-              radius: 14,
-              bg: 0x2610B981,
-              borderColor: 0x9910B981,
-              borderWidth: 1.0,
-              child: ui.text(text: "🎁 {gifts}", size: 12.5, weight: "900", color: 0xFF6EE7B7),
-            ),
-            ui.box(
-              px: 10,
-              py: 6,
-              radius: 14,
-              bg: 0x26EC4899,
-              borderColor: 0x99EC4899,
-              borderWidth: 1.0,
-              child: ui.text(text: "💥 {kills}", size: 12.5, weight: "900", color: 0xFFF9A8D4),
-            ),
-          ],
-        ),
-        ui.sizedBox(height: 4),
-        ui.row(
-          gap: 10,
-          children: [
-            ui.expanded(
-              child: ui.box(
-                py: 13,
-                radius: 14,
-                gradient: [0xFF9333EA, 0xFFEC4899],
-                onTap: "restart",
-                align: "center",
-                child: ui.text(text: retryText, size: 14.5, weight: "900", color: 0xFFFFFFFF),
-              ),
-            ),
-            ui.box(
-              px: 16,
-              py: 13,
-              radius: 14,
-              bg: 0x1FFFFFFF,
-              borderColor: 0x3DFFFFFF,
-              borderWidth: 1.0,
-              onTap: "menu",
-              align: "center",
-              child: ui.text(text: menuText, size: 13.5, weight: "800", color: 0xFFFFFFFF),
-            ),
-          ],
+          child: ui.text(text: stats, size: 13, weight: "800", color: 0xFFFDE047, tabular: true),
         ),
         ui.box(
-          py: 12,
-          radius: 14,
-          bg: 0x26DC2626,
-          borderColor: 0xCCF87171,
-          borderWidth: 1.2,
-          onTap: "open_codepush",
+          py: 13,
+          radius: 16,
+          gradient: [0xFF9333EA, 0xFFEC4899],
           align: "center",
-          child: ui.text(text: "🛡️ {otaText}", size: 13, weight: "800", color: 0xFFFCA5A5),
+          onTap: "restart",
+          child: ui.text(text: retry, size: 15, weight: "900", color: 0xFFFFFFFF),
+        ),
+        ui.box(
+          py: 10,
+          radius: 14,
+          bg: 0x1AFFFFFF,
+          align: "center",
+          onTap: "menu",
+          child: ui.text(text: lobby, size: 13, weight: "700", color: 0xCCFFFFFF),
         ),
       ],
     ),

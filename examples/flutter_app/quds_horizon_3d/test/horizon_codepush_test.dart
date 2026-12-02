@@ -209,5 +209,125 @@ void main() {
     await tester.tap(find.byKey(const Key('push_1.2.0')));
     await waitForKey(const Key('dock_laser_btn'));
     expect(find.byKey(const Key('dock_laser_btn')), findsOneWidget);
+    expect(find.byKey(const Key('boss_hp_bar')), findsOneWidget);
+    expect(find.byKey(const Key('dock_pulse_btn')), findsOneWidget);
+    expect(find.byKey(const Key('dock_cam_btn')), findsOneWidget);
+  });
+
+  testWidgets(
+      'Story Campaign briefings, live tactical radio comms, cockpit EMP/camera buttons, and Chapter 5 Boss victory',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      app.buildHorizonApp(
+        (relPath) => File(relPath).readAsString(),
+        QudsMemoryCodePushStorage(),
+      ),
+    );
+
+    Future<void> waitForKey(Key key) async {
+      for (var i = 0; i < 30; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)));
+        await tester.pump();
+        if (find.byKey(key).evaluate().isNotEmpty) return;
+      }
+    }
+
+    // 1. Open Chapter 1 Story Briefing from intro screen
+    await waitForKey(const Key('intro_story_btn'));
+    await tester.tap(find.byKey(const Key('intro_story_btn')));
+    await waitForKey(const Key('story_briefing_card'));
+    expect(find.byKey(const Key('story_briefing_card')), findsOneWidget);
+    expect(find.byKey(const Key('brief_launch_btn')), findsOneWidget);
+
+    // 2. Launch Chapter 1 -> verify live radio comms bar & bespoke aviation cockpit buttons
+    await tester.tap(find.byKey(const Key('brief_launch_btn')));
+    await waitForKey(const Key('dock_pulse_btn'));
+    expect(find.byKey(const Key('story_comms_bar')), findsOneWidget);
+    expect(find.byKey(const Key('dock_pulse_btn')), findsOneWidget);
+    expect(find.byKey(const Key('dock_cam_btn')), findsOneWidget);
+    expect(find.byKey(const Key('steer_left_btn')), findsOneWidget);
+    expect(find.byKey(const Key('steer_right_btn')), findsOneWidget);
+
+    // 3. Trigger Camera Mode switch & EMP Shield Pulse
+    await tester.tap(find.byKey(const Key('dock_cam_btn')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('dock_pulse_btn')));
+    await tester.pump();
+  });
+
+  test(
+      'Chapter 5 Dreadnought Boss takes Twin Plasma hits and unlocks Victory finale',
+      () async {
+    Future<String> loadFromDisk(String relPath) => File(relPath).readAsString();
+    final catalog = app.horizonReleases();
+    final server = await QudsSimulatedGameCodePushServer.create(
+      appId: 'quds_horizon_3d',
+      baselineDir: 'quds/baseline',
+      catalog: catalog,
+      loadText: loadFromDisk,
+    );
+    await server.publishSpec(catalog[1]); // v1.2.0 Cyber Overdrive
+    final client = QudsCodePushClient(
+      appId: 'quds_horizon_3d',
+      nativeVersion: '1.0.0',
+      deviceId: 'boss-test-device',
+      trustedPublicKey: server.keys.publicKey,
+      storage: QudsMemoryCodePushStorage(),
+      transport: server,
+      bundledBaselineQbc: server.baselineBytes,
+      preferDelta: true,
+    );
+    final sync = await client.checkAndStageUpdate();
+    expect(sync.updated, isTrue);
+
+    final bridge = QudsGameHostBridge(
+      textures: const {
+        'road': 'data:image/jpeg;base64,AA==',
+        'magma': 'data:image/jpeg;base64,AA==',
+        'cyber': 'data:image/jpeg;base64,AA==',
+        'jet3': 'data:image/png;base64,AA==',
+        'drone': 'data:image/png;base64,AA==',
+        'gift': 'data:image/png;base64,AA==',
+        'coin': 'data:image/png;base64,AA==',
+      },
+      language: 'ar',
+    );
+    final session = QudsSession(hostModules: [bridge.toHostModule()]);
+    addTearDown(session.dispose);
+
+    final boot = await client.bootIntoSession(
+      session,
+      healthCheck: (r) =>
+          r.outputs.whereType<QudsGame3DSceneOutput>().isNotEmpty,
+    );
+    expect(boot.runResult.succeeded, isTrue);
+    final scene =
+        boot.runResult.outputs.whereType<QudsGame3DSceneOutput>().last;
+    // Verify 3D Dreadnought Boss meshes + Cyber Nexus skyscrapers are rendered
+    expect(scene.meshes.any((m) => m.id == 'bossCore'), isTrue);
+    expect(scene.meshes.any((m) => m.id == 'bossHalo'), isTrue);
+    expect(scene.meshes.any((m) => m.id.startsWith('towerL_')), isTrue);
+
+    // Fire Twin Plasma repeatedly aligned near center while Boss weaves across center
+    var victoryReached = false;
+    for (var shot = 0; shot < 18 && !victoryReached; shot++) {
+      bridge.enqueueCommand('laser');
+      for (var f = 0; f < 30; f++) {
+        final step = await session.stepFrame(1.0 / 60.0);
+        expect(step.succeeded, isTrue);
+        if (bridge.latestUi.gameOverCard?['key'] == 'story_victory_card') {
+          victoryReached = true;
+          break;
+        }
+      }
+    }
+    expect(victoryReached, isTrue,
+        reason: 'Defeating the Chapter 5 Boss should open story_victory_card');
   });
 }

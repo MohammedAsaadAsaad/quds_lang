@@ -4496,7 +4496,12 @@ class Analyzer {
       error('E903', 'part of does not match the library', node);
     }
     final declared = _resolveLibrary(path, ofs.single.uri);
-    if (declared != _file) {
+    final currentFile = _file == '<input>' ||
+            _file.startsWith('quds:') ||
+            _file.startsWith('dart:')
+        ? _file
+        : Uri.file(_file).toFilePath();
+    if (declared != currentFile) {
       error('E903', 'part of does not match the library', node);
     }
     _importLibrary(program, path, privacy: library, check: false);
@@ -4508,10 +4513,15 @@ class Analyzer {
     if (program == null) {
       error('E903', 'part of does not match the library', node);
     }
+    final currentFile = _file == '<input>' ||
+            _file.startsWith('quds:') ||
+            _file.startsWith('dart:')
+        ? _file
+        : Uri.file(_file).toFilePath();
     final listed = program.statements
         .whereType<PartDirective>()
         .where((item) => !item.of)
-        .any((item) => _resolveLibrary(parent, item.uri) == _file);
+        .any((item) => _resolveLibrary(parent, item.uri) == currentFile);
     if (!listed) {
       error('E903', 'part of does not match the library', node);
     }
@@ -8188,6 +8198,7 @@ class Analyzer {
       }
       if (expectedReturn != null &&
           expectedReturn != 'void' &&
+          directUnionType(nonNullableType(_resolveType(expectedReturn))) &&
           _acceptExpected(value, type, expectedReturn)) {
         type = expectedReturn;
       }

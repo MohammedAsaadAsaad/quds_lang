@@ -3911,8 +3911,9 @@ class _RegFnCompiler {
         sJ.operator != '=') {
       return false;
     }
-    if (!(sJ.value is Literal && (sJ.value as Literal).value == 0))
+    if (!(sJ.value is Literal && (sJ.value as Literal).value == 0)) {
       return false;
+    }
     if (sRow.value is! BinaryExpression ||
         (sRow.value as BinaryExpression).operator != '*') {
       return false;

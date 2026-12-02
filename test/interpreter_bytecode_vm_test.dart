@@ -1,5 +1,4 @@
 import 'package:quds/interpreter.dart';
-import 'package:quds/src/interpreter/module_loader.dart';
 import 'package:test/test.dart';
 
 void main() {

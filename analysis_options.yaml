@@ -6,4 +6,5 @@ analyzer:
   exclude:
     - examples/flutter_app/**
     - installer/**
+    - packages/**
     - toolchains/**

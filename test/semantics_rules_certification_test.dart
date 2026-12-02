@@ -204,7 +204,8 @@ void main() {
         () => compile(src, file: appPath),
         throwsA(isA<CompilerException>()
             .having((e) => e.code, 'code', 'E204')
-            .having((e) => e.span.file, 'file', '${dir.path}/b.quds')),
+            .having((e) => Uri.file(e.span.file).toFilePath(), 'file',
+                Uri.file('${dir.path}/b.quds').toFilePath())),
       );
     });
     // QUDS-115: bare function name statement rejected with E110

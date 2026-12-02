@@ -16,11 +16,17 @@ texJet = host.tex("jet1")
 texDrone = host.tex("drone")
 texGift = host.tex("gift")
 texCoin = host.tex("coin")
+objObelisk = host.model("obelisk")
+objCrystal = host.model("crystal")
+objInterceptor = host.model("interceptor")
+camMode = host.camMode()
+camZoom = host.camZoom()
+camLbl = host.camLabel()
 
 st = e3d.store(
-  mode: "menu", briefChapter: 1, camMode: 0,
+  mode: "menu", briefChapter: 1,
   dist: 0.0, score: 0, coins: 0, gifts: 0, rings: 0, hp: 100.0,
-  pulseCharge: 100.0, pulseWave: 0.0,
+  pulseCharge: 100.0, pulseWave: 0.0, boostLevel: 0.0,
   over: false, stage: 1, maxReached: 1, storyBeat: 0,
   targetX: 0.0, jetX: 0.0, bank: 0.0,
   obsZ: [36.0, 64.0, 92.0, 120.0],
@@ -67,22 +73,19 @@ else if cmd == "menu":
   st.mode = "menu"
   st.over = false
   st.hp = 100.0
-else if cmd == "cycle_cam":
-  st.camMode = (st.camMode + 1) % 3
-  host.haptic("light")
 else if cmd == "pulse":
   if st.mode == "play" and not st.over and st.pulseCharge >= 100.0:
     st.pulseCharge = 0.0
-    st.pulseWave = 1.0
+    st.pulseWave = 1.65
     st.shieldTimer = math.max(st.shieldTimer, 2.8)
     st.bannerColor = 0xFF14B8A6
     st.bannerTimer = 2.0
     if lang == "en":
-      st.bannerText = "🛡️ EMP SHIELD PULSE ACTIVE!"
+      st.bannerText = "🛡️ EMP SURGE BOOST ACTIVE!"
     else:
-      st.bannerText = "🛡️ تفعيل درع النبضة الكهرومغناطيسية!"
+      st.bannerText = "🛡️ اندفاع درع النبضة السريع!"
     host.haptic("medium")
-    host.sfx("ring")
+    host.sfx("turbo")
 else if cmd == "left":
   st.targetX = phys.clamp(st.targetX - 1.35, -4.1, 4.1)
 else if cmd == "right":
@@ -142,7 +145,6 @@ if st.dist >= 450.0:
 else:
   st.stage = 1
 
-# نبضات القصة التفاعلية الحية أثناء الطيران!
 if isPlaying:
   if st.storyBeat == 1 and st.dist >= 200.0:
     st.storyBeat = 2
@@ -186,10 +188,12 @@ if isPlaying and st.stage > st.maxReached:
   host.haptic("medium")
   host.sfx("reward")
 
-speed = 24.5 + st.stage * 5.2
+var boostTarget = 0.0
 if st.pulseWave > 0.0:
-  st.pulseWave = math.max(0.0, st.pulseWave - clk.dt * 2.4)
-  speed = speed + 8.0 * st.pulseWave
+  st.pulseWave = math.max(0.0, st.pulseWave - clk.dt)
+  boostTarget = math.min(1.0, st.pulseWave)
+st.boostLevel = st.boostLevel + (boostTarget - st.boostLevel) * math.min(1.0, clk.dt * 7.5)
+speed = (25.0 + st.stage * 5.2) * (1.0 + st.boostLevel * 0.95)
 if st.hitFlash > 0.0:
   st.hitFlash = math.max(0.0, st.hitFlash - clk.dt * 2.8)
 if st.bannerTimer > 0.0 and st.mode != "pause":
@@ -213,7 +217,6 @@ else if isPlaying:
   st.dist = st.dist + speed * clk.dt
   st.score = st.score + (speed * clk.dt * 1.45 * scoreMult).toInt()
 
-  # طائرات الدرون القتالية المعادية
   for i in 0..3:
     var oz = st.obsZ[i] - speed * 0.92 * clk.dt
     var ox = st.obsX[i]
@@ -237,7 +240,6 @@ else if isPlaying:
     st.obsZ[i] = oz
     st.obsX[i] = ox
 
-  # عملات النجمة الذهبية
   for j in 0..2:
     var cz = st.coinZ[j] - speed * clk.dt
     var cx = st.coinX[j]
@@ -255,7 +257,6 @@ else if isPlaying:
     st.coinZ[j] = cz
     st.coinX[j] = cx
 
-  # بوابة حلقة الطاقة السماوية (تمنح شحن درع + نقاط + تقدم هدف!)
   var rz = st.ringZ - speed * 0.94 * clk.dt
   var rx = st.ringX
   if rz < 2.3 and rz > -2.0 and (rx - jetX).abs() < 2.45:
@@ -263,7 +264,7 @@ else if isPlaying:
     st.score = st.score + 350 * scoreMult
     st.coins = st.coins + 120
     st.pulseCharge = math.min(100.0, st.pulseCharge + 35.0)
-    st.pulseWave = 0.55
+    st.pulseWave = math.max(st.pulseWave, 1.05)
     host.haptic("light")
     host.sfx("ring")
     rz = 118.0 + (clk.frame % 18)
@@ -274,7 +275,6 @@ else if isPlaying:
   st.ringZ = rz
   st.ringX = rx
 
-  # صندوق الهدايا الغامض
   var gz = st.giftZ - speed * 0.88 * clk.dt
   var gx = st.giftX
   if gz < 2.5 and gz > -2.0 and (gx - jetX).abs() < 2.2:
@@ -314,7 +314,6 @@ else if isPlaying:
   st.giftZ = gz
   st.giftX = gx
 
-# تنويع عالم اللعبة وتفاصيله المعمارية العالية لكل فصل!
 var presetName = "space"
 var skyCols = ["#020B1C", "#082644", "#0C5A7E", "#14B8A6"]
 var fogCol = "#083344"
@@ -335,31 +334,22 @@ if st.stage == 2:
   planetCol = "#FDE047"
   ringCol = "#FBBF24"
 
-s = e3d.scene("أفق القدس 3D", preset: presetName, sky: skyCols, fog: fogCol, fogNear: 36.0, fogFar: 122.0)
+s = e3d.scene("أفق القدس 3D", preset: presetName, sky: skyCols, fog: fogCol, fogNear: 36.0, fogFar: 124.0)
 
-var camY = 4.15
-var camZ = -9.2
-var camFov = 65.0 + st.pulseWave * 7.5
-if st.camMode == 1:
-  camY = 2.65
-  camZ = -6.2
-  camFov = 70.0 + st.pulseWave * 7.0
-else if st.camMode == 2:
-  camY = 5.4
-  camZ = -11.6
-  camFov = 62.0 + st.pulseWave * 6.5
+px = jetX
+py = 1.18 + math.sin(clk.time * 4.2) * 0.07 + st.boostLevel * 0.22
+pzJet = st.boostLevel * 2.1
+b = st.bank
+
+var activeCam = camMode
 if st.mode == "menu" or st.mode == "briefing":
-  camY = 3.65 + math.sin(clk.time * 0.7) * 0.35
-  camZ = -8.4
-  camFov = 64.0
-s.camera(pos: [jetX * 0.52, camY, camZ], target: [jetX * 0.3, 1.45, 30.0], fov: camFov)
+  activeCam = "cinematic"
+s.cameraRig(mode: activeCam, target: [px, py, pzJet], boost: st.boostLevel, bank: b, distance: camZoom, smooth: 9.0, fov: 65.0)
 
-# كوكب حلقي عملاق وقمر تابع في الأفق
 s.sphere("planet", pos: [14.5, 25.0, 98.0], radius: 9.2, segments: 24, color: planetCol, material: "glossy", roughness: 0.2, castShadow: false)
 s.ring("planetRing", pos: [14.5, 25.0, 98.0], radius: 15.0, thickness: 0.65, segments: 28, rot: [1.15, 0.16, -0.32], color: railCol, material: "neon")
 s.sphere("moon", pos: [-18.0, 21.0, 92.0], radius: 3.4, segments: 18, color: capCol, material: "glossy", roughness: 0.35, castShadow: false)
 
-# طريق 3D مصقول بحواف نيون مزدوجة وخطوط مسار مضيئة
 tileLen = 15.0
 scroll = st.dist % tileLen
 for t in 0..6:
@@ -370,44 +360,54 @@ for t in 0..6:
   s.box("curbL_{t}", pos: [-8.1, 0.14, tz], size: [1.0, 0.28, tileLen], color: peakCol, material: "stone", castShadow: false)
   s.box("curbR_{t}", pos: [8.1, 0.14, tz], size: [1.0, 0.28, tileLen], color: peakCol, material: "stone", castShadow: false)
 
-# تفاصيل عالم غنية حسب الفصل (وادي الفجر vs جسر العاصفة الذهبي)
 for k in 0..5:
   pz = k * 17.0 - (st.dist % 17.0) + 6.0
   if pz > -4.0:
     mh = 8.4 + ((k * 3) % 4) * 3.1
     if st.stage == 1:
-      # الفصل 1: جبال وادي الفجر المدرجة + منارات بوابات القدس المضيئة + أقواس مرصد!
       s.pyramid("peakL_{k}", pos: [-17.2, mh * 0.5, pz], size: [11.5, mh, 11.5], color: peakCol, material: "stone", roughness: 0.85)
       s.pyramid("peakR_{k}", pos: [17.2, mh * 0.5, pz], size: [11.5, mh, 11.5], color: peakCol, material: "stone", roughness: 0.85)
-      s.cylinder("towerL_{k}", pos: [-9.2, 3.8, pz], radius: 0.58, height: 7.6, color: "#1E3A5F", material: "stone", roughness: 0.7)
-      s.cylinder("towerR_{k}", pos: [9.2, 3.8, pz], radius: 0.58, height: 7.6, color: "#1E3A5F", material: "stone", roughness: 0.7)
-      s.sphere("beaconL_{k}", pos: [-9.2, 8.0, pz], radius: 0.55, segments: 12, color: railCol, material: "neon", castShadow: false)
-      s.sphere("beaconR_{k}", pos: [9.2, 8.0, pz], radius: 0.55, segments: 12, color: railCol, material: "neon", castShadow: false)
+      if objObelisk != "":
+        # مسلّات وبوابات حجرية حقيقية مرسومة من ملف obelisk_gate.obj!
+        s.model("obeliskL_{k}", pos: [-9.5, 4.4, pz], scale: 8.4, color: "#1E3A5F", material: "metal", obj: objObelisk)
+        s.model("obeliskR_{k}", pos: [9.5, 4.4, pz], scale: 8.4, color: "#1E3A5F", material: "metal", obj: objObelisk)
+      else:
+        s.cylinder("towerL_{k}", pos: [-9.2, 3.8, pz], radius: 0.58, height: 7.6, color: "#1E3A5F", material: "stone", roughness: 0.7)
+        s.cylinder("towerR_{k}", pos: [9.2, 3.8, pz], radius: 0.58, height: 7.6, color: "#1E3A5F", material: "stone", roughness: 0.7)
+      s.sphere("beaconL_{k}", pos: [-9.5, 9.2, pz], radius: 0.52, segments: 12, color: railCol, material: "neon", castShadow: false)
+      s.sphere("beaconR_{k}", pos: [9.5, 9.2, pz], radius: 0.52, segments: 12, color: railCol, material: "neon", castShadow: false)
       if k % 2 == 0:
-        s.box("canyonArch_{k}", pos: [0.0, 8.1, pz], size: [18.8, 0.42, 0.65], color: capCol, material: "neon")
+        s.box("canyonArch_{k}", pos: [0.0, 9.2, pz], size: [19.4, 0.42, 0.65], color: capCol, material: "neon")
     else:
-      # الفصل 2: أبراج تعليق جسر العاصفة الذهبي + جزر سحابية طافية + أقواس مزدوجة!
       s.box("bridgePylonL_{k}", pos: [-9.4, 6.0, pz], size: [0.95, 12.0, 0.95], color: "#78350F", material: "metal", roughness: 0.4)
       s.box("bridgePylonR_{k}", pos: [9.4, 6.0, pz], size: [0.95, 12.0, 0.95], color: "#78350F", material: "metal", roughness: 0.4)
       s.box("bridgeTrimL_{k}", pos: [-8.9, 6.0, pz], size: [0.18, 11.5, 0.3], color: railCol, material: "neon")
       s.box("bridgeTrimR_{k}", pos: [8.9, 6.0, pz], size: [0.18, 11.5, 0.3], color: railCol, material: "neon")
       s.box("skyIslandL_{k}", pos: [-17.5, 4.5 + (k % 3) * 2.2, pz], size: [6.8, 2.0, 6.8], color: peakCol, material: "stone", roughness: 0.85)
       s.box("skyIslandR_{k}", pos: [17.5, 4.5 + ((k + 1) % 3) * 2.2, pz], size: [6.8, 2.0, 6.8], color: peakCol, material: "stone", roughness: 0.85)
+      if objCrystal != "" and (k % 2 == 0):
+        s.model("islandCrystalL_{k}", pos: [-17.5, 7.6 + (k % 3) * 2.2, pz], rot: [0.0, clk.time * 1.4 + k, 0.0], scale: 3.4, color: "#FDE047", material: "neon", obj: objCrystal)
       if k % 2 == 0:
         s.box("bridgeArchTop_{k}", pos: [0.0, 11.6, pz], size: [19.4, 0.46, 0.65], color: "#FBBF24", material: "neon")
         s.box("bridgeArchMid_{k}", pos: [0.0, 9.6, pz], size: [18.6, 0.24, 0.4], color: "#F59E0B", material: "neon")
 
-# جسيمات جوية وشرر سرعة متنوعة
-for p in 0..8:
-  spZ = 98.0 - ((st.dist * 1.75 + p * 12.0) % 98.0)
+# مقاتلتا مرافقة 3D حقيقيتان من ملف interceptor_wing.obj تحلّقان على جانبي السماء!
+if objInterceptor != "":
+  escZ = 34.0 + math.sin(clk.time * 0.9) * 8.0
+  s.model("escortWingL", pos: [-11.8, 5.4 + math.sin(clk.time * 2.2) * 0.6, escZ], rot: [0.0, 0.0, -0.22], scale: 3.6, color: "#38BDF8", material: "metal", obj: objInterceptor)
+  s.model("escortWingR", pos: [11.8, 5.6 + math.cos(clk.time * 2.2) * 0.6, escZ + 6.0], rot: [0.0, 0.0, 0.22], scale: 3.6, color: capCol, material: "metal", obj: objInterceptor)
+
+for p in 0..9:
+  spZ = 98.0 - ((st.dist * (1.8 + st.boostLevel * 1.4) + p * 10.5) % 98.0)
   spX = (((p * 5) % 9) - 4) * 3.0
   spY = 3.2 + (p % 4) * 2.0
-  s.particle(pos: [spX, spY, spZ], size: 0.15, color: railCol, glow: true)
+  s.particle(pos: [spX, spY, spZ], size: 0.15 + st.boostLevel * 0.09, color: railCol, glow: true)
 
 if st.mode != "menu" and st.mode != "briefing":
-  # حلقة طاقة سماوية قابلة للاختراق
   if st.ringZ > -3.0 and st.ringZ < 104.0:
     s.ring("energyGate", pos: [st.ringX, 1.95, st.ringZ], radius: 2.35, thickness: 0.28, segments: 24, rot: [0.0, 0.0, clk.time * 1.8], color: ringCol, material: "neon")
+    if objCrystal != "":
+      s.model("gateCrystal", pos: [st.ringX, 1.95, st.ringZ], rot: [0.25, clk.time * 2.8, 0.0], scale: 1.55, color: capCol, material: "neon", obj: objCrystal)
 
   for i in 0..3:
     oz = st.obsZ[i]
@@ -430,10 +430,6 @@ if st.mode != "menu" and st.mode != "briefing":
     gRoll = math.sin(clk.time * 2.6) * 0.16
     s.sprite("giftCrate", pos: [st.giftX, gy, st.giftZ], texture: texGift, width: 2.5, height: 2.35, roll: gRoll, castShadow: true, glowColor: "#34D399")
 
-px = jetX
-py = 1.18 + math.sin(clk.time * 4.2) * 0.07
-b = st.bank
-
 var jetGlow = "#0EA5E9"
 if st.shieldTimer > 0.0:
   jetGlow = "#34D399"
@@ -441,12 +437,15 @@ var jetTint = null
 if st.hitFlash > 0.2:
   jetTint = "#FF2233"
 
-if st.pulseWave > 0.05:
-  s.ring("empWave", pos: [px, py, 0.2], radius: 1.8 + (1.0 - st.pulseWave) * 5.8, thickness: 0.22, segments: 24, rot: [1.57, 0.0, 0.0], color: "#5EEAD4", material: "neon")
+# خطوط تدفّق هوائي وموجة صدمة ماخ حول جناحي الطائرة أثناء الاندفاع السريع!
+if st.boostLevel > 0.12:
+  s.ring("machRingA", pos: [px, py, pzJet - 0.6], radius: 2.2 + (1.0 - st.boostLevel) * 2.4, thickness: 0.18, segments: 24, rot: [0.0, 0.0, clk.time * 6.0], color: "#5EEAD4", material: "neon")
+  s.box("slipStreamL", pos: [px - 2.65, py, pzJet - 2.8], size: [0.09, 0.09, 6.2 + st.boostLevel * 5.0], color: "#E0F2FE", material: "neon", castShadow: false)
+  s.box("slipStreamR", pos: [px + 2.65, py, pzJet - 2.8], size: [0.09, 0.09, 6.2 + st.boostLevel * 5.0], color: "#E0F2FE", material: "neon", castShadow: false)
 
 s.sprite(
   "playerJet",
-  pos: [px, py, 0.0],
+  pos: [px, py, pzJet],
   texture: texJet,
   width: 5.5,
   height: 2.5,
@@ -455,16 +454,18 @@ s.sprite(
   glowColor: jetGlow,
   tint: jetTint,
   thrusterColor: "#0EA5E9",
-  thrusterPower: 1.0 + st.pulseWave * 0.85,
+  thrusterPower: 1.0 + st.boostLevel * 1.25,
   thrusterSpread: 0.075,
   thrusterY: 0.308,
   thrusterRadius: 0.045,
 )
 
-s.light(pos: [px, py + 0.2, -2.0], color: "#38BDF8", intensity: 1.9 + math.sin(clk.time * 32.0) * 0.35, radius: 15.0)
+s.light(pos: [px, py + 0.2, pzJet - 2.0], color: "#38BDF8", intensity: 1.9 + st.boostLevel * 1.2 + math.sin(clk.time * 32.0) * 0.35, radius: 15.0)
 
 if st.hitFlash > 0.2:
   s.shake(amount: st.hitFlash * 0.45)
+else if st.boostLevel > 0.2:
+  s.shake(amount: st.boostLevel * 0.16)
 
 s.render()
 
@@ -528,7 +529,7 @@ else if st.mode == "briefing":
 else:
   topUi = hud.buildTopHud(st.score, st.coins, st.hp, st.stage, stageName, stageProg, objText, st.shieldTimer, st.multiTimer, activeBanner, st.bannerColor, activeCommsSpeaker, activeCommsText, st.commsColor, lang)
   if st.mode == "play" and not st.over:
-    bottomUi = hud.buildBottomControls(st.pulseCharge, st.camMode, lang)
+    bottomUi = hud.buildBottomControls(st.pulseCharge, camLbl, lang)
   if st.mode == "pause":
     overUi = hud.buildPauseCard(st.stage, stageName, lang, muted)
   else if st.over:

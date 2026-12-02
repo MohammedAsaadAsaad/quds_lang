@@ -11,6 +11,7 @@ import 'package:quds/web_server.dart' show QudsFileCodePushStorage;
 import 'package:quds_codepush_flutter/quds_codepush_flutter.dart';
 
 import 'audio_backend.dart';
+import 'camera_controller.dart';
 import 'engine3d_widget.dart';
 
 /// Reads a `.quds` source file by relative project path (defaults to `rootBundle.loadString`).
@@ -133,6 +134,8 @@ class QudsGameUiSnapshot {
 class QudsGameHostBridge {
   QudsGameHostBridge({
     required this.textures,
+    this.models = const {},
+    this.cameraController,
     this.moduleUri = 'host:horizon',
     this.onHaptic,
     this.onSfx,
@@ -141,6 +144,8 @@ class QudsGameHostBridge {
   });
 
   final Map<String, String> textures;
+  final Map<String, String> models;
+  final QudsCameraController? cameraController;
   final String moduleUri;
   final void Function(String kind)? onHaptic;
   final void Function(String name)? onSfx;
@@ -159,7 +164,7 @@ class QudsGameHostBridge {
     final b = QudsHostModule.builder(
       moduleUri,
       description:
-          'Native texture, audio, smooth steering, haptic, and quds:ui bridge for Quds 3D games.',
+          'Native texture, 3D model (.obj/.glb), camera rig, audio, smooth steering, haptic, and quds:ui bridge for Quds 3D games.',
     );
 
     b.function('tex', (pos, named, _) {
@@ -167,6 +172,20 @@ class QudsGameHostBridge {
       return textures[name] ??
           (textures.isNotEmpty ? textures.values.first : '');
     });
+
+    b.function('model', (pos, named, _) {
+      final name = '${named['name'] ?? (pos.isNotEmpty ? pos[0] : '')}';
+      return models[name] ?? '';
+    });
+
+    b.function(
+        'camMode', (pos, named, _) => cameraController?.mode.id ?? 'chase');
+    b.function('camZoom', (pos, named, _) => cameraController?.zoom ?? 1.0);
+    b.function(
+      'camLabel',
+      (pos, named, _) => (cameraController?.mode ?? QudsCameraMode.chase)
+          .label(isArabic: language != 'en'),
+    );
 
     b.function('pollCommand', (pos, named, _) {
       final cmd = _pendingCommand;
@@ -432,6 +451,7 @@ void launchQudsCodePushGame({
   required String iconAsset,
   required Map<String, String> textures,
   required List<QudsGameReleaseSpec> releases,
+  Map<String, String> models = const {},
   String hostModuleUri = 'host:horizon',
   String nativeChannelName = 'quds.horizon/native',
   String fontFamily = 'Cairo',
@@ -456,6 +476,7 @@ void launchQudsCodePushGame({
       splashAsset: splashAsset,
       iconAsset: iconAsset,
       textureAssets: textures,
+      modelAssets: models,
       releases: releases,
       hostModuleUri: hostModuleUri,
       nativeChannelName: nativeChannelName,
@@ -477,12 +498,14 @@ class QudsCodePushGameApp extends StatefulWidget {
     required this.iconAsset,
     required this.textureAssets,
     required this.releases,
+    this.modelAssets = const {},
     this.hostModuleUri = 'host:horizon',
     this.nativeChannelName = 'quds.horizon/native',
     this.fontFamily = 'Cairo',
     this.assetTextLoader,
     this.storageOverride,
     this.audioBackend,
+    this.cameraController,
   });
 
   factory QudsCodePushGameApp.fromConfig({
@@ -494,14 +517,19 @@ class QudsCodePushGameApp extends StatefulWidget {
     required String iconAsset,
     required Map<Object?, Object?> textures,
     required List<Object?> releases,
+    Map<Object?, Object?> models = const {},
     String hostModuleUri = 'host:horizon',
     String nativeChannelName = 'quds.horizon/native',
     String fontFamily = 'Cairo',
     QudsAssetTextLoader? assetTextLoader,
     QudsCodePushStorage? storageOverride,
+    QudsCameraController? cameraController,
   }) {
     final texMap = <String, String>{
       for (final e in textures.entries) '${e.key}': '${e.value}',
+    };
+    final modelMap = <String, String>{
+      for (final e in models.entries) '${e.key}': '${e.value}',
     };
     final specs = <QudsGameReleaseSpec>[
       for (final r in releases)
@@ -518,12 +546,14 @@ class QudsCodePushGameApp extends StatefulWidget {
       splashAsset: splashAsset,
       iconAsset: iconAsset,
       textureAssets: texMap,
+      modelAssets: modelMap,
       releases: specs,
       hostModuleUri: hostModuleUri,
       nativeChannelName: nativeChannelName,
       fontFamily: fontFamily,
       assetTextLoader: assetTextLoader,
       storageOverride: storageOverride,
+      cameraController: cameraController,
     );
   }
 
@@ -533,6 +563,7 @@ class QudsCodePushGameApp extends StatefulWidget {
   final String splashAsset;
   final String iconAsset;
   final Map<String, String> textureAssets;
+  final Map<String, String> modelAssets;
   final List<QudsGameReleaseSpec> releases;
   final String hostModuleUri;
   final String nativeChannelName;
@@ -540,6 +571,7 @@ class QudsCodePushGameApp extends StatefulWidget {
   final QudsAssetTextLoader? assetTextLoader;
   final QudsCodePushStorage? storageOverride;
   final QudsAudioBackend? audioBackend;
+  final QudsCameraController? cameraController;
 
   @override
   State<QudsCodePushGameApp> createState() => _QudsCodePushGameAppState();
@@ -621,6 +653,9 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
   late final QudsAudioBackend _audio = widget.config.audioBackend ??
       QudsPlatformAudioBackend(nativeChannel: _nativeChannel);
   late final bool _ownsAudio = widget.config.audioBackend == null;
+  late final QudsCameraController _camera =
+      widget.config.cameraController ?? QudsCameraController();
+  late final bool _ownsCamera = widget.config.cameraController == null;
 
   QudsSimulatedGameCodePushServer? _server;
   QudsCodePushStorage? _storage;
@@ -636,6 +671,7 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
   bool _loading = true;
   bool _muted = false;
   bool _frameBusy = false;
+  Future<void>? _activeFrame;
   bool _otaBusy = false;
   String? _bannerMessage;
   Color _bannerColor = const Color(0xFF06B6D4);
@@ -674,6 +710,9 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
     _setBgm(false);
     if (_ownsAudio) {
       _audio.dispose();
+    }
+    if (_ownsCamera) {
+      _camera.dispose();
     }
     _session?.dispose();
     super.dispose();
@@ -719,6 +758,11 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
       }
 
       final loader = widget.config.assetTextLoader ?? rootBundle.loadString;
+      final models = <String, String>{};
+      for (final entry in widget.config.modelAssets.entries) {
+        models[entry.key] = await loader(entry.value);
+      }
+
       final server = await QudsSimulatedGameCodePushServer.create(
         appId: widget.config.appId,
         baselineDir: widget.config.baselineDir,
@@ -739,6 +783,8 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
 
       final bridge = QudsGameHostBridge(
         textures: textures,
+        models: models,
+        cameraController: _camera,
         moduleUri: widget.config.hostModuleUri,
         language: widget.isArabic ? 'ar' : 'en',
         muted: _muted,
@@ -858,7 +904,7 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
         : (elapsed - _lastTick).inMicroseconds / 1000000.0;
     _lastTick = elapsed;
     final dt = rawDt.clamp(0.004, 0.05);
-    _stepGameFrame(dt);
+    _activeFrame = _stepGameFrame(dt);
   }
 
   Future<void> _stepGameFrame(double dt) async {
@@ -900,6 +946,7 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
       // Ignore single-frame interruption during hot swap.
     } finally {
       _frameBusy = false;
+      _activeFrame = null;
     }
   }
 
@@ -923,6 +970,20 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
         _audio.muted = _muted;
         _setBgm(!_muted);
         return;
+      case 'cycle_cam':
+        final next = _camera.cycleMode();
+        _triggerHaptic('light');
+        _showToast(
+          widget.isArabic
+              ? '🎥 الكاميرا: ${next.labelAr} — ${next.descAr}'
+              : '🎥 Camera: ${next.labelEn} — ${next.descEn}',
+          Color(_ui.primaryHex),
+        );
+        _bridge?.enqueueCommand('cam:${next.id}');
+        return;
+      case 'open_camera_menu':
+        _openCameraSelectorSheet();
+        return;
       case 'hold_left':
         _bridge?.steerDir = -1.0;
         return;
@@ -935,6 +996,22 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
       default:
         _bridge?.enqueueCommand(action);
     }
+  }
+
+  void _openCameraSelectorSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => QudsCameraSelectorSheet(
+        controller: _camera,
+        isArabic: widget.isArabic,
+        accentColor: Color(_ui.primaryHex),
+        onModeSelected: (mode) {
+          _triggerHaptic('light');
+          _bridge?.enqueueCommand('cam:${mode.id}');
+        },
+      ),
+    );
   }
 
   void _showToast(String msg, Color color) {
@@ -962,9 +1039,7 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
 
     setState(() => _otaBusy = true);
     try {
-      while (_frameBusy) {
-        await Future<void>.delayed(const Duration(milliseconds: 8));
-      }
+      await _activeFrame;
       final manifest = await server.publishSpec(spec);
       final sync = await client.checkAndStageUpdate();
       if (!sync.updated) {
@@ -1039,9 +1114,7 @@ class _QudsGameScreenState extends State<_QudsGameScreen>
     }
     setState(() => _otaBusy = true);
     try {
-      while (_frameBusy) {
-        await Future<void>.delayed(const Duration(milliseconds: 8));
-      }
+      await _activeFrame;
       server.clearActiveRemoteRelease();
       await storage
           .writeStateJsonAtomic(jsonEncode(const QudsCodePushState().toJson()));

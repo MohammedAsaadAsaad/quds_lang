@@ -1,0 +1,38 @@
+# Quds Horizon 3D — Swept-Wing 3D Interceptor Craft (Wavefront .obj)
+# Sleek delta fighter fuselage + swept wings + cockpit ridge + dorsal tail fin
+v  0.00  0.02  1.15
+v -0.24 -0.10  0.15
+v  0.24 -0.10  0.15
+v  0.00  0.24  0.18
+v -0.28 -0.12 -0.82
+v  0.28 -0.12 -0.82
+v  0.00  0.18 -0.78
+v -1.18 -0.06 -0.68
+v  1.18 -0.06 -0.68
+v -0.62 -0.04 -0.12
+v  0.62 -0.04 -0.12
+v  0.00  0.58 -0.88
+
+# Fuselage nose & canopy
+f 1 4 2
+f 1 3 4
+f 1 2 3
+# Mid fuselage top & bottom
+f 2 4 7 5
+f 4 3 6 7
+f 2 5 6 3
+# Rear engine transom
+f 5 7 6
+# Left swept delta wing
+f 10 8 5
+f 2 10 5
+f 2 4 10
+f 10 4 8
+# Right swept delta wing
+f 11 6 9
+f 3 6 11
+f 3 11 4
+f 11 9 4
+# Dorsal vertical tail fin
+f 4 12 7
+f 7 12 4

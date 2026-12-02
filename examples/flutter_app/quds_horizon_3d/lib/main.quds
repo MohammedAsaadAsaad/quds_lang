@@ -67,6 +67,13 @@ horizonReleases() -> List<QudsGameReleaseSpec>:
 
   return [v110, v120, v130]
 
+horizonModels() -> Map<String, String>:
+  return map:
+    "obelisk": "assets/models/obelisk_gate.obj"
+    "crystal": "assets/models/crystal_relic.obj"
+    "interceptor": "assets/models/interceptor_wing.obj"
+    "dreadnought": "assets/models/boss_dreadnought.obj"
+
 buildHorizonApp(
   assetTextLoader: ((String) -> Future<String>)? = null,
   storageOverride: QudsCodePushStorage? = null,
@@ -78,6 +85,7 @@ buildHorizonApp(
     splashAsset: "assets/textures/splash_hero.jpg",
     iconAsset: "assets/textures/hero_icon.jpg",
     textureAssets: horizonTextures(),
+    modelAssets: horizonModels(),
     releases: horizonReleases(),
     assetTextLoader: assetTextLoader,
     storageOverride: storageOverride,
@@ -91,5 +99,6 @@ main() -> void:
     splashAsset: "assets/textures/splash_hero.jpg",
     iconAsset: "assets/textures/hero_icon.jpg",
     textures: horizonTextures(),
+    models: horizonModels(),
     releases: horizonReleases(),
   )

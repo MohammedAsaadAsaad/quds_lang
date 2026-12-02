@@ -1336,6 +1336,154 @@ QudsHostModule buildQudsEngine3DModule({
           );
           return sceneObj;
         }),
+        'cameraRig': QudsNativeFunction('scene3d.cameraRig', (p, n, c) {
+          final mode =
+              '${n['mode'] ?? (p.isNotEmpty ? p[0] : 'chase')}'.toLowerCase();
+          final tgt = vec3(n['target'] ?? (p.length > 1 ? p[1] : null), c.span,
+              dx: 0.0, dy: 1.2, dz: 0.0);
+          final boost = n['boost'] != null
+              ? _num3d(n['boost'], c.span).clamp(0.0, 1.5)
+              : 0.0;
+          final bank = n['bank'] != null
+              ? _num3d(n['bank'], c.span).clamp(-1.0, 1.0)
+              : 0.0;
+          final smooth = n['smooth'] != null
+              ? _num3d(n['smooth'], c.span).clamp(0.0, 30.0)
+              : 8.5;
+          final distScale = n['distance'] != null
+              ? _num3d(n['distance'], c.span).clamp(0.5, 2.5)
+              : 1.0;
+          final baseFov = n['fov'] != null
+              ? _num3d(n['fov'], c.span).clamp(35.0, 100.0)
+              : 65.0;
+
+          double ox = 0.0, oy = 3.0, oz = -9.2;
+          double ax = 0.0, ay = 0.3, az = 30.0;
+          double fovDelta = 0.0;
+          double rollFactor = 0.14;
+          final animT = activeAnimation?.time ?? 0.0;
+
+          switch (mode) {
+            case 'cockpit':
+            case 'close':
+              ox = 0.0;
+              oy = 1.45;
+              oz = -4.9;
+              ax = 0.0;
+              ay = 0.35;
+              az = 34.0;
+              fovDelta = 7.0;
+              rollFactor = 0.24;
+              break;
+            case 'action':
+            case 'low':
+              ox = -bank * 1.45;
+              oy = 1.95;
+              oz = -7.2;
+              ax = bank * 1.2;
+              ay = 0.6;
+              az = 28.0;
+              fovDelta = 5.0;
+              rollFactor = 0.28;
+              break;
+            case 'wide':
+            case 'panoramic':
+              ox = 0.0;
+              oy = 4.6;
+              oz = -12.4;
+              ax = 0.0;
+              ay = 0.2;
+              az = 34.0;
+              fovDelta = -2.0;
+              rollFactor = 0.08;
+              break;
+            case 'topdown':
+            case 'tactical':
+              ox = 0.0;
+              oy = 11.8;
+              oz = -10.2;
+              ax = 0.0;
+              ay = -0.2;
+              az = 18.0;
+              fovDelta = -5.0;
+              rollFactor = 0.0;
+              break;
+            case 'cinematic':
+            case 'orbit':
+              ox = math.sin(animT * 0.65) * 4.2;
+              oy = 3.6 + math.cos(animT * 0.45) * 0.8;
+              oz = -10.5;
+              ax = 0.0;
+              ay = 0.35;
+              az = 24.0;
+              fovDelta = 2.0;
+              rollFactor = 0.12;
+              break;
+            case 'chase':
+            default:
+              ox = 0.0;
+              oy = 3.0;
+              oz = -9.2;
+              ax = 0.0;
+              ay = 0.3;
+              az = 30.0;
+              fovDelta = 0.0;
+              rollFactor = 0.14;
+              break;
+          }
+
+          var desiredX = tgt.$1 * 0.56 + ox * distScale;
+          var desiredY = tgt.$2 + (oy - boost * 0.35) * distScale;
+          var desiredZ = tgt.$3 + (oz - boost * 1.15) * distScale;
+          var desiredTx = tgt.$1 * 0.32 + ax;
+          var desiredTy = tgt.$2 + ay;
+          var desiredTz = tgt.$3 + az;
+          var desiredFov =
+              (baseFov + fovDelta + boost * 14.5).clamp(32.0, 102.0);
+          var desiredRoll = -bank * rollFactor;
+
+          if (smooth > 0.0) {
+            final dt = (activeAnimation?.dt ?? 0.0167).clamp(0.001, 0.1);
+            final alpha = (1.0 - math.exp(-smooth * dt)).clamp(0.02, 1.0);
+            final prev = simState['__quds_cam_rig'] as List<double>?;
+            if (prev != null && prev.length == 8) {
+              desiredX = prev[0] + (desiredX - prev[0]) * alpha;
+              desiredY = prev[1] + (desiredY - prev[1]) * alpha;
+              desiredZ = prev[2] + (desiredZ - prev[2]) * alpha;
+              desiredTx = prev[3] + (desiredTx - prev[3]) * alpha;
+              desiredTy = prev[4] + (desiredTy - prev[4]) * alpha;
+              desiredTz = prev[5] + (desiredTz - prev[5]) * alpha;
+              desiredFov = prev[6] + (desiredFov - prev[6]) * alpha;
+              desiredRoll = prev[7] + (desiredRoll - prev[7]) * alpha;
+            }
+            simState['__quds_cam_rig'] = <double>[
+              desiredX,
+              desiredY,
+              desiredZ,
+              desiredTx,
+              desiredTy,
+              desiredTz,
+              desiredFov,
+              desiredRoll,
+            ];
+          }
+
+          camera = QudsCamera3D(
+            x: desiredX,
+            y: desiredY,
+            z: desiredZ,
+            tx: desiredTx,
+            ty: desiredTy,
+            tz: desiredTz,
+            ux: math.sin(desiredRoll),
+            uy: math.cos(desiredRoll),
+            uz: 0.0,
+            fov: desiredFov,
+            near: _num3d(n['near'] ?? 0.25, c.span).clamp(0.05, 5.0),
+            far: _num3d(n['far'] ?? 190.0, c.span).clamp(20.0, 600.0),
+          );
+          return sceneObj;
+        }),
         'model': QudsNativeFunction('scene3d.model', (p, n, c) {
           final id = (n['id'] as String?) ??
               (p.isNotEmpty && p[0] is String

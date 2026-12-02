@@ -7,6 +7,8 @@ export 'package:quds_codepush_flutter/quds_codepush_flutter.dart';
 
 export 'src/audio_backend.dart'
     show QudsAudioBackend, QudsAudioSynthesizer, QudsPlatformAudioBackend;
+export 'src/camera_controller.dart'
+    show QudsCameraController, QudsCameraMode, QudsCameraSelectorSheet;
 export 'src/engine3d_widget.dart' show QudsGame3DCanvas;
 export 'src/game_app.dart'
     show

@@ -43,6 +43,10 @@ flutter:
     - assets/sfx/sfx_codepush.wav
     - assets/sfx/sfx_reward.wav
     - assets/sfx/sfx_bgm.wav
+    - assets/models/obelisk_gate.obj
+    - assets/models/crystal_relic.obj
+    - assets/models/interceptor_wing.obj
+    - assets/models/boss_dreadnought.obj
     - quds/baseline/main.quds
     - quds/baseline/hud.quds
     - quds/ota_releases/v1_1_0/main.quds

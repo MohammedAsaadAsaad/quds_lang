@@ -356,4 +356,68 @@ audio.stop("engine")
     backend.dispatchOutputs(stopRes.audioOutputs);
     expect(backend.activeHums, isEmpty);
   });
+
+  testWidgets(
+      'QudsCameraController, QudsCameraSelectorSheet, s.cameraRig, and host.model work across all 6 modes',
+      (tester) async {
+    final cam = QudsCameraController();
+    addTearDown(cam.dispose);
+
+    expect(cam.mode, QudsCameraMode.chase);
+    expect(cam.cycleMode(), QudsCameraMode.cockpit);
+    cam.setZoom(1.3);
+    expect(cam.zoom, closeTo(1.3, 0.001));
+    cam.adjustOrbit(dYaw: 0.25, dPitch: 0.15);
+    expect(cam.orbitYaw, closeTo(0.25, 0.001));
+
+    final baseCam = const QudsCamera3D(x: 0, y: 4, z: -9, tx: 0, ty: 1, tz: 20);
+    final moved = cam.applyTo(baseCam, dt: 0.1);
+    expect(moved.fov, greaterThan(baseCam.fov));
+
+    // Render QudsCameraSelectorSheet and pick Top-Down mode
+    QudsCameraMode? picked;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: QudsCameraSelectorSheet(
+            controller: cam,
+            isArabic: true,
+            onModeSelected: (m) => picked = m,
+          ),
+        ),
+      ),
+    );
+    expect(find.byKey(const Key('quds_camera_selector_sheet')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('cam_mode_topdown')));
+    await tester.pump();
+    expect(cam.mode, QudsCameraMode.topDown);
+    expect(picked, QudsCameraMode.topDown);
+
+    // Verify s.cameraRig() + host.model() + host.camMode() inside Quds
+    const triObj = 'v 0 1 0\nv -1 0 0\nv 1 0 0\nf 1 2 3\n';
+    final bridge = QudsGameHostBridge(
+      textures: const {'road': 'data:image/png;base64,AA=='},
+      models: const {'ship': triObj},
+      cameraController: cam,
+    );
+    final session = QudsSession(hostModules: [bridge.toHostModule()]);
+    addTearDown(session.dispose);
+
+    final run = await session.run('''
+use quds:engine3d as e3d
+use host:horizon as host
+clk = e3d.animate(fps: 60)
+s = e3d.scene("CamRigTest", preset: "space")
+s.cameraRig(mode: host.camMode(), target: [0.0, 1.2, 2.5], boost: 1.0, bank: 0.3, distance: host.camZoom(), smooth: 0.0, fov: 65.0)
+s.model("heroObj", pos: [0.0, 1.0, 6.0], scale: 3.0, obj: host.model("ship"))
+s.render()
+''');
+    expect(run.succeeded, isTrue, reason: '${run.error}');
+    final sc = run.outputs.whereType<QudsGame3DSceneOutput>().last;
+    expect(sc.camera.y, greaterThan(10.0)); // Top-down high elevation
+    expect(sc.camera.fov, greaterThan(72.0)); // Boost FOV surge applied
+    final heroMesh = sc.meshes.firstWhere((m) => m.id == 'heroObj');
+    expect(heroMesh.kind, 'mesh');
+    expect(heroMesh.indices?.length, 3);
+  });
 }

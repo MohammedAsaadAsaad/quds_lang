@@ -1,0 +1,49 @@
+# Quds Horizon 3D — Vanguard Dreadnought Capital Boss Ship (Wavefront .obj)
+# Armored triangular prow + heavy twin battle-wings + elevated command bridge + twin rear thrusters
+v  0.00  0.00  1.25
+v -0.45 -0.22  0.35
+v  0.45 -0.22  0.35
+v -0.36  0.28  0.28
+v  0.36  0.28  0.28
+v -0.58 -0.26 -0.88
+v  0.58 -0.26 -0.88
+v -0.44  0.32 -0.82
+v  0.44  0.32 -0.82
+# Command bridge tower
+v -0.20  0.72 -0.28
+v  0.20  0.72 -0.28
+v -0.24  0.66 -0.68
+v  0.24  0.66 -0.68
+# Heavy armored port & starboard battle wings
+v -1.42 -0.08 -0.18
+v -1.30 -0.14 -0.78
+v  1.42 -0.08 -0.18
+v  1.30 -0.14 -0.78
+
+# Armored prow
+f 1 4 2
+f 1 5 4
+f 1 3 5
+f 1 2 3
+# Main hull deck, belly & flanks
+f 4 5 9 8
+f 2 6 7 3
+f 2 4 8 6
+f 3 7 9 5
+f 6 8 9 7
+# Command bridge spire
+f 4 10 11 5
+f 10 12 13 11
+f 4 8 12 10
+f 5 11 13 9
+f 8 9 13 12
+# Port armored wing
+f 2 14 15 6
+f 4 14 2
+f 4 8 15 14
+f 8 6 15
+# Starboard armored wing
+f 3 7 17 16
+f 5 3 16
+f 5 16 17 9
+f 9 17 7

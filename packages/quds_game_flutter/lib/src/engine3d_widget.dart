@@ -1499,24 +1499,77 @@ class _QudsGame3DPainter extends CustomPainter {
       );
     }
 
-    // 11. Dynamic High-Speed Afterburner Peripheral Speed-Lines & Cinematic Vignette
-    if (cam.fov > 69.0) {
-      final intensity = ((cam.fov - 69.0) / 10.0).clamp(0.0, 1.0);
-      final streakPaint = Paint()
-        ..color = Colors.white.withValues(alpha: 0.20 * intensity)
-        ..strokeWidth = 1.6
-        ..strokeCap = StrokeCap.round;
-      for (var i = 0; i < 14; i++) {
-        final angle = (i / 14.0) * math.pi * 2.0 + (animT * 0.4);
-        final phase = ((animT * 5.2 + i * 0.37) % 1.0);
-        final r0 = math.min(w, h) * (0.36 + phase * 0.16);
-        final r1 = r0 + math.min(w, h) * (0.14 + 0.12 * intensity);
+    // 11. Dynamic High-Speed Afterburner Slipstream Speed-Lines & Cinematic Vignette
+    if (cam.fov > 67.5) {
+      final intensity = ((cam.fov - 67.5) / 11.5).clamp(0.0, 1.0);
+      final vanish = Offset(cxScreen, horizonY * 0.94);
+      final maxR = math.max(w, h) * 0.72;
+      final boostAccent = Color.lerp(
+        const Color(0xFF38BDF8),
+        const Color(0xFFFDE047),
+        (intensity * 0.65).clamp(0.0, 1.0),
+      )!;
+
+      // Outer & mid-field radial hyperspace wind streaks
+      for (var i = 0; i < 24; i++) {
+        final angle = (i / 24.0) * math.pi * 2.0 + math.sin(i * 1.9) * 0.08;
+        final phase = ((animT * (6.8 + (i % 3) * 1.4) + i * 0.29) % 1.0);
+        final r0 = maxR * (0.20 + phase * 0.42);
+        final len = maxR * (0.14 + 0.20 * intensity * (0.6 + 0.4 * phase));
         final p0 = Offset(
-            cxScreen + math.cos(angle) * r0, cyScreen + math.sin(angle) * r0);
+          vanish.dx + math.cos(angle) * r0,
+          vanish.dy + math.sin(angle) * r0,
+        );
         final p1 = Offset(
-            cxScreen + math.cos(angle) * r1, cyScreen + math.sin(angle) * r1);
-        canvas.drawLine(p0, p1, streakPaint);
+          vanish.dx + math.cos(angle) * (r0 + len),
+          vanish.dy + math.sin(angle) * (r0 + len),
+        );
+        final col = (i % 3 == 0) ? boostAccent : Colors.white;
+        canvas.drawLine(
+          p0,
+          p1,
+          Paint()
+            ..color = col.withValues(alpha: (0.22 + 0.44 * phase) * intensity)
+            ..strokeWidth = (i % 4 == 0 ? 2.6 : 1.55) * (0.7 + 0.45 * intensity)
+            ..strokeCap = StrokeCap.round,
+        );
       }
+
+      // Tight high-velocity airflow streaks sweeping directly past the jet fuselage/wings
+      final jetAnchorY = h * 0.72;
+      for (var s = 0; s < 8; s++) {
+        final side = (s % 2 == 0) ? -1.0 : 1.0;
+        final lane = (s ~/ 2);
+        final phase = ((animT * 9.5 + s * 0.31) % 1.0);
+        final sx = cxScreen + side * (w * (0.10 + lane * 0.065));
+        final y0 = jetAnchorY - h * 0.14 + phase * h * 0.24;
+        final y1 = y0 + h * (0.06 + 0.08 * intensity);
+        canvas.drawLine(
+          Offset(sx, y0),
+          Offset(sx + side * 14.0 * intensity, y1),
+          Paint()
+            ..color = boostAccent.withValues(
+                alpha: 0.48 * intensity * (1.0 - phase * 0.6))
+            ..strokeWidth = 2.0
+            ..strokeCap = StrokeCap.round,
+        );
+      }
+
+      // Subtle glowing high-speed peripheral energy rim
+      canvas.drawRect(
+        Offset.zero & size,
+        Paint()
+          ..shader = ui.Gradient.radial(
+            Offset(cxScreen, cyScreen),
+            math.max(w, h) * 0.74,
+            [
+              const Color(0x00000000),
+              const Color(0x00000000),
+              boostAccent.withValues(alpha: 0.20 * intensity),
+            ],
+            const [0.0, 0.66, 1.0],
+          ),
+      );
     }
 
     canvas.drawRect(

@@ -13,15 +13,15 @@ themeConfig() -> Map:
 iconCircle(iconName: String, action: String, keyName: String, iconCol: int, borderCol: int) -> Map:
   return ui.box(
     key: keyName,
-    width: 36,
-    height: 36,
+    width: 32,
+    height: 32,
     circle: true,
     bg: 0x88120424,
     borderColor: borderCol,
-    borderWidth: 1.2,
+    borderWidth: 1.1,
     align: "center",
     onTap: action,
-    child: ui.icon(name: iconName, size: 18, color: iconCol),
+    child: ui.icon(name: iconName, size: 16, color: iconCol),
   )
 
 chapterChip(id: int, code: String, title: String, subtitle: String, col: int) -> Map:
@@ -424,16 +424,18 @@ buildTopHud(
     hpCol = 0xFFEF4444
 
   var buffRow = [
-    ui.box(width: 90, child: ui.bar(value: hp / 100.0, color: hpCol, height: 5.5)),
-    ui.box(width: 52, child: ui.bar(value: nitro / 100.0, color: 0xFFF59E0B, height: 5.5)),
-    ui.box(
-      px: 7,
-      py: 2,
-      radius: 10,
-      bg: 0x881A062E,
-      borderColor: 0x77EC4899,
-      borderWidth: 0.9,
-      child: ui.text(text: "💥 {kills}", size: 10, weight: "900", color: 0xFFFBCFE8, tabular: true),
+    ui.box(width: 68, child: ui.bar(value: hp / 100.0, color: hpCol, height: 5.5)),
+    ui.box(width: 44, child: ui.bar(value: nitro / 100.0, color: 0xFFF59E0B, height: 5.5)),
+    ui.flexible(
+      child: ui.box(
+        px: 6,
+        py: 2,
+        radius: 10,
+        bg: 0x881A062E,
+        borderColor: 0x77EC4899,
+        borderWidth: 0.9,
+        child: ui.text(text: "💥 {kills}", size: 9.5, weight: "900", color: 0xFFFBCFE8, tabular: true, maxLines: 1),
+      ),
     ),
   ]
   if shieldTimer > 0.0:
@@ -490,6 +492,7 @@ buildTopHud(
             ],
           ),
         ),
+        iconCircle("camera", "open_camera_menu", "hud_cam_menu_btn", 0xFFF0ABFC, 0x88C084FC),
         iconCircle("story", "open_briefing", "hud_story_btn", 0xFFF0ABFC, 0x88C084FC),
         iconCircle("rocket", "open_codepush", "hud_codepush_btn", 0xFFE879F9, 0xAAC084FC),
         iconCircle("pause", "pause", "hud_pause_btn", 0xFFFFFFFF, 0x55FFFFFF),
@@ -587,7 +590,7 @@ buildTopHud(
   return ui.column(gap: 6, crossAlign: "stretch", children: children)
 
 # قمرة القتال السيبرانية الكاملة: مناورة جناحية (يسار) + كاميرا + درع EMP + تيربو + مدفع البلازما المزدوج!
-buildBottomControls(nitro: double, boostActive: bool, pulseCharge: double, camMode: int, lang: String) -> Map:
+buildBottomControls(nitro: double, boostActive: bool, pulseCharge: double, camLbl: String, lang: String) -> Map:
   var turboReady = nitro >= 28.0
   var pulseReady = pulseCharge >= 100.0
   var turboLbl = "تيربو"

@@ -445,6 +445,7 @@ class QudsPlatformAudioBackend implements QudsAudioBackend {
 
   Future<void> _playDesktopWav(
       String key, Uint8List Function() buildWav) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
     try {
       var filePath = _cachedWavPaths[key];
       if (filePath == null || !File(filePath).existsSync()) {

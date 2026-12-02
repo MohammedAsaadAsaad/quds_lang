@@ -346,8 +346,8 @@ class QudsWebServerRegistry {
 
   void register(QudsRunningServerRecord record) {
     final list = readRawRecords()
-        .where((r) =>
-            r.port != record.port && r.controlPort != record.controlPort)
+        .where(
+            (r) => r.port != record.port && r.controlPort != record.controlPort)
         .toList()
       ..add(record);
     _writeRawRecords(list);

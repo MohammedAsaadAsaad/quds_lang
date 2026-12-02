@@ -139,8 +139,8 @@ class QudsWebEngine {
         tracer = tracer ?? QudsRequestTracer(),
         rpc = rpc ?? QudsRpcRegistry(),
         _explicitPolicy = policy,
-        _sessionStore = sessionStore ??
-            QudsSessionStore(backingStore: sharedStore) {
+        _sessionStore =
+            sessionStore ?? QudsSessionStore(backingStore: sharedStore) {
     this.hub = hub ?? QudsRealtimeHub(eventBus: this.eventBus);
     _hostModules.addAll(hostModules);
     for (final p in plugins) {
@@ -538,7 +538,8 @@ class QudsWebEngine {
       try {
         final cached = _getCachedQudsSource('routes.quds');
         final reg = QudsWebRouteRegistry();
-        final probeReq = QudsWebRequest(method: 'GET', path: '/_quds/openapi.json');
+        final probeReq =
+            QudsWebRequest(method: 'GET', path: '/_quds/openapi.json');
         final probeRes = QudsWebResponse();
         final probeSess = QudsWebSessionData(id: 'probe', csrfToken: 'probe');
         final session = _createRequestSession(
@@ -549,7 +550,8 @@ class QudsWebEngine {
           routeRegistry: reg,
         );
         try {
-          await session.run(cached.source, file: 'routes.quds', resetVizQuota: false);
+          await session.run(cached.source,
+              file: 'routes.quds', resetVizQuota: false);
         } finally {
           await session.dispose();
         }
@@ -575,9 +577,10 @@ class QudsWebEngine {
       if (!filePath.endsWith('.quds')) continue;
       final base = filePath.split('/').last;
       if (base.startsWith('_') || base == 'routes.quds') continue;
-      var routePath = routesPrefix.isNotEmpty && filePath.startsWith('$routesPrefix/')
-          ? filePath.substring(routesPrefix.length + 1)
-          : filePath;
+      var routePath =
+          routesPrefix.isNotEmpty && filePath.startsWith('$routesPrefix/')
+              ? filePath.substring(routesPrefix.length + 1)
+              : filePath;
       routePath = routePath.substring(0, routePath.length - 5);
       if (routePath == 'index') {
         routePath = '/';

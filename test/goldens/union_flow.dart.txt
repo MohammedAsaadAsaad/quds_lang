@@ -43,6 +43,7 @@ class Notice {
     }
     return (_q11 as QudsUnion_int_or_String_String).value;
   }
+  String $QudsUnionCall5510c50dc10dc32c706c(List<Object?> $qInputs, List<bool> $qPresent) { final QudsUnion_int_or_String _qslot0 = $QudsFromQudsUnion_int_or_String($qInputs[0]); return this.read(_qslot0); }
   Object $qudsReadonlyView(Map<Type, $qudsReadonly.ReadonlyGuard<dynamic>> guards) {
     if (runtimeType != Notice) throw UnsupportedError('Foreign subtype needs generated readonly metadata');
     final normalized = $qudsReadonly.guardsOf([...$qudsKnownGuards.values, ...$qudsReadonly.guardsFor(this).values, ...guards.values]);
@@ -63,6 +64,7 @@ base class $QudsReadonlyNotice with $qudsReadonly.ReadonlyView implements Notice
   bool $qudsIsLazySlot(Object slot) => _$qudsSourceNotice.$qudsIsLazySlot(slot);
   $qudsReadonly.QudsEvent<void Function()> get changed => $qudsReadonly.EventGuard<void Function()>().protect(_$qudsSourceNotice.changed);
   String read(QudsUnion_int_or_String _q11) => throw UnsupportedError('readonly method');
+  String $QudsUnionCall5510c50dc10dc32c706c(List<Object?> $qInputs, List<bool> $qPresent) => throw UnsupportedError('readonly method');
   String toString() => _$qudsSourceNotice.toString();
   bool operator ==(Object other) => _$qudsSourceNotice == other;
   int get hashCode => _$qudsSourceNotice.hashCode;

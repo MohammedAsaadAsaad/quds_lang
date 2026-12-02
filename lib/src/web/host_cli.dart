@@ -1223,7 +1223,8 @@ Future<int> runQudsWebTestRunner(
   } else {
     for (final r in results) {
       final mark = r['ok'] == true ? 'PASS' : 'FAIL';
-      stdoutSink.writeln('[$mark] ${r['file']}${r['error'] != null ? ' — ${r['error']}' : ''}');
+      stdoutSink.writeln(
+          '[$mark] ${r['file']}${r['error'] != null ? ' — ${r['error']}' : ''}');
     }
     stdoutSink.writeln('Summary: $passed passed, $failed failed.');
   }
@@ -1247,7 +1248,8 @@ QudsHostModule _buildWebTestHostModule(QudsWebTestClient client) {
 
   final b = QudsHostModule.builder(
     'quds:web_test',
-    description: 'In-memory HTTP integration test client for Quds Web projects.',
+    description:
+        'In-memory HTTP integration test client for Quds Web projects.',
   );
   b.function(
     'get',

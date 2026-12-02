@@ -1627,14 +1627,16 @@ class QudsHttpServer {
     if (File(rawPath).isAbsolute) {
       file = File(rawPath);
     } else {
-      final norm = rawPath.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
+      final norm =
+          rawPath.replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
       if (norm.split('/').contains('..')) {
         res.statusCode = HttpStatus.forbidden;
         res.write('Forbidden path.');
         await res.close();
         return;
       }
-      file = File('$rootDir${Platform.pathSeparator}${norm.replaceAll('/', Platform.pathSeparator)}');
+      file = File(
+          '$rootDir${Platform.pathSeparator}${norm.replaceAll('/', Platform.pathSeparator)}');
     }
 
     if (!file.existsSync()) {

@@ -1,0 +1,36 @@
+# Provider library exercising nested unions, union callbacks, and class union methods across library boundaries.
+
+describeArm(v: int | String) -> String:
+  if v is int:
+    return "i:{v}"
+  return "s:{v}"
+
+sumList(items: List<int | String>) -> int:
+  var total = 0
+  for item in items:
+    if item is int:
+      total += item
+    else:
+      total += item.length
+  return total
+
+echoList(items: List<int | String>) -> List<int | String>:
+  return items
+
+asyncList(items: List<int | String>) async -> List<int | String>:
+  return items
+
+describeMap(entries: Map<String, int | String>) -> Map<String, int | String>:
+  return entries
+
+applyCallback(value: int | String, fn: (int | String) -> int) -> int:
+  return fn(value)
+
+buildViaCallback(n: int, make: (int) -> int | String) -> int | String:
+  return make(n)
+
+class UnionBox:
+  prefix: String required
+  format(v: int | String) -> String = "{prefix}:{describeArm(v)}"
+  pack(v: int | String) -> List<int | String> = [v, prefix]
+  static tag(v: int | String) -> int | String = v

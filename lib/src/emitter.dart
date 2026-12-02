@@ -1302,6 +1302,232 @@ class DartEmitter {
 
   bool _isUnionType(String type) => directUnionType(_resolveType(type));
 
+  bool _containsUnion(String type) => _resolveType(type).contains(' | ');
+
+  bool _usesUnionBridge(FunctionDeclaration function) {
+    if (!model.providerUnionFunctions.contains(function)) return false;
+    final owner = model.providerUnionMethods[function];
+    if (owner != null) {
+      final home =
+          model.libraryOf[owner] ?? model.declarations[function]?.library ?? '';
+      return home.isNotEmpty && home != model.library;
+    }
+    return true;
+  }
+
+  String _unionWireType(String type) {
+    final t = _resolveType(type).trim();
+    if (!t.contains(' | ')) return _dartType(type);
+    if (directUnionType(t)) return 'Object?';
+    if (t.endsWith('?')) {
+      return nullableType(_unionWireType(t.substring(0, t.length - 1)));
+    }
+    final fn = functionTypeParts(t);
+    if (fn != null) {
+      final (paramsText, ret) = fn;
+      final params = paramsText.trim().isEmpty
+          ? const <String>[]
+          : splitTypeList(paramsText);
+      final wireParams = [
+        for (final raw in params)
+          _unionWireType(raw.contains(':')
+              ? raw.substring(raw.indexOf(':') + 1).trim()
+              : raw.trim())
+      ];
+      final wireRet = ret.trim() == 'void' ? 'void' : _unionWireType(ret);
+      return '$wireRet Function(${wireParams.join(', ')})';
+    }
+    final open = t.indexOf('<');
+    if (open > 0 && t.endsWith('>')) {
+      final head = t.substring(0, open).trim();
+      final args = splitTypeList(t.substring(open + 1, t.length - 1));
+      if (head == 'List' && args.length == 1) {
+        return 'List<${_unionWireType(args.single)}>';
+      }
+      if (head == 'Set' && args.length == 1) {
+        return 'Set<${_unionWireType(args.single)}>';
+      }
+      if (head == 'Iterable' && args.length == 1) {
+        return 'List<${_unionWireType(args.single)}>';
+      }
+      if (head == 'Future' && args.length == 1) {
+        return 'Future<${_unionWireType(args.single)}>';
+      }
+      if (head == 'Optional' && args.length == 1) {
+        _useOptional = true;
+        return 'Optional<${_unionWireType(args.single)}>';
+      }
+      if (head == 'Map' && args.length == 2) {
+        return 'Map<${_unionWireType(args[0])}, ${_unionWireType(args[1])}>';
+      }
+      if (head == 'Result' && args.length == 2) {
+        _useResult = true;
+        return 'Result<${_unionWireType(args[0])}, ${_unionWireType(args[1])}>';
+      }
+    }
+    return 'Object?';
+  }
+
+  String _packUnionWire(String type, String expr, {bool bareDirect = false}) {
+    final t = _resolveType(type).trim();
+    if (!t.contains(' | ')) return expr;
+    if (directUnionType(t)) return bareDirect ? '$expr.value' : '($expr).value';
+    if (t.endsWith('?')) {
+      final v = '_qun${_temps++}';
+      final inner = t.substring(0, t.length - 1).trim();
+      return '((${_dartType(t)} $v) => $v == null ? null : ${_packUnionWire(inner, v)})($expr)';
+    }
+    final fn = functionTypeParts(t);
+    if (fn != null) {
+      final (paramsText, ret) = fn;
+      final params = paramsText.trim().isEmpty
+          ? const <String>[]
+          : splitTypeList(paramsText);
+      final fnVar = '_quf${_temps++}';
+      final wireParams = <String>[];
+      final callArgs = <String>[];
+      for (final raw in params) {
+        final pType = raw.contains(':')
+            ? raw.substring(raw.indexOf(':') + 1).trim()
+            : raw.trim();
+        final pVar = '_qup${_temps++}';
+        wireParams.add('${_unionWireType(pType)} $pVar');
+        callArgs.add(_unpackUnionWire(pType, pVar, fromObject: false));
+      }
+      final invoked = '$fnVar(${callArgs.join(', ')})';
+      final body = ret.trim() == 'void'
+          ? '{ $invoked; }'
+          : '=> ${_packUnionWire(ret, invoked)}';
+      return '((${_dartType(t)} $fnVar) => (${wireParams.join(', ')}) $body)($expr)';
+    }
+    final open = t.indexOf('<');
+    if (open > 0 && t.endsWith('>')) {
+      final head = t.substring(0, open).trim();
+      final args = splitTypeList(t.substring(open + 1, t.length - 1));
+      if ((head == 'List' || head == 'Iterable') && args.length == 1) {
+        final v = '_que${_temps++}';
+        return '<${_unionWireType(args.single)}>[for (final $v in $expr) ${_packUnionWire(args.single, v)}]';
+      }
+      if (head == 'Set' && args.length == 1) {
+        final v = '_que${_temps++}';
+        return '<${_unionWireType(args.single)}>{for (final $v in $expr) ${_packUnionWire(args.single, v)}}';
+      }
+      if (head == 'Future' && args.length == 1) {
+        final v = '_quv${_temps++}';
+        return '($expr).then(($v) => ${_packUnionWire(args.single, v)})';
+      }
+      if (head == 'Optional' && args.length == 1) {
+        _useOptional = true;
+        final v = '_quo${_temps++}';
+        final inner = args.single;
+        return '((${_dartType(t)} $v) => $v.isPresent ? Optional<${_unionWireType(inner)}>.present(${_packUnionWire(inner, '$v.value as ${_dartType(inner)}')}) : const Optional<Never>.missing())($expr)';
+      }
+      if (head == 'Map' && args.length == 2) {
+        final v = '_qum${_temps++}';
+        return '<${_unionWireType(args[0])}, ${_unionWireType(args[1])}>{for (final $v in ($expr).entries) ${_packUnionWire(args[0], '$v.key')}: ${_packUnionWire(args[1], '$v.value')}}';
+      }
+      if (head == 'Result' && args.length == 2) {
+        _useResult = true;
+        final v = '_qur${_temps++}';
+        final wt = _unionWireType(args[0]);
+        final we = _unionWireType(args[1]);
+        return '((${_dartType(t)} $v) => switch ($v) { Ok(value: final _qok) => Ok<$wt, $we>(${_packUnionWire(args[0], '_qok')}), Error(error: final _qerr) => Error<$wt, $we>(${_packUnionWire(args[1], '_qerr')}) })($expr)';
+      }
+    }
+    return expr;
+  }
+
+  String _unpackUnionWire(String type, String expr, {bool fromObject = true}) {
+    final t = _resolveType(type).trim();
+    if (!t.contains(' | ')) {
+      if (!fromObject || t == 'Object?' || t == 'dynamic') return expr;
+      return '$expr as ${_dartType(type)}';
+    }
+    if (directUnionType(t)) return _unionFrom(t, expr);
+    if (t.endsWith('?')) {
+      final v = '_qun${_temps++}';
+      final inner = t.substring(0, t.length - 1).trim();
+      return '((Object? $v) => $v == null ? null : ${_unpackUnionWire(inner, v)})($expr)';
+    }
+    final fn = functionTypeParts(t);
+    if (fn != null) {
+      final (paramsText, ret) = fn;
+      final params = paramsText.trim().isEmpty
+          ? const <String>[]
+          : splitTypeList(paramsText);
+      final fnVar = '_quf${_temps++}';
+      final localParams = <String>[];
+      final callArgs = <String>[];
+      for (final raw in params) {
+        final pType = raw.contains(':')
+            ? raw.substring(raw.indexOf(':') + 1).trim()
+            : raw.trim();
+        final pVar = '_qup${_temps++}';
+        localParams.add('${_dartType(pType)} $pVar');
+        callArgs.add(_packUnionWire(pType, pVar));
+      }
+      final invoked = '$fnVar(${callArgs.join(', ')})';
+      final body = ret.trim() == 'void'
+          ? '{ $invoked; }'
+          : '=> ${_unpackUnionWire(ret, invoked, fromObject: false)}';
+      final wireFnType = _unionWireType(t);
+      final src = fromObject ? '($expr as $wireFnType)' : expr;
+      return '(($wireFnType $fnVar) => (${localParams.join(', ')}) $body)($src)';
+    }
+    final open = t.indexOf('<');
+    if (open > 0 && t.endsWith('>')) {
+      final head = t.substring(0, open).trim();
+      final args = splitTypeList(t.substring(open + 1, t.length - 1));
+      if ((head == 'List' || head == 'Iterable') && args.length == 1) {
+        final v = '_que${_temps++}';
+        final iter = fromObject ? '($expr as Iterable<dynamic>)' : expr;
+        return '<${_dartType(args.single)}>[for (final $v in $iter) ${_unpackUnionWire(args.single, v, fromObject: fromObject)}]';
+      }
+      if (head == 'Set' && args.length == 1) {
+        final v = '_que${_temps++}';
+        final iter = fromObject ? '($expr as Set<dynamic>)' : expr;
+        return '<${_dartType(args.single)}>{for (final $v in $iter) ${_unpackUnionWire(args.single, v, fromObject: fromObject)}}';
+      }
+      if (head == 'Future' && args.length == 1) {
+        final v = '_quv${_temps++}';
+        final fut = fromObject ? '($expr as Future<Object?>)' : expr;
+        return '($fut).then(($v) => ${_unpackUnionWire(args.single, v, fromObject: fromObject)})';
+      }
+      if (head == 'Optional' && args.length == 1) {
+        _useOptional = true;
+        final v = '_quo${_temps++}';
+        final opt = fromObject ? '($expr as Optional<dynamic>)' : expr;
+        return '(($v) => $v.isPresent ? Optional<${_dartType(args.single)}>.present(${_unpackUnionWire(args.single, '$v.value')}) : const Optional<Never>.missing())($opt)';
+      }
+      if (head == 'Map' && args.length == 2) {
+        final v = '_qum${_temps++}';
+        final mp = fromObject ? '($expr as Map<dynamic, dynamic>)' : expr;
+        return '<${_dartType(args[0])}, ${_dartType(args[1])}>{for (final $v in ($mp).entries) ${_unpackUnionWire(args[0], '$v.key', fromObject: fromObject)}: ${_unpackUnionWire(args[1], '$v.value', fromObject: fromObject)}}';
+      }
+      if (head == 'Result' && args.length == 2) {
+        _useResult = true;
+        final v = '_qur${_temps++}';
+        final dt = _dartType(args[0]);
+        final de = _dartType(args[1]);
+        final res = fromObject ? '($expr as Result<dynamic, dynamic>)' : expr;
+        return '(($v) => switch ($v) { Ok(value: final _qok) => Ok<$dt, $de>(${_unpackUnionWire(args[0], '_qok', fromObject: fromObject)}), Error(error: final _qerr) => Error<$dt, $de>(${_unpackUnionWire(args[1], '_qerr', fromObject: fromObject)}) })($res)';
+      }
+    }
+    return fromObject ? '$expr as ${_dartType(type)}' : expr;
+  }
+
+  String _unionBridgeReturnType(FunctionDeclaration node) {
+    final symbol = model.declarations[node]!;
+    final isAsync = node.isAsync;
+    final innerRet = _unwrapAsyncType(symbol.type, isAsync);
+    final hasUnionRet = _containsUnion(innerRet);
+    return isAsync
+        ? (hasUnionRet
+            ? 'Future<${_unionWireType(innerRet)}>'
+            : _dartType(symbol.type))
+        : (hasUnionRet ? _unionWireType(innerRet) : _dartType(symbol.type));
+  }
+
   String _unionTypeTest(TypeTestExpression node, bool constantContext) {
     var value = expression(node.operand, constantContext: constantContext);
     if (_isUnionType(model.types[node.operand]!)) {
@@ -1327,13 +1553,18 @@ class DartEmitter {
     final symbol = model.declarations[node]!;
     final isAsync = node.isAsync;
     final innerRet = _unwrapAsyncType(symbol.type, isAsync);
-    final unionResult = _isUnionType(innerRet);
-    final returned = isAsync
-        ? (unionResult ? 'Future<Object?>' : _dartType(symbol.type))
-        : (unionResult ? 'Object?' : _dartType(symbol.type));
-    final body = _packetInvocation(node.parameters, symbol.dartName, returned,
-        unionPayloads: true, unionResult: unionResult, asyncCall: isAsync);
-    line('$returned ${providerUnionBridgeName(node)}'
+    final hasUnionRet = _containsUnion(innerRet);
+    final returned = _unionBridgeReturnType(node);
+    final owner = model.providerUnionMethods[node];
+    final prefix = owner != null && node.isStatic ? 'static ' : '';
+    final target = owner != null && !node.isStatic
+        ? 'this.${symbol.dartName}'
+        : symbol.dartName;
+    final body = _packetInvocation(node.parameters, target, returned,
+        unionPayloads: true,
+        unionResultType: hasUnionRet ? innerRet : null,
+        asyncCall: isAsync);
+    line('$prefix$returned ${providerUnionBridgeName(node)}'
         '(List<Object?> \$qInputs, List<bool> \$qPresent)${isAsync ? ' async' : ''} { $body }');
   }
 
@@ -1401,7 +1632,7 @@ class DartEmitter {
   String _packetInvocation(
       List<Parameter> parameters, String target, String returned,
       {bool unionPayloads = false,
-      bool unionResult = false,
+      String? unionResultType,
       bool asyncCall = false}) {
     final saved = _names;
     _names = {..._names};
@@ -1420,8 +1651,8 @@ class DartEmitter {
           statements.add(
               'final $listType $slot = \$qPresent[$i] ? $input as $listType : <$elementType>[];');
         } else {
-          final supplied = unionPayloads && _isUnionType(declared.type)
-              ? _unionFrom(declared.type, input)
+          final supplied = unionPayloads && _containsUnion(declared.type)
+              ? _unpackUnionWire(declared.type, input)
               : declared.type == 'Object?' || declared.type == 'dynamic'
                   ? input
                   : '$input as $element';
@@ -1437,9 +1668,15 @@ class DartEmitter {
           _names[model.declarations[parameter]!.dartName]!
       ];
       final call = '$target(${arguments.join(', ')})';
-      final invocation = asyncCall
-          ? (unionResult ? '(await $call).value' : 'await $call')
-          : '$call${unionResult ? '.value' : ''}';
+      final String invocation;
+      if (unionResultType == null) {
+        invocation = asyncCall ? 'await $call' : call;
+      } else if (_isUnionType(unionResultType)) {
+        invocation = asyncCall ? '(await $call).value' : '$call.value';
+      } else {
+        invocation =
+            _packUnionWire(unionResultType, asyncCall ? '(await $call)' : call);
+      }
       final tail = returned == 'void' ? '$invocation;' : 'return $invocation;';
       return '${statements.join(' ')} $tail';
     } finally {
@@ -2435,6 +2672,12 @@ class DartEmitter {
               "$retType _\$raw_${symbol.dartName}${_typeParameters(method.typeParameters)}($parameters) => throw UnsupportedError('readonly method');");
           line(
               "$retType Function($paramTypes) get _\$wrapped_${symbol.dartName} => throw UnsupportedError('readonly method');");
+        }
+        if (model.providerUnionMethods.containsKey(method) &&
+            !method.isStatic) {
+          final bridgeRet = _unionBridgeReturnType(method);
+          line(
+              "$bridgeRet ${providerUnionBridgeName(method)}(List<Object?> \$qInputs, List<bool> \$qPresent) => throw UnsupportedError('readonly method');");
         }
         _emitDefaultBridge(method);
       }
@@ -5544,7 +5787,7 @@ class DartEmitter {
   String _emitQudsValueLowering(Expression node) {
     final lowering = model.qudsValueLowerings[node]!;
     final function = lowering.function;
-    if (model.providerUnionFunctions.contains(function)) {
+    if (_usesUnionBridge(function)) {
       return _emitUnionValue(node, lowering);
     }
     if (packetValueLayout(function.parameters)) {
@@ -5641,10 +5884,12 @@ class DartEmitter {
     final returnedType = signature.$2;
     final isAsync = function.isAsync;
     final innerRet = _unwrapAsyncType(returnedType, isAsync);
-    final unionResult = _isUnionType(innerRet);
+    final hasUnionRet = _containsUnion(innerRet);
     final returned = isAsync
-        ? (unionResult ? 'Future<Object?>' : _dartType(returnedType))
-        : (unionResult ? 'Object?' : _dartType(returnedType));
+        ? (hasUnionRet
+            ? 'Future<${_unionWireType(innerRet)}>'
+            : _dartType(returnedType))
+        : (hasUnionRet ? _unionWireType(innerRet) : _dartType(returnedType));
     final target = _unionTarget(node, function);
     final slot = '_qUnionSlot${_temps++}';
     final held =
@@ -5670,8 +5915,9 @@ class DartEmitter {
       } else {
         required.add('${_dartType(type)} $name');
       }
-      final value = _isUnionType(type)
-          ? (hasDefault ? '($name as ${_dartType(type)}).value' : '$name.value')
+      final typedName = hasDefault ? '($name as ${_dartType(type)})' : name;
+      final value = _containsUnion(type)
+          ? _packUnionWire(type, typedName, bareDirect: true)
           : name;
       payloads[parameter] = hasDefault ? '$present ? $value : null' : value;
       presence[parameter] = present;
@@ -5685,10 +5931,10 @@ class DartEmitter {
     final invoke =
         '$held(<Object?>[${slots.map((p) => payloads[p]).join(', ')}], '
         '<bool>[${slots.map((p) => presence[p]).join(', ')}])';
-    var result = unionResult
+    var result = hasUnionRet
         ? (isAsync
-            ? '($invoke).then((_quv) => ${_unionFrom(innerRet, '_quv')})'
-            : _unionFrom(returnedType, invoke))
+            ? '($invoke).then((_quv) => ${_unpackUnionWire(innerRet, '_quv', fromObject: false)})'
+            : _unpackUnionWire(returnedType, invoke, fromObject: false))
         : invoke;
     final guard = model.qudsValueResultGuards[node];
     if (guard != null) result = _readonlyGuard(guard, result);
@@ -5708,7 +5954,7 @@ class DartEmitter {
     final returnedType = signature.$2;
     final isAsync = function.isAsync;
     final innerRet = _unwrapAsyncType(returnedType, isAsync);
-    final unionResult = _isUnionType(innerRet);
+    final hasUnionRet = _containsUnion(innerRet);
 
     final preEval = <String>[];
     final holeNames = <int, String>{};
@@ -5744,28 +5990,34 @@ class DartEmitter {
         final pType = model.instantiatedParameterTypes[node]?[declIdx] ??
             model.declarations[p]?.type ??
             p.type;
-        payloads.add(_isUnionType(pType) ? '($hName).value' : hName);
+        payloads
+            .add(_containsUnion(pType) ? _packUnionWire(pType, hName) : hName);
         presence.add('true');
       } else {
         final argType = model.types[node.arguments[argIdx].value] ?? '';
         final pType = model.instantiatedParameterTypes[node]?[declIdx] ??
             model.declarations[p]?.type ??
             p.type;
-        final unwrap = _isUnionType(argType) ||
+        if (_isUnionType(argType) ||
             (_isUnionType(pType) &&
                 (model.wrapAs.containsKey(node.arguments[argIdx].value) ||
-                    model.reboxAs.containsKey(node.arguments[argIdx].value)));
-        payloads.add(unwrap ? '(_qa$argIdx).value' : '_qa$argIdx');
+                    model.reboxAs.containsKey(node.arguments[argIdx].value)))) {
+          payloads.add('(_qa$argIdx).value');
+        } else if (_containsUnion(pType)) {
+          payloads.add(_packUnionWire(pType, '_qa$argIdx'));
+        } else {
+          payloads.add('_qa$argIdx');
+        }
         presence.add('true');
       }
     }
 
     final invoke =
         '$target(<Object?>[${payloads.join(', ')}], <bool>[${presence.join(', ')}])';
-    final result = unionResult
+    final result = hasUnionRet
         ? (isAsync
-            ? '($invoke).then((_quv) => ${_unionFrom(innerRet, '_quv')})'
-            : _unionFrom(returnedType, invoke))
+            ? '($invoke).then((_quv) => ${_unpackUnionWire(innerRet, '_quv', fromObject: false)})'
+            : _unpackUnionWire(returnedType, invoke, fromObject: false))
         : invoke;
     final closure =
         '(${holeParams.join(', ')}) { ${returnedType == 'void' ? '' : 'return '}$result; }';
@@ -6705,8 +6957,9 @@ class DartEmitter {
       final type = model.implicitConversions[operand]?.resultType ??
           model.types[operand]!;
       parameters.add('${unionPayloads ? 'Object?' : _dartType(type)} $temp');
-      operands
-          .add(unionPayloads && _isUnionType(type) ? '($text).value' : text);
+      operands.add(unionPayloads && _containsUnion(type)
+          ? _packUnionWire(type, text)
+          : text);
     }
     final inputs = <String>[];
     final present = <String>[];
@@ -6855,18 +7108,19 @@ class DartEmitter {
       }
     }
     final unionFunction = model.references[node.callee]?.function;
-    if (unionFunction != null &&
-        model.providerUnionFunctions.contains(unionFunction)) {
+    if (unionFunction != null && _usesUnionBridge(unionFunction)) {
       if (node.arguments.any((argument) => _isHole(argument.value))) {
         return _emitUnionPartial(node, unionFunction);
       }
       final type = model.types[node]!;
       final isAsync = unionFunction.isAsync;
       final innerRet = _unwrapAsyncType(type, isAsync);
-      final unionResult = _isUnionType(innerRet);
+      final hasUnionRet = _containsUnion(innerRet);
       final bridgeRet = isAsync
-          ? (unionResult ? 'Future<Object?>' : _dartType(type))
-          : (unionResult ? 'Object?' : _dartType(type));
+          ? (hasUnionRet
+              ? 'Future<${_unionWireType(innerRet)}>'
+              : _dartType(type))
+          : (hasUnionRet ? _unionWireType(innerRet) : _dartType(type));
       final result = _packetCall(
           node,
           _unionTarget(node.callee, unionFunction),
@@ -6878,10 +7132,10 @@ class DartEmitter {
           bridgeRet,
           gap: false,
           unionPayloads: true);
-      if (!unionResult) return result;
+      if (!hasUnionRet) return result;
       return isAsync
-          ? '($result).then((_quv) => ${_unionFrom(innerRet, '_quv')})'
-          : _unionFrom(type, result);
+          ? '($result).then((_quv) => ${_unpackUnionWire(innerRet, '_quv', fromObject: false)})'
+          : _unpackUnionWire(type, result, fromObject: false);
     }
     if (model.packetValueCalls.contains(node)) {
       return _packetCall(

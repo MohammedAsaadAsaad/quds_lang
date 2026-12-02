@@ -108,13 +108,55 @@ String providerDefaultBridgeName(FunctionDeclaration function) =>
     ]))).substring(0, 20);
 
 /// Direct unions have a checked payload ABI at top-level library boundaries.
-/// Nested/generic unions require a separate representation contract.
 bool directUnionType(String type) =>
     type.contains(' | ') &&
     functionTypeParts(type) == null &&
     !type.contains('<') &&
     !type.contains('(') &&
     !type.startsWith('readonly ');
+
+/// Returns true if [type] contains only union shapes that can be soundly
+/// marshaled across library boundaries via checked structural wire adapters.
+bool supportsUnionBoundaryType(String type) {
+  final t = type.trim();
+  if (t.isEmpty) return true;
+  if (!t.contains(' | ')) return !t.contains(' & ');
+  if (t.startsWith('readonly ') || t.contains(' & ')) return false;
+  if (directUnionType(t)) return true;
+  if (t.endsWith('?')) {
+    return supportsUnionBoundaryType(t.substring(0, t.length - 1));
+  }
+  final fn = functionTypeParts(t);
+  if (fn != null) {
+    final (paramsText, ret) = fn;
+    if (paramsText.contains('[') || paramsText.contains('{')) return false;
+    final params = paramsText.trim().isEmpty
+        ? const <String>[]
+        : splitTypeList(paramsText);
+    for (final rawParam in params) {
+      final colon = rawParam.indexOf(':');
+      final pType =
+          colon >= 0 ? rawParam.substring(colon + 1).trim() : rawParam.trim();
+      if (!supportsUnionBoundaryType(pType)) return false;
+    }
+    return ret.trim() == 'void' || supportsUnionBoundaryType(ret);
+  }
+  final open = t.indexOf('<');
+  if (open > 0 && t.endsWith('>')) {
+    final head = t.substring(0, open).trim();
+    final args = splitTypeList(t.substring(open + 1, t.length - 1));
+    if (const {'List', 'Set', 'Iterable', 'Future', 'Optional'}
+            .contains(head) &&
+        args.length == 1) {
+      return supportsUnionBoundaryType(args.single);
+    }
+    if (const {'Map', 'Result'}.contains(head) && args.length == 2) {
+      return supportsUnionBoundaryType(args[0]) &&
+          supportsUnionBoundaryType(args[1]);
+    }
+  }
+  return false;
+}
 
 String _expandUnionAliases(String type, Map<String, String> aliases) {
   if (aliases.isEmpty) return type;
@@ -163,6 +205,7 @@ bool supportsUnionBoundary(FunctionDeclaration function,
     {Map<String, String> aliases = const {}}) {
   if (function.visibility == 'private' ||
       function.name.startsWith('_') ||
+      function.isOperator ||
       function.typeParameters.isNotEmpty ||
       function.generator.isNotEmpty ||
       function.parameters.any((p) => p.variadic) ||
@@ -174,10 +217,8 @@ bool supportsUnionBoundary(FunctionDeclaration function,
     _effectiveUnionReturnType(function, aliases),
     for (final p in function.parameters) _expandUnionAliases(p.type, aliases),
   ];
-  return sigTypes.any(directUnionType) &&
-      sigTypes.every((type) =>
-          !type.contains(' & ') &&
-          (!type.contains(' | ') || directUnionType(type)));
+  return sigTypes.any((type) => type.contains(' | ')) &&
+      sigTypes.every(supportsUnionBoundaryType);
 }
 
 String providerUnionBridgeName(FunctionDeclaration function) =>
@@ -442,6 +483,7 @@ class SemanticModel {
 
   /// Closures that restore Quds defaults or hide intersection type parameters.
   final providerUnionFunctions = <FunctionDeclaration>{};
+  final providerUnionMethods = <FunctionDeclaration, ClassDeclaration>{};
   final providerUnionImports = <ImportDeclaration, Set<FunctionDeclaration>>{};
   final reboxAs = <Expression, String>{};
   final providerDefaultImports =
@@ -1059,11 +1101,14 @@ class Analyzer {
         .map((entry) => entry.value.span.file));
     for (final source in [program, ...libraries.values]) {
       final sdk = _sdkDefaultFiles.contains(source.span.file);
+      final localAliases = sdk
+          ? const <String, String>{}
+          : <String, String>{
+              for (final alias
+                  in source.statements.whereType<AliasDeclaration>())
+                alias.name: alias.target,
+            };
       if (!sdk) {
-        final localAliases = <String, String>{
-          for (final alias in source.statements.whereType<AliasDeclaration>())
-            alias.name: alias.target,
-        };
         model.providerUnionFunctions.addAll(source.statements
             .whereType<FunctionDeclaration>()
             .where((fn) => supportsUnionBoundary(fn, aliases: localAliases)));
@@ -1082,6 +1127,15 @@ class Analyzer {
         };
         if (!bridgeOwners.contains(owner.kind) || owner.name.startsWith('_')) {
           continue;
+        }
+        if (const {'class', 'value'}.contains(owner.kind) &&
+            owner.typeParameters.isEmpty) {
+          for (final method in owner.methods) {
+            if (supportsUnionBoundary(method, aliases: localAliases)) {
+              model.providerUnionFunctions.add(method);
+              model.providerUnionMethods[method] = owner;
+            }
+          }
         }
         for (final method in owner.methods) {
           if (method.visibility == 'private' ||
@@ -8120,9 +8174,23 @@ class Analyzer {
     final savedAwait = _lambdaAwait;
     _lambdaDepth++;
     _lambdaAwait = false;
+    final expectedReturn = _expected != null
+        ? functionTypeParts(nonNullableType(_resolveType(_expected!)))?.$2
+        : null;
     String type;
     if (node.expressionBody case final value?) {
-      type = expression(value);
+      final savedBodyExpected = _expected;
+      _expected = expectedReturn;
+      try {
+        type = expression(value);
+      } finally {
+        _expected = savedBodyExpected;
+      }
+      if (expectedReturn != null &&
+          expectedReturn != 'void' &&
+          _acceptExpected(value, type, expectedReturn)) {
+        type = expectedReturn;
+      }
     } else {
       final savedReturn = _returnType;
       _returnType = '<infer>';
@@ -9843,8 +9911,17 @@ class Analyzer {
         final shaped = mapControl(entry);
         unify(shaped.$1, shaped.$2, entry);
       } else {
-        unify(infer(entry, wanted?[0]), infer(node.values[i], wanted?[1]),
-            node.values[i]);
+        final kType = infer(entry, wanted?[0]);
+        final vType = infer(node.values[i], wanted?[1]);
+        if (wanted != null && wanted.length == 2) {
+          if (compatible(kType, wanted[0])) {
+            _noteUnionWrap(entry, kType, wanted[0], null);
+          }
+          if (compatible(vType, wanted[1])) {
+            _noteUnionWrap(node.values[i], vType, wanted[1], null);
+          }
+        }
+        unify(kType, vType, node.values[i]);
       }
     }
     final inferred = 'Map<$key, $value>';
@@ -9922,18 +9999,43 @@ class Analyzer {
   }
 
   String setLiteral(SetExpression node) {
+    final bareExpected = _expected == null ? null : unwrap(_expected!);
+    final wanted = bareExpected != null &&
+            bareExpected.startsWith('Set<') &&
+            bareExpected.endsWith('>')
+        ? bareExpected.substring(4, bareExpected.length - 1)
+        : null;
     if (node.elements.isEmpty) {
-      final expected = _expected;
-      if (expected != null &&
-          expected.startsWith('Set<') &&
-          expected.endsWith('>')) {
-        return expected;
+      if (wanted != null) {
+        return 'Set<$wanted>';
       }
       error('E302', 'Empty sets require a type annotation', node);
     }
-    var type = elementTypeOf(node.elements.first, aware(node.nullAware, 0));
-    for (var i = 1; i < node.elements.length; i++) {
-      final next = elementTypeOf(node.elements[i], aware(node.nullAware, i));
+    final elements = <String>[];
+    for (var i = 0; i < node.elements.length; i++) {
+      final saved = _expected;
+      _expected = node.elements[i] is SpreadElement ? bareExpected : wanted;
+      try {
+        elements.add(elementTypeOf(node.elements[i], aware(node.nullAware, i)));
+      } finally {
+        _expected = saved;
+      }
+    }
+    if (wanted != null && elements.every((type) => compatible(type, wanted))) {
+      for (var i = 0; i < node.elements.length; i++) {
+        final item = node.elements[i];
+        if (item is! SpreadElement &&
+            item is! CollectionIf &&
+            item is! CollectionFor &&
+            item is! NullAwareElement) {
+          _noteUnionWrap(item, elements[i], wanted, null);
+        }
+      }
+      return 'Set<$wanted>';
+    }
+    var type = elements.first;
+    for (var i = 1; i < elements.length; i++) {
+      final next = elements[i];
       if (next != type) {
         fail('Set elements must share a type', node.elements[i]);
       }
@@ -10091,11 +10193,25 @@ class Analyzer {
         (node.operator == 'is' || node.operator == 'is!') &&
         node.operand is Identifier) {
       final isPositive = node.operator == 'is';
-      if (isPositive != whenTrue) return const {};
       final name = (node.operand as Identifier).name;
       final symbol = _scope.lookup(name);
       if (symbol == null || symbol.field) return const {};
-      return {name: _resolveType(node.type)};
+      final tested = _resolveType(node.type);
+      if (isPositive == whenTrue) {
+        return {name: tested};
+      }
+      final current = _resolveType(_promoted[name] ?? symbol.type);
+      if (directUnionType(current)) {
+        final remaining = current
+            .split(' | ')
+            .map((arm) => arm.trim())
+            .where((arm) => !_sameType(arm, tested))
+            .toList();
+        if (remaining.isNotEmpty) {
+          return {name: remaining.join(' | ')};
+        }
+      }
+      return const {};
     }
     return const {};
   }
@@ -11328,6 +11444,15 @@ class Analyzer {
       }
     }
     if (wanted != null && elements.every((type) => compatible(type, wanted))) {
+      for (var i = 0; i < node.elements.length; i++) {
+        final item = node.elements[i];
+        if (item is! SpreadElement &&
+            item is! CollectionIf &&
+            item is! CollectionFor &&
+            item is! NullAwareElement) {
+          _noteUnionWrap(item, elements[i], wanted, null);
+        }
+      }
       return 'List<$wanted>';
     }
     var type = elements.first;

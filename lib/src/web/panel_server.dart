@@ -2717,7 +2717,10 @@ WantedBy=multi-user.target
         );
         await _sendJson(req.response, res == null ? 503 : 200, {
           'ok': res != null,
-          if (res != null) 'gateway': res else 'error': 'Gateway is not running.',
+          if (res != null)
+            'gateway': res
+          else
+            'error': 'Gateway is not running.',
         });
         return true;
       }
@@ -2733,7 +2736,8 @@ WantedBy=multi-user.target
             target == 'web-config-process' ||
             target == 'web-config-proxy') {
           exported = QudsServiceExporter.generateWebConfig(
-            siteDir: req.uri.queryParameters['siteDir'] ?? Directory.current.path,
+            siteDir:
+                req.uri.queryParameters['siteDir'] ?? Directory.current.path,
             mode: target == 'web-config-proxy'
                 ? QudsWebConfigMode.reverseProxy
                 : QudsWebConfigMode.managedProcess,
@@ -3043,7 +3047,9 @@ WantedBy=multi-user.target
           final key = '${body['name'] ?? ''}'.trim();
           final value = '${body['value'] ?? ''}';
           final updated = switch (action) {
-            'unset' || 'remove' => _hostCatalog.removeCustomHeader(siteName, key),
+            'unset' ||
+            'remove' =>
+              _hostCatalog.removeCustomHeader(siteName, key),
             'strip' => _hostCatalog.addStripHeader(siteName, key),
             _ => _hostCatalog.setHeader(siteName, key, value),
           };
@@ -3062,7 +3068,8 @@ WantedBy=multi-user.target
           final remove = body['remove'] == true;
           final cidr = '${body['cidr'] ?? body['ip'] ?? ''}';
           final updated = remove
-              ? _hostCatalog.removeIpRule(siteName, cidrOrIp: cidr, allow: allow)
+              ? _hostCatalog.removeIpRule(siteName,
+                  cidrOrIp: cidr, allow: allow)
               : _hostCatalog.addIpRule(siteName, cidrOrIp: cidr, allow: allow);
           await _sendJson(
               req.response, 200, {'ok': true, 'site': updated.toJson()});

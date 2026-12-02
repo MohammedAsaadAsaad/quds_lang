@@ -1381,7 +1381,8 @@ QudsHostModule buildQudsWebModule({
   // Background Jobs & Queue helpers
   b.function('enqueueJob', (p, n, c) {
     if (jobScheduler == null) {
-      throw QudsRuntimeException('Background job scheduler is unavailable.', c.span);
+      throw QudsRuntimeException(
+          'Background job scheduler is unavailable.', c.span);
     }
     final name = p.isNotEmpty ? '${p[0]}' : '';
     final payload = p.length > 1 && p[1] is Map
@@ -1477,7 +1478,8 @@ QudsHostModule buildQudsWebModule({
   );
   b.function(
     'requestId',
-    (p, n, c) => requestTrace?.requestId ?? request.header('x-request-id') ?? '',
+    (p, n, c) =>
+        requestTrace?.requestId ?? request.header('x-request-id') ?? '',
   );
 
   // ---------------------------------------------------------------------------

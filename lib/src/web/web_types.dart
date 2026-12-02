@@ -192,7 +192,8 @@ class QudsWebRequest {
   /// Optional DOM selector requested by the client (`X-Quds-Target`).
   String? get partialTarget => header('x-quds-target');
 
-  QudsWebRequest withRouteParams(Map<String, String> params) => QudsWebRequest._(
+  QudsWebRequest withRouteParams(Map<String, String> params) =>
+      QudsWebRequest._(
         method: method,
         path: path,
         routeParams: Map.unmodifiable(params),
@@ -499,7 +500,8 @@ class QudsSessionStore {
       if (_backingStore != null) {
         final raw = _backingStore!.get('__quds_sess:$existingId');
         if (raw is Map) {
-          final loaded = _deserializeSession(existingId, raw.cast<String, Object?>());
+          final loaded =
+              _deserializeSession(existingId, raw.cast<String, Object?>());
           _sessions[existingId] = _SessionRecord(loaded);
           return loaded;
         }

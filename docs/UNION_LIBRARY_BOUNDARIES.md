@@ -96,12 +96,22 @@ Additional evidence:
 - `test/union_exchange_expanded.quds`
 - `test/union_exchange_expanded_test.dart` (Quds execution, strict generated Dart analysis, VM/JS parity, and invalid foreign payload rejection on the async bridge).
 
+## Generalized certified slice (nested containers, callbacks, class methods)
+
+The structural union wire marshaler (`_packUnionWire` / `_unpackUnionWire`) also certifies across library boundaries:
+
+- **Nested union containers**: `List<A | B>`, `Set<A | B>`, `Iterable<A | B>`, `Map<K, A | B>`, `Optional<A | B>`, `Result<A | B, E>`, and `Future<List<A | B>>` in both parameter and return positions (including collection literal element boxing).
+- **Union callbacks**: positional function values such as `(int | String) -> int` and `(int) -> int | String` (with contextual lambda return-type propagation and contravariant/covariant checked adapters at both sides of the boundary).
+- **Class & value-class union methods**: public non-generic instance and static methods on concrete and value classes (`box.format(v)`, `box.pack(v)`, `UnionBox.tag(v)`), with checked `$QudsUnionCall…` bridges on the class and readonly proxy stubs on `$QudsReadonly…`.
+
+Additional evidence:
+- `test/fixtures/union_exchange/generalized.quds`
+- `test/union_generalized_test.dart` (strict Dart analysis, VM/JS parity, and invalid foreign element rejection inside `List<Object?>`).
+
 ## Limits and next work
 
-Imported generic functions, nested unions (such as `List<int | String>`), union
-callbacks, variadics/mixed packet layouts, intersections combined with this ABI,
-and class/interface union boundaries are not certified by this slice.
-The tested unsupported top-level call/value contracts produce Quds `E910`
-rather than being advertised as working. Foreign Dart implementors and
-conditional/section/part/cycle export combinations need separate conformance.
+Imported generic functions (`pick<T>(value: int | String, ...)`), variadics/mixed
+packet layouts, intersections combined with this ABI, generic class/interface
+union boundaries, and foreign Dart implementors remain explicitly rejected with
+Quds `E910` rather than being advertised as working.
 

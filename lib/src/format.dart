@@ -884,3 +884,63 @@ String _advanceQuotes(String line, String open) {
   }
   return current;
 }
+
+/// Project-level formatting options parsed from the `format:` section of `quds.yaml`.
+class QudsFormatConfig {
+  const QudsFormatConfig({
+    this.indent = 2,
+    this.width = 80,
+    this.singleLineIf = true,
+  });
+
+  final int indent;
+  final int width;
+  final bool singleLineIf;
+}
+
+/// Parses optional `format:` settings (`indent`, `width`/`line_length`,
+/// `single_line_if`) from a `quds.yaml` text string.
+QudsFormatConfig parseQudsFormatConfig(String yaml) {
+  var indent = 2;
+  var width = 80;
+  var singleLineIf = true;
+  var inFormat = false;
+  var sectionIndent = -1;
+  for (final raw in yaml.replaceAll('\r\n', '\n').split('\n')) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+    final leading = raw.length - raw.trimLeft().length;
+    if (!inFormat) {
+      if (leading == 0 && trimmed == 'format:') {
+        inFormat = true;
+        sectionIndent = leading;
+      }
+      continue;
+    }
+    if (leading <= sectionIndent) {
+      inFormat = false;
+      continue;
+    }
+    final colon = trimmed.indexOf(':');
+    if (colon <= 0) continue;
+    final key = trimmed.substring(0, colon).trim();
+    var value = trimmed.substring(colon + 1).trim();
+    final comment = value.indexOf('#');
+    if (comment >= 0) value = value.substring(0, comment).trim();
+    if (key == 'indent') {
+      final parsed = int.tryParse(value);
+      if (parsed != null && parsed >= 1) indent = parsed;
+    } else if (key == 'width' || key == 'line_length' || key == 'lineLength') {
+      final parsed = int.tryParse(value);
+      if (parsed != null && parsed >= 20) width = parsed;
+    } else if (key == 'single_line_if' || key == 'singleLineIf') {
+      if (value == 'true') singleLineIf = true;
+      if (value == 'false') singleLineIf = false;
+    }
+  }
+  return QudsFormatConfig(
+    indent: indent,
+    width: width,
+    singleLineIf: singleLineIf,
+  );
+}

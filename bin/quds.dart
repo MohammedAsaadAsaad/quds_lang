@@ -2539,9 +2539,9 @@ Future<int> _runTestFile(
 Future<void> _format(List<String> arguments) async {
   var check = false;
   var outputMode = 'write';
-  var indent = 2;
-  var width = 80;
-  var singleLineIf = true;
+  int? cliIndent;
+  int? cliWidth;
+  bool? cliSingleLineIf;
   var stdinQhtml = false;
   final targets = <String>[];
 
@@ -2573,7 +2573,7 @@ Future<void> _format(List<String> arguments) async {
     } else if (arg.startsWith('--output=')) {
       outputMode = arg.substring('--output='.length);
     } else if (arg == '--no-single-line-if') {
-      singleLineIf = false;
+      cliSingleLineIf = false;
     } else if (arg == '--indent') {
       if (i + 1 >= arguments.length) {
         stderr.writeln('Missing value for --indent');
@@ -2582,12 +2582,12 @@ Future<void> _format(List<String> arguments) async {
       }
       final parsed = parsePositiveInt('--indent', arguments[++i]);
       if (parsed == null) return;
-      indent = parsed;
+      cliIndent = parsed;
     } else if (arg.startsWith('--indent=')) {
       final parsed =
           parsePositiveInt('--indent', arg.substring('--indent='.length));
       if (parsed == null) return;
-      indent = parsed;
+      cliIndent = parsed;
     } else if (arg == '-l' || arg == '--width' || arg == '--line-length') {
       if (i + 1 >= arguments.length) {
         stderr.writeln('Missing value for $arg');
@@ -2596,27 +2596,44 @@ Future<void> _format(List<String> arguments) async {
       }
       final parsed = parsePositiveInt(arg, arguments[++i]);
       if (parsed == null) return;
-      width = parsed;
+      cliWidth = parsed;
     } else if (arg.startsWith('--width=')) {
       final parsed =
           parsePositiveInt('--width', arg.substring('--width='.length));
       if (parsed == null) return;
-      width = parsed;
+      cliWidth = parsed;
     } else if (arg.startsWith('--line-length=')) {
       final parsed = parsePositiveInt(
           '--line-length', arg.substring('--line-length='.length));
       if (parsed == null) return;
-      width = parsed;
+      cliWidth = parsed;
     } else if (arg.startsWith('-l') && arg.length > 2) {
       final parsed = parsePositiveInt('-l', arg.substring(2));
       if (parsed == null) return;
-      width = parsed;
+      cliWidth = parsed;
     } else if (arg.startsWith('-')) {
       stderr.writeln('Unknown option for format: $arg');
       exitCode = 64;
       return;
     } else {
       targets.add(arg);
+    }
+  }
+
+  QudsFormatConfig configForDir(Directory start) {
+    var dir = start.absolute;
+    while (true) {
+      final manifest = File('${dir.path}${Platform.pathSeparator}quds.yaml');
+      if (manifest.existsSync()) {
+        try {
+          return parseQudsFormatConfig(manifest.readAsStringSync());
+        } catch (_) {
+          return const QudsFormatConfig();
+        }
+      }
+      final parent = dir.parent;
+      if (parent.path == dir.path) return const QudsFormatConfig();
+      dir = parent;
     }
   }
 
@@ -2630,12 +2647,13 @@ Future<void> _format(List<String> arguments) async {
   final dryRun = outputMode == 'none' || check;
 
   if (stdinQhtml) {
+    final cfg = configForDir(Directory.current);
     final source = await utf8.decoder.bind(stdin).join();
     final formatted = formatQhtml(
       source,
-      indent: indent,
-      width: width,
-      singleLineIf: singleLineIf,
+      indent: cliIndent ?? cfg.indent,
+      width: cliWidth ?? cfg.width,
+      singleLineIf: cliSingleLineIf ?? cfg.singleLineIf,
     );
     stdout.write(formatted);
     if (check && formatted != source) exitCode = 1;
@@ -2688,6 +2706,10 @@ Future<void> _format(List<String> arguments) async {
       ui.step(i + 1, files.length, 'Formatting ${input.path}');
     }
     try {
+      final cfg = configForDir(input.parent);
+      final indent = cliIndent ?? cfg.indent;
+      final width = cliWidth ?? cfg.width;
+      final singleLineIf = cliSingleLineIf ?? cfg.singleLineIf;
       final source = input.readAsStringSync();
       final String formatted;
       if (input.path.endsWith('.qhtml')) {

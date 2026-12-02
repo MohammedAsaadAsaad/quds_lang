@@ -19,7 +19,8 @@ export 'src/compiler.dart';
 export 'src/hash.dart' show sha256Hex;
 export 'src/navigate.dart'
     show breakpointAt, breakpointOnLine, definitionAt, renameAt;
-export 'src/format.dart' show formatQuds;
+export 'src/format.dart'
+    show QudsFormatConfig, formatQuds, parseQudsFormatConfig;
 export 'src/diagnostics_format.dart' show diagnosticHelp, formatRichDiagnostic;
 export 'src/fix.dart' show AppliedFix, FixResult, fixQudsSource;
 export 'src/protocol.dart'

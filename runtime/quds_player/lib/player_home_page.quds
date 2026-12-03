@@ -50,14 +50,29 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       return
     try:
       ch = MethodChannel("quds.runtime/shortcuts")
+      ch.setMethodCallHandler(_onNativeChannelCall)
       incomingPath = await ch.invokeMethod<String>("getLaunchQappPath")
       if incomingPath != null and incomingPath.trim().isNotEmpty:
-        rec = await installQappFromInput(incomingPath)
-        await _reloadApps()
-        if mounted:
-          _launchQapp(rec)
+        await _installAndOpenIncoming(incomingPath)
     catch e:
       noop = 0
+
+  _onNativeChannelCall(call: MethodCall) async -> Future<dynamic>:
+    if call.method == "onIncomingQapp":
+      raw = "{call.arguments ?? ""}".trim()
+      if raw.isNotEmpty:
+        await _installAndOpenIncoming(raw)
+    return null
+
+  _installAndOpenIncoming(path: String) async -> Future<void>:
+    try:
+      rec = await installQappFromInput(path)
+      await _reloadApps()
+      if mounted:
+        _launchQapp(rec)
+    catch e:
+      if mounted:
+        _showSnack(t("الملف المختار ليس حزمة .qapp صالحة: {e}", "Selected file is not a valid .qapp package: {e}"))
 
   _reloadApps() async -> Future<void>:
     loaded = await loadInstalledQapps()

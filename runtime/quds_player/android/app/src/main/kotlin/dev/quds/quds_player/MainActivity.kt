@@ -21,15 +21,17 @@ class MainActivity : FlutterActivity() {
     private var pendingQappPath: String? = null
     private var pendingPickResult: MethodChannel.Result? = null
 
+    private var methodChannel: MethodChannel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleIncomingIntent(intent)
+        handleIncomingIntent(intent, notifyFlutter = false)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingIntent(intent)
+        handleIncomingIntent(intent, notifyFlutter = true)
     }
 
     private fun copyUriToInbox(dataUri: Uri, prefix: String): String? {
@@ -52,16 +54,30 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun handleIncomingIntent(intent: Intent?) {
+    private fun handleIncomingIntent(intent: Intent?, notifyFlutter: Boolean) {
         if (intent == null) return
+        var resolvedPath: String? = null
         val extraPath = intent.getStringExtra("qapp_path")
         if (!extraPath.isNullOrBlank()) {
-            pendingQappPath = extraPath
-            return
+            resolvedPath = extraPath
+        } else if (intent.action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            val streamUri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            if (streamUri != null) {
+                resolvedPath = copyUriToInbox(streamUri, "shared")
+            }
+        } else {
+            val dataUri: Uri? = intent.data
+            if (dataUri != null) {
+                resolvedPath = copyUriToInbox(dataUri, "incoming")
+            }
         }
-        val dataUri: Uri? = intent.data
-        if (dataUri != null) {
-            pendingQappPath = copyUriToInbox(dataUri, "incoming")
+        if (!resolvedPath.isNullOrBlank()) {
+            if (notifyFlutter && methodChannel != null) {
+                methodChannel?.invokeMethod("onIncomingQapp", resolvedPath)
+            } else {
+                pendingQappPath = resolvedPath
+            }
         }
     }
 
@@ -83,8 +99,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
-            .setMethodCallHandler { call, result ->
+        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        methodChannel = ch
+        ch.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getLaunchQappPath" -> {
                         val path = pendingQappPath

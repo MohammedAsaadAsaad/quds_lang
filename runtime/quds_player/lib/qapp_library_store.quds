@@ -307,6 +307,52 @@ loadInstalledQapps() async -> Future<List<InstalledQappRecord>>:
           noop = 0
   return out
 
+class PendingQappInstall:
+  bytes: Uint8List required
+  info: QappInspectInfo required
+  compatibility: QudsCompatibilityReport required
+  iconPng: Uint8List? = null
+  alreadyInstalledVersion: String? = null
+
+  sizeLabel() -> String:
+    kb = bytes.length / 1024.0
+    if kb < 1024.0:
+      return "{kb.toStringAsFixed(1)} KB"
+    mb = kb / 1024.0
+    return "{mb.toStringAsFixed(2)} MB"
+
+_readRawQappBytes(rawInput: String) -> Uint8List:
+  trimmed = rawInput.trim()
+  if trimmed.startsWith("QAPP_B64:"):
+    b64 = trimmed.substring("QAPP_B64:".length).trim()
+    return base64Decode(b64)
+  f = File(trimmed)
+  if f.existsSync():
+    return f.readAsBytesSync()
+  throw Exception("الملف غير موجود أو صيغة QAPP_B64 غير صالحة: {trimmed}")
+
+inspectQappForInstall(rawInput: String) async -> Future<PendingQappInstall>:
+  raw = _readRawQappBytes(rawInput)
+  info = QappCodec.inspect(raw)
+  compat = QappCodec.checkCompatibility(info.manifest, hostRuntimeInfo(), hasSourceFallback: info.hasSourceFallback)
+  icon = QappCodec.extractIcon(raw)
+  var existingVer: String? = null
+  try:
+    dir = await _appsDirectory()
+    safeId = info.manifest.id.replaceAll(" ", "_").replaceAll("/", "_").replaceAll("\\", "_")
+    existingFile = File("{dir.path}/{safeId}.qapp")
+    if existingFile.existsSync():
+      oldInfo = QappCodec.inspect(existingFile.readAsBytesSync())
+      existingVer = oldInfo.manifest.version
+  catch e:
+    existingVer = null
+  return PendingQappInstall:
+    bytes: raw
+    info: info
+    compatibility: compat
+    iconPng: icon
+    alreadyInstalledVersion: existingVer
+
 installQappFromBytes(raw: Uint8List) async -> Future<InstalledQappRecord>:
   info = QappCodec.inspect(raw)
   compat = QappCodec.checkCompatibility(info.manifest, hostRuntimeInfo(), hasSourceFallback: info.hasSourceFallback)
@@ -325,15 +371,8 @@ installQappFromBytes(raw: Uint8List) async -> Future<InstalledQappRecord>:
     iconPng: icon
 
 installQappFromInput(rawInput: String) async -> Future<InstalledQappRecord>:
-  trimmed = rawInput.trim()
-  if trimmed.startsWith("QAPP_B64:"):
-    b64 = trimmed.substring("QAPP_B64:".length).trim()
-    bytes = base64Decode(b64)
-    return await installQappFromBytes(bytes)
-  f = File(trimmed)
-  if f.existsSync():
-    return await installQappFromBytes(f.readAsBytesSync())
-  throw Exception("الملف غير موجود أو صيغة QAPP_B64 غير صالحة: {trimmed}")
+  bytes = _readRawQappBytes(rawInput)
+  return await installQappFromBytes(bytes)
 
 removeInstalledQapp(rec: InstalledQappRecord) async -> Future<void>:
   f = File(rec.filePath)

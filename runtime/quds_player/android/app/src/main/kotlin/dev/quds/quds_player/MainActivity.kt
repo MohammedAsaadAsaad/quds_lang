@@ -59,15 +59,17 @@ class MainActivity : FlutterActivity() {
         var resolvedPath: String? = null
         val extraPath = intent.getStringExtra("qapp_path")
         if (!extraPath.isNullOrBlank()) {
-            resolvedPath = extraPath
+            resolvedPath = "SHORTCUT:$extraPath"
         } else if (intent.action == Intent.ACTION_SEND) {
             @Suppress("DEPRECATION")
             val streamUri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             if (streamUri != null) {
                 resolvedPath = copyUriToInbox(streamUri, "shared")
             }
         } else {
             val dataUri: Uri? = intent.data
+                ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             if (dataUri != null) {
                 resolvedPath = copyUriToInbox(dataUri, "incoming")
             }

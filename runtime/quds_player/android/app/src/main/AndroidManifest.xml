@@ -21,7 +21,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
 
-            <!-- 1. Open .qapp with explicit Quds MIME types -->
+            <!-- 1. Explicit Quds MIME types -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
@@ -32,32 +32,17 @@
                 <data android:mimeType="application/vnd.quds.app"/>
             </intent-filter>
 
-            <!-- 2. Open .qapp from Chrome Downloads / My Files / WhatsApp / Telegram (sent as application/octet-stream) -->
+            <!-- 2. Universal content:// & file:// viewer (matches Chrome Downloads, Samsung My Files, Google Files, Telegram & WhatsApp regardless of opaque URI or fallback MIME type) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="file"/>
                 <data android:scheme="content"/>
-                <data android:mimeType="application/octet-stream"/>
-            </intent-filter>
-
-            <!-- 3. Open .qapp by file extension (handles single & multi-dot paths with or without MIME type) -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="file"/>
-                <data android:scheme="content"/>
-                <data android:host="*"/>
                 <data android:mimeType="*/*"/>
-                <data android:pathPattern=".*\\.qapp"/>
-                <data android:pathPattern=".*\\..*\\.qapp"/>
-                <data android:pathPattern=".*\\..*\\..*\\.qapp"/>
-                <data android:pathPattern=".*\\..*\\..*\\..*\\.qapp"/>
             </intent-filter>
 
-            <!-- 4. Open .qapp when no MIME type is attached -->
+            <!-- 3. Direct .qapp file extension match when no MIME type is attached (single backslash in XML) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
@@ -65,18 +50,17 @@
                 <data android:scheme="file"/>
                 <data android:scheme="content"/>
                 <data android:host="*"/>
-                <data android:pathPattern=".*\\.qapp"/>
-                <data android:pathPattern=".*\\..*\\.qapp"/>
-                <data android:pathPattern=".*\\..*\\..*\\.qapp"/>
+                <data android:pathPattern=".*\.qapp"/>
+                <data android:pathPattern=".*\..*\.qapp"/>
+                <data android:pathPattern=".*\..*\..*\.qapp"/>
+                <data android:pathPattern=".*\..*\..*\..*\.qapp"/>
             </intent-filter>
 
-            <!-- 5. Share .qapp directly to Quds Player from any app -->
+            <!-- 4. Share .qapp directly to Quds Player from any Android app -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
                 <category android:name="android.intent.category.DEFAULT"/>
-                <data android:mimeType="application/octet-stream"/>
-                <data android:mimeType="application/x-quds-app"/>
-                <data android:mimeType="application/vnd.quds.app"/>
+                <data android:mimeType="*/*"/>
             </intent-filter>
         </activity>
         <meta-data

@@ -65,15 +65,19 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
         await _installAndOpenIncoming(raw)
     return null
 
-  _installAndOpenIncoming(path: String) async -> Future<void>:
-    try:
-      rec = await installQappFromInput(path)
-      await _reloadApps()
-      if mounted:
-        _launchQapp(rec)
-    catch e:
-      if mounted:
-        _showSnack(t("الملف المختار ليس حزمة .qapp صالحة: {e}", "Selected file is not a valid .qapp package: {e}"))
+  _installAndOpenIncoming(rawPath: String) async -> Future<void>:
+    trimmed = rawPath.trim()
+    if trimmed.startsWith("SHORTCUT:"):
+      scPath = trimmed.substring(9).trim()
+      try:
+        rec = await loadQappRecordFromPath(scPath)
+        if mounted:
+          _launchQapp(rec)
+      catch e:
+        if mounted:
+          _showSnack(t("تعذّر فتح الاختصار: {e}", "Failed to open shortcut: {e}"))
+      return
+    await _reviewAndInstallInput(trimmed, true)
 
   _reloadApps() async -> Future<void>:
     loaded = await loadInstalledQapps()
@@ -91,14 +95,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     pickedPath = await pickQappFileNative()
     if pickedPath == null or pickedPath.trim().isEmpty:
       return
-    try:
-      rec = await installQappFromInput(pickedPath)
-      await _reloadApps()
-      if mounted:
-        _showSnack(t("تم تثبيت «{rec.info.manifest.displayName(isArabic: true)}» بأيقونته ومجلد عمله بنجاح", "Installed \"{rec.info.manifest.name}\" with icon & isolated workDir"))
-    catch e:
-      if mounted:
-        _showSnack(t("تعذّر تثبيت الملف: {e}", "Install failed: {e}"))
+    await _reviewAndInstallInput(pickedPath, false)
 
   _openPasteImportDialog() -> void:
     ctrl = TextEditingController()
@@ -106,7 +103,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       raw = ctrl.text.trim()
       Navigator.of(context).pop()
       if raw.isNotEmpty:
-        _installFromRawInput(raw)
+        _reviewAndInstallInput(raw, false)
     dlgBuilder = (ctx: BuildContext) -> :
       return AlertDialog:
         backgroundColor: Color(0xFF101722)
@@ -115,9 +112,10 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
           mainAxisSize: MainAxisSize.min
           crossAxisAlignment: CrossAxisAlignment.start
           children:
-            Text(t("الصق حزمة QAPP_B64 المنسوخة من Quds IDE:", "Paste a QAPP_B64 bundle copied from Quds IDE:"), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5))
+            Text(t("الصق حزمة QAPP_B64 المنسوخة من Quds IDE لمعاينتها قبل التثبيت:", "Paste a QAPP_B64 bundle from Quds IDE to inspect before installing:"), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5))
             SizedBox(height: 10.0)
             TextField:
+              key: Key("player_import_field")
               controller: ctrl
               maxLines: 3
               style: TextStyle(color: Color(0xFFE2E8F0), fontSize: 12.0, fontFamily: "JetBrainsMono")
@@ -131,18 +129,146 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
           FilledButton:
             key: Key("player_import_confirm")
             onPressed: onConfirm
-            child: Text(t("تثبيت", "Install"))
+            child: Text(t("معاينة الحزمة", "Inspect Package"))
     showDialog<void>(context: context, builder: dlgBuilder)
 
-  _installFromRawInput(raw: String) async -> Future<void>:
+  _reviewAndInstallInput(rawInput: String, autoLaunch: bool) async -> Future<void>:
     try:
-      rec = await installQappFromInput(raw)
-      await _reloadApps()
-      if mounted:
-        _showSnack(t("تم تثبيت «{rec.info.manifest.displayName(isArabic: true)}» بنجاح", "Installed \"{rec.info.manifest.name}\""))
+      pending = await inspectQappForInstall(rawInput)
+      if not mounted:
+        return
+      _showPreInstallReviewDialog(pending, autoLaunch)
     catch e:
       if mounted:
-        _showSnack("{e}")
+        _showSnack(t("الملف المختار ليس حزمة .qapp صالحة: {e}", "Selected file is not a valid .qapp package: {e}"))
+
+  _commitPendingInstall(pending: PendingQappInstall, autoLaunch: bool) async -> Future<void>:
+    try:
+      rec = await installQappFromBytes(pending.bytes)
+      await _reloadApps()
+      if not mounted:
+        return
+      _showSnack(t("تم تثبيت «{rec.info.manifest.displayName(isArabic: true)}» بأيقونته ومجلد عمله بنجاح", "Installed \"{rec.info.manifest.name}\" with icon & isolated workDir"))
+      if autoLaunch and rec.compatibility.compatible:
+        _launchQapp(rec)
+    catch e:
+      if mounted:
+        _showSnack(t("تعذّر تثبيت الحزمة: {e}", "Install failed: {e}"))
+
+  _reviewDetailRow(lbl: String, val: String, valColor: Color) -> Widget:
+    return Padding:
+      padding: EdgeInsets.only(bottom: 6.0)
+      child: Row:
+        crossAxisAlignment: CrossAxisAlignment.start
+        children:
+          Text("{lbl}: ", style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.0, fontWeight: FontWeight.w700))
+          Expanded:
+            child: Text(val, style: TextStyle(color: valColor, fontSize: 12.0, fontWeight: FontWeight.w600))
+
+  _buildPendingIcon(pending: PendingQappInstall, accent: Color) -> Widget:
+    iconBytes = pending.iconPng
+    if iconBytes != null and iconBytes.isNotEmpty:
+      return Container:
+        decoration: BoxDecoration:
+          borderRadius: BorderRadius.circular(14.0)
+          border: Border.all(color: accent.withValues(alpha: 0.4))
+        child: ClipRRect:
+          borderRadius: BorderRadius.circular(13.0)
+          child: Image.memory(iconBytes, width: 54.0, height: 54.0, fit: BoxFit.cover)
+    return Container:
+      width: 54.0
+      height: 54.0
+      decoration: BoxDecoration:
+        color: accent.withValues(alpha: 0.16)
+        borderRadius: BorderRadius.circular(14.0)
+        border: Border.all(color: accent.withValues(alpha: 0.45))
+      child: Icon(Icons.extension_rounded, color: accent, size: 28.0)
+
+  _showPreInstallReviewDialog(pending: PendingQappInstall, autoLaunch: bool) -> void:
+    m = pending.info.manifest
+    c = m.compatibility
+    accent = _parseAccent(m.accentColor)
+    compatOk = pending.compatibility.compatible
+    authorText = if m.author.trim().isNotEmpty: m.author.trim() else: t("ناشر غير محدّد", "Unknown Publisher")
+    sigOk = pending.info.isSigned and pending.info.signatureVerified
+    signerKey = pending.info.signerPublicKeyHex
+    signerShort = if signerKey != null and signerKey.length >= 16: signerKey.substring(0, 16) else: ""
+    sigLabel = if sigOk: t("موقّعة Ed25519 وموثّقة ({signerShort}...)", "Ed25519 Verified ({signerShort}...)") else: t("تحذير: حزمة غير موقّعة رقمياً", "Warning: Unsigned Package")
+    sigColor = if sigOk: Color(0xFF34D399) else: Color(0xFFFBBF24)
+    platList = m.supportedPlatforms.join(", ")
+    capsText = if m.requiredCapabilities.isNotEmpty: m.requiredCapabilities.join(" · ") else: t("لا توجد صلاحيات إضافية", "No extra capabilities")
+    oldVer = pending.alreadyInstalledVersion
+    updateNotice = if oldVer != null: t("تحديث لإصدار مثبّت مسبقاً: v{oldVer} → v{m.version}", "Update over installed v{oldVer} → v{m.version}") else: ""
+    shaShort = if pending.info.payloadSha256Hex.length >= 20: pending.info.payloadSha256Hex.substring(0, 20) else: pending.info.payloadSha256Hex
+    confirmLabel = if autoLaunch and compatOk: t("تثبيت وتشغيل", "Install & Run") else if oldVer != null: t("تحديث الحزمة", "Update Package") else: t("تثبيت الحزمة", "Install Package")
+
+    dlgBuilder = (ctx: BuildContext) -> :
+      onConfirm = () -> :
+        Navigator.of(ctx).pop()
+        _commitPendingInstall(pending, autoLaunch)
+      return AlertDialog:
+        key: Key("qapp_preinstall_dialog")
+        backgroundColor: Color(0xFF101722)
+        title: Text(t("مراجعة الحزمة قبل التثبيت", "Review Package Before Install"), style: TextStyle(color: Color(0xFFF8FAFC), fontWeight: FontWeight.w800, fontSize: 16.5))
+        content: SingleChildScrollView:
+          child: Column:
+            mainAxisSize: MainAxisSize.min
+            crossAxisAlignment: CrossAxisAlignment.start
+            children:
+              Row:
+                crossAxisAlignment: CrossAxisAlignment.start
+                children:
+                  _buildPendingIcon(pending, accent)
+                  SizedBox(width: 12.0)
+                  Expanded:
+                    child: Column:
+                      crossAxisAlignment: CrossAxisAlignment.start
+                      children:
+                        Text(m.displayName(isArabic: widget.isArabic), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.5, fontWeight: FontWeight.w800))
+                        SizedBox(height: 3.0)
+                        Text("v{m.version} · {pending.sizeLabel()} · {m.id}", style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11.5, fontWeight: FontWeight.w700))
+              SizedBox(height: 10.0)
+              Text(m.displayDescription(isArabic: widget.isArabic), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.5, height: 1.4))
+              if updateNotice.isNotEmpty:
+                Container:
+                  width: double.infinity
+                  margin: EdgeInsets.only(top: 8.0)
+                  padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)
+                  decoration: BoxDecoration:
+                    color: Color(0xFF1E3A5F)
+                    borderRadius: BorderRadius.circular(9.0)
+                  child: Text(updateNotice, style: TextStyle(color: Color(0xFF7DD3FC), fontSize: 11.5, fontWeight: FontWeight.w700))
+              SizedBox(height: 12.0)
+              Container:
+                width: double.infinity
+                padding: EdgeInsets.all(11.0)
+                decoration: BoxDecoration:
+                  color: Color(0xFF0A101A)
+                  borderRadius: BorderRadius.circular(12.0)
+                  border: Border.all(color: Color(0xFF1E293B))
+                child: Column:
+                  crossAxisAlignment: CrossAxisAlignment.start
+                  children:
+                    _reviewDetailRow(t("الناشر", "Publisher"), authorText, Color(0xFFF8FAFC))
+                    _reviewDetailRow(t("التوقيع والأمان", "Signature"), sigLabel, sigColor)
+                    _reviewDetailRow(t("البيئات المدعومة", "Platforms"), platList, Color(0xFFA78BFA))
+                    _reviewDetailRow(t("الصلاحيات والوحدات", "Capabilities"), capsText, Color(0xFF38BDF8))
+                    _reviewDetailRow(t("متطلبات المشغّل", "Runtime"), "minRuntime >= {c.minRuntime} · ABI v{c.bytecodeAbi}", if compatOk: Color(0xFF34D399) else: Color(0xFFFB7185))
+                    _reviewDetailRow(t("المحتوى", "Contents"), t("{pending.info.sourceFileCount} ملفات برمجية · {pending.info.assetPaths.length} موارد", "{pending.info.sourceFileCount} source(s) · {pending.info.assetPaths.length} asset(s)"), Color(0xFFCBD5E1))
+                    _reviewDetailRow("SHA-256", "{shaShort}...", Color(0xFF64748B))
+              SizedBox(height: 8.0)
+              Text(pending.compatibility.userMessage(isArabic: widget.isArabic), style: TextStyle(color: if compatOk: Color(0xFF34D399) else: Color(0xFFFB7185), fontSize: 11.5, fontWeight: FontWeight.w700))
+        actions:
+          TextButton:
+            key: Key("qapp_preinstall_cancel")
+            onPressed: () -> Navigator.of(ctx).pop()
+            child: Text(t("إلغاء", "Cancel"))
+          FilledButton:
+            key: Key("qapp_preinstall_confirm")
+            style: FilledButton.styleFrom(backgroundColor: if compatOk: accent else: Color(0xFF475569), foregroundColor: if compatOk: Color(0xFF061018) else: Color(0xFFF8FAFC))
+            onPressed: onConfirm
+            child: Text(confirmLabel, style: TextStyle(fontWeight: FontWeight.w800))
+    showDialog<void>(context: context, builder: dlgBuilder)
 
   _launchQapp(rec: InstalledQappRecord) async -> Future<void>:
     if not rec.compatibility.compatible:

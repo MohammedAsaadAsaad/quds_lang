@@ -384,4 +384,87 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
   });
+
+  testWidgets('Installing a .qapp shows Pre-Install Review Dialog with publisher & details before committing install',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 1920);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final kp = generateEd25519KeyPair();
+    final pkg = QappPackage.build(
+      manifest: const QudsAppManifest(
+        id: 'review_gate_demo',
+        name: 'Review Gate App',
+        nameAr: 'تطبيق اختبار المعاينة',
+        version: '2.4.0',
+        author: 'Al-Quds Verified Publisher',
+        description: 'Sample package verifying pre-install review screen',
+        descriptionAr: 'حزمة اختبار للتحقق من شاشة المعاينة قبل التثبيت',
+        requiredCapabilities: ['quds:math@1', 'quds:storage@1'],
+      ),
+      files: const {'main.quds': 'x = 42\n'},
+    );
+    final b64 = 'QAPP_B64:${base64Encode(QappCodec.encode(pkg, signingSeed: kp.seed))}';
+
+    await tester.pumpWidget(QudsPlayerApp());
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      if (find.byKey(const Key('qapp_card_quds_mini_flight')).evaluate().isNotEmpty) break;
+    }
+    await tester.pump();
+
+    // 1. Open Paste dialog, enter QAPP_B64, and tap Inspect Package -> MUST open Review Dialog, NOT install yet!
+    await tester.tap(find.byKey(const Key('player_paste_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(find.byKey(const Key('player_import_field')), b64);
+    await tester.tap(find.byKey(const Key('player_import_confirm')));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+      if (find.byKey(const Key('qapp_preinstall_dialog')).evaluate().isNotEmpty) break;
+    }
+
+    expect(find.byKey(const Key('qapp_preinstall_dialog')), findsOneWidget);
+    expect(find.textContaining('تطبيق اختبار المعاينة'), findsWidgets);
+    expect(find.textContaining('Al-Quds Verified Publisher'), findsOneWidget);
+    expect(find.textContaining('quds:storage@1'), findsOneWidget);
+    expect(find.textContaining('Ed25519'), findsWidgets);
+
+    // 2. Cancel MUST leave the app uninstalled!
+    await tester.tap(find.byKey(const Key('qapp_preinstall_cancel')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('qapp_card_review_gate_demo')), findsNothing);
+
+    // 3. Re-open Review Dialog and tap Confirm Install -> installs cleanly!
+    await tester.tap(find.byKey(const Key('player_paste_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(find.byKey(const Key('player_import_field')), b64);
+    await tester.tap(find.byKey(const Key('player_import_confirm')));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+      if (find.byKey(const Key('qapp_preinstall_confirm')).evaluate().isNotEmpty) break;
+    }
+    await tester.tap(find.byKey(const Key('qapp_preinstall_confirm')));
+    for (var i = 0; i < 25; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+      if (find.byKey(const Key('qapp_card_review_gate_demo')).evaluate().isNotEmpty) break;
+    }
+    expect(find.byKey(const Key('qapp_card_review_gate_demo')), findsOneWidget);
+
+    // Clean up test package
+    final list = await tester.runAsync(loadInstalledQapps);
+    for (final a in list!) {
+      if (a.info.manifest.id == 'review_gate_demo') {
+        await tester.runAsync(() => removeInstalledQapp(a));
+      }
+    }
+  });
 }

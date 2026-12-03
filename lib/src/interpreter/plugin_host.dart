@@ -12,6 +12,7 @@ import 'dart:typed_data';
 import 'host_bridge.dart';
 import 'module_loader.dart';
 import 'policy.dart';
+import 'qapp_format.dart';
 import 'qpkg_format.dart';
 import 'session.dart';
 import 'workspace.dart';
@@ -29,7 +30,7 @@ enum QudsPluginHookMode {
 }
 
 /// Declarative plugin manifest describing hooks, priority, resource limits,
-/// and requested host capabilities.
+/// runtime compatibility, and requested host capabilities.
 class QudsPluginManifest {
   const QudsPluginManifest({
     required this.id,
@@ -43,6 +44,8 @@ class QudsPluginManifest {
     this.priority = 0,
     this.maxSteps = 100000,
     this.timeoutMs = 1500,
+    this.compatibility = const QudsRuntimeCompatibility(minRuntime: '1.0.0'),
+    this.iconPath,
   });
 
   final String id;
@@ -63,6 +66,12 @@ class QudsPluginManifest {
   final int maxSteps;
   final int timeoutMs;
 
+  /// Runtime SemVer & bytecode ABI compatibility constraints.
+  final QudsRuntimeCompatibility compatibility;
+
+  /// Optional relative icon path inside assets (e.g. `'assets/icon.png'`).
+  final String? iconPath;
+
   Map<String, Object?> toJson() => {
         'id': id,
         'name': name,
@@ -75,6 +84,8 @@ class QudsPluginManifest {
         'priority': priority,
         'maxSteps': maxSteps,
         'timeoutMs': timeoutMs,
+        'compatibility': compatibility.toJson(),
+        if (iconPath != null) 'iconPath': iconPath,
       };
 
   static QudsPluginManifest fromJson(Map<String, Object?> json) =>
@@ -95,6 +106,12 @@ class QudsPluginManifest {
         priority: (json['priority'] as num?)?.toInt() ?? 0,
         maxSteps: (json['maxSteps'] as num?)?.toInt() ?? 100000,
         timeoutMs: (json['timeoutMs'] as num?)?.toInt() ?? 1500,
+        compatibility: json['compatibility'] is Map
+            ? QudsRuntimeCompatibility.fromJson(
+                Map<String, Object?>.from(json['compatibility'] as Map),
+              )
+            : const QudsRuntimeCompatibility(minRuntime: '1.0.0'),
+        iconPath: json['iconPath'] as String?,
       );
 }
 
@@ -283,6 +300,7 @@ class QudsPluginHost {
     Set<String>? grantedCapabilities,
     bool strictCapabilities = false,
     bool allowHotSwap = true,
+    QudsRuntimeInfo? enforceRuntime,
   }) async {
     final decoded = QpkgCodec.decode(
       qpkgBytes,
@@ -293,6 +311,28 @@ class QudsPluginHost {
 
     final pkg = decoded.package;
     final manifest = pkg.manifest;
+
+    if (enforceRuntime != null) {
+      final compat = manifest.compatibility;
+      if (QappCodec.compareSemVer(
+            enforceRuntime.runtimeVersion,
+            compat.minRuntime,
+          ) <
+          0) {
+        throw QpkgException(
+          'QPKG07',
+          'Plugin `${manifest.id}` requires Quds Runtime >= ${compat.minRuntime} '
+              '(installed: ${enforceRuntime.runtimeVersion}).',
+        );
+      }
+      if (compat.bytecodeAbi > enforceRuntime.bytecodeAbi) {
+        throw QpkgException(
+          'QPKG07',
+          'Plugin `${manifest.id}` bytecode ABI v${compat.bytecodeAbi} is newer than '
+              'installed runtime ABI v${enforceRuntime.bytecodeAbi}.',
+        );
+      }
+    }
 
     if (strictCapabilities) {
       final allowed = grantedCapabilities ?? const <String>{};

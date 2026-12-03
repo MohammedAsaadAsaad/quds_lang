@@ -81,7 +81,12 @@ Future<void> main(List<String> rawArguments) async {
     case 'compile':
       await _compile(arguments);
     case 'run':
-      await _run(arguments);
+      if (arguments.length >= 2 &&
+          arguments[1].toLowerCase().endsWith('.qapp')) {
+        await _appCommand(['run', ...arguments.skip(1)]);
+      } else {
+        await _run(arguments);
+      }
       await _maybeNotifyCachedUpdate();
     case 'analyze':
       await _analyze(arguments);
@@ -165,6 +170,8 @@ Future<void> main(List<String> rawArguments) async {
       await _workerCommand(arguments.skip(1).toList());
     case 'plugin':
       await _pluginCommand(arguments.skip(1).toList());
+    case 'app':
+      await _appCommand(arguments.skip(1).toList());
     default:
       _usage();
   }
@@ -7417,6 +7424,479 @@ onTransform(payload: Map) -> Map:
 
     default:
       stderr.writeln('Unknown `quds plugin` subcommand: $sub');
+      exitCode = 64;
+  }
+}
+
+Future<void> _appCommand(List<String> args) async {
+  if (args.isEmpty || _hasHelpFlag(args)) {
+    stdout.writeln('''
+Quds Executable App Packages (.qapp — QAPP1 with Embedded OS Icons & Runtime Checks)
+
+Usage:
+  quds app pack <dir> [-o out.qapp] [--icon path.png] [--min-runtime 1.2.0]
+                      [--profile ui|arcade|core] [--runtime-type ui|core]
+                      [--bytecode-only] [--sign keyfile]
+  quds app inspect <file.qapp> [--extract-icon out.png] [--pubkey pubfile] [--json]
+  quds app run <file.qapp> [--pubkey pubfile] [--require-signature]
+  quds app install <file.qapp> [--dir ~/.quds/apps] [--player-cmd "quds app run"]
+  quds app register-os [--quds-bin quds]
+''');
+    return;
+  }
+
+  final sub = args.first;
+  final rest = args.skip(1).toList();
+
+  String? opt(String flag, [String? short]) {
+    for (var i = 0; i < rest.length - 1; i++) {
+      if (rest[i] == flag || (short != null && rest[i] == short)) {
+        return rest[i + 1];
+      }
+    }
+    return null;
+  }
+
+  bool hasFlag(String flag) => rest.contains(flag);
+
+  final positional = <String>[];
+  for (var i = 0; i < rest.length; i++) {
+    final a = rest[i];
+    if (const {
+      '-o',
+      '--out',
+      '--icon',
+      '--min-runtime',
+      '--max-runtime',
+      '--profile',
+      '--runtime-type',
+      '--sign',
+      '-s',
+      '--pubkey',
+      '-p',
+      '--extract-icon',
+      '--dir',
+      '--player-cmd',
+      '--quds-bin',
+      '--name',
+      '--id',
+      '--version',
+    }.contains(a)) {
+      i++;
+      continue;
+    }
+    if (a.startsWith('-')) continue;
+    positional.add(a);
+  }
+
+  switch (sub) {
+    case 'pack':
+      if (positional.isEmpty) {
+        stderr.writeln(
+          'Usage: quds app pack <dir> [-o <out.qapp>] [--icon <icon.png>] [--min-runtime 1.2.0]',
+        );
+        exitCode = 64;
+        return;
+      }
+      final dir = Directory(positional.first);
+      if (!dir.existsSync()) {
+        stderr.writeln('App directory not found: ${dir.path}');
+        exitCode = 1;
+        return;
+      }
+
+      Map<String, Object?> manifestJson = <String, Object?>{};
+      for (final candidate in const ['quds_app.json', 'quds_game.json']) {
+        final f = File('${dir.path}/$candidate');
+        if (f.existsSync()) {
+          final parsed = jsonDecode(f.readAsStringSync());
+          if (parsed is Map) {
+            manifestJson = Map<String, Object?>.from(parsed);
+          }
+          break;
+        }
+      }
+
+      final baseName =
+          dir.uri.pathSegments.where((s) => s.isNotEmpty).lastOrNull ??
+              'quds_app';
+      final files = <String, String>{};
+      final assets = <String, Uint8List>{};
+      final dirPrefix =
+          dir.path.replaceAll('\\', '/').replaceFirst(RegExp(r'/$'), '');
+      for (final entity in dir.listSync(recursive: true)) {
+        if (entity is! File) continue;
+        final full = entity.path.replaceAll('\\', '/');
+        final rel = full.startsWith('$dirPrefix/')
+            ? full.substring(dirPrefix.length + 1)
+            : full;
+        if (rel.startsWith('.dart_tool/') ||
+            rel.startsWith('build/') ||
+            rel.endsWith('.qapp') ||
+            rel.endsWith('.qpkg')) {
+          continue;
+        }
+        if (rel.endsWith('.quds')) {
+          files[rel] = entity.readAsStringSync();
+        } else {
+          assets[rel] = entity.readAsBytesSync();
+        }
+      }
+
+      final entryPoint = '${manifestJson['entryPoint'] ?? 'main.quds'}';
+      if (!files.containsKey(entryPoint)) {
+        stderr
+            .writeln('Entry point `$entryPoint` not found inside ${dir.path}');
+        exitCode = 1;
+        return;
+      }
+
+      Uint8List? iconPng;
+      final iconOpt = opt('--icon');
+      if (iconOpt != null) {
+        final iconFile = File(iconOpt);
+        if (!iconFile.existsSync()) {
+          stderr.writeln('Icon file not found: $iconOpt');
+          exitCode = 1;
+          return;
+        }
+        iconPng = iconFile.readAsBytesSync();
+      } else {
+        for (final guess in const [
+          'assets/icon.png',
+          'icon.png',
+          'assets/app_icon.png',
+        ]) {
+          if (assets.containsKey(guess)) {
+            iconPng = assets[guess];
+            break;
+          }
+        }
+      }
+
+      final compat = QudsRuntimeCompatibility(
+        minRuntime: opt('--min-runtime') ??
+            ((manifestJson['compatibility'] is Map
+                        ? (manifestJson['compatibility'] as Map)['minRuntime']
+                        : null)
+                    ?.toString() ??
+                QudsRuntimeInfo.currentPlayer.runtimeVersion),
+        maxRuntime: opt('--max-runtime') ??
+            (manifestJson['compatibility'] is Map
+                ? (manifestJson['compatibility'] as Map)['maxRuntime']
+                    ?.toString()
+                : null),
+        languageSpec: QudsRuntimeInfo.currentPlayer.languageSpec,
+        bytecodeAbi: QudsRuntimeInfo.currentPlayer.bytecodeAbi,
+      );
+
+      final manifest = QudsAppManifest(
+        id: opt('--id') ?? '${manifestJson['id'] ?? baseName}',
+        name: opt('--name') ?? '${manifestJson['name'] ?? baseName}',
+        nameAr: '${manifestJson['nameAr'] ?? ''}',
+        version: opt('--version') ?? '${manifestJson['version'] ?? '1.0.0'}',
+        author: '${manifestJson['author'] ?? ''}',
+        description: '${manifestJson['description'] ?? ''}',
+        descriptionAr: '${manifestJson['descriptionAr'] ?? ''}',
+        category: '${manifestJson['category'] ?? 'app'}',
+        accentColor: '${manifestJson['accentColor'] ?? '#2DD4BF'}',
+        entryPoint: entryPoint,
+        hostType: QudsRuntimeType.fromId(
+          opt('--runtime-type') ?? manifestJson['runtimeType'] as String?,
+        ),
+        profile: opt('--profile') ?? '${manifestJson['profile'] ?? 'ui'}',
+        compatibility: compat,
+        requiredCapabilities: [
+          for (final c
+              in (manifestJson['requiredCapabilities'] as List? ?? const []))
+            '$c',
+        ],
+        optionalCapabilities: [
+          for (final c
+              in (manifestJson['optionalCapabilities'] as List? ?? const []))
+            '$c',
+        ],
+        compactControls: manifestJson['compactControls'] == true,
+        iconPath: iconPng != null ? 'assets/icon.png' : null,
+      );
+
+      Uint8List? signingSeed;
+      final signPath = opt('--sign', '-s');
+      if (signPath != null) {
+        signingSeed = _loadKeyFileOrBase64(signPath, 32);
+      }
+
+      final pkg = QappPackage.build(
+        manifest: manifest,
+        files: files,
+        iconPng: iconPng,
+        assets: assets,
+        includeBytecode: !hasFlag('--no-bytecode'),
+        includeSourceFallback: !hasFlag('--bytecode-only'),
+      );
+      final encoded = QappCodec.encode(pkg, signingSeed: signingSeed);
+      final outPath =
+          opt('--out', '-o') ?? '${manifest.id}-${manifest.version}.qapp';
+      File(outPath)
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync(encoded);
+      final info = QappCodec.inspect(encoded);
+      stdout.writeln('Packed .qapp -> $outPath (${encoded.length} bytes)');
+      stdout.writeln(
+          '  App:          ${manifest.id} (${manifest.name}) v${manifest.version}');
+      stdout.writeln(
+          '  Runtime:      ${manifest.hostType.id} / ${manifest.profile} (minRuntime >= ${compat.minRuntime}, ABI v${compat.bytecodeAbi})');
+      stdout.writeln(
+          '  Embedded Icon: ${info.hasEmbeddedIcon ? '${info.iconBytesLength} bytes (PNG)' : 'none'}');
+      stdout.writeln(
+          '  Files/Assets: ${info.sourceFileCount} source(s), ${info.assetCount} asset(s)');
+      stdout.writeln(
+          '  Signed:       ${info.isSigned ? 'Ed25519 verified' : 'unsigned'}');
+      stdout.writeln('  SHA-256:      ${info.payloadSha256Hex}');
+
+    case 'inspect':
+      if (positional.isEmpty) {
+        stderr.writeln(
+          'Usage: quds app inspect <file.qapp> [--extract-icon <out.png>] [--pubkey <pubfile>] [--json]',
+        );
+        exitCode = 64;
+        return;
+      }
+      final file = File(positional.first);
+      if (!file.existsSync()) {
+        stderr.writeln('File not found: ${file.path}');
+        exitCode = 1;
+        return;
+      }
+      final rawBytes = file.readAsBytesSync();
+      final extractIconPath = opt('--extract-icon');
+      if (extractIconPath != null) {
+        final iconBytes = QappCodec.extractIcon(rawBytes);
+        if (iconBytes == null || iconBytes.isEmpty) {
+          stderr.writeln('No embedded PNG icon found inside ${file.path}');
+          exitCode = 1;
+          return;
+        }
+        File(extractIconPath)
+          ..parent.createSync(recursive: true)
+          ..writeAsBytesSync(iconBytes);
+        stdout.writeln(
+          'Extracted embedded PNG icon (${iconBytes.length} bytes) -> $extractIconPath',
+        );
+        return;
+      }
+      final pubPath = opt('--pubkey', '-p');
+      final trusted = pubPath != null
+          ? <Uint8List>[_loadKeyFileOrBase64(pubPath, 32)]
+          : null;
+      try {
+        final info = QappCodec.inspect(rawBytes, trustedPublicKeys: trusted);
+        final report = QappCodec.checkCompatibility(
+          info.manifest,
+          QudsRuntimeInfo.currentPlayer,
+          hasSourceFallback: info.hasSourceFallback,
+        );
+        if (hasFlag('--json')) {
+          stdout.writeln(
+            const JsonEncoder.withIndent('  ').convert({
+              ...info.toJson(),
+              'compatibilityCheck': {
+                'compatible': report.compatible,
+                'needsRuntimeUpgrade': report.needsRuntimeUpgrade,
+                'needsSourceRecompile': report.needsSourceRecompile,
+                'message': report.userMessage(),
+              },
+            }),
+          );
+        } else {
+          stdout.writeln(
+              'Quds .qapp Application: ${file.path} (${info.totalBytes} bytes)');
+          stdout.writeln(
+              '  ID / Name:     ${info.manifest.id} (${info.manifest.name}) v${info.manifest.version}');
+          stdout.writeln(
+              '  Runtime:       ${info.manifest.hostType.id} / ${info.manifest.profile}');
+          stdout.writeln(
+              '  Compatibility: minRuntime >= ${info.manifest.compatibility.minRuntime}, ABI v${info.manifest.compatibility.bytecodeAbi} -> ${report.userMessage()}');
+          stdout.writeln(
+              '  Embedded Icon: ${info.hasEmbeddedIcon ? '${info.iconBytesLength} bytes (PNG)' : 'none'}');
+          stdout.writeln(
+              '  Tier-1 QBC:    ${info.hasTier1Bytecode} (${info.bytecodeFunctionCount} functions)');
+          stdout.writeln('  SHA-256:       ${info.payloadSha256Hex}');
+          stdout.writeln(
+              '  Signed:        ${info.isSigned} (verified=${info.signatureVerified}, trusted=${info.trustedSigner})');
+        }
+      } on QappException catch (e) {
+        stderr.writeln('INVALID .qapp: $e');
+        exitCode = 1;
+      }
+
+    case 'run':
+      if (positional.isEmpty) {
+        stderr.writeln(
+          'Usage: quds app run <file.qapp> [--pubkey <pubfile>] [--require-signature]',
+        );
+        exitCode = 64;
+        return;
+      }
+      final file = File(positional.first);
+      if (!file.existsSync()) {
+        stderr.writeln('File not found: ${file.path}');
+        exitCode = 1;
+        return;
+      }
+      final pubPath = opt('--pubkey', '-p');
+      final trusted = pubPath != null
+          ? <Uint8List>[_loadKeyFileOrBase64(pubPath, 32)]
+          : null;
+      try {
+        final decoded = QappCodec.decode(
+          file.readAsBytesSync(),
+          trustedPublicKeys: trusted,
+          requireSignature: hasFlag('--require-signature'),
+          enforceRuntime: QudsRuntimeInfo.currentPlayer,
+        );
+        final ws = decoded.package.toWorkspace();
+        final session = QudsSession(
+          policy: QudsExecutionPolicy.standard(
+            maxSteps: 1000000,
+            maxCallDepth: 128,
+            maxCollectionLength: 100000,
+          ),
+        );
+        session.attachWorkspace(ws);
+        final entrySrc = ws.readFile(ws.entryPoint)!;
+        final res = await session.run(entrySrc, file: ws.entryPoint);
+        for (final line in res.printedLines) {
+          stdout.writeln(line);
+        }
+        if (!res.succeeded) {
+          stderr.writeln('Runtime error: ${res.error}');
+          exitCode = 1;
+        }
+        await session.dispose();
+      } on QappException catch (e) {
+        stderr.writeln('Cannot launch .qapp: $e');
+        exitCode = 1;
+      }
+
+    case 'install':
+      if (positional.isEmpty) {
+        stderr.writeln(
+          'Usage: quds app install <file.qapp> [--dir <apps_root>] [--player-cmd "quds app run"]',
+        );
+        exitCode = 64;
+        return;
+      }
+      final file = File(positional.first);
+      if (!file.existsSync()) {
+        stderr.writeln('File not found: ${file.path}');
+        exitCode = 1;
+        return;
+      }
+      final rawBytes = file.readAsBytesSync();
+      final decoded = QappCodec.decode(
+        rawBytes,
+        enforceRuntime: QudsRuntimeInfo.currentPlayer,
+      );
+      final manifest = decoded.package.manifest;
+      final home = Platform.environment['HOME'] ??
+          Platform.environment['USERPROFILE'] ??
+          '.';
+      final appsRoot = opt('--dir') ?? '$home/.quds/apps';
+      final appDir = Directory('$appsRoot/${manifest.id}')
+        ..createSync(recursive: true);
+      final installedQapp = File('${appDir.path}/${manifest.id}.qapp')
+        ..writeAsBytesSync(rawBytes);
+
+      final iconPng = decoded.package.iconPng;
+      final iconPngPath = '${appDir.path}/icon.png';
+      if (iconPng != null && iconPng.isNotEmpty) {
+        File(iconPngPath).writeAsBytesSync(iconPng);
+        File('${appDir.path}/icon.ico')
+            .writeAsBytesSync(encodePngAsWindowsIco(iconPng));
+        File('${appDir.path}/icon.icns')
+            .writeAsBytesSync(encodePngAsMacIcns(iconPng));
+      }
+
+      final playerCmd = opt('--player-cmd') ?? 'quds app run';
+      if (Platform.isLinux) {
+        final desktopContent = QappOsIntegration.buildLinuxDesktopEntry(
+          manifest: manifest,
+          qappPath: installedQapp.path,
+          iconPngPath: iconPng != null ? iconPngPath : 'applications-games',
+          playerCommand: playerCmd,
+        );
+        final appsDesktopDir = Directory('$home/.local/share/applications')
+          ..createSync(recursive: true);
+        final desktopFile =
+            File('${appsDesktopDir.path}/quds-${manifest.id}.desktop')
+              ..writeAsStringSync(desktopContent);
+        stdout.writeln(
+          'Installed ${manifest.name} (${manifest.id}) -> ${installedQapp.path}',
+        );
+        stdout.writeln('  Linux launcher: ${desktopFile.path}');
+      } else if (Platform.isMacOS) {
+        final bundleDir = Directory('${appDir.path}/${manifest.name}.app');
+        Directory('${bundleDir.path}/Contents/MacOS')
+            .createSync(recursive: true);
+        Directory('${bundleDir.path}/Contents/Resources')
+            .createSync(recursive: true);
+        File('${bundleDir.path}/Contents/Info.plist').writeAsStringSync(
+          QappOsIntegration.buildMacInfoPlist(manifest: manifest),
+        );
+        final launchFile = File('${bundleDir.path}/Contents/MacOS/launch')
+          ..writeAsStringSync(
+            QappOsIntegration.buildMacLaunchScript(
+              qappPath: installedQapp.path,
+              playerCommand: playerCmd,
+            ),
+          );
+        await Process.run('chmod', ['+x', launchFile.path]);
+        if (iconPng != null && iconPng.isNotEmpty) {
+          File('${bundleDir.path}/Contents/Resources/AppIcon.icns')
+              .writeAsBytesSync(encodePngAsMacIcns(iconPng));
+        }
+        stdout.writeln('Installed macOS launcher -> ${bundleDir.path}');
+      } else if (Platform.isWindows) {
+        final psPath = '${appDir.path}/create_shortcut.ps1';
+        File(psPath).writeAsStringSync(
+          QappOsIntegration.buildWindowsShortcutPowerShell(
+            manifest: manifest,
+            qappPath: installedQapp.path,
+            icoPath: '${appDir.path}\\icon.ico',
+          ),
+        );
+        stdout.writeln('Installed ${manifest.name} -> ${installedQapp.path}');
+        stdout.writeln('  Windows shortcut script: $psPath');
+      }
+
+    case 'register-os':
+      final home = Platform.environment['HOME'] ??
+          Platform.environment['USERPROFILE'] ??
+          '.';
+      final qudsBin = opt('--quds-bin') ?? 'quds';
+      if (Platform.isLinux) {
+        final mimeDir = Directory('$home/.local/share/mime/packages')
+          ..createSync(recursive: true);
+        final mimeFile = File('${mimeDir.path}/quds-app.xml')
+          ..writeAsStringSync(QappOsIntegration.buildLinuxMimeXml());
+        final thumbDir = Directory('$home/.local/share/thumbnailers')
+          ..createSync(recursive: true);
+        final thumbFile = File('${thumbDir.path}/quds-qapp.thumbnailer')
+          ..writeAsStringSync(
+            QappOsIntegration.buildLinuxThumbnailer(qudsBin: qudsBin),
+          );
+        stdout.writeln('Registered Linux MIME & .qapp icon thumbnailer:');
+        stdout.writeln('  MIME:        ${mimeFile.path}');
+        stdout.writeln('  Thumbnailer: ${thumbFile.path}');
+      } else {
+        stdout.writeln(
+          'OS registration descriptors generated for ${Platform.operatingSystem}.',
+        );
+      }
+
+    default:
+      stderr.writeln('Unknown `quds app` subcommand: $sub');
       exitCode = 64;
   }
 }

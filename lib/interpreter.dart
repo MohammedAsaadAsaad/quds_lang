@@ -248,6 +248,25 @@ export 'src/interpreter/qpkg_format.dart'
         QpkgException,
         QpkgInspectInfo,
         QpkgPackage;
+export 'src/interpreter/qapp_format.dart'
+    show
+        QappCodec,
+        QappDecodeResult,
+        QappException,
+        QappInspectInfo,
+        QappPackage,
+        QudsAppManifest,
+        QudsCompatibilityReport,
+        QudsRuntimeCompatibility,
+        QudsRuntimeInfo,
+        QudsRuntimeType;
+export 'src/qapp_os_integration.dart'
+    show
+        QappOsIntegration,
+        QudsAndroidShortcutSpec,
+        encodePngAsMacIcns,
+        encodePngAsWindowsIco,
+        readPngDimensions;
 export 'src/codepush/codepush_protocol.dart'
     show
         QudsCodePushActivationMode,

@@ -206,6 +206,25 @@ void main() {
     success(await p.run(['test', '--reporter', 'expanded', '--name', 'smoke']));
     expect(p.file('.dart_tool/quds/out/lib/main.dart').existsSync(), isTrue);
     expect(p.file('lib/main.dart').existsSync(), isFalse);
-    expect(p.calls.last, ['test', '-r', 'expanded', '--name', 'smoke']);
+    expect(p.calls.last, ['test', '-r', 'expanded', '--name', 'smoke', 'test']);
   }, timeout: const Timeout(Duration(minutes: 2)));
+  test('quds test forwards the selected Flutter test directory', () async {
+    final p = await project();
+    p.file('test/unrelated_test.dart').writeAsStringSync('void main() {}');
+    p
+        .file('integration_test/widget_test.dart')
+        .writeAsStringSync('void main() {}');
+    success(await p.run(['test', 'integration_test']));
+    expect(p.calls.single, ['test', '-r', 'compact', 'integration_test']);
+  });
+
+  test('quds test forwards mixed Flutter directory and explicit file targets',
+      () async {
+    final p = await project();
+    p.file('test/widgets/widget_test.dart').writeAsStringSync('void main() {}');
+    p.file('test/extra_test.dart').writeAsStringSync('void main() {}');
+    success(await p.run(['test', 'test/widgets', 'test/extra_test.dart']));
+    expect(p.calls.single,
+        ['test', '-r', 'compact', 'test/widgets', 'test/extra_test.dart']);
+  });
 }

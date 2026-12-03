@@ -284,8 +284,8 @@ String? _helpText(String? topic) {
     'compile': 'quds compile <exe|aot-snapshot|jit-snapshot|kernel|js|wasm> [options] <input.quds>\n'
         '    Compile a Quds program to a native binary, snapshot, JavaScript, or WebAssembly via Dart.\n'
         '    Forwards Dart compile options (-o/--output, -D/--define, -O0..-O4, --target-os, --target-arch, etc.).\n',
-    'test': 'quds test [file.quds|dir ...] [-n/--name <regex>] [-N/--plain-name <text>] [--fail-fast] [--[no-]enable-asserts] [-r/--reporter <compact|expanded>]\n'
-        '    Run Quds test declarations (defaults to test/ when no target is given).\n',
+    'test': 'quds test [file.quds|file.dart|dir ...] [-n/--name <regex>] [-N/--plain-name <text>] [--fail-fast] [--[no-]enable-asserts] [-r/--reporter <compact|expanded>]\n'
+        '    Run Quds tests and, in Flutter projects, selected Dart tests (defaults to test/ when available).\n',
     'benchmark':
         'quds benchmark <input.quds> [--baseline <microseconds>] [--measure] [--warmup <count>] [--repeat <count>]\n'
             '    Check debug/release output; --measure separates Quds compilation, Dart AOT compilation and AOT process execution including startup.\n',
@@ -2377,7 +2377,7 @@ Future<void> _test(List<String> arguments) async {
   final rootDir = _packageRoot(Directory.current);
   final isFlutterProject =
       _flutterPackage(File('${rootDir.path}/lib/main.quds'));
-  final dartTestFiles = <String>[];
+  final flutterTestTargets = <String>[];
   final files = <File>[];
   final seen = <String>{};
   for (final target in targets) {
@@ -2389,7 +2389,7 @@ Future<void> _test(List<String> arguments) async {
     }
     if (type == FileSystemEntityType.file) {
       if (isFlutterProject && target.endsWith('.dart')) {
-        dartTestFiles.add(target);
+        flutterTestTargets.add(target);
         continue;
       }
       if (!target.endsWith('.quds')) {
@@ -2400,8 +2400,14 @@ Future<void> _test(List<String> arguments) async {
       final file = File(target);
       if (seen.add(file.absolute.path)) files.add(file);
     } else if (type == FileSystemEntityType.directory) {
+      final directory = Directory(target);
+      if (isFlutterProject &&
+          directory.listSync(recursive: true, followLinks: false).any(
+              (entry) => entry is File && entry.path.endsWith('_test.dart'))) {
+        flutterTestTargets.add(target);
+      }
       final collected = <File>[];
-      _collectQudsFiles(Directory(target), collected, <String>{});
+      _collectQudsFiles(directory, collected, <String>{});
       final namedTests =
           collected.where((f) => f.path.endsWith('_test.quds')).toList();
       final selected = namedTests.isNotEmpty
@@ -2418,15 +2424,6 @@ Future<void> _test(List<String> arguments) async {
     }
   }
   files.sort((a, b) => a.path.compareTo(b.path));
-  final hasFlutterDartTests = isFlutterProject &&
-      (dartTestFiles.isNotEmpty ||
-          targets.any((t) {
-            final dir = Directory(t);
-            return dir.existsSync() &&
-                dir
-                    .listSync(recursive: true)
-                    .any((e) => e is File && e.path.endsWith('_test.dart'));
-          }));
   Future<int> runFlutterDartTests() async {
     final flutterExe = _flutterExecutable();
     if (flutterExe == null) {
@@ -2447,14 +2444,14 @@ Future<void> _test(List<String> arguments) async {
       reporter,
       for (final p in regexPatterns) ...['--name', p],
       for (final p in plainPatterns) ...['--plain-name', p],
-      ...dartTestFiles,
+      ...flutterTestTargets,
     ];
     final child = await Process.start(flutterExe, flutterArgs,
         mode: ProcessStartMode.inheritStdio);
     return await child.exitCode;
   }
 
-  if (files.isEmpty && hasFlutterDartTests) {
+  if (files.isEmpty && flutterTestTargets.isNotEmpty) {
     exitCode = await runFlutterDartTests();
     return;
   }
@@ -2498,7 +2495,7 @@ Future<void> _test(List<String> arguments) async {
     stdout.writeln(
         '$passedSuites/${files.length} test file${files.length == 1 ? '' : 's'} passed.');
   }
-  if (hasFlutterDartTests && (worstExit == 0 || !failFast)) {
+  if (flutterTestTargets.isNotEmpty && (worstExit == 0 || !failFast)) {
     final flutterCode = await runFlutterDartTests();
     if (flutterCode != 0 && worstExit == 0) worstExit = flutterCode;
   }

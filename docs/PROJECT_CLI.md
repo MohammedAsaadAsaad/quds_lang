@@ -87,6 +87,19 @@ same list. Flags still require a Flutter project. On a Flutter project, values
 after `--` stay tool arguments, so `quds run lib/main.quds -- -d chrome` keeps
 its previous meaning.
 
+## Select test files and directories
+
+```sh
+quds test
+quds test test/unit
+quds test test/widgets test/smoke_test.dart
+```
+
+Without targets, Quds looks in `test/` if it exists, otherwise in the current
+directory. In a Flutter project, `quds test` accepts explicit Dart test files
+and forwards selected directories containing `*_test.dart` to Flutter. You can
+mix these with Quds test files and directories in the same invocation.
+
 ## Validation scope
 
 `test/project_cli_test.dart` exercises actual offline Dart pub get/deps, arbitrary

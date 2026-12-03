@@ -24,6 +24,7 @@ import '../interpreter/pen_module.dart';
 import '../interpreter/physics_module.dart';
 import '../interpreter/policy.dart';
 import '../interpreter/session.dart';
+import '../interpreter/ui_module.dart';
 import '../interpreter/values.dart';
 import '../interpreter/viz_module.dart';
 import '../interpreter/workspace.dart';
@@ -70,6 +71,7 @@ class QudsEditorEngine {
     buildQudsAudioModule(),
     buildQudsDataModule(),
     buildQudsPenModule(),
+    buildQudsUiModule(),
   ];
 
   List<QudsHostModule> get _effectiveHostModules {
@@ -1216,6 +1218,7 @@ class QudsEditorEngine {
                 (!embeddedSdk.containsKey(libName) &&
                     target != 'quds:web' &&
                     target != 'quds:cli' &&
+                    target != 'quds:assets' &&
                     !knownHostUris.contains(target))) {
               diagnostics.add(QudsEditorDiagnostic(
                 code: 'E900',
@@ -1227,6 +1230,8 @@ class QudsEditorEngine {
                 endOffset: end,
                 help: 'Available SDK libraries: ${[
                   ...QudsSdkCatalog.libraryNames,
+                  'ui',
+                  'assets',
                   'web',
                   'cli'
                 ].map((n) => 'quds:$n').join(', ')}',

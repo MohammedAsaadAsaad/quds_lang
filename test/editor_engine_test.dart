@@ -422,7 +422,12 @@ router = web.router()
         entryPoint: 'quds/baseline/main.quds',
         files: {
           'pubspec.yaml': 'name: quds_horizon_3d\n',
-          'quds/baseline/hud.quds': 'version() -> String = "1.0.0"\n',
+          'quds/baseline/hud.quds': '''
+use quds:ui as ui
+use quds:assets as assets
+
+version() -> String = "1.0.0"
+''',
           'quds/baseline/main.quds': '''
 use quds:engine3d as e3d
 use host:horizon as host
@@ -442,6 +447,12 @@ main() -> void:
       );
       final session = QudsSession()..attachWorkspace(ws);
       final engine = QudsEditorEngine(session: session);
+
+      final hudRes = engine.analyze(
+        ws.readFile('quds/baseline/hud.quds')!,
+        file: 'quds/baseline/hud.quds',
+      );
+      expect(hudRes.diagnostics, isEmpty);
 
       final mainRes = engine.analyze(
         ws.readFile('quds/baseline/main.quds')!,

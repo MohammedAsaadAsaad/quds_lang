@@ -2528,11 +2528,12 @@ class _RegFnCompiler {
     if (stmt is IndexAssignment) {
       if (stmt.operator != '=') throw const _UnsupportedBytecode();
       final listVal = _compileExpr(stmt.target.object);
-      final idxVal = _coerce(
-        _compileExpr(stmt.target.index, desired: _RegKind.intT),
-        _RegKind.intT,
-        line,
-      );
+      final rawIdx = _compileExpr(stmt.target.index, desired: _RegKind.intT);
+      if (rawIdx.kind != _RegKind.intT && rawIdx.kind != _RegKind.doubleT) {
+        // Non-numeric keys (e.g., Map["key"] = val) belong on the Universal VM.
+        throw const _UnsupportedBytecode();
+      }
+      final idxVal = _coerce(rawIdx, _RegKind.intT, line);
       if (listVal.kind == _RegKind.listIntT) {
         final rhs = _coerce(
           _compileExpr(stmt.value, desired: _RegKind.intT),

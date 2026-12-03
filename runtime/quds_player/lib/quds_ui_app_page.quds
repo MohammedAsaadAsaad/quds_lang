@@ -38,15 +38,53 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
 
   dispose() -> void:
     r = runner
+    runner = null
     if r != null:
-      r.dispose()
+      r.terminate(reason: "exit", state: appState)
     super.dispose()
+
+  _onRunnerTerminated(reason: String) -> void:
+    if reason == "update" or reason == "uninstall":
+      if mounted and Navigator.of(context).canPop():
+        Navigator.of(context).pop()
+
+  _onHostLifecycle(stateName: String) async -> Future<void>:
+    r = runner
+    if r == null or not r.isAlive:
+      return
+    if stateName == "inactive" or stateName == "paused":
+      if r.lifecycleState == QappLifecycleState.resumed:
+        resp = await r.dispatchLifecycle(QappLifecycleState.paused, state: appState, reason: "background")
+        st = resp.state
+        if st != null:
+          appState = st
+      if stateName == "paused" and r.isAlive:
+        respStop = await r.dispatchLifecycle(QappLifecycleState.stopped, state: appState, reason: "background")
+        st2 = respStop.state
+        if st2 != null:
+          appState = st2
+    else if stateName == "hidden":
+      if r.lifecycleState == QappLifecycleState.resumed:
+        await r.dispatchLifecycle(QappLifecycleState.paused, state: appState, reason: "hidden")
+      if r.isAlive and r.lifecycleState != QappLifecycleState.stopped:
+        await r.dispatchLifecycle(QappLifecycleState.stopped, state: appState, reason: "hidden")
+    else if stateName == "resumed":
+      if r.lifecycleState == QappLifecycleState.stopped:
+        await r.dispatchLifecycle(QappLifecycleState.started, state: appState, reason: "foreground")
+      if r.isAlive and r.lifecycleState != QappLifecycleState.resumed:
+        respRes = await r.dispatchLifecycle(QappLifecycleState.resumed, state: appState, reason: "foreground")
+        st3 = respRes.state
+        if st3 != null:
+          appState = st3
+        await _renderTree()
+    else if stateName == "detached":
+      await r.terminate(reason: "detached", state: appState)
 
   _bootIsolated() async -> Future<void>:
     prev = runner
     if prev != null:
       runner = null
-      await prev.dispose()
+      await prev.terminate(reason: "restart", state: appState)
     if mounted:
       updStart = () -> :
         booting = true
@@ -54,11 +92,12 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
         errorText = null
       setState(updStart)
     try:
-      spawned = await QappIsolatedRunner.spawn(workspace: widget.workspace, workDirPath: widget.workDirPath)
+      spawned = await QappIsolatedRunner.spawn(workspace: widget.workspace, workDirPath: widget.workDirPath, initialState: appState, onTerminated: _onRunnerTerminated)
       if not mounted:
-        await spawned.dispose()
+        await spawned.terminate(reason: "exit")
         return
       runner = spawned
+      appState = spawned.lastKnownState
       await _renderTree()
     catch e:
       if mounted:
@@ -182,20 +221,22 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
 
   build(context: BuildContext) -> Widget:
     backdrop = _resolveBackdrop(uiTree)
-    return Scaffold:
-      backgroundColor: backdrop
-      body: SafeArea:
-        child: LayoutBuilder:
-          builder: (ctx: BuildContext, constraints: BoxConstraints) -> :
-            w = constraints.maxWidth
-            h = constraints.maxHeight
-            _syncViewportIfChanged(w, h)
-            tree = uiTree
-            err = errorText
-            if booting:
-              return Center(child: CircularProgressIndicator(color: widget.accentColor))
-            if err != null:
-              return _buildCrashRecovery(err)
-            if tree != null:
-              return QudsSduiRenderer.fromHandler(onAction: _handleAction).render(ctx, tree)
-            return SizedBox.shrink()
+    return QappLifecycleObserver:
+      onLifecycleChanged: _onHostLifecycle
+      child: Scaffold:
+        backgroundColor: backdrop
+        body: SafeArea:
+          child: LayoutBuilder:
+            builder: (ctx: BuildContext, constraints: BoxConstraints) -> :
+              w = constraints.maxWidth
+              h = constraints.maxHeight
+              _syncViewportIfChanged(w, h)
+              tree = uiTree
+              err = errorText
+              if booting:
+                return Center(child: CircularProgressIndicator(color: widget.accentColor))
+              if err != null:
+                return _buildCrashRecovery(err)
+              if tree != null:
+                return QudsSduiRenderer.fromHandler(onAction: _handleAction).render(ctx, tree)
+              return SizedBox.shrink()

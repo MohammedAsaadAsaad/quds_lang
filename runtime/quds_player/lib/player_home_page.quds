@@ -144,11 +144,18 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
 
   _commitPendingInstall(pending: PendingQappInstall, autoLaunch: bool) async -> Future<void>:
     try:
+      appId = pending.info.manifest.id
+      var terminatedCount = 0
+      if QappProcessRegistry.isRunning(appId):
+        terminatedCount = await QappProcessRegistry.terminateApp(appId, reason: "update")
       rec = await installQappFromBytes(pending.bytes)
       await _reloadApps()
       if not mounted:
         return
-      _showSnack(t("تم تثبيت «{rec.info.manifest.displayName(isArabic: true)}» بأيقونته ومجلد عمله بنجاح", "Installed \"{rec.info.manifest.name}\" with icon & isolated workDir"))
+      if terminatedCount > 0:
+        _showSnack(t("تم إنهاء النسخة المشغّلة وتحديث «{rec.info.manifest.displayName(isArabic: true)}» إلى v{rec.info.manifest.version} بنجاح", "Terminated running instance and updated \"{rec.info.manifest.name}\" to v{rec.info.manifest.version}"))
+      else:
+        _showSnack(t("تم تثبيت «{rec.info.manifest.displayName(isArabic: true)}» بأيقونته ومجلد عمله بنجاح", "Installed \"{rec.info.manifest.name}\" with icon & isolated workDir"))
       if autoLaunch and rec.compatibility.compatible:
         _launchQapp(rec)
     catch e:
@@ -198,9 +205,13 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     platList = m.supportedPlatforms.join(", ")
     capsText = if m.requiredCapabilities.isNotEmpty: m.requiredCapabilities.join(" · ") else: t("لا توجد صلاحيات إضافية", "No extra capabilities")
     oldVer = pending.alreadyInstalledVersion
-    updateNotice = if oldVer != null: t("تحديث لإصدار مثبّت مسبقاً: v{oldVer} → v{m.version}", "Update over installed v{oldVer} → v{m.version}") else: ""
+    rel = pending.versionRelation
+    versionNotice = if oldVer == null: "" else if rel == "upgrade": t("ترقية إصدار: من v{oldVer} إلى v{m.version}", "Version Upgrade: v{oldVer} → v{m.version}") else if rel == "downgrade": t("تحذير: هذا الإصدار (v{m.version}) أقدم من المثبّت حالياً (v{oldVer})", "Warning: Older version (v{m.version}) than installed (v{oldVer})") else: t("نفس الإصدار المثبّت حالياً (v{m.version}) — إعادة تثبيت", "Same version already installed (v{m.version}) — Reinstall")
+    noticeBg = if rel == "upgrade": Color(0xFF064E3B) else if rel == "downgrade": Color(0xFF451A03) else: Color(0xFF1E3A5F)
+    noticeFg = if rel == "upgrade": Color(0xFF6EE7B7) else if rel == "downgrade": Color(0xFFFCD34D) else: Color(0xFF7DD3FC)
+    runningNotice = if pending.isCurrentlyRunning: t("التطبيق قيد التشغيل حالياً — سيتم إنهاؤه تلقائياً قبل التحديث.", "App is currently running — it will be terminated before updating.") else: ""
     shaShort = if pending.info.payloadSha256Hex.length >= 20: pending.info.payloadSha256Hex.substring(0, 20) else: pending.info.payloadSha256Hex
-    confirmLabel = if autoLaunch and compatOk: t("تثبيت وتشغيل", "Install & Run") else if oldVer != null: t("تحديث الحزمة", "Update Package") else: t("تثبيت الحزمة", "Install Package")
+    confirmLabel = if autoLaunch and compatOk and oldVer == null: t("تثبيت وتشغيل", "Install & Run") else if rel == "upgrade": t("ترقية الحزمة", "Upgrade Package") else if rel == "downgrade": t("تثبيت الإصدار الأقدم", "Install Older Version") else if rel == "same": t("إعادة التثبيت", "Reinstall") else: t("تثبيت الحزمة", "Install Package")
 
     dlgBuilder = (ctx: BuildContext) -> :
       onConfirm = () -> :
@@ -229,15 +240,26 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                         Text("v{m.version} · {pending.sizeLabel()} · {m.id}", style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11.5, fontWeight: FontWeight.w700))
               SizedBox(height: 10.0)
               Text(m.displayDescription(isArabic: widget.isArabic), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.5, height: 1.4))
-              if updateNotice.isNotEmpty:
+              if versionNotice.isNotEmpty:
                 Container:
+                  key: Key("qapp_preinstall_version_banner")
                   width: double.infinity
                   margin: EdgeInsets.only(top: 8.0)
-                  padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)
+                  padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0)
                   decoration: BoxDecoration:
-                    color: Color(0xFF1E3A5F)
+                    color: noticeBg
                     borderRadius: BorderRadius.circular(9.0)
-                  child: Text(updateNotice, style: TextStyle(color: Color(0xFF7DD3FC), fontSize: 11.5, fontWeight: FontWeight.w700))
+                  child: Text(versionNotice, style: TextStyle(color: noticeFg, fontSize: 11.8, fontWeight: FontWeight.w800))
+              if runningNotice.isNotEmpty:
+                Container:
+                  key: Key("qapp_preinstall_running_banner")
+                  width: double.infinity
+                  margin: EdgeInsets.only(top: 6.0)
+                  padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0)
+                  decoration: BoxDecoration:
+                    color: Color(0xFF3F1D2B)
+                    borderRadius: BorderRadius.circular(9.0)
+                  child: Text(runningNotice, style: TextStyle(color: Color(0xFFFDA4AF), fontSize: 11.5, fontWeight: FontWeight.w700))
               SizedBox(height: 12.0)
               Container:
                 width: double.infinity
@@ -265,7 +287,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
             child: Text(t("إلغاء", "Cancel"))
           FilledButton:
             key: Key("qapp_preinstall_confirm")
-            style: FilledButton.styleFrom(backgroundColor: if compatOk: accent else: Color(0xFF475569), foregroundColor: if compatOk: Color(0xFF061018) else: Color(0xFFF8FAFC))
+            style: FilledButton.styleFrom(backgroundColor: if rel == "downgrade": Color(0xFFD97706) else if compatOk: accent else: Color(0xFF475569), foregroundColor: if compatOk or rel == "downgrade": Color(0xFF061018) else: Color(0xFFF8FAFC))
             onPressed: onConfirm
             child: Text(confirmLabel, style: TextStyle(fontWeight: FontWeight.w800))
     showDialog<void>(context: context, builder: dlgBuilder)
@@ -274,7 +296,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     if not rec.compatibility.compatible:
       _showSnack(rec.compatibility.userMessage(isArabic: widget.isArabic))
       return
-    launchedWindow = await launchQappInSeparateDesktopWindow(rec.filePath)
+    launchedWindow = await launchQappInSeparateDesktopWindow(rec.filePath, appId: rec.info.manifest.id)
     if launchedWindow:
       if mounted:
         _showSnack(t("تم فتح «{rec.info.manifest.displayName(isArabic: true)}» في نافذة مستقلة", "Launched \"{rec.info.manifest.name}\" in a separate window"))
@@ -340,6 +362,8 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     showDialog<void>(context: context, builder: dlgBuilder)
 
   _deleteApp(rec: InstalledQappRecord) async -> Future<void>:
+    if QappProcessRegistry.isRunning(rec.info.manifest.id):
+      await QappProcessRegistry.terminateApp(rec.info.manifest.id, reason: "uninstall")
     await removeInstalledQapp(rec)
     await _reloadApps()
     if mounted:

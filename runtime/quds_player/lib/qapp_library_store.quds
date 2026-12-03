@@ -313,6 +313,8 @@ class PendingQappInstall:
   compatibility: QudsCompatibilityReport required
   iconPng: Uint8List? = null
   alreadyInstalledVersion: String? = null
+  versionRelation: String = "new"
+  isCurrentlyRunning: bool = false
 
   sizeLabel() -> String:
     kb = bytes.length / 1024.0
@@ -337,21 +339,29 @@ inspectQappForInstall(rawInput: String) async -> Future<PendingQappInstall>:
   compat = QappCodec.checkCompatibility(info.manifest, hostRuntimeInfo(), hasSourceFallback: info.hasSourceFallback)
   icon = QappCodec.extractIcon(raw)
   var existingVer: String? = null
+  var relation = "new"
   try:
     dir = await _appsDirectory()
     safeId = info.manifest.id.replaceAll(" ", "_").replaceAll("/", "_").replaceAll("\\", "_")
     existingFile = File("{dir.path}/{safeId}.qapp")
     if existingFile.existsSync():
       oldInfo = QappCodec.inspect(existingFile.readAsBytesSync())
-      existingVer = oldInfo.manifest.version
+      oldVerStr = oldInfo.manifest.version
+      existingVer = oldVerStr
+      cmp = QappCodec.compareSemVer(info.manifest.version, oldVerStr)
+      relation = if cmp > 0: "upgrade" else if cmp < 0: "downgrade" else: "same"
   catch e:
     existingVer = null
+    relation = "new"
+  runningNow = QappProcessRegistry.isRunning(info.manifest.id)
   return PendingQappInstall:
     bytes: raw
     info: info
     compatibility: compat
     iconPng: icon
     alreadyInstalledVersion: existingVer
+    versionRelation: relation
+    isCurrentlyRunning: runningNow
 
 installQappFromBytes(raw: Uint8List) async -> Future<InstalledQappRecord>:
   info = QappCodec.inspect(raw)

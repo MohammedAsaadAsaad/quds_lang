@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/interpreter.dart';
+import 'package:quds/interpreter_isolate.dart';
 import '../.dart_tool/quds/out/lib/main.dart';
 import '../.dart_tool/quds/out/lib/qapp_library_store.dart';
 import '../.dart_tool/quds/out/lib/quds_ui_app_page.dart';
@@ -204,7 +205,8 @@ void main() {
 
     // Close QudsUiAppPage completely and REOPEN it -> language MUST remain English (LTR) via quds:storage!
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 220)));
+    await tester.pump();
 
     await tester.pumpWidget(
       MaterialApp(
@@ -234,7 +236,8 @@ void main() {
     final storageFile = File('${pulse.workDirPath}/storage.json');
     if (storageFile.existsSync()) storageFile.deleteSync();
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 220)));
+    await tester.pump();
   });
 
   testWidgets('Delete button shows confirmation dialog and permanently removes .qapp without re-seeding',
@@ -382,7 +385,8 @@ void main() {
     expect(find.text('محوّل الوحدات العلمي'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 220)));
+    await tester.pump();
   });
 
   testWidgets('Installing a .qapp shows Pre-Install Review Dialog with publisher & details before committing install',
@@ -463,6 +467,120 @@ void main() {
     final list = await tester.runAsync(loadInstalledQapps);
     for (final a in list!) {
       if (a.info.manifest.id == 'review_gate_demo') {
+        await tester.runAsync(() => removeInstalledQapp(a));
+      }
+    }
+  });
+
+  testWidgets('Pre-Install Review detects upgrade/same/downgrade versions and terminates running app on update',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 1920);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    String makeB64(String ver) {
+      final pkg = QappPackage.build(
+        manifest: QudsAppManifest(
+          id: 'ver_lifecycle_app',
+          name: 'Version Test App',
+          nameAr: 'تطبيق اختبار الإصدارات',
+          version: ver,
+          author: 'Quds QA Team',
+        ),
+        files: const {'main.quds': 'x = 1\n'},
+      );
+      return 'QAPP_B64:${base64Encode(QappCodec.encode(pkg))}';
+    }
+
+    // Install baseline v2.0.0
+    final installedV2 = await tester.runAsync(() => installQappFromInput(makeB64('2.0.0')));
+    expect(installedV2, isNotNull);
+    addTearDown(() async {
+      await QappProcessRegistry.terminateApp('ver_lifecycle_app', reason: 'cleanup');
+      final f = File(installedV2!.filePath);
+      if (f.existsSync()) f.deleteSync();
+      final w = Directory(installedV2.workDirPath);
+      if (w.existsSync()) w.deleteSync(recursive: true);
+    });
+
+    // Verify SemVer relation directly for same (2.0.0), upgrade (3.1.0), and downgrade (1.5.0)
+    final pSame = await tester.runAsync(() => inspectQappForInstall(makeB64('2.0.0')));
+    expect(pSame!.versionRelation, 'same');
+    final pUp = await tester.runAsync(() => inspectQappForInstall(makeB64('3.1.0')));
+    expect(pUp!.versionRelation, 'upgrade');
+    final pDown = await tester.runAsync(() => inspectQappForInstall(makeB64('1.5.0')));
+    expect(pDown!.versionRelation, 'downgrade');
+
+    // Start a live isolated worker for ver_lifecycle_app to simulate it currently running!
+    final ws = QudsWorkspace(name: 'ver_lifecycle_app', entryPoint: 'main.quds');
+    ws.writeFile('main.quds', 'x = 1\n');
+    final tmpWork = Directory.systemTemp.createTempSync('quds_upd_run_');
+    addTearDown(() {
+      if (tmpWork.existsSync()) tmpWork.deleteSync(recursive: true);
+    });
+    final liveRunner = await tester.runAsync(
+      () => QappIsolatedRunner.spawn(workspace: ws, workDirPath: tmpWork.path),
+    );
+    expect(QappProcessRegistry.isRunning('ver_lifecycle_app'), isTrue);
+
+    await tester.pumpWidget(QudsPlayerApp());
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      if (find.byKey(const Key('qapp_card_ver_lifecycle_app')).evaluate().isNotEmpty) break;
+    }
+
+    // Inspect v1.5.0 (downgrade) -> MUST show older-version warning + running-app banner!
+    await tester.tap(find.byKey(const Key('player_paste_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.enterText(find.byKey(const Key('player_import_field')), makeB64('1.5.0'));
+    await tester.tap(find.byKey(const Key('player_import_confirm')));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+      if (find.byKey(const Key('qapp_preinstall_version_banner')).evaluate().isNotEmpty) break;
+    }
+    expect(find.textContaining('أقدم من المثبّت حالياً'), findsOneWidget);
+    expect(find.byKey(const Key('qapp_preinstall_running_banner')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('qapp_preinstall_cancel')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // Inspect v3.1.0 (upgrade) -> MUST show upgrade banner & terminate running app on confirm!
+    await tester.tap(find.byKey(const Key('player_paste_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.enterText(find.byKey(const Key('player_import_field')), makeB64('3.1.0'));
+    await tester.tap(find.byKey(const Key('player_import_confirm')));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+      if (find.byKey(const Key('qapp_preinstall_version_banner')).evaluate().isNotEmpty) break;
+    }
+    expect(find.textContaining('ترقية إصدار'), findsOneWidget);
+    expect(find.byKey(const Key('qapp_preinstall_running_banner')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('qapp_preinstall_confirm')));
+    for (var i = 0; i < 30; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump();
+      if (!QappProcessRegistry.isRunning('ver_lifecycle_app') &&
+          find.text('v3.1.0').evaluate().isNotEmpty) {
+        break;
+      }
+    }
+
+    // Running instance MUST be terminated cleanly with lifecycleState == destroyed!
+    expect(QappProcessRegistry.isRunning('ver_lifecycle_app'), isFalse);
+    expect(liveRunner!.lifecycleState, QappLifecycleState.destroyed);
+
+    // Clean up test app
+    final all = await tester.runAsync(loadInstalledQapps);
+    for (final a in all!) {
+      if (a.info.manifest.id == 'ver_lifecycle_app') {
+        expect(a.info.manifest.version, '3.1.0');
         await tester.runAsync(() => removeInstalledQapp(a));
       }
     }

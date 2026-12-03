@@ -513,5 +513,105 @@ onAction(action: String, data: Map, payload: Map) -> Map:
         await r2.dispose();
       },
     );
+
+    test(
+      'QappIsolatedRunner drives full lifecycle hooks (create/start/resume/pause/stop/destroy) and QappProcessRegistry terminates running apps on update',
+      () async {
+        final tmpWork = Directory.systemTemp.createTempSync('quds_lc_work_');
+        addTearDown(() {
+          if (tmpWork.existsSync()) tmpWork.deleteSync(recursive: true);
+        });
+
+        final ws = QudsWorkspace(name: 'lc_app', entryPoint: 'main.quds');
+        ws.writeFile('main.quds', '''
+use quds:storage as storage
+use quds:ui as ui
+
+_appendLog(tag: String) -> void:
+  prev = "{storage.get("log", "")}"
+  next = if prev.isEmpty: tag else: "{prev},{tag}"
+  storage.set("log", next)
+
+onCreate(data: Map) -> Map:
+  _appendLog("create")
+  data["created"] = true
+  return data
+
+onStart(data: Map) -> Map:
+  _appendLog("start")
+  return data
+
+onResume(data: Map) -> Map:
+  _appendLog("resume")
+  return data
+
+onPause(data: Map) -> Map:
+  _appendLog("pause")
+  return data
+
+onStop(data: Map) -> Map:
+  _appendLog("stop")
+  return data
+
+onDestroy(data: Map, reason: String) -> Map:
+  _appendLog("destroy:{reason}")
+  return data
+
+onLifecycle(ev: String, data: Map, payload: Map) -> Map:
+  data["lastEvent"] = ev
+  return data
+
+render(data: Map) -> Map:
+  return ui.page(title: "LC", body: ui.text("ok"))
+''');
+
+        String? terminatedReason;
+        final runner = await QappIsolatedRunner.spawn(
+          workspace: ws,
+          workDirPath: tmpWork.path,
+          onTerminated: (r) => terminatedReason = r,
+        );
+
+        expect(QappProcessRegistry.isRunning('lc_app'), isTrue);
+        expect(runner.lifecycleState, QappLifecycleState.resumed);
+        expect(
+          runner.lifecycleHistory.map((e) => e.state).toList(),
+          [
+            QappLifecycleState.created,
+            QappLifecycleState.started,
+            QappLifecycleState.resumed,
+          ],
+        );
+        expect(runner.lastKnownState['created'], isTrue);
+        expect(runner.lastKnownState['lastEvent'], 'resume');
+
+        // Pause -> Stop -> Resume cycle
+        await runner.dispatchLifecycle(QappLifecycleState.paused, reason: 'bg');
+        await runner.dispatchLifecycle(QappLifecycleState.stopped,
+            reason: 'bg');
+        await runner.dispatchLifecycle(QappLifecycleState.started,
+            reason: 'fg');
+        await runner.dispatchLifecycle(QappLifecycleState.resumed,
+            reason: 'fg');
+        expect(runner.lifecycleState, QappLifecycleState.resumed);
+
+        // Simulate updating the package while running -> QappProcessRegistry terminates it gracefully!
+        final terminatedCount =
+            await QappProcessRegistry.terminateApp('lc_app', reason: 'update');
+        expect(terminatedCount, 1);
+        expect(QappProcessRegistry.isRunning('lc_app'), isFalse);
+        expect(runner.lifecycleState, QappLifecycleState.destroyed);
+        expect(terminatedReason, 'update');
+
+        // Verify the entire lifecycle sequence was persisted to disk in storage.json!
+        final saved = File('${tmpWork.path}/storage.json').readAsStringSync();
+        expect(
+          saved,
+          contains(
+            'create,start,resume,pause,stop,start,resume,pause,stop,destroy:update',
+          ),
+        );
+      },
+    );
   });
 }

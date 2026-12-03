@@ -23,6 +23,7 @@ export 'src/controller.dart'
     show QudsCodePushConfig, QudsCodePushController, QudsHostActionHandler;
 export 'src/platform_storage.dart'
     show createDefaultCodePushStorage, createDefaultCodePushTransport;
+export 'src/qapp_lifecycle_observer.dart' show QappLifecycleObserver;
 export 'src/sdui_renderer.dart'
     show QudsCustomWidgetBuilder, QudsSduiActionDispatcher, QudsSduiRenderer;
 export 'src/widgets.dart'

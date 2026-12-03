@@ -1,13 +1,19 @@
-/// Isolated worker sandbox (`dart:isolate`) for `.qapp` execution.
+/// Isolated worker sandbox (`dart:isolate`) with full application lifecycle &
+/// process management for `.qapp` execution.
 ///
 /// Runs each `.qapp` package inside its own dedicated `Isolate` with:
 /// - Separate memory heap & event loop (a crash, unhandled exception, or
 ///   infinite loop in one `.qapp` NEVER crashes or freezes the host Quds Player
 ///   or any other running `.qapp`).
-/// - Dedicated per-app working directory (`workDirPath`) injected as
-///   `__quds_work_dir` and `__quds_app_id`.
-/// - Hard per-request watchdog timeout that forcefully terminates a runaway
-///   `.qapp` isolate (`Isolate.immediate`) and surfaces a clean recovery state.
+/// - Dedicated per-app working directory (`workDirPath`) + persistent
+///   `quds:storage` backed by `<workDir>/storage.json`.
+/// - Complete application lifecycle (`created` → `started` → `resumed` →
+///   `paused` → `stopped` → `destroyed`) with optional hooks (`onCreate`,
+///   `onStart`, `onResume`, `onPause`, `onStop`, `onDestroy`, and unified
+///   `onLifecycle(event, state, payload)`).
+/// - Global [QappProcessRegistry] tracking every active `.qapp` runner and
+///   detached Desktop window process so updates or uninstalls gracefully
+///   terminate running instances first.
 library;
 
 import 'dart:async';
@@ -17,7 +23,143 @@ import 'dart:isolate';
 import 'policy.dart';
 import 'session.dart';
 import 'storage_module.dart';
+import 'values.dart';
 import 'workspace.dart';
+
+/// Standard lifecycle phases for every `.qapp` application from launch to exit
+/// or forced termination.
+enum QappLifecycleState {
+  /// Worker booted & workspace loaded; triggers `onCreate`.
+  created,
+
+  /// Application entering active session; triggers `onStart`.
+  started,
+
+  /// Application visible & interactive in foreground; triggers `onResume`.
+  resumed,
+
+  /// Application moving out of foreground / losing focus; triggers `onPause`.
+  paused,
+
+  /// Application hidden / suspended in background; triggers `onStop`.
+  stopped,
+
+  /// Application exiting or terminated (exit / update / uninstall / crash);
+  /// triggers `onDestroy`.
+  destroyed,
+}
+
+/// Structured lifecycle transition event emitted by [QappIsolatedRunner].
+class QappLifecycleEvent {
+  const QappLifecycleEvent({
+    required this.appId,
+    required this.state,
+    required this.timestamp,
+    this.previousState,
+    this.reason = '',
+    this.hookInvoked = false,
+    this.error,
+  });
+
+  final String appId;
+  final QappLifecycleState state;
+  final QappLifecycleState? previousState;
+  final String reason;
+  final DateTime timestamp;
+  final bool hookInvoked;
+  final String? error;
+}
+
+/// Process & instance registry tracking every running `.qapp` (both in-process
+/// isolated runners and detached Desktop OS windows) so updates or uninstalls
+/// can cleanly terminate active instances before replacing files.
+class QappProcessRegistry {
+  QappProcessRegistry._();
+
+  static final Map<String, Set<QappIsolatedRunner>> _runners = {};
+  static final Map<String, Set<int>> _desktopPids = {};
+
+  /// Returns `true` if at least one instance of [appId] is currently running.
+  static bool isRunning(String appId) {
+    final runners = _runners[appId];
+    if (runners != null && runners.any((r) => r.isAlive)) return true;
+    final pids = _desktopPids[appId];
+    return pids != null && pids.isNotEmpty;
+  }
+
+  /// Number of currently tracked active instances for [appId].
+  static int runningCount(String appId) {
+    final activeRunners = _runners[appId]?.where((r) => r.isAlive).length ?? 0;
+    final desktopCount = _desktopPids[appId]?.length ?? 0;
+    return activeRunners + desktopCount;
+  }
+
+  /// Snapshot list of all app IDs currently running.
+  static List<String> runningAppIds() {
+    final ids = <String>{};
+    for (final e in _runners.entries) {
+      if (e.value.any((r) => r.isAlive)) ids.add(e.key);
+    }
+    for (final e in _desktopPids.entries) {
+      if (e.value.isNotEmpty) ids.add(e.key);
+    }
+    return ids.toList()..sort();
+  }
+
+  static void _registerRunner(QappIsolatedRunner runner) {
+    _runners
+        .putIfAbsent(runner.appId, () => <QappIsolatedRunner>{})
+        .add(runner);
+  }
+
+  static void _unregisterRunner(QappIsolatedRunner runner) {
+    final set = _runners[runner.appId];
+    if (set == null) return;
+    set.remove(runner);
+    if (set.isEmpty) _runners.remove(runner.appId);
+  }
+
+  /// Registers a detached Desktop OS window process PID for [appId].
+  static void registerDesktopProcess(String appId, int pid) {
+    if (appId.isEmpty || pid <= 0) return;
+    _desktopPids.putIfAbsent(appId, () => <int>{}).add(pid);
+  }
+
+  /// Unregisters a detached Desktop OS window process PID for [appId].
+  static void unregisterDesktopProcess(String appId, int pid) {
+    final set = _desktopPids[appId];
+    if (set == null) return;
+    set.remove(pid);
+    if (set.isEmpty) _desktopPids.remove(appId);
+  }
+
+  /// Gracefully terminates every running instance of [appId] (firing `onPause`
+  /// → `onStop` → `onDestroy` hooks on isolated runners and sending `SIGTERM`
+  /// to any detached Desktop OS windows). Returns the number of instances
+  /// terminated.
+  static Future<int> terminateApp(
+    String appId, {
+    String reason = 'update',
+  }) async {
+    var terminated = 0;
+    final activeRunners = List<QappIsolatedRunner>.from(
+      _runners[appId] ?? const <QappIsolatedRunner>[],
+    );
+    for (final runner in activeRunners) {
+      await runner.terminate(reason: reason);
+      terminated++;
+    }
+    final pids = List<int>.from(_desktopPids[appId] ?? const <int>[]);
+    for (final pid in pids) {
+      try {
+        Process.killPid(pid, ProcessSignal.sigterm);
+      } catch (_) {}
+      unregisterDesktopProcess(appId, pid);
+      terminated++;
+    }
+    return terminated;
+  }
+}
 
 /// Opens the native Desktop OS file browser dialog (Linux zenity/kdialog,
 /// macOS Finder via osascript, Windows OpenFileDialog via PowerShell) filtered
@@ -65,10 +207,13 @@ Future<String?> pickQappFileDesktop() async {
 /// Spawns a separate Desktop OS process & independent window for [qappPath]
 /// by invoking the current Quds Player executable with `--launch <qappPath>`.
 ///
-/// Returns `true` when a detached window process was launched on Linux,
-/// Windows, or macOS, and `false` on mobile platforms or inside `flutter_test`
-/// (where callers gracefully fall back to in-app navigation).
-Future<bool> launchQappInSeparateDesktopWindow(String qappPath) async {
+/// When [appId] is provided, the spawned process PID is tracked inside
+/// [QappProcessRegistry] so updating or uninstalling the package cleanly
+/// terminates its window first.
+Future<bool> launchQappInSeparateDesktopWindow(
+  String qappPath, {
+  String? appId,
+}) async {
   if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
     return false;
   }
@@ -82,11 +227,14 @@ Future<bool> launchQappInSeparateDesktopWindow(String qappPath) async {
     return false;
   }
   try {
-    await Process.start(
+    final proc = await Process.start(
       exe,
       ['--launch', qappPath],
       mode: ProcessStartMode.detached,
     );
+    if (appId != null && appId.isNotEmpty) {
+      QappProcessRegistry.registerDesktopProcess(appId, proc.pid);
+    }
     return true;
   } catch (_) {
     return false;
@@ -99,6 +247,7 @@ class QappIsolatedResponse {
     required this.ok,
     this.crashed = false,
     this.timedOut = false,
+    this.hookInvoked = false,
     this.error,
     this.uiTree,
     this.state,
@@ -108,13 +257,15 @@ class QappIsolatedResponse {
   final bool ok;
   final bool crashed;
   final bool timedOut;
+  final bool hookInvoked;
   final String? error;
   final Map<Object?, Object?>? uiTree;
   final Map<String, Object?>? state;
   final List<String> printedLines;
 }
 
-/// Manages a dedicated `Isolate` process sandbox for a single running `.qapp`.
+/// Manages a dedicated `Isolate` process sandbox & lifecycle state machine for
+/// a single running `.qapp`.
 class QappIsolatedRunner {
   QappIsolatedRunner._({
     required this.appId,
@@ -126,11 +277,13 @@ class QappIsolatedRunner {
     required ReceivePort errorPort,
     required ReceivePort exitPort,
     required this.bootPrintedLines,
+    void Function(String reason)? onTerminated,
   })  : _isolate = isolate,
         _workerPort = workerPort,
         _responsePort = responsePort,
         _errorPort = errorPort,
-        _exitPort = exitPort {
+        _exitPort = exitPort,
+        _onTerminated = onTerminated {
     _responseSub = _responsePort.listen(_onWorkerMessage);
     _errorSub = _errorPort.listen((dynamic err) {
       _markCrashed('Isolated app crashed: $err');
@@ -140,6 +293,7 @@ class QappIsolatedRunner {
         _markCrashed('Isolated app process terminated unexpectedly.');
       }
     });
+    QappProcessRegistry._registerRunner(this);
   }
 
   final String appId;
@@ -152,23 +306,49 @@ class QappIsolatedRunner {
   final ReceivePort _responsePort;
   final ReceivePort _errorPort;
   final ReceivePort _exitPort;
+  final void Function(String reason)? _onTerminated;
 
   late final StreamSubscription<dynamic> _responseSub;
   late final StreamSubscription<dynamic> _errorSub;
   late final StreamSubscription<dynamic> _exitSub;
 
   final Map<int, Completer<QappIsolatedResponse>> _pending = {};
+  final StreamController<QappLifecycleEvent> _lifecycleController =
+      StreamController<QappLifecycleEvent>.broadcast();
+  final List<QappLifecycleEvent> _lifecycleHistory = [];
+
   int _nextId = 1;
   bool _crashed = false;
   bool _disposed = false;
+  bool _terminatedNotified = false;
   String? _crashReason;
+  QappLifecycleState _lifecycleState = QappLifecycleState.created;
+  Map<String, Object?> _lastKnownState = {};
 
-  bool get isAlive => !_disposed && !_crashed;
+  bool get isAlive =>
+      !_disposed &&
+      !_crashed &&
+      _lifecycleState != QappLifecycleState.destroyed;
   bool get hasCrashed => _crashed;
   String? get crashReason => _crashReason;
 
+  /// Current lifecycle phase of this `.qapp` instance.
+  QappLifecycleState get lifecycleState => _lifecycleState;
+
+  /// Ordered history of every lifecycle transition for this instance.
+  List<QappLifecycleEvent> get lifecycleHistory =>
+      List<QappLifecycleEvent>.unmodifiable(_lifecycleHistory);
+
+  /// Broadcast stream of lifecycle events (`created` .. `destroyed`).
+  Stream<QappLifecycleEvent> get lifecycleEvents => _lifecycleController.stream;
+
+  /// Latest state map returned by boot lifecycle hooks or actions.
+  Map<String, Object?> get lastKnownState =>
+      Map<String, Object?>.from(_lastKnownState);
+
   /// Spawns a brand-new isolated worker for [workspace] with its own
-  /// persistent [workDirPath].
+  /// persistent [workDirPath] and runs the startup lifecycle sequence
+  /// (`created` → `started` → `resumed`).
   static Future<QappIsolatedRunner> spawn({
     required QudsWorkspace workspace,
     required String workDirPath,
@@ -176,6 +356,9 @@ class QappIsolatedRunner {
     int maxSteps = 600000,
     int maxCallDepth = 128,
     int maxCollectionLength = 50000,
+    Map<String, Object?> initialState = const {},
+    bool autoStartLifecycle = true,
+    void Function(String reason)? onTerminated,
   }) async {
     final handshakePort = ReceivePort();
     final responsePort = ReceivePort();
@@ -240,7 +423,7 @@ class QappIsolatedRunner {
         ? [for (final line in rawPrinted) '$line']
         : const <String>[];
 
-    return QappIsolatedRunner._(
+    final runner = QappIsolatedRunner._(
       appId: workspace.name,
       workDirPath: workDirPath,
       actionTimeout: actionTimeout,
@@ -250,14 +433,89 @@ class QappIsolatedRunner {
       errorPort: errorPort,
       exitPort: exitPort,
       bootPrintedLines: printed,
+      onTerminated: onTerminated,
     );
+    runner._lastKnownState = Map<String, Object?>.from(initialState);
+
+    if (autoStartLifecycle) {
+      await runner.dispatchLifecycle(
+        QappLifecycleState.created,
+        state: runner._lastKnownState,
+        reason: 'boot',
+      );
+      await runner.dispatchLifecycle(
+        QappLifecycleState.started,
+        state: runner._lastKnownState,
+        reason: 'boot',
+      );
+      await runner.dispatchLifecycle(
+        QappLifecycleState.resumed,
+        state: runner._lastKnownState,
+        reason: 'boot',
+      );
+    }
+
+    return runner;
+  }
+
+  /// Dispatches a lifecycle transition into the isolated `.qapp`, invoking its
+  /// matching optional hook (`onCreate`, `onStart`, `onResume`, `onPause`,
+  /// `onStop`, `onDestroy`) and/or unified `onLifecycle(event, state, payload)`.
+  Future<QappIsolatedResponse> dispatchLifecycle(
+    QappLifecycleState target, {
+    Map<String, Object?>? state,
+    String reason = '',
+  }) async {
+    final prev = _lifecycleState;
+    final effectiveState = state ?? _lastKnownState;
+    final eventName = _lifecycleEventName(target);
+    final hookName = _lifecycleHookName(target);
+
+    if (_disposed || _crashed) {
+      return const QappIsolatedResponse(ok: false, crashed: true);
+    }
+
+    final resp = await _send(
+      {
+        'cmd': 'lifecycle',
+        'event': eventName,
+        'hook': hookName,
+        'reason': reason,
+        'state': _sanitizeMap(effectiveState),
+      },
+      timeoutOverride: target == QappLifecycleState.destroyed
+          ? const Duration(milliseconds: 1200)
+          : null,
+    );
+
+    if (resp.state != null) {
+      _lastKnownState = Map<String, Object?>.from(resp.state!);
+    }
+    _lifecycleState = target;
+    final ev = QappLifecycleEvent(
+      appId: appId,
+      state: target,
+      previousState: prev == target && _lifecycleHistory.isEmpty ? null : prev,
+      reason: reason,
+      timestamp: DateTime.now(),
+      hookInvoked: resp.hookInvoked,
+      error: resp.ok ? null : resp.error,
+    );
+    _lifecycleHistory.add(ev);
+    if (!_lifecycleController.isClosed) {
+      _lifecycleController.add(ev);
+    }
+    return resp;
   }
 
   /// Renders the `quds:ui` tree by calling `render(state)` inside the isolated worker.
-  Future<QappIsolatedResponse> render(Map<String, Object?> state) => _send({
-        'cmd': 'render',
-        'state': _sanitizeMap(state),
-      });
+  Future<QappIsolatedResponse> render(Map<String, Object?> state) {
+    _lastKnownState = Map<String, Object?>.from(state);
+    return _send({
+      'cmd': 'render',
+      'state': _sanitizeMap(state),
+    });
+  }
 
   /// Dispatches an interactive UI action into `onAction(action, state, payload)`
   /// and returns both the updated state and freshly rendered UI tree.
@@ -265,103 +523,83 @@ class QappIsolatedRunner {
     String action,
     Map<String, Object?> state,
     Map<String, Object?> payload,
-  ) =>
-      _send({
-        'cmd': 'action',
-        'action': action,
-        'state': _sanitizeMap(state),
-        'payload': _sanitizeMap(payload),
-      });
-
-  Future<QappIsolatedResponse> _send(Map<String, Object?> request) async {
-    if (_disposed) {
-      return const QappIsolatedResponse(
-        ok: false,
-        crashed: true,
-        error: 'Isolated app runner has already been disposed.',
-      );
+  ) async {
+    final resp = await _send({
+      'cmd': 'action',
+      'action': action,
+      'state': _sanitizeMap(state),
+      'payload': _sanitizeMap(payload),
+    });
+    if (resp.state != null) {
+      _lastKnownState = Map<String, Object?>.from(resp.state!);
     }
-    if (_crashed) {
-      return QappIsolatedResponse(
-        ok: false,
-        crashed: true,
-        error: _crashReason ?? 'Isolated app process crashed.',
-      );
-    }
-    final id = _nextId++;
-    final completer = Completer<QappIsolatedResponse>();
-    _pending[id] = completer;
-    _workerPort.send({...request, 'id': id});
-
-    try {
-      return await completer.future.timeout(actionTimeout);
-    } on TimeoutException {
-      _pending.remove(id);
-      _markCrashed(
-        'App hung for >${actionTimeout.inSeconds}s and was terminated safely.',
-        timedOut: true,
-      );
-      return QappIsolatedResponse(
-        ok: false,
-        crashed: true,
-        timedOut: true,
-        error: _crashReason,
-      );
-    }
+    return resp;
   }
 
-  void _onWorkerMessage(dynamic msg) {
-    if (msg is! Map<Object?, Object?>) return;
-    final id = msg['id'];
-    if (id is! int) return;
-    final completer = _pending.remove(id);
-    if (completer == null || completer.isCompleted) return;
-
-    final ok = msg['ok'] == true;
-    final rawTree = msg['tree'];
-    final rawState = msg['state'];
-    final rawPrinted = msg['printed'];
-    completer.complete(
-      QappIsolatedResponse(
-        ok: ok,
-        crashed: msg['crashed'] == true,
-        error: msg['error'] as String?,
-        uiTree: rawTree is Map<Object?, Object?> ? rawTree : null,
-        state: rawState is Map
-            ? {for (final e in rawState.entries) '${e.key}': e.value}
-            : null,
-        printedLines:
-            rawPrinted is List ? [for (final p in rawPrinted) '$p'] : const [],
-      ),
-    );
-  }
-
-  void _markCrashed(String reason, {bool timedOut = false}) {
-    if (_crashed) return;
-    _crashed = true;
-    _crashReason = reason;
-    try {
-      _isolate.kill(priority: Isolate.immediate);
-    } catch (_) {}
-    for (final c in _pending.values) {
-      if (!c.isCompleted) {
-        c.complete(
-          QappIsolatedResponse(
-            ok: false,
-            crashed: true,
-            timedOut: timedOut,
-            error: reason,
-          ),
+  /// Gracefully shuts down the `.qapp` by firing remaining teardown lifecycle
+  /// events (`paused` → `stopped` → `destroyed(reason)`), releasing the
+  /// Isolate, unregistering from [QappProcessRegistry], and notifying any
+  /// attached UI host callback.
+  Future<void> terminate({
+    String reason = 'exit',
+    Map<String, Object?>? state,
+  }) async {
+    if (_disposed) return;
+    if (state != null) {
+      _lastKnownState = Map<String, Object?>.from(state);
+    }
+    if (!_crashed && _lifecycleState != QappLifecycleState.destroyed) {
+      if (_lifecycleState == QappLifecycleState.resumed) {
+        await dispatchLifecycle(
+          QappLifecycleState.paused,
+          state: _lastKnownState,
+          reason: reason,
+        );
+      }
+      if (!_crashed &&
+          (_lifecycleState == QappLifecycleState.started ||
+              _lifecycleState == QappLifecycleState.paused)) {
+        await dispatchLifecycle(
+          QappLifecycleState.stopped,
+          state: _lastKnownState,
+          reason: reason,
+        );
+      }
+      if (!_crashed && _lifecycleState != QappLifecycleState.destroyed) {
+        await dispatchLifecycle(
+          QappLifecycleState.destroyed,
+          state: _lastKnownState,
+          reason: reason,
         );
       }
     }
-    _pending.clear();
+    if (!_terminatedNotified) {
+      _terminatedNotified = true;
+      try {
+        _onTerminated?.call(reason);
+      } catch (_) {}
+    }
+    await _disposeRaw();
   }
 
-  /// Terminates the isolated worker immediately and releases all ports.
-  Future<void> dispose() async {
+  /// Terminates the isolated worker gracefully (firing teardown lifecycle hooks
+  /// if not already destroyed) and releases all ports.
+  Future<void> dispose() => terminate(reason: 'exit');
+
+  final Map<int, Timer> _pendingTimers = {};
+
+  void _cancelAllTimers() {
+    for (final t in _pendingTimers.values) {
+      t.cancel();
+    }
+    _pendingTimers.clear();
+  }
+
+  Future<void> _disposeRaw() async {
     if (_disposed) return;
     _disposed = true;
+    _cancelAllTimers();
+    QappProcessRegistry._unregisterRunner(this);
     try {
       _workerPort.send(const {'cmd': 'dispose'});
     } catch (_) {}
@@ -385,8 +623,145 @@ class QappIsolatedRunner {
       }
     }
     _pending.clear();
+    if (!_lifecycleController.isClosed) {
+      await _lifecycleController.close();
+    }
+  }
+
+  Future<QappIsolatedResponse> _send(
+    Map<String, Object?> request, {
+    Duration? timeoutOverride,
+  }) async {
+    if (_disposed) {
+      return const QappIsolatedResponse(
+        ok: false,
+        crashed: true,
+        error: 'Isolated app runner has already been disposed.',
+      );
+    }
+    if (_crashed) {
+      return QappIsolatedResponse(
+        ok: false,
+        crashed: true,
+        error: _crashReason ?? 'Isolated app process crashed.',
+      );
+    }
+    final id = _nextId++;
+    final completer = Completer<QappIsolatedResponse>();
+    _pending[id] = completer;
+
+    final limit = timeoutOverride ?? actionTimeout;
+    _pendingTimers[id] = Zone.root.createTimer(limit, () {
+      _pendingTimers.remove(id);
+      final pending = _pending.remove(id);
+      if (pending != null && !pending.isCompleted) {
+        _markCrashed(
+          'App hung for >${limit.inMilliseconds}ms and was terminated safely.',
+          timedOut: true,
+        );
+        pending.complete(
+          QappIsolatedResponse(
+            ok: false,
+            crashed: true,
+            timedOut: true,
+            error: _crashReason,
+          ),
+        );
+      }
+    });
+
+    _workerPort.send({...request, 'id': id});
+    try {
+      return await completer.future;
+    } finally {
+      _pendingTimers.remove(id)?.cancel();
+    }
+  }
+
+  void _onWorkerMessage(dynamic msg) {
+    if (msg is! Map<Object?, Object?>) return;
+    final id = msg['id'];
+    if (id is! int) return;
+    _pendingTimers.remove(id)?.cancel();
+    final completer = _pending.remove(id);
+    if (completer == null || completer.isCompleted) return;
+
+    final ok = msg['ok'] == true;
+    final rawTree = msg['tree'];
+    final rawState = msg['state'];
+    final rawPrinted = msg['printed'];
+    completer.complete(
+      QappIsolatedResponse(
+        ok: ok,
+        crashed: msg['crashed'] == true,
+        hookInvoked: msg['hookInvoked'] == true,
+        error: msg['error'] as String?,
+        uiTree: rawTree is Map<Object?, Object?> ? rawTree : null,
+        state: rawState is Map
+            ? {for (final e in rawState.entries) '${e.key}': e.value}
+            : null,
+        printedLines:
+            rawPrinted is List ? [for (final p in rawPrinted) '$p'] : const [],
+      ),
+    );
+  }
+
+  void _markCrashed(String reason, {bool timedOut = false}) {
+    if (_crashed) return;
+    _crashed = true;
+    _crashReason = reason;
+    _cancelAllTimers();
+    final prev = _lifecycleState;
+    _lifecycleState = QappLifecycleState.destroyed;
+    final ev = QappLifecycleEvent(
+      appId: appId,
+      state: QappLifecycleState.destroyed,
+      previousState: prev,
+      reason: timedOut ? 'timeout' : 'crash',
+      timestamp: DateTime.now(),
+      error: reason,
+    );
+    _lifecycleHistory.add(ev);
+    if (!_lifecycleController.isClosed) {
+      _lifecycleController.add(ev);
+    }
+    QappProcessRegistry._unregisterRunner(this);
+    try {
+      _isolate.kill(priority: Isolate.immediate);
+    } catch (_) {}
+    for (final c in _pending.values) {
+      if (!c.isCompleted) {
+        c.complete(
+          QappIsolatedResponse(
+            ok: false,
+            crashed: true,
+            timedOut: timedOut,
+            error: reason,
+          ),
+        );
+      }
+    }
+    _pending.clear();
   }
 }
+
+String _lifecycleEventName(QappLifecycleState state) => switch (state) {
+      QappLifecycleState.created => 'create',
+      QappLifecycleState.started => 'start',
+      QappLifecycleState.resumed => 'resume',
+      QappLifecycleState.paused => 'pause',
+      QappLifecycleState.stopped => 'stop',
+      QappLifecycleState.destroyed => 'destroy',
+    };
+
+String _lifecycleHookName(QappLifecycleState state) => switch (state) {
+      QappLifecycleState.created => 'onCreate',
+      QappLifecycleState.started => 'onStart',
+      QappLifecycleState.resumed => 'onResume',
+      QappLifecycleState.paused => 'onPause',
+      QappLifecycleState.stopped => 'onStop',
+      QappLifecycleState.destroyed => 'onDestroy',
+    };
 
 Map<Object?, Object?> _sanitizeMap(Map<Object?, Object?> src) {
   final out = <Object?, Object?>{};
@@ -401,6 +776,15 @@ Object? _sanitizeValue(Object? v) {
   if (v is List) return [for (final x in v) _sanitizeValue(x)];
   if (v is Map) return _sanitizeMap(v);
   return '$v';
+}
+
+int? _resolveCallableArity(Object? fn) {
+  if (fn is QudsUserFunction) return fn.parameters.length;
+  if (fn is QudsOverloadSet && fn.overloads.isNotEmpty) {
+    return fn.overloads.last.parameters.length;
+  }
+  if (fn is QudsCallable) return 1;
+  return null;
 }
 
 Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
@@ -476,7 +860,100 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
     }
     final id = raw['id'] as int? ?? 0;
     try {
-      if (cmd == 'render') {
+      if (cmd == 'lifecycle') {
+        final eventName = '${raw['event'] ?? ''}';
+        final hookName = '${raw['hook'] ?? ''}';
+        final reason = '${raw['reason'] ?? ''}';
+        var st = _sanitizeMap(
+          (raw['state'] as Map<Object?, Object?>?) ?? const {},
+        );
+        st['_workDir'] = workDir;
+        st['_appId'] = appId;
+        st['_lifecycle'] = eventName;
+
+        var hookInvoked = false;
+        final printed = <String>[];
+
+        // 1. Named lifecycle hook (onCreate, onStart, onResume, onPause, onStop, onDestroy)
+        final specificArity =
+            _resolveCallableArity(activeSession.getVariable(hookName));
+        if (specificArity != null) {
+          hookInvoked = true;
+          activeSession.setVariable('__qp_state', st);
+          activeSession.setVariable('__qp_reason', reason);
+          final callExpr = specificArity <= 0
+              ? '$hookName()'
+              : (specificArity == 1
+                  ? '$hookName(__qp_state)'
+                  : '$hookName(__qp_state, __qp_reason)');
+          final hookRes = await activeSession.run(
+            callExpr,
+            file: '__qapp_isolated__#$hookName',
+          );
+          printed.addAll(hookRes.printedLines);
+          if (!hookRes.succeeded) {
+            replyTo.send({
+              'id': id,
+              'ok': false,
+              'hookInvoked': true,
+              'error': '${hookRes.error}',
+              'printed': printed,
+            });
+            continue;
+          }
+          if (hookRes.value is Map) {
+            st = _sanitizeMap(hookRes.value as Map<Object?, Object?>);
+          }
+        }
+
+        // 2. Unified onLifecycle(event, state, payload) hook
+        final unifiedArity =
+            _resolveCallableArity(activeSession.getVariable('onLifecycle'));
+        if (unifiedArity != null) {
+          hookInvoked = true;
+          activeSession.setVariable('__qp_event', eventName);
+          activeSession.setVariable('__qp_state', st);
+          activeSession.setVariable('__qp_payload', <Object?, Object?>{
+            'event': eventName,
+            'reason': reason,
+            'timestamp': DateTime.now().toIso8601String(),
+          });
+          final callExpr = unifiedArity <= 1
+              ? 'onLifecycle(__qp_event)'
+              : (unifiedArity == 2
+                  ? 'onLifecycle(__qp_event, __qp_state)'
+                  : 'onLifecycle(__qp_event, __qp_state, __qp_payload)');
+          final uniRes = await activeSession.run(
+            callExpr,
+            file: '__qapp_isolated__#onLifecycle',
+          );
+          printed.addAll(uniRes.printedLines);
+          if (!uniRes.succeeded) {
+            replyTo.send({
+              'id': id,
+              'ok': false,
+              'hookInvoked': true,
+              'error': '${uniRes.error}',
+              'printed': printed,
+            });
+            continue;
+          }
+          if (uniRes.value is Map) {
+            st = _sanitizeMap(uniRes.value as Map<Object?, Object?>);
+          }
+        }
+
+        st['_workDir'] = workDir;
+        st['_appId'] = appId;
+        st['_lifecycle'] = eventName;
+        replyTo.send({
+          'id': id,
+          'ok': true,
+          'hookInvoked': hookInvoked,
+          'state': st,
+          'printed': printed,
+        });
+      } else if (cmd == 'render') {
         final st = _sanitizeMap(
           (raw['state'] as Map<Object?, Object?>?) ?? const {},
         );

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/interpreter.dart';
 import 'package:quds/interpreter_isolate.dart';
+import 'package:quds_studio/audio_engine.dart';
+import 'package:quds_studio/standalone_app_page.dart';
 import '../.dart_tool/quds/out/lib/main.dart';
 import '../.dart_tool/quds/out/lib/player_settings_store.dart';
 import '../.dart_tool/quds/out/lib/qapp_library_store.dart';
@@ -779,5 +781,79 @@ void main() {
     expect(wdResp.error, contains('Permission denied'));
     expect(File('${tmpWork.path}/secret.txt').existsSync(), isFalse);
     await runnerWdDenied.dispose();
+  });
+
+  testWidgets('Regression: ai_agent_sandbox.qapp (host:ai_tools) runs cleanly & QudsStandaloneAppPage stops all audio immediately on Back',
+      (tester) async {
+    // 1. Verify ai_agent_sandbox.qapp runs inside QudsStandaloneAppPage with ZERO Unknown import errors!
+    final aiFile = File(
+      '/home/antigravity/MohammedAsaadAsaad/quds_examples/qapp_packages/catalog/apps/ai_agent_sandbox.qapp',
+    );
+    if (aiFile.existsSync()) {
+      final decoded = QappCodec.decode(
+        aiFile.readAsBytesSync(),
+        enforceRuntime: hostRuntimeInfo(),
+      );
+      final ws = decoded.package.toWorkspace();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: QudsStandaloneAppPage(
+            title: 'AI Sandbox',
+            isArabic: true,
+            isDark: true,
+            workspace: ws,
+            showTopBar: false,
+          ),
+        ),
+      );
+      for (var i = 0; i < 15; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+        await tester.pump();
+      }
+      expect(find.textContaining('Unknown import'), findsNothing);
+      expect(find.textContaining('E900'), findsNothing);
+    }
+
+    // 2. Verify pushing a continuous-audio .qapp and pressing Back stops all audio IMMEDIATELY on deactivate/dispose!
+    final audioWs = QudsWorkspace(name: 'hum_exit_test', entryPoint: 'main.quds');
+    audioWs.writeFile(
+      'main.quds',
+      'use quds:viz as viz\n'
+      'use quds:audio as audio\n'
+      'clk = viz.animate(fps: 60)\n'
+      'audio.hum("engine", freq: 180.0, volume: 0.4, wave: "saw", active: true)\n'
+      'sc = viz.scene(title: "Audio Test", bounds: [-2.0, 2.0, -2.0, 2.0])\n'
+      'sc.circle("c", [0.0, 0.0], 1.0)\n'
+      'sc.render()\n',
+    );
+    final navKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navKey,
+        home: const Scaffold(body: Center(child: Text('HOME_SCREEN'))),
+      ),
+    );
+    navKey.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => QudsStandaloneAppPage(
+          title: 'Hum Test',
+          isArabic: true,
+          isDark: true,
+          workspace: audioWs,
+          showTopBar: false,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final genBeforePop = QudsAudioEngine.instance.stopGeneration;
+
+    // Press Back -> MUST immediately increment stopGeneration & silence all hums!
+    navKey.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('HOME_SCREEN'), findsOneWidget);
+    expect(QudsAudioEngine.instance.stopGeneration, greaterThan(genBeforePop));
+    expect(QudsAudioEngine.instance.activeHumCount, 0);
   });
 }

@@ -1488,3 +1488,10 @@ List<int> _sha256Bytes(List<int> data) {
   }
   return out;
 }
+
+/// Public builder for the `host:store` module used by standalone Quds apps.
+QudsHostModule buildStudioStoreHostModule() => _buildStudioStoreModule();
+
+/// Public builder for the `host:crypto` module used by standalone Quds apps.
+QudsHostModule buildStudioCryptoHostModule() => _buildPureDartCryptoModule();
+

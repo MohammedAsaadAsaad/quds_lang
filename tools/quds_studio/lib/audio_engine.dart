@@ -44,18 +44,27 @@ class QudsAudioEngine {
   bool _initAttempted = false;
   bool _ready = false;
   Future<void>? _initFuture;
+  int _generation = 0;
 
   final Map<String, AudioSource> _sfxSources = {};
   final Map<String, AudioSource> _toneSources = {};
   final Map<String, _HumChannel> _humChannels = {};
+  final Set<String> _loadingHumIds = {};
+  final Set<SoundHandle> _activeHandles = {};
   final Map<String, int> _lastPlayMs = {};
 
-  /// Toggles global audio ON/OFF and immediately stops any active hums if muted.
+  /// Number of currently active continuous hum channels.
+  int get activeHumCount => _humChannels.length;
+
+  /// Monotonic counter incremented on every [stopAll] call.
+  int get stopGeneration => _generation;
+
+  /// Toggles global audio ON/OFF and immediately stops all active sounds if muted.
   void setEnabled(bool value) {
     if (enabled.value == value) return;
     enabled.value = value;
     if (!value) {
-      stopAllHums();
+      stopAll();
     }
   }
 
@@ -65,26 +74,26 @@ class QudsAudioEngine {
   void processOutputs(List<QudsAudioOutput> commands) {
     if (commands.isEmpty) return;
     if (!enabled.value) {
-      // Still honor explicit stop/stopAll if needed
       for (final cmd in commands) {
         if (cmd.action == 'stopAll' || cmd.action == 'stop') {
-          stopAllHums();
+          stopAll();
         }
       }
       return;
     }
+    final gen = _generation;
     if (!_ready) {
       unawaited(_ensureInitialized().then((_) {
-        if (_ready && enabled.value) {
+        if (_ready && enabled.value && gen == _generation) {
           for (final cmd in commands) {
-            _dispatchOne(cmd);
+            _dispatchOne(cmd, gen);
           }
         }
       }));
       return;
     }
     for (final cmd in commands) {
-      _dispatchOne(cmd);
+      _dispatchOne(cmd, gen);
     }
   }
 
@@ -96,14 +105,23 @@ class QudsAudioEngine {
     ]);
   }
 
-  /// Stops all continuous state-reactive hum oscillators (e.g. when switching
-  /// projects, pausing simulation, exiting full-screen, or muting audio).
-  void stopAllHums() {
+  /// Immediately stops ALL playing audio — every continuous hum oscillator,
+  /// active SFX, tone, and cancels any in-flight async waveform/tone loads.
+  void stopAll() {
+    _generation++;
+    _loadingHumIds.clear();
     if (!_ready) {
       _humChannels.clear();
+      _activeHandles.clear();
       return;
     }
     final soloud = SoLoud.instance;
+    for (final handle in List<SoundHandle>.from(_activeHandles)) {
+      try {
+        unawaited(soloud.stop(handle));
+      } catch (_) {}
+    }
+    _activeHandles.clear();
     for (final ch in _humChannels.values) {
       try {
         unawaited(soloud.stop(ch.handle));
@@ -111,12 +129,33 @@ class QudsAudioEngine {
       } catch (_) {}
     }
     _humChannels.clear();
+    for (final src in _sfxSources.values) {
+      for (final h in List<SoundHandle>.from(src.handles)) {
+        try {
+          unawaited(soloud.stop(h));
+        } catch (_) {}
+      }
+    }
+    for (final src in _toneSources.values) {
+      for (final h in List<SoundHandle>.from(src.handles)) {
+        try {
+          unawaited(soloud.stop(h));
+        } catch (_) {}
+      }
+    }
   }
+
+  /// Stops all active audio & continuous state-reactive hum oscillators
+  /// (e.g. when switching projects, pausing simulation, exiting full-screen,
+  /// pressing Back, or muting audio).
+  void stopAllHums() => stopAll();
 
   /// Stops a single hum channel by [id].
   void stopHum(String id) {
+    _loadingHumIds.remove(id);
     final ch = _humChannels.remove(id);
     if (ch == null || !_ready) return;
+    _activeHandles.remove(ch.handle);
     try {
       unawaited(SoLoud.instance.stop(ch.handle));
       unawaited(SoLoud.instance.disposeSource(ch.source));
@@ -173,14 +212,22 @@ class QudsAudioEngine {
     }
   }
 
-  void _dispatchOne(QudsAudioOutput cmd) {
-    if (!_ready || !enabled.value) return;
+  void _trackHandle(SoundHandle handle) {
+    if (_activeHandles.length > 64) {
+      _activeHandles.clear();
+    }
+    _activeHandles.add(handle);
+  }
+
+  void _dispatchOne(QudsAudioOutput cmd, int gen) {
+    if (!_ready || !enabled.value || gen != _generation) return;
     switch (cmd.action) {
       case 'sfx':
         _playSfx(
           cmd.name ?? 'click',
           volume: cmd.volume,
           pitch: cmd.pitch,
+          gen: gen,
         );
       case 'tone':
         unawaited(_playTone(
@@ -188,6 +235,7 @@ class QudsAudioEngine {
           durationMs: cmd.durationMs ?? 120,
           wave: cmd.wave,
           volume: cmd.volume,
+          gen: gen,
         ));
       case 'hum':
         final id = cmd.name ?? 'engine';
@@ -199,20 +247,27 @@ class QudsAudioEngine {
             freq: cmd.freq ?? 110.0,
             volume: cmd.volume,
             wave: cmd.wave,
+            gen: gen,
           ));
         }
       case 'stop':
         if (cmd.name != null) {
           stopHum(cmd.name!);
         } else {
-          stopAllHums();
+          stopAll();
         }
       case 'stopAll':
-        stopAllHums();
+        stopAll();
     }
   }
 
-  void _playSfx(String name, {double volume = 0.7, double pitch = 1.0}) {
+  void _playSfx(
+    String name, {
+    double volume = 0.7,
+    double pitch = 1.0,
+    required int gen,
+  }) {
+    if (gen != _generation || !enabled.value) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final last = _lastPlayMs['sfx_$name'] ?? 0;
     if (nowMs - last < 22) return; // Prevent audio clipping spam at 60fps
@@ -223,6 +278,7 @@ class QudsAudioEngine {
     try {
       final soloud = SoLoud.instance;
       final handle = soloud.play(src, volume: volume.clamp(0.0, 1.0));
+      _trackHandle(handle);
       if ((pitch - 1.0).abs() > 0.01) {
         soloud.setRelativePlaySpeed(handle, pitch.clamp(0.35, 3.0));
       }
@@ -234,7 +290,9 @@ class QudsAudioEngine {
     required int durationMs,
     required String wave,
     required double volume,
+    required int gen,
   }) async {
+    if (gen != _generation || !enabled.value) return;
     final qFreq = (freq / 4.0).round() * 4;
     final qMs = ((durationMs / 20.0).round() * 20).clamp(40, 1200);
     final key = '${wave}_${qFreq}_$qMs';
@@ -260,7 +318,9 @@ class QudsAudioEngine {
         src = await soloud.loadMem('quds_tone_$key.wav', wav);
         _toneSources[key] = src;
       }
-      soloud.play(src, volume: volume.clamp(0.0, 1.0));
+      if (gen != _generation || !enabled.value) return;
+      final handle = soloud.play(src, volume: volume.clamp(0.0, 1.0));
+      _trackHandle(handle);
     } catch (_) {}
   }
 
@@ -269,7 +329,9 @@ class QudsAudioEngine {
     required double freq,
     required double volume,
     required String wave,
+    required int gen,
   }) async {
+    if (gen != _generation || !enabled.value) return;
     try {
       final soloud = SoLoud.instance;
       final existing = _humChannels[id];
@@ -282,18 +344,32 @@ class QudsAudioEngine {
         soloud.setVolume(existing.handle, volume.clamp(0.0, 0.7));
         return;
       }
-      final src = await soloud.loadWaveform(
-        _mapWaveForm(wave),
-        true, // superWave for rich engine/turbine harmonics
-        0.22,
-        0.08,
-      );
+      // Prevent concurrent 60fps frames from spawning duplicate orphaned looping handles!
+      if (_loadingHumIds.contains(id)) return;
+      _loadingHumIds.add(id);
+      AudioSource? src;
+      try {
+        src = await soloud.loadWaveform(
+          _mapWaveForm(wave),
+          true, // superWave for rich engine/turbine harmonics
+          0.22,
+          0.08,
+        );
+      } finally {
+        _loadingHumIds.remove(id);
+      }
+      // If stopAll()/dispose() fired while loadWaveform was in-flight, abort immediately!
+      if (gen != _generation || !enabled.value) {
+        unawaited(soloud.disposeSource(src));
+        return;
+      }
       soloud.setWaveformFreq(src, freq.clamp(25.0, 3000.0));
       final handle = soloud.play(
         src,
         volume: volume.clamp(0.0, 0.7),
         looping: true,
       );
+      _trackHandle(handle);
       _humChannels[id] = _HumChannel(source: src, handle: handle, wave: wave);
     } catch (_) {}
   }

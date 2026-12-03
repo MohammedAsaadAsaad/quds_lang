@@ -4,6 +4,7 @@ use package:flutter/material.dart
 use package:flutter/services.dart
 use package:quds/interpreter.dart
 use package:quds/interpreter_isolate.dart
+use package:quds_studio/audio_engine.dart
 use package:quds_studio/standalone_app_page.dart
 use player_modals
 use player_settings_store
@@ -407,6 +408,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
             showTopBar: false
             onConfigureSession: (sess: QudsSession) -> attachPerAppWorkDirModules(sess, rec.workDirPath, deniedCapabilities: deniedCaps)
         await Navigator.of(context).push(MaterialPageRoute<void>(builder: vizBuilder))
+      QudsAudioEngine.instance.stopAll()
       if mounted:
         await _reloadApps()
     catch e:

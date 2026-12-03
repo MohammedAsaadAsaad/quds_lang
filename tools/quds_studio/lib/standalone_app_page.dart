@@ -17,6 +17,8 @@ import 'app_screen_renderer.dart';
 import 'audio_engine.dart';
 import 'engine3d_widget.dart';
 import 'gamepad_controller.dart';
+import 'studio_web_server.dart'
+    show buildStudioCryptoHostModule, buildStudioStoreHostModule;
 import 'viz2_widgets.dart';
 import 'viz_widgets.dart';
 
@@ -61,7 +63,7 @@ class QudsStandaloneAppPage extends StatefulWidget {
 }
 
 class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late QudsSession _session;
   final ValueNotifier<QudsRunResult?> _result = ValueNotifier(null);
 
@@ -70,6 +72,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
   bool _animPlaying = false;
   bool _running = false;
   bool _updating = false;
+  bool _pageActive = true;
   bool _showControlsPanel = false;
   double _measuredFps = 0.0;
   int _uiEventSeq = 0;
@@ -78,53 +81,118 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initSession();
     _launch();
   }
 
   @override
-  void dispose() {
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      QudsAudioEngine.instance.stopAll();
+      if (_animPlaying) {
+        _stopTicker();
+      }
+    }
+  }
+
+  @override
+  void deactivate() {
+    _pageActive = false;
     _stopTicker();
-    QudsAudioEngine.instance.stopAllHums();
+    QudsAudioEngine.instance.stopAll();
+    super.deactivate();
+  }
+
+  @override
+  void dispose() {
+    _pageActive = false;
+    WidgetsBinding.instance.removeObserver(this);
+    _stopTicker();
+    QudsAudioEngine.instance.stopAll();
     _session.stop();
     _session.dispose();
     _result.dispose();
     super.dispose();
   }
 
+  bool _workspaceReferences(String needle) {
+    final src = widget.source;
+    if (src != null && src.contains(needle)) return true;
+    final ws = widget.workspace;
+    if (ws != null) {
+      for (final content in ws.files.values) {
+        if (content.contains(needle)) return true;
+      }
+    }
+    return false;
+  }
+
   void _initSession() {
+    final needsAiTools =
+        widget.usesSystemBridge || _workspaceReferences('host:ai_tools');
+    final needsSensors =
+        widget.usesSystemBridge || _workspaceReferences('host:sensors');
+    final needsStore = _workspaceReferences('host:store');
+    final needsCrypto = _workspaceReferences('host:crypto');
+
+    final extraCaps = <QudsCapability>[
+      if (needsAiTools) ...[
+        QudsCapability.custom('ai.orders.read'),
+        QudsCapability.custom('ai.sensors.read'),
+      ],
+      if (needsSensors) QudsCapability.custom('sensors.read'),
+    ];
+
     final policy = widget.usesBenchmarkPolicy
         ? QudsExecutionPolicy.standard(
             maxSteps: 180000000,
             maxCallDepth: 256,
             maxCollectionLength: 500000,
             timeout: const Duration(seconds: 30),
-          ).copyWith(yieldEveryNSteps: 4000)
-        : widget.usesSystemBridge
-            ? QudsExecutionPolicy.standard(
-                maxSteps: 600000,
-                maxCallDepth: 128,
-                maxCollectionLength: 50000,
-                timeout: const Duration(seconds: 12),
-              ).copyWith(
-                yieldEveryNSteps: 3000,
-                capabilities: [
-                  QudsCapability.custom('ai.orders.read'),
-                  QudsCapability.custom('ai.sensors.read'),
-                ],
-              )
-            : QudsExecutionPolicy.standard(
-                maxSteps: 600000,
-                maxCallDepth: 128,
-                maxCollectionLength: 50000,
-                timeout: const Duration(seconds: 12),
-              ).copyWith(yieldEveryNSteps: 3000);
+          ).copyWith(yieldEveryNSteps: 4000, capabilities: extraCaps)
+        : QudsExecutionPolicy.standard(
+            maxSteps: 600000,
+            maxCallDepth: 128,
+            maxCollectionLength: 50000,
+            timeout: const Duration(seconds: 12),
+          ).copyWith(
+            yieldEveryNSteps: 3000,
+            capabilities: extraCaps,
+          );
 
     final hostModules = <QudsHostModule>[];
-    if (widget.usesSystemBridge) {
+    if (needsAiTools) {
       hostModules.add(
         buildAiToolsHostModule(auditLog: <String>[]),
       );
+    }
+    if (needsSensors) {
+      hostModules.add(
+        QudsHostModule.builder(
+          'host:sensors',
+          description: 'Simulated laboratory hardware sensor bridge.',
+        )
+            .function(
+              'readCelsius',
+              (pos, named, ctx) =>
+                  23.4 + ((pos.isNotEmpty ? (pos[0] as num) : 1) * 1.1),
+              capability: 'sensors.read',
+              signature: 'readCelsius(channel: int) -> double',
+              documentation:
+                  'Reads temperature in Celsius from a lab channel.',
+            )
+            .build(),
+      );
+    }
+    if (needsStore) {
+      hostModules.add(buildStudioStoreHostModule());
+    }
+    if (needsCrypto) {
+      hostModules.add(buildStudioCryptoHostModule());
     }
 
     _session = QudsSession(
@@ -143,15 +211,16 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
   String _execFile() => widget.workspace?.entryPoint ?? widget.fileName;
 
   void _dispatchAudio(QudsRunResult res) {
+    if (!_pageActive || !mounted) return;
     if (res.succeeded && res.audioOutputs.isNotEmpty) {
       QudsAudioEngine.instance.processOutputs(res.audioOutputs);
     }
   }
 
   Future<void> _launch() async {
-    if (_running) return;
+    if (_running || !_pageActive) return;
     _stopTicker();
-    QudsAudioEngine.instance.stopAllHums();
+    QudsAudioEngine.instance.stopAll();
     _session.resetAnimation();
     _uiEventSeq = 0;
     setState(() => _running = true);
@@ -166,7 +235,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
               file: _execFile(),
               preferBytecode: true,
             );
-      if (!mounted) return;
+      if (!mounted || !_pageActive) return;
       _result.value = res;
       _dispatchAudio(res);
       final anim = res.animationSpec;
@@ -192,7 +261,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
     setState(() => _animPlaying = true);
     _lastTickElapsed = null;
     _ticker = createTicker((elapsed) {
-      if (!mounted || !_animPlaying) return;
+      if (!mounted || !_animPlaying || !_pageActive) return;
       final prev = _lastTickElapsed;
       if (prev == null) {
         _lastTickElapsed = elapsed;
@@ -213,7 +282,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
   }
 
   Future<void> _stepFrame(double dt) async {
-    if (_updating || _running) return;
+    if (_updating || _running || !_pageActive) return;
     _updating = true;
     try {
       final res = await _session.stepFrame(
@@ -221,7 +290,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
         source: _execSource(),
         file: _execFile(),
       );
-      if (!mounted) return;
+      if (!mounted || !_pageActive) return;
       _result.value = res;
       _dispatchAudio(res);
     } finally {
@@ -262,12 +331,12 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
   }
 
   Future<void> _updateInteractive(Map<String, Object?> patch) async {
-    if (_running) return;
+    if (_running || !_pageActive) return;
     _pendingPatch = {...?_pendingPatch, ...patch};
     if (_updating) return;
     _updating = true;
     try {
-      while (_pendingPatch != null && mounted && !_running) {
+      while (_pendingPatch != null && mounted && _pageActive && !_running) {
         final next = _pendingPatch!;
         _pendingPatch = null;
         final res = widget.workspace != null
@@ -280,7 +349,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                 source: _execSource(),
                 file: _execFile(),
               );
-        if (!mounted) return;
+        if (!mounted || !_pageActive) return;
         _result.value = res;
         _dispatchAudio(res);
       }
@@ -291,7 +360,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
 
   Future<void> _restartApp() async {
     _stopTicker();
-    QudsAudioEngine.instance.stopAllHums();
+    QudsAudioEngine.instance.stopAll();
     _pendingPatch = null;
     await _launch();
   }

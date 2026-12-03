@@ -613,5 +613,84 @@ render(data: Map) -> Map:
         );
       },
     );
+
+    test(
+      'quds:workdir browses, reads, writes, edits, renames, copies, and deletes files strictly jailed inside app workDir',
+      () async {
+        final tmpWork = Directory.systemTemp.createTempSync('quds_wd_fs_');
+        addTearDown(() {
+          if (tmpWork.existsSync()) tmpWork.deleteSync(recursive: true);
+        });
+
+        final ws = QudsWorkspace(name: 'wd_app', entryPoint: 'main.quds');
+        ws.writeFile('main.quds', '''
+use quds:workdir as wd
+use quds:ui as ui
+
+render(data: Map) -> Map:
+  names = wd.listNames("notes")
+  txt = wd.readText("notes/journal.txt") ?? ""
+  return ui.page(title: "WD", body: ui.text("{names.length}|{txt}"))
+
+onAction(action: String, data: Map, payload: Map) -> Map:
+  if action == "create_files":
+    wd.mkdir("notes")
+    wd.writeText("notes/draft.txt", "Hello")
+    wd.appendText("notes/draft.txt", " Quds!")
+    wd.copy("notes/draft.txt", "notes/backup.txt")
+    wd.rename("notes/draft.txt", "notes/journal.txt")
+    wd.writeJson("meta.json", ["a", "b", "c"])
+    data["count"] = wd.list("notes").length
+    data["exists"] = wd.exists("notes/journal.txt")
+  else if action == "delete_backup":
+    wd.delete("notes/backup.txt")
+    data["count"] = wd.list("notes").length
+  else if action == "escape_attempt":
+    wd.readText("../outside.txt")
+  else if action == "abs_escape":
+    wd.writeText("/tmp/pwned.txt", "no")
+  return data
+''');
+
+        final r1 = await QappIsolatedRunner.spawn(
+          workspace: ws,
+          workDirPath: tmpWork.path,
+        );
+        final act1 = await r1.dispatchAction('create_files', {}, {});
+        expect(act1.ok, isTrue, reason: act1.error);
+        expect(act1.state?['count'], 2);
+        expect(act1.state?['exists'], isTrue);
+        expect(
+          File('${tmpWork.path}/notes/journal.txt').readAsStringSync(),
+          'Hello Quds!',
+        );
+        expect(File('${tmpWork.path}/meta.json').existsSync(), isTrue);
+
+        // Path traversal and absolute paths MUST fail safely!
+        final esc1 = await r1.dispatchAction('escape_attempt', {}, {});
+        expect(esc1.ok, isFalse);
+        expect(esc1.error, contains('forbidden'));
+
+        final esc2 = await r1.dispatchAction('abs_escape', {}, {});
+        expect(esc2.ok, isFalse);
+        expect(esc2.error, contains('escapes'));
+
+        final del = await r1.dispatchAction('delete_backup', {}, {});
+        expect(del.ok, isTrue);
+        expect(del.state?['count'], 1);
+        await r1.dispose();
+
+        // Reopen in fresh Isolate -> workDir files persist on disk!
+        final r2 = await QappIsolatedRunner.spawn(
+          workspace: ws,
+          workDirPath: tmpWork.path,
+        );
+        final ren = await r2.render({});
+        expect(ren.ok, isTrue);
+        final body = ren.uiTree?['body'] as Map?;
+        expect(body?['text'], '1|Hello Quds!');
+        await r2.dispose();
+      },
+    );
   });
 }

@@ -297,6 +297,7 @@ class QudsExecutionPolicy {
       'quds:assets',
       'quds:ui',
       'quds:storage',
+      'quds:workdir',
       'dart:math',
       'dart:convert',
     },

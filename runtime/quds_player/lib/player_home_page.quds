@@ -329,6 +329,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
             isDark: true
             compactControls: rec.info.manifest.compactControls
             showTopBar: false
+            onConfigureSession: (sess: QudsSession) -> attachPerAppWorkDirModules(sess, rec.workDirPath)
         Navigator.of(context).push(MaterialPageRoute<void>(builder: vizBuilder))
     catch e:
       if mounted:

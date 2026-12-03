@@ -60,6 +60,7 @@ class QudsRuntimeInfo {
       'quds:assets': 1,
       'quds:ui': 1,
       'quds:storage': 1,
+      'quds:workdir': 1,
       'quds:data': 1,
       'quds:game': 1,
       'quds:pen': 1,
@@ -89,6 +90,7 @@ class QudsRuntimeInfo {
       'quds:data': 1,
       'quds:assets': 1,
       'quds:storage': 1,
+      'quds:workdir': 1,
       'quds:web': 1,
     },
   );

@@ -37,6 +37,7 @@ import 'storage_module.dart';
 import 'ui_module.dart';
 import 'values.dart';
 import 'viz_module.dart';
+import 'workdir_module.dart';
 import 'workspace.dart';
 
 /// Result returned by executing a Quds script or notebook cell in [QudsSession].
@@ -669,6 +670,7 @@ class QudsSession {
         );
     _lazyBuiltInFactories['quds:ui'] = buildQudsUiModule;
     _lazyBuiltInFactories['quds:storage'] = buildQudsStorageModule;
+    _lazyBuiltInFactories['quds:workdir'] = buildQudsWorkDirModule;
 
     for (final entry in _lazyBuiltInFactories.entries) {
       final uri = entry.key;

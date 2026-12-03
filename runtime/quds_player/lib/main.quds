@@ -1,6 +1,7 @@
 # نقطة الدخول لتطبيق مشغّل قدس (Quds Player / Runtime v1.2) — مكتوب 100% بلغة قدس (Quds 1.2)
 use package:flutter/material.dart
 use package:quds/interpreter.dart
+use package:quds/interpreter_isolate.dart
 use package:quds_studio/standalone_app_page.dart
 use player_home_page
 use qapp_library_store
@@ -91,7 +92,7 @@ class _DirectQappWindowHostState extends State<_DirectQappWindowHost>:
       accent = _parseColorHex(rec.info.manifest.accentColor)
       entrySrc = ws.readFile(ws.entryPoint) ?? ""
       isDeclarativeUi = entrySrc.contains("quds:ui") and entrySrc.contains("render(")
-      pageWidget = if isDeclarativeUi: QudsUiAppPage(title: titleText, accentColor: accent, workspace: ws, workDirPath: rec.workDirPath, isArabic: widget.isArabic) else: QudsStandaloneAppPage(title: titleText, accentColor: accent, workspace: ws, isArabic: widget.isArabic, isDark: true, compactControls: rec.info.manifest.compactControls, showTopBar: false)
+      pageWidget = if isDeclarativeUi: QudsUiAppPage(title: titleText, accentColor: accent, workspace: ws, workDirPath: rec.workDirPath, isArabic: widget.isArabic) else: QudsStandaloneAppPage(title: titleText, accentColor: accent, workspace: ws, isArabic: widget.isArabic, isDark: true, compactControls: rec.info.manifest.compactControls, showTopBar: false, onConfigureSession: (sess: QudsSession) -> attachPerAppWorkDirModules(sess, rec.workDirPath))
       if mounted:
         updOk = () -> :
           resolvedPage = pageWidget

@@ -37,6 +37,7 @@ class QudsStandaloneAppPage extends StatefulWidget {
     this.showTopBar = true,
     this.lineStyle = const QudsLineStyleSettings(),
     this.onOpenSourceCode,
+    this.onConfigureSession,
   });
 
   final String title;
@@ -53,6 +54,7 @@ class QudsStandaloneAppPage extends StatefulWidget {
   final bool showTopBar;
   final QudsLineStyleSettings lineStyle;
   final VoidCallback? onOpenSourceCode;
+  final void Function(QudsSession session)? onConfigureSession;
 
   @override
   State<QudsStandaloneAppPage> createState() => _QudsStandaloneAppPageState();
@@ -131,6 +133,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
       hostModules: hostModules,
       allowTopLevelRebind: true,
     );
+    widget.onConfigureSession?.call(_session);
   }
 
   String _execSource() =>

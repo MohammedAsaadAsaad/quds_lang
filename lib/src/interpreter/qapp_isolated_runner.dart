@@ -24,6 +24,7 @@ import 'policy.dart';
 import 'session.dart';
 import 'storage_module.dart';
 import 'values.dart';
+import 'workdir_module.dart';
 import 'workspace.dart';
 
 /// Standard lifecycle phases for every `.qapp` application from launch to exit
@@ -787,6 +788,201 @@ int? _resolveCallableArity(Object? fn) {
   return null;
 }
 
+/// Disk-backed [QudsWorkDirBackend] strictly jailed inside a single app's
+/// working directory (`<workDir>`).
+class _IoWorkDirBackend implements QudsWorkDirBackend {
+  _IoWorkDirBackend(String rootDirPath)
+      : _rootDir = Directory(rootDirPath).absolute {
+    if (!_rootDir.existsSync()) {
+      _rootDir.createSync(recursive: true);
+    }
+  }
+
+  final Directory _rootDir;
+
+  @override
+  String get rootLabel => _rootDir.path;
+
+  String _resolveSafePath(String raw, {bool allowRoot = false}) {
+    final norm = normalizeWorkDirPath(raw, allowRoot: allowRoot);
+    final rootPath = _rootDir.path.replaceAll('\\', '/');
+    final rootClean = rootPath.endsWith('/')
+        ? rootPath.substring(0, rootPath.length - 1)
+        : rootPath;
+    final full = norm.isEmpty ? rootClean : '$rootClean/$norm';
+    final abs = File(full).absolute.path.replaceAll('\\', '/');
+    if (abs != rootClean && !abs.startsWith('$rootClean/')) {
+      throw ArgumentError('Path "$raw" escapes app workDir sandbox.');
+    }
+    return full;
+  }
+
+  String _relFromFull(String fullPath) {
+    final rootClean =
+        _rootDir.path.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+    final norm = fullPath.replaceAll('\\', '/');
+    if (norm == rootClean) return '';
+    if (norm.startsWith('$rootClean/')) {
+      return norm.substring(rootClean.length + 1);
+    }
+    return norm;
+  }
+
+  @override
+  List<QudsWorkDirEntry> list(String relativeDir) {
+    final dir = Directory(_resolveSafePath(relativeDir, allowRoot: true));
+    if (!dir.existsSync()) return const [];
+    final out = <QudsWorkDirEntry>[];
+    for (final entity in dir.listSync(followLinks: false)) {
+      final st = entity.statSync();
+      final isDir = st.type == FileSystemEntityType.directory;
+      final rel = _relFromFull(entity.path);
+      final name = rel.contains('/') ? rel.split('/').last : rel;
+      out.add(
+        QudsWorkDirEntry(
+          name: name,
+          path: rel,
+          isDir: isDir,
+          size: isDir ? 0 : st.size,
+          modifiedAtIso: st.modified.toIso8601String(),
+        ),
+      );
+    }
+    out.sort((a, b) {
+      if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
+      return a.name.compareTo(b.name);
+    });
+    return out;
+  }
+
+  @override
+  QudsWorkDirEntry? stat(String relativePath) {
+    final full = _resolveSafePath(relativePath, allowRoot: true);
+    final st = FileStat.statSync(full);
+    if (st.type == FileSystemEntityType.notFound) return null;
+    final isDir = st.type == FileSystemEntityType.directory;
+    final rel = _relFromFull(full);
+    final name =
+        rel.isEmpty ? '.' : (rel.contains('/') ? rel.split('/').last : rel);
+    return QudsWorkDirEntry(
+      name: name,
+      path: rel,
+      isDir: isDir,
+      size: isDir ? 0 : st.size,
+      modifiedAtIso: st.modified.toIso8601String(),
+    );
+  }
+
+  @override
+  bool exists(String relativePath) => stat(relativePath) != null;
+
+  @override
+  String? readText(String relativePath) {
+    final f = File(_resolveSafePath(relativePath));
+    if (!f.existsSync()) return null;
+    return f.readAsStringSync();
+  }
+
+  @override
+  bool writeText(String relativePath, String content) {
+    final f = File(_resolveSafePath(relativePath));
+    if (!f.parent.existsSync()) f.parent.createSync(recursive: true);
+    f.writeAsStringSync(content);
+    return true;
+  }
+
+  @override
+  bool appendText(String relativePath, String content) {
+    final f = File(_resolveSafePath(relativePath));
+    if (!f.parent.existsSync()) f.parent.createSync(recursive: true);
+    f.writeAsStringSync(content, mode: FileMode.append);
+    return true;
+  }
+
+  @override
+  List<int>? readBytes(String relativePath) {
+    final f = File(_resolveSafePath(relativePath));
+    if (!f.existsSync()) return null;
+    return f.readAsBytesSync();
+  }
+
+  @override
+  bool writeBytes(String relativePath, List<int> bytes) {
+    final f = File(_resolveSafePath(relativePath));
+    if (!f.parent.existsSync()) f.parent.createSync(recursive: true);
+    f.writeAsBytesSync(bytes);
+    return true;
+  }
+
+  @override
+  bool mkdir(String relativePath) {
+    final d = Directory(_resolveSafePath(relativePath));
+    d.createSync(recursive: true);
+    return true;
+  }
+
+  @override
+  bool delete(String relativePath) {
+    final full = _resolveSafePath(relativePath);
+    final st = FileStat.statSync(full);
+    if (st.type == FileSystemEntityType.notFound) return false;
+    if (st.type == FileSystemEntityType.directory) {
+      Directory(full).deleteSync(recursive: true);
+    } else {
+      File(full).deleteSync();
+    }
+    return true;
+  }
+
+  @override
+  bool rename(String oldPath, String newPath) {
+    final src = _resolveSafePath(oldPath);
+    final dst = _resolveSafePath(newPath);
+    final st = FileStat.statSync(src);
+    if (st.type == FileSystemEntityType.notFound) return false;
+    final dstParent = File(dst).parent;
+    if (!dstParent.existsSync()) dstParent.createSync(recursive: true);
+    if (st.type == FileSystemEntityType.directory) {
+      Directory(src).renameSync(dst);
+    } else {
+      File(src).renameSync(dst);
+    }
+    return true;
+  }
+
+  @override
+  bool copy(String srcPath, String dstPath) {
+    final src = File(_resolveSafePath(srcPath));
+    if (!src.existsSync()) return false;
+    final dst = File(_resolveSafePath(dstPath));
+    if (!dst.parent.existsSync()) dst.parent.createSync(recursive: true);
+    src.copySync(dst.path);
+    return true;
+  }
+}
+
+/// Attaches disk-backed `quds:storage` (`<workDir>/storage.json`) and sandboxed
+/// `quds:workdir` (jailed to `<workDir>`) to [session].
+void attachPerAppWorkDirModules(QudsSession session, String workDirPath) {
+  if (workDirPath.trim().isEmpty) return;
+  final storageFile = File('$workDirPath/storage.json');
+  session.registerHostModule(
+    buildQudsStorageModule(
+      loadJson: () =>
+          storageFile.existsSync() ? storageFile.readAsStringSync() : null,
+      saveJson: (raw) {
+        if (!storageFile.parent.existsSync()) {
+          storageFile.parent.createSync(recursive: true);
+        }
+        storageFile.writeAsStringSync(raw);
+      },
+    ),
+  );
+  session.registerHostModule(
+    buildQudsWorkDirModule(backend: _IoWorkDirBackend(workDirPath)),
+  );
+}
+
 Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
   final handshake = init['handshake'] as SendPort;
   final replyTo = init['replyTo'] as SendPort;
@@ -810,19 +1006,7 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
     );
     session.attachWorkspace(ws);
     if (workDir.isNotEmpty) {
-      final storageFile = File('$workDir/storage.json');
-      session.registerHostModule(
-        buildQudsStorageModule(
-          loadJson: () =>
-              storageFile.existsSync() ? storageFile.readAsStringSync() : null,
-          saveJson: (raw) {
-            if (!storageFile.parent.existsSync()) {
-              storageFile.parent.createSync(recursive: true);
-            }
-            storageFile.writeAsStringSync(raw);
-          },
-        ),
-      );
+      attachPerAppWorkDirModules(session, workDir);
     }
     session.setVariable('__quds_work_dir', workDir);
     session.setVariable('__quds_app_id', appId);

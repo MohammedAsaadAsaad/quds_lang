@@ -383,12 +383,12 @@ void main() {
         ..createSync(recursive: true);
       final fakeRepo = Directory('${tempRoot.path}/repo')..createSync();
       final prebuiltBundle = Directory(
-        '${fakeRepo.path}/examples/flutter_app/quds_control/build/linux/x64/release/bundle',
+        '${fakeRepo.path}/tools/quds_control/build/linux/x64/release/bundle',
       )..createSync(recursive: true);
       File('${prebuiltBundle.path}/quds_control')
           .writeAsStringSync('#!/bin/sh\necho Quds Control\n');
       final iconDir = Directory(
-        '${fakeRepo.path}/examples/flutter_app/quds_control/assets/icon',
+        '${fakeRepo.path}/tools/quds_control/assets/icon',
       )..createSync(recursive: true);
       File('${iconDir.path}/app_icon.png')
           .writeAsBytesSync([0x89, 0x50, 0x4E, 0x47]);

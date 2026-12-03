@@ -77,7 +77,7 @@ jobs:
         shell: pwsh
         run: |
           # 1. Prebuild Quds Web Control desktop app & package standalone archive
-          Push-Location quds_examples\developer_tools\quds_control
+          Push-Location tools\quds_control
           flutter pub get
           flutter build windows --release
           New-Item -ItemType Directory -Force -Path dist | Out-Null
@@ -97,7 +97,7 @@ jobs:
           flutter build windows --release
           $bundleDest = "build\windows\x64\runner\Release\quds_web_control_bundle"
           if (Test-Path $bundleDest) { Remove-Item -Recurse -Force $bundleDest }
-          Copy-Item -Recurse -Force "..\quds_examples\developer_tools\quds_control\build\windows\x64\runner\Release" $bundleDest
+          Copy-Item -Recurse -Force "..\tools\quds_control\build\windows\x64\runner\Release" $bundleDest
 
           $studioDest = "build\windows\x64\runner\Release\quds_studio_bundle"
           if (Test-Path $studioDest) { Remove-Item -Recurse -Force $studioDest }
@@ -119,11 +119,11 @@ jobs:
       - name: Build single-file Linux installer (standalone ELF + bundled Quds Studio & Quds Web Control) & standalone archives
         if: matrix.platform == 'linux'
         run: |
-          (cd quds_examples/developer_tools/quds_control && flutter pub get && flutter build linux --release && mkdir -p dist && tar -czf dist/Quds-Web-Control-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
+          (cd tools/quds_control && flutter pub get && flutter build linux --release && mkdir -p dist && tar -czf dist/Quds-Web-Control-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
           (cd quds_examples/developer_tools/quds_studio && flutter pub get && flutter build linux --release && mkdir -p dist && tar -czf dist/Quds-Studio-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
           (cd installer && flutter build linux --release)
           rm -rf installer/build/linux/x64/release/bundle/quds_web_control_bundle installer/build/linux/x64/release/bundle/quds_control_bundle installer/build/linux/x64/release/bundle/quds_studio_bundle
-          cp -R quds_examples/developer_tools/quds_control/build/linux/x64/release/bundle installer/build/linux/x64/release/bundle/quds_web_control_bundle
+          cp -R tools/quds_control/build/linux/x64/release/bundle installer/build/linux/x64/release/bundle/quds_web_control_bundle
           cp -R quds_examples/developer_tools/quds_studio/build/linux/x64/release/bundle installer/build/linux/x64/release/bundle/quds_studio_bundle
           mkdir -p installer/dist
           (cd installer/build/linux/x64/release/bundle && zip -ry ../../../../../launcher/payload.zip .)
@@ -133,13 +133,13 @@ jobs:
       - name: Build single-file macOS installer (.dmg with Quds Installer.app + bundled Quds Studio & Quds Web Control) & standalone archives
         if: matrix.platform == 'macos'
         run: |
-          (cd quds_examples/developer_tools/quds_control && flutter pub get && flutter build macos --release)
-          APP_PATH="quds_examples/developer_tools/quds_control/build/macos/Build/Products/Release/Quds Web Control.app"
+          (cd tools/quds_control && flutter pub get && flutter build macos --release)
+          APP_PATH="tools/quds_control/build/macos/Build/Products/Release/Quds Web Control.app"
           if [ ! -d "$APP_PATH" ]; then
-            APP_PATH="quds_examples/developer_tools/quds_control/build/macos/Build/Products/Release/quds_control.app"
+            APP_PATH="tools/quds_control/build/macos/Build/Products/Release/quds_control.app"
           fi
-          mkdir -p quds_examples/developer_tools/quds_control/dist
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" quds_examples/developer_tools/quds_control/dist/Quds-Web-Control-macOS.zip
+          mkdir -p tools/quds_control/dist
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" tools/quds_control/dist/Quds-Web-Control-macOS.zip
 
           (cd quds_examples/developer_tools/quds_studio && flutter pub get && flutter build macos --release)
           STUDIO_APP_PATH="quds_examples/developer_tools/quds_studio/build/macos/Build/Products/Release/Quds Studio.app"
@@ -177,13 +177,13 @@ jobs:
             if gh release view "$TAG" >/dev/null 2>&1; then
               gh release upload "$TAG" "$ARTIFACT" --clobber
               if [ "$PLATFORM" = "windows" ]; then
-                gh release upload "$TAG" quds_examples/developer_tools/quds_control/dist/Quds-Web-Control-Windows-x64.zip --clobber
+                gh release upload "$TAG" tools/quds_control/dist/Quds-Web-Control-Windows-x64.zip --clobber
                 gh release upload "$TAG" quds_examples/developer_tools/quds_studio/dist/Quds-Studio-Windows-x64.zip --clobber
               elif [ "$PLATFORM" = "linux" ]; then
-                gh release upload "$TAG" quds_examples/developer_tools/quds_control/dist/Quds-Web-Control-Linux-x64.tar.gz --clobber
+                gh release upload "$TAG" tools/quds_control/dist/Quds-Web-Control-Linux-x64.tar.gz --clobber
                 gh release upload "$TAG" quds_examples/developer_tools/quds_studio/dist/Quds-Studio-Linux-x64.tar.gz --clobber
               elif [ "$PLATFORM" = "macos" ]; then
-                gh release upload "$TAG" quds_examples/developer_tools/quds_control/dist/Quds-Web-Control-macOS.zip --clobber
+                gh release upload "$TAG" tools/quds_control/dist/Quds-Web-Control-macOS.zip --clobber
                 gh release upload "$TAG" quds_examples/developer_tools/quds_studio/dist/Quds-Studio-macOS.zip --clobber
               fi
             else

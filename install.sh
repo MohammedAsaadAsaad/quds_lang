@@ -253,7 +253,7 @@ setup_qweb() {
 }
 
 install_quds_control() {
-  local control_dir="$repo_dir/examples/flutter_app/quds_control"
+  local control_dir="$repo_dir/tools/quds_control"
   if [[ ! -d "$control_dir" ]]; then
     say "مجلد Quds Control غير موجود في $control_dir"
     return 1

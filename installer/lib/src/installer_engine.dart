@@ -599,7 +599,7 @@ class InstallerEngine {
     String? controlProjectDir;
     if (repoRoot != null) {
       final candidate =
-          '$repoRoot${sep}examples${sep}flutter_app${sep}quds_control';
+          '$repoRoot${sep}tools${sep}quds_control';
       if (Directory(candidate).existsSync()) {
         controlProjectDir = candidate;
       }
@@ -740,7 +740,7 @@ class InstallerEngine {
           }
         }
         controlProjectDir =
-            '$cloneRoot${sep}examples${sep}flutter_app${sep}quds_control';
+            '$cloneRoot${sep}tools${sep}quds_control';
       }
 
       final buildTarget = switch (_os) {

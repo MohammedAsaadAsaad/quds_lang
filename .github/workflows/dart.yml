@@ -134,3 +134,17 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+  flutter-quds-control-tool:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/quds_control
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test

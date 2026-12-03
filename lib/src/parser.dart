@@ -26,7 +26,8 @@ class Parser {
       value is Identifier ||
       value is MemberAccess ||
       value is TypeApplication ||
-      value is CallExpression;
+      value is CallExpression ||
+      (value is AwaitExpression && _canBeNamedBlockCallee(value.operand));
 
   bool _endsWithBlock(Expression value) =>
       _blockCalls.contains(value) ||
@@ -3165,6 +3166,12 @@ class Parser {
 
   void endLine() => expect(TokenKind.newline, 'end of line');
   Expression namedBlock(Expression callee) {
+    if (callee is AwaitExpression) {
+      final awaitedCall = namedBlock(callee.operand);
+      final wrapped = AwaitExpression(awaitedCall, extent(callee.span));
+      _blockCalls.add(wrapped);
+      return wrapped;
+    }
     expect(TokenKind.colon, ':');
     endLine();
     expect(TokenKind.indent, 'indented block');

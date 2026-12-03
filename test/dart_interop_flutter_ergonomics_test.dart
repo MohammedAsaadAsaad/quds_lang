@@ -63,6 +63,11 @@ class TextController extends ValueHolder<String> {
 
   int get selectionOffset => value.length;
 }
+
+Future<T?> showSheet<T>(VoidCallback onOpen) async {
+  onOpen();
+  return null;
+}
 ''');
 
       // Package 2: editor_pkg (imports ui_kit WITHOUT re-exporting it — exact quds_studio pattern!)
@@ -287,6 +292,72 @@ main() -> void:
           ),
         ),
       );
+    });
+
+    test(
+        'instantiating Future<T?> with <void> emits valid Dart without void? or NullableGuard<void>',
+        () {
+      const source = '''
+use package:ui_kit/ui_kit.dart
+
+class SheetState:
+  var opened: bool = false
+
+  openNow() async -> Future<void>:
+    cb = () -> :
+      opened = true
+    await showSheet<void>(cb)
+
+isOpened(s: readonly SheetState) -> bool:
+  return s.opened
+
+main() async -> Future<void>:
+  s = SheetState()
+  await s.openNow()
+  print("opened={isOpened(s)}")
+''';
+      appMain.writeAsStringSync(source);
+      final compiled = compile(
+        source,
+        file: appMain.path,
+        packageConfigFrom: appMain.path,
+      );
+
+      expect(compiled.dart, isNot(contains('void?')));
+      expect(compiled.dart, isNot(contains('NullableGuard<void>')));
+
+      final outFile = File('${temp.path}/app/lib/main_void_future.dart')
+        ..writeAsStringSync(compiled.dart);
+      if (compiled.dart.contains('quds_readonly.dart')) {
+        File('${temp.path}/app/lib/quds_readonly.dart')
+            .writeAsStringSync(readonlyRuntimeSource);
+      }
+
+      final analyze = Process.runSync(
+        Platform.resolvedExecutable,
+        ['analyze', '--no-fatal-warnings', outFile.path],
+        workingDirectory: '${temp.path}/app',
+      );
+      expect(
+        analyze.exitCode,
+        0,
+        reason:
+            'dart analyze had errors:\n${analyze.stdout}\n${analyze.stderr}',
+      );
+
+      final run = Process.runSync(
+        Platform.resolvedExecutable,
+        [
+          '--packages=${temp.path}/app/.dart_tool/package_config.json',
+          outFile.path,
+        ],
+      );
+      expect(
+        run.exitCode,
+        0,
+        reason: 'dart run failed:\n${run.stdout}\n${run.stderr}',
+      );
+      expect((run.stdout as String).trim(), 'opened=true');
     });
   });
 }

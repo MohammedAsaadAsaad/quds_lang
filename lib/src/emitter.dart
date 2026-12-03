@@ -2424,6 +2424,9 @@ class DartEmitter {
     type = stripReadonlyType(_resolveType(type));
     if (isNullableType(type)) {
       final inner = nonNullableType(type);
+      if (inner == 'void' || inner == 'dynamic' || inner == 'Null') {
+        return '$_readonlyRuntime.AutoGuard<${_dartType(inner)}>()';
+      }
       return '$_readonlyRuntime.NullableGuard<${_dartType(inner)}>(${_guardDescriptor(inner, includeKnown: false)})';
     }
     if (_openGenerics.contains(type)) {
@@ -2845,7 +2848,11 @@ class DartEmitter {
       }
     }
     if (isNullableType(type)) {
-      return '${_dartType(nonNullableType(type))}?';
+      final inner = _dartType(nonNullableType(type));
+      if (inner == 'void' || inner == 'dynamic' || inner == 'Null') {
+        return inner;
+      }
+      return '$inner?';
     }
     if (genericFunctionTypeParts(type) case final gen?) {
       final (tps, parameters, returns) = gen;

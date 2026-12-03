@@ -231,7 +231,7 @@ deleteFileFromDisk(projectDirPath: String, relPath: String) -> void:
   if target.existsSync():
     target.deleteSync()
 
-_readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId: String) -> QudsAppManifest:
+_readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId: String, targetPlatforms: List<String>) -> QudsAppManifest:
   var name = ws.name
   var nameAr = ws.name
   var ver = "1.0.0"
@@ -254,6 +254,7 @@ _readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId:
         accent = parsed.accentColor
     catch e:
       noop = 0
+  plats = if targetPlatforms.isEmpty: QudsAppManifest.allPlatforms else: targetPlatforms
   return QudsAppManifest:
     id: ws.name
     name: name
@@ -268,10 +269,14 @@ _readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId:
     hostType: QudsRuntimeType.fromId(runtimeTypeId)
     profile: if runtimeTypeId == "core": "core" else: "arcade"
     compatibility: QudsRuntimeCompatibility(minRuntime: minRuntime, maxRuntime: "<2.0.0", languageSpec: "1.2", bytecodeAbi: 1)
+    supportedPlatforms: plats
     iconPath: if ws.binaryAssets.containsKey("assets/icon.png"): "assets/icon.png" else: null
 
-exportProjectAsQapp(projectDirPath: String, ws: QudsWorkspace, minRuntime: String, runtimeTypeId: String, bytecodeOnly: bool) async -> Future<IdeExportResult>:
-  manifest = _readManifestFromWorkspace(ws, minRuntime, runtimeTypeId)
+exportProjectAsQapp(projectDirPath: String, ws: QudsWorkspace, minRuntime: String, runtimeTypeId: String, bytecodeOnly: bool, targetPlatforms: List<String> = QudsAppManifest.allPlatforms) async -> Future<IdeExportResult>:
+  manifest = _readManifestFromWorkspace(ws, minRuntime, runtimeTypeId, targetPlatforms)
+  updatedJson = JsonEncoder.withIndent("  ").convert(manifest.toJson())
+  ws.writeFile("quds_app.json", updatedJson)
+  saveFileToDisk(projectDirPath, "quds_app.json", updatedJson)
   var iconBytes = ws.binaryAssets["assets/icon.png"]
   if iconBytes == null:
     iconBytes = await _defaultIconBytes()

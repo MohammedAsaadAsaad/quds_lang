@@ -5,9 +5,11 @@ use dart:typed_data
 use package:flutter/services.dart
 use package:path_provider/path_provider.dart
 use package:quds/interpreter.dart
+use package:quds/interpreter_isolate.dart
 
 class InstalledQappRecord:
   filePath: String required
+  workDirPath: String required
   bytes: Uint8List required
   info: QappInspectInfo required
   compatibility: QudsCompatibilityReport required
@@ -19,6 +21,9 @@ class InstalledQappRecord:
       return "{kb.toStringAsFixed(1)} KB"
     mb = kb / 1024.0
     return "{mb.toStringAsFixed(2)} MB"
+
+hostRuntimeInfo() -> QudsRuntimeInfo:
+  return QudsRuntimeInfo.currentPlayer.withPlatform(Platform.operatingSystem)
 
 _appsDirectory() async -> Future<Directory>:
   try:
@@ -32,6 +37,26 @@ _appsDirectory() async -> Future<Directory>:
     if not fallback.existsSync():
       fallback.createSync(recursive: true)
     return fallback
+
+ensureAppWorkDirectory(appId: String) async -> Future<Directory>:
+  root = await _appsDirectory()
+  safeId = appId.replaceAll(" ", "_").replaceAll("/", "_").replaceAll("\\", "_")
+  workDir = Directory("{root.path}/data/{safeId}")
+  if not workDir.existsSync():
+    workDir.createSync(recursive: true)
+  return workDir
+
+pickQappFileNative() async -> Future<String?>:
+  if Platform.isAndroid:
+    try:
+      ch = MethodChannel("quds.runtime/shortcuts")
+      picked = await ch.invokeMethod<String>("pickQappFile")
+      if picked != null and picked.trim().isNotEmpty:
+        return picked.trim()
+      return null
+    catch e:
+      return null
+  return await pickQappFileDesktop()
 
 _loadAssetBytes(assetPath: String) async -> Future<Uint8List?>:
   try:
@@ -217,8 +242,17 @@ _seedBundleIfMissing(dir: Directory, id: String, nameEn: String, nameAr: String,
   encoded = QappCodec.encode(pkg, signingSeed: seed)
   target.writeAsBytesSync(encoded)
 
+_seedPrebuiltQappAsset(dir: Directory, id: String, assetPath: String) async -> Future<void>:
+  target = File("{dir.path}/{id}.qapp")
+  if target.existsSync():
+    return
+  raw = await _loadAssetBytes(assetPath)
+  if raw != null and raw.isNotEmpty:
+    target.writeAsBytesSync(raw)
+
 ensureSeedQappsInstalled() async -> Future<void>:
   dir = await _appsDirectory()
+  await _seedPrebuiltQappAsset(dir, "quds_pulse_desk", "assets/bundles/quds_pulse_desk.qapp")
   kp = generateEd25519KeyPair()
   await _seedBundleIfMissing(dir, "quds_mini_flight", "Dawn Flight Mini", "رحلة الفجر المصغّرة", "Compact 2D touch-flight .qapp with embedded icon", "لعبة طيران مصغّرة بحزمة .qapp خفيفة وأيقونة مدمجة", "game", "#F59E0B", true, "assets/icons/demo_dawn_wings.png", _buildMiniFlightSource(), kp.seed)
   await _seedBundleIfMissing(dir, "quds_prism_optics", "Prism Optics Lab", "مختبر البصريات التفاعلي", "Interactive laser reflection sandbox packaged as .qapp", "مختبر انعكاس الليزر والمرايا بحزمة .qapp خفيفة", "app", "#38BDF8", false, "assets/icons/demo_prism_lab.png", _buildPrismLabSource(), kp.seed)
@@ -227,6 +261,7 @@ ensureSeedQappsInstalled() async -> Future<void>:
 loadInstalledQapps() async -> Future<List<InstalledQappRecord>>:
   await ensureSeedQappsInstalled()
   dir = await _appsDirectory()
+  rt = hostRuntimeInfo()
   var out: List<InstalledQappRecord> = []
   if not dir.existsSync():
     return out
@@ -236,10 +271,12 @@ loadInstalledQapps() async -> Future<List<InstalledQappRecord>>:
         try:
           raw = entity.readAsBytesSync()
           info = QappCodec.inspect(raw)
-          compat = QappCodec.checkCompatibility(info.manifest, QudsRuntimeInfo.currentPlayer, hasSourceFallback: info.hasSourceFallback)
+          compat = QappCodec.checkCompatibility(info.manifest, rt, hasSourceFallback: info.hasSourceFallback)
           icon = QappCodec.extractIcon(raw)
+          workDir = await ensureAppWorkDirectory(info.manifest.id)
           rec = InstalledQappRecord:
             filePath: entity.path
+            workDirPath: workDir.path
             bytes: raw
             info: info
             compatibility: compat
@@ -251,14 +288,16 @@ loadInstalledQapps() async -> Future<List<InstalledQappRecord>>:
 
 installQappFromBytes(raw: Uint8List) async -> Future<InstalledQappRecord>:
   info = QappCodec.inspect(raw)
-  compat = QappCodec.checkCompatibility(info.manifest, QudsRuntimeInfo.currentPlayer, hasSourceFallback: info.hasSourceFallback)
+  compat = QappCodec.checkCompatibility(info.manifest, hostRuntimeInfo(), hasSourceFallback: info.hasSourceFallback)
   icon = QappCodec.extractIcon(raw)
   dir = await _appsDirectory()
   safeId = info.manifest.id.replaceAll(" ", "_").replaceAll("/", "_").replaceAll("\\", "_")
   dest = File("{dir.path}/{safeId}.qapp")
   dest.writeAsBytesSync(raw)
+  workDir = await ensureAppWorkDirectory(info.manifest.id)
   return InstalledQappRecord:
     filePath: dest.path
+    workDirPath: workDir.path
     bytes: raw
     info: info
     compatibility: compat
@@ -279,6 +318,9 @@ removeInstalledQapp(rec: InstalledQappRecord) async -> Future<void>:
   f = File(rec.filePath)
   if f.existsSync():
     f.deleteSync()
+  w = Directory(rec.workDirPath)
+  if w.existsSync():
+    w.deleteSync(recursive: true)
 
 pinQappOsShortcut(rec: InstalledQappRecord, isArabic: bool) async -> Future<String>:
   manifest = rec.info.manifest

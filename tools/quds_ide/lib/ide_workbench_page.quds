@@ -221,17 +221,19 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         _openProject(p)
         break
 
-  _doExportQapp(minRt: String, rtType: String, bytecodeOnly: bool) async -> Future<void>:
-    res = await exportProjectAsQapp(activeProjectDir, workspace, minRt, rtType, bytecodeOnly)
+  _doExportQapp(minRt: String, rtType: String, bytecodeOnly: bool, targetPlatforms: List<String>) async -> Future<void>:
+    res = await exportProjectAsQapp(activeProjectDir, workspace, minRt, rtType, bytecodeOnly, targetPlatforms: targetPlatforms)
     await Clipboard.setData(ClipboardData(text: res.copyableB64))
     if not mounted:
       return
+    platsText = targetPlatforms.join(", ")
     upd = () -> :
       bottomTab = 1
       consoleLines.add("📦 .qapp -> {res.filePath} ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB)")
+      consoleLines.add("🎯 Manifest Platforms: {platsText}")
       consoleLines.add("🎨 OS Icons: {res.osIconNote}")
     setState(upd)
-    _showSnack(t("تم بناء .qapp ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB) ونسخ QAPP_B64 للحافظة!", "Built .qapp ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB) & copied QAPP_B64!"))
+    _showSnack(t("تم بناء .qapp للبيئات ({platsText}) ونسخ QAPP_B64!", "Built .qapp for ({platsText}) & copied QAPP_B64!"))
 
   _doExportQpkg(minRt: String) async -> Future<void>:
     res = await exportProjectAsQpkg(activeProjectDir, workspace, minRt)
@@ -316,6 +318,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     minRtCtrl = TextEditingController(text: "1.2.0")
     var rtType = "ui"
     var bytecodeOnly = false
+    var selAndroid = true
+    var selIos = true
+    var selWindows = true
+    var selLinux = true
+    var selMacos = true
     sheetBuilder = (ctx: BuildContext) -> :
       return StatefulBuilder:
         builder: (sCtx: BuildContext, setSheet: StateSetter) -> :
@@ -327,52 +334,108 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
             upd = () -> :
               bytecodeOnly = v
             setSheet(upd)
+          setPreset = (a: bool, i: bool, w: bool, l: bool, m: bool) -> :
+            upd = () -> :
+              selAndroid = a
+              selIos = i
+              selWindows = w
+              selLinux = l
+              selMacos = m
+            setSheet(upd)
+          togglePlat = (p: String) -> :
+            upd = () -> :
+              if p == "android":
+                selAndroid = not selAndroid
+              else if p == "ios":
+                selIos = not selIos
+              else if p == "windows":
+                selWindows = not selWindows
+              else if p == "linux":
+                selLinux = not selLinux
+              else if p == "macos":
+                selMacos = not selMacos
+            setSheet(upd)
           onQapp = () -> :
             minRt = minRtCtrl.text.trim()
+            var chosen: List<String> = []
+            if selAndroid:
+              chosen.add("android")
+            if selIos:
+              chosen.add("ios")
+            if selWindows:
+              chosen.add("windows")
+            if selLinux:
+              chosen.add("linux")
+            if selMacos:
+              chosen.add("macos")
+            if chosen.isEmpty:
+              chosen.add("android")
             Navigator.of(ctx).pop()
-            _doExportQapp(minRt, rtType, bytecodeOnly)
+            _doExportQapp(minRt, rtType, bytecodeOnly, chosen)
           onQpkg = () -> :
             minRt = minRtCtrl.text.trim()
             Navigator.of(ctx).pop()
             _doExportQpkg(minRt)
-          return Padding:
-            padding: EdgeInsets.all(18.0)
-            child: Column:
-              mainAxisSize: MainAxisSize.min
-              crossAxisAlignment: CrossAxisAlignment.start
-              children:
-                Text(t("تحزيم وتصدير المشروع", "Package & Export Project"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 17.0, fontWeight: FontWeight.w800))
-                SizedBox(height: 6.0)
-                Text(t("اختر .qapp للتشغيل الفوري بحجم صغير وأيقونة مستقلة، أو .qpkg لنقل الكود المصدري وتعديله.", "Choose .qapp for compact execution with OS icon, or .qpkg for editable source transfer."), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5))
-                SizedBox(height: 12.0)
-                Row:
-                  children:
-                    Expanded:
-                      child: TextField(controller: minRtCtrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 12.5), decoration: InputDecoration(labelText: t("أقل إصدار مشغّل (minRuntime)", "minRuntime"), filled: true, fillColor: Color(0xFF0A0F17), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))))
-                    SizedBox(width: 10.0)
-                    _tplChip(rtType == "ui", "UI Player", () -> pickRt("ui"))
-                    SizedBox(width: 6.0)
-                    _tplChip(rtType == "core", "Core CLI", () -> pickRt("core"))
-                SizedBox(height: 8.0)
-                SwitchListTile(contentPadding: EdgeInsets.zero, value: bytecodeOnly, onChanged: setBc, title: Text(t("حزمة Bytecode فقط (حجم أصغر وحماية للكود)", "Bytecode-Only (smaller & protected)"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.5)))
-                SizedBox(height: 10.0)
-                Row:
-                  children:
-                    Expanded:
-                      child: FilledButton.icon:
-                        key: Key("ide_export_qapp_btn")
-                        onPressed: onQapp
-                        style: FilledButton.styleFrom(backgroundColor: Color(0xFF2DD4BF), foregroundColor: Color(0xFF061018), padding: EdgeInsets.symmetric(vertical: 12.0))
-                        icon: Icon(Icons.rocket_launch_rounded, size: 18.0)
-                        label: Text(t("تصدير .qapp تنفيذي + أيقونات", "Build .qapp + OS Icons"), style: TextStyle(fontWeight: FontWeight.w800))
-                    SizedBox(width: 10.0)
-                    Expanded:
-                      child: OutlinedButton.icon:
-                        key: Key("ide_export_qpkg_btn")
-                        onPressed: onQpkg
-                        style: OutlinedButton.styleFrom(foregroundColor: Color(0xFF38BDF8), side: BorderSide(color: Color(0xFF38BDF8)), padding: EdgeInsets.symmetric(vertical: 12.0))
-                        icon: Icon(Icons.inventory_2_outlined, size: 18.0)
-                        label: Text(t("تصدير .qpkg للكود", "Export .qpkg Source"), style: TextStyle(fontWeight: FontWeight.w700))
+          return SingleChildScrollView:
+            child: Padding:
+              padding: EdgeInsets.all(18.0)
+              child: Column:
+                mainAxisSize: MainAxisSize.min
+                crossAxisAlignment: CrossAxisAlignment.start
+                children:
+                  Text(t("تحزيم وتصدير المشروع (Manifest & Export)", "Package & Export Project"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 17.0, fontWeight: FontWeight.w800))
+                  SizedBox(height: 6.0)
+                  Text(t("حدّد البيئات المناسبة لتشغيل الحزمة في الـ Manifest (مثل Windows فقط أو الجوال والديسكتوب معاً).", "Choose which target platforms this package supports in quds_app.json manifest."), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5))
+                  SizedBox(height: 12.0)
+                  Text(t("البيئات المدعومة في الـ Manifest:", "Target Platforms in Manifest:"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.5, fontWeight: FontWeight.w700))
+                  SizedBox(height: 8.0)
+                  Wrap:
+                    spacing: 6.0
+                    runSpacing: 6.0
+                    children:
+                      _tplChip(selAndroid and selIos and selWindows and selLinux and selMacos, t("الكل", "All"), () -> setPreset(true, true, true, true, true))
+                      _tplChip(not selAndroid and not selIos and selWindows and selLinux and selMacos, t("ديسكتوب فقط", "Desktop Only"), () -> setPreset(false, false, true, true, true))
+                      _tplChip(selAndroid and selIos and not selWindows and not selLinux and not selMacos, t("جوال فقط", "Mobile Only"), () -> setPreset(true, true, false, false, false))
+                      _tplChip(not selAndroid and not selIos and selWindows and not selLinux and not selMacos, t("Windows فقط", "Windows Only"), () -> setPreset(false, false, true, false, false))
+                  SizedBox(height: 8.0)
+                  Wrap:
+                    spacing: 6.0
+                    runSpacing: 6.0
+                    children:
+                      FilterChip(key: Key("ide_plat_windows"), selected: selWindows, label: Text("Windows"), onSelected: (_: bool) -> togglePlat("windows"))
+                      FilterChip(key: Key("ide_plat_linux"), selected: selLinux, label: Text("Linux"), onSelected: (_: bool) -> togglePlat("linux"))
+                      FilterChip(key: Key("ide_plat_macos"), selected: selMacos, label: Text("macOS"), onSelected: (_: bool) -> togglePlat("macos"))
+                      FilterChip(key: Key("ide_plat_android"), selected: selAndroid, label: Text("Android"), onSelected: (_: bool) -> togglePlat("android"))
+                      FilterChip(key: Key("ide_plat_ios"), selected: selIos, label: Text("iOS"), onSelected: (_: bool) -> togglePlat("ios"))
+                  SizedBox(height: 12.0)
+                  Row:
+                    children:
+                      Expanded:
+                        child: TextField(controller: minRtCtrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 12.5), decoration: InputDecoration(labelText: t("أقل إصدار مشغّل (minRuntime)", "minRuntime"), filled: true, fillColor: Color(0xFF0A0F17), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))))
+                      SizedBox(width: 10.0)
+                      _tplChip(rtType == "ui", "UI Player", () -> pickRt("ui"))
+                      SizedBox(width: 6.0)
+                      _tplChip(rtType == "core", "Core CLI", () -> pickRt("core"))
+                  SizedBox(height: 8.0)
+                  SwitchListTile(contentPadding: EdgeInsets.zero, value: bytecodeOnly, onChanged: setBc, title: Text(t("حزمة Bytecode فقط (حجم أصغر وحماية للكود)", "Bytecode-Only (smaller & protected)"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.5)))
+                  SizedBox(height: 10.0)
+                  Row:
+                    children:
+                      Expanded:
+                        child: FilledButton.icon:
+                          key: Key("ide_export_qapp_btn")
+                          onPressed: onQapp
+                          style: FilledButton.styleFrom(backgroundColor: Color(0xFF2DD4BF), foregroundColor: Color(0xFF061018), padding: EdgeInsets.symmetric(vertical: 12.0))
+                          icon: Icon(Icons.rocket_launch_rounded, size: 18.0)
+                          label: Text(t("تصدير .qapp تنفيذي + أيقونات", "Build .qapp + OS Icons"), style: TextStyle(fontWeight: FontWeight.w800))
+                      SizedBox(width: 10.0)
+                      Expanded:
+                        child: OutlinedButton.icon:
+                          key: Key("ide_export_qpkg_btn")
+                          onPressed: onQpkg
+                          style: OutlinedButton.styleFrom(foregroundColor: Color(0xFF38BDF8), side: BorderSide(color: Color(0xFF38BDF8)), padding: EdgeInsets.symmetric(vertical: 12.0))
+                          icon: Icon(Icons.inventory_2_outlined, size: 18.0)
+                          label: Text(t("تصدير .qpkg للكود", "Export .qpkg Source"), style: TextStyle(fontWeight: FontWeight.w700))
     showModalBottomSheet<void>(context: context, backgroundColor: Color(0xFF101722), isScrollControlled: true, builder: sheetBuilder)
 
   _setSidebarTab(idx: int) -> void:

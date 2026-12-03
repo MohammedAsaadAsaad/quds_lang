@@ -1,0 +1,210 @@
+# مشغّل تطبيقات قدس المعزول (Isolate Sandbox + مجلد عمل مخصص + Material 3) — 100% بلغة قدس (Quds 1.2)
+use dart:io
+use package:flutter/material.dart
+use package:quds/interpreter.dart
+use package:quds/interpreter_isolate.dart
+use package:quds_codepush_flutter/quds_codepush_flutter.dart
+
+class QudsUiAppPage extends StatefulWidget:
+  title: String required
+  accentColor: Color required
+  workspace: QudsWorkspace required
+  workDirPath: String required
+  isArabic: bool = true
+
+  createState() -> State<QudsUiAppPage> = _QudsUiAppPageState()
+
+class _QudsUiAppPageState extends State<QudsUiAppPage>:
+  var runner: QappIsolatedRunner? = null
+  var appState: Map<String, Object?> = Map<String, Object?>()
+  var uiTree: Map<Object?, Object?>? = null
+  var errorText: String? = null
+  var booting: bool = true
+  var crashed: bool = false
+  var lastWidth: double = 0.0
+  var lastHeight: double = 0.0
+
+  t(ar: String, en: String) -> String:
+    if widget.isArabic:
+      return ar
+    return en
+
+  initState() -> void:
+    super.initState()
+    appState["ar"] = widget.isArabic
+    appState["_platform"] = Platform.operatingSystem
+    appState["_workDir"] = widget.workDirPath
+    _bootIsolated()
+
+  dispose() -> void:
+    r = runner
+    if r != null:
+      r.dispose()
+    super.dispose()
+
+  _bootIsolated() async -> Future<void>:
+    prev = runner
+    if prev != null:
+      runner = null
+      await prev.dispose()
+    if mounted:
+      updStart = () -> :
+        booting = true
+        crashed = false
+        errorText = null
+      setState(updStart)
+    try:
+      spawned = await QappIsolatedRunner.spawn(workspace: widget.workspace, workDirPath: widget.workDirPath)
+      if not mounted:
+        await spawned.dispose()
+        return
+      runner = spawned
+      await _renderTree()
+    catch e:
+      if mounted:
+        updFail = () -> :
+          errorText = "{e}"
+          crashed = true
+          booting = false
+        setState(updFail)
+
+  _renderTree() async -> Future<void>:
+    r = runner
+    if r == null:
+      return
+    if lastWidth > 0.0:
+      appState["_width"] = lastWidth
+      appState["_height"] = lastHeight
+      appState["_isDesktop"] = lastWidth >= 740.0
+      appState["_isMobile"] = lastWidth < 740.0
+    appState["_workDir"] = widget.workDirPath
+    resp = await r.render(appState)
+    if not mounted:
+      return
+    if not resp.ok:
+      updErr = () -> :
+        errorText = resp.error ?? "Isolated app render failed"
+        crashed = resp.crashed or resp.timedOut
+        booting = false
+      setState(updErr)
+      return
+    tree = resp.uiTree
+    if tree != null:
+      updOk = () -> :
+        uiTree = tree
+        errorText = null
+        crashed = false
+        booting = false
+      setState(updOk)
+
+  _handleAction(action: String, payload: Map<String, Object?>) async -> Future<void>:
+    r = runner
+    if r == null or action.isEmpty:
+      return
+    resp = await r.dispatchAction(action, appState, payload)
+    if not mounted:
+      return
+    if not resp.ok:
+      updErr = () -> :
+        errorText = resp.error ?? "Isolated app action failed"
+        crashed = resp.crashed or resp.timedOut
+      setState(updErr)
+      return
+    nextSt = resp.state
+    if nextSt != null:
+      appState = nextSt
+    tree = resp.uiTree
+    if tree != null:
+      updOk = () -> :
+        uiTree = tree
+        errorText = null
+        crashed = false
+      setState(updOk)
+
+  _syncViewportIfChanged(w: double, h: double) -> void:
+    if (w - lastWidth).abs() < 2.0 and (h - lastHeight).abs() < 2.0:
+      return
+    lastWidth = w
+    lastHeight = h
+    if runner != null and not booting:
+      Future<void>.microtask(_renderTree)
+
+  _buildCrashRecovery(err: String) -> Widget:
+    return Center:
+      child: Container:
+        constraints: BoxConstraints(maxWidth: 420.0)
+        margin: EdgeInsets.all(20.0)
+        padding: EdgeInsets.all(20.0)
+        decoration: BoxDecoration(color: Color(0xFF121A28), borderRadius: BorderRadius.circular(18.0), border: Border.all(color: Color(0xFF9F1239)))
+        child: Column:
+          mainAxisSize: MainAxisSize.min
+          children:
+            Icon(Icons.shield_outlined, color: Color(0xFFFB7185), size: 42.0)
+            SizedBox(height: 10.0)
+            Text(t("تم عزل خلل داخل التطبيق بنجاح", "Isolated App Fault Contained"), textAlign: TextAlign.center, style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 16.0, fontWeight: FontWeight.w800))
+            SizedBox(height: 6.0)
+            Text(t("المشغّل وبقية التطبيقات تعمل بأمان دون أي تأثّر.", "Quds Player and all other apps remain completely safe."), textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5))
+            SizedBox(height: 12.0)
+            Container:
+              width: double.infinity
+              padding: EdgeInsets.all(10.0)
+              decoration: BoxDecoration(color: Color(0xFF0A101A), borderRadius: BorderRadius.circular(10.0))
+              child: Text(err, maxLines: 5, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFFDA4AF), fontFamily: "JetBrainsMono", fontSize: 11.0))
+            SizedBox(height: 14.0)
+            Row:
+              mainAxisAlignment: MainAxisAlignment.center
+              children:
+                FilledButton.icon:
+                  key: Key("quds_ui_restart_btn")
+                  onPressed: _bootIsolated
+                  style: FilledButton.styleFrom(backgroundColor: widget.accentColor, foregroundColor: Color(0xFF061018))
+                  icon: Icon(Icons.refresh_rounded, size: 17.0)
+                  label: Text(t("إعادة التشغيل المعزول", "Restart Isolated"))
+                SizedBox(width: 8.0)
+                OutlinedButton:
+                  onPressed: () -> Navigator.of(context).pop()
+                  child: Text(t("العودة للمشغّل", "Back to Player"))
+
+  _buildTopChrome(w: double) -> Widget:
+    isDesk = w >= 740.0
+    modeTxt = if isDesk: "🖥️ {w.toInt()}px" else: "📱 {w.toInt()}px"
+    return Container:
+      height: 46.0
+      padding: EdgeInsets.symmetric(horizontal: 10.0)
+      decoration: BoxDecoration(color: Color(0xFF0A101B), border: Border(bottom: BorderSide(color: Color(0xFF1E293B))))
+      child: Row:
+        children:
+          IconButton:
+            key: Key("quds_ui_back_btn")
+            onPressed: () -> Navigator.of(context).pop()
+            icon: Icon(Icons.arrow_back_rounded, color: Color(0xFFE2E8F0), size: 20.0)
+            visualDensity: VisualDensity.compact
+          SizedBox(width: 6.0)
+          Expanded:
+            child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 13.5, fontWeight: FontWeight.w800))
+          Container:
+            padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 3.0)
+            decoration: BoxDecoration(color: Color(0xFF0F2922), borderRadius: BorderRadius.circular(8.0), border: Border.all(color: Color(0xFF14B8A655)))
+            child: Text(t("معزول", "Isolated"), style: TextStyle(color: Color(0xFF34D399), fontSize: 10.5, fontWeight: FontWeight.w700))
+          SizedBox(width: 6.0)
+          Container:
+            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0)
+            decoration: BoxDecoration(color: widget.accentColor.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(8.0), border: Border.all(color: widget.accentColor.withValues(alpha: 0.45)))
+            child: Text(modeTxt, style: TextStyle(color: widget.accentColor, fontSize: 10.5, fontWeight: FontWeight.w700))
+
+  build(context: BuildContext) -> Widget:
+    return Scaffold:
+      backgroundColor: Color(0xFF080D14)
+      body: SafeArea:
+        child: LayoutBuilder:
+          builder: (ctx: BuildContext, constraints: BoxConstraints) -> :
+            w = constraints.maxWidth
+            h = constraints.maxHeight
+            _syncViewportIfChanged(w, h)
+            tree = uiTree
+            err = errorText
+            content = if booting: Center(child: CircularProgressIndicator(color: widget.accentColor)) else if err != null: _buildCrashRecovery(err) else if tree != null: QudsSduiRenderer.fromHandler(onAction: _handleAction).render(ctx, tree) else: SizedBox.shrink()
+            return Column:
+              children:
+                _buildTopChrome(w)
+                Expanded(child: content)

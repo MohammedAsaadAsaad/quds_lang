@@ -41,6 +41,7 @@ void main() {
         '1.2.0',
         kind == 'core_cli' ? 'core' : 'ui',
         false,
+        QudsAppManifest.allPlatforms,
       );
       expect(qappRes.format, 'qapp');
       expect(qappRes.hasIcon, isTrue);
@@ -100,11 +101,32 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
-    // Open dual .qapp / .qpkg pack sheet
+    // Open dual .qapp / .qpkg pack sheet & verify manifest platform selector chips
     await tester.tap(find.byKey(const Key('ide_pack_btn')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('ide_plat_windows')), findsOneWidget);
+    expect(find.byKey(const Key('ide_plat_linux')), findsOneWidget);
+    expect(find.byKey(const Key('ide_plat_android')), findsOneWidget);
     expect(find.byKey(const Key('ide_export_qapp_btn')), findsOneWidget);
     expect(find.byKey(const Key('ide_export_qpkg_btn')), findsOneWidget);
+  });
+
+  test('Quds IDE exports platform-restricted (Windows-only) .qapp manifest accurately', () async {
+    final dir = await createDiskProject('win_only_demo', 'Windows Utility', 'core_cli');
+    final ws = loadDiskWorkspace(dir.path);
+    final res = await exportProjectAsQapp(dir.path, ws, '1.2.0', 'core', false, const ['windows']);
+    final bytes = File(res.filePath).readAsBytesSync();
+    final info = QappCodec.inspect(bytes);
+    expect(info.manifest.supportedPlatforms, equals(['windows']));
+    expect(
+      QappCodec.checkCompatibility(info.manifest, QudsRuntimeInfo.currentPlayer.withPlatform('windows')).compatible,
+      isTrue,
+    );
+    expect(
+      QappCodec.checkCompatibility(info.manifest, QudsRuntimeInfo.currentPlayer.withPlatform('android')).unsupportedPlatform,
+      isTrue,
+    );
+    dir.deleteSync(recursive: true);
   });
 }

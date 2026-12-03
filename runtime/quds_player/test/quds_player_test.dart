@@ -1,10 +1,12 @@
 // ignore_for_file: avoid_relative_lib_imports
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/interpreter.dart';
 import '../.dart_tool/quds/out/lib/main.dart';
 import '../.dart_tool/quds/out/lib/qapp_library_store.dart';
+import '../.dart_tool/quds/out/lib/quds_ui_app_page.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -100,5 +102,86 @@ void main() {
     await tester.tap(find.byKey(const Key('player_lang_toggle')));
     await tester.pump();
     expect(find.text('Quds Player'), findsOneWidget);
+  });
+
+  testWidgets('QudsUiAppPage runs multi-screen quds_pulse_desk.qapp in a separate Isolate responsively on Mobile (390px) and Desktop (1280px)',
+      (tester) async {
+    final apps = await tester.runAsync(loadInstalledQapps);
+    expect(apps, isNotNull);
+    final pulse = apps!.firstWhere((a) => a.info.manifest.id == 'quds_pulse_desk');
+    expect(Directory(pulse.workDirPath).existsSync(), isTrue);
+    final decoded = QappCodec.decode(pulse.bytes, enforceRuntime: hostRuntimeInfo());
+    final ws = decoded.package.toWorkspace();
+
+    // 1. Mobile viewport (390x844) -> Bottom navigation bar + drill-down navigation
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: QudsUiAppPage(
+          title: 'نبض الأعمال',
+          accentColor: const Color(0xFF14B8A6),
+          workspace: ws,
+          workDirPath: pulse.workDirPath,
+          isArabic: true,
+        ),
+      ),
+    );
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+      if (find.byKey(const ValueKey('nav_mobile_tasks')).evaluate().isNotEmpty) {
+        break;
+      }
+    }
+    expect(find.byKey(const ValueKey('nav_mobile_dashboard')), findsOneWidget);
+    expect(find.byKey(const ValueKey('nav_mobile_tasks')), findsOneWidget);
+    expect(find.byKey(const ValueKey('nav_mobile_finance')), findsOneWidget);
+    expect(find.byKey(const ValueKey('nav_mobile_settings')), findsOneWidget);
+
+    // Navigate Mobile -> Tasks -> Finance -> Settings across isolated worker
+    await tester.tap(find.byKey(const ValueKey('nav_mobile_tasks')));
+    for (var i = 0; i < 12; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+      if (find.textContaining('إدارة المهام').evaluate().isNotEmpty) break;
+    }
+    expect(find.textContaining('إدارة المهام'), findsWidgets);
+
+    await tester.tap(find.byKey(const ValueKey('nav_mobile_finance')));
+    for (var i = 0; i < 12; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+      if (find.textContaining('إيراد').evaluate().isNotEmpty) break;
+    }
+    expect(find.textContaining('إيراد'), findsWidgets);
+
+    // 2. Resize live to Desktop viewport (1280x800) -> Desktop Sidebar Rail + Split View!
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pump();
+    for (var i = 0; i < 15; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump();
+      if (find.byKey(const ValueKey('nav_desktop_tasks')).evaluate().isNotEmpty) {
+        break;
+      }
+    }
+    expect(find.byKey(const ValueKey('nav_desktop_dashboard')), findsOneWidget);
+    expect(find.byKey(const ValueKey('nav_desktop_tasks')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('nav_desktop_tasks')));
+    for (var i = 0; i < 12; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+      if (find.textContaining('عرض منقسم للديسكتوب').evaluate().isNotEmpty) break;
+    }
+    expect(find.textContaining('عرض منقسم للديسكتوب'), findsOneWidget);
+
+    // Dispose cleanly before test finishes so Isolate exits gracefully
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
   });
 }

@@ -1,7 +1,7 @@
 name: quds_player
 description: Quds Player (Runtime) — Universal lightweight .qapp executable launcher with embedded OS icons, Ed25519 verification, SemVer/ABI compatibility enforcement, and Android/Desktop home-screen shortcuts (100% written in Quds).
 publish_to: none
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -12,6 +12,8 @@ dependencies:
   path_provider: ^2.1.6
   quds:
     path: ../..
+  quds_codepush_flutter:
+    path: ../../packages/quds_codepush_flutter
   quds_studio:
     path: ../../tools/quds_studio
 
@@ -27,6 +29,8 @@ flutter:
     - assets/icons/demo_dawn_wings.png
     - assets/icons/demo_prism_lab.png
     - assets/icons/demo_sky_3d.png
+    - assets/icons/demo_pulse_desk.png
+    - assets/bundles/quds_pulse_desk.qapp
   fonts:
     - family: Cairo
       fonts:

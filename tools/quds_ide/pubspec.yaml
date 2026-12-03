@@ -1,7 +1,7 @@
 name: quds_ide
 description: Quds IDE — Dedicated standalone development environment for the Quds programming language with real-disk project explorer, multi-tab code editor, live diagnostics & outline, breakpoints debugger, live preview, and dual .qapp (executable with icon) / .qpkg (editable source) packager (100% written in Quds).
 publish_to: none
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

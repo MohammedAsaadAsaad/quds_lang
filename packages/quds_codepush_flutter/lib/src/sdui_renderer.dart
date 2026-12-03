@@ -23,6 +23,20 @@ class QudsSduiRenderer {
     this.topOverlay,
   });
 
+  /// Ergonomic constructor accepting a fixed 2-argument `(action, payload)`
+  /// handler (ideal for Quds 1.2 callers).
+  factory QudsSduiRenderer.fromHandler({
+    required Future<void> Function(String action, Map<String, Object?> payload)
+        onAction,
+    Map<String, QudsCustomWidgetBuilder> customWidgets = const {},
+    Widget? topOverlay,
+  }) =>
+      QudsSduiRenderer(
+        onAction: (action, [payload = const {}]) => onAction(action, payload),
+        customWidgets: customWidgets,
+        topOverlay: topOverlay,
+      );
+
   final QudsSduiActionDispatcher onAction;
   final Map<String, QudsCustomWidgetBuilder> customWidgets;
   final Widget? topOverlay;

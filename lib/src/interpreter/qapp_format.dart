@@ -64,6 +64,7 @@ class QudsRuntimeInfo {
       'quds:pen': 1,
       'quds:web': 1,
     },
+    this.targetPlatform,
   });
 
   /// Default current Quds Player (full Flutter UI + 2D/3D/Audio) runtime info.
@@ -90,6 +91,18 @@ class QudsRuntimeInfo {
     },
   );
 
+  /// Returns a copy bound to a specific host OS platform (`android`, `ios`,
+  /// `windows`, `linux`, `macos`, `web`) for strict platform enforcement.
+  QudsRuntimeInfo withPlatform(String platform) => QudsRuntimeInfo(
+        runtimeVersion: runtimeVersion,
+        languageSpec: languageSpec,
+        bytecodeAbi: bytecodeAbi,
+        hostType: hostType,
+        profile: profile,
+        capabilities: capabilities,
+        targetPlatform: platform.trim().toLowerCase(),
+      );
+
   final String runtimeVersion;
   final String languageSpec;
   final int bytecodeAbi;
@@ -98,6 +111,9 @@ class QudsRuntimeInfo {
 
   /// Map of capability URI -> supported API version (e.g. `{'quds:viz': 2}`).
   final Map<String, int> capabilities;
+
+  /// Optional normalized OS identifier (`android`, `ios`, `windows`, `linux`, `macos`, `web`).
+  final String? targetPlatform;
 }
 
 /// Target runtime host class required by a `.qapp` package.
@@ -166,8 +182,11 @@ class QudsCompatibilityReport {
     this.missingOptionalCapabilities = const [],
     this.needsRuntimeUpgrade = false,
     this.needsSourceRecompile = false,
+    this.unsupportedPlatform = false,
     this.requiredMinRuntime,
     this.installedRuntime,
+    this.requiredPlatforms = const [],
+    this.currentPlatform,
   });
 
   final bool compatible;
@@ -177,8 +196,11 @@ class QudsCompatibilityReport {
   final List<String> missingOptionalCapabilities;
   final bool needsRuntimeUpgrade;
   final bool needsSourceRecompile;
+  final bool unsupportedPlatform;
   final String? requiredMinRuntime;
   final String? installedRuntime;
+  final List<String> requiredPlatforms;
+  final String? currentPlatform;
 
   String userMessage({bool isArabic = false}) {
     if (compatible) {
@@ -188,6 +210,12 @@ class QudsCompatibilityReport {
             : 'Compatible (auto-recompiling bytecode for runtime $installedRuntime)';
       }
       return isArabic ? 'متوافق تماماً مع هذا المشغّل' : 'Fully compatible';
+    }
+    if (unsupportedPlatform) {
+      final allowed = requiredPlatforms.join(', ');
+      return isArabic
+          ? 'هذه الحزمة مخصّصة للبيئات: ($allowed) فقط — جهازك الحالي يعمل على ($currentPlatform).'
+          : 'This package targets ($allowed) only — your current host platform is ($currentPlatform).';
     }
     if (needsRuntimeUpgrade) {
       return isArabic
@@ -235,10 +263,20 @@ class QudsAppManifest {
     this.compatibility = const QudsRuntimeCompatibility(),
     this.requiredCapabilities = const [],
     this.optionalCapabilities = const [],
+    this.supportedPlatforms = allPlatforms,
     this.compactControls = false,
     this.preferredOrientation = 'auto',
     this.iconPath,
   });
+
+  /// Canonical list of all supported Quds host platforms.
+  static const List<String> allPlatforms = [
+    'android',
+    'ios',
+    'windows',
+    'linux',
+    'macos',
+  ];
 
   final String id;
   final String name;
@@ -259,9 +297,48 @@ class QudsAppManifest {
 
   /// Optional capabilities that degrade gracefully when absent.
   final List<String> optionalCapabilities;
+
+  /// Target platforms where this `.qapp` is allowed to run (e.g. `['windows']`,
+  /// `['android', 'ios']`, or all 5 platforms).
+  final List<String> supportedPlatforms;
   final bool compactControls;
   final String preferredOrientation;
   final String? iconPath;
+
+  bool supportsPlatform(String? platform) {
+    if (platform == null || platform.trim().isEmpty) return true;
+    if (supportedPlatforms.isEmpty) return true;
+    final p = platform.trim().toLowerCase();
+    for (final raw in supportedPlatforms) {
+      final norm = raw.trim().toLowerCase();
+      if (norm == 'all' || norm == '*' || norm == p) return true;
+      if (norm == 'desktop' &&
+          (p == 'windows' || p == 'linux' || p == 'macos')) {
+        return true;
+      }
+      if (norm == 'mobile' && (p == 'android' || p == 'ios')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  String platformBadge({bool isArabic = false}) {
+    final norm = supportedPlatforms.map((e) => e.toLowerCase()).toSet();
+    final hasMobile = norm.contains('all') ||
+        norm.contains('mobile') ||
+        norm.contains('android') ||
+        norm.contains('ios');
+    final hasDesktop = norm.contains('all') ||
+        norm.contains('desktop') ||
+        norm.contains('windows') ||
+        norm.contains('linux') ||
+        norm.contains('macos');
+    if (norm.contains('all') || (hasMobile && hasDesktop && norm.length >= 4)) {
+      return isArabic ? 'جوال + ديسكتوب' : 'Mobile + Desktop';
+    }
+    return supportedPlatforms.join(' · ');
+  }
 
   String displayName({bool isArabic = false}) =>
       (isArabic && nameAr.trim().isNotEmpty) ? nameAr : name;
@@ -288,6 +365,7 @@ class QudsAppManifest {
         'compatibility': compatibility.toJson(),
         'requiredCapabilities': requiredCapabilities,
         'optionalCapabilities': optionalCapabilities,
+        'supportedPlatforms': supportedPlatforms,
         'compactControls': compactControls,
         'preferredOrientation': preferredOrientation,
         if (iconPath != null) 'iconPath': iconPath,
@@ -319,6 +397,13 @@ class QudsAppManifest {
           for (final c in (json['optionalCapabilities'] as List? ?? const []))
             '$c',
         ],
+        supportedPlatforms: json['supportedPlatforms'] is List &&
+                (json['supportedPlatforms'] as List).isNotEmpty
+            ? [
+                for (final p in (json['supportedPlatforms'] as List))
+                  '$p'.trim().toLowerCase(),
+              ]
+            : allPlatforms,
         compactControls: json['compactControls'] == true,
         preferredOrientation: '${json['preferredOrientation'] ?? 'auto'}',
         iconPath: json['iconPath'] as String?,
@@ -834,6 +919,18 @@ abstract final class QappCodec {
       );
     }
 
+    // 3b. Target host OS platform enforcement (e.g. windows-only vs android)
+    var badPlatform = false;
+    if (runtime.targetPlatform != null &&
+        runtime.targetPlatform!.trim().isNotEmpty &&
+        !manifest.supportsPlatform(runtime.targetPlatform)) {
+      badPlatform = true;
+      errors.add(
+        'App targets platforms (${manifest.supportedPlatforms.join(", ")}), '
+        'which excludes current host platform (${runtime.targetPlatform}).',
+      );
+    }
+
     // 4. Bytecode ABI check with automatic source-fallback upgrade
     if (compat.bytecodeAbi > runtime.bytecodeAbi) {
       needsUpgrade = true;
@@ -876,8 +973,11 @@ abstract final class QappCodec {
       missingOptionalCapabilities: missingOpt,
       needsRuntimeUpgrade: needsUpgrade,
       needsSourceRecompile: needsRecompile,
+      unsupportedPlatform: badPlatform,
       requiredMinRuntime: compat.minRuntime,
       installedRuntime: runtime.runtimeVersion,
+      requiredPlatforms: manifest.supportedPlatforms,
+      currentPlatform: runtime.targetPlatform,
     );
   }
 

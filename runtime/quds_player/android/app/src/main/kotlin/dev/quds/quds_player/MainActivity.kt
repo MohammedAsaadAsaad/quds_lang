@@ -1,5 +1,6 @@
 package dev.quds.quds_player
 
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
@@ -16,7 +17,9 @@ import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
     private val channelName = "quds.runtime/shortcuts"
+    private val pickQappRequestCode = 9412
     private var pendingQappPath: String? = null
+    private var pendingPickResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,6 +32,26 @@ class MainActivity : FlutterActivity() {
         handleIncomingIntent(intent)
     }
 
+    private fun copyUriToInbox(dataUri: Uri, prefix: String): String? {
+        return try {
+            if (dataUri.scheme == "file" && dataUri.path != null) {
+                dataUri.path
+            } else {
+                val inbox = File(filesDir, "qapp_inbox")
+                if (!inbox.exists()) inbox.mkdirs()
+                val target = File(inbox, "${prefix}_${System.currentTimeMillis()}.qapp")
+                contentResolver.openInputStream(dataUri)?.use { input ->
+                    FileOutputStream(target).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                if (target.exists() && target.length() > 0) target.absolutePath else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         val extraPath = intent.getStringExtra("qapp_path")
@@ -38,22 +61,23 @@ class MainActivity : FlutterActivity() {
         }
         val dataUri: Uri? = intent.data
         if (dataUri != null) {
-            try {
-                if (dataUri.scheme == "file" && dataUri.path != null) {
-                    pendingQappPath = dataUri.path
-                } else {
-                    val inbox = File(filesDir, "qapp_inbox")
-                    if (!inbox.exists()) inbox.mkdirs()
-                    val target = File(inbox, "incoming_${System.currentTimeMillis()}.qapp")
-                    contentResolver.openInputStream(dataUri)?.use { input ->
-                        FileOutputStream(target).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                    pendingQappPath = target.absolutePath
-                }
-            } catch (_: Exception) {
+            pendingQappPath = copyUriToInbox(dataUri, "incoming")
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == pickQappRequestCode) {
+            val cb = pendingPickResult
+            pendingPickResult = null
+            if (cb == null) return
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                cb.success(null)
+                return
             }
+            val copied = copyUriToInbox(data.data!!, "picked")
+            cb.success(copied)
         }
     }
 
@@ -66,6 +90,21 @@ class MainActivity : FlutterActivity() {
                         val path = pendingQappPath
                         pendingQappPath = null
                         result.success(path)
+                    }
+                    "pickQappFile" -> {
+                        pendingPickResult?.success(null)
+                        pendingPickResult = result
+                        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }
+                        try {
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(picker, pickQappRequestCode)
+                        } catch (e: Exception) {
+                            pendingPickResult = null
+                            result.error("PICK_ERROR", e.message, null)
+                        }
                     }
                     "pinShortcut" -> {
                         val id = call.argument<String>("id") ?: "quds_app"

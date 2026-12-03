@@ -11,3 +11,5 @@ export 'src/interpreter/isolate_runner.dart'
         QudsIsolateHandle,
         QudsIsolateResult,
         QudsIsolateRunner;
+export 'src/interpreter/qapp_isolated_runner.dart'
+    show QappIsolatedResponse, QappIsolatedRunner, pickQappFileDesktop;

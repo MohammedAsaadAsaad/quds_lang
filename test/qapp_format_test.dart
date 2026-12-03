@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:quds/interpreter.dart';
+import 'package:quds/interpreter_isolate.dart';
 import 'package:test/test.dart';
 
 /// Minimal valid 1x1 transparent PNG bytes (IHDR + IDAT + IEND).
@@ -344,6 +345,104 @@ void main() {
         expect('${runRes.stdout}', contains('HELLO_QAPP_CLI'));
       },
       timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test('manifest supportedPlatforms enforces target OS compatibility', () {
+      const winOnly = QudsAppManifest(
+        id: 'win_tool',
+        name: 'Windows Utility',
+        version: '1.0.0',
+        supportedPlatforms: ['windows'],
+      );
+      final bytes = QappCodec.encode(
+        QappPackage.build(
+          manifest: winOnly,
+          files: const {'main.quds': 'x = 1\n'},
+        ),
+      );
+      final info = QappCodec.inspect(bytes);
+      expect(info.manifest.supportedPlatforms, equals(['windows']));
+
+      final winReport = QappCodec.checkCompatibility(
+        info.manifest,
+        QudsRuntimeInfo.currentPlayer.withPlatform('windows'),
+      );
+      expect(winReport.compatible, isTrue);
+      expect(winReport.unsupportedPlatform, isFalse);
+
+      final androidReport = QappCodec.checkCompatibility(
+        info.manifest,
+        QudsRuntimeInfo.currentPlayer.withPlatform('android'),
+      );
+      expect(androidReport.compatible, isFalse);
+      expect(androidReport.unsupportedPlatform, isTrue);
+      expect(androidReport.userMessage(isArabic: true), contains('windows'));
+      expect(
+        () => QappCodec.decode(
+          bytes,
+          enforceRuntime: QudsRuntimeInfo.currentPlayer.withPlatform('android'),
+        ),
+        throwsA(isA<QappException>()),
+      );
+    });
+
+    test(
+      'QappIsolatedRunner runs .qapp in a separate Isolate with dedicated workDir and isolates crashes safely',
+      () async {
+        final tmpWork = Directory.systemTemp.createTempSync('quds_iso_work_');
+        addTearDown(() {
+          if (tmpWork.existsSync()) tmpWork.deleteSync(recursive: true);
+        });
+
+        final ws = QudsWorkspace(name: 'iso_demo', entryPoint: 'main.quds');
+        ws.writeFile('main.quds', '''
+use quds:ui as ui
+
+print("WORKDIR=" + __quds_work_dir)
+
+render(data: Map) -> Map:
+  return ui.page(title: "Isolated " + "{data["_workDir"]}", body: ui.text("ok"))
+
+onAction(action: String, data: Map, payload: Map) -> Map:
+  if action == "crash_div":
+    bad = 1 ~/ 0
+    data["bad"] = bad
+  else if action == "hang":
+    var i = 0
+    while true:
+      i += 1
+  else:
+    data["clicks"] = (data["clicks"] ?? 0) + 1
+  return data
+''');
+
+        final runner = await QappIsolatedRunner.spawn(
+          workspace: ws,
+          workDirPath: tmpWork.path,
+          actionTimeout: const Duration(milliseconds: 900),
+          maxSteps: 50000,
+        );
+        expect(runner.isAlive, isTrue);
+        expect(runner.bootPrintedLines, contains('WORKDIR=${tmpWork.path}'));
+
+        final rendered = await runner.render({});
+        expect(rendered.ok, isTrue);
+        expect(rendered.uiTree?['title'], 'Isolated ${tmpWork.path}');
+
+        final okAct = await runner.dispatchAction('bump', {}, {});
+        expect(okAct.ok, isTrue);
+        expect(okAct.state?['clicks'], 1);
+
+        // Runtime error inside isolated app does NOT crash host!
+        final errAct = await runner.dispatchAction('crash_div', {}, {});
+        expect(errAct.ok, isFalse);
+        expect(errAct.error, isNotNull);
+
+        // Step limit / runaway loop inside isolated app fails safely without hanging host!
+        final hangAct = await runner.dispatchAction('hang', {}, {});
+        expect(hangAct.ok, isFalse);
+        await runner.dispose();
+      },
     );
   });
 }

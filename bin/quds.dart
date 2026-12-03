@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:yaml_edit/yaml_edit.dart';
 
 import 'package:quds/interpreter.dart';
+import 'package:quds/interpreter_isolate.dart';
 import 'package:quds/quds.dart';
 import 'package:quds/web_server.dart';
 import 'package:quds/src/flutter_project.dart';
@@ -7716,6 +7717,8 @@ Usage:
           stdout.writeln(
               '  Runtime:       ${info.manifest.hostType.id} / ${info.manifest.profile}');
           stdout.writeln(
+              '  Platforms:     ${info.manifest.supportedPlatforms.join(', ')}');
+          stdout.writeln(
               '  Compatibility: minRuntime >= ${info.manifest.compatibility.minRuntime}, ABI v${info.manifest.compatibility.bytecodeAbi} -> ${report.userMessage()}');
           stdout.writeln(
               '  Embedded Icon: ${info.hasEmbeddedIcon ? '${info.iconBytesLength} bytes (PNG)' : 'none'}');
@@ -7753,29 +7756,33 @@ Usage:
           file.readAsBytesSync(),
           trustedPublicKeys: trusted,
           requireSignature: hasFlag('--require-signature'),
-          enforceRuntime: QudsRuntimeInfo.currentPlayer,
+          enforceRuntime: QudsRuntimeInfo.currentPlayer
+              .withPlatform(Platform.operatingSystem),
         );
         final ws = decoded.package.toWorkspace();
-        final session = QudsSession(
-          policy: QudsExecutionPolicy.standard(
-            maxSteps: 1000000,
-            maxCallDepth: 128,
-            maxCollectionLength: 100000,
-          ),
+        final home = Platform.environment['HOME'] ??
+            Platform.environment['USERPROFILE'] ??
+            Directory.systemTemp.path;
+        final safeId = decoded.package.manifest.id
+            .replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+        final workDir = Directory('$home/.quds/data/$safeId')
+          ..createSync(recursive: true);
+        final runner = await QappIsolatedRunner.spawn(
+          workspace: ws,
+          workDirPath: workDir.path,
+          maxSteps: 1000000,
+          maxCallDepth: 128,
+          maxCollectionLength: 100000,
         );
-        session.attachWorkspace(ws);
-        final entrySrc = ws.readFile(ws.entryPoint)!;
-        final res = await session.run(entrySrc, file: ws.entryPoint);
-        for (final line in res.printedLines) {
+        for (final line in runner.bootPrintedLines) {
           stdout.writeln(line);
         }
-        if (!res.succeeded) {
-          stderr.writeln('Runtime error: ${res.error}');
-          exitCode = 1;
-        }
-        await session.dispose();
+        await runner.dispose();
       } on QappException catch (e) {
         stderr.writeln('Cannot launch .qapp: $e');
+        exitCode = 1;
+      } catch (e) {
+        stderr.writeln('Isolated runtime error: $e');
         exitCode = 1;
       }
 

@@ -90,14 +90,18 @@ void main() {
     expect(find.byKey(const Key('qapp_card_quds_prism_optics')), findsOneWidget);
     expect(find.byKey(const Key('qapp_card_quds_orbital_3d')), findsOneWidget);
 
-    // Inspect package modal
-    await tester.tap(find.byKey(const Key('qapp_inspect_quds_mini_flight')));
+    // Long-press app icon -> opens Package Options & Details Card!
+    await tester.longPress(find.byKey(const Key('qapp_card_quds_mini_flight')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('qapp_options_sheet')), findsOneWidget);
     expect(find.textContaining('Ed25519'), findsWidgets);
-    Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+    expect(find.byKey(const Key('qapp_launch_quds_mini_flight')), findsOneWidget);
+    expect(find.byKey(const Key('qapp_pin_quds_mini_flight')), findsOneWidget);
+    expect(find.byKey(const Key('qapp_delete_quds_mini_flight')), findsOneWidget);
+    Navigator.of(tester.element(find.byKey(const Key('qapp_options_sheet')))).pop();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 350));
 
     // Toggle AR -> EN
     await tester.tap(find.byKey(const Key('player_lang_toggle')));
@@ -271,8 +275,12 @@ void main() {
     await tester.pump();
     expect(find.byKey(const Key('qapp_card_temp_delete_me')), findsOneWidget);
 
-    // Scroll into view & tap Delete -> MUST show confirmation dialog first!
-    await tester.ensureVisible(find.byKey(const Key('qapp_delete_temp_delete_me')));
+    // Long-press desktop icon -> open Options Card -> tap Uninstall -> MUST show confirmation dialog!
+    await tester.ensureVisible(find.byKey(const Key('qapp_card_temp_delete_me')));
+    await tester.longPress(find.byKey(const Key('qapp_card_temp_delete_me')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('qapp_options_sheet')), findsOneWidget);
     await tester.tap(find.byKey(const Key('qapp_delete_temp_delete_me')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('qapp_delete_confirm')), findsOneWidget);
@@ -284,6 +292,9 @@ void main() {
     expect(find.byKey(const Key('qapp_card_temp_delete_me')), findsOneWidget);
 
     // Confirm permanently deletes the package
+    await tester.longPress(find.byKey(const Key('qapp_card_temp_delete_me')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.tap(find.byKey(const Key('qapp_delete_temp_delete_me')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('qapp_delete_confirm')));
@@ -567,7 +578,7 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
       await tester.pump();
       if (!QappProcessRegistry.isRunning('ver_lifecycle_app') &&
-          find.text('v3.1.0').evaluate().isNotEmpty) {
+          find.textContaining('v3.1.0').evaluate().isNotEmpty) {
         break;
       }
     }
@@ -575,6 +586,16 @@ void main() {
     // Running instance MUST be terminated cleanly with lifecycleState == destroyed!
     expect(QappProcessRegistry.isRunning('ver_lifecycle_app'), isFalse);
     expect(liveRunner!.lifecycleState, QappLifecycleState.destroyed);
+
+    // Long-press the upgraded icon to verify v3.1.0 appears in Package Options Card
+    await tester.longPress(find.byKey(const Key('qapp_card_ver_lifecycle_app')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('qapp_options_sheet')), findsOneWidget);
+    expect(find.text('v3.1.0'), findsOneWidget);
+    Navigator.of(tester.element(find.byKey(const Key('qapp_options_sheet')))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
 
     // Clean up test app
     final all = await tester.runAsync(loadInstalledQapps);

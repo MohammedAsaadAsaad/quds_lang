@@ -1,0 +1,2749 @@
+/// Reusable multi-language Flutter Code Editor widget backed by
+/// `package:quds/editor_engine.dart`.
+///
+/// Adapts automatically to the active file type (`StudioEditorLanguage`):
+/// - **Quds (`.quds`)**: full `QudsEditorEngine` syntax & semantic highlighting,
+///   clickable breakpoint gutter, paused-line highlight, error squiggles +
+///   one-click Quick Fixes, autocomplete, signature help, and smart indentation.
+/// - **JSON (`.json`)**: dedicated JSON syntax highlighting, real `jsonDecode`
+///   validation (`JSON01` with exact line/column), and pretty-print formatting.
+/// - **QHTML / HTML (`.qhtml`, `.html`, `.svg`)**: frontmatter + template
+///   (`{{ }}`, `{% %}`) + HTML tag/attribute highlighting without Quds errors.
+/// - **CSS (`.css`), YAML (`.yaml`/`.yml`), `.env`, CSV (`.csv`), Plain text**:
+///   dedicated lightweight tokenizers with zero false Quds diagnostics.
+library;
+
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:quds/editor_engine.dart';
+
+import 'studio_power_tools.dart';
+
+/// File-type mode for [QudsSyntaxTextController] and [QudsCodeEditorView].
+enum StudioEditorLanguage {
+  quds,
+  json,
+  qhtml,
+  html,
+  css,
+  javascript,
+  yaml,
+  sql,
+  dart,
+  env,
+  markdown,
+  csv,
+  plain;
+
+  /// Detects the appropriate editor language from a workspace/file path.
+  static StudioEditorLanguage fromFileName(String fileName) {
+    final normalized = fileName.trim().toLowerCase();
+    if (normalized.isEmpty) return StudioEditorLanguage.quds;
+    final slash = normalized.lastIndexOf('/');
+    final base = slash >= 0 ? normalized.substring(slash + 1) : normalized;
+
+    if (base == '.env' || base.endsWith('.env') || base.startsWith('.env.')) {
+      return StudioEditorLanguage.env;
+    }
+    if (base.endsWith('.quds')) return StudioEditorLanguage.quds;
+    if (base.endsWith('.json')) return StudioEditorLanguage.json;
+    if (base.endsWith('.qhtml')) return StudioEditorLanguage.qhtml;
+    if (base.endsWith('.html') ||
+        base.endsWith('.htm') ||
+        base.endsWith('.svg') ||
+        base.endsWith('.xml')) {
+      return StudioEditorLanguage.html;
+    }
+    if (base.endsWith('.css') || base.endsWith('.scss')) {
+      return StudioEditorLanguage.css;
+    }
+    if (base.endsWith('.js') ||
+        base.endsWith('.mjs') ||
+        base.endsWith('.cjs') ||
+        base.endsWith('.ts') ||
+        base.endsWith('.jsx') ||
+        base.endsWith('.tsx')) {
+      return StudioEditorLanguage.javascript;
+    }
+    if (base.endsWith('.yaml') || base.endsWith('.yml')) {
+      return StudioEditorLanguage.yaml;
+    }
+    if (base.endsWith('.sql')) return StudioEditorLanguage.sql;
+    if (base.endsWith('.dart')) return StudioEditorLanguage.dart;
+    if (base.endsWith('.md') || base.endsWith('.markdown')) {
+      return StudioEditorLanguage.markdown;
+    }
+    if (base.endsWith('.csv') || base.endsWith('.tsv')) {
+      return StudioEditorLanguage.csv;
+    }
+    return StudioEditorLanguage.plain;
+  }
+
+  /// Maps to [QudsDocumentLanguage] for shared multi-language autocomplete.
+  QudsDocumentLanguage get documentLanguage => switch (this) {
+        StudioEditorLanguage.quds => QudsDocumentLanguage.quds,
+        StudioEditorLanguage.qhtml => QudsDocumentLanguage.qhtml,
+        StudioEditorLanguage.html => QudsDocumentLanguage.html,
+        StudioEditorLanguage.css => QudsDocumentLanguage.css,
+        StudioEditorLanguage.javascript => QudsDocumentLanguage.javascript,
+        StudioEditorLanguage.json => QudsDocumentLanguage.json,
+        StudioEditorLanguage.yaml => QudsDocumentLanguage.yaml,
+        StudioEditorLanguage.sql => QudsDocumentLanguage.sql,
+        StudioEditorLanguage.dart => QudsDocumentLanguage.dart,
+        StudioEditorLanguage.env => QudsDocumentLanguage.env,
+        StudioEditorLanguage.markdown => QudsDocumentLanguage.markdown,
+        StudioEditorLanguage.csv ||
+        StudioEditorLanguage.plain =>
+          QudsDocumentLanguage.text,
+      };
+
+  String get badgeLabel => switch (this) {
+        StudioEditorLanguage.quds => 'QUDS',
+        StudioEditorLanguage.json => 'JSON',
+        StudioEditorLanguage.qhtml => 'QHTML',
+        StudioEditorLanguage.html => 'HTML',
+        StudioEditorLanguage.css => 'CSS',
+        StudioEditorLanguage.javascript => 'JS/TS',
+        StudioEditorLanguage.yaml => 'YAML',
+        StudioEditorLanguage.sql => 'SQL',
+        StudioEditorLanguage.dart => 'DART',
+        StudioEditorLanguage.env => '.ENV',
+        StudioEditorLanguage.markdown => 'MD',
+        StudioEditorLanguage.csv => 'CSV',
+        StudioEditorLanguage.plain => 'TEXT',
+      };
+
+  Color get badgeColor => switch (this) {
+        StudioEditorLanguage.quds => const Color(0xFF38BDF8),
+        StudioEditorLanguage.json => const Color(0xFFF59E0B),
+        StudioEditorLanguage.qhtml => const Color(0xFF38BDF8),
+        StudioEditorLanguage.html => const Color(0xFFF97316),
+        StudioEditorLanguage.css => const Color(0xFFA855F7),
+        StudioEditorLanguage.javascript => const Color(0xFFFACC15),
+        StudioEditorLanguage.yaml => const Color(0xFF10B981),
+        StudioEditorLanguage.sql => const Color(0xFF2DD4BF),
+        StudioEditorLanguage.dart => const Color(0xFF0EA5E9),
+        StudioEditorLanguage.env => const Color(0xFFEC4899),
+        StudioEditorLanguage.markdown => const Color(0xFF94A3B8),
+        StudioEditorLanguage.csv => const Color(0xFF14B8A6),
+        StudioEditorLanguage.plain => const Color(0xFF94A3B8),
+      };
+
+  IconData get icon => switch (this) {
+        StudioEditorLanguage.quds => Icons.code_rounded,
+        StudioEditorLanguage.json => Icons.data_object_rounded,
+        StudioEditorLanguage.qhtml => Icons.web_rounded,
+        StudioEditorLanguage.html => Icons.html_rounded,
+        StudioEditorLanguage.css => Icons.style_rounded,
+        StudioEditorLanguage.javascript => Icons.javascript_rounded,
+        StudioEditorLanguage.yaml => Icons.tune_rounded,
+        StudioEditorLanguage.sql => Icons.storage_rounded,
+        StudioEditorLanguage.dart => Icons.flutter_dash_rounded,
+        StudioEditorLanguage.env => Icons.vpn_key_outlined,
+        StudioEditorLanguage.markdown => Icons.article_outlined,
+        StudioEditorLanguage.csv => Icons.table_chart_outlined,
+        StudioEditorLanguage.plain => Icons.description_outlined,
+      };
+
+  String title(bool isArabic) => switch (this) {
+        StudioEditorLanguage.quds =>
+          isArabic ? 'محرر كود Quds' : 'Quds Code Editor',
+        StudioEditorLanguage.json => isArabic ? 'محرر JSON' : 'JSON Editor',
+        StudioEditorLanguage.qhtml => isArabic ? 'محرر QHTML' : 'QHTML Editor',
+        StudioEditorLanguage.html => isArabic ? 'محرر HTML' : 'HTML Editor',
+        StudioEditorLanguage.css => isArabic ? 'محرر CSS' : 'CSS Editor',
+        StudioEditorLanguage.javascript =>
+          isArabic ? 'محرر JavaScript' : 'JS/TS Editor',
+        StudioEditorLanguage.yaml => isArabic ? 'محرر YAML' : 'YAML Editor',
+        StudioEditorLanguage.sql => isArabic ? 'محرر SQL' : 'SQL Editor',
+        StudioEditorLanguage.dart => isArabic ? 'محرر Dart' : 'Dart Editor',
+        StudioEditorLanguage.env => isArabic ? 'إعدادات .ENV' : '.ENV Config',
+        StudioEditorLanguage.markdown =>
+          isArabic ? 'محرر Markdown' : 'Markdown Editor',
+        StudioEditorLanguage.csv => isArabic ? 'بيانات CSV' : 'CSV Editor',
+        StudioEditorLanguage.plain => isArabic ? 'محرر نص' : 'Text Editor',
+      };
+
+  bool get supportsBreakpoints => this == StudioEditorLanguage.quds;
+
+  bool get supportsCommentToggle =>
+      this == StudioEditorLanguage.quds ||
+      this == StudioEditorLanguage.yaml ||
+      this == StudioEditorLanguage.env;
+
+  bool get supportsFormat =>
+      this == StudioEditorLanguage.quds || this == StudioEditorLanguage.json;
+}
+
+/// Validates a JSON document using `dart:convert` and produces an editor
+/// [QudsEditorAnalysis] with exact line/column diagnostic on syntax errors.
+QudsEditorAnalysis analyzeJsonDocument(String source) {
+  if (source.trim().isEmpty) {
+    return const QudsEditorAnalysis(
+      highlights: [],
+      diagnostics: [],
+      symbols: [],
+      foldRanges: [],
+      validSyntax: true,
+    );
+  }
+  try {
+    jsonDecode(source);
+    return const QudsEditorAnalysis(
+      highlights: [],
+      diagnostics: [],
+      symbols: [],
+      foldRanges: [],
+      validSyntax: true,
+    );
+  } on FormatException catch (err) {
+    final offset = (err.offset ?? 0).clamp(0, source.length);
+    var line = 1;
+    var column = 1;
+    for (var i = 0; i < offset; i++) {
+      if (source.codeUnitAt(i) == 0x0A) {
+        line++;
+        column = 1;
+      } else {
+        column++;
+      }
+    }
+    final endOffset = (offset + 1).clamp(offset, source.length);
+    return QudsEditorAnalysis(
+      highlights: const [],
+      diagnostics: [
+        QudsEditorDiagnostic(
+          code: 'JSON01',
+          message: 'JSON syntax error: ${err.message}',
+          severity: QudsDiagnosticSeverity.error,
+          line: line,
+          column: column,
+          startOffset: offset,
+          endOffset: endOffset,
+        ),
+      ],
+      symbols: const [],
+      foldRanges: const [],
+      validSyntax: false,
+    );
+  }
+}
+
+/// Pretty-prints valid JSON with 2-space indentation, or returns `null` if
+/// [source] is not valid JSON.
+String? formatJsonDocument(String source) {
+  if (source.trim().isEmpty) return source;
+  try {
+    final decoded = jsonDecode(source);
+    return '${const JsonEncoder.withIndent('  ').convert(decoded)}\n';
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Custom [TextEditingController] rendering language-aware syntax spans
+/// plus red wavy underlines only on genuine diagnostics for the active file.
+class QudsSyntaxTextController extends TextEditingController {
+  QudsSyntaxTextController({
+    super.text,
+    required this.engine,
+    required this.palette,
+    this.language = StudioEditorLanguage.quds,
+  });
+
+  final QudsEditorEngine engine;
+  QudsEditorThemePalette palette;
+  StudioEditorLanguage language;
+  List<QudsEditorDiagnostic> diagnostics = const [];
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    final source = text;
+    final baseStyle = (style ?? const TextStyle()).copyWith(
+      fontFamily: 'JetBrainsMono',
+      fontFamilyFallback: const ['IBMPlexSansArabic'],
+      color: Color(palette.foreground),
+    );
+    if (source.isEmpty) {
+      return TextSpan(style: baseStyle, text: '');
+    }
+
+    final errorRanges = <(int, int)>[
+      for (final d in diagnostics)
+        if (d.severity == QudsDiagnosticSeverity.error)
+          (d.startOffset, d.endOffset),
+    ];
+
+    bool inError(int start, int end) =>
+        errorRanges.any((r) => start < r.$2 && end > r.$1);
+
+    return switch (language) {
+      StudioEditorLanguage.quds =>
+        _buildQudsSpans(source, baseStyle, inError, flagLexErrors: true),
+      StudioEditorLanguage.json => _buildJsonSpans(source, baseStyle, inError),
+      StudioEditorLanguage.qhtml ||
+      StudioEditorLanguage.html =>
+        _buildQhtmlSpans(source, baseStyle, inError),
+      StudioEditorLanguage.css => _buildCssSpans(source, baseStyle, inError),
+      StudioEditorLanguage.javascript => _buildKeywordLangSpans(
+          source,
+          baseStyle,
+          inError,
+          keywords: const {
+            'const',
+            'let',
+            'var',
+            'function',
+            'async',
+            'await',
+            'return',
+            'if',
+            'else',
+            'for',
+            'while',
+            'class',
+            'new',
+            'import',
+            'export',
+            'from',
+            'default',
+            'try',
+            'catch',
+            'finally',
+            'throw',
+            'true',
+            'false',
+            'null',
+            'undefined',
+            'interface',
+            'type',
+          },
+          lineComment: '//',
+        ),
+      StudioEditorLanguage.sql => _buildKeywordLangSpans(
+          source,
+          baseStyle,
+          inError,
+          keywords: const {
+            'select',
+            'from',
+            'where',
+            'insert',
+            'into',
+            'values',
+            'update',
+            'set',
+            'delete',
+            'create',
+            'table',
+            'alter',
+            'drop',
+            'index',
+            'join',
+            'left',
+            'inner',
+            'on',
+            'group',
+            'order',
+            'by',
+            'limit',
+            'and',
+            'or',
+            'not',
+            'null',
+            'primary',
+            'key',
+            'as',
+          },
+          lineComment: '--',
+          caseInsensitive: true,
+        ),
+      StudioEditorLanguage.dart => _buildKeywordLangSpans(
+          source,
+          baseStyle,
+          inError,
+          keywords: const {
+            'import',
+            'export',
+            'library',
+            'class',
+            'enum',
+            'mixin',
+            'extends',
+            'implements',
+            'final',
+            'const',
+            'var',
+            'late',
+            'void',
+            'async',
+            'await',
+            'return',
+            'if',
+            'else',
+            'for',
+            'while',
+            'switch',
+            'case',
+            'try',
+            'catch',
+            'true',
+            'false',
+            'null',
+            'override',
+            'required',
+          },
+          lineComment: '//',
+        ),
+      StudioEditorLanguage.yaml => _buildYamlSpans(source, baseStyle, inError),
+      StudioEditorLanguage.env => _buildEnvSpans(source, baseStyle, inError),
+      StudioEditorLanguage.markdown =>
+        _buildMarkdownSpans(source, baseStyle, inError),
+      StudioEditorLanguage.csv => _buildCsvSpans(source, baseStyle, inError),
+      StudioEditorLanguage.plain => TextSpan(style: baseStyle, text: source),
+    };
+  }
+
+  TextSpan _buildKeywordLangSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError, {
+    required Set<String> keywords,
+    required String lineComment,
+    bool caseInsensitive = false,
+  }) {
+    final kwStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.keyword)),
+      fontWeight: FontWeight.w600,
+    );
+    final strStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final numStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.number)),
+    );
+    final commentStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.comment)),
+      fontStyle: FontStyle.italic,
+    );
+    final commentEsc = RegExp.escape(lineComment);
+    final rx = RegExp(
+      '$commentEsc[^\\n]*|/\\*[\\s\\S]*?\\*/|`(?:\\\\.|[^`])*`|"(?:\\\\.|[^"\\n])*"|\'(?:\\\\.|[^\'\\n])*\'|\\b\\d+(?:\\.\\d+)?\\b|\\b[A-Za-z_\$][A-Za-z0-9_\$]*\\b',
+    );
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final m in rx.allMatches(source)) {
+      if (m.start > cursor) {
+        spans.add(TextSpan(
+          text: source.substring(cursor, m.start),
+          style: _withErr(baseStyle, inError(cursor, m.start)),
+        ));
+      }
+      final tok = m.group(0)!;
+      TextStyle style = baseStyle;
+      if (tok.startsWith(lineComment) || tok.startsWith('/*')) {
+        style = commentStyle;
+      } else if (tok.startsWith('"') ||
+          tok.startsWith("'") ||
+          tok.startsWith('`')) {
+        style = strStyle;
+      } else if (RegExp(r'^\d').hasMatch(tok)) {
+        style = numStyle;
+      } else {
+        final key = caseInsensitive ? tok.toLowerCase() : tok;
+        if (keywords.contains(key)) {
+          style = kwStyle;
+        }
+      }
+      spans.add(TextSpan(
+        text: tok,
+        style: _withErr(style, inError(m.start, m.end)),
+      ));
+      cursor = m.end;
+    }
+    if (cursor < source.length) {
+      spans.add(TextSpan(
+        text: source.substring(cursor),
+        style: _withErr(baseStyle, inError(cursor, source.length)),
+      ));
+    }
+    return TextSpan(style: baseStyle, children: spans);
+  }
+
+  TextSpan _buildMarkdownSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final headStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.keyword)),
+      fontWeight: FontWeight.w700,
+    );
+    final codeStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final lines = source.split('\n');
+    final spans = <InlineSpan>[];
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      final trimmed = line.trimLeft();
+      final style = trimmed.startsWith('#')
+          ? headStyle
+          : (trimmed.startsWith('```') ? codeStyle : baseStyle);
+      spans.add(TextSpan(text: line, style: style));
+      if (i + 1 < lines.length)
+        spans.add(TextSpan(text: '\n', style: baseStyle));
+    }
+    return TextSpan(style: _withErr(baseStyle, inError(0, 0)), children: spans);
+  }
+
+  TextStyle _withErr(TextStyle style, bool hasErr) {
+    if (!hasErr) return style;
+    return style.copyWith(
+      decoration: TextDecoration.underline,
+      decorationColor: const Color(0xFFEF4444),
+      decorationStyle: TextDecorationStyle.wavy,
+    );
+  }
+
+  TextSpan _buildQudsSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError, {
+    required bool flagLexErrors,
+  }) {
+    final spans = engine.highlight(source);
+    final children = <TextSpan>[];
+    var cursor = 0;
+
+    for (final s in spans) {
+      if (s.startOffset > cursor) {
+        children.add(TextSpan(
+          text: source.substring(cursor, s.startOffset),
+          style: baseStyle,
+        ));
+      }
+      final start = s.startOffset.clamp(cursor, source.length);
+      final end = s.endOffset.clamp(start, source.length);
+      if (end > start) {
+        final hasErr = inError(start, end) ||
+            (flagLexErrors && s.category == QudsTokenCategory.error);
+        final tokenColor =
+            !flagLexErrors && s.category == QudsTokenCategory.error
+                ? Color(palette.foreground)
+                : Color(palette.colorFor(s.category));
+        children.add(TextSpan(
+          text: source.substring(start, end),
+          style: _withErr(
+            baseStyle.copyWith(
+              color: tokenColor,
+              fontWeight: s.category == QudsTokenCategory.controlKeyword ||
+                      s.category == QudsTokenCategory.declarationKeyword ||
+                      s.category == QudsTokenCategory.sectionHeader
+                  ? FontWeight.w600
+                  : FontWeight.w400,
+              fontStyle: s.category == QudsTokenCategory.comment ||
+                      s.category == QudsTokenCategory.docComment
+                  ? FontStyle.italic
+                  : FontStyle.normal,
+            ),
+            hasErr,
+          ),
+        ));
+        cursor = end;
+      }
+    }
+
+    if (cursor < source.length) {
+      children.add(TextSpan(
+        text: source.substring(cursor),
+        style: baseStyle,
+      ));
+    }
+
+    return TextSpan(style: baseStyle, children: children);
+  }
+
+  TextSpan _buildJsonSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final keyStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.property)),
+      fontWeight: FontWeight.w600,
+    );
+    final strStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final numStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.number)),
+    );
+    final kwStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.controlKeyword)),
+      fontWeight: FontWeight.w600,
+    );
+    final punctStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.punctuation)),
+    );
+
+    final children = <TextSpan>[];
+    final len = source.length;
+    var i = 0;
+
+    void push(int start, int end, TextStyle style) {
+      if (end <= start) return;
+      children.add(TextSpan(
+        text: source.substring(start, end),
+        style: _withErr(style, inError(start, end)),
+      ));
+    }
+
+    while (i < len) {
+      final ch = source.codeUnitAt(i);
+
+      // Whitespace
+      if (ch == 0x20 || ch == 0x09 || ch == 0x0A || ch == 0x0D) {
+        final start = i;
+        while (i < len) {
+          final c = source.codeUnitAt(i);
+          if (c != 0x20 && c != 0x09 && c != 0x0A && c != 0x0D) break;
+          i++;
+        }
+        push(start, i, baseStyle);
+        continue;
+      }
+
+      // JSON String (key if followed by ':')
+      if (ch == 0x22) {
+        final start = i;
+        i++;
+        while (i < len) {
+          final c = source.codeUnitAt(i);
+          if (c == 0x5C && i + 1 < len) {
+            i += 2;
+            continue;
+          }
+          i++;
+          if (c == 0x22) break;
+        }
+        var look = i;
+        while (look < len) {
+          final c = source.codeUnitAt(look);
+          if (c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D) {
+            look++;
+          } else {
+            break;
+          }
+        }
+        final isKey = look < len && source.codeUnitAt(look) == 0x3A;
+        push(start, i, isKey ? keyStyle : strStyle);
+        continue;
+      }
+
+      // JSON Punctuation: { } [ ] : ,
+      if (ch == 0x7B ||
+          ch == 0x7D ||
+          ch == 0x5B ||
+          ch == 0x5D ||
+          ch == 0x3A ||
+          ch == 0x2C) {
+        push(i, i + 1, punctStyle);
+        i++;
+        continue;
+      }
+
+      // JSON Number
+      if (ch == 0x2D || (ch >= 0x30 && ch <= 0x39)) {
+        final start = i;
+        if (ch == 0x2D) i++;
+        while (i < len) {
+          final c = source.codeUnitAt(i);
+          final isNumChar = (c >= 0x30 && c <= 0x39) ||
+              c == 0x2E ||
+              c == 0x65 ||
+              c == 0x45 ||
+              c == 0x2B ||
+              c == 0x2D;
+          if (!isNumChar) break;
+          i++;
+        }
+        push(start, i, numStyle);
+        continue;
+      }
+
+      // JSON Keywords: true, false, null
+      if ((ch >= 0x61 && ch <= 0x7A) || (ch >= 0x41 && ch <= 0x5A)) {
+        final start = i;
+        while (i < len) {
+          final c = source.codeUnitAt(i);
+          if (!((c >= 0x61 && c <= 0x7A) ||
+              (c >= 0x41 && c <= 0x5A) ||
+              c == 0x5F)) {
+            break;
+          }
+          i++;
+        }
+        final word = source.substring(start, i);
+        final isKw = word == 'true' || word == 'false' || word == 'null';
+        push(start, i, isKw ? kwStyle : baseStyle);
+        continue;
+      }
+
+      // Any other character
+      push(i, i + 1, baseStyle);
+      i++;
+    }
+
+    return TextSpan(style: baseStyle, children: children);
+  }
+
+  TextSpan _buildQhtmlSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final children = <TextSpan>[];
+    final fenceStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.sectionHeader)),
+      fontWeight: FontWeight.w700,
+    );
+    final tmplStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.sectionHeader)),
+      fontWeight: FontWeight.w600,
+    );
+    final commentStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.comment)),
+      fontStyle: FontStyle.italic,
+    );
+    final tagStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.typeName)),
+      fontWeight: FontWeight.w600,
+    );
+    final attrStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.property)),
+    );
+    final strStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final punctStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.punctuation)),
+    );
+
+    var cursor = 0;
+
+    // Optional QHTML frontmatter block: ---\n ... \n---
+    final fmMatch =
+        RegExp(r'^([ \t]*---[ \t]*\r?\n)([\s\S]*?)(\r?\n[ \t]*---[ \t]*)')
+            .firstMatch(source);
+    if (fmMatch != null) {
+      final openFence = fmMatch.group(1)!;
+      final body = fmMatch.group(2)!;
+      final closeFence = fmMatch.group(3)!;
+      children.add(TextSpan(text: openFence, style: fenceStyle));
+      if (body.isNotEmpty) {
+        children.add(_buildQudsSpans(
+          body,
+          baseStyle,
+          (_, __) => false,
+          flagLexErrors: false,
+        ));
+      }
+      children.add(TextSpan(text: closeFence, style: fenceStyle));
+      cursor = fmMatch.end;
+    }
+
+    final bodyPattern = RegExp(
+      r'<!--[\s\S]*?-->|\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}|</?[A-Za-z!][^>]*>',
+    );
+
+    for (final m in bodyPattern.allMatches(source, cursor)) {
+      if (m.start > cursor) {
+        children.add(TextSpan(
+          text: source.substring(cursor, m.start),
+          style: baseStyle,
+        ));
+      }
+      final tok = m.group(0)!;
+      if (tok.startsWith('<!--')) {
+        children.add(TextSpan(text: tok, style: commentStyle));
+      } else if (tok.startsWith('{{') || tok.startsWith('{%')) {
+        children.add(TextSpan(text: tok, style: tmplStyle));
+      } else {
+        // Highlight HTML tag structure: `<tag attr="val">`
+        _appendHtmlTagSpans(
+          tok,
+          children,
+          baseStyle: baseStyle,
+          tagStyle: tagStyle,
+          attrStyle: attrStyle,
+          strStyle: strStyle,
+          punctStyle: punctStyle,
+          tmplStyle: tmplStyle,
+        );
+      }
+      cursor = m.end;
+    }
+
+    if (cursor < source.length) {
+      children.add(TextSpan(
+        text: source.substring(cursor),
+        style: _withErr(baseStyle, inError(cursor, source.length)),
+      ));
+    }
+
+    return TextSpan(style: baseStyle, children: children);
+  }
+
+  void _appendHtmlTagSpans(
+    String tag,
+    List<TextSpan> out, {
+    required TextStyle baseStyle,
+    required TextStyle tagStyle,
+    required TextStyle attrStyle,
+    required TextStyle strStyle,
+    required TextStyle punctStyle,
+    required TextStyle tmplStyle,
+  }) {
+    final len = tag.length;
+    var i = 0;
+
+    // Opening `<`, `</`, or `<!`
+    if (tag.startsWith('</') || tag.startsWith('<!')) {
+      out.add(TextSpan(text: tag.substring(0, 2), style: punctStyle));
+      i = 2;
+    } else if (tag.startsWith('<')) {
+      out.add(TextSpan(text: '<', style: punctStyle));
+      i = 1;
+    }
+
+    // Tag name
+    final nameStart = i;
+    while (i < len) {
+      final c = tag.codeUnitAt(i);
+      final isNameChar = (c >= 0x41 && c <= 0x5A) ||
+          (c >= 0x61 && c <= 0x7A) ||
+          (c >= 0x30 && c <= 0x39) ||
+          c == 0x2D ||
+          c == 0x5F ||
+          c == 0x3A;
+      if (!isNameChar) break;
+      i++;
+    }
+    if (i > nameStart) {
+      out.add(TextSpan(text: tag.substring(nameStart, i), style: tagStyle));
+    }
+
+    // Attributes & closing `>` / `/>`
+    while (i < len) {
+      final c = tag.codeUnitAt(i);
+      if (tag.startsWith('{{', i)) {
+        final close = tag.indexOf('}}', i + 2);
+        final end = close >= 0 ? close + 2 : len;
+        out.add(TextSpan(text: tag.substring(i, end), style: tmplStyle));
+        i = end;
+        continue;
+      }
+      if (c == 0x22 || c == 0x27) {
+        final quote = c;
+        final start = i;
+        i++;
+        while (i < len && tag.codeUnitAt(i) != quote) {
+          i++;
+        }
+        if (i < len) i++;
+        out.add(TextSpan(text: tag.substring(start, i), style: strStyle));
+        continue;
+      }
+      if (c == 0x3D || c == 0x2F || c == 0x3E) {
+        out.add(TextSpan(text: tag.substring(i, i + 1), style: punctStyle));
+        i++;
+        continue;
+      }
+      if ((c >= 0x41 && c <= 0x5A) ||
+          (c >= 0x61 && c <= 0x7A) ||
+          c == 0x5F ||
+          c == 0x2D) {
+        final start = i;
+        while (i < len) {
+          final cc = tag.codeUnitAt(i);
+          if (!((cc >= 0x41 && cc <= 0x5A) ||
+              (cc >= 0x61 && cc <= 0x7A) ||
+              (cc >= 0x30 && cc <= 0x39) ||
+              cc == 0x5F ||
+              cc == 0x2D ||
+              cc == 0x3A)) {
+            break;
+          }
+          i++;
+        }
+        out.add(TextSpan(text: tag.substring(start, i), style: attrStyle));
+        continue;
+      }
+      final start = i;
+      i++;
+      while (i < len &&
+          (tag.codeUnitAt(i) == 0x20 ||
+              tag.codeUnitAt(i) == 0x09 ||
+              tag.codeUnitAt(i) == 0x0A ||
+              tag.codeUnitAt(i) == 0x0D)) {
+        i++;
+      }
+      out.add(TextSpan(text: tag.substring(start, i), style: baseStyle));
+    }
+  }
+
+  TextSpan _buildCssSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final commentStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.comment)),
+      fontStyle: FontStyle.italic,
+    );
+    final strStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final kwStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.controlKeyword)),
+      fontWeight: FontWeight.w600,
+    );
+    final propStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.property)),
+    );
+    final selStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.typeName)),
+      fontWeight: FontWeight.w600,
+    );
+    final numStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.number)),
+    );
+    final punctStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.punctuation)),
+    );
+
+    final pattern = RegExp(
+      r'/\*[\s\S]*?\*/'
+      r'|"(?:\\.|[^"\\])*"'
+      r"|'(?:\\.|[^'\\])*'"
+      r'|@[A-Za-z-]+'
+      r'|#[0-9A-Fa-f]{3,8}\b'
+      r'|\b-?\d+(?:\.\d+)?(?:px|rem|em|vh|vw|%|ms|s|deg|fr)?\b'
+      r'|--[A-Za-z0-9_-]+'
+      r'|[A-Za-z-]+(?=\s*:)'
+      r'|[.#][A-Za-z_-][A-Za-z0-9_-]*'
+      r'|[{}:;,()]',
+    );
+
+    final children = <TextSpan>[];
+    var cursor = 0;
+    for (final m in pattern.allMatches(source)) {
+      if (m.start > cursor) {
+        children.add(TextSpan(
+          text: source.substring(cursor, m.start),
+          style: baseStyle,
+        ));
+      }
+      final tok = m.group(0)!;
+      final TextStyle tokStyle;
+      if (tok.startsWith('/*')) {
+        tokStyle = commentStyle;
+      } else if (tok.startsWith('"') || tok.startsWith("'")) {
+        tokStyle = strStyle;
+      } else if (tok.startsWith('@')) {
+        tokStyle = kwStyle;
+      } else if (tok.startsWith('#') &&
+          RegExp(r'^#[0-9A-Fa-f]{3,8}$').hasMatch(tok)) {
+        tokStyle = numStyle;
+      } else if (tok.startsWith('.') || tok.startsWith('#')) {
+        tokStyle = selStyle;
+      } else if (tok.startsWith('--')) {
+        tokStyle = propStyle;
+      } else if (tok.length == 1 && '{}:;,()'.contains(tok)) {
+        tokStyle = punctStyle;
+      } else if (RegExp(r'^-?\d').hasMatch(tok)) {
+        tokStyle = numStyle;
+      } else {
+        tokStyle = propStyle;
+      }
+      children.add(TextSpan(
+        text: tok,
+        style: _withErr(tokStyle, inError(m.start, m.end)),
+      ));
+      cursor = m.end;
+    }
+
+    if (cursor < source.length) {
+      children.add(TextSpan(
+        text: source.substring(cursor),
+        style: baseStyle,
+      ));
+    }
+
+    return TextSpan(style: baseStyle, children: children);
+  }
+
+  TextSpan _buildYamlSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final commentStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.comment)),
+      fontStyle: FontStyle.italic,
+    );
+    final keyStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.property)),
+      fontWeight: FontWeight.w600,
+    );
+    final strStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final numStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.number)),
+    );
+    final kwStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.controlKeyword)),
+      fontWeight: FontWeight.w600,
+    );
+    final punctStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.punctuation)),
+    );
+
+    final children = <TextSpan>[];
+    final lines = source.split('\n');
+    for (var li = 0; li < lines.length; li++) {
+      final line = lines[li];
+      final trimmed = line.trimLeft();
+      if (trimmed.startsWith('#')) {
+        children.add(TextSpan(text: line, style: commentStyle));
+      } else {
+        final kv = RegExp(r'^(\s*-?\s*)([A-Za-z0-9_.-]+)(\s*:\s*)(.*)$')
+            .firstMatch(line);
+        if (kv != null) {
+          if (kv.group(1)!.isNotEmpty) {
+            children.add(TextSpan(text: kv.group(1), style: punctStyle));
+          }
+          children.add(TextSpan(text: kv.group(2), style: keyStyle));
+          children.add(TextSpan(text: kv.group(3), style: punctStyle));
+          final val = kv.group(4)!;
+          if (val.isNotEmpty) {
+            final vTrim = val.trim();
+            final TextStyle vStyle;
+            if (vTrim.startsWith('#')) {
+              vStyle = commentStyle;
+            } else if (vTrim == 'true' ||
+                vTrim == 'false' ||
+                vTrim == 'null' ||
+                vTrim == 'yes' ||
+                vTrim == 'no') {
+              vStyle = kwStyle;
+            } else if (RegExp(r'^-?\d+(\.\d+)?$').hasMatch(vTrim)) {
+              vStyle = numStyle;
+            } else {
+              vStyle = strStyle;
+            }
+            children.add(TextSpan(text: val, style: vStyle));
+          }
+        } else {
+          children.add(TextSpan(text: line, style: baseStyle));
+        }
+      }
+      if (li + 1 < lines.length) {
+        children.add(TextSpan(text: '\n', style: baseStyle));
+      }
+    }
+    return TextSpan(
+      style: _withErr(baseStyle, inError(0, 0)),
+      children: children,
+    );
+  }
+
+  TextSpan _buildEnvSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final commentStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.comment)),
+      fontStyle: FontStyle.italic,
+    );
+    final keyStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.property)),
+      fontWeight: FontWeight.w600,
+    );
+    final strStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.string)),
+    );
+    final numStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.number)),
+    );
+    final kwStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.controlKeyword)),
+      fontWeight: FontWeight.w600,
+    );
+    final punctStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.punctuation)),
+    );
+
+    final children = <TextSpan>[];
+    final lines = source.split('\n');
+    for (var li = 0; li < lines.length; li++) {
+      final line = lines[li];
+      final trimmed = line.trimLeft();
+      if (trimmed.startsWith('#')) {
+        children.add(TextSpan(text: line, style: commentStyle));
+      } else {
+        final eq = line.indexOf('=');
+        if (eq > 0) {
+          children.add(TextSpan(text: line.substring(0, eq), style: keyStyle));
+          children.add(TextSpan(text: '=', style: punctStyle));
+          final val = line.substring(eq + 1);
+          final vTrim = val.trim();
+          final TextStyle vStyle;
+          if (vTrim == 'true' || vTrim == 'false') {
+            vStyle = kwStyle;
+          } else if (RegExp(r'^-?\d+(\.\d+)?$').hasMatch(vTrim)) {
+            vStyle = numStyle;
+          } else {
+            vStyle = strStyle;
+          }
+          children.add(TextSpan(text: val, style: vStyle));
+        } else {
+          children.add(TextSpan(text: line, style: baseStyle));
+        }
+      }
+      if (li + 1 < lines.length) {
+        children.add(TextSpan(text: '\n', style: baseStyle));
+      }
+    }
+    return TextSpan(
+      style: _withErr(baseStyle, inError(0, 0)),
+      children: children,
+    );
+  }
+
+  TextSpan _buildCsvSpans(
+    String source,
+    TextStyle baseStyle,
+    bool Function(int start, int end) inError,
+  ) {
+    final headerStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.property)),
+      fontWeight: FontWeight.w700,
+    );
+    final punctStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.punctuation)),
+    );
+    final numStyle = baseStyle.copyWith(
+      color: Color(palette.colorFor(QudsTokenCategory.number)),
+    );
+
+    final children = <TextSpan>[];
+    final lines = source.split('\n');
+    for (var li = 0; li < lines.length; li++) {
+      final line = lines[li];
+      final cells = line.split(',');
+      for (var ci = 0; ci < cells.length; ci++) {
+        final cell = cells[ci];
+        final isHeader = li == 0;
+        final isNum =
+            !isHeader && RegExp(r'^\s*-?\d+(?:\.\d+)?\s*$').hasMatch(cell);
+        children.add(TextSpan(
+          text: cell,
+          style: isHeader ? headerStyle : (isNum ? numStyle : baseStyle),
+        ));
+        if (ci + 1 < cells.length) {
+          children.add(TextSpan(text: ',', style: punctStyle));
+        }
+      }
+      if (li + 1 < lines.length) {
+        children.add(TextSpan(text: '\n', style: baseStyle));
+      }
+    }
+    return TextSpan(
+      style: _withErr(baseStyle, inError(0, 0)),
+      children: children,
+    );
+  }
+}
+
+/// Interactive multi-language code editor panel with adaptive language badge,
+/// clickable breakpoint gutter (for `.quds`), autocomplete bar, signature hint,
+/// and diagnostics/quick-fix strip.
+class QudsCodeEditorView extends StatefulWidget {
+  const QudsCodeEditorView({
+    super.key,
+    required this.controller,
+    required this.focusNode,
+    required this.palette,
+    required this.analysis,
+    required this.breakpoints,
+    required this.pausedLine,
+    required this.completions,
+    required this.signatureHelp,
+    required this.onToggleBreakpoint,
+    required this.onApplyCompletion,
+    required this.onApplyQuickFix,
+    required this.onSmartEnter,
+    required this.onSmartTab,
+    required this.onFormat,
+    required this.onToggleComment,
+    required this.isArabic,
+    this.onInlineValueEdited,
+  });
+
+  final QudsSyntaxTextController controller;
+  final FocusNode focusNode;
+  final QudsEditorThemePalette palette;
+  final QudsEditorAnalysis analysis;
+  final Set<int> breakpoints;
+  final int? pausedLine;
+  final List<QudsCompletionItem> completions;
+  final QudsSignatureHelp? signatureHelp;
+  final void Function(int line) onToggleBreakpoint;
+  final void Function(QudsCompletionItem item) onApplyCompletion;
+  final void Function(QudsQuickFix fix) onApplyQuickFix;
+  final VoidCallback onSmartEnter;
+  final void Function(bool outdent) onSmartTab;
+  final VoidCallback onFormat;
+  final VoidCallback onToggleComment;
+  final bool isArabic;
+  final VoidCallback? onInlineValueEdited;
+
+  @override
+  State<QudsCodeEditorView> createState() => _QudsCodeEditorViewState();
+}
+
+class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
+  bool _wordWrap = false;
+  final ScrollController _hScrollController = ScrollController();
+  final ScrollController _vScrollController = ScrollController();
+  final ScrollController _popupScrollController = ScrollController();
+  int _selectedCompletionIndex = 0;
+  bool _popupTriggered = false;
+  bool _suppressNextTextChange = false;
+  bool _isDesktopLayout = false;
+  String _lastText = '';
+  int _lastCursorOffset = -1;
+  FocusOnKeyEventCallback? _chainedOnKeyEvent;
+
+  static const double _popupItemHeight = 28.0;
+
+  bool get _hasMeaningfulCompletions {
+    if (widget.completions.isEmpty) return false;
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final offset =
+        (sel.isValid ? sel.baseOffset : text.length).clamp(0, text.length);
+    final prefix = extractCompletionPrefix(text, offset);
+    if (widget.completions.length == 1 &&
+        prefix.isNotEmpty &&
+        widget.completions.first.insertText == prefix &&
+        widget.completions.first.cursorOffset == null) {
+      return false;
+    }
+    return true;
+  }
+
+  bool get _isDesktopPopupVisible =>
+      _isDesktopLayout &&
+      _popupTriggered &&
+      _hasMeaningfulCompletions &&
+      widget.focusNode.hasFocus;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastText = widget.controller.text;
+    _lastCursorOffset = widget.controller.selection.baseOffset;
+    widget.controller.addListener(_onControllerChanged);
+    _attachFocusNode(widget.focusNode);
+    _hScrollController.addListener(_onScrollChanged);
+    _vScrollController.addListener(_onScrollChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant QudsCodeEditorView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+      _lastText = widget.controller.text;
+      _lastCursorOffset = widget.controller.selection.baseOffset;
+      _popupTriggered = false;
+      _suppressNextTextChange = false;
+      _selectedCompletionIndex = 0;
+    }
+    if (oldWidget.focusNode != widget.focusNode) {
+      _detachFocusNode(oldWidget.focusNode);
+      _attachFocusNode(widget.focusNode);
+    }
+    if (oldWidget.completions != widget.completions) {
+      final len = math.min(widget.completions.length, 10);
+      if (len == 0 || _selectedCompletionIndex >= len) {
+        _selectedCompletionIndex = 0;
+      }
+    }
+  }
+
+  void _attachFocusNode(FocusNode node) {
+    node.addListener(_onFocusChanged);
+    _chainedOnKeyEvent = node.onKeyEvent;
+    node.onKeyEvent = _handleEditorKeyEvent;
+  }
+
+  void _detachFocusNode(FocusNode node) {
+    node.removeListener(_onFocusChanged);
+    if (node.onKeyEvent == _handleEditorKeyEvent) {
+      node.onKeyEvent = _chainedOnKeyEvent;
+    }
+    _chainedOnKeyEvent = null;
+  }
+
+  void _onFocusChanged() {
+    if (!widget.focusNode.hasFocus) {
+      _popupTriggered = false;
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _onScrollChanged() {
+    if (_isDesktopPopupVisible && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _onControllerChanged() {
+    final text = widget.controller.text;
+    final offset = widget.controller.selection.baseOffset;
+    if (text != _lastText) {
+      _lastText = text;
+      _lastCursorOffset = offset;
+      if (_suppressNextTextChange) {
+        _suppressNextTextChange = false;
+        if (_popupTriggered && mounted) {
+          setState(() {
+            _popupTriggered = false;
+            _selectedCompletionIndex = 0;
+          });
+        }
+        return;
+      }
+      final shouldShow = shouldAutoTriggerCompletion(
+        text,
+        offset,
+        widget.controller.language.documentLanguage,
+      );
+      if (mounted &&
+          (_popupTriggered != shouldShow || _selectedCompletionIndex != 0)) {
+        setState(() {
+          _popupTriggered = shouldShow;
+          _selectedCompletionIndex = 0;
+        });
+      }
+    } else if (offset != _lastCursorOffset) {
+      _lastCursorOffset = offset;
+      // Moving the cursor without typing dismisses the popup cleanly.
+      if (_popupTriggered && mounted) {
+        setState(() {
+          _popupTriggered = false;
+          _selectedCompletionIndex = 0;
+        });
+      }
+    }
+  }
+
+  void _acceptCompletion(QudsCompletionItem item) {
+    _suppressNextTextChange = true;
+    setState(() {
+      _popupTriggered = false;
+      _selectedCompletionIndex = 0;
+    });
+    widget.onApplyCompletion(item);
+    // Sync snapshot in case onApplyCompletion left text unchanged (e.g. exact match)
+    _lastText = widget.controller.text;
+    _lastCursorOffset = widget.controller.selection.baseOffset;
+    _suppressNextTextChange = false;
+  }
+
+  void _scrollSelectedIntoView(int index) {
+    if (!_popupScrollController.hasClients) return;
+    final itemTop = index * _popupItemHeight;
+    final itemBottom = itemTop + _popupItemHeight;
+    final cur = _popupScrollController.offset;
+    final viewport = _popupScrollController.position.viewportDimension;
+    if (itemTop < cur) {
+      _popupScrollController.jumpTo(itemTop);
+    } else if (itemBottom > cur + viewport) {
+      _popupScrollController.jumpTo(itemBottom - viewport);
+    }
+  }
+
+  bool _cutCurrentLineIfNoSelection() {
+    final sel = widget.controller.selection;
+    if (!sel.isValid || !sel.isCollapsed) return false;
+    final text = widget.controller.text;
+    if (text.isEmpty) return true;
+    final pos = sel.baseOffset.clamp(0, text.length);
+    final lineStart = pos == 0 ? 0 : text.lastIndexOf('\n', pos - 1) + 1;
+    final nextNl = text.indexOf('\n', pos);
+
+    final String copied;
+    final String newText;
+    final int newCaret;
+    if (nextNl >= 0) {
+      copied = text.substring(lineStart, nextNl + 1);
+      newText = text.replaceRange(lineStart, nextNl + 1, '');
+      newCaret = lineStart.clamp(0, newText.length);
+    } else {
+      copied = '${text.substring(lineStart)}\n';
+      if (lineStart > 0) {
+        newText = text.replaceRange(lineStart - 1, text.length, '');
+        final prevLineStart =
+            newText.isEmpty ? 0 : newText.lastIndexOf('\n') + 1;
+        newCaret = prevLineStart.clamp(0, newText.length);
+      } else {
+        newText = '';
+        newCaret = 0;
+      }
+    }
+
+    Clipboard.setData(ClipboardData(text: copied));
+    _suppressNextTextChange = true;
+    if (_popupTriggered && mounted) {
+      setState(() {
+        _popupTriggered = false;
+        _selectedCompletionIndex = 0;
+      });
+    }
+    widget.controller.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(offset: newCaret),
+    );
+    _lastText = newText;
+    _lastCursorOffset = newCaret;
+    _suppressNextTextChange = false;
+    return true;
+  }
+
+  KeyEventResult _handleEditorKeyEvent(FocusNode node, KeyEvent event) {
+    final hw = HardwareKeyboard.instance;
+
+    // Smart Cut (Ctrl+X / Cmd+X): cut full line when no text is selected;
+    // when text is selected, fall through to standard selection cut.
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.keyX &&
+        (hw.isControlPressed || hw.isMetaPressed) &&
+        !hw.isAltPressed &&
+        !hw.isShiftPressed &&
+        widget.controller.selection.isValid &&
+        widget.controller.selection.isCollapsed) {
+      if (_cutCurrentLineIfNoSelection()) {
+        return KeyEventResult.handled;
+      }
+    }
+
+    // Manual summon via Ctrl+Space on desktop
+    if (_isDesktopLayout &&
+        event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.space &&
+        hw.isControlPressed &&
+        widget.completions.isNotEmpty) {
+      setState(() {
+        _popupTriggered = true;
+        _selectedCompletionIndex = 0;
+      });
+      return KeyEventResult.handled;
+    }
+
+    if (_isDesktopPopupVisible) {
+      final visibleCount = math.min(widget.completions.length, 10);
+      if (visibleCount > 0) {
+        final isDownOrRepeat = event is KeyDownEvent || event is KeyRepeatEvent;
+        if (event.logicalKey == LogicalKeyboardKey.arrowDown &&
+            isDownOrRepeat) {
+          final next = (_selectedCompletionIndex + 1) % visibleCount;
+          setState(() => _selectedCompletionIndex = next);
+          _scrollSelectedIntoView(next);
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowUp && isDownOrRepeat) {
+          final next =
+              (_selectedCompletionIndex - 1 + visibleCount) % visibleCount;
+          setState(() => _selectedCompletionIndex = next);
+          _scrollSelectedIntoView(next);
+          return KeyEventResult.handled;
+        }
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.tab ||
+                event.logicalKey == LogicalKeyboardKey.enter ||
+                event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+          final idx = _selectedCompletionIndex.clamp(0, visibleCount - 1);
+          _acceptCompletion(widget.completions[idx]);
+          return KeyEventResult.handled;
+        }
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape) {
+          setState(() => _popupTriggered = false);
+          return KeyEventResult.handled;
+        }
+      }
+    }
+    return _chainedOnKeyEvent?.call(node, event) ?? KeyEventResult.ignored;
+  }
+
+  void _toggleWordWrap() => setState(() => _wordWrap = !_wordWrap);
+
+  double _measureCanvasWidth(
+    String text,
+    TextStyle style,
+    double minWidth,
+    TextScaler textScaler,
+  ) {
+    var maxLineWidth = 0.0;
+    final measureStyle = style.copyWith(fontWeight: FontWeight.w600);
+    for (final line in text.split('\n')) {
+      if (line.isEmpty) continue;
+      final painter = TextPainter(
+        text: TextSpan(text: line, style: measureStyle),
+        textDirection: TextDirection.ltr,
+        textScaler: textScaler,
+        maxLines: 1,
+      )..layout();
+      if (painter.width > maxLineWidth) {
+        maxLineWidth = painter.width;
+      }
+      painter.dispose();
+    }
+    return math.max(minWidth, maxLineWidth + 96.0);
+  }
+
+  (IconData, Color) _completionKindStyle(QudsCompletionKind kind) =>
+      switch (kind) {
+        QudsCompletionKind.keyword => (
+            Icons.key_rounded,
+            const Color(0xFFC084FC),
+          ),
+        QudsCompletionKind.function => (
+            Icons.functions_rounded,
+            const Color(0xFF38BDF8),
+          ),
+        QudsCompletionKind.method => (
+            Icons.bolt_rounded,
+            const Color(0xFF38BDF8),
+          ),
+        QudsCompletionKind.variable => (
+            Icons.data_object_rounded,
+            const Color(0xFFFBBF24),
+          ),
+        QudsCompletionKind.field => (
+            Icons.tune_rounded,
+            const Color(0xFF2DD4BF),
+          ),
+        QudsCompletionKind.property => (
+            Icons.tune_rounded,
+            const Color(0xFF2DD4BF),
+          ),
+        QudsCompletionKind.classType => (
+            Icons.category_rounded,
+            const Color(0xFFF472B6),
+          ),
+        QudsCompletionKind.module => (
+            Icons.inventory_2_outlined,
+            const Color(0xFF10B981),
+          ),
+        QudsCompletionKind.section => (
+            Icons.tag_rounded,
+            const Color(0xFFFB923C),
+          ),
+        QudsCompletionKind.snippet => (
+            Icons.auto_awesome_rounded,
+            const Color(0xFF60A5FA),
+          ),
+        QudsCompletionKind.constant => (
+            Icons.lock_outline_rounded,
+            const Color(0xFFA78BFA),
+          ),
+        QudsCompletionKind.tag => (
+            Icons.code_rounded,
+            const Color(0xFFF472B6),
+          ),
+        QudsCompletionKind.attribute => (
+            Icons.alternate_email_rounded,
+            const Color(0xFF2DD4BF),
+          ),
+        QudsCompletionKind.value => (
+            Icons.palette_outlined,
+            const Color(0xFFFBBF24),
+          ),
+      };
+
+  TextSpan _buildMatchedLabelSpan({
+    required String label,
+    required String prefix,
+    required TextStyle baseStyle,
+    required Color matchColor,
+  }) {
+    if (prefix.isEmpty) {
+      return TextSpan(text: label, style: baseStyle);
+    }
+    final idx = label.toLowerCase().indexOf(prefix.toLowerCase());
+    if (idx < 0) {
+      return TextSpan(text: label, style: baseStyle);
+    }
+    final end = (idx + prefix.length).clamp(idx, label.length);
+    return TextSpan(
+      style: baseStyle,
+      children: [
+        if (idx > 0) TextSpan(text: label.substring(0, idx)),
+        TextSpan(
+          text: label.substring(idx, end),
+          style: baseStyle.copyWith(
+            color: matchColor,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        if (end < label.length) TextSpan(text: label.substring(end)),
+      ],
+    );
+  }
+
+  Widget _miniKeycap(String text, bool isDark, Color mutedColor) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF162033) : const Color(0xFFE2E8F0),
+        borderRadius: BorderRadius.circular(3.5),
+        border: Border.all(
+          color: mutedColor.withValues(alpha: 0.24),
+          width: 0.7,
+        ),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontFamily: 'JetBrainsMono',
+          fontSize: 9,
+          fontWeight: FontWeight.w600,
+          color: mutedColor,
+          height: 1.15,
+        ),
+      ),
+    );
+  }
+
+  Offset _computeCaretOffset({
+    required String text,
+    required int offset,
+    required TextStyle style,
+    required double maxTextWidth,
+    required TextScaler textScaler,
+  }) {
+    final safeOffset = offset.clamp(0, text.length);
+    final painter = TextPainter(
+      text: TextSpan(text: text.isEmpty ? ' ' : text, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+    )..layout(
+        maxWidth: _wordWrap ? math.max(40.0, maxTextWidth) : double.infinity,
+      );
+    final caret = painter.getOffsetForCaret(
+      TextPosition(offset: safeOffset),
+      Rect.zero,
+    );
+    painter.dispose();
+    return caret;
+  }
+
+  Widget _buildDesktopCompletionPopup({
+    required BoxConstraints constraints,
+    required double gutterWidth,
+    required double rowHeight,
+    required TextStyle codeStyle,
+    required TextScaler textScaler,
+    required QudsEditorThemePalette palette,
+  }) {
+    final visible = widget.completions.take(10).toList();
+    if (visible.isEmpty) return const SizedBox.shrink();
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final offset =
+        (sel.isValid ? sel.baseOffset : text.length).clamp(0, text.length);
+    final typedPrefix = extractCompletionPrefix(text, offset);
+    final availTextWidth = constraints.maxWidth - gutterWidth - 20;
+    final caret = _computeCaretOffset(
+      text: text,
+      offset: offset,
+      style: codeStyle,
+      maxTextWidth: availTextWidth,
+      textScaler: textScaler,
+    );
+    final scrollX = (!_wordWrap && _hScrollController.hasClients)
+        ? _hScrollController.offset
+        : 0.0;
+    final scrollY =
+        _vScrollController.hasClients ? _vScrollController.offset : 0.0;
+
+    final caretX = gutterWidth + 10 + caret.dx - scrollX;
+    final caretY = 10 + caret.dy - scrollY;
+
+    final popupWidth =
+        math.min(340.0, math.max(240.0, constraints.maxWidth - 20));
+    const footerHeight = 24.0;
+    final listHeight = math.min(visible.length, 7) * _popupItemHeight;
+    final popupHeight = listHeight + footerHeight + 10;
+
+    final minLeft = gutterWidth + 6.0;
+    final maxLeft = math.max(minLeft, constraints.maxWidth - popupWidth - 10.0);
+    final left = caretX.clamp(minLeft, maxLeft);
+
+    final belowTop = caretY + rowHeight + 3.0;
+    final fitsBelow = belowTop + popupHeight <= constraints.maxHeight - 8.0;
+    final rawTop = fitsBelow ? belowTop : (caretY - popupHeight - 3.0);
+    final maxTop = math.max(6.0, constraints.maxHeight - popupHeight - 6.0);
+    final top = rawTop.clamp(6.0, maxTop);
+
+    final selectedIdx = _selectedCompletionIndex.clamp(0, visible.length - 1);
+    final surfaceBg =
+        isDark ? const Color(0xFF0B1220) : const Color(0xFFFFFFFF);
+    final footerBg = isDark ? const Color(0xFF080D18) : const Color(0xFFF8FAFC);
+    final borderColor =
+        isDark ? const Color(0xFF24344D) : const Color(0xFFCBD5E1);
+    final mutedColor =
+        isDark ? const Color(0xFF7C8EA8) : const Color(0xFF64748B);
+    final matchColor =
+        isDark ? const Color(0xFF38BDF8) : const Color(0xFF2563EB);
+    final activeBg = isDark
+        ? const Color(0xFF1E3A5F).withValues(alpha: 0.72)
+        : const Color(0xFFDBEAFE);
+
+    return Positioned(
+      left: left,
+      top: top,
+      width: popupWidth,
+      child: TextFieldTapRegion(
+        child: Container(
+          key: const Key('desktop_completion_popup'),
+          decoration: BoxDecoration(
+            color: surfaceBg,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: borderColor, width: 1),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.55 : 0.16),
+                blurRadius: 20,
+                spreadRadius: -2,
+                offset: const Offset(0, 8),
+              ),
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.06),
+                blurRadius: 4,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Material(
+            color: Colors.transparent,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: listHeight + 8),
+                  child: ListView.builder(
+                    controller: _popupScrollController,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                    shrinkWrap: true,
+                    itemCount: visible.length,
+                    itemExtent: _popupItemHeight,
+                    itemBuilder: (_, index) {
+                      final item = visible[index];
+                      final isSelected = index == selectedIdx;
+                      final (kindIcon, kindColor) =
+                          _completionKindStyle(item.kind);
+                      final detail =
+                          (item.detail ?? item.documentation ?? '').trim();
+                      final labelStyle = TextStyle(
+                        fontFamily: 'JetBrainsMono',
+                        fontFamilyFallback: const ['IBMPlexSansArabic'],
+                        fontSize: 12,
+                        fontWeight:
+                            isSelected ? FontWeight.w600 : FontWeight.w400,
+                        color: isSelected
+                            ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                            : Color(palette.foreground),
+                      );
+                      return MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        onEnter: (_) {
+                          if (_selectedCompletionIndex != index) {
+                            setState(() => _selectedCompletionIndex = index);
+                          }
+                        },
+                        child: InkWell(
+                          key: Key('completion_${item.label}'),
+                          canRequestFocus: false,
+                          borderRadius: BorderRadius.circular(5),
+                          onTap: () => _acceptCompletion(item),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: isSelected ? activeBg : Colors.transparent,
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Row(
+                              children: [
+                                // Subtle active left accent bar
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 90),
+                                  width: 2.5,
+                                  height: isSelected ? 16 : 0,
+                                  margin:
+                                      const EdgeInsets.only(left: 2, right: 6),
+                                  decoration: BoxDecoration(
+                                    color: matchColor,
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
+                                ),
+                                // Compact 18x18 IDE kind glyph
+                                Container(
+                                  width: 18,
+                                  height: 18,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: kindColor.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(4.5),
+                                    border: Border.all(
+                                      color: kindColor.withValues(alpha: 0.28),
+                                      width: 0.7,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    kindIcon,
+                                    size: 11,
+                                    color: kindColor,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                // Label with bold highlighted matched prefix
+                                Expanded(
+                                  child: RichText(
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    text: _buildMatchedLabelSpan(
+                                      label: item.label,
+                                      prefix: typedPrefix,
+                                      baseStyle: labelStyle,
+                                      matchColor: matchColor,
+                                    ),
+                                  ),
+                                ),
+                                if (detail.isNotEmpty) ...[
+                                  const SizedBox(width: 10),
+                                  ConstrainedBox(
+                                    constraints:
+                                        const BoxConstraints(maxWidth: 128),
+                                    child: Text(
+                                      detail,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.end,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: isSelected
+                                            ? mutedColor.withValues(alpha: 0.95)
+                                            : mutedColor.withValues(
+                                                alpha: 0.78),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                Container(
+                  height: footerHeight,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  decoration: BoxDecoration(
+                    color: footerBg,
+                    border: Border(
+                      top: BorderSide(color: borderColor, width: 0.8),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      _miniKeycap('↑↓', isDark, mutedColor),
+                      const SizedBox(width: 4),
+                      _miniKeycap('Tab', isDark, mutedColor),
+                      const SizedBox(width: 3),
+                      _miniKeycap('↵', isDark, mutedColor),
+                      const SizedBox(width: 4),
+                      _miniKeycap('Esc', isDark, mutedColor),
+                      const Spacer(),
+                      Text(
+                        '${selectedIdx + 1} / ${visible.length}',
+                        style: TextStyle(
+                          fontFamily: 'JetBrainsMono',
+                          fontSize: 9.5,
+                          color: mutedColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    _detachFocusNode(widget.focusNode);
+    _hScrollController.removeListener(_onScrollChanged);
+    _vScrollController.removeListener(_onScrollChanged);
+    _hScrollController.dispose();
+    _vScrollController.dispose();
+    _popupScrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    final analysis = widget.analysis;
+    final isArabic = widget.isArabic;
+    final lang = widget.controller.language;
+    final lineCount = '\n'.allMatches(widget.controller.text).length + 1;
+    final bg = Color(palette.background);
+    final gutterBg = Color(palette.gutterBackground);
+    final gutterFg = Color(palette.gutterForeground);
+    final isDesktop = MediaQuery.of(context).size.width >= 700;
+    _isDesktopLayout = isDesktop;
+    const fontSize = 13.0;
+    const lineHeight = 1.62;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final rowHeight = textScaler.scale(fontSize) * lineHeight;
+    final gutterWidth = (lang.supportsBreakpoints ? 44.0 : 30.0) +
+        math.max(2, lineCount.toString().length) * 8.5;
+    final codeStyle = TextStyle(
+      fontFamily: 'JetBrainsMono',
+      fontFamilyFallback: const ['IBMPlexSansArabic'],
+      fontSize: fontSize,
+      height: lineHeight,
+      color: Color(palette.foreground),
+    );
+
+    final editorField = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.tab): () =>
+              widget.onSmartTab(false),
+          const SingleActivator(LogicalKeyboardKey.tab, shift: true): () =>
+              widget.onSmartTab(true),
+          const SingleActivator(LogicalKeyboardKey.bracketRight, control: true):
+              () => widget.onSmartTab(false),
+          const SingleActivator(LogicalKeyboardKey.bracketLeft, control: true):
+              () => widget.onSmartTab(true),
+          if (lang.supportsCommentToggle)
+            const SingleActivator(LogicalKeyboardKey.slash, control: true):
+                widget.onToggleComment,
+          if (lang.supportsFormat)
+            const SingleActivator(LogicalKeyboardKey.keyF,
+                shift: true, alt: true): widget.onFormat,
+          const SingleActivator(LogicalKeyboardKey.keyZ, alt: true):
+              _toggleWordWrap,
+        },
+        child: TextField(
+          key: const Key('quds_code_textfield'),
+          controller: widget.controller,
+          focusNode: widget.focusNode,
+          maxLines: null,
+          keyboardType: TextInputType.multiline,
+          autocorrect: false,
+          enableSuggestions: false,
+          inputFormatters: lang == StudioEditorLanguage.quds
+              ? [QudsSmartEditFormatter(widget.controller.engine)]
+              : const [],
+          style: codeStyle,
+          decoration: const InputDecoration(
+            border: InputBorder.none,
+            isDense: true,
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+      ),
+    );
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: Color(palette.gutterForeground).withValues(alpha: 0.25),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Compact adaptive editor action bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: gutterBg,
+              border: Border(
+                bottom: BorderSide(
+                  color: gutterFg.withValues(alpha: 0.2),
+                ),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(lang.icon, size: 16, color: lang.badgeColor),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    lang.title(isArabic),
+                    style: TextStyle(
+                      color: Color(palette.foreground),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                _StatusPill(
+                  key: const Key('editor_language_badge'),
+                  color: lang.badgeColor,
+                  label: lang.badgeLabel,
+                ),
+                const SizedBox(width: 5),
+                if (analysis.hasErrors)
+                  _StatusPill(
+                    color: const Color(0xFFEF4444),
+                    label: isArabic
+                        ? '${analysis.diagnostics.length} خطأ'
+                        : '${analysis.diagnostics.length} error(s)',
+                  )
+                else
+                  _StatusPill(
+                    color: const Color(0xFF10B981),
+                    label: isArabic ? 'سليم' : 'Valid',
+                  ),
+                const Spacer(),
+                Tooltip(
+                  message: isArabic
+                      ? (_wordWrap
+                          ? 'التفاف الأسطر مفعّل — اضغط للتمرير الأفقي (Alt+Z)'
+                          : 'تمرير أفقي مفعّل — اضغط لتفعيل التفاف الأسطر (Alt+Z)')
+                      : (_wordWrap
+                          ? 'Word Wrap ON — switch to Horizontal Scroll (Alt+Z)'
+                          : 'Horizontal Scroll ON — toggle Word Wrap (Alt+Z)'),
+                  child: IconButton(
+                    key: const Key('btn_toggle_wrap'),
+                    onPressed: _toggleWordWrap,
+                    icon: Icon(
+                      Icons.wrap_text_rounded,
+                      size: 16,
+                      color: _wordWrap ? lang.badgeColor : gutterFg,
+                    ),
+                    style: _wordWrap
+                        ? IconButton.styleFrom(
+                            backgroundColor:
+                                lang.badgeColor.withValues(alpha: 0.16),
+                          )
+                        : null,
+                    visualDensity: VisualDensity.compact,
+                    constraints:
+                        const BoxConstraints(minWidth: 32, minHeight: 32),
+                    padding: const EdgeInsets.all(4),
+                  ),
+                ),
+                if (lang.supportsCommentToggle)
+                  Tooltip(
+                    message:
+                        isArabic ? 'تعليق/إلغاء تعليق السطر' : 'Toggle Comment',
+                    child: IconButton(
+                      key: const Key('btn_toggle_comment'),
+                      onPressed: widget.onToggleComment,
+                      icon: Icon(Icons.comment_outlined,
+                          size: 16, color: gutterFg),
+                      visualDensity: VisualDensity.compact,
+                      constraints:
+                          const BoxConstraints(minWidth: 32, minHeight: 32),
+                      padding: const EdgeInsets.all(4),
+                    ),
+                  ),
+                if (lang.supportsFormat)
+                  Tooltip(
+                    message: lang == StudioEditorLanguage.json
+                        ? (isArabic ? 'تنسيق JSON' : 'Format JSON')
+                        : (isArabic
+                            ? 'تنسيق الكود (quds format)'
+                            : 'Format Code'),
+                    child: TextButton.icon(
+                      key: const Key('btn_format_code'),
+                      onPressed: widget.onFormat,
+                      icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
+                      label: Text(
+                        isArabic ? 'تنسيق' : 'Format',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+          // Signature help bar when typing inside a Quds call
+          if (lang == StudioEditorLanguage.quds && widget.signatureHelp != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              color: Color(palette.activeLineBackground),
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(
+                  widget.signatureHelp!.label,
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    fontFamilyFallback: const ['IBMPlexSansArabic'],
+                    fontSize: 11.5,
+                    color:
+                        Color(palette.colorFor(QudsTokenCategory.functionName)),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+
+          // Main LTR Code Canvas + Line Number / Breakpoint Gutter + Desktop Floating Autocomplete
+          Expanded(
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: LayoutBuilder(
+                builder: (context, canvasConstraints) {
+                  return Stack(
+                    children: [
+                      SingleChildScrollView(
+                        controller: _vScrollController,
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Line numbers & optional clickable breakpoint gutter
+                            Container(
+                              width: gutterWidth,
+                              color: gutterBg,
+                              padding: const EdgeInsets.only(right: 8, left: 6),
+                              child: Column(
+                                children: [
+                                  for (var line = 1; line <= lineCount; line++)
+                                    InkWell(
+                                      key: Key('gutter_line_$line'),
+                                      onTap: lang.supportsBreakpoints
+                                          ? () =>
+                                              widget.onToggleBreakpoint(line)
+                                          : null,
+                                      child: Container(
+                                        height: rowHeight,
+                                        alignment: Alignment.centerRight,
+                                        decoration: lang.supportsBreakpoints &&
+                                                widget.pausedLine == line
+                                            ? BoxDecoration(
+                                                color: Color(palette
+                                                    .pausedLineBackground),
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
+                                              )
+                                            : null,
+                                        child: Row(
+                                          mainAxisAlignment: lang
+                                                  .supportsBreakpoints
+                                              ? MainAxisAlignment.spaceBetween
+                                              : MainAxisAlignment.end,
+                                          children: [
+                                            if (lang.supportsBreakpoints)
+                                              SizedBox(
+                                                width: 14,
+                                                child: Center(
+                                                  child: widget.breakpoints
+                                                          .contains(line)
+                                                      ? Container(
+                                                          key: Key(
+                                                              'bp_dot_$line'),
+                                                          width: 9,
+                                                          height: 9,
+                                                          decoration:
+                                                              BoxDecoration(
+                                                            color: Color(palette
+                                                                .breakpointColor),
+                                                            shape:
+                                                                BoxShape.circle,
+                                                          ),
+                                                        )
+                                                      : widget.pausedLine ==
+                                                              line
+                                                          ? const Icon(
+                                                              Icons
+                                                                  .play_arrow_rounded,
+                                                              size: 13,
+                                                              color: Color(
+                                                                  0xFFF59E0B),
+                                                            )
+                                                          : null,
+                                                ),
+                                              ),
+                                            Text(
+                                              '$line',
+                                              style: TextStyle(
+                                                fontFamily: 'JetBrainsMono',
+                                                fontFamilyFallback: const [
+                                                  'IBMPlexSansArabic'
+                                                ],
+                                                fontSize: 11.5,
+                                                color:
+                                                    lang.supportsBreakpoints &&
+                                                            widget.pausedLine ==
+                                                                line
+                                                        ? const Color(
+                                                            0xFFF59E0B)
+                                                        : gutterFg,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+
+                            // Syntax-highlighted editable text surface
+                            Expanded(
+                              child: _wordWrap
+                                  ? editorField
+                                  : LayoutBuilder(
+                                      builder: (context, constraints) {
+                                        final canvasWidth = _measureCanvasWidth(
+                                          widget.controller.text,
+                                          codeStyle,
+                                          constraints.maxWidth,
+                                          textScaler,
+                                        );
+                                        return SingleChildScrollView(
+                                          key: const Key(
+                                              'studio_editor_hscroll'),
+                                          controller: _hScrollController,
+                                          scrollDirection: Axis.horizontal,
+                                          child: SizedBox(
+                                            width: canvasWidth,
+                                            child: editorField,
+                                          ),
+                                        );
+                                      },
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_isDesktopPopupVisible)
+                        _buildDesktopCompletionPopup(
+                          constraints: canvasConstraints,
+                          gutterWidth: gutterWidth,
+                          rowHeight: rowHeight,
+                          codeStyle: codeStyle,
+                          textScaler: textScaler,
+                          palette: palette,
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+
+          // Inline Live Value Scrubber / Color Swatch Bar (when cursor rests on a number or #hex color)
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: widget.controller,
+            builder: (context, val, _) {
+              final sel = val.selection;
+              if (!sel.isValid || sel.baseOffset < 0) {
+                return const SizedBox.shrink();
+              }
+              final tok = QudsInlineToken.detectAt(val.text, sel.baseOffset);
+              if (tok == null) return const SizedBox.shrink();
+              return QudsInlineValueBar(
+                token: tok,
+                isDark: Theme.of(context).brightness == Brightness.dark,
+                isArabic: isArabic,
+                onReplaceLiteral: (start, end, replacement) {
+                  final text = widget.controller.text;
+                  if (start < 0 || end > text.length || start > end) return;
+                  final updated = text.replaceRange(start, end, replacement);
+                  widget.controller.value = TextEditingValue(
+                    text: updated,
+                    selection: TextSelection.collapsed(
+                      offset: start + replacement.length,
+                    ),
+                  );
+                  widget.onInlineValueEdited?.call();
+                },
+              );
+            },
+          ),
+
+          // Adaptive Quick-Keys & Indent Bar (essential for mobile phones!)
+          Container(
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            decoration: BoxDecoration(
+              color: gutterBg,
+              border: Border(
+                top: BorderSide(color: gutterFg.withValues(alpha: 0.2)),
+              ),
+            ),
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: _buildQuickKeys(lang, palette, isArabic),
+              ),
+            ),
+          ),
+
+          // Context-aware Autocomplete suggestion strip (Mobile compact chips; Desktop uses cursor-anchored dropdown above)
+          if (!isDesktop && widget.completions.isNotEmpty)
+            Container(
+              height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              decoration: BoxDecoration(
+                color: gutterBg,
+                border: Border(
+                  top: BorderSide(color: gutterFg.withValues(alpha: 0.2)),
+                ),
+              ),
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: widget.completions.length.clamp(0, 10),
+                  separatorBuilder: (_, __) => const SizedBox(width: 6),
+                  itemBuilder: (context, index) {
+                    final item = widget.completions[index];
+                    return ActionChip(
+                      key: Key('completion_${item.label}'),
+                      label: Text(
+                        item.label,
+                        style: TextStyle(
+                          fontFamily: 'JetBrainsMono',
+                          fontFamilyFallback: const ['IBMPlexSansArabic'],
+                          fontSize: 11.5,
+                          color: Color(palette.foreground),
+                        ),
+                      ),
+                      tooltip: item.detail ?? item.documentation ?? item.label,
+                      backgroundColor: Color(palette.activeLineBackground),
+                      side: BorderSide(
+                        color: gutterFg.withValues(alpha: 0.25),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => widget.onApplyCompletion(item),
+                    );
+                  },
+                ),
+              ),
+            ),
+
+          // Live Diagnostics + One-Click Quick Fix strip
+          if (analysis.diagnostics.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEF4444).withValues(alpha: 0.12),
+                border: const Border(
+                  top: BorderSide(color: Color(0x55EF4444)),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline_rounded,
+                      size: 16, color: Color(0xFFEF4444)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'L${analysis.diagnostics.first.line}: '
+                      '${analysis.diagnostics.first.code} — '
+                      '${QudsEditorEngine.explainDiagnostic(analysis.diagnostics.first, isArabic: isArabic)}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Color(palette.foreground),
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (analysis.diagnostics.first.quickFixes.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      key: const Key('btn_quick_fix'),
+                      onPressed: () => widget.onApplyQuickFix(
+                        analysis.diagnostics.first.quickFixes.first,
+                      ),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                      ),
+                      child: Text(
+                        isArabic ? '⚡ إصلاح سريع' : '⚡ Quick Fix',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _buildQuickKeys(
+    StudioEditorLanguage lang,
+    QudsEditorThemePalette palette,
+    bool isArabic,
+  ) {
+    final base = <Widget>[
+      _StudioQuickKey(
+        key: const Key('studio_btn_indent'),
+        label: '⇥ Tab',
+        tooltip:
+            isArabic ? 'مسافة بادئة (Tab / Ctrl+])' : 'Indent (Tab / Ctrl+])',
+        highlighted: true,
+        palette: palette,
+        onPressed: () => widget.onSmartTab(false),
+      ),
+      const SizedBox(width: 6),
+      _StudioQuickKey(
+        key: const Key('studio_btn_outdent'),
+        label: '⇤',
+        tooltip: isArabic
+            ? 'تقليص المسافة (Shift+Tab / Ctrl+[)'
+            : 'Outdent (Shift+Tab / Ctrl+[)',
+        highlighted: true,
+        palette: palette,
+        onPressed: () => widget.onSmartTab(true),
+      ),
+    ];
+
+    void addKey(String label, String token,
+        {int cursorBack = 0, String? tooltip, VoidCallback? onPressed}) {
+      base.add(const SizedBox(width: 6));
+      base.add(_StudioQuickKey(
+        label: label,
+        tooltip: tooltip,
+        palette: palette,
+        onPressed:
+            onPressed ?? () => _insertToken(token, cursorBack: cursorBack),
+      ));
+    }
+
+    switch (lang) {
+      case StudioEditorLanguage.json:
+        addKey('{}', '{}', cursorBack: 1);
+        addKey('[]', '[]', cursorBack: 1);
+        addKey('""', '""', cursorBack: 1);
+        addKey(':', ': ');
+        addKey(',', ',');
+        addKey('true', 'true');
+        addKey('false', 'false');
+        addKey('null', 'null');
+      case StudioEditorLanguage.qhtml:
+        addKey('<>', '<>', cursorBack: 1);
+        addKey('{{}}', '{{  }}', cursorBack: 3);
+        addKey('{%%}', '{%  %}', cursorBack: 3);
+        addKey('""', '""', cursorBack: 1);
+        addKey('=', '=');
+        addKey('/', '/');
+        addKey('---', '---\n');
+      case StudioEditorLanguage.html:
+        addKey('<>', '<>', cursorBack: 1);
+        addKey('</>', '</>', cursorBack: 1);
+        addKey('class=""', 'class=""', cursorBack: 1);
+        addKey('id=""', 'id=""', cursorBack: 1);
+        addKey('href=""', 'href=""', cursorBack: 1);
+        addKey('q-get=""', 'q-get=""', cursorBack: 1);
+      case StudioEditorLanguage.css:
+        addKey('{}', '{}', cursorBack: 1);
+        addKey(':', ': ');
+        addKey(';', ';');
+        addKey('()', '()', cursorBack: 1);
+        addKey('""', '""', cursorBack: 1);
+        addKey('#', '#');
+        addKey('.', '.');
+        addKey('px', 'px');
+      case StudioEditorLanguage.javascript:
+        addKey('const ', 'const ');
+        addKey('() => {}', '() => {}', cursorBack: 1);
+        addKey('await ', 'await ');
+        addKey('()', '()', cursorBack: 1);
+        addKey('{}', '{}', cursorBack: 1);
+        addKey('[]', '[]', cursorBack: 1);
+        addKey('===', ' === ');
+      case StudioEditorLanguage.sql:
+        addKey('SELECT ', 'SELECT ');
+        addKey('FROM ', 'FROM ');
+        addKey('WHERE ', 'WHERE ');
+        addKey('()', '()', cursorBack: 1);
+        addKey(';', ';');
+      case StudioEditorLanguage.dart:
+        addKey('final ', 'final ');
+        addKey('const ', 'const ');
+        addKey('=>', ' => ');
+        addKey('()', '()', cursorBack: 1);
+        addKey('{}', '{}', cursorBack: 1);
+        addKey(';', ';');
+      case StudioEditorLanguage.yaml:
+      case StudioEditorLanguage.env:
+        addKey(':', ': ');
+        addKey('=', '=');
+        addKey('""', '""', cursorBack: 1);
+        addKey('[]', '[]', cursorBack: 1);
+        addKey(
+          '#',
+          '#',
+          tooltip: isArabic
+              ? 'تعليق/إلغاء تعليق (Ctrl+/)'
+              : 'Toggle Comment (Ctrl+/)',
+          onPressed: widget.onToggleComment,
+        );
+      case StudioEditorLanguage.markdown:
+        addKey('# ', '# ');
+        addKey('## ', '## ');
+        addKey('**', '****', cursorBack: 2);
+        addKey('`', '``', cursorBack: 1);
+        addKey('[]()', '[]()', cursorBack: 3);
+      case StudioEditorLanguage.csv:
+      case StudioEditorLanguage.plain:
+        addKey(',', ',');
+        addKey('""', '""', cursorBack: 1);
+        addKey(':', ':');
+      case StudioEditorLanguage.quds:
+        addKey(':', ':');
+        addKey('()', '()', cursorBack: 1);
+        addKey('[]', '[]', cursorBack: 1);
+        addKey('{}', '{}', cursorBack: 1);
+        addKey('""', '""', cursorBack: 1);
+        addKey('=', ' = ');
+        addKey('->', ' -> ');
+        addKey(
+          '#',
+          '#',
+          tooltip: isArabic
+              ? 'تعليق/إلغاء تعليق (Ctrl+/)'
+              : 'Toggle Comment (Ctrl+/)',
+          onPressed: widget.onToggleComment,
+        );
+    }
+    return base;
+  }
+
+  void _insertToken(String token, {int cursorBack = 0}) {
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final end = sel.isValid ? sel.end.clamp(start, text.length) : start;
+    var updated = text.replaceRange(start, end, token);
+    var nextOffset = start + token.length - cursorBack;
+    if (token == ':' &&
+        widget.controller.language == StudioEditorLanguage.quds) {
+      final dedented =
+          widget.controller.engine.handleTypedColon(updated, nextOffset);
+      if (dedented != null) {
+        updated = dedented.text;
+        nextOffset = dedented.selectionStart;
+      }
+    }
+    widget.controller.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: nextOffset),
+    );
+  }
+}
+
+/// Smart IME & hardware-keyboard formatter for Quds: auto-indents after `:`,
+/// preserves block indent, exits blank indented lines, auto-dedents `else:` /
+/// `catch:` / `finally:`, and snaps Backspace on leading spaces (VS Code style).
+class QudsSmartEditFormatter extends TextInputFormatter {
+  QudsSmartEditFormatter(this.engine);
+
+  final QudsEditorEngine engine;
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final oldText = oldValue.text;
+    final newText = newValue.text;
+    final oldSel = oldValue.selection;
+    final newSel = newValue.selection;
+    if (!oldSel.isValid || !newSel.isValid) return newValue;
+
+    final start = oldSel.start.clamp(0, oldText.length);
+    final end = oldSel.end.clamp(start, oldText.length);
+    final prefix = oldText.substring(0, start);
+    final suffix = oldText.substring(end);
+
+    if (newSel.isCollapsed &&
+        (newText == '$prefix\n$suffix' || newText == '$prefix\r\n$suffix')) {
+      final base = '$prefix$suffix';
+      final res = engine.handleNewline(base, start);
+      return TextEditingValue(
+        text: res.text,
+        selection: TextSelection.collapsed(offset: res.selectionStart),
+      );
+    }
+
+    if (oldSel.isCollapsed &&
+        newSel.isCollapsed &&
+        newText.length == oldText.length - 1 &&
+        newSel.baseOffset == start - 1 &&
+        start > 0 &&
+        oldText[start - 1] == ' ') {
+      final res = engine.handleBackspace(oldText, start);
+      if (res != null) {
+        return TextEditingValue(
+          text: res.text,
+          selection: TextSelection.collapsed(offset: res.selectionStart),
+        );
+      }
+    }
+
+    if (oldSel.isCollapsed &&
+        newSel.isCollapsed &&
+        newText == '$prefix:$suffix') {
+      final res = engine.handleTypedColon(newText, start + 1);
+      if (res != null) {
+        return TextEditingValue(
+          text: res.text,
+          selection: TextSelection.collapsed(offset: res.selectionStart),
+        );
+      }
+    }
+
+    return newValue;
+  }
+}
+
+class _StudioQuickKey extends StatelessWidget {
+  const _StudioQuickKey({
+    super.key,
+    required this.label,
+    required this.palette,
+    required this.onPressed,
+    this.tooltip,
+    this.highlighted = false,
+  });
+
+  final String label;
+  final QudsEditorThemePalette palette;
+  final VoidCallback onPressed;
+  final String? tooltip;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = highlighted
+        ? const Color(0xFF2563EB)
+        : Color(palette.activeLineBackground);
+    final fg = highlighted ? Colors.white : Color(palette.foreground);
+    final btn = Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(7),
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(7),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(
+              color: highlighted
+                  ? const Color(0xFF60A5FA)
+                  : Color(palette.gutterForeground).withValues(alpha: 0.3),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'JetBrainsMono',
+              fontFamilyFallback: const ['IBMPlexSansArabic'],
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: fg,
+            ),
+          ),
+        ),
+      ),
+    );
+    return tooltip != null ? Tooltip(message: tooltip!, child: btn) : btn;
+  }
+}
+
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({super.key, required this.color, required this.label});
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}

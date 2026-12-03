@@ -1,0 +1,613 @@
+# بيئة تطوير قدس المستقلة (Quds IDE Workbench) — مكتوبة 100% بلغة قدس (Quds 1.2)
+use dart:async
+use dart:io
+use package:flutter/material.dart
+use package:flutter/services.dart
+use package:quds/editor_engine.dart
+use package:quds/interpreter.dart
+use package:quds_studio/editor_widget.dart
+use package:quds_studio/standalone_app_page.dart
+use ide_project_manager
+
+_emptyIdeAnalysis() -> QudsEditorAnalysis:
+  return QudsEditorAnalysis(highlights: [], diagnostics: [], symbols: [], foldRanges: [], validSyntax: true)
+
+class QudsIdeWorkbenchPage extends StatefulWidget:
+  isArabic: bool required
+  onToggleLanguage: () -> void required
+
+  createState() -> State<QudsIdeWorkbenchPage> = _QudsIdeWorkbenchPageState()
+
+class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
+  editorFocus: FocusNode = FocusNode()
+
+  var projects: List<IdeProjectSummary> = []
+  var activeProjectDir: String = ""
+  var activeProjectName: String = ""
+  var workspace: QudsWorkspace = QudsWorkspace(name: "quds_ide")
+  var openTabs: List<String> = []
+  var activeFile: String = "main.quds"
+  var dirtyFiles: Set<String> = Set<String>()
+  var breakpoints: Set<int> = Set<int>()
+  var consoleLines: List<String> = []
+  var bottomTab: int = 0
+  var sidebarTab: int = 0
+  var showSidebar: bool = true
+  var loading: bool = true
+  var suppressEdit: bool = false
+
+  var qudsSession: QudsSession? = null
+  var editorEngine: QudsEditorEngine? = null
+  var syntaxCtrl: QudsSyntaxTextController? = null
+  var analysis: QudsEditorAnalysis = _emptyIdeAnalysis()
+  var completions: List<QudsCompletionItem> = []
+  var debounceTimer: Timer? = null
+
+  t(ar: String, en: String) -> String:
+    if widget.isArabic:
+      return ar
+    return en
+
+  initState() -> void:
+    super.initState()
+    policy = QudsExecutionPolicy.standard(maxSteps: 600000, maxCallDepth: 128, maxCollectionLength: 50000)
+    s = QudsSession(policy: policy)
+    qudsSession = s
+    editorEngine = QudsEditorEngine(session: s)
+    _bootProjects()
+
+  dispose() -> void:
+    deb = debounceTimer
+    if deb != null:
+      deb.cancel()
+    ctrl = syntaxCtrl
+    if ctrl != null:
+      ctrl.removeListener(_onTextChanged)
+      ctrl.dispose()
+    editorFocus.dispose()
+    s = qudsSession
+    if s != null:
+      s.dispose()
+    super.dispose()
+
+  _bootProjects() async -> Future<void>:
+    list = await listDiskProjects()
+    if not mounted:
+      return
+    upd = () -> :
+      projects = list
+      loading = false
+    setState(upd)
+    if list.isNotEmpty:
+      _openProject(list[0])
+
+  _openProject(summary: IdeProjectSummary) -> void:
+    ws = loadDiskWorkspace(summary.dirPath)
+    s = qudsSession
+    if s != null:
+      s.attachWorkspace(ws)
+    editorEngine = QudsEditorEngine(session: s, workspace: ws)
+    var firstFile = ws.entryPoint
+    if not ws.files.containsKey(firstFile) and ws.files.isNotEmpty:
+      firstFile = ws.files.keys.first
+    upd = () -> :
+      activeProjectDir = summary.dirPath
+      activeProjectName = summary.name
+      workspace = ws
+      openTabs = if firstFile.isNotEmpty: [firstFile] else: []
+      dirtyFiles = Set<String>()
+      breakpoints = Set<int>()
+      consoleLines = [t("📂 تم فتح المشروع الحقيقي على القرص: {summary.dirPath}", "📂 Opened project on disk: {summary.dirPath}")]
+    setState(upd)
+    if firstFile.isNotEmpty:
+      _openFile(firstFile)
+
+  _openFile(relPath: String) -> void:
+    content = workspace.readFile(relPath) ?? ""
+    oldCtrl = syntaxCtrl
+    if oldCtrl != null:
+      oldCtrl.removeListener(_onTextChanged)
+      oldCtrl.dispose()
+    eng = editorEngine ?? QudsEditorEngine(workspace: workspace)
+    newCtrl = QudsSyntaxTextController(text: content, engine: eng, palette: QudsEditorThemePalette.dark(), language: StudioEditorLanguage.fromFileName(relPath))
+    newCtrl.addListener(_onTextChanged)
+    upd = () -> :
+      activeFile = relPath
+      if not openTabs.contains(relPath):
+        openTabs.add(relPath)
+      syntaxCtrl = newCtrl
+      completions = []
+    setState(upd)
+    _runAnalyzeNow()
+
+  _onTextChanged() -> void:
+    if suppressEdit:
+      return
+    ctrl = syntaxCtrl
+    if ctrl == null:
+      return
+    workspace.writeFile(activeFile, ctrl.text)
+    if not dirtyFiles.contains(activeFile):
+      setState(() -> dirtyFiles.add(activeFile))
+    deb = debounceTimer
+    if deb != null:
+      deb.cancel()
+    debounceTimer = Timer(Duration(milliseconds: 180), () -> _runAnalyzeNow())
+
+  _runAnalyzeNow() -> void:
+    eng = editorEngine
+    ctrl = syntaxCtrl
+    if eng == null or ctrl == null:
+      return
+    if not activeFile.endsWith(".quds"):
+      updNonQuds = () -> :
+        analysis = _emptyIdeAnalysis()
+        completions = []
+      setState(updNonQuds)
+      return
+    res = eng.analyze(ctrl.text, file: activeFile)
+    ctrl.diagnostics = res.diagnostics
+    var comps: List<QudsCompletionItem> = []
+    sel = ctrl.selection
+    if sel.isValid and sel.baseOffset >= 0 and sel.baseOffset <= ctrl.text.length:
+      comps = eng.completeAt(ctrl.text, sel.baseOffset, file: activeFile)
+      if comps.length > 8:
+        comps = comps.take(8).toList()
+    if mounted:
+      upd = () -> :
+        analysis = res
+        completions = comps
+      setState(upd)
+
+  _saveActiveFile() -> void:
+    ctrl = syntaxCtrl
+    if ctrl == null or activeProjectDir.isEmpty:
+      return
+    saveFileToDisk(activeProjectDir, activeFile, ctrl.text)
+    upd = () -> :
+      dirtyFiles.remove(activeFile)
+      consoleLines.add(t("💾 تم حفظ {activeFile} على القرص.", "💾 Saved {activeFile} to disk."))
+    setState(upd)
+
+  _saveAllFiles() -> void:
+    if activeProjectDir.isEmpty:
+      return
+    for entry in workspace.files.entries:
+      saveFileToDisk(activeProjectDir, entry.key, entry.value)
+    upd = () -> :
+      dirtyFiles.clear()
+      consoleLines.add(t("💾 تم حفظ جميع ملفات المشروع ({workspace.files.length} ملف).", "💾 Saved all {workspace.files.length} project files."))
+    setState(upd)
+
+  _showSnack(msg: String) -> void:
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating))
+
+  _runProjectLive() async -> Future<void>:
+    _saveAllFiles()
+    entrySrc = workspace.readFile(workspace.entryPoint) ?? ""
+    if entrySrc.contains("quds:viz") or entrySrc.contains("quds:engine3d") or entrySrc.contains("quds:ui"):
+      buildPage = (_: BuildContext) -> :
+        return QudsStandaloneAppPage(title: activeProjectName, accentColor: Color(0xFF38BDF8), workspace: workspace, isArabic: widget.isArabic, isDark: true)
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: buildPage))
+      return
+
+    # Core / CLI execution inside Console panel
+    s = qudsSession
+    if s == null:
+      return
+    s.attachWorkspace(workspace)
+    res = await s.run(entrySrc, file: workspace.entryPoint)
+    if not mounted:
+      return
+    upd = () -> :
+      bottomTab = 1
+      consoleLines.add("─── ▶️ {workspace.entryPoint} ({res.elapsed.inMilliseconds} ms) ───")
+      for ln in res.printedLines:
+        consoleLines.add(ln)
+      if not res.succeeded and res.error != null:
+        consoleLines.add("❌ {res.error}")
+    setState(upd)
+
+  _doCreateProject(rawName: String, kind: String) async -> Future<void>:
+    dir = await createDiskProject("proj_{DateTime.now().millisecondsSinceEpoch % 100000}", if rawName.isEmpty: "Quds App" else: rawName, kind)
+    list = await listDiskProjects()
+    if not mounted:
+      return
+    updProj = () -> :
+      projects = list
+    setState(updProj)
+    for p in list:
+      if p.dirPath == dir.path:
+        _openProject(p)
+        break
+
+  _doExportQapp(minRt: String, rtType: String, bytecodeOnly: bool) async -> Future<void>:
+    res = await exportProjectAsQapp(activeProjectDir, workspace, minRt, rtType, bytecodeOnly)
+    await Clipboard.setData(ClipboardData(text: res.copyableB64))
+    if not mounted:
+      return
+    upd = () -> :
+      bottomTab = 1
+      consoleLines.add("📦 .qapp -> {res.filePath} ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB)")
+      consoleLines.add("🎨 OS Icons: {res.osIconNote}")
+    setState(upd)
+    _showSnack(t("تم بناء .qapp ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB) ونسخ QAPP_B64 للحافظة!", "Built .qapp ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB) & copied QAPP_B64!"))
+
+  _doExportQpkg(minRt: String) async -> Future<void>:
+    res = await exportProjectAsQpkg(activeProjectDir, workspace, minRt)
+    await Clipboard.setData(ClipboardData(text: res.copyableB64))
+    if not mounted:
+      return
+    upd = () -> :
+      bottomTab = 1
+      consoleLines.add("📁 .qpkg -> {res.filePath} ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB)")
+    setState(upd)
+    _showSnack(t("تم تصدير حزمة الكود .qpkg ونسخها للحافظة!", "Exported editable .qpkg & copied to clipboard!"))
+
+  _openNewProjectDialog() -> void:
+    nameCtrl = TextEditingController(text: t("تطبيق قدس جديد", "My Quds App"))
+    var selectedKind = "ui_app"
+    dlgBuilder = (ctx: BuildContext) -> :
+      return StatefulBuilder:
+        builder: (sCtx: BuildContext, setDlg: StateSetter) -> :
+          pickKind = (k: String) -> :
+            upd = () -> :
+              selectedKind = k
+            setDlg(upd)
+          onCreate = () -> :
+            rawName = nameCtrl.text.trim()
+            Navigator.of(ctx).pop()
+            _doCreateProject(rawName, selectedKind)
+          return AlertDialog:
+            backgroundColor: Color(0xFF101722)
+            title: Text(t("إنشاء مشروع قدس جديد", "Create New Quds Project"), style: TextStyle(color: Color(0xFFF8FAFC), fontWeight: FontWeight.w800))
+            content: Column:
+              mainAxisSize: MainAxisSize.min
+              crossAxisAlignment: CrossAxisAlignment.start
+              children:
+                TextField(key: Key("ide_new_proj_name"), controller: nameCtrl, style: TextStyle(color: Color(0xFFF8FAFC)), decoration: InputDecoration(labelText: t("اسم المشروع", "Project Name"), filled: true, fillColor: Color(0xFF0A0F17), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))))
+                SizedBox(height: 12.0)
+                Text(t("قالب المشروع:", "Template:"), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5))
+                SizedBox(height: 8.0)
+                Wrap:
+                  spacing: 8.0
+                  runSpacing: 8.0
+                  children:
+                    _tplChip(selectedKind == "ui_app", t("تطبيق مرئي UI", "Visual UI App"), () -> pickKind("ui_app"))
+                    _tplChip(selectedKind == "arcade_2d", t("لعبة 2D", "2D Game"), () -> pickKind("arcade_2d"))
+                    _tplChip(selectedKind == "world_3d", t("عالم 3D", "3D World"), () -> pickKind("world_3d"))
+                    _tplChip(selectedKind == "core_cli", t("أداة Core CLI", "Core CLI"), () -> pickKind("core_cli"))
+            actions:
+              TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(t("إلغاء", "Cancel")))
+              FilledButton(key: Key("ide_new_proj_confirm"), onPressed: onCreate, child: Text(t("إنشاء المشروع", "Create")))
+    showDialog<void>(context: context, builder: dlgBuilder)
+
+  _tplChip(selected: bool, text: String, onTap: () -> void) -> Widget:
+    return InkWell:
+      onTap: onTap
+      borderRadius: BorderRadius.circular(9.0)
+      child: Container:
+        padding: EdgeInsets.symmetric(horizontal: 11.0, vertical: 7.0)
+        decoration: BoxDecoration(color: if selected: Color(0xFF38BDF8) else: Color(0xFF162032), borderRadius: BorderRadius.circular(9.0))
+        child: Text(text, style: TextStyle(color: if selected: Color(0xFF061018) else: Color(0xFFCBD5E1), fontSize: 12.0, fontWeight: FontWeight.w700))
+
+  _openNewFileDialog() -> void:
+    ctrl = TextEditingController(text: "lib/helper.quds")
+    dlgBuilder = (ctx: BuildContext) -> :
+      onConfirmFile = () -> :
+        rel = ctrl.text.trim()
+        Navigator.of(ctx).pop()
+        if rel.isNotEmpty:
+          starter = if rel.endsWith(".quds"): "# {rel}\n" else: ""
+          workspace.writeFile(rel, starter)
+          saveFileToDisk(activeProjectDir, rel, starter)
+          _openFile(rel)
+      return AlertDialog:
+        backgroundColor: Color(0xFF101722)
+        title: Text(t("ملف جديد في المشروع", "New Project File"), style: TextStyle(color: Color(0xFFF8FAFC), fontWeight: FontWeight.w800))
+        content: TextField(key: Key("ide_new_file_input"), controller: ctrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono"), decoration: InputDecoration(hintText: "lib/module.quds", filled: true, fillColor: Color(0xFF0A0F17), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))))
+        actions:
+          TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(t("إلغاء", "Cancel")))
+          FilledButton(onPressed: onConfirmFile, child: Text(t("إنشاء", "Create")))
+    showDialog<void>(context: context, builder: dlgBuilder)
+
+  _openPackageExportSheet() -> void:
+    _saveAllFiles()
+    minRtCtrl = TextEditingController(text: "1.2.0")
+    var rtType = "ui"
+    var bytecodeOnly = false
+    sheetBuilder = (ctx: BuildContext) -> :
+      return StatefulBuilder:
+        builder: (sCtx: BuildContext, setSheet: StateSetter) -> :
+          pickRt = (r: String) -> :
+            upd = () -> :
+              rtType = r
+            setSheet(upd)
+          setBc = (v: bool) -> :
+            upd = () -> :
+              bytecodeOnly = v
+            setSheet(upd)
+          onQapp = () -> :
+            minRt = minRtCtrl.text.trim()
+            Navigator.of(ctx).pop()
+            _doExportQapp(minRt, rtType, bytecodeOnly)
+          onQpkg = () -> :
+            minRt = minRtCtrl.text.trim()
+            Navigator.of(ctx).pop()
+            _doExportQpkg(minRt)
+          return Padding:
+            padding: EdgeInsets.all(18.0)
+            child: Column:
+              mainAxisSize: MainAxisSize.min
+              crossAxisAlignment: CrossAxisAlignment.start
+              children:
+                Text(t("تحزيم وتصدير المشروع", "Package & Export Project"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 17.0, fontWeight: FontWeight.w800))
+                SizedBox(height: 6.0)
+                Text(t("اختر .qapp للتشغيل الفوري بحجم صغير وأيقونة مستقلة، أو .qpkg لنقل الكود المصدري وتعديله.", "Choose .qapp for compact execution with OS icon, or .qpkg for editable source transfer."), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5))
+                SizedBox(height: 12.0)
+                Row:
+                  children:
+                    Expanded:
+                      child: TextField(controller: minRtCtrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 12.5), decoration: InputDecoration(labelText: t("أقل إصدار مشغّل (minRuntime)", "minRuntime"), filled: true, fillColor: Color(0xFF0A0F17), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))))
+                    SizedBox(width: 10.0)
+                    _tplChip(rtType == "ui", "UI Player", () -> pickRt("ui"))
+                    SizedBox(width: 6.0)
+                    _tplChip(rtType == "core", "Core CLI", () -> pickRt("core"))
+                SizedBox(height: 8.0)
+                SwitchListTile(contentPadding: EdgeInsets.zero, value: bytecodeOnly, onChanged: setBc, title: Text(t("حزمة Bytecode فقط (حجم أصغر وحماية للكود)", "Bytecode-Only (smaller & protected)"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.5)))
+                SizedBox(height: 10.0)
+                Row:
+                  children:
+                    Expanded:
+                      child: FilledButton.icon:
+                        key: Key("ide_export_qapp_btn")
+                        onPressed: onQapp
+                        style: FilledButton.styleFrom(backgroundColor: Color(0xFF2DD4BF), foregroundColor: Color(0xFF061018), padding: EdgeInsets.symmetric(vertical: 12.0))
+                        icon: Icon(Icons.rocket_launch_rounded, size: 18.0)
+                        label: Text(t("تصدير .qapp تنفيذي + أيقونات", "Build .qapp + OS Icons"), style: TextStyle(fontWeight: FontWeight.w800))
+                    SizedBox(width: 10.0)
+                    Expanded:
+                      child: OutlinedButton.icon:
+                        key: Key("ide_export_qpkg_btn")
+                        onPressed: onQpkg
+                        style: OutlinedButton.styleFrom(foregroundColor: Color(0xFF38BDF8), side: BorderSide(color: Color(0xFF38BDF8)), padding: EdgeInsets.symmetric(vertical: 12.0))
+                        icon: Icon(Icons.inventory_2_outlined, size: 18.0)
+                        label: Text(t("تصدير .qpkg للكود", "Export .qpkg Source"), style: TextStyle(fontWeight: FontWeight.w700))
+    showModalBottomSheet<void>(context: context, backgroundColor: Color(0xFF101722), isScrollControlled: true, builder: sheetBuilder)
+
+  _setSidebarTab(idx: int) -> void:
+    upd = () -> :
+      sidebarTab = idx
+    setState(upd)
+
+  _setBottomTab(idx: int) -> void:
+    upd = () -> :
+      bottomTab = idx
+    setState(upd)
+
+  _toggleSidebar() -> void:
+    upd = () -> :
+      showSidebar = not showSidebar
+    setState(upd)
+
+  _hideSidebar() -> void:
+    upd = () -> :
+      showSidebar = false
+    setState(upd)
+
+  _buildSidebar() -> Widget:
+    filePaths = workspace.files.keys.toList()
+    filePaths.sort()
+    syms = analysis.symbols
+    return Container:
+      width: 240.0
+      color: Color(0xFF0B111C)
+      child: Column:
+        children:
+          Container:
+            padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0)
+            color: Color(0xFF0F1726)
+            child: Row:
+              children:
+                Expanded(child: _tplChip(sidebarTab == 0, t("الملفات", "Files"), () -> _setSidebarTab(0)))
+                SizedBox(width: 6.0)
+                Expanded(child: _tplChip(sidebarTab == 1, t("الرموز ({syms.length})", "Outline ({syms.length})"), () -> _setSidebarTab(1)))
+          if sidebarTab == 0:
+            Expanded:
+              child: Column:
+                children:
+                  Padding:
+                    padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)
+                    child: Row:
+                      children:
+                        Expanded(child: Text(activeProjectName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFE2E8F0), fontSize: 12.0, fontWeight: FontWeight.w800)))
+                        IconButton(key: Key("ide_new_file_btn"), onPressed: _openNewFileDialog, icon: Icon(Icons.note_add_outlined, size: 17.0, color: Color(0xFF38BDF8)), tooltip: t("ملف جديد", "New File"), visualDensity: VisualDensity.compact)
+                  Expanded:
+                    child: ListView.builder:
+                      itemCount: filePaths.length
+                      itemBuilder: (_: BuildContext, i: int) -> :
+                        fp = filePaths[i]
+                        selected = fp == activeFile
+                        isDirty = dirtyFiles.contains(fp)
+                        return InkWell:
+                          key: Key("ide_file_{fp}")
+                          onTap: () -> _openFile(fp)
+                          child: Container:
+                            padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0)
+                            color: if selected: Color(0xFF17253D) else: Colors.transparent
+                            child: Row:
+                              children:
+                                Icon(if fp.endsWith(".quds"): Icons.code_rounded else: Icons.description_outlined, size: 15.0, color: if fp.endsWith(".quds"): Color(0xFF38BDF8) else: Color(0xFF94A3B8))
+                                SizedBox(width: 8.0)
+                                Expanded(child: Text(if isDirty: "{fp} *" else: fp, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: if selected: Color(0xFFF8FAFC) else: Color(0xFFCBD5E1), fontFamily: "JetBrainsMono", fontSize: 12.0)))
+          else:
+            Expanded:
+              child: ListView.builder:
+                itemCount: syms.length
+                itemBuilder: (_: BuildContext, i: int) -> :
+                  sym = syms[i]
+                  return ListTile:
+                    dense: true
+                    leading: Icon(Icons.functions_rounded, size: 16.0, color: Color(0xFFF59E0B))
+                    title: Text(sym.name, style: TextStyle(color: Color(0xFFE2E8F0), fontFamily: "JetBrainsMono", fontSize: 12.0))
+                    subtitle: Text("L{sym.line}", style: TextStyle(color: Color(0xFF64748B), fontSize: 10.5))
+
+  _buildBottomPanel() -> Widget:
+    diags = analysis.diagnostics
+    return Container:
+      height: 150.0
+      decoration: BoxDecoration(color: Color(0xFF0A101A), border: Border(top: BorderSide(color: Color(0xFF1E293B))))
+      child: Column:
+        children:
+          Container:
+            padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 6.0)
+            color: Color(0xFF0E1624)
+            child: Row:
+              children:
+                _tplChip(bottomTab == 0, t("المشاكل ({diags.length})", "Problems ({diags.length})"), () -> _setBottomTab(0))
+                SizedBox(width: 8.0)
+                _tplChip(bottomTab == 1, t("الطرفية / البناء ({consoleLines.length})", "Console / Build ({consoleLines.length})"), () -> _setBottomTab(1))
+          Expanded:
+            child: if bottomTab == 0: _buildProblemsList(diags) else: _buildConsoleList()
+
+  _buildProblemsList(diags: List<QudsEditorDiagnostic>) -> Widget:
+    if diags.isEmpty:
+      return Center(child: Text(t("✅ لا توجد أخطاء في {activeFile}", "✅ Zero diagnostics in {activeFile}"), style: TextStyle(color: Color(0xFF34D399), fontSize: 12.5)))
+    return ListView.builder:
+      padding: EdgeInsets.all(8.0)
+      itemCount: diags.length
+      itemBuilder: (_: BuildContext, i: int) -> :
+        d = diags[i]
+        return Padding:
+          padding: EdgeInsets.symmetric(vertical: 3.0)
+          child: Text("L{d.line} [{d.code}] {d.message}", style: TextStyle(color: if d.severity == QudsDiagnosticSeverity.error: Color(0xFFFB7185) else: Color(0xFFFBBF24), fontFamily: "JetBrainsMono", fontSize: 11.5))
+
+  _buildConsoleList() -> Widget:
+    return ListView.builder:
+      padding: EdgeInsets.all(8.0)
+      itemCount: consoleLines.length
+      itemBuilder: (_: BuildContext, i: int) -> Text(consoleLines[i], style: TextStyle(color: Color(0xFFCBD5E1), fontFamily: "JetBrainsMono", fontSize: 11.5))
+
+  _buildTopBar() -> Widget:
+    return Container:
+      padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0)
+      decoration: BoxDecoration(color: Color(0xFF0D1422), border: Border(bottom: BorderSide(color: Color(0xFF1E293B))))
+      child: Row:
+        children:
+          IconButton(onPressed: _toggleSidebar, icon: Icon(Icons.menu_open_rounded, color: Color(0xFF94A3B8)), visualDensity: VisualDensity.compact)
+          ClipRRect(borderRadius: BorderRadius.circular(8.0), child: Image.asset("assets/icons/app_icon.png", width: 28.0, height: 28.0))
+          SizedBox(width: 8.0)
+          Text(t("قدس IDE", "Quds IDE"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.0, fontWeight: FontWeight.w800))
+          SizedBox(width: 10.0)
+          if projects.isNotEmpty:
+            DropdownButton<String>:
+              value: if activeProjectDir.isEmpty: projects[0].dirPath else: activeProjectDir
+              dropdownColor: Color(0xFF101722)
+              underline: SizedBox.shrink()
+              style: TextStyle(color: Color(0xFF38BDF8), fontSize: 12.5, fontWeight: FontWeight.w700)
+              items: projects.map((p: IdeProjectSummary) -> DropdownMenuItem<String>(value: p.dirPath, child: Text(p.name))).toList()
+              onChanged: (v: String?) -> :
+                if v != null:
+                  for p in projects:
+                    if p.dirPath == v:
+                      _openProject(p)
+                      break
+          Spacer()
+          IconButton(key: Key("ide_new_proj_btn"), tooltip: t("مشروع جديد", "New Project"), onPressed: _openNewProjectDialog, icon: Icon(Icons.create_new_folder_outlined, color: Color(0xFFCBD5E1), size: 20.0))
+          IconButton(key: Key("ide_save_btn"), tooltip: t("حفظ الكل", "Save All"), onPressed: _saveAllFiles, icon: Icon(Icons.save_outlined, color: Color(0xFFCBD5E1), size: 20.0))
+          SizedBox(width: 4.0)
+          FilledButton.icon:
+            key: Key("ide_run_btn")
+            onPressed: _runProjectLive
+            style: FilledButton.styleFrom(backgroundColor: Color(0xFF10B981), foregroundColor: Color(0xFF04140E), padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9.0)))
+            icon: Icon(Icons.play_arrow_rounded, size: 18.0)
+            label: Text(t("تشغيل", "Run"), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.0))
+          SizedBox(width: 6.0)
+          FilledButton.icon:
+            key: Key("ide_pack_btn")
+            onPressed: _openPackageExportSheet
+            style: FilledButton.styleFrom(backgroundColor: Color(0xFF38BDF8), foregroundColor: Color(0xFF061018), padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9.0)))
+            icon: Icon(Icons.archive_outlined, size: 17.0)
+            label: Text(t("تحزيم .qapp", "Pack .qapp"), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.0))
+          SizedBox(width: 4.0)
+          IconButton(key: Key("ide_lang_toggle"), onPressed: widget.onToggleLanguage, icon: Icon(Icons.translate_rounded, color: Color(0xFF94A3B8), size: 19.0))
+
+  _buildEditorPane() -> Widget:
+    ctrl = syntaxCtrl
+    return Column:
+      children:
+        Container:
+          height: 36.0
+          color: Color(0xFF0D1420)
+          child: ListView.builder:
+            scrollDirection: Axis.horizontal
+            itemCount: openTabs.length
+            itemBuilder: (_: BuildContext, i: int) -> :
+              tabPath = openTabs[i]
+              active = tabPath == activeFile
+              return InkWell:
+                onTap: () -> _openFile(tabPath)
+                child: Container:
+                  padding: EdgeInsets.symmetric(horizontal: 12.0)
+                  alignment: Alignment.center
+                  decoration: BoxDecoration(color: if active: Color(0xFF141E30) else: Colors.transparent, border: Border(bottom: BorderSide(color: if active: Color(0xFF38BDF8) else: Colors.transparent, width: 2.0)))
+                  child: Text(if dirtyFiles.contains(tabPath): "{tabPath} *" else: tabPath, style: TextStyle(color: if active: Color(0xFFF8FAFC) else: Color(0xFF94A3B8), fontFamily: "JetBrainsMono", fontSize: 11.5))
+        if completions.isNotEmpty:
+          Container:
+            height: 34.0
+            color: Color(0xFF101929)
+            child: ListView.separated:
+              scrollDirection: Axis.horizontal
+              padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 4.0)
+              itemCount: completions.length
+              separatorBuilder: (_: BuildContext, __: int) -> SizedBox(width: 6.0)
+              itemBuilder: (_: BuildContext, i: int) -> :
+                item = completions[i]
+                return ActionChip:
+                  label: Text(item.label, style: TextStyle(fontFamily: "JetBrainsMono", fontSize: 11.0, color: Color(0xFFE2E8F0)))
+                  backgroundColor: Color(0xFF1B2840)
+                  side: BorderSide(color: Color(0xFF334155))
+                  onPressed: () -> _insertCompletion(item.insertText)
+        Expanded:
+          child: if ctrl == null: Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8))) else: QudsCodeEditorView(controller: ctrl, focusNode: editorFocus, palette: QudsEditorThemePalette.dark(), analysis: analysis, breakpoints: breakpoints, pausedLine: null, completions: completions, signatureHelp: null, onToggleBreakpoint: (ln: int) -> _toggleBp(ln), onApplyCompletion: (it: QudsCompletionItem) -> _insertCompletion(it.insertText), onApplyQuickFix: (fx: QudsQuickFix) -> _applyQuickFix(fx), onSmartEnter: () -> _noop(), onSmartTab: (outdent: bool) -> _handleSmartTab(outdent), onFormat: () -> _saveAllFiles(), onToggleComment: () -> _noop(), isArabic: widget.isArabic)
+
+  _noop() -> void:
+    x = 0
+
+  _handleSmartTab(outdent: bool) -> void:
+    if not outdent:
+      _insertCompletion("  ")
+
+  _applyQuickFix(fix: QudsQuickFix) -> void:
+    ctrl = syntaxCtrl
+    if ctrl == null or fix.edits.isEmpty:
+      return
+    edit = fix.edits.first
+    start = edit.startOffset
+    end = edit.endOffset
+    if start >= 0 and end >= start and end <= ctrl.text.length:
+      nextText = "{ctrl.text.substring(0, start)}{edit.replacement}{ctrl.text.substring(end)}"
+      ctrl.value = TextEditingValue(text: nextText, selection: TextSelection.collapsed(offset: start + edit.replacement.length))
+
+  _toggleBp(line: int) -> void:
+    upd = () -> :
+      if not breakpoints.remove(line):
+        breakpoints.add(line)
+    setState(upd)
+
+  _insertCompletion(insertText: String) -> void:
+    ctrl = syntaxCtrl
+    if ctrl == null:
+      return
+    sel = ctrl.selection
+    pos = if sel.isValid and sel.baseOffset >= 0: sel.baseOffset else: ctrl.text.length
+    nextText = "{ctrl.text.substring(0, pos)}{insertText}{ctrl.text.substring(pos)}"
+    ctrl.value = TextEditingValue(text: nextText, selection: TextSelection.collapsed(offset: pos + insertText.length))
+
+  build(context: BuildContext) -> Widget:
+    wide = MediaQuery.of(context).size.width >= 780.0
+    editorArea = Column(children: [_buildTopBar(), Expanded(child: Row(children: [if showSidebar and wide: _buildSidebar(), Expanded(child: _buildEditorPane())])), _buildBottomPanel()])
+    return Scaffold:
+      backgroundColor: Color(0xFF080D14)
+      body: SafeArea:
+        child: if loading: Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8))) else: Stack(children: [editorArea, if showSidebar and not wide: Positioned.fill(child: Row(children: [_buildSidebar(), Expanded(child: GestureDetector(onTap: _hideSidebar, child: Container(color: Color(0x88000000))))]))])

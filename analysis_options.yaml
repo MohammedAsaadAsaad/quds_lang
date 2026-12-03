@@ -7,5 +7,6 @@ analyzer:
     - examples/flutter_app/**
     - installer/**
     - packages/**
+    - runtime/**
     - toolchains/**
     - tools/**

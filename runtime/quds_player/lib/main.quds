@@ -1,0 +1,32 @@
+# نقطة الدخول لتطبيق مشغّل قدس (Quds Player / Runtime) — مكتوب 100% بلغة قدس (Quds 1.2)
+use package:flutter/material.dart
+use player_home_page
+
+main() -> void:
+  runApp(QudsPlayerApp())
+
+class QudsPlayerApp extends StatefulWidget:
+  createState() -> State<QudsPlayerApp> = _QudsPlayerAppState()
+
+class _QudsPlayerAppState extends State<QudsPlayerApp>:
+  var isArabic: bool = true
+
+  _toggleLang() -> void:
+    upd = () -> :
+      isArabic = not isArabic
+    setState(upd)
+
+  build(context: BuildContext) -> Widget:
+    theme = ThemeData:
+      useMaterial3: true
+      brightness: Brightness.dark
+      fontFamily: "Cairo"
+      scaffoldBackgroundColor: Color(0xFF080D14)
+      colorScheme: ColorScheme.dark(primary: Color(0xFF2DD4BF), secondary: Color(0xFFF59E0B), surface: Color(0xFF101722))
+
+    return MaterialApp:
+      title: if isArabic: "مشغّل قدس" else: "Quds Player"
+      debugShowCheckedModeBanner: false
+      theme: theme
+      builder: (ctx: BuildContext, child: Widget?) -> Directionality(textDirection: if isArabic: TextDirection.rtl else: TextDirection.ltr, child: child ?? SizedBox.shrink())
+      home: QudsPlayerHomePage(isArabic: isArabic, onToggleLanguage: _toggleLang)

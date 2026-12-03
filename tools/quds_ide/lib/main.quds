@@ -1,0 +1,32 @@
+# نقطة الدخول لبيئة تطوير قدس المستقلة (Quds IDE) — مكتوبة 100% بلغة قدس (Quds 1.2)
+use package:flutter/material.dart
+use ide_workbench_page
+
+main() -> void:
+  runApp(QudsIdeApp())
+
+class QudsIdeApp extends StatefulWidget:
+  createState() -> State<QudsIdeApp> = _QudsIdeAppState()
+
+class _QudsIdeAppState extends State<QudsIdeApp>:
+  var isArabic: bool = true
+
+  _toggleLang() -> void:
+    upd = () -> :
+      isArabic = not isArabic
+    setState(upd)
+
+  build(context: BuildContext) -> Widget:
+    theme = ThemeData:
+      useMaterial3: true
+      brightness: Brightness.dark
+      fontFamily: "Cairo"
+      scaffoldBackgroundColor: Color(0xFF080D14)
+      colorScheme: ColorScheme.dark(primary: Color(0xFF38BDF8), secondary: Color(0xFF2DD4BF), surface: Color(0xFF101722))
+
+    return MaterialApp:
+      title: if isArabic: "بيئة تطوير قدس · Quds IDE" else: "Quds IDE"
+      debugShowCheckedModeBanner: false
+      theme: theme
+      builder: (ctx: BuildContext, child: Widget?) -> Directionality(textDirection: if isArabic: TextDirection.rtl else: TextDirection.ltr, child: child ?? SizedBox.shrink())
+      home: QudsIdeWorkbenchPage(isArabic: isArabic, onToggleLanguage: _toggleLang)

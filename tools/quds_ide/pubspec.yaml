@@ -1,0 +1,36 @@
+name: quds_ide
+description: Quds IDE — Dedicated standalone development environment for the Quds programming language with real-disk project explorer, multi-tab code editor, live diagnostics & outline, breakpoints debugger, live preview, and dual .qapp (executable with icon) / .qpkg (editable source) packager (100% written in Quds).
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  path_provider: ^2.1.6
+  quds:
+    path: ../..
+  quds_studio:
+    path: ../quds_studio
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icons/app_icon.png
+  fonts:
+    - family: Cairo
+      fonts:
+        - asset: assets/fonts/Cairo.ttf
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/JetBrainsMono-Medium.ttf
+          weight: 500

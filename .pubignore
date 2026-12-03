@@ -12,5 +12,6 @@ test/
 tool/
 tools/
 packages/
+runtime/
 *.vsix
 *.apk

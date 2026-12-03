@@ -1,0 +1,330 @@
+# الواجهة الرئيسية لمشغّل قدس (Quds Player / Runtime) — مكتوبة 100% بلغة قدس (Quds 1.2)
+use dart:io
+use package:flutter/material.dart
+use package:flutter/services.dart
+use package:quds/interpreter.dart
+use package:quds_studio/standalone_app_page.dart
+use qapp_library_store
+
+_parseAccent(hexStr: String) -> Color:
+  clean = hexStr.replaceAll("#", "").trim()
+  if clean.length == 6:
+    val = int.tryParse("FF{clean}", radix: 16)
+    if val != null:
+      return Color(val)
+  return Color(0xFF2DD4BF)
+
+class QudsPlayerHomePage extends StatefulWidget:
+  isArabic: bool required
+  onToggleLanguage: () -> void required
+
+  createState() -> State<QudsPlayerHomePage> = _QudsPlayerHomePageState()
+
+class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
+  var apps: List<InstalledQappRecord> = []
+  var loading: bool = true
+  var filterCategory: String = "all"
+
+  t(ar: String, en: String) -> String:
+    if widget.isArabic:
+      return ar
+    return en
+
+  initState() -> void:
+    super.initState()
+    _bootLibrary()
+
+  _bootLibrary() async -> Future<void>:
+    loaded = await loadInstalledQapps()
+    if not mounted:
+      return
+    upd = () -> :
+      apps = loaded
+      loading = false
+    setState(upd)
+    await _checkIncomingLaunchQapp()
+
+  _checkIncomingLaunchQapp() async -> Future<void>:
+    if not Platform.isAndroid:
+      return
+    try:
+      ch = MethodChannel("quds.runtime/shortcuts")
+      incomingPath = await ch.invokeMethod<String>("getLaunchQappPath")
+      if incomingPath != null and incomingPath.trim().isNotEmpty:
+        rec = await installQappFromInput(incomingPath)
+        await _reloadApps()
+        if mounted:
+          _launchQapp(rec)
+    catch e:
+      noop = 0
+
+  _reloadApps() async -> Future<void>:
+    loaded = await loadInstalledQapps()
+    if not mounted:
+      return
+    upd = () -> :
+      apps = loaded
+    setState(upd)
+
+  _showSnack(msg: String) -> void:
+    snack = SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating)
+    ScaffoldMessenger.of(context).showSnackBar(snack)
+
+  _launchQapp(rec: InstalledQappRecord) -> void:
+    if not rec.compatibility.compatible:
+      _showSnack(rec.compatibility.userMessage(isArabic: widget.isArabic))
+      return
+    try:
+      decoded = QappCodec.decode(rec.bytes, enforceRuntime: QudsRuntimeInfo.currentPlayer)
+      ws = decoded.package.toWorkspace()
+      titleText = rec.info.manifest.displayName(isArabic: widget.isArabic)
+      accent = _parseAccent(rec.info.manifest.accentColor)
+      buildPage = (_: BuildContext) -> :
+        return QudsStandaloneAppPage:
+          title: titleText
+          accentColor: accent
+          workspace: ws
+          isArabic: widget.isArabic
+          isDark: true
+          compactControls: rec.info.manifest.compactControls
+      route = MaterialPageRoute<void>(builder: buildPage)
+      Navigator.of(context).push(route)
+    catch e:
+      _showSnack("{e}")
+
+  _pinShortcut(rec: InstalledQappRecord) async -> Future<void>:
+    msg = await pinQappOsShortcut(rec, widget.isArabic)
+    if mounted:
+      _showSnack(msg)
+
+  _deleteApp(rec: InstalledQappRecord) async -> Future<void>:
+    await removeInstalledQapp(rec)
+    await _reloadApps()
+    if mounted:
+      _showSnack(t("تمت إزالة «{rec.info.manifest.displayName(isArabic: true)}» من المكتبة", "Removed \"{rec.info.manifest.name}\" from library"))
+
+  _inspectApp(rec: InstalledQappRecord) -> void:
+    m = rec.info.manifest
+    c = m.compatibility
+    sigLabel = if rec.info.isSigned and rec.info.signatureVerified: t("موقّعة Ed25519 وموثّقة", "Ed25519 Verified") else: t("غير موقّعة", "Unsigned")
+    iconLabel = if rec.info.hasEmbeddedIcon: t("أيقونة PNG مدمجة ({rec.info.iconBytesLength} بايت)", "Embedded PNG Icon ({rec.info.iconBytesLength} bytes)") else: t("بدون أيقونة", "No icon")
+    dlgBuilder = (ctx: BuildContext) -> :
+      return AlertDialog:
+        backgroundColor: Color(0xFF101722)
+        title: Text(m.displayName(isArabic: widget.isArabic), style: TextStyle(color: Color(0xFFF1F5F9), fontWeight: FontWeight.w800))
+        content: SingleChildScrollView:
+          child: Column:
+            crossAxisAlignment: CrossAxisAlignment.start
+            mainAxisSize: MainAxisSize.min
+            children:
+              Text(t("المعرّف: {m.id} · الإصدار: {m.version}", "ID: {m.id} · Version: {m.version}"), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5))
+              SizedBox(height: 6.0)
+              Text(t("الحجم الإجمالي: {rec.sizeLabel()} · الأيقونة: {iconLabel}", "Total Size: {rec.sizeLabel()} · Icon: {iconLabel}"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.5))
+              SizedBox(height: 6.0)
+              Text(t("التوافق: المشغّل >= {c.minRuntime} · ABI v{c.bytecodeAbi}", "Compatibility: Runtime >= {c.minRuntime} · ABI v{c.bytecodeAbi}"), style: TextStyle(color: Color(0xFF2DD4BF), fontSize: 12.5))
+              SizedBox(height: 6.0)
+              Text(rec.compatibility.userMessage(isArabic: widget.isArabic), style: TextStyle(color: if rec.compatibility.compatible: Color(0xFF34D399) else: Color(0xFFFB7185), fontSize: 12.5, fontWeight: FontWeight.w600))
+              SizedBox(height: 6.0)
+              Text(t("التوقيع: {sigLabel}", "Signature: {sigLabel}"), style: TextStyle(color: Color(0xFFFBBF24), fontSize: 12.0))
+              SizedBox(height: 6.0)
+              Text("SHA-256: {rec.info.payloadSha256Hex.substring(0, 24)}...", style: TextStyle(color: Color(0xFF64748B), fontFamily: "JetBrainsMono", fontSize: 11.0))
+        actions:
+          TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(t("إغلاق", "Close")))
+          FilledButton.icon:
+            onPressed: () -> :
+              Navigator.of(ctx).pop()
+              _pinShortcut(rec)
+            icon: Icon(Icons.add_to_home_screen_rounded, size: 17.0)
+            label: Text(t("تثبيت الأيقونة على النظام", "Pin OS Icon"))
+    showDialog<void>(context: context, builder: dlgBuilder)
+
+  _confirmImport(rawTxt: String) async -> Future<void>:
+    try:
+      rec = await installQappFromInput(rawTxt)
+      await _reloadApps()
+      if mounted:
+        _showSnack(t("تم تثبيت «{rec.info.manifest.displayName(isArabic: true)}» ({rec.sizeLabel()}) بنجاح!", "Installed \"{rec.info.manifest.name}\" ({rec.sizeLabel()})!"))
+    catch e:
+      if mounted:
+        _showSnack("{e}")
+
+  _openImportDialog() -> void:
+    ctrl = TextEditingController()
+    dlgBuilder = (ctx: BuildContext) -> :
+      onConfirm = () -> :
+        txt = ctrl.text
+        Navigator.of(ctx).pop()
+        _confirmImport(txt)
+      return AlertDialog:
+        backgroundColor: Color(0xFF101722)
+        title: Text(t("تثبيت حزمة تطبيق .qapp", "Install .qapp Executable"), style: TextStyle(color: Color(0xFFF1F5F9), fontWeight: FontWeight.w800))
+        content: Column:
+          mainAxisSize: MainAxisSize.min
+          crossAxisAlignment: CrossAxisAlignment.start
+          children:
+            Text(t("أدخل مسار ملف .qapp على الجهاز أو الصق حزمة QAPP_B64:...", "Enter local .qapp file path or paste QAPP_B64:... payload:"), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5))
+            SizedBox(height: 10.0)
+            TextField:
+              key: Key("player_import_input")
+              controller: ctrl
+              maxLines: 3
+              style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 12.0)
+              decoration: InputDecoration(hintText: "/path/to/app.qapp  or  QAPP_B64:...", filled: true, fillColor: Color(0xFF0A0F17), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10.0)))
+        actions:
+          TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(t("إلغاء", "Cancel")))
+          FilledButton:
+            key: Key("player_import_confirm")
+            onPressed: onConfirm
+            child: Text(t("تثبيت وتشغيل", "Install"))
+    showDialog<void>(context: context, builder: dlgBuilder)
+
+  _filteredApps() -> List<InstalledQappRecord>:
+    if filterCategory == "all":
+      return apps
+    var out: List<InstalledQappRecord> = []
+    for a in apps:
+      if a.info.manifest.category == filterCategory:
+        out.add(a)
+    return out
+
+  _buildAppIcon(rec: InstalledQappRecord, accent: Color) -> Widget:
+    iconBytes = rec.iconPng
+    if iconBytes != null and iconBytes.isNotEmpty:
+      return ClipRRect:
+        borderRadius: BorderRadius.circular(14.0)
+        child: Image.memory(iconBytes, width: 58.0, height: 58.0, fit: BoxFit.cover)
+    return Container:
+      width: 58.0
+      height: 58.0
+      decoration: BoxDecoration(color: accent.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(14.0), border: Border.all(color: accent.withValues(alpha: 0.45)))
+      child: Icon(Icons.play_arrow_rounded, color: accent, size: 30.0)
+
+  _buildAppCard(rec: InstalledQappRecord) -> Widget:
+    m = rec.info.manifest
+    accent = _parseAccent(m.accentColor)
+    compatOk = rec.compatibility.compatible
+    return Container:
+      key: Key("qapp_card_{m.id}")
+      padding: EdgeInsets.all(14.0)
+      decoration: BoxDecoration(color: Color(0xFF101722), borderRadius: BorderRadius.circular(16.0), border: Border.all(color: if compatOk: Color(0xFF1E293B) else: Color(0xFF881337)))
+      child: Column:
+        crossAxisAlignment: CrossAxisAlignment.start
+        children:
+          Row:
+            children:
+              _buildAppIcon(rec, accent)
+              SizedBox(width: 12.0)
+              Expanded:
+                child: Column:
+                  crossAxisAlignment: CrossAxisAlignment.start
+                  children:
+                    Text(m.displayName(isArabic: widget.isArabic), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.0, fontWeight: FontWeight.w800))
+                    SizedBox(height: 3.0)
+                    Text(m.displayDescription(isArabic: widget.isArabic), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.0))
+          SizedBox(height: 12.0)
+          Wrap:
+            spacing: 6.0
+            runSpacing: 6.0
+            children:
+              _chip(rec.sizeLabel(), Color(0xFF38BDF8))
+              _chip("v{m.version}", Color(0xFF94A3B8))
+              _chip(if compatOk: t("مشغّل >= {m.compatibility.minRuntime}", "Runtime >= {m.compatibility.minRuntime}") else: t("يحتاج تحديث", "Update Required"), if compatOk: Color(0xFF34D399) else: Color(0xFFFB7185))
+              if rec.info.isSigned and rec.info.signatureVerified:
+                _chip("Ed25519", Color(0xFFFBBF24))
+          SizedBox(height: 12.0)
+          Row:
+            children:
+              Expanded:
+                child: FilledButton.icon:
+                  key: Key("qapp_launch_{m.id}")
+                  onPressed: () -> _launchQapp(rec)
+                  style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Color(0xFF061018), padding: EdgeInsets.symmetric(vertical: 10.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11.0)))
+                  icon: Icon(Icons.play_arrow_rounded, size: 18.0)
+                  label: Text(t("تشغيل", "Run"), style: TextStyle(fontWeight: FontWeight.w800))
+              SizedBox(width: 8.0)
+              IconButton:
+                key: Key("qapp_pin_{m.id}")
+                tooltip: t("تثبيت الأيقونة على الشاشة/النظام", "Pin OS App Icon")
+                onPressed: () -> _pinShortcut(rec)
+                style: IconButton.styleFrom(backgroundColor: Color(0xFF172233), foregroundColor: Color(0xFFFBBF24))
+                icon: Icon(Icons.add_to_home_screen_rounded, size: 19.0)
+              SizedBox(width: 6.0)
+              IconButton:
+                key: Key("qapp_inspect_{m.id}")
+                tooltip: t("فحص الحزمة والتوافق", "Inspect Package")
+                onPressed: () -> _inspectApp(rec)
+                style: IconButton.styleFrom(backgroundColor: Color(0xFF172233), foregroundColor: Color(0xFF94A3B8))
+                icon: Icon(Icons.verified_user_outlined, size: 19.0)
+              SizedBox(width: 6.0)
+              IconButton:
+                tooltip: t("حذف", "Remove")
+                onPressed: () -> _deleteApp(rec)
+                style: IconButton.styleFrom(backgroundColor: Color(0xFF1F1218), foregroundColor: Color(0xFFFB7185))
+                icon: Icon(Icons.delete_outline_rounded, size: 18.0)
+
+  _chip(text: String, color: Color) -> Widget:
+    return Container:
+      padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0)
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(8.0), border: Border.all(color: color.withValues(alpha: 0.35)))
+      child: Text(text, style: TextStyle(color: color, fontSize: 11.0, fontWeight: FontWeight.w700))
+
+  _filterBtn(id: String, text: String) -> Widget:
+    active = filterCategory == id
+    onSelect = () -> :
+      upd = () -> :
+        filterCategory = id
+      setState(upd)
+    return InkWell:
+      onTap: onSelect
+      borderRadius: BorderRadius.circular(10.0)
+      child: Container:
+        padding: EdgeInsets.symmetric(horizontal: 13.0, vertical: 7.0)
+        decoration: BoxDecoration(color: if active: Color(0xFF2DD4BF) else: Color(0xFF111926), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: if active: Color(0xFF2DD4BF) else: Color(0xFF1E293B)))
+        child: Text(text, style: TextStyle(color: if active: Color(0xFF061018) else: Color(0xFFCBD5E1), fontSize: 12.5, fontWeight: FontWeight.w700))
+
+  build(context: BuildContext) -> Widget:
+    rt = QudsRuntimeInfo.currentPlayer
+    shown = _filteredApps()
+    return Scaffold:
+      backgroundColor: Color(0xFF080D14)
+      body: SafeArea:
+        child: Column:
+          children:
+            Padding:
+              padding: EdgeInsets.fromLTRB(16.0, 14.0, 16.0, 10.0)
+              child: Row:
+                children:
+                  ClipRRect:
+                    borderRadius: BorderRadius.circular(12.0)
+                    child: Image.asset("assets/icons/app_icon.png", width: 42.0, height: 42.0, fit: BoxFit.cover)
+                  SizedBox(width: 12.0)
+                  Expanded:
+                    child: Column:
+                      crossAxisAlignment: CrossAxisAlignment.start
+                      children:
+                        Text(t("مشغّل قدس", "Quds Player"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 18.0, fontWeight: FontWeight.w800))
+                        Text(t("بيئة تشغيل .qapp v{rt.runtimeVersion} · ABI v{rt.bytecodeAbi} · {rt.capabilities.length} قدرات مدمجة", "Runtime v{rt.runtimeVersion} · ABI v{rt.bytecodeAbi} · {rt.capabilities.length} Capabilities"), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5))
+                  FilledButton.icon:
+                    key: Key("player_import_btn")
+                    onPressed: _openImportDialog
+                    style: FilledButton.styleFrom(backgroundColor: Color(0xFF2DD4BF), foregroundColor: Color(0xFF061018), padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 9.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)))
+                    icon: Icon(Icons.add_box_outlined, size: 17.0)
+                    label: Text(t("تثبيت .qapp", "Install .qapp"), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.0))
+                  SizedBox(width: 8.0)
+                  IconButton:
+                    key: Key("player_lang_toggle")
+                    onPressed: widget.onToggleLanguage
+                    style: IconButton.styleFrom(backgroundColor: Color(0xFF111926), foregroundColor: Color(0xFFCBD5E1))
+                    icon: Icon(Icons.translate_rounded, size: 19.0)
+            Padding:
+              padding: EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0)
+              child: Row:
+                children:
+                  _filterBtn("all", t("الكل ({apps.length})", "All ({apps.length})"))
+                  SizedBox(width: 8.0)
+                  _filterBtn("app", t("تطبيقات", "Apps"))
+                  SizedBox(width: 8.0)
+                  _filterBtn("game", t("ألعاب", "Games"))
+            SizedBox(height: 8.0)
+            Expanded:
+              child: if loading: Center(child: CircularProgressIndicator(color: Color(0xFF2DD4BF))) else: ListView.separated(padding: EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 24.0), itemCount: shown.length, separatorBuilder: (_: BuildContext, __: int) -> SizedBox(height: 12.0), itemBuilder: (_: BuildContext, i: int) -> _buildAppCard(shown[i]))

@@ -148,3 +148,60 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+  flutter-quds-player-runtime:
+    name: Runtime · Quds Player (100% Pure Quds)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: runtime/quds_player
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Activate local Quds CLI
+        working-directory: .
+        run: |
+          dart pub global activate --source path .
+          echo "$HOME/.pub-cache/bin" >> $GITHUB_PATH
+      - run: flutter pub get
+      - run: quds build
+      - run: flutter analyze
+      - run: quds test
+  flutter-quds-ide-tool:
+    name: Developer Tools · Quds IDE (100% Pure Quds)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/quds_ide
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Activate local Quds CLI
+        working-directory: .
+        run: |
+          dart pub global activate --source path .
+          echo "$HOME/.pub-cache/bin" >> $GITHUB_PATH
+      - run: flutter pub get
+      - run: quds build
+      - run: flutter analyze
+      - run: quds test
+  flutter-quds-studio-tool:
+    name: Developer Tools · Quds Studio
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/quds_studio
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test
+

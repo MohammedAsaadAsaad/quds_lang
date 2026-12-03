@@ -631,6 +631,8 @@ DartConversionResult convertDartToQuds(
   bool verifySemantics = false,
   bool isFlutter = false,
   String? packageConfigFrom,
+  bool autoRenameKeywords = false,
+  bool validateParse = true,
 }) {
   final parsed = dart.parseString(
     content: dartSource,
@@ -651,13 +653,16 @@ DartConversionResult convertDartToQuds(
     packageName: packageName,
     migratedLibraryPaths: migratedLibraryPaths,
     currentRelativePath: currentRelativePath,
+    autoRenameKeywords: autoRenameKeywords,
   );
 
   try {
     final quds = emitter.emitUnit(parsed.unit);
     final fileLabel = currentRelativePath ?? '<migrated>';
-    // Validate that the emitted Quds source parses cleanly with Quds's parser.
-    Parser(Lexer().tokenize(quds, file: fileLabel)).parse();
+    if (validateParse) {
+      // Validate that the emitted Quds source parses cleanly with Quds's parser.
+      Parser(Lexer().tokenize(quds, file: fileLabel)).parse();
+    }
     if (verifySemantics) {
       compiler.compile(
         quds,
@@ -694,12 +699,14 @@ class _DartToQudsEmitter {
     this.packageName,
     this.migratedLibraryPaths = const {},
     this.currentRelativePath,
+    this.autoRenameKeywords = false,
   });
 
   final dynamic lineInfo;
   final String? packageName;
   final Set<String> migratedLibraryPaths;
   final String? currentRelativePath;
+  final bool autoRenameKeywords;
   final List<String> notes = [];
 
   /// Lexical variable scopes to emit Quds `shadow` whenever Dart shadows an
@@ -803,6 +810,7 @@ class _DartToQudsEmitter {
     'label',
     'match',
     'type',
+    'result',
   };
 
   int _lineOf(d.AstNode node) =>
@@ -811,13 +819,31 @@ class _DartToQudsEmitter {
   Never _fail(d.AstNode node, String reason) =>
       throw _UnsupportedDart(_lineOf(node), reason);
 
+  String _safeIdent(String name) {
+    if (autoRenameKeywords && _qudsReservedIdentifiers.contains(name)) {
+      return '${name}_';
+    }
+    return name;
+  }
+
   void _checkIdentifierName(d.AstNode node, String name) {
-    if (_qudsReservedIdentifiers.contains(name)) {
+    if (!autoRenameKeywords && _qudsReservedIdentifiers.contains(name)) {
       _fail(
         node,
         'identifier "$name" is a reserved keyword in Quds; rename it before migrating',
       );
     }
+  }
+
+  String _typeParameterList(d.TypeParameterList? list) {
+    if (list == null || list.typeParameters.isEmpty) return '';
+    final parts = [
+      for (final tp in list.typeParameters)
+        tp.bound == null
+            ? tp.name.lexeme
+            : '${tp.name.lexeme}: ${_typeAnnotation(tp.bound!)}',
+    ];
+    return '<${parts.join(', ')}>';
   }
 
   T _withScope<T>(T Function() body, {Iterable<String> initial = const []}) {
@@ -989,7 +1015,7 @@ class _DartToQudsEmitter {
   }
 
   String _typeAlias(d.GenericTypeAlias node) {
-    final tp = node.typeParameters?.toSource() ?? '';
+    final tp = _typeParameterList(node.typeParameters);
     return 'type ${node.name.lexeme}$tp = ${_typeAnnotation(node.type)}';
   }
 
@@ -998,7 +1024,7 @@ class _DartToQudsEmitter {
     final header = StringBuffer('enum ${node.namePart.typeName.lexeme}');
     final typeParams = node.namePart.typeParameters;
     if (typeParams != null) {
-      header.write(typeParams.toSource());
+      header.write(_typeParameterList(typeParams));
     }
     if (node.withClause != null) {
       header.write(
@@ -1010,8 +1036,8 @@ class _DartToQudsEmitter {
     }
     final buf = StringBuffer('$header:\n');
     for (final c in body.constants) {
-      final name = c.name.lexeme;
-      _checkIdentifierName(c, name);
+      final name = _safeIdent(c.name.lexeme);
+      _checkIdentifierName(c, c.name.lexeme);
       final args = c.arguments;
       if (args == null) {
         buf.writeln('  $name');
@@ -1060,7 +1086,7 @@ class _DartToQudsEmitter {
   }
 
   String _mixinDeclaration(d.MixinDeclaration node) {
-    final tp = node.typeParameters?.toSource() ?? '';
+    final tp = _typeParameterList(node.typeParameters);
     final buf = StringBuffer('mixin ${node.name.lexeme}$tp');
     if (node.onClause != null) {
       final supers =
@@ -1090,7 +1116,7 @@ class _DartToQudsEmitter {
     if (node.finalKeyword != null) modifiers.add('final');
     if (node.mixinKeyword != null) modifiers.add('mixin');
     final prefix = modifiers.isEmpty ? '' : '${modifiers.join(' ')} ';
-    final tp = node.namePart.typeParameters?.toSource() ?? '';
+    final tp = _typeParameterList(node.namePart.typeParameters);
     final buf =
         StringBuffer('${prefix}class ${node.namePart.typeName.lexeme}$tp');
     if (node.extendsClause != null) {
@@ -1263,19 +1289,28 @@ class _DartToQudsEmitter {
     final typeText = vars.type == null ? null : _typeAnnotation(vars.type!);
     final lines = <String>[];
     for (final v in vars.variables) {
-      final name = v.name.lexeme;
-      _checkIdentifierName(v, name);
-      final meta = absorbed[name];
+      final rawName = v.name.lexeme;
+      _checkIdentifierName(v, rawName);
+      final name = _safeIdent(rawName);
+      final meta = absorbed[rawName];
       final prefix = StringBuffer();
       if (isStatic) prefix.write('static ');
-      if (isLate) prefix.write('late ');
       if (isConst) {
         prefix.write('const ');
-      } else if (!isFinal) {
+      } else if (isLate && v.initializer != null && !isStatic) {
+        prefix.write('lazy ');
+      } else if (!isFinal || isLate) {
         prefix.write('var ');
       }
       final typeSuffix = typeText == null ? '' : ': $typeText';
-      if (v.initializer != null) {
+      final iifeBody = _extractIifeBlockBody(v.initializer);
+      if (isLate && isFinal && !isStatic && iifeBody != null) {
+        final stmts = _statements(iifeBody.block.statements, depth + 1);
+        final bodyText =
+            stmts.isEmpty ? '${'  ' * (depth + 1)}return' : stmts;
+        final lazyType = typeText ?? 'dynamic';
+        lines.add('$pad$name: $lazyType by lazy:\n$bodyText');
+      } else if (v.initializer != null) {
         lines.add(
             '$pad$prefix$name$typeSuffix = ${_expression(v.initializer!, depth)}');
       } else if (meta != null && meta.defaultValue != null) {
@@ -1283,7 +1318,9 @@ class _DartToQudsEmitter {
             '$pad$prefix$name$typeSuffix = ${_expression(meta.defaultValue!, depth)}');
       } else if (meta != null && meta.required) {
         lines.add('$pad$prefix$name$typeSuffix required');
-      } else if (hasExplicitConstructor || isLate) {
+      } else if (isLate) {
+        lines.add('$pad$prefix$name$typeSuffix = null');
+      } else if (hasExplicitConstructor) {
         lines.add('$pad$prefix$name$typeSuffix');
       } else if (typeText != null && typeText.endsWith('?')) {
         lines.add('$pad$prefix$name$typeSuffix = null');
@@ -1372,47 +1409,89 @@ class _DartToQudsEmitter {
   ) {
     final pad = '  ' * depth;
     final isStatic = (getter?.isStatic ?? setter?.isStatic) == true;
-    if (isStatic) {
-      _fail(getter ?? setter!, 'static getter/setter requires manual review');
-    }
+    final staticPrefix = isStatic ? 'static ' : '';
     _checkIdentifierName(getter ?? setter!, name);
+    final safeName = _safeIdent(name);
     final typeNode = getter?.returnType ??
         (setter?.parameters?.parameters.isNotEmpty == true
             ? _paramType(setter!.parameters!.parameters.first)
             : null);
     final typeName = typeNode == null ? 'dynamic' : _typeAnnotation(typeNode);
 
-    final buf = StringBuffer('${pad}property $name: $typeName:\n');
-    if (getter != null) {
+    if (getter != null &&
+        getter.body is d.EmptyFunctionBody &&
+        setter == null) {
+      return '$pad${staticPrefix}property $safeName: $typeName';
+    }
+
+    final buf = StringBuffer('$pad${staticPrefix}property $safeName: $typeName:\n');
+    if (getter != null && getter.body is! d.EmptyFunctionBody) {
       final body = getter.body;
       _withScope(() {
         if (body is d.ExpressionFunctionBody) {
-          buf.writeln(
-              '${'  ' * (depth + 1)}get = ${_expression(body.expression, depth + 1)}');
+          final frame = (depth: depth + 2, lines: <String>[]);
+          _hoistFrames.add(frame);
+          late final String exprText;
+          try {
+            exprText = _expression(body.expression, depth + 2);
+          } finally {
+            _hoistFrames.removeLast();
+          }
+          if (frame.lines.isNotEmpty) {
+            buf.writeln('${'  ' * (depth + 1)}get:');
+            buf.writeln(frame.lines.join('\n'));
+            buf.writeln('${'  ' * (depth + 2)}return $exprText');
+          } else {
+            buf.writeln('${'  ' * (depth + 1)}get = $exprText');
+          }
         } else {
           buf.writeln('${'  ' * (depth + 1)}get:');
           buf.writeln(_bodyStatements(body, depth + 2));
         }
       });
     }
-    if (setter != null) {
-      final paramName = setter.parameters?.parameters.isNotEmpty == true
+    if (setter != null && setter.body is! d.EmptyFunctionBody) {
+      final rawParam = setter.parameters?.parameters.isNotEmpty == true
           ? (setter.parameters!.parameters.first.name?.lexeme ?? 'value')
           : 'value';
-      _checkIdentifierName(setter, paramName);
+      _checkIdentifierName(setter, rawParam);
+      final paramName = _safeIdent(rawParam);
       _withScope(() {
         buf.writeln('${'  ' * (depth + 1)}set($paramName):');
-        buf.writeln(_bodyStatements(setter.body, depth + 2));
+        buf.writeln(_bodyStatements(setter.body, depth + 2, isVoid: true));
       }, initial: [paramName]);
     }
     return buf.toString().trimRight();
   }
 
+  d.BlockFunctionBody? _extractIifeBlockBody(d.Expression? init) {
+    if (init == null) return null;
+    d.Expression? fnExpr;
+    if (init is d.FunctionExpressionInvocation) {
+      fnExpr = init.function;
+    } else if (init is d.MethodInvocation &&
+        init.methodName.name == 'call' &&
+        init.argumentList.arguments.isEmpty) {
+      fnExpr = init.target;
+    }
+    while (fnExpr is d.ParenthesizedExpression) {
+      fnExpr = fnExpr.expression;
+    }
+    if (fnExpr is d.FunctionExpression &&
+        (fnExpr.parameters?.parameters.isEmpty ?? true) &&
+        fnExpr.body is d.BlockFunctionBody) {
+      return fnExpr.body as d.BlockFunctionBody;
+    }
+    return null;
+  }
+
   String _operatorDeclaration(d.MethodDeclaration node, int depth) {
     final pad = '  ' * depth;
     final op = node.name.lexeme;
-    final params =
-        node.parameters == null ? '' : _parameterList(node.parameters!);
+    final mutated = _collectMutatedNames(node.body);
+    final params = node.parameters == null
+        ? ''
+        : _parameterList(node.parameters!, mutatedParams: mutated);
     final ret = node.returnType == null
         ? ''
         : ' -> ${_typeAnnotation(node.returnType!)}';
@@ -1425,13 +1504,15 @@ class _DartToQudsEmitter {
   String _methodDeclaration(d.MethodDeclaration node, int depth) {
     final pad = '  ' * depth;
     final staticPrefix = node.isStatic ? 'static ' : '';
-    final tp = node.typeParameters?.toSource() ?? '';
-    final params =
-        node.parameters == null ? '' : _parameterList(node.parameters!);
+    final tp = _typeParameterList(node.typeParameters);
+    final mutated = _collectMutatedNames(node.body);
+    final params = node.parameters == null
+        ? ''
+        : _parameterList(node.parameters!, mutatedParams: mutated);
     final asyncMod = _asyncModifier(node.body);
     final ret = _returnTypeClause(node.returnType, node.body);
-    final header =
-        '$pad$staticPrefix${node.name.lexeme}$tp($params)$asyncMod$ret';
+    final mName = _safeIdent(node.name.lexeme);
+    final header = '$pad$staticPrefix$mName$tp($params)$asyncMod$ret';
     return _withScope(
       () => _emitCallable(header, node.body, depth),
       initial: _parameterNames(node.parameters),
@@ -1444,11 +1525,15 @@ class _DartToQudsEmitter {
     if (node.isGetter || node.isSetter) {
       _fail(node, 'top-level getter/setter requires manual migration review');
     }
-    final tp = fn.typeParameters?.toSource() ?? '';
-    final params = fn.parameters == null ? '' : _parameterList(fn.parameters!);
+    final tp = _typeParameterList(fn.typeParameters);
+    final mutated = _collectMutatedNames(fn.body);
+    final params = fn.parameters == null
+        ? ''
+        : _parameterList(fn.parameters!, mutatedParams: mutated);
     final asyncMod = _asyncModifier(fn.body);
     final ret = _returnTypeClause(node.returnType, fn.body);
-    final header = '$pad${node.name.lexeme}$tp($params)$asyncMod$ret';
+    final fName = _safeIdent(node.name.lexeme);
+    final header = '$pad$fName$tp($params)$asyncMod$ret';
     return _withScope(
       () => _emitCallable(header, fn.body, depth),
       initial: _parameterNames(fn.parameters),
@@ -1489,7 +1574,7 @@ class _DartToQudsEmitter {
 
   String _emitCallable(String header, d.FunctionBody body, int depth) {
     if (body is d.EmptyFunctionBody) {
-      return header;
+      return '$header:\n${'  ' * (depth + 1)}throw UnimplementedError()';
     }
     if (body is d.ExpressionFunctionBody) {
       final expr = body.expression;
@@ -1524,13 +1609,17 @@ class _DartToQudsEmitter {
     _fail(body, 'unsupported function body: ${body.runtimeType}');
   }
 
-  String _bodyStatements(d.FunctionBody body, int depth) {
+  String _bodyStatements(d.FunctionBody body, int depth,
+      {bool isVoid = false}) {
     final pad = '  ' * depth;
     if (body is d.ExpressionFunctionBody) {
       return _withHoistFrame(
         depth,
-        () =>
-            '${pad}return ${_expression(body.expression, depth, allowBlock: true)}',
+        () {
+          final rendered =
+              _expression(body.expression, depth, allowBlock: true);
+          return isVoid ? '$pad$rendered' : '${pad}return $rendered';
+        },
       );
     }
     if (body is d.BlockFunctionBody) {
@@ -1540,11 +1629,26 @@ class _DartToQudsEmitter {
     _fail(body, 'unsupported accessor body');
   }
 
-  String _parameterList(d.FormalParameterList list, {bool isLambda = false}) {
+  Set<String> _collectMutatedNames(d.AstNode? node) {
+    if (node == null) return const {};
+    final finder = _MutatedIdentFinder();
+    node.accept(finder);
+    return finder.names;
+  }
+
+  String _parameterList(
+    d.FormalParameterList list, {
+    bool isLambda = false,
+    Set<String> mutatedParams = const {},
+  }) {
     final parts = <String>[];
     final optPositional = <String>[];
     for (final p in list.parameters) {
-      final rendered = _singleParameter(p, isLambda: isLambda);
+      final rendered = _singleParameter(
+        p,
+        isLambda: isLambda,
+        mutatedParams: mutatedParams,
+      );
       if (p.isOptionalPositional) {
         optPositional.add(rendered);
       } else {
@@ -1559,12 +1663,19 @@ class _DartToQudsEmitter {
 
   d.TypeAnnotation? _paramType(d.FormalParameter p) => p.type;
 
-  String _singleParameter(d.FormalParameter param, {bool isLambda = false}) {
+  String _singleParameter(
+    d.FormalParameter param, {
+    bool isLambda = false,
+    Set<String> mutatedParams = const {},
+  }) {
     final isRequiredNamed = param.isRequiredNamed;
     final defaultValue = param.defaultClause?.value;
 
-    final name = param.name?.lexeme ?? '_';
-    if (name != '_') _checkIdentifierName(param, name);
+    final rawName = param.name?.lexeme ?? '_';
+    if (rawName != '_') _checkIdentifierName(param, rawName);
+    final name = rawName == '_' ? '_' : _safeIdent(rawName);
+    final varPrefix =
+        (!isLambda && mutatedParams.contains(rawName)) ? 'var ' : '';
     final buf = StringBuffer();
     final fnSuffix = param.functionTypedSuffix;
     String? type;
@@ -1573,7 +1684,7 @@ class _DartToQudsEmitter {
       final ps = _parameterList(fnSuffix.formalParameters);
       final fnType = '($ps) -> $ret';
       type = fnSuffix.question != null ? '($fnType)?' : fnType;
-      buf.write('$name: $type');
+      buf.write('$varPrefix$name: $type');
     } else if (param is d.FieldFormalParameter) {
       buf.write('this.$name');
       if (param.type != null) {
@@ -1593,7 +1704,7 @@ class _DartToQudsEmitter {
         buf.write(name);
       } else {
         type = param.type == null ? 'dynamic' : _typeAnnotation(param.type!);
-        buf.write('$name: $type');
+        buf.write('$varPrefix$name: $type');
       }
     } else {
       _fail(param, 'unsupported parameter form: ${param.runtimeType}');
@@ -1603,7 +1714,7 @@ class _DartToQudsEmitter {
       buf.write(' required');
     } else if (defaultValue != null) {
       buf.write(' = ${_expression(defaultValue, 0)}');
-    } else if (param.isOptionalNamed && type != null && type.endsWith('?')) {
+    } else if (param.isOptionalNamed || param.isOptionalPositional) {
       buf.write(' = null');
     }
     return buf.toString();
@@ -1778,6 +1889,25 @@ class _DartToQudsEmitter {
     _fail(node, 'unsupported statement: ${node.runtimeType}');
   }
 
+  String _cascadeReceiver(String root, d.Expression? target, int depth) {
+    if (target == null) return root;
+    if (target is d.PropertyAccess && target.isCascaded) {
+      final base = _cascadeReceiver(root, target.target, depth);
+      final op = target.operator.lexeme == '?..' ? '?.' : '.';
+      return '$base$op${_safeIdent(target.propertyName.name)}';
+    }
+    if (target is d.PropertyAccess) {
+      final base = _cascadeReceiver(root, target.target, depth);
+      return '$base${target.operator.lexeme}${_safeIdent(target.propertyName.name)}';
+    }
+    if (target is d.IndexExpression) {
+      final base = _cascadeReceiver(root, target.target, depth);
+      final q = target.question != null ? '?' : '';
+      return '$base$q[${_expression(target.index, depth)}]';
+    }
+    return root;
+  }
+
   String _emitCascadeSections(
     String target,
     List<d.Expression> sections,
@@ -1790,18 +1920,21 @@ class _DartToQudsEmitter {
         final ta = section.typeArguments == null
             ? ''
             : '<${section.typeArguments!.arguments.map(_typeAnnotation).join(', ')}>';
+        final recv = _cascadeReceiver(target, section.target, depth);
         final op = section.operator?.lexeme == '?..' ? '?.' : '.';
         lines.add(
-            '$pad$target$op${section.methodName.name}$ta(${_inlineArgs(section.argumentList, depth)})');
+            '$pad$recv$op${_safeIdent(section.methodName.name)}$ta(${_inlineArgs(section.argumentList, depth)})');
       } else if (section is d.AssignmentExpression) {
         final lhs = section.leftHandSide;
         String targetLhs;
         if (lhs is d.PropertyAccess) {
+          final recv = _cascadeReceiver(target, lhs.target, depth);
           final op = lhs.operator.lexeme == '?..' ? '?.' : '.';
-          targetLhs = '$target$op${lhs.propertyName.name}';
+          targetLhs = '$recv$op${_safeIdent(lhs.propertyName.name)}';
         } else if (lhs is d.IndexExpression) {
+          final recv = _cascadeReceiver(target, lhs.target, depth);
           final q = lhs.question != null ? '?' : '';
-          targetLhs = '$target$q[${_expression(lhs.index, depth)}]';
+          targetLhs = '$recv$q[${_expression(lhs.index, depth)}]';
         } else {
           _fail(section,
               'Dart cascade assignment requires manual migration review');
@@ -2553,8 +2686,9 @@ class _DartToQudsEmitter {
     final typeText = node.type == null ? null : _typeAnnotation(node.type!);
     final lines = <String>[];
     for (final v in node.variables) {
-      final name = v.name.lexeme;
-      _checkIdentifierName(v, name);
+      final rawName = v.name.lexeme;
+      _checkIdentifierName(v, rawName);
+      final name = _safeIdent(rawName);
       final isShadowing = _scopes.length > 1 && _isDeclaredInOuterScope(name);
       final prefix = StringBuffer();
       if (isLate) prefix.write('late ');
@@ -2574,7 +2708,7 @@ class _DartToQudsEmitter {
       } else if (init != null) {
         final rhs = _expression(init, depth, allowBlock: true);
         lines.add('$pad$prefix$name$typeSuffix = $rhs');
-      } else if (typeText != null && typeText.endsWith('?') && !isLate) {
+      } else if (!isLate) {
         lines.add('$pad$prefix$name$typeSuffix = null');
       } else {
         lines.add('$pad$prefix$name$typeSuffix');
@@ -2744,11 +2878,13 @@ class _DartToQudsEmitter {
     if (node is d.AdjacentStrings) {
       return node.strings.map((s) => _expression(s, depth)).join(' + ');
     }
+    if (node is d.SimpleIdentifier) {
+      return _safeIdent(node.name);
+    }
     if (node is d.IntegerLiteral ||
         node is d.DoubleLiteral ||
         node is d.BooleanLiteral ||
         node is d.NullLiteral ||
-        node is d.SimpleIdentifier ||
         node is d.ThisExpression ||
         node is d.SuperExpression) {
       return node.toSource();
@@ -2757,10 +2893,10 @@ class _DartToQudsEmitter {
       return '(${_expression(node.expression, depth)})';
     }
     if (node is d.PrefixedIdentifier) {
-      return '${node.prefix.name}.${node.identifier.name}';
+      return '${_safeIdent(node.prefix.name)}.${_safeIdent(node.identifier.name)}';
     }
     if (node is d.PropertyAccess && !node.isCascaded) {
-      return '${_expression(node.target!, depth)}${node.operator.lexeme}${node.propertyName.name}';
+      return '${_expression(node.target!, depth)}${node.operator.lexeme}${_safeIdent(node.propertyName.name)}';
     }
     if (node is d.IndexExpression && !node.isCascaded) {
       final q = node.question != null ? '?' : '';
@@ -2858,8 +2994,12 @@ class _DartToQudsEmitter {
       _fail(node, 'postfix $op inside expression requires manual migration');
     }
     if (node is d.IsExpression) {
-      final op = node.notOperator != null ? 'is!' : 'is';
-      return '${_expression(node.expression, depth)} $op ${_typeAnnotation(node.type)}';
+      final expr = _expression(node.expression, depth);
+      final ty = _typeAnnotation(node.type);
+      if (node.notOperator != null) {
+        return '(not ($expr is $ty))';
+      }
+      return '($expr is $ty)';
     }
     if (node is d.AsExpression) {
       return '${_expression(node.expression, depth)} as ${_typeAnnotation(node.type)}';
@@ -3004,6 +3144,16 @@ class _DartToQudsEmitter {
       return buf.toString().trimRight();
     }
     if (node is d.CascadeExpression) {
+      final frame = _hoistFrames.isNotEmpty ? _hoistFrames.last : null;
+      if (frame != null) {
+        final tmp = _freshTemp('_qCas');
+        final pad = '  ' * frame.depth;
+        final targetRhs = _expression(node.target, frame.depth);
+        frame.lines.add('$pad$tmp = $targetRhs');
+        frame.lines.add(
+            _emitCascadeSections(tmp, node.cascadeSections, frame.depth));
+        return tmp;
+      }
       _fail(node, 'Dart cascade (..) requires manual migration to Quds with');
     }
     _fail(node, 'unsupported expression: ${node.runtimeType}');
@@ -3317,5 +3467,36 @@ class _BlockConstructFinder extends dv.RecursiveAstVisitor<void> {
   @override
   void visitSwitchExpression(d.SwitchExpression node) {
     found = true;
+  }
+}
+
+class _MutatedIdentFinder extends dv.RecursiveAstVisitor<void> {
+  final Set<String> names = {};
+
+  @override
+  void visitAssignmentExpression(d.AssignmentExpression node) {
+    final lhs = node.leftHandSide;
+    if (lhs is d.SimpleIdentifier) {
+      names.add(lhs.name);
+    }
+    super.visitAssignmentExpression(node);
+  }
+
+  @override
+  void visitPrefixExpression(d.PrefixExpression node) {
+    final op = node.operator.lexeme;
+    if ((op == '++' || op == '--') && node.operand is d.SimpleIdentifier) {
+      names.add((node.operand as d.SimpleIdentifier).name);
+    }
+    super.visitPrefixExpression(node);
+  }
+
+  @override
+  void visitPostfixExpression(d.PostfixExpression node) {
+    final op = node.operator.lexeme;
+    if ((op == '++' || op == '--') && node.operand is d.SimpleIdentifier) {
+      names.add((node.operand as d.SimpleIdentifier).name);
+    }
+    super.visitPostfixExpression(node);
   }
 }

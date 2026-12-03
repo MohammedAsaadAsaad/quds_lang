@@ -330,12 +330,35 @@ class Parser {
   int _skipAngles(int start) {
     var depth = 0;
     for (var i = start; i < tokens.length; i++) {
-      if (tokens[i].kind == TokenKind.less) depth++;
-      final close = _angleCloseWidth(tokens[i].kind);
+      final kind = tokens[i].kind;
+      if (kind == TokenKind.less) {
+        depth++;
+        continue;
+      }
+      final close = _angleCloseWidth(kind);
       if (close > 0) {
         depth -= close;
         if (depth == 0) return i + 1;
         if (depth < 0) return -1;
+        continue;
+      }
+      if (kind == TokenKind.newline ||
+          kind == TokenKind.indent ||
+          kind == TokenKind.dedent ||
+          kind == TokenKind.eof ||
+          kind == TokenKind.number ||
+          kind == TokenKind.string ||
+          kind == TokenKind.plus ||
+          kind == TokenKind.minus ||
+          kind == TokenKind.star ||
+          kind == TokenKind.slash ||
+          kind == TokenKind.percent ||
+          kind == TokenKind.equals ||
+          kind == TokenKind.equalEqual ||
+          kind == TokenKind.bangEqual ||
+          kind == TokenKind.lessEqual ||
+          kind == TokenKind.greaterEqual) {
+        return -1;
       }
     }
     return -1;
@@ -1646,6 +1669,11 @@ class Parser {
       if (word('static')) {
         take();
         isStatic = true;
+        if (word('property')) {
+          properties.add(propertyDeclaration(memberVisibility,
+              annotations: memberNotes, isStatic: true));
+          continue;
+        }
         if (word('const') && peek().lexeme != 'init') {
           fields.add(staticConstant(visibility: memberVisibility));
           continue;
@@ -1740,7 +1768,8 @@ class Parser {
   }
 
   PropertyDeclaration propertyDeclaration(String visibility,
-      {List<Metadata> annotations = const <Metadata>[]}) {
+      {List<Metadata> annotations = const <Metadata>[],
+      bool isStatic = false}) {
     final token = take();
     final propertyName = name();
     expect(TokenKind.colon, ':');
@@ -1777,7 +1806,7 @@ class Parser {
     }
     return PropertyDeclaration(propertyName.lexeme, type, getter, getterBody,
         setter, setterBody, extent(token.span),
-        visibility: visibility, annotations: annotations);
+        visibility: visibility, annotations: annotations, isStatic: isStatic);
   }
 
   FunctionDeclaration operatorDeclaration() {
@@ -3824,8 +3853,7 @@ class Parser {
       }
       return AwaitExpression(expression(minimum: 12), extent(token.span));
     }
-    if (token.lexeme == 'symbol') {
-      if (!at(TokenKind.string)) fail('symbol expects a string', token.span);
+    if (token.lexeme == 'symbol' && at(TokenKind.string)) {
       final parsed = string(take());
       if (parsed is! Literal || parsed.value is! String) {
         fail('symbol expects a string', token.span);

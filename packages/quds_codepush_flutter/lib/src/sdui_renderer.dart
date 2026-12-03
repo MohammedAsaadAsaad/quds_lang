@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'canvas_viewport_widgets.dart';
+
 /// Dispatch callback passed into custom widgets and SDUI event handlers.
 typedef QudsSduiActionDispatcher = Future<void> Function(
   String action, [
@@ -160,6 +162,18 @@ class QudsSduiRenderer {
         return _buildDialog(context, node);
       case 'transition':
         return _buildTransition(context, node);
+      case 'canvas':
+        return QudsInteractiveCanvasWidget(
+          key: node['key'] != null ? ValueKey(node['key']) : null,
+          node: node,
+          onAction: onAction,
+        );
+      case 'viewport3d':
+        return QudsInteractiveViewport3DWidget(
+          key: node['key'] != null ? ValueKey(node['key']) : null,
+          node: node,
+          onAction: onAction,
+        );
       case 'custom':
         return _buildCustom(context, node);
       default:
@@ -1586,6 +1600,11 @@ class QudsSduiRenderer {
         'memory' => Icons.memory_rounded,
         'copy' => Icons.content_copy_rounded,
         'animation' || 'transition' => Icons.animation_rounded,
+        'eye' || 'visible' => Icons.visibility_rounded,
+        'eye_off' || 'hidden' => Icons.visibility_off_rounded,
+        'chart' || 'graph' || 'timeline' => Icons.show_chart_rounded,
+        'cube' || 'view_in_ar' || '3d' => Icons.view_in_ar_rounded,
+        'grid' => Icons.grid_4x4_rounded,
         _ => Icons.circle_outlined,
       };
 }

@@ -1111,22 +1111,43 @@ class QudsWorkspace {
       } else {
         pkg = rest;
       }
+      final subNoExt = subPath.endsWith('.quds')
+          ? subPath.substring(0, subPath.length - 5)
+          : subPath.endsWith('.dart')
+              ? subPath.substring(0, subPath.length - 5)
+              : subPath;
+
+      // 1a. Check bundled third-party packages under `packages/<pkg>/...`
+      final bundledCandidates = <String>[
+        if (subNoExt.isEmpty) ...[
+          'packages/$pkg/lib/$pkg.quds',
+          'packages/$pkg/$pkg.quds',
+          'packages/$pkg/lib/index.quds',
+        ] else ...[
+          'packages/$pkg/lib/$subNoExt.quds',
+          'packages/$pkg/$subNoExt.quds',
+          'packages/$pkg/lib/$subNoExt/index.quds',
+          'packages/$pkg/$subNoExt/index.quds',
+        ],
+      ];
+      for (final c in bundledCandidates) {
+        final norm = normalizePath(c);
+        if (_files.containsKey(norm)) return norm;
+      }
+
       if (packageName != null && pkg != packageName) {
         return null;
       }
       final candidates = <String>[
-        if (subPath.isEmpty) ...[
+        if (subNoExt.isEmpty) ...[
           'lib/$pkg.quds',
           '$pkg.quds',
           'lib/index.quds',
         ] else ...[
-          if (subPath.endsWith('.quds'))
-            'lib/$subPath'
-          else
-            'lib/$subPath.quds',
-          if (subPath.endsWith('.quds')) subPath else '$subPath.quds',
-          'lib/$subPath/index.quds',
-          '$subPath/index.quds',
+          'lib/$subNoExt.quds',
+          '$subNoExt.quds',
+          'lib/$subNoExt/index.quds',
+          '$subNoExt/index.quds',
         ],
       ];
       for (final c in candidates) {
@@ -1136,7 +1157,7 @@ class QudsWorkspace {
       return null;
     }
 
-    // 2. Relative Quds import (`util`, `src.sum`, `^.common`, `^^^.root_util`)
+    // 2. Relative Quds/Dart import (`util`, `src.sum`, `^.common`, `../../foo.dart`)
     final baseDir =
         (fromFile == null || fromFile.isEmpty || fromFile.startsWith('<'))
             ? ''
@@ -1155,6 +1176,16 @@ class QudsWorkspace {
       } else if (remainder.startsWith('/')) {
         remainder = remainder.substring(1);
       }
+    } else {
+      while (remainder.startsWith('../')) {
+        upCount++;
+        remainder = remainder.substring(3);
+      }
+      if (remainder.startsWith('./')) {
+        remainder = remainder.substring(2);
+      }
+    }
+    if (upCount > 0) {
       if (upCount > baseSegments.length) {
         return null; // Cannot climb above workspace root
       }
@@ -1162,12 +1193,17 @@ class QudsWorkspace {
           baseSegments.length - upCount, baseSegments.length);
     }
 
-    // Support both dot-separated (`a.b.c`) and slash-separated (`a/b/c.quds`)
-    final relSegments = remainder.endsWith('.quds')
-        ? remainder.substring(0, remainder.length - 5).split('/')
-        : remainder.contains('/')
-            ? remainder.split('/')
-            : remainder.split('.');
+    // Support both dot-separated (`a.b.c`) and slash-separated (`a/b/c.quds` / `a/b/c.dart`)
+    final strippedRem = remainder.endsWith('.quds')
+        ? remainder.substring(0, remainder.length - 5)
+        : remainder.endsWith('.dart')
+            ? remainder.substring(0, remainder.length - 5)
+            : remainder;
+    final relSegments = (remainder.endsWith('.quds') ||
+            remainder.endsWith('.dart') ||
+            strippedRem.contains('/'))
+        ? strippedRem.split('/')
+        : strippedRem.split('.');
     final combined = <String>[
       ...baseSegments,
       for (final s in relSegments)

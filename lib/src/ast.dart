@@ -610,7 +610,9 @@ class PropertyDeclaration extends Node {
   /// Creates a [PropertyDeclaration] AST node.
   const PropertyDeclaration(this.name, this.type, this.getter, this.getterBody,
       this.setter, this.setterBody, super.span,
-      {this.visibility = '', this.annotations = const <Metadata>[]});
+      {this.visibility = '',
+      this.annotations = const <Metadata>[],
+      this.isStatic = false});
 
   /// The name of this node.
   final String name;
@@ -632,6 +634,9 @@ class PropertyDeclaration extends Node {
 
   /// The visibility of this node.
   final String visibility;
+
+  /// Whether this property is declared `static`.
+  final bool isStatic;
 
   /// Metadata / runtime decorators attached to this property.
   final List<Metadata> annotations;

@@ -444,8 +444,8 @@ class QudsCodePushController extends ChangeNotifier {
     final effectivePolicy = policy ??
         QudsExecutionPolicy.standard(
           name: 'codepush:${config.appId}',
-          maxSteps: 500000,
-          timeout: const Duration(seconds: 2),
+          maxSteps: 4000000,
+          timeout: const Duration(seconds: 10),
         );
     final session = QudsSession(
       policy: effectivePolicy,

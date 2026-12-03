@@ -646,6 +646,179 @@ QudsHostModule buildQudsUiModule() {
         'Animated screen/content transition (`fade`, `slide`, `slideUp`, `scale`, `fadeThrough`, `sharedAxis`, `rotation`, or `custom` with developer-defined offsets/scale/opacity/rotation/curve/durationMs).',
   );
 
+  // --- General-Purpose Interactive 2D Vector Canvas & 3D Mesh Viewport ---
+  b.function(
+    'canvas',
+    (pos, named, _) => node('canvas', {
+      'key': named['key'],
+      'height': named['height'] ?? 340,
+      'bg': named['bg'],
+      'xMin': named['xMin'] ?? -10.0,
+      'xMax': named['xMax'] ?? 10.0,
+      'yMin': named['yMin'] ?? -6.0,
+      'yMax': named['yMax'] ?? 6.0,
+      'showGrid': named['showGrid'] ?? true,
+      'showAxes': named['showAxes'] ?? true,
+      'interactive': named['interactive'] ?? true,
+      'showControls': named['showControls'] ?? true,
+      'allowTrace': named['allowTrace'] ?? true,
+      'shapes': named['shapes'] ?? firstPos(pos) ?? const <Object?>[],
+      'legend': named['legend'],
+      'onViewportChange': named['onViewportChange'],
+      'onTap': named['onTap'],
+      'payload': named['payload'],
+    }),
+    documentation:
+        'General-purpose interactive 2D world-coordinate vector canvas with pan, pinch/wheel zoom, optional grid/axes, trace cursor, and generic geometric primitives.',
+  );
+
+  b.function(
+    'drawPolyline',
+    (pos, named, _) => node('polyline', {
+      'kind': 'polyline',
+      'points': named['points'] ?? firstPos(pos) ?? const <Object?>[],
+      'color': named['color'] ?? '#2563EB',
+      'strokeWidth': named['strokeWidth'] ?? 2.4,
+      'dashed': named['dashed'] ?? false,
+      'label': named['label'],
+      'fill': named['fill'],
+    }),
+    documentation: 'Generic 2D polyline primitive for ui.canvas.',
+  );
+
+  b.function(
+    'drawLine',
+    (pos, named, _) => node('line', {
+      'kind': 'line',
+      'x1': named['x1'] ?? 0.0,
+      'y1': named['y1'] ?? 0.0,
+      'x2': named['x2'] ?? 1.0,
+      'y2': named['y2'] ?? 1.0,
+      'color': named['color'] ?? '#64748B',
+      'strokeWidth': named['strokeWidth'] ?? 1.6,
+      'dashed': named['dashed'] ?? false,
+    }),
+    documentation: 'Generic 2D line segment primitive for ui.canvas.',
+  );
+
+  b.function(
+    'drawPolygon',
+    (pos, named, _) => node('polygon', {
+      'kind': 'polygon',
+      'points': named['points'] ?? firstPos(pos) ?? const <Object?>[],
+      'color': named['color'] ?? '#2563EB',
+      'fill': named['fill'],
+      'strokeWidth': named['strokeWidth'] ?? 1.8,
+    }),
+    documentation: 'Generic 2D closed polygon primitive for ui.canvas.',
+  );
+
+  b.function(
+    'drawRect',
+    (pos, named, _) => node('rect', {
+      'kind': 'rect',
+      'x': named['x'] ?? 0.0,
+      'y': named['y'] ?? 0.0,
+      'width': named['width'] ?? 1.0,
+      'height': named['height'] ?? 1.0,
+      'color': named['color'] ?? '#2563EB',
+      'fill': named['fill'],
+      'strokeWidth': named['strokeWidth'] ?? 1.5,
+    }),
+    documentation: 'Generic 2D world-space rectangle primitive for ui.canvas.',
+  );
+
+  b.function(
+    'drawCircle',
+    (pos, named, _) => node('circle', {
+      'kind': 'circle',
+      'cx': named['cx'] ?? named['x'] ?? 0.0,
+      'cy': named['cy'] ?? named['y'] ?? 0.0,
+      'radius': named['radius'] ?? named['r'] ?? 0.2,
+      'pixelRadius': named['pixelRadius'],
+      'color': named['color'] ?? '#2563EB',
+      'fill': named['fill'],
+      'strokeWidth': named['strokeWidth'] ?? 1.6,
+    }),
+    documentation: 'Generic 2D circle / point marker primitive for ui.canvas.',
+  );
+
+  b.function(
+    'drawText',
+    (pos, named, _) => node('label', {
+      'kind': 'text',
+      'x': named['x'] ?? 0.0,
+      'y': named['y'] ?? 0.0,
+      'text': '${named['text'] ?? firstPos(pos) ?? ''}',
+      'color': named['color'] ?? '#0F172A',
+      'size': named['size'] ?? 11.5,
+    }),
+    documentation: 'Generic 2D world-space text label primitive for ui.canvas.',
+  );
+
+  b.function(
+    'viewport3d',
+    (pos, named, _) => node('viewport3d', {
+      'key': named['key'],
+      'height': named['height'] ?? 360,
+      'bg': named['bg'],
+      'yaw': named['yaw'] ?? 0.68,
+      'pitch': named['pitch'] ?? 0.50,
+      'zoom': named['zoom'] ?? 1.0,
+      'wireframe': named['wireframe'] ?? false,
+      'showAxes': named['showAxes'] ?? true,
+      'showBox': named['showBox'] ?? true,
+      'autoSpin': named['autoSpin'] ?? false,
+      'interactive': named['interactive'] ?? true,
+      'showControls': named['showControls'] ?? true,
+      'meshes': named['meshes'] ?? firstPos(pos) ?? const <Object?>[],
+      'lines': named['lines'] ?? const <Object?>[],
+      'labels': named['labels'] ?? const <Object?>[],
+      'bounds': named['bounds'],
+      'legend': named['legend'],
+      'onCameraChange': named['onCameraChange'],
+      'payload': named['payload'],
+    }),
+    documentation:
+        'General-purpose interactive 3D mesh & geometry viewport with 360-degree drag orbit, pinch/wheel zoom, depth-sorted Lambert shading, wireframe toggle, and axes.',
+  );
+
+  b.function(
+    'meshGrid',
+    (pos, named, _) => node('meshGrid', {
+      'kind': 'grid',
+      'rows': named['rows'] ?? firstPos(pos) ?? const <Object?>[],
+      'color': named['color'] ?? '#2563EB',
+      'palette': named['palette'],
+      'opacity': named['opacity'] ?? 0.88,
+      'wireColor': named['wireColor'],
+      'label': named['label'],
+    }),
+    documentation:
+        'Generic 3D quad-grid surface mesh defined by a 2D array of [x, y, z] vertices for ui.viewport3d.',
+  );
+
+  b.function(
+    'meshLine',
+    (pos, named, _) => node('meshLine', {
+      'from': named['from'] ?? const [0.0, 0.0, 0.0],
+      'to': named['to'] ?? const [1.0, 0.0, 0.0],
+      'color': named['color'] ?? '#64748B',
+      'strokeWidth': named['strokeWidth'] ?? 1.5,
+    }),
+    documentation: 'Generic 3D line segment for ui.viewport3d.',
+  );
+
+  b.function(
+    'meshLabel',
+    (pos, named, _) => node('meshLabel', {
+      'pos': named['pos'] ?? const [0.0, 0.0, 0.0],
+      'text': '${named['text'] ?? firstPos(pos) ?? ''}',
+      'color': named['color'] ?? '#334155',
+    }),
+    documentation: 'Generic 3D text label for ui.viewport3d.',
+  );
+
   b.function(
     'custom',
     (pos, named, _) => node('custom', {

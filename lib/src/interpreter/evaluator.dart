@@ -125,6 +125,8 @@ class QudsEvaluator {
   final List<QudsStackFrame> _callStack = [];
   final List<Object?> _thrownStack = [];
   final Map<String, Map<String, QudsUserFunction>> _extensions = {};
+  final Map<String, Map<String, (PropertyDeclaration, QudsEnvironment)>>
+      _extensionProperties = {};
   final Map<String, Map<String, List<(String, QudsUserFunction)>>>
       _extensionOperators = {};
   final List<QudsUserFunction> _customConversions = [];
@@ -160,7 +162,7 @@ class QudsEvaluator {
     _stopped = true;
   }
 
-  /// Registers extension methods & operator overloads (from `extend Target:` or `augment Target:`).
+  /// Registers extension methods, properties & operator overloads (from `extend Target:` or `augment Target:`).
   void registerExtension(ExtensionDeclaration ext, QudsEnvironment env) {
     final targetKey = _baseTypeName(ext.target);
     final bucket = _extensions.putIfAbsent(targetKey, () => {});
@@ -183,6 +185,12 @@ class QudsEvaluator {
         opBucket.putIfAbsent(method.name, () => []).add((ext.target, fn));
       } else {
         bucket[method.name] = fn;
+      }
+    }
+    if (ext.properties.isNotEmpty) {
+      final propBucket = _extensionProperties.putIfAbsent(targetKey, () => {});
+      for (final prop in ext.properties) {
+        propBucket[prop.name] = (prop, env);
       }
     }
   }
@@ -1603,6 +1611,21 @@ class QudsEvaluator {
       return;
     }
     if (receiver is QudsClass) {
+      final staticProp = receiver.properties[name];
+      if (staticProp != null &&
+          staticProp.isStatic &&
+          staticProp.setterBody != null) {
+        final propEnv = QudsEnvironment(parent: receiver.definingEnv);
+        propEnv.define('__quds_static_class__', receiver);
+        propEnv.define(staticProp.setter ?? 'value', newValue);
+        try {
+          await executeBlock(staticProp.setterBody!, propEnv);
+        } on ReturnSignal {
+          // ignore early return
+        }
+        await _notifyStateChanged();
+        return;
+      }
       var finalValue = newValue;
       final staticHooks = receiver.fieldHooks[name];
       if (staticHooks != null && staticHooks.isNotEmpty) {
@@ -1625,6 +1648,13 @@ class QudsEvaluator {
         }
       }
       receiver.staticFields[name] = finalValue;
+      await _notifyStateChanged();
+      return;
+    }
+    if (receiver is List && name == 'length') {
+      final newLen = _expectInt(newValue, span);
+      _checkCollectionSize(newLen, span);
+      receiver.length = newLen;
       await _notifyStateChanged();
       return;
     }
@@ -1909,33 +1939,6 @@ class QudsEvaluator {
     );
     env.define(decl.name, klass);
 
-    for (final field in decl.fields) {
-      List<QudsFieldHook>? hooks;
-      if (_hasRuntimeDecorators(field.annotations)) {
-        final resolved =
-            await _resolveRuntimeDecorators(field.annotations, env);
-        hooks = [
-          for (final (raw, span) in resolved) _toFieldHook(raw, span),
-        ];
-        klass.fieldHooks[field.name] = hooks;
-      }
-      if (field.isStatic) {
-        var initVal = field.initializer == null
-            ? null
-            : await _evalExpr(field.initializer!, env);
-        if (hooks != null) {
-          for (var i = hooks.length - 1; i >= 0; i--) {
-            final setter = hooks[i].setter;
-            if (setter != null) {
-              initVal =
-                  await invokeCallable(setter, [initVal], const {}, field.span);
-            }
-          }
-        }
-        staticFields[field.name] = initVal;
-      }
-    }
-
     for (final prop in decl.properties) {
       properties[prop.name] = prop;
       if (_hasRuntimeDecorators(prop.annotations)) {
@@ -2007,6 +2010,33 @@ class QudsEvaluator {
       }
     }
 
+    for (final field in decl.fields) {
+      List<QudsFieldHook>? hooks;
+      if (_hasRuntimeDecorators(field.annotations)) {
+        final resolved =
+            await _resolveRuntimeDecorators(field.annotations, env);
+        hooks = [
+          for (final (raw, span) in resolved) _toFieldHook(raw, span),
+        ];
+        klass.fieldHooks[field.name] = hooks;
+      }
+      if (field.isStatic) {
+        var initVal = field.initializer == null
+            ? null
+            : await _evalExpr(field.initializer!, env);
+        if (hooks != null) {
+          for (var i = hooks.length - 1; i >= 0; i--) {
+            final setter = hooks[i].setter;
+            if (setter != null) {
+              initVal =
+                  await invokeCallable(setter, [initVal], const {}, field.span);
+            }
+          }
+        }
+        staticFields[field.name] = initVal;
+      }
+    }
+
     if (decl.kind == 'enum') {
       for (var i = 0; i < decl.cases.length; i++) {
         final c = decl.cases[i];
@@ -2070,6 +2100,23 @@ class QudsEvaluator {
 
       case Identifier(:final name):
         if (name == 'missing') return QudsMissing.instance;
+        final slot = env.resolveSlot(name);
+        if (slot != null) return slot.value;
+        final self = env.resolveSlot('this')?.value;
+        if (self is QudsInstance && _hasInstanceMember(self, name)) {
+          return _evalMemberRead(self, name, false, expr.span);
+        }
+        if (self != null && self is! QudsInstance) {
+          if (_lookupExtensionProperty(self, name) != null ||
+              _lookupExtension(self, name) != null ||
+              _lookupBuiltinMember(self, name, expr.span) != _noMember) {
+            return _evalMemberRead(self, name, false, expr.span);
+          }
+        }
+        final staticClass = _enclosingStaticClass(env);
+        if (staticClass != null && _hasStaticMember(staticClass, name)) {
+          return _evalMemberRead(staticClass, name, false, expr.span);
+        }
         return env.get(name, expr.span);
 
       case ThisExpression():
@@ -2109,7 +2156,7 @@ class QudsEvaluator {
 
       case TypeTestExpression(:final operand, :final operator, :final type):
         final v = await _evalExpr(operand, env);
-        final matched = _matchesType(v, type);
+        final matched = _matchesType(v, type, env: env);
         if (operator == 'is') return matched;
         if (operator == 'is!') return !matched;
         if (operator == 'as') {
@@ -3465,6 +3512,93 @@ class QudsEvaluator {
     }
   }
 
+  QudsClass? _enclosingStaticClass(QudsEnvironment env) {
+    final st = env.resolveSlot('__quds_static_class__')?.value;
+    if (st is QudsClass) return st;
+    final self = env.resolveSlot('this')?.value;
+    if (self is QudsInstance) return self.qudsClass;
+    return null;
+  }
+
+  bool _hasInstanceMember(QudsInstance inst, String name) {
+    if (inst.fields.containsKey(name)) return true;
+    if (inst.qudsClass.lookupProperty(name) != null) return true;
+    if (inst.qudsClass.lookupMethod(name) != null) return true;
+    if (_findFieldDecl(inst.qudsClass, name) != null) return true;
+    return false;
+  }
+
+  bool _hasStaticMember(QudsClass cls, String name) {
+    if (cls.staticFields.containsKey(name) ||
+        cls.staticMethods.containsKey(name) ||
+        cls.enumCases.containsKey(name)) {
+      return true;
+    }
+    final prop = cls.properties[name];
+    return prop != null && prop.isStatic;
+  }
+
+  Future<void> _runConstructorChain(
+    QudsClass ownerClass,
+    ConstructorDeclaration ctor,
+    QudsInstance instance,
+    List<Object?> positional,
+    Map<String, Object?> named,
+    SourceSpan span,
+  ) async {
+    final ctorEnv = ownerClass.definingEnv.child(isFunctionBoundary: true)
+      ..define('this', instance);
+    await _bindParameters(ctor.parameters, positional, named, ctorEnv, span);
+    final superPosForward = <Object?>[];
+    final superNamedForward = <String, Object?>{};
+    for (final p in ctor.parameters) {
+      if (p.initializing == 'this') {
+        instance.fields[p.name] = ctorEnv.get(p.name, p.span);
+      } else if (p.initializing == 'super') {
+        final v = ctorEnv.get(p.name, p.span);
+        instance.fields[p.name] = v;
+        superNamedForward[p.name] = v;
+      }
+    }
+
+    final sc = ctor.superCall;
+    if (sc != null) {
+      final (scPos, scNamed) = await _evalArguments(sc.arguments, ctorEnv);
+      final targetClass = sc.isRedirect ? ownerClass : ownerClass.superclass;
+      if (targetClass != null) {
+        final targetCtor = targetClass.constructors[sc.name ?? ''];
+        if (targetCtor != null) {
+          final mergedPos = [...superPosForward, ...scPos];
+          final mergedNamed = <String, Object?>{
+            ...superNamedForward,
+            ...scNamed,
+          };
+          await _runConstructorChain(
+              targetClass, targetCtor, instance, mergedPos, mergedNamed, sc.span);
+        }
+      }
+    } else if (ownerClass.superclass != null) {
+      final sup = ownerClass.superclass!;
+      final supCtor = sup.constructors[''];
+      if (supCtor != null &&
+          (superPosForward.isNotEmpty || superNamedForward.isNotEmpty)) {
+        await _runConstructorChain(
+            sup, supCtor, instance, superPosForward, superNamedForward, span);
+      }
+    }
+
+    _exposeInstanceFields(instance, ctorEnv, allowImmutableWrite: true);
+    if (ctor.body != null) {
+      _initializingInstances.add(instance);
+      try {
+        await executeBlock(ctor.body!, ctorEnv, hoistDeclarations: true);
+      } finally {
+        _initializingInstances.remove(instance);
+      }
+    }
+    _syncInstanceFieldsBack(instance, ctorEnv);
+  }
+
   Future<QudsInstance> _instantiateClass(
     QudsClass klass,
     List<Object?> positional,
@@ -3476,7 +3610,8 @@ class QudsEvaluator {
 
     // Factory constructor runs its body and returns an instance directly.
     if (effectiveCtor != null && effectiveCtor.factory) {
-      final ctorEnv = klass.definingEnv.child(isFunctionBoundary: true);
+      final ctorEnv = klass.definingEnv.child(isFunctionBoundary: true)
+        ..define('__quds_static_class__', klass);
       await _bindParameters(
           effectiveCtor.parameters, positional, named, ctorEnv, span);
       Object? result;
@@ -3521,26 +3656,8 @@ class QudsEvaluator {
           instance.fields[f.name] = null;
         }
       }
-      final ctorEnv = klass.definingEnv.child(isFunctionBoundary: true)
-        ..define('this', instance);
-      await _bindParameters(
-          effectiveCtor.parameters, positional, named, ctorEnv, span);
-      for (final p in effectiveCtor.parameters) {
-        if (p.initializing == 'this' || p.initializing == 'super') {
-          instance.fields[p.name] = ctorEnv.get(p.name, p.span);
-        }
-      }
-      _exposeInstanceFields(instance, ctorEnv, allowImmutableWrite: true);
-      if (effectiveCtor.body != null) {
-        _initializingInstances.add(instance);
-        try {
-          await executeBlock(effectiveCtor.body!, ctorEnv,
-              hoistDeclarations: true);
-        } finally {
-          _initializingInstances.remove(instance);
-        }
-      }
-      _syncInstanceFieldsBack(instance, ctorEnv);
+      await _runConstructorChain(
+          klass, effectiveCtor, instance, positional, named, span);
     } else {
       // Default field-based constructor (positional or named).
       final ctorFields = allFields
@@ -3839,6 +3956,9 @@ class QudsEvaluator {
     if (receiver is QudsCallable && name == 'name') {
       return receiver.name;
     }
+    if (receiver is QudsCallable && name == 'call') {
+      return receiver;
+    }
 
     if (receiver is QudsNamespace) {
       return receiver.getMember(name, span);
@@ -3932,6 +4052,21 @@ class QudsEvaluator {
       if (receiver.staticMethods.containsKey(name)) {
         return receiver.staticMethods[name];
       }
+      final staticProp = receiver.properties[name];
+      if (staticProp != null && staticProp.isStatic) {
+        final propEnv = QudsEnvironment(parent: receiver.definingEnv)
+          ..define('__quds_static_class__', receiver);
+        if (staticProp.getter != null) {
+          return _evalExpr(staticProp.getter!, propEnv);
+        }
+        if (staticProp.getterBody != null) {
+          try {
+            return await executeBlock(staticProp.getterBody!, propEnv);
+          } on ReturnSignal catch (r) {
+            return r.value;
+          }
+        }
+      }
       throw QudsRuntimeException(
           'Class `${receiver.name}` has no static member `$name`.', span);
     }
@@ -4014,6 +4149,10 @@ class QudsEvaluator {
     }
 
     // Check user-defined extensions (`extend Type:` / `augment Type:`).
+    final extProp = _lookupExtensionProperty(receiver, name);
+    if (extProp != null) {
+      return _invokeExtensionProperty(extProp.$1, extProp.$2, receiver, span);
+    }
     final extMethod = _lookupExtension(receiver, name);
     if (extMethod != null) {
       return QudsNativeFunction(
@@ -4031,6 +4170,34 @@ class QudsEvaluator {
       'Type `${qudsTypeName(receiver)}` has no member `$name`.',
       span,
     );
+  }
+
+  Future<Object?> _invokeExtensionProperty(
+    PropertyDeclaration prop,
+    QudsEnvironment closure,
+    Object? receiver,
+    SourceSpan span,
+  ) async {
+    final propEnv = closure.child(isFunctionBoundary: true)
+      ..define('this', receiver);
+    if (receiver is QudsInstance) {
+      _exposeInstanceFields(receiver, propEnv);
+    }
+    try {
+      if (prop.getter != null) {
+        return await _evalExpr(prop.getter!, propEnv);
+      }
+      if (prop.getterBody != null) {
+        await executeBlock(prop.getterBody!, propEnv, hoistDeclarations: true);
+      }
+      return null;
+    } on ReturnSignal catch (ret) {
+      return ret.value;
+    } finally {
+      if (receiver is QudsInstance) {
+        _syncInstanceFieldsBack(receiver, propEnv);
+      }
+    }
   }
 
   Future<Object?> _invokeExtension(
@@ -4063,10 +4230,20 @@ class QudsEvaluator {
     }
   }
 
-  QudsUserFunction? _lookupExtension(Object receiver, String name) {
+  List<String> _extensionKeysFor(Object receiver) {
     final keys = <String>[];
     if (receiver is QudsInstance) {
-      keys.add(receiver.qudsClass.name);
+      QudsClass? cur = receiver.qudsClass;
+      while (cur != null) {
+        keys.add(cur.name);
+        for (final m in cur.mixins) {
+          keys.add(m.name);
+        }
+        for (final iface in cur.declaration.interfaces) {
+          keys.add(_baseTypeName(iface));
+        }
+        cur = cur.superclass;
+      }
     } else if (receiver is List) {
       keys.addAll(['List', 'Iterable']);
     } else if (receiver is Map) {
@@ -4074,16 +4251,36 @@ class QudsEvaluator {
     } else if (receiver is Set) {
       keys.addAll(['Set', 'Iterable']);
     } else if (receiver is String) {
-      keys.add('String');
+      keys.addAll(['String', 'Pattern']);
     } else if (receiver is int) {
       keys.addAll(['int', 'num']);
     } else if (receiver is double) {
       keys.addAll(['double', 'num']);
+    } else if (receiver is RegExpMatch) {
+      keys.addAll(['RegExpMatch', 'Match']);
+    } else if (receiver is Match) {
+      keys.add('Match');
+    } else if (receiver is RegExp) {
+      keys.addAll(['RegExp', 'Pattern']);
     } else if (receiver is Iterable) {
       keys.add('Iterable');
     }
-    for (final k in keys) {
+    keys.addAll(['Object', 'dynamic']);
+    return keys;
+  }
+
+  QudsUserFunction? _lookupExtension(Object receiver, String name) {
+    for (final k in _extensionKeysFor(receiver)) {
       final hit = _extensions[k]?[name];
+      if (hit != null) return hit;
+    }
+    return null;
+  }
+
+  (PropertyDeclaration, QudsEnvironment)? _lookupExtensionProperty(
+      Object receiver, String name) {
+    for (final k in _extensionKeysFor(receiver)) {
+      final hit = _extensionProperties[k]?[name];
       if (hit != null) return hit;
     }
     return null;
@@ -4409,6 +4606,10 @@ class QudsEvaluator {
       if (setMember != _noMember) return setMember;
     }
 
+    final preStdlib =
+        lookupStdlibInstanceMember(receiver, name, span, invokeCallable);
+    if (preStdlib != null) return preStdlib;
+
     // Iterable common methods (List, Set, QudsRange, etc.)
     if (receiver is Iterable) {
       return switch (name) {
@@ -4618,11 +4819,18 @@ class QudsEvaluator {
 
     if (receiver is RegExpMatch) {
       return switch (name) {
+        'input' => receiver.input,
+        'pattern' => receiver.pattern,
         'start' => receiver.start,
         'end' => receiver.end,
         'groupCount' => receiver.groupCount,
+        'groupNames' => receiver.groupNames.toList(),
         'group' =>
           QudsNativeFunction('group', (p, n, c) => receiver.group(p[0] as int)),
+        'namedGroup' => QudsNativeFunction(
+            'namedGroup', (p, n, c) => receiver.namedGroup('${p[0]}')),
+        'groups' => QudsNativeFunction('groups',
+            (p, n, c) => receiver.groups((p[0] as Iterable).cast<int>().toList())),
         _ => _noMember,
       };
     }
@@ -5059,7 +5267,7 @@ class QudsEvaluator {
     }
   }
 
-  bool _matchesType(Object? value, String type) {
+  bool _matchesType(Object? value, String type, {QudsEnvironment? env}) {
     final trimmed = type.trim();
     if (trimmed == 'dynamic' || trimmed == 'Object?' || trimmed == 'Object') {
       return trimmed != 'Object' || value != null;
@@ -5118,6 +5326,16 @@ class QudsEvaluator {
       case 'ConversionError':
         return value is QudsConversionError;
       default:
+        if (env != null) {
+          final enc = _enclosingStaticClass(env);
+          if (enc != null) {
+            for (final tp in enc.declaration.typeParameters) {
+              if (tp.name == base) {
+                return tp.bound == null ? true : _matchesType(value, tp.bound!);
+              }
+            }
+          }
+        }
         if (value is QudsInstance) return value.qudsClass.isSubtypeOf(base);
         return value.runtimeType.toString() == base;
     }
@@ -6041,6 +6259,23 @@ class QudsEvaluator {
         return Duration(microseconds: microseconds);
       case Identifier(:final name):
         if (name == 'missing') return QudsMissing.instance;
+        final slot = env.resolveSlot(name);
+        if (slot != null) return slot.value;
+        final self = env.resolveSlot('this')?.value;
+        if (self is QudsInstance && _hasInstanceMember(self, name)) {
+          return _evalMemberRead(self, name, false, expr.span);
+        }
+        if (self != null && self is! QudsInstance) {
+          if (_lookupExtensionProperty(self, name) != null ||
+              _lookupExtension(self, name) != null ||
+              _lookupBuiltinMember(self, name, expr.span) != _noMember) {
+            return _evalMemberRead(self, name, false, expr.span);
+          }
+        }
+        final staticClass = _enclosingStaticClass(env);
+        if (staticClass != null && _hasStaticMember(staticClass, name)) {
+          return _evalMemberRead(staticClass, name, false, expr.span);
+        }
         return env.get(name, expr.span);
       case ThisExpression():
         return env.get('this', expr.span);
@@ -6251,9 +6486,10 @@ class QudsEvaluator {
         final v = _evalExprFast(operand, env);
         if (v is Future<Object?>) {
           return v.then(
-              (val) => _applyTypeTestSync(val, operator, type, expr.span));
+              (val) =>
+                  _applyTypeTestSync(val, operator, type, expr.span, env: env));
         }
-        return _applyTypeTestSync(v, operator, type, expr.span);
+        return _applyTypeTestSync(v, operator, type, expr.span, env: env);
       case ConversionExpression(:final operand, :final type, :final safe):
         final v = _evalExprFast(operand, env);
         if (v is Future<Object?>) {
@@ -6306,8 +6542,9 @@ class QudsEvaluator {
   }
 
   Object? _applyTypeTestSync(
-      Object? v, String operator, String type, SourceSpan span) {
-    final matched = _matchesType(v, type);
+      Object? v, String operator, String type, SourceSpan span,
+      {QudsEnvironment? env}) {
+    final matched = _matchesType(v, type, env: env);
     if (operator == 'is') return matched;
     if (operator == 'is!') return !matched;
     if (operator == 'as') {
@@ -6506,6 +6743,9 @@ class QudsEvaluator {
     }
     if (receiver is QudsCallable && name == 'name') {
       return receiver.name;
+    }
+    if (receiver is QudsCallable && name == 'call') {
+      return receiver;
     }
     if (receiver is QudsInstance) {
       if (receiver.qudsClass.hasAnyFieldHooks ||
@@ -6770,20 +7010,28 @@ class QudsEvaluator {
         if (arguments.length == 1) {
           switch (calleeExpr.name) {
             case 'split':
-              return _evalArgsThen(
-                  arguments, env, (pos, _) => recv.split('${pos[0]}'));
+              return _evalArgsThen(arguments, env, (pos, _) {
+                final pat = pos[0];
+                return recv.split(pat is core.Pattern ? pat : '$pat');
+              });
             case 'startsWith':
-              return _evalArgsThen(
-                  arguments, env, (pos, _) => recv.startsWith('${pos[0]}'));
+              return _evalArgsThen(arguments, env, (pos, _) {
+                final pat = pos[0];
+                return recv.startsWith(pat is core.Pattern ? pat : '$pat');
+              });
             case 'endsWith':
               return _evalArgsThen(
                   arguments, env, (pos, _) => recv.endsWith('${pos[0]}'));
             case 'contains':
-              return _evalArgsThen(
-                  arguments, env, (pos, _) => recv.contains('${pos[0]}'));
+              return _evalArgsThen(arguments, env, (pos, _) {
+                final pat = pos[0];
+                return recv.contains(pat is core.Pattern ? pat : '$pat');
+              });
             case 'indexOf':
-              return _evalArgsThen(
-                  arguments, env, (pos, _) => recv.indexOf('${pos[0]}'));
+              return _evalArgsThen(arguments, env, (pos, _) {
+                final pat = pos[0];
+                return recv.indexOf(pat is core.Pattern ? pat : '$pat');
+              });
             case 'substring':
               return _evalArgsThen(
                 arguments,
@@ -7406,6 +7654,13 @@ class QudsEvaluator {
         }
       }
       receiver.staticFields[name] = finalValue;
+      await _notifyStateChanged();
+      return;
+    }
+    if (receiver is List && name == 'length') {
+      final newLen = _expectInt(newValue, span);
+      _checkCollectionSize(newLen, span);
+      receiver.length = newLen;
       await _notifyStateChanged();
       return;
     }

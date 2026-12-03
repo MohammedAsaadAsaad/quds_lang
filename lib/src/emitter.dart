@@ -4358,11 +4358,12 @@ class DartEmitter {
     final dart = node.visibility == 'private' && !node.name.startsWith('_')
         ? '_${node.name}'
         : node.name;
+    final st = node.isStatic ? 'static ' : '';
     _markProtected(node.visibility);
     if (node.getter != null) {
-      line('${_dartType(node.type)} get $dart => ${expression(node.getter!)};');
+      line('$st${_dartType(node.type)} get $dart => ${expression(node.getter!)};');
     } else if (node.getterBody != null) {
-      line('${_dartType(node.type)} get $dart {');
+      line('$st${_dartType(node.type)} get $dart {');
       _depth++;
       statements(node.getterBody!);
       _depth--;
@@ -4370,7 +4371,7 @@ class DartEmitter {
     }
     if (node.setterBody != null) {
       final param = node.setter ?? 'value';
-      line('set $dart(${_dartType(node.type)} $param) {');
+      line('${st}set $dart(${_dartType(node.type)} $param) {');
       _depth++;
       statements(node.setterBody!);
       _depth--;

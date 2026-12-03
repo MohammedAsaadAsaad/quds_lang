@@ -5,6 +5,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -19,6 +20,7 @@ Map<String, Object?>? resolveDartStdlib(String uri) => switch (uri) {
       'dart:convert' => _dartConvert(),
       'dart:async' => _dartAsync(),
       'dart:typed_data' => _dartTypedData(),
+      'dart:collection' => _dartCollection(),
       'dart:core' => _dartCore(),
       _ => null,
     };
@@ -36,6 +38,91 @@ Object? lookupStdlibInstanceMember(
     SourceSpan span,
   ) invokeCallable,
 ) {
+  if (receiver is Queue) {
+    return switch (name) {
+      'length' => receiver.length,
+      'isEmpty' => receiver.isEmpty,
+      'isNotEmpty' => receiver.isNotEmpty,
+      'first' => receiver.first,
+      'last' => receiver.last,
+      'single' => receiver.single,
+      'add' => QudsNativeFunction('Queue.add', (p, n, c) {
+          receiver.add(p[0]);
+          return null;
+        }),
+      'addFirst' => QudsNativeFunction('Queue.addFirst', (p, n, c) {
+          receiver.addFirst(p[0]);
+          return null;
+        }),
+      'addLast' => QudsNativeFunction('Queue.addLast', (p, n, c) {
+          receiver.addLast(p[0]);
+          return null;
+        }),
+      'addAll' => QudsNativeFunction('Queue.addAll', (p, n, c) {
+          receiver.addAll(p[0] as Iterable);
+          return null;
+        }),
+      'removeFirst' => QudsNativeFunction(
+          'Queue.removeFirst', (p, n, c) => receiver.removeFirst()),
+      'removeLast' => QudsNativeFunction(
+          'Queue.removeLast', (p, n, c) => receiver.removeLast()),
+      'remove' => QudsNativeFunction(
+          'Queue.remove', (p, n, c) => receiver.remove(p[0])),
+      'clear' => QudsNativeFunction('Queue.clear', (p, n, c) {
+          receiver.clear();
+          return null;
+        }),
+      'contains' => QudsNativeFunction(
+          'Queue.contains', (p, n, c) => receiver.contains(p[0])),
+      'elementAt' => QudsNativeFunction(
+          'Queue.elementAt', (p, n, c) => receiver.elementAt(p[0] as int)),
+      'toList' => QudsNativeFunction('Queue.toList', (p, n, c) {
+          final growable = n['growable'] != false;
+          return receiver.toList(growable: growable);
+        }),
+      'toSet' =>
+        QudsNativeFunction('Queue.toSet', (p, n, c) => receiver.toSet()),
+      'forEach' => QudsNativeFunction('Queue.forEach', (p, n, c) async {
+          for (final e in receiver) {
+            await invokeCallable(p[0], [e], const {}, span);
+          }
+          return null;
+        }),
+      'map' => QudsNativeFunction('Queue.map', (p, n, c) async {
+          final out = <Object?>[];
+          for (final e in receiver) {
+            out.add(await invokeCallable(p[0], [e], const {}, span));
+          }
+          return out;
+        }),
+      'where' => QudsNativeFunction('Queue.where', (p, n, c) async {
+          final out = <Object?>[];
+          for (final e in receiver) {
+            if (await invokeCallable(p[0], [e], const {}, span) == true) {
+              out.add(e);
+            }
+          }
+          return out;
+        }),
+      'any' => QudsNativeFunction('Queue.any', (p, n, c) async {
+          for (final e in receiver) {
+            if (await invokeCallable(p[0], [e], const {}, span) == true) {
+              return true;
+            }
+          }
+          return false;
+        }),
+      'every' => QudsNativeFunction('Queue.every', (p, n, c) async {
+          for (final e in receiver) {
+            if (await invokeCallable(p[0], [e], const {}, span) != true) {
+              return false;
+            }
+          }
+          return true;
+        }),
+      _ => null,
+    };
+  }
   if (receiver is math.Random) {
     return switch (name) {
       'nextInt' => QudsNativeFunction(
@@ -350,6 +437,105 @@ Map<String, Object?> _dartTypedData() => {
       }),
       'ByteBuffer': QudsNamespace('ByteBuffer', const {}),
       'TypedData': QudsNamespace('TypedData', const {}),
+    };
+
+Map<String, Object?> _dartCollection() => {
+      'Queue': _callableNamespace(
+        'Queue',
+        (p, n, c) => Queue<Object?>(),
+        {
+          'from': QudsNativeFunction(
+            'Queue.from',
+            (p, n, c) => Queue<Object?>.from(p[0] as Iterable),
+          ),
+          'of': QudsNativeFunction(
+            'Queue.of',
+            (p, n, c) => Queue<Object?>.of(p[0] as Iterable),
+          ),
+        },
+      ),
+      'ListQueue': _callableNamespace(
+        'ListQueue',
+        (p, n, c) => ListQueue<Object?>(p.isEmpty ? null : p[0] as int?),
+        {
+          'from': QudsNativeFunction(
+            'ListQueue.from',
+            (p, n, c) => ListQueue<Object?>.from(p[0] as Iterable),
+          ),
+          'of': QudsNativeFunction(
+            'ListQueue.of',
+            (p, n, c) => ListQueue<Object?>.of(p[0] as Iterable),
+          ),
+        },
+      ),
+      'HashMap': _callableNamespace(
+        'HashMap',
+        (p, n, c) => HashMap<Object?, Object?>(),
+        {
+          'from': QudsNativeFunction(
+            'HashMap.from',
+            (p, n, c) => HashMap<Object?, Object?>.from(p[0] as Map),
+          ),
+          'of': QudsNativeFunction(
+            'HashMap.of',
+            (p, n, c) => HashMap<Object?, Object?>.of(p[0] as Map),
+          ),
+        },
+      ),
+      'LinkedHashMap': _callableNamespace(
+        'LinkedHashMap',
+        (p, n, c) => LinkedHashMap<Object?, Object?>(),
+        {
+          'from': QudsNativeFunction(
+            'LinkedHashMap.from',
+            (p, n, c) => LinkedHashMap<Object?, Object?>.from(p[0] as Map),
+          ),
+          'of': QudsNativeFunction(
+            'LinkedHashMap.of',
+            (p, n, c) => LinkedHashMap<Object?, Object?>.of(p[0] as Map),
+          ),
+        },
+      ),
+      'HashSet': _callableNamespace(
+        'HashSet',
+        (p, n, c) => HashSet<Object?>(),
+        {
+          'from': QudsNativeFunction(
+            'HashSet.from',
+            (p, n, c) => HashSet<Object?>.from(p[0] as Iterable),
+          ),
+          'of': QudsNativeFunction(
+            'HashSet.of',
+            (p, n, c) => HashSet<Object?>.of(p[0] as Iterable),
+          ),
+        },
+      ),
+      'LinkedHashSet': _callableNamespace(
+        'LinkedHashSet',
+        (p, n, c) => LinkedHashSet<Object?>(),
+        {
+          'from': QudsNativeFunction(
+            'LinkedHashSet.from',
+            (p, n, c) => LinkedHashSet<Object?>.from(p[0] as Iterable),
+          ),
+          'of': QudsNativeFunction(
+            'LinkedHashSet.of',
+            (p, n, c) => LinkedHashSet<Object?>.of(p[0] as Iterable),
+          ),
+        },
+      ),
+      'UnmodifiableListView': QudsNativeFunction(
+        'UnmodifiableListView',
+        (p, n, c) => UnmodifiableListView<Object?>(p[0] as Iterable),
+      ),
+      'UnmodifiableMapView': QudsNativeFunction(
+        'UnmodifiableMapView',
+        (p, n, c) => UnmodifiableMapView<Object?, Object?>(p[0] as Map),
+      ),
+      'UnmodifiableSetView': QudsNativeFunction(
+        'UnmodifiableSetView',
+        (p, n, c) => UnmodifiableSetView<Object?>(p[0] as Set),
+      ),
     };
 
 Map<String, Object?> _dartCore() => {

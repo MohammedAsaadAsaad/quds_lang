@@ -918,7 +918,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                   crossAxisAlignment: CrossAxisAlignment.start
                   children:
                     Text(t("مشغّل قدس", "Quds Player"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _fg(), fontSize: 17.0, fontWeight: FontWeight.w800))
-                    Text("v1.3 · {Platform.operatingSystem}", maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _subFg(), fontSize: 10.8))
+                    Text("v1.3.2 · {Platform.operatingSystem}", maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _subFg(), fontSize: 10.8))
               InkWell:
                 key: Key("player_tasks_btn")
                 onTap: _openTaskManager

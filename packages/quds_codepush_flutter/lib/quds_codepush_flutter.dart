@@ -19,6 +19,8 @@ export 'package:quds/interpreter.dart'
         buildQudsUiModule,
         decodeBase64UrlStrict;
 
+export 'src/canvas_viewport_widgets.dart'
+    show QudsInteractiveCanvasWidget, QudsInteractiveViewport3DWidget;
 export 'src/controller.dart'
     show QudsCodePushConfig, QudsCodePushController, QudsHostActionHandler;
 export 'src/platform_storage.dart'

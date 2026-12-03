@@ -19,6 +19,7 @@ import 'package:quds/src/walk.dart';
 import 'package:quds/src/sdk.dart';
 import 'package:quds/src/cli_ui.dart';
 import 'package:quds/src/toolchain.dart';
+import 'package:quds/src/qapp_pub_bundler.dart';
 
 Future<void> main(List<String> rawArguments) async {
   final parsed = extractGlobalCliFlags(rawArguments);
@@ -7552,6 +7553,23 @@ Usage:
         return;
       }
 
+      QappPubBundleResult? pubBundle;
+      final rawDeps = manifestJson['dependencies'];
+      if (rawDeps is Map && rawDeps.isNotEmpty) {
+        final rawOverrides = manifestJson['dependencyOverrides'];
+        stdout.writeln(
+          'Resolving ${rawDeps.length} pub dependency(ies) from quds_app.json...',
+        );
+        pubBundle = await bundleQappPubDependencies(
+          Map<String, Object?>.from(rawDeps),
+          dependencyOverrides: rawOverrides is Map
+              ? Map<String, Object?>.from(rawOverrides)
+              : null,
+          projectDirPath: dir.path,
+        );
+        files.addAll(pubBundle.files);
+      }
+
       Uint8List? iconPng;
       final iconOpt = opt('--icon');
       if (iconOpt != null) {
@@ -7651,6 +7669,10 @@ Usage:
           '  Embedded Icon: ${info.hasEmbeddedIcon ? '${info.iconBytesLength} bytes (PNG)' : 'none'}');
       stdout.writeln(
           '  Files/Assets: ${info.sourceFileCount} source(s), ${info.assetCount} asset(s)');
+      if (pubBundle != null && pubBundle.bundledPackages.isNotEmpty) {
+        stdout.writeln(
+            '  Bundled pub:  ${pubBundle.bundledPackages.join(', ')} (${pubBundle.files.length} files)');
+      }
       stdout.writeln(
           '  Signed:       ${info.isSigned ? 'Ed25519 verified' : 'unsigned'}');
       stdout.writeln('  SHA-256:      ${info.payloadSha256Hex}');
@@ -7770,7 +7792,7 @@ Usage:
         final runner = await QappIsolatedRunner.spawn(
           workspace: ws,
           workDirPath: workDir.path,
-          maxSteps: 1000000,
+          maxSteps: 4000000,
           maxCallDepth: 128,
           maxCollectionLength: 100000,
         );

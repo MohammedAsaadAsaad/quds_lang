@@ -511,4 +511,117 @@ onAction(action: String, data: Map, payload: Map) -> Map:
       expect(find.text('Screen:settings'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'ui.canvas and ui.viewport3d render generic 2D/3D primitives with interactive gestures',
+    (tester) async {
+      Map<String, Object?>? lastViewport;
+      Map<String, Object?>? lastCamera;
+
+      final tree = <Object?, Object?>{
+        'type': 'page',
+        'theme': 'light',
+        'scroll': true,
+        'body': {
+          'type': 'column',
+          'padding': 12,
+          'gap': 12,
+          'children': [
+            {
+              'type': 'canvas',
+              'height': 240,
+              'xMin': -5.0,
+              'xMax': 5.0,
+              'yMin': -3.0,
+              'yMax': 3.0,
+              'onViewportChange': 'viewport_changed',
+              'legend': [
+                {'label': 'Curve A', 'color': '#2563EB'},
+                {'label': 'Curve B', 'color': '#DC2626'},
+              ],
+              'shapes': [
+                {
+                  'kind': 'polyline',
+                  'label': 'Curve A',
+                  'color': '#2563EB',
+                  'points': [
+                    [-4.0, -2.0],
+                    [0.0, 0.5],
+                    [4.0, 2.0],
+                  ],
+                },
+                {
+                  'kind': 'circle',
+                  'cx': 0.0,
+                  'cy': 0.5,
+                  'pixelRadius': 5.0,
+                  'color': '#DC2626',
+                  'fill': '#DC2626',
+                },
+              ],
+            },
+            {
+              'type': 'viewport3d',
+              'height': 260,
+              'onCameraChange': 'camera_changed',
+              'legend': [
+                {'label': 'Surface 1', 'color': '#2563EB'},
+              ],
+              'meshes': [
+                {
+                  'kind': 'grid',
+                  'color': '#2563EB',
+                  'palette': 'ocean',
+                  'rows': [
+                    [
+                      [-1.0, -1.0, 0.2],
+                      [1.0, -1.0, 0.8],
+                    ],
+                    [
+                      [-1.0, 1.0, 0.6],
+                      [1.0, 1.0, -0.3],
+                    ],
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (ctx) => QudsSduiRenderer.fromHandler(
+              onAction: (action, payload) async {
+                if (action == 'viewport_changed') lastViewport = payload;
+                if (action == 'camera_changed') lastCamera = payload;
+              },
+            ).render(ctx, tree),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(QudsInteractiveCanvasWidget), findsOneWidget);
+      expect(find.byType(QudsInteractiveViewport3DWidget), findsOneWidget);
+      expect(find.text('Curve A'), findsOneWidget);
+      expect(find.text('Surface 1'), findsOneWidget);
+
+      // Zoom in on 2D canvas -> fires debounced onViewportChange
+      await tester.tap(find.byIcon(Icons.add_rounded).first);
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(lastViewport, isNotNull);
+      expect((lastViewport!['xMax'] as double), lessThan(5.0));
+
+      // Orbit drag on 3D viewport -> fires onCameraChange
+      await tester.drag(
+        find.byType(QudsInteractiveViewport3DWidget),
+        const Offset(60, -20),
+      );
+      await tester.pump();
+      expect(lastCamera, isNotNull);
+      expect(lastCamera!['yaw'], isA<double>());
+    },
+  );
 }

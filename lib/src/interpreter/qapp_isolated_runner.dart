@@ -744,8 +744,8 @@ class QappIsolatedRunner {
   static Future<QappIsolatedRunner> spawn({
     required QudsWorkspace workspace,
     required String workDirPath,
-    Duration actionTimeout = const Duration(seconds: 4),
-    int maxSteps = 600000,
+    Duration actionTimeout = const Duration(seconds: 12),
+    int maxSteps = 4000000,
     int maxCallDepth = 128,
     int maxCollectionLength = 50000,
     Map<String, Object?> initialState = const {},
@@ -778,6 +778,7 @@ class QappIsolatedRunner {
         'maxSteps': maxSteps,
         'maxCallDepth': maxCallDepth,
         'maxCollectionLength': maxCollectionLength,
+        'timeoutMs': actionTimeout.inMilliseconds,
       },
       paused: false,
       errorsAreFatal: false,
@@ -1484,9 +1485,10 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
   final deniedCaps = rawDenied is List
       ? <String>{for (final c in rawDenied) '$c'}
       : const <String>{};
-  final maxSteps = (init['maxSteps'] as int?) ?? 600000;
+  final maxSteps = (init['maxSteps'] as int?) ?? 4000000;
   final maxCallDepth = (init['maxCallDepth'] as int?) ?? 128;
   final maxCollectionLength = (init['maxCollectionLength'] as int?) ?? 50000;
+  final timeoutMs = (init['timeoutMs'] as int?) ?? 12000;
 
   final inbox = ReceivePort();
   QudsSession? session;
@@ -1497,6 +1499,7 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
         maxSteps: maxSteps,
         maxCallDepth: maxCallDepth,
         maxCollectionLength: maxCollectionLength,
+        timeout: Duration(milliseconds: timeoutMs),
       ),
     );
     session.attachWorkspace(ws);

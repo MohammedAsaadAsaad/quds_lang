@@ -1622,6 +1622,15 @@ class QudsSession {
       }),
     );
     add(
+      'num',
+      QudsNamespace('num', {
+        'parse':
+            QudsNativeFunction('num.parse', (p, n, c) => num.parse('${p[0]}')),
+        'tryParse': QudsNativeFunction(
+            'num.tryParse', (p, n, c) => num.tryParse('${p[0]}')),
+      }),
+    );
+    add(
       'BigInt',
       QudsNamespace('BigInt', {
         'zero': BigInt.zero,
@@ -1667,6 +1676,8 @@ class QudsSession {
     add(
       'List',
       QudsNamespace('List', {
+        'empty': QudsNativeFunction('List.empty',
+            (p, n, c) => List<Object?>.empty(growable: n['growable'] == true)),
         'filled': QudsNativeFunction('List.filled', (p, n, c) {
           final len = p[0] as int;
           if (policy.maxCollectionLength != null &&
@@ -1706,25 +1717,123 @@ class QudsSession {
     );
     add(
       'Map',
-      QudsNamespace('Map', {
-        'from': QudsNativeFunction(
-            'Map.from', (p, n, c) => Map<Object?, Object?>.from(p[0] as Map)),
-        'of': QudsNativeFunction(
-            'Map.of', (p, n, c) => Map<Object?, Object?>.from(p[0] as Map)),
-        'fromEntries': QudsNativeFunction('Map.fromEntries', (p, n, c) {
-          final entries = (p[0] as Iterable).cast<MapEntry<Object?, Object?>>();
-          return Map<Object?, Object?>.fromEntries(entries);
-        }),
-      }),
+      QudsCallableNamespace(
+        'Map',
+        (p, n, c) => <Object?, Object?>{},
+        {
+          'from': QudsNativeFunction(
+              'Map.from', (p, n, c) => Map<Object?, Object?>.from(p[0] as Map)),
+          'of': QudsNativeFunction(
+              'Map.of', (p, n, c) => Map<Object?, Object?>.from(p[0] as Map)),
+          'unmodifiable': QudsNativeFunction('Map.unmodifiable',
+              (p, n, c) => Map<Object?, Object?>.unmodifiable(p[0] as Map)),
+          'identity': QudsNativeFunction(
+              'Map.identity', (p, n, c) => Map<Object?, Object?>.identity()),
+          'fromEntries': QudsNativeFunction('Map.fromEntries', (p, n, c) {
+            final entries =
+                (p[0] as Iterable).cast<MapEntry<Object?, Object?>>();
+            return Map<Object?, Object?>.fromEntries(entries);
+          }),
+        },
+      ),
     );
     add(
       'Set',
-      QudsNamespace('Set', {
-        'from': QudsNativeFunction(
-            'Set.from', (p, n, c) => Set<Object?>.from(p[0] as Iterable)),
-        'of': QudsNativeFunction(
-            'Set.of', (p, n, c) => Set<Object?>.from(p[0] as Iterable)),
-      }),
+      QudsCallableNamespace(
+        'Set',
+        (p, n, c) => <Object?>{},
+        {
+          'from': QudsNativeFunction(
+              'Set.from', (p, n, c) => Set<Object?>.from(p[0] as Iterable)),
+          'of': QudsNativeFunction(
+              'Set.of', (p, n, c) => Set<Object?>.from(p[0] as Iterable)),
+          'unmodifiable': QudsNativeFunction('Set.unmodifiable',
+              (p, n, c) => Set<Object?>.unmodifiable(p[0] as Iterable)),
+          'identity': QudsNativeFunction(
+              'Set.identity', (p, n, c) => Set<Object?>.identity()),
+        },
+      ),
+    );
+    add(
+      'MapEntry',
+      QudsNativeFunction('MapEntry', (p, n, c) => MapEntry(p[0], p[1]),
+          isSync: true),
+    );
+    add(
+      'UnimplementedError',
+      QudsNativeFunction('UnimplementedError',
+          (p, n, c) => UnimplementedError(p.isEmpty ? null : '${p[0]}'),
+          isSync: true),
+    );
+    add(
+      'UnsupportedError',
+      QudsNativeFunction('UnsupportedError',
+          (p, n, c) => UnsupportedError(p.isEmpty ? '' : '${p[0]}'),
+          isSync: true),
+    );
+    add(
+      'ArgumentError',
+      QudsCallableNamespace(
+        'ArgumentError',
+        (p, n, c) => ArgumentError(p.isEmpty ? null : p[0]),
+        {
+          'value': QudsNativeFunction(
+            'ArgumentError.value',
+            (p, n, c) => ArgumentError.value(
+              p[0],
+              p.length > 1 ? p[1] as String? : null,
+              p.length > 2 ? p[2] : null,
+            ),
+            isSync: true,
+          ),
+          'notNull': QudsNativeFunction(
+            'ArgumentError.notNull',
+            (p, n, c) => ArgumentError.notNull(p.isEmpty ? null : '${p[0]}'),
+            isSync: true,
+          ),
+        },
+      ),
+    );
+    add(
+      'StateError',
+      QudsNativeFunction(
+          'StateError', (p, n, c) => StateError(p.isEmpty ? '' : '${p[0]}'),
+          isSync: true),
+    );
+    add(
+      'RangeError',
+      QudsCallableNamespace(
+        'RangeError',
+        (p, n, c) => RangeError(p.isEmpty ? null : p[0]),
+        {
+          'value': QudsNativeFunction(
+            'RangeError.value',
+            (p, n, c) => RangeError.value(p[0] as num),
+            isSync: true,
+          ),
+          'range': QudsNativeFunction(
+            'RangeError.range',
+            (p, n, c) => RangeError.range(
+              p[0] as num,
+              p[1] as int?,
+              p[2] as int?,
+            ),
+            isSync: true,
+          ),
+        },
+      ),
+    );
+    add(
+      'FormatException',
+      QudsNativeFunction(
+        'FormatException',
+        (p, n, c) => FormatException(
+          p.isEmpty ? '' : '${p[0]}',
+          p.length > 1 ? p[1] : null,
+          p.length > 2 ? p[2] as int? : null,
+        ),
+        isSync: true,
+      ),
     );
   }
 }

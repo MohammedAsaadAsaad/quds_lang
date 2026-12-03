@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/interpreter.dart';
 import 'package:quds/interpreter_isolate.dart';
+import 'package:quds_codepush_flutter/quds_codepush_flutter.dart';
 import 'package:quds_studio/audio_engine.dart';
 import 'package:quds_studio/standalone_app_page.dart';
 import '../.dart_tool/quds/out/lib/main.dart';
@@ -324,7 +325,8 @@ void main() {
     }
   });
 
-  testWidgets('Radiant Light-Mode Scientific Calculator (quds_prism_calc.qapp) runs cleanly on Mobile & Desktop with Light Theme',
+  testWidgets(
+      'Radiant Light-Mode Scientific Calculator v2.0 (quds_prism_calc.qapp with bundled pub.dev quds_formula_parser) runs calc, 2D & 3D graphing on Mobile & Desktop',
       (tester) async {
     final calcFile = File(
       '/home/antigravity/MohammedAsaadAsaad/quds_examples/qapp_packages/quds_prism_calc/dist/quds_prism_calc.qapp',
@@ -334,6 +336,10 @@ void main() {
     final raw = calcFile.readAsBytesSync();
     final decoded = QappCodec.decode(raw, enforceRuntime: hostRuntimeInfo());
     final ws = decoded.package.toWorkspace();
+    expect(
+      ws.files.keys,
+      contains('packages/quds_formula_parser/lib/quds_formula_parser.quds'),
+    );
     final tmpWork = Directory.systemTemp.createTempSync('quds_calc_widget_');
     addTearDown(() {
       if (tmpWork.existsSync()) tmpWork.deleteSync(recursive: true);
@@ -356,17 +362,23 @@ void main() {
         ),
       ),
     );
-    for (var i = 0; i < 50; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    for (var i = 0; i < 120; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
       await tester.pump();
       if (find.byKey(const ValueKey('calc_key_7')).evaluate().isNotEmpty) break;
     }
     expect(find.byKey(const ValueKey('calc_key_7')), findsOneWidget);
     // Verify Light Theme applied even inside Dark parent MaterialApp!
-    expect(Theme.of(tester.element(find.byKey(const ValueKey('calc_key_7')))).brightness, Brightness.light);
+    expect(
+      Theme.of(tester.element(find.byKey(const ValueKey('calc_key_7'))))
+          .brightness,
+      Brightness.light,
+    );
     expect(find.byKey(const Key('quds_ui_back_btn')), findsNothing);
 
-    // Evaluate 7 * 8 = 56
+    // Evaluate 7 * 8 = 56 via bundled pub.dev quds_formula_parser
     for (final step in [
       ('calc_key_7', '7'),
       ('calc_key_mul', '7*'),
@@ -376,33 +388,74 @@ void main() {
       await tester.ensureVisible(find.byKey(ValueKey(step.$1)));
       await tester.pump();
       await tester.tap(find.byKey(ValueKey(step.$1)));
-      for (var i = 0; i < 20; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      for (var i = 0; i < 40; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
         await tester.pump();
         if (find.text(step.$2).evaluate().isNotEmpty) break;
       }
-      expect(find.text(step.$2), findsWidgets, reason: 'After tapping ${step.$1}');
+      expect(find.text(step.$2), findsWidgets,
+          reason: 'After tapping ${step.$1}');
     }
+
+    // Switch to 2D Multi-Function Graphing tab -> QudsInteractiveCanvasWidget
+    await tester.tap(find.byKey(const ValueKey('calc_nav_mobile_graph2d')));
+    for (var i = 0; i < 80; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      if (find.byType(QudsInteractiveCanvasWidget).evaluate().isNotEmpty) break;
+    }
+    expect(find.byType(QudsInteractiveCanvasWidget), findsOneWidget);
+    expect(find.text('f1: Sin(x)'), findsOneWidget);
+    expect(find.text('f2: Cos(x) * 0.8'), findsOneWidget);
+
+    // Switch to 3D Multi-Surface Graphing tab -> QudsInteractiveViewport3DWidget
+    await tester.tap(find.byKey(const ValueKey('calc_nav_mobile_graph3d')));
+    for (var i = 0; i < 100; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      if (find.byType(QudsInteractiveViewport3DWidget).evaluate().isNotEmpty) {
+        break;
+      }
+    }
+    expect(find.byType(QudsInteractiveViewport3DWidget), findsOneWidget);
+    expect(find.text('z1: Sin(Sqrt(x^2 + y^2)) * 2'), findsOneWidget);
+    expect(find.text('z2: 0.14 * (x^2 - y^2)'), findsOneWidget);
 
     // Switch to Desktop (1280x800) & navigate to Units screen
     tester.view.physicalSize = const Size(1280, 800);
     await tester.pump();
-    for (var i = 0; i < 15; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+    for (var i = 0; i < 30; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
       await tester.pump();
-      if (find.byKey(const ValueKey('calc_nav_desktop_units')).evaluate().isNotEmpty) break;
+      if (find.byKey(const ValueKey('calc_nav_desktop_units'))
+          .evaluate()
+          .isNotEmpty) {
+        break;
+      }
     }
     expect(find.byKey(const ValueKey('calc_nav_desktop_units')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('calc_nav_desktop_units')));
-    for (var i = 0; i < 15; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+    for (var i = 0; i < 30; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
       await tester.pump();
       if (find.text('محوّل الوحدات العلمي').evaluate().isNotEmpty) break;
     }
     expect(find.text('محوّل الوحدات العلمي'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 220)));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 220)),
+    );
     await tester.pump();
   });
 

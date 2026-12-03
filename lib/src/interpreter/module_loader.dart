@@ -748,7 +748,7 @@ class QudsModuleLoader {
         }
       }
     }
-    if (onExtension != null && decl.prefix == null) {
+    if (onExtension != null) {
       for (final (ext, extEnv, extSec) in module.extensions) {
         if (section != null &&
             section.isNotEmpty &&
@@ -826,6 +826,13 @@ class QudsModuleLoader {
       return cached;
     }
 
+    if (workspacePath.startsWith('packages/')) {
+      final segs = workspacePath.split('/');
+      if (segs.length >= 3 && segs[1].isNotEmpty) {
+        return _loadBundledPackage(segs[1], workspacePath, span);
+      }
+    }
+
     if (_loadingStack.contains(workspacePath)) {
       final startIdx = _loadingStack.indexOf(workspacePath);
       final chain = [..._loadingStack.sublist(startIdx), workspacePath];
@@ -856,6 +863,203 @@ class QudsModuleLoader {
     } finally {
       _loadingStack.removeLast();
     }
+  }
+
+  /// Loads a bundled external package under `packages/<pkgName>/...` as a
+  /// single cohesive library graph (handling Dart-style barrel `export`s,
+  /// mutual intra-package imports, topological superclass registration, and
+  /// extension forwarding).
+  Future<_LoadedModule> _loadBundledPackage(
+    String pkgName,
+    String requestedPath,
+    SourceSpan span,
+  ) async {
+    final pkgPrefix = 'packages/$pkgName/';
+    final pkgCacheKey = 'bundled_pkg:$pkgName';
+    final cachedPkg = _sessionCache[pkgCacheKey];
+    if (cachedPkg != null) {
+      return cachedPkg;
+    }
+
+    final ws = workspace!;
+    final pkgFiles = ws
+        .listFiles(extension: '.quds')
+        .where((p) => p.startsWith(pkgPrefix))
+        .toList()
+      ..sort();
+    if (pkgFiles.isEmpty) {
+      throw QudsRuntimeException(
+        'Bundled package `$pkgName` has no `.quds` source files.',
+        span,
+        code: 'E900',
+      );
+    }
+
+    final pkgEnv = createBaseEnvironment();
+    final externalImports = <(ImportDeclaration, String)>[];
+    final functions = <FunctionDeclaration>[];
+    final classes = <ClassDeclaration>[];
+    final extensions = <ExtensionDeclaration>[];
+    final bindings = <Binding>[];
+    final otherStmts = <Statement>[];
+    final declaredPublicNames = <String>{};
+    final moduleExtensions =
+        <(ExtensionDeclaration, QudsEnvironment, String)>[];
+
+    for (final path in pkgFiles) {
+      final src = ws.readFile(path);
+      if (src == null) continue;
+      final prog = Parser(Lexer().tokenize(src, file: path)).parse();
+      for (final stmt in prog.statements) {
+        if (stmt is ImportDeclaration) {
+          final target = libraryTarget(stmt.uri);
+          // All relative imports (no URI scheme) and same-package `package:<pkg>`
+          // imports/exports are intra-package and share `pkgEnv`.
+          if (!target.contains(':') ||
+              target == 'package:$pkgName' ||
+              target.startsWith('package:$pkgName/')) {
+            continue;
+          }
+          final resolved = ws.resolveImportPath(stmt.uri, fromFile: path);
+          if (resolved != null && resolved.startsWith(pkgPrefix)) {
+            continue;
+          }
+          externalImports.add((stmt, path));
+        } else if (stmt is FunctionDeclaration) {
+          functions.add(stmt);
+          if (!stmt.name.startsWith('_') && stmt.visibility != 'internal') {
+            declaredPublicNames.add(stmt.name);
+          }
+        } else if (stmt is ClassDeclaration) {
+          classes.add(stmt);
+          if (!stmt.name.startsWith('_') && stmt.visibility != 'internal') {
+            declaredPublicNames.add(stmt.name);
+          }
+        } else if (stmt is ExtensionDeclaration) {
+          extensions.add(stmt);
+          moduleExtensions.add((stmt, pkgEnv, ''));
+        } else if (stmt is Binding) {
+          bindings.add(stmt);
+          if (!stmt.name.startsWith('_')) {
+            declaredPublicNames.add(stmt.name);
+          }
+        } else if (stmt is SectionDeclaration) {
+          continue;
+        } else {
+          otherStmts.add(stmt);
+        }
+      }
+    }
+
+    // Topologically sort classes so superclasses & mixins are always declared first.
+    final classByName = <String, ClassDeclaration>{
+      for (final c in classes) c.name: c,
+    };
+    final sortedClasses = <ClassDeclaration>[];
+    final visitedClasses = <String>{};
+    String baseTypeName(String raw) {
+      final lt = raw.indexOf('<');
+      return (lt >= 0 ? raw.substring(0, lt) : raw).trim();
+    }
+
+    void visitClass(ClassDeclaration c) {
+      if (!visitedClasses.add(c.name)) return;
+      if (c.superclass != null) {
+        final sup = classByName[baseTypeName(c.superclass!)];
+        if (sup != null) visitClass(sup);
+      }
+      for (final m in c.mixins) {
+        final mx = classByName[baseTypeName(m)];
+        if (mx != null) visitClass(mx);
+      }
+      for (final i in c.interfaces) {
+        final iface = classByName[baseTypeName(i)];
+        if (iface != null) visitClass(iface);
+      }
+      sortedClasses.add(c);
+    }
+
+    for (final c in classes) {
+      visitClass(c);
+    }
+
+    late QudsEvaluator evaluator;
+    evaluator = createModuleEvaluator(
+      pkgEnv,
+      (imp, env) async {
+        await resolveImport(
+          imp,
+          env,
+          isInternalSdk: false,
+          fromFile: imp.span.file,
+          onExtension: (ext, extEnv) {
+            evaluator.registerExtension(ext, extEnv);
+            moduleExtensions.add((ext, extEnv, ''));
+          },
+        );
+      },
+      isSdk: false,
+    );
+
+    // 1. Resolve all external imports & re-exports (dart:math, dart:collection, other pub packages, etc.)
+    final seenExternalKeys = <String>{};
+    for (final (imp, fromPath) in externalImports) {
+      final dedupeKey =
+          '${imp.export}|${imp.uri}|${imp.prefix ?? ''}|${imp.show.join(",")}|${imp.hide.join(",")}';
+      if (!seenExternalKeys.add(dedupeKey)) continue;
+      final selected = await resolveImport(
+        imp,
+        pkgEnv,
+        isInternalSdk: false,
+        fromFile: fromPath,
+        onExtension: (ext, extEnv) {
+          evaluator.registerExtension(ext, extEnv);
+          moduleExtensions.add((ext, extEnv, ''));
+        },
+      );
+      if (imp.export) {
+        for (final entry in selected.entries) {
+          if (!pkgEnv.containsLocal(entry.key)) {
+            pkgEnv.define(entry.key, entry.value);
+          }
+          declaredPublicNames.add(entry.key);
+        }
+      }
+    }
+
+    // 2. Evaluate functions, topologically sorted classes, extensions, then top-level bindings.
+    final combinedProgram = Program(<Statement>[
+      ...functions,
+      ...sortedClasses,
+      ...extensions,
+      ...bindings,
+      ...otherStmts,
+    ], span);
+    await evaluator.executeProgram(
+      combinedProgram,
+      env: pkgEnv,
+      resetBudget: false,
+    );
+
+    final publicExports = <String, Object?>{};
+    for (final name in declaredPublicNames) {
+      final slot = pkgEnv.localSlots[name];
+      if (slot != null) {
+        publicExports[name] = slot.value;
+      }
+    }
+
+    final mod = _LoadedModule(
+      uri: 'package:$pkgName',
+      publicExports: publicExports,
+      sectionExports: const {},
+      extensions: moduleExtensions,
+    );
+    _sessionCache[pkgCacheKey] = mod;
+    for (final path in pkgFiles) {
+      _sessionCache['workspace:$path'] = mod;
+    }
+    return mod;
   }
 
   Future<_LoadedModule> _loadDefault(String targetUri, SourceSpan span) async {
@@ -988,10 +1192,8 @@ class QudsModuleLoader {
           fromFile: fileName,
           onExtension: (ext, extEnv) {
             evaluator.registerExtension(ext, extEnv);
-            if (imp.export) {
-              moduleExtensions
-                  .add((ext, extEnv, exportSectionByDecl[imp] ?? ''));
-            }
+            moduleExtensions
+                .add((ext, extEnv, exportSectionByDecl[imp] ?? ''));
           },
         );
         if (imp.export) {

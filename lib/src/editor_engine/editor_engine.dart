@@ -1119,8 +1119,17 @@ class QudsEditorEngine {
                       workspace.hasAnyFile('framework.yaml') ||
                       workspace.hasAnyFile('app/index.qhtml') ||
                       workspace.hasAnyFile('routes/index.qhtml'));
+              final isAppOrGameWorkspace = workspace != null &&
+                  (workspace.hasAnyFile('pubspec.yaml') ||
+                      workspace.hasAnyFile('quds_game.json'));
+              final isFlutterPackageWorkspace =
+                  isAppOrGameWorkspace && target.startsWith('package:');
+              final isHostModuleImport =
+                  isAppOrGameWorkspace && target.startsWith('host:');
               final isWebRuntimeImport = target == 'quds:web' ||
                   target == 'quds:cli' ||
+                  isHostModuleImport ||
+                  isFlutterPackageWorkspace ||
                   (isWebWorkspace &&
                       (target.startsWith('host:') ||
                           target.startsWith('native:') ||
@@ -1130,6 +1139,7 @@ class QudsEditorEngine {
                   target.startsWith('dart:') ||
                   target.startsWith('host:') ||
                   target.startsWith('native:') ||
+                  isFlutterPackageWorkspace ||
                   knownHostUris.contains(target);
               if (isExternalScheme &&
                   !isWebRuntimeImport &&
@@ -1242,6 +1252,10 @@ class QudsEditorEngine {
             }
           } else if (workspace != null &&
               !target.startsWith('dart:') &&
+              !((workspace.hasAnyFile('pubspec.yaml') ||
+                      workspace.hasAnyFile('quds_game.json')) &&
+                  (target.startsWith('host:') ||
+                      target.startsWith('package:'))) &&
               !(isWebWorkspace &&
                   (target.startsWith('host:') ||
                       target.startsWith('native:') ||

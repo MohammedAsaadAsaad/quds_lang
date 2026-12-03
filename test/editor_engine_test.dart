@@ -413,5 +413,47 @@ router = web.router()
       expect(fixedTypo, contains('e3d.pressed("go")'));
       expect(engine.analyze(fixedTypo).diagnostics, isEmpty);
     });
+
+    test(
+        'accepts host:* runtime modules, relative sibling imports with file:, and package:* imports in pubspec workspaces',
+        () {
+      final ws = QudsWorkspace(
+        name: 'quds_horizon_3d',
+        entryPoint: 'quds/baseline/main.quds',
+        files: {
+          'pubspec.yaml': 'name: quds_horizon_3d\n',
+          'quds/baseline/hud.quds': 'version() -> String = "1.0.0"\n',
+          'quds/baseline/main.quds': '''
+use quds:engine3d as e3d
+use host:horizon as host
+use "hud.quds" as hud
+
+v = hud.version()
+lang = host.lang()
+''',
+          'lib/standalone_app.quds': '''
+use package:flutter/material.dart
+use package:quds/interpreter.dart
+
+main() -> void:
+  print("ok")
+''',
+        },
+      );
+      final session = QudsSession()..attachWorkspace(ws);
+      final engine = QudsEditorEngine(session: session);
+
+      final mainRes = engine.analyze(
+        ws.readFile('quds/baseline/main.quds')!,
+        file: 'quds/baseline/main.quds',
+      );
+      expect(mainRes.diagnostics, isEmpty);
+
+      final appRes = engine.analyze(
+        ws.readFile('lib/standalone_app.quds')!,
+        file: 'lib/standalone_app.quds',
+      );
+      expect(appRes.diagnostics, isEmpty);
+    });
   });
 }

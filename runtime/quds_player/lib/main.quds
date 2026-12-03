@@ -1,9 +1,10 @@
-# نقطة الدخول لتطبيق مشغّل قدس (Quds Player / Runtime v1.2) — مكتوب 100% بلغة قدس (Quds 1.2)
+# نقطة الدخول لتطبيق مشغّل قدس (Quds Player / Runtime v1.3) — مكتوب 100% بلغة قدس (Quds 1.2)
 use package:flutter/material.dart
 use package:quds/interpreter.dart
 use package:quds/interpreter_isolate.dart
 use package:quds_studio/standalone_app_page.dart
 use player_home_page
+use player_settings_store
 use qapp_library_store
 use quds_ui_app_page
 
@@ -30,23 +31,53 @@ class QudsPlayerApp extends StatefulWidget:
   createState() -> State<QudsPlayerApp> = _QudsPlayerAppState()
 
 class _QudsPlayerAppState extends State<QudsPlayerApp>:
-  var isArabic: bool = true
+  var settings: QudsPlayerSettings = QudsPlayerSettings()
+
+  initState() -> void:
+    super.initState()
+    _loadSettings()
+
+  _loadSettings() async -> Future<void>:
+    loaded = await loadPlayerSettings()
+    if mounted:
+      upd = () -> :
+        settings = loaded
+      setState(upd)
+
+  _persistSettings() -> void:
+    savePlayerSettings(settings)
+    if mounted:
+      upd = () -> :
+        settings = settings
+      setState(upd)
 
   _toggleLang() -> void:
-    upd = () -> :
-      isArabic = not isArabic
-    setState(upd)
+    settings.isArabic = not settings.isArabic
+    _persistSettings()
+
+  _toggleTheme() -> void:
+    settings.isDark = not settings.isDark
+    _persistSettings()
 
   build(context: BuildContext) -> Widget:
-    theme = ThemeData:
+    isArabic = settings.isArabic
+    isDark = settings.isDark
+    darkTheme = ThemeData:
       useMaterial3: true
       brightness: Brightness.dark
       fontFamily: "Cairo"
-      scaffoldBackgroundColor: Color(0xFF080D14)
+      scaffoldBackgroundColor: Color(0xFF070C13)
       colorScheme: ColorScheme.dark(primary: Color(0xFF2DD4BF), secondary: Color(0xFFF59E0B), surface: Color(0xFF101722))
+    lightTheme = ThemeData:
+      useMaterial3: true
+      brightness: Brightness.light
+      fontFamily: "Cairo"
+      scaffoldBackgroundColor: Color(0xFFF3F6FB)
+      colorScheme: ColorScheme.light(primary: Color(0xFF0D9488), secondary: Color(0xFFD97706), surface: Color(0xFFFFFFFF))
+    theme = if isDark: darkTheme else: lightTheme
 
     launchTarget = widget.launchQappPath
-    homeWidget = if launchTarget != null and launchTarget.isNotEmpty: _DirectQappWindowHost(qappPath: launchTarget, isArabic: isArabic) else: QudsPlayerHomePage(isArabic: isArabic, onToggleLanguage: _toggleLang)
+    homeWidget = if launchTarget != null and launchTarget.isNotEmpty: _DirectQappWindowHost(qappPath: launchTarget, isArabic: isArabic) else: QudsPlayerHomePage(isArabic: isArabic, isDark: isDark, settings: settings, onToggleLanguage: _toggleLang, onToggleTheme: _toggleTheme, onSettingsChanged: _persistSettings)
 
     return MaterialApp:
       title: if isArabic: "مشغّل قدس" else: "Quds Player"
@@ -86,13 +117,15 @@ class _DirectQappWindowHostState extends State<_DirectQappWindowHost>:
             errorText = rec.compatibility.userMessage(isArabic: widget.isArabic)
           setState(updErr)
         return
+      playerCfg = await loadPlayerSettings()
+      deniedCaps = playerCfg.deniedSetFor(rec.info.manifest.id)
       decoded = QappCodec.decode(rec.bytes, enforceRuntime: hostRuntimeInfo())
       ws = decoded.package.toWorkspace()
       titleText = rec.info.manifest.displayName(isArabic: widget.isArabic)
       accent = _parseColorHex(rec.info.manifest.accentColor)
       entrySrc = ws.readFile(ws.entryPoint) ?? ""
       isDeclarativeUi = entrySrc.contains("quds:ui") and entrySrc.contains("render(")
-      pageWidget = if isDeclarativeUi: QudsUiAppPage(title: titleText, accentColor: accent, workspace: ws, workDirPath: rec.workDirPath, isArabic: widget.isArabic) else: QudsStandaloneAppPage(title: titleText, accentColor: accent, workspace: ws, isArabic: widget.isArabic, isDark: true, compactControls: rec.info.manifest.compactControls, showTopBar: false, onConfigureSession: (sess: QudsSession) -> attachPerAppWorkDirModules(sess, rec.workDirPath))
+      pageWidget = if isDeclarativeUi: QudsUiAppPage(title: titleText, accentColor: accent, workspace: ws, workDirPath: rec.workDirPath, isArabic: widget.isArabic, deniedCapabilities: deniedCaps) else: QudsStandaloneAppPage(title: titleText, accentColor: accent, workspace: ws, isArabic: widget.isArabic, isDark: true, compactControls: rec.info.manifest.compactControls, showTopBar: false, onConfigureSession: (sess: QudsSession) -> attachPerAppWorkDirModules(sess, rec.workDirPath, deniedCapabilities: deniedCaps))
       if mounted:
         updOk = () -> :
           resolvedPage = pageWidget

@@ -17,9 +17,12 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
+import 'host_bridge.dart';
 import 'policy.dart';
 import 'session.dart';
 import 'storage_module.dart';
@@ -71,14 +74,164 @@ class QappLifecycleEvent {
   final String? error;
 }
 
+/// Timestamped runtime or lifecycle log entry recorded for a `.qapp` package.
+class QappRuntimeLogEntry {
+  const QappRuntimeLogEntry({
+    required this.timestamp,
+    required this.level,
+    required this.message,
+  });
+
+  final DateTime timestamp;
+  final String level; // 'lifecycle' | 'info' | 'warn' | 'error'
+  final String message;
+
+  String formatLine() {
+    final hh = timestamp.hour.toString().padLeft(2, '0');
+    final mm = timestamp.minute.toString().padLeft(2, '0');
+    final ss = timestamp.second.toString().padLeft(2, '0');
+    return '[$hh:$mm:$ss] [${level.toUpperCase()}] $message';
+  }
+
+  Map<String, Object?> toJson() => {
+        'ts': timestamp.toIso8601String(),
+        'level': level,
+        'message': message,
+      };
+
+  static QappRuntimeLogEntry? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final ts = DateTime.tryParse('${raw['ts'] ?? ''}') ?? DateTime.now();
+    final level = '${raw['level'] ?? 'info'}';
+    final msg = '${raw['message'] ?? ''}';
+    if (msg.isEmpty) return null;
+    return QappRuntimeLogEntry(timestamp: ts, level: level, message: msg);
+  }
+}
+
+/// Persistent per-app runtime & lifecycle log ring buffer (`<workDir>/.quds_runtime.log`).
+class QappRuntimeLogStore {
+  QappRuntimeLogStore._();
+
+  static const int _maxEntries = 100;
+  static const String logFileName = '.quds_runtime.log';
+  static final Map<String, List<QappRuntimeLogEntry>> _memory = {};
+
+  /// Records a runtime or lifecycle event for [appId] and persists it when
+  /// [workDirPath] is provided.
+  static void record(
+    String appId, {
+    required String level,
+    required String message,
+    String? workDirPath,
+  }) {
+    if (appId.isEmpty || message.trim().isEmpty) return;
+    final entry = QappRuntimeLogEntry(
+      timestamp: DateTime.now(),
+      level: level,
+      message: message.trim(),
+    );
+    final list = _memory.putIfAbsent(appId, () => <QappRuntimeLogEntry>[]);
+    list.add(entry);
+    if (list.length > _maxEntries) {
+      list.removeRange(0, list.length - _maxEntries);
+    }
+    if (workDirPath != null && workDirPath.trim().isNotEmpty) {
+      try {
+        final dir = Directory(workDirPath);
+        if (!dir.existsSync()) dir.createSync(recursive: true);
+        final f = File('$workDirPath/$logFileName');
+        final existing = <QappRuntimeLogEntry>[];
+        if (f.existsSync()) {
+          final decoded = jsonDecode(f.readAsStringSync());
+          if (decoded is List) {
+            for (final item in decoded) {
+              final parsed = QappRuntimeLogEntry.fromJson(item);
+              if (parsed != null) existing.add(parsed);
+            }
+          }
+        }
+        existing.add(entry);
+        if (existing.length > _maxEntries) {
+          existing.removeRange(0, existing.length - _maxEntries);
+        }
+        f.writeAsStringSync(
+          jsonEncode([for (final e in existing) e.toJson()]),
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// Reads all stored logs for [appId] (combining persisted `<workDir>` log
+  /// with in-memory entries).
+  static List<QappRuntimeLogEntry> readLogs(
+    String appId, {
+    String? workDirPath,
+  }) {
+    if (workDirPath != null && workDirPath.trim().isNotEmpty) {
+      try {
+        final f = File('$workDirPath/$logFileName');
+        if (f.existsSync()) {
+          final decoded = jsonDecode(f.readAsStringSync());
+          if (decoded is List) {
+            final loaded = <QappRuntimeLogEntry>[];
+            for (final item in decoded) {
+              final parsed = QappRuntimeLogEntry.fromJson(item);
+              if (parsed != null) loaded.add(parsed);
+            }
+            if (loaded.isNotEmpty) {
+              _memory[appId] = loaded;
+              return List<QappRuntimeLogEntry>.unmodifiable(loaded);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    return List<QappRuntimeLogEntry>.unmodifiable(
+      _memory[appId] ?? const <QappRuntimeLogEntry>[],
+    );
+  }
+
+  /// Clears stored logs for [appId] both in memory and on disk.
+  static void clearLogs(String appId, {String? workDirPath}) {
+    _memory.remove(appId);
+    if (workDirPath != null && workDirPath.trim().isNotEmpty) {
+      try {
+        final f = File('$workDirPath/$logFileName');
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {}
+    }
+  }
+}
+
+/// Snapshot metadata for a currently running `.qapp` instance (in-process
+/// Isolate or detached Desktop window) displayed by the Task Manager.
+class QappRunningProcessInfo {
+  const QappRunningProcessInfo({
+    required this.appId,
+    required this.startedAt,
+    required this.lifecycleState,
+    this.isDesktopWindow = false,
+    this.pid,
+  });
+
+  final String appId;
+  final DateTime startedAt;
+  final QappLifecycleState lifecycleState;
+  final bool isDesktopWindow;
+  final int? pid;
+
+  Duration get uptime => DateTime.now().difference(startedAt);
+}
+
 /// Process & instance registry tracking every running `.qapp` (both in-process
-/// isolated runners and detached Desktop OS windows) so updates or uninstalls
-/// can cleanly terminate active instances before replacing files.
+/// isolated runners and detached Desktop OS windows) so updates, uninstalls,
+/// and the Task Manager can inspect or cleanly terminate active instances.
 class QappProcessRegistry {
   QappProcessRegistry._();
 
   static final Map<String, Set<QappIsolatedRunner>> _runners = {};
-  static final Map<String, Set<int>> _desktopPids = {};
+  static final Map<String, Map<int, DateTime>> _desktopPids = {};
 
   /// Returns `true` if at least one instance of [appId] is currently running.
   static bool isRunning(String appId) {
@@ -95,6 +248,18 @@ class QappProcessRegistry {
     return activeRunners + desktopCount;
   }
 
+  /// Total number of active `.qapp` instances across all apps.
+  static int totalRunningCount() {
+    var total = 0;
+    for (final s in _runners.values) {
+      total += s.where((r) => r.isAlive).length;
+    }
+    for (final m in _desktopPids.values) {
+      total += m.length;
+    }
+    return total;
+  }
+
   /// Snapshot list of all app IDs currently running.
   static List<String> runningAppIds() {
     final ids = <String>{};
@@ -105,6 +270,39 @@ class QappProcessRegistry {
       if (e.value.isNotEmpty) ids.add(e.key);
     }
     return ids.toList()..sort();
+  }
+
+  /// Detailed snapshot of every running `.qapp` instance for the Task Manager.
+  static List<QappRunningProcessInfo> runningInstances() {
+    final out = <QappRunningProcessInfo>[];
+    for (final e in _runners.entries) {
+      for (final r in e.value) {
+        if (r.isAlive) {
+          out.add(
+            QappRunningProcessInfo(
+              appId: e.key,
+              startedAt: r.startedAt,
+              lifecycleState: r.lifecycleState,
+            ),
+          );
+        }
+      }
+    }
+    for (final e in _desktopPids.entries) {
+      for (final p in e.value.entries) {
+        out.add(
+          QappRunningProcessInfo(
+            appId: e.key,
+            startedAt: p.value,
+            lifecycleState: QappLifecycleState.resumed,
+            isDesktopWindow: true,
+            pid: p.key,
+          ),
+        );
+      }
+    }
+    out.sort((a, b) => b.startedAt.compareTo(a.startedAt));
+    return out;
   }
 
   static void _registerRunner(QappIsolatedRunner runner) {
@@ -123,15 +321,16 @@ class QappProcessRegistry {
   /// Registers a detached Desktop OS window process PID for [appId].
   static void registerDesktopProcess(String appId, int pid) {
     if (appId.isEmpty || pid <= 0) return;
-    _desktopPids.putIfAbsent(appId, () => <int>{}).add(pid);
+    _desktopPids.putIfAbsent(appId, () => <int, DateTime>{})[pid] =
+        DateTime.now();
   }
 
   /// Unregisters a detached Desktop OS window process PID for [appId].
   static void unregisterDesktopProcess(String appId, int pid) {
-    final set = _desktopPids[appId];
-    if (set == null) return;
-    set.remove(pid);
-    if (set.isEmpty) _desktopPids.remove(appId);
+    final map = _desktopPids[appId];
+    if (map == null) return;
+    map.remove(pid);
+    if (map.isEmpty) _desktopPids.remove(appId);
   }
 
   /// Gracefully terminates every running instance of [appId] (firing `onPause`
@@ -150,7 +349,7 @@ class QappProcessRegistry {
       await runner.terminate(reason: reason);
       terminated++;
     }
-    final pids = List<int>.from(_desktopPids[appId] ?? const <int>[]);
+    final pids = List<int>.from(_desktopPids[appId]?.keys ?? const <int>[]);
     for (final pid in pids) {
       try {
         Process.killPid(pid, ProcessSignal.sigterm);
@@ -160,49 +359,239 @@ class QappProcessRegistry {
     }
     return terminated;
   }
+
+  /// Gracefully terminates every running `.qapp` across the entire runtime.
+  static Future<int> terminateAll({String reason = 'exit'}) async {
+    var total = 0;
+    for (final id in runningAppIds()) {
+      total += await terminateApp(id, reason: reason);
+    }
+    return total;
+  }
 }
 
-/// Opens the native Desktop OS file browser dialog (Linux zenity/kdialog,
-/// macOS Finder via osascript, Windows OpenFileDialog via PowerShell) filtered
-/// to `.qapp` packages, returning the selected file path or `null` if cancelled.
-Future<String?> pickQappFileDesktop() async {
+/// Opens the native Desktop OS file browser dialog for selecting ONE OR MORE
+/// `.qapp` packages or `.zip` bundles containing `.qapp` packages.
+Future<List<String>> pickQappFilesDesktop() async {
   try {
     if (Platform.isLinux) {
       final res = await Process.run('zenity', [
         '--file-selection',
-        '--title=Select Quds .qapp Package',
-        '--file-filter=Quds App (*.qapp) | *.qapp',
+        '--multiple',
+        '--separator=\n',
+        '--title=Select Quds .qapp / .zip Package(s)',
+        '--file-filter=Quds Packages (*.qapp *.zip) | *.qapp *.zip',
       ]);
       if (res.exitCode == 0) {
-        final out = '${res.stdout}'.trim();
-        if (out.isNotEmpty) return out;
+        return '${res.stdout}'
+            .split('\n')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
       }
-      return null;
+      return const [];
     }
     if (Platform.isMacOS) {
       final res = await Process.run('osascript', [
         '-e',
-        'POSIX path of (choose file with prompt "Select Quds .qapp package")',
+        'set fs to choose file with prompt "Select Quds .qapp or .zip packages" with multiple selections allowed',
+        '-e',
+        'set out to ""',
+        '-e',
+        'repeat with f in fs',
+        '-e',
+        'set out to out & POSIX path of f & linefeed',
+        '-e',
+        'end repeat',
+        '-e',
+        'return out',
       ]);
       if (res.exitCode == 0) {
-        final out = '${res.stdout}'.trim();
-        if (out.isNotEmpty) return out;
+        return '${res.stdout}'
+            .split('\n')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
       }
-      return null;
+      return const [];
     }
     if (Platform.isWindows) {
       const ps =
-          r"Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = 'Quds App (*.qapp)|*.qapp|All files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }";
+          r"Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Multiselect = $true; $d.Filter = 'Quds Packages (*.qapp;*.zip)|*.qapp;*.zip|All files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') { $d.FileNames | ForEach-Object { Write-Output $_ } }";
       final res =
           await Process.run('powershell', ['-NoProfile', '-Command', ps]);
       if (res.exitCode == 0) {
-        final out = '${res.stdout}'.trim();
-        if (out.isNotEmpty) return out;
+        return '${res.stdout}'
+            .split(RegExp(r'\r?\n'))
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
       }
-      return null;
+      return const [];
     }
   } catch (_) {}
-  return null;
+  return const [];
+}
+
+/// Opens the native Desktop OS file browser dialog for selecting a single
+/// `.qapp` package, returning the selected file path or `null` if cancelled.
+Future<String?> pickQappFileDesktop() async {
+  final list = await pickQappFilesDesktop();
+  return list.isEmpty ? null : list.first;
+}
+
+/// Pure-Dart ZIP reader that extracts every `*.qapp` file inside [zipBytes]
+/// (supporting both Stored method 0 and Deflate method 8 via `ZLibDecoder(raw: true)`).
+List<Uint8List> extractQappEntriesFromZipBytes(Uint8List zipBytes) {
+  final out = <Uint8List>[];
+  if (zipBytes.length < 22) return out;
+  final bd = ByteData.sublistView(zipBytes);
+
+  // Locate End of Central Directory (EOCD) signature 0x06054b50 from the end
+  var eocdOffset = -1;
+  final minOff = zipBytes.length > 65557 ? zipBytes.length - 65557 : 0;
+  for (var i = zipBytes.length - 22; i >= minOff; i--) {
+    if (bd.getUint32(i, Endian.little) == 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) return out;
+
+  final totalEntries = bd.getUint16(eocdOffset + 10, Endian.little);
+  var cdOffset = bd.getUint32(eocdOffset + 16, Endian.little);
+
+  for (var idx = 0; idx < totalEntries; idx++) {
+    if (cdOffset + 46 > zipBytes.length) break;
+    if (bd.getUint32(cdOffset, Endian.little) != 0x02014b50) break;
+
+    final method = bd.getUint16(cdOffset + 10, Endian.little);
+    final compSize = bd.getUint32(cdOffset + 20, Endian.little);
+    final nameLen = bd.getUint16(cdOffset + 28, Endian.little);
+    final extraLen = bd.getUint16(cdOffset + 30, Endian.little);
+    final commentLen = bd.getUint16(cdOffset + 32, Endian.little);
+    final localHeaderOff = bd.getUint32(cdOffset + 42, Endian.little);
+
+    final nameStart = cdOffset + 46;
+    if (nameStart + nameLen > zipBytes.length) break;
+    final entryName = utf8.decode(
+      zipBytes.sublist(nameStart, nameStart + nameLen),
+      allowMalformed: true,
+    );
+    cdOffset = nameStart + nameLen + extraLen + commentLen;
+
+    if (!entryName.toLowerCase().endsWith('.qapp') ||
+        entryName.contains('__MACOSX/')) {
+      continue;
+    }
+    if (localHeaderOff + 30 > zipBytes.length) continue;
+    if (bd.getUint32(localHeaderOff, Endian.little) != 0x04034b50) continue;
+
+    final lNameLen = bd.getUint16(localHeaderOff + 26, Endian.little);
+    final lExtraLen = bd.getUint16(localHeaderOff + 28, Endian.little);
+    final dataStart = localHeaderOff + 30 + lNameLen + lExtraLen;
+    final dataEnd = dataStart + compSize;
+    if (dataEnd > zipBytes.length) continue;
+
+    final slice = zipBytes.sublist(dataStart, dataEnd);
+    try {
+      if (method == 0) {
+        out.add(Uint8List.fromList(slice));
+      } else if (method == 8) {
+        final inflated = ZLibDecoder(raw: true).convert(slice);
+        out.add(Uint8List.fromList(inflated));
+      }
+    } catch (_) {}
+  }
+  return out;
+}
+
+/// Exports/saves a `.qapp` package to a user-selected path on Desktop OS
+/// (or copies to `~/Downloads/<suggestedName>` as fallback).
+Future<String?> exportQappFileDesktop(
+  Uint8List bytes,
+  String suggestedName,
+) async {
+  final safeName =
+      suggestedName.endsWith('.qapp') ? suggestedName : '$suggestedName.qapp';
+  String? targetPath;
+  try {
+    if (Platform.isLinux) {
+      final res = await Process.run('zenity', [
+        '--file-selection',
+        '--save',
+        '--confirm-overwrite',
+        '--filename=$safeName',
+        '--title=Export Quds .qapp Package',
+      ]);
+      if (res.exitCode == 0) {
+        final p = '${res.stdout}'.trim();
+        if (p.isNotEmpty) targetPath = p;
+      }
+    } else if (Platform.isMacOS) {
+      final res = await Process.run('osascript', [
+        '-e',
+        'POSIX path of (choose file name with prompt "Export Quds .qapp package" default name "$safeName")',
+      ]);
+      if (res.exitCode == 0) {
+        final p = '${res.stdout}'.trim();
+        if (p.isNotEmpty) targetPath = p;
+      }
+    } else if (Platform.isWindows) {
+      final ps =
+          "Add-Type -AssemblyName System.Windows.Forms; \$d = New-Object System.Windows.Forms.SaveFileDialog; \$d.FileName = '$safeName'; \$d.Filter = 'Quds App (*.qapp)|*.qapp'; if (\$d.ShowDialog() -eq 'OK') { Write-Output \$d.FileName }";
+      final res =
+          await Process.run('powershell', ['-NoProfile', '-Command', ps]);
+      if (res.exitCode == 0) {
+        final p = '${res.stdout}'.trim();
+        if (p.isNotEmpty) targetPath = p;
+      }
+    }
+  } catch (_) {}
+
+  if (targetPath == null) {
+    final home = Platform.environment['HOME'] ??
+        Platform.environment['USERPROFILE'] ??
+        Directory.systemTemp.path;
+    final dlDir = Directory('$home/Downloads');
+    if (dlDir.existsSync()) {
+      targetPath = '${dlDir.path}/$safeName';
+    } else {
+      targetPath = '${Directory.systemTemp.path}/$safeName';
+    }
+  }
+  final outFile = File(targetPath);
+  if (!outFile.parent.existsSync()) {
+    outFile.parent.createSync(recursive: true);
+  }
+  outFile.writeAsBytesSync(bytes);
+  return outFile.path;
+}
+
+/// Opens [dirPath] in the native Desktop OS file manager (`xdg-open`, `open`,
+/// or `explorer`). Returns `false` on mobile or test environments.
+Future<bool> openDirectoryInOsFileManager(String dirPath) async {
+  if (!(Platform.isLinux || Platform.isMacOS || Platform.isWindows)) {
+    return false;
+  }
+  if (Platform.environment.containsKey('FLUTTER_TEST')) return false;
+  try {
+    if (Platform.isLinux) {
+      await Process.start('xdg-open', [dirPath],
+          mode: ProcessStartMode.detached);
+      return true;
+    }
+    if (Platform.isMacOS) {
+      await Process.start('open', [dirPath], mode: ProcessStartMode.detached);
+      return true;
+    }
+    if (Platform.isWindows) {
+      await Process.start('explorer', [dirPath],
+          mode: ProcessStartMode.detached);
+      return true;
+    }
+  } catch (_) {}
+  return false;
 }
 
 /// Spawns a separate Desktop OS process & independent window for [qappPath]
@@ -279,7 +668,8 @@ class QappIsolatedRunner {
     required ReceivePort exitPort,
     required this.bootPrintedLines,
     void Function(String reason)? onTerminated,
-  })  : _isolate = isolate,
+  })  : startedAt = DateTime.now(),
+        _isolate = isolate,
         _workerPort = workerPort,
         _responsePort = responsePort,
         _errorPort = errorPort,
@@ -301,6 +691,7 @@ class QappIsolatedRunner {
   final String workDirPath;
   final Duration actionTimeout;
   final List<String> bootPrintedLines;
+  final DateTime startedAt;
 
   final Isolate _isolate;
   final SendPort _workerPort;
@@ -358,6 +749,7 @@ class QappIsolatedRunner {
     int maxCallDepth = 128,
     int maxCollectionLength = 50000,
     Map<String, Object?> initialState = const {},
+    Set<String> deniedCapabilities = const {},
     bool autoStartLifecycle = true,
     void Function(String reason)? onTerminated,
   }) async {
@@ -382,6 +774,7 @@ class QappIsolatedRunner {
         'workspaceJson': workspace.toJson(),
         'workDir': workDirPath,
         'appId': workspace.name,
+        'deniedCapabilities': deniedCapabilities.toList(),
         'maxSteps': maxSteps,
         'maxCallDepth': maxCallDepth,
         'maxCollectionLength': maxCollectionLength,
@@ -403,9 +796,15 @@ class QappIsolatedRunner {
       responsePort.close();
       errorPort.close();
       exitPort.close();
-      throw StateError(
-        'Isolated .qapp boot timed out after ${actionTimeout.inMilliseconds}ms.',
+      final msg =
+          'Isolated .qapp boot timed out after ${actionTimeout.inMilliseconds}ms.';
+      QappRuntimeLogStore.record(
+        workspace.name,
+        level: 'error',
+        message: msg,
+        workDirPath: workDirPath,
       );
+      throw StateError(msg);
     } finally {
       await sub.cancel();
       handshakePort.close();
@@ -416,7 +815,14 @@ class QappIsolatedRunner {
       responsePort.close();
       errorPort.close();
       exitPort.close();
-      throw StateError('${bootMsg['error'] ?? 'Failed to boot .qapp isolate'}');
+      final errMsg = '${bootMsg['error'] ?? 'Failed to boot .qapp isolate'}';
+      QappRuntimeLogStore.record(
+        workspace.name,
+        level: 'error',
+        message: 'Boot error: $errMsg',
+        workDirPath: workDirPath,
+      );
+      throw StateError(errMsg);
     }
 
     final rawPrinted = bootMsg['printed'];
@@ -503,6 +909,14 @@ class QappIsolatedRunner {
       error: resp.ok ? null : resp.error,
     );
     _lifecycleHistory.add(ev);
+    QappRuntimeLogStore.record(
+      appId,
+      level: resp.ok ? 'lifecycle' : 'error',
+      message: resp.ok
+          ? '$eventName${reason.isNotEmpty ? ' ($reason)' : ''}${resp.hookInvoked ? ' [hook]' : ''}'
+          : '$eventName failed: ${resp.error}',
+      workDirPath: workDirPath,
+    );
     if (!_lifecycleController.isClosed) {
       _lifecycleController.add(ev);
     }
@@ -723,6 +1137,12 @@ class QappIsolatedRunner {
       error: reason,
     );
     _lifecycleHistory.add(ev);
+    QappRuntimeLogStore.record(
+      appId,
+      level: 'error',
+      message: '${timedOut ? 'Timeout' : 'Crash'}: $reason',
+      workDirPath: workDirPath,
+    );
     if (!_lifecycleController.isClosed) {
       _lifecycleController.add(ev);
     }
@@ -961,26 +1381,97 @@ class _IoWorkDirBackend implements QudsWorkDirBackend {
   }
 }
 
+QudsHostModule _buildDeniedCapabilityModule(
+  String moduleUri,
+  String capabilityName,
+  List<String> methodNames,
+) {
+  final b = QudsHostModuleBuilder(moduleUri);
+  for (final fn in methodNames) {
+    b.function(fn, (_, __, ___) {
+      throw StateError(
+        'Permission denied: capability "$capabilityName" is disabled for this app by the user.',
+      );
+    });
+  }
+  return b.build();
+}
+
 /// Attaches disk-backed `quds:storage` (`<workDir>/storage.json`) and sandboxed
-/// `quds:workdir` (jailed to `<workDir>`) to [session].
-void attachPerAppWorkDirModules(QudsSession session, String workDirPath) {
-  if (workDirPath.trim().isEmpty) return;
-  final storageFile = File('$workDirPath/storage.json');
-  session.registerHostModule(
-    buildQudsStorageModule(
-      loadJson: () =>
-          storageFile.existsSync() ? storageFile.readAsStringSync() : null,
-      saveJson: (raw) {
-        if (!storageFile.parent.existsSync()) {
-          storageFile.parent.createSync(recursive: true);
-        }
-        storageFile.writeAsStringSync(raw);
-      },
-    ),
-  );
-  session.registerHostModule(
-    buildQudsWorkDirModule(backend: _IoWorkDirBackend(workDirPath)),
-  );
+/// `quds:workdir` (jailed to `<workDir>`) to [session], enforcing any
+/// user-disabled capabilities in [deniedCapabilities] (`storage`, `workdir`, `network`).
+void attachPerAppWorkDirModules(
+  QudsSession session,
+  String workDirPath, {
+  Set<String> deniedCapabilities = const {},
+}) {
+  if (deniedCapabilities.contains('storage')) {
+    session.registerHostModule(
+      _buildDeniedCapabilityModule('quds:storage', 'storage', const [
+        'get',
+        'set',
+        'has',
+        'remove',
+        'clear',
+        'keys',
+        'all',
+      ]),
+    );
+  } else if (workDirPath.trim().isNotEmpty) {
+    final storageFile = File('$workDirPath/storage.json');
+    session.registerHostModule(
+      buildQudsStorageModule(
+        loadJson: () =>
+            storageFile.existsSync() ? storageFile.readAsStringSync() : null,
+        saveJson: (raw) {
+          if (!storageFile.parent.existsSync()) {
+            storageFile.parent.createSync(recursive: true);
+          }
+          storageFile.writeAsStringSync(raw);
+        },
+      ),
+    );
+  }
+
+  if (deniedCapabilities.contains('workdir')) {
+    session.registerHostModule(
+      _buildDeniedCapabilityModule('quds:workdir', 'workdir', const [
+        'list',
+        'listNames',
+        'stat',
+        'exists',
+        'readText',
+        'writeText',
+        'appendText',
+        'readJson',
+        'writeJson',
+        'readBytes',
+        'writeBytes',
+        'mkdir',
+        'delete',
+        'rename',
+        'copy',
+        'rootPath',
+      ]),
+    );
+  } else if (workDirPath.trim().isNotEmpty) {
+    session.registerHostModule(
+      buildQudsWorkDirModule(backend: _IoWorkDirBackend(workDirPath)),
+    );
+  }
+
+  if (deniedCapabilities.contains('network')) {
+    session.registerHostModule(
+      _buildDeniedCapabilityModule('quds:http', 'network', const [
+        'get',
+        'post',
+        'put',
+        'delete',
+        'request',
+        'fetch',
+      ]),
+    );
+  }
 }
 
 Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
@@ -989,6 +1480,10 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
   final wsJson = Map<String, Object?>.from(init['workspaceJson'] as Map);
   final workDir = '${init['workDir'] ?? ''}';
   final appId = '${init['appId'] ?? 'quds_app'}';
+  final rawDenied = init['deniedCapabilities'];
+  final deniedCaps = rawDenied is List
+      ? <String>{for (final c in rawDenied) '$c'}
+      : const <String>{};
   final maxSteps = (init['maxSteps'] as int?) ?? 600000;
   final maxCallDepth = (init['maxCallDepth'] as int?) ?? 128;
   final maxCollectionLength = (init['maxCollectionLength'] as int?) ?? 50000;
@@ -1005,9 +1500,11 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
       ),
     );
     session.attachWorkspace(ws);
-    if (workDir.isNotEmpty) {
-      attachPerAppWorkDirModules(session, workDir);
-    }
+    attachPerAppWorkDirModules(
+      session,
+      workDir,
+      deniedCapabilities: deniedCaps,
+    );
     session.setVariable('__quds_work_dir', workDir);
     session.setVariable('__quds_app_id', appId);
     final entrySrc = ws.readFile(ws.entryPoint) ?? '';

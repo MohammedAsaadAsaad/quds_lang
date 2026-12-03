@@ -18,6 +18,13 @@ export 'src/interpreter/qapp_isolated_runner.dart'
         QappLifecycleEvent,
         QappLifecycleState,
         QappProcessRegistry,
+        QappRunningProcessInfo,
+        QappRuntimeLogEntry,
+        QappRuntimeLogStore,
         attachPerAppWorkDirModules,
+        exportQappFileDesktop,
+        extractQappEntriesFromZipBytes,
         launchQappInSeparateDesktopWindow,
-        pickQappFileDesktop;
+        openDirectoryInOsFileManager,
+        pickQappFileDesktop,
+        pickQappFilesDesktop;

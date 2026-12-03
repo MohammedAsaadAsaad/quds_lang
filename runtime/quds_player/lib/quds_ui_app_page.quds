@@ -11,6 +11,7 @@ class QudsUiAppPage extends StatefulWidget:
   workspace: QudsWorkspace required
   workDirPath: String required
   isArabic: bool = true
+  deniedCapabilities: Set<String>? = null
 
   createState() -> State<QudsUiAppPage> = _QudsUiAppPageState()
 
@@ -92,7 +93,8 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
         errorText = null
       setState(updStart)
     try:
-      spawned = await QappIsolatedRunner.spawn(workspace: widget.workspace, workDirPath: widget.workDirPath, initialState: appState, onTerminated: _onRunnerTerminated)
+      denied = widget.deniedCapabilities ?? Set<String>()
+      spawned = await QappIsolatedRunner.spawn(workspace: widget.workspace, workDirPath: widget.workDirPath, initialState: appState, deniedCapabilities: denied, onTerminated: _onRunnerTerminated)
       if not mounted:
         await spawned.terminate(reason: "exit")
         return
@@ -121,8 +123,10 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
     if not mounted:
       return
     if not resp.ok:
+      errMsg = resp.error ?? "Isolated app render failed"
+      QappRuntimeLogStore.record(widget.workspace.name, level: "error", message: "Render error: {errMsg}", workDirPath: widget.workDirPath)
       updErr = () -> :
-        errorText = resp.error ?? "Isolated app render failed"
+        errorText = errMsg
         crashed = resp.crashed or resp.timedOut
         booting = false
       setState(updErr)
@@ -144,8 +148,10 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
     if not mounted:
       return
     if not resp.ok:
+      errMsg = resp.error ?? "Isolated app action failed"
+      QappRuntimeLogStore.record(widget.workspace.name, level: "error", message: "Action '{action}' error: {errMsg}", workDirPath: widget.workDirPath)
       updErr = () -> :
-        errorText = resp.error ?? "Isolated app action failed"
+        errorText = errMsg
         crashed = resp.crashed or resp.timedOut
       setState(updErr)
       return

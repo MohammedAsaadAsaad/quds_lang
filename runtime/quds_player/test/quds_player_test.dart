@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/interpreter.dart';
 import 'package:quds/interpreter_isolate.dart';
 import '../.dart_tool/quds/out/lib/main.dart';
+import '../.dart_tool/quds/out/lib/player_settings_store.dart';
 import '../.dart_tool/quds/out/lib/qapp_library_store.dart';
 import '../.dart_tool/quds/out/lib/quds_ui_app_page.dart';
 
@@ -103,10 +104,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
-    // Toggle AR -> EN
+    // Toggle AR -> EN -> AR (persisted settings cleanly restored)
     await tester.tap(find.byKey(const Key('player_lang_toggle')));
     await tester.pump();
     expect(find.text('Quds Player'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('player_lang_toggle')));
+    await tester.pump();
+    expect(find.text('مشغّل قدس'), findsOneWidget);
   });
 
   testWidgets('QudsUiAppPage runs multi-screen quds_pulse_desk.qapp in a separate Isolate responsively on Mobile (390px) and Desktop (1280px)',
@@ -605,5 +609,175 @@ void main() {
         await tester.runAsync(() => removeInstalledQapp(a));
       }
     }
+  });
+
+  testWidgets('Quds Player v1.3 desktop controls: Search, Favorites, Sort, Theme, Icon Size, WorkDir Browser, Clear Data, Logs & Task Manager',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 1920);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(() async {
+      await tester.runAsync(() => savePlayerSettings(QudsPlayerSettings()));
+    });
+
+    // Seed a sample file inside quds_mini_flight's workDir to test stats/browser/clear-data
+    final apps = await tester.runAsync(loadInstalledQapps);
+    final flight = apps!.firstWhere((a) => a.info.manifest.id == 'quds_mini_flight');
+    final sampleNote = File('${flight.workDirPath}/note.txt');
+    sampleNote.writeAsStringSync('Hello from Quds WorkDir!');
+    QappRuntimeLogStore.record(
+      'quds_mini_flight',
+      level: 'lifecycle',
+      message: 'create (boot)',
+      workDirPath: flight.workDirPath,
+    );
+
+    // Spawn a mock running app so Task Manager shows 1 active process
+    final ws = QudsWorkspace(name: 'quds_mini_flight', entryPoint: 'main.quds');
+    ws.writeFile('main.quds', 'x = 1\n');
+    final liveRunner = await tester.runAsync(
+      () => QappIsolatedRunner.spawn(workspace: ws, workDirPath: flight.workDirPath),
+    );
+    expect(QappProcessRegistry.totalRunningCount(), greaterThanOrEqualTo(1));
+
+    await tester.pumpWidget(QudsPlayerApp());
+    for (var i = 0; i < 15; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      if (find.byKey(const Key('qapp_card_quds_mini_flight')).evaluate().isNotEmpty) break;
+    }
+
+    // 1. Search filters desktop icons immediately
+    await tester.enterText(find.byKey(const Key('player_search_field')), 'prism');
+    await tester.pump();
+    expect(find.byKey(const Key('qapp_card_quds_prism_optics')), findsOneWidget);
+    expect(find.byKey(const Key('qapp_card_quds_mini_flight')), findsNothing);
+    await tester.enterText(find.byKey(const Key('player_search_field')), '');
+    await tester.pump();
+    expect(find.byKey(const Key('qapp_card_quds_mini_flight')), findsOneWidget);
+
+    // 2. Toggle Light Theme + Icon Size + Sort A-Z
+    await tester.tap(find.byKey(const Key('player_theme_toggle')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('player_icon_size_btn')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('player_sort_alpha')));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    final saved = await tester.runAsync(loadPlayerSettings);
+    expect(saved!.isDark, isFalse);
+    expect(saved.iconSize, 'large');
+    expect(saved.sortBy, 'alpha');
+
+    // 3. Long-press quds_mini_flight -> Favorite + Capability switch + WorkDir Browser + Runtime Logs
+    await tester.longPress(find.byKey(const Key('qapp_card_quds_mini_flight')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('qapp_options_sheet')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('qapp_fav_quds_mini_flight')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('qapp_workdir_quds_mini_flight')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('qapp_workdir_sheet')), findsOneWidget);
+    expect(find.text('note.txt'), findsOneWidget);
+    Navigator.of(tester.element(find.byKey(const Key('qapp_workdir_sheet')))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // Open Runtime Log Sheet
+    await tester.longPress(find.byKey(const Key('qapp_card_quds_mini_flight')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.byKey(const Key('qapp_logs_quds_mini_flight')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('qapp_runtime_log_sheet')), findsOneWidget);
+    expect(find.textContaining('create (boot)'), findsWidgets);
+    Navigator.of(tester.element(find.byKey(const Key('qapp_runtime_log_sheet')))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // 4. Task Manager stops running process cleanly
+    await tester.tap(find.byKey(const Key('player_tasks_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('qapp_task_manager_sheet')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('task_manager_stop_all')));
+    for (var i = 0; i < 15; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+      if (!QappProcessRegistry.isRunning('quds_mini_flight')) break;
+    }
+    expect(QappProcessRegistry.isRunning('quds_mini_flight'), isFalse);
+    expect(liveRunner!.lifecycleState, QappLifecycleState.destroyed);
+    Navigator.of(tester.element(find.byKey(const Key('qapp_task_manager_sheet')))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // 5. Clear App Data erases note.txt while keeping quds_mini_flight installed
+    expect(sampleNote.existsSync(), isTrue);
+    final cleared = clearAppWorkDirData(flight.workDirPath);
+    expect(cleared, greaterThanOrEqualTo(1));
+    expect(sampleNote.existsSync(), isFalse);
+    expect(File(flight.filePath).existsSync(), isTrue);
+  });
+
+  test('Batch ZIP extraction reads real .qapp catalog & Capability Enforcement blocks denied storage/workdir at runtime',
+      () async {
+    // 1. Verify Pure-Dart ZIP extractor unpacks the real 121-package ZIP catalog if present
+    final catalogZip = File(
+      '/home/antigravity/MohammedAsaadAsaad/quds_examples/qapp_packages/quds_all_121_packages.zip',
+    );
+    if (catalogZip.existsSync()) {
+      final entries = extractQappEntriesFromZipBytes(catalogZip.readAsBytesSync());
+      expect(entries.length, greaterThanOrEqualTo(100));
+      final firstInfo = QappCodec.inspect(entries.first);
+      expect(firstInfo.manifest.id, isNotEmpty);
+    }
+
+    // 2. Verify Capability Enforcement blocks quds:storage and quds:workdir when user disables them!
+    final tmpWork = Directory.systemTemp.createTempSync('quds_cap_enforce_');
+    addTearDown(() {
+      if (tmpWork.existsSync()) tmpWork.deleteSync(recursive: true);
+    });
+
+    final storageWs = QudsWorkspace(name: 'cap_test_storage', entryPoint: 'main.quds');
+    storageWs.writeFile(
+      'main.quds',
+      'use quds:storage as storage\n'
+      'render(state: dynamic) -> String:\n'
+      '  storage.set("k", "v")\n'
+      '  return "ok"\n',
+    );
+    final runnerStorageDenied = await QappIsolatedRunner.spawn(
+      workspace: storageWs,
+      workDirPath: tmpWork.path,
+      deniedCapabilities: const {'storage'},
+    );
+    final storageResp = await runnerStorageDenied.render({});
+    expect(storageResp.ok, isFalse);
+    expect(storageResp.error, contains('Permission denied'));
+    await runnerStorageDenied.dispose();
+
+    final wdWs = QudsWorkspace(name: 'cap_test_workdir', entryPoint: 'main.quds');
+    wdWs.writeFile(
+      'main.quds',
+      'use quds:workdir as wd\n'
+      'render(state: dynamic) -> String:\n'
+      '  wd.writeText("secret.txt", "blocked")\n'
+      '  return "ok"\n',
+    );
+    final runnerWdDenied = await QappIsolatedRunner.spawn(
+      workspace: wdWs,
+      workDirPath: tmpWork.path,
+      deniedCapabilities: const {'workdir'},
+    );
+    final wdResp = await runnerWdDenied.render({});
+    expect(wdResp.ok, isFalse);
+    expect(wdResp.error, contains('Permission denied'));
+    expect(File('${tmpWork.path}/secret.txt').existsSync(), isFalse);
+    await runnerWdDenied.dispose();
   });
 }

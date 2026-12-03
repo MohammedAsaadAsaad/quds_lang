@@ -333,8 +333,24 @@ _readRawQappBytes(rawInput: String) -> Uint8List:
     return f.readAsBytesSync()
   throw Exception("الملف غير موجود أو صيغة QAPP_B64 غير صالحة: {trimmed}")
 
-inspectQappForInstall(rawInput: String) async -> Future<PendingQappInstall>:
-  raw = _readRawQappBytes(rawInput)
+pickQappFilesNative() async -> Future<List<String>>:
+  if Platform.isAndroid:
+    try:
+      ch = MethodChannel("quds.runtime/shortcuts")
+      rawList = await ch.invokeMethod<List<Object?>>("pickQappFiles")
+      if rawList != null and rawList.isNotEmpty:
+        var out: List<String> = []
+        for item in rawList:
+          s = "{item}".trim()
+          if s.isNotEmpty:
+            out.add(s)
+        return out
+      return []
+    catch e:
+      return []
+  return await pickQappFilesDesktop()
+
+inspectQappBytesForInstall(raw: Uint8List) async -> Future<PendingQappInstall>:
   info = QappCodec.inspect(raw)
   compat = QappCodec.checkCompatibility(info.manifest, hostRuntimeInfo(), hasSourceFallback: info.hasSourceFallback)
   icon = QappCodec.extractIcon(raw)
@@ -362,6 +378,143 @@ inspectQappForInstall(rawInput: String) async -> Future<PendingQappInstall>:
     alreadyInstalledVersion: existingVer
     versionRelation: relation
     isCurrentlyRunning: runningNow
+
+inspectQappForInstall(rawInput: String) async -> Future<PendingQappInstall>:
+  raw = _readRawQappBytes(rawInput)
+  return await inspectQappBytesForInstall(raw)
+
+_isZipBytes(raw: Uint8List) -> bool:
+  return raw.length >= 4 and raw[0] == 0x50 and raw[1] == 0x4B and raw[2] == 0x03 and raw[3] == 0x04
+
+inspectBatchQappsFromPaths(paths: List<String>) async -> Future<List<PendingQappInstall>>:
+  var items: List<PendingQappInstall> = []
+  var seenIds: Set<String> = Set<String>()
+  for p in paths:
+    f = File(p.trim())
+    if not f.existsSync():
+      continue
+    try:
+      raw = f.readAsBytesSync()
+      if p.toLowerCase().endsWith(".zip") or _isZipBytes(raw):
+        entries = extractQappEntriesFromZipBytes(raw)
+        for entryBytes in entries:
+          try:
+            pending = await inspectQappBytesForInstall(entryBytes)
+            if not seenIds.contains(pending.info.manifest.id):
+              seenIds.add(pending.info.manifest.id)
+              items.add(pending)
+          catch e:
+            continue
+      else:
+        pending = await inspectQappBytesForInstall(raw)
+        if not seenIds.contains(pending.info.manifest.id):
+          seenIds.add(pending.info.manifest.id)
+          items.add(pending)
+    catch e:
+      continue
+  return items
+
+class WorkDirStorageStats:
+  fileCount: int required
+  dirCount: int required
+  totalBytes: int required
+  hasStorageJson: bool required
+
+  sizeLabel() -> String:
+    if totalBytes < 1024:
+      return "{totalBytes} B"
+    kb = totalBytes / 1024.0
+    if kb < 1024.0:
+      return "{kb.toStringAsFixed(1)} KB"
+    mb = kb / 1024.0
+    return "{mb.toStringAsFixed(2)} MB"
+
+class WorkDirFileItem:
+  relativePath: String required
+  fullPath: String required
+  isDir: bool required
+  sizeBytes: int required
+
+  sizeLabel() -> String:
+    if isDir:
+      return "DIR"
+    if sizeBytes < 1024:
+      return "{sizeBytes} B"
+    kb = sizeBytes / 1024.0
+    return "{kb.toStringAsFixed(1)} KB"
+
+computeWorkDirStats(workDirPath: String) -> WorkDirStorageStats:
+  dir = Directory(workDirPath)
+  if not dir.existsSync():
+    return WorkDirStorageStats(fileCount: 0, dirCount: 0, totalBytes: 0, hasStorageJson: false)
+  var files = 0
+  var dirs = 0
+  var total = 0
+  var hasStorage = false
+  try:
+    for entity in dir.listSync(recursive: true, followLinks: false):
+      if entity is File:
+        files += 1
+        total += entity.lengthSync()
+        if entity.path.endsWith("/storage.json") or entity.path.endsWith("\\storage.json"):
+          hasStorage = true
+      else if entity is Directory:
+        dirs += 1
+  catch e:
+    return WorkDirStorageStats(fileCount: files, dirCount: dirs, totalBytes: total, hasStorageJson: hasStorage)
+  return WorkDirStorageStats(fileCount: files, dirCount: dirs, totalBytes: total, hasStorageJson: hasStorage)
+
+listWorkDirFiles(workDirPath: String) -> List<WorkDirFileItem>:
+  dir = Directory(workDirPath)
+  var out: List<WorkDirFileItem> = []
+  if not dir.existsSync():
+    return out
+  basePrefix = if workDirPath.endsWith("/") or workDirPath.endsWith("\\"): workDirPath else: "{workDirPath}/"
+  try:
+    for entity in dir.listSync(recursive: true, followLinks: false):
+      rel = if entity.path.startsWith(basePrefix): entity.path.substring(basePrefix.length) else: entity.path
+      if entity is File:
+        out.add(WorkDirFileItem(relativePath: rel, fullPath: entity.path, isDir: false, sizeBytes: entity.lengthSync()))
+      else if entity is Directory:
+        out.add(WorkDirFileItem(relativePath: rel, fullPath: entity.path, isDir: true, sizeBytes: 0))
+  catch e:
+    return out
+  out.sort((a: WorkDirFileItem, b: WorkDirFileItem) -> a.relativePath.compareTo(b.relativePath))
+  return out
+
+clearAppWorkDirData(workDirPath: String) -> int:
+  dir = Directory(workDirPath)
+  if not dir.existsSync():
+    return 0
+  var removed = 0
+  try:
+    for entity in dir.listSync(followLinks: false):
+      entity.deleteSync(recursive: true)
+      removed += 1
+  catch e:
+    return removed
+  return removed
+
+shareOrExportQapp(rec: InstalledQappRecord, isArabic: bool) async -> Future<String>:
+  m = rec.info.manifest
+  safeName = "{m.id}.qapp"
+  if Platform.isAndroid:
+    try:
+      ch = MethodChannel("quds.runtime/shortcuts")
+      args = Map<String, Object?>()
+      args["filePath"] = rec.filePath
+      args["title"] = m.displayName(isArabic: isArabic)
+      args["fileName"] = safeName
+      ok = await ch.invokeMethod<bool>("shareQappFile", args)
+      if ok == true:
+        return (if isArabic: "تم فتح قائمة مشاركة «{m.displayName(isArabic: true)}»" else: "Opened share sheet for \"{m.name}\"")
+    catch e:
+      return (if isArabic: "تعذّرت مشاركة الحزمة: {e}" else: "Failed to share package: {e}")
+    return (if isArabic: "تعذّرت مشاركة ملف الحزمة" else: "Could not share package file")
+  exported = await exportQappFileDesktop(rec.bytes, safeName)
+  if exported != null and exported.isNotEmpty:
+    return (if isArabic: "تم تصدير الحزمة إلى: {exported}" else: "Exported package to: {exported}")
+  return (if isArabic: "تم إلغاء التصدير" else: "Export cancelled")
 
 installQappFromBytes(raw: Uint8List) async -> Future<InstalledQappRecord>:
   info = QappCodec.inspect(raw)
@@ -403,7 +556,7 @@ pinQappOsShortcut(rec: InstalledQappRecord, isArabic: bool) async -> Future<Stri
       if ok == true:
         return (if isArabic: "تم إرسال طلب تثبيت أيقونة «{manifest.displayName(isArabic: true)}» على الشاشة الرئيسية!" else: "Pinned \"{manifest.name}\" shortcut to Android Home Screen!")
     catch e:
-      noop = 0
+      return (if isArabic: "تأكد من السماح بتثبيت الاختصارات في إعدادات المشغّل على أندرويد." else: "Please allow pinned shortcuts in your Android launcher settings.")
     return (if isArabic: "تأكد من السماح بتثبيت الاختصارات في إعدادات المشغّل على أندرويد." else: "Please allow pinned shortcuts in your Android launcher settings.")
 
   # Desktop OS: extract PNG + Windows .ico + macOS .icns + native launcher

@@ -1,0 +1,155 @@
+# مخزن إعدادات مشغّل قدس وتفضيلات المظهر والفرز والصلاحيات — 100% بلغة قدس (Quds 1.2)
+use dart:convert
+use dart:io
+use package:path_provider/path_provider.dart
+
+class QudsPlayerSettings:
+  var isArabic: bool = true
+  var isDark: bool = true
+  var iconSize: String = "medium"
+  var sortBy: String = "recent"
+  var favorites: List<String> = []
+  var lastLaunched: Map<String, int> = Map<String, int>()
+  var installedAt: Map<String, int> = Map<String, int>()
+  var deniedCapabilities: Map<String, List<String>> = Map<String, List<String>>()
+
+  isFavorite(appId: String) -> bool:
+    return favorites.contains(appId)
+
+  toggleFavorite(appId: String) -> bool:
+    if favorites.contains(appId):
+      favorites.remove(appId)
+      return false
+    favorites.add(appId)
+    return true
+
+  recordLaunched(appId: String) -> void:
+    lastLaunched[appId] = DateTime.now().millisecondsSinceEpoch
+
+  recordInstalled(appId: String) -> void:
+    installedAt[appId] = DateTime.now().millisecondsSinceEpoch
+
+  isCapabilityAllowed(appId: String, cap: String) -> bool:
+    denied = deniedCapabilities[appId]
+    if denied == null:
+      return true
+    return not denied.contains(cap)
+
+  toggleCapability(appId: String, cap: String) -> bool:
+    existing = deniedCapabilities[appId]
+    var list: List<String> = if existing != null: List<String>.from(existing) else: []
+    if list.contains(cap):
+      list.remove(cap)
+      if list.isEmpty:
+        deniedCapabilities.remove(appId)
+      else:
+        deniedCapabilities[appId] = list
+      return true
+    list.add(cap)
+    deniedCapabilities[appId] = list
+    return false
+
+  deniedSetFor(appId: String) -> Set<String>:
+    denied = deniedCapabilities[appId]
+    if denied == null:
+      return Set<String>()
+    return Set<String>.from(denied)
+
+  cycleIconSize() -> String:
+    if iconSize == "small":
+      iconSize = "medium"
+    else if iconSize == "medium":
+      iconSize = "large"
+    else:
+      iconSize = "small"
+    return iconSize
+
+  toJsonMap() -> Map<String, Object?>:
+    out = Map<String, Object?>()
+    out["isArabic"] = isArabic
+    out["isDark"] = isDark
+    out["iconSize"] = iconSize
+    out["sortBy"] = sortBy
+    out["favorites"] = favorites
+    out["lastLaunched"] = lastLaunched
+    out["installedAt"] = installedAt
+    out["deniedCapabilities"] = deniedCapabilities
+    return out
+
+_parsePlayerSettings(raw: Map<dynamic, dynamic>) -> QudsPlayerSettings:
+  s = QudsPlayerSettings()
+  if raw["isArabic"] is bool:
+    s.isArabic = raw["isArabic"] as bool
+  if raw["isDark"] is bool:
+    s.isDark = raw["isDark"] as bool
+  if raw["iconSize"] is String:
+    sz = raw["iconSize"] as String
+    if sz == "small" or sz == "medium" or sz == "large":
+      s.iconSize = sz
+  if raw["sortBy"] is String:
+    sb = raw["sortBy"] as String
+    if sb == "recent" or sb == "newest" or sb == "alpha":
+      s.sortBy = sb
+  rawFavs = raw["favorites"]
+  if rawFavs is List:
+    favList = rawFavs as List<dynamic>
+    for item in favList:
+      s.favorites.add("{item}")
+  rawLast = raw["lastLaunched"]
+  if rawLast is Map:
+    lastMap = rawLast as Map<dynamic, dynamic>
+    for entry in lastMap.entries:
+      if entry.value is int:
+        s.lastLaunched["{entry.key}"] = entry.value as int
+  rawInst = raw["installedAt"]
+  if rawInst is Map:
+    instMap = rawInst as Map<dynamic, dynamic>
+    for entry in instMap.entries:
+      if entry.value is int:
+        s.installedAt["{entry.key}"] = entry.value as int
+  rawDenied = raw["deniedCapabilities"]
+  if rawDenied is Map:
+    deniedMap = rawDenied as Map<dynamic, dynamic>
+    for entry in deniedMap.entries:
+      val = entry.value
+      if val is List:
+        valList = val as List<dynamic>
+        var caps: List<String> = []
+        for c in valList:
+          caps.add("{c}")
+        s.deniedCapabilities["{entry.key}"] = caps
+  return s
+
+_settingsFile() async -> Future<File>:
+  try:
+    docs = await getApplicationDocumentsDirectory()
+    dir = Directory("{docs.path}/quds_apps")
+    if not dir.existsSync():
+      dir.createSync(recursive: true)
+    return File("{dir.path}/player_settings.json")
+  catch e:
+    fallback = Directory("{Directory.systemTemp.path}/quds_apps")
+    if not fallback.existsSync():
+      fallback.createSync(recursive: true)
+    return File("{fallback.path}/player_settings.json")
+
+loadPlayerSettings() async -> Future<QudsPlayerSettings>:
+  try:
+    f = await _settingsFile()
+    if not f.existsSync():
+      return QudsPlayerSettings()
+    decoded = jsonDecode(f.readAsStringSync())
+    if decoded is Map:
+      return _parsePlayerSettings(decoded as Map<dynamic, dynamic>)
+    return QudsPlayerSettings()
+  catch e:
+    return QudsPlayerSettings()
+
+savePlayerSettings(settings: QudsPlayerSettings) async -> Future<void>:
+  try:
+    f = await _settingsFile()
+    if not f.parent.existsSync():
+      f.parent.createSync(recursive: true)
+    f.writeAsStringSync(jsonEncode(settings.toJsonMap()))
+  catch e:
+    return

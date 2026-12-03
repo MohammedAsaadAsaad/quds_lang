@@ -16,6 +16,7 @@ import 'dart:isolate';
 
 import 'policy.dart';
 import 'session.dart';
+import 'storage_module.dart';
 import 'workspace.dart';
 
 /// Opens the native Desktop OS file browser dialog (Linux zenity/kdialog,
@@ -59,6 +60,37 @@ Future<String?> pickQappFileDesktop() async {
     }
   } catch (_) {}
   return null;
+}
+
+/// Spawns a separate Desktop OS process & independent window for [qappPath]
+/// by invoking the current Quds Player executable with `--launch <qappPath>`.
+///
+/// Returns `true` when a detached window process was launched on Linux,
+/// Windows, or macOS, and `false` on mobile platforms or inside `flutter_test`
+/// (where callers gracefully fall back to in-app navigation).
+Future<bool> launchQappInSeparateDesktopWindow(String qappPath) async {
+  if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
+    return false;
+  }
+  final exe = Platform.resolvedExecutable;
+  if (exe.isEmpty) return false;
+  final lowerExe = exe.toLowerCase();
+  if (lowerExe.contains('flutter_tester') ||
+      lowerExe.endsWith('/dart') ||
+      lowerExe.endsWith('\\dart.exe') ||
+      Platform.environment.containsKey('FLUTTER_TEST')) {
+    return false;
+  }
+  try {
+    await Process.start(
+      exe,
+      ['--launch', qappPath],
+      mode: ProcessStartMode.detached,
+    );
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 /// Structured response returned from an isolated `.qapp` operation.
@@ -393,6 +425,21 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
       ),
     );
     session.attachWorkspace(ws);
+    if (workDir.isNotEmpty) {
+      final storageFile = File('$workDir/storage.json');
+      session.registerHostModule(
+        buildQudsStorageModule(
+          loadJson: () =>
+              storageFile.existsSync() ? storageFile.readAsStringSync() : null,
+          saveJson: (raw) {
+            if (!storageFile.parent.existsSync()) {
+              storageFile.parent.createSync(recursive: true);
+            }
+            storageFile.writeAsStringSync(raw);
+          },
+        ),
+      );
+    }
     session.setVariable('__quds_work_dir', workDir);
     session.setVariable('__quds_app_id', appId);
     final entrySrc = ws.readFile(ws.entryPoint) ?? '';

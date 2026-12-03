@@ -180,7 +180,207 @@ void main() {
     }
     expect(find.textContaining('عرض منقسم للديسكتوب'), findsOneWidget);
 
-    // Dispose cleanly before test finishes so Isolate exits gracefully
+    // Verify ZERO host top chrome overlay is shown on QudsUiAppPage
+    expect(find.byKey(const Key('quds_ui_back_btn')), findsNothing);
+
+    // Switch to Settings & toggle AR -> EN inside quds_pulse_desk, verifying Directionality flips to LTR!
+    await tester.tap(find.byKey(const ValueKey('nav_desktop_settings')));
+    for (var i = 0; i < 15; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump();
+      if (find.byKey(const ValueKey('toggle_ar')).evaluate().isNotEmpty) break;
+    }
+    expect(find.byKey(const ValueKey('toggle_ar')), findsOneWidget);
+    expect(Directionality.of(tester.element(find.byKey(const ValueKey('toggle_ar')))), TextDirection.rtl);
+
+    await tester.tap(find.byKey(const ValueKey('toggle_ar')));
+    for (var i = 0; i < 15; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump();
+      if (find.text('Settings & Runtime Inspector').evaluate().isNotEmpty) break;
+    }
+    expect(find.text('Settings & Runtime Inspector'), findsOneWidget);
+    expect(Directionality.of(tester.element(find.text('Settings & Runtime Inspector'))), TextDirection.ltr);
+
+    // Close QudsUiAppPage completely and REOPEN it -> language MUST remain English (LTR) via quds:storage!
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        builder: (ctx, child) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: child ?? const SizedBox.shrink(),
+        ),
+        home: QudsUiAppPage(
+          title: 'نبض الأعمال',
+          accentColor: const Color(0xFF14B8A6),
+          workspace: ws,
+          workDirPath: pulse.workDirPath,
+          isArabic: true,
+        ),
+      ),
+    );
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+      if (find.text('Quds Pulse Desk').evaluate().isNotEmpty) break;
+    }
+    expect(find.text('Quds Pulse Desk'), findsOneWidget);
+    expect(Directionality.of(tester.element(find.text('Quds Pulse Desk'))), TextDirection.ltr);
+
+    // Clean up persisted storage back to default & dispose Isolate cleanly
+    final storageFile = File('${pulse.workDirPath}/storage.json');
+    if (storageFile.existsSync()) storageFile.deleteSync();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+  });
+
+  testWidgets('Delete button shows confirmation dialog and permanently removes .qapp without re-seeding',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 1920);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    // Install a dedicated temporary .qapp package to test delete confirmation & permanent removal
+    final demoPkg = QappPackage.build(
+      manifest: const QudsAppManifest(
+        id: 'temp_delete_me',
+        name: 'Temp Delete App',
+        nameAr: 'تطبيق مؤقت للحذف',
+        version: '1.0.0',
+      ),
+      files: const {'main.quds': 'x = 1\n'},
+    );
+    final demoBytes = QappCodec.encode(demoPkg);
+    await tester.runAsync(() => installQappFromBytes(demoBytes));
+
+    await tester.pumpWidget(QudsPlayerApp());
+    for (var i = 0; i < 15; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      if (find.byKey(const Key('qapp_card_temp_delete_me')).evaluate().isNotEmpty) {
+        break;
+      }
+    }
+    await tester.pump();
+    expect(find.byKey(const Key('qapp_card_temp_delete_me')), findsOneWidget);
+
+    // Scroll into view & tap Delete -> MUST show confirmation dialog first!
+    await tester.ensureVisible(find.byKey(const Key('qapp_delete_temp_delete_me')));
+    await tester.tap(find.byKey(const Key('qapp_delete_temp_delete_me')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('qapp_delete_confirm')), findsOneWidget);
+    expect(find.byKey(const Key('qapp_delete_cancel')), findsOneWidget);
+
+    // Cancel keeps the package intact
+    await tester.tap(find.byKey(const Key('qapp_delete_cancel')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('qapp_card_temp_delete_me')), findsOneWidget);
+
+    // Confirm permanently deletes the package
+    await tester.tap(find.byKey(const Key('qapp_delete_temp_delete_me')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('qapp_delete_confirm')));
+    for (var i = 0; i < 15; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+      if (find.byKey(const Key('qapp_card_temp_delete_me')).evaluate().isEmpty) break;
+    }
+    expect(find.byKey(const Key('qapp_card_temp_delete_me')), findsNothing);
+
+    // Also verify deleting a seeded app (quds_orbital_3d) does NOT re-seed it on reload!
+    final beforeList = await tester.runAsync(loadInstalledQapps);
+    final orbital = beforeList!.where((a) => a.info.manifest.id == 'quds_orbital_3d').toList();
+    if (orbital.isNotEmpty) {
+      await tester.runAsync(() => removeInstalledQapp(orbital.first));
+      final afterList = await tester.runAsync(loadInstalledQapps);
+      expect(afterList!.any((a) => a.info.manifest.id == 'quds_orbital_3d'), isFalse);
+      // Restore clean state for any subsequent test runs by removing sentinel
+      final sentinel = File('${File(orbital.first.filePath).parent.path}/.seeded_v2');
+      if (sentinel.existsSync()) sentinel.deleteSync();
+    }
+  });
+
+  testWidgets('Radiant Light-Mode Scientific Calculator (quds_prism_calc.qapp) runs cleanly on Mobile & Desktop with Light Theme',
+      (tester) async {
+    final calcFile = File(
+      '/home/antigravity/MohammedAsaadAsaad/quds_examples/qapp_packages/quds_prism_calc/dist/quds_prism_calc.qapp',
+    );
+    if (!calcFile.existsSync()) return;
+
+    final raw = calcFile.readAsBytesSync();
+    final decoded = QappCodec.decode(raw, enforceRuntime: hostRuntimeInfo());
+    final ws = decoded.package.toWorkspace();
+    final tmpWork = Directory.systemTemp.createTempSync('quds_calc_widget_');
+    addTearDown(() {
+      if (tmpWork.existsSync()) tmpWork.deleteSync(recursive: true);
+    });
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: QudsUiAppPage(
+          title: 'آلة قدس العلمية',
+          accentColor: const Color(0xFF2563EB),
+          workspace: ws,
+          workDirPath: tmpWork.path,
+          isArabic: true,
+        ),
+      ),
+    );
+    for (var i = 0; i < 50; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+      if (find.byKey(const ValueKey('calc_key_7')).evaluate().isNotEmpty) break;
+    }
+    expect(find.byKey(const ValueKey('calc_key_7')), findsOneWidget);
+    // Verify Light Theme applied even inside Dark parent MaterialApp!
+    expect(Theme.of(tester.element(find.byKey(const ValueKey('calc_key_7')))).brightness, Brightness.light);
+    expect(find.byKey(const Key('quds_ui_back_btn')), findsNothing);
+
+    // Evaluate 7 * 8 = 56
+    for (final step in [
+      ('calc_key_7', '7'),
+      ('calc_key_mul', '7*'),
+      ('calc_key_8', '7*8'),
+      ('calc_key_eval', '56'),
+    ]) {
+      await tester.ensureVisible(find.byKey(ValueKey(step.$1)));
+      await tester.pump();
+      await tester.tap(find.byKey(ValueKey(step.$1)));
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+        if (find.text(step.$2).evaluate().isNotEmpty) break;
+      }
+      expect(find.text(step.$2), findsWidgets, reason: 'After tapping ${step.$1}');
+    }
+
+    // Switch to Desktop (1280x800) & navigate to Units screen
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pump();
+    for (var i = 0; i < 15; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump();
+      if (find.byKey(const ValueKey('calc_nav_desktop_units')).evaluate().isNotEmpty) break;
+    }
+    expect(find.byKey(const ValueKey('calc_nav_desktop_units')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('calc_nav_desktop_units')));
+    for (var i = 0; i < 15; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pump();
+      if (find.text('محوّل الوحدات العلمي').evaluate().isNotEmpty) break;
+    }
+    expect(find.text('محوّل الوحدات العلمي'), findsOneWidget);
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
   });

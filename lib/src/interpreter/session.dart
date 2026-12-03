@@ -33,6 +33,7 @@ import 'physics_module.dart';
 import 'policy.dart';
 import 'profiler.dart';
 import 'qbc_format.dart';
+import 'storage_module.dart';
 import 'ui_module.dart';
 import 'values.dart';
 import 'viz_module.dart';
@@ -491,8 +492,11 @@ class QudsSession {
     _builtinNames.add(name);
   }
 
+  final Set<String> _customHostModuleUris = {};
+
   /// Registers a structured [QudsHostModule] importable via `use <mod.uri>`.
   void registerHostModule(QudsHostModule module) {
+    _customHostModuleUris.add(module.uri);
     _hostModules[module.uri] = module;
     _moduleLoader.registerVirtualModule(module.uri, module.exports);
   }
@@ -664,9 +668,11 @@ class QudsSession {
           maxOutputs: policy.maxOutputCount,
         );
     _lazyBuiltInFactories['quds:ui'] = buildQudsUiModule;
+    _lazyBuiltInFactories['quds:storage'] = buildQudsStorageModule;
 
     for (final entry in _lazyBuiltInFactories.entries) {
       final uri = entry.key;
+      if (_customHostModuleUris.contains(uri)) continue;
       final factory = entry.value;
       _hostModules.remove(uri);
       _moduleLoader.registerLazyVirtualModule(uri, () {

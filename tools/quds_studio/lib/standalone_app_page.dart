@@ -34,6 +34,7 @@ class QudsStandaloneAppPage extends StatefulWidget {
     this.usesSystemBridge = false,
     this.usesBenchmarkPolicy = false,
     this.compactControls = false,
+    this.showTopBar = true,
     this.lineStyle = const QudsLineStyleSettings(),
     this.onOpenSourceCode,
   });
@@ -49,6 +50,7 @@ class QudsStandaloneAppPage extends StatefulWidget {
   final bool usesSystemBridge;
   final bool usesBenchmarkPolicy;
   final bool compactControls;
+  final bool showTopBar;
   final QudsLineStyleSettings lineStyle;
   final VoidCallback? onOpenSourceCode;
 
@@ -460,207 +462,211 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   // Minimal Native App Top Bar
-                  Container(
-                    height: 46,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    decoration: BoxDecoration(
-                      color: barBg,
-                      border: Border(
-                        bottom: BorderSide(color: borderCol),
+                  if (widget.showTopBar)
+                    Container(
+                      height: 46,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      decoration: BoxDecoration(
+                        color: barBg,
+                        border: Border(
+                          bottom: BorderSide(color: borderCol),
+                        ),
                       ),
-                    ),
-                    child: Row(
-                      children: [
-                        IconButton(
-                          key: const Key('btn_exit_standalone_app'),
-                          visualDensity: VisualDensity.compact,
-                          tooltip: widget.isArabic
-                              ? 'إغلاق التطبيق والعودة للاستوديو'
-                              : 'Close App & Return to Studio',
-                          icon: const Icon(Icons.close_rounded, size: 20),
-                          onPressed: () {
-                            QudsAudioEngine.instance.stopAllHums();
-                            Navigator.of(context).pop();
-                          },
-                        ),
-                        Container(
-                          width: 26,
-                          height: 26,
-                          decoration: BoxDecoration(
-                            color: widget.accentColor.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(8),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            key: const Key('btn_exit_standalone_app'),
+                            visualDensity: VisualDensity.compact,
+                            tooltip: widget.isArabic
+                                ? 'إغلاق التطبيق والعودة للاستوديو'
+                                : 'Close App & Return to Studio',
+                            icon: const Icon(Icons.close_rounded, size: 20),
+                            onPressed: () {
+                              QudsAudioEngine.instance.stopAllHums();
+                              Navigator.of(context).pop();
+                            },
                           ),
-                          child: Icon(
-                            widget.icon,
-                            size: 15,
-                            color: widget.accentColor,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            activeTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
+                          Container(
+                            width: 26,
+                            height: 26,
+                            decoration: BoxDecoration(
+                              color: widget.accentColor.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Icon(
+                              widget.icon,
+                              size: 15,
+                              color: widget.accentColor,
                             ),
                           ),
-                        ),
-                        if (_animPlaying && _measuredFps > 1)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            child: Directionality(
-                              textDirection: TextDirection.ltr,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF10B981)
-                                      .withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(99),
-                                ),
-                                child: Text(
-                                  '${_measuredFps.round()} FPS',
-                                  style: const TextStyle(
-                                    fontFamily: 'JetBrainsMono',
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF10B981),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              activeTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (_animPlaying && _measuredFps > 1)
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 4),
+                              child: Directionality(
+                                textDirection: TextDirection.ltr,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF10B981)
+                                        .withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                  child: Text(
+                                    '${_measuredFps.round()} FPS',
+                                    style: const TextStyle(
+                                      fontFamily: 'JetBrainsMono',
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF10B981),
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
+                          if (widget.onOpenSourceCode != null)
+                            IconButton(
+                              key: const Key('btn_standalone_open_code'),
+                              style: IconButton.styleFrom(
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                minimumSize: const Size(32, 32),
+                                padding: EdgeInsets.zero,
+                              ),
+                              tooltip: widget.isArabic
+                                  ? 'عرض وتعديل كود قدس (.quds)'
+                                  : 'View & Edit Quds Source (.quds)',
+                              icon: const Icon(
+                                Icons.code_rounded,
+                                size: 18,
+                                color: Color(0xFF38BDF8),
+                              ),
+                              onPressed: () {
+                                QudsAudioEngine.instance.stopAllHums();
+                                widget.onOpenSourceCode!();
+                              },
+                            ),
+                          // Global User-Togglable Sound ON/OFF Control
+                          ValueListenableBuilder<bool>(
+                            valueListenable: QudsAudioEngine.instance.enabled,
+                            builder: (_, soundOn, __) => IconButton(
+                              key: const Key('btn_standalone_sound_toggle'),
+                              style: IconButton.styleFrom(
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                minimumSize: const Size(32, 32),
+                                padding: EdgeInsets.zero,
+                              ),
+                              tooltip: soundOn
+                                  ? (widget.isArabic
+                                      ? 'كتم الصوت'
+                                      : 'Mute Sound')
+                                  : (widget.isArabic
+                                      ? 'تفعيل الصوت'
+                                      : 'Enable Sound'),
+                              icon: Icon(
+                                soundOn
+                                    ? Icons.volume_up_rounded
+                                    : Icons.volume_off_rounded,
+                                size: 18,
+                                color: soundOn
+                                    ? const Color(0xFF10B981)
+                                    : const Color(0xFF94A3B8),
+                              ),
+                              onPressed: QudsAudioEngine.instance.toggleEnabled,
+                            ),
                           ),
-                        if (widget.onOpenSourceCode != null)
+                          if (animSpec != null)
+                            IconButton(
+                              key: const Key('btn_standalone_play_pause'),
+                              style: IconButton.styleFrom(
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                minimumSize: const Size(32, 32),
+                                padding: EdgeInsets.zero,
+                              ),
+                              tooltip: _animPlaying
+                                  ? (widget.isArabic ? 'إيقاف مؤقت' : 'Pause')
+                                  : (widget.isArabic ? 'تشغيل' : 'Play'),
+                              icon: Icon(
+                                _animPlaying
+                                    ? Icons.pause_circle_rounded
+                                    : Icons.play_circle_rounded,
+                                size: 20,
+                                color: widget.accentColor,
+                              ),
+                              onPressed: _togglePlayPause,
+                            ),
                           IconButton(
-                            key: const Key('btn_standalone_open_code'),
+                            key: const Key('btn_standalone_reset'),
                             style: IconButton.styleFrom(
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               minimumSize: const Size(32, 32),
                               padding: EdgeInsets.zero,
                             ),
-                            tooltip: widget.isArabic
-                                ? 'عرض وتعديل كود قدس (.quds)'
-                                : 'View & Edit Quds Source (.quds)',
-                            icon: const Icon(
-                              Icons.code_rounded,
-                              size: 18,
-                              color: Color(0xFF38BDF8),
-                            ),
-                            onPressed: () {
-                              QudsAudioEngine.instance.stopAllHums();
-                              widget.onOpenSourceCode!();
-                            },
+                            tooltip:
+                                widget.isArabic ? 'إعادة من البداية' : 'Reset',
+                            icon: const Icon(Icons.replay_rounded, size: 18),
+                            onPressed: _restartApp,
                           ),
-                        // Global User-Togglable Sound ON/OFF Control
-                        ValueListenableBuilder<bool>(
-                          valueListenable: QudsAudioEngine.instance.enabled,
-                          builder: (_, soundOn, __) => IconButton(
-                            key: const Key('btn_standalone_sound_toggle'),
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              minimumSize: const Size(32, 32),
-                              padding: EdgeInsets.zero,
+                          if (isImmersiveCanvas && hasSecondaryCards)
+                            IconButton(
+                              key: const Key('btn_standalone_details'),
+                              style: IconButton.styleFrom(
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                minimumSize: const Size(32, 32),
+                                padding: EdgeInsets.zero,
+                              ),
+                              tooltip: widget.isArabic
+                                  ? 'المخططات والبيانات'
+                                  : 'Charts & Assets',
+                              icon: const Icon(Icons.analytics_outlined,
+                                  size: 18),
+                              onPressed: () => _openDetailsSheet(
+                                context,
+                                plot: plot,
+                                images: images,
+                                form: form,
+                                tables: tables,
+                              ),
                             ),
-                            tooltip: soundOn
-                                ? (widget.isArabic ? 'كتم الصوت' : 'Mute Sound')
-                                : (widget.isArabic
-                                    ? 'تفعيل الصوت'
-                                    : 'Enable Sound'),
-                            icon: Icon(
-                              soundOn
-                                  ? Icons.volume_up_rounded
-                                  : Icons.volume_off_rounded,
-                              size: 18,
-                              color: soundOn
-                                  ? const Color(0xFF10B981)
-                                  : const Color(0xFF94A3B8),
+                          if (nonButtonInputs.isNotEmpty)
+                            IconButton(
+                              key: const Key('btn_standalone_controls'),
+                              style: IconButton.styleFrom(
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                minimumSize: const Size(32, 32),
+                                padding: EdgeInsets.zero,
+                              ),
+                              tooltip: widget.isArabic
+                                  ? 'إعدادات التطبيق'
+                                  : 'App Controls',
+                              icon: Icon(
+                                _showControlsPanel
+                                    ? Icons.tune_rounded
+                                    : Icons.display_settings_rounded,
+                                size: 18,
+                                color: _showControlsPanel
+                                    ? widget.accentColor
+                                    : null,
+                              ),
+                              onPressed: () => setState(
+                                () => _showControlsPanel = !_showControlsPanel,
+                              ),
                             ),
-                            onPressed: QudsAudioEngine.instance.toggleEnabled,
-                          ),
-                        ),
-                        if (animSpec != null)
-                          IconButton(
-                            key: const Key('btn_standalone_play_pause'),
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              minimumSize: const Size(32, 32),
-                              padding: EdgeInsets.zero,
-                            ),
-                            tooltip: _animPlaying
-                                ? (widget.isArabic ? 'إيقاف مؤقت' : 'Pause')
-                                : (widget.isArabic ? 'تشغيل' : 'Play'),
-                            icon: Icon(
-                              _animPlaying
-                                  ? Icons.pause_circle_rounded
-                                  : Icons.play_circle_rounded,
-                              size: 20,
-                              color: widget.accentColor,
-                            ),
-                            onPressed: _togglePlayPause,
-                          ),
-                        IconButton(
-                          key: const Key('btn_standalone_reset'),
-                          style: IconButton.styleFrom(
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            minimumSize: const Size(32, 32),
-                            padding: EdgeInsets.zero,
-                          ),
-                          tooltip:
-                              widget.isArabic ? 'إعادة من البداية' : 'Reset',
-                          icon: const Icon(Icons.replay_rounded, size: 18),
-                          onPressed: _restartApp,
-                        ),
-                        if (isImmersiveCanvas && hasSecondaryCards)
-                          IconButton(
-                            key: const Key('btn_standalone_details'),
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              minimumSize: const Size(32, 32),
-                              padding: EdgeInsets.zero,
-                            ),
-                            tooltip: widget.isArabic
-                                ? 'المخططات والبيانات'
-                                : 'Charts & Assets',
-                            icon:
-                                const Icon(Icons.analytics_outlined, size: 18),
-                            onPressed: () => _openDetailsSheet(
-                              context,
-                              plot: plot,
-                              images: images,
-                              form: form,
-                              tables: tables,
-                            ),
-                          ),
-                        if (nonButtonInputs.isNotEmpty)
-                          IconButton(
-                            key: const Key('btn_standalone_controls'),
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              minimumSize: const Size(32, 32),
-                              padding: EdgeInsets.zero,
-                            ),
-                            tooltip: widget.isArabic
-                                ? 'إعدادات التطبيق'
-                                : 'App Controls',
-                            icon: Icon(
-                              _showControlsPanel
-                                  ? Icons.tune_rounded
-                                  : Icons.display_settings_rounded,
-                              size: 18,
-                              color: _showControlsPanel
-                                  ? widget.accentColor
-                                  : null,
-                            ),
-                            onPressed: () => setState(
-                              () => _showControlsPanel = !_showControlsPanel,
-                            ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
 
                   // Live Telemetry HUD Strip (Score, Lives, Speed, BPM, etc.)
                   if (readings.isNotEmpty && appScreen == null)

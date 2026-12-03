@@ -158,6 +158,8 @@ class QudsSduiRenderer {
         return _buildTabs(context, node);
       case 'dialog':
         return _buildDialog(context, node);
+      case 'transition':
+        return _buildTransition(context, node);
       case 'custom':
         return _buildCustom(context, node);
       default:
@@ -180,6 +182,43 @@ class QudsSduiRenderer {
   }
 
   Widget _buildPage(BuildContext context, Map<Object?, Object?> node) {
+    final themeMode = '${node['theme'] ?? ''}'.toLowerCase();
+    Widget built = Builder(
+      builder: (innerCtx) => _buildPageInner(innerCtx, node),
+    );
+    if (themeMode == 'light' || themeMode == 'dark') {
+      final isLight = themeMode == 'light';
+      final seed = _parseColor(node['accentColor']) ??
+          (isLight ? const Color(0xFF2563EB) : const Color(0xFF14B8A6));
+      final base = Theme.of(context);
+      built = Theme(
+        data: ThemeData(
+          useMaterial3: true,
+          brightness: isLight ? Brightness.light : Brightness.dark,
+          fontFamily: base.textTheme.bodyMedium?.fontFamily,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: seed,
+            brightness: isLight ? Brightness.light : Brightness.dark,
+            surface:
+                isLight ? const Color(0xFFFFFFFF) : const Color(0xFF101722),
+          ),
+          scaffoldBackgroundColor: _parseColor(node['bg']) ??
+              (isLight ? const Color(0xFFF5F7FB) : const Color(0xFF080D14)),
+        ),
+        child: built,
+      );
+    }
+    if (node['rtl'] is bool) {
+      built = Directionality(
+        textDirection:
+            node['rtl'] == true ? TextDirection.rtl : TextDirection.ltr,
+        child: built,
+      );
+    }
+    return built;
+  }
+
+  Widget _buildPageInner(BuildContext context, Map<Object?, Object?> node) {
     final title = node['title'] as String?;
     final subtitle = node['subtitle'] as String?;
     final actions = _renderChildren(context, node['actions']);
@@ -255,15 +294,139 @@ class QudsSduiRenderer {
         ],
       );
     }
-
-    if (node['rtl'] == true) {
-      return Directionality(
-        textDirection: TextDirection.rtl,
-        child: scaffold,
-      );
-    }
     return scaffold;
   }
+
+  Widget _buildTransition(BuildContext context, Map<Object?, Object?> node) {
+    final routeKey = '${node['routeKey'] ?? 'default'}';
+    final kind = '${node['transitionType'] ?? 'fadeThrough'}'.toLowerCase();
+    final durationMs = (_asInt(node['durationMs']) ?? 260).clamp(40, 2000);
+    final curve = _resolveCurve('${node['curve'] ?? 'easeOutCubic'}');
+    final child = KeyedSubtree(
+      key: ValueKey<String>('quds_route_$routeKey'),
+      child: _renderChild(context, node['child']),
+    );
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final dirSign = isRtl ? -1.0 : 1.0;
+
+    final customDx = _asDouble(node['beginOffsetX']);
+    final customDy = _asDouble(node['beginOffsetY']);
+    final customScale = _asDouble(node['beginScale']);
+    final customOpacity = _asDouble(node['beginOpacity']);
+    final customRot = _asDouble(node['beginRotation']);
+
+    return AnimatedSwitcher(
+      duration: Duration(milliseconds: durationMs),
+      reverseDuration: Duration(milliseconds: (durationMs * 0.75).round()),
+      switchInCurve: curve,
+      switchOutCurve: Curves.easeInCubic,
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        fit: StackFit.passthrough,
+        children: [
+          ...previousChildren,
+          if (currentChild != null) currentChild,
+        ],
+      ),
+      transitionBuilder: (childWidget, anim) {
+        if (kind == 'custom' ||
+            customDx != null ||
+            customDy != null ||
+            customScale != null ||
+            customOpacity != null ||
+            customRot != null) {
+          Widget w = childWidget;
+          if (customRot != null && customRot != 0) {
+            w = RotationTransition(
+              turns: Tween<double>(begin: customRot, end: 0.0).animate(anim),
+              child: w,
+            );
+          }
+          if (customScale != null && customScale != 1.0) {
+            w = ScaleTransition(
+              scale: Tween<double>(begin: customScale, end: 1.0).animate(anim),
+              child: w,
+            );
+          }
+          if ((customDx != null && customDx != 0) ||
+              (customDy != null && customDy != 0)) {
+            w = SlideTransition(
+              position: Tween<Offset>(
+                begin: Offset((customDx ?? 0.0) * dirSign, customDy ?? 0.0),
+                end: Offset.zero,
+              ).animate(anim),
+              child: w,
+            );
+          }
+          return FadeTransition(
+            opacity: Tween<double>(begin: customOpacity ?? 0.0, end: 1.0)
+                .animate(anim),
+            child: w,
+          );
+        }
+
+        switch (kind) {
+          case 'fade':
+            return FadeTransition(opacity: anim, child: childWidget);
+          case 'slide':
+          case 'slidehorizontal':
+            return SlideTransition(
+              position: Tween<Offset>(
+                begin: Offset(0.14 * dirSign, 0.0),
+                end: Offset.zero,
+              ).animate(anim),
+              child: FadeTransition(opacity: anim, child: childWidget),
+            );
+          case 'slideup':
+            return SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0.0, 0.12),
+                end: Offset.zero,
+              ).animate(anim),
+              child: FadeTransition(opacity: anim, child: childWidget),
+            );
+          case 'scale':
+          case 'zoom':
+            return ScaleTransition(
+              scale: Tween<double>(begin: 0.92, end: 1.0).animate(anim),
+              child: FadeTransition(opacity: anim, child: childWidget),
+            );
+          case 'rotation':
+            return RotationTransition(
+              turns: Tween<double>(begin: -0.02, end: 0.0).animate(anim),
+              child: FadeTransition(opacity: anim, child: childWidget),
+            );
+          case 'sharedaxis':
+            return SlideTransition(
+              position: Tween<Offset>(
+                begin: Offset(0.08 * dirSign, 0.0),
+                end: Offset.zero,
+              ).animate(anim),
+              child: FadeTransition(opacity: anim, child: childWidget),
+            );
+          case 'fadethrough':
+          default:
+            return ScaleTransition(
+              scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
+              child: FadeTransition(opacity: anim, child: childWidget),
+            );
+        }
+      },
+      child: child,
+    );
+  }
+
+  static Curve _resolveCurve(String raw) => switch (raw.toLowerCase()) {
+        'linear' => Curves.linear,
+        'easein' => Curves.easeIn,
+        'easeout' => Curves.easeOut,
+        'easeinout' => Curves.easeInOut,
+        'fastoutslowin' => Curves.fastOutSlowIn,
+        'decelerate' => Curves.decelerate,
+        'elasticout' => Curves.elasticOut,
+        'bounceout' => Curves.bounceOut,
+        'easeoutback' => Curves.easeOutBack,
+        _ => Curves.easeOutCubic,
+      };
 
   Widget _buildColumn(BuildContext context, Map<Object?, Object?> node) {
     final gap = _asDouble(node['gap']) ?? 0;
@@ -727,13 +890,13 @@ class QudsSduiRenderer {
     final tone = '${node['tone'] ?? 'accent'}';
     final fg =
         _toneColor(context, tone) ?? Theme.of(context).colorScheme.primary;
-    final bg = _toneSurface(context, tone) ??
-        Theme.of(context).colorScheme.primaryContainer;
+    final bg = fg.withValues(alpha: 0.15);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: fg.withValues(alpha: 0.35)),
       ),
       child: Text(
         '${node['label'] ?? ''}',
@@ -1336,11 +1499,11 @@ class QudsSduiRenderer {
   static Color? _toneSurface(BuildContext context, String? tone) {
     final cs = Theme.of(context).colorScheme;
     return switch (tone) {
-      'accent' || 'primary' => cs.primaryContainer,
+      'accent' || 'primary' => cs.primary.withValues(alpha: 0.13),
       'success' => Colors.green.withValues(alpha: 0.14),
       'warning' => Colors.amber.withValues(alpha: 0.16),
-      'danger' || 'error' => cs.errorContainer,
-      'info' => cs.secondaryContainer,
+      'danger' || 'error' => cs.error.withValues(alpha: 0.14),
+      'info' => cs.secondary.withValues(alpha: 0.14),
       _ => null,
     };
   }
@@ -1413,6 +1576,16 @@ class QudsSduiRenderer {
         'heart' => Icons.favorite_rounded,
         'skip' => Icons.fast_forward_rounded,
         'close' => Icons.close_rounded,
+        'calculate' || 'calc' => Icons.calculate_rounded,
+        'history' => Icons.history_rounded,
+        'swap' || 'convert' => Icons.swap_horiz_rounded,
+        'science' || 'functions' => Icons.functions_rounded,
+        'backspace' => Icons.backspace_outlined,
+        'delete' || 'trash' => Icons.delete_outline_rounded,
+        'tune' || 'sliders' => Icons.tune_rounded,
+        'memory' => Icons.memory_rounded,
+        'copy' => Icons.content_copy_rounded,
+        'animation' || 'transition' => Icons.animation_rounded,
         _ => Icons.circle_outlined,
       };
 }

@@ -3,6 +3,7 @@ use dart:io
 use package:flutter/material.dart
 use package:flutter/services.dart
 use package:quds/interpreter.dart
+use package:quds/interpreter_isolate.dart
 use package:quds_studio/standalone_app_page.dart
 use qapp_library_store
 use quds_ui_app_page
@@ -116,7 +117,15 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
           children:
             Text(t("الصق حزمة QAPP_B64 المنسوخة من Quds IDE:", "Paste a QAPP_B64 bundle copied from Quds IDE:"), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5))
             SizedBox(height: 10.0)
-            TextField(controller: ctrl, maxLines: 3, style: TextStyle(color: Color(0xFFE2E8F0), fontSize: 12.0, fontFamily: "JetBrainsMono"), decoration: InputDecoration(hintText: "QAPP_B64:...", filled: true, fillColor: Color(0xFF0A101A), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))))
+            TextField:
+              controller: ctrl
+              maxLines: 3
+              style: TextStyle(color: Color(0xFFE2E8F0), fontSize: 12.0, fontFamily: "JetBrainsMono")
+              decoration: InputDecoration:
+                hintText: "QAPP_B64:..."
+                filled: true
+                fillColor: Color(0xFF0A101A)
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))
         actions:
           TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(t("إلغاء", "Cancel")))
           FilledButton:
@@ -135,9 +144,16 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       if mounted:
         _showSnack("{e}")
 
-  _launchQapp(rec: InstalledQappRecord) -> void:
+  _launchQapp(rec: InstalledQappRecord) async -> Future<void>:
     if not rec.compatibility.compatible:
       _showSnack(rec.compatibility.userMessage(isArabic: widget.isArabic))
+      return
+    launchedWindow = await launchQappInSeparateDesktopWindow(rec.filePath)
+    if launchedWindow:
+      if mounted:
+        _showSnack(t("تم فتح «{rec.info.manifest.displayName(isArabic: true)}» في نافذة مستقلة", "Launched \"{rec.info.manifest.name}\" in a separate window"))
+      return
+    if not mounted:
       return
     try:
       decoded = QappCodec.decode(rec.bytes, enforceRuntime: hostRuntimeInfo())
@@ -164,20 +180,44 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
             isArabic: widget.isArabic
             isDark: true
             compactControls: rec.info.manifest.compactControls
+            showTopBar: false
         Navigator.of(context).push(MaterialPageRoute<void>(builder: vizBuilder))
     catch e:
-      _showSnack("{e}")
+      if mounted:
+        _showSnack("{e}")
 
   _pinShortcut(rec: InstalledQappRecord) async -> Future<void>:
     msg = await pinQappOsShortcut(rec, widget.isArabic)
     if mounted:
       _showSnack(msg)
 
+  _confirmDeleteApp(rec: InstalledQappRecord) -> void:
+    appName = rec.info.manifest.displayName(isArabic: widget.isArabic)
+    dlgBuilder = (ctx: BuildContext) -> :
+      onConfirmDelete = () -> :
+        Navigator.of(ctx).pop()
+        _deleteApp(rec)
+      return AlertDialog:
+        backgroundColor: Color(0xFF101722)
+        title: Text(t("تأكيد حذف الحزمة", "Confirm Uninstall"), style: TextStyle(color: Color(0xFFF8FAFC), fontWeight: FontWeight.w800, fontSize: 16.5))
+        content: Text(t("هل أنت متأكد من حذف «{appName}» نهائياً مع مجلد بياناتها وملفاتها؟", "Are you sure you want to permanently remove \"{appName}\" and its saved data?"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 13.5, height: 1.45))
+        actions:
+          TextButton:
+            key: Key("qapp_delete_cancel")
+            onPressed: () -> Navigator.of(ctx).pop()
+            child: Text(t("إلغاء", "Cancel"))
+          FilledButton:
+            key: Key("qapp_delete_confirm")
+            style: FilledButton.styleFrom(backgroundColor: Color(0xFFE11D48), foregroundColor: Color(0xFFFFFFFF))
+            onPressed: onConfirmDelete
+            child: Text(t("حذف نهائي", "Delete"))
+    showDialog<void>(context: context, builder: dlgBuilder)
+
   _deleteApp(rec: InstalledQappRecord) async -> Future<void>:
     await removeInstalledQapp(rec)
     await _reloadApps()
     if mounted:
-      _showSnack(t("تمت إزالة «{rec.info.manifest.displayName(isArabic: true)}» ومجلد عمله", "Removed \"{rec.info.manifest.name}\" and its workDir"))
+      _showSnack(t("تم حذف «{rec.info.manifest.displayName(isArabic: true)}» ومجلد عمله بنجاح", "Removed \"{rec.info.manifest.name}\" and its workDir"))
 
   _inspectApp(rec: InstalledQappRecord) -> void:
     m = rec.info.manifest
@@ -297,8 +337,9 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                 icon: Icon(Icons.verified_user_outlined, size: 18.0)
               SizedBox(width: 6.0)
               IconButton:
+                key: Key("qapp_delete_{m.id}")
                 tooltip: t("حذف الحزمة", "Uninstall")
-                onPressed: () -> _deleteApp(rec)
+                onPressed: () -> _confirmDeleteApp(rec)
                 style: IconButton.styleFrom(backgroundColor: Color(0xFF1F1218), foregroundColor: Color(0xFFFB7185), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11.0)))
                 icon: Icon(Icons.delete_outline_rounded, size: 18.0)
 
@@ -327,7 +368,9 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
   _buildHeader(rt: QudsRuntimeInfo) -> Widget:
     return Container:
       padding: EdgeInsets.fromLTRB(16.0, 14.0, 16.0, 14.0)
-      decoration: BoxDecoration(color: Color(0xFF0B121E), border: Border(bottom: BorderSide(color: Color(0xFF1A2538))))
+      decoration: BoxDecoration:
+        color: Color(0xFF0B121E)
+        border: Border(bottom: BorderSide(color: Color(0xFF1A2538)))
       child: Column:
         crossAxisAlignment: CrossAxisAlignment.stretch
         children:

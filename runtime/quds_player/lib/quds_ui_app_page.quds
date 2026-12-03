@@ -165,36 +165,25 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
                   onPressed: () -> Navigator.of(context).pop()
                   child: Text(t("العودة للمشغّل", "Back to Player"))
 
-  _buildTopChrome(w: double) -> Widget:
-    isDesk = w >= 740.0
-    modeTxt = if isDesk: "🖥️ {w.toInt()}px" else: "📱 {w.toInt()}px"
-    return Container:
-      height: 46.0
-      padding: EdgeInsets.symmetric(horizontal: 10.0)
-      decoration: BoxDecoration(color: Color(0xFF0A101B), border: Border(bottom: BorderSide(color: Color(0xFF1E293B))))
-      child: Row:
-        children:
-          IconButton:
-            key: Key("quds_ui_back_btn")
-            onPressed: () -> Navigator.of(context).pop()
-            icon: Icon(Icons.arrow_back_rounded, color: Color(0xFFE2E8F0), size: 20.0)
-            visualDensity: VisualDensity.compact
-          SizedBox(width: 6.0)
-          Expanded:
-            child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 13.5, fontWeight: FontWeight.w800))
-          Container:
-            padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 3.0)
-            decoration: BoxDecoration(color: Color(0xFF0F2922), borderRadius: BorderRadius.circular(8.0), border: Border.all(color: Color(0xFF14B8A655)))
-            child: Text(t("معزول", "Isolated"), style: TextStyle(color: Color(0xFF34D399), fontSize: 10.5, fontWeight: FontWeight.w700))
-          SizedBox(width: 6.0)
-          Container:
-            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0)
-            decoration: BoxDecoration(color: widget.accentColor.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(8.0), border: Border.all(color: widget.accentColor.withValues(alpha: 0.45)))
-            child: Text(modeTxt, style: TextStyle(color: widget.accentColor, fontSize: 10.5, fontWeight: FontWeight.w700))
+  _resolveBackdrop(tree: Map<Object?, Object?>?) -> Color:
+    if tree == null:
+      return Color(0xFF080D14)
+    rawBg = tree["bg"]
+    if rawBg is String:
+      if rawBg.startsWith("#"):
+        hex = rawBg.substring(1).trim()
+        parsed = int.tryParse(if hex.length == 6: "FF{hex}" else: hex, radix: 16)
+        if parsed != null:
+          return Color(parsed)
+    themeMode = "{tree["theme"] ?? ""}".toLowerCase()
+    if themeMode == "light":
+      return Color(0xFFF5F7FC)
+    return Color(0xFF080D14)
 
   build(context: BuildContext) -> Widget:
+    backdrop = _resolveBackdrop(uiTree)
     return Scaffold:
-      backgroundColor: Color(0xFF080D14)
+      backgroundColor: backdrop
       body: SafeArea:
         child: LayoutBuilder:
           builder: (ctx: BuildContext, constraints: BoxConstraints) -> :
@@ -203,8 +192,10 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
             _syncViewportIfChanged(w, h)
             tree = uiTree
             err = errorText
-            content = if booting: Center(child: CircularProgressIndicator(color: widget.accentColor)) else if err != null: _buildCrashRecovery(err) else if tree != null: QudsSduiRenderer.fromHandler(onAction: _handleAction).render(ctx, tree) else: SizedBox.shrink()
-            return Column:
-              children:
-                _buildTopChrome(w)
-                Expanded(child: content)
+            if booting:
+              return Center(child: CircularProgressIndicator(color: widget.accentColor))
+            if err != null:
+              return _buildCrashRecovery(err)
+            if tree != null:
+              return QudsSduiRenderer.fromHandler(onAction: _handleAction).render(ctx, tree)
+            return SizedBox.shrink()

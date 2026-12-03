@@ -242,9 +242,9 @@ _seedBundleIfMissing(dir: Directory, id: String, nameEn: String, nameAr: String,
   encoded = QappCodec.encode(pkg, signingSeed: seed)
   target.writeAsBytesSync(encoded)
 
-_seedPrebuiltQappAsset(dir: Directory, id: String, assetPath: String) async -> Future<void>:
+_seedPrebuiltQappAsset(dir: Directory, id: String, assetPath: String, overwrite: bool) async -> Future<void>:
   target = File("{dir.path}/{id}.qapp")
-  if target.existsSync():
+  if not overwrite and target.existsSync():
     return
   raw = await _loadAssetBytes(assetPath)
   if raw != null and raw.isNotEmpty:
@@ -252,11 +252,32 @@ _seedPrebuiltQappAsset(dir: Directory, id: String, assetPath: String) async -> F
 
 ensureSeedQappsInstalled() async -> Future<void>:
   dir = await _appsDirectory()
-  await _seedPrebuiltQappAsset(dir, "quds_pulse_desk", "assets/bundles/quds_pulse_desk.qapp")
+  sentinel = File("{dir.path}/.seeded_v2")
+  if sentinel.existsSync():
+    return
+  await _seedPrebuiltQappAsset(dir, "quds_pulse_desk", "assets/bundles/quds_pulse_desk.qapp", true)
   kp = generateEd25519KeyPair()
   await _seedBundleIfMissing(dir, "quds_mini_flight", "Dawn Flight Mini", "رحلة الفجر المصغّرة", "Compact 2D touch-flight .qapp with embedded icon", "لعبة طيران مصغّرة بحزمة .qapp خفيفة وأيقونة مدمجة", "game", "#F59E0B", true, "assets/icons/demo_dawn_wings.png", _buildMiniFlightSource(), kp.seed)
   await _seedBundleIfMissing(dir, "quds_prism_optics", "Prism Optics Lab", "مختبر البصريات التفاعلي", "Interactive laser reflection sandbox packaged as .qapp", "مختبر انعكاس الليزر والمرايا بحزمة .qapp خفيفة", "app", "#38BDF8", false, "assets/icons/demo_prism_lab.png", _buildPrismLabSource(), kp.seed)
   await _seedBundleIfMissing(dir, "quds_orbital_3d", "Orbital Observatory 3D", "المرصد الكوكبي 3D", "Real-time 3D planetary observatory running on Quds Player", "مرصد كوكبي ثلاثي الأبعاد يعمل مباشرة على مشغّل قدس", "game", "#A78BFA", true, "assets/icons/demo_sky_3d.png", _buildOrbital3dSource(), kp.seed)
+  sentinel.writeAsStringSync("seeded_v2")
+
+loadQappRecordFromPath(filePath: String) async -> Future<InstalledQappRecord>:
+  f = File(filePath)
+  if not f.existsSync():
+    throw Exception("ملف الحزمة غير موجود: {filePath}")
+  raw = f.readAsBytesSync()
+  info = QappCodec.inspect(raw)
+  compat = QappCodec.checkCompatibility(info.manifest, hostRuntimeInfo(), hasSourceFallback: info.hasSourceFallback)
+  icon = QappCodec.extractIcon(raw)
+  workDir = await ensureAppWorkDirectory(info.manifest.id)
+  return InstalledQappRecord:
+    filePath: f.path
+    workDirPath: workDir.path
+    bytes: raw
+    info: info
+    compatibility: compat
+    iconPng: icon
 
 loadInstalledQapps() async -> Future<List<InstalledQappRecord>>:
   await ensureSeedQappsInstalled()

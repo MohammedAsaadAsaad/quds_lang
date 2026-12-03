@@ -444,5 +444,74 @@ onAction(action: String, data: Map, payload: Map) -> Map:
         await runner.dispose();
       },
     );
+
+    test(
+      'quds:storage persists key-value settings in workDir/storage.json across isolated .qapp restarts',
+      () async {
+        final tmpWork = Directory.systemTemp.createTempSync('quds_store_work_');
+        addTearDown(() {
+          if (tmpWork.existsSync()) tmpWork.deleteSync(recursive: true);
+        });
+
+        final ws = QudsWorkspace(name: 'store_demo', entryPoint: 'main.quds');
+        ws.writeFile('main.quds', '''
+use quds:ui as ui
+use quds:storage as storage
+
+render(data: Map) -> Map:
+  lang = storage.get("lang", "ar")
+  cnt = storage.get("visits", 0)
+  return ui.page(
+    theme: "light",
+    rtl: lang == "ar",
+    body: ui.transition(
+      routeKey: "{lang}_{cnt}",
+      preset: "custom",
+      durationMs: 280,
+      beginOffsetX: 0.1,
+      beginScale: 0.95,
+      child: ui.text("lang={lang};visits={cnt}"),
+    ),
+  )
+
+onAction(action: String, data: Map, payload: Map) -> Map:
+  if action == "set_en":
+    storage.set("lang", "en")
+    storage.set("visits", (storage.get("visits", 0) ?? 0) + 1)
+  return data
+''');
+
+        // First run: default Arabic, then switch to English
+        final r1 = await QappIsolatedRunner.spawn(
+          workspace: ws,
+          workDirPath: tmpWork.path,
+        );
+        final initRender = await r1.render({});
+        expect(initRender.ok, isTrue);
+        expect(initRender.uiTree?['rtl'], isTrue);
+        expect(initRender.uiTree?['theme'], 'light');
+
+        final switched = await r1.dispatchAction('set_en', {}, {});
+        expect(switched.ok, isTrue);
+        expect(switched.uiTree?['rtl'], isFalse);
+        await r1.dispose();
+
+        expect(File('${tmpWork.path}/storage.json').existsSync(), isTrue);
+
+        // Second run (fresh Isolate): automatically restores lang="en" and visits=1!
+        final r2 = await QappIsolatedRunner.spawn(
+          workspace: ws,
+          workDirPath: tmpWork.path,
+        );
+        final reopened = await r2.render({});
+        expect(reopened.ok, isTrue);
+        expect(reopened.uiTree?['rtl'], isFalse);
+        final trans = reopened.uiTree?['body'] as Map?;
+        expect(trans?['type'], 'transition');
+        expect(trans?['routeKey'], 'en_1');
+        expect(trans?['transitionType'], 'custom');
+        await r2.dispose();
+      },
+    );
   });
 }

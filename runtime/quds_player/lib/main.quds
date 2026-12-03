@@ -1,11 +1,31 @@
-# نقطة الدخول لتطبيق مشغّل قدس (Quds Player / Runtime) — مكتوب 100% بلغة قدس (Quds 1.2)
+# نقطة الدخول لتطبيق مشغّل قدس (Quds Player / Runtime v1.2) — مكتوب 100% بلغة قدس (Quds 1.2)
 use package:flutter/material.dart
+use package:quds/interpreter.dart
+use package:quds_studio/standalone_app_page.dart
 use player_home_page
+use qapp_library_store
+use quds_ui_app_page
 
-main() -> void:
-  runApp(QudsPlayerApp())
+_extractLaunchPath(args: List<String>) -> String?:
+  var i = 0
+  while i < args.length:
+    arg = args[i].trim()
+    if arg == "--launch" and i + 1 < args.length:
+      return args[i + 1].trim()
+    if arg.startsWith("--launch="):
+      return arg.substring(9).trim()
+    if arg.toLowerCase().endsWith(".qapp"):
+      return arg
+    i += 1
+  return null
+
+main(args: List<String>) -> void:
+  launchPath = _extractLaunchPath(args)
+  runApp(QudsPlayerApp(launchQappPath: launchPath))
 
 class QudsPlayerApp extends StatefulWidget:
+  launchQappPath: String? = null
+
   createState() -> State<QudsPlayerApp> = _QudsPlayerAppState()
 
 class _QudsPlayerAppState extends State<QudsPlayerApp>:
@@ -24,9 +44,76 @@ class _QudsPlayerAppState extends State<QudsPlayerApp>:
       scaffoldBackgroundColor: Color(0xFF080D14)
       colorScheme: ColorScheme.dark(primary: Color(0xFF2DD4BF), secondary: Color(0xFFF59E0B), surface: Color(0xFF101722))
 
+    launchTarget = widget.launchQappPath
+    homeWidget = if launchTarget != null and launchTarget.isNotEmpty: _DirectQappWindowHost(qappPath: launchTarget, isArabic: isArabic) else: QudsPlayerHomePage(isArabic: isArabic, onToggleLanguage: _toggleLang)
+
     return MaterialApp:
       title: if isArabic: "مشغّل قدس" else: "Quds Player"
       debugShowCheckedModeBanner: false
       theme: theme
       builder: (ctx: BuildContext, child: Widget?) -> Directionality(textDirection: if isArabic: TextDirection.rtl else: TextDirection.ltr, child: child ?? SizedBox.shrink())
-      home: QudsPlayerHomePage(isArabic: isArabic, onToggleLanguage: _toggleLang)
+      home: homeWidget
+
+class _DirectQappWindowHost extends StatefulWidget:
+  qappPath: String required
+  isArabic: bool = true
+
+  createState() -> State<_DirectQappWindowHost> = _DirectQappWindowHostState()
+
+class _DirectQappWindowHostState extends State<_DirectQappWindowHost>:
+  var resolvedPage: Widget? = null
+  var errorText: String? = null
+
+  initState() -> void:
+    super.initState()
+    _loadAndMount()
+
+  _parseColorHex(hexStr: String) -> Color:
+    clean = hexStr.replaceAll("#", "").trim()
+    if clean.length == 6:
+      val = int.tryParse("FF{clean}", radix: 16)
+      if val != null:
+        return Color(val)
+    return Color(0xFF14B8A6)
+
+  _loadAndMount() async -> Future<void>:
+    try:
+      rec = await loadQappRecordFromPath(widget.qappPath)
+      if not rec.compatibility.compatible:
+        if mounted:
+          updErr = () -> :
+            errorText = rec.compatibility.userMessage(isArabic: widget.isArabic)
+          setState(updErr)
+        return
+      decoded = QappCodec.decode(rec.bytes, enforceRuntime: hostRuntimeInfo())
+      ws = decoded.package.toWorkspace()
+      titleText = rec.info.manifest.displayName(isArabic: widget.isArabic)
+      accent = _parseColorHex(rec.info.manifest.accentColor)
+      entrySrc = ws.readFile(ws.entryPoint) ?? ""
+      isDeclarativeUi = entrySrc.contains("quds:ui") and entrySrc.contains("render(")
+      pageWidget = if isDeclarativeUi: QudsUiAppPage(title: titleText, accentColor: accent, workspace: ws, workDirPath: rec.workDirPath, isArabic: widget.isArabic) else: QudsStandaloneAppPage(title: titleText, accentColor: accent, workspace: ws, isArabic: widget.isArabic, isDark: true, compactControls: rec.info.manifest.compactControls, showTopBar: false)
+      if mounted:
+        updOk = () -> :
+          resolvedPage = pageWidget
+        setState(updOk)
+    catch e:
+      if mounted:
+        updFail = () -> :
+          errorText = "{e}"
+        setState(updFail)
+
+  build(context: BuildContext) -> Widget:
+    page = resolvedPage
+    if page != null:
+      return page
+    err = errorText
+    if err != null:
+      return Scaffold:
+        backgroundColor: Color(0xFF080D14)
+        body: Center:
+          child: Padding:
+            padding: EdgeInsets.all(24.0)
+            child: Text(err, textAlign: TextAlign.center, style: TextStyle(color: Color(0xFFFDA4AF), fontSize: 14.0))
+    return Scaffold:
+      backgroundColor: Color(0xFF080D14)
+      body: Center(child: CircularProgressIndicator(color: Color(0xFF2DD4BF)))

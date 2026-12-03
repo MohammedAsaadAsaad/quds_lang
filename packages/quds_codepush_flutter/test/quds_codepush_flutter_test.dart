@@ -423,4 +423,92 @@ onAction(action: String, data: Map, payload: Map) -> Map:
       expect(find.text('Tab 2 Active'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'QudsSduiRenderer enforces explicit RTL->LTR switch, Light theme inside Dark host, and built-in/custom ui.transition',
+    (tester) async {
+      var isRtl = true;
+      var screen = 'home';
+      var transPreset = 'slide';
+
+      Widget buildHarness() => MaterialApp(
+            theme: ThemeData.dark(useMaterial3: true),
+            builder: (ctx, child) => Directionality(
+              textDirection: TextDirection.rtl,
+              child: child ?? const SizedBox.shrink(),
+            ),
+            home: StatefulBuilder(
+              builder: (ctx, setState) {
+                final tree = <Object?, Object?>{
+                  'type': 'page',
+                  'theme': 'light',
+                  'rtl': isRtl,
+                  'bg': '#F4F7FC',
+                  'body': <Object?, Object?>{
+                    'type': 'transition',
+                    'routeKey': screen,
+                    'transitionType': transPreset,
+                    'durationMs': 180,
+                    'curve': 'easeOutBack',
+                    if (transPreset == 'custom') 'beginOffsetX': 0.1,
+                    if (transPreset == 'custom') 'beginScale': 0.92,
+                    'child': <Object?, Object?>{
+                      'type': 'column',
+                      'children': [
+                        <Object?, Object?>{
+                          'type': 'text',
+                          'text': 'Screen:$screen',
+                        },
+                        <Object?, Object?>{
+                          'type': 'button',
+                          'label': 'SwitchLTR',
+                          'onTap': 'ltr',
+                        },
+                        <Object?, Object?>{
+                          'type': 'button',
+                          'label': 'CustomRoute',
+                          'onTap': 'custom_route',
+                        },
+                      ],
+                    },
+                  },
+                };
+                return QudsSduiRenderer.fromHandler(
+                  onAction: (action, _) async {
+                    setState(() {
+                      if (action == 'ltr') {
+                        isRtl = false;
+                      } else if (action == 'custom_route') {
+                        screen = 'settings';
+                        transPreset = 'custom';
+                      }
+                    });
+                  },
+                ).render(ctx, tree);
+              },
+            ),
+          );
+
+      await tester.pumpWidget(buildHarness());
+      await tester.pumpAndSettle();
+
+      // Initially RTL + Light Theme (even though parent MaterialApp is Dark + RTL)
+      final screenTextEl = tester.element(find.text('Screen:home'));
+      expect(Directionality.of(screenTextEl), TextDirection.rtl);
+      expect(Theme.of(screenTextEl).brightness, Brightness.light);
+
+      // Switch rtl: false -> MUST explicitly become TextDirection.ltr!
+      await tester.tap(find.text('SwitchLTR'));
+      await tester.pumpAndSettle();
+      final afterLtrEl = tester.element(find.text('Screen:home'));
+      expect(Directionality.of(afterLtrEl), TextDirection.ltr);
+
+      // Switch route with custom developer-defined ui.transition
+      await tester.tap(find.text('CustomRoute'));
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(find.byType(AnimatedSwitcher), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.text('Screen:settings'), findsOneWidget);
+    },
+  );
 }

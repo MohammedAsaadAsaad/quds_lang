@@ -62,6 +62,7 @@ QudsHostModule buildQudsUiModule() {
         'bottomBar': named['bottomBar'],
         'dialog': named['dialog'],
         'bg': named['bg'],
+        'theme': named['theme'],
         'rtl': named['rtl'],
         'scroll': named['scroll'],
       });
@@ -625,6 +626,24 @@ QudsHostModule buildQudsUiModule() {
     }),
     documentation:
         'Declarative Material 3 modal dialog overlay (usable directly or via `ui.page(..., dialog: ui.dialog(...))`).',
+  );
+
+  b.function(
+    'transition',
+    (pos, named, _) => node('transition', {
+      'routeKey': '${named['routeKey'] ?? named['key'] ?? 'default'}',
+      'transitionType': '${named['type'] ?? named['preset'] ?? 'fadeThrough'}',
+      'durationMs': named['durationMs'] ?? 260,
+      'curve': '${named['curve'] ?? 'easeOutCubic'}',
+      'beginOffsetX': named['beginOffsetX'],
+      'beginOffsetY': named['beginOffsetY'],
+      'beginScale': named['beginScale'],
+      'beginOpacity': named['beginOpacity'],
+      'beginRotation': named['beginRotation'],
+      'child': named['child'] ?? firstPos(pos),
+    }),
+    documentation:
+        'Animated screen/content transition (`fade`, `slide`, `slideUp`, `scale`, `fadeThrough`, `sharedAxis`, `rotation`, or `custom` with developer-defined offsets/scale/opacity/rotation/curve/durationMs).',
   );
 
   b.function(

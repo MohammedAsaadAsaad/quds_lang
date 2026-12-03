@@ -231,12 +231,14 @@ class DartSurface {
   const DartSurface(this.names, this.types,
       {this.declarationLibraries = const {},
       this.libraryUris = const {},
+      this.aliases = const {},
       this.hasUnresolvedExports = false});
 
   final Map<String, DartTop> names;
   final Map<String, DartShape> types;
   final Map<String, String> declarationLibraries;
   final Map<String, String> libraryUris;
+  final Map<String, (Map<String, String>, String)> aliases;
   final bool hasUnresolvedExports;
 }
 
@@ -316,6 +318,15 @@ DartSurface mapDartSurfaceTypes(
     },
     declarationLibraries: surface.declarationLibraries,
     libraryUris: surface.libraryUris,
+    aliases: {
+      for (final entry in surface.aliases.entries)
+        entry.key: (
+          {
+            for (final tp in entry.value.$1.entries) tp.key: type(tp.value),
+          },
+          type(entry.value.$2),
+        ),
+    },
     hasUnresolvedExports: surface.hasUnresolvedExports,
   );
 }
@@ -406,18 +417,34 @@ DartSurface? readDartLibrary(String uri, {String? sdkRoot}) {
   return readDartFile(file);
 }
 
+final _loadingFiles = <String>{};
+
 /// Public names of one Dart library file, including its `part` and `export` files.
-DartSurface? readDartFile(File file, {String? from}) {
+DartSurface? readDartFile(File file, {String? from, int importDepth = 0}) {
   if (!file.existsSync()) return null;
-  final key =
+  final fullKey =
       '${file.absolute.path}|${from == null ? "" : packageRoot(from)?.directory ?? from}';
-  final cached = _cache[key];
-  if (cached != null && _stamp(cached.files) == cached.stamp) {
-    return cached.surface;
+  final fullCached = _cache[fullKey];
+  if (fullCached != null && _stamp(fullCached.files) == fullCached.stamp) {
+    return fullCached.surface;
   }
-  final loaded = _load(file, from: from);
-  _cache[key] = _Cached(_stamp(loaded.files), loaded.surface, loaded.files);
-  return loaded.surface;
+  final key = importDepth == 0 ? fullKey : '$fullKey|shallow';
+  if (importDepth > 0) {
+    final shallowCached = _cache[key];
+    if (shallowCached != null &&
+        _stamp(shallowCached.files) == shallowCached.stamp) {
+      return shallowCached.surface;
+    }
+  }
+  final guardKey = file.absolute.uri.normalizePath().toFilePath();
+  if (!_loadingFiles.add(guardKey)) return null;
+  try {
+    final loaded = _load(file, from: from, importDepth: importDepth);
+    _cache[key] = _Cached(_stamp(loaded.files), loaded.surface, loaded.files);
+    return loaded.surface;
+  } finally {
+    _loadingFiles.remove(guardKey);
+  }
 }
 
 String _stamp(List<String> files) {
@@ -441,7 +468,7 @@ class _Loaded {
   final List<String> files;
 }
 
-_Loaded _load(File entry, {String? from}) {
+_Loaded _load(File entry, {String? from, int importDepth = 0}) {
   final classes = <String, _Class>{};
   final names = <String, DartTop>{};
   final aliases = <String, (Map<String, String>, String)>{};
@@ -457,7 +484,35 @@ _Loaded _load(File entry, {String? from}) {
   final seen = <String>{};
   final visibleNames = <String, Map<String, DartTop>>{};
   final visibleClasses = <String, Map<String, _Class>>{};
+  final visibleAliases = <String, Map<String, (Map<String, String>, String)>>{};
+  final fileImports =
+      <String, List<(String, Set<String>, Set<String>, String?)>>{};
   var hasUnresolvedExports = false;
+
+  File? resolveUri(String rawUri, String ownerPath) {
+    if (rawUri.startsWith('dart:')) {
+      final target = embeddedDartFile(from ?? ownerPath, rawUri) ??
+          dartLibraryFile(rawUri);
+      if (target != null) {
+        libraryUris[target.absolute.uri.normalizePath().toFilePath()] = rawUri;
+      }
+      return target;
+    }
+    if (rawUri.startsWith('package:')) {
+      var target = packageDartFile(from ?? ownerPath, rawUri);
+      final root = packageRoot(ownerPath);
+      final rest = rawUri.substring('package:'.length);
+      final slash = rest.indexOf('/');
+      if (target == null &&
+          root != null &&
+          slash > 0 &&
+          rest.substring(0, slash) == root.name) {
+        target = File('${root.directory}/lib/${rest.substring(slash + 1)}');
+      }
+      return target;
+    }
+    return File('${File(ownerPath).parent.path}/$rawUri');
+  }
 
   void load(File file, {String? owner}) {
     final path = file.absolute.uri.normalizePath().toFilePath();
@@ -469,11 +524,13 @@ _Loaded _load(File entry, {String? from}) {
     if (!seen.add(path)) {
       names.addAll(visibleNames[path] ?? const {});
       classes.addAll(visibleClasses[path] ?? const {});
+      aliases.addAll(visibleAliases[path] ?? const {});
       return;
     }
     files.add(path);
     final priorNames = Map<String, DartTop>.of(names);
     final priorClasses = Map<String, _Class>.of(classes);
+    final priorAliases = Map<String, (Map<String, String>, String)>.of(aliases);
     final _Parser parser;
     try {
       parser = _Parser(
@@ -487,6 +544,10 @@ _Loaded _load(File entry, {String? from}) {
       hasUnresolvedExports = true;
       return;
     }
+    final libOwner = owner ?? path;
+    if (parser.imports.isNotEmpty) {
+      fileImports.putIfAbsent(libOwner, () => []).addAll(parser.imports);
+    }
     final exportedNames = <String, DartTop>{
       for (final entry in names.entries)
         if (!identical(priorNames[entry.key], entry.value))
@@ -497,47 +558,32 @@ _Loaded _load(File entry, {String? from}) {
         if (!identical(priorClasses[entry.key], entry.value))
           entry.key: entry.value,
     };
+    final exportedAliases = <String, (Map<String, String>, String)>{
+      for (final entry in aliases.entries)
+        if (!identical(priorAliases[entry.key], entry.value) &&
+            !entry.key.startsWith('_'))
+          entry.key: entry.value,
+    };
     visibleNames[path] = exportedNames;
     visibleClasses[path] = exportedClasses;
+    visibleAliases[path] = exportedAliases;
     final directory = File(path).parent.path;
     for (final part in parser.parts) {
       final target =
           File('$directory/$part').absolute.uri.normalizePath().toFilePath();
-      load(File(target), owner: owner ?? path);
+      load(File(target), owner: libOwner);
       exportedNames.addAll(visibleNames[target] ?? const {});
       exportedClasses.addAll(visibleClasses[target] ?? const {});
+      exportedAliases.addAll(visibleAliases[target] ?? const {});
     }
     for (final directive in parser.exports) {
       final exported = directive.$1;
       final beforeNames = Map<String, DartTop>.of(names);
       final beforeClasses = Map<String, _Class>.of(classes);
-      File? resolved;
-      if (exported.startsWith('dart:')) {
-        final target = embeddedDartFile(from ?? path, exported) ??
-            dartLibraryFile(exported);
-        resolved = target;
-        if (target != null) {
-          libraryUris[target.absolute.uri.normalizePath().toFilePath()] =
-              exported;
-          load(target);
-        }
-      } else if (exported.startsWith('package:')) {
-        var target = packageDartFile(from ?? path, exported);
-        final root = packageRoot(path);
-        final rest = exported.substring('package:'.length);
-        final slash = rest.indexOf('/');
-        if (target == null &&
-            root != null &&
-            slash > 0 &&
-            rest.substring(0, slash) == root.name) {
-          target = File('${root.directory}/lib/${rest.substring(slash + 1)}');
-        }
-        resolved = target;
-        if (target != null) load(target);
-      } else {
-        resolved = File('$directory/$exported');
-        load(resolved);
-      }
+      final beforeAliases =
+          Map<String, (Map<String, String>, String)>.of(aliases);
+      final resolved = resolveUri(exported, path);
+      if (resolved != null) load(resolved);
       bool keeps(String name) =>
           (directive.$2.isEmpty || directive.$2.contains(name)) &&
           !directive.$3.contains(name);
@@ -555,6 +601,12 @@ _Loaded _load(File entry, {String? from}) {
               in (visibleClasses[target] ?? <String, _Class>{}).entries)
             if (keeps(entry.key)) entry.key: entry.value
         });
+        exportedAliases.addAll({
+          for (final entry in (visibleAliases[target] ??
+                  <String, (Map<String, String>, String)>{})
+              .entries)
+            if (keeps(entry.key)) entry.key: entry.value
+        });
       }
       if (directive.$2.isNotEmpty || directive.$3.isNotEmpty) {
         for (final name in names.keys.toList()) {
@@ -567,6 +619,11 @@ _Loaded _load(File entry, {String? from}) {
             names.remove(name);
           }
         }
+        // Hidden aliases still expand internal signatures, but cannot replace
+        // an already visible, unrelated alias with the same spelling.
+        for (final name in beforeAliases.keys) {
+          if (!keeps(name)) aliases[name] = beforeAliases[name]!;
+        }
         // Hidden bases still provide inherited signatures, but cannot replace
         // an already visible, unrelated class with the same spelling.
         for (final name in beforeClasses.keys) {
@@ -577,6 +634,162 @@ _Loaded _load(File entry, {String? from}) {
   }
 
   load(entry);
+  final entryPath = entry.absolute.uri.normalizePath().toFilePath();
+
+  final importedSurfaceCache = <String, DartSurface?>{};
+  DartSurface? loadImported(String rawUri, String ownerPath) {
+    if (importDepth > 0) return null;
+    final target = resolveUri(rawUri, ownerPath);
+    if (target == null || !target.existsSync()) return null;
+    final norm = target.absolute.uri.normalizePath().toFilePath();
+    if (seen.contains(norm)) return null;
+    if (importedSurfaceCache.containsKey(norm)) {
+      return importedSurfaceCache[norm];
+    }
+    final surface = readDartFile(target,
+        from: from ?? ownerPath, importDepth: importDepth + 1);
+    importedSurfaceCache[norm] = surface;
+    return surface;
+  }
+
+  DartShape? findImportedShape(String typeName, String ownerFile) {
+    if (importDepth > 0) return null;
+    final dot = typeName.indexOf('.');
+    final prefix = dot < 0 ? null : typeName.substring(0, dot);
+    final shortName = dot < 0 ? typeName : typeName.substring(dot + 1);
+    if (shortName.startsWith('_')) return null;
+    final libFile = declarationLibraries[ownerFile] ?? ownerFile;
+    final directives = fileImports[libFile];
+    if (directives == null || directives.isEmpty) return null;
+    for (final dir in directives) {
+      if (dir.$4 != prefix) continue;
+      final keeps = (dir.$2.isEmpty || dir.$2.contains(shortName)) &&
+          !dir.$3.contains(shortName);
+      if (!keeps) continue;
+      final surface = loadImported(dir.$1, libFile);
+      final shape = surface?.types[shortName];
+      if (shape != null) return shape;
+    }
+    return null;
+  }
+
+  void applySuper(
+    _Class type,
+    String parent,
+    Set<String> declaredMembers, {
+    required String baseName,
+    required Map<String, String> baseTypeParameters,
+    required String? baseListElement,
+    required Set<String> baseSuperNames,
+    required Set<String> baseInstantiatedSupers,
+    required DartMember? baseDefaultConstructor,
+    required String? Function(String fieldName) baseFieldType,
+    required Map<String, DartMember> baseMembers,
+  }) {
+    final open = parent.indexOf('<');
+    final name = open < 0 ? parent : parent.substring(0, open);
+    if (name.contains('.')) {
+      final normalized = '$baseName${open < 0 ? '' : parent.substring(open)}';
+      type.instantiatedSupers.remove(parent);
+      type.instantiatedSupers.add(normalized);
+      type.superNames.add(baseName);
+    }
+    final arguments = open < 0
+        ? <String>[]
+        : splitTypeList(parent.substring(open + 1, parent.length - 1));
+    final substitution = <String, String>{};
+    var index = 0;
+    for (final parameter in baseTypeParameters.entries) {
+      substitution[parameter.key] = index < arguments.length
+          ? arguments[index]
+          : substituteDartType(parameter.value, substitution);
+      index++;
+    }
+    if (baseListElement != null) {
+      type.listElement ??= substituteDartType(baseListElement, substitution);
+    }
+    type.superNames.add(baseName);
+    type.superNames.addAll(baseSuperNames);
+    type.instantiatedSupers.addAll(
+      baseInstantiatedSupers.map((s) => substituteDartType(s, substitution)),
+    );
+    for (final entry in type.constructors.entries.toList()) {
+      final source = entry.value;
+      final defaults =
+          baseDefaultConstructor?.parameters ?? const <(String, String)>[];
+      var superPosition = 0;
+      final positionalDefaults = defaults
+          .where((p) =>
+              !(baseDefaultConstructor?.namedParameters.contains(p.$1) ??
+                  false))
+          .toList();
+      String forwarded(String raw, bool named) {
+        if (!raw.startsWith('@super.')) return raw;
+        final fieldName = raw.substring('@super.'.length);
+        String? resolved;
+        if (!named && superPosition < positionalDefaults.length) {
+          resolved = positionalDefaults[superPosition++].$2;
+        }
+        for (final parameter in defaults) {
+          if (named && parameter.$1 == fieldName) resolved = parameter.$2;
+        }
+        resolved ??= baseFieldType(fieldName);
+        return resolved == null
+            ? raw
+            : substituteDartType(resolved, substitution);
+      }
+
+      type.constructors[entry.key] = DartMember(
+          name: source.name,
+          type: source.type,
+          parameters: [
+            for (final p in source.parameters)
+              (p.$1, forwarded(p.$2, source.namedParameters.contains(p.$1)))
+          ],
+          optional: source.optional,
+          getter: source.getter,
+          typeParameters: source.typeParameters,
+          namedParameters: source.namedParameters,
+          optionalNames: source.optionalNames,
+          documentation: source.documentation,
+          file: source.file,
+          line: source.line,
+          column: source.column,
+          offset: source.offset);
+    }
+    for (final entry in baseMembers.entries) {
+      final member = instantiateDartMember(entry.value, substitution);
+      final existing = type.members[entry.key];
+      if (type.implementationSupers.contains(parent) &&
+          !declaredMembers.contains(entry.key)) {
+        type.members[entry.key] = member;
+      } else if (existing == null) {
+        type.members[entry.key] = member;
+      } else if (existing.getter &&
+          member.getter &&
+          !existing.writable &&
+          member.writable) {
+        type.members[entry.key] = DartMember(
+          name: existing.name,
+          type: existing.type,
+          parameters: existing.parameters,
+          optional: existing.optional,
+          typeParameters: existing.typeParameters,
+          namedParameters: existing.namedParameters,
+          optionalNames: existing.optionalNames,
+          getter: true,
+          writable: true,
+          setterType: member.setterType ?? member.type,
+          documentation: existing.documentation ?? member.documentation,
+          file: existing.file,
+          line: existing.line,
+          column: existing.column,
+          offset: existing.offset,
+        );
+      }
+    }
+  }
+
   final visiting = <String>{};
   void inherit(_Class type) {
     if (!visiting.add(type.name)) return;
@@ -585,111 +798,42 @@ _Loaded _load(File entry, {String? from}) {
       final open = parent.indexOf('<');
       final name = open < 0 ? parent : parent.substring(0, open);
       final base = classes[name] ?? classes[name.split('.').last];
-      if (base == null) continue;
-      if (name.contains('.')) {
-        final normalized =
-            '${base.name}${open < 0 ? '' : parent.substring(open)}';
-        type.instantiatedSupers.remove(parent);
-        type.instantiatedSupers.add(normalized);
-        type.superNames.add(base.name);
-      }
-      inherit(base);
-      final arguments = open < 0
-          ? <String>[]
-          : splitTypeList(parent.substring(open + 1, parent.length - 1));
-      final substitution = <String, String>{};
-      var index = 0;
-      for (final parameter in base.typeParameters.entries) {
-        substitution[parameter.key] = index < arguments.length
-            ? arguments[index]
-            : substituteDartType(parameter.value, substitution);
-        index++;
-      }
-      if (base.listElement != null) {
-        type.listElement ??= substituteDartType(
-          base.listElement!,
-          substitution,
+      if (base != null) {
+        inherit(base);
+        applySuper(
+          type,
+          parent,
+          declaredMembers,
+          baseName: base.name,
+          baseTypeParameters: base.typeParameters,
+          baseListElement: base.listElement,
+          baseSuperNames: base.superNames,
+          baseInstantiatedSupers: base.instantiatedSupers,
+          baseDefaultConstructor: base.constructors[''],
+          baseFieldType: (fieldName) => base.fields[fieldName],
+          baseMembers: base.members,
         );
+        continue;
       }
-      type.superNames.addAll(base.superNames);
-      type.instantiatedSupers.addAll(
-        base.instantiatedSupers.map((s) => substituteDartType(s, substitution)),
+      if (name == 'Object' || name == 'Enum' || name == 'Record') continue;
+      final importedBase = findImportedShape(name, type.file);
+      if (importedBase == null) continue;
+      applySuper(
+        type,
+        parent,
+        declaredMembers,
+        baseName: importedBase.name,
+        baseTypeParameters: importedBase.typeParameters,
+        baseListElement: importedBase.listElement,
+        baseSuperNames: importedBase.supertypes,
+        baseInstantiatedSupers: importedBase.instantiatedSupertypes,
+        baseDefaultConstructor: importedBase.constructors[''],
+        baseFieldType: (fieldName) {
+          final m = importedBase.members[fieldName];
+          return (m != null && m.getter) ? m.type : null;
+        },
+        baseMembers: importedBase.members,
       );
-      for (final entry in type.constructors.entries.toList()) {
-        final source = entry.value;
-        final defaults =
-            base.constructors['']?.parameters ?? const <(String, String)>[];
-        var superPosition = 0;
-        final positionalDefaults = defaults
-            .where((p) =>
-                !(base.constructors['']?.namedParameters.contains(p.$1) ??
-                    false))
-            .toList();
-        String forwarded(String raw, bool named) {
-          if (!raw.startsWith('@super.')) return raw;
-          final name = raw.substring('@super.'.length);
-          String? resolved;
-          if (!named && superPosition < positionalDefaults.length) {
-            resolved = positionalDefaults[superPosition++].$2;
-          }
-          for (final parameter in defaults) {
-            if (named && parameter.$1 == name) resolved = parameter.$2;
-          }
-          resolved ??= base.fields[name];
-          return resolved == null
-              ? raw
-              : substituteDartType(resolved, substitution);
-        }
-
-        type.constructors[entry.key] = DartMember(
-            name: source.name,
-            type: source.type,
-            parameters: [
-              for (final p in source.parameters)
-                (p.$1, forwarded(p.$2, source.namedParameters.contains(p.$1)))
-            ],
-            optional: source.optional,
-            getter: source.getter,
-            typeParameters: source.typeParameters,
-            namedParameters: source.namedParameters,
-            optionalNames: source.optionalNames,
-            documentation: source.documentation,
-            file: source.file,
-            line: source.line,
-            column: source.column,
-            offset: source.offset);
-      }
-      for (final entry in base.members.entries) {
-        final member = instantiateDartMember(entry.value, substitution);
-        final existing = type.members[entry.key];
-        if (type.implementationSupers.contains(parent) &&
-            !declaredMembers.contains(entry.key)) {
-          type.members[entry.key] = member;
-        } else if (existing == null) {
-          type.members[entry.key] = member;
-        } else if (existing.getter &&
-            member.getter &&
-            !existing.writable &&
-            member.writable) {
-          type.members[entry.key] = DartMember(
-            name: existing.name,
-            type: existing.type,
-            parameters: existing.parameters,
-            optional: existing.optional,
-            typeParameters: existing.typeParameters,
-            namedParameters: existing.namedParameters,
-            optionalNames: existing.optionalNames,
-            getter: true,
-            writable: true,
-            setterType: member.setterType ?? member.type,
-            documentation: existing.documentation ?? member.documentation,
-            file: existing.file,
-            line: existing.line,
-            column: existing.column,
-            offset: existing.offset,
-          );
-        }
-      }
     }
   }
 
@@ -734,48 +878,179 @@ _Loaded _load(File entry, {String? from}) {
           supertypes: Set<String>.of(type.superNames),
         ),
   };
+
+  // Pull typedef aliases from imported libraries when referenced by any
+  // exposed signature type (e.g. Flutter's VoidCallback / ValueChanged / StateSetter).
+  final expansionAliases =
+      Map<String, (Map<String, String>, String)>.of(aliases);
+  if (importDepth == 0 && fileImports.isNotEmpty) {
+    const builtins = {
+      'int',
+      'double',
+      'bool',
+      'String',
+      'num',
+      'void',
+      'dynamic',
+      'Object',
+      'Null',
+      'Never',
+      'Future',
+      'FutureOr',
+      'Stream',
+      'List',
+      'Map',
+      'Set',
+      'Iterable',
+      'Function',
+      'Type',
+      'Symbol',
+      'Record',
+      'Duration',
+      'DateTime',
+      'RegExp',
+      'Uri',
+      'BigInt',
+      'Pattern',
+      'Comparable',
+      'Error',
+      'Exception',
+      'StackTrace',
+    };
+    final referenced = <String>{};
+    final identRe = RegExp(r'\b[A-Z][A-Za-z0-9_]*\b');
+    void collectRefs(String t) {
+      for (final m in identRe.allMatches(t)) {
+        final w = m.group(0)!;
+        if (!builtins.contains(w) &&
+            !classes.containsKey(w) &&
+            !expansionAliases.containsKey(w)) {
+          referenced.add(w);
+        }
+      }
+    }
+
+    for (final top in names.values) {
+      collectRefs(top.type);
+      for (final p in top.parameters) {
+        collectRefs(p.$2);
+      }
+    }
+    for (final shape in types.values) {
+      for (final m in [
+        ...shape.members.values,
+        ...shape.constructors.values,
+        ...shape.statics.values,
+      ]) {
+        collectRefs(m.type);
+        if (m.setterType != null) collectRefs(m.setterType!);
+        for (final p in m.parameters) {
+          collectRefs(p.$2);
+        }
+      }
+    }
+    for (final a in aliases.values) {
+      collectRefs(a.$2);
+    }
+    if (referenced.isNotEmpty) {
+      final scannedImportKeys = <String>{};
+      outer:
+      for (final entry in fileImports.entries) {
+        for (final dir in entry.value) {
+          final scanKey = '${dir.$1}|${dir.$4 ?? ''}';
+          if (dir.$2.isEmpty &&
+              dir.$3.isEmpty &&
+              !scannedImportKeys.add(scanKey)) {
+            continue;
+          }
+          final surface = loadImported(dir.$1, entry.key);
+          if (surface == null || surface.aliases.isEmpty) continue;
+          for (final a in surface.aliases.entries) {
+            final keeps = (dir.$2.isEmpty || dir.$2.contains(a.key)) &&
+                !dir.$3.contains(a.key);
+            if (!keeps) continue;
+            final key = dir.$4 == null ? a.key : '${dir.$4}.${a.key}';
+            if (referenced.contains(a.key) || referenced.contains(key)) {
+              expansionAliases.putIfAbsent(key, () => a.value);
+              referenced.remove(a.key);
+              referenced.remove(key);
+              if (referenced.isEmpty) break outer;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  final aliasesByTail =
+      <String, List<MapEntry<String, (Map<String, String>, String)>>>{};
+  for (final entry in expansionAliases.entries) {
+    final dot = entry.key.indexOf('.');
+    final tail = dot < 0 ? entry.key : entry.key.substring(dot + 1);
+    aliasesByTail.putIfAbsent(tail, () => []).add(entry);
+  }
+  final aliasPatterns = <String, RegExp>{};
+  final aliasIdentRe = RegExp(r'[A-Za-z_][A-Za-z0-9_]*');
   final expandedTypes = <String, String>{};
   String expand(String type, [Set<String> active = const {}]) {
+    if (aliasesByTail.isEmpty) return type;
     if (active.isEmpty && expandedTypes.containsKey(type)) {
       return expandedTypes[type]!;
     }
     var result = type;
-    for (final entry in aliases.entries) {
-      if (active.contains(entry.key) || !result.contains(entry.key)) continue;
-      final pattern = RegExp(
-          '\\b${RegExp.escape(entry.key)}(?:<([^<>]*(?:<[^<>]*>[^<>]*)*)>)?(\\?)?');
-      result = result.replaceAllMapped(pattern, (match) {
-        final supplied = match.group(1) == null
-            ? <String>[]
-            : splitTypeList(match.group(1)!);
-        final substitutions = <String, String>{};
-        var index = 0;
-        for (final p in entry.value.$1.entries) {
-          substitutions[p.key] =
-              index < supplied.length ? supplied[index] : p.value;
-          index++;
-        }
-        final resolved = expand(
-            substituteDartType(entry.value.$2, substitutions),
-            {...active, entry.key});
-        return match.group(2) == null ? resolved : nullableType(resolved);
-      });
+    final candidates = <String>{
+      for (final m in aliasIdentRe.allMatches(result)) m.group(0)!,
+    };
+    for (final id in candidates) {
+      final bucket = aliasesByTail[id];
+      if (bucket == null) continue;
+      for (final entry in bucket) {
+        if (active.contains(entry.key) || !result.contains(entry.key)) continue;
+        final pattern = aliasPatterns.putIfAbsent(
+          entry.key,
+          () => RegExp(
+              '(?<![A-Za-z0-9_.])${RegExp.escape(entry.key)}(?:<([^<>]*(?:<[^<>]*>[^<>]*)*)>)?(\\?)?'),
+        );
+        result = result.replaceAllMapped(pattern, (match) {
+          final supplied = match.group(1) == null
+              ? <String>[]
+              : splitTypeList(match.group(1)!);
+          final substitutions = <String, String>{};
+          var index = 0;
+          for (final p in entry.value.$1.entries) {
+            substitutions[p.key] =
+                index < supplied.length ? supplied[index] : p.value;
+            index++;
+          }
+          final resolved = expand(
+              substituteDartType(entry.value.$2, substitutions),
+              {...active, entry.key});
+          return match.group(2) == null ? resolved : nullableType(resolved);
+        });
+      }
     }
+    if (active.isEmpty) expandedTypes[type] = result;
     return result;
   }
 
+  final publicAliases = <String, (Map<String, String>, String)>{
+    for (final a in (visibleAliases[entryPath] ?? aliases).entries)
+      if (!a.key.startsWith('_')) a.key: a.value,
+  };
   final surface = DartSurface(names, types,
       declarationLibraries: declarationLibraries,
       libraryUris: libraryUris,
+      aliases: publicAliases,
       hasUnresolvedExports: hasUnresolvedExports);
   return _Loaded(mapDartSurfaceTypes(surface, expand), files);
 }
 
 class _Class {
-  _Class(this.name, this.public);
+  _Class(this.name, this.public, [this.file = '']);
 
   final String name;
   final bool public;
+  final String file;
   final typeParameters = <String, String>{};
   final supers = <String>[];
   final implementationSupers = <String>{};
@@ -1032,6 +1307,7 @@ class _Parser {
   final String file;
   final parts = <String>[];
   final exports = <(String, Set<String>, Set<String>)>[];
+  final imports = <(String, Set<String>, Set<String>, String?)>[];
   var i = 0;
 
   String get peek => i < tokens.length ? tokens[i].text : '';
@@ -1104,13 +1380,39 @@ class _Parser {
     }
     if (peek == 'typedef') {
       take();
-      final name = isIdent ? take() : '';
+      final mark = i;
+      final first = isIdent ? take() : '';
       final parameters = peek == '<' ? _typeParameters() : <String, String>{};
       if (peek == '=') {
         take();
         final type = _rawType();
-        if (name.isNotEmpty && !type.startsWith('@unsupported')) {
-          aliases[name] = (parameters, type);
+        if (first.isNotEmpty && !type.startsWith('@unsupported')) {
+          aliases[first] = (parameters, type);
+        }
+      } else {
+        // Legacy Dart function typedef: `typedef ReturnType Name<T>(Params);`
+        i = mark;
+        String retType = 'dynamic';
+        String name = '';
+        var tParams = <String, String>{};
+        if (isIdent &&
+            i + 1 < tokens.length &&
+            (tokens[i + 1].text == '(' || tokens[i + 1].text == '<')) {
+          name = take();
+          if (peek == '<') tParams = _typeParameters();
+        } else {
+          retType = _rawType();
+          if (isIdent) {
+            name = take();
+            if (peek == '<') tParams = _typeParameters();
+          }
+        }
+        if (name.isNotEmpty &&
+            peek == '(' &&
+            !retType.startsWith('@unsupported')) {
+          final parsed = _parameters(tParams, const {});
+          final paramTypes = [for (final p in parsed.$1) p.$2].join(', ');
+          aliases[name] = (tParams, '($paramTypes) -> $retType');
         }
       }
       _skipStatement();
@@ -1139,12 +1441,18 @@ class _Parser {
       return;
     }
     String? uri;
+    String? prefix;
     final shown = <String>{};
     final hidden = <String>{};
     Set<String>? filter;
     while (i < tokens.length && peek != ';') {
       if (tokens[i].kind == 's' && uri == null) {
         uri = tokens[i].text;
+      } else if (peek == 'as' && filter == null) {
+        i++;
+        if (i < tokens.length && isIdent) {
+          prefix = tokens[i].text;
+        }
       } else if (peek == 'show') {
         filter = shown;
       } else if (peek == 'hide') {
@@ -1164,6 +1472,7 @@ class _Parser {
     }
     if (kind == 'part') parts.add(uri);
     if (kind == 'export') exports.add((uri, shown, hidden));
+    if (kind == 'import') imports.add((uri, shown, hidden, prefix));
   }
 
   void _enum() {
@@ -1174,7 +1483,7 @@ class _Parser {
     }
     final at = _here;
     final name = take();
-    final type = _Class(name, !name.startsWith('_'));
+    final type = _Class(name, !name.startsWith('_'), file);
     classes[name] = type;
     while (i < tokens.length && peek != '{' && peek != ';') {
       i++;
@@ -1230,7 +1539,7 @@ class _Parser {
     }
     final at = _here;
     final name = take();
-    final type = _Class(name, !name.startsWith('_'));
+    final type = _Class(name, !name.startsWith('_'), file);
     classes[name] = type;
     final params = peek == '<' ? _typeParameters() : <String, String>{};
     type.typeParameters.addAll(params);

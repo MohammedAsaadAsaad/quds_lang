@@ -574,6 +574,7 @@ class SemanticModel {
   final loopPairs = <Node>{};
   final extensions = <ExtensionDeclaration>[];
   final aliases = <String, String>{};
+  final genericAliases = <String, (Map<String, String>, String)>{};
 
   /// Alias name to the `quds:` library that declared it.
   final sdkAliases = <String, String>{};
@@ -591,28 +592,90 @@ class SemanticModel {
   /// are included.
   final sdkDartNames = <String, Set<String>>{};
 
+  final _genericAliasRegex = <String, RegExp>{};
+  final _resolveCache = <String, String>{};
+  int _resolveCacheVersion = -1;
+  static final _identRe = RegExp(r'[A-Za-z_][A-Za-z0-9_]*');
+
   String resolve(String type,
       {Set<String> boundNames = const {},
       Map<String, String> lexicalTypes = const {}}) {
+    final canCache = boundNames.isEmpty &&
+        lexicalTypes.isEmpty &&
+        activeAliasShadows.isEmpty;
+    if (canCache) {
+      final version = aliases.length * 31 + genericAliases.length;
+      if (version != _resolveCacheVersion) {
+        _resolveCache.clear();
+        _resolveCacheVersion = version;
+      } else {
+        final hit = _resolveCache[type];
+        if (hit != null) return hit;
+      }
+    }
+    if (aliases.isEmpty && genericAliases.isEmpty && lexicalTypes.isEmpty) {
+      if (canCache) _resolveCache[type] = type;
+      return type;
+    }
     final protected = {
       for (var i = 0; i < boundNames.length; i++)
         boundNames.elementAt(i): '@#bound$i#'
     };
-    var current = substituteBridgeType(type, protected);
-    final bindings = {
-      for (final entry in aliases.entries)
-        if (!activeAliasShadows.contains(entry.key)) entry.key: entry.value,
-      ...lexicalTypes
-    };
+    var current =
+        protected.isEmpty ? type : substituteBridgeType(type, protected);
+    final bindings = activeAliasShadows.isEmpty && lexicalTypes.isEmpty
+        ? aliases
+        : {
+            for (final entry in aliases.entries)
+              if (!activeAliasShadows.contains(entry.key))
+                entry.key: entry.value,
+            ...lexicalTypes
+          };
     final seen = <String>{};
     while (seen.add(current)) {
-      final next = substituteBridgeType(current, bindings);
+      var next =
+          bindings.isEmpty ? current : substituteBridgeType(current, bindings);
+      if (genericAliases.isNotEmpty) {
+        Set<String>? idents;
+        for (final entry in genericAliases.entries) {
+          if (activeAliasShadows.contains(entry.key)) continue;
+          final dot = entry.key.indexOf('.');
+          final tail = dot < 0 ? entry.key : entry.key.substring(dot + 1);
+          idents ??= {
+            for (final m in _identRe.allMatches(next)) m.group(0)!,
+          };
+          if (!idents.contains(tail) || !next.contains(entry.key)) continue;
+          final pattern = _genericAliasRegex.putIfAbsent(
+            entry.key,
+            () => RegExp(
+                '(?<![\\w.])${RegExp.escape(entry.key)}(?:<([^<>]*(?:<[^<>]*>[^<>]*)*)>)?(\\?)?'),
+          );
+          final updated = next.replaceAllMapped(pattern, (match) {
+            final supplied = match.group(1) == null
+                ? <String>[]
+                : splitTypeList(match.group(1)!);
+            final subs = <String, String>{};
+            var idx = 0;
+            for (final p in entry.value.$1.entries) {
+              subs[p.key] = idx < supplied.length ? supplied[idx] : p.value;
+              idx++;
+            }
+            final expanded = substituteDartType(entry.value.$2, subs);
+            return match.group(2) == null ? expanded : nullableType(expanded);
+          });
+          if (updated != next) {
+            next = updated;
+            idents = null;
+          }
+        }
+      }
       if (next == current) break;
       current = next;
     }
     for (final entry in protected.entries) {
       current = current.replaceAll(entry.value, entry.key);
     }
+    if (canCache) _resolveCache[type] = current;
     return current;
   }
 
@@ -3776,48 +3839,118 @@ class Analyzer {
         if (typed != null) _nativeSurface('dart:typed_data', typed);
       }
       final names = <String, String>{};
+      List<(String name, String rawDir, String canonDir)>? resolvedLibs;
+      List<(String name, String rawDir, String canonDir)> getResolvedLibs() {
+        if (resolvedLibs != null) return resolvedLibs!;
+        final seenLibs = <String>{};
+        final list = <(String, String, String)>[];
+        for (final source in [
+          if (_packageConfigFrom != null) _packageConfigFrom,
+          _file,
+        ]) {
+          for (final library in packageLibraries(source)) {
+            if (!seenLibs.add('${library.name}:${library.libDirectory}')) {
+              continue;
+            }
+            final dir = Directory(library.libDirectory);
+            final rawDir = dir.absolute.uri.normalizePath().toString();
+            final canonDir = dir.existsSync()
+                ? Directory(dir.resolveSymbolicLinksSync())
+                    .absolute
+                    .uri
+                    .normalizePath()
+                    .toString()
+                : rawDir;
+            list.add((library.name, rawDir, canonDir));
+          }
+        }
+        return resolvedLibs = list;
+      }
+
+      final fileIdentityCache =
+          <String, (Uri origin, String digest, String prefix)>{};
+      final declaredUriCache = <String, String>{};
       for (final name in surface.types.keys) {
         final top = surface.names[name];
         if (top == null || top.file.isEmpty) continue;
-        final origin = File(top.file).absolute.uri.normalizePath();
+        final cachedFile = fileIdentityCache.putIfAbsent(top.file, () {
+          final origin = File(top.file).absolute.uri.normalizePath();
+          final package = packageRoot(top.file);
+          final packageUri = package == null
+              ? null
+              : Directory(package.directory).absolute.uri;
+          final identity = packageUri != null &&
+                  origin.toString().startsWith(packageUri.toString())
+              ? '${package!.name}:${origin.toString().substring(packageUri.toString().length)}'
+              : origin.toString();
+          final digest = sha256Hex(utf8.encode(identity)).substring(0, 12);
+          return (origin, digest, '_qNative$digest');
+        });
+        final origin = cachedFile.$1;
         if (_typedTypeNames.containsKey(name) &&
             origin.path.contains('/typed_data/')) {
           names[name] = _typedTypeNames[name]!;
           continue;
         }
-        final package = packageRoot(top.file);
-        final packageUri =
-            package == null ? null : Directory(package.directory).absolute.uri;
-        final identity = packageUri != null &&
-                origin.toString().startsWith(packageUri.toString())
-            ? '${package!.name}:${origin.toString().substring(packageUri.toString().length)}'
-            : origin.toString();
-        final digest = sha256Hex(utf8.encode(identity)).substring(0, 12);
-        final prefix = '_qNative$digest';
+        final digest = cachedFile.$2;
+        final prefix = cachedFile.$3;
         final key = '@dart.native.$digest.$name';
         names[name] = key;
         model.backendTypes[key] = '$prefix.$name';
         final declaredLibrary =
             surface.declarationLibraries[origin.toFilePath()] ?? top.file;
-        final importFile = File(declaredLibrary).absolute.uri.normalizePath();
-        var importUri = surface.libraryUris[importFile.toFilePath()] ??
-            importFile.toString();
-        for (final library in packageLibraries(_file)) {
-          final directory = Directory(library.libDirectory).absolute.uri;
-          if (!importUri.startsWith('dart:') &&
-              importFile.toString().startsWith(directory.toString())) {
-            importUri =
-                'package:${library.name}/${importFile.toString().substring(directory.toString().length)}';
-            break;
+        final importUri = declaredUriCache.putIfAbsent(declaredLibrary, () {
+          final importFile = File(declaredLibrary).absolute.uri.normalizePath();
+          final importFileStr = importFile.toString();
+          var resolved =
+              surface.libraryUris[importFile.toFilePath()] ?? importFileStr;
+          if (!resolved.startsWith('dart:') &&
+              !resolved.startsWith('package:')) {
+            final libs = getResolvedLibs();
+            String? canonicalImportUri;
+            for (final (libName, rawDir, canonDir) in libs) {
+              if (importFileStr.startsWith(rawDir)) {
+                resolved =
+                    'package:$libName/${importFileStr.substring(rawDir.length)}';
+                break;
+              }
+              canonicalImportUri ??= File(declaredLibrary).existsSync()
+                  ? File(File(declaredLibrary).resolveSymbolicLinksSync())
+                      .absolute
+                      .uri
+                      .normalizePath()
+                      .toString()
+                  : importFileStr;
+              if (canonicalImportUri.startsWith(canonDir)) {
+                resolved =
+                    'package:$libName/${canonicalImportUri.substring(canonDir.length)}';
+                break;
+              }
+            }
+            if (!resolved.startsWith('package:')) {
+              final owner = packageRoot(declaredLibrary);
+              if (owner != null) {
+                final libStr = Directory('${owner.directory}/lib')
+                    .absolute
+                    .uri
+                    .normalizePath()
+                    .toString();
+                if (importFileStr.startsWith(libStr)) {
+                  resolved =
+                      'package:${owner.name}/${importFileStr.substring(libStr.length)}';
+                }
+              }
+            }
           }
-        }
+          return resolved;
+        });
         model.backendTypeImports[prefix] = importUri;
         model.internalTypes[key] =
             Symbol(key, '$prefix.$name', key, external: true);
       }
+      final wordRe = RegExp(r'[A-Za-z_][A-Za-z0-9_]*');
       String canonical(String source) => source.replaceAllMapped(
-          RegExp(r'[A-Za-z_][A-Za-z0-9_]*'),
-          (m) => names[m[0]] ?? _typedTypeNames[m[0]] ?? m[0]!);
+          wordRe, (m) => names[m[0]] ?? _typedTypeNames[m[0]] ?? m[0]!);
       final mapped = mapDartSurfaceTypes(surface, canonical);
       for (final name in names.keys) {
         model.dartShapes[names[name]!] = mapped.types[name]!;
@@ -3864,7 +3997,8 @@ class Analyzer {
     model.dartShapes.addAll(surface.types);
     if (node.show.isNotEmpty) {
       for (final name in node.show) {
-        if (!surface.names.containsKey(name)) {
+        if (!surface.names.containsKey(name) &&
+            !surface.aliases.containsKey(name)) {
           error('E200', 'Name $name is not defined', node);
         }
       }
@@ -3887,6 +4021,19 @@ class Analyzer {
       if (top == null) continue;
       _bindNativeAlias(name, top, node.prefix);
       target[name] = symbolForDart(top, surface.types[name]);
+    }
+    final selectedAliases = node.show.isNotEmpty
+        ? node.show.where(surface.aliases.containsKey)
+        : surface.aliases.keys.where((name) => !node.hide.contains(name));
+    for (final name in selectedAliases) {
+      final def = surface.aliases[name];
+      if (def == null) continue;
+      final key = node.prefix == null ? name : '${node.prefix}.$name';
+      if (def.$1.isEmpty) {
+        model.aliases.putIfAbsent(key, () => def.$2);
+      } else {
+        model.genericAliases.putIfAbsent(key, () => def);
+      }
     }
   }
 
@@ -13528,7 +13675,10 @@ class Analyzer {
               variadic: parameter.variadic,
               initializing: parameter.initializing),
         for (final field in type.fields.where((field) =>
-            !field.isStatic && !field.isEvent && field.lazyBody == null))
+            !field.isStatic &&
+            !field.isEvent &&
+            field.lazyBody == null &&
+            !_isInternalStateField(field)))
           Parameter(field.name, field.type, false, field.span,
               defaultValue: field.requiredField ? null : field.initializer)
       ];
@@ -13536,12 +13686,20 @@ class Analyzer {
     }
     final parameters = <Parameter>[
       for (final field in _fieldsOf(type).where((field) =>
-          !field.isStatic && !field.isEvent && field.lazyBody == null))
+          !field.isStatic &&
+          !field.isEvent &&
+          field.lazyBody == null &&
+          !_isInternalStateField(field)))
         Parameter(field.name, field.type, false, field.span,
             defaultValue: field.requiredField ? null : field.initializer)
     ];
     return _finishConstruct(node, type, parameters, explicit, null);
   }
+
+  bool _isInternalStateField(FieldDeclaration field) =>
+      field.name.startsWith('_') &&
+      !field.requiredField &&
+      field.initializer != null;
 
   String _finishConstruct(
       CallExpression node,

@@ -2374,6 +2374,10 @@ Future<void> _test(List<String> arguments) async {
     }
   }
 
+  final rootDir = _packageRoot(Directory.current);
+  final isFlutterProject =
+      _flutterPackage(File('${rootDir.path}/lib/main.quds'));
+  final dartTestFiles = <String>[];
   final files = <File>[];
   final seen = <String>{};
   for (final target in targets) {
@@ -2384,6 +2388,10 @@ Future<void> _test(List<String> arguments) async {
       return;
     }
     if (type == FileSystemEntityType.file) {
+      if (isFlutterProject && target.endsWith('.dart')) {
+        dartTestFiles.add(target);
+        continue;
+      }
       if (!target.endsWith('.quds')) {
         stderr.writeln('Expected a .quds file: $target');
         exitCode = 64;
@@ -2410,6 +2418,46 @@ Future<void> _test(List<String> arguments) async {
     }
   }
   files.sort((a, b) => a.path.compareTo(b.path));
+  final hasFlutterDartTests = isFlutterProject &&
+      (dartTestFiles.isNotEmpty ||
+          targets.any((t) {
+            final dir = Directory(t);
+            return dir.existsSync() &&
+                dir
+                    .listSync(recursive: true)
+                    .any((e) => e is File && e.path.endsWith('_test.dart'));
+          }));
+  Future<int> runFlutterDartTests() async {
+    final flutterExe = _flutterExecutable();
+    if (flutterExe == null) {
+      stderr.writeln('Flutter was not found. Install Flutter and retry.');
+      return 1;
+    }
+    final entryFile = File('${rootDir.path}/lib/main.quds');
+    if (entryFile.existsSync()) {
+      final built =
+          _writeTree(entryFile, <String>{}, announce: false, flutter: true);
+      if (!built) {
+        return exitCode == 0 ? 65 : exitCode;
+      }
+    }
+    final flutterArgs = <String>[
+      'test',
+      '-r',
+      reporter,
+      for (final p in regexPatterns) ...['--name', p],
+      for (final p in plainPatterns) ...['--plain-name', p],
+      ...dartTestFiles,
+    ];
+    final child = await Process.start(flutterExe, flutterArgs,
+        mode: ProcessStartMode.inheritStdio);
+    return await child.exitCode;
+  }
+
+  if (files.isEmpty && hasFlutterDartTests) {
+    exitCode = await runFlutterDartTests();
+    return;
+  }
   if (files.isEmpty) {
     stderr.writeln('No test files found.');
     exitCode = 1;
@@ -2435,6 +2483,7 @@ Future<void> _test(List<String> arguments) async {
       plainPatterns: plainPatterns,
       failFast: failFast,
       enableAsserts: enableAsserts,
+      reporter: reporter,
       progressLabel: label,
     );
     if (code == 0) {
@@ -2448,6 +2497,10 @@ Future<void> _test(List<String> arguments) async {
   if (!explicitSingleFile || reporter == 'expanded') {
     stdout.writeln(
         '$passedSuites/${files.length} test file${files.length == 1 ? '' : 's'} passed.');
+  }
+  if (hasFlutterDartTests && (worstExit == 0 || !failFast)) {
+    final flutterCode = await runFlutterDartTests();
+    if (flutterCode != 0 && worstExit == 0) worstExit = flutterCode;
   }
   ui.detail(
       'Test run finished in ${ui.formatDuration(totalWatch.elapsed)} ($passedSuites/${files.length} suites passed).');
@@ -2472,15 +2525,65 @@ Future<int> _runTestFile(
   required List<String> plainPatterns,
   required bool failFast,
   required bool enableAsserts,
+  String reporter = 'compact',
   String? progressLabel,
 }) async {
   final ui = CliUi.current;
   final label = progressLabel ?? 'Running ${input.path}';
   try {
+    final source = input.readAsStringSync();
+    final isFlutterTest = _flutterPackage(input) &&
+        (source.contains('package:flutter/') ||
+            source.contains('package:flutter_test/'));
     final result = ui.phase(
       'Compiling ${input.path}',
-      () => compile(input.readAsStringSync(), file: input.path, testing: true),
+      () => compile(source,
+          file: input.path, testing: true, flutter: isFlutterTest),
     );
+    if (isFlutterTest) {
+      final flutterExe = _flutterExecutable();
+      if (flutterExe == null) {
+        stderr.writeln('Flutter was not found. Install Flutter and retry.');
+        return 1;
+      }
+      final built = _writeTree(input, <String>{},
+          announce: false, flutter: true, initial: result);
+      if (!built) return exitCode == 0 ? 65 : exitCode;
+      final root = _packageRoot(input.absolute.parent);
+      final generated = _flutterGenerated(input, root);
+      final activeTop =
+          _activeTestStatements(result.program.statements, result.semantics)
+              .toList();
+      final hasMain = activeTop
+          .whereType<FunctionDeclaration>()
+          .any((f) => f.name == 'main');
+      if (!hasMain) {
+        final tests = activeTop.whereType<TestDeclaration>().toList();
+        final calls = [
+          for (final test in tests)
+            '  await ${result.semantics.declarations[test]!.dartName}();',
+        ].join('\n');
+        final existing = generated.readAsStringSync();
+        generated.writeAsStringSync(
+            '$existing\nFuture<void> main() async {\n$calls\n}\n');
+      }
+      final flutterArgs = <String>[
+        'test',
+        '-r',
+        reporter,
+        for (final p in regexPatterns) ...['--name', p],
+        for (final p in plainPatterns) ...['--plain-name', p],
+        generated.path,
+      ];
+      ui.detail('Running: $flutterExe ${flutterArgs.join(' ')}');
+      final run = await ui.spin(
+        label,
+        () => Process.run(flutterExe, flutterArgs, workingDirectory: root.path),
+      );
+      _writeQuds(run.stdout, run.stderr, result.sourceMap,
+          generated.uri.pathSegments.last);
+      return run.exitCode;
+    }
     final activeTop =
         _activeTestStatements(result.program.statements, result.semantics)
             .toList();
@@ -2542,8 +2645,11 @@ Future<int> _runTestFile(
     ].join('\n');
     // A raw failure count of 256 becomes a successful exit on POSIX.
     final status = tests.isNotEmpty ? '_qTestFailed == 0 ? 0 : 1' : '0';
+    final projectPackageConfig = File(
+        '${_packageRoot(input.absolute.parent).path}/.dart_tool/package_config.json');
     if (result.dart.contains('package:matcher/') &&
-        _packageConfigPath() == null) {
+        _packageConfigPath() == null &&
+        !projectPackageConfig.existsSync()) {
       stderr.writeln('Could not find the package config for matcher');
       return 1;
     }

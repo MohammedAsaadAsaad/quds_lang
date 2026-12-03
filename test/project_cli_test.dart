@@ -195,4 +195,17 @@ void main() {
     p.file('fail').writeAsStringSync('fail');
     expect((await p.run(['build', 'linux'])).exitCode, 17);
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+      'quds test in a Flutter project pre-builds lib/main.quds into hidden .dart_tool/quds/out/ and runs flutter test',
+      () async {
+    final p = await project();
+    p.file('test/app_test.dart')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('void main() {}\n');
+    success(await p.run(['test', '--reporter', 'expanded', '--name', 'smoke']));
+    expect(p.file('.dart_tool/quds/out/lib/main.dart').existsSync(), isTrue);
+    expect(p.file('lib/main.dart').existsSync(), isFalse);
+    expect(p.calls.last, ['test', '-r', 'expanded', '--name', 'smoke']);
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }

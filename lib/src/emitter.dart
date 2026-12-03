@@ -3306,7 +3306,10 @@ class DartEmitter {
       final initializers = <String>[];
       final params = <String>[
         ...inherited
-            .where((field) => !field.isStatic && field.lazyBody == null)
+            .where((field) =>
+                !field.isStatic &&
+                field.lazyBody == null &&
+                !_isInternalStateField(field))
             .map((field) {
           final required = field.requiredField && field.initializer == null
               ? 'required '
@@ -3314,7 +3317,10 @@ class DartEmitter {
           return '$required super.${field.name}';
         }),
         for (final field in node.fields.where((field) =>
-            !field.isStatic && !field.isEvent && field.lazyBody == null))
+            !field.isStatic &&
+            !field.isEvent &&
+            field.lazyBody == null &&
+            !_isInternalStateField(field)))
           _constructorParameter(field, initializers),
       ];
       final tail = initializers.isEmpty ? '' : ' : ${initializers.join(', ')}';
@@ -3359,11 +3365,12 @@ class DartEmitter {
       _markProtected(field.visibility);
       final fieldDecs = model.runtimeDecorators[field];
       final modifier = field.mutable ? '' : 'final ';
-      final initializedByConstructor = node.constructors.isEmpty ||
-          node.constructors.any((constructor) => constructor.parameters.any(
-              (parameter) =>
-                  parameter.initializing == 'this' &&
-                  parameter.name == field.name));
+      final initializedByConstructor =
+          (node.constructors.isEmpty && !_isInternalStateField(field)) ||
+              node.constructors.any((constructor) => constructor.parameters.any(
+                  (parameter) =>
+                      parameter.initializing == 'this' &&
+                      parameter.name == field.name));
       final copied =
           (node.kind == 'value' || node.modifiers.contains('value')) &&
               node.fields.any((item) => !item.isStatic);
@@ -3865,7 +3872,10 @@ class DartEmitter {
     }
     final initializers = <String>[];
     for (final field in node.fields.where((field) =>
-        !field.isStatic && !field.isEvent && field.lazyBody == null)) {
+        !field.isStatic &&
+        !field.isEvent &&
+        field.lazyBody == null &&
+        !_isInternalStateField(field))) {
       names.add(_constructorParameter(field, initializers));
     }
     if (arguments.isNotEmpty) {
@@ -3878,6 +3888,11 @@ class DartEmitter {
       _emitSynthesizedParentBridge(node, parent, owner, substitution);
     }
   }
+
+  bool _isInternalStateField(FieldDeclaration field) =>
+      field.name.startsWith('_') &&
+      !field.requiredField &&
+      field.initializer != null;
 
   bool _foreignParentDefaults(
       ClassDeclaration node, ConstructorDeclaration parent) {
@@ -3923,7 +3938,10 @@ class DartEmitter {
       }
       final fields = node.fields
           .where((field) =>
-              !field.isStatic && !field.isEvent && field.lazyBody == null)
+              !field.isStatic &&
+              !field.isEvent &&
+              field.lazyBody == null &&
+              !_isInternalStateField(field))
           .toList();
       for (var i = 0; i < fields.length; i++) {
         final field = fields[i];
@@ -7179,7 +7197,10 @@ class DartEmitter {
         (parent?.parameters.length ?? 0) +
             type.fields
                 .where((field) =>
-                    !field.isStatic && !field.isEvent && field.lazyBody == null)
+                    !field.isStatic &&
+                    !field.isEvent &&
+                    field.lazyBody == null &&
+                    !_isInternalStateField(field))
                 .length;
     final order = model.argumentOrder[node] ?? List<int>.filled(count, -1);
     return _packetCall(node, '$owner.$name$suffix', order,
@@ -7352,9 +7373,16 @@ class DartEmitter {
       }
       final fields = targetSymbol.classCase?.fields ??
           [
-            ..._inherited(targetSymbol.classDeclaration!),
+            ..._inherited(targetSymbol.classDeclaration!).where((field) =>
+                !field.isStatic &&
+                !field.isEvent &&
+                field.lazyBody == null &&
+                !_isInternalStateField(field)),
             ...targetSymbol.classDeclaration!.fields.where((field) =>
-                !field.isStatic && !field.isEvent && field.lazyBody == null)
+                !field.isStatic &&
+                !field.isEvent &&
+                field.lazyBody == null &&
+                !_isInternalStateField(field))
           ];
       final declared = targetSymbol.classDeclaration!.name;
       final ctor = targetSymbol.classCase?.name ??

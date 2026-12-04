@@ -147,7 +147,10 @@ void main() {
       }
     }
 
-    // 1. Open Unified Permissions Hub from Header Shield Button!
+    // 1. Open Unified Permissions Hub from Launcher Control Center!
+    await tester.tap(find.byKey(const Key('player_menu_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     final hubBtn = find.byKey(const Key('player_permissions_hub_btn'));
     expect(hubBtn, findsOneWidget);
     await tester.tap(hubBtn);
@@ -234,9 +237,10 @@ void main() {
         ),
       ),
     );
-    for (var i = 0; i < 6; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 180)));
-      await tester.pump();
+    for (var i = 0; i < 18; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pump(const Duration(milliseconds: 60));
+      if (find.text('طلب server.local').evaluate().isNotEmpty) break;
     }
 
     // Request server.local -> approve via trusted Host Dialog!

@@ -11,6 +11,7 @@ use package:quds_control/quds_control.dart
 use package:quds_studio/editor_widget.dart
 use package:quds_studio/standalone_app_page.dart
 use ide_project_manager
+use ide_pub_explorer_modal
 use ide_ui_preview_page
 
 _emptyIdeAnalysis() -> QudsEditorAnalysis:
@@ -692,6 +693,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       return "UI"
     return "App"
 
+  _openPubExplorer(initialQuery: String) -> void:
+    showIdePubExplorerSheet(context, initialQuery, widget.isArabic, (pkg: String, ver: String) -> _addPubDep(pkg, ver))
+
   _buildPackagesTab() -> Widget:
     deps = readProjectDependencies(workspace)
     depKeys = deps.keys.toList()
@@ -700,14 +704,28 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     return Padding:
       padding: EdgeInsets.all(10.0)
       child: Column:
-        crossAxisAlignment: CrossAxisAlignment.start
+        crossAxisAlignment: CrossAxisAlignment.stretch
         children:
-          Container:
-            padding: EdgeInsets.all(9.0)
-            decoration: BoxDecoration(color: Color(0xFF101C30), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: Color(0xFF1E3A5F)))
-            child: Text(t("أضف أي حزمة Dart من pub.dev ليتم تضمينها تلقائياً داخل .qapp عند التحزيم دون أي تخصيص للمشغّل.", "Add any pure-Dart pub.dev package to auto-bundle inside .qapp with zero host customization."), style: TextStyle(color: Color(0xFF93C5FD), fontSize: 10.5))
+          FilledButton.icon:
+            key: Key("ide_pub_explorer_btn")
+            onPressed: () -> _openPubExplorer(pkgNameCtrl.text)
+            style: FilledButton.styleFrom(backgroundColor: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 10.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)))
+            icon: Icon(Icons.travel_explore_rounded, size: 17.0)
+            label: Text(t("بحث pub.dev وفحص توافق قدس", "Search pub.dev & Quds Compat"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.2, fontWeight: FontWeight.w800))
           SizedBox(height: 8.0)
-          TextField(key: Key("ide_pkg_name_input"), controller: pkgNameCtrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 11.5), decoration: InputDecoration(isDense: true, labelText: t("اسم الحزمة (pub.dev)", "Package name"), hintText: "quds_formula_parser", filled: true, fillColor: Color(0xFF0A0F17), border: pkgBorder))
+          TextField:
+            key: Key("ide_pkg_name_input")
+            controller: pkgNameCtrl
+            onSubmitted: (v: String) -> _openPubExplorer(v)
+            style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 11.5)
+            decoration: InputDecoration:
+              isDense: true
+              labelText: t("اسم الحزمة (pub.dev)", "Package name")
+              hintText: "quds_formula_parser"
+              filled: true
+              fillColor: Color(0xFF0A0F17)
+              border: pkgBorder
+              suffixIcon: IconButton(key: Key("ide_pkg_inspect_btn"), tooltip: t("بحث وعرض الإصدارات والتوافق", "Search versions & compatibility"), icon: Icon(Icons.search_rounded, size: 17.0, color: Color(0xFF38BDF8)), onPressed: () -> _openPubExplorer(pkgNameCtrl.text))
           SizedBox(height: 6.0)
           Row:
             children:

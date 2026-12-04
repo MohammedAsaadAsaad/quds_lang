@@ -1,0 +1,404 @@
+# مستكشف حزم pub.dev الذكي وفاحص التوافق مع لغة قدس (.qapp + Flutter) — Quds IDE v2.1 (100% بلغة قدس Quds 1.2)
+use dart:async
+use package:flutter/material.dart
+use package:quds/interpreter_isolate.dart
+
+_pt(isArabic: bool, ar: String, en: String) -> String:
+  if isArabic:
+    return ar
+  return en
+
+_compatColor(tier: QudsPubCompatibilityTier) -> Color:
+  if tier == QudsPubCompatibilityTier.qappFull:
+    return Color(0xFF10B981)
+  if tier == QudsPubCompatibilityTier.compiledFlutter:
+    return Color(0xFFF59E0B)
+  return Color(0xFFF43F5E)
+
+_compatIcon(tier: QudsPubCompatibilityTier) -> IconData:
+  if tier == QudsPubCompatibilityTier.qappFull:
+    return Icons.verified_rounded
+  if tier == QudsPubCompatibilityTier.compiledFlutter:
+    return Icons.phone_android_rounded
+  return Icons.block_rounded
+
+showIdePubExplorerSheet(
+  context: BuildContext,
+  initialQuery: String,
+  isArabic: bool,
+  onAddPackage: (String, String) -> void
+) -> void:
+  sheetBuilder = (_: BuildContext) -> :
+    return _IdePubExplorerSheet(initialQuery: initialQuery, isArabic: isArabic, onAddPackage: onAddPackage)
+  showModalBottomSheet<void>:
+    context: context
+    isScrollControlled: true
+    backgroundColor: Color(0xFF0B1220)
+    constraints: BoxConstraints(maxWidth: 600.0)
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24.0)))
+    builder: sheetBuilder
+
+class _IdePubExplorerSheet extends StatefulWidget:
+  initialQuery: String = ""
+  isArabic: bool = true
+  onAddPackage: (String, String) -> void required
+
+  createState() -> State<_IdePubExplorerSheet> = _IdePubExplorerSheetState()
+
+class _IdePubExplorerSheetState extends State<_IdePubExplorerSheet>:
+  var ctrl: TextEditingController = TextEditingController()
+  var searching: bool = false
+  var loadingDetails: bool = false
+  var qappOnlyFilter: bool = false
+  var errorMsg: String = ""
+  var hits: List<QudsPubSearchHit> = []
+  var details: QudsPubPackageDetails? = null
+
+  initState() -> void:
+    super.initState()
+    q = widget.initialQuery.trim()
+    ctrl.text = q
+    if q.isNotEmpty:
+      Future<void>.microtask(() -> _runSearch(q))
+
+  dispose() -> void:
+    ctrl.dispose()
+    super.dispose()
+
+  _runSearch(rawQ: String) async -> Future<void>:
+    q = rawQ.trim()
+    if q.isEmpty:
+      return
+    updStart = () -> :
+      searching = true
+      loadingDetails = false
+      details = null
+      errorMsg = ""
+    if mounted:
+      setState(updStart)
+    try:
+      res = await QudsPubRegistryClient.searchPackages(q, limit: 8)
+      var autoDet: QudsPubPackageDetails? = null
+      if res.length == 1 or (res.isNotEmpty and res[0].name.toLowerCase() == q.toLowerCase()):
+        autoDet = await QudsPubRegistryClient.fetchPackageDetails(res[0].name, maxVersions: 30)
+      updDone = () -> :
+        searching = false
+        hits = res
+        details = autoDet
+        if res.isEmpty:
+          errorMsg = _pt(widget.isArabic, "لم يتم العثور على حزم مطابقة لـ «{q}» في pub.dev.", "No matching packages found on pub.dev for \"{q}\".")
+      if mounted:
+        setState(updDone)
+    catch e:
+      updErr = () -> :
+        searching = false
+        errorMsg = _pt(widget.isArabic, "تعذّر الاتصال بـ pub.dev: {e}", "Failed to reach pub.dev: {e}")
+      if mounted:
+        setState(updErr)
+
+  _openPackageDetails(pkgName: String) async -> Future<void>:
+    updStart = () -> :
+      loadingDetails = true
+      errorMsg = ""
+    if mounted:
+      setState(updStart)
+    try:
+      d = await QudsPubRegistryClient.fetchPackageDetails(pkgName, maxVersions: 30)
+      updDone = () -> :
+        loadingDetails = false
+        details = d
+        if d == null:
+          errorMsg = _pt(widget.isArabic, "تعذّر تحميل تفاصيل الحزمة {pkgName}.", "Failed to load package details for {pkgName}.")
+      if mounted:
+        setState(updDone)
+    catch e:
+      updErr = () -> :
+        loadingDetails = false
+        errorMsg = _pt(widget.isArabic, "خطأ في تحميل التفاصيل: {e}", "Error loading details: {e}")
+      if mounted:
+        setState(updErr)
+
+  _addAndClose(pkgName: String, versionStr: String) -> void:
+    constraint = if versionStr.isEmpty or versionStr == "any": "any" else: "^{versionStr}"
+    widget.onAddPackage(pkgName, constraint)
+    Navigator.of(context).pop()
+
+  _backToHits() -> void:
+    upd = () -> :
+      details = null
+    setState(upd)
+
+  _toggleQappOnly() -> void:
+    upd = () -> :
+      qappOnlyFilter = not qappOnlyFilter
+    setState(upd)
+
+  _quickChip(pkgName: String) -> Widget:
+    onTapQuick = () -> :
+      ctrl.text = pkgName
+      _runSearch(pkgName)
+    return InkWell:
+      key: Key("pub_explorer_quick_{pkgName}")
+      onTap: onTapQuick
+      borderRadius: BorderRadius.circular(8.0)
+      child: Container:
+        padding: EdgeInsets.symmetric(horizontal: 8.5, vertical: 4.5)
+        decoration: BoxDecoration(color: Color(0xFF131F33), borderRadius: BorderRadius.circular(8.0), border: Border.all(color: Color(0xFF1E3A5F)))
+        child: Text(pkgName, style: TextStyle(color: Color(0xFF7DD3FC), fontSize: 11.0, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w700))
+
+  _buildHitCard(hit: QudsPubSearchHit) -> Widget:
+    cCol = _compatColor(hit.compatibility)
+    cIco = _compatIcon(hit.compatibility)
+    return Container:
+      key: Key("pub_explorer_hit_{hit.name}")
+      margin: EdgeInsets.only(bottom: 8.0)
+      decoration: BoxDecoration(color: Color(0xFF101929), borderRadius: BorderRadius.circular(13.0), border: Border.all(color: Color(0xFF1E293B)))
+      child: InkWell:
+        onTap: () -> _openPackageDetails(hit.name)
+        borderRadius: BorderRadius.circular(13.0)
+        child: Padding:
+          padding: EdgeInsets.all(11.0)
+          child: Column:
+            crossAxisAlignment: CrossAxisAlignment.start
+            children:
+              Row:
+                children:
+                  Expanded:
+                    child: Row:
+                      children:
+                        Flexible(child: Text(hit.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 13.5, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w800)))
+                        SizedBox(width: 6.0)
+                        Container(padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 1.5), decoration: BoxDecoration(color: Color(0xFF1E293B), borderRadius: BorderRadius.circular(6.0)), child: Text("v{hit.latestVersion}", style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.0, fontFamily: "JetBrainsMono")))
+                  Icon(Icons.chevron_left_rounded, size: 18.0, color: Color(0xFF64748B))
+              if hit.description.isNotEmpty:
+                Padding:
+                  padding: EdgeInsets.only(top: 4.0, bottom: 7.0)
+                  child: Text(hit.description, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5, height: 1.35))
+              Wrap:
+                spacing: 6.0
+                runSpacing: 4.0
+                children:
+                  Container:
+                    padding: EdgeInsets.symmetric(horizontal: 7.5, vertical: 3.0)
+                    decoration: BoxDecoration(color: cCol.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(7.0), border: Border.all(color: cCol.withValues(alpha: 0.45)))
+                    child: Row:
+                      mainAxisSize: MainAxisSize.min
+                      children:
+                        Icon(cIco, size: 12.5, color: cCol)
+                        SizedBox(width: 4.0)
+                        Text(hit.compatibility.displayLabel(isArabic: widget.isArabic), style: TextStyle(color: cCol, fontSize: 10.2, fontWeight: FontWeight.w800))
+                  if hit.pubPoints > 0:
+                    Container(padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 3.0), decoration: BoxDecoration(color: Color(0xFF0F172A), borderRadius: BorderRadius.circular(7.0), border: Border.all(color: Color(0xFF1E293B))), child: Text("{hit.pubPoints}/{hit.maxPubPoints} pts · {hit.likes} likes", style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.0, fontFamily: "JetBrainsMono")))
+
+  _buildVersionCard(pkgName: String, v: QudsPubVersionInfo) -> Widget:
+    vc = _compatColor(v.compatibility)
+    vi = _compatIcon(v.compatibility)
+    var topItems: List<Widget> = [
+      Text("v{v.version}", style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.8, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w800)),
+      SizedBox(width: 7.0)
+    ]
+    if v.published.isNotEmpty:
+      topItems.add(Text(v.published, style: TextStyle(color: Color(0xFF64748B), fontSize: 10.2, fontFamily: "JetBrainsMono")))
+    topItems.add(Spacer())
+    if v.isQudsUsable:
+      topItems.add(
+        FilledButton(
+          key: Key("pub_explorer_add_ver_{v.version}"),
+          onPressed: () -> _addAndClose(pkgName, v.version),
+          style: FilledButton.styleFrom(backgroundColor: vc, foregroundColor: Color(0xFF041412), visualDensity: VisualDensity.compact, padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 5.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8.0))),
+          child: Text(_pt(widget.isArabic, "+ إضافة", "+ Add"), style: TextStyle(fontSize: 10.8, fontWeight: FontWeight.w900))
+        )
+      )
+
+    return Container:
+      key: Key("pub_explorer_ver_{v.version}")
+      margin: EdgeInsets.only(bottom: 7.0)
+      padding: EdgeInsets.all(10.0)
+      decoration: BoxDecoration(color: Color(0xFF0D1524), borderRadius: BorderRadius.circular(11.0), border: Border.all(color: if v.isQappCompatible: Color(0xFF10B981).withValues(alpha: 0.35) else: Color(0xFF1E293B)))
+      child: Column:
+        crossAxisAlignment: CrossAxisAlignment.start
+        children:
+          Row(children: topItems)
+          SizedBox(height: 5.0)
+          Wrap:
+            spacing: 6.0
+            runSpacing: 4.0
+            children:
+              Container:
+                padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 2.5)
+                decoration: BoxDecoration(color: vc.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(6.0))
+                child: Row:
+                  mainAxisSize: MainAxisSize.min
+                  children:
+                    Icon(vi, size: 12.0, color: vc)
+                    SizedBox(width: 4.0)
+                    Text(v.compatibility.displayLabel(isArabic: widget.isArabic), style: TextStyle(color: vc, fontSize: 10.0, fontWeight: FontWeight.w800))
+              Container:
+                padding: EdgeInsets.symmetric(horizontal: 6.5, vertical: 2.5)
+                decoration: BoxDecoration(color: Color(0xFF1E293B), borderRadius: BorderRadius.circular(6.0))
+                child: Text("SDK: {v.sdkConstraint}", style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 9.8, fontFamily: "JetBrainsMono"))
+          SizedBox(height: 4.0)
+          Text(v.displayReason(isArabic: widget.isArabic), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.6, height: 1.3))
+
+  _buildDetailsPanel(d: QudsPubPackageDetails) -> Widget:
+    ovCol = _compatColor(d.overallCompatibility)
+    ovIco = _compatIcon(d.overallCompatibility)
+    var verCards: List<Widget> = []
+    for v in d.versions:
+      if qappOnlyFilter and not v.isQappCompatible:
+        continue
+      verCards.add(_buildVersionCard(d.name, v))
+    recVer = d.recommendedQappVersion ?? d.recommendedCompiledVersion ?? d.latestVersion
+
+    return Column:
+      key: Key("pub_explorer_details_view")
+      crossAxisAlignment: CrossAxisAlignment.stretch
+      children:
+        if hits.length > 1:
+          Padding:
+            padding: EdgeInsets.only(bottom: 8.0)
+            child: Align:
+              alignment: AlignmentDirectional.centerStart
+              child: TextButton.icon(onPressed: _backToHits, icon: Icon(Icons.arrow_forward_rounded, size: 16.0, color: Color(0xFF38BDF8)), label: Text(_pt(widget.isArabic, "العودة لنتائج البحث ({hits.length})", "Back to search results ({hits.length})"), style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11.5, fontWeight: FontWeight.w700)))
+        Container:
+          padding: EdgeInsets.all(12.0)
+          decoration: BoxDecoration(color: Color(0xFF101929), borderRadius: BorderRadius.circular(14.0), border: Border.all(color: ovCol.withValues(alpha: 0.5)))
+          child: Column:
+            crossAxisAlignment: CrossAxisAlignment.start
+            children:
+              Row:
+                children:
+                  Icon(ovIco, color: ovCol, size: 22.0)
+                  SizedBox(width: 8.0)
+                  Expanded:
+                    child: Column:
+                      crossAxisAlignment: CrossAxisAlignment.start
+                      children:
+                        Text(d.name, style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.5, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w900))
+                        Text(if d.publisher.isNotEmpty: "{d.publisher} · v{d.latestVersion}" else: "pub.dev · v{d.latestVersion}", style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.6, fontFamily: "JetBrainsMono"))
+                  Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.5), decoration: BoxDecoration(color: ovCol.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(8.0)), child: Text(d.overallCompatibility.displayLabel(isArabic: widget.isArabic), style: TextStyle(color: ovCol, fontSize: 10.2, fontWeight: FontWeight.w800)))
+              if d.description.isNotEmpty:
+                Padding:
+                  padding: EdgeInsets.only(top: 8.0)
+                  child: Text(d.description, style: TextStyle(color: Color(0xFFE2E8F0), fontSize: 12.0, height: 1.4))
+              SizedBox(height: 8.0)
+              Wrap:
+                spacing: 6.0
+                runSpacing: 5.0
+                children:
+                  Container(padding: EdgeInsets.symmetric(horizontal: 7.5, vertical: 3.0), decoration: BoxDecoration(color: Color(0xFF0A101A), borderRadius: BorderRadius.circular(7.0)), child: Text("{d.likes} likes", style: TextStyle(color: Color(0xFFFB7185), fontSize: 10.5, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w800)))
+                  Container(padding: EdgeInsets.symmetric(horizontal: 7.5, vertical: 3.0), decoration: BoxDecoration(color: Color(0xFF0A101A), borderRadius: BorderRadius.circular(7.0)), child: Text("{d.pubPoints}/{d.maxPubPoints} pts", style: TextStyle(color: Color(0xFF38BDF8), fontSize: 10.5, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w800)))
+                  Container(padding: EdgeInsets.symmetric(horizontal: 7.5, vertical: 3.0), decoration: BoxDecoration(color: Color(0xFF0A101A), borderRadius: BorderRadius.circular(7.0)), child: Text(_pt(widget.isArabic, "متوافق .qapp: {d.qappCompatibleCount}/{d.versions.length}", ".qapp compatible: {d.qappCompatibleCount}/{d.versions.length}"), style: TextStyle(color: Color(0xFF10B981), fontSize: 10.5, fontWeight: FontWeight.w800)))
+              if recVer.isNotEmpty and d.overallCompatibility != QudsPubCompatibilityTier.incompatible:
+                Padding:
+                  padding: EdgeInsets.only(top: 10.0)
+                  child: FilledButton.icon:
+                    key: Key("pub_explorer_add_recommended")
+                    onPressed: () -> _addAndClose(d.name, recVer)
+                    style: FilledButton.styleFrom(backgroundColor: ovCol, foregroundColor: Color(0xFF041412), padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)))
+                    icon: Icon(Icons.add_circle_outline_rounded, size: 18.0)
+                    label: Text(_pt(widget.isArabic, "إضافة الإصدار المتوافق الموصى به (^{recVer})", "Add Recommended Compatible Version (^{recVer})"), style: TextStyle(fontSize: 11.6, fontWeight: FontWeight.w900))
+        SizedBox(height: 10.0)
+        Row:
+          children:
+            Expanded:
+              child: Text(_pt(widget.isArabic, "الإصدارات وتوافقها مع قدس ({verCards.length})", "Versions & Quds Compatibility ({verCards.length})"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.4, fontWeight: FontWeight.w800))
+            InkWell:
+              key: Key("pub_explorer_qapp_only_toggle")
+              onTap: _toggleQappOnly
+              borderRadius: BorderRadius.circular(8.0)
+              child: Container:
+                padding: EdgeInsets.symmetric(horizontal: 8.5, vertical: 4.5)
+                decoration: BoxDecoration(color: if qappOnlyFilter: Color(0xFF10B981).withValues(alpha: 0.2) else: Color(0xFF131F33), borderRadius: BorderRadius.circular(8.0), border: Border.all(color: if qappOnlyFilter: Color(0xFF10B981) else: Color(0xFF1E293B)))
+                child: Text(_pt(widget.isArabic, "متوافق مع .qapp فقط", ".qapp Compatible Only"), style: TextStyle(color: if qappOnlyFilter: Color(0xFF10B981) else: Color(0xFF94A3B8), fontSize: 10.5, fontWeight: FontWeight.w800))
+        SizedBox(height: 8.0)
+        Container:
+          constraints: BoxConstraints(maxHeight: 280.0)
+          child: if verCards.isEmpty: Center(child: Padding(padding: EdgeInsets.all(16.0), child: Text(_pt(widget.isArabic, "لا توجد إصدارات متوافقة مع .qapp لهذه الحزمة (جرّب عرض كل الإصدارات لمشاريع Flutter المترجَمة).", "No pure-Dart .qapp versions found (show all versions for compiled Flutter projects)."), textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5)))) else: ListView(shrinkWrap: true, children: verCards)
+
+  build(context: BuildContext) -> Widget:
+    var contentWidget: Widget = SizedBox.shrink()
+    activeDet = details
+    if searching or loadingDetails:
+      contentWidget = Padding(padding: EdgeInsets.symmetric(vertical: 34.0), child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [CircularProgressIndicator(color: Color(0xFF38BDF8)), SizedBox(height: 10.0), Text(_pt(widget.isArabic, "جارٍ البحث وفحص توافق الإصدارات في pub.dev...", "Searching pub.dev & analyzing Quds compatibility..."), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5))])))
+    else if activeDet != null:
+      contentWidget = _buildDetailsPanel(activeDet)
+    else if hits.isNotEmpty:
+      var hitWidgets: List<Widget> = []
+      for h in hits:
+        hitWidgets.add(_buildHitCard(h))
+      contentWidget = Container(constraints: BoxConstraints(maxHeight: 370.0), child: ListView(shrinkWrap: true, children: hitWidgets))
+    else if errorMsg.isNotEmpty:
+      contentWidget = Container(padding: EdgeInsets.all(14.0), decoration: BoxDecoration(color: Color(0xFF2B1220), borderRadius: BorderRadius.circular(12.0), border: Border.all(color: Color(0xFFF43F5E).withValues(alpha: 0.45))), child: Text(errorMsg, style: TextStyle(color: Color(0xFFFDA4AF), fontSize: 12.0)))
+    else:
+      contentWidget = Container:
+        padding: EdgeInsets.all(14.0)
+        decoration: BoxDecoration(color: Color(0xFF0E1726), borderRadius: BorderRadius.circular(13.0), border: Border.all(color: Color(0xFF1E293B)))
+        child: Column:
+          crossAxisAlignment: CrossAxisAlignment.start
+          children:
+            Text(_pt(widget.isArabic, "حزم شائعة متوافقة مع قدس (.qapp + مترجَم):", "Popular Quds-compatible packages:"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.8, fontWeight: FontWeight.w800))
+            SizedBox(height: 8.0)
+            Wrap:
+              spacing: 6.0
+              runSpacing: 6.0
+              children:
+                _quickChip("quds_formula_parser")
+                _quickChip("collection")
+                _quickChip("intl")
+                _quickChip("http")
+                _quickChip("crypto")
+                _quickChip("path")
+                _quickChip("yaml")
+                _quickChip("uuid")
+
+    return Directionality:
+      textDirection: if widget.isArabic: TextDirection.rtl else: TextDirection.ltr
+      child: SafeArea:
+        child: Padding:
+          padding: EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 18.0)
+          child: SingleChildScrollView:
+            child: Column:
+              key: Key("ide_pub_explorer_sheet")
+              mainAxisSize: MainAxisSize.min
+              crossAxisAlignment: CrossAxisAlignment.stretch
+              children:
+                Center:
+                  child: Container(width: 42.0, height: 4.5, margin: EdgeInsets.only(bottom: 12.0), decoration: BoxDecoration(color: Color(0xFF334155), borderRadius: BorderRadius.circular(99.0)))
+                Row:
+                  children:
+                    Icon(Icons.travel_explore_rounded, color: Color(0xFF38BDF8), size: 22.0)
+                    SizedBox(width: 8.0)
+                    Expanded:
+                      child: Column:
+                        crossAxisAlignment: CrossAxisAlignment.start
+                        children:
+                          Text(_pt(widget.isArabic, "مستكشف حزم pub.dev وفاحص توافق قدس", "pub.dev Explorer & Quds Compatibility"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.0, fontWeight: FontWeight.w900))
+                          Text(_pt(widget.isArabic, "ابحث عن أي حزمة لعرض وصفها وإصداراتها وأي إصدار متوافق مع قدس", "Search any package to inspect description, versions & Quds compatibility"), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.6))
+                SizedBox(height: 12.0)
+                Row:
+                  children:
+                    Expanded:
+                      child: TextField:
+                        key: Key("pub_explorer_search_input")
+                        controller: ctrl
+                        onSubmitted: (v: String) -> _runSearch(v)
+                        style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 12.5)
+                        decoration: InputDecoration:
+                          isDense: true
+                          contentPadding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0)
+                          hintText: _pt(widget.isArabic, "اكتب اسم الحزمة مثل intl أو http أو quds...", "Search e.g. intl, http, quds_formula_parser...")
+                          hintStyle: TextStyle(color: Color(0xFF64748B), fontSize: 12.0)
+                          prefixIcon: Icon(Icons.search_rounded, size: 18.0, color: Color(0xFF38BDF8))
+                          filled: true
+                          fillColor: Color(0xFF0A0F17)
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(11.0), borderSide: BorderSide(color: Color(0xFF1E293B)))
+                          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(11.0), borderSide: BorderSide(color: Color(0xFF1E293B)))
+                    SizedBox(width: 7.0)
+                    FilledButton:
+                      key: Key("pub_explorer_search_btn")
+                      onPressed: () -> _runSearch(ctrl.text)
+                      style: FilledButton.styleFrom(backgroundColor: Color(0xFF38BDF8), foregroundColor: Color(0xFF061018), padding: EdgeInsets.symmetric(horizontal: 14.0, vertical: 11.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11.0)))
+                      child: Text(_pt(widget.isArabic, "بحث", "Search"), style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w900))
+                SizedBox(height: 12.0)
+                contentWidget

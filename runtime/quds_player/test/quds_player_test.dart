@@ -109,11 +109,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
 
     // Toggle AR -> EN -> AR (persisted settings cleanly restored)
+    await tester.tap(find.byKey(const Key('player_menu_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 280));
     await tester.tap(find.byKey(const Key('player_lang_toggle')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 280));
     expect(find.text('Quds Player'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('player_menu_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 280));
     await tester.tap(find.byKey(const Key('player_lang_toggle')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 280));
     expect(find.text('مشغّل قدس'), findsOneWidget);
   });
 
@@ -492,6 +500,9 @@ void main() {
     await tester.pump();
 
     // 1. Open Paste dialog, enter QAPP_B64, and tap Inspect Package -> MUST open Review Dialog, NOT install yet!
+    await tester.tap(find.byKey(const Key('player_menu_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 280));
     await tester.tap(find.byKey(const Key('player_paste_btn')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -516,6 +527,9 @@ void main() {
     expect(find.byKey(const Key('qapp_card_review_gate_demo')), findsNothing);
 
     // 3. Re-open Review Dialog and tap Confirm Install -> installs cleanly!
+    await tester.tap(find.byKey(const Key('player_menu_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 280));
     await tester.tap(find.byKey(const Key('player_paste_btn')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -603,6 +617,9 @@ void main() {
     }
 
     // Inspect v1.5.0 (downgrade) -> MUST show older-version warning + running-app banner!
+    await tester.tap(find.byKey(const Key('player_menu_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 280));
     await tester.tap(find.byKey(const Key('player_paste_btn')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
@@ -620,6 +637,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
 
     // Inspect v3.1.0 (upgrade) -> MUST show upgrade banner & terminate running app on confirm!
+    await tester.tap(find.byKey(const Key('player_menu_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 280));
     await tester.tap(find.byKey(const Key('player_paste_btn')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
@@ -713,10 +733,20 @@ void main() {
     await tester.pump();
     expect(find.byKey(const Key('qapp_card_quds_mini_flight')), findsOneWidget);
 
-    // 2. Toggle Light Theme + Icon Size + Sort A-Z
+    // 2. Toggle Light Theme + Icon Size (via Control Center) + Sort A-Z (via Filters panel)
+    await tester.tap(find.byKey(const Key('player_menu_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const Key('player_theme_toggle')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.byKey(const Key('player_menu_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const Key('player_icon_size_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.byKey(const Key('player_filters_btn')));
     await tester.pump();
     await tester.tap(find.byKey(const Key('player_sort_alpha')));
     await tester.pump();
@@ -1027,7 +1057,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.byKey(Key('qapp_folder_${fMain.id}')), findsOneWidget);
 
-    // 5. Filter by custom tag "#ممتع" -> finds quds_mini_flight cleanly!
+    // 5. Expand Filters panel & filter by custom tag "#ممتع" -> finds quds_mini_flight cleanly!
+    await tester.tap(find.byKey(const Key('player_filters_btn')));
+    await tester.pump(const Duration(milliseconds: 150));
     expect(find.byKey(const Key('player_tag_ممتع')), findsOneWidget);
     await tester.tap(find.byKey(const Key('player_tag_ممتع')));
     await tester.pump(const Duration(milliseconds: 200));

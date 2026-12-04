@@ -15,6 +15,10 @@ use player_settings_store
 use qapp_library_store
 use quds_ui_app_page
 
+class QudsDragPayload:
+  kind: String required
+  id: String required
+
 class QudsPlayerHomePage extends StatefulWidget:
   isArabic: bool = true
   isDark: bool = true
@@ -35,6 +39,8 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
   var searchCtrl: TextEditingController = TextEditingController()
   var _svcSub: StreamSubscription<void>? = null
   var _bootAutoStarted: bool = false
+  var organizeMode: bool = false
+  var showFiltersPanel: bool = false
 
   t(ar: String, en: String) -> String:
     if widget.isArabic:
@@ -1324,6 +1330,112 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       decoration: BoxDecoration(color: accent.withValues(alpha: 0.24), borderRadius: BorderRadius.circular(rad))
       child: Icon(Icons.apps_rounded, color: accent, size: slotSize * 0.56)
 
+  _toggleOrganizeMode() -> void:
+    upd = () -> :
+      organizeMode = not organizeMode
+      if organizeMode:
+        showFiltersPanel = false
+    setState(upd)
+
+  _toggleFiltersPanel() -> void:
+    upd = () -> :
+      showFiltersPanel = not showFiltersPanel
+    setState(upd)
+
+  _hasActiveFilters() -> bool:
+    return filterCategory != "all" or filterTag.isNotEmpty or widget.settings.sortBy != "recent"
+
+  _resetFilters() -> void:
+    widget.settings.sortBy = "recent"
+    widget.onSettingsChanged()
+    upd = () -> :
+      filterCategory = "all"
+      filterTag = ""
+    setState(upd)
+
+  _findRecordById(appId: String) -> InstalledQappRecord?:
+    for a in apps:
+      if a.info.manifest.id == appId:
+        return a
+    return null
+
+  _smartFolderNameFor(appIdA: String, appIdB: String) -> String:
+    recA = _findRecordById(appIdA)
+    recB = _findRecordById(appIdB)
+    if recA != null and recB != null:
+      tagsA = widget.settings.effectiveTagsFor(appIdA, recA.info.manifest.tags)
+      tagsB = widget.settings.effectiveTagsFor(appIdB, recB.info.manifest.tags)
+      var fallbackShared = ""
+      for ta in tagsA:
+        la = ta.toLowerCase()
+        for tb in tagsB:
+          if la == tb.toLowerCase():
+            if fallbackShared.isEmpty:
+              fallbackShared = ta
+            if la != "مختبر" and la != "lab":
+              return ta
+      if fallbackShared.isNotEmpty:
+        return fallbackShared
+    return t("مجلد جديد", "New Folder")
+
+  _showFolderCreatedSnack(fld: QudsAppFolder) -> void:
+    if not mounted:
+      return
+    msg = t("تم إنشاء المجلد «{fld.name}» وتجميع التطبيقين", "Created folder \"{fld.name}\" with both apps")
+    act = SnackBarAction(label: t("تسمية", "Rename"), onPressed: () -> _openRenameFolderDialog(fld))
+    ScaffoldMessenger.of(context).hideCurrentSnackBar()
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), action: act, behavior: SnackBarBehavior.floating))
+
+  _handleDropOnApp(dragged: QudsDragPayload, targetRec: InstalledQappRecord) -> void:
+    if dragged.kind != "app":
+      return
+    targetId = targetRec.info.manifest.id
+    if dragged.id == targetId:
+      return
+    folderName = _smartFolderNameFor(dragged.id, targetId)
+    fld = widget.settings.createFolder(folderName, parentId: currentFolderId, colorHex: targetRec.info.manifest.accentColor)
+    widget.settings.moveAppToFolder(targetId, fld.id)
+    widget.settings.moveAppToFolder(dragged.id, fld.id)
+    widget.onSettingsChanged()
+    if mounted:
+      setState(() -> null)
+      _showFolderCreatedSnack(fld)
+
+  _handleDropOnFolder(dragged: QudsDragPayload, targetFolder: QudsAppFolder) -> void:
+    if dragged.kind == "app":
+      widget.settings.moveAppToFolder(dragged.id, targetFolder.id)
+      widget.onSettingsChanged()
+      if mounted:
+        setState(() -> null)
+        _showSnack(t("تم نقل التطبيق إلى «{targetFolder.name}»", "Moved app to \"{targetFolder.name}\""))
+      return
+    if dragged.kind == "folder" and dragged.id != targetFolder.id:
+      if not widget.settings.isDescendantFolder(targetFolder.id, dragged.id):
+        moved = widget.settings.moveFolder(dragged.id, targetFolder.id)
+        if moved:
+          widget.onSettingsChanged()
+          if mounted:
+            setState(() -> null)
+            _showSnack(t("تم نقل المجلد داخل «{targetFolder.name}»", "Moved folder into \"{targetFolder.name}\""))
+
+  _handleDropToParentFolder(dragged: QudsDragPayload, destFolderId: String?) -> void:
+    if dragged.kind == "app":
+      widget.settings.moveAppToFolder(dragged.id, destFolderId)
+      widget.onSettingsChanged()
+      if mounted:
+        setState(() -> null)
+        destLabel = if destFolderId == null: t("الرئيسية", "Home") else: (widget.settings.findFolder(destFolderId)?.name ?? t("المجلد الأب", "Parent Folder"))
+        _showSnack(t("تم نقل التطبيق إلى «{destLabel}»", "Moved app to \"{destLabel}\""))
+      return
+    if dragged.kind == "folder" and dragged.id != destFolderId:
+      if destFolderId == null or not widget.settings.isDescendantFolder(destFolderId, dragged.id):
+        moved = widget.settings.moveFolder(dragged.id, destFolderId)
+        if moved:
+          widget.onSettingsChanged()
+          if mounted:
+            setState(() -> null)
+            _showSnack(t("تم نقل المجلد بنجاح", "Moved folder successfully"))
+
   _buildFolderTile(folder: QudsAppFolder, appsById: Map<String, InstalledQappRecord>, orderedAppIds: List<String>) -> Widget:
     accent = _parseAccent(folder.colorHex)
     dim = _iconDimension()
@@ -1333,7 +1445,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     subCount = widget.settings.childFoldersOf(folder.id).length
     pad = dim * 0.11
     gap = dim * 0.06
-    slotSize = (dim - pad * 2.0 - gap - 2.8) / 2.0
+    slotSize = (dim - pad * 2.0 - gap - 6.0) / 2.0
 
     var previewBody: Widget = Center(child: Icon(Icons.folder_rounded, color: accent.withValues(alpha: 0.85), size: dim * 0.46))
     if previewIds.isNotEmpty:
@@ -1346,12 +1458,6 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       previewBody = Padding(padding: EdgeInsets.all(pad), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [topRow, SizedBox(height: gap), botRow]))
 
     folderBg = if widget.isDark: Color(0xFF121C2E) else: Color(0xFFE7EEF7)
-    folderDec = BoxDecoration:
-      color: folderBg
-      borderRadius: BorderRadius.circular(rad)
-      border: Border.all(color: accent.withValues(alpha: 0.55), width: 1.4)
-      boxShadow: [BoxShadow(color: accent.withValues(alpha: if widget.isDark: 0.20 else: 0.12), blurRadius: 10.0, offset: Offset(0.0, 4.0))]
-
     badgeBorder = Border.all(color: _bg(), width: 1.6)
     countBadge = Positioned:
       top: -4.0
@@ -1370,30 +1476,101 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
         decoration: BoxDecoration(color: Color(0xFF0F172A), shape: BoxShape.circle, border: Border.all(color: accent, width: 1.3))
         child: Icon(Icons.account_tree_rounded, size: 10.5, color: accent)
 
-    return Material:
-      color: Colors.transparent
-      child: InkWell:
-        key: Key("qapp_folder_{folder.id}")
-        onTap: () -> _enterFolder(folder.id)
-        onLongPress: () -> _openFolderOptions(folder, orderedAppIds)
-        onSecondaryTap: () -> _openFolderOptions(folder, orderedAppIds)
-        borderRadius: BorderRadius.circular(18.0)
-        child: Padding:
-          padding: EdgeInsets.symmetric(horizontal: 4.0, vertical: 6.0)
-          child: Column:
-            mainAxisSize: MainAxisSize.min
-            mainAxisAlignment: MainAxisAlignment.start
-            children:
-              Stack:
-                clipBehavior: Clip.none
+    buildCore = (isHovering: bool) -> :
+      borderCol = if isHovering: Color(0xFF0284C7) else if organizeMode: Color(0xFF38BDF8) else: accent.withValues(alpha: 0.55)
+      borderW = if isHovering: 2.6 else if organizeMode: 1.8 else: 1.4
+      folderDec = BoxDecoration:
+        color: if isHovering: Color(0xFF0284C7).withValues(alpha: 0.16) else: folderBg
+        borderRadius: BorderRadius.circular(rad)
+        border: Border.all(color: borderCol, width: borderW)
+        boxShadow: [BoxShadow(color: (if isHovering: Color(0xFF0284C7) else: accent).withValues(alpha: if isHovering: 0.34 else if widget.isDark: 0.20 else: 0.12), blurRadius: if isHovering: 14.0 else: 10.0, offset: Offset(0.0, 4.0))]
+
+      return AnimatedScale:
+        scale: if isHovering: 1.08 else: 1.0
+        duration: Duration(milliseconds: 140)
+        child: Material:
+          color: Colors.transparent
+          child: InkWell:
+            key: Key("qapp_folder_{folder.id}")
+            onTap: () -> _enterFolder(folder.id)
+            onLongPress: () -> _openFolderOptions(folder, orderedAppIds)
+            onSecondaryTap: () -> _openFolderOptions(folder, orderedAppIds)
+            borderRadius: BorderRadius.circular(18.0)
+            child: Padding:
+              padding: EdgeInsets.symmetric(horizontal: 4.0, vertical: 6.0)
+              child: Column:
+                mainAxisSize: MainAxisSize.min
+                mainAxisAlignment: MainAxisAlignment.start
                 children:
-                  Container(key: Key("qapp_folder_preview_{folder.id}"), width: dim, height: dim, decoration: folderDec, child: previewBody)
-                  if totalInside > 0:
-                    countBadge
-                  if subCount > 0:
-                    subBadge
-              SizedBox(height: 6.0)
-              Text(folder.name, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: TextStyle(color: _fg(), fontSize: if widget.settings.iconSize == "small": 10.6 else: 11.5, fontWeight: FontWeight.w700, height: 1.2))
+                  Stack:
+                    clipBehavior: Clip.none
+                    children:
+                      Container(key: Key("qapp_folder_preview_{folder.id}"), width: dim, height: dim, decoration: folderDec, child: previewBody)
+                      if totalInside > 0:
+                        countBadge
+                      if subCount > 0:
+                        subBadge
+                      if organizeMode and not isHovering:
+                        Positioned:
+                          top: -4.0
+                          right: -4.0
+                          child: Container:
+                            width: 18.0
+                            height: 18.0
+                            decoration: BoxDecoration(color: Color(0xFF0284C7), shape: BoxShape.circle, border: Border.all(color: _bg(), width: 1.6))
+                            child: Icon(Icons.drag_indicator_rounded, size: 11.0, color: Color(0xFFFFFFFF))
+                      if isHovering:
+                        Positioned:
+                          bottom: -5.0
+                          left: 0.0
+                          right: 0.0
+                          child: Center:
+                            child: Container:
+                              padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 1.5)
+                              decoration: BoxDecoration(color: Color(0xFF0284C7), borderRadius: BorderRadius.circular(8.0))
+                              child: Text(t("+ نقل هنا", "+ Drop"), style: TextStyle(color: Color(0xFFFFFFFF), fontSize: 9.0, fontWeight: FontWeight.w900))
+                  SizedBox(height: 6.0)
+                  Text(folder.name, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: TextStyle(color: _fg(), fontSize: if widget.settings.iconSize == "small": 10.6 else: 11.5, fontWeight: FontWeight.w700, height: 1.2))
+
+    if not organizeMode:
+      return buildCore(false)
+
+    payload = QudsDragPayload(kind: "folder", id: folder.id)
+    canAccept = (details: DragTargetDetails<QudsDragPayload>) -> :
+      d = details.data
+      if d.kind == "app":
+        return true
+      if d.kind == "folder" and d.id != folder.id:
+        return not widget.settings.isDescendantFolder(folder.id, d.id)
+      return false
+    onAccept = (details: DragTargetDetails<QudsDragPayload>) -> :
+      _handleDropOnFolder(details.data, folder)
+
+    feedbackBox = Material:
+      color: Colors.transparent
+      child: Opacity:
+        opacity: 0.92
+        child: Container:
+          width: dim + 8.0
+          height: dim + 8.0
+          decoration: BoxDecoration(color: folderBg, borderRadius: BorderRadius.circular(rad), border: Border.all(color: Color(0xFF0284C7), width: 2.2), boxShadow: [BoxShadow(color: Color(0xFF0284C7).withValues(alpha: 0.35), blurRadius: 16.0, offset: Offset(0.0, 6.0))])
+          child: previewBody
+
+    targetBuilder = (_: BuildContext, candidates: List<QudsDragPayload?>, _: List<dynamic>) -> :
+      hovering = candidates.isNotEmpty
+      tile = buildCore(hovering)
+      return Draggable<QudsDragPayload>:
+        key: Key("qapp_drag_folder_{folder.id}")
+        data: payload
+        feedback: feedbackBox
+        childWhenDragging: Opacity(opacity: 0.28, child: tile)
+        child: tile
+
+    return DragTarget<QudsDragPayload>:
+      key: Key("qapp_drop_folder_{folder.id}")
+      onWillAcceptWithDetails: canAccept
+      onAcceptWithDetails: onAccept
+      builder: targetBuilder
 
   _iconDimension() -> double:
     sz = widget.settings.iconSize
@@ -1410,53 +1587,115 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     runningNow = QappProcessRegistry.isRunning(m.id)
     isFav = widget.settings.isFavorite(m.id)
     dim = _iconDimension()
+    rad = dim * 0.27
     iconWidget = _buildAppIcon(rec, accent, dim)
-    return Material:
-      color: Colors.transparent
-      child: InkWell:
-        key: Key("qapp_card_{m.id}")
-        onTap: () -> _launchQapp(rec)
-        onLongPress: () -> _showAppOptionsCard(rec)
-        onSecondaryTap: () -> _showAppOptionsCard(rec)
-        borderRadius: BorderRadius.circular(18.0)
-        child: Padding:
-          padding: EdgeInsets.symmetric(horizontal: 4.0, vertical: 6.0)
-          child: Column:
-            mainAxisSize: MainAxisSize.min
-            mainAxisAlignment: MainAxisAlignment.start
-            children:
-              Stack:
-                clipBehavior: Clip.none
+
+    buildCore = (isHovering: bool) -> :
+      var iconBox: Widget = iconWidget
+      if isHovering:
+        iconBox = Container(padding: EdgeInsets.all(3.0), decoration: BoxDecoration(color: Color(0xFF0284C7).withValues(alpha: 0.16), borderRadius: BorderRadius.circular(rad + 4.0), border: Border.all(color: Color(0xFF0284C7), width: 2.4)), child: iconWidget)
+      else if organizeMode:
+        iconBox = Container(padding: EdgeInsets.all(1.5), decoration: BoxDecoration(borderRadius: BorderRadius.circular(rad + 2.0), border: Border.all(color: Color(0xFF38BDF8).withValues(alpha: 0.72), width: 1.5)), child: iconWidget)
+      return AnimatedScale:
+        scale: if isHovering: 1.08 else: 1.0
+        duration: Duration(milliseconds: 140)
+        child: Material:
+          color: Colors.transparent
+          child: InkWell:
+            key: Key("qapp_card_{m.id}")
+            onTap: if organizeMode: () -> _showAppOptionsCard(rec) else: () -> _launchQapp(rec)
+            onLongPress: () -> _showAppOptionsCard(rec)
+            onSecondaryTap: () -> _showAppOptionsCard(rec)
+            borderRadius: BorderRadius.circular(18.0)
+            child: Padding:
+              padding: EdgeInsets.symmetric(horizontal: 4.0, vertical: 6.0)
+              child: Column:
+                mainAxisSize: MainAxisSize.min
+                mainAxisAlignment: MainAxisAlignment.start
                 children:
-                  iconWidget
-                  if isFav:
-                    Positioned:
-                      top: -4.0
-                      left: -4.0
-                      child: Container:
-                        width: 18.0
-                        height: 18.0
-                        decoration: BoxDecoration(color: Color(0xFFF59E0B), shape: BoxShape.circle, border: Border.all(color: _bg(), width: 1.8))
-                        child: Icon(Icons.star_rounded, color: Color(0xFFFFFFFF), size: 11.0)
-                  if runningNow:
-                    Positioned:
-                      top: -2.0
-                      right: -2.0
-                      child: Container:
-                        width: 13.0
-                        height: 13.0
-                        decoration: BoxDecoration(color: Color(0xFF10B981), shape: BoxShape.circle, border: Border.all(color: _bg(), width: 2.0))
-                  if not compatOk:
-                    Positioned:
-                      bottom: -2.0
-                      right: -2.0
-                      child: Container:
-                        width: 16.0
-                        height: 16.0
-                        decoration: BoxDecoration(color: Color(0xFFE11D48), shape: BoxShape.circle, border: Border.all(color: _bg(), width: 1.8))
-                        child: Icon(Icons.priority_high_rounded, color: Color(0xFFFFFFFF), size: 10.0)
-              SizedBox(height: 6.0)
-              Text(m.displayName(isArabic: widget.isArabic), maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: TextStyle(color: _fg(), fontSize: if widget.settings.iconSize == "small": 10.6 else: 11.5, fontWeight: FontWeight.w600, height: 1.2))
+                  Stack:
+                    clipBehavior: Clip.none
+                    children:
+                      iconBox
+                      if isFav:
+                        Positioned:
+                          top: -4.0
+                          left: -4.0
+                          child: Container:
+                            width: 18.0
+                            height: 18.0
+                            decoration: BoxDecoration(color: Color(0xFFF59E0B), shape: BoxShape.circle, border: Border.all(color: _bg(), width: 1.8))
+                            child: Icon(Icons.star_rounded, color: Color(0xFFFFFFFF), size: 11.0)
+                      if runningNow and not organizeMode:
+                        Positioned:
+                          top: -2.0
+                          right: -2.0
+                          child: Container:
+                            width: 13.0
+                            height: 13.0
+                            decoration: BoxDecoration(color: Color(0xFF10B981), shape: BoxShape.circle, border: Border.all(color: _bg(), width: 2.0))
+                      if organizeMode and not isHovering:
+                        Positioned:
+                          top: -4.0
+                          right: -4.0
+                          child: Container:
+                            width: 18.0
+                            height: 18.0
+                            decoration: BoxDecoration(color: Color(0xFF0284C7), shape: BoxShape.circle, border: Border.all(color: _bg(), width: 1.6))
+                            child: Icon(Icons.drag_indicator_rounded, color: Color(0xFFFFFFFF), size: 11.0)
+                      if isHovering:
+                        Positioned:
+                          bottom: -6.0
+                          left: -6.0
+                          right: -6.0
+                          child: Center:
+                            child: Container:
+                              padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 1.5)
+                              decoration: BoxDecoration(color: Color(0xFF0284C7), borderRadius: BorderRadius.circular(8.0))
+                              child: Text(t("+ مجلد", "+ Folder"), style: TextStyle(color: Color(0xFFFFFFFF), fontSize: 9.0, fontWeight: FontWeight.w900))
+                      if not compatOk:
+                        Positioned:
+                          bottom: -2.0
+                          right: -2.0
+                          child: Container:
+                            width: 16.0
+                            height: 16.0
+                            decoration: BoxDecoration(color: Color(0xFFE11D48), shape: BoxShape.circle, border: Border.all(color: _bg(), width: 1.8))
+                            child: Icon(Icons.priority_high_rounded, color: Color(0xFFFFFFFF), size: 10.0)
+                  SizedBox(height: 6.0)
+                  Text(m.displayName(isArabic: widget.isArabic), maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: TextStyle(color: _fg(), fontSize: if widget.settings.iconSize == "small": 10.6 else: 11.5, fontWeight: FontWeight.w600, height: 1.2))
+
+    if not organizeMode:
+      return buildCore(false)
+
+    payload = QudsDragPayload(kind: "app", id: m.id)
+    canAccept = (details: DragTargetDetails<QudsDragPayload>) -> :
+      d = details.data
+      return d.kind == "app" and d.id != m.id
+    onAccept = (details: DragTargetDetails<QudsDragPayload>) -> :
+      _handleDropOnApp(details.data, rec)
+
+    feedbackBox = Material:
+      color: Colors.transparent
+      child: Opacity:
+        opacity: 0.92
+        child: Transform.scale(scale: 1.1, child: iconWidget)
+
+    targetBuilder = (_: BuildContext, candidates: List<QudsDragPayload?>, _: List<dynamic>) -> :
+      hovering = candidates.isNotEmpty
+      tile = buildCore(hovering)
+      return Draggable<QudsDragPayload>:
+        key: Key("qapp_drag_{m.id}")
+        data: payload
+        feedback: feedbackBox
+        childWhenDragging: Opacity(opacity: 0.28, child: tile)
+        child: tile
+
+    return DragTarget<QudsDragPayload>:
+      key: Key("qapp_drop_app_{m.id}")
+      onWillAcceptWithDetails: canAccept
+      onAcceptWithDetails: onAccept
+      builder: targetBuilder
 
   _chip(text: String, color: Color) -> Widget:
     return Container:
@@ -1477,9 +1716,9 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
         borderRadius: BorderRadius.circular(9.0)
         child: Container:
           alignment: Alignment.center
-          padding: EdgeInsets.symmetric(vertical: 7.5)
+          padding: EdgeInsets.symmetric(vertical: 7.0)
           decoration: BoxDecoration(color: if active: Color(0xFF14B8A6) else: Colors.transparent, borderRadius: BorderRadius.circular(9.0))
-          child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: if active: Color(0xFF041412) else: _subFg(), fontSize: 11.8, fontWeight: FontWeight.w800))
+          child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: if active: Color(0xFF041412) else: _subFg(), fontSize: 11.5, fontWeight: FontWeight.w800))
 
   _sortChip(id: String, text: String) -> Widget:
     active = widget.settings.sortBy == id
@@ -1530,6 +1769,25 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
         scrollDirection: Axis.horizontal
         child: Row(children: pills)
 
+  _buildBreadcrumbDropCrumb(destFolderId: String?, keyName: String, childWidget: Widget) -> Widget:
+    if not organizeMode:
+      return InkWell(key: Key(keyName), onTap: () -> _enterFolder(destFolderId), borderRadius: BorderRadius.circular(8.0), child: childWidget)
+    canAcc = (details: DragTargetDetails<QudsDragPayload>) -> :
+      d = details.data
+      if d.kind == "app":
+        return true
+      if d.kind == "folder" and d.id != destFolderId:
+        return destFolderId == null or not widget.settings.isDescendantFolder(destFolderId, d.id)
+      return false
+    onAcc = (details: DragTargetDetails<QudsDragPayload>) -> :
+      _handleDropToParentFolder(details.data, destFolderId)
+    bldr = (_: BuildContext, cands: List<QudsDragPayload?>, _: List<dynamic>) -> :
+      hov = cands.isNotEmpty
+      return Container:
+        decoration: BoxDecoration(color: if hov: Color(0xFF0284C7).withValues(alpha: 0.22) else: Color(0xFF0284C7).withValues(alpha: 0.08), borderRadius: BorderRadius.circular(8.0), border: Border.all(color: if hov: Color(0xFF0284C7) else: Color(0xFF38BDF8).withValues(alpha: 0.65), width: if hov: 1.8 else: 1.1))
+        child: InkWell(key: Key(keyName), onTap: () -> _enterFolder(destFolderId), borderRadius: BorderRadius.circular(8.0), child: childWidget)
+    return DragTarget<QudsDragPayload>(onWillAcceptWithDetails: canAcc, onAcceptWithDetails: onAcc, builder: bldr)
+
   _buildBreadcrumbBar() -> Widget:
     crumbs = widget.settings.folderBreadcrumbs(currentFolderId)
     if crumbs.isEmpty:
@@ -1539,7 +1797,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     items.add(IconButton(key: Key("player_folder_back_btn"), visualDensity: VisualDensity.compact, onPressed: _goUpFolder, icon: backIcon))
     homeRow = Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.home_rounded, size: 15.0, color: Color(0xFF14B8A6)), SizedBox(width: 4.0), Text(t("الرئيسية", "Home"), style: TextStyle(color: Color(0xFF14B8A6), fontSize: 12.0, fontWeight: FontWeight.w800))])
     homePad = Padding(padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 4.0), child: homeRow)
-    items.add(InkWell(key: Key("player_crumb_root"), onTap: () -> _enterFolder(null), borderRadius: BorderRadius.circular(8.0), child: homePad))
+    items.add(_buildBreadcrumbDropCrumb(null, "player_crumb_root", homePad))
     var i = 0
     while i < crumbs.length:
       f = crumbs[i]
@@ -1548,7 +1806,10 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       crumbCol = if isLast: _fg() else: _subFg()
       crumbTxt = Text(f.name, style: TextStyle(color: crumbCol, fontSize: 12.0, fontWeight: if isLast: FontWeight.w800 else: FontWeight.w600))
       crumbPad = Padding(padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 4.0), child: crumbTxt)
-      items.add(InkWell(key: Key("player_crumb_{f.id}"), onTap: () -> _enterFolder(f.id), borderRadius: BorderRadius.circular(8.0), child: crumbPad))
+      if isLast:
+        items.add(InkWell(key: Key("player_crumb_{f.id}"), onTap: () -> _enterFolder(f.id), borderRadius: BorderRadius.circular(8.0), child: crumbPad))
+      else:
+        items.add(_buildBreadcrumbDropCrumb(f.id, "player_crumb_{f.id}", crumbPad))
       i += 1
     barBorder = Border(bottom: BorderSide(color: _borderCol()))
     return Container:
@@ -1603,11 +1864,190 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       () -> _reloadApps()
     )
 
+  _openControlCenter() -> void:
+    bg = _cardBg()
+    fg = _fg()
+    subFg = _subFg()
+    subBg = _subCardBg()
+    bCol = _borderCol()
+    curSizeLbl = if widget.settings.iconSize == "small": t("صغير", "Small") else if widget.settings.iconSize == "large": t("كبير", "Large") else: t("متوسط", "Medium")
+    sheetBuilder = (ctx: BuildContext) -> :
+      actionTile = (keyId: String, iconData: IconData, iconCol: Color, titleText: String, subText: String, onTapFn: VoidCallback) -> :
+        return Padding:
+          padding: EdgeInsets.only(bottom: 7.0)
+          child: Material:
+            color: subBg
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13.0), side: BorderSide(color: bCol))
+            clipBehavior: Clip.antiAlias
+            child: ListTile:
+              key: Key(keyId)
+              dense: true
+              onTap: onTapFn
+              leading: Container:
+                width: 36.0
+                height: 36.0
+                decoration: BoxDecoration(color: iconCol.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(10.0))
+                child: Icon(iconData, color: iconCol, size: 19.0)
+              title: Text(titleText, style: TextStyle(color: fg, fontSize: 13.0, fontWeight: FontWeight.w800))
+              subtitle: Text(subText, style: TextStyle(color: subFg, fontSize: 11.0))
+              trailing: Icon(Icons.chevron_left_rounded, color: subFg, size: 18.0)
+
+      onOpenPerms = () -> :
+        Navigator.of(ctx).pop()
+        _openPermissionsHub()
+      onNewFld = () -> :
+        Navigator.of(ctx).pop()
+        _openCreateFolderDialog(currentFolderId)
+      onPaste = () -> :
+        Navigator.of(ctx).pop()
+        _openPasteImportDialog()
+      onOrg = () -> :
+        Navigator.of(ctx).pop()
+        _toggleOrganizeMode()
+      onSz = () -> :
+        Navigator.of(ctx).pop()
+        _cycleIconSize()
+      onThm = () -> :
+        Navigator.of(ctx).pop()
+        widget.onToggleTheme()
+      onLng = () -> :
+        Navigator.of(ctx).pop()
+        widget.onToggleLanguage()
+
+      return Directionality:
+        textDirection: if widget.isArabic: TextDirection.rtl else: TextDirection.ltr
+        child: SafeArea:
+          child: Padding:
+            padding: EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 18.0)
+            child: SingleChildScrollView:
+              child: Column:
+                key: Key("player_control_center_sheet")
+                mainAxisSize: MainAxisSize.min
+                crossAxisAlignment: CrossAxisAlignment.stretch
+                children:
+                  Center:
+                    child: Container(width: 42.0, height: 4.5, margin: EdgeInsets.only(bottom: 12.0), decoration: BoxDecoration(color: bCol, borderRadius: BorderRadius.circular(99.0)))
+                  Row:
+                    children:
+                      Icon(Icons.tune_rounded, color: Color(0xFF0284C7), size: 21.0)
+                      SizedBox(width: 8.0)
+                      Expanded:
+                        child: Text(t("أدوات وإعدادات المشغّل", "Launcher Tools & Settings"), style: TextStyle(color: fg, fontSize: 16.0, fontWeight: FontWeight.w800))
+                      Text("v1.7.0", style: TextStyle(color: subFg, fontSize: 11.0, fontFamily: "JetBrainsMono"))
+                  SizedBox(height: 12.0)
+                  actionTile("player_permissions_hub_btn", Icons.verified_user_rounded, Color(0xFF0284C7), t("مركز الصلاحيات الموحّد (28)", "Unified Permissions Hub (28)"), t("عرض مصفوفة صلاحيات النظام والتحكم بصلاحيات كل حزمة", "Inspect OS capabilities matrix & per-package permissions"), onOpenPerms)
+                  actionTile("player_new_folder_btn", Icons.create_new_folder_rounded, Color(0xFF14B8A6), if currentFolderId != null: t("إنشاء مجلد فرعي", "New Subfolder") else: t("إنشاء مجلد جديد", "New Folder"), t("تنظيم التطبيقات داخل مجلدات ومجلدات فرعية", "Organize apps into folders & nested subfolders"), onNewFld)
+                  actionTile("menu_organize_mode_btn", Icons.open_with_rounded, Color(0xFF0EA5E9), if organizeMode: t("إنهاء وضع التنظيم", "Exit Organize Mode") else: t("تفعيل وضع التنظيم بالسحب والإفلات", "Enable Drag & Drop Organize Mode"), t("اسحب التطبيقات فوق مجلدات أو فوق بعض لإنشاء مجلد تلقائي", "Drag apps onto folders or onto each other to auto-create folders"), onOrg)
+                  actionTile("player_paste_btn", Icons.content_paste_go_rounded, Color(0xFF6366F1), t("استيراد من الحافظة (QAPP_B64)", "Import from Clipboard (QAPP_B64)"), t("لصق حزمة .qapp مشفّرة بـ Base64 مباشرة", "Paste Base64-encoded .qapp package"), onPaste)
+                  SizedBox(height: 8.0)
+                  Row:
+                    children:
+                      Expanded:
+                        child: OutlinedButton.icon:
+                          key: Key("player_icon_size_btn")
+                          onPressed: onSz
+                          style: OutlinedButton.styleFrom(foregroundColor: fg, side: BorderSide(color: bCol), backgroundColor: subBg, padding: EdgeInsets.symmetric(vertical: 10.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11.0)))
+                          icon: Icon(Icons.apps_rounded, size: 17.0, color: Color(0xFF0284C7))
+                          label: Text("{curSizeLbl}", style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))
+                      SizedBox(width: 6.0)
+                      Expanded:
+                        child: OutlinedButton.icon:
+                          key: Key("player_theme_toggle")
+                          onPressed: onThm
+                          style: OutlinedButton.styleFrom(foregroundColor: fg, side: BorderSide(color: bCol), backgroundColor: subBg, padding: EdgeInsets.symmetric(vertical: 10.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11.0)))
+                          icon: Icon(if widget.isDark: Icons.light_mode_rounded else: Icons.dark_mode_rounded, size: 17.0, color: Color(0xFFF59E0B))
+                          label: Text(if widget.isDark: t("فاتح", "Light") else: t("داكن", "Dark"), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))
+                      SizedBox(width: 6.0)
+                      Expanded:
+                        child: OutlinedButton.icon:
+                          key: Key("player_lang_toggle")
+                          onPressed: onLng
+                          style: OutlinedButton.styleFrom(foregroundColor: fg, side: BorderSide(color: bCol), backgroundColor: subBg, padding: EdgeInsets.symmetric(vertical: 10.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11.0)))
+                          icon: Icon(Icons.translate_rounded, size: 17.0, color: Color(0xFF10B981))
+                          label: Text(if widget.isArabic: "EN" else: "عربي", style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))
+    showModalBottomSheet<void>:
+      context: context
+      isScrollControlled: true
+      backgroundColor: bg
+      constraints: BoxConstraints(maxWidth: 520.0)
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24.0)))
+      builder: sheetBuilder
+
+  _buildOrganizeBanner() -> Widget:
+    return Container:
+      key: Key("player_organize_banner")
+      margin: EdgeInsets.only(top: 8.0)
+      padding: EdgeInsets.symmetric(horizontal: 11.0, vertical: 9.0)
+      decoration: BoxDecoration(color: Color(0xFF0284C7).withValues(alpha: if widget.isDark: 0.22 else: 0.11), borderRadius: BorderRadius.circular(13.0), border: Border.all(color: Color(0xFF38BDF8).withValues(alpha: 0.75), width: 1.2))
+      child: Row:
+        children:
+          Icon(Icons.touch_app_rounded, color: Color(0xFF0284C7), size: 20.0)
+          SizedBox(width: 8.0)
+          Expanded:
+            child: Column:
+              crossAxisAlignment: CrossAxisAlignment.start
+              children:
+                Text(t("وضع التنظيم نشط", "Organize Mode Active"), style: TextStyle(color: _fg(), fontSize: 12.2, fontWeight: FontWeight.w900))
+                Text(t("اسحب تطبيقاً فوق مجلد لنقله، أو فوق تطبيق آخر لإنشاء مجلد تلقائياً", "Drag an app onto a folder to move, or onto another app to auto-create a folder"), style: TextStyle(color: _subFg(), fontSize: 10.6, height: 1.25))
+          SizedBox(width: 6.0)
+          InkWell:
+            key: Key("organize_new_folder_btn")
+            onTap: () -> _openCreateFolderDialog(currentFolderId)
+            borderRadius: BorderRadius.circular(9.0)
+            child: Container:
+              padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0)
+              decoration: BoxDecoration(color: _cardBg(), borderRadius: BorderRadius.circular(9.0), border: Border.all(color: _borderCol()))
+              child: Icon(Icons.create_new_folder_rounded, size: 16.0, color: Color(0xFF0284C7))
+          SizedBox(width: 5.0)
+          FilledButton:
+            key: Key("organize_done_btn")
+            onPressed: _toggleOrganizeMode
+            style: FilledButton.styleFrom(backgroundColor: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF), visualDensity: VisualDensity.compact, padding: EdgeInsets.symmetric(horizontal: 11.0, vertical: 6.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9.0)))
+            child: Text(t("تم", "Done"), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))
+
+  _buildActiveFilterSummaryBar() -> Widget:
+    var parts: List<String> = []
+    if filterCategory == "favorites":
+      parts.add(t("المفضلة", "Favorites"))
+    else if filterCategory == "app":
+      parts.add(t("تطبيقات", "Apps"))
+    else if filterCategory == "game":
+      parts.add(t("ألعاب", "Games"))
+    if filterTag.isNotEmpty:
+      parts.add("#{filterTag}")
+    if widget.settings.sortBy == "newest":
+      parts.add(t("الأحدث", "Newest"))
+    else if widget.settings.sortBy == "alpha":
+      parts.add(t("أبجدياً", "A–Z"))
+    summary = parts.join(" · ")
+    return Padding:
+      padding: EdgeInsets.only(top: 7.0)
+      child: Row:
+        children:
+          Container:
+            padding: EdgeInsets.symmetric(horizontal: 9.0, vertical: 4.0)
+            decoration: BoxDecoration(color: Color(0xFF0284C7).withValues(alpha: 0.14), borderRadius: BorderRadius.circular(9.0), border: Border.all(color: Color(0xFF38BDF8).withValues(alpha: 0.5)))
+            child: Row:
+              mainAxisSize: MainAxisSize.min
+              children:
+                Icon(Icons.filter_alt_rounded, size: 13.0, color: Color(0xFF0284C7))
+                SizedBox(width: 4.0)
+                Text(summary, style: TextStyle(color: Color(0xFF0284C7), fontSize: 11.0, fontWeight: FontWeight.w800))
+          SizedBox(width: 6.0)
+          InkWell:
+            key: Key("player_clear_filters_btn")
+            onTap: _resetFilters
+            borderRadius: BorderRadius.circular(8.0)
+            child: Padding:
+              padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 3.0)
+              child: Text(t("مسح التصفية", "Reset"), style: TextStyle(color: _subFg(), fontSize: 11.0, fontWeight: FontWeight.w700))
+
   _buildHeader(rt: QudsRuntimeInfo) -> Widget:
     runningTotal = QappProcessRegistry.totalRunningCount() + QappServiceRegistry.activeCount()
     favCount = widget.settings.favorites.length
+    filtersActive = _hasActiveFilters()
     return Container:
-      padding: EdgeInsets.fromLTRB(14.0, 12.0, 14.0, 10.0)
+      padding: EdgeInsets.fromLTRB(14.0, 10.0, 14.0, 10.0)
       decoration: BoxDecoration:
         color: _headerBg()
         border: Border(bottom: BorderSide(color: _borderCol()))
@@ -1617,32 +2057,40 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
           Row:
             children:
               Container:
-                decoration: BoxDecoration(borderRadius: BorderRadius.circular(12.0), border: Border.all(color: Color(0xFF14B8A655)))
+                decoration: BoxDecoration(borderRadius: BorderRadius.circular(11.0), border: Border.all(color: Color(0xFF14B8A655)))
                 child: ClipRRect:
-                  borderRadius: BorderRadius.circular(11.0)
-                  child: Image.asset("assets/icons/app_icon.png", width: 38.0, height: 38.0, fit: BoxFit.cover)
-              SizedBox(width: 10.0)
+                  borderRadius: BorderRadius.circular(10.0)
+                  child: Image.asset("assets/icons/app_icon.png", width: 35.0, height: 35.0, fit: BoxFit.cover)
+              SizedBox(width: 9.0)
               Expanded:
                 child: Column:
                   crossAxisAlignment: CrossAxisAlignment.start
                   children:
-                    Text(t("مشغّل قدس", "Quds Player"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _fg(), fontSize: 17.0, fontWeight: FontWeight.w800))
-                    Text("v1.6.0 · {Platform.operatingSystem}", maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _subFg(), fontSize: 10.8))
-              IconButton:
-                key: Key("player_permissions_hub_btn")
-                tooltip: t("مركز الصلاحيات الموحّد", "Unified Permissions Hub")
-                onPressed: _openPermissionsHub
-                visualDensity: VisualDensity.compact
-                style: IconButton.styleFrom(backgroundColor: _controlBg(), foregroundColor: Color(0xFF0284C7), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)))
-                icon: Icon(Icons.verified_user_outlined, size: 18.0)
-              SizedBox(width: 4.0)
+                    Text(t("مشغّل قدس", "Quds Player"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _fg(), fontSize: 16.8, fontWeight: FontWeight.w900))
+                    Text("v1.7.0 · {apps.length} " + t("حزمة", "apps"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _subFg(), fontSize: 10.5))
+              InkWell:
+                key: Key("player_organize_mode_btn")
+                onTap: _toggleOrganizeMode
+                borderRadius: BorderRadius.circular(10.0)
+                child: Container:
+                  padding: EdgeInsets.symmetric(horizontal: 9.0, vertical: 7.5)
+                  decoration: BoxDecoration(color: if organizeMode: Color(0xFF0284C7) else: _controlBg(), borderRadius: BorderRadius.circular(10.0))
+                  child: Row:
+                    mainAxisSize: MainAxisSize.min
+                    children:
+                      Icon(if organizeMode: Icons.check_rounded else: Icons.open_with_rounded, size: 16.0, color: if organizeMode: Color(0xFFFFFFFF) else: Color(0xFF0284C7))
+                      if organizeMode:
+                        SizedBox(width: 4.0)
+                      if organizeMode:
+                        Text(t("تم", "Done"), style: TextStyle(color: Color(0xFFFFFFFF), fontSize: 11.5, fontWeight: FontWeight.w800))
+              SizedBox(width: 5.0)
               InkWell:
                 key: Key("player_tasks_btn")
                 onTap: _openTaskManager
                 borderRadius: BorderRadius.circular(10.0)
                 child: Container:
                   padding: EdgeInsets.symmetric(horizontal: 8.5, vertical: 7.5)
-                  decoration: BoxDecoration(color: if runningTotal > 0: Color(0xFF10B981).withValues(alpha: 0.18) else: _controlBg(), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: if runningTotal > 0: Color(0xFF10B981) else: Colors.transparent))
+                  decoration: BoxDecoration(color: if runningTotal > 0: Color(0xFF10B981).withValues(alpha: 0.16) else: _controlBg(), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: if runningTotal > 0: Color(0xFF10B981) else: Colors.transparent))
                   child: Row:
                     mainAxisSize: MainAxisSize.min
                     children:
@@ -1651,94 +2099,89 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                       Text("{runningTotal}", style: TextStyle(color: if runningTotal > 0: Color(0xFF10B981) else: _fg(), fontSize: 12.0, fontWeight: FontWeight.w800))
               SizedBox(width: 5.0)
               IconButton:
-                key: Key("player_icon_size_btn")
-                tooltip: t("حجم الأيقونات", "Icon Size")
-                onPressed: _cycleIconSize
+                key: Key("player_import_btn")
+                tooltip: t("تثبيت .qapp / .zip", "Install .qapp / .zip")
+                onPressed: _browseAndInstallQapp
                 visualDensity: VisualDensity.compact
-                style: IconButton.styleFrom(backgroundColor: _controlBg(), foregroundColor: _fg(), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)))
-                icon: Icon(if widget.settings.iconSize == "small": Icons.grid_on_rounded else if widget.settings.iconSize == "large": Icons.grid_view_rounded else: Icons.apps_rounded, size: 18.0)
+                style: IconButton.styleFrom(backgroundColor: Color(0xFF14B8A6), foregroundColor: Color(0xFF041412), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)))
+                icon: Icon(Icons.add_rounded, size: 20.0)
               SizedBox(width: 5.0)
               IconButton:
-                key: Key("player_theme_toggle")
-                tooltip: t("تبديل المظهر الفاتح/الداكن", "Toggle Light/Dark Theme")
-                onPressed: widget.onToggleTheme
-                visualDensity: VisualDensity.compact
-                style: IconButton.styleFrom(backgroundColor: _controlBg(), foregroundColor: if widget.isDark: Color(0xFFFBBF24) else: Color(0xFF475569), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)))
-                icon: Icon(if widget.isDark: Icons.light_mode_rounded else: Icons.dark_mode_rounded, size: 18.0)
-              SizedBox(width: 5.0)
-              IconButton:
-                key: Key("player_lang_toggle")
-                tooltip: t("تبديل اللغة", "Switch Language")
-                onPressed: widget.onToggleLanguage
+                key: Key("player_menu_btn")
+                tooltip: t("أدوات وإعدادات المشغّل", "Launcher Tools & Settings")
+                onPressed: _openControlCenter
                 visualDensity: VisualDensity.compact
                 style: IconButton.styleFrom(backgroundColor: _controlBg(), foregroundColor: _fg(), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)))
-                icon: Icon(Icons.translate_rounded, size: 18.0)
+                icon: Icon(Icons.tune_rounded, size: 18.0)
           SizedBox(height: 9.0)
           Row:
             children:
               Expanded:
-                child: FilledButton.icon:
-                  key: Key("player_import_btn")
-                  onPressed: _browseAndInstallQapp
-                  style: FilledButton.styleFrom(backgroundColor: Color(0xFF14B8A6), foregroundColor: Color(0xFF041412), padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11.0)))
-                  icon: Icon(Icons.folder_open_rounded, size: 18.0)
-                  label: Text(t("تثبيت .qapp / .zip", "Install .qapp / .zip"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5))
-              SizedBox(width: 6.0)
-              OutlinedButton.icon:
-                key: Key("player_new_folder_btn")
-                onPressed: () -> _openCreateFolderDialog(currentFolderId)
-                style: OutlinedButton.styleFrom(foregroundColor: Color(0xFF38BDF8), side: BorderSide(color: _borderCol()), backgroundColor: _controlBg(), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 10.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11.0)))
-                icon: Icon(Icons.create_new_folder_rounded, size: 17.0)
-                label: Text(if currentFolderId != null: t("مجلد فرعي", "Subfolder") else: t("مجلد جديد", "New Folder"), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.0))
-              SizedBox(width: 6.0)
-              IconButton:
-                key: Key("player_paste_btn")
-                tooltip: t("لصق QAPP_B64", "Paste QAPP_B64")
-                onPressed: _openPasteImportDialog
-                style: IconButton.styleFrom(backgroundColor: _controlBg(), foregroundColor: Color(0xFF0284C7), padding: EdgeInsets.all(10.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11.0)))
-                icon: Icon(Icons.content_paste_go_rounded, size: 18.0)
-          SizedBox(height: 8.0)
-          TextField:
-            key: Key("player_search_field")
-            controller: searchCtrl
-            onChanged: _onSearchChanged
-            style: TextStyle(color: _fg(), fontSize: 13.0)
-            decoration: InputDecoration:
-              isDense: true
-              contentPadding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 9.0)
-              hintText: t("ابحث بالاسم أو الناشر أو #الوسم...", "Search by name, publisher, or #tag...")
-              hintStyle: TextStyle(color: _subFg(), fontSize: 12.5)
-              prefixIcon: Icon(Icons.search_rounded, size: 19.0, color: _subFg())
-              suffixIcon: if searchQuery.isNotEmpty: IconButton(icon: Icon(Icons.close_rounded, size: 17.0), onPressed: _clearSearch) else: null
-              filled: true
-              fillColor: _subCardBg()
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(11.0), borderSide: BorderSide(color: _borderCol()))
-              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(11.0), borderSide: BorderSide(color: _borderCol()))
-          SizedBox(height: 8.0)
-          Container:
-            padding: EdgeInsets.all(3.5)
-            decoration: BoxDecoration(color: _subCardBg(), borderRadius: BorderRadius.circular(11.0), border: Border.all(color: _borderCol()))
-            child: Row:
-              children:
-                _filterBtn("all", t("الكل ({apps.length})", "All ({apps.length})"))
-                _filterBtn("favorites", t("★ ({favCount})", "★ ({favCount})"))
-                _filterBtn("app", t("تطبيقات", "Apps"))
-                _filterBtn("game", t("ألعاب", "Games"))
-          SizedBox(height: 7.0)
-          SingleChildScrollView:
-            scrollDirection: Axis.horizontal
-            child: Row:
-              children:
-                Text(t("الترتيب:", "Sort:"), style: TextStyle(color: _subFg(), fontSize: 11.0, fontWeight: FontWeight.w700))
-                SizedBox(width: 6.0)
-                _sortChip("recent", t("آخر تشغيل", "Recent"))
-                SizedBox(width: 5.0)
-                _sortChip("newest", t("الأحدث", "Newest"))
-                SizedBox(width: 5.0)
-                _sortChip("alpha", t("أبجدياً", "A–Z"))
-                SizedBox(width: 10.0)
-                Text(t("اضغط مطوّلاً على التطبيق أو المجلد للخيارات", "Hold app or folder for options"), style: TextStyle(color: _subFg(), fontSize: 10.5, fontWeight: FontWeight.w600))
-          _buildTagFilterStrip()
+                child: TextField:
+                  key: Key("player_search_field")
+                  controller: searchCtrl
+                  onChanged: _onSearchChanged
+                  style: TextStyle(color: _fg(), fontSize: 13.0)
+                  decoration: InputDecoration:
+                    isDense: true
+                    contentPadding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.5)
+                    hintText: t("ابحث عن تطبيق أو #وسم...", "Search apps, folders, or #tag...")
+                    hintStyle: TextStyle(color: _subFg(), fontSize: 12.5)
+                    prefixIcon: Icon(Icons.search_rounded, size: 18.0, color: _subFg())
+                    suffixIcon: if searchQuery.isNotEmpty: IconButton(icon: Icon(Icons.close_rounded, size: 17.0), onPressed: _clearSearch) else: null
+                    filled: true
+                    fillColor: _subCardBg()
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12.0), borderSide: BorderSide(color: _borderCol()))
+                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12.0), borderSide: BorderSide(color: _borderCol()))
+              SizedBox(width: 7.0)
+              InkWell:
+                key: Key("player_filters_btn")
+                onTap: _toggleFiltersPanel
+                borderRadius: BorderRadius.circular(12.0)
+                child: Container:
+                  padding: EdgeInsets.symmetric(horizontal: 10.5, vertical: 9.5)
+                  decoration: BoxDecoration(color: if showFiltersPanel or filtersActive: Color(0xFF0284C7).withValues(alpha: 0.16) else: _subCardBg(), borderRadius: BorderRadius.circular(12.0), border: Border.all(color: if showFiltersPanel or filtersActive: Color(0xFF0284C7) else: _borderCol()))
+                  child: Row:
+                    mainAxisSize: MainAxisSize.min
+                    children:
+                      Icon(Icons.filter_list_rounded, size: 18.0, color: if showFiltersPanel or filtersActive: Color(0xFF0284C7) else: _subFg())
+                      if filtersActive:
+                        Container(width: 6.5, height: 6.5, margin: EdgeInsetsDirectional.only(start: 4.0), decoration: BoxDecoration(color: Color(0xFF0284C7), shape: BoxShape.circle))
+          if organizeMode:
+            _buildOrganizeBanner()
+          if not showFiltersPanel and filtersActive:
+            _buildActiveFilterSummaryBar()
+          if showFiltersPanel:
+            Container:
+              key: Key("player_filters_panel")
+              margin: EdgeInsets.only(top: 8.0)
+              padding: EdgeInsets.all(10.0)
+              decoration: BoxDecoration(color: _subCardBg(), borderRadius: BorderRadius.circular(13.0), border: Border.all(color: _borderCol()))
+              child: Column:
+                crossAxisAlignment: CrossAxisAlignment.stretch
+                children:
+                  Container:
+                    padding: EdgeInsets.all(3.0)
+                    decoration: BoxDecoration(color: _cardBg(), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: _borderCol()))
+                    child: Row:
+                      children:
+                        _filterBtn("all", t("الكل ({apps.length})", "All ({apps.length})"))
+                        _filterBtn("favorites", t("★ ({favCount})", "★ ({favCount})"))
+                        _filterBtn("app", t("تطبيقات", "Apps"))
+                        _filterBtn("game", t("ألعاب", "Games"))
+                  SizedBox(height: 8.0)
+                  SingleChildScrollView:
+                    scrollDirection: Axis.horizontal
+                    child: Row:
+                      children:
+                        Text(t("الترتيب:", "Sort:"), style: TextStyle(color: _subFg(), fontSize: 11.0, fontWeight: FontWeight.w700))
+                        SizedBox(width: 6.0)
+                        _sortChip("recent", t("آخر تشغيل", "Recent"))
+                        SizedBox(width: 5.0)
+                        _sortChip("newest", t("الأحدث", "Newest"))
+                        SizedBox(width: 5.0)
+                        _sortChip("alpha", t("أبجدياً", "A–Z"))
+                  _buildTagFilterStrip()
 
   build(context: BuildContext) -> Widget:
     rt = hostRuntimeInfo()
@@ -1760,11 +2203,11 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     width = MediaQuery.of(context).size.width
     baseCols = if width >= 1080.0: 8 else if width >= 760.0: 6 else if width >= 520.0: 5 else: 4
     cols = if widget.settings.iconSize == "small": baseCols + 1 else if widget.settings.iconSize == "large": (if baseCols > 3: baseCols - 1 else: 3) else: baseCols
-    tileExtent = if widget.settings.iconSize == "small": 102.0 else if widget.settings.iconSize == "large": 128.0 else: 116.0
+    tileExtent = if widget.settings.iconSize == "small": 110.0 else if widget.settings.iconSize == "large": 136.0 else: 124.0
 
-    emptyMsg = if currentFolderId != null and not globalFilter: t("هذا المجلد فارغ — اضغط مطوّلاً على أي تطبيق لنقله هنا أو أنشئ مجلداً فرعياً.", "This folder is empty — hold any app to move it here or create a subfolder.") else: t("لا توجد حزم مطابقة للبحث أو التصفية", "No packages match your search or filter")
+    emptyMsg = if currentFolderId != null and not globalFilter: t("هذا المجلد فارغ — فعّل وضع التنظيم واسحب التطبيقات هنا أو أنشئ مجلداً فرعياً.", "This folder is empty — enable Organize Mode to drag apps here or create a subfolder.") else: t("لا توجد حزم مطابقة للبحث أو التصفية", "No packages match your search or filter")
 
-    gridDelegate = SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: cols, crossAxisSpacing: 8.0, mainAxisSpacing: 12.0, mainAxisExtent: tileExtent)
+    gridDelegate = SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: cols, crossAxisSpacing: 8.0, mainAxisSpacing: 14.0, mainAxisExtent: tileExtent)
     buildTile = (_: BuildContext, i: int) -> :
       if i < childFolders.length:
         return _buildFolderTile(childFolders[i], appsById, orderedIds)

@@ -39,3 +39,11 @@ export 'src/interpreter/qapp_service_runner.dart'
         QudsOsAutostartHelper;
 export 'src/qapp_pub_bundler.dart'
     show QappPubBundleResult, bundleQappPubDependencies;
+export 'src/pub_registry_client.dart'
+    show
+        QudsPubCompatibilityTier,
+        QudsPubHttpGetter,
+        QudsPubPackageDetails,
+        QudsPubRegistryClient,
+        QudsPubSearchHit,
+        QudsPubVersionInfo;

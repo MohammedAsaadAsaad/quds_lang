@@ -302,6 +302,40 @@ class SystemAnalyzer {
     }
   }
 
+  /// Default OS-standard install directory for the standalone Quds IDE desktop app.
+  static String defaultQudsIdeInstallDir(
+    String home,
+    DesktopOs os, [
+    Map<String, String> env = const {},
+  ]) {
+    switch (os) {
+      case DesktopOs.windows:
+        final localAppData = env['LOCALAPPDATA'] ?? '$home\\AppData\\Local';
+        return '$localAppData\\QudsIDE';
+      case DesktopOs.macos:
+        return '$home/Applications/Quds IDE.app';
+      case DesktopOs.linux:
+        return '$home/.local/share/quds-ide';
+    }
+  }
+
+  /// Default OS-standard install directory for the Quds Player (.qapp runtime) desktop app.
+  static String defaultQudsPlayerInstallDir(
+    String home,
+    DesktopOs os, [
+    Map<String, String> env = const {},
+  ]) {
+    switch (os) {
+      case DesktopOs.windows:
+        final localAppData = env['LOCALAPPDATA'] ?? '$home\\AppData\\Local';
+        return '$localAppData\\QudsPlayer';
+      case DesktopOs.macos:
+        return '$home/Applications/Quds Player.app';
+      case DesktopOs.linux:
+        return '$home/.local/share/quds-player';
+    }
+  }
+
   /// Launches a desktop application cleanly in the background.
   Future<bool> launchApp(String targetPath) async {
     try {
@@ -359,6 +393,8 @@ class SystemAnalyzer {
     final gitCheck = await _checkGit();
     final qudsResult = await _checkQuds(pubBin, dartCheck.path);
     final qwebCheck = await _checkQweb(home, pubBin);
+    final qudsIdeCheck = await _checkQudsIde(home);
+    final qudsPlayerCheck = await _checkQudsPlayer(home);
     final qudsControlCheck = await _checkQudsControl(home);
     final qudsStudioCheck = await _checkQudsStudio(home);
     final editors = await _scanEditors(home);
@@ -381,6 +417,8 @@ class SystemAnalyzer {
       flutterCheck: flutterCheck,
       qudsCheck: qudsResult.$1,
       qwebCheck: qwebCheck,
+      qudsIdeCheck: qudsIdeCheck,
+      qudsPlayerCheck: qudsPlayerCheck,
       qudsControlCheck: qudsControlCheck,
       qudsStudioCheck: qudsStudioCheck,
       legacyQudsLangActive: qudsResult.$2,
@@ -1046,6 +1084,200 @@ class SystemAnalyzer {
       downloadUrl: latest?.downloadUrl,
       detailAr: 'اختياري (غير إلزامي) — نسخة جاهزة لتجربة اللغة ومشاهدة أكوادها مباشرةً.',
       detailEn: 'Optional (not required) — prebuilt interactive IDE to try Quds and inspect live code.',
+    );
+  }
+
+  Future<SystemCheckItem> _checkQudsIde(String home) async {
+    final installDir = defaultQudsIdeInstallDir(home, _os, _env);
+    String? detectedPath;
+    String? detectedDir;
+
+    switch (_os) {
+      case DesktopOs.windows:
+        final exe = File('$installDir\\quds_ide.exe');
+        if (exe.existsSync()) {
+          detectedPath = exe.path;
+          detectedDir = installDir;
+        }
+      case DesktopOs.macos:
+        final sysApp = Directory('/Applications/Quds IDE.app');
+        final sysAlt = Directory('/Applications/quds_ide.app');
+        final userApp = Directory(installDir);
+        if (sysApp.existsSync()) {
+          detectedPath = sysApp.path;
+          detectedDir = sysApp.path;
+        } else if (sysAlt.existsSync()) {
+          detectedPath = sysAlt.path;
+          detectedDir = sysAlt.path;
+        } else if (userApp.existsSync()) {
+          detectedPath = userApp.path;
+          detectedDir = userApp.path;
+        }
+      case DesktopOs.linux:
+        final bin = File('$installDir/quds_ide');
+        final sym = File('$home/.local/bin/quds-ide');
+        if (bin.existsSync()) {
+          detectedPath = bin.path;
+          detectedDir = installDir;
+        } else if (sym.existsSync()) {
+          detectedPath = sym.path;
+          detectedDir = installDir;
+        }
+    }
+
+    final latest = await _releaseChecker.fetchLatestIdeForOs(_os);
+    final latestVer = latest?.version ?? _releaseChecker.bundledIdeVersion;
+
+    if (detectedPath != null) {
+      final installedVer = detectedDir != null
+          ? QudsWebControlReleaseChecker.readInstalledIdeVersion(detectedDir)
+          : null;
+      final hasUpdate = QudsSemver.isNewer(latestVer, installedVer);
+      if (hasUpdate) {
+        final curLabel = installedVer ?? '2.0.0';
+        return SystemCheckItem(
+          id: 'quds_ide',
+          nameAr: 'بيئة التطوير المتكاملة Quds IDE',
+          nameEn: 'Quds IDE Desktop App',
+          status: CheckStatus.warning,
+          version: curLabel,
+          latestVersion: latestVer,
+          updateAvailable: true,
+          downloadUrl: latest?.downloadUrl,
+          path: detectedPath,
+          detailAr:
+              'وُجد إصدار أقدم ($curLabel) — يتوفر تحديث جديد إلى Quds IDE v$latestVer.',
+          detailEn:
+              'Older version ($curLabel) found — update available to Quds IDE v$latestVer.',
+        );
+      }
+      return SystemCheckItem(
+        id: 'quds_ide',
+        nameAr: 'بيئة التطوير المتكاملة Quds IDE',
+        nameEn: 'Quds IDE Desktop App',
+        status: CheckStatus.ready,
+        version: installedVer ?? latestVer,
+        latestVersion: latestVer,
+        updateAvailable: false,
+        downloadUrl: latest?.downloadUrl,
+        path: detectedPath,
+        detailAr:
+            'مثبّت ومُحدّث (v${installedVer ?? latestVer}) — شجرة ملفات، مستكشف pub.dev بـ 4 مستويات، معاينة حية، وتصدير .qapp.',
+        detailEn:
+            'Installed and up to date (v${installedVer ?? latestVer}) — project tree, 4-tier pub.dev explorer, live preview & .qapp export.',
+      );
+    }
+
+    return SystemCheckItem(
+      id: 'quds_ide',
+      nameAr: 'بيئة التطوير المتكاملة Quds IDE',
+      nameEn: 'Quds IDE Desktop App',
+      status: CheckStatus.optional,
+      latestVersion: latestVer,
+      downloadUrl: latest?.downloadUrl,
+      detailAr: latest != null
+          ? 'غير مثبّت بعد — يتوفر الإصدار v$latestVer للتثبيت المباشر في الخطوة التالية.'
+          : 'بيئة التطوير الكاملة لكتابة وتجربة وتصدير مشاريع قدس (.qapp / ويب / 2D-3D).',
+      detailEn: latest != null
+          ? 'Not installed yet — v$latestVer is ready for direct install in Setup Options.'
+          : 'Standalone Quds IDE for apps, 2D/3D games, web servers, pub.dev packages & signed .qapp bundles.',
+    );
+  }
+
+  Future<SystemCheckItem> _checkQudsPlayer(String home) async {
+    final installDir = defaultQudsPlayerInstallDir(home, _os, _env);
+    String? detectedPath;
+    String? detectedDir;
+
+    switch (_os) {
+      case DesktopOs.windows:
+        final exe = File('$installDir\\quds_player.exe');
+        if (exe.existsSync()) {
+          detectedPath = exe.path;
+          detectedDir = installDir;
+        }
+      case DesktopOs.macos:
+        final sysApp = Directory('/Applications/Quds Player.app');
+        final sysAlt = Directory('/Applications/quds_player.app');
+        final userApp = Directory(installDir);
+        if (sysApp.existsSync()) {
+          detectedPath = sysApp.path;
+          detectedDir = sysApp.path;
+        } else if (sysAlt.existsSync()) {
+          detectedPath = sysAlt.path;
+          detectedDir = sysAlt.path;
+        } else if (userApp.existsSync()) {
+          detectedPath = userApp.path;
+          detectedDir = userApp.path;
+        }
+      case DesktopOs.linux:
+        final bin = File('$installDir/quds_player');
+        final sym = File('$home/.local/bin/quds-player');
+        if (bin.existsSync()) {
+          detectedPath = bin.path;
+          detectedDir = installDir;
+        } else if (sym.existsSync()) {
+          detectedPath = sym.path;
+          detectedDir = installDir;
+        }
+    }
+
+    final latest = await _releaseChecker.fetchLatestPlayerForOs(_os);
+    final latestVer = latest?.version ?? _releaseChecker.bundledPlayerVersion;
+
+    if (detectedPath != null) {
+      final installedVer = detectedDir != null
+          ? QudsWebControlReleaseChecker.readInstalledPlayerVersion(detectedDir)
+          : null;
+      final hasUpdate = QudsSemver.isNewer(latestVer, installedVer);
+      if (hasUpdate) {
+        final curLabel = installedVer ?? '1.4.0';
+        return SystemCheckItem(
+          id: 'quds_player',
+          nameAr: 'مشغّل حزم قدس Quds Player (Runtime)',
+          nameEn: 'Quds Player (.qapp Runtime)',
+          status: CheckStatus.warning,
+          version: curLabel,
+          latestVersion: latestVer,
+          updateAvailable: true,
+          downloadUrl: latest?.downloadUrl,
+          path: detectedPath,
+          detailAr:
+              'وُجد إصدار أقدم ($curLabel) — يتوفر تحديث جديد إلى Quds Player v$latestVer.',
+          detailEn:
+              'Older version ($curLabel) found — update available to Quds Player v$latestVer.',
+        );
+      }
+      return SystemCheckItem(
+        id: 'quds_player',
+        nameAr: 'مشغّل حزم قدس Quds Player (Runtime)',
+        nameEn: 'Quds Player (.qapp Runtime)',
+        status: CheckStatus.ready,
+        version: installedVer ?? latestVer,
+        latestVersion: latestVer,
+        updateAvailable: false,
+        downloadUrl: latest?.downloadUrl,
+        path: detectedPath,
+        detailAr:
+            'مثبّت ومُحدّث (v${installedVer ?? latestVer}) — يشغّل حزم .qapp الموقّعة مع 28 صلاحية وخدمات خلفية.',
+        detailEn:
+            'Installed and up to date (v${installedVer ?? latestVer}) — runs signed .qapp bundles with 28 capabilities & services.',
+      );
+    }
+
+    return SystemCheckItem(
+      id: 'quds_player',
+      nameAr: 'مشغّل حزم قدس Quds Player (Runtime)',
+      nameEn: 'Quds Player (.qapp Runtime)',
+      status: CheckStatus.optional,
+      latestVersion: latestVer,
+      downloadUrl: latest?.downloadUrl,
+      detailAr: latest != null
+          ? 'غير مثبّت بعد — يتوفر الإصدار v$latestVer للتثبيت المباشر في الخطوة التالية.'
+          : 'مشغّل حزم .qapp الرسمي مع نظام 28 صلاحية موحّدة وطبقة توافق quds:channels.',
+      detailEn: latest != null
+          ? 'Not installed yet — v$latestVer is ready for direct install in Setup Options.'
+          : 'Universal .qapp executable launcher with 28 unified capabilities, multi-instance & quds:channels shims.',
     );
   }
 

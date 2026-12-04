@@ -117,6 +117,10 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
   final TextEditingController _qwebAdminUserController = TextEditingController(
     text: 'admin',
   );
+  bool _installQudsIde = false;
+  bool _createIdeShortcut = true;
+  bool _installQudsPlayer = false;
+  bool _createPlayerShortcut = true;
   bool _installQudsControl = false;
   bool _createControlShortcut = true;
   bool _installQudsStudio = false;
@@ -185,6 +189,18 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
           report.os,
         );
       }
+      final hasBundledIde = widget.engine.hasPrebuiltQudsIdeBundle();
+      _installQudsIde =
+          report.qudsIdeCheck.updateAvailable ||
+          hasBundledIde ||
+          (report.qudsIdeCheck.status != CheckStatus.ready &&
+              report.qudsIdeCheck.downloadUrl != null);
+      final hasBundledPlayer = widget.engine.hasPrebuiltQudsPlayerBundle();
+      _installQudsPlayer =
+          report.qudsPlayerCheck.updateAvailable ||
+          hasBundledPlayer ||
+          (report.qudsPlayerCheck.status != CheckStatus.ready &&
+              report.qudsPlayerCheck.downloadUrl != null);
       final hasBundledControl = widget.engine.hasPrebuiltQudsControlBundle();
       _installQudsControl =
           report.qudsControlCheck.updateAvailable ||
@@ -247,6 +263,10 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
     qwebAdminUser: _qwebAdminUserController.text.trim().isEmpty
         ? 'admin'
         : _qwebAdminUserController.text.trim(),
+    installQudsIde: _installQudsIde,
+    createIdeShortcut: _createIdeShortcut,
+    installQudsPlayer: _installQudsPlayer,
+    createPlayerShortcut: _createPlayerShortcut,
     installQudsControl: _installQudsControl,
     createDesktopShortcut: _createControlShortcut,
     installQudsStudio: _installQudsStudio,
@@ -770,15 +790,35 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                 const Divider(),
                 _buildCheckRow(report.qwebCheck),
                 const Divider(),
-                _buildCheckRow(report.qudsStudioCheck),
-                const Divider(),
-                _buildCheckRow(report.qudsControlCheck),
-                const Divider(),
                 _buildCheckRow(report.gitCheck),
                 const Divider(),
                 _buildCheckRow(report.flutterCheck),
                 const Divider(),
                 _buildPathRow(report),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 20),
+
+          // Developer Tools & Runtime checklist card
+          _sectionLabel(
+            t(
+              'أدوات مطوّري قدس والتشغيل (Developer Tools Suite)',
+              'Quds Developer Tools & Runtime Suite',
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: Column(
+              children: [
+                _buildCheckRow(report.qudsIdeCheck),
+                const Divider(),
+                _buildCheckRow(report.qudsPlayerCheck),
+                const Divider(),
+                _buildCheckRow(report.qudsControlCheck),
+                const Divider(),
+                _buildCheckRow(report.qudsStudioCheck),
               ],
             ),
           ),
@@ -1589,17 +1629,186 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 20),
-          _sectionLabel(
-            t(
-              'استوديو قُدس التفاعلي Quds Studio (اختياري)',
-              'Quds Studio Interactive IDE (Optional)',
-            ),
+          const SizedBox(height: 22),
+          Row(
+            children: [
+              Expanded(
+                child: _sectionLabel(
+                  t(
+                    'حزمة أدوات مطوّري قدس (Developer Tools Suite)',
+                    'Quds Developer Tools Suite',
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                key: const Key('toggle-all-dev-tools'),
+                onPressed: () {
+                  final allOn =
+                      _installQudsIde &&
+                      _installQudsPlayer &&
+                      _installQudsControl &&
+                      _installQudsStudio;
+                  setState(() {
+                    final next = !allOn;
+                    _installQudsIde = next;
+                    _installQudsPlayer = next;
+                    _installQudsControl = next;
+                    _installQudsStudio = next;
+                  });
+                },
+                icon: Icon(
+                  (_installQudsIde &&
+                          _installQudsPlayer &&
+                          _installQudsControl &&
+                          _installQudsStudio)
+                      ? Icons.deselect_rounded
+                      : Icons.select_all_rounded,
+                  size: 16,
+                ),
+                label: Text(
+                  (_installQudsIde &&
+                          _installQudsPlayer &&
+                          _installQudsControl &&
+                          _installQudsStudio)
+                      ? t('إلغاء تحديد الكل', 'Deselect All')
+                      : t(
+                          'تثبيت جميع أدوات المطوّرين',
+                          'Select Full Dev Suite',
+                        ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 8),
           Card(
             child: Column(
               children: [
+                SwitchListTile(
+                  key: const Key('toggle-install-quds-ide'),
+                  value: _installQudsIde,
+                  onChanged: (v) => setState(() => _installQudsIde = v),
+                  title: Text(
+                    report.qudsIdeCheck.updateAvailable
+                        ? t(
+                            'تحديث Quds IDE إلى الإصدار v${report.qudsIdeCheck.latestVersion ?? '2.3.1'}',
+                            'Update Quds IDE to v${report.qudsIdeCheck.latestVersion ?? '2.3.1'}',
+                          )
+                        : t(
+                            'تثبيت بيئة التطوير المتكاملة Quds IDE',
+                            'Install Quds IDE Desktop App',
+                          ),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    widget.engine.hasPrebuiltQudsIdeBundle()
+                        ? t(
+                            'نسخة جاهزة ومضمّنة داخل المثبّت — مشاريع متعددة المجلدات، شجرة ملفات، مستكشف pub.dev بـ 4 مستويات، معاينة حية 2D/3D وخادم ويب، وتصدير .qapp/.qpkg.',
+                            'Prebuilt copy bundled inside this installer — multi-folder projects, collapsible file tree, 4-tier pub.dev explorer, live 2D/3D & web preview, and .qapp/.qpkg packaging.',
+                          )
+                        : t(
+                            'بيئة التطوير الرسمية لكتابة وتجربة وتصدير مشاريع قدس (تطبيقات، ألعاب 2D/3D، ومواقع ويب) بدون الحاجة لأدوات خارجية.',
+                            'Official standalone Quds IDE for apps, 2D/3D games, web servers, pub.dev packages & signed .qapp bundles.',
+                          ),
+                    style: TextStyle(fontSize: 12, color: _textSecondary),
+                  ),
+                ),
+                if (_installQudsIde) ...[
+                  const Divider(),
+                  SwitchListTile(
+                    key: const Key('toggle-quds-ide-shortcut'),
+                    value: _createIdeShortcut,
+                    onChanged: (v) => setState(() => _createIdeShortcut = v),
+                    title: Text(
+                      t(
+                        'إنشاء اختصار لـ Quds IDE في قائمة التطبيقات / سطح المكتب',
+                        'Create Quds IDE shortcut in Applications / Start Menu',
+                      ),
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      SystemAnalyzer.defaultQudsIdeInstallDir(
+                        report.homeDir,
+                        report.os,
+                      ),
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontFamily: QudsPalette.fontMono,
+                        fontSize: 11.5,
+                        color: _textMuted,
+                      ),
+                    ),
+                  ),
+                ],
+                const Divider(),
+                SwitchListTile(
+                  key: const Key('toggle-install-quds-player'),
+                  value: _installQudsPlayer,
+                  onChanged: (v) => setState(() => _installQudsPlayer = v),
+                  title: Text(
+                    report.qudsPlayerCheck.updateAvailable
+                        ? t(
+                            'تحديث Quds Player إلى الإصدار v${report.qudsPlayerCheck.latestVersion ?? '1.7.1'}',
+                            'Update Quds Player to v${report.qudsPlayerCheck.latestVersion ?? '1.7.1'}',
+                          )
+                        : t(
+                            'تثبيت مشغّل الحزم Quds Player (.qapp Runtime)',
+                            'Install Quds Player (.qapp Runtime Launcher)',
+                          ),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    widget.engine.hasPrebuiltQudsPlayerBundle()
+                        ? t(
+                            'نسخة جاهزة ومضمّنة داخل المثبّت — تشغّل حزم .qapp الموقّعة بـ Ed25519 مع 28 صلاحية موحّدة، خدمات خلفية متعددة النسخ، وطبقة توافق quds:channels.',
+                            'Prebuilt copy bundled inside this installer — runs Ed25519-signed .qapp bundles with 28 unified capabilities, background services, and quds:channels shims.',
+                          )
+                        : t(
+                            'مشغّل التطبيقات والخدمات الخلفية لحزم .qapp مع مركز الصلاحيات الموحّد وربط امتداد .qapp بالنظام.',
+                            'Universal .qapp launcher with 28-capability security hub, background services, and OS .qapp file association.',
+                          ),
+                    style: TextStyle(fontSize: 12, color: _textSecondary),
+                  ),
+                ),
+                if (_installQudsPlayer) ...[
+                  const Divider(),
+                  SwitchListTile(
+                    key: const Key('toggle-quds-player-shortcut'),
+                    value: _createPlayerShortcut,
+                    onChanged: (v) => setState(() => _createPlayerShortcut = v),
+                    title: Text(
+                      t(
+                        'إنشاء اختصار لـ Quds Player وربط ملفات .qapp',
+                        'Create Quds Player shortcut & register .qapp association',
+                      ),
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      SystemAnalyzer.defaultQudsPlayerInstallDir(
+                        report.homeDir,
+                        report.os,
+                      ),
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontFamily: QudsPalette.fontMono,
+                        fontSize: 11.5,
+                        color: _textMuted,
+                      ),
+                    ),
+                  ),
+                ],
+                const Divider(),
                 SwitchListTile(
                   key: const Key('toggle-install-quds-studio'),
                   value: _installQudsStudio,
@@ -1607,8 +1816,8 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   title: Text(
                     report.qudsStudioCheck.updateAvailable
                         ? t(
-                            'تحديث Quds Studio إلى الإصدار v${report.qudsStudioCheck.latestVersion ?? '1.2.0'} (اختياري)',
-                            'Update Quds Studio to v${report.qudsStudioCheck.latestVersion ?? '1.2.0'} (Optional)',
+                            'تحديث Quds Studio إلى الإصدار v${report.qudsStudioCheck.latestVersion ?? '7.4.0'} (اختياري)',
+                            'Update Quds Studio to v${report.qudsStudioCheck.latestVersion ?? '7.4.0'} (Optional)',
                           )
                         : t(
                             'تثبيت Quds Studio لتجربة اللغة ومشاهدة أكوادها (اختياري)',
@@ -1662,17 +1871,7 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                     ),
                   ),
                 ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
-          _sectionLabel(
-            t('تطبيق التحكم Quds Web Control', 'Quds Web Control Desktop App'),
-          ),
-          const SizedBox(height: 8),
-          Card(
-            child: Column(
-              children: [
+                const Divider(),
                 SwitchListTile(
                   key: const Key('toggle-install-quds-control'),
                   value: _installQudsControl,
@@ -1725,8 +1924,8 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                         setState(() => _createControlShortcut = v),
                     title: Text(
                       t(
-                        'إنشاء اختصار في قائمة التطبيقات / سطح المكتب',
-                        'Create Application Menu / Start Menu shortcut',
+                        'إنشاء اختصار لـ Quds Web Control في قائمة التطبيقات / سطح المكتب',
+                        'Create Quds Web Control shortcut in Applications / Start Menu',
                       ),
                       style: const TextStyle(
                         fontSize: 13.5,
@@ -2024,12 +2223,26 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
   // Step 4: Serene Completion & Quick Start
   // ---------------------------------------------------------------------------
   Widget _buildStepComplete() {
+    final ideExe = widget.engine.lastInstalledQudsIdePath;
+    final playerExe = widget.engine.lastInstalledQudsPlayerPath;
     final controlExe = widget.engine.lastInstalledQudsControlPath;
     final studioExe = widget.engine.lastInstalledQudsStudioPath;
     final portText = _qwebPortController.text.trim().isEmpty
         ? '9090'
         : _qwebPortController.text.trim();
     final quickCommands = [
+      if (ideExe != null)
+        (
+          cmd: 'quds-ide',
+          descAr: 'تشغيل Quds IDE لبناء تطبيقات وألعاب ومواقع وحزم .qapp',
+          descEn: 'Launch Quds IDE to build apps, 2D/3D games, web servers & .qapp bundles',
+        ),
+      if (playerExe != null)
+        (
+          cmd: 'quds-player',
+          descAr: 'تشغيل Quds Player لتشغيل حزم .qapp وإدارة الصلاحيات والخدمات الخلفية',
+          descEn: 'Launch Quds Player to run signed .qapp packages & manage capabilities',
+        ),
       if (studioExe != null)
         (
           cmd: 'quds-studio',
@@ -2134,6 +2347,22 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                     runSpacing: 8,
                     alignment: WrapAlignment.center,
                     children: [
+                      if (ideExe != null)
+                        FilledButton.icon(
+                          key: const Key('launch-quds-ide-btn'),
+                          onPressed: () => widget.analyzer.launchApp(ideExe),
+                          icon: const Icon(Icons.code_rounded, size: 16),
+                          label: Text(t('تشغيل Quds IDE', 'Launch Quds IDE')),
+                        ),
+                      if (playerExe != null)
+                        FilledButton.icon(
+                          key: const Key('launch-quds-player-btn'),
+                          onPressed: () => widget.analyzer.launchApp(playerExe),
+                          icon: const Icon(Icons.apps_rounded, size: 16),
+                          label: Text(
+                            t('تشغيل Quds Player', 'Launch Quds Player'),
+                          ),
+                        ),
                       if (studioExe != null)
                         FilledButton.icon(
                           key: const Key('launch-quds-studio-btn'),

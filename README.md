@@ -5,11 +5,11 @@
 [![CI](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml/badge.svg)](https://github.com/MohammedAsaadAsaad/quds_lang/actions/workflows/dart.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Status: Public Alpha (`0.1.0-alpha.12`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart, runs inside a pure-Dart **Register Bytecode VM & Embedded Interpreter** (**28.7× faster than Python 3.12, 15.3× faster than JS V8 Ignition, 8.6× faster than PHP 8.3, and 1.71× geomean / 1.98× total faster than Node.js v22 V8 JIT — winning 7/8 benchmarks with zero JIT**), ships a complete **Quds Platform Stack** (**Ed25519-signed `.qbc` bytecode & static verifier**, zero-fork **Quds CodePush** Flutter OTA with A/B atomic slots, HTTP `Range` resume, Delta patches & crash-loop auto-rollback, multi-tenant **Quds Edge Workers** serverless runtime, and **`.qpkg` Universal Signed Plugins**), and powers a **multi-core Full-Stack Web, REST API & Extensible Framework Platform (`Quds Web` / `qweb`)** — with full Dart/Flutter interop, zero `build_runner` boilerplate, a clean modular graphics & physics stack (`quds:viz`, `quds:physics`, `quds:engine3d`, and optional `quds:game` with real 2D/3D image textures), a single-file graphical **Desktop Installer (v1.3.0)** shipping **optional prebuilt Quds Studio** & **Quds Web Control (v4.0.0)** embedded, an interactive **Quds Studio (v7.2)** multi-language IDE (**72 games including 14 True 3D, 347 presets, 112 workspaces including 9 live Quds Web sites, console-style Gamepad, Pixel Art Studio & live value scrubber**), and an integrated CLI, LSP server (for `.quds` & `.qhtml`), and debugger.
+> **Status: Public Alpha (`0.1.0-alpha.12`)** — A statically typed, indentation-based general-purpose language that compiles to clean, readable Dart, runs inside a pure-Dart **Register Bytecode VM & Embedded Interpreter** (**28.7× faster than Python 3.12, 15.3× faster than JS V8 Ignition, 8.6× faster than PHP 8.3, and 1.71× geomean / 1.98× total faster than Node.js v22 V8 JIT — winning 7/8 benchmarks with zero JIT**), ships a complete **Quds Platform Stack** (**Ed25519-signed `.qbc` bytecode & static verifier**, portable **`.qapp` Executable App Bundles**, zero-fork **Quds CodePush** Flutter OTA with A/B atomic slots, HTTP `Range` resume & auto-rollback, multi-tenant **Quds Edge Workers**, and **`.qpkg` Universal Signed Plugins**), powers a **multi-core Full-Stack Web, REST API & Extensible Framework Platform (`Quds Web` / `qweb`)**, and includes a complete **Developer Tools Suite** bundled inside a single-file **Desktop Installer (`v2.0.0`)**: standalone **Quds IDE (`v2.3.1`)** (100% written in Quds, with multi-folder projects, collapsible file tree, **4-tier `pub.dev` Explorer**, pure-Dart mobile/desktop package installer & live 2D/3D/Web preview), **Quds Player (`v1.7.1`)** (universal `.qapp` runtime with **28 Unified Capabilities**, **`quds:channels`** 12-package Platform Channel Shims, Docker-style multi-instance & background services, and Organize Mode), **Quds Web Control (`v4.0.0`)**, and **Quds Studio (`v7.4.0`)** — plus an integrated CLI, `.quds`/`.qhtml` LSP server, and debugger.
 
 Quds keeps Dart's type safety, null safety, AOT/JIT/Web/Flutter ecosystem, and zero runtime overhead — while removing braces, semicolons, closing-parenthesis pyramids, and repetitive model boilerplate. The formal language design is version 1.2 in [the specification](docs/QUDS_LANGUAGE_SPECIFICATION.md).
 
-[Install & Desktop Installer](#install-quds) · [Quick Start](#quick-start) · [Examples & Games (`quds_examples`)](https://github.com/MohammedAsaadAsaad/quds_examples) · [Why Quds?](#why-quds-side-by-side-with-dart) · [Embedded VM & Benchmarks](#embedded-interpreter-register-bytecode-vm--benchmarks) · [Platform Stack (CodePush, Edge Workers, .qpkg)](#quds-platform-stack--qbc-bytecode-codepush-ota-edge-workers--qpkg-plugins) · [Quds Web (`qweb`)](#quds-web-engine--production-server) · [Quds Web Control](#quds-web-control--local--remote-server-smart-editor--sync-control-plane-v400) · [Quds Studio](#quds-studio--interactive-scientific-game--web-ide-v72) · [Standard SDK](#built-in-quds-standard-sdk) · [Documentation](#documentation)
+[Install & Desktop Installer (`v2.0.0`)](#install-quds) · [Quick Start](#quick-start) · [Quds IDE (`v2.3.1`)](#quds-ide--standalone-multi-template-ide-pubdev-explorer--live-preview-v231) · [Quds Player & `.qapp` (`v1.7.1`)](#quds-player--qapp-runtime-28-capabilities-qudschannels--background-services-v171) · [Why Quds?](#why-quds-side-by-side-with-dart) · [Embedded VM & Benchmarks](#embedded-interpreter-register-bytecode-vm--benchmarks) · [Platform Stack](#quds-platform-stack--qbc-bytecode-codepush-ota-edge-workers--qpkg-plugins) · [Quds Web (`qweb`)](#quds-web-engine--production-server) · [Quds Web Control](#quds-web-control--local--remote-server-smart-editor--sync-control-plane-v400) · [Quds Studio](#quds-studio--interactive-scientific-game--web-ide-v74) · [Standard SDK](#built-in-quds-standard-sdk) · [Examples (`quds_examples`)](https://github.com/MohammedAsaadAsaad/quds_examples) · [Documentation](#documentation)
 
 ---
 
@@ -17,32 +17,35 @@ Quds keeps Dart's type safety, null safety, AOT/JIT/Web/Flutter ecosystem, and z
 
 Choose either the **Graphical Desktop Installer (recommended)** or the **CLI**.
 
-### Option 1 — Quds Desktop Installer (`v1.3.0`, Recommended)
+### Option 1 — Quds Desktop Installer (`v2.0.0`, Complete Developer Tools Suite — Recommended)
 
-[**Quds Desktop Installer (`quds_installer`)**](installer/README.md) is a calm, bilingual (**Arabic RTL & English LTR**, Dark & Light themes) graphical setup wizard distributed as a **single clickable file** — no ZIP extraction, no console windows, and no FUSE requirement on Linux. It bundles a **prebuilt copy of Quds Studio (strictly optional — toggle ON in Step 2 if you want to explore Quds interactively)** and **Quds Web Control v4.0.0** right inside the installer:
+[**Quds Desktop Installer (`quds_installer` v2.0.0)**](installer/README.md) is a calm, bilingual (**Arabic RTL & English LTR**, Dark & Light themes) graphical setup wizard distributed as a **single clickable file** — no ZIP extraction, no console windows, and no FUSE requirement on Linux. It accommodates, detects, installs, updates, and configures the **entire Quds Developer Tools Suite** directly from embedded prebuilt bundles (**zero Flutter SDK required**):
 
-| Platform | Direct Download (Single File) | Notes |
+| Platform | Direct Download (Single File) | Bundled Developer Tools Suite |
 | --- | --- | --- |
-| **Windows (x64)** | [Download `Quds-Installer-Windows-x64.exe`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/download/v0.1.0-alpha.12/Quds-Installer-Windows-x64.exe) | Single GUI `.exe` with embedded icon + **optional prebuilt Quds Studio v7.2** & **Quds Web Control v4.0.0** — double-click to run |
-| **macOS** | [Download `Quds-Installer-macOS.dmg`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/download/v0.1.0-alpha.12/Quds-Installer-macOS.dmg) | Native `.dmg` containing **Quds Installer.app** + **optional prebuilt Quds Studio v7.2** & **Quds Web Control v4.0.0** |
-| **Linux (x64)** | [Download `Quds-Installer-Linux-x64`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/download/v0.1.0-alpha.12/Quds-Installer-Linux-x64) | Standalone binary + **optional prebuilt Quds Studio v7.2** & **Quds Web Control v4.0.0** — `chmod +x Quds-Installer-Linux-x64 && ./Quds-Installer-Linux-x64` |
+| **Windows (x64)** | [Download `Quds-Installer-Windows-x64.exe`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/latest) | Single GUI `.exe` + **Quds CLI & `qweb`**, **Quds IDE v2.3.1**, **Quds Player v1.7.1**, **Quds Web Control v4.0.0**, and optional **Quds Studio v7.4.0** |
+| **macOS** | [Download `Quds-Installer-macOS.dmg`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/latest) | Native `.dmg` containing **Quds Installer.app** + prebuilt **Quds IDE**, **Quds Player**, **Quds Web Control**, and optional **Quds Studio** |
+| **Linux (x64)** | [Download `Quds-Installer-Linux-x64`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/latest) | Standalone ELF + all 4 prebuilt Developer Tools + `.qapp` MIME association — `chmod +x Quds-Installer-Linux-x64 && ./Quds-Installer-Linux-x64` |
 | **VS Code / Cursor / Antigravity Extension** | [Download `quds-0.1.3.vsix`](https://github.com/MohammedAsaadAsaad/quds_lang/releases/download/v0.1.0-alpha.12/quds-0.1.3.vsix) | `.quds` & `.qhtml` LSP + instant format-on-save (also installed automatically by the installer or `quds install`) |
 
-All release files (plus standalone `Quds-Studio-*` and `Quds-Web-Control-*` desktop archives) are publicly downloadable on [GitHub Releases (`v0.1.0-alpha.12`)](https://github.com/MohammedAsaadAsaad/quds_lang/releases/tag/v0.1.0-alpha.12).
+All release files (plus standalone `Quds-IDE-*`, `Quds-Player-*`, `Quds-Studio-*`, and `Quds-Web-Control-*` desktop archives) are published on [GitHub Releases](https://github.com/MohammedAsaadAsaad/quds_lang/releases).
 
-**What the Desktop Installer (`v1.3.0`) does automatically:**
-- **Smart Environment Scan:** Detects your OS, `Dart SDK` (`>=3.3.0 <4.0.0`, including **Flutter-bundled native `dart.exe`** on Windows), `Git`, `Flutter SDK` (optional), `quds` & `qweb` CLIs, `Quds Studio`, `Quds Web Control` (plus legacy version checks), and `pub-cache/bin` on `PATH`.
-- **Optional Prebuilt Quds Studio (`v7.2`, Off by Default):** Pre-built and bundled inside the single-file installer so developers who toggle it ON can launch **Quds Studio** in seconds (no Flutter SDK required!) to explore Quds syntax, run 72 interactive 2D/3D games, inspect 347 live examples, and edit code with live hot-reload. Leave it unchecked if you only want the lightweight CLI & SDK.
+**What the Desktop Installer (`v2.0.0`) does automatically:**
+- **Smart Environment & Developer Tools Scan:** Detects your OS, `Dart SDK` (`>=3.3.0 <4.0.0`, including **Flutter-bundled native `dart.exe`** on Windows), `Git`, `Flutter SDK` (optional), `quds` & `qweb` CLIs, `pub-cache/bin` on `PATH`, plus installed versions & GitHub Release updates for **Quds IDE**, **Quds Player**, **Quds Web Control**, and **Quds Studio**.
+- **One-Click Full Developer Tools Suite (or Pick Individually):** Step 2 features a **«Select Full Dev Suite»** 1-click toggle plus per-tool controls, CLI symlinks (`quds-ide`, `quds-player`, `quds-web-control`, `quds-studio`), OS Start Menu / Application shortcuts, and direct **Launch** buttons on completion:
+  - **Quds IDE (`v2.3.1`):** Standalone IDE for apps, 2D/3D games, web servers, 4-tier `pub.dev` packages & signed `.qapp` export.
+  - **Quds Player (`v1.7.1`):** Universal `.qapp` runtime launcher with 28 unified capabilities, `quds:channels` shims, background services, and OS **`.qapp` MIME file association** (`application/x-quds-app`).
+  - **Quds Web Control (`v4.0.0`):** Local & remote `qweb panel` cockpit with automatic legacy upgrade & shortcut migration.
+  - **Quds Studio (`v7.4.0`, Optional):** Interactive scientific, 72-game & 347-preset playground (off by default for minimal installs).
 - **Guided Prerequisite Assistant:** Provides OS-native setup commands (`winget install --id Google.DartSDK -e`, `Homebrew` / `Xcode CLT`, `APT` / `Snap`) with one-click automated execution where supported.
 - **Quds Web (`qweb`) & Control Panel Setup:** Verifies `qweb`, configures your sites root directory, writes `qweb.conf.json` (host, port, bootstrap admin user), generates `start-panel` launcher scripts, and optionally installs a Linux `systemd --user` service.
-- **Instant Bundled Install & Automatic `Quds Web Control` Upgrades:** Ships a **prebuilt Quds Web Control (`v4.0.0`)** bundle directly inside the single-file installer (zero Flutter SDK required) AND checks GitHub Releases for newer versions — automatically downloading, upgrading legacy/older installations, and migrating OS shortcuts.
 - **8 Editor & AI Tool Integrations:** Automatically detects and configures **VS Code**, **Cursor**, **Antigravity IDE**, **Windsurf**, **VSCodium**, **VS Code Insiders**, **Android Studio / JetBrains**, and **Claude Code**.
 
 <table>
   <tr>
     <td align="center" width="50%">
       <img src="docs/assets/readme/installer_en_light.png" alt="Quds Desktop Installer — English Light Mode" />
-      <br /><sub><b>English · Light Mode</b> — Environment scan &amp; prerequisite assistant</sub>
+      <br /><sub><b>English · Light Mode</b> — Environment &amp; Developer Tools scan</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/assets/readme/installer_ar_dark.png" alt="Quds Desktop Installer — Arabic RTL Dark Mode" />
@@ -517,6 +520,86 @@ quds plugin inspect regional_tax.qpkg --pubkey release_key.pub
 
 ---
 
+## Quds IDE — Standalone Multi-Template IDE, `pub.dev` Explorer & Live Preview (`v2.3.1`)
+
+[**Quds IDE**](tools/quds_ide/README.md) is the official cross-platform development environment for Quds 1.2 (**100% written in Quds**, running on Android, Linux, macOS, and Windows — and **bundled inside the Quds Desktop Installer `v2.0.0`**):
+
+- **Full Multi-Folder Quds Projects & Collapsible Folder Tree (`IdeFileTreeView`):** Create structured projects from templates (**App**, **2D/3D Game**, **Web / REST API**) with `quds.yaml`, `quds_app.json`, `main.quds`, `lib/logic.quds`, `lib/models/app_state.quds`, `lib/services/app_service.quds`, `test/app_test.quds`, and `assets/` — with nested folder creation, file CRUD, and clean mobile 4-tab navigation (`Code · Files · Packages · Output`).
+- **4-Tier Live `pub.dev` Compatibility Explorer & Pure-Dart Package Installer:** Search live `https://pub.dev`, inspect package metadata, versions, and automatic **4-tier Quds compatibility classification**:
+  - **Tier 1 (Pure Dart — Native Ready):** Downloads the package tarball directly in pure Dart (`HttpClient` + `gzip.decode` + POSIX USTAR/GNU-LongName TAR + AST Dart-to-Quds conversion — **works on Android/iOS with zero `dart` CLI**!), wires bare imports (`use quds_formula_parser as par`), and provides a 1-tap `+ use` inserter.
+  - **Tier 2 (Platform-Channel Shim via `quds:channels`):** Automatically maps popular `MethodChannel` plugins (`shared_preferences`, `path_provider`, `url_launcher`, `flutter_secure_storage`, `local_auth`, `wakelock_plus`, `flutter_local_notifications`, `geolocator`, `permission_handler`, `share_plus`, `device_info_plus`, `connectivity_plus`) onto Quds Runtime's capability-enforced host bridge.
+  - **Tier 3 (Conditional / Partial)** & **Tier 4 (Native FFI / C-ABI)** clearly badged with guidance.
+- **Live `quds:ui` (2D/3D) & Embedded Web Server Preview:** Preview declarative UIs, `ui.canvas` 2D scenes, `ui.viewport3d` scenes, or launch an embedded **`QudsHttpServer`** with a prominent one-tap **"Open Home Page"** native browser launcher, quick `GET /` inspector, and integrated **Quds Web Control** plane.
+- **One-Click Signed `.qapp` & `.qpkg` Export:** Package and Ed25519-sign your project directly from the IDE to run on **Quds Player** across Android and Desktop.
+
+<table>
+  <tr>
+    <td align="center" width="38%">
+      <img src="docs/assets/readme/quds_ide_desktop_tree.png" alt="Quds IDE v2.3 — Desktop Collapsible Folder Tree & Editor" />
+      <br /><sub><b>Desktop Workbench</b> — Collapsible multi-folder tree &amp; live editor</sub>
+    </td>
+    <td align="center" width="34%">
+      <img src="docs/assets/readme/quds_ide_pub_4tier.png" alt="Quds IDE — 4-Tier pub.dev Compatibility Explorer" />
+      <br /><sub><b>4-Tier <code>pub.dev</code> Explorer</b> — Live search, versions &amp; pure-Dart install</sub>
+    </td>
+    <td align="center" width="28%">
+      <img src="docs/assets/readme/quds_ide_mobile_web_live.png" alt="Quds IDE v2.3.1 — Mobile Live Web Server & Open Home Page" />
+      <br /><sub><b>Live Web Server</b> — 1-tap Open Home Page &amp; embedded inspector</sub>
+    </td>
+  </tr>
+</table>
+
+```sh
+# Installed via Quds Desktop Installer (v2.0.0):
+quds-ide
+
+# Or build & run from source (100% written in Quds):
+cd tools/quds_ide
+dart run ../../bin/quds.dart build
+flutter run --target .dart_tool/quds/out/lib/main.dart
+```
+
+---
+
+## Quds Player — `.qapp` Runtime, 28 Capabilities, `quds:channels` & Background Services (`v1.7.1`)
+
+[**Quds Player**](runtime/quds_player/README.md) is the universal lightweight runtime launcher (**100% written in Quds**, bundled inside **Quds Desktop Installer `v2.0.0`** with OS `.qapp` file association, and available as a standalone Android APK) for running portable **`.qapp`** executable bundles:
+
+- **Portable `.qapp` Executable Bundles:** Single signed files containing `manifest.json`, verified `.qbc` bytecode, embedded OS icons & `assets/`, Ed25519 publisher signatures, and SemVer / runtime ABI compatibility checks.
+- **Unified 28-Capability Security & Permissions Hub:** Every `.qapp` runs inside an isolated host sandbox gated by **28 unified capabilities** (`network`, `http_server`, `storage`, `files`, `clipboard`, `notifications`, `background_service`, `camera`, `microphone`, `location`, `biometrics`, `bluetooth`, `nfc`, `sensors`, `contacts`, `calendar`, `share`, `url_launcher`, `secure_storage`, `wakelock`, `system_info`, `vibration`, `media_library`, `audio`, `usb_serial`, `process`, `env`, `ipc`) with a unified OS + per-package Permissions Hub and explicit runtime prompts.
+- **Unified Platform Channel Shim (`quds:channels`):** Intercepts `MethodChannel` calls for **12 popular `pub.dev` plugins** (`shared_preferences`, `path_provider`, `url_launcher`, `flutter_secure_storage`, `local_auth`, `wakelock_plus`, `flutter_local_notifications`, `geolocator`, `permission_handler`, `share_plus`, `device_info_plus`, `connectivity_plus`, plus `flutter/platform` Clipboard) and routes them through Quds Runtime's capability-checked Host API — no native plugin rebuilds needed per `.qapp`!
+- **Docker-Style Multi-Instance & Background Services:** Run multiple isolated instances or long-running background services (`QappServiceRunner`) with live service logs, stop/restart controls, and foreground UI attachment.
+- **Clean Launcher, Nested Folders & Organize Mode:** Minimalist home grid, quick filters, Control Center, drag-and-drop **Organize Mode** (drop any app onto another to auto-create nested folders), and OS home-screen / desktop shortcuts.
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/assets/readme/quds_player_clean_home.png" alt="Quds Player v1.7 — Clean Launcher Home" />
+      <br /><sub><b>Clean Home Launcher</b> — Signed <code>.qapp</code> apps &amp; nested folders</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/assets/readme/quds_player_organize_mode.png" alt="Quds Player v1.7 — Drag-and-Drop Organize Mode" />
+      <br /><sub><b>Organize Mode</b> — Drag &amp; drop apps to auto-create folders</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/assets/readme/quds_player_permissions_hub.png" alt="Quds Player — Unified 28-Capability Permissions Hub" />
+      <br /><sub><b>28-Capability Permissions Hub</b> — Unified OS &amp; per-package grants</sub>
+    </td>
+  </tr>
+</table>
+
+```sh
+# Installed via Quds Desktop Installer (v2.0.0):
+quds-player
+
+# Or build & run from source (100% written in Quds):
+cd runtime/quds_player
+dart run ../../bin/quds.dart build
+flutter run --target .dart_tool/quds/out/lib/main.dart
+```
+
+---
+
 ## Quds Web Engine & Production Server
 
 Build full-stack SSR websites (`.qhtml`), pure JSON REST APIs (`mode: api`), and Laravel-style web frameworks in Quds — served by a **multi-core, fault-isolated `dart:io` HTTP/HTTPS server** with surgical hot-swap and zero external server setup.
@@ -672,9 +755,9 @@ flutter run -d linux   # or -d android / -d macos / -d windows
 
 ---
 
-## Quds Studio — Interactive Scientific, Game & Web IDE (`v7.2`)
+## Quds Studio — Interactive Scientific, Game & Web IDE (`v7.4`)
 
-[**Quds Studio**](examples/flutter_app/quds_studio/README.md) is a full cross-platform Flutter IDE (Android, Linux, macOS, Windows, Web) powered entirely by `package:quds/interpreter.dart`, `package:quds/editor_engine.dart`, and `package:quds/web.dart` — and now ships **prebuilt inside the Desktop Installers (optional toggle in Step 2)** so any developer can explore Quds interactively without installing Flutter:
+[**Quds Studio**](tools/quds_studio/README.md) is a full cross-platform Flutter IDE (Android, Linux, macOS, Windows, Web) powered entirely by `package:quds/interpreter.dart`, `package:quds/editor_engine.dart`, and `package:quds/web.dart` — and ships **prebuilt inside the Desktop Installers (`v2.0.0`, optional toggle in Step 2)** so any developer can explore Quds interactively without installing Flutter:
 
 - **347 Distinct Curated Presets across 26 Categories (340 VM-Accelerated):** Euclidean & analytic geometry, 60fps physics simulations, chemistry, fractals, 3D surface plots, vector fields, FFT signal processing, machine learning, finance, touch games, and live Register VM benchmarks — with persistent **Opened / Unopened** progress tracking and filter chips.
 - **112 Multi-Folder `.qproj` Workspaces with Assets:**
@@ -703,11 +786,11 @@ flutter run -d linux   # or -d android / -d macos / -d windows
 </table>
 
 ```sh
-# Installed optionally via Quds Desktop Installer (v1.3.0):
+# Installed optionally via Quds Desktop Installer (v2.0.0):
 quds-studio
 
 # Or run from source:
-cd examples/flutter_app/quds_studio
+cd tools/quds_studio
 flutter pub get
 flutter run -d linux   # or -d android / -d macos / -d windows / -d chrome
 ```
@@ -726,28 +809,31 @@ All standard libraries ship embedded in the compiler & interpreter and support s
 | `quds:text` | Full Unicode 15.0 & UAX #29 Extended Grapheme Clusters (Arabic tashkeel, ZWJ emoji, CRLF), spans, line tools, literal escaping, Levenshtein `editDistance` | **11 intrinsics** (with UAX #29 fallback) |
 | `quds:core` | Core data structures (`Stack`, `Queue`, `Deque`, `RingBuffer`) & helpers | Pure Quds |
 | `quds:async` | Structured concurrency (`waitAll`, `withTimeout`, `retryAsync`, `debounce`, `Channel`) | Pure Quds |
+| `quds:ui` | Declarative cross-platform Material 3 UI (`ui.page`, `ui.column`, `ui.card`, `ui.button`, `ui.canvas`, `ui.viewport3d`, dialogs, sheets, charts) for `.qapp` & CodePush | Pure Dart / Flutter renderer |
+| `quds:runtime` | Unified 28-capability Host API (`runtime.requestPermission`, `runtime.notify`, `runtime.clipboard`, `runtime.openUrl`, `runtime.share`, `runtime.deviceInfo`, `runtime.serviceLog`) | Capability-enforced host bridge |
+| `quds:channels` | Unified Platform Channel Shim (`channels.invoke`, `channels.isSupported`) bridging 12 popular `pub.dev` `MethodChannel` plugins safely through the 28-capability runtime | Capability-enforced host bridge |
+| `quds:storage` / `quds:workdir` | Scoped persistent key-value storage, encrypted secure vault, and sandboxed `.qapp` working directory file I/O | Capability-enforced host bridge |
 | `quds:web` | Full-stack HTTP request/response, `.qhtml` SSR, sessions, cookies, CSRF, flash, `ETag`/cache control, `web.asset()`, `web.vizSvg()` | Pure Dart web engine |
 | `quds:cli` | Custom framework CLI generator runtime (`quds craft`) with argument parsing, file scaffolding, and interactive prompts | Pure Dart host bridge |
-| `quds:viz` | General-purpose 2D graphics, sprites & real image textures, plots, vector fields, multi-screen apps, `sc.attach(world)`, presets, `viz.store`, `aimControl`/`moveControl`, `sc.overlay`, `@viz.*` decorators, SVG export | Pure Dart host bridge |
+| `quds:viz` / `quds:pen` | General-purpose 2D graphics, sprites & real image textures, plots, vector fields, turtle/geometric pen art, `sc.attach(world)`, `viz.store`, SVG export | Pure Dart host bridge |
 | `quds:physics` | 2D & 3D rigid-body physics engine (gravity, spheres, boxes, planes, springs, `sphereCast`, `ballisticArc`, `onHit`, `inZones`) | Pure Dart host bridge |
 | `quds:engine3d` | General-purpose 3D graphics engine (cameras, lighting, fog, PBR materials, UV-mapped real image textures, pure geometry primitives) | Pure Dart host bridge |
-| `quds:game` | **Independent opt-in 2D/3D game package** unifying `game.create`, ASCII `g.tilemap`, `g.burst` particles, `@game.every`/`g.tween`, `g.save`/`g.load`, `g.dpad()`, `g.sfx`, and composable prefabs built strictly on core primitives | Pure Dart host bridge |
+| `quds:game` | **Independent opt-in 2D/3D game package** unifying `game.create`, ASCII `g.tilemap`, `g.burst` particles, `@game.every`/`g.tween`, `g.save`/`g.load`, `g.dpad()`, `g.sfx`, and composable prefabs | Pure Dart host bridge |
 | `quds:data` / `quds:assets` / `quds:audio` | Structured DataTables, workspace JSON/CSV/binary image asset I/O (`makeTexture`), and procedural audio synthesis | Pure Dart host bridge |
 
 ---
 
-## Featured Examples
+## Featured Developer Tools & Examples
 
+- **[Quds Desktop Installer (`v2.0.0`)](installer/README.md)**: Single-file graphical installer for Windows, macOS, and Linux (Flutter + Go launcher) bundling the complete **Quds Developer Tools Suite** (**Quds CLI & `qweb`**, **Quds IDE `v2.3.1`**, **Quds Player `v1.7.1`** with `.qapp` MIME association, **Quds Web Control `v4.0.0`**, and optional **Quds Studio `v7.4.0`**) plus 8 editor/AI extensions.
+- **[Quds IDE (`v2.3.1`)](tools/quds_ide/README.md)**: Standalone multi-template IDE (100% written in Quds) with collapsible multi-folder project tree, 4-tier live `pub.dev` compatibility explorer, pure-Dart mobile/desktop package installer, bare `use <pkg>` imports, live 2D/3D `quds:ui` & embedded HTTP server preview, integrated Quds Web Control, and signed `.qapp`/`.qpkg` export.
+- **[Quds Player (`v1.7.1`)](runtime/quds_player/README.md)**: Universal `.qapp` executable launcher (100% written in Quds) with Ed25519 verification, 28-Capability Unified Permissions Hub, `quds:channels` 12-package Platform Channel Shims, Docker-style multi-instance & background services, nested folders & Organize Mode.
+- **[Quds Web Control (`v4.0.0`)](tools/quds_control/README.md)**: Cross-platform local & remote server cockpit for `qweb panel` with 1-click local panel start/stop, host hardware specs, smart multi-language editor & autocomplete, full package manager, pull/test/push local workspace sync, project `startup` hooks, RBAC remote access generator, and hardened remote file manager.
+- **[Quds Studio (`v7.4.0`)](tools/quds_studio/README.md)**: Cross-platform scientific, game & web IDE with a multi-language editor, Register VM, **72 games (14 True 3D)**, console-style Gamepad, Pixel Art Studio, live Inline Value Scrubber, **347 presets** across 26 categories, **112 workspaces**, and an embedded local HTTP server.
 - **[Diwan Framework (`diwan`)](https://github.com/MohammedAsaadAsaad/diwan)**: Independent full-stack MVC & REST framework built on Quds Web (`framework.yaml`), featuring SQLite migrations, Query Builder, auth scaffolding, bilingual validation, CRUD resource generation, events, and job queues (`qweb framework install https://github.com/MohammedAsaadAsaad/diwan`).
 - **[Quds Med Portal](example/quds_med_portal)**: 11-screen responsive mobile + desktop hospital web portal built with Quds Web (`app/`), declarative native C FFI (`native/libquds_vitals.so` / `quds_vitals.dll` — 7 C functions), external `package:crypto` HMAC-SHA256 plugin, `<?quds ... ?>` / `<?= ... ?>` embedded HTML showcase (`/embedded`), server-rendered `quds:viz` SVG charts, and Quds Framework Kit.
-- **[Quds Framework Kit](example/quds_framework_kit)**: Full-stack web framework written in Quds + `.qhtml` reusable components with 5 custom `quds craft` CLI generators (`make:page`, `make:endpoint`, `make:model`, `make:guard`, `make:component`).
-- **[Quds REST API](example/quds_rest_api)**: Pure `apiOnly` JSON backend with file-based `app/` routes, explicit `routes.quds`, CORS, `ETag`/`304`, and zero HTML overhead.
-- **[Quds Web Control (`v4.0.0`)](tools/quds_control/README.md)**: Cross-platform local & remote server cockpit for `qweb panel` with 1-click local panel start/stop, host hardware specs, smart multi-language editor & autocomplete, full package manager (add/update/remove), pull/test/push local workspace sync, project `startup` hooks, RBAC remote access generator, and hardened remote file manager.
-- **[Quds Studio (`v7.2`)](examples/flutter_app/quds_studio/README.md)**: Cross-platform scientific, game & web IDE with a multi-language editor, Register VM, **72 games (14 True 3D)**, console-style Gamepad, Pixel Art Studio, live Inline Value Scrubber, **347 presets** across 26 categories, **110 workspaces**, and an embedded local HTTP server.
-- **[Quds Desktop Installer (`v1.3.0`)](installer/README.md)**: Single-file graphical installer for Windows, macOS, and Linux written in Flutter + Go launcher, with Flutter-bundled Dart SDK detection, automated `qweb` / `qweb panel` setup, **optional prebuilt Quds Studio (`v7.2`)** & **prebuilt Quds Web Control (`v4.0.0`)** embedded inside, and automatic newer-version upgrade checks.
-- **[Quds Ledger](examples/flutter_app/budget_ledger/README.md)** + **[`quds_ledger`](examples/flutter_app/quds_ledger/README.md)**: Cross-platform personal finance & multi-currency Flutter app written in paren-free Quds block syntax, importing a standalone pure-Quds external package (`package:quds_ledger`) powered by exact `Fraction` arithmetic, `@Json`, `sealed type`, `Result`, and custom `Money` casts.
-- **[Quds Academy](examples/flutter_app/quds_academy/README.md)**: Bilingual Arabic/English interactive learning app written in Quds with animated Flutter screens and `sqlite_plus`.
-- **[Calculator](examples/flutter_app/calculator)** & **[`examples/sum.quds`](examples/sum.quds)**: Focused Flutter and CLI starters.
+- **[Quds Framework Kit](example/quds_framework_kit)** & **[Quds REST API](example/quds_rest_api)**: Full-stack web framework written in Quds + `.qhtml` reusable components with 5 `quds craft` generators, plus pure `apiOnly` JSON backend starter.
+- **[Quds Examples & Games (`quds_examples`)](https://github.com/MohammedAsaadAsaad/quds_examples)**: Community & flagship Flutter/Quds apps (including **Quds Ledger**, **Quds Academy**, **Quds Arcade**, **Quds Horizon 3D**, and sample `.qapp` packages).
 
 ---
 
@@ -764,7 +850,7 @@ The [`editors/vscode`](editors/vscode) extension (`0.1.3`, also compatible with 
 
 - [Language Specification 1.2](docs/QUDS_LANGUAGE_SPECIFICATION.md)
 - [Embedded Interpreter & Editor Engine Guide](docs/INTERPRETER_AND_EDITOR_GUIDE.md)
-- [Quds Desktop Installer (`v1.3.0`)](installer/README.md), [Quds Web Control (`v4.0.0`)](tools/quds_control/README.md), & [Quds Studio (`v7.2`)](examples/flutter_app/quds_studio/README.md)
+- [Quds Desktop Installer (`v2.0.0`)](installer/README.md) · [Quds IDE (`v2.3.1`)](tools/quds_ide/README.md) · [Quds Player (`v1.7.1`)](runtime/quds_player/README.md) · [Quds Web Control (`v4.0.0`)](tools/quds_control/README.md) · [Quds Studio (`v7.4.0`)](tools/quds_studio/README.md)
 - [Quds Web Examples: Med Portal](example/quds_med_portal), [REST API](example/quds_rest_api), & [Framework Kit](example/quds_framework_kit)
 - [Keyword Reference](docs/KEYWORD_REFERENCE.md) & [Loop Context (`$.`)](docs/LOOP_CONTEXT.md)
 - [Project CLI](docs/PROJECT_CLI.md) & [Flutter Live Updates](docs/FLUTTER_LIVE_UPDATES.md)

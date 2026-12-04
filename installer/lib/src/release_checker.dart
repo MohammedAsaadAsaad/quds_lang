@@ -75,12 +75,15 @@ class QudsWebControlReleaseInfo {
 }
 
 /// Checks installed version stamps and queries GitHub Releases for newer
-/// `Quds Web Control` desktop packages.
+/// Quds Developer Tools desktop packages (`Quds IDE`, `Quds Player`,
+/// `Quds Studio`, and `Quds Web Control`).
 class QudsWebControlReleaseChecker {
   const QudsWebControlReleaseChecker({
     this.repoSlug = 'MohammedAsaadAsaad/quds_lang',
     this.bundledControlVersion = '4.0.0+7',
-    this.bundledStudioVersion = '1.2.0',
+    this.bundledStudioVersion = '7.4.0+22',
+    this.bundledIdeVersion = '2.3.1+8',
+    this.bundledPlayerVersion = '1.7.1+12',
     this.fetchReleasesOverride,
     this.downloadBytesOverride,
   });
@@ -88,6 +91,8 @@ class QudsWebControlReleaseChecker {
   final String repoSlug;
   final String bundledControlVersion;
   final String bundledStudioVersion;
+  final String bundledIdeVersion;
+  final String bundledPlayerVersion;
 
   /// Optional test hook returning parsed GitHub releases list JSON.
   final Future<List<Map<String, Object?>>> Function()? fetchReleasesOverride;
@@ -97,6 +102,8 @@ class QudsWebControlReleaseChecker {
 
   static const String versionStampFileName = 'quds_web_control_version.json';
   static const String studioVersionStampFileName = 'quds_studio_version.json';
+  static const String ideVersionStampFileName = 'quds_ide_version.json';
+  static const String playerVersionStampFileName = 'quds_player_version.json';
 
   static String expectedAssetName(DesktopOs os) => switch (os) {
     DesktopOs.windows => 'Quds-Web-Control-Windows-x64.zip',
@@ -110,6 +117,18 @@ class QudsWebControlReleaseChecker {
     DesktopOs.linux => 'Quds-Studio-Linux-x64.tar.gz',
   };
 
+  static String expectedIdeAssetName(DesktopOs os) => switch (os) {
+    DesktopOs.windows => 'Quds-IDE-Windows-x64.zip',
+    DesktopOs.macos => 'Quds-IDE-macOS.zip',
+    DesktopOs.linux => 'Quds-IDE-Linux-x64.tar.gz',
+  };
+
+  static String expectedPlayerAssetName(DesktopOs os) => switch (os) {
+    DesktopOs.windows => 'Quds-Player-Windows-x64.zip',
+    DesktopOs.macos => 'Quds-Player-macOS.zip',
+    DesktopOs.linux => 'Quds-Player-Linux-x64.tar.gz',
+  };
+
   /// Reads the installed version stamp from [installDir] (or returns `null`).
   static String? readInstalledVersion(String installDir) =>
       _readStamp(installDir, versionStampFileName);
@@ -117,6 +136,14 @@ class QudsWebControlReleaseChecker {
   /// Reads the installed Quds Studio version stamp from [installDir].
   static String? readInstalledStudioVersion(String installDir) =>
       _readStamp(installDir, studioVersionStampFileName);
+
+  /// Reads the installed Quds IDE version stamp from [installDir].
+  static String? readInstalledIdeVersion(String installDir) =>
+      _readStamp(installDir, ideVersionStampFileName);
+
+  /// Reads the installed Quds Player version stamp from [installDir].
+  static String? readInstalledPlayerVersion(String installDir) =>
+      _readStamp(installDir, playerVersionStampFileName);
 
   static String? _readStamp(String installDir, String fileName) {
     final sep = Platform.pathSeparator;
@@ -169,6 +196,32 @@ class QudsWebControlReleaseChecker {
     source: source,
   );
 
+  /// Writes `quds_ide_version.json` inside [installDir].
+  static void writeInstalledIdeVersion(
+    String installDir, {
+    required String version,
+    String source = 'installer',
+  }) => _writeStamp(
+    installDir,
+    fileName: ideVersionStampFileName,
+    appName: 'Quds IDE',
+    version: version,
+    source: source,
+  );
+
+  /// Writes `quds_player_version.json` inside [installDir].
+  static void writeInstalledPlayerVersion(
+    String installDir, {
+    required String version,
+    String source = 'installer',
+  }) => _writeStamp(
+    installDir,
+    fileName: playerVersionStampFileName,
+    appName: 'Quds Player',
+    version: version,
+    source: source,
+  );
+
   static void _writeStamp(
     String installDir, {
     required String fileName,
@@ -206,6 +259,28 @@ class QudsWebControlReleaseChecker {
           caseSensitive: false,
         ),
         fallbackVersion: bundledStudioVersion,
+      );
+
+  /// Queries GitHub Releases for the newest prebuilt `Quds IDE` archive for [os].
+  Future<QudsWebControlReleaseInfo?> fetchLatestIdeForOs(DesktopOs os) =>
+      _fetchAssetForOs(
+        targetAsset: expectedIdeAssetName(os).toLowerCase(),
+        versionPattern: RegExp(
+          r'Quds\s+IDE\s+v?(\d+\.\d+\.\d+(?:\+\d+)?)',
+          caseSensitive: false,
+        ),
+        fallbackVersion: bundledIdeVersion,
+      );
+
+  /// Queries GitHub Releases for the newest prebuilt `Quds Player` archive for [os].
+  Future<QudsWebControlReleaseInfo?> fetchLatestPlayerForOs(DesktopOs os) =>
+      _fetchAssetForOs(
+        targetAsset: expectedPlayerAssetName(os).toLowerCase(),
+        versionPattern: RegExp(
+          r'Quds\s+Player\s+v?(\d+\.\d+\.\d+(?:\+\d+)?)',
+          caseSensitive: false,
+        ),
+        fallbackVersion: bundledPlayerVersion,
       );
 
   Future<QudsWebControlReleaseInfo?> _fetchAssetForOs({
@@ -266,7 +341,7 @@ class QudsWebControlReleaseChecker {
         'per_page': '5',
       });
       final req = await client.getUrl(uri).timeout(const Duration(seconds: 4));
-      req.headers.set(HttpHeaders.userAgentHeader, 'Quds-Installer/1.2');
+      req.headers.set(HttpHeaders.userAgentHeader, 'Quds-Installer/2.0');
       req.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
       final res = await req.close().timeout(const Duration(seconds: 4));
       if (res.statusCode != 200) return const [];
@@ -300,7 +375,7 @@ class QudsWebControlReleaseChecker {
       final req = await client
           .getUrl(Uri.parse(url))
           .timeout(const Duration(seconds: 15));
-      req.headers.set(HttpHeaders.userAgentHeader, 'Quds-Installer/1.2');
+      req.headers.set(HttpHeaders.userAgentHeader, 'Quds-Installer/2.0');
       final res = await req.close().timeout(const Duration(seconds: 60));
       if (res.statusCode < 200 || res.statusCode >= 300) return false;
       destinationFile.parent.createSync(recursive: true);

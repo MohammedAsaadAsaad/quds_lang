@@ -102,6 +102,22 @@ class SystemReport {
       detailAr: 'سيُثبّت ويُعدّ مع Quds CLI تلقائياً.',
       detailEn: 'Will be installed and configured alongside Quds CLI.',
     ),
+    this.qudsIdeCheck = const SystemCheckItem(
+      id: 'quds_ide',
+      nameAr: 'بيئة التطوير المتكاملة Quds IDE',
+      nameEn: 'Quds IDE Desktop App',
+      status: CheckStatus.optional,
+      detailAr: 'بيئة تطوير متكاملة لإنشاء تطبيقات وألعاب ومواقع قدس وإدارة حزم pub.dev وحزم .qapp.',
+      detailEn: 'Standalone Quds IDE with multi-folder projects, 4-tier pub.dev explorer, live preview & .qapp packager.',
+    ),
+    this.qudsPlayerCheck = const SystemCheckItem(
+      id: 'quds_player',
+      nameAr: 'مشغّل حزم قدس Quds Player (Runtime)',
+      nameEn: 'Quds Player (.qapp Runtime)',
+      status: CheckStatus.optional,
+      detailAr: 'مشغّل خفيف لحزم .qapp مع 28 صلاحية موحدة، خدمات خلفية، وطبقة توافق quds:channels.',
+      detailEn: 'Universal .qapp executable launcher with 28 capabilities, background services & quds:channels shims.',
+    ),
     this.qudsControlCheck = const SystemCheckItem(
       id: 'quds_control',
       nameAr: 'تطبيق سطح المكتب Quds Web Control',
@@ -134,6 +150,8 @@ class SystemReport {
   final SystemCheckItem flutterCheck;
   final SystemCheckItem qudsCheck;
   final SystemCheckItem qwebCheck;
+  final SystemCheckItem qudsIdeCheck;
+  final SystemCheckItem qudsPlayerCheck;
   final SystemCheckItem qudsControlCheck;
   final SystemCheckItem qudsStudioCheck;
   final bool legacyQudsLangActive;
@@ -145,6 +163,8 @@ class SystemReport {
     dartCheck,
     qudsCheck,
     qwebCheck,
+    qudsIdeCheck,
+    qudsPlayerCheck,
     qudsStudioCheck,
     qudsControlCheck,
     gitCheck,
@@ -181,6 +201,10 @@ class InstallPlan {
     this.qwebPanelPort = 9090,
     this.qwebSitesRoot = '',
     this.qwebAdminUser = 'admin',
+    this.installQudsIde = false,
+    this.createIdeShortcut = true,
+    this.installQudsPlayer = false,
+    this.createPlayerShortcut = true,
     this.installQudsControl = false,
     this.createDesktopShortcut = true,
     this.installQudsStudio = false,
@@ -213,6 +237,18 @@ class InstallPlan {
 
   /// Initial bootstrap admin username for `qweb panel`.
   final String qwebAdminUser;
+
+  /// Whether to install the standalone Quds IDE desktop app.
+  final bool installQudsIde;
+
+  /// Whether to create OS launcher / Desktop / Start Menu shortcuts for Quds IDE.
+  final bool createIdeShortcut;
+
+  /// Whether to install the Quds Player (.qapp runtime launcher) desktop app.
+  final bool installQudsPlayer;
+
+  /// Whether to create OS launcher / `.qapp` file association shortcuts for Quds Player.
+  final bool createPlayerShortcut;
 
   /// Whether to build/install the Quds Control desktop app on this machine.
   final bool installQudsControl;

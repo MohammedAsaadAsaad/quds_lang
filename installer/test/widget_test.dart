@@ -780,8 +780,13 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Step 1 shows qweb, optional Quds Studio & Quds Web Control checks
+        // Step 1 shows qweb & all 4 Developer Tools checks
         expect(find.text('محرك الويب Quds Web (qweb)'), findsOneWidget);
+        expect(find.text('بيئة التطوير المتكاملة Quds IDE'), findsOneWidget);
+        expect(
+          find.text('مشغّل حزم قدس Quds Player (Runtime)'),
+          findsOneWidget,
+        );
         expect(
           find.text('استوديو قُدس التفاعلي Quds Studio (اختياري)'),
           findsOneWidget,
@@ -794,6 +799,15 @@ void main() {
         expect(find.text('مصدر التثبيت'), findsOneWidget);
         expect(find.byKey(const Key('toggle-setup-qweb')), findsOneWidget);
         expect(find.byKey(const Key('toggle-qweb-panel')), findsOneWidget);
+        expect(find.byKey(const Key('toggle-all-dev-tools')), findsOneWidget);
+        expect(
+          find.byKey(const Key('toggle-install-quds-ide')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('toggle-install-quds-player')),
+          findsOneWidget,
+        );
         final studioSwitch = tester.widget<SwitchListTile>(
           find.byKey(const Key('toggle-install-quds-studio')),
         );
@@ -825,9 +839,8 @@ void main() {
     test('installs optional prebuilt Quds Studio bundle, symlink, desktop entry & version stamp', () async {
       final tmpHome = Directory.systemTemp.createTempSync('quds_studio_home_');
       final fakeRepo = Directory('${tmpHome.path}/repo');
-      final fakeStudioDir = Directory(
-        '${fakeRepo.path}/examples/flutter_app/quds_studio',
-      )..createSync(recursive: true);
+      final fakeStudioDir = Directory('${fakeRepo.path}/tools/quds_studio')
+        ..createSync(recursive: true);
       File('${fakeStudioDir.path}/pubspec.yaml')
           .writeAsStringSync('name: quds_studio\n');
       final prebuiltDir = Directory(
@@ -934,6 +947,187 @@ void main() {
           ),
           isNotNull,
         );
+      } finally {
+        tmpHome.deleteSync(recursive: true);
+      }
+    });
+
+    test('installs prebuilt Quds IDE and Quds Player bundles with symlinks, shortcuts, .qapp MIME & analyzer detection', () async {
+      final tmpHome = Directory.systemTemp.createTempSync(
+        'quds_devtools_home_',
+      );
+      final fakeRepo = Directory('${tmpHome.path}/repo');
+      final fakeIdeDir = Directory('${fakeRepo.path}/tools/quds_ide')
+        ..createSync(recursive: true);
+      File('${fakeIdeDir.path}/pubspec.yaml')
+          .writeAsStringSync('name: quds_ide\n');
+      final prebuiltIde = Directory(
+        '${fakeIdeDir.path}/build/linux/x64/release/bundle',
+      )..createSync(recursive: true);
+      File('${prebuiltIde.path}/quds_ide')
+          .writeAsStringSync('#!/bin/sh\necho Quds IDE Ready\n');
+
+      final fakePlayerDir = Directory('${fakeRepo.path}/runtime/quds_player')
+        ..createSync(recursive: true);
+      File('${fakePlayerDir.path}/pubspec.yaml')
+          .writeAsStringSync('name: quds_player\n');
+      final prebuiltPlayer = Directory(
+        '${fakePlayerDir.path}/build/linux/x64/release/bundle',
+      )..createSync(recursive: true);
+      File('${prebuiltPlayer.path}/quds_player')
+          .writeAsStringSync('#!/bin/sh\necho Quds Player Ready\n');
+
+      try {
+        final checker = QudsWebControlReleaseChecker(
+          fetchReleasesOverride: () async => const [],
+        );
+        final runner = _FakeCommandRunner();
+        final engine = InstallerEngine(
+          runner: runner,
+          osOverride: DesktopOs.linux,
+          environmentOverride: {'HOME': tmpHome.path},
+          releaseChecker: checker,
+        );
+        final report = SystemReport(
+          os: DesktopOs.linux,
+          osLabel: 'Linux',
+          homeDir: tmpHome.path,
+          pubCacheBin: '${tmpHome.path}/.pub-cache/bin',
+          pubCacheBinOnPath: true,
+          dartCheck: const SystemCheckItem(
+            id: 'dart',
+            nameAr: 'Dart',
+            nameEn: 'Dart',
+            status: CheckStatus.ready,
+            detailAr: 'OK',
+            detailEn: 'OK',
+            path: 'dart',
+            requiredForQuds: true,
+          ),
+          gitCheck: const SystemCheckItem(
+            id: 'git',
+            nameAr: 'Git',
+            nameEn: 'Git',
+            status: CheckStatus.ready,
+            detailAr: 'OK',
+            detailEn: 'OK',
+          ),
+          flutterCheck: const SystemCheckItem(
+            id: 'flutter',
+            nameAr: 'Flutter',
+            nameEn: 'Flutter',
+            status: CheckStatus.optional,
+            detailAr: 'Optional',
+            detailEn: 'Optional',
+          ),
+          qudsCheck: const SystemCheckItem(
+            id: 'quds',
+            nameAr: 'Quds',
+            nameEn: 'Quds',
+            status: CheckStatus.missing,
+            detailAr: 'Missing',
+            detailEn: 'Missing',
+          ),
+          legacyQudsLangActive: false,
+          editors: const [],
+          detectedLocalRepo: fakeRepo.path,
+          scannedAt: DateTime.now(),
+        );
+        final plan = InstallPlan(
+          source: InstallSource.pubDev,
+          qudsVersion: defaultQudsVersion,
+          localRepoPath: fakeRepo.path,
+          addToPath: false,
+          removeLegacyQudsLang: false,
+          installEditorSupport: false,
+          selectedEditorIds: const {},
+          runVerification: false,
+          setupQweb: false,
+          installQudsIde: true,
+          createIdeShortcut: true,
+          installQudsPlayer: true,
+          createPlayerShortcut: true,
+          installQudsControl: false,
+          installQudsStudio: false,
+        );
+
+        final steps = engine.buildSteps(plan);
+        expect(steps.map((s) => s.id).toList(), [
+          'activate',
+          'quds_ide',
+          'quds_player',
+        ]);
+
+        final ok = await engine.execute(
+          report: report,
+          plan: plan,
+          onStepsChanged: (_) {},
+          onLog: (_) {},
+        );
+        expect(ok, isTrue);
+
+        // Verify Quds IDE installation
+        final ideBin = File('${tmpHome.path}/.local/share/quds-ide/quds_ide');
+        expect(ideBin.existsSync(), isTrue);
+        expect(engine.lastInstalledQudsIdePath, ideBin.path);
+        expect(
+          Link('${tmpHome.path}/.local/bin/quds-ide').existsSync(),
+          isTrue,
+        );
+        final ideDesktop = File(
+          '${tmpHome.path}/.local/share/applications/quds-ide.desktop',
+        );
+        expect(ideDesktop.existsSync(), isTrue);
+        expect(ideDesktop.readAsStringSync(), contains('Name=Quds IDE'));
+        expect(
+          QudsWebControlReleaseChecker.readInstalledIdeVersion(
+            '${tmpHome.path}/.local/share/quds-ide',
+          ),
+          checker.bundledIdeVersion,
+        );
+
+        // Verify Quds Player installation + .qapp MIME registration
+        final playerBin = File(
+          '${tmpHome.path}/.local/share/quds-player/quds_player',
+        );
+        expect(playerBin.existsSync(), isTrue);
+        expect(engine.lastInstalledQudsPlayerPath, playerBin.path);
+        expect(
+          Link('${tmpHome.path}/.local/bin/quds-player').existsSync(),
+          isTrue,
+        );
+        final playerDesktop = File(
+          '${tmpHome.path}/.local/share/applications/quds-player.desktop',
+        );
+        expect(playerDesktop.existsSync(), isTrue);
+        expect(
+          playerDesktop.readAsStringSync(),
+          contains('MimeType=application/x-quds-app;'),
+        );
+        final mimeXml = File(
+          '${tmpHome.path}/.local/share/mime/packages/quds-qapp.xml',
+        );
+        expect(mimeXml.existsSync(), isTrue);
+        expect(mimeXml.readAsStringSync(), contains('*.qapp'));
+        expect(
+          QudsWebControlReleaseChecker.readInstalledPlayerVersion(
+            '${tmpHome.path}/.local/share/quds-player',
+          ),
+          checker.bundledPlayerVersion,
+        );
+
+        // Verify SystemAnalyzer detects both installed & up to date
+        final analyzer = SystemAnalyzer(
+          runner: _FakeCommandRunner(),
+          osOverride: DesktopOs.linux,
+          environmentOverride: {'HOME': tmpHome.path, 'PATH': ''},
+          releaseChecker: checker,
+        );
+        final rescanned = await analyzer.scan();
+        expect(rescanned.qudsIdeCheck.status, CheckStatus.ready);
+        expect(rescanned.qudsIdeCheck.updateAvailable, isFalse);
+        expect(rescanned.qudsPlayerCheck.status, CheckStatus.ready);
+        expect(rescanned.qudsPlayerCheck.updateAvailable, isFalse);
       } finally {
         tmpHome.deleteSync(recursive: true);
       }

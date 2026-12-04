@@ -314,7 +314,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         bottomTab = 1
         consoleLines.add("[WEB] {t("خادم قدس ويب يعمل الآن على:", "Quds Web Server live at:")} {url}")
       setState(updStart)
-      _showSnack(t("خادم الويب يعمل الآن على {url}", "Live server running at {url}"))
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t("خادم الويب يعمل الآن على {url}", "Live server running at {url}")), behavior: SnackBarBehavior.floating, action: SnackBarAction(label: t("فتح الموقع", "Open Site"), textColor: Color(0xFF34D399), onPressed: _openLiveWebHome)))
     catch e:
       if not mounted:
         return
@@ -323,6 +323,28 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         bottomTab = 1
         consoleLines.add("[ERR] Web Server Error: {e}")
       setState(updErr)
+
+  _openLiveWebHome() async -> Future<void>:
+    if liveWebUrl.isEmpty:
+      return
+    homeUrl = if liveWebUrl.endsWith("/"): liveWebUrl else: "{liveWebUrl}/"
+    opened = await openUrlInSystemBrowser(homeUrl)
+    if not opened:
+      await Clipboard.setData(ClipboardData(text: homeUrl))
+    if not mounted:
+      return
+    if opened:
+      _showSnack(t("تم فتح الصفحة الرئيسية للموقع في المتصفح: {homeUrl}", "Opened site home page in browser: {homeUrl}"))
+    else:
+      _showSnack(t("تم نسخ رابط الصفحة الرئيسية: {homeUrl}", "Copied site home URL: {homeUrl}"))
+
+  _copyLiveWebUrl() async -> Future<void>:
+    if liveWebUrl.isEmpty:
+      return
+    homeUrl = if liveWebUrl.endsWith("/"): liveWebUrl else: "{liveWebUrl}/"
+    await Clipboard.setData(ClipboardData(text: homeUrl))
+    if mounted:
+      _showSnack(t("تم نسخ الرابط: {homeUrl}", "Copied URL: {homeUrl}"))
 
   _probeLiveWebRoot() async -> Future<void>:
     if liveWebUrl.isEmpty:
@@ -1003,20 +1025,57 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _buildLiveWebBar() -> Widget:
     barBorder = Border(bottom: BorderSide(color: Color(0xFF10B981), width: 1.0))
     return Container:
-      padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 5.0)
+      key: Key("ide_live_web_bar")
+      padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0)
       decoration: BoxDecoration(color: Color(0xFF0A241E), border: barBorder)
-      child: SingleChildScrollView:
-        scrollDirection: Axis.horizontal
-        child: Row:
-          children:
-            Icon(Icons.podcasts_rounded, size: 16.0, color: Color(0xFF34D399))
-            SizedBox(width: 6.0)
-            Text(t("خادم نشط: {liveWebUrl}", "Live: {liveWebUrl}"), style: qudsMonoStyle(size: 11.5, color: Color(0xFFA7F3D0), weight: FontWeight.w700))
-            SizedBox(width: 8.0)
-            TextButton.icon(key: Key("ide_web_probe_btn"), onPressed: _probeLiveWebRoot, icon: Icon(Icons.http_rounded, size: 15.0, color: Color(0xFF38BDF8)), label: Text("GET /", style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11.2)))
-            TextButton.icon(onPressed: () -> openUrlInSystemBrowser(liveWebUrl), icon: Icon(Icons.open_in_browser_rounded, size: 15.0, color: Color(0xFF34D399)), label: Text(t("المتصفح", "Browser"), style: TextStyle(color: Color(0xFF34D399), fontSize: 11.2)))
-            TextButton.icon(onPressed: () -> _setWorkspaceMode(1), icon: Icon(Icons.hub_rounded, size: 15.0, color: Color(0xFFF59E0B)), label: Text(t("إدارة الويب", "Web"), style: TextStyle(color: Color(0xFFF59E0B), fontSize: 11.2)))
-            TextButton.icon(key: Key("ide_web_stop_btn"), onPressed: _toggleWebServer, icon: Icon(Icons.stop_circle_outlined, size: 15.0, color: Color(0xFFFB7185)), label: Text(t("إيقاف", "Stop"), style: TextStyle(color: Color(0xFFFB7185), fontSize: 11.2)))
+      child: Column:
+        crossAxisAlignment: CrossAxisAlignment.stretch
+        mainAxisSize: MainAxisSize.min
+        children:
+          Row:
+            children:
+              Icon(Icons.podcasts_rounded, size: 16.0, color: Color(0xFF34D399))
+              SizedBox(width: 6.0)
+              Expanded:
+                child: Column:
+                  crossAxisAlignment: CrossAxisAlignment.start
+                  children:
+                    Text(t("خادم قدس ويب نشط", "Quds Web Server Live"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFF6EE7B7), fontSize: 10.2, fontWeight: FontWeight.w800))
+                    Text(liveWebUrl, textDirection: TextDirection.ltr, textAlign: if widget.isArabic: TextAlign.right else: TextAlign.left, maxLines: 1, overflow: TextOverflow.ellipsis, style: qudsMonoStyle(size: 11.4, color: Color(0xFFECFDF5), weight: FontWeight.w700))
+              SizedBox(width: 8.0)
+              FilledButton.icon:
+                key: Key("ide_web_open_home_btn")
+                onPressed: _openLiveWebHome
+                style: FilledButton.styleFrom(backgroundColor: Color(0xFF10B981), foregroundColor: Color(0xFF04140E), padding: EdgeInsets.symmetric(horizontal: 11.0, vertical: 7.0), minimumSize: Size(0.0, 34.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9.0)))
+                icon: Icon(Icons.open_in_browser_rounded, size: 16.0)
+                label: Text(t("فتح الصفحة الرئيسية", "Open Home Page"), style: TextStyle(fontSize: 11.4, fontWeight: FontWeight.w900))
+          SizedBox(height: 5.0)
+          SingleChildScrollView:
+            scrollDirection: Axis.horizontal
+            child: Row:
+              children:
+                InkWell:
+                  key: Key("ide_web_copy_url_btn")
+                  onTap: _copyLiveWebUrl
+                  borderRadius: BorderRadius.circular(7.0)
+                  child: Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0), decoration: BoxDecoration(color: Color(0xFF0D332B), borderRadius: BorderRadius.circular(7.0), border: Border.all(color: Color(0xFF10B981).withValues(alpha: 0.35))), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.copy_rounded, size: 13.0, color: Color(0xFFA7F3D0)), SizedBox(width: 4.0), Text(t("نسخ الرابط", "Copy URL"), style: TextStyle(color: Color(0xFFA7F3D0), fontSize: 10.5, fontWeight: FontWeight.w700))]))
+                SizedBox(width: 6.0)
+                InkWell:
+                  key: Key("ide_web_probe_btn")
+                  onTap: _probeLiveWebRoot
+                  borderRadius: BorderRadius.circular(7.0)
+                  child: Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0), decoration: BoxDecoration(color: Color(0xFF0C2340), borderRadius: BorderRadius.circular(7.0), border: Border.all(color: Color(0xFF38BDF8).withValues(alpha: 0.35))), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.http_rounded, size: 14.0, color: Color(0xFF7DD3FC)), SizedBox(width: 4.0), Text("GET /", textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF7DD3FC), fontSize: 10.5, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w700))]))
+                SizedBox(width: 6.0)
+                InkWell:
+                  onTap: () -> _setWorkspaceMode(1)
+                  borderRadius: BorderRadius.circular(7.0)
+                  child: Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0), decoration: BoxDecoration(color: Color(0xFF281F0E), borderRadius: BorderRadius.circular(7.0), border: Border.all(color: Color(0xFFF59E0B).withValues(alpha: 0.35))), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.hub_rounded, size: 13.5, color: Color(0xFFFCD34D)), SizedBox(width: 4.0), Text(t("إدارة الويب", "Web Control"), style: TextStyle(color: Color(0xFFFCD34D), fontSize: 10.5, fontWeight: FontWeight.w700))]))
+                SizedBox(width: 6.0)
+                InkWell:
+                  key: Key("ide_web_stop_btn")
+                  onTap: _toggleWebServer
+                  borderRadius: BorderRadius.circular(7.0)
+                  child: Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0), decoration: BoxDecoration(color: Color(0xFF2E121B), borderRadius: BorderRadius.circular(7.0), border: Border.all(color: Color(0xFFFB7185).withValues(alpha: 0.4))), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.stop_circle_outlined, size: 13.5, color: Color(0xFFFDA4AF)), SizedBox(width: 4.0), Text(t("إيقاف", "Stop"), style: TextStyle(color: Color(0xFFFDA4AF), fontSize: 10.5, fontWeight: FontWeight.w700))]))
 
   _buildConsoleBody(fullHeight: bool) -> Widget:
     diags = analysis.diagnostics

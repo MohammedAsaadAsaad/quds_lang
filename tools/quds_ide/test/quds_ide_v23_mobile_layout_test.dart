@@ -114,6 +114,26 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 180));
       expect(find.textContaining('المشاكل'), findsOneWidget);
+
+      // 5. Return to Code tab and start Quds Web server -> prominent "فتح الصفحة الرئيسية" button!
+      await tester.tap(find.byKey(const Key('ide_mobile_tab_code')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tap(find.byKey(const Key('ide_run_btn')));
+      for (var i = 0; i < 12; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+        await tester.pump(const Duration(milliseconds: 80));
+        if (find.byKey(const Key('ide_web_open_home_btn')).evaluate().isNotEmpty) {
+          break;
+        }
+      }
+      expect(find.byKey(const Key('ide_web_open_home_btn')), findsOneWidget);
+      expect(find.byKey(const Key('ide_web_copy_url_btn')), findsOneWidget);
+      await _capture(tester, boundaryKey, 'quds_ide_v231_mobile_web_live.png');
+      // Stop live server cleanly before test ends
+      await tester.tap(find.byKey(const Key('ide_web_stop_btn')));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
     },
   );
 

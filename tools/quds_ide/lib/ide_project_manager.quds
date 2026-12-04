@@ -310,8 +310,10 @@ createDiskProject(id: String, name: String, kind: String) async -> Future<Direct
       File("{projDir.path}/README.md").writeAsStringSync("# {name} — بوابة ويب متكاملة (Quds Web + API)\n\nمبنية عبر Quds IDE v2.0 وتعمل مباشرة على خادم `QudsHttpServer` المدمج أو لوحة إدارة الويب.\n")
     return projDir
 
-  Directory("{projDir.path}/lib").createSync(recursive: true)
+  Directory("{projDir.path}/lib/models").createSync(recursive: true)
+  Directory("{projDir.path}/lib/services").createSync(recursive: true)
   Directory("{projDir.path}/assets").createSync(recursive: true)
+  Directory("{projDir.path}/test").createSync(recursive: true)
 
   rtType = if kind == "core_cli": QudsRuntimeType.core else: QudsRuntimeType.ui
   cat = if kind == "arcade_2d" or kind == "world_3d": "game" else: "app"
@@ -321,10 +323,26 @@ createDiskProject(id: String, name: String, kind: String) async -> Future<Direct
   manifestMap["dependencies"] = Map<String, Object?>()
   manifestStr = JsonEncoder.withIndent("  ").convert(manifestMap)
 
+  qudsYaml = "name: {finalId}\nversion: 1.0.0\ndescription: \"{name} — مشروع بلغة قدس (Quds 1.2)\"\nentry: main.quds\nruntime:\n  min: \"1.2.0\"\n  profile: \"{prof}\"\n"
+  stateCode = "# نماذج وحالة التطبيق (lib/models/app_state.quds)\n\ncreateDefaultState() -> Map:\n  st = Map()\n  st[\"ready\"] = true\n  st[\"count\"] = 0\n  st[\"title\"] = \"{name}\"\n  return st\n"
+  serviceCode = r"""# خدمات المشروع والمنطق التنظيمي (lib/services/app_service.quds)
+use "../logic.quds" as logic
+
+formatMetric(metricName: String, value: double) -> String:
+  clamped = logic.clampVal(value, 0.0, 1000.0)
+  return "{metricName}: {clamped}"
+"""
+  testCode = "# اختبارات مشروع قدس (test/app_test.quds)\nuse \"../lib/logic.quds\" as logic\n\nrunChecks() -> bool:\n  a = logic.clampVal(15.0, 0.0, 10.0)\n  b = logic.clampVal(-3.0, 0.0, 10.0)\n  return a == 10.0 and b == 0.0\n"
+
+  File("{projDir.path}/quds.yaml").writeAsStringSync(qudsYaml)
   File("{projDir.path}/quds_app.json").writeAsStringSync(manifestStr)
   File("{projDir.path}/main.quds").writeAsStringSync(_templateMainCode(kind, name))
   File("{projDir.path}/lib/logic.quds").writeAsStringSync(_templateLogicCode())
-  File("{projDir.path}/README.md").writeAsStringSync("# {name}\n\nمشروع مكتوب بلغة قدس (Quds 1.2) — قابل للتشغيل والتصدير كـ `.qapp` تنفيذي بأيقونة (مع دعم حزم `pub.dev`) أو `.qpkg` قابل للتحرير.\n")
+  File("{projDir.path}/lib/models/app_state.quds").writeAsStringSync(stateCode)
+  File("{projDir.path}/lib/services/app_service.quds").writeAsStringSync(serviceCode)
+  File("{projDir.path}/test/app_test.quds").writeAsStringSync(testCode)
+  File("{projDir.path}/assets/README.txt").writeAsStringSync("ضع هنا صور وأيقونات وأصول مشروع {name}.\n")
+  File("{projDir.path}/README.md").writeAsStringSync("# {name}\n\nمشروع منظم بلغة قدس (Quds 1.2):\n- `main.quds`: نقطة الدخول\n- `lib/models/`, `lib/services/`, `lib/logic.quds`: النماذج والخدمات والمنطق\n- `packages/`: حزم `pub.dev` المثبّتة تلقائياً\n- `test/`: اختبارات المشروع\n- `assets/`: الأصول والأيقونات\n")
 
   iconBytes = await _defaultIconBytes()
   if iconBytes != null:
@@ -467,6 +485,55 @@ addProjectDependency(projectDirPath: String, ws: QudsWorkspace, pkgName: String,
   ws.writeFile("quds_app.json", updated)
   saveFileToDisk(projectDirPath, "quds_app.json", updated)
 
+isPackageInstalledInWorkspace(ws: QudsWorkspace, pkgName: String) -> bool:
+  clean = pkgName.trim().toLowerCase()
+  if clean.isEmpty:
+    return false
+  prefix = "packages/{clean}/"
+  for k in ws.files.keys:
+    if k.startsWith(prefix) and k.endsWith(".quds"):
+      return true
+  return false
+
+installProjectDependencyPackage(projectDirPath: String, ws: QudsWorkspace, pkgName: String, constraint: String) async -> Future<QappPubBundleResult>:
+  clean = pkgName.trim().toLowerCase()
+  res = await installSingleQappPubPackage(clean, constraint: constraint)
+  for entry in res.files.entries:
+    ws.writeFile(entry.key, entry.value)
+    if projectDirPath.isNotEmpty:
+      saveFileToDisk(projectDirPath, entry.key, entry.value)
+  return res
+
+syncMissingProjectDependencies(projectDirPath: String, ws: QudsWorkspace) async -> Future<List<String>>:
+  deps = readProjectDependencies(ws)
+  var synced: List<String> = []
+  for e in deps.entries:
+    if not isPackageInstalledInWorkspace(ws, e.key):
+      try:
+        res = await installProjectDependencyPackage(projectDirPath, ws, e.key, e.value)
+        if res.files.isNotEmpty:
+          synced.add(e.key)
+      catch err:
+        noop = 0
+  return synced
+
+createFolderOnDisk(projectDirPath: String, ws: QudsWorkspace, relFolder: String) -> String:
+  var clean = relFolder.trim().replaceAll("\\", "/")
+  while clean.startsWith("/"):
+    clean = clean.substring(1)
+  while clean.endsWith("/"):
+    clean = clean.substring(0, clean.length - 1)
+  if clean.isEmpty:
+    return ""
+  if projectDirPath.isNotEmpty:
+    dir = Directory("{projectDirPath}/{clean}")
+    if not dir.existsSync():
+      dir.createSync(recursive: true)
+    keepPath = "{clean}/.keep"
+    ws.writeFile(keepPath, "")
+    saveFileToDisk(projectDirPath, keepPath, "")
+  return clean
+
 removeProjectDependency(projectDirPath: String, ws: QudsWorkspace, pkgName: String) -> void:
   raw = ws.readFile("quds_app.json")
   if raw == null:
@@ -489,6 +556,19 @@ removeProjectDependency(projectDirPath: String, ws: QudsWorkspace, pkgName: Stri
         saveFileToDisk(projectDirPath, "quds_app.json", updated)
   catch err:
     noop = 0
+  # Clean up bundled package files from workspace & disk
+  clean = pkgName.trim().toLowerCase()
+  prefix = "packages/{clean}/"
+  toRemove = ws.files.keys.where((k: String) -> k.startsWith(prefix)).toList()
+  for rk in toRemove:
+    ws.deleteFile(rk)
+  if projectDirPath.isNotEmpty:
+    pkgDir = Directory("{projectDirPath}/packages/{clean}")
+    if pkgDir.existsSync():
+      try:
+        pkgDir.deleteSync(recursive: true)
+      catch err:
+        noop = 0
 
 readProjectTags(ws: QudsWorkspace) -> List<String>:
   rawMf = ws.readFile("quds_app.json")

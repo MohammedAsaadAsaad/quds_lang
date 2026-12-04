@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:quds/editor_engine.dart';
 import 'package:quds/interpreter.dart';
 import 'package:quds/interpreter_isolate.dart';
 import 'package:test/test.dart';
@@ -344,6 +345,61 @@ onAction(action: String, data: Map, payload: Map) async -> Map:
         await runner.terminate();
       },
       timeout: const Timeout(Duration(seconds: 90)),
+    );
+
+    test(
+      'Mobile pure-Dart tarball installer (ZERO dart CLI) installs quds_formula_parser from live pub.dev and resolves bare `use quds_formula_parser as par` with ZERO E900 errors',
+      () async {
+        final direct = await installSingleQappPubPackage(
+          'quds_formula_parser',
+          constraint: '^0.1.0',
+        );
+        expect(direct.bundledPackages, contains('quds_formula_parser'));
+        expect(
+          direct.files.keys,
+          contains('packages/quds_formula_parser/lib/quds_formula_parser.quds'),
+        );
+
+        final mainSrc = '''
+use quds_formula_parser as par
+
+parser = par.FormulaParser(provider: par.FormulaProvider.defaultInstance)
+f = parser.parse("7 * 6")
+conv = par.FormulaInfixToPostfixConvertor(formula: f)
+conv.evaluate().value
+''';
+        final ws = QudsWorkspace(
+          name: 'mobile_ide_demo',
+          entryPoint: 'main.quds',
+          files: {
+            ...direct.files,
+            'main.quds': mainSrc,
+          },
+        );
+
+        // 1. Editor engine MUST recognize `use quds_formula_parser as par` with ZERO errors!
+        final engine = QudsEditorEngine(workspace: ws);
+        final analysis = engine.analyze(mainSrc, file: 'main.quds');
+        final errors = analysis.diagnostics
+            .where((d) => d.severity == QudsDiagnosticSeverity.error)
+            .toList();
+        expect(
+          errors,
+          isEmpty,
+          reason: 'Unexpected editor errors: ${errors.map((e) => '${e.code}: ${e.message}')}',
+        );
+
+        // 2. Interpreter MUST execute `use quds_formula_parser as par` and return 42!
+        final session = QudsSession(
+          policy: QudsExecutionPolicy.standard(maxSteps: 1000000),
+        );
+        session.attachWorkspace(ws);
+        final runRes = await session.run(mainSrc, file: 'main.quds');
+        await session.dispose();
+        expect(runRes.succeeded, isTrue, reason: '${runRes.error}');
+        expect(runRes.value, 42);
+      },
+      timeout: const Timeout(Duration(seconds: 60)),
     );
   });
 }

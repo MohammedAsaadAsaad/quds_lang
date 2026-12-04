@@ -1,0 +1,206 @@
+# مستكشف الملفات والمجلدات الشجري التفاعلي (Collapsible Folder Tree) لـ Quds IDE v2.3 — 100% بلغة قدس (Quds 1.2)
+use package:flutter/material.dart
+
+class _IdeTreeRow:
+  path: String required
+  name: String required
+  isDir: bool required
+  depth: int required
+  childCount: int = 0
+  expanded: bool = false
+
+_treeFileIcon(fp: String) -> IconData:
+  if fp.endsWith(".quds"):
+    return Icons.code_rounded
+  if fp.endsWith(".qhtml") or fp.endsWith(".html"):
+    return Icons.language_rounded
+  if fp.endsWith(".yaml") or fp.endsWith(".json"):
+    return Icons.data_object_rounded
+  if fp.endsWith(".css"):
+    return Icons.style_rounded
+  if fp.endsWith(".md") or fp.endsWith(".txt"):
+    return Icons.article_outlined
+  return Icons.description_outlined
+
+_treeFileColor(fp: String) -> Color:
+  if fp.startsWith("packages/"):
+    return Color(0xFF2DD4BF)
+  if fp.endsWith(".quds"):
+    return Color(0xFF38BDF8)
+  if fp.endsWith(".qhtml") or fp.endsWith(".html"):
+    return Color(0xFF34D399)
+  if fp.endsWith(".yaml") or fp.endsWith(".json"):
+    return Color(0xFFF59E0B)
+  if fp.endsWith(".md"):
+    return Color(0xFFA78BFA)
+  return Color(0xFF94A3B8)
+
+_buildTreeRows(
+  allPaths: List<String>,
+  extraFolders: Set<String>,
+  collapsedDirs: Set<String>
+) -> List<_IdeTreeRow>:
+  # Collect all directory paths and direct children map
+  dirChildren = Map<String, Set<String>>()
+  fileChildren = Map<String, List<String>>()
+  dirChildren[""] = Set<String>()
+  fileChildren[""] = []
+
+  ensureDir = (d: String) -> :
+    if d.isEmpty:
+      return
+    segs = d.split("/")
+    var acc = ""
+    for s in segs:
+      if s.isEmpty:
+        continue
+      parent = acc
+      acc = if acc.isEmpty: s else: "{acc}/{s}"
+      if not dirChildren.containsKey(parent):
+        dirChildren[parent] = Set<String>()
+      dirChildren[parent]!.add(acc)
+      if not dirChildren.containsKey(acc):
+        dirChildren[acc] = Set<String>()
+      if not fileChildren.containsKey(acc):
+        fileChildren[acc] = []
+
+  for ef in extraFolders:
+    cleanF = ef.trim().replaceAll("\\", "/")
+    if cleanF.isNotEmpty:
+      ensureDir(cleanF)
+
+  for raw in allPaths:
+    norm = raw.replaceAll("\\", "/")
+    if norm.isEmpty or norm.endsWith("/.keep"):
+      if norm.endsWith("/.keep"):
+        ensureDir(norm.substring(0, norm.length - 6))
+      continue
+    slash = norm.lastIndexOf("/")
+    if slash < 0:
+      fileChildren[""]!.add(norm)
+    else:
+      parentDir = norm.substring(0, slash)
+      ensureDir(parentDir)
+      fileChildren[parentDir]!.add(norm)
+
+  return _collectRows("", 0, dirChildren, fileChildren, collapsedDirs)
+
+_countDescendants(dirPath: String, dirChildren: Map<String, Set<String>>, fileChildren: Map<String, List<String>>) -> int:
+  directFiles = fileChildren[dirPath]
+  var total = if directFiles != null: directFiles.length else: 0
+  subDirs = dirChildren[dirPath]
+  if subDirs != null:
+    for sd in subDirs:
+      total += _countDescendants(sd, dirChildren, fileChildren)
+  return total
+
+_collectRows(
+  parentDir: String,
+  depth: int,
+  dirChildren: Map<String, Set<String>>,
+  fileChildren: Map<String, List<String>>,
+  collapsedDirs: Set<String>
+) -> List<_IdeTreeRow>:
+  var out: List<_IdeTreeRow> = []
+  subSet = dirChildren[parentDir]
+  if subSet != null:
+    subList = subSet.toList()
+    subList.sort()
+    for d in subList:
+      lastSlash = d.lastIndexOf("/")
+      dName = if lastSlash >= 0: d.substring(lastSlash + 1) else: d
+      isExp = not collapsedDirs.contains(d)
+      cnt = _countDescendants(d, dirChildren, fileChildren)
+      out.add(_IdeTreeRow(path: d, name: dName, isDir: true, depth: depth, childCount: cnt, expanded: isExp))
+      if isExp:
+        nested = _collectRows(d, depth + 1, dirChildren, fileChildren, collapsedDirs)
+        for nr in nested:
+          out.add(nr)
+  fList = fileChildren[parentDir]
+  if fList != null:
+    sortedFiles = fList.toList()
+    sortedFiles.sort()
+    for f in sortedFiles:
+      lastSlash = f.lastIndexOf("/")
+      fName = if lastSlash >= 0: f.substring(lastSlash + 1) else: f
+      out.add(_IdeTreeRow(path: f, name: fName, isDir: false, depth: depth))
+  return out
+
+class IdeFileTreeView extends StatelessWidget:
+  projectName: String required
+  kindBadge: String required
+  filePaths: List<String> required
+  extraFolders: Set<String> required
+  collapsedDirs: Set<String> required
+  activeFile: String required
+  dirtyFiles: Set<String> required
+  isArabic: bool required
+  onOpenFile: (String) -> void required
+  onToggleDir: (String) -> void required
+  onNewFileInDir: (String) -> void required
+  onNewFolder: () -> void required
+
+  _t(ar: String, en: String) -> String:
+    if isArabic:
+      return ar
+    return en
+
+  build(context: BuildContext) -> Widget:
+    rows = _buildTreeRows(filePaths, extraFolders, collapsedDirs)
+    return Column:
+      crossAxisAlignment: CrossAxisAlignment.stretch
+      children:
+        Container:
+          padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0)
+          decoration: BoxDecoration(color: Color(0xFF0E1626), border: Border(bottom: BorderSide(color: Color(0xFF1E293B))))
+          child: Row:
+            children:
+              Icon(Icons.account_tree_rounded, size: 15.0, color: Color(0xFF38BDF8))
+              SizedBox(width: 6.0)
+              Expanded(child: Text(projectName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.2, fontWeight: FontWeight.w800)))
+              Container(padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0), decoration: BoxDecoration(color: Color(0xFF16253E), borderRadius: BorderRadius.circular(6.0)), child: Text(kindBadge, style: TextStyle(color: Color(0xFF38BDF8), fontSize: 9.8, fontWeight: FontWeight.w800)))
+              SizedBox(width: 4.0)
+              IconButton(key: Key("ide_new_folder_btn"), onPressed: onNewFolder, icon: Icon(Icons.create_new_folder_outlined, size: 17.0, color: Color(0xFFF59E0B)), tooltip: _t("مجلد جديد", "New Folder"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
+              IconButton(key: Key("ide_new_file_btn"), onPressed: () -> onNewFileInDir("lib"), icon: Icon(Icons.note_add_outlined, size: 17.0, color: Color(0xFF38BDF8)), tooltip: _t("ملف جديد", "New File"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
+        Expanded:
+          child: ListView.builder:
+            padding: EdgeInsets.symmetric(vertical: 4.0)
+            itemCount: rows.length
+            itemBuilder: (_: BuildContext, i: int) -> :
+              r = rows[i]
+              indent = 8.0 + r.depth * 14.0
+              if r.isDir:
+                isPkgDir = r.path == "packages" or r.path.startsWith("packages/")
+                dirCol = if isPkgDir: Color(0xFF2DD4BF) else: Color(0xFFF59E0B)
+                chevIco = if r.expanded: Icons.keyboard_arrow_down_rounded else: (if isArabic: Icons.keyboard_arrow_left_rounded else: Icons.keyboard_arrow_right_rounded)
+                folderIco = if r.expanded: Icons.folder_open_rounded else: Icons.folder_rounded
+                return InkWell:
+                  key: Key("ide_dir_{r.path}")
+                  onTap: () -> onToggleDir(r.path)
+                  child: Container:
+                    padding: EdgeInsetsDirectional.fromSTEB(indent, 6.0, 8.0, 6.0)
+                    child: Row:
+                      children:
+                        Icon(chevIco, size: 16.0, color: Color(0xFF64748B))
+                        SizedBox(width: 2.0)
+                        Icon(folderIco, size: 16.0, color: dirCol)
+                        SizedBox(width: 6.0)
+                        Expanded(child: Text(r.name, textDirection: TextDirection.ltr, textAlign: if isArabic: TextAlign.right else: TextAlign.left, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFE2E8F0), fontFamily: "JetBrainsMono", fontSize: 12.0, fontWeight: FontWeight.w700)))
+                        Container(padding: EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.0), decoration: BoxDecoration(color: Color(0xFF152033), borderRadius: BorderRadius.circular(5.0)), child: Text("{r.childCount}", style: TextStyle(color: Color(0xFF64748B), fontSize: 9.5, fontFamily: "JetBrainsMono")))
+                        if not isPkgDir:
+                          SizedBox(width: 4.0)
+                        if not isPkgDir:
+                          InkWell(onTap: () -> onNewFileInDir(r.path), borderRadius: BorderRadius.circular(6.0), child: Padding(padding: EdgeInsets.all(2.0), child: Icon(Icons.add_rounded, size: 15.0, color: Color(0xFF64748B))))
+              selected = r.path == activeFile
+              isDirty = dirtyFiles.contains(r.path)
+              return InkWell:
+                key: Key("ide_file_{r.path}")
+                onTap: () -> onOpenFile(r.path)
+                child: Container:
+                  padding: EdgeInsetsDirectional.fromSTEB(indent + 16.0, 6.5, 10.0, 6.5)
+                  decoration: BoxDecoration(color: if selected: Color(0xFF162742) else: Colors.transparent, border: BorderDirectional(start: BorderSide(color: if selected: Color(0xFF38BDF8) else: Colors.transparent, width: 2.5)))
+                  child: Row:
+                    children:
+                      Icon(_treeFileIcon(r.path), size: 15.0, color: _treeFileColor(r.path))
+                      SizedBox(width: 7.0)
+                      Expanded(child: Text(if isDirty: "{r.name} •" else: r.name, textDirection: TextDirection.ltr, textAlign: if isArabic: TextAlign.right else: TextAlign.left, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: if selected: Color(0xFFF8FAFC) else: Color(0xFFCBD5E1), fontFamily: "JetBrainsMono", fontSize: 12.0, fontWeight: if selected: FontWeight.w700 else: FontWeight.w400)))

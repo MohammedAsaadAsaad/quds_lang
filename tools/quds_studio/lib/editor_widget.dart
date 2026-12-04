@@ -2022,19 +2022,21 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
             child: Row(
               children: [
                 Icon(lang.icon, size: 16, color: lang.badgeColor),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    lang.title(isArabic),
-                    style: TextStyle(
-                      color: Color(palette.foreground),
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
+                if (MediaQuery.sizeOf(context).width >= 480) ...[
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      lang.title(isArabic),
+                      style: TextStyle(
+                        color: Color(palette.foreground),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                   ),
-                ),
+                ],
                 const SizedBox(width: 6),
                 _StatusPill(
                   key: const Key('editor_language_badge'),

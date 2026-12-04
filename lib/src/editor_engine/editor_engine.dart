@@ -1226,6 +1226,8 @@ class QudsEditorEngine {
                     target != 'quds:ui' &&
                     target != 'quds:storage' &&
                     target != 'quds:workdir' &&
+                    target != 'quds:runtime' &&
+                    target != 'quds:channels' &&
                     !knownHostUris.contains(target))) {
               diagnostics.add(QudsEditorDiagnostic(
                 code: 'E900',
@@ -1240,6 +1242,8 @@ class QudsEditorEngine {
                   'ui',
                   'storage',
                   'workdir',
+                  'runtime',
+                  'channels',
                   'assets',
                   'web',
                   'cli'

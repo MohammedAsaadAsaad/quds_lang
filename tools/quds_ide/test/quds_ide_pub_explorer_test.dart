@@ -273,6 +273,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byKey(const Key('ide_pub_explorer_sheet')), findsNothing);
     expect(find.text('flutter_secure_storage'), findsWidgets);
-    expect(find.text('^9.2.4'), findsWidgets);
+    expect(find.textContaining('^9.2.4'), findsWidgets);
+    expect(find.byKey(const Key('ide_dep_insert_use_flutter_secure_storage')), findsOneWidget);
   });
 }

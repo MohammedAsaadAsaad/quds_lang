@@ -1232,6 +1232,34 @@ class QudsWorkspace {
       }
     }
 
+    // 3. Bare bundled package import (e.g. `use quds_formula_parser as fp`
+    //    or `use flutter_secure_storage as sec`) resolving `packages/<pkg>/...`
+    if (upCount == 0) {
+      final pkgSegs = [
+        for (final s in relSegments)
+          if (s.isNotEmpty && s != '.') s,
+      ];
+      if (pkgSegs.isNotEmpty) {
+        final pkg = pkgSegs.first;
+        final sub = pkgSegs.length > 1 ? pkgSegs.sublist(1).join('/') : '';
+        final barePkgCandidates = <String>[
+          if (sub.isEmpty) ...[
+            'packages/$pkg/lib/$pkg.quds',
+            'packages/$pkg/$pkg.quds',
+            'packages/$pkg/lib/index.quds',
+          ] else ...[
+            'packages/$pkg/lib/$sub.quds',
+            'packages/$pkg/$sub.quds',
+            'packages/$pkg/lib/$sub/index.quds',
+          ],
+        ];
+        for (final c in barePkgCandidates) {
+          final norm = normalizePath(c);
+          if (_files.containsKey(norm)) return norm;
+        }
+      }
+    }
+
     return null;
   }
 

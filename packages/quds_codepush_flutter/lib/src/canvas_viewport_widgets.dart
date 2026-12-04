@@ -571,6 +571,8 @@ class _Quds2DCanvasPainter extends CustomPainter {
       }
 
       final labelStyle = TextStyle(
+        fontFamily: 'Cairo',
+        fontFamilyFallback: const ['JetBrainsMono'],
         fontSize: 10,
         fontWeight: FontWeight.w500,
         color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
@@ -1388,6 +1390,8 @@ class _Quds3DViewportPainter extends CustomPainter {
           text: TextSpan(
             text: label,
             style: TextStyle(
+              fontFamily: 'Cairo',
+              fontFamilyFallback: const ['JetBrainsMono'],
               color: c,
               fontSize: 11,
               fontWeight: FontWeight.w800,

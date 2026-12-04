@@ -268,7 +268,7 @@ class QudsSyntaxTextController extends TextEditingController {
     final source = text;
     final baseStyle = (style ?? const TextStyle()).copyWith(
       fontFamily: 'JetBrainsMono',
-      fontFamilyFallback: const ['IBMPlexSansArabic'],
+      fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
       color: Color(palette.foreground),
     );
     if (source.isEmpty) {
@@ -1777,7 +1777,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                           (item.detail ?? item.documentation ?? '').trim();
                       final labelStyle = TextStyle(
                         fontFamily: 'JetBrainsMono',
-                        fontFamilyFallback: const ['IBMPlexSansArabic'],
+                        fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
                         fontSize: 12,
                         fontWeight:
                             isSelected ? FontWeight.w600 : FontWeight.w400,
@@ -1948,7 +1948,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
         math.max(2, lineCount.toString().length) * 8.5;
     final codeStyle = TextStyle(
       fontFamily: 'JetBrainsMono',
-      fontFamilyFallback: const ['IBMPlexSansArabic'],
+      fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
       fontSize: fontSize,
       height: lineHeight,
       color: Color(palette.foreground),
@@ -2134,7 +2134,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                   widget.signatureHelp!.label,
                   style: TextStyle(
                     fontFamily: 'JetBrainsMono',
-                    fontFamilyFallback: const ['IBMPlexSansArabic'],
+                    fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
                     fontSize: 11.5,
                     color:
                         Color(palette.colorFor(QudsTokenCategory.functionName)),
@@ -2365,7 +2365,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                         item.label,
                         style: TextStyle(
                           fontFamily: 'JetBrainsMono',
-                          fontFamilyFallback: const ['IBMPlexSansArabic'],
+                          fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
                           fontSize: 11.5,
                           color: Color(palette.foreground),
                         ),
@@ -2709,7 +2709,7 @@ class _StudioQuickKey extends StatelessWidget {
             label,
             style: TextStyle(
               fontFamily: 'JetBrainsMono',
-              fontFamilyFallback: const ['IBMPlexSansArabic'],
+              fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
               fontSize: 12,
               fontWeight: FontWeight.w600,
               color: fg,

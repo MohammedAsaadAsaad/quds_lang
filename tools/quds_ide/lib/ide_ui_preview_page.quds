@@ -1,0 +1,135 @@
+# معاينة حيّة لتطبيقات quds:ui (بما فيها ui.canvas و ui.viewport3d وحزم pub.dev) داخل Quds IDE — 100% بلغة قدس (Quds 1.2)
+use dart:io
+use package:flutter/material.dart
+use package:quds/interpreter.dart
+use package:quds/interpreter_isolate.dart
+use package:quds_codepush_flutter/quds_codepush_flutter.dart
+
+class IdeUiPreviewPage extends StatefulWidget:
+  title: String required
+  workspace: QudsWorkspace required
+  projectDirPath: String required
+  isArabic: bool required
+
+  createState() -> State<IdeUiPreviewPage> = _IdeUiPreviewPageState()
+
+class _IdeUiPreviewPageState extends State<IdeUiPreviewPage>:
+  var runner: QappIsolatedRunner? = null
+  var appState: Map<String, Object?> = Map<String, Object?>()
+  var uiTree: Map<Object?, Object?>? = null
+  var errorText: String? = null
+  var loading: bool = true
+  var mobileFrame: bool = false
+
+  t(ar: String, en: String) -> String:
+    if widget.isArabic:
+      return ar
+    return en
+
+  initState() -> void:
+    super.initState()
+    _boot()
+
+  dispose() -> void:
+    r = runner
+    runner = null
+    if r != null:
+      r.dispose()
+    super.dispose()
+
+  _boot() async -> Future<void>:
+    try:
+      dataDir = Directory("{widget.projectDirPath}/.quds_preview_data")
+      if not dataDir.existsSync():
+        dataDir.createSync(recursive: true)
+      appState = Map<String, Object?>()
+      appState["ar"] = widget.isArabic
+      appState["_width"] = if mobileFrame: 390.0 else: 1080.0
+      spawned = await QappIsolatedRunner.spawn(workspace: widget.workspace, workDirPath: dataDir.path, initialState: appState)
+      if not mounted:
+        await spawned.dispose()
+        return
+      runner = spawned
+      await _renderNow()
+    catch e:
+      if mounted:
+        upd = () -> :
+          errorText = "{e}"
+          loading = false
+        setState(upd)
+
+  _renderNow() async -> Future<void>:
+    r = runner
+    if r == null:
+      return
+    appState["_width"] = if mobileFrame: 390.0 else: 1080.0
+    res = await r.render(appState)
+    if not mounted:
+      return
+    upd = () -> :
+      loading = false
+      if res.ok and res.uiTree != null:
+        uiTree = res.uiTree
+        errorText = null
+      else:
+        errorText = res.error ?? "Render failed"
+    setState(upd)
+
+  _dispatch(action: String, payload: Map<String, Object?>) async -> Future<void>:
+    r = runner
+    if r == null:
+      return
+    res = await r.dispatchAction(action, appState, payload)
+    if not mounted:
+      return
+    if res.ok:
+      newState = res.state
+      if newState != null:
+        copied = Map<String, Object?>()
+        for e in newState.entries:
+          copied[e.key] = e.value
+        appState = copied
+      if res.uiTree != null:
+        upd = () -> :
+          uiTree = res.uiTree
+          errorText = null
+        setState(upd)
+      else:
+        await _renderNow()
+    else:
+      upd = () -> :
+        errorText = res.error ?? "Action failed"
+      setState(upd)
+
+  _toggleFrame() -> void:
+    upd = () -> :
+      mobileFrame = not mobileFrame
+    setState(upd)
+    _renderNow()
+
+  build(context: BuildContext) -> Widget:
+    tree = uiTree
+    err = errorText
+    var content: Widget = Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8)))
+    if err != null:
+      errTxt = Text(err, style: TextStyle(color: Color(0xFFFB7185), fontFamily: "JetBrainsMono", fontSize: 12.5))
+      content = Center(child: Padding(padding: EdgeInsets.all(20.0), child: errTxt))
+    else if not loading and tree != null:
+      rendered = QudsSduiRenderer.fromHandler(onAction: _dispatch).render(context, tree)
+      if mobileFrame:
+        frameBox = BoxDecoration(borderRadius: BorderRadius.circular(24.0), border: Border.all(color: Color(0xFF334155), width: 3.0))
+        clipped = ClipRRect(borderRadius: BorderRadius.circular(21.0), child: rendered)
+        content = Center(child: Container(width: 390.0, height: 760.0, decoration: frameBox, child: clipped))
+      else:
+        content = rendered
+
+    return Scaffold:
+      backgroundColor: Color(0xFF080D14)
+      appBar: AppBar:
+        backgroundColor: Color(0xFF0D1422)
+        foregroundColor: Color(0xFFF8FAFC)
+        title: Text("{widget.title} · {t("معاينة حيّة", "Live Preview")}", style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800))
+        actions:
+          IconButton(key: Key("ide_preview_viewport_toggle"), onPressed: _toggleFrame, tooltip: t("تبديل الجوال / سطح المكتب", "Toggle Mobile / Desktop"), icon: Icon(if mobileFrame: Icons.desktop_windows_rounded else: Icons.smartphone_rounded, color: Color(0xFF38BDF8)))
+          IconButton(onPressed: _renderNow, tooltip: t("تحديث", "Reload"), icon: Icon(Icons.refresh_rounded, color: Color(0xFF94A3B8)))
+      body: content

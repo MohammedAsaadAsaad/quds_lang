@@ -1,16 +1,43 @@
-# بيئة تطوير قدس المستقلة (Quds IDE Workbench) — مكتوبة 100% بلغة قدس (Quds 1.2)
+# بيئة تطوير قدس المستقلة (Quds IDE v2.0 Workbench + Integrated Quds Web Control) — 100% بلغة قدس (Quds 1.2)
 use dart:async
+use dart:convert
 use dart:io
 use package:flutter/material.dart
 use package:flutter/services.dart
 use package:quds/editor_engine.dart
 use package:quds/interpreter.dart
+use package:quds/web_server.dart
+use package:quds_control/quds_control.dart
 use package:quds_studio/editor_widget.dart
 use package:quds_studio/standalone_app_page.dart
 use ide_project_manager
+use ide_ui_preview_page
 
 _emptyIdeAnalysis() -> QudsEditorAnalysis:
   return QudsEditorAnalysis(highlights: [], diagnostics: [], symbols: [], foldRanges: [], validSyntax: true)
+
+class _IdeTemplateMeta:
+  id: String required
+  category: String required
+  arTitle: String required
+  enTitle: String required
+  arDesc: String required
+  enDesc: String required
+  icon: IconData required
+  accent: Color required
+
+_allProjectTemplates() -> List<_IdeTemplateMeta>:
+  return [
+    _IdeTemplateMeta(id: "sdui_app", category: "standard", arTitle: "تطبيق واجهة حديث", enTitle: "Modern UI App", arDesc: "quds:ui + quds:storage + تنقلات سلسة", enDesc: "quds:ui + quds:storage + transitions", icon: Icons.dashboard_customize_rounded, accent: Color(0xFF38BDF8)),
+    _IdeTemplateMeta(id: "canvas_3d_app", category: "standard", arTitle: "رسوم 2D و 3D تفاعلية", enTitle: "2D/3D Interactive App", arDesc: "ui.canvas + ui.viewport3d + حزم pub.dev", enDesc: "ui.canvas + ui.viewport3d + pub.dev", icon: Icons.auto_graph_rounded, accent: Color(0xFF818CF8)),
+    _IdeTemplateMeta(id: "ui_app", category: "standard", arTitle: "مختبر موجات تفاعلي", enTitle: "Interactive Viz Lab", arDesc: "quds:viz مع منحنيات وشرائح تحكّم", enDesc: "quds:viz curves & interactive sliders", icon: Icons.waves_rounded, accent: Color(0xFF2DD4BF)),
+    _IdeTemplateMeta(id: "core_cli", category: "standard", arTitle: "أداة سطر أوامر CLI", enTitle: "Core CLI Tool", arDesc: "برنامج أساسي سريع يعمل دون واجهة", enDesc: "Fast headless Core runtime script", icon: Icons.terminal_rounded, accent: Color(0xFF94A3B8)),
+    _IdeTemplateMeta(id: "arcade_2d", category: "game", arTitle: "لعبة آركيد 2D", enTitle: "2D Arcade Game", arDesc: "حركة 60fps + لمس + مؤثرات صوتية", enDesc: "60fps sprites, touch & audio SFX", icon: Icons.sports_esports_rounded, accent: Color(0xFFF59E0B)),
+    _IdeTemplateMeta(id: "world_3d", category: "game", arTitle: "عالم ولعبة 3D", enTitle: "3D World & Game", arDesc: "محرك quds:engine3d + إضاءة وكاميرا", enDesc: "quds:engine3d lighting & camera rig", icon: Icons.view_in_ar_rounded, accent: Color(0xFFFB7185)),
+    _IdeTemplateMeta(id: "web_site", category: "web", arTitle: "موقع ويب قدس", enTitle: "Quds Web Site", arDesc: "صفحات .qhtml + quds_web.yaml + SSR", enDesc: ".qhtml pages + quds_web.yaml + SSR", icon: Icons.language_rounded, accent: Color(0xFF34D399)),
+    _IdeTemplateMeta(id: "web_api", category: "web", arTitle: "خدمة REST API", enTitle: "REST API Server", arDesc: "نقاط JSON API سريعة عبر quds:web", enDesc: "High-speed JSON API via quds:web", icon: Icons.api_rounded, accent: Color(0xFF22D3EE)),
+    _IdeTemplateMeta(id: "web_portal", category: "web", arTitle: "بوابة ويب متكاملة", enTitle: "Full-Stack Web Portal", arDesc: "واجهة ويب + API + إدارة خادم مدمجة", enDesc: "SSR portal + JSON API + live server", icon: Icons.dns_rounded, accent: Color(0xFFA78BFA)),
+  ]
 
 class QudsIdeWorkbenchPage extends StatefulWidget:
   isArabic: bool required
@@ -20,10 +47,15 @@ class QudsIdeWorkbenchPage extends StatefulWidget:
 
 class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   editorFocus: FocusNode = FocusNode()
+  webVault: QudsNodeVault = QudsNodeVault()
+  webApiClient: QudsPanelApiClient = QudsPanelApiClient()
+  webLocalPanel: QudsLocalPanelController = QudsLocalPanelController()
 
+  var workspaceMode: int = 0
   var projects: List<IdeProjectSummary> = []
   var activeProjectDir: String = ""
   var activeProjectName: String = ""
+  var activeProjectKind: String = "app"
   var workspace: QudsWorkspace = QudsWorkspace(name: "quds_ide")
   var openTabs: List<String> = []
   var activeFile: String = "main.quds"
@@ -43,6 +75,16 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var completions: List<QudsCompletionItem> = []
   var debounceTimer: Timer? = null
 
+  # Embedded QudsHttpServer state for running Web projects right inside Quds IDE
+  var liveWebServer: QudsHttpServer? = null
+  var liveWebUrl: String = ""
+  var liveWebProjectDir: String = ""
+  var startingWebServer: bool = false
+
+  # Packages tab input controllers
+  pkgNameCtrl: TextEditingController = TextEditingController()
+  pkgVerCtrl: TextEditingController = TextEditingController(text: "^0.1.0")
+
   t(ar: String, en: String) -> String:
     if widget.isArabic:
       return ar
@@ -50,7 +92,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   initState() -> void:
     super.initState()
-    policy = QudsExecutionPolicy.standard(maxSteps: 600000, maxCallDepth: 128, maxCollectionLength: 50000)
+    policy = QudsExecutionPolicy.standard(maxSteps: 4000000, maxCallDepth: 128, maxCollectionLength: 50000)
     s = QudsSession(policy: policy)
     qudsSession = s
     editorEngine = QudsEditorEngine(session: s)
@@ -64,7 +106,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if ctrl != null:
       ctrl.removeListener(_onTextChanged)
       ctrl.dispose()
+    pkgNameCtrl.dispose()
+    pkgVerCtrl.dispose()
     editorFocus.dispose()
+    srv = liveWebServer
+    if srv != null:
+      srv.close(force: true)
+    webLocalPanel.stop()
     s = qudsSession
     if s != null:
       s.dispose()
@@ -93,11 +141,12 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     upd = () -> :
       activeProjectDir = summary.dirPath
       activeProjectName = summary.name
+      activeProjectKind = summary.kind
       workspace = ws
       openTabs = if firstFile.isNotEmpty: [firstFile] else: []
       dirtyFiles = Set<String>()
       breakpoints = Set<int>()
-      consoleLines = [t("📂 تم فتح المشروع الحقيقي على القرص: {summary.dirPath}", "📂 Opened project on disk: {summary.dirPath}")]
+      consoleLines = [t("📂 تم فتح المشروع على القرص: {summary.dirPath}", "📂 Opened project on disk: {summary.dirPath}")]
     setState(upd)
     if firstFile.isNotEmpty:
       _openFile(firstFile)
@@ -159,16 +208,6 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         completions = comps
       setState(upd)
 
-  _saveActiveFile() -> void:
-    ctrl = syntaxCtrl
-    if ctrl == null or activeProjectDir.isEmpty:
-      return
-    saveFileToDisk(activeProjectDir, activeFile, ctrl.text)
-    upd = () -> :
-      dirtyFiles.remove(activeFile)
-      consoleLines.add(t("💾 تم حفظ {activeFile} على القرص.", "💾 Saved {activeFile} to disk."))
-    setState(upd)
-
   _saveAllFiles() -> void:
     if activeProjectDir.isEmpty:
       return
@@ -182,10 +221,87 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _showSnack(msg: String) -> void:
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating))
 
+  _toggleWebServer() async -> Future<void>:
+    existing = liveWebServer
+    if existing != null and liveWebProjectDir == activeProjectDir:
+      await existing.close(force: true)
+      if not mounted:
+        return
+      updStop = () -> :
+        liveWebServer = null
+        liveWebUrl = ""
+        liveWebProjectDir = ""
+        bottomTab = 1
+        consoleLines.add(t("[STOP] تم إيقاف خادم الويب المحلي.", "[STOP] Local Quds Web server stopped."))
+      setState(updStop)
+      return
+
+    if existing != null:
+      await existing.close(force: true)
+    _saveAllFiles()
+    updStartFlag = () -> :
+      startingWebServer = true
+    setState(updStartFlag)
+    try:
+      srv = QudsHttpServer(rootDir: activeProjectDir, host: "127.0.0.1", port: 0, logRequests: false, runStartupOnBoot: true)
+      await srv.start()
+      boundPort = srv.port
+      url = "http://127.0.0.1:{boundPort}"
+      if not mounted:
+        await srv.close(force: true)
+        return
+      updStart = () -> :
+        liveWebServer = srv
+        liveWebUrl = url
+        liveWebProjectDir = activeProjectDir
+        startingWebServer = false
+        bottomTab = 1
+        consoleLines.add("[WEB] {t("خادم قدس ويب يعمل الآن على:", "Quds Web Server live at:")} {url}")
+      setState(updStart)
+      _showSnack(t("خادم الويب يعمل الآن على {url}", "Live server running at {url}"))
+    catch e:
+      if not mounted:
+        return
+      updErr = () -> :
+        startingWebServer = false
+        bottomTab = 1
+        consoleLines.add("[ERR] Web Server Error: {e}")
+      setState(updErr)
+
+  _probeLiveWebRoot() async -> Future<void>:
+    if liveWebUrl.isEmpty:
+      return
+    try:
+      client = HttpClient()
+      req = await client.getUrl(Uri.parse(liveWebUrl))
+      resp = await req.close()
+      body = await utf8.decoder.bind(resp).join()
+      client.close()
+      preview = if body.length > 140: "{body.substring(0, 140)}..." else: body
+      if mounted:
+        upd = () -> :
+          bottomTab = 1
+          consoleLines.add("[OK] GET {liveWebUrl}/ -> HTTP {resp.statusCode} ({body.length} bytes)")
+          consoleLines.add("   {preview.replaceAll("\n", " ")}")
+        setState(upd)
+    catch e:
+      if mounted:
+        setState(() -> consoleLines.add("[ERR] HTTP Probe Error: {e}"))
+
   _runProjectLive() async -> Future<void>:
     _saveAllFiles()
+    if isWebProjectDir(activeProjectDir, workspace):
+      await _toggleWebServer()
+      return
+
     entrySrc = workspace.readFile(workspace.entryPoint) ?? ""
-    if entrySrc.contains("quds:viz") or entrySrc.contains("quds:engine3d") or entrySrc.contains("quds:ui"):
+    if isDeclarativeUiProject(workspace):
+      buildUiPage = (_: BuildContext) -> :
+        return IdeUiPreviewPage(title: activeProjectName, workspace: workspace, projectDirPath: activeProjectDir, isArabic: widget.isArabic)
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: buildUiPage))
+      return
+
+    if entrySrc.contains("quds:viz") or entrySrc.contains("quds:engine3d"):
       buildPage = (_: BuildContext) -> :
         return QudsStandaloneAppPage(title: activeProjectName, accentColor: Color(0xFF38BDF8), workspace: workspace, isArabic: widget.isArabic, isDark: true)
       Navigator.of(context).push(MaterialPageRoute<void>(builder: buildPage))
@@ -215,6 +331,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       return
     updProj = () -> :
       projects = list
+      workspaceMode = 0
     setState(updProj)
     for p in list:
       if p.dirPath == dir.path:
@@ -222,18 +339,28 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         break
 
   _doExportQapp(minRt: String, rtType: String, bytecodeOnly: bool, targetPlatforms: List<String>) async -> Future<void>:
-    res = await exportProjectAsQapp(activeProjectDir, workspace, minRt, rtType, bytecodeOnly, targetPlatforms: targetPlatforms)
-    await Clipboard.setData(ClipboardData(text: res.copyableB64))
-    if not mounted:
-      return
-    platsText = targetPlatforms.join(", ")
-    upd = () -> :
-      bottomTab = 1
-      consoleLines.add("📦 .qapp -> {res.filePath} ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB)")
-      consoleLines.add("🎯 Manifest Platforms: {platsText}")
-      consoleLines.add("🎨 OS Icons: {res.osIconNote}")
-    setState(upd)
-    _showSnack(t("تم بناء .qapp للبيئات ({platsText}) ونسخ QAPP_B64!", "Built .qapp for ({platsText}) & copied QAPP_B64!"))
+    try:
+      res = await exportProjectAsQapp(activeProjectDir, workspace, minRt, rtType, bytecodeOnly, targetPlatforms: targetPlatforms)
+      await Clipboard.setData(ClipboardData(text: res.copyableB64))
+      if not mounted:
+        return
+      platsText = targetPlatforms.join(", ")
+      upd = () -> :
+        bottomTab = 1
+        consoleLines.add("📦 .qapp -> {res.filePath} ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB)")
+        consoleLines.add("🎯 Manifest Platforms: {platsText}")
+        if res.bundledPackages.isNotEmpty:
+          consoleLines.add("📚 Bundled pub.dev: {res.bundledPackages.join(", ")}")
+        consoleLines.add("🎨 OS Icons: {res.osIconNote}")
+      setState(upd)
+      _showSnack(t("تم بناء .qapp للبيئات ({platsText}) ونسخ QAPP_B64!", "Built .qapp for ({platsText}) & copied QAPP_B64!"))
+    catch e:
+      if mounted:
+        updErr = () -> :
+          bottomTab = 1
+          consoleLines.add("❌ Export Error: {e}")
+        setState(updErr)
+        _showSnack("❌ {e}")
 
   _doExportQpkg(minRt: String) async -> Future<void>:
     res = await exportProjectAsQpkg(activeProjectDir, workspace, minRt)
@@ -246,52 +373,116 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     setState(upd)
     _showSnack(t("تم تصدير حزمة الكود .qpkg ونسخها للحافظة!", "Exported editable .qpkg & copied to clipboard!"))
 
+  _addPubDep(name: String, ver: String) -> void:
+    clean = name.trim()
+    if clean.isEmpty or activeProjectDir.isEmpty:
+      return
+    addProjectDependency(activeProjectDir, workspace, clean, ver)
+    pkgNameCtrl.clear()
+    upd = () -> :
+      bottomTab = 1
+      consoleLines.add(t("[PUB] تم إضافة حزمة pub.dev إلى quds_app.json: {clean} ({ver})", "[PUB] Added pub.dev dependency to quds_app.json: {clean} ({ver})"))
+    setState(upd)
+    if activeFile == "quds_app.json":
+      _openFile("quds_app.json")
+
+  _removePubDep(name: String) -> void:
+    if activeProjectDir.isEmpty:
+      return
+    removeProjectDependency(activeProjectDir, workspace, name)
+    upd = () -> :
+      consoleLines.add(t("🗑️ تم حذف الحزمة {name} من quds_app.json", "🗑️ Removed dependency {name} from quds_app.json"))
+    setState(upd)
+    if activeFile == "quds_app.json":
+      _openFile("quds_app.json")
+
   _openNewProjectDialog() -> void:
-    nameCtrl = TextEditingController(text: t("تطبيق قدس جديد", "My Quds App"))
-    var selectedKind = "ui_app"
+    nameCtrl = TextEditingController(text: t("مشروع قدس جديد", "My Quds Project"))
+    var selectedKind = "sdui_app"
+    var catFilter = "all"
+    templates = _allProjectTemplates()
     dlgBuilder = (ctx: BuildContext) -> :
       return StatefulBuilder:
         builder: (sCtx: BuildContext, setDlg: StateSetter) -> :
           pickKind = (k: String) -> :
-            upd = () -> :
+            updK = () -> :
               selectedKind = k
-            setDlg(upd)
+            setDlg(updK)
+          pickCat = (c: String) -> :
+            updC = () -> :
+              catFilter = c
+            setDlg(updC)
           onCreate = () -> :
             rawName = nameCtrl.text.trim()
             Navigator.of(ctx).pop()
             _doCreateProject(rawName, selectedKind)
+          filtered = templates.where((tpl: _IdeTemplateMeta) -> catFilter == "all" or tpl.category == catFilter).toList()
+          nameBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))
           return AlertDialog:
             backgroundColor: Color(0xFF101722)
-            title: Text(t("إنشاء مشروع قدس جديد", "Create New Quds Project"), style: TextStyle(color: Color(0xFFF8FAFC), fontWeight: FontWeight.w800))
-            content: Column:
-              mainAxisSize: MainAxisSize.min
-              crossAxisAlignment: CrossAxisAlignment.start
+            title: Row:
               children:
-                TextField(key: Key("ide_new_proj_name"), controller: nameCtrl, style: TextStyle(color: Color(0xFFF8FAFC)), decoration: InputDecoration(labelText: t("اسم المشروع", "Project Name"), filled: true, fillColor: Color(0xFF0A0F17), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))))
-                SizedBox(height: 12.0)
-                Text(t("قالب المشروع:", "Template:"), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5))
-                SizedBox(height: 8.0)
-                Wrap:
-                  spacing: 8.0
-                  runSpacing: 8.0
+                Icon(Icons.auto_awesome_rounded, color: Color(0xFF38BDF8), size: 22.0)
+                SizedBox(width: 8.0)
+                Expanded(child: Text(t("إنشاء مشروع قدس جديد — اختر القالب", "Create New Quds Project — Choose Template"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 16.0, fontWeight: FontWeight.w800)))
+            content: SizedBox:
+              width: 560.0
+              child: SingleChildScrollView:
+                child: Column:
+                  mainAxisSize: MainAxisSize.min
+                  crossAxisAlignment: CrossAxisAlignment.start
                   children:
-                    _tplChip(selectedKind == "ui_app", t("تطبيق مرئي UI", "Visual UI App"), () -> pickKind("ui_app"))
-                    _tplChip(selectedKind == "arcade_2d", t("لعبة 2D", "2D Game"), () -> pickKind("arcade_2d"))
-                    _tplChip(selectedKind == "world_3d", t("عالم 3D", "3D World"), () -> pickKind("world_3d"))
-                    _tplChip(selectedKind == "core_cli", t("أداة Core CLI", "Core CLI"), () -> pickKind("core_cli"))
+                    TextField(key: Key("ide_new_proj_name"), controller: nameCtrl, style: TextStyle(color: Color(0xFFF8FAFC)), decoration: InputDecoration(labelText: t("اسم المشروع", "Project Name"), filled: true, fillColor: Color(0xFF0A0F17), border: nameBorder))
+                    SizedBox(height: 12.0)
+                    Wrap:
+                      spacing: 6.0
+                      runSpacing: 6.0
+                      children:
+                        _tplChip(catFilter == "all", t("الكل (9)", "All (9)"), () -> pickCat("all"))
+                        _tplChip(catFilter == "standard", t("تطبيقات عادية", "Standard & Apps"), () -> pickCat("standard"))
+                        _tplChip(catFilter == "game", t("ألعاب 2D/3D", "2D/3D Games"), () -> pickCat("game"))
+                        _tplChip(catFilter == "web", t("الويب و API", "Web & API"), () -> pickCat("web"))
+                    SizedBox(height: 12.0)
+                    Wrap:
+                      spacing: 8.0
+                      runSpacing: 8.0
+                      children: filtered.map((tpl: _IdeTemplateMeta) -> _templateCard(tpl, selectedKind == tpl.id, () -> pickKind(tpl.id))).toList()
             actions:
               TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(t("إلغاء", "Cancel")))
-              FilledButton(key: Key("ide_new_proj_confirm"), onPressed: onCreate, child: Text(t("إنشاء المشروع", "Create")))
+              FilledButton.icon(key: Key("ide_new_proj_confirm"), onPressed: onCreate, icon: Icon(Icons.add_rounded, size: 18.0), label: Text(t("إنشاء المشروع", "Create Project")))
     showDialog<void>(context: context, builder: dlgBuilder)
+
+  _templateCard(tpl: _IdeTemplateMeta, selected: bool, onTap: () -> void) -> Widget:
+    return InkWell:
+      key: Key("ide_tpl_{tpl.id}")
+      onTap: onTap
+      borderRadius: BorderRadius.circular(12.0)
+      child: Container:
+        width: 174.0
+        padding: EdgeInsets.all(10.0)
+        decoration: BoxDecoration(color: if selected: Color(0xFF172742) else: Color(0xFF0B121E), borderRadius: BorderRadius.circular(12.0), border: Border.all(color: if selected: tpl.accent else: Color(0xFF1E293B), width: if selected: 1.8 else: 1.0))
+        child: Column:
+          crossAxisAlignment: CrossAxisAlignment.start
+          children:
+            Row:
+              children:
+                Container(padding: EdgeInsets.all(6.0), decoration: BoxDecoration(color: tpl.accent.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(8.0)), child: Icon(tpl.icon, size: 17.0, color: tpl.accent))
+                Spacer()
+                if selected:
+                  Icon(Icons.check_circle_rounded, size: 16.0, color: tpl.accent)
+            SizedBox(height: 8.0)
+            Text(t(tpl.arTitle, tpl.enTitle), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.0, fontWeight: FontWeight.w800))
+            SizedBox(height: 3.0)
+            Text(t(tpl.arDesc, tpl.enDesc), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5))
 
   _tplChip(selected: bool, text: String, onTap: () -> void) -> Widget:
     return InkWell:
       onTap: onTap
       borderRadius: BorderRadius.circular(9.0)
       child: Container:
-        padding: EdgeInsets.symmetric(horizontal: 11.0, vertical: 7.0)
+        padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)
         decoration: BoxDecoration(color: if selected: Color(0xFF38BDF8) else: Color(0xFF162032), borderRadius: BorderRadius.circular(9.0))
-        child: Text(text, style: TextStyle(color: if selected: Color(0xFF061018) else: Color(0xFFCBD5E1), fontSize: 12.0, fontWeight: FontWeight.w700))
+        child: Text(text, style: TextStyle(color: if selected: Color(0xFF061018) else: Color(0xFFCBD5E1), fontSize: 11.5, fontWeight: FontWeight.w700))
 
   _openNewFileDialog() -> void:
     ctrl = TextEditingController(text: "lib/helper.quds")
@@ -304,10 +495,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           workspace.writeFile(rel, starter)
           saveFileToDisk(activeProjectDir, rel, starter)
           _openFile(rel)
+      fileBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))
       return AlertDialog:
         backgroundColor: Color(0xFF101722)
         title: Text(t("ملف جديد في المشروع", "New Project File"), style: TextStyle(color: Color(0xFFF8FAFC), fontWeight: FontWeight.w800))
-        content: TextField(key: Key("ide_new_file_input"), controller: ctrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono"), decoration: InputDecoration(hintText: "lib/module.quds", filled: true, fillColor: Color(0xFF0A0F17), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))))
+        content: TextField(key: Key("ide_new_file_input"), controller: ctrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono"), decoration: InputDecoration(hintText: "lib/module.quds", filled: true, fillColor: Color(0xFF0A0F17), border: fileBorder))
         actions:
           TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(t("إلغاء", "Cancel")))
           FilledButton(onPressed: onConfirmFile, child: Text(t("إنشاء", "Create")))
@@ -323,17 +515,18 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     var selWindows = true
     var selLinux = true
     var selMacos = true
+    deps = readProjectDependencies(workspace)
     sheetBuilder = (ctx: BuildContext) -> :
       return StatefulBuilder:
         builder: (sCtx: BuildContext, setSheet: StateSetter) -> :
           pickRt = (r: String) -> :
-            upd = () -> :
+            updRt = () -> :
               rtType = r
-            setSheet(upd)
+            setSheet(updRt)
           setBc = (v: bool) -> :
-            upd = () -> :
+            updBc = () -> :
               bytecodeOnly = v
-            setSheet(upd)
+            setSheet(updBc)
           setPreset = (a: bool, i: bool, w: bool, l: bool, m: bool) -> :
             upd = () -> :
               selAndroid = a
@@ -376,6 +569,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
             minRt = minRtCtrl.text.trim()
             Navigator.of(ctx).pop()
             _doExportQpkg(minRt)
+          rtBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))
           return SingleChildScrollView:
             child: Padding:
               padding: EdgeInsets.all(18.0)
@@ -385,7 +579,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                 children:
                   Text(t("تحزيم وتصدير المشروع (Manifest & Export)", "Package & Export Project"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 17.0, fontWeight: FontWeight.w800))
                   SizedBox(height: 6.0)
-                  Text(t("حدّد البيئات المناسبة لتشغيل الحزمة في الـ Manifest (مثل Windows فقط أو الجوال والديسكتوب معاً).", "Choose which target platforms this package supports in quds_app.json manifest."), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5))
+                  Text(t("يدعم تلقائياً تضمين حزم pub.dev المصرح بها في quds_app.json ({deps.length} حزمة نشطة).", "Automatically bundles pub.dev packages declared in quds_app.json ({deps.length} active)."), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5))
                   SizedBox(height: 12.0)
                   Text(t("البيئات المدعومة في الـ Manifest:", "Target Platforms in Manifest:"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.5, fontWeight: FontWeight.w700))
                   SizedBox(height: 8.0)
@@ -411,7 +605,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                   Row:
                     children:
                       Expanded:
-                        child: TextField(controller: minRtCtrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 12.5), decoration: InputDecoration(labelText: t("أقل إصدار مشغّل (minRuntime)", "minRuntime"), filled: true, fillColor: Color(0xFF0A0F17), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))))
+                        child: TextField(controller: minRtCtrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 12.5), decoration: InputDecoration(labelText: t("أقل إصدار مشغّل (minRuntime)", "minRuntime"), filled: true, fillColor: Color(0xFF0A0F17), border: rtBorder))
                       SizedBox(width: 10.0)
                       _tplChip(rtType == "ui", "UI Player", () -> pickRt("ui"))
                       SizedBox(width: 6.0)
@@ -438,6 +632,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                           label: Text(t("تصدير .qpkg للكود", "Export .qpkg Source"), style: TextStyle(fontWeight: FontWeight.w700))
     showModalBottomSheet<void>(context: context, backgroundColor: Color(0xFF101722), isScrollControlled: true, builder: sheetBuilder)
 
+  _setWorkspaceMode(mode: int) -> void:
+    upd = () -> :
+      workspaceMode = mode
+    setState(upd)
+
   _setSidebarTab(idx: int) -> void:
     upd = () -> :
       sidebarTab = idx
@@ -458,23 +657,103 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       showSidebar = false
     setState(upd)
 
+  _fileIconFor(fp: String) -> IconData:
+    if fp.endsWith(".quds"):
+      return Icons.code_rounded
+    if fp.endsWith(".qhtml") or fp.endsWith(".html"):
+      return Icons.language_rounded
+    if fp.endsWith(".yaml") or fp.endsWith(".json"):
+      return Icons.data_object_rounded
+    if fp.endsWith(".css"):
+      return Icons.style_rounded
+    return Icons.description_outlined
+
+  _fileColorFor(fp: String) -> Color:
+    if fp.endsWith(".quds"):
+      return Color(0xFF38BDF8)
+    if fp.endsWith(".qhtml") or fp.endsWith(".html"):
+      return Color(0xFF34D399)
+    if fp.endsWith(".yaml") or fp.endsWith(".json"):
+      return Color(0xFFF59E0B)
+    return Color(0xFF94A3B8)
+
+  _kindBadgeText(k: String) -> String:
+    if k == "web":
+      return t("ويب", "Web")
+    if k == "game":
+      return t("لعبة", "Game")
+    if k == "sdui":
+      return "UI"
+    return "App"
+
+  _buildPackagesTab() -> Widget:
+    deps = readProjectDependencies(workspace)
+    depKeys = deps.keys.toList()
+    depKeys.sort()
+    pkgBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(8.0))
+    return Padding:
+      padding: EdgeInsets.all(10.0)
+      child: Column:
+        crossAxisAlignment: CrossAxisAlignment.start
+        children:
+          Container:
+            padding: EdgeInsets.all(9.0)
+            decoration: BoxDecoration(color: Color(0xFF101C30), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: Color(0xFF1E3A5F)))
+            child: Text(t("أضف أي حزمة Dart من pub.dev ليتم تضمينها تلقائياً داخل .qapp عند التحزيم دون أي تخصيص للمشغّل.", "Add any pure-Dart pub.dev package to auto-bundle inside .qapp with zero host customization."), style: TextStyle(color: Color(0xFF93C5FD), fontSize: 10.5))
+          SizedBox(height: 8.0)
+          TextField(key: Key("ide_pkg_name_input"), controller: pkgNameCtrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 11.5), decoration: InputDecoration(isDense: true, labelText: t("اسم الحزمة (pub.dev)", "Package name"), hintText: "quds_formula_parser", filled: true, fillColor: Color(0xFF0A0F17), border: pkgBorder))
+          SizedBox(height: 6.0)
+          Row:
+            children:
+              Expanded(child: TextField(controller: pkgVerCtrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 11.5), decoration: InputDecoration(isDense: true, labelText: t("الإصدار", "Version"), filled: true, fillColor: Color(0xFF0A0F17), border: pkgBorder)))
+              SizedBox(width: 6.0)
+              FilledButton(key: Key("ide_pkg_add_btn"), onPressed: () -> _addPubDep(pkgNameCtrl.text, pkgVerCtrl.text), style: FilledButton.styleFrom(backgroundColor: Color(0xFF38BDF8), foregroundColor: Color(0xFF061018), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 10.0)), child: Text(t("إضافة", "Add"), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)))
+          SizedBox(height: 8.0)
+          Wrap:
+            spacing: 4.0
+            runSpacing: 4.0
+            children:
+              _tplChip(false, "+ quds_formula_parser", () -> _addPubDep("quds_formula_parser", "^0.1.0"))
+              _tplChip(false, "+ collection", () -> _addPubDep("collection", "^1.19.0"))
+              _tplChip(false, "+ path", () -> _addPubDep("path", "^1.9.0"))
+          SizedBox(height: 8.0)
+          Text(t("الحزم المثبّتة ({depKeys.length}):", "Declared Dependencies ({depKeys.length}):"), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.0, fontWeight: FontWeight.w700))
+          SizedBox(height: 4.0)
+          Expanded:
+            child: if depKeys.isEmpty: Center(child: Text(t("لا توجد حزم pub.dev مضافة بعد", "No pub.dev dependencies yet"), style: TextStyle(color: Color(0xFF64748B), fontSize: 11.5))) else: ListView.builder(itemCount: depKeys.length, itemBuilder: (_: BuildContext, i: int) -> _depRow(depKeys[i], deps[depKeys[i]] ?? "any"))
+
+  _depRow(pkg: String, ver: String) -> Widget:
+    return Container:
+      margin: EdgeInsets.only(bottom: 6.0)
+      padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)
+      decoration: BoxDecoration(color: Color(0xFF111A2B), borderRadius: BorderRadius.circular(9.0), border: Border.all(color: Color(0xFF1E293B)))
+      child: Row:
+        children:
+          Icon(Icons.extension_rounded, size: 15.0, color: Color(0xFF2DD4BF))
+          SizedBox(width: 6.0)
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(pkg, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 11.5, fontWeight: FontWeight.w700)), Text(ver, style: TextStyle(color: Color(0xFF64748B), fontFamily: "JetBrainsMono", fontSize: 10.0))]))
+          IconButton(onPressed: () -> _removePubDep(pkg), icon: Icon(Icons.delete_outline_rounded, size: 16.0, color: Color(0xFFFB7185)), visualDensity: VisualDensity.compact)
+
   _buildSidebar() -> Widget:
     filePaths = workspace.files.keys.toList()
     filePaths.sort()
     syms = analysis.symbols
+    depCnt = readProjectDependencies(workspace).length
     return Container:
-      width: 240.0
+      width: 262.0
       color: Color(0xFF0B111C)
       child: Column:
         children:
           Container:
-            padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0)
+            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0)
             color: Color(0xFF0F1726)
             child: Row:
               children:
                 Expanded(child: _tplChip(sidebarTab == 0, t("الملفات", "Files"), () -> _setSidebarTab(0)))
-                SizedBox(width: 6.0)
-                Expanded(child: _tplChip(sidebarTab == 1, t("الرموز ({syms.length})", "Outline ({syms.length})"), () -> _setSidebarTab(1)))
+                SizedBox(width: 4.0)
+                Expanded(child: _tplChip(sidebarTab == 1, t("الحزم ({depCnt})", "Pub ({depCnt})"), () -> _setSidebarTab(1)))
+                SizedBox(width: 4.0)
+                Expanded(child: _tplChip(sidebarTab == 2, t("الرموز", "Outline"), () -> _setSidebarTab(2)))
           if sidebarTab == 0:
             Expanded:
               child: Column:
@@ -484,6 +763,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                     child: Row:
                       children:
                         Expanded(child: Text(activeProjectName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFE2E8F0), fontSize: 12.0, fontWeight: FontWeight.w800)))
+                        Container(padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0), decoration: BoxDecoration(color: Color(0xFF1E293B), borderRadius: BorderRadius.circular(6.0)), child: Text(_kindBadgeText(activeProjectKind), style: TextStyle(color: Color(0xFF38BDF8), fontSize: 10.0, fontWeight: FontWeight.w700)))
                         IconButton(key: Key("ide_new_file_btn"), onPressed: _openNewFileDialog, icon: Icon(Icons.note_add_outlined, size: 17.0, color: Color(0xFF38BDF8)), tooltip: t("ملف جديد", "New File"), visualDensity: VisualDensity.compact)
                   Expanded:
                     child: ListView.builder:
@@ -500,9 +780,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                             color: if selected: Color(0xFF17253D) else: Colors.transparent
                             child: Row:
                               children:
-                                Icon(if fp.endsWith(".quds"): Icons.code_rounded else: Icons.description_outlined, size: 15.0, color: if fp.endsWith(".quds"): Color(0xFF38BDF8) else: Color(0xFF94A3B8))
+                                Icon(_fileIconFor(fp), size: 15.0, color: _fileColorFor(fp))
                                 SizedBox(width: 8.0)
                                 Expanded(child: Text(if isDirty: "{fp} *" else: fp, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: if selected: Color(0xFFF8FAFC) else: Color(0xFFCBD5E1), fontFamily: "JetBrainsMono", fontSize: 12.0)))
+          else if sidebarTab == 1:
+            Expanded(child: _buildPackagesTab())
           else:
             Expanded:
               child: ListView.builder:
@@ -515,11 +797,27 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                     title: Text(sym.name, style: TextStyle(color: Color(0xFFE2E8F0), fontFamily: "JetBrainsMono", fontSize: 12.0))
                     subtitle: Text("L{sym.line}", style: TextStyle(color: Color(0xFF64748B), fontSize: 10.5))
 
+  _buildLiveWebBar() -> Widget:
+    barBorder = Border(bottom: BorderSide(color: Color(0xFF10B981), width: 1.0))
+    return Container:
+      padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 6.0)
+      decoration: BoxDecoration(color: Color(0xFF0A241E), border: barBorder)
+      child: Row:
+        children:
+          Icon(Icons.podcasts_rounded, size: 16.0, color: Color(0xFF34D399))
+          SizedBox(width: 8.0)
+          Expanded(child: Text(t("خادم قدس ويب نشط: {liveWebUrl}", "Quds Web Server Live: {liveWebUrl}"), maxLines: 1, overflow: TextOverflow.ellipsis, style: qudsMonoStyle(size: 12.0, color: Color(0xFFA7F3D0), weight: FontWeight.w700)))
+          TextButton.icon(key: Key("ide_web_probe_btn"), onPressed: _probeLiveWebRoot, icon: Icon(Icons.http_rounded, size: 16.0, color: Color(0xFF38BDF8)), label: Text("GET /", style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11.5)))
+          TextButton.icon(onPressed: () -> openUrlInSystemBrowser(liveWebUrl), icon: Icon(Icons.open_in_browser_rounded, size: 16.0, color: Color(0xFF34D399)), label: Text(t("المتصفح", "Browser"), style: TextStyle(color: Color(0xFF34D399), fontSize: 11.5)))
+          TextButton.icon(onPressed: () -> _setWorkspaceMode(1), icon: Icon(Icons.hub_rounded, size: 16.0, color: Color(0xFFF59E0B)), label: Text(t("إدارة الويب", "Web Control"), style: TextStyle(color: Color(0xFFF59E0B), fontSize: 11.5)))
+          TextButton.icon(key: Key("ide_web_stop_btn"), onPressed: _toggleWebServer, icon: Icon(Icons.stop_circle_outlined, size: 16.0, color: Color(0xFFFB7185)), label: Text(t("إيقاف", "Stop"), style: TextStyle(color: Color(0xFFFB7185), fontSize: 11.5)))
+
   _buildBottomPanel() -> Widget:
     diags = analysis.diagnostics
+    topEdge = Border(top: BorderSide(color: Color(0xFF1E293B)))
     return Container:
-      height: 150.0
-      decoration: BoxDecoration(color: Color(0xFF0A101A), border: Border(top: BorderSide(color: Color(0xFF1E293B))))
+      height: 152.0
+      decoration: BoxDecoration(color: Color(0xFF0A101A), border: topEdge)
       child: Column:
         children:
           Container:
@@ -529,13 +827,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
               children:
                 _tplChip(bottomTab == 0, t("المشاكل ({diags.length})", "Problems ({diags.length})"), () -> _setBottomTab(0))
                 SizedBox(width: 8.0)
-                _tplChip(bottomTab == 1, t("الطرفية / البناء ({consoleLines.length})", "Console / Build ({consoleLines.length})"), () -> _setBottomTab(1))
+                _tplChip(bottomTab == 1, t("الطرفية / الخادم ({consoleLines.length})", "Console / Server ({consoleLines.length})"), () -> _setBottomTab(1))
           Expanded:
             child: if bottomTab == 0: _buildProblemsList(diags) else: _buildConsoleList()
 
   _buildProblemsList(diags: List<QudsEditorDiagnostic>) -> Widget:
     if diags.isEmpty:
-      return Center(child: Text(t("✅ لا توجد أخطاء في {activeFile}", "✅ Zero diagnostics in {activeFile}"), style: TextStyle(color: Color(0xFF34D399), fontSize: 12.5)))
+      return Center(child: Text(t("✓ لا توجد أخطاء في {activeFile}", "✓ Zero diagnostics in {activeFile}"), style: TextStyle(color: Color(0xFF34D399), fontSize: 12.5)))
     return ListView.builder:
       padding: EdgeInsets.all(8.0)
       itemCount: diags.length
@@ -543,32 +841,50 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         d = diags[i]
         return Padding:
           padding: EdgeInsets.symmetric(vertical: 3.0)
-          child: Text("L{d.line} [{d.code}] {d.message}", style: TextStyle(color: if d.severity == QudsDiagnosticSeverity.error: Color(0xFFFB7185) else: Color(0xFFFBBF24), fontFamily: "JetBrainsMono", fontSize: 11.5))
+          child: Text("L{d.line} [{d.code}] {d.message}", style: qudsMonoStyle(size: 11.5, color: if d.severity == QudsDiagnosticSeverity.error: Color(0xFFFB7185) else: Color(0xFFFBBF24)))
 
   _buildConsoleList() -> Widget:
     return ListView.builder:
       padding: EdgeInsets.all(8.0)
       itemCount: consoleLines.length
-      itemBuilder: (_: BuildContext, i: int) -> Text(consoleLines[i], style: TextStyle(color: Color(0xFFCBD5E1), fontFamily: "JetBrainsMono", fontSize: 11.5))
+      itemBuilder: (_: BuildContext, i: int) -> Text(consoleLines[i], style: qudsMonoStyle(size: 11.5, color: Color(0xFFCBD5E1)))
 
   _buildTopBar() -> Widget:
+    isWebProj = isWebProjectDir(activeProjectDir, workspace)
+    webRunningHere = liveWebServer != null and liveWebProjectDir == activeProjectDir
+    runLabel = if isWebProj: (if webRunningHere: t("إيقاف الخادم", "Stop Server") else: t("تشغيل الويب", "Serve Web")) else: t("تشغيل", "Run")
+    runIcon = if isWebProj: (if webRunningHere: Icons.stop_rounded else: Icons.podcasts_rounded) else: Icons.play_arrow_rounded
+    runBg = if webRunningHere: Color(0xFFFB7185) else: Color(0xFF10B981)
+    botEdge = Border(bottom: BorderSide(color: Color(0xFF1E293B)))
+
     return Container:
-      padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0)
-      decoration: BoxDecoration(color: Color(0xFF0D1422), border: Border(bottom: BorderSide(color: Color(0xFF1E293B))))
+      padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0)
+      decoration: BoxDecoration(color: Color(0xFF0D1422), border: botEdge)
       child: Row:
         children:
-          IconButton(onPressed: _toggleSidebar, icon: Icon(Icons.menu_open_rounded, color: Color(0xFF94A3B8)), visualDensity: VisualDensity.compact)
+          if workspaceMode == 0:
+            IconButton(onPressed: _toggleSidebar, icon: Icon(Icons.menu_open_rounded, color: Color(0xFF94A3B8)), visualDensity: VisualDensity.compact)
           ClipRRect(borderRadius: BorderRadius.circular(8.0), child: Image.asset("assets/icons/app_icon.png", width: 28.0, height: 28.0))
           SizedBox(width: 8.0)
           Text(t("قدس IDE", "Quds IDE"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.0, fontWeight: FontWeight.w800))
           SizedBox(width: 10.0)
-          if projects.isNotEmpty:
+          Container:
+            padding: EdgeInsets.all(3.0)
+            decoration: BoxDecoration(color: Color(0xFF080D14), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: Color(0xFF1E293B)))
+            child: Row:
+              mainAxisSize: MainAxisSize.min
+              children:
+                InkWell(key: Key("ide_mode_code"), onTap: () -> _setWorkspaceMode(0), borderRadius: BorderRadius.circular(8.0), child: Container(padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 5.0), decoration: BoxDecoration(color: if workspaceMode == 0: Color(0xFF38BDF8) else: Colors.transparent, borderRadius: BorderRadius.circular(8.0)), child: Row(children: [Icon(Icons.code_rounded, size: 15.0, color: if workspaceMode == 0: Color(0xFF061018) else: Color(0xFF94A3B8)), SizedBox(width: 5.0), Text(t("البرمجة IDE", "Code IDE"), style: TextStyle(color: if workspaceMode == 0: Color(0xFF061018) else: Color(0xFFCBD5E1), fontSize: 11.5, fontWeight: FontWeight.w800))])))
+                SizedBox(width: 3.0)
+                InkWell(key: Key("ide_mode_web_control"), onTap: () -> _setWorkspaceMode(1), borderRadius: BorderRadius.circular(8.0), child: Container(padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 5.0), decoration: BoxDecoration(color: if workspaceMode == 1: Color(0xFF2DD4BF) else: Colors.transparent, borderRadius: BorderRadius.circular(8.0)), child: Row(children: [Icon(Icons.hub_rounded, size: 15.0, color: if workspaceMode == 1: Color(0xFF061018) else: Color(0xFF94A3B8)), SizedBox(width: 5.0), Text(t("إدارة الويب", "Web Control"), style: TextStyle(color: if workspaceMode == 1: Color(0xFF061018) else: Color(0xFFCBD5E1), fontSize: 11.5, fontWeight: FontWeight.w800))])))
+          SizedBox(width: 10.0)
+          if workspaceMode == 0 and projects.isNotEmpty:
             DropdownButton<String>:
               value: if activeProjectDir.isEmpty: projects[0].dirPath else: activeProjectDir
               dropdownColor: Color(0xFF101722)
               underline: SizedBox.shrink()
-              style: TextStyle(color: Color(0xFF38BDF8), fontSize: 12.5, fontWeight: FontWeight.w700)
-              items: projects.map((p: IdeProjectSummary) -> DropdownMenuItem<String>(value: p.dirPath, child: Text(p.name))).toList()
+              style: TextStyle(color: Color(0xFF38BDF8), fontFamily: "Cairo", fontSize: 12.5, fontWeight: FontWeight.w700)
+              items: projects.map((p: IdeProjectSummary) -> DropdownMenuItem<String>(value: p.dirPath, child: Text("{p.name} ({_kindBadgeText(p.kind)})"))).toList()
               onChanged: (v: String?) -> :
                 if v != null:
                   for p in projects:
@@ -576,22 +892,27 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                       _openProject(p)
                       break
           Spacer()
-          IconButton(key: Key("ide_new_proj_btn"), tooltip: t("مشروع جديد", "New Project"), onPressed: _openNewProjectDialog, icon: Icon(Icons.create_new_folder_outlined, color: Color(0xFFCBD5E1), size: 20.0))
-          IconButton(key: Key("ide_save_btn"), tooltip: t("حفظ الكل", "Save All"), onPressed: _saveAllFiles, icon: Icon(Icons.save_outlined, color: Color(0xFFCBD5E1), size: 20.0))
-          SizedBox(width: 4.0)
-          FilledButton.icon:
-            key: Key("ide_run_btn")
-            onPressed: _runProjectLive
-            style: FilledButton.styleFrom(backgroundColor: Color(0xFF10B981), foregroundColor: Color(0xFF04140E), padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9.0)))
-            icon: Icon(Icons.play_arrow_rounded, size: 18.0)
-            label: Text(t("تشغيل", "Run"), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.0))
-          SizedBox(width: 6.0)
-          FilledButton.icon:
-            key: Key("ide_pack_btn")
-            onPressed: _openPackageExportSheet
-            style: FilledButton.styleFrom(backgroundColor: Color(0xFF38BDF8), foregroundColor: Color(0xFF061018), padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9.0)))
-            icon: Icon(Icons.archive_outlined, size: 17.0)
-            label: Text(t("تحزيم .qapp", "Pack .qapp"), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.0))
+          IconButton(key: Key("ide_new_proj_btn"), tooltip: t("مشروع جديد بقوالب متعددة", "New Project (Multi-Template)"), onPressed: _openNewProjectDialog, icon: Icon(Icons.create_new_folder_outlined, color: Color(0xFFCBD5E1), size: 20.0))
+          if workspaceMode == 0:
+            IconButton(key: Key("ide_save_btn"), tooltip: t("حفظ الكل", "Save All"), onPressed: _saveAllFiles, icon: Icon(Icons.save_outlined, color: Color(0xFFCBD5E1), size: 20.0))
+          if workspaceMode == 0:
+            SizedBox(width: 4.0)
+          if workspaceMode == 0:
+            FilledButton.icon:
+              key: Key("ide_run_btn")
+              onPressed: _runProjectLive
+              style: FilledButton.styleFrom(backgroundColor: runBg, foregroundColor: Color(0xFF04140E), padding: EdgeInsets.symmetric(horizontal: 11.0, vertical: 8.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9.0)))
+              icon: Icon(runIcon, size: 17.0)
+              label: Text(runLabel, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.0))
+          if workspaceMode == 0:
+            SizedBox(width: 6.0)
+          if workspaceMode == 0:
+            FilledButton.icon:
+              key: Key("ide_pack_btn")
+              onPressed: _openPackageExportSheet
+              style: FilledButton.styleFrom(backgroundColor: Color(0xFF38BDF8), foregroundColor: Color(0xFF061018), padding: EdgeInsets.symmetric(horizontal: 11.0, vertical: 8.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9.0)))
+              icon: Icon(Icons.archive_outlined, size: 17.0)
+              label: Text(t("تحزيم .qapp", "Pack .qapp"), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.0))
           SizedBox(width: 4.0)
           IconButton(key: Key("ide_lang_toggle"), onPressed: widget.onToggleLanguage, icon: Icon(Icons.translate_rounded, color: Color(0xFF94A3B8), size: 19.0))
 
@@ -599,6 +920,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     ctrl = syntaxCtrl
     return Column:
       children:
+        if liveWebUrl.isNotEmpty:
+          _buildLiveWebBar()
         Container:
           height: 36.0
           color: Color(0xFF0D1420)
@@ -669,8 +992,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   build(context: BuildContext) -> Widget:
     wide = MediaQuery.of(context).size.width >= 780.0
-    editorArea = Column(children: [_buildTopBar(), Expanded(child: Row(children: [if showSidebar and wide: _buildSidebar(), Expanded(child: _buildEditorPane())])), _buildBottomPanel()])
+    codeBody = Column(children: [Expanded(child: Row(children: [if showSidebar and wide: _buildSidebar(), Expanded(child: _buildEditorPane())])), _buildBottomPanel()])
+    backdrop = GestureDetector(onTap: _hideSidebar, child: Container(color: Color(0x88000000)))
+    drawerOverlay = Positioned.fill(child: Row(children: [_buildSidebar(), Expanded(child: backdrop)]))
+    codeStack = Stack(children: [codeBody, if showSidebar and not wide: drawerOverlay])
+    webControlBody = Theme(data: buildQudsControlTheme(fontFamily: "Cairo"), child: QudsControlHome(vault: webVault, apiClient: webApiClient, localPanel: webLocalPanel, isArabic: widget.isArabic, onToggleLang: widget.onToggleLanguage))
+    mainContent = IndexedStack(index: workspaceMode, children: [codeStack, webControlBody])
+
     return Scaffold:
       backgroundColor: Color(0xFF080D14)
       body: SafeArea:
-        child: if loading: Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8))) else: Stack(children: [editorArea, if showSidebar and not wide: Positioned.fill(child: Row(children: [_buildSidebar(), Expanded(child: GestureDetector(onTap: _hideSidebar, child: Container(color: Color(0x88000000))))]))])
+        child: if loading: Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8))) else: Column(children: [_buildTopBar(), Expanded(child: mainContent)])

@@ -28,3 +28,5 @@ export 'src/interpreter/qapp_isolated_runner.dart'
         openDirectoryInOsFileManager,
         pickQappFileDesktop,
         pickQappFilesDesktop;
+export 'src/qapp_pub_bundler.dart'
+    show QappPubBundleResult, bundleQappPubDependencies;

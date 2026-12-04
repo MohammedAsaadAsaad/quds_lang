@@ -1123,6 +1123,7 @@ class QudsEditorEngine {
                       workspace.hasAnyFile('routes/index.qhtml'));
               final isAppOrGameWorkspace = workspace != null &&
                   (workspace.hasAnyFile('pubspec.yaml') ||
+                      workspace.hasAnyFile('quds_app.json') ||
                       workspace.hasAnyFile('quds_game.json'));
               final isFlutterPackageWorkspace =
                   isAppOrGameWorkspace && target.startsWith('package:');
@@ -1130,6 +1131,9 @@ class QudsEditorEngine {
                   isAppOrGameWorkspace && target.startsWith('host:');
               final isWebRuntimeImport = target == 'quds:web' ||
                   target == 'quds:cli' ||
+                  target == 'quds:ui' ||
+                  target == 'quds:storage' ||
+                  target == 'quds:workdir' ||
                   isHostModuleImport ||
                   isFlutterPackageWorkspace ||
                   (isWebWorkspace &&
@@ -1219,6 +1223,9 @@ class QudsEditorEngine {
                     target != 'quds:web' &&
                     target != 'quds:cli' &&
                     target != 'quds:assets' &&
+                    target != 'quds:ui' &&
+                    target != 'quds:storage' &&
+                    target != 'quds:workdir' &&
                     !knownHostUris.contains(target))) {
               diagnostics.add(QudsEditorDiagnostic(
                 code: 'E900',
@@ -1231,6 +1238,8 @@ class QudsEditorEngine {
                 help: 'Available SDK libraries: ${[
                   ...QudsSdkCatalog.libraryNames,
                   'ui',
+                  'storage',
+                  'workdir',
                   'assets',
                   'web',
                   'cli'
@@ -1258,6 +1267,7 @@ class QudsEditorEngine {
           } else if (workspace != null &&
               !target.startsWith('dart:') &&
               !((workspace.hasAnyFile('pubspec.yaml') ||
+                      workspace.hasAnyFile('quds_app.json') ||
                       workspace.hasAnyFile('quds_game.json')) &&
                   (target.startsWith('host:') ||
                       target.startsWith('package:'))) &&

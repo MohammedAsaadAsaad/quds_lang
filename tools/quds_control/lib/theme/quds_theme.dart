@@ -26,7 +26,7 @@ class QudsColors {
   static const Color textMuted = Color(0xFF64748B);
 }
 
-ThemeData buildQudsControlTheme() {
+ThemeData buildQudsControlTheme({String fontFamily = 'IBMPlexSansArabic'}) {
   final scheme = ColorScheme.fromSeed(
     seedColor: QudsColors.emerald,
     brightness: Brightness.dark,
@@ -35,20 +35,23 @@ ThemeData buildQudsControlTheme() {
     secondary: QudsColors.sky,
     error: QudsColors.coral,
   );
+  const fallback = ['Cairo', 'IBMPlexSansArabic'];
   return ThemeData(
     useMaterial3: true,
     brightness: Brightness.dark,
-    fontFamily: 'IBMPlexSansArabic',
+    fontFamily: fontFamily,
+    fontFamilyFallback: fallback,
     colorScheme: scheme,
     scaffoldBackgroundColor: QudsColors.bg,
-    appBarTheme: const AppBarTheme(
+    appBarTheme: AppBarTheme(
       backgroundColor: QudsColors.chrome,
       foregroundColor: QudsColors.textPrimary,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
       titleTextStyle: TextStyle(
-        fontFamily: 'IBMPlexSansArabic',
+        fontFamily: fontFamily,
+        fontFamilyFallback: fallback,
         fontSize: 16,
         fontWeight: FontWeight.w700,
         color: QudsColors.textPrimary,
@@ -85,8 +88,9 @@ ThemeData buildQudsControlTheme() {
         backgroundColor: QudsColors.emerald,
         foregroundColor: const Color(0xFF04130D),
         minimumSize: const Size(0, 46),
-        textStyle: const TextStyle(
-          fontFamily: 'IBMPlexSansArabic',
+        textStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontFamilyFallback: fallback,
           fontWeight: FontWeight.w700,
           fontSize: 14,
         ),
@@ -99,8 +103,9 @@ ThemeData buildQudsControlTheme() {
         foregroundColor: QudsColors.textPrimary,
         minimumSize: const Size(0, 46),
         side: const BorderSide(color: QudsColors.border),
-        textStyle: const TextStyle(
-          fontFamily: 'IBMPlexSansArabic',
+        textStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontFamilyFallback: fallback,
           fontWeight: FontWeight.w600,
           fontSize: 13.5,
         ),
@@ -110,9 +115,11 @@ ThemeData buildQudsControlTheme() {
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
+      backgroundColor: QudsColors.surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      contentTextStyle: const TextStyle(
-        fontFamily: 'IBMPlexSansArabic',
+      contentTextStyle: TextStyle(
+        fontFamily: fontFamily,
+        fontFamilyFallback: fallback,
         fontWeight: FontWeight.w600,
         fontSize: 13,
         color: Colors.white,
@@ -128,6 +135,7 @@ TextStyle qudsMonoStyle({
 }) =>
     TextStyle(
       fontFamily: 'JetBrainsMono',
+      fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
       fontSize: size,
       color: color,
       fontWeight: weight,

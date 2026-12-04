@@ -386,6 +386,20 @@ packages:
       relative: true
     source: path
     version: "0.1.0-alpha.12"
+  quds_codepush_flutter:
+    dependency: "direct main"
+    description:
+      path: "../../packages/quds_codepush_flutter"
+      relative: true
+    source: path
+    version: "0.1.0"
+  quds_control:
+    dependency: "direct main"
+    description:
+      path: "../quds_control"
+      relative: true
+    source: path
+    version: "4.0.0+7"
   quds_studio:
     dependency: "direct main"
     description:

@@ -22,7 +22,19 @@ class QudsNodeVault {
 
   Future<File?> _vaultFile() async {
     if (inMemoryOnly) return null;
-    final dirPath = customDir ?? (await getApplicationSupportDirectory()).path;
+    String dirPath;
+    if (customDir != null) {
+      dirPath = customDir!;
+    } else {
+      try {
+        dirPath = (await getApplicationSupportDirectory()).path;
+      } catch (_) {
+        final home = Platform.environment['HOME'] ??
+            Platform.environment['USERPROFILE'] ??
+            Directory.systemTemp.path;
+        dirPath = '$home${Platform.pathSeparator}.quds_control';
+      }
+    }
     final dir = Directory(dirPath);
     if (!dir.existsSync()) {
       dir.createSync(recursive: true);

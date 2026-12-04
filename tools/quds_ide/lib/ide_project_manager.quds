@@ -1,16 +1,19 @@
-# مدير المشاريع الحقيقية على القرص ومحزّم (.qapp التنفيذي بالأيقونة + .qpkg التطويري) لـ Quds IDE — 100% بلغة قدس (Quds 1.2)
+# مدير المشاريع الحقيقية على القرص وقوالب (التطبيقات + الألعاب + الويب) وحزم pub.dev ومحزّم (.qapp/.qpkg) لـ Quds IDE v2.0 — 100% بلغة قدس (Quds 1.2)
 use dart:convert
 use dart:io
 use dart:typed_data
 use package:flutter/services.dart
 use package:path_provider/path_provider.dart
 use package:quds/interpreter.dart
+use package:quds/interpreter_isolate.dart
+use package:quds/web_server.dart
 
 class IdeProjectSummary:
   id: String required
   name: String required
   dirPath: String required
   fileCount: int required
+  kind: String = "app"
 
 class IdeExportResult:
   format: String required
@@ -20,6 +23,7 @@ class IdeExportResult:
   hasIcon: bool required
   copyableB64: String required
   osIconNote: String required
+  bundledPackages: List<String> = []
 
 ideProjectsRoot() async -> Future<Directory>:
   try:
@@ -41,7 +45,155 @@ _defaultIconBytes() async -> Future<Uint8List?>:
   catch e:
     return null
 
+isWebProjectDir(projectDirPath: String, ws: QudsWorkspace) -> bool:
+  if ws.files.containsKey("quds_web.yaml") or ws.files.containsKey("routes.quds") or ws.files.containsKey("app/index.qhtml"):
+    return true
+  if File("{projectDirPath}/quds_web.yaml").existsSync() or File("{projectDirPath}/routes.quds").existsSync():
+    return true
+  return false
+
+isDeclarativeUiProject(ws: QudsWorkspace) -> bool:
+  entrySrc = ws.readFile(ws.entryPoint) ?? ""
+  if entrySrc.contains("quds:ui") or entrySrc.contains("render("):
+    return true
+  return false
+
+_detectKindFromDir(dirPath: String, manifestCat: String) -> String:
+  if File("{dirPath}/quds_web.yaml").existsSync() or File("{dirPath}/routes.quds").existsSync():
+    return "web"
+  if manifestCat == "game":
+    return "game"
+  mainFile = File("{dirPath}/main.quds")
+  if mainFile.existsSync():
+    src = mainFile.readAsStringSync()
+    if src.contains("quds:ui"):
+      return "sdui"
+    if src.contains("quds:engine3d") or src.contains("quds:viz"):
+      return "game"
+  return "app"
+
 _templateMainCode(kind: String, projectName: String) -> String:
+  if kind == "sdui_app":
+    return r"""# تطبيق واجهة حديثة (quds:ui + quds:storage) — Quds IDE v2.0
+use quds:ui as ui
+use quds:storage as storage
+use "lib/logic.quds" as logic
+
+_ensure(st: Map) -> Map:
+  if st["ready"] == true:
+    return st
+  st["ready"] = true
+  st["tab"] = "home"
+  st["count"] = storage.get("count", 0)
+  savedNote = storage.get("note", "مرحباً بك في تطبيق قدس!")
+  st["note"] = "{savedNote}"
+  return st
+
+render(st: Map) -> Map:
+  _ensure(st)
+  cnt = st["count"] ?? 0
+  rawTab = st["tab"] ?? "home"
+  tab = "{rawTab}"
+  rawNote = st["note"] ?? ""
+  note = "{rawNote}"
+  hero = ui.banner(title: "تطبيق قدس الحديث · quds:ui", subtitle: "واجهة متجاوبة + تخزين دائم عبر quds:storage", tone: "accent")
+  counterCard = ui.card(title: "العدّاد المحفوظ", subtitle: "القيمة الحالية: {cnt}", body: ui.row(gap: 8.0, children: [ui.button(label: "+1 زيادة", icon: "add", primary: true, onTap: "inc"), ui.button(label: "تصفير", icon: "refresh", outlined: true, onTap: "reset")]))
+  noteCard = ui.card(title: "ملاحظة سريعة", body: ui.textField(key: "note_in", value: note, label: "اكتب ملاحظتك", onChanged: "set_note"))
+  bodyCol = if tab == "about": ui.column(gap: 12.0, padding: 16.0, scroll: true, children: [ui.heading("عن التطبيق", level: 2), ui.card(title: "مبني عبر Quds IDE v2.0", subtitle: "قابل للتصدير كـ .qapp بأيقونة وتوقيع Ed25519")]) else: ui.column(gap: 12.0, padding: 16.0, scroll: true, children: [hero, counterCard, noteCard])
+  bar = ui.box(bg: "#FFFFFF", borderColor: "#E2E8F0", borderWidth: 1.0, px: 10.0, py: 6.0, child: ui.row(gap: 8.0, children: [ui.expanded(child: ui.button(label: "الرئيسية", primary: tab == "home", onTap: "tab:home")), ui.expanded(child: ui.button(label: "حول", primary: tab == "about", onTap: "tab:about"))]))
+  return ui.page(title: "تطبيق قدس الحديث", theme: "light", rtl: true, bg: "#F4F7FC", bottomBar: bar, body: ui.transition(routeKey: tab, preset: "fadeThrough", child: bodyCol))
+
+onAction(action: String, st: Map, payload: Map) -> Map:
+  _ensure(st)
+  if action == "inc":
+    st["count"] = (st["count"] ?? 0) + 1
+    storage.set("count", st["count"])
+  else if action == "reset":
+    st["count"] = 0
+    storage.set("count", 0)
+  else if action == "set_note":
+    rawVal = payload["value"] ?? ""
+    st["note"] = "{rawVal}"
+    storage.set("note", st["note"])
+  else if action.startsWith("tab:"):
+    st["tab"] = action.substring(4)
+  return st
+"""
+  if kind == "canvas_3d_app":
+    return r"""# ستوديو الرسوم 2D و 3D التفاعلي (ui.canvas + ui.viewport3d) — Quds IDE v2.0
+use quds:ui as ui
+use quds:math as math
+use "lib/logic.quds" as logic
+
+_pair(k1: String, v1: dynamic, k2: String, v2: dynamic) -> Map:
+  m = Map()
+  m[k1] = v1
+  m[k2] = v2
+  return m
+
+_sample2D(freq: double) -> List:
+  var pts1: List = []
+  var pts2: List = []
+  var i = 0
+  while i < 72:
+    x = -6.0 + (12.0 * i) / 71.0
+    pts1.add([x, math.sin(x * freq) * 2.2])
+    pts2.add([x, math.cos(x * freq * 0.7) * 1.6])
+    i += 1
+  return [ui.drawPolyline(points: pts1, color: "#2563EB", strokeWidth: 2.6, label: "sin(x)"), ui.drawPolyline(points: pts2, color: "#DC2626", strokeWidth: 2.4, label: "cos(x)")]
+
+_sample3D(freq: double) -> List:
+  var rows: List = []
+  var ix = 0
+  while ix < 13:
+    x = -3.6 + (7.2 * ix) / 12.0
+    var row: List = []
+    var iy = 0
+    while iy < 13:
+      y = -3.6 + (7.2 * iy) / 12.0
+      r = math.sqrt(x * x + y * y)
+      z = math.sin(r * freq) * 1.8
+      row.add([x, y, z])
+      iy += 1
+    rows.add(row)
+    ix += 1
+  return [ui.meshGrid(rows: rows, color: "#2563EB", palette: "ocean", opacity: 0.88, label: "z = sin(r)")]
+
+render(st: Map) -> Map:
+  rawMode = st["mode"] ?? "both"
+  mode = "{rawMode}"
+  freq = (st["freq"] ?? 1.2) * 1.0
+  wire = st["wire"] == true
+  header = ui.row(gap: 8.0, wrap: true, children: [ui.chip(label: "2D + 3D معاً", selected: mode == "both", onTap: "mode:both"), ui.chip(label: "رسم 2D", selected: mode == "2d", onTap: "mode:2d"), ui.chip(label: "سطح 3D", selected: mode == "3d", onTap: "mode:3d"), ui.chip(label: "تردد +", onTap: "freq_up"), ui.chip(label: "تردد −", onTap: "freq_dn"), ui.chip(label: "شبكة سلكية", selected: wire, onTap: "toggle_wire")])
+  leg2d = [_pair("label", "y = sin(k·x)", "color", "#2563EB"), _pair("label", "y = cos(0.7k·x)", "color", "#DC2626")]
+  leg3d = [_pair("label", "z = sin(k·√(x²+y²))", "color", "#2563EB")]
+  c2d = ui.canvas(key: "ide_demo_2d", height: 320.0, xMin: -6.0, xMax: 6.0, yMin: -3.5, yMax: 3.5, shapes: _sample2D(freq), legend: leg2d)
+  c3d = ui.viewport3d(key: "ide_demo_3d", height: 320.0, wireframe: wire, showAxes: true, showBox: true, meshes: _sample3D(freq), legend: leg3d)
+  var views: List = [header]
+  if mode == "both":
+    views.add(ui.row(gap: 12.0, children: [ui.expanded(child: ui.card(title: "لوحة الرسم ثنائي الأبعاد (ui.canvas)", body: c2d)), ui.expanded(child: ui.card(title: "منظور ثلاثي الأبعاد (ui.viewport3d)", body: c3d))]))
+  else if mode == "3d":
+    views.add(ui.card(title: "منظور ثلاثي الأبعاد (ui.viewport3d)", body: c3d))
+  else:
+    views.add(ui.card(title: "لوحة الرسم ثنائي الأبعاد (ui.canvas)", body: c2d))
+  return ui.page(title: "ستوديو الرسوم 2D & 3D", theme: "light", rtl: true, bg: "#F4F7FC", body: ui.column(gap: 12.0, padding: 14.0, scroll: true, children: views))
+
+onAction(action: String, st: Map, payload: Map) -> Map:
+  freq = (st["freq"] ?? 1.2) * 1.0
+  if action == "mode:both":
+    st["mode"] = "both"
+  else if action == "mode:2d":
+    st["mode"] = "2d"
+  else if action == "mode:3d":
+    st["mode"] = "3d"
+  else if action == "freq_up":
+    st["freq"] = logic.clampVal(freq + 0.3, 0.4, 3.0)
+  else if action == "freq_dn":
+    st["freq"] = logic.clampVal(freq - 0.3, 0.4, 3.0)
+  else if action == "toggle_wire":
+    st["wire"] = not (st["wire"] == true)
+  return st
+"""
   if kind == "arcade_2d":
     return r"""# لعبة 2D تفاعلية بلغة قدس — جاهزة للتصدير كحزمة .qapp بأيقونة
 use quds:viz as viz
@@ -150,18 +302,29 @@ createDiskProject(id: String, name: String, kind: String) async -> Future<Direct
   projDir = Directory("{root.path}/{finalId}")
   if not projDir.existsSync():
     projDir.createSync(recursive: true)
+
+  if kind == "web_site" or kind == "web_api" or kind == "web_portal":
+    webMode = if kind == "web_api": QudsWebMode.apiOnly else: QudsWebMode.full
+    scaffoldQudsWebProject(projDir.path, mode: webMode, appName: name, host: "127.0.0.1", port: 8080, overwrite: true)
+    if kind == "web_portal":
+      File("{projDir.path}/README.md").writeAsStringSync("# {name} — بوابة ويب متكاملة (Quds Web + API)\n\nمبنية عبر Quds IDE v2.0 وتعمل مباشرة على خادم `QudsHttpServer` المدمج أو لوحة إدارة الويب.\n")
+    return projDir
+
   Directory("{projDir.path}/lib").createSync(recursive: true)
   Directory("{projDir.path}/assets").createSync(recursive: true)
 
   rtType = if kind == "core_cli": QudsRuntimeType.core else: QudsRuntimeType.ui
   cat = if kind == "arcade_2d" or kind == "world_3d": "game" else: "app"
-  manifestObj = QudsAppManifest(id: finalId, name: name, nameAr: name, version: "1.0.0", entryPoint: "main.quds", hostType: rtType, profile: "arcade", category: cat, accentColor: "#38BDF8", compatibility: QudsRuntimeCompatibility(minRuntime: "1.2.0", maxRuntime: "<2.0.0", languageSpec: "1.2", bytecodeAbi: 1))
-  manifestStr = JsonEncoder.withIndent("  ").convert(manifestObj.toJson())
+  prof = if kind == "sdui_app" or kind == "canvas_3d_app": "standard" else if kind == "core_cli": "core" else: "arcade"
+  manifestObj = QudsAppManifest(id: finalId, name: name, nameAr: name, version: "1.0.0", entryPoint: "main.quds", hostType: rtType, profile: prof, category: cat, accentColor: "#38BDF8", compatibility: QudsRuntimeCompatibility(minRuntime: "1.2.0", maxRuntime: "<2.0.0", languageSpec: "1.2", bytecodeAbi: 1))
+  manifestMap = manifestObj.toJson()
+  manifestMap["dependencies"] = Map<String, Object?>()
+  manifestStr = JsonEncoder.withIndent("  ").convert(manifestMap)
 
   File("{projDir.path}/quds_app.json").writeAsStringSync(manifestStr)
   File("{projDir.path}/main.quds").writeAsStringSync(_templateMainCode(kind, name))
   File("{projDir.path}/lib/logic.quds").writeAsStringSync(_templateLogicCode())
-  File("{projDir.path}/README.md").writeAsStringSync("# {name}\n\nمشروع مكتوب بلغة قدس (Quds 1.2) — قابل للتشغيل والتصدير كـ `.qapp` تنفيذي بأيقونة أو `.qpkg` قابل للتحرير.\n")
+  File("{projDir.path}/README.md").writeAsStringSync("# {name}\n\nمشروع مكتوب بلغة قدس (Quds 1.2) — قابل للتشغيل والتصدير كـ `.qapp` تنفيذي بأيقونة (مع دعم حزم `pub.dev`) أو `.qpkg` قابل للتحرير.\n")
 
   iconBytes = await _defaultIconBytes()
   if iconBytes != null:
@@ -172,8 +335,9 @@ listDiskProjects() async -> Future<List<IdeProjectSummary>>:
   root = await ideProjectsRoot()
   var entries = root.listSync()
   if entries.isEmpty:
-    await createDiskProject("quds_wave_studio", "مختبر الموجات", "ui_app")
+    await createDiskProject("quds_canvas_studio", "ستوديو الرسوم 2D/3D", "canvas_3d_app")
     await createDiskProject("quds_star_catcher", "صائد النجوم 2D", "arcade_2d")
+    await createDiskProject("quds_web_portal", "بوابة قدس ويب", "web_site")
     entries = root.listSync()
 
   var out: List<IdeProjectSummary> = []
@@ -182,6 +346,7 @@ listDiskProjects() async -> Future<List<IdeProjectSummary>>:
       segs = e.path.replaceAll("\\", "/").split("/")
       folderId = segs.last
       var projName = folderId
+      var manifestCat = "app"
       mf = File("{e.path}/quds_app.json")
       if mf.existsSync():
         try:
@@ -189,6 +354,7 @@ listDiskProjects() async -> Future<List<IdeProjectSummary>>:
           if obj is Map<String, Object?>:
             parsed = QudsAppManifest.fromJson(obj)
             projName = parsed.displayName(isArabic: true)
+            manifestCat = parsed.category
         catch err:
           noop = 0
       var count = 0
@@ -196,7 +362,8 @@ listDiskProjects() async -> Future<List<IdeProjectSummary>>:
         if f is File:
           if not f.path.endsWith(".qapp") and not f.path.endsWith(".qpkg"):
             count += 1
-      out.add(IdeProjectSummary(id: folderId, name: projName, dirPath: e.path, fileCount: count))
+      projKind = _detectKindFromDir(e.path, manifestCat)
+      out.add(IdeProjectSummary(id: folderId, name: projName, dirPath: e.path, fileCount: count, kind: projKind))
   return out
 
 loadDiskWorkspace(projectDirPath: String) -> QudsWorkspace:
@@ -204,20 +371,29 @@ loadDiskWorkspace(projectDirPath: String) -> QudsWorkspace:
   rawPrefix = projectDirPath.replaceAll("\\", "/")
   prefix = if rawPrefix.endsWith("/"): rawPrefix.substring(0, rawPrefix.length - 1) else: rawPrefix
   folderName = prefix.split("/").last
-  ws = QudsWorkspace(name: folderName, packageName: folderName, entryPoint: "main.quds")
+  var entry = "main.quds"
+  if not File("{projectDirPath}/main.quds").existsSync():
+    if File("{projectDirPath}/routes.quds").existsSync():
+      entry = "routes.quds"
+    else if File("{projectDirPath}/app/index.qhtml").existsSync():
+      entry = "app/index.qhtml"
+  ws = QudsWorkspace(name: folderName, packageName: folderName, entryPoint: entry)
   if not dir.existsSync():
     return ws
   for entity in dir.listSync(recursive: true):
     if entity is File:
       full = entity.path.replaceAll("\\", "/")
       rel = if full.startsWith("{prefix}/"): full.substring(prefix.length + 1) else: full
-      if rel.startsWith(".dart_tool/") or rel.startsWith("dist/") or rel.endsWith(".qapp") or rel.endsWith(".qpkg"):
+      if rel.startsWith(".dart_tool/") or rel.startsWith(".quds_web/") or rel.startsWith("dist/") or rel.endsWith(".qapp") or rel.endsWith(".qpkg"):
         continue
       low = rel.toLowerCase()
       if low.endsWith(".png") or low.endsWith(".jpg") or low.endsWith(".ico") or low.endsWith(".icns") or low.endsWith(".wav"):
         ws.writeAssetBytes(rel, entity.readAsBytesSync())
       else:
-        ws.writeFile(rel, entity.readAsStringSync())
+        try:
+          ws.writeFile(rel, entity.readAsStringSync())
+        catch err:
+          noop = 0
   return ws
 
 saveFileToDisk(projectDirPath: String, relPath: String, content: String) -> void:
@@ -231,12 +407,78 @@ deleteFileFromDisk(projectDirPath: String, relPath: String) -> void:
   if target.existsSync():
     target.deleteSync()
 
+# --- General-purpose pub.dev dependencies inside quds_app.json ---
+readProjectDependencies(ws: QudsWorkspace) -> Map<String, String>:
+  out = Map<String, String>()
+  raw = ws.readFile("quds_app.json")
+  if raw == null:
+    return out
+  try:
+    obj = jsonDecode(raw)
+    if obj is Map<String, Object?>:
+      deps = obj["dependencies"]
+      if deps is Map<String, Object?>:
+        for e in deps.entries:
+          out[e.key] = "{e.value}"
+  catch err:
+    noop = 0
+  return out
+
+addProjectDependency(projectDirPath: String, ws: QudsWorkspace, pkgName: String, constraint: String) -> void:
+  cleanName = pkgName.trim()
+  if cleanName.isEmpty:
+    return
+  cleanVer = if constraint.trim().isEmpty: "any" else: constraint.trim()
+  raw = ws.readFile("quds_app.json")
+  var obj: Map<String, Object?> = Map<String, Object?>()
+  if raw != null:
+    try:
+      decoded = jsonDecode(raw)
+      if decoded is Map<String, Object?>:
+        for e in decoded.entries:
+          obj[e.key] = e.value
+    catch err:
+      noop = 0
+  var deps: Map<String, Object?> = Map<String, Object?>()
+  existingDeps = obj["dependencies"]
+  if existingDeps is Map<String, Object?>:
+    for e in existingDeps.entries:
+      deps[e.key] = e.value
+  deps[cleanName] = cleanVer
+  obj["dependencies"] = deps
+  updated = JsonEncoder.withIndent("  ").convert(obj)
+  ws.writeFile("quds_app.json", updated)
+  saveFileToDisk(projectDirPath, "quds_app.json", updated)
+
+removeProjectDependency(projectDirPath: String, ws: QudsWorkspace, pkgName: String) -> void:
+  raw = ws.readFile("quds_app.json")
+  if raw == null:
+    return
+  try:
+    decoded = jsonDecode(raw)
+    if decoded is Map<String, Object?>:
+      var obj: Map<String, Object?> = Map<String, Object?>()
+      for e in decoded.entries:
+        obj[e.key] = e.value
+      existingDeps = obj["dependencies"]
+      if existingDeps is Map<String, Object?>:
+        var deps: Map<String, Object?> = Map<String, Object?>()
+        for e in existingDeps.entries:
+          if e.key != pkgName:
+            deps[e.key] = e.value
+        obj["dependencies"] = deps
+        updated = JsonEncoder.withIndent("  ").convert(obj)
+        ws.writeFile("quds_app.json", updated)
+        saveFileToDisk(projectDirPath, "quds_app.json", updated)
+  catch err:
+    noop = 0
+
 _readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId: String, targetPlatforms: List<String>) -> QudsAppManifest:
   var name = ws.name
   var nameAr = ws.name
   var ver = "1.0.0"
-  var desc = "Built with Quds IDE"
-  var descAr = "مبني عبر بيئة تطوير قدس Quds IDE"
+  var desc = "Built with Quds IDE v2.0"
+  var descAr = "مبني عبر بيئة تطوير قدس Quds IDE v2.0"
   var cat = "app"
   var accent = "#38BDF8"
   rawMf = ws.readFile("quds_app.json")
@@ -267,23 +509,44 @@ _readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId:
     accentColor: accent
     entryPoint: ws.entryPoint
     hostType: QudsRuntimeType.fromId(runtimeTypeId)
-    profile: if runtimeTypeId == "core": "core" else: "arcade"
+    profile: if runtimeTypeId == "core": "core" else: "standard"
     compatibility: QudsRuntimeCompatibility(minRuntime: minRuntime, maxRuntime: "<2.0.0", languageSpec: "1.2", bytecodeAbi: 1)
     supportedPlatforms: plats
     iconPath: if ws.binaryAssets.containsKey("assets/icon.png"): "assets/icon.png" else: null
 
 exportProjectAsQapp(projectDirPath: String, ws: QudsWorkspace, minRuntime: String, runtimeTypeId: String, bytecodeOnly: bool, targetPlatforms: List<String> = QudsAppManifest.allPlatforms) async -> Future<IdeExportResult>:
+  existingDeps = readProjectDependencies(ws)
   manifest = _readManifestFromWorkspace(ws, minRuntime, runtimeTypeId, targetPlatforms)
-  updatedJson = JsonEncoder.withIndent("  ").convert(manifest.toJson())
+  manifestMap = manifest.toJson()
+  if existingDeps.isNotEmpty:
+    manifestMap["dependencies"] = existingDeps
+  updatedJson = JsonEncoder.withIndent("  ").convert(manifestMap)
   ws.writeFile("quds_app.json", updatedJson)
   saveFileToDisk(projectDirPath, "quds_app.json", updatedJson)
-  var iconBytes = ws.binaryAssets["assets/icon.png"]
+
+  # Auto-bundle any pure-Dart pub.dev dependencies declared in quds_app.json
+  var bundledNames: List<String> = []
+  packWs = QudsWorkspace(name: ws.name, packageName: ws.packageName, entryPoint: ws.entryPoint)
+  for f in ws.files.entries:
+    packWs.writeFile(f.key, f.value)
+  for a in ws.binaryAssets.entries:
+    packWs.writeAssetBytes(a.key, a.value)
+  if existingDeps.isNotEmpty:
+    depMap = Map<String, Object?>()
+    for e in existingDeps.entries:
+      depMap[e.key] = e.value
+    pubRes = await bundleQappPubDependencies(depMap, projectDirPath: projectDirPath)
+    bundledNames = pubRes.bundledPackages
+    for pf in pubRes.files.entries:
+      packWs.writeFile(pf.key, pf.value)
+
+  var iconBytes = packWs.binaryAssets["assets/icon.png"]
   if iconBytes == null:
     iconBytes = await _defaultIconBytes()
   kp = generateEd25519KeyPair()
   pkg = QappPackage.fromWorkspace:
     manifest: manifest
-    workspace: ws
+    workspace: packWs
     iconPng: iconBytes
     includeBytecode: true
     includeSourceFallback: not bytecodeOnly
@@ -310,6 +573,7 @@ exportProjectAsQapp(projectDirPath: String, ws: QudsWorkspace, minRuntime: Strin
     hasIcon: info.hasEmbeddedIcon
     copyableB64: "QAPP_B64:{base64Encode(encoded)}"
     osIconNote: osNote
+    bundledPackages: bundledNames
 
 exportProjectAsQpkg(projectDirPath: String, ws: QudsWorkspace, minRuntime: String) async -> Future<IdeExportResult>:
   manifest = QudsPluginManifest:
@@ -320,7 +584,7 @@ exportProjectAsQpkg(projectDirPath: String, ws: QudsWorkspace, minRuntime: Strin
     description: "Editable Quds Source Package (.qpkg)"
     entryPoint: ws.entryPoint
     hooks: []
-    requestedCapabilities: ["quds:math", "quds:viz", "quds:engine3d", "quds:assets", "quds:audio"]
+    requestedCapabilities: ["quds:math", "quds:ui", "quds:storage", "quds:viz", "quds:engine3d", "quds:assets", "quds:audio"]
     compatibility: QudsRuntimeCompatibility(minRuntime: minRuntime, maxRuntime: "<2.0.0", languageSpec: "1.2", bytecodeAbi: 1)
     iconPath: if ws.binaryAssets.containsKey("assets/icon.png"): "assets/icon.png" else: null
 

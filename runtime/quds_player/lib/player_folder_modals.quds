@@ -1,0 +1,258 @@
+# نوافذ إدارة المجلدات والمجلدات الفرعية والوسوم في مشغّل قدس — 100% بلغة قدس (Quds 1.2)
+use package:flutter/material.dart
+use player_settings_store
+
+_pmColor(hexStr: String) -> Color:
+  clean = hexStr.replaceAll("#", "").trim()
+  if clean.length == 6:
+    val = int.tryParse("FF{clean}", radix: 16)
+    if val != null:
+      return Color(val)
+  return Color(0xFF14B8A6)
+
+_pmPalette() -> List<String>:
+  return ["#14B8A6", "#38BDF8", "#8B5CF6", "#F59E0B", "#F43F5E", "#10B981"]
+
+showFolderEditorDialog(context: BuildContext, isArabic: bool, isDark: bool, isSubfolder: bool, existing: QudsAppFolder?, onSubmit: (String, String) -> void) -> void:
+  ctrl = TextEditingController(text: if existing != null: existing.name else: "")
+  var chosenHex = if existing != null: existing.colorHex else: "#14B8A6"
+  bg = if isDark: Color(0xFF0E1624) else: Color(0xFFFFFFFF)
+  subBg = if isDark: Color(0xFF0A101A) else: Color(0xFFF1F5F9)
+  fg = if isDark: Color(0xFFF8FAFC) else: Color(0xFF0F172A)
+  subFg = if isDark: Color(0xFF94A3B8) else: Color(0xFF475569)
+  titleTxt = if existing != null: (if isArabic: "تعديل المجلد" else: "Edit Folder") else if isSubfolder: (if isArabic: "مجلد فرعي جديد" else: "New Subfolder") else: (if isArabic: "مجلد جديد" else: "New Folder")
+  hintTxt = if isArabic: "مثال: أدوات الرياضيات، ألعاب 3D..." else: "e.g. Math Tools, 3D Games..."
+  saveLbl = if existing != null: (if isArabic: "حفظ التغييرات" else: "Save") else: (if isArabic: "إنشاء المجلد" else: "Create Folder")
+  palette = _pmPalette()
+  fieldBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(12.0))
+
+  dlgBuilder = (ctx: BuildContext) -> :
+    return StatefulBuilder:
+      builder: (sCtx: BuildContext, setDlg: StateSetter) -> :
+        pickColor = (hex: String) -> :
+          upd = () -> :
+            chosenHex = hex
+          setDlg(upd)
+        onSave = () -> :
+          val = ctrl.text.trim()
+          if val.isEmpty:
+            return
+          Navigator.of(ctx).pop()
+          onSubmit(val, chosenHex)
+        var swatches: List<Widget> = []
+        for hex in palette:
+          c = _pmColor(hex)
+          sel = chosenHex == hex
+          ringBorder = Border.all(color: if sel: fg else: Colors.transparent, width: 2.2)
+          boxDec = BoxDecoration(color: c, shape: BoxShape.circle, border: ringBorder)
+          swatches.add(InkWell(key: Key("folder_color_{hex}"), onTap: () -> pickColor(hex), borderRadius: BorderRadius.circular(16.0), child: Container(width: 28.0, height: 28.0, decoration: boxDec, child: if sel: Icon(Icons.check_rounded, size: 15.0, color: Color(0xFF041412)) else: null)))
+        return AlertDialog:
+          backgroundColor: bg
+          title: Text(titleTxt, style: TextStyle(color: fg, fontWeight: FontWeight.w800, fontSize: 16.0))
+          content: Column:
+            mainAxisSize: MainAxisSize.min
+            crossAxisAlignment: CrossAxisAlignment.stretch
+            children:
+              TextField(key: Key("player_folder_name_field"), controller: ctrl, autofocus: true, style: TextStyle(color: fg, fontSize: 13.5), decoration: InputDecoration(hintText: hintTxt, filled: true, fillColor: subBg, border: fieldBorder))
+              SizedBox(height: 12.0)
+              Text(if isArabic: "لون المجلد:" else: "Folder Color:", style: TextStyle(color: subFg, fontSize: 11.8, fontWeight: FontWeight.w700))
+              SizedBox(height: 8.0)
+              Wrap(spacing: 10.0, runSpacing: 8.0, children: swatches)
+          actions:
+            TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(if isArabic: "إلغاء" else: "Cancel"))
+            FilledButton(key: Key("player_folder_confirm_btn"), onPressed: onSave, style: FilledButton.styleFrom(backgroundColor: _pmColor(chosenHex), foregroundColor: Color(0xFF041412)), child: Text(saveLbl, style: TextStyle(fontWeight: FontWeight.w800)))
+  showDialog<void>(context: context, builder: dlgBuilder)
+
+showFolderPickerSheet(context: BuildContext, settings: QudsPlayerSettings, isArabic: bool, isDark: bool, title: String, currentFolderId: String?, excludeFolderId: String?, onPicked: (String?) -> void, onCreateNewIn: (String?) -> void) -> void:
+  bg = if isDark: Color(0xFF0E1624) else: Color(0xFFFFFFFF)
+  subBg = if isDark: Color(0xFF0A101A) else: Color(0xFFF1F5F9)
+  borderCol = if isDark: Color(0xFF1E293B) else: Color(0xFFCBD5E1)
+  fg = if isDark: Color(0xFFF8FAFC) else: Color(0xFF0F172A)
+  subFg = if isDark: Color(0xFF94A3B8) else: Color(0xFF475569)
+  options = settings.folderTreeOptions(excludeFolderId: excludeFolderId)
+
+  sheetBuilder = (ctx: BuildContext) -> :
+    pickRoot = () -> :
+      Navigator.of(ctx).pop()
+      onPicked(null)
+    createRoot = () -> :
+      Navigator.of(ctx).pop()
+      onCreateNewIn(null)
+    var rows: List<Widget> = []
+    rootSel = currentFolderId == null
+    rootDec = BoxDecoration(color: if rootSel: Color(0xFF14B8A6).withValues(alpha: 0.16) else: subBg, borderRadius: BorderRadius.circular(12.0), border: Border.all(color: if rootSel: Color(0xFF14B8A6) else: borderCol))
+    rootRow = Row(children: [Icon(Icons.home_rounded, size: 19.0, color: Color(0xFF14B8A6)), SizedBox(width: 9.0), Expanded(child: Text(if isArabic: "الشاشة الرئيسية (خارج المجلدات)" else: "Home Screen (Root)", style: TextStyle(color: fg, fontSize: 13.0, fontWeight: FontWeight.w700))), if rootSel: Icon(Icons.check_circle_rounded, size: 18.0, color: Color(0xFF14B8A6))])
+    rootCard = Container(padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 11.0), decoration: rootDec, child: rootRow)
+    rows.add(InkWell(key: Key("folder_pick_root"), onTap: pickRoot, borderRadius: BorderRadius.circular(12.0), child: rootCard))
+    rows.add(SizedBox(height: 6.0))
+    for opt in options:
+      f = opt.folder
+      fCol = _pmColor(f.colorHex)
+      isCur = currentFolderId == f.id
+      indent = opt.depth * 18.0
+      rowDec = BoxDecoration(color: if isCur: fCol.withValues(alpha: 0.16) else: subBg, borderRadius: BorderRadius.circular(11.0), border: Border.all(color: if isCur: fCol else: borderCol))
+      pickThis = () -> :
+        Navigator.of(ctx).pop()
+        onPicked(f.id)
+      rowCard = Container(padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0), decoration: rowDec, child: Row(children: [if opt.depth > 0: Icon(Icons.subdirectory_arrow_left_rounded, size: 15.0, color: subFg), if opt.depth > 0: SizedBox(width: 4.0), Icon(Icons.folder_rounded, size: 19.0, color: fCol), SizedBox(width: 8.0), Expanded(child: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontSize: 12.8, fontWeight: FontWeight.w700))), if isCur: Icon(Icons.check_circle_rounded, size: 17.0, color: fCol)]))
+      rows.add(Padding(padding: EdgeInsetsDirectional.only(start: indent, bottom: 6.0), child: InkWell(key: Key("folder_pick_{f.id}"), onTap: pickThis, borderRadius: BorderRadius.circular(11.0), child: rowCard)))
+
+    return SafeArea:
+      child: ConstrainedBox:
+        constraints: BoxConstraints(maxHeight: 520.0)
+        child: Padding:
+          padding: EdgeInsets.fromLTRB(16.0, 14.0, 16.0, 16.0)
+          child: Column:
+            mainAxisSize: MainAxisSize.min
+            crossAxisAlignment: CrossAxisAlignment.stretch
+            children:
+              Row:
+                children:
+                  Expanded(child: Text(title, style: TextStyle(color: fg, fontSize: 15.5, fontWeight: FontWeight.w800)))
+                  TextButton.icon(key: Key("folder_pick_create_new"), onPressed: createRoot, icon: Icon(Icons.create_new_folder_rounded, size: 17.0), label: Text(if isArabic: "مجلد جديد" else: "New Folder"))
+              SizedBox(height: 8.0)
+              Flexible:
+                child: SingleChildScrollView:
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows)
+
+  showModalBottomSheet<void>:
+    context: context
+    isScrollControlled: true
+    backgroundColor: bg
+    constraints: BoxConstraints(maxWidth: 480.0)
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22.0)))
+    builder: sheetBuilder
+
+showFolderOptionsSheet(context: BuildContext, folder: QudsAppFolder, appCount: int, subCount: int, isArabic: bool, isDark: bool, onOpen: VoidCallback, onCreateSub: VoidCallback, onRename: VoidCallback, onMove: VoidCallback, onDelete: VoidCallback) -> void:
+  bg = if isDark: Color(0xFF0E1624) else: Color(0xFFFFFFFF)
+  borderCol = if isDark: Color(0xFF1E293B) else: Color(0xFFCBD5E1)
+  fg = if isDark: Color(0xFFF8FAFC) else: Color(0xFF0F172A)
+  subFg = if isDark: Color(0xFF94A3B8) else: Color(0xFF475569)
+  accent = _pmColor(folder.colorHex)
+  statsTxt = if isArabic: "{appCount} تطبيق · {subCount} مجلد فرعي" else: "{appCount} apps · {subCount} subfolders"
+
+  sheetBuilder = (ctx: BuildContext) -> :
+    runAct = (cb: VoidCallback) -> :
+      Navigator.of(ctx).pop()
+      cb()
+    btnShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(11.0))
+    btnPad = EdgeInsets.symmetric(vertical: 10.0)
+    subBtnStyle = OutlinedButton.styleFrom(foregroundColor: Color(0xFF14B8A6), side: BorderSide(color: borderCol), padding: btnPad, shape: btnShape)
+    renBtnStyle = OutlinedButton.styleFrom(foregroundColor: Color(0xFF38BDF8), side: BorderSide(color: borderCol), padding: btnPad, shape: btnShape)
+    movBtnStyle = OutlinedButton.styleFrom(foregroundColor: Color(0xFFF59E0B), side: BorderSide(color: borderCol), padding: btnPad, shape: btnShape)
+    delBtnStyle = OutlinedButton.styleFrom(foregroundColor: Color(0xFFE11D48), side: BorderSide(color: Color(0xFF9F1239)), padding: btnPad, shape: btnShape)
+    btnTxtStyle = TextStyle(fontWeight: FontWeight.w700, fontSize: 12.0)
+    subBtn = OutlinedButton.icon(key: Key("folder_opt_sub_{folder.id}"), onPressed: () -> runAct(onCreateSub), style: subBtnStyle, icon: Icon(Icons.create_new_folder_outlined, size: 17.0), label: Text(if isArabic: "مجلد فرعي" else: "Subfolder", style: btnTxtStyle))
+    renBtn = OutlinedButton.icon(key: Key("folder_opt_rename_{folder.id}"), onPressed: () -> runAct(onRename), style: renBtnStyle, icon: Icon(Icons.edit_outlined, size: 17.0), label: Text(if isArabic: "تسمية ولون" else: "Rename", style: btnTxtStyle))
+    movBtn = OutlinedButton.icon(key: Key("folder_opt_move_{folder.id}"), onPressed: () -> runAct(onMove), style: movBtnStyle, icon: Icon(Icons.drive_file_move_outlined, size: 17.0), label: Text(if isArabic: "نقل المجلد" else: "Move Folder", style: btnTxtStyle))
+    delBtn = OutlinedButton.icon(key: Key("folder_opt_delete_{folder.id}"), onPressed: () -> runAct(onDelete), style: delBtnStyle, icon: Icon(Icons.delete_outline_rounded, size: 17.0), label: Text(if isArabic: "حذف المجلد" else: "Delete", style: btnTxtStyle))
+    return SafeArea:
+      child: Padding:
+        padding: EdgeInsets.fromLTRB(16.0, 14.0, 16.0, 18.0)
+        child: Column:
+          mainAxisSize: MainAxisSize.min
+          crossAxisAlignment: CrossAxisAlignment.stretch
+          children:
+            Row:
+              children:
+                Container(width: 44.0, height: 44.0, decoration: BoxDecoration(color: accent.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(13.0), border: Border.all(color: accent.withValues(alpha: 0.45))), child: Icon(Icons.folder_rounded, color: accent, size: 24.0))
+                SizedBox(width: 12.0)
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(folder.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontSize: 16.0, fontWeight: FontWeight.w800)), Text(statsTxt, style: TextStyle(color: subFg, fontSize: 11.8))]))
+            SizedBox(height: 14.0)
+            FilledButton.icon(key: Key("folder_opt_open_{folder.id}"), onPressed: () -> runAct(onOpen), style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Color(0xFF041412), padding: EdgeInsets.symmetric(vertical: 11.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.0))), icon: Icon(Icons.folder_open_rounded, size: 18.0), label: Text(if isArabic: "فتح المجلد" else: "Open Folder", style: TextStyle(fontWeight: FontWeight.w800)))
+            SizedBox(height: 8.0)
+            Row:
+              children:
+                Expanded(child: subBtn)
+                SizedBox(width: 8.0)
+                Expanded(child: renBtn)
+            SizedBox(height: 8.0)
+            Row:
+              children:
+                Expanded(child: movBtn)
+                SizedBox(width: 8.0)
+                Expanded(child: delBtn)
+
+  showModalBottomSheet<void>:
+    context: context
+    isScrollControlled: true
+    backgroundColor: bg
+    constraints: BoxConstraints(maxWidth: 460.0)
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22.0)))
+    builder: sheetBuilder
+
+showTagEditorDialog(context: BuildContext, appName: String, initialTags: List<String>, suggestedTags: List<String>, isArabic: bool, isDark: bool, onAddTags: (String) -> List<String>, onRemoveTag: (String) -> List<String>) -> void:
+  ctrl = TextEditingController()
+  var liveTags: List<String> = List<String>.from(initialTags)
+  bg = if isDark: Color(0xFF0E1624) else: Color(0xFFFFFFFF)
+  subBg = if isDark: Color(0xFF0A101A) else: Color(0xFFF1F5F9)
+  borderCol = if isDark: Color(0xFF1E293B) else: Color(0xFFCBD5E1)
+  fg = if isDark: Color(0xFFF8FAFC) else: Color(0xFF0F172A)
+  subFg = if isDark: Color(0xFF94A3B8) else: Color(0xFF475569)
+  fieldBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(11.0))
+
+  dlgBuilder = (ctx: BuildContext) -> :
+    return StatefulBuilder:
+      builder: (sCtx: BuildContext, setDlg: StateSetter) -> :
+        doAdd = (raw: String) -> :
+          if raw.trim().isEmpty:
+            return
+          updated = onAddTags(raw)
+          ctrl.clear()
+          upd = () -> :
+            liveTags = updated
+          setDlg(upd)
+        doRemove = (tag: String) -> :
+          updated = onRemoveTag(tag)
+          upd = () -> :
+            liveTags = updated
+          setDlg(upd)
+
+        var tagChips: List<Widget> = []
+        for tg in liveTags:
+          chipBg = Color(0xFF38BDF8).withValues(alpha: 0.16)
+          chipDec = BoxDecoration(color: chipBg, borderRadius: BorderRadius.circular(9.0), border: Border.all(color: Color(0xFF38BDF8).withValues(alpha: 0.45)))
+          tagChips.add(Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0), decoration: chipDec, child: Row(mainAxisSize: MainAxisSize.min, children: [Text("#{tg}", style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11.5, fontWeight: FontWeight.w700)), SizedBox(width: 4.0), InkWell(key: Key("tag_remove_{tg}"), onTap: () -> doRemove(tg), child: Icon(Icons.close_rounded, size: 14.0, color: Color(0xFFFB7185)))])))
+
+        var lowerLive: Set<String> = Set<String>()
+        for t in liveTags:
+          lowerLive.add(t.toLowerCase())
+        var suggChips: List<Widget> = []
+        for sg in suggestedTags:
+          if not lowerLive.contains(sg.toLowerCase()):
+            sgDec = BoxDecoration(color: subBg, borderRadius: BorderRadius.circular(9.0), border: Border.all(color: borderCol))
+            sgPill = Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0), decoration: sgDec, child: Text("+ #{sg}", style: TextStyle(color: subFg, fontSize: 11.2, fontWeight: FontWeight.w700)))
+            suggChips.add(InkWell(key: Key("tag_sugg_{sg}"), onTap: () -> doAdd(sg), borderRadius: BorderRadius.circular(9.0), child: sgPill))
+
+        var tagsBlock: Widget = Text(if isArabic: "لا توجد وسوم لهذا التطبيق بعد." else: "No tags on this app yet.", style: TextStyle(color: subFg, fontSize: 12.0))
+        if tagChips.isNotEmpty:
+          tagsBlock = Wrap(spacing: 6.0, runSpacing: 6.0, children: tagChips)
+
+        return AlertDialog:
+          backgroundColor: bg
+          title: Text(if isArabic: "وسوم «{appName}»" else: "Tags for \"{appName}\"", style: TextStyle(color: fg, fontWeight: FontWeight.w800, fontSize: 15.5))
+          content: SizedBox:
+            width: 380.0
+            child: SingleChildScrollView:
+              child: Column:
+                mainAxisSize: MainAxisSize.min
+                crossAxisAlignment: CrossAxisAlignment.stretch
+                children:
+                  Row:
+                    children:
+                      Expanded(child: TextField(key: Key("player_tag_input"), controller: ctrl, onSubmitted: doAdd, style: TextStyle(color: fg, fontSize: 12.8), decoration: InputDecoration(isDense: true, hintText: if isArabic: "أضف وسماً (مثال: رياضيات، 3D)" else: "Add tag (e.g. math, 3d)", filled: true, fillColor: subBg, border: fieldBorder)))
+                      SizedBox(width: 6.0)
+                      FilledButton(key: Key("player_tag_add_btn"), onPressed: () -> doAdd(ctrl.text), style: FilledButton.styleFrom(backgroundColor: Color(0xFF14B8A6), foregroundColor: Color(0xFF041412)), child: Text(if isArabic: "إضافة" else: "Add", style: TextStyle(fontWeight: FontWeight.w800)))
+                  SizedBox(height: 12.0)
+                  tagsBlock
+                  if suggChips.isNotEmpty:
+                    SizedBox(height: 12.0)
+                  if suggChips.isNotEmpty:
+                    Text(if isArabic: "وسوم سريعة من مكتبتك:" else: "Quick tags from your library:", style: TextStyle(color: subFg, fontSize: 11.2, fontWeight: FontWeight.w700))
+                  if suggChips.isNotEmpty:
+                    SizedBox(height: 6.0)
+                  if suggChips.isNotEmpty:
+                    Wrap(spacing: 6.0, runSpacing: 6.0, children: suggChips)
+          actions:
+            FilledButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(if isArabic: "تم" else: "Done"))
+  showDialog<void>(context: context, builder: dlgBuilder)

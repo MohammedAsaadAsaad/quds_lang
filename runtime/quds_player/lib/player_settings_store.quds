@@ -1,7 +1,27 @@
-# مخزن إعدادات مشغّل قدس وتفضيلات المظهر والفرز والصلاحيات — 100% بلغة قدس (Quds 1.2)
+# مخزن إعدادات مشغّل قدس وتفضيلات المظهر والفرز والصلاحيات والمجلدات المتداخلة والوسوم — 100% بلغة قدس (Quds 1.2)
 use dart:convert
 use dart:io
 use package:path_provider/path_provider.dart
+use package:quds/interpreter.dart
+
+class QudsAppFolder:
+  id: String required
+  var name: String required
+  var parentId: String? = null
+  var colorHex: String = "#14B8A6"
+
+  toJsonMap() -> Map<String, Object?>:
+    out = Map<String, Object?>()
+    out["id"] = id
+    out["name"] = name
+    if parentId != null:
+      out["parentId"] = parentId
+    out["colorHex"] = colorHex
+    return out
+
+class FolderTreeOption:
+  folder: QudsAppFolder required
+  depth: int required
 
 class QudsPlayerSettings:
   var isArabic: bool = true
@@ -12,6 +32,11 @@ class QudsPlayerSettings:
   var lastLaunched: Map<String, int> = Map<String, int>()
   var installedAt: Map<String, int> = Map<String, int>()
   var deniedCapabilities: Map<String, List<String>> = Map<String, List<String>>()
+  var folders: List<QudsAppFolder> = []
+  var appFolders: Map<String, String> = Map<String, String>()
+  var customTags: Map<String, List<String>> = Map<String, List<String>>()
+  var hiddenManifestTags: Map<String, List<String>> = Map<String, List<String>>()
+  var _folderSeq: int = 0
 
   isFavorite(appId: String) -> bool:
     return favorites.contains(appId)
@@ -64,6 +89,254 @@ class QudsPlayerSettings:
       iconSize = "small"
     return iconSize
 
+  # --- Nested Folders & Subfolders ---
+  findFolder(folderId: String?) -> QudsAppFolder?:
+    if folderId == null or folderId.isEmpty:
+      return null
+    for f in folders:
+      if f.id == folderId:
+        return f
+    return null
+
+  createFolder(name: String, parentId: String? = null, colorHex: String = "#14B8A6") -> QudsAppFolder:
+    clean = name.trim()
+    finalName = if clean.isEmpty: "مجلد جديد" else: clean
+    validParent = if parentId != null and findFolder(parentId) != null: parentId else: null
+    _folderSeq += 1
+    nowMs = DateTime.now().millisecondsSinceEpoch
+    var newId = "fld_{nowMs}_{_folderSeq}"
+    while findFolder(newId) != null:
+      _folderSeq += 1
+      newId = "fld_{nowMs}_{_folderSeq}"
+    fld = QudsAppFolder(id: newId, name: finalName, parentId: validParent, colorHex: colorHex)
+    folders.add(fld)
+    return fld
+
+  renameFolder(folderId: String, newName: String, colorHex: String? = null) -> void:
+    fld = findFolder(folderId)
+    if fld == null:
+      return
+    clean = newName.trim()
+    if clean.isNotEmpty:
+      fld.name = clean
+    if colorHex != null and colorHex.trim().isNotEmpty:
+      fld.colorHex = colorHex.trim()
+
+  isDescendantFolder(candidateId: String, ancestorId: String) -> bool:
+    if candidateId == ancestorId:
+      return true
+    visited = Set<String>()
+    var cur: String? = candidateId
+    while cur != null and not visited.contains(cur):
+      visited.add(cur)
+      fld = findFolder(cur)
+      if fld == null:
+        return false
+      if fld.parentId == ancestorId:
+        return true
+      cur = fld.parentId
+    return false
+
+  moveFolder(folderId: String, newParentId: String?) -> bool:
+    fld = findFolder(folderId)
+    if fld == null:
+      return false
+    if newParentId != null and newParentId.isNotEmpty:
+      if findFolder(newParentId) == null:
+        return false
+      if isDescendantFolder(newParentId, folderId):
+        return false
+      fld.parentId = newParentId
+    else:
+      fld.parentId = null
+    return true
+
+  deleteFolder(folderId: String) -> void:
+    fld = findFolder(folderId)
+    if fld == null:
+      return
+    promotedParent = fld.parentId
+    # Promote child subfolders up to parent so nothing is orphaned
+    for child in folders:
+      if child.parentId == folderId:
+        child.parentId = promotedParent
+    # Promote apps in this folder up to parent (or root if top-level)
+    keys = appFolders.keys.toList()
+    for appId in keys:
+      if appFolders[appId] == folderId:
+        if promotedParent != null:
+          appFolders[appId] = promotedParent
+        else:
+          appFolders.remove(appId)
+    folders.removeWhere((f: QudsAppFolder) -> f.id == folderId)
+
+  moveAppToFolder(appId: String, folderId: String?) -> void:
+    if folderId == null or folderId.isEmpty or findFolder(folderId) == null:
+      appFolders.remove(appId)
+      return
+    appFolders[appId] = folderId
+
+  folderOfApp(appId: String) -> String?:
+    fid = appFolders[appId]
+    if fid == null or findFolder(fid) == null:
+      return null
+    return fid
+
+  childFoldersOf(parentId: String?) -> List<QudsAppFolder>:
+    var out: List<QudsAppFolder> = []
+    for f in folders:
+      if f.parentId == parentId:
+        out.add(f)
+    out.sort((a: QudsAppFolder, b: QudsAppFolder) -> a.name.toLowerCase().compareTo(b.name.toLowerCase()))
+    return out
+
+  folderBreadcrumbs(folderId: String?) -> List<QudsAppFolder>:
+    var chain: List<QudsAppFolder> = []
+    visited = Set<String>()
+    var cur = folderId
+    while cur != null and not visited.contains(cur):
+      visited.add(cur)
+      fld = findFolder(cur)
+      if fld == null:
+        break
+      chain.add(fld)
+      cur = fld.parentId
+    return chain.reversed.toList()
+
+  folderTreeOptions(excludeFolderId: String? = null) -> List<FolderTreeOption>:
+    var out: List<FolderTreeOption> = []
+    _walkFolderTree(null, 0, excludeFolderId, out)
+    return out
+
+  _walkFolderTree(parentId: String?, depth: int, excludeFolderId: String?, out: List<FolderTreeOption>) -> void:
+    if depth > 24:
+      return
+    kids = childFoldersOf(parentId)
+    for f in kids:
+      if excludeFolderId != null and (f.id == excludeFolderId or isDescendantFolder(f.id, excludeFolderId)):
+        continue
+      out.add(FolderTreeOption(folder: f, depth: depth))
+      _walkFolderTree(f.id, depth + 1, excludeFolderId, out)
+
+  descendantFolderIds(folderId: String) -> Set<String>:
+    visited = Set<String>()
+    var queue: List<String> = [folderId]
+    var idx = 0
+    while idx < queue.length:
+      cur = queue[idx]
+      idx += 1
+      if visited.contains(cur):
+        continue
+      visited.add(cur)
+      kids = childFoldersOf(cur)
+      for k in kids:
+        if not visited.contains(k.id):
+          queue.add(k.id)
+    return visited
+
+  collectPreviewAppIds(folderId: String, orderedAppIds: List<String>, maxCount: int = 4) -> List<String>:
+    var picked: List<String> = []
+    visited = Set<String>()
+    var queue: List<String> = [folderId]
+    var idx = 0
+    while idx < queue.length and picked.length < maxCount:
+      cur = queue[idx]
+      idx += 1
+      if visited.contains(cur):
+        continue
+      visited.add(cur)
+      for appId in orderedAppIds:
+        if picked.length >= maxCount:
+          break
+        if folderOfApp(appId) == cur and not picked.contains(appId):
+          picked.add(appId)
+      if picked.length < maxCount:
+        kids = childFoldersOf(cur)
+        for k in kids:
+          if not visited.contains(k.id):
+            queue.add(k.id)
+    return picked
+
+  countAppsRecursive(folderId: String, allAppIds: List<String>) -> int:
+    scope = descendantFolderIds(folderId)
+    var count = 0
+    for appId in allAppIds:
+      fid = folderOfApp(appId)
+      if fid != null and scope.contains(fid):
+        count += 1
+    return count
+
+  # --- Manifest + Custom Tags ---
+  effectiveTagsFor(appId: String, manifestTags: List<String>) -> List<String>:
+    hidden = hiddenManifestTags[appId]
+    var hiddenLower: Set<String> = Set<String>()
+    if hidden != null:
+      for h in hidden:
+        hiddenLower.add(h.trim().toLowerCase())
+    var combined: List<String> = []
+    for mt in manifestTags:
+      if not hiddenLower.contains(mt.trim().toLowerCase()):
+        combined.add(mt)
+    extra = customTags[appId]
+    if extra != null:
+      for ct in extra:
+        combined.add(ct)
+    return QudsAppManifest.normalizeTags(combined)
+
+  appHasTag(appId: String, manifestTags: List<String>, targetTag: String) -> bool:
+    needle = targetTag.trim().toLowerCase()
+    if needle.isEmpty:
+      return true
+    tags = effectiveTagsFor(appId, manifestTags)
+    for t in tags:
+      if t.toLowerCase() == needle:
+        return true
+    return false
+
+  addCustomTags(appId: String, rawInput: String) -> List<String>:
+    parsed = QudsAppManifest.parseTagsString(rawInput)
+    if parsed.isEmpty:
+      return []
+    existing = customTags[appId]
+    var list: List<String> = if existing != null: List<String>.from(existing) else: []
+    hidden = hiddenManifestTags[appId]
+    var hiddenList: List<String> = if hidden != null: List<String>.from(hidden) else: []
+    for tag in parsed:
+      low = tag.toLowerCase()
+      hiddenList.removeWhere((h: String) -> h.toLowerCase() == low)
+      list.add(tag)
+    customTags[appId] = QudsAppManifest.normalizeTags(list)
+    if hiddenList.isEmpty:
+      hiddenManifestTags.remove(appId)
+    else:
+      hiddenManifestTags[appId] = hiddenList
+    return parsed
+
+  removeTag(appId: String, tag: String, manifestTags: List<String>) -> void:
+    low = tag.trim().toLowerCase()
+    if low.isEmpty:
+      return
+    existing = customTags[appId]
+    if existing != null:
+      var next: List<String> = []
+      for c in existing:
+        if c.toLowerCase() != low:
+          next.add(c)
+      if next.isEmpty:
+        customTags.remove(appId)
+      else:
+        customTags[appId] = next
+    var inManifest = false
+    for mt in manifestTags:
+      if mt.trim().toLowerCase() == low:
+        inManifest = true
+        break
+    if inManifest:
+      hExist = hiddenManifestTags[appId]
+      var hList: List<String> = if hExist != null: List<String>.from(hExist) else: []
+      hList.add(tag.trim())
+      hiddenManifestTags[appId] = QudsAppManifest.normalizeTags(hList)
+
   toJsonMap() -> Map<String, Object?>:
     out = Map<String, Object?>()
     out["isArabic"] = isArabic
@@ -74,6 +347,13 @@ class QudsPlayerSettings:
     out["lastLaunched"] = lastLaunched
     out["installedAt"] = installedAt
     out["deniedCapabilities"] = deniedCapabilities
+    var folderJson: List<Map<String, Object?>> = []
+    for f in folders:
+      folderJson.add(f.toJsonMap())
+    out["folders"] = folderJson
+    out["appFolders"] = appFolders
+    out["customTags"] = customTags
+    out["hiddenManifestTags"] = hiddenManifestTags
     return out
 
 _parsePlayerSettings(raw: Map<dynamic, dynamic>) -> QudsPlayerSettings:
@@ -118,6 +398,52 @@ _parsePlayerSettings(raw: Map<dynamic, dynamic>) -> QudsPlayerSettings:
         for c in valList:
           caps.add("{c}")
         s.deniedCapabilities["{entry.key}"] = caps
+  rawFolders = raw["folders"]
+  if rawFolders is List:
+    fList = rawFolders as List<dynamic>
+    for item in fList:
+      if item is Map:
+        fm = item as Map<dynamic, dynamic>
+        fid = "{fm["id"] ?? ""}".trim()
+        fname = "{fm["name"] ?? ""}".trim()
+        rawParent = fm["parentId"]
+        fparent = if rawParent is String and rawParent.trim().isNotEmpty: rawParent.trim() else: null
+        fcolor = "{fm["colorHex"] ?? "#14B8A6"}".trim()
+        if fid.isNotEmpty and fname.isNotEmpty:
+          s.folders.add(QudsAppFolder(id: fid, name: fname, parentId: fparent, colorHex: if fcolor.isEmpty: "#14B8A6" else: fcolor))
+  rawAppFolders = raw["appFolders"]
+  if rawAppFolders is Map:
+    afMap = rawAppFolders as Map<dynamic, dynamic>
+    for entry in afMap.entries:
+      fid = "{entry.value}".trim()
+      if fid.isNotEmpty:
+        s.appFolders["{entry.key}"] = fid
+  rawCustomTags = raw["customTags"]
+  if rawCustomTags is Map:
+    ctMap = rawCustomTags as Map<dynamic, dynamic>
+    for entry in ctMap.entries:
+      val = entry.value
+      if val is List:
+        vList = val as List<dynamic>
+        var tags: List<String> = []
+        for t in vList:
+          tags.add("{t}")
+        norm = QudsAppManifest.normalizeTags(tags)
+        if norm.isNotEmpty:
+          s.customTags["{entry.key}"] = norm
+  rawHiddenTags = raw["hiddenManifestTags"]
+  if rawHiddenTags is Map:
+    htMap = rawHiddenTags as Map<dynamic, dynamic>
+    for entry in htMap.entries:
+      val = entry.value
+      if val is List:
+        vList = val as List<dynamic>
+        var tags: List<String> = []
+        for t in vList:
+          tags.add("{t}")
+        norm = QudsAppManifest.normalizeTags(tags)
+        if norm.isNotEmpty:
+          s.hiddenManifestTags["{entry.key}"] = norm
   return s
 
 _settingsFile() async -> Future<File>:

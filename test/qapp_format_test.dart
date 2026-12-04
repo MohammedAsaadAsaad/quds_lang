@@ -692,5 +692,29 @@ onAction(action: String, data: Map, payload: Map) -> Map:
         await r2.dispose();
       },
     );
+
+    test('QudsAppManifest tags normalize, deduplicate, and round-trip inside signed .qapp bundles', () {
+      expect(
+        QudsAppManifest.parseTagsString('#رياضيات, 3D، #3d ; أدوات ,  رياضيات '),
+        equals(['رياضيات', '3D', 'أدوات']),
+      );
+      final manifest = QudsAppManifest(
+        id: 'tagged_demo',
+        name: 'Tagged Demo',
+        nameAr: 'تطبيق موسوم',
+        version: '1.0.0',
+        tags: QudsAppManifest.normalizeTags(['#رياضيات', '3D', '3d', 'تعليمي']),
+      );
+      final pkg = QappPackage.build(
+        manifest: manifest,
+        files: const {'main.quds': 'x = 1\n'},
+      );
+      final kp = generateEd25519KeyPair();
+      final bytes = QappCodec.encode(pkg, signingSeed: kp.seed);
+      final inspected = QappCodec.inspect(bytes);
+      expect(inspected.manifest.tags, equals(['رياضيات', '3D', 'تعليمي']));
+      final decoded = QappCodec.decode(bytes);
+      expect(decoded.package.manifest.tags, equals(['رياضيات', '3D', 'تعليمي']));
+    });
   });
 }

@@ -56,6 +56,7 @@ void main() {
         kind == 'core_cli' ? 'core' : 'ui',
         false,
         QudsAppManifest.allPlatforms,
+        null,
       );
       expect(qappRes.format, 'qapp');
       expect(qappRes.hasIcon, isTrue);
@@ -267,13 +268,22 @@ void main() {
     expect(find.byType(QudsInteractiveViewport3DWidget), findsOneWidget);
   });
 
-  test('Quds IDE exports platform-restricted (Windows-only) .qapp manifest accurately', () async {
+  test('Quds IDE exports platform-restricted (Windows-only) & tagged .qapp manifest accurately', () async {
     final dir = await createDiskProject('win_only_demo', 'Windows Utility', 'core_cli');
     final ws = loadDiskWorkspace(dir.path);
-    final res = await exportProjectAsQapp(dir.path, ws, '1.2.0', 'core', false, const ['windows']);
+    final res = await exportProjectAsQapp(
+      dir.path,
+      ws,
+      '1.2.0',
+      'core',
+      false,
+      const ['windows'],
+      const ['أدوات', 'CLI', 'windows'],
+    );
     final bytes = File(res.filePath).readAsBytesSync();
     final info = QappCodec.inspect(bytes);
     expect(info.manifest.supportedPlatforms, equals(['windows']));
+    expect(info.manifest.tags, equals(['أدوات', 'CLI', 'windows']));
     expect(
       QappCodec.checkCompatibility(info.manifest, QudsRuntimeInfo.currentPlayer.withPlatform('windows')).compatible,
       isTrue,

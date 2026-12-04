@@ -338,20 +338,22 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         _openProject(p)
         break
 
-  _doExportQapp(minRt: String, rtType: String, bytecodeOnly: bool, targetPlatforms: List<String>) async -> Future<void>:
+  _doExportQapp(minRt: String, rtType: String, bytecodeOnly: bool, targetPlatforms: List<String>, tagsOverride: List<String>? = null) async -> Future<void>:
     try:
-      res = await exportProjectAsQapp(activeProjectDir, workspace, minRt, rtType, bytecodeOnly, targetPlatforms: targetPlatforms)
+      res = await exportProjectAsQapp(activeProjectDir, workspace, minRt, rtType, bytecodeOnly, targetPlatforms: targetPlatforms, tagsOverride: tagsOverride)
       await Clipboard.setData(ClipboardData(text: res.copyableB64))
       if not mounted:
         return
       platsText = targetPlatforms.join(", ")
       upd = () -> :
         bottomTab = 1
-        consoleLines.add("📦 .qapp -> {res.filePath} ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB)")
-        consoleLines.add("🎯 Manifest Platforms: {platsText}")
+        consoleLines.add("[QAPP] {res.filePath} ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB)")
+        consoleLines.add("[PLAT] Manifest Platforms: {platsText}")
+        if tagsOverride != null and tagsOverride.isNotEmpty:
+          consoleLines.add("[TAGS] {tagsOverride.join(", ")}")
         if res.bundledPackages.isNotEmpty:
-          consoleLines.add("📚 Bundled pub.dev: {res.bundledPackages.join(", ")}")
-        consoleLines.add("🎨 OS Icons: {res.osIconNote}")
+          consoleLines.add("[PUB] Bundled pub.dev: {res.bundledPackages.join(", ")}")
+        consoleLines.add("[ICON] OS Icons: {res.osIconNote}")
       setState(upd)
       _showSnack(t("تم بناء .qapp للبيئات ({platsText}) ونسخ QAPP_B64!", "Built .qapp for ({platsText}) & copied QAPP_B64!"))
     catch e:
@@ -508,6 +510,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _openPackageExportSheet() -> void:
     _saveAllFiles()
     minRtCtrl = TextEditingController(text: "1.2.0")
+    tagsCtrl = TextEditingController(text: readProjectTags(workspace).join(", "))
     var rtType = "ui"
     var bytecodeOnly = false
     var selAndroid = true
@@ -550,6 +553,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
             setSheet(upd)
           onQapp = () -> :
             minRt = minRtCtrl.text.trim()
+            parsedTags = QudsAppManifest.parseTagsString(tagsCtrl.text)
             var chosen: List<String> = []
             if selAndroid:
               chosen.add("android")
@@ -564,7 +568,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
             if chosen.isEmpty:
               chosen.add("android")
             Navigator.of(ctx).pop()
-            _doExportQapp(minRt, rtType, bytecodeOnly, chosen)
+            _doExportQapp(minRt, rtType, bytecodeOnly, chosen, tagsOverride: parsedTags)
           onQpkg = () -> :
             minRt = minRtCtrl.text.trim()
             Navigator.of(ctx).pop()
@@ -601,7 +605,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                       FilterChip(key: Key("ide_plat_macos"), selected: selMacos, label: Text("macOS"), onSelected: (_: bool) -> togglePlat("macos"))
                       FilterChip(key: Key("ide_plat_android"), selected: selAndroid, label: Text("Android"), onSelected: (_: bool) -> togglePlat("android"))
                       FilterChip(key: Key("ide_plat_ios"), selected: selIos, label: Text("iOS"), onSelected: (_: bool) -> togglePlat("ios"))
-                  SizedBox(height: 12.0)
+                  SizedBox(height: 10.0)
+                  TextField(key: Key("ide_export_tags_input"), controller: tagsCtrl, style: qudsMonoStyle(size: 12.0, color: Color(0xFFF8FAFC)), decoration: InputDecoration(isDense: true, labelText: t("وسوم الحزمة (Tags — مفصولة بفاصلة للفرز في المشغّل)", "Package Tags (comma-separated for Player filtering)"), hintText: t("رياضيات, رسوم, 3D", "math, 3d, tools"), filled: true, fillColor: Color(0xFF0A0F17), border: rtBorder))
+                  SizedBox(height: 10.0)
                   Row:
                     children:
                       Expanded:

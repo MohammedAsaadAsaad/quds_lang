@@ -9,6 +9,7 @@ import 'package:quds_codepush_flutter/quds_codepush_flutter.dart';
 import 'package:quds_studio/audio_engine.dart';
 import 'package:quds_studio/standalone_app_page.dart';
 import '../.dart_tool/quds/out/lib/main.dart';
+import '../.dart_tool/quds/out/lib/player_home_page.dart';
 import '../.dart_tool/quds/out/lib/player_settings_store.dart';
 import '../.dart_tool/quds/out/lib/qapp_library_store.dart';
 import '../.dart_tool/quds/out/lib/quds_ui_app_page.dart';
@@ -908,5 +909,129 @@ void main() {
     expect(find.text('HOME_SCREEN'), findsOneWidget);
     expect(QudsAudioEngine.instance.stopGeneration, greaterThan(genBeforePop));
     expect(QudsAudioEngine.instance.activeHumCount, 0);
+  });
+
+  test(
+      'QudsPlayerSettings supports infinitely nested folders, cycle safety, recursive up-to-4 preview cap, safe deletion & manifest+custom tags',
+      () {
+    final s = QudsPlayerSettings();
+    final rootTools = s.createFolder('الأدوات', null, '#38BDF8');
+    final subMath = s.createFolder('الرياضيات', rootTools.id, '#14B8A6');
+    final sub3d = s.createFolder('رسوم 3D', subMath.id, '#8B5CF6');
+
+    // Breadcrumbs trace root -> الأدوات -> الرياضيات -> رسوم 3D
+    final crumbs = s.folderBreadcrumbs(sub3d.id);
+    expect(crumbs.map((f) => f.name).toList(), ['الأدوات', 'الرياضيات', 'رسوم 3D']);
+
+    // Cycle safety: cannot move parent into its own descendant or itself!
+    expect(s.moveFolder(rootTools.id, sub3d.id), isFalse);
+    expect(s.moveFolder(rootTools.id, rootTools.id), isFalse);
+
+    // Put 2 apps in rootTools, 2 in subMath, 2 in sub3d (6 apps total in subtree)
+    final allApps = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'];
+    s.moveAppToFolder('a1', rootTools.id);
+    s.moveAppToFolder('a2', rootTools.id);
+    s.moveAppToFolder('a3', subMath.id);
+    s.moveAppToFolder('a4', subMath.id);
+    s.moveAppToFolder('a5', sub3d.id);
+    s.moveAppToFolder('a6', sub3d.id);
+
+    // Preview MUST cap at 4 icons max, gathering recursively via BFS!
+    final preview4 = s.collectPreviewAppIds(rootTools.id, allApps, 4);
+    expect(preview4.length, 4);
+    expect(preview4, equals(['a1', 'a2', 'a3', 'a4']));
+    expect(s.countAppsRecursive(rootTools.id, allApps), 6);
+
+    // Even a parent folder with ONLY subfolders still previews up to 4 icons from children
+    final emptyParent = s.createFolder('الحاوية', null, '#14B8A6');
+    final leafSub = s.createFolder('فرعي', emptyParent.id, '#14B8A6');
+    s.moveAppToFolder('a6', leafSub.id);
+    expect(s.collectPreviewAppIds(emptyParent.id, allApps, 4), equals(['a6']));
+
+    // Deleting a middle folder promotes its child apps AND child subfolders safely up to parent!
+    s.deleteFolder(subMath.id);
+    expect(s.findFolder(subMath.id), isNull);
+    expect(s.findFolder(sub3d.id)?.parentId, rootTools.id);
+    expect(s.folderOfApp('a3'), rootTools.id);
+    expect(s.folderOfApp('a4'), rootTools.id);
+    expect(s.folderOfApp('a5'), sub3d.id);
+
+    // Tags: manifest tags + custom tags + removal (even hiding a manifest tag)
+    final manifestTags = ['رياضيات', '3D'];
+    expect(s.effectiveTagsFor('a1', manifestTags), equals(['رياضيات', '3D']));
+    s.addCustomTags('a1', '#مفضّل، أدوات , 3d');
+    expect(s.effectiveTagsFor('a1', manifestTags), equals(['رياضيات', '3D', 'مفضّل', 'أدوات']));
+    expect(s.appHasTag('a1', manifestTags, '3d'), isTrue);
+    s.removeTag('a1', 'رياضيات', manifestTags);
+    expect(s.effectiveTagsFor('a1', manifestTags), equals(['3D', 'مفضّل', 'أدوات']));
+  });
+
+  testWidgets(
+      'QudsPlayerApp v1.4.0 creates nested folders, renders up-to-4 icon folder preview, navigates breadcrumbs, and filters by #tags',
+      (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final settings = QudsPlayerSettings();
+    final fMain = settings.createFolder('مجلد العلوم', null, '#38BDF8');
+    final fSub = settings.createFolder('مختبرات فرعية', fMain.id, '#8B5CF6');
+    settings.moveAppToFolder('quds_prism_optics', fMain.id);
+    settings.moveAppToFolder('quds_orbital_3d', fSub.id);
+    settings.addCustomTags('quds_mini_flight', 'ممتع, 2D');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QudsPlayerHomePage(
+          isArabic: true,
+          isDark: true,
+          settings: settings,
+          onToggleLanguage: () {},
+          onToggleTheme: () {},
+          onSettingsChanged: () {},
+        ),
+      ),
+    );
+
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      if (find.byKey(Key('qapp_folder_${fMain.id}')).evaluate().isNotEmpty) {
+        break;
+      }
+    }
+    await tester.pump();
+
+    // 1. Root desktop shows folder tile with preview box (and hides apps that live inside folders!)
+    expect(find.byKey(Key('qapp_folder_${fMain.id}')), findsOneWidget);
+    expect(find.byKey(Key('qapp_folder_preview_${fMain.id}')), findsOneWidget);
+    expect(find.byKey(const Key('qapp_card_quds_prism_optics')), findsNothing);
+    expect(find.byKey(const Key('qapp_card_quds_mini_flight')), findsOneWidget);
+
+    // 2. Tap folder -> enters folder, displays breadcrumb bar, shows direct app AND nested subfolder!
+    await tester.tap(find.byKey(Key('qapp_folder_${fMain.id}')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const Key('player_crumb_root')), findsOneWidget);
+    expect(find.byKey(Key('qapp_folder_${fSub.id}')), findsOneWidget);
+    expect(find.byKey(const Key('qapp_card_quds_prism_optics')), findsOneWidget);
+
+    // 3. Tap nested subfolder -> navigates deeper & shows quds_orbital_3d!
+    await tester.tap(find.byKey(Key('qapp_folder_${fSub.id}')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const Key('qapp_card_quds_orbital_3d')), findsOneWidget);
+    expect(find.byKey(Key('player_crumb_${fSub.id}')), findsOneWidget);
+
+    // 4. Tap Root breadcrumb -> returns to top-level Home!
+    await tester.tap(find.byKey(const Key('player_crumb_root')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(Key('qapp_folder_${fMain.id}')), findsOneWidget);
+
+    // 5. Filter by custom tag "#ممتع" -> finds quds_mini_flight cleanly!
+    expect(find.byKey(const Key('player_tag_ممتع')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('player_tag_ممتع')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const Key('qapp_card_quds_mini_flight')), findsOneWidget);
+    expect(find.byKey(const Key('qapp_card_quds_orbital_3d')), findsNothing);
   });
 }

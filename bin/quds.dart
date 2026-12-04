@@ -19,7 +19,6 @@ import 'package:quds/src/walk.dart';
 import 'package:quds/src/sdk.dart';
 import 'package:quds/src/cli_ui.dart';
 import 'package:quds/src/toolchain.dart';
-import 'package:quds/src/qapp_pub_bundler.dart';
 
 Future<void> main(List<String> rawArguments) async {
   final parsed = extractGlobalCliFlags(rawArguments);
@@ -7609,6 +7608,20 @@ Usage:
         bytecodeAbi: QudsRuntimeInfo.currentPlayer.bytecodeAbi,
       );
 
+      final cliTags = opt('--tags');
+      final rawManifestTags = manifestJson['tags'];
+      final List<String> resolvedTags;
+      if (cliTags != null && cliTags.trim().isNotEmpty) {
+        resolvedTags = QudsAppManifest.parseTagsString(cliTags);
+      } else if (rawManifestTags is List) {
+        resolvedTags =
+            QudsAppManifest.normalizeTags([for (final t in rawManifestTags) '$t']);
+      } else if (rawManifestTags is String) {
+        resolvedTags = QudsAppManifest.parseTagsString(rawManifestTags);
+      } else {
+        resolvedTags = const [];
+      }
+
       final manifest = QudsAppManifest(
         id: opt('--id') ?? '${manifestJson['id'] ?? baseName}',
         name: opt('--name') ?? '${manifestJson['name'] ?? baseName}',
@@ -7618,6 +7631,7 @@ Usage:
         description: '${manifestJson['description'] ?? ''}',
         descriptionAr: '${manifestJson['descriptionAr'] ?? ''}',
         category: '${manifestJson['category'] ?? 'app'}',
+        tags: resolvedTags,
         accentColor: '${manifestJson['accentColor'] ?? '#2DD4BF'}',
         entryPoint: entryPoint,
         hostType: QudsRuntimeType.fromId(

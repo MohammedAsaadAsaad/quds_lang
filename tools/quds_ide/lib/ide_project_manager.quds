@@ -473,7 +473,19 @@ removeProjectDependency(projectDirPath: String, ws: QudsWorkspace, pkgName: Stri
   catch err:
     noop = 0
 
-_readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId: String, targetPlatforms: List<String>) -> QudsAppManifest:
+readProjectTags(ws: QudsWorkspace) -> List<String>:
+  rawMf = ws.readFile("quds_app.json")
+  if rawMf == null:
+    return []
+  try:
+    obj = jsonDecode(rawMf)
+    if obj is Map<String, Object?>:
+      return QudsAppManifest.fromJson(obj).tags
+  catch e:
+    noop = 0
+  return []
+
+_readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId: String, targetPlatforms: List<String>, overrideTags: List<String>? = null) -> QudsAppManifest:
   var name = ws.name
   var nameAr = ws.name
   var ver = "1.0.0"
@@ -481,6 +493,7 @@ _readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId:
   var descAr = "مبني عبر بيئة تطوير قدس Quds IDE v2.0"
   var cat = "app"
   var accent = "#38BDF8"
+  var tags: List<String> = []
   rawMf = ws.readFile("quds_app.json")
   if rawMf != null:
     try:
@@ -494,8 +507,10 @@ _readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId:
         descAr = parsed.descriptionAr
         cat = parsed.category
         accent = parsed.accentColor
+        tags = parsed.tags
     catch e:
       noop = 0
+  finalTags = if overrideTags != null: QudsAppManifest.normalizeTags(overrideTags) else: tags
   plats = if targetPlatforms.isEmpty: QudsAppManifest.allPlatforms else: targetPlatforms
   return QudsAppManifest:
     id: ws.name
@@ -506,6 +521,7 @@ _readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId:
     description: desc
     descriptionAr: descAr
     category: cat
+    tags: finalTags
     accentColor: accent
     entryPoint: ws.entryPoint
     hostType: QudsRuntimeType.fromId(runtimeTypeId)
@@ -514,9 +530,9 @@ _readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId:
     supportedPlatforms: plats
     iconPath: if ws.binaryAssets.containsKey("assets/icon.png"): "assets/icon.png" else: null
 
-exportProjectAsQapp(projectDirPath: String, ws: QudsWorkspace, minRuntime: String, runtimeTypeId: String, bytecodeOnly: bool, targetPlatforms: List<String> = QudsAppManifest.allPlatforms) async -> Future<IdeExportResult>:
+exportProjectAsQapp(projectDirPath: String, ws: QudsWorkspace, minRuntime: String, runtimeTypeId: String, bytecodeOnly: bool, targetPlatforms: List<String> = QudsAppManifest.allPlatforms, tagsOverride: List<String>? = null) async -> Future<IdeExportResult>:
   existingDeps = readProjectDependencies(ws)
-  manifest = _readManifestFromWorkspace(ws, minRuntime, runtimeTypeId, targetPlatforms)
+  manifest = _readManifestFromWorkspace(ws, minRuntime, runtimeTypeId, targetPlatforms, overrideTags: tagsOverride)
   manifestMap = manifest.toJson()
   if existingDeps.isNotEmpty:
     manifestMap["dependencies"] = existingDeps

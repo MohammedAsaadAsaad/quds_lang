@@ -260,6 +260,7 @@ class QudsAppManifest {
     this.description = '',
     this.descriptionAr = '',
     this.category = 'app',
+    this.tags = const [],
     this.accentColor = '#2DD4BF',
     this.entryPoint = 'main.quds',
     this.hostType = QudsRuntimeType.ui,
@@ -282,6 +283,31 @@ class QudsAppManifest {
     'macos',
   ];
 
+  /// Trims, strips leading `#`, and deduplicates tag strings case-insensitively.
+  static List<String> normalizeTags(Iterable<String> raw) {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final entry in raw) {
+      var clean = entry.trim();
+      while (clean.startsWith('#')) {
+        clean = clean.substring(1).trim();
+      }
+      if (clean.isEmpty) continue;
+      final key = clean.toLowerCase();
+      if (seen.add(key)) {
+        out.add(clean);
+      }
+    }
+    return out;
+  }
+
+  /// Parses a comma/Arabic-comma/semicolon-separated tag string into clean tags.
+  static List<String> parseTagsString(String raw) {
+    if (raw.trim().isEmpty) return const [];
+    final parts = raw.split(RegExp(r'[,،;\n]+'));
+    return normalizeTags(parts);
+  }
+
   final String id;
   final String name;
   final String nameAr;
@@ -290,6 +316,10 @@ class QudsAppManifest {
   final String description;
   final String descriptionAr;
   final String category;
+
+  /// Optional general-purpose tags for organizing and filtering `.qapp` bundles
+  /// inside Quds Player (e.g. `['math', '3d', 'tools']` or `['رياضيات', 'تعليمي']`).
+  final List<String> tags;
   final String accentColor;
   final String entryPoint;
   final QudsRuntimeType hostType;
@@ -362,6 +392,7 @@ class QudsAppManifest {
         'description': description,
         if (descriptionAr.isNotEmpty) 'descriptionAr': descriptionAr,
         'category': category,
+        if (tags.isNotEmpty) 'tags': normalizeTags(tags),
         'accentColor': accentColor,
         'entryPoint': entryPoint,
         'runtimeType': hostType.id,
@@ -375,43 +406,55 @@ class QudsAppManifest {
         if (iconPath != null) 'iconPath': iconPath,
       };
 
-  static QudsAppManifest fromJson(Map<String, Object?> json) => QudsAppManifest(
-        id: '${json['id'] ?? 'quds_app'}',
-        name: '${json['name'] ?? 'Quds App'}',
-        nameAr: '${json['nameAr'] ?? ''}',
-        version: '${json['version'] ?? '1.0.0'}',
-        author: '${json['author'] ?? ''}',
-        description: '${json['description'] ?? ''}',
-        descriptionAr: '${json['descriptionAr'] ?? ''}',
-        category: '${json['category'] ?? 'app'}',
-        accentColor: '${json['accentColor'] ?? '#2DD4BF'}',
-        entryPoint: '${json['entryPoint'] ?? 'main.quds'}',
-        hostType: QudsRuntimeType.fromId(json['runtimeType'] as String?),
-        profile: '${json['profile'] ?? 'ui'}',
-        compatibility: QudsRuntimeCompatibility.fromJson(
-          json['compatibility'] is Map
-              ? Map<String, Object?>.from(json['compatibility'] as Map)
-              : null,
-        ),
-        requiredCapabilities: [
-          for (final c in (json['requiredCapabilities'] as List? ?? const []))
-            '$c',
-        ],
-        optionalCapabilities: [
-          for (final c in (json['optionalCapabilities'] as List? ?? const []))
-            '$c',
-        ],
-        supportedPlatforms: json['supportedPlatforms'] is List &&
-                (json['supportedPlatforms'] as List).isNotEmpty
-            ? [
-                for (final p in (json['supportedPlatforms'] as List))
-                  '$p'.trim().toLowerCase(),
-              ]
-            : allPlatforms,
-        compactControls: json['compactControls'] == true,
-        preferredOrientation: '${json['preferredOrientation'] ?? 'auto'}',
-        iconPath: json['iconPath'] as String?,
-      );
+  static QudsAppManifest fromJson(Map<String, Object?> json) {
+    final rawTags = json['tags'];
+    final List<String> parsedTags;
+    if (rawTags is List) {
+      parsedTags = normalizeTags([for (final t in rawTags) '$t']);
+    } else if (rawTags is String) {
+      parsedTags = parseTagsString(rawTags);
+    } else {
+      parsedTags = const [];
+    }
+    return QudsAppManifest(
+      id: '${json['id'] ?? 'quds_app'}',
+      name: '${json['name'] ?? 'Quds App'}',
+      nameAr: '${json['nameAr'] ?? ''}',
+      version: '${json['version'] ?? '1.0.0'}',
+      author: '${json['author'] ?? ''}',
+      description: '${json['description'] ?? ''}',
+      descriptionAr: '${json['descriptionAr'] ?? ''}',
+      category: '${json['category'] ?? 'app'}',
+      tags: parsedTags,
+      accentColor: '${json['accentColor'] ?? '#2DD4BF'}',
+      entryPoint: '${json['entryPoint'] ?? 'main.quds'}',
+      hostType: QudsRuntimeType.fromId(json['runtimeType'] as String?),
+      profile: '${json['profile'] ?? 'ui'}',
+      compatibility: QudsRuntimeCompatibility.fromJson(
+        json['compatibility'] is Map
+            ? Map<String, Object?>.from(json['compatibility'] as Map)
+            : null,
+      ),
+      requiredCapabilities: [
+        for (final c in (json['requiredCapabilities'] as List? ?? const []))
+          '$c',
+      ],
+      optionalCapabilities: [
+        for (final c in (json['optionalCapabilities'] as List? ?? const []))
+          '$c',
+      ],
+      supportedPlatforms: json['supportedPlatforms'] is List &&
+              (json['supportedPlatforms'] as List).isNotEmpty
+          ? [
+              for (final p in (json['supportedPlatforms'] as List))
+                '$p'.trim().toLowerCase(),
+            ]
+          : allPlatforms,
+      compactControls: json['compactControls'] == true,
+      preferredOrientation: '${json['preferredOrientation'] ?? 'auto'}',
+      iconPath: json['iconPath'] as String?,
+    );
+  }
 }
 
 /// In-memory representation of a Quds `.qapp` executable bundle.

@@ -205,19 +205,52 @@ class QudsSduiRenderer {
       final seed = _parseColor(node['accentColor']) ??
           (isLight ? const Color(0xFF2563EB) : const Color(0xFF14B8A6));
       final base = Theme.of(context);
+      final cardBg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF111827);
+      final cardBorder = isLight ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B);
+      final cs = ColorScheme.fromSeed(
+        seedColor: seed,
+        brightness: isLight ? Brightness.light : Brightness.dark,
+        surface: cardBg,
+      );
       built = Theme(
         data: ThemeData(
           useMaterial3: true,
           brightness: isLight ? Brightness.light : Brightness.dark,
           fontFamily: base.textTheme.bodyMedium?.fontFamily,
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: seed,
-            brightness: isLight ? Brightness.light : Brightness.dark,
-            surface:
-                isLight ? const Color(0xFFFFFFFF) : const Color(0xFF101722),
-          ),
+          colorScheme: cs,
           scaffoldBackgroundColor: _parseColor(node['bg']) ??
               (isLight ? const Color(0xFFF5F7FB) : const Color(0xFF080D14)),
+          cardTheme: CardThemeData(
+            color: cardBg,
+            surfaceTintColor: Colors.transparent,
+            elevation: isLight ? 1.5 : 0.0,
+            shadowColor: isLight
+                ? const Color(0xFF0F172A).withValues(alpha: 0.08)
+                : Colors.transparent,
+            margin: EdgeInsets.zero,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: cardBorder, width: 1.0),
+            ),
+          ),
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: isLight ? const Color(0xFFFFFFFF) : const Color(0xFF0F172A),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: cardBorder),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: cardBorder),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: seed, width: 1.6),
+            ),
+          ),
         ),
         child: built,
       );
@@ -696,6 +729,7 @@ class QudsSduiRenderer {
     final cols = (_asInt(node['columns']) ?? 2).clamp(1, 6);
     final gap = _asDouble(node['gap']) ?? 12;
     final pad = _asDouble(node['padding']) ?? 0;
+    final ratio = _asDouble(node['aspectRatio']) ?? 1.38;
     final items = _renderChildren(context, node['children']);
     return GridView.count(
       shrinkWrap: true,
@@ -704,6 +738,7 @@ class QudsSduiRenderer {
       crossAxisCount: cols,
       mainAxisSpacing: gap,
       crossAxisSpacing: gap,
+      childAspectRatio: ratio,
       children: items,
     );
   }
@@ -923,20 +958,55 @@ class QudsSduiRenderer {
   }
 
   Widget _buildChip(BuildContext context, Map<Object?, Object?> node) {
-    final label = Text('${node['label'] ?? ''}');
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final selected = node['selected'] == true;
+    final labelText = '${node['label'] ?? ''}';
     final tap = node['onTap'] as String?;
     final payload = _asStringMap(node['payload']);
     final avatar = node['icon'] != null
-        ? Icon(_resolveIcon('${node['icon']}'), size: 16)
+        ? Icon(
+            _resolveIcon('${node['icon']}'),
+            size: 16,
+            color: selected ? cs.primary : null,
+          )
         : null;
+    final bg = selected
+        ? cs.primary.withValues(alpha: isDark ? 0.24 : 0.14)
+        : (isDark ? const Color(0xFF111827) : const Color(0xFFFFFFFF));
+    final border = selected
+        ? cs.primary
+        : (isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1));
+    final labelWidget = Text(
+      labelText,
+      style: TextStyle(
+        fontSize: 12.5,
+        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+        color: selected
+            ? cs.primary
+            : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155)),
+      ),
+    );
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(10),
+      side: BorderSide(color: border, width: selected ? 1.4 : 1.0),
+    );
     if (tap != null) {
       return ActionChip(
         avatar: avatar,
-        label: label,
+        label: labelWidget,
+        backgroundColor: bg,
+        shape: shape,
         onPressed: () => onAction(tap, payload),
       );
     }
-    return Chip(avatar: avatar, label: label);
+    return Chip(
+      avatar: avatar,
+      label: labelWidget,
+      backgroundColor: bg,
+      shape: shape,
+    );
   }
 
   Widget _buildMetric(BuildContext context, Map<Object?, Object?> node) {
@@ -1009,12 +1079,17 @@ class QudsSduiRenderer {
   }
 
   Widget _buildBar(BuildContext context, Map<Object?, Object?> node) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final value = (_asDouble(node['value']) ?? 0.0).clamp(0.0, 1.0);
     final label = node['label'] as String?;
     final color = _parseColor(node['color']) ?? const Color(0xFF10B981);
-    final bg = _parseColor(node['bg']) ?? Colors.white.withValues(alpha: 0.14);
-    final h = _asDouble(node['height']) ?? 7.0;
-    final labelCol = _parseColor(node['labelColor']) ?? Colors.white;
+    final bg = _parseColor(node['bg']) ??
+        (isDark
+            ? Colors.white.withValues(alpha: 0.14)
+            : const Color(0xFFE2E8F0));
+    final h = _asDouble(node['height']) ?? 8.0;
+    final labelCol = _parseColor(node['labelColor']) ??
+        (isDark ? Colors.white : const Color(0xFF1E293B));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -1024,11 +1099,11 @@ class QudsSduiRenderer {
             label,
             style: TextStyle(
               color: labelCol,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w800,
+              fontSize: 12.0,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 3),
+          const SizedBox(height: 5),
         ],
         ClipRRect(
           borderRadius: BorderRadius.circular(h),

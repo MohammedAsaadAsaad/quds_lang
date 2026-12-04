@@ -1933,7 +1933,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                       SizedBox(width: 8.0)
                       Expanded:
                         child: Text(t("أدوات وإعدادات المشغّل", "Launcher Tools & Settings"), style: TextStyle(color: fg, fontSize: 16.0, fontWeight: FontWeight.w800))
-                      Text("v1.7.0", style: TextStyle(color: subFg, fontSize: 11.0, fontFamily: "JetBrainsMono"))
+                      Text("v1.7.1", style: TextStyle(color: subFg, fontSize: 11.0, fontFamily: "JetBrainsMono"))
                   SizedBox(height: 12.0)
                   actionTile("player_permissions_hub_btn", Icons.verified_user_rounded, Color(0xFF0284C7), t("مركز الصلاحيات الموحّد (28)", "Unified Permissions Hub (28)"), t("عرض مصفوفة صلاحيات النظام والتحكم بصلاحيات كل حزمة", "Inspect OS capabilities matrix & per-package permissions"), onOpenPerms)
                   actionTile("player_new_folder_btn", Icons.create_new_folder_rounded, Color(0xFF14B8A6), if currentFolderId != null: t("إنشاء مجلد فرعي", "New Subfolder") else: t("إنشاء مجلد جديد", "New Folder"), t("تنظيم التطبيقات داخل مجلدات ومجلدات فرعية", "Organize apps into folders & nested subfolders"), onNewFld)
@@ -2067,7 +2067,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                   crossAxisAlignment: CrossAxisAlignment.start
                   children:
                     Text(t("مشغّل قدس", "Quds Player"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _fg(), fontSize: 16.8, fontWeight: FontWeight.w900))
-                    Text("v1.7.0 · {apps.length} " + t("حزمة", "apps"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _subFg(), fontSize: 10.5))
+                    Text("v1.7.1 · {apps.length} " + t("حزمة", "apps"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _subFg(), fontSize: 10.5))
               InkWell:
                 key: Key("player_organize_mode_btn")
                 onTap: _toggleOrganizeMode

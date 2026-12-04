@@ -18,7 +18,19 @@ void main() {
       });
       expect(pure.tier, QudsPubCompatibilityTier.qappFull);
 
-      // 2. Flutter plugin -> compiledFlutter
+      // 2. Flutter MethodChannel package with Quds Host Shim -> qappShimmed
+      final shimmed = QudsPubRegistryClient.evaluatePubspecCompatibility({
+        'name': 'flutter_secure_storage',
+        'environment': {'sdk': '^3.3.0'},
+        'dependencies': {
+          'flutter': {'sdk': 'flutter'},
+        },
+        'flutter': {'plugin': {}},
+      });
+      expect(shimmed.tier, QudsPubCompatibilityTier.qappShimmed);
+      expect(shimmed.requiredHostCapabilities, equals(['keystore']));
+
+      // 3. Flutter plugin without Host Shim -> compiledFlutter
       final flt = QudsPubRegistryClient.evaluatePubspecCompatibility({
         'name': 'camera',
         'environment': {'sdk': '^3.3.0'},
@@ -29,7 +41,7 @@ void main() {
       });
       expect(flt.tier, QudsPubCompatibilityTier.compiledFlutter);
 
-      // 3. Native FFI -> compiledFlutter
+      // 4. Native FFI -> compiledFlutter
       final ffiPkg = QudsPubRegistryClient.evaluatePubspecCompatibility({
         'name': 'sqlite3',
         'environment': {'sdk': '^3.4.0'},
@@ -37,14 +49,14 @@ void main() {
       });
       expect(ffiPkg.tier, QudsPubCompatibilityTier.compiledFlutter);
 
-      // 4. Legacy Dart 2 (<3.0.0) -> incompatible
+      // 5. Legacy Dart 2 (<3.0.0) -> incompatible
       final legacy = QudsPubRegistryClient.evaluatePubspecCompatibility({
         'name': 'old_pkg',
         'environment': {'sdk': '>=2.12.0 <3.0.0'},
       });
       expect(legacy.tier, QudsPubCompatibilityTier.incompatible);
 
-      // 5. Retracted -> incompatible
+      // 6. Retracted -> incompatible
       final retracted = QudsPubRegistryClient.evaluatePubspecCompatibility(
         {
           'name': 'bad_ver',

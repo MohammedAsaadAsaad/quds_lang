@@ -261,6 +261,12 @@ export 'src/interpreter/qpkg_format.dart'
         QpkgException,
         QpkgInspectInfo,
         QpkgPackage;
+export 'src/interpreter/platform_channel_shim.dart'
+    show
+        QudsChannelShimCatalog,
+        QudsShimStorageOp,
+        QudsShimmedPackageSpec,
+        buildQudsChannelsModule;
 export 'src/interpreter/runtime_module.dart'
     show
         QudsPermissionPromptCallback,

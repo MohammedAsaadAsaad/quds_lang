@@ -12,13 +12,23 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'interpreter/platform_channel_shim.dart';
+
 /// Compatibility classification for a `pub.dev` package version in Quds.
 enum QudsPubCompatibilityTier {
   /// Pure Dart 3 package: works in interpreted `.qapp` bundles AND compiled Quds apps.
   qappFull('qapp_full', 'Quds .qapp + Compiled', 'متوافق بالكامل (.qapp + مترجَم)'),
 
-  /// Depends on Flutter SDK / native plugin / FFI: works in compiled Quds Flutter apps,
-  /// NOT directly embeddable inside interpreted `.qapp` bundles.
+  /// Popular Flutter `MethodChannel` package bridged inside `.qapp` via Quds
+  /// Player's Host-enforced 28-capability Platform Channel Shim (`quds:channels`).
+  qappShimmed(
+    'qapp_shimmed',
+    'Quds .qapp Host Shim',
+    'مدعوم عبر جسر مشغّل قدس (.qapp Shim)',
+  ),
+
+  /// Depends on Flutter SDK / native plugin / FFI without a Host Shim: works
+  /// in compiled Quds Flutter apps, NOT directly inside interpreted `.qapp`.
   compiledFlutter(
     'compiled_flutter',
     'Quds Flutter Compiled Only',
@@ -48,6 +58,7 @@ class QudsPubVersionInfo {
     required this.reasonEn,
     required this.reasonAr,
     required this.dependencies,
+    this.requiredHostCapabilities = const [],
   });
 
   final String version;
@@ -58,8 +69,14 @@ class QudsPubVersionInfo {
   final String reasonEn;
   final String reasonAr;
   final List<String> dependencies;
+  final List<String> requiredHostCapabilities;
 
-  bool get isQappCompatible => compatibility == QudsPubCompatibilityTier.qappFull;
+  bool get isQappCompatible =>
+      compatibility == QudsPubCompatibilityTier.qappFull ||
+      compatibility == QudsPubCompatibilityTier.qappShimmed;
+  bool get isPureDartQapp => compatibility == QudsPubCompatibilityTier.qappFull;
+  bool get isShimmedQapp =>
+      compatibility == QudsPubCompatibilityTier.qappShimmed;
   bool get isQudsUsable => compatibility != QudsPubCompatibilityTier.incompatible;
 
   String displayReason({required bool isArabic}) => isArabic ? reasonAr : reasonEn;
@@ -72,6 +89,7 @@ class QudsPubSearchHit {
     required this.description,
     required this.latestVersion,
     required this.compatibility,
+    this.requiredHostCapabilities = const [],
     this.likes = 0,
     this.pubPoints = 0,
     this.maxPubPoints = 160,
@@ -81,9 +99,14 @@ class QudsPubSearchHit {
   final String description;
   final String latestVersion;
   final QudsPubCompatibilityTier compatibility;
+  final List<String> requiredHostCapabilities;
   final int likes;
   final int pubPoints;
   final int maxPubPoints;
+
+  bool get isQappCompatible =>
+      compatibility == QudsPubCompatibilityTier.qappFull ||
+      compatibility == QudsPubCompatibilityTier.qappShimmed;
 }
 
 /// Full inspected `pub.dev` package details including all versions & per-version
@@ -95,6 +118,7 @@ class QudsPubPackageDetails {
     required this.latestVersion,
     required this.versions,
     required this.overallCompatibility,
+    this.requiredHostCapabilities = const [],
     this.recommendedQappVersion,
     this.recommendedCompiledVersion,
     this.homepage = '',
@@ -112,6 +136,7 @@ class QudsPubPackageDetails {
   final String latestVersion;
   final List<QudsPubVersionInfo> versions;
   final QudsPubCompatibilityTier overallCompatibility;
+  final List<String> requiredHostCapabilities;
   final String? recommendedQappVersion;
   final String? recommendedCompiledVersion;
   final String homepage;
@@ -150,10 +175,17 @@ class QudsPubRegistryClient {
     String reasonAr,
     String sdkConstraint,
     List<String> depNames,
+    List<String> requiredHostCapabilities,
   }) evaluatePubspecCompatibility(
     Map<String, Object?> pubspec, {
     bool retracted = false,
+    String packageName = '',
   }) {
+    final resolvedName = (packageName.trim().isNotEmpty
+            ? packageName
+            : '${pubspec['name'] ?? ''}')
+        .trim()
+        .toLowerCase();
     final env = pubspec['environment'];
     final sdkRaw = env is Map ? '${env['sdk'] ?? ''}'.trim() : '';
     final depsRaw = pubspec['dependencies'];
@@ -170,16 +202,40 @@ class QudsPubRegistryClient {
         reasonAr: 'تم سحب هذا الإصدار من قِبل الناشر.',
         sdkConstraint: sdkRaw.isEmpty ? 'any' : sdkRaw,
         depNames: depNames,
+        requiredHostCapabilities: const [],
       );
     }
 
     if (!_supportsDart3(sdkRaw)) {
       return (
         tier: QudsPubCompatibilityTier.incompatible,
-        reasonEn: 'Requires legacy Dart SDK ($sdkRaw) incompatible with Dart 3 / Quds 1.2.',
-        reasonAr: 'يتطلب إصدار Dart قديم ($sdkRaw) غير متوافق مع Dart 3 / قدس 1.2.',
+        reasonEn:
+            'Requires legacy Dart SDK ($sdkRaw) incompatible with Dart 3 / Quds 1.2.',
+        reasonAr:
+            'يتطلب إصدار Dart قديم ($sdkRaw) غير متوافق مع Dart 3 / قدس 1.2.',
         sdkConstraint: sdkRaw.isEmpty ? 'unknown' : sdkRaw,
         depNames: depNames,
+        requiredHostCapabilities: const [],
+      );
+    }
+
+    // Check if this package is directly supported in `.qapp` via Quds Host Shim!
+    final shimSpec = resolvedName.isNotEmpty
+        ? QudsChannelShimCatalog.byPackage(resolvedName)
+        : null;
+    if (shimSpec != null) {
+      final capsLabel = shimSpec.requiredCapabilities.isEmpty
+          ? 'none'
+          : shimSpec.requiredCapabilities.join(', ');
+      return (
+        tier: QudsPubCompatibilityTier.qappShimmed,
+        reasonEn:
+            'Supported inside .qapp via Quds Host Channel Shim (${shimSpec.summaryEn} Required Host capability: $capsLabel).',
+        reasonAr:
+            'مدعومة داخل .qapp عبر جسر قنوات مشغّل قدس — ${shimSpec.summaryAr}',
+        sdkConstraint: sdkRaw.isEmpty ? '>=3.0.0 <4.0.0' : sdkRaw,
+        depNames: depNames,
+        requiredHostCapabilities: shimSpec.requiredCapabilities,
       );
     }
 
@@ -202,11 +258,12 @@ class QudsPubRegistryClient {
       return (
         tier: QudsPubCompatibilityTier.compiledFlutter,
         reasonEn:
-            'Depends on Flutter SDK/plugins — works in compiled Quds Flutter builds, not inside interpreted .qapp.',
+            'Depends on Flutter SDK/plugins without a Host Shim — works in compiled Quds Flutter builds, not inside interpreted .qapp.',
         reasonAr:
-            'تعتمد على حزمة Flutter — تعمل في تطبيقات قدس المترجَمة ولا تُضمَّن داخل .qapp المفسَّر.',
+            'تعتمد على حزمة Flutter أصلية بلا جسر — تعمل في تطبيقات قدس المترجَمة ولا تُضمَّن داخل .qapp المفسَّر.',
         sdkConstraint: sdkRaw.isEmpty ? '>=3.0.0 <4.0.0' : sdkRaw,
         depNames: depNames,
+        requiredHostCapabilities: const [],
       );
     }
 
@@ -219,6 +276,7 @@ class QudsPubRegistryClient {
             'تستخدم ربط FFI أصلي — تعمل في البناء المترجَم فقط وليس داخل معزول .qapp.',
         sdkConstraint: sdkRaw.isEmpty ? '>=3.0.0 <4.0.0' : sdkRaw,
         depNames: depNames,
+        requiredHostCapabilities: const [],
       );
     }
 
@@ -230,6 +288,7 @@ class QudsPubRegistryClient {
           'حزمة Dart 3 نقية — تُضمَّن تلقائياً داخل .qapp المفسَّر وتعمل في البناء المترجَم.',
       sdkConstraint: sdkRaw.isEmpty ? '>=3.0.0 <4.0.0' : sdkRaw,
       depNames: depNames,
+      requiredHostCapabilities: const [],
     );
   }
 
@@ -312,6 +371,7 @@ class QudsPubRegistryClient {
           description: d.description,
           latestVersion: d.latestVersion,
           compatibility: d.overallCompatibility,
+          requiredHostCapabilities: d.requiredHostCapabilities,
           likes: d.likes,
           pubPoints: d.pubPoints,
           maxPubPoints: d.maxPubPoints,
@@ -374,6 +434,7 @@ class QudsPubRegistryClient {
       } catch (_) {}
     }
 
+    final pkgNameResolved = '${pkgJson['name'] ?? clean}';
     final latestObj = pkgJson['latest'];
     final latestPubspec = latestObj is Map && latestObj['pubspec'] is Map
         ? <String, Object?>{
@@ -403,7 +464,11 @@ class QudsPubRegistryClient {
                   '${e.key}': e.value,
               }
             : <String, Object?>{};
-        final eval = evaluatePubspecCompatibility(ps, retracted: retracted);
+        final eval = evaluatePubspecCompatibility(
+          ps,
+          retracted: retracted,
+          packageName: pkgNameResolved,
+        );
         parsedVersions.add(
           QudsPubVersionInfo(
             version: verStr,
@@ -414,46 +479,51 @@ class QudsPubRegistryClient {
             reasonEn: eval.reasonEn,
             reasonAr: eval.reasonAr,
             dependencies: eval.depNames,
+            requiredHostCapabilities: eval.requiredHostCapabilities,
           ),
         );
       }
     }
 
-    String? recQapp;
+    QudsPubVersionInfo? recQappInfo;
     String? recCompiled;
     for (final v in parsedVersions) {
-      if (recQapp == null && v.isQappCompatible && !v.version.contains('-')) {
-        recQapp = v.version;
+      if (recQappInfo == null && v.isQappCompatible && !v.version.contains('-')) {
+        recQappInfo = v;
       }
       if (recCompiled == null && v.isQudsUsable && !v.version.contains('-')) {
         recCompiled = v.version;
       }
     }
-    recQapp ??= parsedVersions
-        .where((v) => v.isQappCompatible)
-        .map((v) => v.version)
-        .firstOrNull;
+    recQappInfo ??= parsedVersions.where((v) => v.isQappCompatible).firstOrNull;
     recCompiled ??= parsedVersions
         .where((v) => v.isQudsUsable)
         .map((v) => v.version)
         .firstOrNull;
 
-    final latestEval = evaluatePubspecCompatibility(latestPubspec);
-    final overall = recQapp != null
-        ? QudsPubCompatibilityTier.qappFull
+    final latestEval = evaluatePubspecCompatibility(
+      latestPubspec,
+      packageName: pkgNameResolved,
+    );
+    final overall = recQappInfo != null
+        ? recQappInfo.compatibility
         : (recCompiled != null
             ? QudsPubCompatibilityTier.compiledFlutter
             : latestEval.tier);
+    final reqHostCaps = recQappInfo != null
+        ? recQappInfo.requiredHostCapabilities
+        : latestEval.requiredHostCapabilities;
 
     return QudsPubPackageDetails(
-      name: '${pkgJson['name'] ?? clean}',
+      name: pkgNameResolved,
       description: '${latestPubspec['description'] ?? ''}'.trim(),
       latestVersion: latestVer.isNotEmpty
           ? latestVer
           : (parsedVersions.isNotEmpty ? parsedVersions.first.version : ''),
       versions: parsedVersions,
       overallCompatibility: overall,
-      recommendedQappVersion: recQapp,
+      requiredHostCapabilities: reqHostCaps,
+      recommendedQappVersion: recQappInfo?.version,
       recommendedCompiledVersion: recCompiled,
       homepage: '${latestPubspec['homepage'] ?? ''}'.trim(),
       repository: '${latestPubspec['repository'] ?? ''}'.trim(),
@@ -478,24 +548,35 @@ class QudsPubRegistryClient {
       lastNetworkError = null;
       return override(uri);
     }
-    HttpClient? client;
-    try {
-      client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-      final req = await client.getUrl(uri).timeout(const Duration(seconds: 10));
-      req.headers.set('Accept', 'application/vnd.pub.v2+json');
-      req.headers.set('User-Agent', 'QudsIDE/2.1.1 (quds_lang)');
-      final resp = await req.close().timeout(const Duration(seconds: 10));
-      if (resp.statusCode != 200) {
-        await resp.drain<void>();
+    for (var attempt = 0; attempt < 2; attempt++) {
+      HttpClient? client;
+      try {
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+        final req =
+            await client.getUrl(uri).timeout(const Duration(seconds: 15));
+        req.headers.set('Accept', 'application/vnd.pub.v2+json');
+        req.headers.set('User-Agent', 'QudsIDE/2.2.0 (quds_lang)');
+        final resp = await req.close().timeout(const Duration(seconds: 15));
+        if (resp.statusCode != 200) {
+          await resp.drain<void>();
+          lastNetworkError = null;
+          return null;
+        }
+        lastNetworkError = null;
+        return await utf8
+            .decodeStream(resp)
+            .timeout(const Duration(seconds: 15));
+      } catch (e) {
+        lastNetworkError = '$e';
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          continue;
+        }
         return null;
+      } finally {
+        client?.close(force: true);
       }
-      lastNetworkError = null;
-      return await utf8.decodeStream(resp).timeout(const Duration(seconds: 10));
-    } catch (e) {
-      lastNetworkError = '$e';
-      return null;
-    } finally {
-      client?.close(force: true);
     }
+    return null;
   }
 }

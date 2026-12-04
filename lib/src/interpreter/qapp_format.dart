@@ -67,6 +67,7 @@ class QudsRuntimeInfo {
       'quds:pen': 1,
       'quds:web': 1,
       'quds:runtime': 1,
+      'quds:channels': 1,
       // Canonical Host-enforced capabilities (QudsCapabilityCatalog)
       'background': 1,
       'autostart': 1,

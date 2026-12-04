@@ -11,6 +11,8 @@ _pt(isArabic: bool, ar: String, en: String) -> String:
 _compatColor(tier: QudsPubCompatibilityTier) -> Color:
   if tier == QudsPubCompatibilityTier.qappFull:
     return Color(0xFF10B981)
+  if tier == QudsPubCompatibilityTier.qappShimmed:
+    return Color(0xFF38BDF8)
   if tier == QudsPubCompatibilityTier.compiledFlutter:
     return Color(0xFFF59E0B)
   return Color(0xFFF43F5E)
@@ -18,6 +20,8 @@ _compatColor(tier: QudsPubCompatibilityTier) -> Color:
 _compatIcon(tier: QudsPubCompatibilityTier) -> IconData:
   if tier == QudsPubCompatibilityTier.qappFull:
     return Icons.verified_rounded
+  if tier == QudsPubCompatibilityTier.qappShimmed:
+    return Icons.hub_rounded
   if tier == QudsPubCompatibilityTier.compiledFlutter:
     return Icons.phone_android_rounded
   return Icons.block_rounded
@@ -191,6 +195,16 @@ class _IdePubExplorerSheetState extends State<_IdePubExplorerSheet>:
                         Icon(cIco, size: 12.5, color: cCol)
                         SizedBox(width: 4.0)
                         Text(hit.compatibility.displayLabel(isArabic: widget.isArabic), style: TextStyle(color: cCol, fontSize: 10.2, fontWeight: FontWeight.w800))
+                  if hit.requiredHostCapabilities.isNotEmpty:
+                    Container:
+                      padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 3.0)
+                      decoration: BoxDecoration(color: Color(0xFF0C2340), borderRadius: BorderRadius.circular(7.0), border: Border.all(color: Color(0xFF38BDF8).withValues(alpha: 0.45)))
+                      child: Row:
+                        mainAxisSize: MainAxisSize.min
+                        children:
+                          Icon(Icons.shield_outlined, size: 11.5, color: Color(0xFF7DD3FC))
+                          SizedBox(width: 3.5)
+                          Text(_pt(widget.isArabic, "صلاحية: {hit.requiredHostCapabilities.join(', ')}", "Cap: {hit.requiredHostCapabilities.join(', ')}"), style: TextStyle(color: Color(0xFF7DD3FC), fontSize: 10.0, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w700))
                   if hit.pubPoints > 0:
                     Container(padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 3.0), decoration: BoxDecoration(color: Color(0xFF0F172A), borderRadius: BorderRadius.circular(7.0), border: Border.all(color: Color(0xFF1E293B))), child: Text("{hit.pubPoints}/{hit.maxPubPoints} pts · {hit.likes} likes", style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.0, fontFamily: "JetBrainsMono")))
 
@@ -218,7 +232,7 @@ class _IdePubExplorerSheetState extends State<_IdePubExplorerSheet>:
       key: Key("pub_explorer_ver_{v.version}")
       margin: EdgeInsets.only(bottom: 7.0)
       padding: EdgeInsets.all(10.0)
-      decoration: BoxDecoration(color: Color(0xFF0D1524), borderRadius: BorderRadius.circular(11.0), border: Border.all(color: if v.isQappCompatible: Color(0xFF10B981).withValues(alpha: 0.35) else: Color(0xFF1E293B)))
+      decoration: BoxDecoration(color: Color(0xFF0D1524), borderRadius: BorderRadius.circular(11.0), border: Border.all(color: if v.isQappCompatible: vc.withValues(alpha: 0.4) else: Color(0xFF1E293B)))
       child: Column:
         crossAxisAlignment: CrossAxisAlignment.start
         children:
@@ -237,6 +251,11 @@ class _IdePubExplorerSheetState extends State<_IdePubExplorerSheet>:
                     Icon(vi, size: 12.0, color: vc)
                     SizedBox(width: 4.0)
                     Text(v.compatibility.displayLabel(isArabic: widget.isArabic), style: TextStyle(color: vc, fontSize: 10.0, fontWeight: FontWeight.w800))
+              if v.requiredHostCapabilities.isNotEmpty:
+                Container:
+                  padding: EdgeInsets.symmetric(horizontal: 6.5, vertical: 2.5)
+                  decoration: BoxDecoration(color: Color(0xFF0C2340), borderRadius: BorderRadius.circular(6.0), border: Border.all(color: Color(0xFF38BDF8).withValues(alpha: 0.4)))
+                  child: Text(_pt(widget.isArabic, "صلاحية: {v.requiredHostCapabilities.join(', ')}", "Cap: {v.requiredHostCapabilities.join(', ')}"), style: TextStyle(color: Color(0xFF7DD3FC), fontSize: 9.8, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w700))
               Container:
                 padding: EdgeInsets.symmetric(horizontal: 6.5, vertical: 2.5)
                 decoration: BoxDecoration(color: Color(0xFF1E293B), borderRadius: BorderRadius.circular(6.0))
@@ -285,6 +304,18 @@ class _IdePubExplorerSheetState extends State<_IdePubExplorerSheet>:
                 Padding:
                   padding: EdgeInsets.only(top: 8.0)
                   child: Text(d.description, style: TextStyle(color: Color(0xFFE2E8F0), fontSize: 12.0, height: 1.4))
+              if d.requiredHostCapabilities.isNotEmpty:
+                Container:
+                  key: Key("pub_explorer_shim_caps_banner")
+                  margin: EdgeInsets.only(top: 8.0)
+                  padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0)
+                  decoration: BoxDecoration(color: Color(0xFF0C2340), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: Color(0xFF38BDF8).withValues(alpha: 0.45)))
+                  child: Row:
+                    children:
+                      Icon(Icons.shield_outlined, size: 16.0, color: Color(0xFF38BDF8))
+                      SizedBox(width: 7.0)
+                      Expanded:
+                        child: Text(_pt(widget.isArabic, "جسر مشغّل قدس المدمج — عند الإضافة ستُسجَّل الصلاحية المطلوبة تلقائياً في quds_app.json: {d.requiredHostCapabilities.join(', ')}", "Built-in Quds Host Shim — adding this package auto-registers required Host capabilities in quds_app.json: {d.requiredHostCapabilities.join(', ')}"), style: TextStyle(color: Color(0xFFBAE6FD), fontSize: 10.6, height: 1.35))
               SizedBox(height: 8.0)
               Wrap:
                 spacing: 6.0
@@ -292,7 +323,7 @@ class _IdePubExplorerSheetState extends State<_IdePubExplorerSheet>:
                 children:
                   Container(padding: EdgeInsets.symmetric(horizontal: 7.5, vertical: 3.0), decoration: BoxDecoration(color: Color(0xFF0A101A), borderRadius: BorderRadius.circular(7.0)), child: Text("{d.likes} likes", style: TextStyle(color: Color(0xFFFB7185), fontSize: 10.5, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w800)))
                   Container(padding: EdgeInsets.symmetric(horizontal: 7.5, vertical: 3.0), decoration: BoxDecoration(color: Color(0xFF0A101A), borderRadius: BorderRadius.circular(7.0)), child: Text("{d.pubPoints}/{d.maxPubPoints} pts", style: TextStyle(color: Color(0xFF38BDF8), fontSize: 10.5, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w800)))
-                  Container(padding: EdgeInsets.symmetric(horizontal: 7.5, vertical: 3.0), decoration: BoxDecoration(color: Color(0xFF0A101A), borderRadius: BorderRadius.circular(7.0)), child: Text(_pt(widget.isArabic, "متوافق .qapp: {d.qappCompatibleCount}/{d.versions.length}", ".qapp compatible: {d.qappCompatibleCount}/{d.versions.length}"), style: TextStyle(color: Color(0xFF10B981), fontSize: 10.5, fontWeight: FontWeight.w800)))
+                  Container(padding: EdgeInsets.symmetric(horizontal: 7.5, vertical: 3.0), decoration: BoxDecoration(color: Color(0xFF0A101A), borderRadius: BorderRadius.circular(7.0)), child: Text(_pt(widget.isArabic, "متوافق .qapp: {d.qappCompatibleCount}/{d.versions.length}", ".qapp compatible: {d.qappCompatibleCount}/{d.versions.length}"), style: TextStyle(color: ovCol, fontSize: 10.5, fontWeight: FontWeight.w800)))
               if recVer.isNotEmpty and d.overallCompatibility != QudsPubCompatibilityTier.incompatible:
                 Padding:
                   padding: EdgeInsets.only(top: 10.0)
@@ -318,7 +349,7 @@ class _IdePubExplorerSheetState extends State<_IdePubExplorerSheet>:
         SizedBox(height: 8.0)
         Container:
           constraints: BoxConstraints(maxHeight: 280.0)
-          child: if verCards.isEmpty: Center(child: Padding(padding: EdgeInsets.all(16.0), child: Text(_pt(widget.isArabic, "لا توجد إصدارات متوافقة مع .qapp لهذه الحزمة (جرّب عرض كل الإصدارات لمشاريع Flutter المترجَمة).", "No pure-Dart .qapp versions found (show all versions for compiled Flutter projects)."), textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5)))) else: ListView(shrinkWrap: true, children: verCards)
+          child: if verCards.isEmpty: Center(child: Padding(padding: EdgeInsets.all(16.0), child: Text(_pt(widget.isArabic, "لا توجد إصدارات متوافقة مع .qapp لهذه الحزمة (جرّب عرض كل الإصدارات لمشاريع Flutter المترجَمة).", "No .qapp-compatible versions found (show all versions for compiled Flutter projects)."), textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5)))) else: ListView(shrinkWrap: true, children: verCards)
 
   build(context: BuildContext) -> Widget:
     var contentWidget: Widget = SizedBox.shrink()
@@ -341,8 +372,8 @@ class _IdePubExplorerSheetState extends State<_IdePubExplorerSheet>:
         child: Column:
           crossAxisAlignment: CrossAxisAlignment.start
           children:
-            Text(_pt(widget.isArabic, "حزم شائعة متوافقة مع قدس (.qapp + مترجَم):", "Popular Quds-compatible packages:"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.8, fontWeight: FontWeight.w800))
-            SizedBox(height: 8.0)
+            Text(_pt(widget.isArabic, "حزم Dart نقية متوافقة بالكامل (.qapp + مترجَم):", "Pure-Dart .qapp-compatible packages:"), style: TextStyle(color: Color(0xFF10B981), fontSize: 11.5, fontWeight: FontWeight.w800))
+            SizedBox(height: 7.0)
             Wrap:
               spacing: 6.0
               runSpacing: 6.0
@@ -353,8 +384,19 @@ class _IdePubExplorerSheetState extends State<_IdePubExplorerSheet>:
                 _quickChip("http")
                 _quickChip("crypto")
                 _quickChip("path")
-                _quickChip("yaml")
-                _quickChip("uuid")
+            SizedBox(height: 11.0)
+            Text(_pt(widget.isArabic, "حزم قنوات النظام المدعومة عبر جسر قدس (.qapp Shim):", "Platform MethodChannel packages via Quds Host Shim:"), style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11.5, fontWeight: FontWeight.w800))
+            SizedBox(height: 7.0)
+            Wrap:
+              spacing: 6.0
+              runSpacing: 6.0
+              children:
+                _quickChip("shared_preferences")
+                _quickChip("flutter_secure_storage")
+                _quickChip("path_provider")
+                _quickChip("url_launcher")
+                _quickChip("wakelock_plus")
+                _quickChip("device_info_plus")
 
     return Directionality:
       textDirection: if widget.isArabic: TextDirection.rtl else: TextDirection.ltr

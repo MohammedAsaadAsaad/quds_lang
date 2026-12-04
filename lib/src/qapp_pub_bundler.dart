@@ -11,28 +11,41 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'dart_migrator.dart';
+import 'interpreter/platform_channel_shim.dart';
 
 /// Result of bundling `pub.dev` / local Dart dependencies for a `.qapp`.
 class QappPubBundleResult {
   const QappPubBundleResult({
     required this.files,
     required this.bundledPackages,
+    this.shimmedPackages = const [],
+    this.autoRequiredCapabilities = const [],
     this.warnings = const [],
   });
 
   /// Virtual workspace paths (`packages/<pkg>/lib/...quds`) -> Quds source.
   final Map<String, String> files;
 
-  /// Names of resolved packages bundled into [files].
+  /// Names of all resolved packages bundled into [files] (pure Dart + shimmed).
   final List<String> bundledPackages;
+
+  /// Names of Flutter platform-channel packages satisfied via Quds Host Shims.
+  final List<String> shimmedPackages;
+
+  /// Canonical Host capabilities automatically required by [shimmedPackages].
+  final List<String> autoRequiredCapabilities;
 
   /// Non-fatal warnings encountered during transpilation.
   final List<String> warnings;
 }
 
 /// Resolves [dependencies] (in standard `pubspec.yaml` map syntax, e.g.
-/// `{"quds_formula_parser": "^0.1.0"}` or `{"my_pkg": {"path": "../my_pkg"}}`)
-/// and transpiles all resolved packages into `packages/<pkg>/lib/**/*.quds`.
+/// `{"quds_formula_parser": "^0.1.0", "flutter_secure_storage": "^9.2.0"}`)
+/// and bundles:
+/// 1. Supported Flutter `MethodChannel` packages via Quds Host Shims
+///    (`QudsChannelShimCatalog`), backed by Host-enforced 28-capability checks.
+/// 2. Pure-Dart `pub.dev` / local packages via `dart pub get` +
+///    [convertDartToQuds] into `packages/<pkg>/lib/**/*.quds`.
 Future<QappPubBundleResult> bundleQappPubDependencies(
   Map<String, Object?> dependencies, {
   Map<String, Object?>? dependencyOverrides,
@@ -41,6 +54,40 @@ Future<QappPubBundleResult> bundleQappPubDependencies(
 }) async {
   if (dependencies.isEmpty) {
     return const QappPubBundleResult(files: {}, bundledPackages: []);
+  }
+
+  final outFiles = <String, String>{};
+  final bundledNames = <String>[];
+  final shimmedNames = <String>[];
+  final autoCaps = <String>{};
+  final warnings = <String>[];
+  final dartDeps = <String, Object?>{};
+
+  for (final entry in dependencies.entries) {
+    final pkgName = entry.key.trim();
+    if (pkgName.isEmpty) continue;
+    final shimSpec = QudsChannelShimCatalog.byPackage(pkgName);
+    if (shimSpec != null) {
+      outFiles[shimSpec.shimEntryPath] = shimSpec.shimSource;
+      shimmedNames.add(shimSpec.packageName);
+      bundledNames.add(shimSpec.packageName);
+      autoCaps.addAll(shimSpec.requiredCapabilities);
+    } else {
+      dartDeps[pkgName] = entry.value;
+    }
+  }
+
+  if (dartDeps.isEmpty) {
+    bundledNames.sort();
+    shimmedNames.sort();
+    final sortedCaps = autoCaps.toList()..sort();
+    return QappPubBundleResult(
+      files: outFiles,
+      bundledPackages: bundledNames,
+      shimmedPackages: shimmedNames,
+      autoRequiredCapabilities: sortedCaps,
+      warnings: warnings,
+    );
   }
 
   final tempDir = Directory.systemTemp.createTempSync('quds_qapp_deps_');
@@ -55,7 +102,7 @@ Future<QappPubBundleResult> bundleQappPubDependencies(
       ..writeln('environment:')
       ..writeln("  sdk: '>=3.0.0 <4.0.0'")
       ..writeln('dependencies:');
-    _writeDepMap(pubspec, dependencies, baseUri);
+    _writeDepMap(pubspec, dartDeps, baseUri);
     if (dependencyOverrides != null && dependencyOverrides.isNotEmpty) {
       pubspec.writeln('dependency_overrides:');
       _writeDepMap(pubspec, dependencyOverrides, baseUri);
@@ -96,14 +143,11 @@ Future<QappPubBundleResult> bundleQappPubDependencies(
     final packages = (cfg['packages'] as List? ?? const <Object?>[]);
     final cfgDirUri = pkgCfgFile.parent.absolute.uri;
 
-    final outFiles = <String, String>{};
-    final bundledNames = <String>[];
-    final warnings = <String>[];
-
     for (final raw in packages) {
       if (raw is! Map) continue;
       final name = '${raw['name'] ?? ''}';
       if (name.isEmpty || name == '_quds_qapp_dep_resolver') continue;
+      if (shimmedNames.contains(name)) continue;
       final rootUriRaw = '${raw['rootUri'] ?? ''}';
       final packageUriRaw = '${raw['packageUri'] ?? 'lib/'}';
       if (rootUriRaw.isEmpty) continue;
@@ -155,9 +199,13 @@ Future<QappPubBundleResult> bundleQappPubDependencies(
     }
 
     bundledNames.sort();
+    shimmedNames.sort();
+    final sortedCaps = autoCaps.toList()..sort();
     return QappPubBundleResult(
       files: outFiles,
       bundledPackages: bundledNames,
+      shimmedPackages: shimmedNames,
+      autoRequiredCapabilities: sortedCaps,
       warnings: warnings,
     );
   } finally {

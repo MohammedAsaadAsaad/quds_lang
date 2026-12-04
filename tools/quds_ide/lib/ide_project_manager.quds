@@ -446,6 +446,23 @@ addProjectDependency(projectDirPath: String, ws: QudsWorkspace, pkgName: String,
       deps[e.key] = e.value
   deps[cleanName] = cleanVer
   obj["dependencies"] = deps
+
+  # Auto-register Host capabilities for shimmed MethodChannel packages!
+  shimSpec = QudsChannelShimCatalog.byPackage(cleanName)
+  if shimSpec != null and shimSpec.requiredCapabilities.isNotEmpty:
+    var reqCaps: List<String> = []
+    existingCaps = obj["requiredCapabilities"]
+    if existingCaps is List<Object?>:
+      for c in existingCaps:
+        cs = "{c}"
+        if not reqCaps.contains(cs):
+          reqCaps.add(cs)
+    for sc in shimSpec.requiredCapabilities:
+      if not reqCaps.contains(sc):
+        reqCaps.add(sc)
+    reqCaps.sort()
+    obj["requiredCapabilities"] = reqCaps
+
   updated = JsonEncoder.withIndent("  ").convert(obj)
   ws.writeFile("quds_app.json", updated)
   saveFileToDisk(projectDirPath, "quds_app.json", updated)
@@ -485,15 +502,17 @@ readProjectTags(ws: QudsWorkspace) -> List<String>:
     noop = 0
   return []
 
-_readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId: String, targetPlatforms: List<String>, overrideTags: List<String>? = null) -> QudsAppManifest:
+_readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId: String, targetPlatforms: List<String>, overrideTags: List<String>? = null, extraRequiredCaps: List<String>? = null) -> QudsAppManifest:
   var name = ws.name
   var nameAr = ws.name
   var ver = "1.0.0"
-  var desc = "Built with Quds IDE v2.0"
-  var descAr = "مبني عبر بيئة تطوير قدس Quds IDE v2.0"
+  var desc = "Built with Quds IDE v2.2"
+  var descAr = "مبني عبر بيئة تطوير قدس Quds IDE v2.2"
   var cat = "app"
   var accent = "#38BDF8"
   var tags: List<String> = []
+  var reqCaps: List<String> = []
+  var optCaps: List<String> = []
   rawMf = ws.readFile("quds_app.json")
   if rawMf != null:
     try:
@@ -508,8 +527,19 @@ _readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId:
         cat = parsed.category
         accent = parsed.accentColor
         tags = parsed.tags
+        for rc in parsed.requiredCapabilities:
+          if not reqCaps.contains(rc):
+            reqCaps.add(rc)
+        for oc in parsed.optionalCapabilities:
+          if not optCaps.contains(oc):
+            optCaps.add(oc)
     catch e:
       noop = 0
+  if extraRequiredCaps != null:
+    for ec in extraRequiredCaps:
+      if not reqCaps.contains(ec):
+        reqCaps.add(ec)
+  reqCaps.sort()
   finalTags = if overrideTags != null: QudsAppManifest.normalizeTags(overrideTags) else: tags
   plats = if targetPlatforms.isEmpty: QudsAppManifest.allPlatforms else: targetPlatforms
   return QudsAppManifest:
@@ -527,21 +557,17 @@ _readManifestFromWorkspace(ws: QudsWorkspace, minRuntime: String, runtimeTypeId:
     hostType: QudsRuntimeType.fromId(runtimeTypeId)
     profile: if runtimeTypeId == "core": "core" else: "standard"
     compatibility: QudsRuntimeCompatibility(minRuntime: minRuntime, maxRuntime: "<2.0.0", languageSpec: "1.2", bytecodeAbi: 1)
+    requiredCapabilities: reqCaps
+    optionalCapabilities: optCaps
     supportedPlatforms: plats
     iconPath: if ws.binaryAssets.containsKey("assets/icon.png"): "assets/icon.png" else: null
 
 exportProjectAsQapp(projectDirPath: String, ws: QudsWorkspace, minRuntime: String, runtimeTypeId: String, bytecodeOnly: bool, targetPlatforms: List<String> = QudsAppManifest.allPlatforms, tagsOverride: List<String>? = null) async -> Future<IdeExportResult>:
   existingDeps = readProjectDependencies(ws)
-  manifest = _readManifestFromWorkspace(ws, minRuntime, runtimeTypeId, targetPlatforms, overrideTags: tagsOverride)
-  manifestMap = manifest.toJson()
-  if existingDeps.isNotEmpty:
-    manifestMap["dependencies"] = existingDeps
-  updatedJson = JsonEncoder.withIndent("  ").convert(manifestMap)
-  ws.writeFile("quds_app.json", updatedJson)
-  saveFileToDisk(projectDirPath, "quds_app.json", updatedJson)
 
-  # Auto-bundle any pure-Dart pub.dev dependencies declared in quds_app.json
+  # Auto-bundle any pure-Dart pub.dev & Host-Shimmed MethodChannel dependencies declared in quds_app.json
   var bundledNames: List<String> = []
+  var autoCaps: List<String> = []
   packWs = QudsWorkspace(name: ws.name, packageName: ws.packageName, entryPoint: ws.entryPoint)
   for f in ws.files.entries:
     packWs.writeFile(f.key, f.value)
@@ -553,8 +579,18 @@ exportProjectAsQapp(projectDirPath: String, ws: QudsWorkspace, minRuntime: Strin
       depMap[e.key] = e.value
     pubRes = await bundleQappPubDependencies(depMap, projectDirPath: projectDirPath)
     bundledNames = pubRes.bundledPackages
+    autoCaps = pubRes.autoRequiredCapabilities
     for pf in pubRes.files.entries:
       packWs.writeFile(pf.key, pf.value)
+
+  manifest = _readManifestFromWorkspace(ws, minRuntime, runtimeTypeId, targetPlatforms, overrideTags: tagsOverride, extraRequiredCaps: autoCaps)
+  manifestMap = manifest.toJson()
+  if existingDeps.isNotEmpty:
+    manifestMap["dependencies"] = existingDeps
+  updatedJson = JsonEncoder.withIndent("  ").convert(manifestMap)
+  ws.writeFile("quds_app.json", updatedJson)
+  saveFileToDisk(projectDirPath, "quds_app.json", updatedJson)
+  packWs.writeFile("quds_app.json", updatedJson)
 
   var iconBytes = packWs.binaryAssets["assets/icon.png"]
   if iconBytes == null:

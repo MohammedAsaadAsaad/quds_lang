@@ -79,7 +79,7 @@ void main() {
         return jsonEncode({
           'packages': [
             {'package': 'quds_formula_parser'},
-            {'package': 'intl'},
+            {'package': 'flutter_secure_storage'},
             {'package': 'camera'},
           ],
         });
@@ -129,35 +129,44 @@ void main() {
           'tags': ['publisher:quds.dev'],
         });
       }
-      if (p.endsWith('/api/packages/intl')) {
+      if (p.endsWith('/api/packages/flutter_secure_storage')) {
         return jsonEncode({
-          'name': 'intl',
+          'name': 'flutter_secure_storage',
           'latest': {
-            'version': '0.20.2',
+            'version': '9.2.4',
             'pubspec': {
-              'name': 'intl',
+              'name': 'flutter_secure_storage',
               'description':
-                  'Contains code to deal with internationalized/localized messages, date and number formatting and parsing.',
+                  'A Flutter plugin to store data in secure encrypted storage (Keychain / Keystore).',
               'environment': {'sdk': '^3.3.0'},
+              'dependencies': {
+                'flutter': {'sdk': 'flutter'},
+              },
+              'flutter': {'plugin': {}},
             },
           },
           'versions': [
             {
-              'version': '0.20.2',
-              'published': '2026-01-10T00:00:00Z',
+              'version': '9.2.4',
+              'published': '2026-01-22T00:00:00Z',
               'pubspec': {
+                'name': 'flutter_secure_storage',
                 'environment': {'sdk': '^3.3.0'},
+                'dependencies': {
+                  'flutter': {'sdk': 'flutter'},
+                },
+                'flutter': {'plugin': {}},
               },
             },
           ],
         });
       }
-      if (p.endsWith('/api/packages/intl/score')) {
+      if (p.endsWith('/api/packages/flutter_secure_storage/score')) {
         return jsonEncode({
-          'likeCount': 3650,
+          'likeCount': 4820,
           'grantedPoints': 160,
           'maxPoints': 160,
-          'tags': ['publisher:dart.dev'],
+          'tags': ['publisher:juliansteenbakker.nl'],
         });
       }
       if (p.endsWith('/api/packages/camera')) {
@@ -227,10 +236,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byKey(const Key('ide_pub_explorer_sheet')), findsOneWidget);
 
-    // 3. Search for "math" -> displays multiple hits with descriptions & Quds compatibility badges!
+    // 3. Search -> displays Pure Dart 3 (Green), Host Shim (Sky Blue), and Flutter Compiled Only (Amber)!
     await tester.enterText(
       find.byKey(const Key('pub_explorer_search_input')),
-      'math',
+      'storage',
     );
     await tester.tap(find.byKey(const Key('pub_explorer_search_btn')));
     for (var i = 0; i < 12; i++) {
@@ -241,41 +250,29 @@ void main() {
       }
     }
     expect(find.byKey(const Key('pub_explorer_hit_quds_formula_parser')), findsOneWidget);
-    expect(find.byKey(const Key('pub_explorer_hit_intl')), findsOneWidget);
+    expect(find.byKey(const Key('pub_explorer_hit_flutter_secure_storage')), findsOneWidget);
     expect(find.byKey(const Key('pub_explorer_hit_camera')), findsOneWidget);
-    await _capture(tester, boundaryKey, 'quds_ide_v21_pub_search.png');
+    await _capture(tester, boundaryKey, 'quds_ide_v22_pub_4tier_search.png');
 
-    // 4. Tap quds_formula_parser -> inspects full description, ALL 3 versions, and per-version Quds compatibility!
-    await tester.tap(find.byKey(const Key('pub_explorer_hit_quds_formula_parser')));
+    // 4. Inspect flutter_secure_storage -> displays Host Shim auto-capabilities banner (`keystore`)!
+    await tester.tap(find.byKey(const Key('pub_explorer_hit_flutter_secure_storage')));
     for (var i = 0; i < 12; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
       await tester.pump(const Duration(milliseconds: 60));
-      if (find.byKey(const Key('pub_explorer_details_view')).evaluate().isNotEmpty) {
+      if (find.byKey(const Key('pub_explorer_shim_caps_banner')).evaluate().isNotEmpty) {
         break;
       }
     }
-    expect(find.byKey(const Key('pub_explorer_details_view')), findsOneWidget);
-    expect(find.byKey(const Key('pub_explorer_ver_0.2.0')), findsOneWidget);
-    expect(find.byKey(const Key('pub_explorer_ver_0.1.0')), findsOneWidget);
-    expect(find.byKey(const Key('pub_explorer_ver_0.0.8')), findsOneWidget);
-    // Incompatible legacy version 0.0.8 must NOT have an Add button!
-    expect(find.byKey(const Key('pub_explorer_add_ver_0.0.8')), findsNothing);
-    // Compatible version 0.2.0 MUST have an Add button!
-    expect(find.byKey(const Key('pub_explorer_add_ver_0.2.0')), findsOneWidget);
-    await _capture(tester, boundaryKey, 'quds_ide_v21_pub_versions_compat.png');
+    expect(find.byKey(const Key('pub_explorer_shim_caps_banner')), findsOneWidget);
+    expect(find.byKey(const Key('pub_explorer_add_ver_9.2.4')), findsOneWidget);
+    await _capture(tester, boundaryKey, 'quds_ide_v22_pub_shim_compat.png');
 
-    // 5. Filter to ".qapp Compatible Only" -> hides legacy 0.0.8!
-    await tester.tap(find.byKey(const Key('pub_explorer_qapp_only_toggle')));
-    await tester.pump();
-    expect(find.byKey(const Key('pub_explorer_ver_0.0.8')), findsNothing);
-    expect(find.byKey(const Key('pub_explorer_ver_0.2.0')), findsOneWidget);
-
-    // 6. Tap "+ إضافة" on v0.2.0 -> adds ^0.2.0 directly to project dependencies & closes sheet!
-    await tester.tap(find.byKey(const Key('pub_explorer_add_ver_0.2.0')));
+    // 5. Add flutter_secure_storage (^9.2.4) -> closes sheet & adds dependency!
+    await tester.tap(find.byKey(const Key('pub_explorer_add_ver_9.2.4')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byKey(const Key('ide_pub_explorer_sheet')), findsNothing);
-    expect(find.text('quds_formula_parser'), findsWidgets);
-    expect(find.text('^0.2.0'), findsWidgets);
+    expect(find.text('flutter_secure_storage'), findsWidgets);
+    expect(find.text('^9.2.4'), findsWidgets);
   });
 }

@@ -7639,11 +7639,13 @@ Usage:
         ),
         profile: opt('--profile') ?? '${manifestJson['profile'] ?? 'ui'}',
         compatibility: compat,
-        requiredCapabilities: [
+        requiredCapabilities: {
           for (final c
               in (manifestJson['requiredCapabilities'] as List? ?? const []))
             '$c',
-        ],
+          if (pubBundle != null) ...pubBundle.autoRequiredCapabilities,
+        }.toList()
+          ..sort(),
         optionalCapabilities: [
           for (final c
               in (manifestJson['optionalCapabilities'] as List? ?? const []))

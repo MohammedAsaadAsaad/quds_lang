@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'host_capability_bridge.dart';
+import 'platform_channel_shim.dart';
 import 'policy.dart';
 import 'qapp_format.dart';
 import 'qapp_isolated_runner.dart';
@@ -604,6 +605,45 @@ Future<void> _serviceWorkerEntry(Map<String, Object?> init) async {
       workDir,
       deniedCapabilities: deniedCaps,
     );
+    Future<Map<String, Object?>> invokeHostCap(
+      String capability,
+      String action,
+      Map<String, Object?> payload,
+    ) async {
+      final rp = ReceivePort();
+      replyTo.send({
+        'hostEvent': 'capability_call',
+        'replyPort': rp.sendPort,
+        'capability': capability,
+        'action': action,
+        'payload': _cleanSvcMap(payload),
+      });
+      try {
+        final ans = await rp.first.timeout(
+          const Duration(seconds: 12),
+          onTimeout: () => <String, Object?>{
+            'ok': false,
+            'capability': capability,
+            'error': 'Host capability call timed out.',
+          },
+        );
+        if (ans is Map) {
+          return {for (final e in ans.entries) '${e.key}': e.value};
+        }
+        return {'ok': true, 'value': ans};
+      } finally {
+        rp.close();
+      }
+    }
+
+    void requestHostPerm(String cap, String reason) {
+      replyTo.send({
+        'hostEvent': 'permission_request',
+        'capability': cap,
+        'reason': reason,
+      });
+    }
+
     session.registerHostModule(
       buildQudsRuntimeModule(
         packageId: packageId,
@@ -613,39 +653,20 @@ Future<void> _serviceWorkerEntry(Map<String, Object?> init) async {
         env: env,
         getDeniedCapabilities: () => deniedCaps,
         isServiceRunning: () => true,
-        onRequestPermission: (cap, reason) {
-          replyTo.send({
-            'hostEvent': 'permission_request',
-            'capability': cap,
-            'reason': reason,
-          });
-        },
-        onCapabilityInvoke: (capability, action, payload) async {
-          final rp = ReceivePort();
-          replyTo.send({
-            'hostEvent': 'capability_call',
-            'replyPort': rp.sendPort,
-            'capability': capability,
-            'action': action,
-            'payload': _cleanSvcMap(payload),
-          });
-          try {
-            final ans = await rp.first.timeout(
-              const Duration(seconds: 12),
-              onTimeout: () => <String, Object?>{
-                'ok': false,
-                'capability': capability,
-                'error': 'Host capability call timed out.',
-              },
-            );
-            if (ans is Map) {
-              return {for (final e in ans.entries) '${e.key}': e.value};
-            }
-            return {'ok': true, 'value': ans};
-          } finally {
-            rp.close();
-          }
-        },
+        onRequestPermission: requestHostPerm,
+        onCapabilityInvoke: invokeHostCap,
+      ),
+    );
+    session.registerHostModule(
+      buildQudsChannelsModule(
+        packageId: packageId,
+        instanceId: instanceId,
+        platform: Platform.operatingSystem,
+        workDirPath: workDir,
+        getDeniedCapabilities: () => deniedCaps,
+        onCapabilityInvoke: invokeHostCap,
+        onRequestPermission: requestHostPerm,
+        onStorageOp: makeFileSharedPrefsHandler(workDir),
       ),
     );
     final src = ws.readFile(serviceEntry) ?? '';

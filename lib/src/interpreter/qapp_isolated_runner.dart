@@ -24,6 +24,7 @@ import 'dart:typed_data';
 
 import 'host_bridge.dart';
 import 'host_capability_bridge.dart';
+import 'platform_channel_shim.dart';
 import 'policy.dart';
 import 'qapp_service_runner.dart';
 import 'runtime_module.dart';
@@ -1643,6 +1644,45 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
       workDir,
       deniedCapabilities: deniedCaps,
     );
+    Future<Map<String, Object?>> invokeHostCap(
+      String capability,
+      String action,
+      Map<String, Object?> payload,
+    ) async {
+      final rp = ReceivePort();
+      replyTo.send({
+        'hostEvent': 'capability_call',
+        'replyPort': rp.sendPort,
+        'capability': capability,
+        'action': action,
+        'payload': _sanitizeMap(payload),
+      });
+      try {
+        final ans = await rp.first.timeout(
+          const Duration(seconds: 12),
+          onTimeout: () => <String, Object?>{
+            'ok': false,
+            'capability': capability,
+            'error': 'Host capability call timed out.',
+          },
+        );
+        if (ans is Map) {
+          return {for (final e in ans.entries) '${e.key}': e.value};
+        }
+        return {'ok': true, 'value': ans};
+      } finally {
+        rp.close();
+      }
+    }
+
+    void requestHostPerm(String cap, String reason) {
+      replyTo.send({
+        'hostEvent': 'permission_request',
+        'capability': cap,
+        'reason': reason,
+      });
+    }
+
     session.registerHostModule(
       buildQudsRuntimeModule(
         packageId: appId,
@@ -1652,13 +1692,7 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
         env: env,
         getDeniedCapabilities: () => deniedCaps,
         isServiceRunning: () => serviceRunning,
-        onRequestPermission: (cap, reason) {
-          replyTo.send({
-            'hostEvent': 'permission_request',
-            'capability': cap,
-            'reason': reason,
-          });
-        },
+        onRequestPermission: requestHostPerm,
         onServiceCall: (command, payload) async {
           final rp = ReceivePort();
           replyTo.send({
@@ -1683,32 +1717,19 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
             rp.close();
           }
         },
-        onCapabilityInvoke: (capability, action, payload) async {
-          final rp = ReceivePort();
-          replyTo.send({
-            'hostEvent': 'capability_call',
-            'replyPort': rp.sendPort,
-            'capability': capability,
-            'action': action,
-            'payload': _sanitizeMap(payload),
-          });
-          try {
-            final ans = await rp.first.timeout(
-              const Duration(seconds: 12),
-              onTimeout: () => <String, Object?>{
-                'ok': false,
-                'capability': capability,
-                'error': 'Host capability call timed out.',
-              },
-            );
-            if (ans is Map) {
-              return {for (final e in ans.entries) '${e.key}': e.value};
-            }
-            return {'ok': true, 'value': ans};
-          } finally {
-            rp.close();
-          }
-        },
+        onCapabilityInvoke: invokeHostCap,
+      ),
+    );
+    session.registerHostModule(
+      buildQudsChannelsModule(
+        packageId: appId,
+        instanceId: instanceId,
+        platform: Platform.operatingSystem,
+        workDirPath: workDir,
+        getDeniedCapabilities: () => deniedCaps,
+        onCapabilityInvoke: invokeHostCap,
+        onRequestPermission: requestHostPerm,
+        onStorageOp: makeFileSharedPrefsHandler(workDir),
       ),
     );
     session.setVariable('__quds_work_dir', workDir);
@@ -1948,3 +1969,62 @@ Future<Object?> _unwrapAsyncResult(Object? value) async {
   }
   return current;
 }
+
+/// Persistent per-app JSON key-value store jailed strictly inside
+/// `<workDirPath>/.quds_shared_prefs.json` for shimmed `shared_preferences`.
+QudsShimStorageOp makeFileSharedPrefsHandler(String workDirPath) {
+  final file = File('$workDirPath/.quds_shared_prefs.json');
+
+  Map<String, Object?> load() {
+    try {
+      if (!file.existsSync()) return <String, Object?>{};
+      final decoded = jsonDecode(file.readAsStringSync());
+      if (decoded is Map) {
+        return {for (final e in decoded.entries) '${e.key}': e.value};
+      }
+    } catch (_) {}
+    return <String, Object?>{};
+  }
+
+  void save(Map<String, Object?> data) {
+    try {
+      if (!file.parent.existsSync()) {
+        file.parent.createSync(recursive: true);
+      }
+      file.writeAsStringSync(jsonEncode(data));
+    } catch (_) {}
+  }
+
+  return (String op, Map<String, Object?> args) async {
+    final data = load();
+    if (op == 'getAll') {
+      return {'ok': true, 'values': data};
+    }
+    if (op == 'get') {
+      final k = '${args['key'] ?? ''}';
+      return {'ok': true, 'exists': data.containsKey(k), 'value': data[k]};
+    }
+    if (op == 'setString' ||
+        op == 'setInt' ||
+        op == 'setBool' ||
+        op == 'setDouble') {
+      final k = '${args['key'] ?? ''}';
+      data[k] = args['value'];
+      save(data);
+      return {'ok': true, 'key': k};
+    }
+    if (op == 'remove') {
+      final k = '${args['key'] ?? ''}';
+      data.remove(k);
+      save(data);
+      return {'ok': true};
+    }
+    if (op == 'clear') {
+      data.clear();
+      save(data);
+      return {'ok': true};
+    }
+    return {'ok': false, 'error': 'Unsupported shared_preferences method: $op'};
+  };
+}
+

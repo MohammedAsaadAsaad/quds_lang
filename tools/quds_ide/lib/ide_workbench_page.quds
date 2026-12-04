@@ -700,63 +700,71 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     deps = readProjectDependencies(workspace)
     depKeys = deps.keys.toList()
     depKeys.sort()
-    pkgBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(8.0))
+    pkgBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(10.0), borderSide: BorderSide(color: Color(0xFF1E293B)))
     return Padding:
       padding: EdgeInsets.all(10.0)
       child: Column:
         crossAxisAlignment: CrossAxisAlignment.stretch
         children:
-          FilledButton.icon:
-            key: Key("ide_pub_explorer_btn")
-            onPressed: () -> _openPubExplorer(pkgNameCtrl.text)
-            style: FilledButton.styleFrom(backgroundColor: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 10.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)))
-            icon: Icon(Icons.travel_explore_rounded, size: 17.0)
-            label: Text(t("بحث pub.dev وفحص توافق قدس", "Search pub.dev & Quds Compat"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.2, fontWeight: FontWeight.w800))
+          Container:
+            padding: EdgeInsets.all(9.0)
+            decoration: BoxDecoration(color: Color(0xFF101C30), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: Color(0xFF1E3A5F)))
+            child: Text(t("ابحث عن الحزمة في pub.dev واختر الإصدار المتوافق مع قدس لإضافته تلقائياً.", "Search pub.dev, inspect versions & Quds compatibility, then pick to add."), style: TextStyle(color: Color(0xFF93C5FD), fontSize: 10.5, height: 1.35))
           SizedBox(height: 8.0)
           TextField:
             key: Key("ide_pkg_name_input")
             controller: pkgNameCtrl
             onSubmitted: (v: String) -> _openPubExplorer(v)
-            style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 11.5)
+            style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 12.0)
             decoration: InputDecoration:
               isDense: true
-              labelText: t("اسم الحزمة (pub.dev)", "Package name")
-              hintText: "quds_formula_parser"
+              contentPadding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 10.0)
+              labelText: t("ابحث عن حزمة (pub.dev)", "Search pub.dev package")
+              hintText: "quds, intl, http..."
               filled: true
               fillColor: Color(0xFF0A0F17)
               border: pkgBorder
-              suffixIcon: IconButton(key: Key("ide_pkg_inspect_btn"), tooltip: t("بحث وعرض الإصدارات والتوافق", "Search versions & compatibility"), icon: Icon(Icons.search_rounded, size: 17.0, color: Color(0xFF38BDF8)), onPressed: () -> _openPubExplorer(pkgNameCtrl.text))
-          SizedBox(height: 6.0)
-          Row:
-            children:
-              Expanded(child: TextField(controller: pkgVerCtrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 11.5), decoration: InputDecoration(isDense: true, labelText: t("الإصدار", "Version"), filled: true, fillColor: Color(0xFF0A0F17), border: pkgBorder)))
-              SizedBox(width: 6.0)
-              FilledButton(key: Key("ide_pkg_add_btn"), onPressed: () -> _addPubDep(pkgNameCtrl.text, pkgVerCtrl.text), style: FilledButton.styleFrom(backgroundColor: Color(0xFF38BDF8), foregroundColor: Color(0xFF061018), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 10.0)), child: Text(t("إضافة", "Add"), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)))
+              enabledBorder: pkgBorder
+              prefixIcon: Icon(Icons.search_rounded, size: 17.0, color: Color(0xFF38BDF8))
+          SizedBox(height: 7.0)
+          FilledButton.icon:
+            key: Key("ide_pub_explorer_btn")
+            onPressed: () -> _openPubExplorer(pkgNameCtrl.text)
+            style: FilledButton.styleFrom(backgroundColor: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.5), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)))
+            icon: Icon(Icons.travel_explore_rounded, size: 17.0)
+            label: Text(t("بحث وعرض المطابق والتوافق", "Search & Inspect Compatible"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.4, fontWeight: FontWeight.w800))
           SizedBox(height: 8.0)
+          Text(t("استكشف سريعاً:", "Quick inspect:"), style: TextStyle(color: Color(0xFF64748B), fontSize: 10.2, fontWeight: FontWeight.w700))
+          SizedBox(height: 4.0)
           Wrap:
             spacing: 4.0
             runSpacing: 4.0
             children:
-              _tplChip(false, "+ quds_formula_parser", () -> _addPubDep("quds_formula_parser", "^0.1.0"))
-              _tplChip(false, "+ collection", () -> _addPubDep("collection", "^1.19.0"))
-              _tplChip(false, "+ path", () -> _addPubDep("path", "^1.9.0"))
-          SizedBox(height: 8.0)
-          Text(t("الحزم المثبّتة ({depKeys.length}):", "Declared Dependencies ({depKeys.length}):"), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.0, fontWeight: FontWeight.w700))
-          SizedBox(height: 4.0)
+              _tplChip(false, "quds_formula_parser", () -> _openPubExplorer("quds_formula_parser"))
+              _tplChip(false, "collection", () -> _openPubExplorer("collection"))
+              _tplChip(false, "intl", () -> _openPubExplorer("intl"))
+              _tplChip(false, "path", () -> _openPubExplorer("path"))
+          SizedBox(height: 10.0)
+          Text(t("الحزم المثبّتة ({depKeys.length}):", "Installed Dependencies ({depKeys.length}):"), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.0, fontWeight: FontWeight.w700))
+          SizedBox(height: 5.0)
           Expanded:
-            child: if depKeys.isEmpty: Center(child: Text(t("لا توجد حزم pub.dev مضافة بعد", "No pub.dev dependencies yet"), style: TextStyle(color: Color(0xFF64748B), fontSize: 11.5))) else: ListView.builder(itemCount: depKeys.length, itemBuilder: (_: BuildContext, i: int) -> _depRow(depKeys[i], deps[depKeys[i]] ?? "any"))
+            child: if depKeys.isEmpty: Center(child: Text(t("لا توجد حزم مضافة بعد — ابحث واختر حزمة متوافقة", "No dependencies yet — search & pick a compatible package"), textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF64748B), fontSize: 11.2))) else: ListView.builder(itemCount: depKeys.length, itemBuilder: (_: BuildContext, i: int) -> _depRow(depKeys[i], deps[depKeys[i]] ?? "any"))
 
   _depRow(pkg: String, ver: String) -> Widget:
     return Container:
       margin: EdgeInsets.only(bottom: 6.0)
-      padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)
       decoration: BoxDecoration(color: Color(0xFF111A2B), borderRadius: BorderRadius.circular(9.0), border: Border.all(color: Color(0xFF1E293B)))
-      child: Row:
-        children:
-          Icon(Icons.extension_rounded, size: 15.0, color: Color(0xFF2DD4BF))
-          SizedBox(width: 6.0)
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(pkg, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 11.5, fontWeight: FontWeight.w700)), Text(ver, style: TextStyle(color: Color(0xFF64748B), fontFamily: "JetBrainsMono", fontSize: 10.0))]))
-          IconButton(onPressed: () -> _removePubDep(pkg), icon: Icon(Icons.delete_outline_rounded, size: 16.0, color: Color(0xFFFB7185)), visualDensity: VisualDensity.compact)
+      child: InkWell:
+        onTap: () -> _openPubExplorer(pkg)
+        borderRadius: BorderRadius.circular(9.0)
+        child: Padding:
+          padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)
+          child: Row:
+            children:
+              Icon(Icons.extension_rounded, size: 15.0, color: Color(0xFF2DD4BF))
+              SizedBox(width: 6.0)
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(pkg, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 11.5, fontWeight: FontWeight.w700)), Text(ver, style: TextStyle(color: Color(0xFF64748B), fontFamily: "JetBrainsMono", fontSize: 10.0))]))
+              IconButton(onPressed: () -> _removePubDep(pkg), icon: Icon(Icons.delete_outline_rounded, size: 16.0, color: Color(0xFFFB7185)), visualDensity: VisualDensity.compact)
 
   _buildSidebar() -> Widget:
     filePaths = workspace.files.keys.toList()

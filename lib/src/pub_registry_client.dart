@@ -140,6 +140,9 @@ class QudsPubRegistryClient {
   /// Optional test hook overriding outbound HTTP calls.
   static QudsPubHttpGetter? testHttpGetter;
 
+  /// Last network-level exception message (e.g. offline / DNS / timeout), if any.
+  static String? lastNetworkError;
+
   /// Evaluates a single `pubspec` JSON map for Quds compatibility.
   static ({
     QudsPubCompatibilityTier tier,
@@ -472,21 +475,24 @@ class QudsPubRegistryClient {
   static Future<String?> _httpGet(Uri uri) async {
     final override = testHttpGetter;
     if (override != null) {
+      lastNetworkError = null;
       return override(uri);
     }
     HttpClient? client;
     try {
-      client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-      final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
+      client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+      final req = await client.getUrl(uri).timeout(const Duration(seconds: 10));
       req.headers.set('Accept', 'application/vnd.pub.v2+json');
-      req.headers.set('User-Agent', 'QudsIDE/2.1 (quds_lang)');
-      final resp = await req.close().timeout(const Duration(seconds: 8));
+      req.headers.set('User-Agent', 'QudsIDE/2.1.1 (quds_lang)');
+      final resp = await req.close().timeout(const Duration(seconds: 10));
       if (resp.statusCode != 200) {
         await resp.drain<void>();
         return null;
       }
-      return await utf8.decodeStream(resp).timeout(const Duration(seconds: 8));
-    } catch (_) {
+      lastNetworkError = null;
+      return await utf8.decodeStream(resp).timeout(const Duration(seconds: 10));
+    } catch (e) {
+      lastNetworkError = '$e';
       return null;
     } finally {
       client?.close(force: true);

@@ -86,7 +86,11 @@ class _IdePubExplorerSheetState extends State<_IdePubExplorerSheet>:
         hits = res
         details = autoDet
         if res.isEmpty:
-          errorMsg = _pt(widget.isArabic, "لم يتم العثور على حزم مطابقة لـ «{q}» في pub.dev.", "No matching packages found on pub.dev for \"{q}\".")
+          netErr = QudsPubRegistryClient.lastNetworkError
+          if netErr != null and netErr.isNotEmpty:
+            errorMsg = _pt(widget.isArabic, "تعذّر الاتصال بـ pub.dev — تحقق من اتصال الإنترنت ثم أعد المحاولة.", "Could not reach pub.dev — please check your internet connection and retry.")
+          else:
+            errorMsg = _pt(widget.isArabic, "لم يتم العثور على حزم مطابقة لـ «{q}» في pub.dev.", "No matching packages found on pub.dev for \"{q}\".")
       if mounted:
         setState(updDone)
     catch e:

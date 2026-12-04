@@ -1,4 +1,5 @@
-# الصفحة الرئيسية لمشغّل قدس (Quds Player v1.3) — سطح مكتب أيقونات + بحث/فرز/مفضّلة/تثبيت جماعي/إدارة بيانات/صلاحيات/مدير مهام — 100% بلغة قدس (Quds 1.2)
+# الصفحة الرئيسية لمشغّل قدس (Quds Player v1.5) — سطح مكتب + مجلدات + وسوم + خدمات خلفية + نسخ متعددة Docker-style + صلاحيات المضيف الموثوقة — 100% بلغة قدس (Quds 1.2)
+use dart:async
 use dart:io
 use package:flutter/material.dart
 use package:flutter/services.dart
@@ -8,6 +9,7 @@ use package:quds_studio/audio_engine.dart
 use package:quds_studio/standalone_app_page.dart
 use player_folder_modals
 use player_modals
+use player_service_modals
 use player_settings_store
 use qapp_library_store
 use quds_ui_app_page
@@ -30,6 +32,8 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
   var currentFolderId: String? = null
   var searchQuery: String = ""
   var searchCtrl: TextEditingController = TextEditingController()
+  var _svcSub: StreamSubscription<void>? = null
+  var _bootAutoStarted: bool = false
 
   t(ar: String, en: String) -> String:
     if widget.isArabic:
@@ -63,12 +67,22 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
   initState() -> void:
     super.initState()
     _bindIncomingChannel()
+    _svcSub = QappServiceRegistry.onChanged.listen((_: void) -> _onServiceRegistryChanged())
     _reloadApps()
     _checkLaunchIntent()
 
   dispose() -> void:
+    sub = _svcSub
+    if sub != null:
+      sub.cancel()
+    _svcSub = null
     searchCtrl.dispose()
     super.dispose()
+
+  _onServiceRegistryChanged() -> void:
+    if mounted:
+      setState(() -> null)
+    syncHostForegroundService(QappServiceRegistry.activeCount(), widget.settings.osBootAutoStart, widget.isArabic)
 
   _onPlatformMethodCall(call: MethodCall) async -> Future<dynamic>:
     if call.method == "onIncomingQapp":
@@ -79,11 +93,19 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
           await _handleIncomingQappPath(trimmed)
     return null
 
+  _onSystemServiceCall(call: MethodCall) async -> Future<dynamic>:
+    if call.method == "onOpenServicesManager":
+      if mounted:
+        _openTaskManager()
+    return null
+
   _bindIncomingChannel() -> void:
     if not Platform.isAndroid:
       return
     ch = MethodChannel("quds.runtime/shortcuts")
     ch.setMethodCallHandler(_onPlatformMethodCall)
+    svcCh = MethodChannel("quds.runtime/system_service")
+    svcCh.setMethodCallHandler(_onSystemServiceCall)
 
   _reloadApps() async -> Future<void>:
     loaded = await loadInstalledQapps()
@@ -92,6 +114,28 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
         apps = loaded
         loading = false
       setState(upd)
+    if not _bootAutoStarted:
+      _bootAutoStarted = true
+      await _bootAutoStartServices(loaded)
+
+  _bootAutoStartServices(loadedApps: List<InstalledQappRecord>) async -> Future<void>:
+    if Platform.environment.containsKey("FLUTTER_TEST"):
+      return
+    for rec in loadedApps:
+      m = rec.info.manifest
+      if not m.hasBackgroundService:
+        continue
+      canBg = widget.settings.isCapabilityAllowed(m.id, "background")
+      canAuto = widget.settings.isCapabilityAllowed(m.id, "autostart")
+      if m.autoStart and canBg and canAuto:
+        if not QappServiceRegistry.isRunning(m.id):
+          await _startServiceFor(rec, m.id, m.displayName(isArabic: widget.isArabic), m.defaultEnv)
+      pkgInstances = widget.settings.instancesForPackage(m.id)
+      for inst in pkgInstances:
+        if inst.autoStart and canBg and canAuto:
+          if not QappServiceRegistry.isRunning(inst.instanceId):
+            await _startServiceFor(rec, inst.instanceId, inst.displayName, inst.env)
+    await syncHostForegroundService(QappServiceRegistry.activeCount(), widget.settings.osBootAutoStart, widget.isArabic)
 
   _checkLaunchIntent() async -> Future<void>:
     if not Platform.isAndroid:
@@ -101,6 +145,10 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       path = await ch.invokeMethod<String>("getLaunchQappPath")
       if path != null and path.trim().isNotEmpty:
         await _handleIncomingQappPath(path.trim())
+      svcCh = MethodChannel("quds.runtime/system_service")
+      openSvc = await svcCh.invokeMethod<bool>("consumeOpenServicesRequest")
+      if openSvc == true and mounted:
+        _openTaskManager()
     catch e:
       return
 
@@ -374,49 +422,153 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
             child: Text(confirmLabel, style: TextStyle(fontWeight: FontWeight.w800))
     showDialog<void>(context: context, builder: dlgBuilder)
 
+  _startServiceFor(rec: InstalledQappRecord, instanceId: String, instanceName: String, env: Map<String, String>) async -> Future<void>:
+    m = rec.info.manifest
+    if not m.hasBackgroundService:
+      return
+    if not widget.settings.isCapabilityAllowed(m.id, "background"):
+      if mounted:
+        _showSnack(t("صلاحية العمل في الخلفية غير مفعّلة لهذه الحزمة — فعّلها من الصلاحيات أولاً.", "Background permission is not enabled for this package."))
+      return
+    try:
+      decoded = QappCodec.decode(rec.bytes, enforceRuntime: hostRuntimeInfo())
+      ws = decoded.package.toWorkspace()
+      resolvedWorkDir = if instanceId == m.id: rec.workDirPath else: workDirPathForInstance(rec.workDirPath, instanceId)
+      deniedCaps = widget.settings.deniedSetFor(m.id)
+      await QappServiceRunner.start(workspace: ws, packageId: m.id, instanceId: instanceId, instanceName: instanceName, serviceEntry: m.effectiveServiceEntry, workDirPath: resolvedWorkDir, env: env, deniedCapabilities: deniedCaps, restartPolicy: m.restartPolicy)
+      await syncHostForegroundService(QappServiceRegistry.activeCount(), widget.settings.osBootAutoStart, widget.isArabic)
+      if mounted:
+        setState(() -> null)
+        _showSnack(t("تم تشغيل الخدمة الخلفية «{instanceName}»", "Started background service \"{instanceName}\""))
+    catch e:
+      if mounted:
+        _showSnack(t("تعذّر تشغيل الخدمة الخلفية: {e}", "Failed to start background service: {e}"))
+
+  _stopServiceFor(instanceId: String) async -> Future<void>:
+    await QappServiceRegistry.stopService(instanceId)
+    await syncHostForegroundService(QappServiceRegistry.activeCount(), widget.settings.osBootAutoStart, widget.isArabic)
+    if mounted:
+      setState(() -> null)
+      _showSnack(t("تم إيقاف الخدمة الخلفية", "Stopped background service"))
+
+  _grantBackgroundAndStart(rec: InstalledQappRecord, instanceId: String, instanceName: String, env: Map<String, String>) async -> Future<void>:
+    m = rec.info.manifest
+    widget.settings.setCapabilityAllowed(m.id, "background", true)
+    widget.onSettingsChanged()
+    await _startServiceFor(rec, instanceId, instanceName, env)
+
+  _toggleOsBootAutoStart(enabled: bool) async -> Future<void>:
+    widget.settings.osBootAutoStart = enabled
+    widget.onSettingsChanged()
+    statusMsg = await applyOsBootAutoStartSetting(enabled, widget.isArabic)
+    await syncHostForegroundService(QappServiceRegistry.activeCount(), enabled, widget.isArabic)
+    if mounted:
+      setState(() -> null)
+      _showSnack(statusMsg)
+
+  _handleHostPermissionDecision(rec: InstalledQappRecord, cap: String, granted: bool) async -> Future<Set<String>>:
+    m = rec.info.manifest
+    widget.settings.setCapabilityAllowed(m.id, cap, granted)
+    widget.onSettingsChanged()
+    nextDenied = widget.settings.deniedSetFor(m.id)
+    # Propagate updated permissions live into any active background service isolate for this package
+    for sInfo in QappServiceRegistry.servicesForPackage(m.id):
+      svcObj = QappServiceRegistry.get(sInfo.instanceId)
+      if svcObj != null:
+        svcObj.updateDeniedCapabilities(nextDenied)
+    if granted and cap == "background" and m.hasBackgroundService and not QappServiceRegistry.isRunning(m.id):
+      await _startServiceFor(rec, m.id, m.displayName(isArabic: widget.isArabic), m.defaultEnv)
+    if mounted:
+      setState(() -> null)
+    return nextDenied
+
+  _openCreateInstanceDialog(rec: InstalledQappRecord) -> void:
+    m = rec.info.manifest
+    onSave = (name: String, env: Map<String, String>, autoStart: bool) -> :
+      inst = widget.settings.createInstance(m.id, name, env, autoStart: autoStart)
+      widget.onSettingsChanged()
+      if mounted:
+        setState(() -> null)
+        _showSnack(t("تم إنشاء النسخة المعزولة «{inst.displayName}»", "Created isolated instance \"{inst.displayName}\""))
+    showInstanceEditorDialog(context, rec, null, widget.isArabic, widget.isDark, onSave)
+
+  _openEditInstanceDialog(rec: InstalledQappRecord, inst: QudsAppInstance) -> void:
+    onSave = (name: String, env: Map<String, String>, autoStart: bool) -> :
+      widget.settings.updateInstance(inst.instanceId, name, env, autoStart)
+      widget.onSettingsChanged()
+      if mounted:
+        setState(() -> null)
+        _showSnack(t("تم تحديث النسخة «{name}»", "Updated instance \"{name}\""))
+    showInstanceEditorDialog(context, rec, inst, widget.isArabic, widget.isDark, onSave)
+
+  _deleteInstance(inst: QudsAppInstance) async -> Future<void>:
+    await QappServiceRegistry.stopService(inst.instanceId)
+    widget.settings.deleteInstance(inst.instanceId)
+    widget.onSettingsChanged()
+    if mounted:
+      setState(() -> null)
+      _showSnack(t("تم حذف النسخة «{inst.displayName}»", "Deleted instance \"{inst.displayName}\""))
+
   _launchQapp(rec: InstalledQappRecord) async -> Future<void>:
+    await _launchQappInstance(rec, null)
+
+  _launchQappInstance(rec: InstalledQappRecord, inst: QudsAppInstance?) async -> Future<void>:
     if not rec.compatibility.compatible:
       _showSnack(rec.compatibility.userMessage(isArabic: widget.isArabic))
       return
-    appId = rec.info.manifest.id
+    m = rec.info.manifest
+    if not m.hasForegroundUi:
+      _openTaskManager()
+      return
+    appId = m.id
     widget.settings.recordLaunched(appId)
     widget.onSettingsChanged()
     deniedCaps = widget.settings.deniedSetFor(appId)
-    launchedWindow = await launchQappInSeparateDesktopWindow(rec.filePath, appId: appId)
-    if launchedWindow:
-      if mounted:
-        _showSnack(t("تم فتح «{rec.info.manifest.displayName(isArabic: true)}» في نافذة مستقلة", "Launched \"{rec.info.manifest.name}\" in a separate window"))
-      return
+    if inst == null:
+      launchedWindow = await launchQappInSeparateDesktopWindow(rec.filePath, appId: appId)
+      if launchedWindow:
+        if mounted:
+          _showSnack(t("تم فتح «{m.displayName(isArabic: true)}» في نافذة مستقلة", "Launched \"{m.name}\" in a separate window"))
+        return
     if not mounted:
       return
     try:
       decoded = QappCodec.decode(rec.bytes, enforceRuntime: hostRuntimeInfo())
       ws = decoded.package.toWorkspace()
-      titleText = rec.info.manifest.displayName(isArabic: widget.isArabic)
-      accent = _parseAccent(rec.info.manifest.accentColor)
+      resolvedInstId = if inst != null: inst.instanceId else: appId
+      resolvedInstName = if inst != null: inst.displayName else: m.displayName(isArabic: widget.isArabic)
+      resolvedEnv = if inst != null: inst.env else: m.defaultEnv
+      resolvedWorkDir = if inst != null: workDirPathForInstance(rec.workDirPath, inst.instanceId) else: rec.workDirPath
+      accent = _parseAccent(m.accentColor)
       entrySrc = ws.readFile(ws.entryPoint) ?? ""
       isDeclarativeUi = entrySrc.contains("quds:ui") and entrySrc.contains("render(")
       if isDeclarativeUi:
+        onPermDec = (cap: String, granted: bool) -> _handleHostPermissionDecision(rec, cap, granted)
         uiBuilder = (_: BuildContext) -> :
           return QudsUiAppPage:
-            title: titleText
+            title: resolvedInstName
             accentColor: accent
             workspace: ws
-            workDirPath: rec.workDirPath
+            workDirPath: resolvedWorkDir
             isArabic: widget.isArabic
+            packageId: appId
+            instanceId: resolvedInstId
+            instanceName: resolvedInstName
+            env: resolvedEnv
             deniedCapabilities: deniedCaps
+            onPermissionDecision: onPermDec
         await Navigator.of(context).push(MaterialPageRoute<void>(builder: uiBuilder))
       else:
         vizBuilder = (_: BuildContext) -> :
           return QudsStandaloneAppPage:
-            title: titleText
+            title: resolvedInstName
             accentColor: accent
             workspace: ws
             isArabic: widget.isArabic
             isDark: true
-            compactControls: rec.info.manifest.compactControls
+            compactControls: m.compactControls
             showTopBar: false
-            onConfigureSession: (sess: QudsSession) -> attachPerAppWorkDirModules(sess, rec.workDirPath, deniedCapabilities: deniedCaps)
+            onConfigureSession: (sess: QudsSession) -> attachPerAppWorkDirModules(sess, resolvedWorkDir, deniedCapabilities: deniedCaps)
         await Navigator.of(context).push(MaterialPageRoute<void>(builder: vizBuilder))
       QudsAudioEngine.instance.stopAll()
       if mounted:
@@ -489,8 +641,12 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     showDialog<void>(context: context, builder: dlgBuilder)
 
   _deleteApp(rec: InstalledQappRecord) async -> Future<void>:
-    if QappProcessRegistry.isRunning(rec.info.manifest.id):
-      await QappProcessRegistry.terminateApp(rec.info.manifest.id, reason: "uninstall")
+    appId = rec.info.manifest.id
+    if QappProcessRegistry.isRunning(appId):
+      await QappProcessRegistry.terminateApp(appId, reason: "uninstall")
+    await QappServiceRegistry.stopPackageServices(appId)
+    widget.settings.deleteInstancesForPackage(appId)
+    widget.onSettingsChanged()
     await removeInstalledQapp(rec)
     await _reloadApps()
     if mounted:
@@ -534,7 +690,8 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
             decoration: BoxDecoration(color: tint.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(7.0))
             child: Icon(iconData, size: 14.0, color: tint)
           SizedBox(width: 8.0)
-          Text(titleText, style: TextStyle(color: _fg(), fontSize: 12.4, fontWeight: FontWeight.w800))
+          Expanded:
+            child: Text(titleText, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _fg(), fontSize: 12.4, fontWeight: FontWeight.w800))
 
   _sheetTabPill(tabKey: String, active: bool, titleText: String, iconData: IconData, onTap: VoidCallback) -> Widget:
     bg = if active: (if widget.isDark: Color(0xFF0EA5E9).withValues(alpha: 0.22) else: Color(0xFFFFFFFF)) else: Color(0x00000000)
@@ -634,6 +791,12 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
           onBrowseWorkDir = () -> :
             Navigator.of(ctx).pop()
             showWorkDirBrowserSheet(context, rec, widget.isArabic, widget.isDark, () -> _reloadApps())
+          onNewInstance = () -> :
+            Navigator.of(ctx).pop()
+            _openCreateInstanceDialog(rec)
+          onOpenServices = () -> :
+            Navigator.of(ctx).pop()
+            _openTaskManager()
           onClearData = () -> :
             Navigator.of(ctx).pop()
             _confirmClearAppData(rec)
@@ -649,6 +812,10 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
           onDelete = () -> :
             Navigator.of(ctx).pop()
             _confirmDeleteApp(rec)
+
+          instCount = widget.settings.instancesForPackage(m.id).length
+          svcRunningNow = QappServiceRegistry.isRunning(m.id)
+          modeLabel = if m.mode == QudsAppMode.service: t("خدمة خفية (service)", "Headless Service") else if m.mode == QudsAppMode.hybrid: t("هجين (خدمة + واجهة)", "Hybrid (Service + UI)") else: t("تطبيق قياسي (app)", "Standard App")
 
           var tabBody: Widget = SizedBox.shrink()
           if activeTab == 0:
@@ -696,7 +863,13 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                       if appTags.isNotEmpty:
                         Wrap(spacing: 6.0, runSpacing: 6.0, children: appTags.map((tg: String) -> _chip("#{tg}", Color(0xFF0284C7))).toList())
                 SizedBox(height: 14.0)
-                _sheetSectionHeader(t("أدوات وإدارة سريعة", "Quick Tools"), Icons.widgets_outlined, Color(0xFF8B5CF6))
+                _sheetSectionHeader(t("النسخ والخدمات والأدوات", "Instances, Services & Tools"), Icons.layers_outlined, Color(0xFF0284C7))
+                Row:
+                  children:
+                    _sheetActionTile("qapp_new_instance_{m.id}", t("نسخة جديدة", "New Instance"), t("{instCount} نسخة معزولة", "{instCount} isolated copies"), Icons.layers_rounded, Color(0xFF0284C7), onNewInstance)
+                    SizedBox(width: 8.0)
+                    _sheetActionTile("qapp_services_mgr_{m.id}", t("الخدمات والنسخ", "Services & Copies"), if svcRunningNow: t("الخدمة نشطة الآن", "Service active") else: t("إدارة وتشغيل", "Manage & start"), Icons.miscellaneous_services_rounded, if svcRunningNow: Color(0xFF10B981) else: Color(0xFF8B5CF6), onOpenServices)
+                SizedBox(height: 8.0)
                 Row:
                   children:
                     _sheetActionTile("qapp_workdir_{m.id}", t("ملفات العمل", "WorkDir"), t("{wdStats.fileCount} ملف · {wdStats.sizeLabel()}", "{wdStats.fileCount} files · {wdStats.sizeLabel()}"), Icons.folder_outlined, Color(0xFF14B8A6), onBrowseWorkDir)
@@ -742,15 +915,19 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                       _reviewDetailRow(t("التوافق", "Compatibility"), "minRuntime >= {c.minRuntime} · ABI v{c.bytecodeAbi}", if compatOk: Color(0xFF10B981) else: Color(0xFFE11D48))
                       _reviewDetailRow("SHA-256", "{shaShort}...", _subFg())
                 SizedBox(height: 14.0)
-                _sheetSectionHeader(t("صلاحيات وقت التشغيل", "Runtime Capabilities"), Icons.shield_outlined, Color(0xFF14B8A6))
+                _sheetSectionHeader(t("صلاحيات وقت التشغيل (يتحكم بها المشغّل فقط)", "Host-Enforced Capabilities"), Icons.shield_outlined, Color(0xFF14B8A6))
                 Container:
                   padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0)
                   decoration: BoxDecoration(color: _subCardBg(), borderRadius: BorderRadius.circular(14.0), border: Border.all(color: _borderCol()))
                   child: Column:
                     crossAxisAlignment: CrossAxisAlignment.start
                     children:
-                      Text(t("تحكّم بالصلاحيات المسموح بها لهذه الحزمة أثناء التشغيل:", "Control runtime capabilities granted to this package:"), style: TextStyle(color: _subFg(), fontSize: 11.2))
+                      Text(t("صلاحيات الخلفية وبدء التشغيل معطّلة افتراضياً ولا تُمنح إلا بموافقتك الصريحة من المشغّل:", "Background & auto-start are denied by default and granted exclusively via Quds Player:"), style: TextStyle(color: _subFg(), fontSize: 11.2, height: 1.4))
                       SizedBox(height: 8.0)
+                      _capSwitchRow(m.id, "background", t("العمل كخدمة في الخلفية (background)", "Background Service (background)"), Icons.miscellaneous_services_rounded, setLocal)
+                      Divider(height: 10.0, color: _borderCol())
+                      _capSwitchRow(m.id, "autostart", t("التشغيل التلقائي عند البدء (autostart)", "Auto-Start on Boot (autostart)"), Icons.power_settings_new_rounded, setLocal)
+                      Divider(height: 10.0, color: _borderCol())
                       _capSwitchRow(m.id, "storage", t("التخزين المحفوظ (quds:storage)", "Persistent Storage (quds:storage)"), Icons.storage_rounded, setLocal)
                       Divider(height: 10.0, color: _borderCol())
                       _capSwitchRow(m.id, "workdir", t("ملفات مجلد العمل (quds:workdir)", "WorkDir Filesystem (quds:workdir)"), Icons.folder_open_rounded, setLocal)
@@ -773,6 +950,10 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                   child: Column:
                     crossAxisAlignment: CrossAxisAlignment.start
                     children:
+                      _reviewDetailRow(t("نمط الحزمة", "Package Mode"), modeLabel, Color(0xFF0284C7))
+                      if m.hasBackgroundService:
+                        _reviewDetailRow(t("ملف الخدمة", "Service Entry"), "{m.effectiveServiceEntry} · restart: {m.restartPolicy.id}", Color(0xFF10B981))
+                      _reviewDetailRow(t("تعدد النسخ", "Multi-Instance"), if m.multiInstance: t("مدعوم ({instCount} نسخة إضافية)", "Supported ({instCount} extra instances)") else: t("نسخة واحدة", "Single instance"), Color(0xFF8B5CF6))
                       _reviewDetailRow(t("الناشر", "Publisher"), authorText, _fg())
                       _reviewDetailRow(t("المعرّف", "Package ID"), m.id, Color(0xFF0284C7))
                       _reviewDetailRow(t("الإصدار والحجم", "Version & Size"), "v{m.version} · {rec.sizeLabel()}", Color(0xFF10B981))
@@ -1037,6 +1218,8 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     var out: List<InstalledQappRecord> = []
     for a in apps:
       m = a.info.manifest
+      if not m.showInLauncher and q.isEmpty:
+        continue
       if respectCurrentFolder:
         if widget.settings.folderOfApp(m.id) != currentFolderId:
           continue
@@ -1357,10 +1540,24 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     setState(upd)
 
   _openTaskManager() -> void:
-    showTaskManagerSheet(context, apps, widget.isArabic, widget.isDark, () -> _reloadApps())
+    showServicesAndInstancesSheet(
+      context,
+      apps,
+      widget.settings,
+      widget.isArabic,
+      widget.isDark,
+      _toggleOsBootAutoStart,
+      _startServiceFor,
+      _stopServiceFor,
+      (rec: InstalledQappRecord, inst: QudsAppInstance?) -> _launchQappInstance(rec, inst),
+      _openEditInstanceDialog,
+      _deleteInstance,
+      _grantBackgroundAndStart,
+      () -> _reloadApps()
+    )
 
   _buildHeader(rt: QudsRuntimeInfo) -> Widget:
-    runningTotal = QappProcessRegistry.totalRunningCount()
+    runningTotal = QappProcessRegistry.totalRunningCount() + QappServiceRegistry.activeCount()
     favCount = widget.settings.favorites.length
     return Container:
       padding: EdgeInsets.fromLTRB(14.0, 12.0, 14.0, 10.0)
@@ -1383,7 +1580,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                   crossAxisAlignment: CrossAxisAlignment.start
                   children:
                     Text(t("مشغّل قدس", "Quds Player"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _fg(), fontSize: 17.0, fontWeight: FontWeight.w800))
-                    Text("v1.4.0 · {Platform.operatingSystem}", maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _subFg(), fontSize: 10.8))
+                    Text("v1.5.0 · {Platform.operatingSystem}", maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _subFg(), fontSize: 10.8))
               InkWell:
                 key: Key("player_tasks_btn")
                 onTap: _openTaskManager

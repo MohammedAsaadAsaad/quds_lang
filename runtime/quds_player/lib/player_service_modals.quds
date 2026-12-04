@@ -1,0 +1,495 @@
+# مدير الخدمات الخلفية والنسخ المعزولة (Docker-style) والتشغيل التلقائي مع بدء النظام — 100% بلغة قدس (Quds 1.2)
+use dart:io
+use package:flutter/material.dart
+use package:quds/interpreter.dart
+use package:quds/interpreter_isolate.dart
+use player_settings_store
+use qapp_library_store
+
+_st(isArabic: bool, ar: String, en: String) -> String:
+  if isArabic:
+    return ar
+  return en
+
+_fmtUp(d: Duration, isArabic: bool) -> String:
+  secs = d.inSeconds
+  if secs < 60:
+    return _st(isArabic, "{secs} ث", "{secs}s")
+  mins = d.inMinutes
+  remS = secs % 60
+  if mins < 60:
+    return _st(isArabic, "{mins} د {remS} ث", "{mins}m {remS}s")
+  hrs = d.inHours
+  remM = mins % 60
+  return _st(isArabic, "{hrs} س {remM} د", "{hrs}h {remM}m")
+
+_findRecordById(apps: List<InstalledQappRecord>, pkgId: String) -> InstalledQappRecord?:
+  for a in apps:
+    if a.info.manifest.id == pkgId:
+      return a
+  return null
+
+_modeBadgeText(mode: QudsAppMode, isArabic: bool) -> String:
+  if mode == QudsAppMode.service:
+    return _st(isArabic, "خدمة خفية", "Headless Service")
+  if mode == QudsAppMode.hybrid:
+    return _st(isArabic, "هجين (خدمة + واجهة)", "Hybrid Service + UI")
+  return _st(isArabic, "تطبيق", "App")
+
+_runAsyncThen(task: () -> Future<void>, after: VoidCallback) async -> Future<void>:
+  await task()
+  after()
+
+showInstanceEditorDialog(context: BuildContext, rec: InstalledQappRecord, existing: QudsAppInstance?, isArabic: bool, isDark: bool, onSave: (String, Map<String, String>, bool) -> void) -> void:
+  bg = if isDark: Color(0xFF0E1624) else: Color(0xFFFFFFFF)
+  fieldBg = if isDark: Color(0xFF080E18) else: Color(0xFFF8FAFC)
+  borderCol = if isDark: Color(0xFF1E293B) else: Color(0xFFCBD5E1)
+  fg = if isDark: Color(0xFFF8FAFC) else: Color(0xFF0F172A)
+  subFg = if isDark: Color(0xFF94A3B8) else: Color(0xFF64748B)
+  m = rec.info.manifest
+  defaultName = if existing != null: existing.displayName else: "{m.displayName(isArabic: isArabic)} #2"
+  initEnv = if existing != null: existing.env else: m.defaultEnv
+  nameCtrl = TextEditingController(text: defaultName)
+  envCtrl = TextEditingController(text: formatEnvLines(initEnv))
+  var autoStartVal = if existing != null: existing.autoStart else: m.autoStart
+
+  dlgBuilder = (ctx: BuildContext) -> :
+    return StatefulBuilder:
+      builder: (_: BuildContext, setLocal: StateSetter) -> :
+        onConfirm = () -> :
+          nm = nameCtrl.text.trim()
+          parsedEnv = parseEnvLines(envCtrl.text)
+          Navigator.of(ctx).pop()
+          onSave(if nm.isEmpty: defaultName else: nm, parsedEnv, autoStartVal)
+        onToggleAuto = (v: bool) -> :
+          upd = () -> :
+            autoStartVal = v
+          setLocal(upd)
+        return AlertDialog:
+          key: Key("qapp_instance_editor_dialog")
+          backgroundColor: bg
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20.0))
+          title: Row:
+            children:
+              Container:
+                width: 36.0
+                height: 36.0
+                decoration: BoxDecoration(color: Color(0xFF0284C7).withValues(alpha: 0.16), borderRadius: BorderRadius.circular(10.0))
+                child: Icon(Icons.layers_rounded, color: Color(0xFF0284C7), size: 20.0)
+              SizedBox(width: 10.0)
+              Expanded:
+                child: Column:
+                  crossAxisAlignment: CrossAxisAlignment.start
+                  children:
+                    Text(if existing != null: _st(isArabic, "تعديل إعدادات النسخة", "Edit Instance") else: _st(isArabic, "إنشاء نسخة معزولة جديدة", "Create Isolated Instance"), style: TextStyle(color: fg, fontSize: 15.0, fontWeight: FontWeight.w800))
+                    Text("Image: {m.id}", style: TextStyle(color: subFg, fontSize: 11.0, fontFamily: "JetBrainsMono"))
+          content: SingleChildScrollView:
+            child: Column:
+              mainAxisSize: MainAxisSize.min
+              crossAxisAlignment: CrossAxisAlignment.stretch
+              children:
+                Text(_st(isArabic, "كل نسخة تعمل بمساحة تخزين ومجلد عمل ومتغيرات بيئة معزولة تماماً (بنموذج حاويات Docker).", "Each instance runs with its own isolated WorkDir, storage.json, and ENV variables (Docker container model)."), style: TextStyle(color: subFg, fontSize: 11.6, height: 1.4))
+                SizedBox(height: 12.0)
+                Text(_st(isArabic, "اسم النسخة", "Instance Name"), style: TextStyle(color: fg, fontSize: 12.0, fontWeight: FontWeight.w700))
+                SizedBox(height: 5.0)
+                TextField:
+                  key: Key("instance_name_field")
+                  controller: nameCtrl
+                  style: TextStyle(color: fg, fontSize: 13.0)
+                  decoration: InputDecoration(filled: true, fillColor: fieldBg, isDense: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(11.0), borderSide: BorderSide(color: borderCol)))
+                SizedBox(height: 12.0)
+                Text(_st(isArabic, "متغيرات البيئة (KEY=VALUE لكل سطر)", "Environment Variables (KEY=VALUE per line)"), style: TextStyle(color: fg, fontSize: 12.0, fontWeight: FontWeight.w700))
+                SizedBox(height: 5.0)
+                TextField:
+                  key: Key("instance_env_field")
+                  controller: envCtrl
+                  maxLines: 4
+                  style: TextStyle(color: fg, fontFamily: "JetBrainsMono", fontSize: 12.0)
+                  decoration: InputDecoration(hintText: "WORKER_NAME=Node-2\nINTERVAL_SEC=3\nPORT=8082", hintStyle: TextStyle(color: subFg), filled: true, fillColor: fieldBg, border: OutlineInputBorder(borderRadius: BorderRadius.circular(11.0), borderSide: BorderSide(color: borderCol)))
+                if m.hasBackgroundService:
+                  Padding:
+                    padding: EdgeInsets.only(top: 10.0)
+                    child: Container:
+                      padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)
+                      decoration: BoxDecoration(color: fieldBg, borderRadius: BorderRadius.circular(11.0), border: Border.all(color: borderCol))
+                      child: Row:
+                        children:
+                          Icon(Icons.power_settings_new_rounded, size: 18.0, color: Color(0xFF14B8A6))
+                          SizedBox(width: 8.0)
+                          Expanded(child: Text(_st(isArabic, "بدء الخدمة تلقائياً عند تشغيل المشغّل", "Auto-start service with Quds Player"), style: TextStyle(color: fg, fontSize: 12.0, fontWeight: FontWeight.w600)))
+                          Switch(key: Key("instance_autostart_switch"), value: autoStartVal, activeThumbColor: Color(0xFF14B8A6), onChanged: onToggleAuto)
+          actions:
+            TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(_st(isArabic, "إلغاء", "Cancel")))
+            FilledButton.icon:
+              key: Key("instance_save_confirm")
+              onPressed: onConfirm
+              style: FilledButton.styleFrom(backgroundColor: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF))
+              icon: Icon(Icons.check_rounded, size: 17.0)
+              label: Text(if existing != null: _st(isArabic, "حفظ التعديلات", "Save Changes") else: _st(isArabic, "إنشاء النسخة", "Create Instance"), style: TextStyle(fontWeight: FontWeight.w800))
+  showDialog<void>(context: context, builder: dlgBuilder)
+
+_stopAllProcsAndNotify(onAfter: VoidCallback) async -> Future<void>:
+  await QappProcessRegistry.terminateAll(reason: "exit")
+  onAfter()
+
+_stopOneProcAndNotify(appId: String, onAfter: VoidCallback) async -> Future<void>:
+  await QappProcessRegistry.terminateApp(appId, reason: "exit")
+  onAfter()
+
+showServicesAndInstancesSheet(
+  context: BuildContext,
+  apps: List<InstalledQappRecord>,
+  settings: QudsPlayerSettings,
+  isArabic: bool,
+  isDark: bool,
+  onToggleOsAutoStart: (bool) -> Future<void>,
+  onStartService: (InstalledQappRecord, String, String, Map<String, String>) -> Future<void>,
+  onStopService: (String) -> Future<void>,
+  onOpenInstanceUi: (InstalledQappRecord, QudsAppInstance?) -> void,
+  onEditInstance: (InstalledQappRecord, QudsAppInstance) -> void,
+  onDeleteInstance: (QudsAppInstance) -> Future<void>,
+  onGrantBackgroundAndStart: (InstalledQappRecord, String, String, Map<String, String>) -> Future<void>,
+  onChanged: VoidCallback
+) -> void:
+  bg = if isDark: Color(0xFF0E1624) else: Color(0xFFFFFFFF)
+  cardBg = if isDark: Color(0xFF0A101A) else: Color(0xFFF8FAFC)
+  borderCol = if isDark: Color(0xFF1E293B) else: Color(0xFFE2E8F0)
+  fg = if isDark: Color(0xFFF8FAFC) else: Color(0xFF0F172A)
+  subFg = if isDark: Color(0xFF94A3B8) else: Color(0xFF64748B)
+  var hasSvcApps = false
+  for a in apps:
+    if a.info.manifest.hasBackgroundService:
+      hasSvcApps = true
+      break
+  var activeTab = 0
+  if not hasSvcApps:
+    if QappProcessRegistry.totalRunningCount() > 0:
+      activeTab = 2
+    else if settings.instances.isNotEmpty:
+      activeTab = 1
+
+  sheetBuilder = (ctx: BuildContext) -> :
+    var procs = QappProcessRegistry.runningInstances()
+    var activeSvcs = QappServiceRegistry.activeServices()
+    return StatefulBuilder:
+      builder: (_: BuildContext, setLocal: StateSetter) -> :
+        refreshLocal = () -> :
+          upd = () -> :
+            procs = QappProcessRegistry.runningInstances()
+            activeSvcs = QappServiceRegistry.activeServices()
+          setLocal(upd)
+          onChanged()
+
+        onOsSwitch = (v: bool) -> :
+          _runAsyncThen(() -> onToggleOsAutoStart(v), refreshLocal)
+
+        tabBtn = (idx: int, tabKey: String, lbl: String, ico: IconData) -> :
+          sel = activeTab == idx
+          bgPill = if sel: (if isDark: Color(0xFF0EA5E9).withValues(alpha: 0.22) else: Color(0xFFFFFFFF)) else: Color(0x00000000)
+          fgPill = if sel: (if isDark: Color(0xFF38BDF8) else: Color(0xFF0284C7)) else: subFg
+          bdPill = if sel: (if isDark: Color(0xFF38BDF8).withValues(alpha: 0.55) else: Color(0xFFBAE6FD)) else: Color(0x00000000)
+          onSel = () -> :
+            updT = () -> :
+              activeTab = idx
+            setLocal(updT)
+          return Expanded:
+            child: InkWell:
+              key: Key(tabKey)
+              onTap: onSel
+              borderRadius: BorderRadius.circular(10.0)
+              child: Container:
+                padding: EdgeInsets.symmetric(vertical: 8.0, horizontal: 6.0)
+                decoration: BoxDecoration(color: bgPill, borderRadius: BorderRadius.circular(10.0), border: Border.all(color: bdPill))
+                child: Row:
+                  mainAxisAlignment: MainAxisAlignment.center
+                  children:
+                    Icon(ico, size: 15.0, color: fgPill)
+                    SizedBox(width: 5.0)
+                    Flexible:
+                      child: Text(lbl, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fgPill, fontSize: 11.4, fontWeight: if sel: FontWeight.w800 else: FontWeight.w600))
+
+        # Collect all service-capable packages
+        var serviceApps: List<InstalledQappRecord> = []
+        for a in apps:
+          if a.info.manifest.hasBackgroundService:
+            serviceApps.add(a)
+
+        var tabContent: Widget = SizedBox.shrink()
+        if activeTab == 0:
+          if serviceApps.isEmpty:
+            tabContent = Container:
+              padding: EdgeInsets.all(22.0)
+              decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14.0), border: Border.all(color: borderCol))
+              child: Text(_st(isArabic, "لا توجد حزم خدمات خلفية أو هجينة مثبّتة حالياً. ثبّت حزمة بوضع service أو hybrid لإدارتها هنا.", "No background or hybrid service packages installed yet. Install a package with mode: service or hybrid to manage it here."), textAlign: TextAlign.center, style: TextStyle(color: subFg, fontSize: 12.5, height: 1.45))
+          else:
+            var svcCards: List<Widget> = []
+            for rec in serviceApps:
+              m = rec.info.manifest
+              baseId = m.id
+              bgAllowed = settings.isCapabilityAllowed(baseId, "background")
+              autoAllowed = settings.isCapabilityAllowed(baseId, "autostart")
+              svcObj = QappServiceRegistry.get(baseId)
+              isRun = QappServiceRegistry.isRunning(baseId)
+              tickText = if svcObj != null and isRun: _st(isArabic, "نشطة · نبضة #{svcObj.tickCount}", "Running · Tick #{svcObj.tickCount}") else: _st(isArabic, "متوقفة", "Stopped")
+              permBadge = if bgAllowed: (if autoAllowed: _st(isArabic, "خلفية + بدء تلقائي ✓", "BG + AutoStart ✓") else: _st(isArabic, "خلفية مفعّلة ✓", "Background ✓")) else: _st(isArabic, "بانتظار صلاحية الخلفية", "Background permission needed")
+              permCol = if bgAllowed: Color(0xFF10B981) else: Color(0xFFD97706)
+              dispName = m.displayName(isArabic: isArabic)
+
+              onPrimaryAction = () -> :
+                if isRun:
+                  _runAsyncThen(() -> onStopService(baseId), refreshLocal)
+                else if bgAllowed:
+                  _runAsyncThen(() -> onStartService(rec, baseId, dispName, m.defaultEnv), refreshLocal)
+                else:
+                  _runAsyncThen(() -> onGrantBackgroundAndStart(rec, baseId, dispName, m.defaultEnv), refreshLocal)
+
+              onOpenUi = () -> :
+                Navigator.of(ctx).pop()
+                onOpenInstanceUi(rec, null)
+
+              card = Container:
+                margin: EdgeInsets.only(bottom: 8.0)
+                padding: EdgeInsets.all(12.0)
+                decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14.0), border: Border.all(color: if isRun: Color(0xFF10B981).withValues(alpha: 0.45) else: borderCol))
+                child: Column:
+                  crossAxisAlignment: CrossAxisAlignment.start
+                  children:
+                    Row:
+                      children:
+                        Container(width: 10.0, height: 10.0, decoration: BoxDecoration(color: if isRun: Color(0xFF10B981) else: Color(0xFF64748B), shape: BoxShape.circle))
+                        SizedBox(width: 8.0)
+                        Expanded:
+                          child: Column:
+                            crossAxisAlignment: CrossAxisAlignment.start
+                            children:
+                              Text(dispName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontSize: 13.5, fontWeight: FontWeight.w800))
+                              Text("{_modeBadgeText(m.mode, isArabic)} · {tickText}", style: TextStyle(color: subFg, fontSize: 11.2))
+                        Container:
+                          padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 3.0)
+                          decoration: BoxDecoration(color: permCol.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(8.0))
+                          child: Text(permBadge, style: TextStyle(color: permCol, fontSize: 10.2, fontWeight: FontWeight.w800))
+                    SizedBox(height: 9.0)
+                    Row:
+                      children:
+                        Expanded:
+                          child: FilledButton.icon:
+                            key: Key("svc_toggle_{baseId}")
+                            onPressed: onPrimaryAction
+                            style: FilledButton.styleFrom(backgroundColor: if isRun: Color(0xFFE11D48) else if bgAllowed: Color(0xFF10B981) else: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(vertical: 8.0))
+                            icon: Icon(if isRun: Icons.stop_rounded else if bgAllowed: Icons.play_arrow_rounded else: Icons.verified_user_outlined, size: 17.0)
+                            label: Text(if isRun: _st(isArabic, "إيقاف الخدمة", "Stop Service") else if bgAllowed: _st(isArabic, "تشغيل الخدمة", "Start Service") else: _st(isArabic, "سماح وتشغيل", "Allow & Start"), style: TextStyle(fontSize: 11.8, fontWeight: FontWeight.w800))
+                        if m.hasForegroundUi:
+                          Padding:
+                            padding: EdgeInsetsDirectional.only(start: 8.0)
+                            child: OutlinedButton.icon:
+                              key: Key("svc_open_ui_{baseId}")
+                              onPressed: onOpenUi
+                              style: OutlinedButton.styleFrom(foregroundColor: Color(0xFF0284C7), side: BorderSide(color: Color(0xFF0284C7).withValues(alpha: 0.45)), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0))
+                              icon: Icon(Icons.dashboard_outlined, size: 16.0)
+                              label: Text(_st(isArabic, "واجهة التحكم", "Control UI"), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700))
+              svcCards.add(card)
+            tabContent = Container:
+              constraints: BoxConstraints(maxHeight: 300.0)
+              child: SingleChildScrollView:
+                child: Column(children: svcCards)
+        else if activeTab == 1:
+          allInst = settings.instances
+          if allInst.isEmpty:
+            tabContent = Container:
+              padding: EdgeInsets.all(22.0)
+              decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14.0), border: Border.all(color: borderCol))
+              child: Text(_st(isArabic, "لا توجد نسخ إضافية بعد. اضغط مطوّلاً على أي حزمة واختر «نسخة جديدة» لتشغيل أكثر من نسخة معزولة بمتغيرات بيئة مختلفة (بنموذج Docker).", "No cloned instances yet. Long-press any app and tap \"New Instance\" to run multiple isolated copies with custom ENV variables (Docker model)."), textAlign: TextAlign.center, style: TextStyle(color: subFg, fontSize: 12.5, height: 1.45))
+          else:
+            var instCards: List<Widget> = []
+            for inst in allInst:
+              rec = _findRecordById(apps, inst.packageId)
+              if rec == null:
+                continue
+              appRec = rec as InstalledQappRecord
+              m = appRec.info.manifest
+              svcRun = QappServiceRegistry.isRunning(inst.instanceId)
+              envPreview = if inst.env.isEmpty: _st(isArabic, "بدون متغيرات مخصصة", "Default ENV") else: inst.env.entries.map((e: MapEntry<String, String>) -> "{e.key}={e.value}").join(" · ")
+              onLaunchInst = () -> :
+                Navigator.of(ctx).pop()
+                onOpenInstanceUi(appRec, inst)
+              onEditInst = () -> :
+                Navigator.of(ctx).pop()
+                onEditInstance(appRec, inst)
+              onDelInst = () -> :
+                _runAsyncThen(() -> onDeleteInstance(inst), refreshLocal)
+              onToggleInstSvc = () -> :
+                if svcRun:
+                  _runAsyncThen(() -> onStopService(inst.instanceId), refreshLocal)
+                else if settings.isCapabilityAllowed(m.id, "background"):
+                  _runAsyncThen(() -> onStartService(appRec, inst.instanceId, inst.displayName, inst.env), refreshLocal)
+                else:
+                  _runAsyncThen(() -> onGrantBackgroundAndStart(appRec, inst.instanceId, inst.displayName, inst.env), refreshLocal)
+              ic = Container:
+                key: Key("inst_card_{inst.instanceId}")
+                margin: EdgeInsets.only(bottom: 8.0)
+                padding: EdgeInsets.all(11.0)
+                decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14.0), border: Border.all(color: if svcRun: Color(0xFF10B981).withValues(alpha: 0.45) else: borderCol))
+                child: Column:
+                  crossAxisAlignment: CrossAxisAlignment.start
+                  children:
+                    Row:
+                      children:
+                        Icon(Icons.layers_rounded, size: 18.0, color: Color(0xFF0284C7))
+                        SizedBox(width: 8.0)
+                        Expanded:
+                          child: Column:
+                            crossAxisAlignment: CrossAxisAlignment.start
+                            children:
+                              Text(inst.displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontSize: 13.2, fontWeight: FontWeight.w800))
+                              Text("Image: {m.displayName(isArabic: isArabic)} · {envPreview}", maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: subFg, fontSize: 10.8))
+                        IconButton(tooltip: _st(isArabic, "تعديل ENV", "Edit ENV"), visualDensity: VisualDensity.compact, onPressed: onEditInst, icon: Icon(Icons.tune_rounded, size: 17.0, color: Color(0xFF0284C7)))
+                        IconButton(tooltip: _st(isArabic, "حذف النسخة", "Delete Instance"), visualDensity: VisualDensity.compact, onPressed: onDelInst, icon: Icon(Icons.delete_outline_rounded, size: 17.0, color: Color(0xFFFB7185)))
+                    SizedBox(height: 6.0)
+                    Row:
+                      children:
+                        if m.hasForegroundUi:
+                          Expanded:
+                            child: FilledButton.icon:
+                              key: Key("inst_launch_{inst.instanceId}")
+                              onPressed: onLaunchInst
+                              style: FilledButton.styleFrom(backgroundColor: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(vertical: 7.0))
+                              icon: Icon(Icons.play_arrow_rounded, size: 16.0)
+                              label: Text(_st(isArabic, "فتح النسخة", "Launch"), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))
+                        if m.hasBackgroundService:
+                          Padding:
+                            padding: EdgeInsetsDirectional.only(start: if m.hasForegroundUi: 7.0 else: 0.0)
+                            child: OutlinedButton.icon:
+                              key: Key("inst_svc_{inst.instanceId}")
+                              onPressed: onToggleInstSvc
+                              style: OutlinedButton.styleFrom(foregroundColor: if svcRun: Color(0xFFE11D48) else: Color(0xFF10B981), side: BorderSide(color: if svcRun: Color(0xFFE11D48).withValues(alpha: 0.45) else: Color(0xFF10B981).withValues(alpha: 0.45)), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0))
+                              icon: Icon(if svcRun: Icons.stop_rounded else: Icons.miscellaneous_services_rounded, size: 15.0)
+                              label: Text(if svcRun: _st(isArabic, "إيقاف الخدمة", "Stop Svc") else: _st(isArabic, "تشغيل الخدمة", "Start Svc"), style: TextStyle(fontSize: 11.4, fontWeight: FontWeight.w700))
+              instCards.add(ic)
+            tabContent = Container:
+              constraints: BoxConstraints(maxHeight: 300.0)
+              child: SingleChildScrollView:
+                child: Column(children: instCards)
+        else:
+          onStopAll = () -> :
+            _stopAllProcsAndNotify(refreshLocal)
+          if procs.isEmpty:
+            tabContent = Container:
+              padding: EdgeInsets.all(22.0)
+              decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14.0), border: Border.all(color: borderCol))
+              child: Text(_st(isArabic, "لا توجد تطبيقات واجهة قيد التشغيل حالياً.", "No foreground .qapp processes are currently running."), textAlign: TextAlign.center, style: TextStyle(color: subFg, fontSize: 12.5))
+          else:
+            var procCards: List<Widget> = []
+            procCards.add(
+              Padding(
+                padding: EdgeInsets.only(bottom: 8.0),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    FilledButton.icon(
+                      key: Key("task_manager_stop_all"),
+                      onPressed: onStopAll,
+                      style: FilledButton.styleFrom(backgroundColor: Color(0xFFE11D48), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)),
+                      icon: Icon(Icons.stop_circle_outlined, size: 16.0),
+                      label: Text(_st(isArabic, "إنهاء الكل", "Stop All"), style: TextStyle(fontSize: 11.8, fontWeight: FontWeight.w800))
+                    )
+                  ]
+                )
+              )
+            )
+            for p in procs:
+              rec = _findRecordById(apps, p.appId)
+              pTitle = if rec != null: rec.info.manifest.displayName(isArabic: isArabic) else: p.appId
+              onStopOne = () -> :
+                _stopOneProcAndNotify(p.appId, refreshLocal)
+              pc = Container:
+                margin: EdgeInsets.only(bottom: 8.0)
+                padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0)
+                decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14.0), border: Border.all(color: borderCol))
+                child: Row:
+                  children:
+                    Container(width: 10.0, height: 10.0, decoration: BoxDecoration(color: Color(0xFF10B981), shape: BoxShape.circle))
+                    SizedBox(width: 10.0)
+                    Expanded:
+                      child: Column:
+                        crossAxisAlignment: CrossAxisAlignment.start
+                        children:
+                          Text(pTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontSize: 13.2, fontWeight: FontWeight.w800))
+                          Text(_fmtUp(p.uptime, isArabic), style: TextStyle(color: subFg, fontSize: 11.0))
+                    OutlinedButton:
+                      key: Key("task_stop_{p.appId}")
+                      onPressed: onStopOne
+                      style: OutlinedButton.styleFrom(foregroundColor: Color(0xFFFB7185), side: BorderSide(color: Color(0xFF881337)), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0))
+                      child: Text(_st(isArabic, "إنهاء", "Stop"), style: TextStyle(fontSize: 11.8, fontWeight: FontWeight.w700))
+              procCards.add(pc)
+            tabContent = Container:
+              constraints: BoxConstraints(maxHeight: 300.0)
+              child: SingleChildScrollView:
+                child: Column(children: procCards)
+
+        osLabel = if Platform.isAndroid: _st(isArabic, "خدمة نظام Android مستمرة + إشعار مرتبط بواجهة الضبط", "Android Foreground Service + notification deep-link") else: _st(isArabic, "تشغيل تلقائي مع النظام (Linux/macOS/Windows)", "Desktop OS boot auto-start (Linux/macOS/Windows)")
+
+        return SafeArea:
+          child: Padding:
+            padding: EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 18.0)
+            child: SingleChildScrollView:
+              child: Column:
+                key: Key("qapp_task_manager_sheet")
+                mainAxisSize: MainAxisSize.min
+                crossAxisAlignment: CrossAxisAlignment.stretch
+                children:
+                  Center:
+                    child: Container(width: 42.0, height: 4.5, margin: EdgeInsets.only(bottom: 12.0), decoration: BoxDecoration(color: borderCol, borderRadius: BorderRadius.circular(99.0)))
+                  Row:
+                    children:
+                      Icon(Icons.hub_rounded, color: Color(0xFF0284C7), size: 22.0)
+                      SizedBox(width: 8.0)
+                      Expanded:
+                        child: Text(_st(isArabic, "إدارة الخدمات والنسخ والمهام", "Services, Instances & Tasks"), style: TextStyle(color: fg, fontSize: 16.0, fontWeight: FontWeight.w800))
+                      Container:
+                        padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0)
+                        decoration: BoxDecoration(color: Color(0xFF10B981).withValues(alpha: 0.14), borderRadius: BorderRadius.circular(9.0))
+                        child: Text(_st(isArabic, "{activeSvcs.length} خدمة نشطة", "{activeSvcs.length} Active"), style: TextStyle(color: Color(0xFF10B981), fontSize: 11.0, fontWeight: FontWeight.w800))
+                  SizedBox(height: 12.0)
+                  Container:
+                    padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0)
+                    decoration: BoxDecoration(color: if settings.osBootAutoStart: Color(0xFF0284C7).withValues(alpha: if isDark: 0.16 else: 0.08) else: cardBg, borderRadius: BorderRadius.circular(14.0), border: Border.all(color: if settings.osBootAutoStart: Color(0xFF0284C7).withValues(alpha: 0.45) else: borderCol))
+                    child: Row:
+                      children:
+                        Container:
+                          width: 34.0
+                          height: 34.0
+                          decoration: BoxDecoration(color: Color(0xFF0284C7).withValues(alpha: 0.16), borderRadius: BorderRadius.circular(10.0))
+                          child: Icon(Icons.power_settings_new_rounded, size: 19.0, color: Color(0xFF0284C7))
+                        SizedBox(width: 10.0)
+                        Expanded:
+                          child: Column:
+                            crossAxisAlignment: CrossAxisAlignment.start
+                            children:
+                              Text(_st(isArabic, "تشغيل مشغّل قدس مع بدء النظام", "Start Quds Player with OS Boot"), style: TextStyle(color: fg, fontSize: 12.6, fontWeight: FontWeight.w800))
+                              SizedBox(height: 2.0)
+                              Text(osLabel, style: TextStyle(color: subFg, fontSize: 10.8))
+                        Switch:
+                          key: Key("player_os_autostart_switch")
+                          value: settings.osBootAutoStart
+                          activeThumbColor: Color(0xFF0284C7)
+                          onChanged: onOsSwitch
+                  SizedBox(height: 12.0)
+                  Container:
+                    padding: EdgeInsets.all(4.0)
+                    decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(13.0), border: Border.all(color: borderCol))
+                    child: Row:
+                      children:
+                        tabBtn(0, "svc_mgr_tab_services", _st(isArabic, "الخدمات ({serviceApps.length})", "Services ({serviceApps.length})"), Icons.miscellaneous_services_rounded)
+                        SizedBox(width: 4.0)
+                        tabBtn(1, "svc_mgr_tab_instances", _st(isArabic, "النسخ ({settings.instances.length})", "Instances ({settings.instances.length})"), Icons.layers_rounded)
+                        SizedBox(width: 4.0)
+                        tabBtn(2, "svc_mgr_tab_tasks", _st(isArabic, "المهام ({procs.length})", "Tasks ({procs.length})"), Icons.memory_rounded)
+                  SizedBox(height: 12.0)
+                  tabContent
+  showModalBottomSheet<void>:
+    context: context
+    isScrollControlled: true
+    backgroundColor: bg
+    constraints: BoxConstraints(maxWidth: 540.0)
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24.0)))
+    builder: sheetBuilder

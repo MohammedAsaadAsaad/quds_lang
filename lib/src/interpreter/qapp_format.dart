@@ -65,6 +65,7 @@ class QudsRuntimeInfo {
       'quds:game': 1,
       'quds:pen': 1,
       'quds:web': 1,
+      'quds:runtime': 1,
     },
     this.targetPlatform,
   });
@@ -92,6 +93,7 @@ class QudsRuntimeInfo {
       'quds:storage': 1,
       'quds:workdir': 1,
       'quds:web': 1,
+      'quds:runtime': 1,
     },
   );
 
@@ -134,6 +136,56 @@ enum QudsRuntimeType {
   static QudsRuntimeType fromId(String? raw) {
     if (raw == 'core') return QudsRuntimeType.core;
     return QudsRuntimeType.ui;
+  }
+}
+
+/// Execution mode of a `.qapp` package image.
+enum QudsAppMode {
+  /// Standard interactive foreground application (default).
+  app('app'),
+
+  /// Pure headless background service (no foreground UI; managed via Services).
+  service('service'),
+
+  /// Dual-part package: persistent background service (`serviceEntry`) paired
+  /// with an interactive control UI (`entryPoint`) connected via host IPC.
+  hybrid('hybrid');
+
+  const QudsAppMode(this.id);
+  final String id;
+
+  static QudsAppMode fromId(String? raw) {
+    switch (raw?.trim().toLowerCase()) {
+      case 'service':
+        return QudsAppMode.service;
+      case 'hybrid':
+        return QudsAppMode.hybrid;
+      default:
+        return QudsAppMode.app;
+    }
+  }
+}
+
+/// Automatic restart policy for background service instances (Docker/systemd style).
+enum QudsRestartPolicy {
+  no('no'),
+  onFailure('onFailure'),
+  always('always');
+
+  const QudsRestartPolicy(this.id);
+  final String id;
+
+  static QudsRestartPolicy fromId(String? raw) {
+    switch (raw?.trim().toLowerCase()) {
+      case 'always':
+        return QudsRestartPolicy.always;
+      case 'onfailure':
+      case 'on-failure':
+      case 'on_failure':
+        return QudsRestartPolicy.onFailure;
+      default:
+        return QudsRestartPolicy.no;
+    }
   }
 }
 
@@ -272,6 +324,13 @@ class QudsAppManifest {
     this.compactControls = false,
     this.preferredOrientation = 'auto',
     this.iconPath,
+    this.mode = QudsAppMode.app,
+    this.serviceEntry,
+    this.autoStart = false,
+    this.showInLauncher = true,
+    this.multiInstance = false,
+    this.restartPolicy = QudsRestartPolicy.no,
+    this.defaultEnv = const {},
   });
 
   /// Canonical list of all supported Quds host platforms.
@@ -339,6 +398,44 @@ class QudsAppManifest {
   final String preferredOrientation;
   final String? iconPath;
 
+  /// Execution mode: standard foreground `app`, pure headless `service`, or
+  /// dual-part `hybrid` (persistent background service + interactive control UI).
+  final QudsAppMode mode;
+
+  /// Entry point `.quds` file for the background service isolate when [mode]
+  /// is `service` or `hybrid` (e.g. `'service.quds'`).
+  final String? serviceEntry;
+
+  /// Requests automatic start when Quds Player boots (only honored if the user
+  /// grants the `autostart` + `background` host permissions in Quds Player).
+  final bool autoStart;
+
+  /// Controls whether this package appears in the main launcher app grid.
+  /// Pure background services can set this to `false` to live cleanly inside
+  /// the Services & Instances manager.
+  final bool showInLauncher;
+
+  /// Allows instantiating multiple isolated Docker-style instances (each with
+  /// its own `instanceId`, `workDir`, `storage.json`, and `env`) from this image.
+  final bool multiInstance;
+
+  /// Automatic restart policy for background service isolates.
+  final QudsRestartPolicy restartPolicy;
+
+  /// Default key/value environment configuration template for instances of this image.
+  final Map<String, String> defaultEnv;
+
+  bool get hasBackgroundService =>
+      mode == QudsAppMode.service || mode == QudsAppMode.hybrid;
+
+  bool get hasForegroundUi =>
+      mode == QudsAppMode.app || mode == QudsAppMode.hybrid;
+
+  String get effectiveServiceEntry =>
+      (serviceEntry != null && serviceEntry!.trim().isNotEmpty)
+          ? serviceEntry!.trim()
+          : (mode == QudsAppMode.service ? entryPoint : 'service.quds');
+
   bool supportsPlatform(String? platform) {
     if (platform == null || platform.trim().isEmpty) return true;
     if (supportedPlatforms.isEmpty) return true;
@@ -404,6 +501,15 @@ class QudsAppManifest {
         'compactControls': compactControls,
         'preferredOrientation': preferredOrientation,
         if (iconPath != null) 'iconPath': iconPath,
+        if (mode != QudsAppMode.app) 'mode': mode.id,
+        if (serviceEntry != null && serviceEntry!.trim().isNotEmpty)
+          'serviceEntry': serviceEntry!.trim(),
+        if (autoStart) 'autoStart': true,
+        if (!showInLauncher) 'showInLauncher': false,
+        if (multiInstance) 'multiInstance': true,
+        if (restartPolicy != QudsRestartPolicy.no)
+          'restartPolicy': restartPolicy.id,
+        if (defaultEnv.isNotEmpty) 'defaultEnv': defaultEnv,
       };
 
   static QudsAppManifest fromJson(Map<String, Object?> json) {
@@ -416,6 +522,21 @@ class QudsAppManifest {
     } else {
       parsedTags = const [];
     }
+    final rawEnv = json['defaultEnv'];
+    final parsedEnv = <String, String>{};
+    if (rawEnv is Map) {
+      for (final e in rawEnv.entries) {
+        final k = '${e.key}'.trim();
+        if (k.isNotEmpty) parsedEnv[k] = '${e.value ?? ''}';
+      }
+    }
+    final parsedMode = QudsAppMode.fromId(json['mode'] as String?);
+    final rawServiceEntry = json['serviceEntry'] as String?;
+    final showLauncherRaw = json['showInLauncher'];
+    final parsedShowInLauncher = showLauncherRaw is bool
+        ? showLauncherRaw
+        : (parsedMode != QudsAppMode.service);
+
     return QudsAppManifest(
       id: '${json['id'] ?? 'quds_app'}',
       name: '${json['name'] ?? 'Quds App'}',
@@ -453,6 +574,16 @@ class QudsAppManifest {
       compactControls: json['compactControls'] == true,
       preferredOrientation: '${json['preferredOrientation'] ?? 'auto'}',
       iconPath: json['iconPath'] as String?,
+      mode: parsedMode,
+      serviceEntry:
+          (rawServiceEntry != null && rawServiceEntry.trim().isNotEmpty)
+              ? rawServiceEntry.trim()
+              : null,
+      autoStart: json['autoStart'] == true,
+      showInLauncher: parsedShowInLauncher,
+      multiInstance: json['multiInstance'] == true,
+      restartPolicy: QudsRestartPolicy.fromId(json['restartPolicy'] as String?),
+      defaultEnv: parsedEnv,
     );
   }
 }
@@ -486,14 +617,24 @@ class QappPackage {
     bool includeSourceFallback = true,
     String? createdAtIso,
   }) {
-    if (!files.containsKey(manifest.entryPoint)) {
+    if (manifest.hasForegroundUi && !files.containsKey(manifest.entryPoint)) {
       throw QappException(
         'QAPP04',
         'App entry point `${manifest.entryPoint}` is missing from files.',
       );
     }
+    if (manifest.hasBackgroundService &&
+        !files.containsKey(manifest.effectiveServiceEntry)) {
+      throw QappException(
+        'QAPP04',
+        'Service entry point `${manifest.effectiveServiceEntry}` is missing from files.',
+      );
+    }
+    final primaryEntry = manifest.hasForegroundUi
+        ? manifest.entryPoint
+        : manifest.effectiveServiceEntry;
     final bundle = QbcBundle.compileFromSources(
-      entryPoint: manifest.entryPoint,
+      entryPoint: primaryEntry,
       files: files,
       precompileTier1: includeBytecode,
     );
@@ -723,10 +864,19 @@ abstract final class QappCodec {
     QappPackage package, {
     Uint8List? signingSeed,
   }) {
-    if (!package.bundle.files.containsKey(package.manifest.entryPoint)) {
+    if (package.manifest.hasForegroundUi &&
+        !package.bundle.files.containsKey(package.manifest.entryPoint)) {
       throw QappException(
         'QAPP04',
         'Manifest entry point `${package.manifest.entryPoint}` not found in bundle.',
+      );
+    }
+    if (package.manifest.hasBackgroundService &&
+        !package.bundle.files
+            .containsKey(package.manifest.effectiveServiceEntry)) {
+      throw QappException(
+        'QAPP04',
+        'Manifest service entry `${package.manifest.effectiveServiceEntry}` not found in bundle.',
       );
     }
 
@@ -1122,10 +1272,19 @@ abstract final class QappCodec {
         throw QappException('QAPP05', 'Embedded .qbc error: ${e.message}');
       }
 
-      if (!decodedBundle.bundle.files.containsKey(manifest.entryPoint)) {
+      if (manifest.hasForegroundUi &&
+          !decodedBundle.bundle.files.containsKey(manifest.entryPoint)) {
         throw QappException(
           'QAPP04',
           'Manifest entry point `${manifest.entryPoint}` missing from embedded bundle.',
+        );
+      }
+      if (manifest.hasBackgroundService &&
+          !decodedBundle.bundle.files
+              .containsKey(manifest.effectiveServiceEntry)) {
+        throw QappException(
+          'QAPP04',
+          'Service entry point `${manifest.effectiveServiceEntry}` missing from embedded bundle.',
         );
       }
 

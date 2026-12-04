@@ -28,5 +28,12 @@ export 'src/interpreter/qapp_isolated_runner.dart'
         openDirectoryInOsFileManager,
         pickQappFileDesktop,
         pickQappFilesDesktop;
+export 'src/interpreter/qapp_service_runner.dart'
+    show
+        QappPermissionRequestEvent,
+        QappServiceInfo,
+        QappServiceRegistry,
+        QappServiceRunner,
+        QudsOsAutostartHelper;
 export 'src/qapp_pub_bundler.dart'
     show QappPubBundleResult, bundleQappPubDependencies;

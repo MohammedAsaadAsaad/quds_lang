@@ -1,7 +1,10 @@
 package dev.quds.quds_player
 
+import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.BitmapFactory
@@ -9,6 +12,8 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -18,13 +23,16 @@ import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
     private val channelName = "quds.runtime/shortcuts"
+    private val systemServiceChannelName = "quds.runtime/system_service"
     private val pickQappRequestCode = 9412
     private val pickMultiQappRequestCode = 9413
     private var pendingQappPath: String? = null
+    private var pendingOpenServicesManager: Boolean = false
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingMultiPickResult: MethodChannel.Result? = null
 
     private var methodChannel: MethodChannel? = null
+    private var systemServiceChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,6 +79,14 @@ class MainActivity : FlutterActivity() {
 
     private fun handleIncomingIntent(intent: Intent?, notifyFlutter: Boolean) {
         if (intent == null) return
+        if (intent.getBooleanExtra("open_services_manager", false)) {
+            if (notifyFlutter && systemServiceChannel != null) {
+                systemServiceChannel?.invokeMethod("onOpenServicesManager", null)
+            } else {
+                pendingOpenServicesManager = true
+            }
+            return
+        }
         var resolvedPath: String? = null
         val extraPath = intent.getStringExtra("qapp_path")
         if (!extraPath.isNullOrBlank()) {
@@ -248,6 +264,60 @@ class MainActivity : FlutterActivity() {
 
                     val ok = sm.requestPinShortcut(info, null)
                     result.success(ok)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        val svcCh = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, systemServiceChannelName)
+        systemServiceChannel = svcCh
+        svcCh.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setOsBootAutoStart" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    val title = call.argument<String>("title") ?: "مشغّل قدس — نشط مع بدء النظام"
+                    val subtitle = call.argument<String>("subtitle") ?: "اضغط لفتح واجهة ضبط الخدمات والنسخ"
+                    getSharedPreferences(QudsBootReceiver.PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(QudsBootReceiver.KEY_OS_BOOT_AUTOSTART, enabled)
+                        .apply()
+                    if (enabled) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) {
+                                ActivityCompat.requestPermissions(
+                                    this,
+                                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                    9414
+                                )
+                            }
+                        }
+                        QudsPlayerForegroundService.startOrUpdate(this, title, subtitle)
+                        result.success("Enabled Android boot service host")
+                    } else {
+                        QudsPlayerForegroundService.stop(this)
+                        result.success("Disabled Android boot service host")
+                    }
+                }
+                "syncForegroundService" -> {
+                    val activeCount = call.argument<Int>("activeCount") ?: 0
+                    val keepAlive = call.argument<Boolean>("keepAlive") ?: false
+                    val title = call.argument<String>("title") ?: "مشغّل قدس — مضيف الخدمات"
+                    val subtitle = call.argument<String>("subtitle") ?: "الخدمات النشطة: $activeCount"
+                    if (activeCount > 0 || keepAlive) {
+                        QudsPlayerForegroundService.startOrUpdate(this, title, subtitle)
+                    } else {
+                        QudsPlayerForegroundService.stop(this)
+                    }
+                    result.success(true)
+                }
+                "consumeOpenServicesRequest" -> {
+                    val pending = pendingOpenServicesManager
+                    pendingOpenServicesManager = false
+                    result.success(pending)
                 }
                 else -> result.notImplemented()
             }

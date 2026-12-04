@@ -1,8 +1,10 @@
-# مخزن إعدادات مشغّل قدس وتفضيلات المظهر والفرز والصلاحيات والمجلدات المتداخلة والوسوم — 100% بلغة قدس (Quds 1.2)
+# مخزن إعدادات مشغّل قدس وتفضيلات المظهر والفرز والصلاحيات والمجلدات والوسوم والخدمات والنسخ المتعددة — 100% بلغة قدس (Quds 1.2)
 use dart:convert
 use dart:io
+use package:flutter/services.dart
 use package:path_provider/path_provider.dart
 use package:quds/interpreter.dart
+use package:quds/interpreter_isolate.dart
 
 class QudsAppFolder:
   id: String required
@@ -19,6 +21,24 @@ class QudsAppFolder:
     out["colorHex"] = colorHex
     return out
 
+class QudsAppInstance:
+  instanceId: String required
+  packageId: String required
+  var displayName: String required
+  var env: Map<String, String> = Map<String, String>()
+  var autoStart: bool = false
+  createdAtIso: String = ""
+
+  toJsonMap() -> Map<String, Object?>:
+    out = Map<String, Object?>()
+    out["instanceId"] = instanceId
+    out["packageId"] = packageId
+    out["displayName"] = displayName
+    out["env"] = env
+    out["autoStart"] = autoStart
+    out["createdAtIso"] = createdAtIso
+    return out
+
 class FolderTreeOption:
   folder: QudsAppFolder required
   depth: int required
@@ -28,15 +48,19 @@ class QudsPlayerSettings:
   var isDark: bool = true
   var iconSize: String = "medium"
   var sortBy: String = "recent"
+  var osBootAutoStart: bool = false
   var favorites: List<String> = []
   var lastLaunched: Map<String, int> = Map<String, int>()
   var installedAt: Map<String, int> = Map<String, int>()
   var deniedCapabilities: Map<String, List<String>> = Map<String, List<String>>()
+  var grantedSensitiveCapabilities: Map<String, List<String>> = Map<String, List<String>>()
   var folders: List<QudsAppFolder> = []
   var appFolders: Map<String, String> = Map<String, String>()
   var customTags: Map<String, List<String>> = Map<String, List<String>>()
   var hiddenManifestTags: Map<String, List<String>> = Map<String, List<String>>()
+  var instances: List<QudsAppInstance> = []
   var _folderSeq: int = 0
+  var _instanceSeq: int = 0
 
   isFavorite(appId: String) -> bool:
     return favorites.contains(appId)
@@ -54,31 +78,123 @@ class QudsPlayerSettings:
   recordInstalled(appId: String) -> void:
     installedAt[appId] = DateTime.now().millisecondsSinceEpoch
 
+  _isOptInCapability(cap: String) -> bool:
+    low = cap.trim().toLowerCase()
+    return low == "background" or low == "autostart"
+
   isCapabilityAllowed(appId: String, cap: String) -> bool:
+    low = cap.trim().toLowerCase()
+    if _isOptInCapability(low):
+      granted = grantedSensitiveCapabilities[appId]
+      if granted == null:
+        return false
+      return granted.contains(low)
     denied = deniedCapabilities[appId]
     if denied == null:
       return true
-    return not denied.contains(cap)
+    return not denied.contains(low)
 
-  toggleCapability(appId: String, cap: String) -> bool:
-    existing = deniedCapabilities[appId]
-    var list: List<String> = if existing != null: List<String>.from(existing) else: []
-    if list.contains(cap):
-      list.remove(cap)
-      if list.isEmpty:
+  setCapabilityAllowed(appId: String, cap: String, allowed: bool) -> bool:
+    low = cap.trim().toLowerCase()
+    if low.isEmpty:
+      return false
+    if _isOptInCapability(low):
+      existing = grantedSensitiveCapabilities[appId]
+      var gList: List<String> = if existing != null: List<String>.from(existing) else: []
+      if allowed:
+        if not gList.contains(low):
+          gList.add(low)
+        grantedSensitiveCapabilities[appId] = gList
+      else:
+        gList.remove(low)
+        if gList.isEmpty:
+          grantedSensitiveCapabilities.remove(appId)
+        else:
+          grantedSensitiveCapabilities[appId] = gList
+      return allowed
+    existingD = deniedCapabilities[appId]
+    var dList: List<String> = if existingD != null: List<String>.from(existingD) else: []
+    if allowed:
+      dList.remove(low)
+      if dList.isEmpty:
         deniedCapabilities.remove(appId)
       else:
-        deniedCapabilities[appId] = list
-      return true
-    list.add(cap)
-    deniedCapabilities[appId] = list
-    return false
+        deniedCapabilities[appId] = dList
+    else:
+      if not dList.contains(low):
+        dList.add(low)
+      deniedCapabilities[appId] = dList
+    return allowed
+
+  toggleCapability(appId: String, cap: String) -> bool:
+    cur = isCapabilityAllowed(appId, cap)
+    return setCapabilityAllowed(appId, cap, not cur)
 
   deniedSetFor(appId: String) -> Set<String>:
+    out = Set<String>()
     denied = deniedCapabilities[appId]
-    if denied == null:
-      return Set<String>()
-    return Set<String>.from(denied)
+    if denied != null:
+      for c in denied:
+        out.add(c)
+    if not isCapabilityAllowed(appId, "background"):
+      out.add("background")
+    if not isCapabilityAllowed(appId, "autostart"):
+      out.add("autostart")
+    return out
+
+  # --- Docker-style Multi-Instance Containers ---
+  findInstance(instanceId: String) -> QudsAppInstance?:
+    for inst in instances:
+      if inst.instanceId == instanceId:
+        return inst
+    return null
+
+  instancesForPackage(packageId: String) -> List<QudsAppInstance>:
+    var out: List<QudsAppInstance> = []
+    for inst in instances:
+      if inst.packageId == packageId:
+        out.add(inst)
+    return out
+
+  createInstance(packageId: String, displayName: String, env: Map<String, String>, autoStart: bool = false) -> QudsAppInstance:
+    cleanName = displayName.trim()
+    _instanceSeq += 1
+    nowMs = DateTime.now().millisecondsSinceEpoch
+    var newId = "{packageId}#inst_{nowMs}_{_instanceSeq}"
+    while findInstance(newId) != null:
+      _instanceSeq += 1
+      newId = "{packageId}#inst_{nowMs}_{_instanceSeq}"
+    finalName = if cleanName.isEmpty: "Instance #{_instanceSeq}" else: cleanName
+    envCopy = Map<String, String>()
+    for e in env.entries:
+      k = e.key.trim()
+      if k.isNotEmpty:
+        envCopy[k] = e.value
+    inst = QudsAppInstance(instanceId: newId, packageId: packageId, displayName: finalName, env: envCopy, autoStart: autoStart, createdAtIso: DateTime.now().toIso8601String())
+    instances.add(inst)
+    return inst
+
+  updateInstance(instanceId: String, displayName: String, env: Map<String, String>, autoStart: bool) -> bool:
+    inst = findInstance(instanceId)
+    if inst == null:
+      return false
+    cleanName = displayName.trim()
+    if cleanName.isNotEmpty:
+      inst.displayName = cleanName
+    envCopy = Map<String, String>()
+    for e in env.entries:
+      k = e.key.trim()
+      if k.isNotEmpty:
+        envCopy[k] = e.value
+    inst.env = envCopy
+    inst.autoStart = autoStart
+    return true
+
+  deleteInstance(instanceId: String) -> void:
+    instances.removeWhere((i: QudsAppInstance) -> i.instanceId == instanceId)
+
+  deleteInstancesForPackage(packageId: String) -> void:
+    instances.removeWhere((i: QudsAppInstance) -> i.packageId == packageId)
 
   cycleIconSize() -> String:
     if iconSize == "small":
@@ -343,10 +459,12 @@ class QudsPlayerSettings:
     out["isDark"] = isDark
     out["iconSize"] = iconSize
     out["sortBy"] = sortBy
+    out["osBootAutoStart"] = osBootAutoStart
     out["favorites"] = favorites
     out["lastLaunched"] = lastLaunched
     out["installedAt"] = installedAt
     out["deniedCapabilities"] = deniedCapabilities
+    out["grantedSensitiveCapabilities"] = grantedSensitiveCapabilities
     var folderJson: List<Map<String, Object?>> = []
     for f in folders:
       folderJson.add(f.toJsonMap())
@@ -354,6 +472,10 @@ class QudsPlayerSettings:
     out["appFolders"] = appFolders
     out["customTags"] = customTags
     out["hiddenManifestTags"] = hiddenManifestTags
+    var instJson: List<Map<String, Object?>> = []
+    for inst in instances:
+      instJson.add(inst.toJsonMap())
+    out["instances"] = instJson
     return out
 
 _parsePlayerSettings(raw: Map<dynamic, dynamic>) -> QudsPlayerSettings:
@@ -362,6 +484,8 @@ _parsePlayerSettings(raw: Map<dynamic, dynamic>) -> QudsPlayerSettings:
     s.isArabic = raw["isArabic"] as bool
   if raw["isDark"] is bool:
     s.isDark = raw["isDark"] as bool
+  if raw["osBootAutoStart"] is bool:
+    s.osBootAutoStart = raw["osBootAutoStart"] as bool
   if raw["iconSize"] is String:
     sz = raw["iconSize"] as String
     if sz == "small" or sz == "medium" or sz == "large":
@@ -398,6 +522,17 @@ _parsePlayerSettings(raw: Map<dynamic, dynamic>) -> QudsPlayerSettings:
         for c in valList:
           caps.add("{c}")
         s.deniedCapabilities["{entry.key}"] = caps
+  rawGranted = raw["grantedSensitiveCapabilities"]
+  if rawGranted is Map:
+    gMap = rawGranted as Map<dynamic, dynamic>
+    for entry in gMap.entries:
+      val = entry.value
+      if val is List:
+        valList = val as List<dynamic>
+        var gCaps: List<String> = []
+        for c in valList:
+          gCaps.add("{c}")
+        s.grantedSensitiveCapabilities["{entry.key}"] = gCaps
   rawFolders = raw["folders"]
   if rawFolders is List:
     fList = rawFolders as List<dynamic>
@@ -444,7 +579,89 @@ _parsePlayerSettings(raw: Map<dynamic, dynamic>) -> QudsPlayerSettings:
         norm = QudsAppManifest.normalizeTags(tags)
         if norm.isNotEmpty:
           s.hiddenManifestTags["{entry.key}"] = norm
+  rawInstances = raw["instances"]
+  if rawInstances is List:
+    iList = rawInstances as List<dynamic>
+    for item in iList:
+      if item is Map:
+        im = item as Map<dynamic, dynamic>
+        iid = "{im["instanceId"] ?? ""}".trim()
+        pkgId = "{im["packageId"] ?? ""}".trim()
+        iname = "{im["displayName"] ?? ""}".trim()
+        iauto = im["autoStart"] == true
+        icreated = "{im["createdAtIso"] ?? ""}".trim()
+        ienv = Map<String, String>()
+        rawEnv = im["env"]
+        if rawEnv is Map:
+          em = rawEnv as Map<dynamic, dynamic>
+          for e in em.entries:
+            ek = "{e.key}".trim()
+            if ek.isNotEmpty:
+              ienv[ek] = "{e.value ?? ""}"
+        if iid.isNotEmpty and pkgId.isNotEmpty:
+          s.instances.add(QudsAppInstance(instanceId: iid, packageId: pkgId, displayName: if iname.isEmpty: iid else: iname, env: ienv, autoStart: iauto, createdAtIso: icreated))
   return s
+
+workDirPathForInstance(baseWorkDir: String, instanceId: String) -> String:
+  safeId = instanceId.replaceAll("#", "_").replaceAll("/", "_").replaceAll("\\", "_").replaceAll(":", "_").replaceAll(" ", "_")
+  dir = Directory("{baseWorkDir}/__instances/{safeId}")
+  if not dir.existsSync():
+    dir.createSync(recursive: true)
+  return dir.path
+
+parseEnvLines(rawText: String) -> Map<String, String>:
+  out = Map<String, String>()
+  lines = rawText.split("\n")
+  for rawLine in lines:
+    line = rawLine.trim()
+    if line.isEmpty or line.startsWith("#"):
+      continue
+    eqIdx = line.indexOf("=")
+    if eqIdx <= 0:
+      continue
+    k = line.substring(0, eqIdx).trim()
+    v = line.substring(eqIdx + 1).trim()
+    if k.isNotEmpty:
+      out[k] = v
+  return out
+
+formatEnvLines(env: Map<String, String>) -> String:
+  var lines: List<String> = []
+  for e in env.entries:
+    lines.add("{e.key}={e.value}")
+  return lines.join("\n")
+
+applyOsBootAutoStartSetting(enabled: bool, isArabic: bool) async -> Future<String>:
+  if Platform.environment.containsKey("FLUTTER_TEST"):
+    if enabled:
+      return (if isArabic: "تم تفعيل تشغيل المشغّل مع بدء النظام" else: "Enabled OS boot auto-start")
+    return (if isArabic: "تم إيقاف التشغيل التلقائي مع بدء النظام" else: "Disabled OS boot auto-start")
+  if Platform.isAndroid:
+    try:
+      ch = MethodChannel("quds.runtime/system_service")
+      args = Map<String, Object?>()
+      args["enabled"] = enabled
+      args["title"] = if isArabic: "مشغّل قدس — مضيف الخدمات" else: "Quds Player — Service Host"
+      args["subtitle"] = if isArabic: "اضغط لفتح واجهة ضبط الخدمات والنسخ المفسّرة" else: "Tap to open Services & Instances Manager"
+      res = await ch.invokeMethod<String>("setOsBootAutoStart", args)
+      return res ?? (if enabled: "Enabled" else: "Disabled")
+    catch e:
+      return "{e}"
+  return await QudsOsAutostartHelper.configureDesktopAutoStart(enabled: enabled)
+
+syncHostForegroundService(activeCount: int, keepAlive: bool, isArabic: bool) async -> Future<void>:
+  if Platform.environment.containsKey("FLUTTER_TEST") or not Platform.isAndroid:
+    return
+  try:
+    ch = MethodChannel("quds.runtime/system_service")
+    args = Map<String, Object?>()
+    args["activeCount"] = activeCount
+    args["keepAlive"] = keepAlive
+    args["title"] = if isArabic: "مشغّل قدس — الخدمات النشطة ({activeCount})" else: "Quds Player — Active Services ({activeCount})"
+    args["subtitle"] = if activeCount > 0: (if isArabic: "اضغط لإدارة الخدمات والنسخ المشغّلة" else: "Tap to manage active services & instances") else: (if isArabic: "مضيف قدس جاهز في الخلفية — اضغط للضبط" else: "Quds host ready in background — tap to configure")
+    await ch.invokeMethod<bool>("syncForegroundService", args)
+  catch e:
+    return
 
 _settingsFile() async -> Future<File>:
   try:

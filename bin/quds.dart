@@ -7651,6 +7651,22 @@ Usage:
         ],
         compactControls: manifestJson['compactControls'] == true,
         iconPath: iconPng != null ? 'assets/icon.png' : null,
+        mode: QudsAppMode.fromId(
+          opt('--mode') ?? manifestJson['mode'] as String?,
+        ),
+        serviceEntry: opt('--service-entry') ??
+            (manifestJson['serviceEntry'] as String?),
+        autoStart: manifestJson['autoStart'] == true,
+        showInLauncher: manifestJson['showInLauncher'] != false,
+        multiInstance: manifestJson['multiInstance'] != false,
+        restartPolicy: QudsRestartPolicy.fromId(
+          manifestJson['restartPolicy'] as String?,
+        ),
+        defaultEnv: {
+          if (manifestJson['defaultEnv'] is Map)
+            for (final e in (manifestJson['defaultEnv'] as Map).entries)
+              '${e.key}': '${e.value ?? ''}',
+        },
       );
 
       Uint8List? signingSeed;

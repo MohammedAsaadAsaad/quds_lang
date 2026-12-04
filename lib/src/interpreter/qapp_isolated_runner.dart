@@ -24,6 +24,8 @@ import 'dart:typed_data';
 
 import 'host_bridge.dart';
 import 'policy.dart';
+import 'qapp_service_runner.dart';
+import 'runtime_module.dart';
 import 'session.dart';
 import 'storage_module.dart';
 import 'values.dart';
@@ -659,6 +661,9 @@ class QappIsolatedResponse {
 class QappIsolatedRunner {
   QappIsolatedRunner._({
     required this.appId,
+    required this.instanceId,
+    required this.instanceName,
+    required this.env,
     required this.workDirPath,
     required this.actionTimeout,
     required Isolate isolate,
@@ -668,13 +673,15 @@ class QappIsolatedRunner {
     required ReceivePort exitPort,
     required this.bootPrintedLines,
     void Function(String reason)? onTerminated,
+    void Function(QappPermissionRequestEvent event)? onPermissionRequested,
   })  : startedAt = DateTime.now(),
         _isolate = isolate,
         _workerPort = workerPort,
         _responsePort = responsePort,
         _errorPort = errorPort,
         _exitPort = exitPort,
-        _onTerminated = onTerminated {
+        _onTerminated = onTerminated,
+        _onPermissionRequested = onPermissionRequested {
     _responseSub = _responsePort.listen(_onWorkerMessage);
     _errorSub = _errorPort.listen((dynamic err) {
       _markCrashed('Isolated app crashed: $err');
@@ -684,10 +691,21 @@ class QappIsolatedRunner {
         _markCrashed('Isolated app process terminated unexpectedly.');
       }
     });
+    _serviceSub = QappServiceRegistry.onChanged.listen((_) {
+      if (isAlive) {
+        _workerPort.send({
+          'cmd': 'service_state',
+          'running': QappServiceRegistry.isRunning(instanceId),
+        });
+      }
+    });
     QappProcessRegistry._registerRunner(this);
   }
 
   final String appId;
+  final String instanceId;
+  final String instanceName;
+  final Map<String, String> env;
   final String workDirPath;
   final Duration actionTimeout;
   final List<String> bootPrintedLines;
@@ -699,14 +717,18 @@ class QappIsolatedRunner {
   final ReceivePort _errorPort;
   final ReceivePort _exitPort;
   final void Function(String reason)? _onTerminated;
+  final void Function(QappPermissionRequestEvent event)? _onPermissionRequested;
 
   late final StreamSubscription<dynamic> _responseSub;
   late final StreamSubscription<dynamic> _errorSub;
   late final StreamSubscription<dynamic> _exitSub;
+  late final StreamSubscription<void> _serviceSub;
 
   final Map<int, Completer<QappIsolatedResponse>> _pending = {};
   final StreamController<QappLifecycleEvent> _lifecycleController =
       StreamController<QappLifecycleEvent>.broadcast();
+  final StreamController<QappPermissionRequestEvent> _permReqController =
+      StreamController<QappPermissionRequestEvent>.broadcast();
   final List<QappLifecycleEvent> _lifecycleHistory = [];
 
   int _nextId = 1;
@@ -734,6 +756,21 @@ class QappIsolatedRunner {
   /// Broadcast stream of lifecycle events (`created` .. `destroyed`).
   Stream<QappLifecycleEvent> get lifecycleEvents => _lifecycleController.stream;
 
+  /// Broadcast stream of host-level permission prompt requests emitted when
+  /// the interpreted `.qapp` calls `runtime.requestPermission(...)`.
+  Stream<QappPermissionRequestEvent> get permissionRequests =>
+      _permReqController.stream;
+
+  /// Pushes an updated denied-capabilities set into the live running isolate
+  /// immediately after the user approves/revokes a permission in Quds Player.
+  void updateDeniedCapabilities(Set<String> deniedCapabilities) {
+    if (!isAlive) return;
+    _workerPort.send({
+      'cmd': 'update_permissions',
+      'deniedCapabilities': deniedCapabilities.toList(),
+    });
+  }
+
   /// Latest state map returned by boot lifecycle hooks or actions.
   Map<String, Object?> get lastKnownState =>
       Map<String, Object?>.from(_lastKnownState);
@@ -744,6 +781,9 @@ class QappIsolatedRunner {
   static Future<QappIsolatedRunner> spawn({
     required QudsWorkspace workspace,
     required String workDirPath,
+    String? instanceId,
+    String? instanceName,
+    Map<String, String> env = const {},
     Duration actionTimeout = const Duration(seconds: 12),
     int maxSteps = 4000000,
     int maxCallDepth = 128,
@@ -752,7 +792,16 @@ class QappIsolatedRunner {
     Set<String> deniedCapabilities = const {},
     bool autoStartLifecycle = true,
     void Function(String reason)? onTerminated,
+    void Function(QappPermissionRequestEvent event)? onPermissionRequested,
   }) async {
+    final resolvedInstanceId =
+        (instanceId != null && instanceId.trim().isNotEmpty)
+            ? instanceId.trim()
+            : workspace.name;
+    final resolvedInstanceName =
+        (instanceName != null && instanceName.trim().isNotEmpty)
+            ? instanceName.trim()
+            : resolvedInstanceId;
     final handshakePort = ReceivePort();
     final responsePort = ReceivePort();
     final errorPort = ReceivePort();
@@ -774,6 +823,10 @@ class QappIsolatedRunner {
         'workspaceJson': workspace.toJson(),
         'workDir': workDirPath,
         'appId': workspace.name,
+        'instanceId': resolvedInstanceId,
+        'instanceName': resolvedInstanceName,
+        'env': env,
+        'serviceRunning': QappServiceRegistry.isRunning(resolvedInstanceId),
         'deniedCapabilities': deniedCapabilities.toList(),
         'maxSteps': maxSteps,
         'maxCallDepth': maxCallDepth,
@@ -833,6 +886,9 @@ class QappIsolatedRunner {
 
     final runner = QappIsolatedRunner._(
       appId: workspace.name,
+      instanceId: resolvedInstanceId,
+      instanceName: resolvedInstanceName,
+      env: Map<String, String>.unmodifiable(env),
       workDirPath: workDirPath,
       actionTimeout: actionTimeout,
       isolate: isolate,
@@ -842,6 +898,7 @@ class QappIsolatedRunner {
       exitPort: exitPort,
       bootPrintedLines: printed,
       onTerminated: onTerminated,
+      onPermissionRequested: onPermissionRequested,
     );
     runner._lastKnownState = Map<String, Object?>.from(initialState);
 
@@ -1025,6 +1082,7 @@ class QappIsolatedRunner {
     await _responseSub.cancel();
     await _errorSub.cancel();
     await _exitSub.cancel();
+    await _serviceSub.cancel();
     _responsePort.close();
     _errorPort.close();
     _exitPort.close();
@@ -1041,6 +1099,9 @@ class QappIsolatedRunner {
     _pending.clear();
     if (!_lifecycleController.isClosed) {
       await _lifecycleController.close();
+    }
+    if (!_permReqController.isClosed) {
+      await _permReqController.close();
     }
   }
 
@@ -1096,6 +1157,37 @@ class QappIsolatedRunner {
 
   void _onWorkerMessage(dynamic msg) {
     if (msg is! Map<Object?, Object?>) return;
+    final hostEvent = msg['hostEvent'];
+    if (hostEvent == 'permission_request') {
+      final ev = QappPermissionRequestEvent(
+        packageId: appId,
+        instanceId: instanceId,
+        capability: '${msg['capability'] ?? ''}',
+        reason: '${msg['reason'] ?? ''}',
+      );
+      _onPermissionRequested?.call(ev);
+      if (!_permReqController.isClosed) {
+        _permReqController.add(ev);
+      }
+      return;
+    }
+    if (hostEvent == 'service_call') {
+      final replyPort = msg['replyPort'];
+      final cmd = '${msg['command'] ?? ''}';
+      final rawPayload = msg['payload'];
+      final payload = <String, Object?>{
+        if (rawPayload is Map)
+          for (final e in rawPayload.entries) '${e.key}': e.value,
+      };
+      if (replyPort is SendPort) {
+        QappServiceRegistry.callService(instanceId, cmd, payload).then((res) {
+          replyPort.send(res);
+        }).catchError((Object e) {
+          replyPort.send({'ok': false, 'error': '$e'});
+        });
+      }
+      return;
+    }
     final id = msg['id'];
     if (id is! int) return;
     _pendingTimers.remove(id)?.cancel();
@@ -1481,10 +1573,18 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
   final wsJson = Map<String, Object?>.from(init['workspaceJson'] as Map);
   final workDir = '${init['workDir'] ?? ''}';
   final appId = '${init['appId'] ?? 'quds_app'}';
+  final instanceId = '${init['instanceId'] ?? appId}';
+  final instanceName = '${init['instanceName'] ?? instanceId}';
+  final env = <String, String>{
+    if (init['env'] is Map)
+      for (final e in (init['env'] as Map).entries)
+        '${e.key}': '${e.value ?? ''}',
+  };
   final rawDenied = init['deniedCapabilities'];
   final deniedCaps = rawDenied is List
       ? <String>{for (final c in rawDenied) '$c'}
-      : const <String>{};
+      : <String>{};
+  var serviceRunning = init['serviceRunning'] == true;
   final maxSteps = (init['maxSteps'] as int?) ?? 4000000;
   final maxCallDepth = (init['maxCallDepth'] as int?) ?? 128;
   final maxCollectionLength = (init['maxCollectionLength'] as int?) ?? 50000;
@@ -1508,8 +1608,50 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
       workDir,
       deniedCapabilities: deniedCaps,
     );
+    session.registerHostModule(
+      buildQudsRuntimeModule(
+        packageId: appId,
+        instanceId: instanceId,
+        instanceName: instanceName,
+        env: env,
+        getDeniedCapabilities: () => deniedCaps,
+        isServiceRunning: () => serviceRunning,
+        onRequestPermission: (cap, reason) {
+          replyTo.send({
+            'hostEvent': 'permission_request',
+            'capability': cap,
+            'reason': reason,
+          });
+        },
+        onServiceCall: (command, payload) async {
+          final rp = ReceivePort();
+          replyTo.send({
+            'hostEvent': 'service_call',
+            'replyPort': rp.sendPort,
+            'command': command,
+            'payload': _sanitizeMap(payload),
+          });
+          try {
+            final ans = await rp.first.timeout(
+              const Duration(seconds: 6),
+              onTimeout: () => <String, Object?>{
+                'ok': false,
+                'error': 'Service IPC call timed out.',
+              },
+            );
+            if (ans is Map) {
+              return {for (final e in ans.entries) '${e.key}': e.value};
+            }
+            return {'ok': true, 'value': ans};
+          } finally {
+            rp.close();
+          }
+        },
+      ),
+    );
     session.setVariable('__quds_work_dir', workDir);
     session.setVariable('__quds_app_id', appId);
+    session.setVariable('__quds_instance_id', instanceId);
     final entrySrc = ws.readFile(ws.entryPoint) ?? '';
     final bootRes = await session.run(entrySrc, file: ws.entryPoint);
     if (!bootRes.succeeded) {
@@ -1541,6 +1683,24 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
       await activeSession.dispose();
       inbox.close();
       return;
+    }
+    if (cmd == 'service_state') {
+      serviceRunning = raw['running'] == true;
+      continue;
+    }
+    if (cmd == 'update_permissions') {
+      deniedCaps
+        ..clear()
+        ..addAll([
+          if (raw['deniedCapabilities'] is List)
+            for (final c in (raw['deniedCapabilities'] as List)) '$c',
+        ]);
+      attachPerAppWorkDirModules(
+        activeSession,
+        workDir,
+        deniedCapabilities: deniedCaps,
+      );
+      continue;
     }
     final id = raw['id'] as int? ?? 0;
     try {
@@ -1585,8 +1745,9 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
             });
             continue;
           }
-          if (hookRes.value is Map) {
-            st = _sanitizeMap(hookRes.value as Map<Object?, Object?>);
+          final hookVal = await _unwrapAsyncResult(hookRes.value);
+          if (hookVal is Map) {
+            st = _sanitizeMap(hookVal);
           }
         }
 
@@ -1622,8 +1783,9 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
             });
             continue;
           }
-          if (uniRes.value is Map) {
-            st = _sanitizeMap(uniRes.value as Map<Object?, Object?>);
+          final uniVal = await _unwrapAsyncResult(uniRes.value);
+          if (uniVal is Map) {
+            st = _sanitizeMap(uniVal);
           }
         }
 
@@ -1651,10 +1813,11 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
         if (!r.succeeded) {
           replyTo.send({'id': id, 'ok': false, 'error': '${r.error}'});
         } else {
+          final renVal = await _unwrapAsyncResult(r.value);
           replyTo.send({
             'id': id,
             'ok': true,
-            'tree': _sanitizeValue(r.value),
+            'tree': _sanitizeValue(renVal),
             'printed': r.printedLines,
           });
         }
@@ -1679,9 +1842,8 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
           replyTo.send({'id': id, 'ok': false, 'error': '${actRes.error}'});
           continue;
         }
-        final nextState = actRes.value is Map
-            ? _sanitizeMap(actRes.value as Map<Object?, Object?>)
-            : st;
+        final actVal = await _unwrapAsyncResult(actRes.value);
+        final nextState = actVal is Map ? _sanitizeMap(actVal) : st;
         nextState['_workDir'] = workDir;
         nextState['_appId'] = appId;
         activeSession.setVariable('__qp_state', nextState);
@@ -1693,11 +1855,12 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
           replyTo.send({'id': id, 'ok': false, 'error': '${renRes.error}'});
           continue;
         }
+        final renVal = await _unwrapAsyncResult(renRes.value);
         replyTo.send({
           'id': id,
           'ok': true,
           'state': nextState,
-          'tree': _sanitizeValue(renRes.value),
+          'tree': _sanitizeValue(renVal),
           'printed': [...actRes.printedLines, ...renRes.printedLines],
         });
       }
@@ -1710,4 +1873,16 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
       });
     }
   }
+}
+
+Future<Object?> _unwrapAsyncResult(Object? value) async {
+  var current = value;
+  while (current is QudsFuture || current is Future) {
+    if (current is QudsFuture) {
+      current = await current.future;
+    } else if (current is Future) {
+      current = await current;
+    }
+  }
+  return current;
 }

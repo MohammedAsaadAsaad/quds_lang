@@ -40,6 +40,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../crypto/ed25519.dart';
+import 'capability_catalog.dart';
 import 'qbc_format.dart';
 import 'workspace.dart';
 
@@ -66,6 +67,35 @@ class QudsRuntimeInfo {
       'quds:pen': 1,
       'quds:web': 1,
       'quds:runtime': 1,
+      // Canonical Host-enforced capabilities (QudsCapabilityCatalog)
+      'background': 1,
+      'autostart': 1,
+      'notifications': 1,
+      'alarms': 1,
+      'wakelock': 1,
+      'clipboard.read': 1,
+      'clipboard.write': 1,
+      'network': 1,
+      'network.lan': 1,
+      'server.local': 1,
+      'server.lan': 1,
+      'storage': 1,
+      'workdir': 1,
+      'fs.shared': 1,
+      'volumes.shared': 1,
+      'keystore': 1,
+      'biometrics': 1,
+      'camera': 1,
+      'microphone': 1,
+      'location.foreground': 1,
+      'location.background': 1,
+      'sensors': 1,
+      'bluetooth': 1,
+      'usb': 1,
+      'audio.background': 1,
+      'ipc.connect': 1,
+      'intent.open': 1,
+      'process.exec': 1,
     },
     this.targetPlatform,
   });
@@ -94,20 +124,44 @@ class QudsRuntimeInfo {
       'quds:workdir': 1,
       'quds:web': 1,
       'quds:runtime': 1,
+      'background': 1,
+      'autostart': 1,
+      'alarms': 1,
+      'network': 1,
+      'network.lan': 1,
+      'server.local': 1,
+      'server.lan': 1,
+      'storage': 1,
+      'workdir': 1,
+      'volumes.shared': 1,
+      'keystore': 1,
+      'ipc.connect': 1,
+      'process.exec': 1,
     },
   );
 
   /// Returns a copy bound to a specific host OS platform (`android`, `ios`,
   /// `windows`, `linux`, `macos`, `web`) for strict platform enforcement.
-  QudsRuntimeInfo withPlatform(String platform) => QudsRuntimeInfo(
-        runtimeVersion: runtimeVersion,
-        languageSpec: languageSpec,
-        bytecodeAbi: bytecodeAbi,
-        hostType: hostType,
-        profile: profile,
-        capabilities: capabilities,
-        targetPlatform: platform.trim().toLowerCase(),
-      );
+  QudsRuntimeInfo withPlatform(String platform) {
+    final norm = platform.trim().toLowerCase();
+    final filteredCaps = <String, int>{};
+    for (final e in capabilities.entries) {
+      final spec = QudsCapabilityCatalog.byId(e.key);
+      if (spec != null && !spec.isSupportedOn(norm)) {
+        continue;
+      }
+      filteredCaps[e.key] = e.value;
+    }
+    return QudsRuntimeInfo(
+      runtimeVersion: runtimeVersion,
+      languageSpec: languageSpec,
+      bytecodeAbi: bytecodeAbi,
+      hostType: hostType,
+      profile: profile,
+      capabilities: filteredCaps,
+      targetPlatform: norm,
+    );
+  }
 
   final String runtimeVersion;
   final String languageSpec;

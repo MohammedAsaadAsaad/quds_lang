@@ -80,7 +80,7 @@ class QudsPlayerSettings:
 
   _isOptInCapability(cap: String) -> bool:
     low = cap.trim().toLowerCase()
-    return low == "background" or low == "autostart"
+    return not QudsCapabilityCatalog.isDefaultAllowed(low)
 
   isCapabilityAllowed(appId: String, cap: String) -> bool:
     low = cap.trim().toLowerCase()
@@ -136,10 +136,10 @@ class QudsPlayerSettings:
     if denied != null:
       for c in denied:
         out.add(c)
-    if not isCapabilityAllowed(appId, "background"):
-      out.add("background")
-    if not isCapabilityAllowed(appId, "autostart"):
-      out.add("autostart")
+    for spec in QudsCapabilityCatalog.all:
+      if not spec.defaultAllowed:
+        if not isCapabilityAllowed(appId, spec.id):
+          out.add(spec.id)
     return out
 
   # --- Docker-style Multi-Instance Containers ---

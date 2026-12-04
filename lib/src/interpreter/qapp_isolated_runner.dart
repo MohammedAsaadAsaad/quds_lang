@@ -23,6 +23,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'host_bridge.dart';
+import 'host_capability_bridge.dart';
 import 'policy.dart';
 import 'qapp_service_runner.dart';
 import 'runtime_module.dart';
@@ -672,9 +673,11 @@ class QappIsolatedRunner {
     required ReceivePort errorPort,
     required ReceivePort exitPort,
     required this.bootPrintedLines,
+    Set<String> deniedCapabilities = const {},
     void Function(String reason)? onTerminated,
     void Function(QappPermissionRequestEvent event)? onPermissionRequested,
   })  : startedAt = DateTime.now(),
+        _deniedCapabilities = Set<String>.from(deniedCapabilities),
         _isolate = isolate,
         _workerPort = workerPort,
         _responsePort = responsePort,
@@ -711,6 +714,7 @@ class QappIsolatedRunner {
   final List<String> bootPrintedLines;
   final DateTime startedAt;
 
+  Set<String> _deniedCapabilities;
   final Isolate _isolate;
   final SendPort _workerPort;
   final ReceivePort _responsePort;
@@ -764,10 +768,11 @@ class QappIsolatedRunner {
   /// Pushes an updated denied-capabilities set into the live running isolate
   /// immediately after the user approves/revokes a permission in Quds Player.
   void updateDeniedCapabilities(Set<String> deniedCapabilities) {
+    _deniedCapabilities = Set<String>.from(deniedCapabilities);
     if (!isAlive) return;
     _workerPort.send({
       'cmd': 'update_permissions',
-      'deniedCapabilities': deniedCapabilities.toList(),
+      'deniedCapabilities': _deniedCapabilities.toList(),
     });
   }
 
@@ -897,6 +902,7 @@ class QappIsolatedRunner {
       errorPort: errorPort,
       exitPort: exitPort,
       bootPrintedLines: printed,
+      deniedCapabilities: deniedCapabilities,
       onTerminated: onTerminated,
       onPermissionRequested: onPermissionRequested,
     );
@@ -1103,6 +1109,9 @@ class QappIsolatedRunner {
     if (!_permReqController.isClosed) {
       await _permReqController.close();
     }
+    if (!QappServiceRegistry.isRunning(instanceId)) {
+      await QappHostCapabilityBridge.releaseInstanceResources(instanceId);
+    }
   }
 
   Future<QappIsolatedResponse> _send(
@@ -1181,6 +1190,32 @@ class QappIsolatedRunner {
       };
       if (replyPort is SendPort) {
         QappServiceRegistry.callService(instanceId, cmd, payload).then((res) {
+          replyPort.send(res);
+        }).catchError((Object e) {
+          replyPort.send({'ok': false, 'error': '$e'});
+        });
+      }
+      return;
+    }
+    if (hostEvent == 'capability_call') {
+      final replyPort = msg['replyPort'];
+      final cap = '${msg['capability'] ?? ''}';
+      final act = '${msg['action'] ?? ''}';
+      final rawPayload = msg['payload'];
+      final payload = <String, Object?>{
+        if (rawPayload is Map)
+          for (final e in rawPayload.entries) '${e.key}': e.value,
+      };
+      if (replyPort is SendPort) {
+        QappHostCapabilityBridge.invoke(
+          packageId: appId,
+          instanceId: instanceId,
+          workDirPath: workDirPath,
+          deniedCapabilities: _deniedCapabilities,
+          capability: cap,
+          action: act,
+          payload: payload,
+        ).then((res) {
           replyPort.send(res);
         }).catchError((Object e) {
           replyPort.send({'ok': false, 'error': '$e'});
@@ -1613,6 +1648,7 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
         packageId: appId,
         instanceId: instanceId,
         instanceName: instanceName,
+        platform: Platform.operatingSystem,
         env: env,
         getDeniedCapabilities: () => deniedCaps,
         isServiceRunning: () => serviceRunning,
@@ -1637,6 +1673,32 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
               onTimeout: () => <String, Object?>{
                 'ok': false,
                 'error': 'Service IPC call timed out.',
+              },
+            );
+            if (ans is Map) {
+              return {for (final e in ans.entries) '${e.key}': e.value};
+            }
+            return {'ok': true, 'value': ans};
+          } finally {
+            rp.close();
+          }
+        },
+        onCapabilityInvoke: (capability, action, payload) async {
+          final rp = ReceivePort();
+          replyTo.send({
+            'hostEvent': 'capability_call',
+            'replyPort': rp.sendPort,
+            'capability': capability,
+            'action': action,
+            'payload': _sanitizeMap(payload),
+          });
+          try {
+            final ans = await rp.first.timeout(
+              const Duration(seconds: 12),
+              onTimeout: () => <String, Object?>{
+                'ok': false,
+                'capability': capability,
+                'error': 'Host capability call timed out.',
               },
             );
             if (ans is Map) {

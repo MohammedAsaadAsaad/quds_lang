@@ -2,6 +2,10 @@ package dev.quds.quds_player
 
 import android.Manifest
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -9,9 +13,13 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -24,15 +32,19 @@ import java.io.FileOutputStream
 class MainActivity : FlutterActivity() {
     private val channelName = "quds.runtime/shortcuts"
     private val systemServiceChannelName = "quds.runtime/system_service"
+    private val capabilitiesChannelName = "quds.runtime/capabilities"
     private val pickQappRequestCode = 9412
     private val pickMultiQappRequestCode = 9413
+    private val osPermRequestCode = 9420
     private var pendingQappPath: String? = null
     private var pendingOpenServicesManager: Boolean = false
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingMultiPickResult: MethodChannel.Result? = null
+    private var pendingOsPermResult: MethodChannel.Result? = null
 
     private var methodChannel: MethodChannel? = null
     private var systemServiceChannel: MethodChannel? = null
+    private var capabilitiesChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -321,6 +333,216 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+
+        val capCh = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, capabilitiesChannelName)
+        capabilitiesChannel = capCh
+        capCh.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "showNotification" -> {
+                    val id = call.argument<Int>("id") ?: 7501
+                    val title = call.argument<String>("title") ?: "Quds App"
+                    val body = call.argument<String>("body") ?: ""
+                    try {
+                        val chId = "quds_qapp_notifications"
+                        val nm = getSystemService(NotificationManager::class.java)
+                        if (nm != null) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                nm.getNotificationChannel(chId) == null
+                            ) {
+                                val ch = NotificationChannel(
+                                    chId,
+                                    "Quds .qapp Notifications",
+                                    NotificationManager.IMPORTANCE_DEFAULT
+                                )
+                                nm.createNotificationChannel(ch)
+                            }
+                            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                Notification.Builder(this, chId)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                Notification.Builder(this)
+                            }
+                            val n = builder
+                                .setSmallIcon(R.mipmap.ic_launcher)
+                                .setContentTitle(title)
+                                .setContentText(body)
+                                .setAutoCancel(true)
+                                .build()
+                            nm.notify(id, n)
+                            result.success(mapOf("ok" to true, "id" to id, "delivered" to true))
+                        } else {
+                            result.success(mapOf("ok" to false, "error" to "NotificationManager unavailable"))
+                        }
+                    } catch (e: Exception) {
+                        result.success(mapOf("ok" to false, "error" to (e.message ?: "Notify error")))
+                    }
+                }
+                "setWakeLock" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    runOnUiThread {
+                        if (enabled) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    }
+                    result.success(true)
+                }
+                "openExternalUrl" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    try {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
+                }
+                "checkOsPermission" -> {
+                    val cap = (call.argument<String>("capability") ?: "").lowercase()
+                    val perm = androidPermissionForCapability(cap)
+                    val granted = if (perm == null) {
+                        true
+                    } else {
+                        ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
+                    }
+                    result.success(
+                        mapOf(
+                            "ok" to true,
+                            "capability" to cap,
+                            "platform" to "android",
+                            "supported" to (cap != "process.exec"),
+                            "requiresOsPermission" to (perm != null),
+                            "osGranted" to granted
+                        )
+                    )
+                }
+                "requestOsPermission" -> {
+                    val cap = (call.argument<String>("capability") ?: "").lowercase()
+                    val perm = androidPermissionForCapability(cap)
+                    if (perm == null) {
+                        result.success(true)
+                        return@setMethodCallHandler
+                    }
+                    if (ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED) {
+                        result.success(true)
+                        return@setMethodCallHandler
+                    }
+                    pendingOsPermResult?.success(false)
+                    pendingOsPermResult = result
+                    ActivityCompat.requestPermissions(this, arrayOf(perm), osPermRequestCode)
+                }
+                "getHardwareStatus" -> {
+                    val cap = (call.argument<String>("capability") ?: "").lowercase()
+                    result.success(probeAndroidHardware(cap))
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun androidPermissionForCapability(cap: String): String? {
+        return when (cap) {
+            "notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.POST_NOTIFICATIONS else null
+            "camera" -> Manifest.permission.CAMERA
+            "microphone" -> Manifest.permission.RECORD_AUDIO
+            "location.foreground", "location.background" -> Manifest.permission.ACCESS_FINE_LOCATION
+            "bluetooth" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Manifest.permission.BLUETOOTH_CONNECT else null
+            else -> null
+        }
+    }
+
+    private fun probeAndroidHardware(cap: String): Map<String, Any> {
+        val pm = packageManager
+        val perm = androidPermissionForCapability(cap)
+        val osGranted = perm == null || ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
+        return when (cap) {
+            "camera" -> mapOf(
+                "ok" to true,
+                "capability" to cap,
+                "platform" to "android",
+                "available" to pm.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY),
+                "osGranted" to osGranted,
+                "detail" to "Android Camera API ready"
+            )
+            "microphone" -> mapOf(
+                "ok" to true,
+                "capability" to cap,
+                "platform" to "android",
+                "available" to pm.hasSystemFeature(PackageManager.FEATURE_MICROPHONE),
+                "osGranted" to osGranted,
+                "detail" to "Android AudioRecord ready"
+            )
+            "location.foreground", "location.background" -> {
+                val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                val gpsOn = lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
+                mapOf(
+                    "ok" to true,
+                    "capability" to cap,
+                    "platform" to "android",
+                    "available" to pm.hasSystemFeature(PackageManager.FEATURE_LOCATION),
+                    "osGranted" to osGranted,
+                    "detail" to if (gpsOn) "GPS provider enabled" else "GPS provider ready"
+                )
+            }
+            "sensors" -> {
+                val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                val count = sm?.getSensorList(Sensor.TYPE_ALL)?.size ?: 0
+                mapOf(
+                    "ok" to true,
+                    "capability" to cap,
+                    "platform" to "android",
+                    "available" to (count > 0),
+                    "osGranted" to true,
+                    "sensorCount" to count,
+                    "detail" to "$count hardware sensors detected"
+                )
+            }
+            "bluetooth" -> {
+                val bm = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+                val hasBt = pm.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH) && bm?.adapter != null
+                mapOf(
+                    "ok" to true,
+                    "capability" to cap,
+                    "platform" to "android",
+                    "available" to hasBt,
+                    "osGranted" to osGranted,
+                    "detail" to if (bm?.adapter?.isEnabled == true) "Bluetooth enabled" else "Bluetooth adapter detected"
+                )
+            }
+            "usb" -> mapOf(
+                "ok" to true,
+                "capability" to cap,
+                "platform" to "android",
+                "available" to pm.hasSystemFeature(PackageManager.FEATURE_USB_HOST),
+                "osGranted" to true,
+                "detail" to "Android USB Host probe"
+            )
+            else -> mapOf(
+                "ok" to true,
+                "capability" to cap,
+                "platform" to "android",
+                "available" to (cap != "process.exec"),
+                "osGranted" to osGranted,
+                "detail" to "Android host bridge ready"
+            )
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == osPermRequestCode) {
+            val cb = pendingOsPermResult
+            pendingOsPermResult = null
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            cb?.success(granted)
         }
     }
 }

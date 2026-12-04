@@ -7,6 +7,7 @@ use package:quds/interpreter.dart
 use package:quds/interpreter_isolate.dart
 use package:quds_studio/audio_engine.dart
 use package:quds_studio/standalone_app_page.dart
+use player_capabilities_hub
 use player_folder_modals
 use player_modals
 use player_service_modals
@@ -66,6 +67,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
 
   initState() -> void:
     super.initState()
+    installQudsPlayerCapabilityDelegate()
     _bindIncomingChannel()
     _svcSub = QappServiceRegistry.onChanged.listen((_: void) -> _onServiceRegistryChanged())
     _reloadApps()
@@ -751,6 +753,14 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     platBadge = m.platformBadge(isArabic: widget.isArabic)
     shaShort = if rec.info.payloadSha256Hex.length >= 20: rec.info.payloadSha256Hex.substring(0, 20) else: rec.info.payloadSha256Hex
     var activeTab = 0
+    var showAllPerms = false
+    curOs = Platform.operatingSystem.toLowerCase()
+    declaredSpecs = QudsCapabilityCatalog.declaredForManifest(
+      requiredCapabilities: m.requiredCapabilities,
+      optionalCapabilities: m.optionalCapabilities,
+      hasBackgroundService: m.hasBackgroundService,
+      autoStart: m.autoStart
+    )
 
     sheetBuilder = (ctx: BuildContext) -> :
       return StatefulBuilder:
@@ -901,6 +911,53 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                         icon: Icon(Icons.delete_outline_rounded, size: 17.0)
                         label: Text(t("حذف الحزمة", "Uninstall"), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.2))
           else if activeTab == 1:
+            shownSpecs = if showAllPerms: QudsCapabilityCatalog.all else: declaredSpecs
+            var permRows: List<Widget> = []
+            permRows.add(Text(t("الصلاحيات الحساسة معطّلة افتراضياً ويتحكّم بها مشغّل قدس فقط (المُعلَنة للحزمة: {declaredSpecs.length}):", "Sensitive capabilities are denied by default and enforced exclusively by Quds Player (declared: {declaredSpecs.length}):"), style: TextStyle(color: _subFg(), fontSize: 11.2, height: 1.4)))
+            permRows.add(SizedBox(height: 8.0))
+            var idxP = 0
+            while idxP < shownSpecs.length:
+              sp = shownSpecs[idxP]
+              isSupOs = sp.isSupportedOn(curOs)
+              spIco = capabilityIconForKey(sp.iconKey)
+              spLbl = if isSupOs: "{sp.displayTitle(isArabic: widget.isArabic)} ({sp.id})" else: "{sp.displayTitle(isArabic: widget.isArabic)} · {sp.platformSupportLabel(isArabic: widget.isArabic)}"
+              if idxP > 0:
+                permRows.add(Divider(height: 10.0, color: _borderCol()))
+              if isSupOs:
+                permRows.add(_capSwitchRow(m.id, sp.id, spLbl, spIco, setLocal))
+              else:
+                permRows.add(
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 4.0),
+                    child: Row(
+                      children: [
+                        Icon(spIco, size: 17.0, color: _subFg()),
+                        SizedBox(width: 8.0),
+                        Expanded(child: Text(spLbl, style: TextStyle(color: _subFg(), fontSize: 11.6))),
+                        Container(
+                          padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0),
+                          decoration: BoxDecoration(color: _controlBg(), borderRadius: BorderRadius.circular(6.0)),
+                          child: Text(t("غير مدعوم", "N/A"), style: TextStyle(color: _subFg(), fontSize: 10.0, fontWeight: FontWeight.w700))
+                        )
+                      ]
+                    )
+                  )
+                )
+              idxP += 1
+            onToggleShowAll = () -> :
+              updShow = () -> :
+                showAllPerms = not showAllPerms
+              setLocal(updShow)
+            permRows.add(SizedBox(height: 8.0))
+            permRows.add(
+              OutlinedButton.icon(
+                key: Key("qapp_perms_show_all"),
+                onPressed: onToggleShowAll,
+                style: OutlinedButton.styleFrom(foregroundColor: Color(0xFF0284C7), side: BorderSide(color: _borderCol()), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0))),
+                icon: Icon(if showAllPerms: Icons.expand_less_rounded else: Icons.expand_more_rounded, size: 17.0),
+                label: Text(if showAllPerms: t("إظهار الصلاحيات المُعلنة فقط ({declaredSpecs.length})", "Show Declared Only ({declaredSpecs.length})") else: t("عرض جميع صلاحيات النظام ({QudsCapabilityCatalog.all.length})", "Show All System Capabilities ({QudsCapabilityCatalog.all.length})"), style: TextStyle(fontSize: 11.4, fontWeight: FontWeight.w700))
+              )
+            )
             tabBody = Column:
               crossAxisAlignment: CrossAxisAlignment.stretch
               children:
@@ -919,20 +976,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                 Container:
                   padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0)
                   decoration: BoxDecoration(color: _subCardBg(), borderRadius: BorderRadius.circular(14.0), border: Border.all(color: _borderCol()))
-                  child: Column:
-                    crossAxisAlignment: CrossAxisAlignment.start
-                    children:
-                      Text(t("صلاحيات الخلفية وبدء التشغيل معطّلة افتراضياً ولا تُمنح إلا بموافقتك الصريحة من المشغّل:", "Background & auto-start are denied by default and granted exclusively via Quds Player:"), style: TextStyle(color: _subFg(), fontSize: 11.2, height: 1.4))
-                      SizedBox(height: 8.0)
-                      _capSwitchRow(m.id, "background", t("العمل كخدمة في الخلفية (background)", "Background Service (background)"), Icons.miscellaneous_services_rounded, setLocal)
-                      Divider(height: 10.0, color: _borderCol())
-                      _capSwitchRow(m.id, "autostart", t("التشغيل التلقائي عند البدء (autostart)", "Auto-Start on Boot (autostart)"), Icons.power_settings_new_rounded, setLocal)
-                      Divider(height: 10.0, color: _borderCol())
-                      _capSwitchRow(m.id, "storage", t("التخزين المحفوظ (quds:storage)", "Persistent Storage (quds:storage)"), Icons.storage_rounded, setLocal)
-                      Divider(height: 10.0, color: _borderCol())
-                      _capSwitchRow(m.id, "workdir", t("ملفات مجلد العمل (quds:workdir)", "WorkDir Filesystem (quds:workdir)"), Icons.folder_open_rounded, setLocal)
-                      Divider(height: 10.0, color: _borderCol())
-                      _capSwitchRow(m.id, "network", t("الوصول للشبكة (quds:http)", "Network Access (quds:http)"), Icons.wifi_rounded, setLocal)
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: permRows)
           else:
             tabBody = Column:
               crossAxisAlignment: CrossAxisAlignment.stretch
@@ -1539,6 +1583,9 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       searchQuery = ""
     setState(upd)
 
+  _openPermissionsHub() -> void:
+    showPermissionsHubSheet(context, apps, widget.settings, widget.isArabic, widget.isDark, () -> _reloadApps())
+
   _openTaskManager() -> void:
     showServicesAndInstancesSheet(
       context,
@@ -1580,7 +1627,15 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                   crossAxisAlignment: CrossAxisAlignment.start
                   children:
                     Text(t("مشغّل قدس", "Quds Player"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _fg(), fontSize: 17.0, fontWeight: FontWeight.w800))
-                    Text("v1.5.0 · {Platform.operatingSystem}", maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _subFg(), fontSize: 10.8))
+                    Text("v1.6.0 · {Platform.operatingSystem}", maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _subFg(), fontSize: 10.8))
+              IconButton:
+                key: Key("player_permissions_hub_btn")
+                tooltip: t("مركز الصلاحيات الموحّد", "Unified Permissions Hub")
+                onPressed: _openPermissionsHub
+                visualDensity: VisualDensity.compact
+                style: IconButton.styleFrom(backgroundColor: _controlBg(), foregroundColor: Color(0xFF0284C7), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)))
+                icon: Icon(Icons.verified_user_outlined, size: 18.0)
+              SizedBox(width: 4.0)
               InkWell:
                 key: Key("player_tasks_btn")
                 onTap: _openTaskManager

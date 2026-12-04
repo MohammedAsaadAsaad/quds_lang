@@ -1,0 +1,547 @@
+# مركز الصلاحيات الموحّد وجسر قدرات النظام (28 صلاحية عبر Android و Desktop) — 100% بلغة قدس (Quds 1.2)
+use dart:io
+use package:flutter/material.dart
+use package:flutter/services.dart
+use package:quds/interpreter.dart
+use package:quds/interpreter_isolate.dart
+use player_settings_store
+use qapp_library_store
+
+_ct(isArabic: bool, ar: String, en: String) -> String:
+  if isArabic:
+    return ar
+  return en
+
+capabilityIconForKey(iconKey: String) -> IconData:
+  if iconKey == "service":
+    return Icons.miscellaneous_services_rounded
+  if iconKey == "power":
+    return Icons.power_settings_new_rounded
+  if iconKey == "notifications":
+    return Icons.notifications_active_outlined
+  if iconKey == "alarm":
+    return Icons.alarm_rounded
+  if iconKey == "wakelock":
+    return Icons.wb_sunny_outlined
+  if iconKey == "clipboard_read" or iconKey == "clipboard_write":
+    return Icons.content_paste_rounded
+  if iconKey == "wifi":
+    return Icons.wifi_rounded
+  if iconKey == "lan":
+    return Icons.router_rounded
+  if iconKey == "server" or iconKey == "server_lan":
+    return Icons.dns_rounded
+  if iconKey == "storage":
+    return Icons.storage_rounded
+  if iconKey == "folder" or iconKey == "folder_shared":
+    return Icons.folder_open_rounded
+  if iconKey == "volumes":
+    return Icons.layers_rounded
+  if iconKey == "key":
+    return Icons.vpn_key_rounded
+  if iconKey == "biometrics":
+    return Icons.fingerprint_rounded
+  if iconKey == "camera":
+    return Icons.photo_camera_outlined
+  if iconKey == "mic":
+    return Icons.mic_none_rounded
+  if iconKey == "location" or iconKey == "location_bg":
+    return Icons.location_on_outlined
+  if iconKey == "sensors":
+    return Icons.sensors_rounded
+  if iconKey == "bluetooth":
+    return Icons.bluetooth_rounded
+  if iconKey == "usb":
+    return Icons.usb_rounded
+  if iconKey == "audio":
+    return Icons.graphic_eq_rounded
+  if iconKey == "ipc":
+    return Icons.hub_rounded
+  if iconKey == "open_link":
+    return Icons.open_in_new_rounded
+  if iconKey == "terminal":
+    return Icons.terminal_rounded
+  return Icons.verified_user_outlined
+
+capabilityRiskColor(risk: QudsCapabilityRisk) -> Color:
+  if risk == QudsCapabilityRisk.low:
+    return Color(0xFF10B981)
+  if risk == QudsCapabilityRisk.medium:
+    return Color(0xFF0284C7)
+  if risk == QudsCapabilityRisk.high:
+    return Color(0xFFD97706)
+  return Color(0xFFE11D48)
+
+_androidNotify(pkgId: String, instId: String, notifId: int, title: String, body: String) async -> Future<Map<String, Object?>>:
+  out = Map<String, Object?>()
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      args = Map<String, Object?>()
+      args["id"] = notifId
+      args["title"] = title
+      args["body"] = body
+      args["packageId"] = pkgId
+      res = await ch.invokeMethod<dynamic>("showNotification", args)
+      if res is Map:
+        rm = res as Map<dynamic, dynamic>
+        for e in rm.entries:
+          out["{e.key}"] = e.value
+        return out
+    catch e:
+      out["ok"] = false
+      out["error"] = "{e}"
+      return out
+  out["ok"] = true
+  out["id"] = notifId
+  out["delivered"] = true
+  return out
+
+_hostClipboardRead() async -> Future<String?>:
+  if Platform.environment.containsKey("FLUTTER_TEST"):
+    return null
+  try:
+    data = await Clipboard.getData(Clipboard.kTextPlain)
+    return data?.text
+  catch e:
+    return null
+
+_hostClipboardWrite(text: String) async -> Future<bool>:
+  if Platform.environment.containsKey("FLUTTER_TEST"):
+    return true
+  try:
+    await Clipboard.setData(ClipboardData(text: text))
+    return true
+  catch e:
+    return false
+
+_hostSetWakeLock(instId: String, enabled: bool) async -> Future<bool>:
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      args = Map<String, Object?>()
+      args["enabled"] = enabled
+      res = await ch.invokeMethod<bool>("setWakeLock", args)
+      return res == true
+    catch e:
+      return false
+  return true
+
+_hostOpenExternalUrl(url: String) async -> Future<bool>:
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      args = Map<String, Object?>()
+      args["url"] = url
+      res = await ch.invokeMethod<bool>("openExternalUrl", args)
+      return res == true
+    catch e:
+      return false
+  return true
+
+checkHostOsPermission(cap: String) async -> Future<Map<String, Object?>>:
+  out = Map<String, Object?>()
+  os = Platform.operatingSystem.toLowerCase()
+  spec = QudsCapabilityCatalog.byId(cap)
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      args = Map<String, Object?>()
+      args["capability"] = cap
+      res = await ch.invokeMethod<dynamic>("checkOsPermission", args)
+      if res is Map:
+        rm = res as Map<dynamic, dynamic>
+        for e in rm.entries:
+          out["{e.key}"] = e.value
+        return out
+    catch e:
+      out["ok"] = false
+      out["error"] = "{e}"
+      return out
+  out["ok"] = true
+  out["capability"] = cap
+  out["platform"] = os
+  out["supported"] = if spec != null: spec.isSupportedOn(os) else: false
+  out["requiresOsPermission"] = if spec != null: spec.requiresOsPermission else: false
+  out["osGranted"] = true
+  return out
+
+requestHostOsPermission(cap: String) async -> Future<bool>:
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      args = Map<String, Object?>()
+      args["capability"] = cap
+      res = await ch.invokeMethod<bool>("requestOsPermission", args)
+      return res == true
+    catch e:
+      return false
+  return true
+
+_hostHardwareStatus(cap: String) async -> Future<Map<String, Object?>>:
+  out = Map<String, Object?>()
+  os = Platform.operatingSystem.toLowerCase()
+  spec = QudsCapabilityCatalog.byId(cap)
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      args = Map<String, Object?>()
+      args["capability"] = cap
+      res = await ch.invokeMethod<dynamic>("getHardwareStatus", args)
+      if res is Map:
+        rm = res as Map<dynamic, dynamic>
+        for e in rm.entries:
+          out["{e.key}"] = e.value
+        return out
+    catch e:
+      out["ok"] = false
+      out["error"] = "{e}"
+      return out
+  out["ok"] = true
+  out["capability"] = cap
+  out["platform"] = os
+  out["available"] = if spec != null: spec.isSupportedOn(os) else: false
+  out["osGranted"] = true
+  out["detail"] = "Quds Host bridge active on {os}"
+  return out
+
+installQudsPlayerCapabilityDelegate() -> void:
+  QappHostCapabilityBridge.setPlatformDelegate(
+    QappPlatformCapabilityDelegate(
+      onNotify: _androidNotify,
+      onClipboardRead: _hostClipboardRead,
+      onClipboardWrite: _hostClipboardWrite,
+      onSetWakeLock: _hostSetWakeLock,
+      onOpenExternalUrl: _hostOpenExternalUrl,
+      onCheckOsPermission: checkHostOsPermission,
+      onRequestOsPermission: requestHostOsPermission,
+      onHardwareStatus: _hostHardwareStatus
+    )
+  )
+
+_countPackagesUsingCap(apps: List<InstalledQappRecord>, capId: String) -> int:
+  var count = 0
+  for a in apps:
+    m = a.info.manifest
+    declared = QudsCapabilityCatalog.declaredForManifest(
+      requiredCapabilities: m.requiredCapabilities,
+      optionalCapabilities: m.optionalCapabilities,
+      hasBackgroundService: m.hasBackgroundService,
+      autoStart: m.autoStart
+    )
+    for s in declared:
+      if s.id == capId:
+        count += 1
+        break
+  return count
+
+_countGrantedPackagesForCap(apps: List<InstalledQappRecord>, settings: QudsPlayerSettings, capId: String) -> int:
+  var count = 0
+  for a in apps:
+    if settings.isCapabilityAllowed(a.info.manifest.id, capId):
+      count += 1
+  return count
+
+_runOsReqThen(cap: String, onDone: (bool) -> void) async -> Future<void>:
+  ok = await requestHostOsPermission(cap)
+  onDone(ok)
+
+showPermissionsHubSheet(
+  context: BuildContext,
+  apps: List<InstalledQappRecord>,
+  settings: QudsPlayerSettings,
+  isArabic: bool,
+  isDark: bool,
+  onChanged: VoidCallback
+) -> void:
+  bg = if isDark: Color(0xFF0E1624) else: Color(0xFFFFFFFF)
+  cardBg = if isDark: Color(0xFF0A101A) else: Color(0xFFF8FAFC)
+  borderCol = if isDark: Color(0xFF1E293B) else: Color(0xFFE2E8F0)
+  fg = if isDark: Color(0xFFF8FAFC) else: Color(0xFF0F172A)
+  subFg = if isDark: Color(0xFF94A3B8) else: Color(0xFF64748B)
+  curOs = Platform.operatingSystem.toLowerCase()
+  supportedCount = QudsCapabilityCatalog.forPlatform(curOs).length
+  totalCount = QudsCapabilityCatalog.all.length
+  var activeTab = 0
+  var selectedGroup = "all"
+  var selectedAppId = if apps.isNotEmpty: apps[0].info.manifest.id else: ""
+  var osGrantNote = ""
+
+  sheetBuilder = (ctx: BuildContext) -> :
+    return StatefulBuilder:
+      builder: (_: BuildContext, setLocal: StateSetter) -> :
+        tabPill = (idx: int, k: String, lbl: String, ico: IconData) -> :
+          sel = activeTab == idx
+          bgP = if sel: (if isDark: Color(0xFF0EA5E9).withValues(alpha: 0.22) else: Color(0xFFFFFFFF)) else: Color(0x00000000)
+          fgP = if sel: (if isDark: Color(0xFF38BDF8) else: Color(0xFF0284C7)) else: subFg
+          bdP = if sel: (if isDark: Color(0xFF38BDF8).withValues(alpha: 0.55) else: Color(0xFFBAE6FD)) else: Color(0x00000000)
+          onTapT = () -> :
+            upd = () -> :
+              activeTab = idx
+            setLocal(upd)
+          return Expanded:
+            child: InkWell:
+              key: Key(k)
+              onTap: onTapT
+              borderRadius: BorderRadius.circular(10.0)
+              child: Container:
+                padding: EdgeInsets.symmetric(vertical: 8.0, horizontal: 6.0)
+                decoration: BoxDecoration(color: bgP, borderRadius: BorderRadius.circular(10.0), border: Border.all(color: bdP))
+                child: Row:
+                  mainAxisAlignment: MainAxisAlignment.center
+                  children:
+                    Icon(ico, size: 15.0, color: fgP)
+                    SizedBox(width: 5.0)
+                    Flexible:
+                      child: Text(lbl, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fgP, fontSize: 11.5, fontWeight: if sel: FontWeight.w800 else: FontWeight.w600))
+
+        groupChip = (gid: String, lbl: String) -> :
+          sel = selectedGroup == gid
+          onSelG = () -> :
+            updG = () -> :
+              selectedGroup = gid
+            setLocal(updG)
+          return Padding:
+            padding: EdgeInsetsDirectional.only(end: 6.0)
+            child: InkWell:
+              key: Key("perm_hub_group_{gid}")
+              onTap: onSelG
+              borderRadius: BorderRadius.circular(9.0)
+              child: Container:
+                padding: EdgeInsets.symmetric(horizontal: 9.0, vertical: 5.0)
+                decoration: BoxDecoration(color: if sel: Color(0xFF0284C7) else: cardBg, borderRadius: BorderRadius.circular(9.0), border: Border.all(color: if sel: Color(0xFF0284C7) else: borderCol))
+                child: Text(lbl, style: TextStyle(color: if sel: Color(0xFFFFFFFF) else: subFg, fontSize: 11.0, fontWeight: FontWeight.w700))
+
+        var bodyWidget: Widget = SizedBox.shrink()
+        if activeTab == 0:
+          var capCards: List<Widget> = []
+          for spec in QudsCapabilityCatalog.all:
+            if selectedGroup != "all" and spec.group.id != selectedGroup:
+              continue
+            isSup = spec.isSupportedOn(curOs)
+            riskCol = capabilityRiskColor(spec.risk)
+            icoData = capabilityIconForKey(spec.iconKey)
+            declaredCnt = _countPackagesUsingCap(apps, spec.id)
+            grantedCnt = _countGrantedPackagesForCap(apps, settings, spec.id)
+            supText = if isSup: _ct(isArabic, "متاحة على {curOs}", "Supported on {curOs}") else: _ct(isArabic, "غير متاحة ({spec.platformSupportLabel(isArabic: true)})", "Unavailable ({spec.platformSupportLabel(isArabic: false)})")
+            supCol = if isSup: Color(0xFF10B981) else: Color(0xFF94A3B8)
+
+            onDoneOs = (ok: bool) -> :
+              updNote = () -> :
+                osGrantNote = if ok: _ct(isArabic, "تم منح إذن النظام لصلاحية {spec.id} ✓", "OS permission granted for {spec.id} ✓") else: _ct(isArabic, "تم رفض إذن النظام لصلاحية {spec.id}", "OS permission declined for {spec.id}")
+              setLocal(updNote)
+
+            onReqOs = () -> :
+              _runOsReqThen(spec.id, onDoneOs)
+
+            cWidget = Container:
+              key: Key("perm_hub_spec_{spec.id}")
+              margin: EdgeInsets.only(bottom: 8.0)
+              padding: EdgeInsets.all(11.0)
+              decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(13.0), border: Border.all(color: if isSup: borderCol else: borderCol.withValues(alpha: 0.45)))
+              child: Column:
+                crossAxisAlignment: CrossAxisAlignment.start
+                children:
+                  Row:
+                    children:
+                      Container:
+                        width: 32.0
+                        height: 32.0
+                        decoration: BoxDecoration(color: riskCol.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(9.0))
+                        child: Icon(icoData, size: 17.0, color: if isSup: riskCol else: subFg)
+                      SizedBox(width: 9.0)
+                      Expanded:
+                        child: Column:
+                          crossAxisAlignment: CrossAxisAlignment.start
+                          children:
+                            Text(spec.displayTitle(isArabic: isArabic), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: if isSup: fg else: subFg, fontSize: 12.6, fontWeight: FontWeight.w800))
+                            Row:
+                              children:
+                                Text(spec.id, style: TextStyle(color: subFg, fontSize: 10.4, fontFamily: "JetBrainsMono"))
+                                Text(" · ", style: TextStyle(color: subFg, fontSize: 10.4))
+                                Flexible:
+                                  child: Text(spec.group.displayTitle(isArabic: isArabic), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: subFg, fontSize: 10.4, fontWeight: FontWeight.w600))
+                      Container:
+                        padding: EdgeInsets.symmetric(horizontal: 6.5, vertical: 2.5)
+                        decoration: BoxDecoration(color: riskCol.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(7.0))
+                        child: Text(spec.risk.displayLabel(isArabic: isArabic), style: TextStyle(color: riskCol, fontSize: 10.0, fontWeight: FontWeight.w800))
+                  SizedBox(height: 6.0)
+                  Text(spec.displayDescription(isArabic: isArabic), style: TextStyle(color: subFg, fontSize: 11.2, height: 1.35))
+                  SizedBox(height: 7.0)
+                  Wrap:
+                    spacing: 6.0
+                    runSpacing: 5.0
+                    crossAxisAlignment: WrapCrossAlignment.center
+                    children:
+                      Container:
+                        padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 2.5)
+                        decoration: BoxDecoration(color: supCol.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(7.0))
+                        child: Text(supText, style: TextStyle(color: supCol, fontSize: 10.2, fontWeight: FontWeight.w700))
+                      Container:
+                        padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 2.5)
+                        decoration: BoxDecoration(color: Color(0xFF0284C7).withValues(alpha: 0.12), borderRadius: BorderRadius.circular(7.0))
+                        child: Text(_ct(isArabic, "مُعلنة: {declaredCnt} · ممنوحة: {grantedCnt}", "Declared: {declaredCnt} · Granted: {grantedCnt}"), style: TextStyle(color: Color(0xFF0284C7), fontSize: 10.2, fontWeight: FontWeight.w700))
+                      if spec.requiresOsPermission and isSup:
+                        InkWell:
+                          key: Key("perm_hub_os_req_{spec.id}")
+                          onTap: onReqOs
+                          borderRadius: BorderRadius.circular(7.0)
+                          child: Container:
+                            padding: EdgeInsets.symmetric(horizontal: 7.5, vertical: 2.5)
+                            decoration: BoxDecoration(color: Color(0xFF0284C7), borderRadius: BorderRadius.circular(7.0))
+                            child: Text(_ct(isArabic, "طلب إذن النظام", "Request OS"), style: TextStyle(color: Color(0xFFFFFFFF), fontSize: 10.2, fontWeight: FontWeight.w800))
+            capCards.add(cWidget)
+          bodyWidget = Column:
+            crossAxisAlignment: CrossAxisAlignment.stretch
+            children:
+              SingleChildScrollView:
+                scrollDirection: Axis.horizontal
+                child: Row:
+                  children:
+                    groupChip("all", _ct(isArabic, "الكل ({totalCount})", "All ({totalCount})"))
+                    groupChip("system", _ct(isArabic, "النظام", "System"))
+                    groupChip("network", _ct(isArabic, "الشبكة", "Network"))
+                    groupChip("storage", _ct(isArabic, "الأمان والملفات", "Security"))
+                    groupChip("hardware", _ct(isArabic, "العتاد", "Hardware"))
+                    groupChip("interpackage", _ct(isArabic, "التواصل", "Inter-Pkg"))
+              if osGrantNote.isNotEmpty:
+                Container:
+                  margin: EdgeInsets.only(top: 8.0)
+                  padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)
+                  decoration: BoxDecoration(color: Color(0xFF10B981).withValues(alpha: 0.14), borderRadius: BorderRadius.circular(9.0))
+                  child: Text(osGrantNote, style: TextStyle(color: Color(0xFF10B981), fontSize: 11.2, fontWeight: FontWeight.w700))
+              SizedBox(height: 10.0)
+              Container:
+                constraints: BoxConstraints(maxHeight: 330.0)
+                child: ListView(shrinkWrap: true, children: capCards)
+        else:
+          if apps.isEmpty:
+            bodyWidget = Container:
+              padding: EdgeInsets.all(22.0)
+              decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14.0), border: Border.all(color: borderCol))
+              child: Text(_ct(isArabic, "لا توجد حزم مثبّتة بعد.", "No packages installed yet."), textAlign: TextAlign.center, style: TextStyle(color: subFg, fontSize: 12.5))
+          else:
+            var activeRec: InstalledQappRecord = apps[0]
+            for a in apps:
+              if a.info.manifest.id == selectedAppId:
+                activeRec = a
+                break
+            am = activeRec.info.manifest
+            declaredCaps = QudsCapabilityCatalog.declaredForManifest(
+              requiredCapabilities: am.requiredCapabilities,
+              optionalCapabilities: am.optionalCapabilities,
+              hasBackgroundService: am.hasBackgroundService,
+              autoStart: am.autoStart
+            )
+            var pkgChips: List<Widget> = []
+            for a in apps:
+              aid = a.info.manifest.id
+              selA = aid == am.id
+              onPickA = () -> :
+                updA = () -> :
+                  selectedAppId = aid
+                setLocal(updA)
+              pkgChips.add(
+                Padding(
+                  padding: EdgeInsetsDirectional.only(end: 6.0),
+                  child: InkWell(
+                    onTap: onPickA,
+                    borderRadius: BorderRadius.circular(9.0),
+                    child: Container(
+                      padding: EdgeInsets.symmetric(horizontal: 9.0, vertical: 5.5),
+                      decoration: BoxDecoration(color: if selA: Color(0xFF0284C7) else: cardBg, borderRadius: BorderRadius.circular(9.0), border: Border.all(color: if selA: Color(0xFF0284C7) else: borderCol)),
+                      child: Text(a.info.manifest.displayName(isArabic: isArabic), style: TextStyle(color: if selA: Color(0xFFFFFFFF) else: fg, fontSize: 11.2, fontWeight: FontWeight.w700))
+                    )
+                  )
+                )
+              )
+            var capRows: List<Widget> = []
+            for spec in declaredCaps:
+              isSup = spec.isSupportedOn(curOs)
+              allowed = settings.isCapabilityAllowed(am.id, spec.id) and isSup
+              onTgl = (val: bool) -> :
+                if not isSup:
+                  return
+                setLocal(() -> settings.setCapabilityAllowed(am.id, spec.id, val))
+                onChanged()
+                if val and spec.requiresOsPermission:
+                  requestHostOsPermission(spec.id)
+              capRows.add(
+                Container(
+                  margin: EdgeInsets.only(bottom: 7.0),
+                  padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0),
+                  decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(12.0), border: Border.all(color: borderCol)),
+                  child: Row(
+                    children: [
+                      Icon(capabilityIconForKey(spec.iconKey), size: 18.0, color: if allowed: Color(0xFF10B981) else: subFg),
+                      SizedBox(width: 9.0),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(spec.displayTitle(isArabic: isArabic), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: if isSup: fg else: subFg, fontSize: 12.2, fontWeight: FontWeight.w700)),
+                            Text(if isSup: spec.id else: "{spec.id} · {spec.platformSupportLabel(isArabic: isArabic)}", style: TextStyle(color: subFg, fontSize: 10.4, fontFamily: "JetBrainsMono"))
+                          ]
+                        )
+                      ),
+                      Switch(key: Key("perm_hub_pkg_{am.id}_{spec.id}"), value: allowed, activeThumbColor: Color(0xFF10B981), onChanged: if isSup: onTgl else: null)
+                    ]
+                  )
+                )
+              )
+            bodyWidget = Column:
+              crossAxisAlignment: CrossAxisAlignment.stretch
+              children:
+                SingleChildScrollView:
+                  scrollDirection: Axis.horizontal
+                  child: Row(children: pkgChips)
+                SizedBox(height: 10.0)
+                Container:
+                  constraints: BoxConstraints(maxHeight: 330.0)
+                  child: ListView(shrinkWrap: true, children: capRows)
+
+        return Directionality:
+          textDirection: if isArabic: TextDirection.rtl else: TextDirection.ltr
+          child: SafeArea:
+            child: Padding:
+              padding: EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 18.0)
+              child: SingleChildScrollView:
+                child: Column:
+                  key: Key("quds_permissions_hub_sheet")
+                  mainAxisSize: MainAxisSize.min
+                  crossAxisAlignment: CrossAxisAlignment.stretch
+                  children:
+                    Center:
+                      child: Container(width: 42.0, height: 4.5, margin: EdgeInsets.only(bottom: 12.0), decoration: BoxDecoration(color: borderCol, borderRadius: BorderRadius.circular(99.0)))
+                    Row:
+                      children:
+                        Icon(Icons.verified_user_rounded, color: Color(0xFF0284C7), size: 22.0)
+                        SizedBox(width: 8.0)
+                        Expanded:
+                          child: Column:
+                            crossAxisAlignment: CrossAxisAlignment.start
+                            children:
+                              Text(_ct(isArabic, "مركز الصلاحيات الموحّد", "Unified Permissions Hub"), style: TextStyle(color: fg, fontSize: 16.0, fontWeight: FontWeight.w800))
+                              Text(_ct(isArabic, "{supportedCount} من {totalCount} صلاحية متاحة على نظام {curOs}", "{supportedCount} of {totalCount} capabilities available on {curOs}"), style: TextStyle(color: subFg, fontSize: 11.0))
+                        Container:
+                          padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0)
+                          decoration: BoxDecoration(color: Color(0xFF0284C7).withValues(alpha: 0.14), borderRadius: BorderRadius.circular(8.0))
+                          child: Text(curOs.toUpperCase(), style: TextStyle(color: Color(0xFF0284C7), fontSize: 10.5, fontWeight: FontWeight.w900))
+                    SizedBox(height: 12.0)
+                    Container:
+                      padding: EdgeInsets.all(4.0)
+                      decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(13.0), border: Border.all(color: borderCol))
+                      child: Row:
+                        children:
+                          tabPill(0, "perm_hub_tab_os", _ct(isArabic, "صلاحيات النظام ({totalCount})", "OS Capabilities ({totalCount})"), Icons.shield_outlined)
+                          SizedBox(width: 4.0)
+                          tabPill(1, "perm_hub_tab_pkg", _ct(isArabic, "حسب الحزمة ({apps.length})", "By Package ({apps.length})"), Icons.apps_rounded)
+                    SizedBox(height: 12.0)
+                    bodyWidget
+  showModalBottomSheet<void>:
+    context: context
+    isScrollControlled: true
+    backgroundColor: bg
+    constraints: BoxConstraints(maxWidth: 560.0)
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24.0)))
+    builder: sheetBuilder

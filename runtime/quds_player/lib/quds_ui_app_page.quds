@@ -4,6 +4,7 @@ use package:flutter/material.dart
 use package:quds/interpreter.dart
 use package:quds/interpreter_isolate.dart
 use package:quds_codepush_flutter/quds_codepush_flutter.dart
+use player_capabilities_hub
 
 class QudsUiAppPage extends StatefulWidget:
   title: String required
@@ -56,31 +57,15 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
         Navigator.of(context).pop()
 
   _capabilityTitle(cap: String) -> String:
-    low = cap.trim().toLowerCase()
-    if low == "autostart":
-      return t("التشغيل التلقائي عند بدء النظام (autostart)", "Auto-Start on Boot (autostart)")
-    if low == "background":
-      return t("العمل كخدمة في الخلفية (background)", "Background Service Execution (background)")
-    if low == "storage":
-      return t("التخزين المحفوظ (quds:storage)", "Persistent Storage (quds:storage)")
-    if low == "workdir":
-      return t("الوصول لمجلد العمل (quds:workdir)", "WorkDir Filesystem (quds:workdir)")
-    if low == "network":
-      return t("الاتصال بالشبكة (quds:http)", "Network Access (quds:http)")
+    spec = QudsCapabilityCatalog.byId(cap)
+    if spec != null:
+      return "{spec.displayTitle(isArabic: widget.isArabic)} ({spec.id})"
     return cap
 
   _capabilityIcon(cap: String) -> IconData:
-    low = cap.trim().toLowerCase()
-    if low == "autostart":
-      return Icons.power_settings_new_rounded
-    if low == "background":
-      return Icons.miscellaneous_services_rounded
-    if low == "storage":
-      return Icons.storage_rounded
-    if low == "workdir":
-      return Icons.folder_open_rounded
-    if low == "network":
-      return Icons.wifi_rounded
+    spec = QudsCapabilityCatalog.byId(cap)
+    if spec != null:
+      return capabilityIconForKey(spec.iconKey)
     return Icons.verified_user_rounded
 
   _onPermissionRequested(ev: QappPermissionRequestEvent) -> void:
@@ -93,6 +78,7 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
     if not mounted:
       permDialogOpen = false
       return
+    spec = QudsCapabilityCatalog.byId(ev.capability)
     capTitle = _capabilityTitle(ev.capability)
     capIcon = _capabilityIcon(ev.capability)
     reasonText = ev.reason.trim()
@@ -174,6 +160,8 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
     permDialogOpen = false
     if not mounted:
       return
+    if approved == true and spec != null and spec.requiresOsPermission:
+      await requestHostOsPermission(ev.capability)
     decisionCb = widget.onPermissionDecision
     if decisionCb != null:
       nextDenied = await decisionCb(ev.capability, approved == true)

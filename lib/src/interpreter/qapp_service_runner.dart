@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'host_capability_bridge.dart';
 import 'policy.dart';
 import 'qapp_format.dart';
 import 'qapp_isolated_runner.dart';
@@ -444,6 +445,32 @@ class QappServiceRunner {
       onPermissionRequested?.call(ev);
       return;
     }
+    if (raw['hostEvent'] == 'capability_call') {
+      final replyPort = raw['replyPort'];
+      final cap = '${raw['capability'] ?? ''}';
+      final act = '${raw['action'] ?? ''}';
+      final rawPayload = raw['payload'];
+      final payload = <String, Object?>{
+        if (rawPayload is Map)
+          for (final e in rawPayload.entries) '${e.key}': e.value,
+      };
+      if (replyPort is SendPort) {
+        QappHostCapabilityBridge.invoke(
+          packageId: packageId,
+          instanceId: instanceId,
+          workDirPath: workDirPath,
+          deniedCapabilities: deniedCapabilities,
+          capability: cap,
+          action: act,
+          payload: payload,
+        ).then((res) {
+          replyPort.send(res);
+        }).catchError((Object e) {
+          replyPort.send({'ok': false, 'error': '$e'});
+        });
+      }
+      return;
+    }
     final id = raw['id'];
     if (id is! int) return;
     final completer = _pending.remove(id);
@@ -521,6 +548,7 @@ class QappServiceRunner {
     }
     _pending.clear();
     await _cleanupIsolate();
+    await QappHostCapabilityBridge.releaseInstanceResources(instanceId);
     QappRuntimeLogStore.record(
       instanceId,
       level: 'lifecycle',
@@ -581,6 +609,7 @@ Future<void> _serviceWorkerEntry(Map<String, Object?> init) async {
         packageId: packageId,
         instanceId: instanceId,
         instanceName: instanceName,
+        platform: Platform.operatingSystem,
         env: env,
         getDeniedCapabilities: () => deniedCaps,
         isServiceRunning: () => true,
@@ -590,6 +619,32 @@ Future<void> _serviceWorkerEntry(Map<String, Object?> init) async {
             'capability': cap,
             'reason': reason,
           });
+        },
+        onCapabilityInvoke: (capability, action, payload) async {
+          final rp = ReceivePort();
+          replyTo.send({
+            'hostEvent': 'capability_call',
+            'replyPort': rp.sendPort,
+            'capability': capability,
+            'action': action,
+            'payload': _cleanSvcMap(payload),
+          });
+          try {
+            final ans = await rp.first.timeout(
+              const Duration(seconds: 12),
+              onTimeout: () => <String, Object?>{
+                'ok': false,
+                'capability': capability,
+                'error': 'Host capability call timed out.',
+              },
+            );
+            if (ans is Map) {
+              return {for (final e in ans.entries) '${e.key}': e.value};
+            }
+            return {'ok': true, 'value': ans};
+          } finally {
+            rp.close();
+          }
         },
       ),
     );

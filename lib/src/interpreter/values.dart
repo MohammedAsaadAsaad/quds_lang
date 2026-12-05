@@ -816,6 +816,12 @@ abstract interface class QudsNamedType {
   String get qudsTypeName;
 }
 
+/// Interface for runtime objects that expose custom Quds members & methods
+/// directly across the AST evaluator and Bytecode VMs.
+abstract interface class QudsMemberObject implements QudsNamedType {
+  Object? resolveMember(String name, SourceSpan span);
+}
+
 String _stripTypeArgs(String type) {
   var cleaned = type.trim();
   if (cleaned.startsWith('readonly ')) {

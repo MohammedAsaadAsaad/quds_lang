@@ -35,12 +35,15 @@ import 'physics_module.dart';
 import 'policy.dart';
 import 'profiler.dart';
 import 'qbc_format.dart';
+import 'signals_module.dart';
 import 'storage_module.dart';
+import 'streams_module.dart';
 import 'typed_buffers.dart';
 import 'ui_module.dart';
 import 'values.dart';
 import 'viz_module.dart';
 import 'workdir_module.dart';
+import 'workers_module.dart';
 import 'workspace.dart';
 
 /// Result returned by executing a Quds script or notebook cell in [QudsSession].
@@ -308,6 +311,11 @@ class QudsSession {
   /// Deterministic PRNG, virtual clock, and `.qreplay` controller when enabled.
   QudsDeterministicController? get deterministic => _deterministic;
 
+  final QudsWorkerPool _workerPool = QudsWorkerPool();
+
+  /// Active multi-core worker isolate pool for `quds:workers`.
+  QudsWorkerPool get workerPool => _workerPool;
+
   /// Enables (or resets) Deterministic Replay Mode with [seed].
   QudsDeterministicController enableDeterministicReplay({
     int seed = 1337,
@@ -565,6 +573,7 @@ class QudsSession {
   /// Releases the event stream controller and detaches any workspace listener.
   Future<void> dispose() async {
     stop();
+    _workerPool.cancelAll();
     _projectWorkspace?.removeBatchChangeListener(_onWorkspaceBatchChanged);
     await _events.close();
   }
@@ -710,6 +719,10 @@ class QudsSession {
     _lazyBuiltInFactories['quds:replay'] = () => buildQudsReplayModule(
           () => _deterministic ??= QudsDeterministicController(seed: 1337),
         );
+    _lazyBuiltInFactories['quds:signals'] = buildQudsSignalsModule;
+    _lazyBuiltInFactories['quds:workers'] =
+        () => buildQudsWorkersModule(_workerPool);
+    _lazyBuiltInFactories['quds:streams'] = buildQudsStreamsModule;
 
     for (final entry in _lazyBuiltInFactories.entries) {
       final uri = entry.key;

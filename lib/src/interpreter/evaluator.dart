@@ -4184,6 +4184,9 @@ class QudsEvaluator {
     if (receiver is QudsTypedBuffer) {
       return receiver.resolveMember(name, span);
     }
+    if (receiver is QudsMemberObject) {
+      return receiver.resolveMember(name, span);
+    }
 
     // Core built-in members on standard Dart / Quds values.
     final builtin = _lookupBuiltinMember(receiver, name, span);
@@ -6872,6 +6875,9 @@ class QudsEvaluator {
       return receiver.getMember(name, span);
     }
     if (receiver is QudsTypedBuffer) {
+      return receiver.resolveMember(name, span);
+    }
+    if (receiver is QudsMemberObject) {
       return receiver.resolveMember(name, span);
     }
     if (receiver is QudsLoopContext) return receiver.getMember(name, span);

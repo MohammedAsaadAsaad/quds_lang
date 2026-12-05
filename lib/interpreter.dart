@@ -184,6 +184,18 @@ export 'src/interpreter/session.dart'
         QudsHotReloadResult,
         QudsRunResult,
         QudsSession;
+export 'src/interpreter/signals_module.dart'
+    show
+        QudsComputed,
+        QudsEffect,
+        QudsSignal,
+        QudsSignalGraph,
+        QudsUiTreeDiff,
+        buildQudsSignalsModule;
+export 'src/interpreter/streams_module.dart'
+    show QudsAsyncChannel, QudsLazyStream, buildQudsStreamsModule;
+export 'src/interpreter/workers_module.dart'
+    show QudsWorkerPool, buildQudsWorkersModule;
 export 'src/interpreter/stream_bridge.dart'
     show QudsStreamBridge, QudsStreamSample;
 export 'src/interpreter/values.dart'

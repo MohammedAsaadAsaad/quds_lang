@@ -27,13 +27,62 @@
 /// ```
 library;
 
+import 'dart:convert';
+
 import 'host_bridge.dart';
+import 'model3d_loader.dart';
+import 'workspace.dart';
 
 /// Builds the built-in `quds:ui` host module returning structured,
 /// JSON-serializable UI node maps consumed by `quds_codepush_flutter`
 /// (`QudsSduiRenderer`) or any custom UI host renderer.
-QudsHostModule buildQudsUiModule() {
+QudsHostModule buildQudsUiModule({
+  QudsWorkspace? Function()? getWorkspace,
+}) {
   final b = QudsHostModuleBuilder('quds:ui');
+
+  String? readWorkspaceText(String rawPath) {
+    final ws = getWorkspace?.call();
+    if (ws == null) return null;
+    final clean = rawPath.trim().replaceFirst(RegExp(r'^\./'), '');
+    final text = ws.readFile(clean);
+    if (text != null) return text;
+    final bytes = ws.readAssetBytes(clean);
+    if (bytes != null && bytes.isNotEmpty) {
+      return utf8.decode(bytes, allowMalformed: true);
+    }
+    return null;
+  }
+
+  (String?, String?) resolveObjAndMtl(
+    Object? rawPath,
+    Object? rawObj,
+    Object? rawMtl,
+  ) {
+    var objSrc = rawObj is String && rawObj.trim().isNotEmpty ? rawObj : null;
+    var mtlSrc = rawMtl is String && rawMtl.trim().isNotEmpty ? rawMtl : null;
+    final pathStr = rawPath is String ? rawPath.trim() : '';
+    if (objSrc == null && pathStr.isNotEmpty) {
+      objSrc = readWorkspaceText(pathStr);
+    }
+    if (objSrc != null && mtlSrc == null) {
+      final mtlFiles = extractObjMtlFiles(objSrc);
+      if (mtlFiles.isNotEmpty) {
+        final slash = pathStr.lastIndexOf('/');
+        final dirPrefix = slash >= 0 ? pathStr.substring(0, slash + 1) : '';
+        final buf = StringBuffer();
+        for (final mf in mtlFiles) {
+          final loaded =
+              readWorkspaceText('$dirPrefix$mf') ?? readWorkspaceText(mf);
+          if (loaded != null && loaded.isNotEmpty) {
+            buf.writeln(loaded);
+          }
+        }
+        if (buf.isNotEmpty) mtlSrc = buf.toString();
+      }
+    }
+    return (objSrc, mtlSrc);
+  }
 
   Map<Object?, Object?> node(
     String type,
@@ -680,10 +729,12 @@ QudsHostModule buildQudsUiModule() {
       'color': named['color'] ?? '#2563EB',
       'strokeWidth': named['strokeWidth'] ?? 2.4,
       'dashed': named['dashed'] ?? false,
+      'smooth': named['smooth'] ?? true,
+      'glow': named['glow'] ?? false,
       'label': named['label'],
       'fill': named['fill'],
     }),
-    documentation: 'Generic 2D polyline primitive for ui.canvas.',
+    documentation: 'Generic 2D smooth spline/polyline primitive for ui.canvas.',
   );
 
   b.function(
@@ -775,8 +826,16 @@ QudsHostModule buildQudsUiModule() {
       'smooth': named['smooth'] ?? true,
       'meshes': named['meshes'] ?? firstPos(pos) ?? const <Object?>[],
       'models': named['models'] ?? const <Object?>[],
-      'obj': named['obj'],
-      'mtl': named['mtl'],
+      'obj': resolveObjAndMtl(
+        named['path'] ?? named['objPath'],
+        named['obj'],
+        named['mtl'],
+      ).$1,
+      'mtl': resolveObjAndMtl(
+        named['path'] ?? named['objPath'],
+        named['obj'],
+        named['mtl'],
+      ).$2,
       'color': named['color'],
       'lines': named['lines'] ?? const <Object?>[],
       'labels': named['labels'] ?? const <Object?>[],
@@ -791,26 +850,33 @@ QudsHostModule buildQudsUiModule() {
 
   b.function(
     'model3d',
-    (pos, named, _) => node('model3d', {
-      'kind': 'model3d',
-      'obj': named['obj'] ?? firstPos(pos),
-      'mtl': named['mtl'],
-      'glb': named['glb'],
-      'vertices': named['vertices'],
-      'indices': named['indices'],
-      'normals': named['normals'],
-      'pos': named['pos'] ?? const [0.0, 0.0, 0.0],
-      'rot': named['rot'] ?? const [0.0, 0.0, 0.0],
-      'scale': named['scale'] ?? 1.0,
-      'color': named['color'] ?? '#38BDF8',
-      'opacity': named['opacity'] ?? 1.0,
-      'wireColor': named['wireColor'],
-      'smooth': named['smooth'] ?? true,
-      'normalize': named['normalize'] ?? true,
-      'label': named['label'],
-    }),
+    (pos, named, _) {
+      final (resolvedObj, resolvedMtl) = resolveObjAndMtl(
+        named['path'],
+        named['obj'] ?? firstPos(pos),
+        named['mtl'],
+      );
+      return node('model3d', {
+        'kind': 'model3d',
+        'obj': resolvedObj,
+        'mtl': resolvedMtl,
+        'glb': named['glb'],
+        'vertices': named['vertices'],
+        'indices': named['indices'],
+        'normals': named['normals'],
+        'pos': named['pos'] ?? const [0.0, 0.0, 0.0],
+        'rot': named['rot'] ?? const [0.0, 0.0, 0.0],
+        'scale': named['scale'] ?? 1.0,
+        'color': named['color'] ?? '#38BDF8',
+        'opacity': named['opacity'] ?? 1.0,
+        'wireColor': named['wireColor'],
+        'smooth': named['smooth'] ?? true,
+        'normalize': named['normalize'] ?? true,
+        'label': named['label'],
+      });
+    },
     documentation:
-        '3D Wavefront .obj, .glb, or custom triangle mesh model node for ui.viewport3d.',
+        '3D Wavefront .obj (inline or workspace path: with auto .mtl), .glb, or custom triangle mesh model node for ui.viewport3d.',
   );
 
   b.function(

@@ -783,6 +783,7 @@ class QappPackage {
         low.endsWith('.md') ||
         low.endsWith('.csv') ||
         low.endsWith('.obj') ||
+        low.endsWith('.mtl') ||
         low.endsWith('.svg') ||
         low.endsWith('.qhtml') ||
         low.endsWith('.html') ||

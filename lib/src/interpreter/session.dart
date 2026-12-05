@@ -668,7 +668,9 @@ class QudsSession {
     _lazyBuiltInFactories['quds:audio'] = () => buildQudsAudioModule(
           maxOutputs: policy.maxOutputCount,
         );
-    _lazyBuiltInFactories['quds:ui'] = buildQudsUiModule;
+    _lazyBuiltInFactories['quds:ui'] = () => buildQudsUiModule(
+          getWorkspace: () => _projectWorkspace,
+        );
     _lazyBuiltInFactories['quds:storage'] = buildQudsStorageModule;
     _lazyBuiltInFactories['quds:workdir'] = buildQudsWorkDirModule;
 

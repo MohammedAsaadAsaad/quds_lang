@@ -1,4 +1,6 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -241,26 +243,61 @@ Path _buildCubicPath(List<Offset> pts, {bool smooth = true}) {
   final path = Path();
   if (pts.isEmpty) return path;
   path.moveTo(pts.first.dx, pts.first.dy);
-  if (!smooth || pts.length < 3) {
-    for (var i = 1; i < pts.length; i++) {
+  final n = pts.length;
+  if (!smooth || n < 3) {
+    for (var i = 1; i < n; i++) {
       path.lineTo(pts[i].dx, pts[i].dy);
     }
     return path;
   }
-  const tension = 0.28;
-  for (var i = 0; i < pts.length - 1; i++) {
-    final p0 = i > 0 ? pts[i - 1] : pts[i];
+
+  var isMonotonicX = true;
+  for (var i = 0; i < n - 1; i++) {
+    if (pts[i + 1].dx - pts[i].dx <= 1e-4) {
+      isMonotonicX = false;
+      break;
+    }
+  }
+
+  // Centripetal Catmull-Rom (alpha = 0.5): C1 smooth across analytic crests/troughs,
+  // cusp/loop-free on parametric paths, with monotonic-X & flat-plateau guards.
+  for (var i = 0; i < n - 1; i++) {
+    final p0 = i > 0 ? pts[i - 1] : pts[i] + (pts[i] - pts[i + 1]);
     final p1 = pts[i];
     final p2 = pts[i + 1];
-    final p3 = i + 2 < pts.length ? pts[i + 2] : pts[i + 1];
-    final cp1 = Offset(
-      p1.dx + (p2.dx - p0.dx) * tension,
-      p1.dy + (p2.dy - p0.dy) * tension,
-    );
-    final cp2 = Offset(
-      p2.dx - (p3.dx - p1.dx) * tension,
-      p2.dy - (p3.dy - p1.dy) * tension,
-    );
+    final p3 = i + 2 < n ? pts[i + 2] : pts[i + 1] + (pts[i + 1] - pts[i]);
+
+    final d01 = math.sqrt(math.max(1e-6, (p1 - p0).distance));
+    final d12 = math.sqrt(math.max(1e-6, (p2 - p1).distance));
+    final d23 = math.sqrt(math.max(1e-6, (p3 - p2).distance));
+
+    final t1 = ((p1 - p0) / d01 - (p2 - p0) / (d01 + d12) + (p2 - p1) / d12) *
+        (d12 / 3.0);
+    final t2 = ((p2 - p1) / d12 - (p3 - p1) / (d12 + d23) + (p3 - p2) / d23) *
+        (d12 / 3.0);
+
+    var cp1 = p1 + t1;
+    var cp2 = p2 - t2;
+
+    if (isMonotonicX) {
+      // Never bend backwards horizontally for y = f(x) functions
+      final minX = p1.dx;
+      final maxX = p2.dx;
+      var c1x = cp1.dx.clamp(minX, maxX);
+      var c2x = cp2.dx.clamp(minX, maxX);
+      var c1y = cp1.dy;
+      var c2y = cp2.dy;
+      // Flat plateau guard: keep strictly flat segments free of ringing
+      final flatSeg = (p2.dy - p1.dy).abs() < 1e-3;
+      if (flatSeg &&
+          ((p1.dy - p0.dy).abs() < 1e-3 || (p3.dy - p2.dy).abs() < 1e-3)) {
+        c1y = p1.dy;
+        c2y = p2.dy;
+      }
+      cp1 = Offset(c1x, c1y);
+      cp2 = Offset(c2x, c2y);
+    }
+
     path.cubicTo(cp1.dx, cp1.dy, cp2.dx, cp2.dy, p2.dx, p2.dy);
   }
   return path;
@@ -2111,10 +2148,11 @@ class _ProChart3DPainter extends CustomPainter {
 
     final renderList = <_RenderItem3D>[];
 
-    // Normalized light direction for Lambertian + specular shading
+    // Normalized light & half-vector for smooth Blinn-Phong shading
     const lx = 0.42, ly = -0.38, lz = 0.82;
+    const hx = 0.25, hy = -0.22, hz = 0.94;
 
-    // 2. Surface Mesh Quads with Real Normal Lighting
+    // 2. Surface Mesh Quads with Smooth Per-Vertex Normal Gouraud + Specular Lighting
     if (hasSurface) {
       final rows = surface.zs.length;
       final cols = surface.zs.first.length;
@@ -2127,93 +2165,221 @@ class _ProChart3DPainter extends CustomPainter {
       final maxRow = surface.animate && surface.animateStyle == 'sweep'
           ? math.max(1, ((rows - 1) * progress).ceil())
           : rows - 1;
+      final activeRows = math.min(rows, maxRow + 1);
 
-      for (var r = 0; r < maxRow; r++) {
-        for (var c = 0; c < cols - 1; c++) {
-          double animZ(int rr, int cc) {
-            final raw = normZ(surface.zs[rr][cc]);
-            if (!surface.animate || surface.animateStyle == 'sweep') return raw;
-            if (surface.animateStyle == 'build') {
-              final wave =
-                  ((progress * 1.6) - ((rr + cc) / (rows + cols)) * 0.6)
-                      .clamp(0.0, 1.0);
-              return -0.7 + (raw + 0.7) * wave;
-            }
-            return -0.7 + (raw + 0.7) * progress;
+      double animZ(int rr, int cc) {
+        final raw = normZ(surface.zs[rr][cc]);
+        if (!surface.animate || surface.animateStyle == 'sweep') return raw;
+        if (surface.animateStyle == 'build') {
+          final wave = ((progress * 1.6) - ((rr + cc) / (rows + cols)) * 0.6)
+              .clamp(0.0, 1.0);
+          return -0.7 + (raw + 0.7) * wave;
+        }
+        return -0.7 + (raw + 0.7) * progress;
+      }
+
+      // Precompute grid coordinates, projections, and smooth vertex normals once.
+      final xNorm = List<double>.generate(cols, (c) => normX(surface.xs[c]));
+      final yNorm = List<double>.generate(rows, (r) => normY(surface.ys[r]));
+      final zGrid = List<List<double>>.generate(
+        activeRows,
+        (r) => List<double>.generate(cols, (c) => animZ(r, c)),
+      );
+      final projGrid = List<List<(Offset, double)>>.generate(
+        activeRows,
+        (r) => List<(Offset, double)>.generate(
+          cols,
+          (c) => projectNorm(xNorm[c], yNorm[r], zGrid[r][c]),
+        ),
+      );
+      final alphaByte = (surface.opacity.clamp(0.1, 1.0) * 255).round();
+      final vColors = List<List<Color>>.generate(activeRows, (r) {
+        return List<Color>.generate(cols, (c) {
+          final rawVal = surface.zs[r][c];
+          final t = ((rawVal - minZ) / (maxZ - minZ)).clamp(0.0, 1.0);
+          final base = _sampleColorMap(surface.colorMap, t);
+          if (surface.shading == 'flat') {
+            return base.withAlpha(alphaByte);
           }
-
-          final x0 = normX(surface.xs[c]), x1 = normX(surface.xs[c + 1]);
-          final y0 = normY(surface.ys[r]), y1 = normY(surface.ys[r + 1]);
-          final z00 = animZ(r, c);
-          final z01 = animZ(r, c + 1);
-          final z11 = animZ(r + 1, c + 1);
-          final z10 = animZ(r + 1, c);
-
-          final p0 = projectNorm(x0, y0, z00);
-          final p1 = projectNorm(x1, y0, z01);
-          final p2 = projectNorm(x1, y1, z11);
-          final p3 = projectNorm(x0, y1, z10);
-          final depth = (p0.$2 + p1.$2 + p2.$2 + p3.$2) * 0.25;
-
-          final avgZ = (surface.zs[r][c] +
-                  surface.zs[r][c + 1] +
-                  surface.zs[r + 1][c + 1] +
-                  surface.zs[r + 1][c]) *
-              0.25;
-          final t = ((avgZ - minZ) / (maxZ - minZ)).clamp(0.0, 1.0);
-
-          // Cross-product face normal for crisp 3D lighting
-          final ux = x1 - x0, uy = 0.0, uz = z01 - z00;
-          final vx = 0.0, vy = y1 - y0, vz = z10 - z00;
-          var nx = uy * vz - uz * vy;
-          var ny = uz * vx - ux * vz;
-          var nz = ux * vy - uy * vx;
+          // Smooth central-difference vertex normal
+          final cPrev = math.max(0, c - 1);
+          final cNext = math.min(cols - 1, c + 1);
+          final rPrev = math.max(0, r - 1);
+          final rNext = math.min(activeRows - 1, r + 1);
+          final dx = xNorm[cNext] - xNorm[cPrev];
+          final dzx = zGrid[r][cNext] - zGrid[r][cPrev];
+          final dy = yNorm[rNext] - yNorm[rPrev];
+          final dzy = zGrid[rNext][c] - zGrid[rPrev][c];
+          // Tangent u = (dx, 0, dzx), tangent v = (0, dy, dzy) -> n = u x v = (-dy*dzx, -dx*dzy, dx*dy)
+          var nx = -dy * dzx;
+          var ny = -dx * dzy;
+          var nz = dx * dy;
           final len = math.sqrt(nx * nx + ny * ny + nz * nz);
           var shade = 1.0;
-          if (len > 1e-6 && surface.shading != 'flat') {
+          var spec = 0.0;
+          if (len > 1e-6) {
             nx /= len;
             ny /= len;
             nz /= len;
-            final dot = (nx * lx + ny * ly + nz * lz).abs();
-            shade =
-                (1.0 - surface.lighting * 0.48) + surface.lighting * 0.62 * dot;
+            final ndotl = (nx * lx + ny * ly + nz * lz).abs();
+            final ndoth = (nx * hx + ny * hy + nz * hz).abs();
+            shade = (1.0 - surface.lighting * 0.44) +
+                surface.lighting * 0.58 * ndotl;
+            spec = surface.lighting * 0.24 * math.pow(ndoth, 18.0);
           }
-
-          var base = _sampleColorMap(surface.colorMap, t);
           if (surface.shading == 'contour') {
             final band = ((t * 10).floor() % 2 == 0) ? 1.06 : 0.90;
             shade *= band;
           }
-          final lit = Color.fromARGB(
-            (surface.opacity.clamp(0.1, 1.0) * 255).round(),
-            ((base.r * 255.0) * shade).round().clamp(0, 255),
-            ((base.g * 255.0) * shade).round().clamp(0, 255),
-            ((base.b * 255.0) * shade).round().clamp(0, 255),
+          return Color.fromARGB(
+            alphaByte,
+            (((base.r * 255.0) * shade) + spec * 255.0).round().clamp(0, 255),
+            (((base.g * 255.0) * shade) + spec * 255.0).round().clamp(0, 255),
+            (((base.b * 255.0) * shade) + spec * 255.0).round().clamp(0, 255),
           );
+        });
+      });
 
-          final pts = [p0.$1, p1.$1, p2.$1, p3.$1];
-          renderList.add(_RenderItem3D(depth, (cv) {
-            final path = Path()
-              ..moveTo(pts[0].dx, pts[0].dy)
-              ..lineTo(pts[1].dx, pts[1].dy)
-              ..lineTo(pts[2].dx, pts[2].dy)
-              ..lineTo(pts[3].dx, pts[3].dy)
-              ..close();
-            if (surface.shading != 'wireframe') {
-              cv.drawPath(path, Paint()..color = lit);
-            }
-            if (surface.wireframe || surface.shading == 'wireframe') {
-              cv.drawPath(
-                path,
-                Paint()
-                  ..color = surface.shading == 'wireframe'
-                      ? base.withValues(alpha: 0.9)
-                      : wireCol
-                  ..style = PaintingStyle.stroke
-                  ..strokeWidth = surface.wireframeWidth,
-              );
-            }
-          }));
+      final useBatchedGouraud = surface.bars.isEmpty &&
+          surface.scatters.isEmpty &&
+          !surface.wireframe &&
+          surface.shading != 'wireframe' &&
+          surface.shading != 'flat';
+
+      if (useBatchedGouraud) {
+        final quads = <(double, int, int)>[];
+        for (var r = 0; r < maxRow; r++) {
+          for (var c = 0; c < cols - 1; c++) {
+            final d = (projGrid[r][c].$2 +
+                    projGrid[r][c + 1].$2 +
+                    projGrid[r + 1][c + 1].$2 +
+                    projGrid[r + 1][c].$2) *
+                0.25;
+            quads.add((d, r, c));
+          }
+        }
+        quads.sort((a, b) => a.$1.compareTo(b.$1));
+        final qCount = quads.length;
+        if (qCount > 0) {
+          final pos = Float32List(qCount * 12);
+          final col32 = Int32List(qCount * 6);
+          var pi = 0;
+          var ci = 0;
+          for (final q in quads) {
+            final r = q.$2;
+            final c = q.$3;
+            final o0 = projGrid[r][c].$1;
+            final o1 = projGrid[r][c + 1].$1;
+            final o2 = projGrid[r + 1][c + 1].$1;
+            final o3 = projGrid[r + 1][c].$1;
+            final c0 = vColors[r][c].toARGB32();
+            final c1 = vColors[r][c + 1].toARGB32();
+            final c2 = vColors[r + 1][c + 1].toARGB32();
+            final c3 = vColors[r + 1][c].toARGB32();
+            // Triangle 1: (o0, o1, o2)
+            pos[pi++] = o0.dx;
+            pos[pi++] = o0.dy;
+            pos[pi++] = o1.dx;
+            pos[pi++] = o1.dy;
+            pos[pi++] = o2.dx;
+            pos[pi++] = o2.dy;
+            col32[ci++] = c0;
+            col32[ci++] = c1;
+            col32[ci++] = c2;
+            // Triangle 2: (o0, o2, o3)
+            pos[pi++] = o0.dx;
+            pos[pi++] = o0.dy;
+            pos[pi++] = o2.dx;
+            pos[pi++] = o2.dy;
+            pos[pi++] = o3.dx;
+            pos[pi++] = o3.dy;
+            col32[ci++] = c0;
+            col32[ci++] = c2;
+            col32[ci++] = c3;
+          }
+          final verts = ui.Vertices.raw(
+            ui.VertexMode.triangles,
+            pos,
+            colors: col32,
+          );
+          canvas.drawVertices(
+            verts,
+            BlendMode.dst,
+            Paint()..isAntiAlias = true,
+          );
+        }
+      } else {
+        for (var r = 0; r < maxRow; r++) {
+          for (var c = 0; c < cols - 1; c++) {
+            final p0 = projGrid[r][c];
+            final p1 = projGrid[r][c + 1];
+            final p2 = projGrid[r + 1][c + 1];
+            final p3 = projGrid[r + 1][c];
+            final depth = (p0.$2 + p1.$2 + p2.$2 + p3.$2) * 0.25;
+
+            final avgZ = (surface.zs[r][c] +
+                    surface.zs[r][c + 1] +
+                    surface.zs[r + 1][c + 1] +
+                    surface.zs[r + 1][c]) *
+                0.25;
+            final t = ((avgZ - minZ) / (maxZ - minZ)).clamp(0.0, 1.0);
+            final base = _sampleColorMap(surface.colorMap, t);
+            final o0 = p0.$1, o1 = p1.$1, o2 = p2.$1, o3 = p3.$1;
+            final c0 = vColors[r][c];
+            final c1 = vColors[r][c + 1];
+            final c2 = vColors[r + 1][c + 1];
+            final c3 = vColors[r + 1][c];
+
+            renderList.add(_RenderItem3D(depth, (cv) {
+              if (surface.shading != 'wireframe') {
+                if (surface.shading == 'flat') {
+                  final path = Path()
+                    ..moveTo(o0.dx, o0.dy)
+                    ..lineTo(o1.dx, o1.dy)
+                    ..lineTo(o2.dx, o2.dy)
+                    ..lineTo(o3.dx, o3.dy)
+                    ..close();
+                  cv.drawPath(
+                    path,
+                    Paint()
+                      ..isAntiAlias = true
+                      ..color = base.withAlpha(alphaByte),
+                  );
+                } else {
+                  final verts = ui.Vertices(
+                    ui.VertexMode.triangles,
+                    [o0, o1, o2, o0, o2, o3],
+                    colors: [c0, c1, c2, c0, c2, c3],
+                  );
+                  cv.drawVertices(
+                    verts,
+                    BlendMode.dst,
+                    Paint()..isAntiAlias = true,
+                  );
+                }
+              }
+              if (surface.wireframe || surface.shading == 'wireframe') {
+                final path = Path()
+                  ..moveTo(o0.dx, o0.dy)
+                  ..lineTo(o1.dx, o1.dy)
+                  ..lineTo(o2.dx, o2.dy)
+                  ..lineTo(o3.dx, o3.dy)
+                  ..close();
+                cv.drawPath(
+                  path,
+                  Paint()
+                    ..isAntiAlias = true
+                    ..color = surface.shading == 'wireframe'
+                        ? base.withValues(alpha: 0.9)
+                        : wireCol
+                    ..style = PaintingStyle.stroke
+                    ..strokeCap = StrokeCap.round
+                    ..strokeJoin = StrokeJoin.round
+                    ..strokeWidth = surface.wireframeWidth,
+                );
+              }
+            }));
+          }
         }
       }
     }

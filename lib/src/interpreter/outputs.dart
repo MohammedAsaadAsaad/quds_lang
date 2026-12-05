@@ -2844,7 +2844,7 @@ class QudsMesh3D {
     this.gridColor,
     this.gridStep = 2.0,
     this.checkerColor,
-    this.segments = 10,
+    this.segments = 24,
     this.material = 'auto',
     this.roughness = 0.45,
     this.metallic = 0.0,
@@ -2852,6 +2852,10 @@ class QudsMesh3D {
     this.uvScale = 1.0,
     this.vertices,
     this.indices,
+    this.normals,
+    this.uvs,
+    this.faceColors,
+    this.smooth = true,
   });
 
   final String id;
@@ -2889,6 +2893,18 @@ class QudsMesh3D {
   /// Optional flat triangle vertex indices `[a0, b0, c0, ...]` when `kind == 'mesh'`.
   final List<int>? indices;
 
+  /// Optional flat XYZ per-vertex normals `[nx0, ny0, nz0, ...]` for smooth Gouraud shading.
+  final List<double>? normals;
+
+  /// Optional flat UV coordinates `[u0, v0, ...]` when `kind == 'mesh'`.
+  final List<double>? uvs;
+
+  /// Optional per-triangle `#RRGGBB` hex colors (e.g. from `.mtl` `usemtl`).
+  final List<String>? faceColors;
+
+  /// Whether curved primitives & custom meshes use smooth Gouraud vertex-normal shading.
+  final bool smooth;
+
   Map<String, Object?> toJson() => {
         'id': id,
         'kind': kind,
@@ -2909,6 +2925,11 @@ class QudsMesh3D {
         if (uvScale != 1.0) 'uvScale': uvScale,
         if (vertices != null && vertices!.isNotEmpty) 'vertices': vertices,
         if (indices != null && indices!.isNotEmpty) 'indices': indices,
+        if (normals != null && normals!.isNotEmpty) 'normals': normals,
+        if (uvs != null && uvs!.isNotEmpty) 'uvs': uvs,
+        if (faceColors != null && faceColors!.isNotEmpty)
+          'faceColors': faceColors,
+        'smooth': smooth,
       };
 }
 

@@ -2106,7 +2106,7 @@ QudsHostModule buildQudsVizModule({
             strokeWidth:
                 _optDouble(named['width'] ?? named['strokeWidth']) ?? 2.4,
             dash: (named['dash'] as String?) ?? 'solid',
-            smooth: (named['smooth'] as bool?) ?? false,
+            smooth: (named['smooth'] as bool?) ?? (kind != 'step'),
             fillArea: (named['fill'] as bool?) ?? (kind == 'area'),
             fillOpacity:
                 _optDouble(named['fillOpacity'] ?? named['opacity']) ?? 0.28,
@@ -2424,7 +2424,7 @@ QudsHostModule buildQudsVizModule({
         xMax: xMax,
         yMin: yMin,
         yMax: yMax,
-        steps: ((named['steps'] ?? 18) as num).toInt().clamp(2, 60),
+        steps: ((named['steps'] ?? 32) as num).toInt().clamp(2, 80),
         maxPrimitives: maxPrimitives,
         ctx: ctx,
       );
@@ -2598,7 +2598,7 @@ QudsHostModule buildQudsVizModule({
             xMax: _toDouble(n['xMax'] ?? 3.0, c.span),
             yMin: _toDouble(n['yMin'] ?? -3.0, c.span),
             yMax: _toDouble(n['yMax'] ?? 3.0, c.span),
-            steps: ((n['steps'] ?? 20) as num).toInt().clamp(2, 60),
+            steps: ((n['steps'] ?? 32) as num).toInt().clamp(2, 80),
             maxPrimitives: maxPrimitives,
             ctx: c,
           );

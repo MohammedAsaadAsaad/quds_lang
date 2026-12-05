@@ -5,6 +5,7 @@
 /// and `quds:audio` so rich 3D games can be written cleanly in interpreted Quds.
 library;
 
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -1243,12 +1244,13 @@ QudsHostModule buildQudsEngine3DModule({
           gridStep: _num3d(n['gridStep'] ?? 2.5, span),
           checkerColor: n['checkerColor'] as String?,
           segments: ((n['segments'] as num?)?.toInt() ?? defaultSegments)
-              .clamp(5, 24),
+              .clamp(5, 64),
           material: (n['material'] as String?) ?? 'auto',
           roughness: _num3d(n['roughness'] ?? 0.45, span).clamp(0.04, 1.0),
           metallic: _num3d(n['metallic'] ?? 0.0, span).clamp(0.0, 1.0),
           texture: resolvedTex,
           uvScale: uvScale,
+          smooth: (n['smooth'] as bool?) ?? true,
         );
         meshes.add(mesh);
         return mesh;
@@ -1502,16 +1504,25 @@ QudsHostModule buildQudsEngine3DModule({
             final idxs = [
               for (final i in (n['indices'] as List)) (i as num).toInt()
             ];
-            parsed = QudsModel3DData(vertices: vs, indices: idxs);
+            parsed = QudsModel3DData(
+              vertices: vs,
+              indices: idxs,
+              normals: computeSmoothVertexNormals(vs, idxs),
+            );
           } else if (n['obj'] is String) {
             final objSrc = n['obj'] as String;
-            final key = 'obj:${objSrc.hashCode}:$normalize';
+            final mtlRaw = n['mtl'] is String ? n['mtl'] as String : null;
+            final mtlColors = mtlRaw != null
+                ? parseMtlColors(mtlRaw)
+                : const <String, String>{};
+            final key = 'obj:${objSrc.hashCode}:${mtlRaw.hashCode}:$normalize';
             parsed = modelCache.putIfAbsent(
               key,
               () => parseObjModel3D(
                 objSrc,
                 normalize: normalize,
                 maxTriangles: maxTri,
+                mtlColors: mtlColors,
               ),
             );
           } else if (n['glb'] is Uint8List || n['glb'] is List) {
@@ -1567,11 +1578,34 @@ QudsHostModule buildQudsEngine3DModule({
                         maxTriangles: maxTri,
                       );
                     } else {
-                      final rawText = String.fromCharCodes(rawBytes);
+                      final rawText =
+                          utf8.decode(rawBytes, allowMalformed: true);
+                      final mtlColors = <String, String>{};
+                      final slashIdx = norm.lastIndexOf('/');
+                      final baseDir =
+                          slashIdx >= 0 ? norm.substring(0, slashIdx + 1) : '';
+                      for (final mtlName in extractObjMtlFiles(rawText)) {
+                        final mtlPath =
+                            QudsWorkspace.normalizePath('$baseDir$mtlName');
+                        final mtlBytes = ws.hasAnyFile(mtlPath)
+                            ? ws.readAssetBytes(mtlPath)
+                            : (ws.hasAnyFile(mtlName)
+                                ? ws.readAssetBytes(mtlName)
+                                : null);
+                        if (mtlBytes != null) {
+                          mtlColors.addAll(parseMtlColors(
+                            utf8.decode(mtlBytes, allowMalformed: true),
+                          ));
+                        }
+                      }
+                      if (n['mtl'] is String) {
+                        mtlColors.addAll(parseMtlColors(n['mtl'] as String));
+                      }
                       parsed = parseObjModel3D(
                         rawText,
                         normalize: normalize,
                         maxTriangles: maxTri,
+                        mtlColors: mtlColors,
                       );
                     }
                   }
@@ -1621,8 +1655,13 @@ QudsHostModule buildQudsEngine3DModule({
             material: (n['material'] as String?) ?? 'metal',
             roughness: _num3d(n['roughness'] ?? 0.35, c.span).clamp(0.04, 1.0),
             metallic: _num3d(n['metallic'] ?? 0.35, c.span).clamp(0.0, 1.0),
+            texture: n['texture'] is String ? n['texture'] as String : null,
             vertices: parsed.vertices,
             indices: parsed.indices,
+            normals: parsed.normals,
+            uvs: parsed.uvs,
+            faceColors: parsed.faceColors,
+            smooth: (n['smooth'] as bool?) ?? true,
           ));
           return sceneObj;
         }),
@@ -1636,7 +1675,7 @@ QudsHostModule buildQudsEngine3DModule({
               defaultSy: 0.6,
               defaultSz: 0.6,
               defaultColor: '#F59E0B',
-              defaultSegments: 10);
+              defaultSegments: 24);
           return sceneObj;
         }),
         'cylinder': QudsNativeFunction('scene3d.cylinder', (p, n, c) {
@@ -1645,7 +1684,7 @@ QudsHostModule buildQudsEngine3DModule({
               defaultSy: 2.0,
               defaultSz: 0.5,
               defaultColor: '#10B981',
-              defaultSegments: 10);
+              defaultSegments: 28);
           return sceneObj;
         }),
         'cone': QudsNativeFunction('scene3d.cone', (p, n, c) {
@@ -1654,7 +1693,7 @@ QudsHostModule buildQudsEngine3DModule({
               defaultSy: 1.6,
               defaultSz: 0.6,
               defaultColor: '#F43F5E',
-              defaultSegments: 10);
+              defaultSegments: 28);
           return sceneObj;
         }),
         'pyramid': QudsNativeFunction('scene3d.pyramid', (p, n, c) {
@@ -1681,7 +1720,7 @@ QudsHostModule buildQudsEngine3DModule({
               defaultSz: 2.0,
               defaultColor: '#F59E0B',
               defaultCastShadow: false,
-              defaultSegments: 14);
+              defaultSegments: 32);
           return sceneObj;
         }),
         'light': QudsNativeFunction('scene3d.light', (p, n, c) {

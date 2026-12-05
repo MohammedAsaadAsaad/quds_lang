@@ -624,4 +624,134 @@ onAction(action: String, data: Map, payload: Map) -> Map:
       expect(lastCamera!['yaw'], isA<double>());
     },
   );
+
+  testWidgets(
+    'ui.canvas renders smooth monotone/parametric splines + rounded shapes and ui.viewport3d renders Wavefront .obj + .mtl',
+    (tester) async {
+      const sampleObj = '''
+mtllib gem.mtl
+v 0 1 0
+v -1 0 -1
+v 1 0 -1
+v 1 0 1
+v -1 0 1
+v 0 -1 0
+usemtl TopMat
+f 1 2 3
+f 1 3 4
+f 1 4 5
+f 1 5 2
+usemtl BotMat
+f 6 3 2
+f 6 4 3
+f 6 5 4
+f 6 2 5
+''';
+      const sampleMtl = '''
+newmtl TopMat
+Kd 0.15 0.65 0.98
+newmtl BotMat
+Kd 0.95 0.45 0.12
+''';
+
+      final tree = <Object?, Object?>{
+        'type': 'page',
+        'theme': 'dark',
+        'scroll': true,
+        'body': {
+          'type': 'column',
+          'padding': 12,
+          'gap': 12,
+          'children': [
+            {
+              'type': 'canvas',
+              'height': 220,
+              'xMin': -4.0,
+              'xMax': 4.0,
+              'yMin': -2.0,
+              'yMax': 2.0,
+              'shapes': [
+                {
+                  'kind': 'polyline',
+                  'smooth': true,
+                  'glow': true,
+                  'fillArea': true,
+                  'color': '#38BDF8',
+                  'width': 2.6,
+                  'points': [
+                    [-3.5, -0.8],
+                    [-2.0, 0.9],
+                    [-0.5, -0.4],
+                    [1.0, 1.3],
+                    [2.5, 0.2],
+                    [3.5, 1.1],
+                  ],
+                },
+                {
+                  'kind': 'rect',
+                  'x': -3.2,
+                  'y': 1.5,
+                  'w': 1.2,
+                  'h': 0.7,
+                  'radius': 8.0,
+                  'color': '#F59E0B',
+                  'fill': '#F59E0B',
+                  'opacity': 0.35,
+                },
+                {
+                  'kind': 'ellipse',
+                  'cx': 1.8,
+                  'cy': -1.0,
+                  'rx': 0.9,
+                  'ry': 0.45,
+                  'color': '#10B981',
+                  'width': 2.0,
+                },
+                {
+                  'kind': 'arc',
+                  'cx': -1.5,
+                  'cy': -1.0,
+                  'radius': 0.6,
+                  'startAngle': 0.0,
+                  'sweepAngle': 4.2,
+                  'color': '#F43F5E',
+                  'width': 2.4,
+                },
+              ],
+            },
+            {
+              'type': 'viewport3d',
+              'height': 260,
+              'smooth': true,
+              'models': [
+                {
+                  'kind': 'model3d',
+                  'obj': sampleObj,
+                  'mtl': sampleMtl,
+                  'color': '#38BDF8',
+                  'scale': 1.4,
+                  'smooth': true,
+                },
+              ],
+            },
+          ],
+        },
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (ctx) => QudsSduiRenderer.fromHandler(
+              onAction: (_, __) async {},
+            ).render(ctx, tree),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(QudsInteractiveCanvasWidget), findsOneWidget);
+      expect(find.byType(QudsInteractiveViewport3DWidget), findsOneWidget);
+    },
+  );
 }

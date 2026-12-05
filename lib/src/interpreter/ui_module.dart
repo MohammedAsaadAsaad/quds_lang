@@ -721,6 +721,7 @@ QudsHostModule buildQudsUiModule() {
       'y': named['y'] ?? 0.0,
       'width': named['width'] ?? 1.0,
       'height': named['height'] ?? 1.0,
+      'radius': named['radius'] ?? 0.0,
       'color': named['color'] ?? '#2563EB',
       'fill': named['fill'],
       'strokeWidth': named['strokeWidth'] ?? 1.5,
@@ -771,7 +772,12 @@ QudsHostModule buildQudsUiModule() {
       'autoSpin': named['autoSpin'] ?? false,
       'interactive': named['interactive'] ?? true,
       'showControls': named['showControls'] ?? true,
+      'smooth': named['smooth'] ?? true,
       'meshes': named['meshes'] ?? firstPos(pos) ?? const <Object?>[],
+      'models': named['models'] ?? const <Object?>[],
+      'obj': named['obj'],
+      'mtl': named['mtl'],
+      'color': named['color'],
       'lines': named['lines'] ?? const <Object?>[],
       'labels': named['labels'] ?? const <Object?>[],
       'bounds': named['bounds'],
@@ -780,7 +786,31 @@ QudsHostModule buildQudsUiModule() {
       'payload': named['payload'],
     }),
     documentation:
-        'General-purpose interactive 3D mesh & geometry viewport with 360-degree drag orbit, pinch/wheel zoom, depth-sorted Lambert shading, wireframe toggle, and axes.',
+        'General-purpose interactive 3D mesh, Wavefront .obj / .glb model & surface viewport with 360-degree drag orbit, pinch/wheel zoom, smooth Gouraud/specular shading, wireframe toggle, and axes.',
+  );
+
+  b.function(
+    'model3d',
+    (pos, named, _) => node('model3d', {
+      'kind': 'model3d',
+      'obj': named['obj'] ?? firstPos(pos),
+      'mtl': named['mtl'],
+      'glb': named['glb'],
+      'vertices': named['vertices'],
+      'indices': named['indices'],
+      'normals': named['normals'],
+      'pos': named['pos'] ?? const [0.0, 0.0, 0.0],
+      'rot': named['rot'] ?? const [0.0, 0.0, 0.0],
+      'scale': named['scale'] ?? 1.0,
+      'color': named['color'] ?? '#38BDF8',
+      'opacity': named['opacity'] ?? 1.0,
+      'wireColor': named['wireColor'],
+      'smooth': named['smooth'] ?? true,
+      'normalize': named['normalize'] ?? true,
+      'label': named['label'],
+    }),
+    documentation:
+        '3D Wavefront .obj, .glb, or custom triangle mesh model node for ui.viewport3d.',
   );
 
   b.function(
@@ -790,8 +820,9 @@ QudsHostModule buildQudsUiModule() {
       'rows': named['rows'] ?? firstPos(pos) ?? const <Object?>[],
       'color': named['color'] ?? '#2563EB',
       'palette': named['palette'],
-      'opacity': named['opacity'] ?? 0.88,
+      'opacity': named['opacity'] ?? 0.92,
       'wireColor': named['wireColor'],
+      'smooth': named['smooth'] ?? true,
       'label': named['label'],
     }),
     documentation:

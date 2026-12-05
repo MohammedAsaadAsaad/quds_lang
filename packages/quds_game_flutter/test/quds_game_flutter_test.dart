@@ -420,4 +420,74 @@ s.render()
     expect(heroMesh.kind, 'mesh');
     expect(heroMesh.indices?.length, 3);
   });
+
+  test(
+      'parseObjModel3D supports vn/vt/usemtl/mtllib colors & automatic smooth vertex normals',
+      () {
+    const mtl = '''
+newmtl GoldCap
+Kd 0.96 0.62 0.04
+newmtl TealBase
+Kd 0.06 0.72 0.51
+''';
+    final colors = parseMtlColors(mtl);
+    expect(colors['GoldCap'], '#F59E0A');
+    expect(colors['TealBase'], '#0FB882');
+
+    const obj = '''
+mtllib gem.mtl
+v 0 1 0
+v -1 0 -1
+v 1 0 -1
+v 1 0 1
+v -1 0 1
+vn 0 1 0
+vn -0.7 0.2 -0.7
+vn 0.7 0.2 -0.7
+vn 0.7 0.2 0.7
+vn -0.7 0.2 0.7
+vt 0.5 1.0
+vt 0.0 0.0
+vt 1.0 0.0
+usemtl GoldCap
+f 1/1/1 2/2/2 3/3/3
+f 1/1/1 3/2/3 4/3/4
+usemtl TealBase
+f 1/1/1 4/2/4 5/3/5
+f 1/1/1 5/2/5 2/3/2
+''';
+    expect(extractObjMtlFiles(obj), ['gem.mtl']);
+
+    final parsed = parseObjModel3D(obj, mtlColors: colors);
+    expect(parsed.vertexCount, greaterThanOrEqualTo(5));
+    expect(parsed.triangleCount, 4);
+    expect(parsed.normals, isNotNull);
+    expect(parsed.normals!.length, parsed.vertexCount * 3);
+    expect(parsed.uvs, isNotNull);
+    expect(parsed.uvs!.length, parsed.vertexCount * 2);
+    expect(parsed.faceColors, ['#F59E0A', '#F59E0A', '#0FB882', '#0FB882']);
+
+    // Without explicit vn, area-weighted smooth vertex normals are auto-generated
+    const plainObj = '''
+v 0 1 0
+v -1 0 0
+v 1 0 0
+v 0 0 1
+f 1 2 3
+f 1 3 4
+f 1 4 2
+''';
+    final autoNorm = parseObjModel3D(plainObj);
+    expect(autoNorm.normals, isNotNull);
+    final normals = autoNorm.normals!;
+    expect(normals.length, autoNorm.vertexCount * 3);
+    // Every vertex normal must be non-zero unit length
+    for (var i = 0; i < autoNorm.vertexCount; i++) {
+      final nx = normals[i * 3];
+      final ny = normals[i * 3 + 1];
+      final nz = normals[i * 3 + 2];
+      final len = nx * nx + ny * ny + nz * nz;
+      expect(len, closeTo(1.0, 0.05));
+    }
+  });
 }

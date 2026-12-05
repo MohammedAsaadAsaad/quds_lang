@@ -1,8 +1,18 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:quds/interpreter.dart'
+    show
+        QudsModel3DData,
+        computeSmoothVertexNormals,
+        parseGlbBase64Model3D,
+        parseGlbModel3D,
+        parseMtlColors,
+        parseObjModel3D;
 
 import 'sdui_renderer.dart';
 
@@ -242,7 +252,8 @@ class _QudsInteractiveCanvasWidgetState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final height = (_toDouble(widget.node['height']) ?? 340.0).clamp(160.0, 900.0);
+    final height =
+        (_toDouble(widget.node['height']) ?? 340.0).clamp(160.0, 900.0);
     final interactive = widget.node['interactive'] != false;
     final showControls = widget.node['showControls'] != false;
     final allowTrace = widget.node['allowTrace'] != false;
@@ -567,7 +578,8 @@ class _Quds2DCanvasPainter extends CustomPainter {
         canvas.drawLine(Offset(0, zeroY), Offset(size.width, zeroY), axisPaint);
       }
       if (zeroX >= 0 && zeroX <= size.width) {
-        canvas.drawLine(Offset(zeroX, 0), Offset(zeroX, size.height), axisPaint);
+        canvas.drawLine(
+            Offset(zeroX, 0), Offset(zeroX, size.height), axisPaint);
       }
 
       final labelStyle = TextStyle(
@@ -613,20 +625,24 @@ class _Quds2DCanvasPainter extends CustomPainter {
 
     // Draw generic 2D geometric shapes
     final traceHits = <(String, Color, double, double, Offset)>[];
-    final traceWorldX =
-        tracePixel != null ? xMin + (tracePixel!.dx / size.width) * spanX : null;
+    final traceWorldX = tracePixel != null
+        ? xMin + (tracePixel!.dx / size.width) * spanX
+        : null;
 
     for (final raw in shapes) {
       if (raw is! Map) continue;
       final kind = '${raw['kind'] ?? raw['type'] ?? 'polyline'}';
       final color = _parseHexColor(raw['color']) ?? const Color(0xFF2563EB);
       final fill = _parseHexColor(raw['fill']);
-      final strokeWidth = (_toDouble(raw['strokeWidth']) ?? 2.2).clamp(0.5, 16.0);
+      final strokeWidth =
+          (_toDouble(raw['strokeWidth']) ?? 2.2).clamp(0.5, 16.0);
 
       switch (kind) {
         case 'polyline':
           final pts = raw['points'];
           if (pts is! List || pts.isEmpty) break;
+          final smooth = raw['smooth'] != false;
+          final glow = raw['glow'] == true;
           final paint = Paint()
             ..color = color
             ..strokeWidth = strokeWidth
@@ -634,8 +650,9 @@ class _Quds2DCanvasPainter extends CustomPainter {
             ..strokeCap = StrokeCap.round
             ..strokeJoin = StrokeJoin.round
             ..isAntiAlias = true;
-          final path = Path();
-          var penDown = false;
+
+          final segments = <List<Offset>>[];
+          var currentSeg = <Offset>[];
           double? prevY;
           Offset? bestTracePx;
           double? bestTraceWy;
@@ -643,29 +660,33 @@ class _Quds2DCanvasPainter extends CustomPainter {
 
           for (final p in pts) {
             if (p is! List || p.length < 2) {
-              penDown = false;
+              if (currentSeg.isNotEmpty) {
+                segments.add(currentSeg);
+                currentSeg = <Offset>[];
+              }
               prevY = null;
               continue;
             }
             final wx = _toDouble(p[0]);
             final wy = _toDouble(p[1]);
             if (wx == null || wy == null) {
-              penDown = false;
+              if (currentSeg.isNotEmpty) {
+                segments.add(currentSeg);
+                currentSeg = <Offset>[];
+              }
               prevY = null;
               continue;
             }
             // Break stroke across huge vertical asymptote jumps.
             if (prevY != null && (wy - prevY).abs() > spanY * 1.8) {
-              penDown = false;
+              if (currentSeg.isNotEmpty) {
+                segments.add(currentSeg);
+                currentSeg = <Offset>[];
+              }
             }
             final px = _toPxX(wx, size);
             final py = _toPxY(wy, size);
-            if (!penDown) {
-              path.moveTo(px, py);
-              penDown = true;
-            } else {
-              path.lineTo(px, py);
-            }
+            currentSeg.add(Offset(px, py));
             prevY = wy;
 
             if (traceWorldX != null) {
@@ -677,7 +698,47 @@ class _Quds2DCanvasPainter extends CustomPainter {
               }
             }
           }
-          canvas.drawPath(path, paint);
+          if (currentSeg.isNotEmpty) {
+            segments.add(currentSeg);
+          }
+
+          for (final seg in segments) {
+            if (seg.length < 2) continue;
+            final path = _buildSmooth2DPath(seg, smooth: smooth);
+            if (fill != null) {
+              final baselineY = _toPxY(0.0, size).clamp(0.0, size.height);
+              final fillPath = Path.from(path)
+                ..lineTo(seg.last.dx, baselineY)
+                ..lineTo(seg.first.dx, baselineY)
+                ..close();
+              canvas.drawPath(
+                fillPath,
+                Paint()
+                  ..isAntiAlias = true
+                  ..shader = ui.Gradient.linear(
+                    Offset(0, 0),
+                    Offset(0, size.height),
+                    [
+                      fill.withValues(alpha: 0.28),
+                      fill.withValues(alpha: 0.03),
+                    ],
+                  ),
+              );
+            }
+            if (glow) {
+              canvas.drawPath(
+                path,
+                Paint()
+                  ..color = color.withValues(alpha: 0.22)
+                  ..strokeWidth = strokeWidth * 2.5
+                  ..style = PaintingStyle.stroke
+                  ..strokeCap = StrokeCap.round
+                  ..strokeJoin = StrokeJoin.round
+                  ..isAntiAlias = true,
+              );
+            }
+            canvas.drawPath(path, paint);
+          }
           if (bestTracePx != null &&
               bestTraceWy != null &&
               bestTracePx.dy >= -20 &&
@@ -698,14 +759,27 @@ class _Quds2DCanvasPainter extends CustomPainter {
           final x2 = _toDouble(raw['x2']);
           final y2 = _toDouble(raw['y2']);
           if (x1 != null && y1 != null && x2 != null && y2 != null) {
-            canvas.drawLine(
-              Offset(_toPxX(x1, size), _toPxY(y1, size)),
-              Offset(_toPxX(x2, size), _toPxY(y2, size)),
-              Paint()
-                ..color = color
-                ..strokeWidth = strokeWidth
-                ..strokeCap = StrokeCap.round,
-            );
+            final a = Offset(_toPxX(x1, size), _toPxY(y1, size));
+            final b = Offset(_toPxX(x2, size), _toPxY(y2, size));
+            final lp = Paint()
+              ..color = color
+              ..strokeWidth = strokeWidth
+              ..strokeCap = StrokeCap.round
+              ..isAntiAlias = true;
+            if (raw['dashed'] == true) {
+              final total = (b - a).distance;
+              if (total > 1e-3) {
+                final dir = (b - a) / total;
+                var d = 0.0;
+                while (d < total) {
+                  final end = math.min(d + 7.0, total);
+                  canvas.drawLine(a + dir * d, a + dir * end, lp);
+                  d += 12.0;
+                }
+              }
+            } else {
+              canvas.drawLine(a, b, lp);
+            }
           }
 
         case 'polygon':
@@ -729,14 +803,23 @@ class _Quds2DCanvasPainter extends CustomPainter {
           }
           path.close();
           if (fill != null) {
-            canvas.drawPath(path, Paint()..color = fill..style = PaintingStyle.fill);
+            canvas.drawPath(
+              path,
+              Paint()
+                ..color = fill
+                ..style = PaintingStyle.fill
+                ..isAntiAlias = true,
+            );
           }
           canvas.drawPath(
             path,
             Paint()
               ..color = color
               ..strokeWidth = strokeWidth
-              ..style = PaintingStyle.stroke,
+              ..style = PaintingStyle.stroke
+              ..strokeCap = StrokeCap.round
+              ..strokeJoin = StrokeJoin.round
+              ..isAntiAlias = true,
           );
 
         case 'rect':
@@ -749,16 +832,35 @@ class _Quds2DCanvasPainter extends CustomPainter {
               Offset(_toPxX(rx, size), _toPxY(ry, size)),
               Offset(_toPxX(rx + rw, size), _toPxY(ry + rh, size)),
             );
-            if (fill != null) {
-              canvas.drawRect(r, Paint()..color = fill);
+            final corner = (_toDouble(raw['radius']) ?? 0.0).clamp(0.0, 48.0);
+            final strokeP = Paint()
+              ..color = color
+              ..strokeWidth = strokeWidth
+              ..style = PaintingStyle.stroke
+              ..strokeJoin = StrokeJoin.round
+              ..isAntiAlias = true;
+            if (corner > 0.1) {
+              final rr = RRect.fromRectAndRadius(r, Radius.circular(corner));
+              if (fill != null) {
+                canvas.drawRRect(
+                  rr,
+                  Paint()
+                    ..color = fill
+                    ..isAntiAlias = true,
+                );
+              }
+              canvas.drawRRect(rr, strokeP);
+            } else {
+              if (fill != null) {
+                canvas.drawRect(
+                  r,
+                  Paint()
+                    ..color = fill
+                    ..isAntiAlias = true,
+                );
+              }
+              canvas.drawRect(r, strokeP);
             }
-            canvas.drawRect(
-              r,
-              Paint()
-                ..color = color
-                ..strokeWidth = strokeWidth
-                ..style = PaintingStyle.stroke,
-            );
           }
 
         case 'circle':
@@ -771,7 +873,13 @@ class _Quds2DCanvasPainter extends CustomPainter {
                 pixelR ?? (worldR / spanX * size.width).clamp(2.0, 240.0);
             final center = Offset(_toPxX(cx, size), _toPxY(cy, size));
             if (fill != null) {
-              canvas.drawCircle(center, radiusPx, Paint()..color = fill);
+              canvas.drawCircle(
+                center,
+                radiusPx,
+                Paint()
+                  ..color = fill
+                  ..isAntiAlias = true,
+              );
             }
             canvas.drawCircle(
               center,
@@ -779,7 +887,63 @@ class _Quds2DCanvasPainter extends CustomPainter {
               Paint()
                 ..color = color
                 ..strokeWidth = strokeWidth
-                ..style = PaintingStyle.stroke,
+                ..style = PaintingStyle.stroke
+                ..isAntiAlias = true,
+            );
+          }
+
+        case 'ellipse':
+          final cx = _toDouble(raw['cx'] ?? raw['x']);
+          final cy = _toDouble(raw['cy'] ?? raw['y']);
+          final rxW = _toDouble(raw['rx'] ?? raw['radiusX']);
+          final ryW = _toDouble(raw['ry'] ?? raw['radiusY']);
+          if (cx != null && cy != null && rxW != null && ryW != null) {
+            final center = Offset(_toPxX(cx, size), _toPxY(cy, size));
+            final rxPx = (rxW / spanX * size.width).abs().clamp(1.0, 500.0);
+            final ryPx = (ryW / spanY * size.height).abs().clamp(1.0, 500.0);
+            final rect = Rect.fromCenter(
+              center: center,
+              width: rxPx * 2,
+              height: ryPx * 2,
+            );
+            if (fill != null) {
+              canvas.drawOval(
+                rect,
+                Paint()
+                  ..color = fill
+                  ..isAntiAlias = true,
+              );
+            }
+            canvas.drawOval(
+              rect,
+              Paint()
+                ..color = color
+                ..strokeWidth = strokeWidth
+                ..style = PaintingStyle.stroke
+                ..isAntiAlias = true,
+            );
+          }
+
+        case 'arc':
+          final cx = _toDouble(raw['cx'] ?? raw['x']);
+          final cy = _toDouble(raw['cy'] ?? raw['y']);
+          final worldR = _toDouble(raw['radius'] ?? raw['r']) ?? 1.0;
+          final startA = _toDouble(raw['startAngle']) ?? 0.0;
+          final sweepA = _toDouble(raw['sweepAngle']) ?? math.pi;
+          if (cx != null && cy != null) {
+            final center = Offset(_toPxX(cx, size), _toPxY(cy, size));
+            final radiusPx = (worldR / spanX * size.width).clamp(2.0, 320.0);
+            canvas.drawArc(
+              Rect.fromCircle(center: center, radius: radiusPx),
+              -startA,
+              -sweepA,
+              false,
+              Paint()
+                ..color = color
+                ..strokeWidth = strokeWidth
+                ..style = PaintingStyle.stroke
+                ..strokeCap = StrokeCap.round
+                ..isAntiAlias = true,
             );
           }
 
@@ -847,7 +1011,8 @@ class _Quds2DCanvasPainter extends CustomPainter {
       final bx = (tracePixel!.dx + 12 + boxW > size.width)
           ? math.max(8.0, tracePixel!.dx - 12 - boxW)
           : tracePixel!.dx + 12;
-      final by = math.max(44.0, math.min(size.height - boxH - 28, tracePixel!.dy - boxH / 2));
+      final by = math.max(
+          44.0, math.min(size.height - boxH - 28, tracePixel!.dy - boxH / 2));
       final rrect = RRect.fromRectAndRadius(
         Rect.fromLTWH(bx, by, boxW, boxH),
         const Radius.circular(10),
@@ -873,8 +1038,73 @@ class _Quds2DCanvasPainter extends CustomPainter {
   bool shouldRepaint(covariant _Quds2DCanvasPainter oldDelegate) => true;
 }
 
+/// Builds a silky-smooth vector [Path] through screen-space points [pts].
+///
+/// - When X coordinates are strictly increasing (e.g. mathematical functions
+///   `y = f(x)` and time-series charts), applies **Fritsch-Carlson Monotone
+/// Builds a C1-smooth Centripetal Catmull-Rom (`alpha = 0.5`) cubic Bezier path
+/// passing through all [pts], preserving smooth rounded peaks on analytic
+/// functions while clamping monotonic-X bounds and guarding flat plateaus.
+Path _buildSmooth2DPath(List<Offset> pts, {bool smooth = true}) {
+  final path = Path();
+  if (pts.isEmpty) return path;
+  path.moveTo(pts.first.dx, pts.first.dy);
+  final n = pts.length;
+  if (!smooth || n < 3) {
+    for (var i = 1; i < n; i++) {
+      path.lineTo(pts[i].dx, pts[i].dy);
+    }
+    return path;
+  }
+
+  var monotonicX = true;
+  for (var i = 1; i < n; i++) {
+    if (pts[i].dx <= pts[i - 1].dx + 1e-6) {
+      monotonicX = false;
+      break;
+    }
+  }
+
+  for (var i = 0; i < n - 1; i++) {
+    final p0 = i > 0 ? pts[i - 1] : pts[i] + (pts[i] - pts[i + 1]);
+    final p1 = pts[i];
+    final p2 = pts[i + 1];
+    final p3 = i + 2 < n ? pts[i + 2] : pts[i + 1] + (pts[i + 1] - pts[i]);
+
+    final d01 = math.sqrt(math.max(1e-6, (p1 - p0).distance));
+    final d12 = math.sqrt(math.max(1e-6, (p2 - p1).distance));
+    final d23 = math.sqrt(math.max(1e-6, (p3 - p2).distance));
+
+    final t1 = ((p1 - p0) / d01 - (p2 - p0) / (d01 + d12) + (p2 - p1) / d12) *
+        (d12 / 3.0);
+    final t2 = ((p2 - p1) / d12 - (p3 - p1) / (d12 + d23) + (p3 - p2) / d23) *
+        (d12 / 3.0);
+
+    var cp1 = p1 + t1;
+    var cp2 = p2 - t2;
+
+    if (monotonicX) {
+      final c1x = cp1.dx.clamp(p1.dx, p2.dx);
+      final c2x = cp2.dx.clamp(p1.dx, p2.dx);
+      var c1y = cp1.dy;
+      var c2y = cp2.dy;
+      final flatSeg = (p2.dy - p1.dy).abs() < 1e-3;
+      if (flatSeg &&
+          ((p1.dy - p0.dy).abs() < 1e-3 || (p3.dy - p2.dy).abs() < 1e-3)) {
+        c1y = p1.dy;
+        c2y = p2.dy;
+      }
+      cp1 = Offset(c1x, c1y);
+      cp2 = Offset(c2x, c2y);
+    }
+
+    path.cubicTo(cp1.dx, cp1.dy, cp2.dx, cp2.dy, p2.dx, p2.dy);
+  }
+  return path;
+}
+
 // ============================================================================
-// 2. General-Purpose Interactive 3D Mesh Viewport (`ui.viewport3d`)
+// 2. General-Purpose Interactive 3D Mesh & .obj/.glb Viewport (`ui.viewport3d`)
 // ============================================================================
 
 /// Generic interactive 3D viewport widget rendering arbitrary 3D quad-grid
@@ -979,11 +1209,13 @@ class _QudsInteractiveViewport3DWidgetState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final height = (_toDouble(widget.node['height']) ?? 360.0).clamp(180.0, 900.0);
+    final height =
+        (_toDouble(widget.node['height']) ?? 360.0).clamp(180.0, 900.0);
     final interactive = widget.node['interactive'] != false;
     final showControls = widget.node['showControls'] != false;
     final showAxes = widget.node['showAxes'] != false;
     final showBox = widget.node['showBox'] != false;
+    final smoothShading = widget.node['smooth'] != false;
 
     final bgColor = _parseHexColor(widget.node['bg']) ??
         (isDark ? const Color(0xFF0C1322) : const Color(0xFFF8FAFC));
@@ -993,15 +1225,26 @@ class _QudsInteractiveViewport3DWidgetState
     final meshes = widget.node['meshes'] is List
         ? widget.node['meshes'] as List
         : const <Object?>[];
+    final rawModels = <Object?>[
+      if (widget.node['models'] is List) ...(widget.node['models'] as List),
+      if (widget.node['obj'] is String &&
+          (widget.node['obj'] as String).trim().isNotEmpty)
+        <String, Object?>{
+          'kind': 'model3d',
+          'obj': widget.node['obj'],
+          if (widget.node['mtl'] is String) 'mtl': widget.node['mtl'],
+          'color': widget.node['color'] ?? '#38BDF8',
+          'smooth': smoothShading,
+        },
+    ];
     final lines = widget.node['lines'] is List
         ? widget.node['lines'] as List
         : const <Object?>[];
     final labels = widget.node['labels'] is List
         ? widget.node['labels'] as List
         : const <Object?>[];
-    final bounds = widget.node['bounds'] is Map
-        ? widget.node['bounds'] as Map
-        : null;
+    final bounds =
+        widget.node['bounds'] is Map ? widget.node['bounds'] as Map : null;
     final rawLegend = widget.node['legend'] is List
         ? widget.node['legend'] as List
         : const <Object?>[];
@@ -1015,8 +1258,10 @@ class _QudsInteractiveViewport3DWidgetState
         wireframe: _wireframe,
         showAxes: showAxes,
         showBox: showBox,
+        smoothShading: smoothShading,
         isDark: isDark,
         meshes: meshes,
+        models: rawModels,
         lines: lines,
         labels: labels,
         bounds: bounds,
@@ -1045,7 +1290,8 @@ class _QudsInteractiveViewport3DWidgetState
             setState(() {
               _yaw = _startYaw + delta.dx * 0.011;
               _pitch = (_startPitch + delta.dy * 0.010).clamp(-1.45, 1.45);
-              if (details.pointerCount >= 2 || (details.scale - 1.0).abs() > 0.01) {
+              if (details.pointerCount >= 2 ||
+                  (details.scale - 1.0).abs() > 0.01) {
                 _zoom = (_startZoom * details.scale).clamp(0.45, 3.2);
               }
             });
@@ -1187,31 +1433,114 @@ class _Vec3 {
   final double y;
   final double z;
 
+  _Vec3 operator +(_Vec3 o) => _Vec3(x + o.x, y + o.y, z + o.z);
   _Vec3 operator -(_Vec3 o) => _Vec3(x - o.x, y - o.y, z - o.z);
+  _Vec3 operator *(double s) => _Vec3(x * s, y * s, z * s);
   _Vec3 cross(_Vec3 o) =>
       _Vec3(y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x);
   double dot(_Vec3 o) => x * o.x + y * o.y + z * o.z;
   double get length => math.sqrt(x * x + y * y + z * z);
+  _Vec3 normalized() {
+    final l = length;
+    return l > 1e-6 ? _Vec3(x / l, y / l, z / l) : const _Vec3(0, 0, 1);
+  }
 }
 
-class _RenderQuad {
-  const _RenderQuad({
+class _RenderTri3D {
+  const _RenderTri3D({
     required this.p0,
     required this.p1,
     required this.p2,
-    required this.p3,
+    required this.c0,
+    required this.c1,
+    required this.c2,
     required this.depth,
-    required this.fillColor,
-    required this.wireColor,
+    this.wireColor,
   });
 
   final Offset p0;
   final Offset p1;
   final Offset p2;
-  final Offset p3;
+  final Color c0;
+  final Color c1;
+  final Color c2;
   final double depth;
-  final Color fillColor;
-  final Color wireColor;
+  final Color? wireColor;
+}
+
+final Map<String, QudsModel3DData> _viewport3dModelCache =
+    <String, QudsModel3DData>{};
+
+QudsModel3DData? _resolveViewportModel3D(Map<Object?, Object?> raw) {
+  final normalize = raw['normalize'] != false;
+  if (raw['vertices'] is List && raw['indices'] is List) {
+    final vs = <double>[
+      for (final v in (raw['vertices'] as List)) _toDouble(v) ?? 0.0,
+    ];
+    final idxs = <int>[
+      for (final i in (raw['indices'] as List)) (i as num).toInt(),
+    ];
+    List<double>? ns;
+    if (raw['normals'] is List &&
+        (raw['normals'] as List).length == vs.length) {
+      ns = <double>[
+        for (final v in (raw['normals'] as List)) _toDouble(v) ?? 0.0,
+      ];
+    } else {
+      ns = computeSmoothVertexNormals(vs, idxs);
+    }
+    return QudsModel3DData(vertices: vs, indices: idxs, normals: ns);
+  }
+  if (raw['obj'] is String) {
+    final objStr = raw['obj'] as String;
+    final mtlStr = raw['mtl'] is String ? raw['mtl'] as String : null;
+    final key = 'obj:${objStr.hashCode}:${mtlStr.hashCode}:$normalize';
+    final cached = _viewport3dModelCache[key];
+    if (cached != null) return cached;
+    try {
+      final parsed = parseObjModel3D(
+        objStr,
+        normalize: normalize,
+        mtlColors: mtlStr != null ? parseMtlColors(mtlStr) : const {},
+      );
+      if (_viewport3dModelCache.length >= 24) {
+        _viewport3dModelCache.remove(_viewport3dModelCache.keys.first);
+      }
+      _viewport3dModelCache[key] = parsed;
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+  final glbRaw = raw['glb'];
+  if (glbRaw is Uint8List || glbRaw is List) {
+    try {
+      final bytes = glbRaw is Uint8List
+          ? glbRaw
+          : Uint8List.fromList([
+              for (final b in (glbRaw as List)) (b as num).toInt() & 0xFF,
+            ]);
+      return parseGlbModel3D(bytes, normalize: normalize);
+    } catch (_) {
+      return null;
+    }
+  }
+  if (glbRaw is String && glbRaw.isNotEmpty) {
+    final key = 'glb:${glbRaw.hashCode}:$normalize';
+    final cached = _viewport3dModelCache[key];
+    if (cached != null) return cached;
+    try {
+      final parsed = parseGlbBase64Model3D(glbRaw, normalize: normalize);
+      if (_viewport3dModelCache.length >= 24) {
+        _viewport3dModelCache.remove(_viewport3dModelCache.keys.first);
+      }
+      _viewport3dModelCache[key] = parsed;
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+  return null;
 }
 
 class _Quds3DViewportPainter extends CustomPainter {
@@ -1222,8 +1551,10 @@ class _Quds3DViewportPainter extends CustomPainter {
     required this.wireframe,
     required this.showAxes,
     required this.showBox,
+    required this.smoothShading,
     required this.isDark,
     required this.meshes,
+    required this.models,
     required this.lines,
     required this.labels,
     required this.bounds,
@@ -1235,17 +1566,60 @@ class _Quds3DViewportPainter extends CustomPainter {
   final bool wireframe;
   final bool showAxes;
   final bool showBox;
+  final bool smoothShading;
   final bool isDark;
   final List<Object?> meshes;
+  final List<Object?> models;
   final List<Object?> lines;
   final List<Object?> labels;
   final Map<Object?, Object?>? bounds;
+
+  static _Vec3 _parseVec3(Object? raw, _Vec3 fallback) {
+    if (raw is num) {
+      final d = raw.toDouble();
+      return _Vec3(d, d, d);
+    }
+    if (raw is List && raw.length >= 3) {
+      return _Vec3(
+        _toDouble(raw[0]) ?? fallback.x,
+        _toDouble(raw[1]) ?? fallback.y,
+        _toDouble(raw[2]) ?? fallback.z,
+      );
+    }
+    return fallback;
+  }
+
+  static _Vec3 _rotateEuler(_Vec3 v, _Vec3 rot) {
+    var x = v.x, y = v.y, z = v.z;
+    if (rot.x != 0) {
+      final c = math.cos(rot.x), s = math.sin(rot.x);
+      final ny = y * c - z * s;
+      final nz = y * s + z * c;
+      y = ny;
+      z = nz;
+    }
+    if (rot.y != 0) {
+      final c = math.cos(rot.y), s = math.sin(rot.y);
+      final nx = x * c + z * s;
+      final nz = -x * s + z * c;
+      x = nx;
+      z = nz;
+    }
+    if (rot.z != 0) {
+      final c = math.cos(rot.z), s = math.sin(rot.z);
+      final nx = x * c - y * s;
+      final ny = x * s + y * c;
+      x = nx;
+      y = ny;
+    }
+    return _Vec3(x, y, z);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 1 || size.height <= 1) return;
 
-    // 1. Parse all grid vertices & compute world bounding box.
+    // 1. Parse all grid surfaces & .obj/.glb models and compute bounding box.
     double xMin = _toDouble(bounds?['xMin']) ?? double.infinity;
     double xMax = _toDouble(bounds?['xMax']) ?? double.negativeInfinity;
     double yMin = _toDouble(bounds?['yMin']) ?? double.infinity;
@@ -1253,10 +1627,29 @@ class _Quds3DViewportPainter extends CustomPainter {
     double zMin = _toDouble(bounds?['zMin']) ?? double.infinity;
     double zMax = _toDouble(bounds?['zMax']) ?? double.negativeInfinity;
 
-    final parsedMeshes = <(List<List<_Vec3?>>, Color, String, double, Color?)>[];
+    void expandBounds(_Vec3 v) {
+      if (v.x < xMin) xMin = v.x;
+      if (v.x > xMax) xMax = v.x;
+      if (v.y < yMin) yMin = v.y;
+      if (v.y > yMax) yMax = v.y;
+      if (v.z < zMin) zMin = v.z;
+      if (v.z > zMax) zMax = v.z;
+    }
+
+    final parsedGrids =
+        <(List<List<_Vec3?>>, Color, String, double, Color?, bool)>[];
+    final combinedModels = <Object?>[...models];
 
     for (final raw in meshes) {
       if (raw is! Map) continue;
+      if (raw['kind'] == 'model3d' ||
+          raw['type'] == 'model3d' ||
+          raw['obj'] != null ||
+          raw['glb'] != null ||
+          (raw['vertices'] is List && raw['indices'] is List)) {
+        combinedModels.add(raw);
+        continue;
+      }
       final rowsRaw = raw['rows'];
       if (rowsRaw is! List || rowsRaw.length < 2) continue;
       final grid = <List<_Vec3?>>[];
@@ -1269,13 +1662,9 @@ class _Quds3DViewportPainter extends CustomPainter {
             final vy = _toDouble(ptRaw[1]);
             final vz = _toDouble(ptRaw[2]);
             if (vx != null && vy != null && vz != null) {
-              row.add(_Vec3(vx, vy, vz));
-              if (vx < xMin) xMin = vx;
-              if (vx > xMax) xMax = vx;
-              if (vy < yMin) yMin = vy;
-              if (vy > yMax) yMax = vy;
-              if (vz < zMin) zMin = vz;
-              if (vz > zMax) zMax = vz;
+              final v = _Vec3(vx, vy, vz);
+              row.add(v);
+              expandBounds(v);
               continue;
             }
           }
@@ -1283,28 +1672,90 @@ class _Quds3DViewportPainter extends CustomPainter {
         }
         grid.add(row);
       }
-      parsedMeshes.add((
+      parsedGrids.add((
         grid,
         _parseHexColor(raw['color']) ?? const Color(0xFF2563EB),
         '${raw['palette'] ?? 'tinted'}',
-        (_toDouble(raw['opacity']) ?? 0.88).clamp(0.15, 1.0),
+        (_toDouble(raw['opacity']) ?? 0.92).clamp(0.15, 1.0),
         _parseHexColor(raw['wireColor']),
+        raw['smooth'] != false && smoothShading,
+      ));
+    }
+
+    final parsedModels = <(
+      List<_Vec3>,
+      List<_Vec3>,
+      List<int>,
+      List<String>?,
+      Color,
+      double,
+      Color?,
+      bool
+    )>[];
+
+    for (final raw in combinedModels) {
+      if (raw is! Map) continue;
+      final model = _resolveViewportModel3D(raw);
+      if (model == null || model.triangleCount == 0) continue;
+
+      final pos = _parseVec3(raw['pos'], const _Vec3(0, 0, 0));
+      final rot = _parseVec3(raw['rot'], const _Vec3(0, 0, 0));
+      final sc = _parseVec3(raw['scale'], const _Vec3(1, 1, 1));
+      final baseCol = _parseHexColor(raw['color']) ?? const Color(0xFF38BDF8);
+      final opacity = (_toDouble(raw['opacity']) ?? 1.0).clamp(0.1, 1.0);
+      final wireCol = _parseHexColor(raw['wireColor']);
+      final useSmooth = raw['smooth'] != false && smoothShading;
+
+      final vCount = model.vertexCount;
+      final xformedVerts = List<_Vec3>.generate(vCount, (i) {
+        // Convert standard Y-up OBJ/GLB coordinates into viewport Z-up cleanly
+        final lv = _Vec3(
+          model.vertices[i * 3] * sc.x,
+          -model.vertices[i * 3 + 2] * sc.z,
+          model.vertices[i * 3 + 1] * sc.y,
+        );
+        final rv = _rotateEuler(lv, rot) + pos;
+        expandBounds(rv);
+        return rv;
+      });
+
+      final rawNormals = model.normals;
+      final xformedNormals = List<_Vec3>.generate(vCount, (i) {
+        if (rawNormals != null && i * 3 + 2 < rawNormals.length) {
+          final ln = _Vec3(
+            rawNormals[i * 3],
+            -rawNormals[i * 3 + 2],
+            rawNormals[i * 3 + 1],
+          );
+          return _rotateEuler(ln, rot).normalized();
+        }
+        return const _Vec3(0, 0, 1);
+      });
+
+      parsedModels.add((
+        xformedVerts,
+        xformedNormals,
+        model.indices,
+        model.faceColors,
+        baseCol,
+        opacity,
+        wireCol,
+        useSmooth,
       ));
     }
 
     if (!xMin.isFinite || xMax <= xMin) {
-      xMin = -4;
-      xMax = 4;
+      xMin = -1.5;
+      xMax = 1.5;
     }
     if (!yMin.isFinite || yMax <= yMin) {
-      yMin = -4;
-      yMax = 4;
+      yMin = -1.5;
+      yMax = 1.5;
     }
     if (!zMin.isFinite || zMax <= zMin) {
-      zMin = -2;
-      zMax = 2;
+      zMin = -1.5;
+      zMax = 1.5;
     }
-    // Avoid flat zero-thickness Z box.
     if ((zMax - zMin).abs() < 1e-4) {
       zMin -= 1.0;
       zMax += 1.0;
@@ -1313,9 +1764,23 @@ class _Quds3DViewportPainter extends CustomPainter {
     final cx = (xMin + xMax) / 2.0;
     final cy = (yMin + yMax) / 2.0;
     final cz = (zMin + zMax) / 2.0;
-    final sx = 2.0 / (xMax - xMin);
-    final sy = 2.0 / (yMax - yMin);
-    final sz = 1.55 / (zMax - zMin);
+    // Uniform aspect ratio when displaying .obj/.glb models so proportions never stretch!
+    final spanX = xMax - xMin;
+    final spanY = yMax - yMin;
+    final spanZ = zMax - zMin;
+    final double sx, sy, sz;
+    if (parsedModels.isNotEmpty && parsedGrids.isEmpty) {
+      final uniformSpan =
+          math.max(1e-4, math.max(spanX, math.max(spanY, spanZ)));
+      final u = 2.15 / uniformSpan;
+      sx = u;
+      sy = u;
+      sz = u;
+    } else {
+      sx = 2.0 / spanX;
+      sy = 2.0 / spanY;
+      sz = 1.55 / spanZ;
+    }
 
     final cosY = math.cos(yaw);
     final sinY = math.sin(yaw);
@@ -1323,21 +1788,26 @@ class _Quds3DViewportPainter extends CustomPainter {
     final sinP = math.sin(pitch);
 
     final center = Offset(size.width / 2.0, size.height / 2.0 + 6);
-    final scale = math.min(size.width, size.height) * 0.34 * zoom;
-    const camDist = 4.6;
+    final scale = math.min(size.width, size.height) * 0.35 * zoom;
+    const camDist = 4.8;
 
-    // Normalize world (x, y, z) -> unit cube with Z as vertical up.
     _Vec3 toCamera(_Vec3 w) {
       final nx = (w.x - cx) * sx;
       final ny = (w.y - cy) * sy;
       final nz = (w.z - cz) * sz;
-      // Rotate around vertical Z axis by yaw
       final rx = nx * cosY - ny * sinY;
       final ry = nx * sinY + ny * cosY;
-      // Tilt by pitch (bring Z up onto screen -Y)
       final camY = nz * cosP - ry * sinP;
       final camZ = ry * cosP + nz * sinP;
       return _Vec3(rx, camY, camZ);
+    }
+
+    _Vec3 normalToCamera(_Vec3 n) {
+      final rx = n.x * cosY - n.y * sinY;
+      final ry = n.x * sinY + n.y * cosY;
+      final camY = n.z * cosP - ry * sinP;
+      final camZ = ry * cosP + n.z * sinP;
+      return _Vec3(rx, camY, camZ).normalized();
     }
 
     Offset project(_Vec3 cam) {
@@ -1345,6 +1815,26 @@ class _Quds3DViewportPainter extends CustomPainter {
       return Offset(
         center.dx + cam.x * scale * persp,
         center.dy - cam.y * scale * persp,
+      );
+    }
+
+    // Key light + subtle cool fill light + Blinn-Phong specular highlight
+    final keyLight = const _Vec3(0.45, 0.72, 0.54).normalized();
+    final fillLight = const _Vec3(-0.58, -0.25, 0.42).normalized();
+    final halfVec = (keyLight + const _Vec3(0, 0, 1)).normalized();
+
+    Color shadeVertex(Color base, _Vec3 camN, double opacity) {
+      final nDotL = camN.dot(keyLight).abs();
+      final fill = camN.dot(fillLight).abs() * 0.22;
+      final hemi = 0.24 + 0.14 * (camN.y * 0.5 + 0.5);
+      final diff = (hemi + 0.68 * nDotL + fill).clamp(0.24, 1.15);
+      final nDotH = camN.dot(halfVec).abs();
+      final spec = math.pow(nDotH, 24).toDouble() * 0.34;
+      return Color.fromARGB(
+        (opacity * 255).round().clamp(24, 255),
+        ((base.r * 255.0) * diff + spec * 255.0).round().clamp(0, 255),
+        ((base.g * 255.0) * diff + spec * 255.0).round().clamp(0, 255),
+        ((base.b * 255.0) * diff + spec * 255.0).round().clamp(0, 255),
       );
     }
 
@@ -1362,12 +1852,22 @@ class _Quds3DViewportPainter extends CustomPainter {
       ].map((v) => project(toCamera(v))).toList();
       final boxPaint = Paint()
         ..color = (isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1))
-            .withValues(alpha: 0.7)
-        ..strokeWidth = 1.0;
+            .withValues(alpha: 0.62)
+        ..strokeWidth = 1.0
+        ..isAntiAlias = true;
       const edges = [
-        [0, 1], [1, 2], [2, 3], [3, 0],
-        [4, 5], [5, 6], [6, 7], [7, 4],
-        [0, 4], [1, 5], [2, 6], [3, 7],
+        [0, 1],
+        [1, 2],
+        [2, 3],
+        [3, 0],
+        [4, 5],
+        [5, 6],
+        [6, 7],
+        [7, 4],
+        [0, 4],
+        [1, 5],
+        [2, 6],
+        [3, 7],
       ];
       for (final e in edges) {
         canvas.drawLine(corners[e[0]], corners[e[1]], boxPaint);
@@ -1384,7 +1884,9 @@ class _Quds3DViewportPainter extends CustomPainter {
           pb,
           Paint()
             ..color = c
-            ..strokeWidth = 1.8,
+            ..strokeWidth = 1.8
+            ..strokeCap = StrokeCap.round
+            ..isAntiAlias = true,
         );
         final tp = TextPainter(
           text: TextSpan(
@@ -1405,94 +1907,269 @@ class _Quds3DViewportPainter extends CustomPainter {
       final ox = 0.0.clamp(xMin, xMax);
       final oy = 0.0.clamp(yMin, yMax);
       final oz = 0.0.clamp(zMin, zMax);
-      drawAxis(_Vec3(xMin, oy, oz), _Vec3(xMax, oy, oz), const Color(0xFFEF4444), 'X');
-      drawAxis(_Vec3(ox, yMin, oz), _Vec3(ox, yMax, oz), const Color(0xFF10B981), 'Y');
-      drawAxis(_Vec3(ox, oy, zMin), _Vec3(ox, oy, zMax), const Color(0xFF2563EB), 'Z');
+      drawAxis(_Vec3(xMin, oy, oz), _Vec3(xMax, oy, oz),
+          const Color(0xFFEF4444), 'X');
+      drawAxis(_Vec3(ox, yMin, oz), _Vec3(ox, yMax, oz),
+          const Color(0xFF10B981), 'Y');
+      drawAxis(_Vec3(ox, oy, zMin), _Vec3(ox, oy, zMax),
+          const Color(0xFF2563EB), 'Z');
     }
 
-    // 4. Collect all quads across ALL meshes for unified depth sorting
-    const lightDir = _Vec3(0.42, 0.72, 0.55);
-    final quads = <_RenderQuad>[];
+    // 4. Collect smooth triangles across ALL quad-grid surfaces and .obj/.glb models
+    final tris = <_RenderTri3D>[];
 
-    for (final m in parsedMeshes) {
+    for (final m in parsedGrids) {
       final grid = m.$1;
       final baseColor = m.$2;
       final palette = m.$3;
       final opacity = m.$4;
       final customWire = m.$5;
+      final useSmooth = m.$6;
 
-      for (var r = 0; r < grid.length - 1; r++) {
-        final rowA = grid[r];
-        final rowB = grid[r + 1];
-        final cols = math.min(rowA.length, rowB.length);
+      final rows = grid.length;
+      final camGrid = <List<_Vec3?>>[
+        for (final row in grid)
+          [for (final v in row) v != null ? toCamera(v) : null],
+      ];
+      final projGrid = <List<Offset?>>[
+        for (final row in camGrid)
+          [for (final v in row) v != null ? project(v) : null],
+      ];
+      // Precompute smooth averaged vertex normals across the surface grid
+      final vNormals = <List<_Vec3>>[
+        for (var r = 0; r < rows; r++)
+          List<_Vec3>.generate(camGrid[r].length, (c) {
+            final cur = camGrid[r][c];
+            if (cur == null) return const _Vec3(0, 0, 1);
+            final left = (c > 0 ? camGrid[r][c - 1] : null) ?? cur;
+            final right =
+                (c + 1 < camGrid[r].length ? camGrid[r][c + 1] : null) ?? cur;
+            final up = (r > 0 && c < camGrid[r - 1].length
+                    ? camGrid[r - 1][c]
+                    : null) ??
+                cur;
+            final down = (r + 1 < rows && c < camGrid[r + 1].length
+                    ? camGrid[r + 1][c]
+                    : null) ??
+                cur;
+            return (right - left).cross(down - up).normalized();
+          }),
+      ];
+
+      for (var r = 0; r < rows - 1; r++) {
+        final cols = math.min(camGrid[r].length, camGrid[r + 1].length);
         for (var c = 0; c < cols - 1; c++) {
-          final w0 = rowA[c];
-          final w1 = rowA[c + 1];
-          final w2 = rowB[c + 1];
-          final w3 = rowB[c];
-          if (w0 == null || w1 == null || w2 == null || w3 == null) continue;
+          final w0 = grid[r][c];
+          final w1 = grid[r][c + 1];
+          final w2 = grid[r + 1][c + 1];
+          final w3 = grid[r + 1][c];
+          final c0 = camGrid[r][c];
+          final c1 = camGrid[r][c + 1];
+          final c2 = camGrid[r + 1][c + 1];
+          final c3 = camGrid[r + 1][c];
+          if (w0 == null ||
+              w1 == null ||
+              w2 == null ||
+              w3 == null ||
+              c0 == null ||
+              c1 == null ||
+              c2 == null ||
+              c3 == null) {
+            continue;
+          }
 
-          final c0 = toCamera(w0);
-          final c1 = toCamera(w1);
-          final c2 = toCamera(w2);
-          final c3 = toCamera(w3);
+          final p0 = projGrid[r][c]!;
+          final p1 = projGrid[r][c + 1]!;
+          final p2 = projGrid[r + 1][c + 1]!;
+          final p3 = projGrid[r + 1][c]!;
 
-          final avgDepth = (c0.z + c1.z + c2.z + c3.z) * 0.25;
-          final avgZNorm =
-              (((w0.z + w1.z + w2.z + w3.z) * 0.25) - zMin) / (zMax - zMin);
-
-          // Surface normal in camera space for smooth Lambert shading
-          final n = (c1 - c0).cross(c3 - c0);
-          final nLen = n.length;
-          final ndotl = nLen > 1e-6 ? (n.dot(lightDir) / nLen).abs() : 0.6;
-          final shade = (0.42 + 0.58 * ndotl).clamp(0.32, 1.0);
-
-          final rawColor = _samplePalette(palette, baseColor, avgZNorm.clamp(0.0, 1.0));
-          final litColor = Color.fromARGB(
-            (opacity * 255).round().clamp(30, 255),
-            ((rawColor.r * 255.0) * shade).round().clamp(0, 255),
-            ((rawColor.g * 255.0) * shade).round().clamp(0, 255),
-            ((rawColor.b * 255.0) * shade).round().clamp(0, 255),
+          final col0 = _samplePalette(
+            palette,
+            baseColor,
+            ((w0.z - zMin) / (zMax - zMin)).clamp(0.0, 1.0),
           );
-          final wireCol = customWire ??
-              (wireframe
-                  ? rawColor
-                  : rawColor.withValues(alpha: isDark ? 0.45 : 0.32));
+          final col1 = _samplePalette(
+            palette,
+            baseColor,
+            ((w1.z - zMin) / (zMax - zMin)).clamp(0.0, 1.0),
+          );
+          final col2 = _samplePalette(
+            palette,
+            baseColor,
+            ((w2.z - zMin) / (zMax - zMin)).clamp(0.0, 1.0),
+          );
+          final col3 = _samplePalette(
+            palette,
+            baseColor,
+            ((w3.z - zMin) / (zMax - zMin)).clamp(0.0, 1.0),
+          );
 
-          quads.add(_RenderQuad(
-            p0: project(c0),
-            p1: project(c1),
-            p2: project(c2),
-            p3: project(c3),
-            depth: avgDepth,
-            fillColor: litColor,
+          final Color l0, l1, l2, l3;
+          if (useSmooth) {
+            l0 = shadeVertex(col0, vNormals[r][c], opacity);
+            l1 = shadeVertex(col1, vNormals[r][c + 1], opacity);
+            l2 = shadeVertex(col2, vNormals[r + 1][c + 1], opacity);
+            l3 = shadeVertex(col3, vNormals[r + 1][c], opacity);
+          } else {
+            final fn = (c1 - c0).cross(c3 - c0).normalized();
+            final avgCol = _samplePalette(
+              palette,
+              baseColor,
+              ((((w0.z + w1.z + w2.z + w3.z) * 0.25) - zMin) / (zMax - zMin))
+                  .clamp(0.0, 1.0),
+            );
+            final flat = shadeVertex(avgCol, fn, opacity);
+            l0 = flat;
+            l1 = flat;
+            l2 = flat;
+            l3 = flat;
+          }
+
+          final wireCol = wireframe
+              ? (customWire ?? col0)
+              : customWire?.withValues(alpha: 0.35);
+
+          tris.add(_RenderTri3D(
+            p0: p0,
+            p1: p1,
+            p2: p2,
+            c0: l0,
+            c1: l1,
+            c2: l2,
+            depth: (c0.z + c1.z + c2.z) / 3.0,
+            wireColor: wireCol,
+          ));
+          tris.add(_RenderTri3D(
+            p0: p0,
+            p1: p2,
+            p2: p3,
+            c0: l0,
+            c1: l2,
+            c2: l3,
+            depth: (c0.z + c2.z + c3.z) / 3.0,
             wireColor: wireCol,
           ));
         }
       }
     }
 
-    // Painter's algorithm: far -> near
-    quads.sort((a, b) => a.depth.compareTo(b.depth));
+    // Add Wavefront .obj / .glb triangle models
+    for (final mdl in parsedModels) {
+      final verts = mdl.$1;
+      final norms = mdl.$2;
+      final idxs = mdl.$3;
+      final faceCols = mdl.$4;
+      final baseColor = mdl.$5;
+      final opacity = mdl.$6;
+      final customWire = mdl.$7;
+      final useSmooth = mdl.$8;
 
-    final fillPaint = Paint()..style = PaintingStyle.fill;
-    final wirePaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = wireframe ? 1.15 : 0.65;
+      final camVerts =
+          List<_Vec3>.generate(verts.length, (i) => toCamera(verts[i]));
+      final projVerts =
+          List<Offset>.generate(verts.length, (i) => project(camVerts[i]));
+      final camNorms =
+          List<_Vec3>.generate(norms.length, (i) => normalToCamera(norms[i]));
 
-    for (final q in quads) {
-      final path = Path()
-        ..moveTo(q.p0.dx, q.p0.dy)
-        ..lineTo(q.p1.dx, q.p1.dy)
-        ..lineTo(q.p2.dx, q.p2.dy)
-        ..lineTo(q.p3.dx, q.p3.dy)
-        ..close();
-      if (!wireframe) {
-        fillPaint.color = q.fillColor;
-        canvas.drawPath(path, fillPaint);
+      final triCount = idxs.length ~/ 3;
+      for (var t = 0; t < triCount; t++) {
+        final a = idxs[t * 3];
+        final b = idxs[t * 3 + 1];
+        final c = idxs[t * 3 + 2];
+        if (a < 0 ||
+            b < 0 ||
+            c < 0 ||
+            a >= verts.length ||
+            b >= verts.length ||
+            c >= verts.length) {
+          continue;
+        }
+        final fColHex =
+            (faceCols != null && t < faceCols.length && faceCols[t].isNotEmpty)
+                ? faceCols[t]
+                : null;
+        final col = fColHex != null
+            ? (_parseHexColor(fColHex) ?? baseColor)
+            : baseColor;
+
+        final Color l0, l1, l2;
+        if (useSmooth) {
+          l0 = shadeVertex(col, camNorms[a], opacity);
+          l1 = shadeVertex(col, camNorms[b], opacity);
+          l2 = shadeVertex(col, camNorms[c], opacity);
+        } else {
+          final fn = (camVerts[b] - camVerts[a])
+              .cross(camVerts[c] - camVerts[a])
+              .normalized();
+          final flat = shadeVertex(col, fn, opacity);
+          l0 = flat;
+          l1 = flat;
+          l2 = flat;
+        }
+
+        tris.add(_RenderTri3D(
+          p0: projVerts[a],
+          p1: projVerts[b],
+          p2: projVerts[c],
+          c0: l0,
+          c1: l1,
+          c2: l2,
+          depth: (camVerts[a].z + camVerts[b].z + camVerts[c].z) / 3.0,
+          wireColor: wireframe ? (customWire ?? col) : customWire,
+        ));
       }
-      wirePaint.color = q.wireColor;
-      canvas.drawPath(path, wirePaint);
+    }
+
+    // Painter's algorithm: far -> near
+    tris.sort((a, b) => a.depth.compareTo(b.depth));
+
+    if (!wireframe && tris.isNotEmpty) {
+      // Single hardware-accelerated GPU Gouraud drawVertices batch (zero seam cracks!)
+      final posList = Float32List(tris.length * 6);
+      final colList = Int32List(tris.length * 3);
+      for (var i = 0; i < tris.length; i++) {
+        final t = tris[i];
+        final pi = i * 6;
+        posList[pi] = t.p0.dx;
+        posList[pi + 1] = t.p0.dy;
+        posList[pi + 2] = t.p1.dx;
+        posList[pi + 3] = t.p1.dy;
+        posList[pi + 4] = t.p2.dx;
+        posList[pi + 5] = t.p2.dy;
+        final ci = i * 3;
+        colList[ci] = t.c0.toARGB32();
+        colList[ci + 1] = t.c1.toARGB32();
+        colList[ci + 2] = t.c2.toARGB32();
+      }
+      final gpuVerts = ui.Vertices.raw(
+        ui.VertexMode.triangles,
+        posList,
+        colors: colList,
+      );
+      canvas.drawVertices(
+        gpuVerts,
+        BlendMode.dst,
+        Paint()..isAntiAlias = true,
+      );
+    }
+
+    if (wireframe || tris.any((t) => t.wireColor != null)) {
+      final wirePaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = wireframe ? 1.05 : 0.55
+        ..strokeJoin = StrokeJoin.round
+        ..isAntiAlias = true;
+      for (final t in tris) {
+        final wc = t.wireColor;
+        if (wc == null) continue;
+        final path = Path()
+          ..moveTo(t.p0.dx, t.p0.dy)
+          ..lineTo(t.p1.dx, t.p1.dy)
+          ..lineTo(t.p2.dx, t.p2.dy)
+          ..close();
+        wirePaint.color = wc;
+        canvas.drawPath(path, wirePaint);
+      }
     }
 
     // 5. Generic 3D line segments
@@ -1507,7 +2184,12 @@ class _Quds3DViewportPainter extends CustomPainter {
       final bx = _toDouble(b[0]);
       final by = _toDouble(b[1]);
       final bz = _toDouble(b[2]);
-      if (ax == null || ay == null || az == null || bx == null || by == null || bz == null) {
+      if (ax == null ||
+          ay == null ||
+          az == null ||
+          bx == null ||
+          by == null ||
+          bz == null) {
         continue;
       }
       canvas.drawLine(

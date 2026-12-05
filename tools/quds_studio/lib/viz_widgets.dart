@@ -1501,9 +1501,12 @@ class _GeometryScenePainter extends CustomPainter {
             -(p.endAngle - p.startAngle),
             false,
             Paint()
+              ..isAntiAlias = lineStyle.antiAlias
               ..color = _parseColor(p.color)
               ..style = PaintingStyle.stroke
-              ..strokeWidth = 2,
+              ..strokeCap = StrokeCap.round
+              ..strokeJoin = StrokeJoin.round
+              ..strokeWidth = 2.1,
           );
         case QudsGeoAngle():
           final v = viewport.toScreen(p.vx, p.vy);
@@ -1525,8 +1528,11 @@ class _GeometryScenePainter extends CustomPainter {
             sweep,
             false,
             Paint()
+              ..isAntiAlias = lineStyle.antiAlias
               ..color = _parseColor(p.color)
               ..style = PaintingStyle.stroke
+              ..strokeCap = StrokeCap.round
+              ..strokeJoin = StrokeJoin.round
               ..strokeWidth = 2.2,
           );
           final label = p.label ??
@@ -1545,15 +1551,23 @@ class _GeometryScenePainter extends CustomPainter {
             canvas.drawCircle(
               c,
               isDragged ? 16 : 12,
-              Paint()..color = color.withValues(alpha: isDragged ? 0.35 : 0.2),
+              Paint()
+                ..isAntiAlias = lineStyle.antiAlias
+                ..color = color.withValues(alpha: isDragged ? 0.35 : 0.2),
             );
           }
-          canvas.drawCircle(
-              c, p.draggable ? 6.5 : p.radius, Paint()..color = color);
           canvas.drawCircle(
             c,
             p.draggable ? 6.5 : p.radius,
             Paint()
+              ..isAntiAlias = lineStyle.antiAlias
+              ..color = color,
+          );
+          canvas.drawCircle(
+            c,
+            p.draggable ? 6.5 : p.radius,
+            Paint()
+              ..isAntiAlias = lineStyle.antiAlias
               ..color = Colors.white
               ..style = PaintingStyle.stroke
               ..strokeWidth = p.draggable ? 2.2 : 1.2,
@@ -1804,37 +1818,68 @@ class _GeometryScenePainter extends CustomPainter {
       old.textureVersion != textureVersion;
 }
 
-/// Builds a smooth Catmull-Rom -> Cubic Bezier [Path] passing strictly through
-/// all screen points [pts], blended cleanly from raw polyline (`smoothness = 0`)
-/// to full C1 Catmull-Rom spline (`smoothness = 1`).
+/// Builds a smooth C1 Centripetal Catmull-Rom (`alpha = 0.5`) Cubic Bezier
+/// [Path] passing strictly through all screen points [pts], preserving smooth
+/// rounded peaks on mathematical curves while guarding monotonic-X bounds and
+/// flat plateaus, blended cleanly by [smoothness] (`0..1`).
 Path _buildSmoothPath(List<Offset> pts, double smoothness) {
   final path = Path();
   if (pts.isEmpty) return path;
   path.moveTo(pts.first.dx, pts.first.dy);
-  if (pts.length == 1) return path;
+  final n = pts.length;
+  if (n == 1) return path;
   final s = smoothness.clamp(0.0, 1.0);
-  if (s <= 0.02 || pts.length < 3) {
-    for (var i = 1; i < pts.length; i++) {
+  if (s <= 0.02 || n < 3) {
+    for (var i = 1; i < n; i++) {
       path.lineTo(pts[i].dx, pts[i].dy);
     }
     return path;
   }
-  final tension = s * 0.5;
-  final n = pts.length;
+
+  var isMonotonicX = true;
   for (var i = 0; i < n - 1; i++) {
-    final p0 = pts[i > 0 ? i - 1 : 0];
+    if (pts[i + 1].dx - pts[i].dx <= 1e-4) {
+      isMonotonicX = false;
+      break;
+    }
+  }
+
+  for (var i = 0; i < n - 1; i++) {
+    final p0 = i > 0 ? pts[i - 1] : pts[i] + (pts[i] - pts[i + 1]);
     final p1 = pts[i];
     final p2 = pts[i + 1];
-    final p3 = pts[i + 2 < n ? i + 2 : n - 1];
-    final c1 = p1 + (p2 - p0) * (tension / 3.0);
-    final c2 = p2 - (p3 - p1) * (tension / 3.0);
+    final p3 = i + 2 < n ? pts[i + 2] : pts[i + 1] + (pts[i + 1] - pts[i]);
+    final d01 = math.sqrt(math.max(1e-6, (p1 - p0).distance));
+    final d12 = math.sqrt(math.max(1e-6, (p2 - p1).distance));
+    final d23 = math.sqrt(math.max(1e-6, (p3 - p2).distance));
+    final t1 = ((p1 - p0) / d01 - (p2 - p0) / (d01 + d12) + (p2 - p1) / d12) *
+        (d12 * s / 3.0);
+    final t2 = ((p2 - p1) / d12 - (p3 - p1) / (d12 + d23) + (p3 - p2) / d23) *
+        (d12 * s / 3.0);
+    var c1 = p1 + t1;
+    var c2 = p2 - t2;
+    if (isMonotonicX) {
+      var c1x = c1.dx.clamp(p1.dx, p2.dx);
+      var c2x = c2.dx.clamp(p1.dx, p2.dx);
+      var c1y = c1.dy;
+      var c2y = c2.dy;
+      final flatSeg = (p2.dy - p1.dy).abs() < 1e-3;
+      if (flatSeg &&
+          ((p1.dy - p0.dy).abs() < 1e-3 || (p3.dy - p2.dy).abs() < 1e-3)) {
+        c1y = p1.dy;
+        c2y = p2.dy;
+      }
+      c1 = Offset(c1x, c1y);
+      c2 = Offset(c2x, c2y);
+    }
     path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, p2.dx, p2.dy);
   }
   return path;
 }
 
-/// Builds a smooth Catmull-Rom cubic Bezier sub-path spanning `[start..end]`
-/// using full neighboring context `(p0, p3)` so adjacent chunks join with C1 continuity.
+/// Builds a smooth Centripetal Catmull-Rom (`alpha = 0.5`) cubic Bezier sub-path
+/// spanning `[start..end]` using full neighboring context `(p0, p3)` so adjacent
+/// gradient chunks join with C1 continuity and zero cusps or self-loops.
 Path _buildCatmullRomSubPath(
   List<Offset> pts,
   int start,
@@ -1850,14 +1895,20 @@ Path _buildCatmullRomSubPath(
     }
     return path;
   }
-  final tension = s * 0.5;
   for (var i = start; i < end; i++) {
-    final p0 = pts[i > 0 ? i - 1 : 0];
+    final p0 = i > 0 ? pts[i - 1] : pts[i] + (pts[i] - pts[i + 1]);
     final p1 = pts[i];
     final p2 = pts[i + 1];
-    final p3 = pts[i + 2 < n ? i + 2 : n - 1];
-    final c1 = p1 + (p2 - p0) * (tension / 3.0);
-    final c2 = p2 - (p3 - p1) * (tension / 3.0);
+    final p3 = i + 2 < n ? pts[i + 2] : pts[i + 1] + (pts[i + 1] - pts[i]);
+    final d01 = math.sqrt(math.max(1e-6, (p1 - p0).distance));
+    final d12 = math.sqrt(math.max(1e-6, (p2 - p1).distance));
+    final d23 = math.sqrt(math.max(1e-6, (p3 - p2).distance));
+    final t1 = ((p1 - p0) / d01 - (p2 - p0) / (d01 + d12) + (p2 - p1) / d12) *
+        (d12 * s / 3.0);
+    final t2 = ((p2 - p1) / d12 - (p3 - p1) / (d12 + d23) + (p3 - p2) / d23) *
+        (d12 * s / 3.0);
+    final c1 = p1 + t1;
+    final c2 = p2 - t2;
     path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, p2.dx, p2.dy);
   }
   return path;

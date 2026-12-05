@@ -152,6 +152,7 @@ class QudsEvaluator {
     'macro',
     'consumes',
     'protected',
+    'tool',
   };
   final Set<String> _declaredAnnotations = {};
   final Set<QudsClass> _activeClassFactories = {};

@@ -10,6 +10,7 @@ import 'dart:async';
 
 import '../ast.dart';
 import '../source.dart';
+import 'capability_audit.dart';
 import 'exceptions.dart';
 import 'module_loader.dart';
 
@@ -167,6 +168,7 @@ class QudsExecutionPolicy {
     this.onPermissionCheck,
     this.onCallIntercept,
     this.onStatementIntercept,
+    this.auditLog,
   });
 
   /// General-purpose default policy with safe runaway guards and no hardcoded
@@ -196,6 +198,7 @@ class QudsExecutionPolicy {
     QudsPermissionCallback? onPermissionCheck,
     QudsCallInterceptor? onCallIntercept,
     QudsStatementInterceptor? onStatementIntercept,
+    QudsCapabilityAuditLog? auditLog,
   }) =>
       QudsExecutionPolicy(
         name: name,
@@ -220,6 +223,7 @@ class QudsExecutionPolicy {
         onPermissionCheck: onPermissionCheck,
         onCallIntercept: onCallIntercept,
         onStatementIntercept: onStatementIntercept,
+        auditLog: auditLog,
       );
 
   /// Example preset: locked-down sandbox for untrusted formulas or strict calculators.
@@ -399,8 +403,10 @@ class QudsExecutionPolicy {
   final QudsPermissionCallback? onPermissionCheck;
   final QudsCallInterceptor? onCallIntercept;
   final QudsStatementInterceptor? onStatementIntercept;
+  final QudsCapabilityAuditLog? auditLog;
 
-  /// Looks up a granted [QudsCapability] by exact name or wildcard prefix (`fs.*`).
+  /// Looks up a granted [QudsCapability] by exact name or wildcard prefix (`fs.*`),
+  /// including any active non-expired timed/use-counted lease in [auditLog].
   QudsCapability? findCapability(String capabilityName) {
     for (final cap in capabilities) {
       if (cap.name == capabilityName || cap.name == '*') return cap;
@@ -408,6 +414,10 @@ class QudsExecutionPolicy {
         final prefix = cap.name.substring(0, cap.name.length - 1);
         if (capabilityName.startsWith(prefix)) return cap;
       }
+    }
+    final lease = auditLog?.matchActiveLease(capabilityName, consume: false);
+    if (lease != null) {
+      return QudsCapability(lease.capability, scope: lease.scope);
     }
     return null;
   }
@@ -427,7 +437,18 @@ class QudsExecutionPolicy {
         allowedLibraries!.contains(base);
   }
 
-  /// Verifies both capability grant and optional dynamic permission callback.
+  static String _summarizeArgs(
+      List<Object?> positional, Map<String, Object?> named) {
+    final parts = <String>[
+      for (final p in positional.take(4)) '$p',
+      for (final e in named.entries.take(4)) '${e.key}=${e.value}',
+    ];
+    final joined = parts.join(', ');
+    return joined.length > 120 ? '${joined.substring(0, 117)}...' : joined;
+  }
+
+  /// Verifies both capability grant (static or timed/use-counted lease) and
+  /// optional dynamic permission callback, recording into [auditLog] if present.
   Future<void> authorizeCall({
     required String functionName,
     required List<Object?> positional,
@@ -436,11 +457,43 @@ class QudsExecutionPolicy {
     String? requiredCapability,
   }) async {
     if (requiredCapability != null) {
-      final granted = findCapability(requiredCapability);
+      QudsCapability? staticGrant;
+      for (final cap in capabilities) {
+        if (cap.name == requiredCapability || cap.name == '*') {
+          staticGrant = cap;
+          break;
+        }
+        if (cap.name.endsWith('.*')) {
+          final prefix = cap.name.substring(0, cap.name.length - 1);
+          if (requiredCapability.startsWith(prefix)) {
+            staticGrant = cap;
+            break;
+          }
+        }
+      }
+      final lease = staticGrant == null
+          ? auditLog?.matchActiveLease(requiredCapability, consume: true)
+          : null;
+      final granted = staticGrant ??
+          (lease != null
+              ? QudsCapability(lease.capability, scope: lease.scope)
+              : null);
+      final argsSum = auditLog != null ? _summarizeArgs(positional, named) : '';
+
       if (granted == null) {
+        final msg =
+            'Function `$functionName` requires capability `$requiredCapability`, which is not granted by policy `$name`.';
+        auditLog?.record(
+          capability: requiredCapability,
+          functionName: functionName,
+          span: span,
+          allowed: false,
+          argsSummary: argsSum,
+          reason: msg,
+        );
         throw QudsPolicyViolationException(
           QudsPolicyViolationKind.permissionDenied,
-          'Function `$functionName` requires capability `$requiredCapability`, which is not granted by policy `$name`.',
+          msg,
           span,
           capability: requiredCapability,
         );
@@ -457,15 +510,33 @@ class QudsExecutionPolicy {
           ),
         );
         if (!decision.allowed) {
+          final msg = decision.reason ??
+              'Permission denied for `$functionName` (capability `$requiredCapability`).';
+          auditLog?.record(
+            capability: requiredCapability,
+            functionName: functionName,
+            span: span,
+            allowed: false,
+            argsSummary: argsSum,
+            reason: msg,
+            leaseId: lease?.id,
+          );
           throw QudsPolicyViolationException(
             QudsPolicyViolationKind.permissionDenied,
-            decision.reason ??
-                'Permission denied for `$functionName` (capability `$requiredCapability`).',
+            msg,
             span,
             capability: requiredCapability,
           );
         }
       }
+      auditLog?.record(
+        capability: requiredCapability,
+        functionName: functionName,
+        span: span,
+        allowed: true,
+        argsSummary: argsSum,
+        leaseId: lease?.id,
+      );
     }
 
     if (onCallIntercept != null) {
@@ -530,6 +601,7 @@ class QudsExecutionPolicy {
     QudsPermissionCallback? onPermissionCheck,
     QudsCallInterceptor? onCallIntercept,
     QudsStatementInterceptor? onStatementIntercept,
+    QudsCapabilityAuditLog? auditLog,
   }) =>
       QudsExecutionPolicy(
         name: name ?? this.name,
@@ -555,5 +627,6 @@ class QudsExecutionPolicy {
         onPermissionCheck: onPermissionCheck ?? this.onPermissionCheck,
         onCallIntercept: onCallIntercept ?? this.onCallIntercept,
         onStatementIntercept: onStatementIntercept ?? this.onStatementIntercept,
+        auditLog: auditLog ?? this.auditLog,
       );
 }

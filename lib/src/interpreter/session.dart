@@ -16,6 +16,7 @@ import '../parser.dart';
 import 'assets_module.dart';
 import 'audio_module.dart';
 import 'bytecode_vm.dart';
+import 'capability_audit.dart';
 import 'universal_vm.dart';
 import 'dart_stdlib_bridge.dart';
 import 'data_module.dart';
@@ -28,6 +29,7 @@ import 'evaluator.dart';
 import 'exceptions.dart';
 import 'game_module.dart';
 import 'host_bridge.dart';
+import 'mcp_runtime.dart';
 import 'module_loader.dart';
 import 'outputs.dart';
 import 'pen_module.dart';
@@ -35,9 +37,11 @@ import 'physics_module.dart';
 import 'policy.dart';
 import 'profiler.dart';
 import 'qbc_format.dart';
+import 'shader_module.dart';
 import 'signals_module.dart';
 import 'storage_module.dart';
 import 'streams_module.dart';
+import 'table_module.dart';
 import 'typed_buffers.dart';
 import 'ui_module.dart';
 import 'values.dart';
@@ -315,6 +319,25 @@ class QudsSession {
 
   /// Active multi-core worker isolate pool for `quds:workers`.
   QudsWorkerPool get workerPool => _workerPool;
+
+  /// Live capability audit trail & timed/one-time lease manager (if attached to policy).
+  QudsCapabilityAuditLog? get auditLog => policy.auditLog;
+
+  /// Sandboxed AI / MCP tool registry (`@tool` functions & `quds:mcp`).
+  late final QudsMcpToolRegistry mcpRegistry =
+      QudsMcpToolRegistry(getPolicy: () => policy);
+
+  /// Scans [source] for `@tool`-annotated functions defined in this session and
+  /// registers them in [mcpRegistry] with auto-generated JSON schemas.
+  List<QudsMcpToolDescriptor> registerAnnotatedMcpTools(
+    String source, {
+    String file = '<mcp>',
+  }) =>
+      mcpRegistry.registerAnnotatedFromSource(
+        source,
+        (name) => _globalEnv.localSlots[name]?.value,
+        file: file,
+      );
 
   /// Enables (or resets) Deterministic Replay Mode with [seed].
   QudsDeterministicController enableDeterministicReplay({
@@ -723,6 +746,12 @@ class QudsSession {
     _lazyBuiltInFactories['quds:workers'] =
         () => buildQudsWorkersModule(_workerPool);
     _lazyBuiltInFactories['quds:streams'] = buildQudsStreamsModule;
+    _lazyBuiltInFactories['quds:table'] = buildQudsTableModule;
+    _lazyBuiltInFactories['quds:shader'] = buildQudsShaderModule;
+    _lazyBuiltInFactories['quds:audit'] = () => buildQudsAuditModule(
+          () => policy.auditLog ?? QudsCapabilityAuditLog(),
+        );
+    _lazyBuiltInFactories['quds:mcp'] = () => buildQudsMcpModule(mcpRegistry);
 
     for (final entry in _lazyBuiltInFactories.entries) {
       final uri = entry.key;
@@ -1056,7 +1085,8 @@ class QudsSession {
         profilerActive;
     final needsCallHook = policy.onCallIntercept != null ||
         _onBeforeCall != null ||
-        policy.onPermissionCheck != null;
+        policy.onPermissionCheck != null ||
+        policy.auditLog != null;
 
     final canUseTier1FastPath = preferBytecode &&
         !needsStatementHook &&

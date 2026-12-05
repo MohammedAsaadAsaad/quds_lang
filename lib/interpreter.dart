@@ -196,6 +196,22 @@ export 'src/interpreter/streams_module.dart'
     show QudsAsyncChannel, QudsLazyStream, buildQudsStreamsModule;
 export 'src/interpreter/workers_module.dart'
     show QudsWorkerPool, buildQudsWorkersModule;
+export 'src/interpreter/table_module.dart'
+    show QudsTable, buildQudsTableModule;
+export 'src/interpreter/shader_module.dart'
+    show QudsProceduralTexture, buildQudsShaderModule;
+export 'src/interpreter/capability_audit.dart'
+    show
+        QudsAuditEntry,
+        QudsCapabilityAuditLog,
+        QudsCapabilityLease,
+        buildQudsAuditModule;
+export 'src/interpreter/mcp_runtime.dart'
+    show
+        QudsMcpCallRecord,
+        QudsMcpToolDescriptor,
+        QudsMcpToolRegistry,
+        buildQudsMcpModule;
 export 'src/interpreter/stream_bridge.dart'
     show QudsStreamBridge, QudsStreamSample;
 export 'src/interpreter/values.dart'

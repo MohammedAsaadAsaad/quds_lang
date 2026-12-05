@@ -741,6 +741,7 @@ class QudsUniversalVm {
                   return res.value;
                 },
                 isSync: true,
+                promotedFrom: fallbackFn,
               );
               fallbackSlot!.value = promoted;
             }

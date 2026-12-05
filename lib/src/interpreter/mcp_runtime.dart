@@ -165,8 +165,11 @@ class QudsMcpToolRegistry implements QudsMemberObject {
         }
       }
       if (toolMeta == null) continue;
-      final live = lookupFn(stmt.name);
-      if (live is! QudsUserFunction) continue;
+      final rawLive = lookupFn(stmt.name);
+      final live = rawLive is QudsUserFunction
+          ? rawLive
+          : (rawLive is QudsNativeFunction ? rawLive.promotedFrom : null);
+      if (live == null) continue;
 
       String? desc;
       String? cap;
@@ -416,14 +419,18 @@ QudsHostModule buildQudsMcpModule(QudsMcpToolRegistry registry) {
         'Sandboxed AI Tool-Calling & MCP Runtime with automatic JSON Schema generation from Quds typed functions and strict capability enforcement.',
     exports: {
       'register': QudsNativeFunction('mcp.register', (pos, named, ctx) {
-        if (pos.isEmpty || pos[0] is! QudsUserFunction) {
+        final rawFn = pos.isNotEmpty ? pos[0] : null;
+        final userFn = rawFn is QudsUserFunction
+            ? rawFn
+            : (rawFn is QudsNativeFunction ? rawFn.promotedFrom : null);
+        if (userFn == null) {
           throw QudsRuntimeException(
             'mcp.register(fn, description: ..., capability: ...) requires a Quds function.',
             ctx.span,
           );
         }
         final spec = registry.registerFunction(
-          pos[0] as QudsUserFunction,
+          userFn,
           name: named['name']?.toString(),
           description: named['description']?.toString(),
           requiredCapability: named['capability']?.toString(),

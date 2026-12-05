@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import 'canvas_viewport_widgets.dart';
@@ -1167,23 +1169,45 @@ class QudsSduiRenderer {
       'fill' => BoxFit.fill,
       _ => BoxFit.cover,
     };
-    final img = (asset != null && asset.isNotEmpty)
-        ? Image.asset(
-            asset,
-            width: _asDouble(node['width']),
-            height: _asDouble(node['height']),
-            fit: fit,
-            errorBuilder: (_, __, ___) =>
-                const Icon(Icons.broken_image_outlined),
-          )
-        : Image.network(
-            url,
-            width: _asDouble(node['width']),
-            height: _asDouble(node['height']),
-            fit: fit,
-            errorBuilder: (_, __, ___) =>
-                const Icon(Icons.broken_image_outlined),
-          );
+    final width = _asDouble(node['width']);
+    final height = _asDouble(node['height']);
+    Widget img;
+    if (asset != null && asset.isNotEmpty) {
+      img = Image.asset(
+        asset,
+        width: width,
+        height: height,
+        fit: fit,
+        errorBuilder: (_, __, ___) =>
+            const Icon(Icons.broken_image_outlined),
+      );
+    } else if (url.startsWith('data:image/') && url.contains(';base64,')) {
+      final commaIdx = url.indexOf(';base64,') + 8;
+      try {
+        final bytes = base64Decode(url.substring(commaIdx));
+        img = Image.memory(
+          bytes,
+          width: width,
+          height: height,
+          fit: fit,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, __, ___) =>
+              const Icon(Icons.broken_image_outlined),
+        );
+      } catch (_) {
+        img = const Icon(Icons.broken_image_outlined);
+      }
+    } else {
+      img = Image.network(
+        url,
+        width: width,
+        height: height,
+        fit: fit,
+        errorBuilder: (_, __, ___) =>
+            const Icon(Icons.broken_image_outlined),
+      );
+    }
     final radius = _asDouble(node['radius']);
     if (radius != null && radius > 0) {
       return ClipRRect(borderRadius: BorderRadius.circular(radius), child: img);

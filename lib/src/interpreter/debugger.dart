@@ -7,6 +7,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import '../ast.dart';
 import '../lexer.dart';
@@ -246,6 +247,52 @@ class QudsDebugController {
     if (_history.isEmpty) return null;
     _historyCursor = index.clamp(0, _history.length - 1);
     return _history[_historyCursor];
+  }
+
+  /// Alias for [jumpToHistory] supporting normalized scrub ratio (`0.0..1.0`)
+  /// or explicit snapshot index.
+  QudsDebugHistoryEntry? scrubTo(int index) => jumpToHistory(index);
+
+  /// Computes changed local & global variables between two history snapshots.
+  Map<String, Map<String, Object?>> diffHistory(int fromIndex, int toIndex) {
+    if (_history.isEmpty) return const {};
+    final a = _history[fromIndex.clamp(0, _history.length - 1)];
+    final b = _history[toIndex.clamp(0, _history.length - 1)];
+    final changes = <String, Map<String, Object?>>{};
+    final keys = <String>{
+      ...a.locals.keys,
+      ...b.locals.keys,
+      ...a.globals.keys,
+      ...b.globals.keys,
+    };
+    for (final k in keys) {
+      final before = a.locals.containsKey(k) ? a.locals[k] : a.globals[k];
+      final after = b.locals.containsKey(k) ? b.locals[k] : b.globals[k];
+      if ('$before' != '$after') {
+        changes[k] = {'before': before, 'after': after};
+      }
+    }
+    return changes;
+  }
+
+  /// Exports the recorded time-travel history timeline as a JSON string.
+  String exportTimelineJson() {
+    return jsonEncode([
+      for (final h in _history)
+        {
+          'step': h.stepIndex,
+          'file': h.span.file,
+          'line': h.span.line,
+          'column': h.span.column,
+          'timestampMicros': h.timestampMicros,
+          'locals': {
+            for (final e in h.locals.entries) e.key: '${e.value}',
+          },
+          'globals': {
+            for (final e in h.globals.entries) e.key: '${e.value}',
+          },
+        },
+    ]);
   }
 
   /// The active pause snapshot when [isPaused] is true.

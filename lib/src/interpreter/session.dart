@@ -6,6 +6,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -20,6 +21,7 @@ import 'dart_stdlib_bridge.dart';
 import 'data_module.dart';
 import 'debugger.dart';
 import 'decorators_module.dart';
+import 'deterministic_replay.dart';
 import 'engine3d_module.dart';
 import 'environment.dart';
 import 'evaluator.dart';
@@ -218,10 +220,16 @@ class QudsSession {
     StatementHook? onBeforeStatement,
     CallHook? onBeforeCall,
     QudsSharedCompileCache? sharedCompileCache,
+    int? deterministicSeed,
+    QudsDeterministicController? deterministic,
   })  : _onImport = onImport,
         _onBeforeStatement = onBeforeStatement,
         _onBeforeCall = onBeforeCall,
         _sharedCompileCache = sharedCompileCache,
+        _deterministic = deterministic ??
+            (deterministicSeed != null
+                ? QudsDeterministicController(seed: deterministicSeed)
+                : null),
         policy = (policy ?? const QudsExecutionPolicy()).copyWith(
           maxSteps: maxSteps,
           timeout: timeout,
@@ -294,6 +302,23 @@ class QudsSession {
   /// Approximate cumulative heap bytes allocated across runs in this session.
   int get allocatedBytes =>
       _totalAllocatedBytes + (_activeEvaluator?.allocatedBytes ?? 0);
+
+  QudsDeterministicController? _deterministic;
+
+  /// Deterministic PRNG, virtual clock, and `.qreplay` controller when enabled.
+  QudsDeterministicController? get deterministic => _deterministic;
+
+  /// Enables (or resets) Deterministic Replay Mode with [seed].
+  QudsDeterministicController enableDeterministicReplay({
+    int seed = 1337,
+    int initialClockMicros = 1700000000000000,
+  }) {
+    _deterministic = QudsDeterministicController(
+      seed: seed,
+      initialClockMicros: initialClockMicros,
+    );
+    return _deterministic!;
+  }
   final List<(ExtensionDeclaration, QudsEnvironment)> _sessionExtensions = [];
   List<String>? _activePrinted;
   List<Object>? _activeOutputs;
@@ -682,6 +707,9 @@ class QudsSession {
         );
     _lazyBuiltInFactories['quds:storage'] = buildQudsStorageModule;
     _lazyBuiltInFactories['quds:workdir'] = buildQudsWorkDirModule;
+    _lazyBuiltInFactories['quds:replay'] = () => buildQudsReplayModule(
+          () => _deterministic ??= QudsDeterministicController(seed: 1337),
+        );
 
     for (final entry in _lazyBuiltInFactories.entries) {
       final uri = entry.key;
@@ -1867,4 +1895,448 @@ class QudsSession {
       ),
     );
   }
+
+  // =========================================================================
+  // Point 6: Stateful Hot-Reload (hotPatchFunction & hotReloadPreservingState)
+  // =========================================================================
+
+  /// Hot-patches one or more top-level functions (or class method updates)
+  /// directly inside the live session while preserving 100% of existing
+  /// global variables, object instances, and simulation state.
+  Future<QudsHotReloadResult> hotPatchFunction(
+    String source, {
+    String file = '<hot-patch>',
+  }) =>
+      hotReloadPreservingState(source, file: file, declarationsOnly: true);
+
+  /// Re-parses updated Quds source, replaces top-level functions and class
+  /// method tables in place (upgrading already-live instances!), initializes
+  /// only *newly added* global variables, and preserves all existing live state.
+  Future<QudsHotReloadResult> hotReloadPreservingState(
+    String source, {
+    String file = '<hot-reload>',
+    bool declarationsOnly = false,
+  }) async {
+    try {
+      final tokens = Lexer().tokenize(source, file: file);
+      final program = Parser(tokens).parse();
+
+      final updatedFunctions = <String>[];
+      final updatedClasses = <String>[];
+      final preservedVariables = <String>[];
+      final newStatements = <Statement>[];
+
+      for (final stmt in program.statements) {
+        if (stmt is FunctionDeclaration) {
+          final fn = QudsUserFunction(
+            name: stmt.name,
+            parameters: stmt.parameters,
+            body: stmt.body,
+            expressionBody: stmt.expressionBody,
+            isAsync: stmt.isAsync,
+            generator: stmt.generator,
+            returnType: stmt.returnType ?? '',
+            closure: _globalEnv,
+            span: stmt.span,
+          );
+          _globalEnv.defineFunction(fn, allowReplace: true);
+          updatedFunctions.add(stmt.name);
+        } else if (stmt is ClassDeclaration) {
+          final existing = _globalEnv.localSlots[stmt.name]?.value;
+          if (existing is QudsClass) {
+            // Upgrade methods & properties in-place so ALL already-live
+            // instances of this class immediately execute the new code!
+            existing.methods.clear();
+            for (final m in stmt.methods) {
+              existing.methods[m.name] = QudsUserFunction(
+                name: m.name,
+                parameters: m.parameters,
+                body: m.body,
+                expressionBody: m.expressionBody,
+                isAsync: m.isAsync,
+                generator: m.generator,
+                returnType: m.returnType ?? '',
+                closure: _globalEnv,
+                span: m.span,
+              );
+            }
+            existing.properties.clear();
+            for (final p in stmt.properties) {
+              existing.properties[p.name] = p;
+            }
+            updatedClasses.add(stmt.name);
+          } else {
+            newStatements.add(stmt);
+            updatedClasses.add(stmt.name);
+          }
+        } else if (stmt is Binding) {
+          if (_globalEnv.containsLocal(stmt.name)) {
+            preservedVariables.add(stmt.name);
+          } else if (!declarationsOnly) {
+            newStatements.add(stmt);
+          }
+        } else if (stmt is ImportDeclaration) {
+          newStatements.add(stmt);
+        } else if (!declarationsOnly) {
+          // Skip bare re-assignments to existing state variables on hot reload
+          if (stmt is ExpressionStatement &&
+              stmt.expression is AssignExpression &&
+              _globalEnv.containsLocal(
+                  (stmt.expression as AssignExpression).name)) {
+            preservedVariables.add((stmt.expression as AssignExpression).name);
+          }
+        }
+      }
+
+      // Invalidate compiled script caches so future calls use patched code.
+      _cachedProgram = null;
+      _cachedProgramSource = null;
+      _cachedUniversalChunk = null;
+      _cachedTier1Program = null;
+      _cachedTier1Attempted = false;
+
+      if (newStatements.isNotEmpty) {
+        final subProgram = Program(newStatements, program.span);
+        final eval = QudsEvaluator(
+          globalEnv: _globalEnv,
+          onPrint: (text, span) => _events.add(QudsPrintEvent(text, span: span)),
+          onOutput: (out, span) => _events.add(QudsOutputEvent(out, span: span)),
+          onImport: _handleImport,
+          maxSteps: policy.maxSteps,
+          timeout: policy.timeout,
+          maxCallDepth: policy.maxCallDepth,
+          maxCollectionLength: policy.maxCollectionLength,
+          maxStringLength: policy.maxStringLength,
+          maxHeapBytes: policy.maxHeapBytes,
+          allowMutation: policy.allowMutation,
+          allowAsync: policy.allowAsync,
+          allowClasses: policy.allowClasses,
+          allowExceptions: policy.allowExceptions,
+          allowImports: policy.allowImports,
+        );
+        await eval.executeProgram(subProgram);
+      }
+
+      return QudsHotReloadResult(
+        succeeded: true,
+        updatedFunctions: List.unmodifiable(updatedFunctions),
+        updatedClasses: List.unmodifiable(updatedClasses),
+        preservedVariables: List.unmodifiable(preservedVariables),
+      );
+    } catch (err) {
+      return QudsHotReloadResult(
+        succeeded: false,
+        error: err,
+      );
+    }
+  }
+
+  // =========================================================================
+  // Point 7: Session Checkpoints (saveCheckpoint & restoreCheckpoint)
+  // =========================================================================
+
+  static const List<int> _checkpointMagic = [0x51, 0x43, 0x48, 0x4B]; // 'QCHK'
+
+  /// Captures a binary checkpoint snapshot of all serializable user globals,
+  /// typed buffers, class instances, simulation state, interactive inputs, and
+  /// deterministic PRNG/clock state (if active).
+  Uint8List saveCheckpoint({String? label}) {
+    final encodedGlobals = <String, Object?>{};
+    for (final entry in _globalEnv.localSlots.entries) {
+      if (_builtinNames.contains(entry.key)) continue;
+      final slot = entry.value;
+      if (!slot.initialized) continue;
+      final enc = _encodeCheckpointValue(slot.value);
+      if (enc != _unserializableMarker) {
+        encodedGlobals[entry.key] = {
+          'm': slot.mutable,
+          'v': enc,
+        };
+      }
+    }
+    final payload = <String, Object?>{
+      'version': 1,
+      'label': label ?? '',
+      'timestampMicros': DateTime.now().toUtc().microsecondsSinceEpoch,
+      'globals': encodedGlobals,
+      'sim': {
+        for (final e in _simulationState.entries)
+          if (_encodeCheckpointValue(e.value) != _unserializableMarker)
+            e.key: _encodeCheckpointValue(e.value),
+      },
+      'inputs': {
+        for (final e in _interactiveInputs.entries)
+          if (_encodeCheckpointValue(e.value) != _unserializableMarker)
+            e.key: _encodeCheckpointValue(e.value),
+      },
+      if (_deterministic != null)
+        'det': {
+          'seed': _deterministic!.seed,
+          'rngState': _deterministic!.rng.state,
+          'clockMicros': _deterministic!.clock.nowMicros,
+        },
+    };
+    final jsonBytes = utf8.encode(jsonEncode(payload));
+    final out = Uint8List(6 + jsonBytes.length);
+    out.setRange(0, 4, _checkpointMagic);
+    out[4] = 1;
+    out[5] = 0;
+    out.setRange(6, out.length, jsonBytes);
+    return out;
+  }
+
+  /// Restores session state from a binary checkpoint created by [saveCheckpoint].
+  QudsCheckpointInfo restoreCheckpoint(Uint8List bytes) {
+    if (bytes.length < 6 ||
+        bytes[0] != _checkpointMagic[0] ||
+        bytes[1] != _checkpointMagic[1] ||
+        bytes[2] != _checkpointMagic[2] ||
+        bytes[3] != _checkpointMagic[3]) {
+      throw const FormatException(
+        'Invalid Quds checkpoint header (expected QCHK).',
+      );
+    }
+    final payload =
+        jsonDecode(utf8.decode(bytes.sublist(6))) as Map<String, Object?>;
+    final rawGlobals =
+        (payload['globals'] as Map?)?.cast<String, Object?>() ?? const {};
+    var restored = 0;
+    for (final entry in rawGlobals.entries) {
+      final cell = (entry.value as Map).cast<String, Object?>();
+      final val = _decodeCheckpointValue(cell['v']);
+      final mutable = cell['m'] == true;
+      _globalEnv.define(entry.key, val, mutable: mutable);
+      restored++;
+    }
+    final rawSim = (payload['sim'] as Map?)?.cast<String, Object?>();
+    if (rawSim != null) {
+      _simulationState.clear();
+      for (final e in rawSim.entries) {
+        _simulationState[e.key] = _decodeCheckpointValue(e.value);
+      }
+    }
+    final rawInputs = (payload['inputs'] as Map?)?.cast<String, Object?>();
+    if (rawInputs != null) {
+      _interactiveInputs.clear();
+      for (final e in rawInputs.entries) {
+        _interactiveInputs[e.key] = _decodeCheckpointValue(e.value);
+      }
+    }
+    final det = (payload['det'] as Map?)?.cast<String, Object?>();
+    if (det != null && _deterministic != null) {
+      _deterministic!.rng.state = (det['rngState'] as num).toInt();
+      _deterministic!.clock.setTimeMicros((det['clockMicros'] as num).toInt());
+    }
+    return QudsCheckpointInfo(
+      label: (payload['label'] as String?) ?? '',
+      restoredVariables: restored,
+      timestampMicros: (payload['timestampMicros'] as num?)?.toInt() ?? 0,
+      byteLength: bytes.length,
+    );
+  }
+
+  static const Object _unserializableMarker = Object();
+
+  Object? _encodeCheckpointValue(Object? value) {
+    if (value == null || value is bool || value is int || value is String) {
+      return value;
+    }
+    if (value is double) {
+      if (value.isNaN || value.isInfinite) return {'__qd': value.toString()};
+      return value;
+    }
+    if (value is QudsTypedBuffer) {
+      return {
+        '__qtb': value.kind.name,
+        'd': value.toList(),
+      };
+    }
+    if (value is QudsInstance) {
+      final fields = <String, Object?>{};
+      for (final e in value.fields.entries) {
+        final enc = _encodeCheckpointValue(e.value);
+        if (enc != _unserializableMarker) fields[e.key] = enc;
+      }
+      return {
+        '__qinst': value.qudsClass.name,
+        'f': fields,
+      };
+    }
+    if (value is List) {
+      final out = <Object?>[];
+      for (final e in value) {
+        final enc = _encodeCheckpointValue(e);
+        if (enc == _unserializableMarker) return _unserializableMarker;
+        out.add(enc);
+      }
+      return out;
+    }
+    if (value is Set) {
+      final out = <Object?>[];
+      for (final e in value) {
+        final enc = _encodeCheckpointValue(e);
+        if (enc == _unserializableMarker) return _unserializableMarker;
+        out.add(enc);
+      }
+      return {'__qset': out};
+    }
+    if (value is Map) {
+      final out = <String, Object?>{};
+      for (final e in value.entries) {
+        final enc = _encodeCheckpointValue(e.value);
+        if (enc == _unserializableMarker) return _unserializableMarker;
+        out['${e.key}'] = enc;
+      }
+      return {'__qmap': out};
+    }
+    return _unserializableMarker;
+  }
+
+  Object? _decodeCheckpointValue(Object? raw) {
+    if (raw == null || raw is bool || raw is num || raw is String) return raw;
+    if (raw is List) {
+      return [for (final e in raw) _decodeCheckpointValue(e)];
+    }
+    if (raw is Map) {
+      final m = raw.cast<String, Object?>();
+      if (m.containsKey('__qd')) {
+        final s = m['__qd'] as String;
+        if (s == 'NaN') return double.nan;
+        if (s == 'Infinity') return double.infinity;
+        if (s == '-Infinity') return double.negativeInfinity;
+      }
+      if (m.containsKey('__qtb')) {
+        final kindName = m['__qtb'] as String;
+        final kind = QudsTypedBufferKind.values.firstWhere(
+          (k) => k.name == kindName,
+          orElse: () => QudsTypedBufferKind.float64,
+        );
+        return QudsTypedBuffer.fromIterable(kind, m['d'] as List);
+      }
+      if (m.containsKey('__qset')) {
+        return {
+          for (final e in (m['__qset'] as List)) _decodeCheckpointValue(e),
+        };
+      }
+      if (m.containsKey('__qmap')) {
+        final inner = (m['__qmap'] as Map).cast<String, Object?>();
+        return <Object?, Object?>{
+          for (final e in inner.entries) e.key: _decodeCheckpointValue(e.value),
+        };
+      }
+      if (m.containsKey('__qinst')) {
+        final clsName = m['__qinst'] as String;
+        final fields = <String, Object?>{
+          for (final e in (m['f'] as Map).cast<String, Object?>().entries)
+            e.key: _decodeCheckpointValue(e.value),
+        };
+        final liveCls = _globalEnv.localSlots[clsName]?.value;
+        if (liveCls is QudsClass) {
+          return QudsInstance(liveCls, fields);
+        }
+        return fields;
+      }
+      return <Object?, Object?>{
+        for (final e in m.entries) e.key: _decodeCheckpointValue(e.value),
+      };
+    }
+    return raw;
+  }
+
+  // =========================================================================
+  // Point 8: Deterministic Frame Step & Exact `.qreplay` Replay
+  // =========================================================================
+
+  /// Executes one deterministic simulation frame with [dt] and [inputs],
+  /// advancing the virtual clock and recording the frame into `.qreplay`.
+  Future<QudsRunResult> stepDeterministicFrame(
+    String source, {
+    double dt = 1.0 / 60.0,
+    Map<String, Object?> inputs = const {},
+    String file = '<deterministic>',
+  }) async {
+    final det = _deterministic ??= QudsDeterministicController(seed: 1337);
+    det.clock.advanceSeconds(dt);
+    final res = await updateInteractiveInputs(
+      {
+        ...inputs,
+        '__quds_anim_t': det.clock.elapsedSeconds,
+        '__quds_anim_dt': dt,
+        '__quds_anim_frame': det.frameCount,
+      },
+      source: source,
+      file: file,
+    );
+    det.recordFrame(
+      dt: dt,
+      inputs: inputs,
+      resultSummary: '${res.value}',
+    );
+    return res;
+  }
+
+  /// Replays a recorded [QudsReplayLog] (`.qreplay`) from scratch using its
+  /// exact seed, virtual clock timestamps, and per-frame inputs, returning
+  /// every frame's result so hosts can verify bit-for-bit determinism.
+  Future<List<QudsRunResult>> replayFromLog(
+    String source,
+    QudsReplayLog replayLog, {
+    String file = '<replay>',
+  }) async {
+    _deterministic = QudsDeterministicController(
+      seed: replayLog.seed,
+      initialClockMicros: replayLog.initialClockMicros,
+    );
+    resetAnimation();
+    final results = <QudsRunResult>[];
+    for (final frame in replayLog.frames) {
+      _deterministic!.clock.setTimeMicros(frame.clockMicros);
+      final res = await updateInteractiveInputs(
+        {
+          ...frame.inputs,
+          '__quds_anim_t': _deterministic!.clock.elapsedSeconds,
+          '__quds_anim_dt': frame.dt,
+          '__quds_anim_frame': frame.frame,
+        },
+        source: source,
+        file: file,
+      );
+      results.add(res);
+      if (!res.succeeded) break;
+    }
+    return results;
+  }
+}
+
+/// Summary returned by [QudsSession.hotPatchFunction] and
+/// [QudsSession.hotReloadPreservingState].
+class QudsHotReloadResult {
+  const QudsHotReloadResult({
+    required this.succeeded,
+    this.updatedFunctions = const [],
+    this.updatedClasses = const [],
+    this.preservedVariables = const [],
+    this.error,
+  });
+
+  final bool succeeded;
+  final List<String> updatedFunctions;
+  final List<String> updatedClasses;
+  final List<String> preservedVariables;
+  final Object? error;
+}
+
+/// Metadata returned by [QudsSession.restoreCheckpoint].
+class QudsCheckpointInfo {
+  const QudsCheckpointInfo({
+    required this.label,
+    required this.restoredVariables,
+    required this.timestampMicros,
+    required this.byteLength,
+  });
+
+  final String label;
+  final int restoredVariables;
+  final int timestampMicros;
+  final int byteLength;
 }

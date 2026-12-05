@@ -170,7 +170,20 @@ export 'src/interpreter/policy.dart'
         QudsStatementInterceptor;
 export 'src/interpreter/profiler.dart'
     show QudsCallNode, QudsLineProfile, QudsProfiler;
-export 'src/interpreter/session.dart' show QudsRunResult, QudsSession;
+export 'src/interpreter/deterministic_replay.dart'
+    show
+        QudsDeterministicController,
+        QudsDeterministicRng,
+        QudsReplayFrame,
+        QudsReplayLog,
+        QudsVirtualClock,
+        buildQudsReplayModule;
+export 'src/interpreter/session.dart'
+    show
+        QudsCheckpointInfo,
+        QudsHotReloadResult,
+        QudsRunResult,
+        QudsSession;
 export 'src/interpreter/stream_bridge.dart'
     show QudsStreamBridge, QudsStreamSample;
 export 'src/interpreter/values.dart'

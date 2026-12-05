@@ -24,6 +24,7 @@ import 'dart:typed_data';
 
 import '../crypto/ed25519.dart';
 import 'bytecode_vm.dart';
+import 'fn_bytecode_vm.dart';
 
 /// Kind of payload inside a `.qbc` binary envelope.
 enum QbcPayloadKind {
@@ -270,6 +271,7 @@ class QbcBundle {
     required this.entryPoint,
     required Map<String, String> files,
     Map<String, QudsBytecodeProgram> compiledPrograms = const {},
+    Map<String, QudsCompiledUserFn> compiledFunctions = const {},
     Map<String, Object?> metadata = const {},
   })  : files = Map<String, String>.unmodifiable(
           Map<String, String>.fromEntries(
@@ -279,6 +281,12 @@ class QbcBundle {
         compiledPrograms = Map<String, QudsBytecodeProgram>.unmodifiable(
           Map<String, QudsBytecodeProgram>.fromEntries(
             compiledPrograms.entries.toList()
+              ..sort((a, b) => a.key.compareTo(b.key)),
+          ),
+        ),
+        compiledFunctions = Map<String, QudsCompiledUserFn>.unmodifiable(
+          Map<String, QudsCompiledUserFn>.fromEntries(
+            compiledFunctions.entries.toList()
               ..sort((a, b) => a.key.compareTo(b.key)),
           ),
         ),
@@ -293,6 +301,9 @@ class QbcBundle {
   /// Optional precompiled Tier-1 bytecode programs keyed by file path.
   final Map<String, QudsBytecodeProgram> compiledPrograms;
 
+  /// Optional precompiled function bytecode chunks keyed by `file::fnName`.
+  final Map<String, QudsCompiledUserFn> compiledFunctions;
+
   /// Arbitrary JSON-serializable metadata (release version, manifest, etc.).
   final Map<String, Object?> metadata;
 
@@ -303,17 +314,19 @@ class QbcBundle {
       };
 
   /// Compiles a [QbcBundle] from [files], automatically attaching precompiled
-  /// Tier-1 bytecode for any file that qualifies for [QudsBytecodeVm].
+  /// Tier-1 bytecode and function-level register bytecode (`QudsFnBytecodeVm`).
   factory QbcBundle.compileFromSources({
     required String entryPoint,
     required Map<String, String> files,
     Map<String, Object?> metadata = const {},
     bool precompileTier1 = true,
+    bool precompileFunctions = true,
   }) {
     final compiled = <String, QudsBytecodeProgram>{};
-    if (precompileTier1) {
-      for (final entry in files.entries) {
-        if (!entry.key.endsWith('.quds')) continue;
+    final compiledFns = <String, QudsCompiledUserFn>{};
+    for (final entry in files.entries) {
+      if (!entry.key.endsWith('.quds')) continue;
+      if (precompileTier1) {
         try {
           final prog = QudsBytecodeCompiler.tryCompileSource(
             entry.value,
@@ -326,11 +339,18 @@ class QbcBundle {
           // Non-Tier-1 or module-scoped files fall back cleanly to Universal VM.
         }
       }
+      if (precompileFunctions) {
+        final fns = precompileQudsSourceFunctions(entry.value, file: entry.key);
+        for (final fnEntry in fns.entries) {
+          compiledFns['${entry.key}::${fnEntry.key}'] = fnEntry.value;
+        }
+      }
     }
     return QbcBundle(
       entryPoint: entryPoint,
       files: files,
       compiledPrograms: compiled,
+      compiledFunctions: compiledFns,
       metadata: metadata,
     );
   }
@@ -520,6 +540,17 @@ abstract final class QbcCodec {
       w.writeString(entry.key);
       _writeProgramPayload(w, entry.value);
     }
+    if (bundle.compiledFunctions.isNotEmpty) {
+      final encodedFns = <String, Map<String, Object?>>{};
+      for (final entry in bundle.compiledFunctions.entries) {
+        final wire = entry.value.tryToWireMap();
+        if (wire != null) encodedFns[entry.key] = wire;
+      }
+      if (encodedFns.isNotEmpty) {
+        w.writeUint32(0x464E4243); // 'FNBC' function bytecode section magic
+        w.writeString(jsonEncode(encodedFns));
+      }
+    }
     return _wrapEnvelope(
       QbcPayloadKind.workspaceBundle,
       w.toBytes(),
@@ -570,6 +601,26 @@ abstract final class QbcCodec {
       }
       compiledPrograms[path] = prog;
     }
+    final compiledFunctions = <String, QudsCompiledUserFn>{};
+    if (!r.isAtEnd) {
+      final magic = r.readUint32();
+      if (magic != 0x464E4243) {
+        throw const QbcException(
+          'QBC02',
+          'Unexpected trailing bytes in .qbc bundle payload.',
+        );
+      }
+      final rawFnJson = jsonDecode(r.readString());
+      if (rawFnJson is Map) {
+        for (final e in rawFnJson.entries) {
+          if (e.value is Map) {
+            compiledFunctions['${e.key}'] = QudsCompiledUserFn.fromWireMap(
+              Map<String, Object?>.from(e.value as Map),
+            );
+          }
+        }
+      }
+    }
     if (!r.isAtEnd) {
       throw const QbcException(
         'QBC02',
@@ -581,6 +632,7 @@ abstract final class QbcCodec {
         entryPoint: entryPoint,
         files: files,
         compiledPrograms: compiledPrograms,
+        compiledFunctions: compiledFunctions,
         metadata: metadata,
       ),
       sha256Hex: env.sha256Hex,

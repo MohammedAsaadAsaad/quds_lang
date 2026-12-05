@@ -18,6 +18,7 @@ import 'environment.dart';
 import 'exceptions.dart';
 import 'fn_bytecode_vm.dart';
 import 'profiler.dart';
+import 'typed_buffers.dart';
 import 'values.dart';
 
 /// Hook invoked before executing a statement (used by debugger & policy).
@@ -58,6 +59,7 @@ class QudsEvaluator {
     this.maxCallDepth = 256,
     this.maxCollectionLength,
     this.maxStringLength,
+    this.maxHeapBytes,
     this.maxLoopIterations,
     this.yieldEveryNSteps = 2000,
     this.allowMutation = true,
@@ -87,6 +89,7 @@ class QudsEvaluator {
   final int maxCallDepth;
   final int? maxCollectionLength;
   final int? maxStringLength;
+  final int? maxHeapBytes;
   final int? maxLoopIterations;
   final int yieldEveryNSteps;
   final bool allowMutation;
@@ -98,6 +101,8 @@ class QudsEvaluator {
   final Map<String, Object?> interactiveInputs;
 
   int _steps = 0;
+  int _allocatedBytes = 0;
+  int get allocatedBytes => _allocatedBytes;
   int _nextCheckStep = 0;
   int _lastYieldUs = 0;
   int _callDepth = 0;
@@ -355,7 +360,7 @@ class QudsEvaluator {
     return null;
   }
 
-  void _checkCollectionSize(int size, SourceSpan span) {
+  void _checkCollectionSize(int size, SourceSpan span, {int? deltaBytes}) {
     if (maxCollectionLength != null && size > maxCollectionLength!) {
       throw QudsPolicyViolationException(
         QudsPolicyViolationKind.collectionLimit,
@@ -364,6 +369,7 @@ class QudsEvaluator {
         stackFrames: stackFrames,
       );
     }
+    vmRecordAllocation(deltaBytes ?? 16, span);
   }
 
   void _checkStringLength(int length, SourceSpan span) {
@@ -375,6 +381,7 @@ class QudsEvaluator {
         stackFrames: stackFrames,
       );
     }
+    vmRecordAllocation(length * 2, span);
   }
 
   bool _isCompileTimeAnnotation(Metadata note) {
@@ -1299,6 +1306,8 @@ class QudsEvaluator {
       } else {
         items = iterableVal;
       }
+    } else if (iterableVal is QudsTypedBuffer) {
+      items = iterableVal.elements;
     } else if (iterableVal is Iterable) {
       items = iterableVal;
     } else if (iterableVal is String) {
@@ -1539,6 +1548,11 @@ class QudsEvaluator {
       newValue = await _applyBinaryOp(existing, baseOp, rhs, span);
     }
 
+    if (container is QudsTypedBuffer) {
+      final idx = _expectInt(index, target.index.span);
+      container.setAt(idx, newValue, span);
+      return;
+    }
     if (container is List) {
       final idx = _expectInt(index, target.index.span);
       final resolved = idx < 0 ? container.length + idx : idx;
@@ -3645,6 +3659,7 @@ class QudsEvaluator {
     }
 
     final instance = QudsInstance(klass, fields);
+    vmRecordAllocation(64 + fields.length * 16, span);
 
     if (effectiveCtor != null) {
       for (final f in allFields) {
@@ -3882,6 +3897,10 @@ class QudsEvaluator {
     }
     if (container is Map) {
       return container[index];
+    }
+    if (container is QudsTypedBuffer) {
+      final idx = _expectInt(index, span);
+      return container.getAt(idx, span);
     }
     if (container is String) {
       final idx = _expectInt(index, span);
@@ -4162,13 +4181,91 @@ class QudsEvaluator {
       );
     }
 
+    if (receiver is QudsTypedBuffer) {
+      return receiver.resolveMember(name, span);
+    }
+
     // Core built-in members on standard Dart / Quds values.
     final builtin = _lookupBuiltinMember(receiver, name, span);
     if (builtin != _noMember) return builtin;
 
+    final candidates = <String>[
+      if (receiver is QudsInstance) ...[
+        ...receiver.fields.keys,
+        ...receiver.qudsClass.methods.keys,
+        ...receiver.qudsClass.properties.keys,
+      ] else if (receiver is List) ...const [
+        'length',
+        'isEmpty',
+        'isNotEmpty',
+        'first',
+        'last',
+        'add',
+        'addAll',
+        'insert',
+        'remove',
+        'removeAt',
+        'removeLast',
+        'contains',
+        'indexOf',
+        'map',
+        'where',
+        'filter',
+        'fold',
+        'reduce',
+        'sort',
+        'join',
+        'reversed',
+        'clear',
+      ] else if (receiver is Map) ...const [
+        'length',
+        'isEmpty',
+        'isNotEmpty',
+        'keys',
+        'values',
+        'entries',
+        'containsKey',
+        'containsValue',
+        'remove',
+        'clear',
+        'putIfAbsent',
+      ] else if (receiver is String) ...const [
+        'length',
+        'isEmpty',
+        'isNotEmpty',
+        'toLowerCase',
+        'toUpperCase',
+        'trim',
+        'split',
+        'contains',
+        'startsWith',
+        'endsWith',
+        'replaceAll',
+        'substring',
+        'indexOf',
+      ] else if (receiver is QudsTypedBuffer) ...const [
+        'length',
+        'byteLength',
+        'fill',
+        'sum',
+        'dot',
+        'scale',
+        'addInPlace',
+        'slice',
+        'copy',
+        'toList',
+        'asBytes',
+      ],
+    ];
+    final hints = qudsSuggestSimilar(name, candidates);
+    final suffix = hints.isEmpty
+        ? ''
+        : ' Did you mean ${hints.map((h) => '`$h`').join(' or ')}?';
     throw QudsRuntimeException(
-      'Type `${qudsTypeName(receiver)}` has no member `$name`.',
+      'Type `${qudsTypeName(receiver)}` has no member `$name`.$suffix',
       span,
+      stackFrames: stackFrames,
+      suggestions: hints,
     );
   }
 
@@ -5710,6 +5807,10 @@ class QudsEvaluator {
 
   void _assignIndexSync(
       Object? container, Object? idx, Object? rhs, SourceSpan span) {
+    if (container is QudsTypedBuffer && idx is int) {
+      container.setAt(idx, rhs, span);
+      return;
+    }
     if (container is List && idx is int) {
       if (idx < 0 || idx >= container.length) {
         throw QudsRuntimeException(
@@ -5746,6 +5847,7 @@ class QudsEvaluator {
         !meta.hasClosuresOrLocalFns &&
         stmt.elseBody.isEmpty &&
         maxLoopIterations == null &&
+        maxHeapBytes == null &&
         allowMutation &&
         onBeforeStatement == null &&
         onBeforeCall == null &&
@@ -6137,6 +6239,8 @@ class QudsEvaluator {
       } else {
         material = iterableVal.toList();
       }
+    } else if (iterableVal is QudsTypedBuffer) {
+      material = List<Object?>.from(iterableVal.elements);
     } else if (iterableVal is List) {
       material = List<Object?>.from(iterableVal);
     } else if (iterableVal is Iterable) {
@@ -6585,6 +6689,9 @@ class QudsEvaluator {
       return container[realIdx];
     }
     if (container is Map) return container[idx];
+    if (container is QudsTypedBuffer && idx is int) {
+      return container.getAt(idx, span);
+    }
     if (container is String && idx is int) {
       final realIdx = idx < 0 ? container.length + idx : idx;
       if (realIdx < 0 || realIdx >= container.length) {
@@ -6763,6 +6870,9 @@ class QudsEvaluator {
     if (receiver is QudsNamespace) return receiver.getMember(name, span);
     if (receiver is QudsCallableNamespace) {
       return receiver.getMember(name, span);
+    }
+    if (receiver is QudsTypedBuffer) {
+      return receiver.resolveMember(name, span);
     }
     if (receiver is QudsLoopContext) return receiver.getMember(name, span);
     if (receiver is List) {
@@ -7441,6 +7551,7 @@ class QudsEvaluator {
       }
     }
     final instance = QudsInstance(klass, fields);
+    vmRecordAllocation(64 + fields.length * 16, span);
     var posIdx = 0;
     for (final f in allFields) {
       if (f.isStatic || f.isEvent || f.lazyBody != null || f.isConst) continue;
@@ -7547,6 +7658,42 @@ class QudsEvaluator {
     SourceSpan span,
   ) =>
       _applyTypeTestSync(v, operator, type, span);
+
+  /// Returns whether runtime value [v] matches Quds type annotation [type]
+  /// (used by bytecode VM typed `catch` handlers).
+  bool vmMatchesType(Object? v, String type) => _matchesType(v, type);
+
+  /// Whether field [name] on [cls] can be read directly from `instance.fields`
+  /// via the bytecode VM's monomorphic inline cache (no hooks/decorators/getters).
+  bool vmCanFastReadField(QudsClass cls, String name) =>
+      !cls.hasAnyFieldHooks &&
+      !cls.hasAnyMethodDecorators &&
+      cls.lookupProperty(name) == null;
+
+  /// Whether field [name] on [cls] can be written directly into `instance.fields`
+  /// via the bytecode VM's monomorphic inline cache (mutable, no hooks/setters).
+  bool vmCanFastWriteField(QudsClass cls, String name) {
+    if (cls.hasAnyFieldHooks || cls.lookupProperty(name) != null) return false;
+    final decl = _findFieldDecl(cls, name);
+    if (decl != null && !decl.mutable) return false;
+    return true;
+  }
+
+  /// Tracks cumulative heap bytes allocated during this session and enforces
+  /// `maxHeapBytes` quota when configured.
+  void vmRecordAllocation(int bytes, SourceSpan span) {
+    if (bytes <= 0) return;
+    _allocatedBytes += bytes;
+    final limit = maxHeapBytes;
+    if (limit != null && _allocatedBytes > limit) {
+      throw QudsPolicyViolationException(
+        QudsPolicyViolationKind.memoryLimit,
+        'Memory quota exceeded: allocated $_allocatedBytes bytes (limit $limit bytes).',
+        span,
+        stackFrames: stackFrames,
+      );
+    }
+  }
 
   /// Evaluates `to` / `to?` conversion.
   FutureOr<Object?> vmApplyConversion(

@@ -58,6 +58,10 @@ class QudsEnvironment {
   /// iteration scope can be reused without reallocating a new HashMap per step.
   void clearLocalSlots() => _slots.clear();
 
+  /// Attaches an existing live [QudsSlot] cell directly into this frame
+  /// (used for shared mutable upvalues in bytecode closures).
+  void attachSlot(String name, QudsSlot slot) => _slots[name] = slot;
+
   /// Resolves a slot walking up the lexical parent chain.
   QudsSlot? resolveSlot(String name) {
     final local = _slots[name];
@@ -68,14 +72,51 @@ class QudsEnvironment {
   /// Resolves a slot strictly in enclosing scopes (excluding this frame).
   QudsSlot? resolveOuterSlot(String name) => parent?.resolveSlot(name);
 
+  /// Collects all variable names visible from this scope up to global.
+  Iterable<String> visibleNames() sync* {
+    final seen = <String>{};
+    QudsEnvironment? cur = this;
+    while (cur != null) {
+      for (final k in cur._slots.keys) {
+        if (seen.add(k)) yield k;
+      }
+      cur = cur.parent;
+    }
+  }
+
+  /// Captures a compact snapshot of initialized non-builtin locals in this frame
+  /// (for rich crash diagnostics).
+  Map<String, Object?> snapshotCrashLocals({int maxEntries = 12}) {
+    final out = <String, Object?>{};
+    QudsEnvironment? cur = this;
+    while (cur != null && !cur.isGlobal && out.length < maxEntries) {
+      for (final e in cur._slots.entries) {
+        if (out.length >= maxEntries) break;
+        if (!e.value.initialized) continue;
+        final v = e.value.value;
+        if (v is QudsCallable || v is QudsNamespace) continue;
+        out.putIfAbsent(e.key, () => v);
+      }
+      if (cur.isFunctionBoundary) break;
+      cur = cur.parent;
+    }
+    return out;
+  }
+
   /// Reads the value of [name], throwing [QudsRuntimeException] if undefined.
   Object? get(String name, SourceSpan span) {
     final slot = resolveSlot(name);
     if (slot == null) {
+      final hints = qudsSuggestSimilar(name, visibleNames());
+      final suffix = hints.isEmpty
+          ? ''
+          : ' Did you mean ${hints.map((h) => '`$h`').join(' or ')}?';
       throw QudsRuntimeException(
-        'Undefined variable `$name`.',
+        'Undefined variable `$name`.$suffix',
         span,
         code: 'E200',
+        suggestions: hints,
+        localSnapshot: snapshotCrashLocals(),
       );
     }
     if (!slot.initialized) {
@@ -83,6 +124,7 @@ class QudsEnvironment {
         'Late variable `$name` was read before initialization.',
         span,
         code: 'E204',
+        localSnapshot: snapshotCrashLocals(),
       );
     }
     return slot.value;
@@ -299,10 +341,16 @@ class QudsEnvironment {
   }) {
     final slot = resolveSlot(name);
     if (slot == null) {
+      final hints = qudsSuggestSimilar(name, visibleNames());
+      final suffix = hints.isEmpty
+          ? ''
+          : ' Did you mean ${hints.map((h) => '`$h`').join(' or ')}?';
       throw QudsRuntimeException(
-        'Undefined variable `$name`.',
+        'Undefined variable `$name`.$suffix',
         span,
         code: 'E200',
+        suggestions: hints,
+        localSnapshot: snapshotCrashLocals(),
       );
     }
     if (!slot.initialized) {

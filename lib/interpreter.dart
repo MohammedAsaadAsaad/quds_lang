@@ -73,7 +73,9 @@ export 'src/interpreter/exceptions.dart'
         QudsPolicyViolationException,
         QudsPolicyViolationKind,
         QudsRuntimeException,
-        QudsStackFrame;
+        QudsStackFrame,
+        qudsLevenshtein,
+        qudsSuggestSimilar;
 export 'src/interpreter/formula_engine.dart'
     show QudsFormulaEngine, QudsFormulaValidationResult;
 export 'src/interpreter/host_bridge.dart'
@@ -246,6 +248,18 @@ export 'src/crypto/ed25519.dart'
         secureRandomBase64Url,
         secureRandomBytes,
         secureRandomHex;
+export 'src/interpreter/bytecode_optimizer.dart'
+    show QudsBytecodeOptStats, QudsFnBytecodeOptimizer;
+export 'src/interpreter/fn_bytecode_vm.dart'
+    show
+        QudsCompiledUserFn,
+        QudsFnBytecodeCompiler,
+        QudsFnBytecodeVm,
+        QudsFnExceptionHandler,
+        QudsFnOp,
+        precompileQudsSourceFunctions;
+export 'src/interpreter/typed_buffers.dart'
+    show QudsTypedBuffer, QudsTypedBufferKind;
 export 'src/interpreter/qbc_format.dart'
     show
         QbcBundle,

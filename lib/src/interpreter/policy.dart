@@ -150,6 +150,7 @@ class QudsExecutionPolicy {
     this.maxCallDepth = 256,
     this.maxCollectionLength,
     this.maxStringLength,
+    this.maxHeapBytes,
     this.maxLoopIterations,
     this.maxOutputCount,
     this.maxPrimitives,
@@ -179,6 +180,7 @@ class QudsExecutionPolicy {
     int maxCallDepth = 256,
     int? maxCollectionLength = 250000,
     int? maxStringLength = 2500000,
+    int? maxHeapBytes,
     int? maxLoopIterations,
     int? maxOutputCount = 256,
     int? maxPrimitives = 50000,
@@ -202,6 +204,7 @@ class QudsExecutionPolicy {
         maxCallDepth: maxCallDepth,
         maxCollectionLength: maxCollectionLength,
         maxStringLength: maxStringLength,
+        maxHeapBytes: maxHeapBytes,
         maxLoopIterations: maxLoopIterations,
         maxOutputCount: maxOutputCount,
         maxPrimitives: maxPrimitives,
@@ -227,6 +230,7 @@ class QudsExecutionPolicy {
     int maxCallDepth = 64,
     int maxCollectionLength = 10000,
     int maxStringLength = 100000,
+    int? maxHeapBytes = 16 * 1024 * 1024,
     int maxLoopIterations = 20000,
     int maxOutputCount = 32,
     int maxPrimitives = 2000,
@@ -252,6 +256,7 @@ class QudsExecutionPolicy {
         maxCallDepth: maxCallDepth,
         maxCollectionLength: maxCollectionLength,
         maxStringLength: maxStringLength,
+        maxHeapBytes: maxHeapBytes,
         maxLoopIterations: maxLoopIterations,
         maxOutputCount: maxOutputCount,
         maxPrimitives: maxPrimitives,
@@ -377,6 +382,7 @@ class QudsExecutionPolicy {
   final int maxCallDepth;
   final int? maxCollectionLength;
   final int? maxStringLength;
+  final int? maxHeapBytes;
   final int? maxLoopIterations;
   final int? maxOutputCount;
   final int? maxPrimitives;
@@ -507,6 +513,7 @@ class QudsExecutionPolicy {
     int? maxCallDepth,
     int? maxCollectionLength,
     int? maxStringLength,
+    int? maxHeapBytes,
     int? maxLoopIterations,
     int? maxOutputCount,
     int? maxPrimitives,
@@ -531,6 +538,7 @@ class QudsExecutionPolicy {
         maxCallDepth: maxCallDepth ?? this.maxCallDepth,
         maxCollectionLength: maxCollectionLength ?? this.maxCollectionLength,
         maxStringLength: maxStringLength ?? this.maxStringLength,
+        maxHeapBytes: maxHeapBytes ?? this.maxHeapBytes,
         maxLoopIterations: maxLoopIterations ?? this.maxLoopIterations,
         maxOutputCount: maxOutputCount ?? this.maxOutputCount,
         maxPrimitives: maxPrimitives ?? this.maxPrimitives,

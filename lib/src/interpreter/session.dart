@@ -34,6 +34,7 @@ import 'policy.dart';
 import 'profiler.dart';
 import 'qbc_format.dart';
 import 'storage_module.dart';
+import 'typed_buffers.dart';
 import 'ui_module.dart';
 import 'values.dart';
 import 'viz_module.dart';
@@ -201,6 +202,7 @@ class QudsSession {
     int? maxCallDepth,
     int? maxCollectionLength,
     int? maxStringLength,
+    int? maxHeapBytes,
     int? maxLoopIterations,
     int? yieldEveryNSteps,
     bool? allowMutation,
@@ -226,6 +228,7 @@ class QudsSession {
           maxCallDepth: maxCallDepth,
           maxCollectionLength: maxCollectionLength,
           maxStringLength: maxStringLength,
+          maxHeapBytes: maxHeapBytes,
           maxLoopIterations: maxLoopIterations,
           yieldEveryNSteps: yieldEveryNSteps,
           allowMutation: allowMutation,
@@ -286,6 +289,11 @@ class QudsSession {
   QudsBytecodeProgram? _cachedTier1Program;
   bool _cachedTier1Attempted = false;
   QudsEvaluator? _activeEvaluator;
+  int _totalAllocatedBytes = 0;
+
+  /// Approximate cumulative heap bytes allocated across runs in this session.
+  int get allocatedBytes =>
+      _totalAllocatedBytes + (_activeEvaluator?.allocatedBytes ?? 0);
   final List<(ExtensionDeclaration, QudsEnvironment)> _sessionExtensions = [];
   List<String>? _activePrinted;
   List<Object>? _activeOutputs;
@@ -597,6 +605,7 @@ class QudsSession {
           maxCallDepth: policy.maxCallDepth,
           maxCollectionLength: policy.maxCollectionLength,
           maxStringLength: policy.maxStringLength,
+          maxHeapBytes: isSdk ? null : policy.maxHeapBytes,
           maxLoopIterations: isSdk ? null : policy.maxLoopIterations,
           yieldEveryNSteps: policy.yieldEveryNSteps,
           allowMutation: isSdk ? true : policy.allowMutation,
@@ -1012,6 +1021,7 @@ class QudsSession {
         !needsStatementHook &&
         !needsCallHook &&
         policy.maxLoopIterations == null &&
+        policy.maxHeapBytes == null &&
         policy.allowMutation;
 
     if (canUseTier1FastPath) {
@@ -1174,6 +1184,7 @@ class QudsSession {
       maxCallDepth: policy.maxCallDepth,
       maxCollectionLength: policy.maxCollectionLength,
       maxStringLength: policy.maxStringLength,
+      maxHeapBytes: policy.maxHeapBytes,
       maxLoopIterations: policy.maxLoopIterations,
       yieldEveryNSteps: policy.yieldEveryNSteps,
       allowMutation: policy.allowMutation,
@@ -1192,7 +1203,9 @@ class QudsSession {
     _activeEvaluator = evaluator;
     final useUniversalVm =
         preferBytecode && !needsStatementHook && !needsCallHook;
-    final allowTier1 = policy.maxLoopIterations == null && policy.allowMutation;
+    final allowTier1 = policy.maxLoopIterations == null &&
+        policy.maxHeapBytes == null &&
+        policy.allowMutation;
     _moduleLoader.preferBytecodeModules = useUniversalVm;
     _moduleLoader.enableTier1Promotion = allowTier1;
     try {
@@ -1226,17 +1239,21 @@ class QudsSession {
       );
     } catch (err) {
       stopwatch.stop();
-      _events.add(QudsErrorEvent(err));
+      final enriched = err is QudsRuntimeException
+          ? err.withContext(sourceCode: source)
+          : err;
+      _events.add(QudsErrorEvent(enriched));
       return QudsRunResult(
         succeeded: false,
         printedLines: List.unmodifiable(printed),
         outputs: List.unmodifiable(outputs),
         stepsExecuted: evaluator.stepsExecuted,
         elapsed: stopwatch.elapsed,
-        error: err,
+        error: enriched,
         usedBytecodeVm: useUniversalVm,
       );
     } finally {
+      _totalAllocatedBytes += evaluator.allocatedBytes;
       if (identical(_activeEvaluator, evaluator)) {
         _activeEvaluator = null;
       }
@@ -1401,6 +1418,7 @@ class QudsSession {
       maxCallDepth: policy.maxCallDepth,
       maxCollectionLength: policy.maxCollectionLength,
       maxStringLength: policy.maxStringLength,
+      maxHeapBytes: policy.maxHeapBytes,
       maxLoopIterations: policy.maxLoopIterations,
       yieldEveryNSteps: policy.yieldEveryNSteps,
       allowMutation: policy.allowMutation,
@@ -1418,6 +1436,17 @@ class QudsSession {
     void add(String name, Object? value) {
       env.define(name, value);
       if (recordAsBuiltins) _builtinNames.add(name);
+    }
+
+    for (final kind in QudsTypedBufferKind.values) {
+      add(
+        kind.typeName,
+        buildTypedBufferConstructor(
+          kind,
+          onAllocateBytes: (bytes, span) =>
+              _activeEvaluator?.vmRecordAllocation(bytes, span),
+        ),
+      );
     }
 
     add(

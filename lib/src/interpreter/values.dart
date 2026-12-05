@@ -467,9 +467,14 @@ class QudsNamespace {
         isSync: true,
       );
     }
+    final hints = qudsSuggestSimilar(member, members.keys);
+    final suffix = hints.isEmpty
+        ? ''
+        : ' Did you mean ${hints.map((h) => '`$h`').join(' or ')}?';
     throw QudsRuntimeException(
-      'Module `$name` has no exported member `$member`.',
+      'Module `$name` has no exported member `$member`.$suffix',
       span,
+      suggestions: hints,
     );
   }
 
@@ -802,7 +807,13 @@ String qudsTypeName(Object? value) {
   if (value is QudsClass) return 'Type<${value.name}>';
   if (value is QudsCallable) return 'Function';
   if (value is QudsNamespace) return 'Module<${value.name}>';
+  if (value is QudsNamedType) return value.qudsTypeName;
   return value.runtimeType.toString();
+}
+
+/// Interface for runtime objects that expose a custom Quds type name.
+abstract interface class QudsNamedType {
+  String get qudsTypeName;
 }
 
 String _stripTypeArgs(String type) {

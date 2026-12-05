@@ -26,10 +26,13 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import '../ast.dart';
-import '../source.dart';
+import '../lexer.dart';
+import '../parser.dart';
+import 'bytecode_optimizer.dart';
 import 'environment.dart';
 import 'evaluator.dart';
 import 'exceptions.dart';
+import 'typed_buffers.dart';
 import 'values.dart';
 
 /// Flat 4-word opcodes (`op`, `dst`, `a`, `b`) for [QudsFnBytecodeVm].
@@ -85,12 +88,79 @@ abstract final class QudsFnOp {
   static const int listAdd = 48;
   static const int typeTest = 49;
   static const int convert = 50;
+  static const int throwErr = 51;
+  static const int rethrowErr = 52;
+  static const int boxLocal = 53;
+  static const int loadBoxed = 54;
+  static const int storeBoxed = 55;
+  static const int makeClosure = 56;
 }
 
+/// Exception handler entry in a [QudsCompiledUserFn]'s exception table.
+///
+/// Handlers are checked innermost-first when a runtime error or `throw` occurs
+/// at instruction PC `startPc <= faultPc < endPc`.
+class QudsFnExceptionHandler {
+  const QudsFnExceptionHandler({
+    required this.startPc,
+    required this.endPc,
+    required this.handlerPc,
+    required this.errReg,
+    this.traceReg = -1,
+    this.typeName,
+    this.isFinally = false,
+  });
+
+  final int startPc;
+  final int endPc;
+  final int handlerPc;
+  final int errReg;
+  final int traceReg;
+  final String? typeName;
+  final bool isFinally;
+}
+
+class _FnPendingThrow {
+  const _FnPendingThrow(this.error);
+  final Object error;
+}
+
+class _FnClosureSpec {
+  const _FnClosureSpec({
+    required this.name,
+    required this.parameters,
+    required this.body,
+    required this.expressionBody,
+    required this.span,
+    required this.captureNames,
+    required this.captureIsLocal,
+    required this.captureIndices,
+    required this.captureMutable,
+  });
+
+  final String name;
+  final List<Parameter> parameters;
+  final List<Statement>? body;
+  final Expression? expressionBody;
+  final SourceSpan span;
+  final List<String> captureNames;
+  final List<bool> captureIsLocal;
+  final List<int> captureIndices;
+  final List<bool> captureMutable;
+}
+
+/// Member access specification with a per-site monomorphic inline cache (IC).
+///
+/// Each `getMember` / `setMember` instruction owns its own `_FnMemberSpec`
+/// instance so repeated field reads/writes on instances of the same [QudsClass]
+/// bypass property/decorator/hook lookup in O(1) pointer identity time.
 class _FnMemberSpec {
-  const _FnMemberSpec(this.name, this.nullAware);
+  _FnMemberSpec(this.name, this.nullAware);
   final String name;
   final bool nullAware;
+  QudsClass? cachedClass;
+  bool cachedPlainField = false;
+  bool cachedMutableField = false;
 }
 
 class _FnCallNSpec {
@@ -126,8 +196,9 @@ class _FnMapConstKeysSpec {
 }
 
 class _FnLoopPatch {
-  _FnLoopPatch(this.continueTarget);
+  _FnLoopPatch(this.continueTarget, {this.finallyDepth = 0});
   final int continueTarget;
+  final int finallyDepth;
   final List<int> breakJumps = [];
 }
 
@@ -142,6 +213,7 @@ class QudsCompiledUserFn {
     required this.arity,
     required this.outerNames,
     required this.mutatedOuters,
+    this.exceptionHandlers = const [],
   });
 
   final String name;
@@ -152,6 +224,199 @@ class QudsCompiledUserFn {
   final int arity;
   final List<String> outerNames;
   final List<bool> mutatedOuters;
+  final List<QudsFnExceptionHandler> exceptionHandlers;
+
+  /// Serializes this compiled function into a JSON-safe wire map for `.qbc`
+  /// persistence, or returns `null` if it embeds non-serializable closure ASTs.
+  Map<String, Object?>? tryToWireMap() {
+    final encConsts = <Object?>[];
+    for (final c in constants) {
+      if (c == null || c is bool || c is num || c is String) {
+        encConsts.add({'t': 'p', 'v': c});
+      } else if (c is QudsMissing) {
+        encConsts.add(const {'t': 'missing'});
+      } else if (c is Duration) {
+        encConsts.add({'t': 'dur', 'us': c.inMicroseconds});
+      } else if (c is _FnMemberSpec) {
+        encConsts.add({'t': 'mem', 'n': c.name, 'na': c.nullAware});
+      } else if (c is _FnCallNSpec) {
+        encConsts.add({'t': 'calln', 's': c.startReg, 'a': c.argc});
+      } else if (c is _FnMemberCallSpec) {
+        encConsts.add({
+          't': 'mcall',
+          'n': c.name,
+          'na': c.nullAware,
+          's': c.startReg,
+          'a': c.argc,
+        });
+      } else if (c is _FnTypeTestSpec) {
+        encConsts.add({'t': 'is', 'op': c.operator, 'ty': c.type});
+      } else if (c is _FnConvertSpec) {
+        encConsts.add({'t': 'to', 'ty': c.type, 'sf': c.safe});
+      } else if (c is _FnMapConstKeysSpec) {
+        for (final k in c.keys) {
+          if (k != null && k is! bool && k is! num && k is! String) return null;
+        }
+        encConsts.add({'t': 'mk', 'ks': c.keys, 's': c.valStartReg});
+      } else if (c is (int, String)) {
+        encConsts.add({'t': 'bf', 'r': c.$1, 'op': c.$2});
+      } else {
+        return null;
+      }
+    }
+    return {
+      'name': name,
+      'code': code.toList(growable: false),
+      'constants': encConsts,
+      'spans': [
+        for (final s in spans) [s.file, s.line, s.column],
+      ],
+      'numRegs': numRegs,
+      'arity': arity,
+      'outerNames': outerNames,
+      'mutatedOuters': mutatedOuters,
+      'exceptionHandlers': [
+        for (final h in exceptionHandlers)
+          {
+            's': h.startPc,
+            'e': h.endPc,
+            'h': h.handlerPc,
+            'er': h.errReg,
+            'tr': h.traceReg,
+            'ty': h.typeName,
+            'f': h.isFinally,
+          },
+      ],
+    };
+  }
+
+  /// Reconstructs a [QudsCompiledUserFn] from a wire map produced by [tryToWireMap].
+  factory QudsCompiledUserFn.fromWireMap(Map<String, Object?> map) {
+    final rawCode = (map['code'] as List).cast<num>();
+    final code = Int32List(rawCode.length);
+    for (var i = 0; i < rawCode.length; i++) {
+      code[i] = rawCode[i].toInt();
+    }
+    final rawConsts = (map['constants'] as List).cast<Map>();
+    final constants = <Object?>[];
+    for (final m in rawConsts) {
+      final tag = m['t'] as String;
+      switch (tag) {
+        case 'p':
+          constants.add(m['v']);
+        case 'missing':
+          constants.add(QudsMissing.instance);
+        case 'dur':
+          constants.add(Duration(microseconds: (m['us'] as num).toInt()));
+        case 'mem':
+          constants.add(_FnMemberSpec(m['n'] as String, m['na'] as bool));
+        case 'calln':
+          constants.add(_FnCallNSpec(
+            (m['s'] as num).toInt(),
+            (m['a'] as num).toInt(),
+          ));
+        case 'mcall':
+          constants.add(_FnMemberCallSpec(
+            m['n'] as String,
+            m['na'] as bool,
+            (m['s'] as num).toInt(),
+            (m['a'] as num).toInt(),
+          ));
+        case 'is':
+          constants.add(_FnTypeTestSpec(m['op'] as String, m['ty'] as String));
+        case 'to':
+          constants.add(_FnConvertSpec(m['ty'] as String, m['sf'] as bool));
+        case 'mk':
+          constants.add(_FnMapConstKeysSpec(
+            List<Object?>.unmodifiable(m['ks'] as List),
+            (m['s'] as num).toInt(),
+          ));
+        case 'bf':
+          constants.add(((m['r'] as num).toInt(), m['op'] as String));
+        default:
+          throw FormatException('Unknown compiled function constant tag: $tag');
+      }
+    }
+    final rawSpans = (map['spans'] as List).cast<List>();
+    final spans = [
+      for (final s in rawSpans)
+        SourceSpan(
+          (s[1] as num).toInt(),
+          (s[2] as num).toInt(),
+          1,
+          file: s[0] as String,
+        ),
+    ];
+    final rawHandlers = (map['exceptionHandlers'] as List? ?? const []).cast<Map>();
+    final handlers = [
+      for (final h in rawHandlers)
+        QudsFnExceptionHandler(
+          startPc: (h['s'] as num).toInt(),
+          endPc: (h['e'] as num).toInt(),
+          handlerPc: (h['h'] as num).toInt(),
+          errReg: (h['er'] as num).toInt(),
+          traceReg: (h['tr'] as num?)?.toInt() ?? -1,
+          typeName: h['ty'] as String?,
+          isFinally: (h['f'] as bool?) ?? false,
+        ),
+    ];
+    return QudsCompiledUserFn(
+      name: map['name'] as String,
+      code: code,
+      constants: List.unmodifiable(constants),
+      spans: List.unmodifiable(spans),
+      numRegs: (map['numRegs'] as num).toInt(),
+      arity: (map['arity'] as num).toInt(),
+      outerNames: List<String>.unmodifiable((map['outerNames'] as List).cast<String>()),
+      mutatedOuters: List<bool>.unmodifiable((map['mutatedOuters'] as List).cast<bool>()),
+      exceptionHandlers: List.unmodifiable(handlers),
+    );
+  }
+}
+
+/// Precompiles all eligible top-level functions in [source] into serializable
+/// [QudsCompiledUserFn] chunks keyed by function name (for `.qbc` bundles).
+Map<String, QudsCompiledUserFn> precompileQudsSourceFunctions(
+  String source, {
+  String file = '<qbc>',
+}) {
+  final out = <String, QudsCompiledUserFn>{};
+  try {
+    final tokens = Lexer().tokenize(source, file: file);
+    final program = Parser(tokens).parse();
+
+    // Build a synthetic top-level symbol table so outer references resolve.
+    final env = QudsEnvironment(isGlobal: true);
+    for (final s in program.statements) {
+      if (s is FunctionDeclaration) {
+        env.define(s.name, null, mutable: false);
+      } else if (s is Binding) {
+        env.define(s.name, null, mutable: s.mode == BindingMode.mutable);
+      } else if (s is ImportDeclaration && s.prefix != null) {
+        env.define(s.prefix!, null, mutable: false);
+      }
+    }
+    for (final s in program.statements) {
+      if (s is! FunctionDeclaration) continue;
+      final userFn = QudsUserFunction(
+        name: s.name,
+        parameters: s.parameters,
+        body: s.body,
+        expressionBody: s.expressionBody,
+        isAsync: s.isAsync,
+        generator: s.generator,
+        closure: env,
+        span: s.span,
+      );
+      final compiled = QudsFnBytecodeCompiler.tryCompile(userFn);
+      if (compiled != null && compiled.tryToWireMap() != null) {
+        out[s.name] = compiled;
+      }
+    }
+  } catch (_) {
+    // Non-compilable files degrade gracefully to runtime AST compilation.
+  }
+  return out;
 }
 
 class _UnsupportedFnBytecode implements Exception {
@@ -166,19 +431,28 @@ class QudsFnBytecodeCompiler {
   final List<int> _code = [];
   final List<Object?> _constants = [];
   final List<SourceSpan> _spans = [];
+  final List<QudsFnExceptionHandler> _exceptionHandlers = [];
 
-  /// Stack of lexical scopes mapping local name -> (regIndex, isMutable).
-  final List<Map<String, (int, bool)>> _scopes = [];
+  /// Stack of lexical scopes mapping local name -> (regIndex, isMutable, isBoxed).
+  final List<Map<String, (int, bool, bool)>> _scopes = [];
   final Map<String, int> _outerIndex = {};
   final List<String> _outerNames = [];
   final List<bool> _mutatedOuters = [];
   final List<_FnLoopPatch> _loops = [];
+  final List<List<Statement>> _activeFinallies = [];
+  final List<int> _activeCatchErrRegs = [];
+  Set<String> _capturedNames = const {};
 
   int _nextReg = 0;
   int _maxReg = 1;
 
   static final Expando<_FnCacheBox> _cache =
       Expando<_FnCacheBox>('quds_fn_bytecode_cache');
+
+  /// Primes the bytecode cache for [fn] (e.g. from a precompiled `.qbc` bundle).
+  static void primeCache(QudsUserFunction fn, QudsCompiledUserFn compiled) {
+    _cache[fn] = _FnCacheBox(compiled);
+  }
 
   /// Returns a cached [QudsCompiledUserFn] for [fn], or `null` if [fn] uses
   /// features that require [QudsEvaluator].
@@ -190,11 +464,14 @@ class QudsFnBytecodeCompiler {
     return compiled;
   }
 
-  static QudsCompiledUserFn? tryCompile(QudsUserFunction fn) {
+  static QudsCompiledUserFn? tryCompile(
+    QudsUserFunction fn, {
+    bool optimize = true,
+  }) {
     if (fn.isAsync ||
         fn.generator.isNotEmpty ||
         fn.receiver != null ||
-        fn.body == null) {
+        (fn.body == null && fn.expressionBody == null)) {
       return null;
     }
     for (final p in fn.parameters) {
@@ -208,7 +485,7 @@ class QudsFnBytecodeCompiler {
     final c = QudsFnBytecodeCompiler._(fn.closure);
     try {
       c._compileFunction(fn);
-      return QudsCompiledUserFn(
+      final raw = QudsCompiledUserFn(
         name: fn.name,
         code: Int32List.fromList(c._code),
         constants: List.unmodifiable(c._constants),
@@ -217,7 +494,9 @@ class QudsFnBytecodeCompiler {
         arity: fn.parameters.length,
         outerNames: List.unmodifiable(c._outerNames),
         mutatedOuters: List.unmodifiable(c._mutatedOuters),
+        exceptionHandlers: List.unmodifiable(c._exceptionHandlers),
       );
+      return optimize ? QudsFnBytecodeOptimizer.optimize(raw) : raw;
     } on _UnsupportedFnBytecode {
       return null;
     }
@@ -255,12 +534,289 @@ class QudsFnBytecodeCompiler {
     _code[pc + 2] = targetPc;
   }
 
-  (int, bool)? _lookupLocal(String name) {
+  (int, bool, bool)? _lookupLocal(String name) {
     for (var i = _scopes.length - 1; i >= 0; i--) {
       final hit = _scopes[i][name];
       if (hit != null) return hit;
     }
     return null;
+  }
+
+  /// Collects all identifier/binding names referenced inside nested closures
+  /// (`Lambda` or nested `FunctionDeclaration`) so enclosing locals are boxed
+  /// into live shared [QudsSlot] upvalue cells while non-captured locals stay
+  /// in raw unboxed registers.
+  static Set<String> _analyzeCapturedNames(
+    List<Statement>? body,
+    Expression? expressionBody,
+  ) {
+    final captured = <String>{};
+
+    late void Function(Statement, Set<String>) collectNamesInStmt;
+    void collectNamesInExpr(Expression? e, Set<String> out) {
+      if (e == null) return;
+      switch (e) {
+        case Identifier(:final name):
+          out.add(name);
+        case UnaryExpression(:final operand):
+          collectNamesInExpr(operand, out);
+        case BinaryExpression(:final left, :final right):
+          collectNamesInExpr(left, out);
+          collectNamesInExpr(right, out);
+        case IfExpression(:final condition, :final thenValue, :final elseValue):
+          collectNamesInExpr(condition, out);
+          collectNamesInExpr(thenValue, out);
+          collectNamesInExpr(elseValue, out);
+        case CallExpression(:final callee, :final arguments):
+          collectNamesInExpr(callee, out);
+          for (final a in arguments) {
+            collectNamesInExpr(a.value, out);
+          }
+        case MemberAccess(:final object):
+          collectNamesInExpr(object, out);
+        case IndexExpression(:final object, :final index):
+          collectNamesInExpr(object, out);
+          collectNamesInExpr(index, out);
+        case ListExpression(:final elements):
+          for (final i in elements) {
+            collectNamesInExpr(i, out);
+          }
+        case SetExpression(:final elements):
+          for (final i in elements) {
+            collectNamesInExpr(i, out);
+          }
+        case MapExpression(:final keys, :final values):
+          for (final k in keys) {
+            collectNamesInExpr(k, out);
+          }
+          for (final v in values) {
+            collectNamesInExpr(v, out);
+          }
+        case InterpolatedString(:final parts):
+          for (final p in parts) {
+            collectNamesInExpr(p, out);
+          }
+        case TypeTestExpression(:final operand):
+          collectNamesInExpr(operand, out);
+        case ConversionExpression(:final operand):
+          collectNamesInExpr(operand, out);
+        case Lambda(:final expressionBody, :final body):
+          collectNamesInExpr(expressionBody, out);
+          if (body != null) {
+            for (final s in body) {
+              collectNamesInStmt(s, out);
+            }
+          }
+        default:
+          break;
+      }
+    }
+
+    collectNamesInStmt = (Statement s, Set<String> out) {
+      switch (s) {
+        case Binding(:final name, :final value):
+          out.add(name);
+          collectNamesInExpr(value, out);
+        case ExpressionStatement(:final expression):
+          collectNamesInExpr(expression, out);
+        case ReturnStatement(:final value):
+          collectNamesInExpr(value, out);
+        case IfStatement(:final condition, :final thenBody, :final elseBody):
+          collectNamesInExpr(condition, out);
+          for (final st in thenBody) {
+            collectNamesInStmt(st, out);
+          }
+          for (final st in elseBody) {
+            collectNamesInStmt(st, out);
+          }
+        case WhenStatement(:final condition, :final body):
+          collectNamesInExpr(condition, out);
+          for (final st in body) {
+            collectNamesInStmt(st, out);
+          }
+        case GuardStatement(:final condition, :final elseBody):
+          collectNamesInExpr(condition, out);
+          for (final st in elseBody) {
+            collectNamesInStmt(st, out);
+          }
+        case WhileStatement(:final condition, :final body, :final elseBody):
+          collectNamesInExpr(condition, out);
+          for (final st in body) {
+            collectNamesInStmt(st, out);
+          }
+          for (final st in elseBody) {
+            collectNamesInStmt(st, out);
+          }
+        case IndexAssignment(:final target, :final value):
+          collectNamesInExpr(target.object, out);
+          collectNamesInExpr(target.index, out);
+          collectNamesInExpr(value, out);
+        case MemberAssignment(:final object, :final value):
+          collectNamesInExpr(object, out);
+          collectNamesInExpr(value, out);
+        case ThrowStatement(:final value):
+          collectNamesInExpr(value, out);
+        case TryStatement(:final body, :final catches, :final finallyBody, :final elseBody):
+          for (final st in body) {
+            collectNamesInStmt(st, out);
+          }
+          for (final c in catches) {
+            for (final st in c.body) {
+              collectNamesInStmt(st, out);
+            }
+          }
+          for (final st in finallyBody) {
+            collectNamesInStmt(st, out);
+          }
+          for (final st in elseBody) {
+            collectNamesInStmt(st, out);
+          }
+        case FunctionDeclaration(:final body, :final expressionBody):
+          collectNamesInExpr(expressionBody, out);
+          if (body != null) {
+            for (final st in body) {
+              collectNamesInStmt(st, out);
+            }
+          }
+        default:
+          break;
+      }
+    };
+
+    void scanForClosuresExpr(Expression? e) {
+      if (e == null) return;
+      switch (e) {
+        case Lambda(:final expressionBody, :final body):
+          collectNamesInExpr(expressionBody, captured);
+          if (body != null) {
+            for (final s in body) {
+              collectNamesInStmt(s, captured);
+            }
+          }
+        case UnaryExpression(:final operand):
+          scanForClosuresExpr(operand);
+        case BinaryExpression(:final left, :final right):
+          scanForClosuresExpr(left);
+          scanForClosuresExpr(right);
+        case IfExpression(:final condition, :final thenValue, :final elseValue):
+          scanForClosuresExpr(condition);
+          scanForClosuresExpr(thenValue);
+          scanForClosuresExpr(elseValue);
+        case CallExpression(:final callee, :final arguments):
+          scanForClosuresExpr(callee);
+          for (final a in arguments) {
+            scanForClosuresExpr(a.value);
+          }
+        case MemberAccess(:final object):
+          scanForClosuresExpr(object);
+        case IndexExpression(:final object, :final index):
+          scanForClosuresExpr(object);
+          scanForClosuresExpr(index);
+        case ListExpression(:final elements):
+          for (final i in elements) {
+            scanForClosuresExpr(i);
+          }
+        case SetExpression(:final elements):
+          for (final i in elements) {
+            scanForClosuresExpr(i);
+          }
+        case MapExpression(:final keys, :final values):
+          for (final k in keys) {
+            scanForClosuresExpr(k);
+          }
+          for (final v in values) {
+            scanForClosuresExpr(v);
+          }
+        case InterpolatedString(:final parts):
+          for (final p in parts) {
+            scanForClosuresExpr(p);
+          }
+        case TypeTestExpression(:final operand):
+          scanForClosuresExpr(operand);
+        case ConversionExpression(:final operand):
+          scanForClosuresExpr(operand);
+        default:
+          break;
+      }
+    }
+
+    void scanForClosuresStmt(Statement s) {
+      switch (s) {
+        case FunctionDeclaration(:final body, :final expressionBody):
+          collectNamesInExpr(expressionBody, captured);
+          if (body != null) {
+            for (final st in body) {
+              collectNamesInStmt(st, captured);
+            }
+          }
+        case Binding(:final value):
+          scanForClosuresExpr(value);
+        case ExpressionStatement(:final expression):
+          scanForClosuresExpr(expression);
+        case ReturnStatement(:final value):
+          scanForClosuresExpr(value);
+        case IfStatement(:final condition, :final thenBody, :final elseBody):
+          scanForClosuresExpr(condition);
+          for (final st in thenBody) {
+            scanForClosuresStmt(st);
+          }
+          for (final st in elseBody) {
+            scanForClosuresStmt(st);
+          }
+        case WhenStatement(:final condition, :final body):
+          scanForClosuresExpr(condition);
+          for (final st in body) {
+            scanForClosuresStmt(st);
+          }
+        case GuardStatement(:final condition, :final elseBody):
+          scanForClosuresExpr(condition);
+          for (final st in elseBody) {
+            scanForClosuresStmt(st);
+          }
+        case WhileStatement(:final condition, :final body, :final elseBody):
+          scanForClosuresExpr(condition);
+          for (final st in body) {
+            scanForClosuresStmt(st);
+          }
+          for (final st in elseBody) {
+            scanForClosuresStmt(st);
+          }
+        case IndexAssignment(:final target, :final value):
+          scanForClosuresExpr(target.object);
+          scanForClosuresExpr(target.index);
+          scanForClosuresExpr(value);
+        case MemberAssignment(:final object, :final value):
+          scanForClosuresExpr(object);
+          scanForClosuresExpr(value);
+        case ThrowStatement(:final value):
+          scanForClosuresExpr(value);
+        case TryStatement(:final body, :final catches, :final finallyBody, :final elseBody):
+          for (final st in body) {
+            scanForClosuresStmt(st);
+          }
+          for (final c in catches) {
+            for (final st in c.body) {
+              scanForClosuresStmt(st);
+            }
+          }
+          for (final st in finallyBody) {
+            scanForClosuresStmt(st);
+          }
+          for (final st in elseBody) {
+            scanForClosuresStmt(st);
+          }
+        default:
+          break;
+      }
+    }
+
+    scanForClosuresExpr(expressionBody);
+    if (body != null) {
+      for (final st in body) {
+        scanForClosuresStmt(st);
+      }
+    }
+    return captured;
   }
 
   int _ensureOuter(String name, {bool mutated = false}) {
@@ -282,11 +838,22 @@ class QudsFnBytecodeCompiler {
   }
 
   void _compileFunction(QudsUserFunction fn) {
-    final rootScope = <String, (int, bool)>{};
+    _capturedNames = _analyzeCapturedNames(fn.body, fn.expressionBody);
+    final rootScope = <String, (int, bool, bool)>{};
     _scopes.add(rootScope);
     for (final p in fn.parameters) {
       final r = _allocReg();
-      rootScope[p.name] = (r, p.mutable);
+      final boxed = _capturedNames.contains(p.name);
+      if (boxed) {
+        final kName = _addConst(p.name);
+        _emit(QudsFnOp.boxLocal, r, kName, p.mutable ? 1 : 0, fn.span);
+      }
+      rootScope[p.name] = (r, p.mutable, boxed);
+    }
+    if (fn.expressionBody != null) {
+      final r = _compileExpr(fn.expressionBody!);
+      _emit(QudsFnOp.ret, r, 0, 0, fn.span);
+      return;
     }
     for (final stmt in fn.body!) {
       _compileStmt(stmt);
@@ -296,12 +863,21 @@ class QudsFnBytecodeCompiler {
 
   void _compileBlock(List<Statement> stmts) {
     final savedReg = _nextReg;
-    _scopes.add(<String, (int, bool)>{});
+    _scopes.add(<String, (int, bool, bool)>{});
     for (final stmt in stmts) {
       _compileStmt(stmt);
     }
     _scopes.removeLast();
     _nextReg = savedReg;
+  }
+
+  void _emitActiveFinallies({int fromDepth = 0}) {
+    for (var i = _activeFinallies.length - 1; i >= fromDepth; i--) {
+      final finBody = _activeFinallies[i];
+      if (finBody.isNotEmpty) {
+        _compileBlock(finBody);
+      }
+    }
   }
 
   /// Detects pure numeric list-fill loops (`while i < n: xs.add(numericExpr); i = i + 1`)
@@ -352,6 +928,160 @@ class QudsFnBytecodeCompiler {
     return hasListAdd && !hasComplexCall;
   }
 
+  void _compileBindNewLocal(
+    String name,
+    Expression value,
+    bool isMutable,
+    SourceSpan span,
+  ) {
+    final reg = _allocReg();
+    final savedTmp = _nextReg;
+    final valReg = _compileExpr(value);
+    if (valReg != reg) {
+      _emit(QudsFnOp.move, reg, valReg, 0, span);
+    }
+    final boxed = _capturedNames.contains(name);
+    if (boxed) {
+      final kName = _addConst(name);
+      _emit(QudsFnOp.boxLocal, reg, kName, isMutable ? 1 : 0, span);
+    }
+    _nextReg = savedTmp;
+    _scopes.last[name] = (reg, isMutable, boxed);
+  }
+
+  int _emitMakeClosure(
+    String name,
+    List<Parameter> parameters,
+    List<Statement>? body,
+    Expression? expressionBody,
+    SourceSpan span,
+  ) {
+    // Capture every currently-visible local variable (already boxed into live QudsSlot).
+    final captureNames = <String>[];
+    final captureIsLocal = <bool>[];
+    final captureIndices = <int>[];
+    final captureMutable = <bool>[];
+    final seen = <String>{};
+    for (var sIdx = _scopes.length - 1; sIdx >= 0; sIdx--) {
+      for (final entry in _scopes[sIdx].entries) {
+        if (!seen.add(entry.key)) continue;
+        final (reg, mut, boxed) = entry.value;
+        if (!boxed) continue;
+        captureNames.add(entry.key);
+        captureIsLocal.add(true);
+        captureIndices.add(reg);
+        captureMutable.add(mut);
+      }
+    }
+    final spec = _addConst(_FnClosureSpec(
+      name: name,
+      parameters: parameters,
+      body: body,
+      expressionBody: expressionBody,
+      span: span,
+      captureNames: captureNames,
+      captureIsLocal: captureIsLocal,
+      captureIndices: captureIndices,
+      captureMutable: captureMutable,
+    ));
+    final dst = _allocReg();
+    _emit(QudsFnOp.makeClosure, dst, spec, 0, span);
+    return dst;
+  }
+
+  void _compileTry(TryStatement stmt) {
+    final hasFinally = stmt.finallyBody.isNotEmpty;
+    if (hasFinally) {
+      _activeFinallies.add(stmt.finallyBody);
+    }
+
+    final tryStart = _code.length;
+    _compileBlock(stmt.body);
+    final tryEnd = _code.length;
+
+    // `else` runs only when `try` completed without throwing.
+    if (stmt.elseBody.isNotEmpty) {
+      _compileBlock(stmt.elseBody);
+    }
+
+    final exitJumps = <int>[];
+    exitJumps.add(_emit(QudsFnOp.jump, 0, 0, 0, stmt.span));
+
+    for (final clause in stmt.catches) {
+      final handlerPc = _code.length;
+      final savedReg = _nextReg;
+      final errReg = _allocReg();
+      final errBoxed = _capturedNames.contains(clause.name);
+      var traceReg = -1;
+      var traceBoxed = false;
+      if (clause.trace != null) {
+        traceReg = _allocReg();
+        traceBoxed = _capturedNames.contains(clause.trace!);
+      }
+
+      _exceptionHandlers.add(QudsFnExceptionHandler(
+        startPc: tryStart,
+        endPc: tryEnd,
+        handlerPc: handlerPc,
+        errReg: errReg,
+        traceReg: traceReg,
+        typeName: clause.type,
+      ));
+
+      if (errBoxed) {
+        final kName = _addConst(clause.name);
+        _emit(QudsFnOp.boxLocal, errReg, kName, 0, clause.span);
+      }
+      if (traceReg != -1 && traceBoxed) {
+        final kTrace = _addConst(clause.trace!);
+        _emit(QudsFnOp.boxLocal, traceReg, kTrace, 0, clause.span);
+      }
+
+      final catchScope = <String, (int, bool, bool)>{
+        clause.name: (errReg, false, errBoxed),
+        if (clause.trace != null)
+          clause.trace!: (traceReg, false, traceBoxed),
+      };
+      _scopes.add(catchScope);
+      _activeCatchErrRegs.add(errReg);
+      for (final s in clause.body) {
+        _compileStmt(s);
+      }
+      _activeCatchErrRegs.removeLast();
+      _scopes.removeLast();
+      _nextReg = savedReg;
+      exitJumps.add(_emit(QudsFnOp.jump, 0, 0, 0, clause.span));
+    }
+
+    final afterCatches = _code.length;
+    for (final j in exitJumps) {
+      _patchJump(j, afterCatches);
+    }
+
+    if (hasFinally) {
+      _activeFinallies.removeLast();
+      // Normal path: execute finally and jump past exceptional-finally handler.
+      _compileBlock(stmt.finallyBody);
+      final jAfterFinally = _emit(QudsFnOp.jump, 0, 0, 0, stmt.span);
+
+      // Exceptional path: capture pending throw, execute finally, then rethrow.
+      final finHandlerPc = _code.length;
+      final savedFinReg = _nextReg;
+      final pendingReg = _allocReg();
+      _exceptionHandlers.add(QudsFnExceptionHandler(
+        startPc: tryStart,
+        endPc: afterCatches,
+        handlerPc: finHandlerPc,
+        errReg: pendingReg,
+        isFinally: true,
+      ));
+      _compileBlock(stmt.finallyBody);
+      _emit(QudsFnOp.rethrowErr, pendingReg, 0, 0, stmt.span);
+      _nextReg = savedFinReg;
+      _patchJump(jAfterFinally, _code.length);
+    }
+  }
+
   void _compileStmt(Statement stmt) {
     switch (stmt) {
       case Binding(
@@ -382,8 +1112,17 @@ class QudsFnBytecodeCompiler {
           final savedTmp = _nextReg;
           if (local != null) {
             if (!local.$2) throw const _UnsupportedFnBytecode(); // E202
-            final rhs = _compileExpr(value);
-            _emitBinary(local.$1, local.$1, rhs, baseOp, stmt.span);
+            if (local.$3) {
+              final curReg = _allocReg();
+              _emit(QudsFnOp.loadBoxed, curReg, local.$1, 0, stmt.span);
+              final rhs = _compileExpr(value);
+              final resReg = _allocReg();
+              _emitBinary(resReg, curReg, rhs, baseOp, stmt.span);
+              _emit(QudsFnOp.storeBoxed, resReg, local.$1, 0, stmt.span);
+            } else {
+              final rhs = _compileExpr(value);
+              _emitBinary(local.$1, local.$1, rhs, baseOp, stmt.span);
+            }
             _nextReg = savedTmp;
             return;
           }
@@ -407,14 +1146,8 @@ class QudsFnBytecodeCompiler {
               _closure.resolveSlot(name) != null) {
             throw const _UnsupportedFnBytecode(); // E203 shadow check
           }
-          final reg = _allocReg();
-          final savedTmp = _nextReg;
-          final valReg = _compileExpr(value);
-          if (valReg != reg) {
-            _emit(QudsFnOp.move, reg, valReg, 0, stmt.span);
-          }
-          _nextReg = savedTmp;
-          _scopes.last[name] = (reg, mode == BindingMode.mutable);
+          _compileBindNewLocal(
+              name, value, mode == BindingMode.mutable, stmt.span);
           return;
         }
 
@@ -427,7 +1160,9 @@ class QudsFnBytecodeCompiler {
           }
           final savedTmp = _nextReg;
           final valReg = _compileExpr(value);
-          if (valReg != existingLocal.$1) {
+          if (existingLocal.$3) {
+            _emit(QudsFnOp.storeBoxed, valReg, existingLocal.$1, 0, stmt.span);
+          } else if (valReg != existingLocal.$1) {
             _emit(QudsFnOp.move, existingLocal.$1, valReg, 0, stmt.span);
           }
           _nextReg = savedTmp;
@@ -446,14 +1181,58 @@ class QudsFnBytecodeCompiler {
           return;
         }
         // Fresh immutable local variable in current scope!
+        _compileBindNewLocal(name, value, false, stmt.span);
+
+      case FunctionDeclaration(
+          :final name,
+          :final parameters,
+          :final body,
+          :final expressionBody,
+          :final isAsync,
+          :final generator,
+        ):
+        if (isAsync || generator.isNotEmpty) {
+          throw const _UnsupportedFnBytecode();
+        }
+        if (_scopes.last.containsKey(name)) {
+          throw const _UnsupportedFnBytecode();
+        }
         final reg = _allocReg();
+        final boxed = _capturedNames.contains(name);
+        if (boxed) {
+          final kName = _addConst(name);
+          _emit(QudsFnOp.boxLocal, reg, kName, 0, stmt.span);
+        }
+        _scopes.last[name] = (reg, false, boxed);
         final savedTmp = _nextReg;
-        final valReg = _compileExpr(value);
-        if (valReg != reg) {
-          _emit(QudsFnOp.move, reg, valReg, 0, stmt.span);
+        final closureReg = _emitMakeClosure(
+          name,
+          parameters,
+          body,
+          expressionBody,
+          stmt.span,
+        );
+        if (boxed) {
+          _emit(QudsFnOp.storeBoxed, closureReg, reg, 0, stmt.span);
+        } else if (closureReg != reg) {
+          _emit(QudsFnOp.move, reg, closureReg, 0, stmt.span);
         }
         _nextReg = savedTmp;
-        _scopes.last[name] = (reg, false);
+
+      case TryStatement():
+        _compileTry(stmt);
+
+      case ThrowStatement(:final value):
+        final savedTmp = _nextReg;
+        final valReg = _compileExpr(value);
+        _emit(QudsFnOp.throwErr, valReg, 0, 0, stmt.span);
+        _nextReg = savedTmp;
+
+      case RethrowStatement():
+        if (_activeCatchErrRegs.isEmpty) {
+          throw const _UnsupportedFnBytecode();
+        }
+        _emit(QudsFnOp.rethrowErr, _activeCatchErrRegs.last, 0, 0, stmt.span);
 
       case ExpressionStatement(:final expression):
         final savedTmp = _nextReg;
@@ -462,11 +1241,21 @@ class QudsFnBytecodeCompiler {
 
       case ReturnStatement(:final value):
         if (value == null) {
+          _emitActiveFinallies();
           _emit(QudsFnOp.retNull, 0, 0, 0, stmt.span);
         } else {
           final savedTmp = _nextReg;
           final r = _compileExpr(value);
-          _emit(QudsFnOp.ret, r, 0, 0, stmt.span);
+          if (_activeFinallies.isNotEmpty) {
+            final retCopy = _allocReg();
+            if (retCopy != r) {
+              _emit(QudsFnOp.move, retCopy, r, 0, stmt.span);
+            }
+            _emitActiveFinallies();
+            _emit(QudsFnOp.ret, retCopy, 0, 0, stmt.span);
+          } else {
+            _emit(QudsFnOp.ret, r, 0, 0, stmt.span);
+          }
           _nextReg = savedTmp;
         }
 
@@ -508,7 +1297,8 @@ class QudsFnBytecodeCompiler {
           throw const _UnsupportedFnBytecode();
         }
         final loopStart = _code.length;
-        final loopPatch = _FnLoopPatch(loopStart);
+        final loopPatch =
+            _FnLoopPatch(loopStart, finallyDepth: _activeFinallies.length);
         _loops.add(loopPatch);
         final savedTmp = _nextReg;
         final condReg = _compileExpr(condition);
@@ -529,6 +1319,7 @@ class QudsFnBytecodeCompiler {
         if (label != null || value != null || _loops.isEmpty) {
           throw const _UnsupportedFnBytecode();
         }
+        _emitActiveFinallies(fromDepth: _loops.last.finallyDepth);
         final bj = _emit(QudsFnOp.jump, 0, 0, 0, stmt.span);
         _loops.last.breakJumps.add(bj);
 
@@ -536,6 +1327,7 @@ class QudsFnBytecodeCompiler {
         if (label != null || _loops.isEmpty) {
           throw const _UnsupportedFnBytecode();
         }
+        _emitActiveFinallies(fromDepth: _loops.last.finallyDepth);
         _emit(QudsFnOp.jumpBack, 0, _loops.last.continueTarget, 2, stmt.span);
 
       case IndexAssignment(:final target, :final operator, :final value):
@@ -557,8 +1349,8 @@ class QudsFnBytecodeCompiler {
         final savedTmp = _nextReg;
         final objReg = _compileExpr(object);
         final valReg = _compileExpr(value);
-        final kName = _addConst(name);
-        _emit(QudsFnOp.setMember, objReg, valReg, kName, stmt.span);
+        final specIdx = _addConst(_FnMemberSpec(name, false));
+        _emit(QudsFnOp.setMember, objReg, valReg, specIdx, stmt.span);
         _nextReg = savedTmp;
 
       default:
@@ -613,11 +1405,27 @@ class QudsFnBytecodeCompiler {
           return dst;
         }
         final local = _lookupLocal(name);
-        if (local != null) return local.$1;
+        if (local != null) {
+          if (local.$3) {
+            final dst = _allocReg();
+            _emit(QudsFnOp.loadBoxed, dst, local.$1, 0, expr.span);
+            return dst;
+          }
+          return local.$1;
+        }
         final outerIdx = _ensureOuter(name);
         final dst = _allocReg();
         _emit(QudsFnOp.loadOuter, dst, outerIdx, 0, expr.span);
         return dst;
+
+      case Lambda(:final parameters, :final expressionBody, :final body):
+        return _emitMakeClosure(
+          '<lambda>',
+          parameters,
+          body,
+          expressionBody,
+          expr.span,
+        );
 
       case UnaryExpression(:final operator, :final operand):
         final src = _compileExpr(operand);
@@ -934,6 +1742,17 @@ class _FnCacheBox {
 
 /// Synchronous-first Register Bytecode Executor for [QudsCompiledUserFn].
 class QudsFnBytecodeVm {
+  /// Number of monomorphic inline-cache fast-path hits across VM member accesses.
+  static int icHits = 0;
+
+  /// Number of monomorphic inline-cache misses (initial populate or polymorphic).
+  static int icMisses = 0;
+
+  /// Resets inline-cache telemetry counters.
+  static void resetIcStats() {
+    icHits = 0;
+    icMisses = 0;
+  }
   const QudsFnBytecodeVm._();
 
   static FutureOr<Object?> execute(
@@ -964,12 +1783,45 @@ class QudsFnBytecodeVm {
       outerSlots[i] = slot;
     }
 
-    final regs = List<Object?>.filled(compiled.numRegs, null);
+    final regs = List<Object?>.filled(compiled.numRegs + 1, null);
+    regs[compiled.numRegs] = fn.closure;
     for (var i = 0; i < compiled.arity; i++) {
       regs[i] = positional[i];
     }
 
     return _runSync(compiled, regs, outerSlots, runtime, 0);
+  }
+
+  /// Searches [compiled.exceptionHandlers] innermost-first for a handler
+  /// covering [faultPc]. Returns handler PC or `-1` if unhandled.
+  static int _dispatchException(
+    QudsCompiledUserFn compiled,
+    int faultPc,
+    Object err,
+    List<Object?> regs,
+    QudsEvaluator runtime,
+  ) {
+    if (err is QudsPolicyViolationException) return -1;
+    final handlers = compiled.exceptionHandlers;
+    if (handlers.isEmpty) return -1;
+    final thrownObj = err is QudsThrownValue ? err.value : err;
+    for (var i = 0; i < handlers.length; i++) {
+      final h = handlers[i];
+      if (faultPc < h.startPc || faultPc >= h.endPc) continue;
+      if (h.isFinally) {
+        regs[h.errReg] = _FnPendingThrow(err);
+        return h.handlerPc;
+      }
+      if (h.typeName == null || runtime.vmMatchesType(thrownObj, h.typeName!)) {
+        regs[h.errReg] = thrownObj;
+        if (h.traceReg >= 0) {
+          regs[h.traceReg] =
+              runtime.stackFrames.reversed.map((f) => '$f').join('\n');
+        }
+        return h.handlerPc;
+      }
+    }
+    return -1;
   }
 
   static FutureOr<Object?> _runSync(
@@ -989,15 +1841,17 @@ class QudsFnBytecodeVm {
     final arg1 = List<Object?>.filled(1, null);
     final arg2 = List<Object?>.filled(2, null);
 
-    while (pc < len) {
-      final op = code[pc];
-      final dst = code[pc + 1];
-      final a = code[pc + 2];
-      final b = code[pc + 3];
-      final spanIdx = pc >> 2;
-      pc += 4;
+    while (true) {
+      try {
+        while (pc < len) {
+          final op = code[pc];
+          final dst = code[pc + 1];
+          final a = code[pc + 2];
+          final b = code[pc + 3];
+          final spanIdx = pc >> 2;
+          pc += 4;
 
-      switch (op) {
+          switch (op) {
         case QudsFnOp.retNull:
           return null;
 
@@ -1415,7 +2269,9 @@ class QudsFnBytecodeVm {
         case QudsFnOp.getIndex:
           final c = regs[a];
           final idx = regs[b];
-          if (c is Map && !checkExt) {
+          if (c is QudsTypedBuffer && idx is int && !checkExt) {
+            regs[dst] = c.getAt(idx, spans[spanIdx]);
+          } else if (c is Map && !checkExt) {
             regs[dst] = c[idx];
           } else if (c is List && idx is int && !checkExt) {
             final realIdx = idx < 0 ? c.length + idx : idx;
@@ -1439,7 +2295,9 @@ class QudsFnBytecodeVm {
           final obj = regs[dst];
           final idx = regs[a];
           final val = regs[b];
-          if ((obj is List && idx is int) || obj is Map) {
+          if (obj is QudsTypedBuffer && idx is int) {
+            obj.setAt(idx, val, spans[spanIdx]);
+          } else if ((obj is List && idx is int) || obj is Map) {
             runtime.vmAssignIndexSync(obj, idx, val, spans[spanIdx]);
           } else {
             return _resumeAfterVoid(
@@ -1454,7 +2312,9 @@ class QudsFnBytecodeVm {
 
         case QudsFnOp.getLength:
           final obj = regs[a];
-          if (obj is String) {
+          if (obj is QudsTypedBuffer) {
+            regs[dst] = obj.length;
+          } else if (obj is String) {
             regs[dst] = obj.length;
           } else if (obj is List) {
             regs[dst] = obj.length;
@@ -1474,8 +2334,30 @@ class QudsFnBytecodeVm {
 
         case QudsFnOp.getMember:
           final spec = constants[b] as _FnMemberSpec;
+          final recv = regs[a];
+          if (recv is QudsInstance) {
+            if (identical(spec.cachedClass, recv.qudsClass)) {
+              if (spec.cachedPlainField && recv.fields.containsKey(spec.name)) {
+                icHits++;
+                regs[dst] = recv.fields[spec.name];
+                continue;
+              }
+            } else {
+              icMisses++;
+              final canFast =
+                  runtime.vmCanFastReadField(recv.qudsClass, spec.name);
+              spec.cachedClass = recv.qudsClass;
+              spec.cachedPlainField = canFast;
+              spec.cachedMutableField = canFast &&
+                  runtime.vmCanFastWriteField(recv.qudsClass, spec.name);
+              if (canFast && recv.fields.containsKey(spec.name)) {
+                regs[dst] = recv.fields[spec.name];
+                continue;
+              }
+            }
+          }
           final res = runtime.vmEvalMemberRead(
-              regs[a], spec.name, spec.nullAware, spans[spanIdx]);
+              recv, spec.name, spec.nullAware, spans[spanIdx]);
           if (res is Future<Object?>) {
             return _resumeAssign(
                 res, dst, compiled, regs, outerSlots, runtime, pc);
@@ -1483,9 +2365,36 @@ class QudsFnBytecodeVm {
           regs[dst] = res;
 
         case QudsFnOp.setMember:
-          final propName = constants[b] as String;
+          final rawConst = constants[b];
+          final spec = rawConst is _FnMemberSpec ? rawConst : null;
+          final propName = spec?.name ?? rawConst as String;
+          final recv = regs[dst];
+          if (spec != null &&
+              recv is QudsInstance &&
+              runtime.allowMutation &&
+              !runtime.vmHasReactiveState) {
+            if (identical(spec.cachedClass, recv.qudsClass)) {
+              if (spec.cachedMutableField) {
+                icHits++;
+                recv.fields[propName] = regs[a];
+                continue;
+              }
+            } else {
+              icMisses++;
+              final canWrite =
+                  runtime.vmCanFastWriteField(recv.qudsClass, propName);
+              spec.cachedClass = recv.qudsClass;
+              spec.cachedPlainField =
+                  runtime.vmCanFastReadField(recv.qudsClass, propName);
+              spec.cachedMutableField = canWrite;
+              if (canWrite) {
+                recv.fields[propName] = regs[a];
+                continue;
+              }
+            }
+          }
           final fut = runtime.vmExecMemberAssign(
-            regs[dst],
+            recv,
             propName,
             '=',
             regs[a],
@@ -1682,9 +2591,68 @@ class QudsFnBytecodeVm {
                 res, dst, compiled, regs, outerSlots, runtime, pc);
           }
           regs[dst] = res;
+
+        case QudsFnOp.throwErr:
+          throw QudsThrownValue(
+            regs[dst],
+            spans[spanIdx],
+            runtime.stackFrames,
+          );
+
+        case QudsFnOp.rethrowErr:
+          final raw = regs[dst];
+          if (raw is _FnPendingThrow) {
+            throw raw.error;
+          }
+          final unwrapped = raw is QudsSlot ? raw.value : raw;
+          throw QudsThrownValue(
+            unwrapped,
+            spans[spanIdx],
+            runtime.stackFrames,
+          );
+
+        case QudsFnOp.boxLocal:
+          final name = constants[a] as String;
+          regs[dst] = QudsSlot(
+            name: name,
+            value: regs[dst],
+            mutable: b != 0,
+          );
+
+        case QudsFnOp.loadBoxed:
+          final slot = regs[a] as QudsSlot;
+          regs[dst] = slot.value;
+
+        case QudsFnOp.storeBoxed:
+          final slot = regs[a] as QudsSlot;
+          slot.value = regs[dst];
+
+        case QudsFnOp.makeClosure:
+          final spec = constants[a] as _FnClosureSpec;
+          final parentEnv = regs[compiled.numRegs] as QudsEnvironment;
+          final closureEnv = QudsEnvironment(parent: parentEnv);
+          for (var i = 0; i < spec.captureNames.length; i++) {
+            final cell = regs[spec.captureIndices[i]] as QudsSlot;
+            closureEnv.attachSlot(spec.captureNames[i], cell);
+          }
+          regs[dst] = QudsUserFunction(
+            name: spec.name,
+            parameters: spec.parameters,
+            body: spec.body,
+            expressionBody: spec.expressionBody,
+            closure: closureEnv,
+            span: spec.span,
+          );
+          }
+        }
+        return null;
+      } catch (err) {
+        final handlerPc =
+            _dispatchException(compiled, pc - 4, err, regs, runtime);
+        if (handlerPc < 0) rethrow;
+        pc = handlerPc;
       }
     }
-    return null;
   }
 
   static FutureOr<Object?> _formatStringN(
@@ -1744,12 +2712,20 @@ class QudsFnBytecodeVm {
     QudsEvaluator runtime,
     int pc,
   ) async {
-    final a = s0 is Future<String> ? await s0 : s0;
-    final b = s1 is Future<String> ? await s1 : s1;
-    final out = '$a$b';
-    runtime.vmCheckStringLength(out.length, span);
-    regs[dst] = out;
-    final next = _runSync(compiled, regs, outerSlots, runtime, pc);
+    var nextPc = pc;
+    try {
+      final a = s0 is Future<String> ? await s0 : s0;
+      final b = s1 is Future<String> ? await s1 : s1;
+      final out = '$a$b';
+      runtime.vmCheckStringLength(out.length, span);
+      regs[dst] = out;
+    } catch (err) {
+      final handlerPc =
+          _dispatchException(compiled, pc - 4, err, regs, runtime);
+      if (handlerPc < 0) rethrow;
+      nextPc = handlerPc;
+    }
+    final next = _runSync(compiled, regs, outerSlots, runtime, nextPc);
     return next is Future<Object?> ? await next : next;
   }
 
@@ -1762,8 +2738,16 @@ class QudsFnBytecodeVm {
     QudsEvaluator runtime,
     int pc,
   ) async {
-    regs[dst] = await pending;
-    final next = _runSync(compiled, regs, outerSlots, runtime, pc);
+    var nextPc = pc;
+    try {
+      regs[dst] = await pending;
+    } catch (err) {
+      final handlerPc =
+          _dispatchException(compiled, pc - 4, err, regs, runtime);
+      if (handlerPc < 0) rethrow;
+      nextPc = handlerPc;
+    }
+    final next = _runSync(compiled, regs, outerSlots, runtime, nextPc);
     return next is Future<Object?> ? await next : next;
   }
 
@@ -1775,8 +2759,16 @@ class QudsFnBytecodeVm {
     QudsEvaluator runtime,
     int pc,
   ) async {
-    await pending;
-    final next = _runSync(compiled, regs, outerSlots, runtime, pc);
+    var nextPc = pc;
+    try {
+      await pending;
+    } catch (err) {
+      final handlerPc =
+          _dispatchException(compiled, pc - 4, err, regs, runtime);
+      if (handlerPc < 0) rethrow;
+      nextPc = handlerPc;
+    }
+    final next = _runSync(compiled, regs, outerSlots, runtime, nextPc);
     return next is Future<Object?> ? await next : next;
   }
 }

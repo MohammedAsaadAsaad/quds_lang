@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -1145,6 +1146,8 @@ class _QudsInteractiveViewport3DWidgetState
   Offset _startFocal = Offset.zero;
 
   late final AnimationController _spinController;
+  final Map<String, ui.Image> _decodedTextures = <String, ui.Image>{};
+  final Set<String> _decodingTextures = <String>{};
 
   @override
   void initState() {
@@ -1169,6 +1172,7 @@ class _QudsInteractiveViewport3DWidgetState
         }
       });
     if (_autoSpin) _spinController.repeat();
+    _syncTextures();
   }
 
   @override
@@ -1181,6 +1185,73 @@ class _QudsInteractiveViewport3DWidgetState
     if (widget.node['autoSpin'] != oldWidget.node['autoSpin'] &&
         widget.node['autoSpin'] is bool) {
       _setAutoSpin(widget.node['autoSpin'] == true);
+    }
+    _syncTextures();
+  }
+
+  void _syncTextures() {
+    final activeKeys = <String>{};
+    void collect(Object? raw) {
+      if (raw is String && raw.isNotEmpty) {
+        activeKeys.add(raw);
+      }
+    }
+
+    collect(widget.node['texture']);
+    final meshes = widget.node['meshes'];
+    if (meshes is List) {
+      for (final m in meshes) {
+        if (m is Map) collect(m['texture']);
+      }
+    }
+    final models = widget.node['models'];
+    if (models is List) {
+      for (final m in models) {
+        if (m is Map) collect(m['texture']);
+      }
+    }
+
+    // Evict stale textures if cache grows past 16 entries.
+    if (_decodedTextures.length > 16) {
+      final stale = _decodedTextures.keys
+          .where((k) => !activeKeys.contains(k))
+          .toList();
+      for (final k in stale) {
+        _decodedTextures.remove(k)?.dispose();
+      }
+    }
+
+    for (final uri in activeKeys) {
+      if (_decodedTextures.containsKey(uri) ||
+          _decodingTextures.contains(uri)) {
+        continue;
+      }
+      final bytes = _decodeTextureBytes(uri);
+      if (bytes == null || bytes.isEmpty) continue;
+      _decodingTextures.add(uri);
+      ui.decodeImageFromList(bytes, (ui.Image img) {
+        _decodingTextures.remove(uri);
+        if (!mounted) {
+          img.dispose();
+          return;
+        }
+        setState(() {
+          _decodedTextures[uri]?.dispose();
+          _decodedTextures[uri] = img;
+        });
+      });
+    }
+  }
+
+  static Uint8List? _decodeTextureBytes(String uri) {
+    try {
+      final commaIdx = uri.indexOf('base64,');
+      final b64 = commaIdx >= 0 ? uri.substring(commaIdx + 7) : uri;
+      final cleaned = b64.trim();
+      if (cleaned.isEmpty) return null;
+      return base64Decode(cleaned);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -1196,6 +1267,10 @@ class _QudsInteractiveViewport3DWidgetState
   @override
   void dispose() {
     _spinController.dispose();
+    for (final img in _decodedTextures.values) {
+      img.dispose();
+    }
+    _decodedTextures.clear();
     super.dispose();
   }
 
@@ -1216,6 +1291,10 @@ class _QudsInteractiveViewport3DWidgetState
     final showAxes = widget.node['showAxes'] != false;
     final showBox = widget.node['showBox'] != false;
     final smoothShading = widget.node['smooth'] != false;
+    final defaultTextureKey =
+        widget.node['texture'] is String && (widget.node['texture'] as String).isNotEmpty
+            ? widget.node['texture'] as String
+            : null;
 
     final bgColor = _parseHexColor(widget.node['bg']) ??
         (isDark ? const Color(0xFF0C1322) : const Color(0xFFF8FAFC));
@@ -1233,6 +1312,7 @@ class _QudsInteractiveViewport3DWidgetState
           'kind': 'model3d',
           'obj': widget.node['obj'],
           if (widget.node['mtl'] is String) 'mtl': widget.node['mtl'],
+          if (defaultTextureKey != null) 'texture': defaultTextureKey,
           'color': widget.node['color'] ?? '#38BDF8',
           'smooth': smoothShading,
         },
@@ -1265,6 +1345,8 @@ class _QudsInteractiveViewport3DWidgetState
         lines: lines,
         labels: labels,
         bounds: bounds,
+        decodedTextures: _decodedTextures,
+        defaultTextureKey: defaultTextureKey,
       ),
     );
 
@@ -1456,6 +1538,10 @@ class _RenderTri3D {
     required this.c2,
     required this.depth,
     this.wireColor,
+    this.uv0,
+    this.uv1,
+    this.uv2,
+    this.textureKey,
   });
 
   final Offset p0;
@@ -1466,6 +1552,10 @@ class _RenderTri3D {
   final Color c2;
   final double depth;
   final Color? wireColor;
+  final Offset? uv0;
+  final Offset? uv1;
+  final Offset? uv2;
+  final String? textureKey;
 }
 
 final Map<String, QudsModel3DData> _viewport3dModelCache =
@@ -1489,7 +1579,14 @@ QudsModel3DData? _resolveViewportModel3D(Map<Object?, Object?> raw) {
     } else {
       ns = computeSmoothVertexNormals(vs, idxs);
     }
-    return QudsModel3DData(vertices: vs, indices: idxs, normals: ns);
+    List<double>? uvs;
+    if (raw['uvs'] is List &&
+        (raw['uvs'] as List).length == (vs.length ~/ 3) * 2) {
+      uvs = <double>[
+        for (final v in (raw['uvs'] as List)) _toDouble(v) ?? 0.0,
+      ];
+    }
+    return QudsModel3DData(vertices: vs, indices: idxs, normals: ns, uvs: uvs);
   }
   if (raw['obj'] is String) {
     final objStr = raw['obj'] as String;
@@ -1558,6 +1655,8 @@ class _Quds3DViewportPainter extends CustomPainter {
     required this.lines,
     required this.labels,
     required this.bounds,
+    this.decodedTextures = const <String, ui.Image>{},
+    this.defaultTextureKey,
   });
 
   final double yaw;
@@ -1573,6 +1672,8 @@ class _Quds3DViewportPainter extends CustomPainter {
   final List<Object?> lines;
   final List<Object?> labels;
   final Map<Object?, Object?>? bounds;
+  final Map<String, ui.Image> decodedTextures;
+  final String? defaultTextureKey;
 
   static _Vec3 _parseVec3(Object? raw, _Vec3 fallback) {
     if (raw is num) {
@@ -1637,7 +1738,7 @@ class _Quds3DViewportPainter extends CustomPainter {
     }
 
     final parsedGrids =
-        <(List<List<_Vec3?>>, Color, String, double, Color?, bool)>[];
+        <(List<List<_Vec3?>>, Color, String, double, Color?, bool, String?)>[];
     final combinedModels = <Object?>[...models];
 
     for (final raw in meshes) {
@@ -1672,6 +1773,10 @@ class _Quds3DViewportPainter extends CustomPainter {
         }
         grid.add(row);
       }
+      final gridTex = raw['texture'] is String &&
+              (raw['texture'] as String).isNotEmpty
+          ? raw['texture'] as String
+          : defaultTextureKey;
       parsedGrids.add((
         grid,
         _parseHexColor(raw['color']) ?? const Color(0xFF2563EB),
@@ -1679,6 +1784,7 @@ class _Quds3DViewportPainter extends CustomPainter {
         (_toDouble(raw['opacity']) ?? 0.92).clamp(0.15, 1.0),
         _parseHexColor(raw['wireColor']),
         raw['smooth'] != false && smoothShading,
+        gridTex,
       ));
     }
 
@@ -1690,7 +1796,9 @@ class _Quds3DViewportPainter extends CustomPainter {
       Color,
       double,
       Color?,
-      bool
+      bool,
+      List<double>,
+      String?,
     )>[];
 
     for (final raw in combinedModels) {
@@ -1705,6 +1813,10 @@ class _Quds3DViewportPainter extends CustomPainter {
       final opacity = (_toDouble(raw['opacity']) ?? 1.0).clamp(0.1, 1.0);
       final wireCol = _parseHexColor(raw['wireColor']);
       final useSmooth = raw['smooth'] != false && smoothShading;
+      final modelTex = raw['texture'] is String &&
+              (raw['texture'] as String).isNotEmpty
+          ? raw['texture'] as String
+          : defaultTextureKey;
 
       final vCount = model.vertexCount;
       final xformedVerts = List<_Vec3>.generate(vCount, (i) {
@@ -1732,6 +1844,25 @@ class _Quds3DViewportPainter extends CustomPainter {
         return const _Vec3(0, 0, 1);
       });
 
+      // Use explicit .obj/.glb `vt` UVs if available, otherwise compute smooth
+      // spherical UV coordinates from the model's local geometry.
+      final List<double> resolvedUvs;
+      final rawUvs = model.uvs;
+      if (rawUvs != null && rawUvs.length >= vCount * 2) {
+        resolvedUvs = rawUvs;
+      } else {
+        resolvedUvs = List<double>.filled(vCount * 2, 0.0);
+        for (var i = 0; i < vCount; i++) {
+          final mx = model.vertices[i * 3];
+          final my = model.vertices[i * 3 + 1];
+          final mz = model.vertices[i * 3 + 2];
+          final r = math.max(1e-6, math.sqrt(mx * mx + my * my + mz * mz));
+          resolvedUvs[i * 2] = 0.5 + math.atan2(mx, mz) / (2.0 * math.pi);
+          resolvedUvs[i * 2 + 1] =
+              0.5 + math.asin((my / r).clamp(-1.0, 1.0)) / math.pi;
+        }
+      }
+
       parsedModels.add((
         xformedVerts,
         xformedNormals,
@@ -1741,6 +1872,8 @@ class _Quds3DViewportPainter extends CustomPainter {
         opacity,
         wireCol,
         useSmooth,
+        resolvedUvs,
+        modelTex,
       ));
     }
 
@@ -1925,6 +2058,10 @@ class _Quds3DViewportPainter extends CustomPainter {
       final opacity = m.$4;
       final customWire = m.$5;
       final useSmooth = m.$6;
+      final texKey = m.$7;
+      final texImg = texKey != null ? decodedTextures[texKey] : null;
+      final texW = texImg?.width.toDouble() ?? 0.0;
+      final texH = texImg?.height.toDouble() ?? 0.0;
 
       final rows = grid.length;
       final camGrid = <List<_Vec3?>>[
@@ -1956,8 +2093,10 @@ class _Quds3DViewportPainter extends CustomPainter {
           }),
       ];
 
+      final denomR = math.max(1, rows - 1);
       for (var r = 0; r < rows - 1; r++) {
         final cols = math.min(camGrid[r].length, camGrid[r + 1].length);
+        final denomC = math.max(1, cols - 1);
         for (var c = 0; c < cols - 1; c++) {
           final w0 = grid[r][c];
           final w1 = grid[r][c + 1];
@@ -1983,26 +2122,34 @@ class _Quds3DViewportPainter extends CustomPainter {
           final p2 = projGrid[r + 1][c + 1]!;
           final p3 = projGrid[r + 1][c]!;
 
-          final col0 = _samplePalette(
-            palette,
-            baseColor,
-            ((w0.z - zMin) / (zMax - zMin)).clamp(0.0, 1.0),
-          );
-          final col1 = _samplePalette(
-            palette,
-            baseColor,
-            ((w1.z - zMin) / (zMax - zMin)).clamp(0.0, 1.0),
-          );
-          final col2 = _samplePalette(
-            palette,
-            baseColor,
-            ((w2.z - zMin) / (zMax - zMin)).clamp(0.0, 1.0),
-          );
-          final col3 = _samplePalette(
-            palette,
-            baseColor,
-            ((w3.z - zMin) / (zMax - zMin)).clamp(0.0, 1.0),
-          );
+          final Color col0, col1, col2, col3;
+          if (texImg != null) {
+            col0 = Colors.white;
+            col1 = Colors.white;
+            col2 = Colors.white;
+            col3 = Colors.white;
+          } else {
+            col0 = _samplePalette(
+              palette,
+              baseColor,
+              ((w0.z - zMin) / (zMax - zMin)).clamp(0.0, 1.0),
+            );
+            col1 = _samplePalette(
+              palette,
+              baseColor,
+              ((w1.z - zMin) / (zMax - zMin)).clamp(0.0, 1.0),
+            );
+            col2 = _samplePalette(
+              palette,
+              baseColor,
+              ((w2.z - zMin) / (zMax - zMin)).clamp(0.0, 1.0),
+            );
+            col3 = _samplePalette(
+              palette,
+              baseColor,
+              ((w3.z - zMin) / (zMax - zMin)).clamp(0.0, 1.0),
+            );
+          }
 
           final Color l0, l1, l2, l3;
           if (useSmooth) {
@@ -2012,12 +2159,15 @@ class _Quds3DViewportPainter extends CustomPainter {
             l3 = shadeVertex(col3, vNormals[r + 1][c], opacity);
           } else {
             final fn = (c1 - c0).cross(c3 - c0).normalized();
-            final avgCol = _samplePalette(
-              palette,
-              baseColor,
-              ((((w0.z + w1.z + w2.z + w3.z) * 0.25) - zMin) / (zMax - zMin))
-                  .clamp(0.0, 1.0),
-            );
+            final avgCol = texImg != null
+                ? Colors.white
+                : _samplePalette(
+                    palette,
+                    baseColor,
+                    ((((w0.z + w1.z + w2.z + w3.z) * 0.25) - zMin) /
+                            (zMax - zMin))
+                        .clamp(0.0, 1.0),
+                  );
             final flat = shadeVertex(avgCol, fn, opacity);
             l0 = flat;
             l1 = flat;
@@ -2025,8 +2175,20 @@ class _Quds3DViewportPainter extends CustomPainter {
             l3 = flat;
           }
 
+          Offset? uv0, uv1, uv2, uv3;
+          if (texImg != null) {
+            final uA = (c / denomC) * texW;
+            final uB = ((c + 1) / denomC) * texW;
+            final vA = (r / denomR) * texH;
+            final vB = ((r + 1) / denomR) * texH;
+            uv0 = Offset(uA, vA);
+            uv1 = Offset(uB, vA);
+            uv2 = Offset(uB, vB);
+            uv3 = Offset(uA, vB);
+          }
+
           final wireCol = wireframe
-              ? (customWire ?? col0)
+              ? (customWire ?? baseColor)
               : customWire?.withValues(alpha: 0.35);
 
           tris.add(_RenderTri3D(
@@ -2038,6 +2200,10 @@ class _Quds3DViewportPainter extends CustomPainter {
             c2: l2,
             depth: (c0.z + c1.z + c2.z) / 3.0,
             wireColor: wireCol,
+            uv0: uv0,
+            uv1: uv1,
+            uv2: uv2,
+            textureKey: texImg != null ? texKey : null,
           ));
           tris.add(_RenderTri3D(
             p0: p0,
@@ -2048,12 +2214,16 @@ class _Quds3DViewportPainter extends CustomPainter {
             c2: l3,
             depth: (c0.z + c2.z + c3.z) / 3.0,
             wireColor: wireCol,
+            uv0: uv0,
+            uv1: uv2,
+            uv2: uv3,
+            textureKey: texImg != null ? texKey : null,
           ));
         }
       }
     }
 
-    // Add Wavefront .obj / .glb triangle models
+    // Add Wavefront .obj / .glb triangle models (with optional GPU UV textures)
     for (final mdl in parsedModels) {
       final verts = mdl.$1;
       final norms = mdl.$2;
@@ -2063,6 +2233,11 @@ class _Quds3DViewportPainter extends CustomPainter {
       final opacity = mdl.$6;
       final customWire = mdl.$7;
       final useSmooth = mdl.$8;
+      final uvs = mdl.$9;
+      final texKey = mdl.$10;
+      final texImg = texKey != null ? decodedTextures[texKey] : null;
+      final texW = texImg?.width.toDouble() ?? 0.0;
+      final texH = texImg?.height.toDouble() ?? 0.0;
 
       final camVerts =
           List<_Vec3>.generate(verts.length, (i) => toCamera(verts[i]));
@@ -2088,9 +2263,11 @@ class _Quds3DViewportPainter extends CustomPainter {
             (faceCols != null && t < faceCols.length && faceCols[t].isNotEmpty)
                 ? faceCols[t]
                 : null;
-        final col = fColHex != null
-            ? (_parseHexColor(fColHex) ?? baseColor)
-            : baseColor;
+        final col = texImg != null
+            ? Colors.white
+            : (fColHex != null
+                ? (_parseHexColor(fColHex) ?? baseColor)
+                : baseColor);
 
         final Color l0, l1, l2;
         if (useSmooth) {
@@ -2107,6 +2284,13 @@ class _Quds3DViewportPainter extends CustomPainter {
           l2 = flat;
         }
 
+        Offset? uv0, uv1, uv2;
+        if (texImg != null) {
+          uv0 = Offset(uvs[a * 2] * texW, (1.0 - uvs[a * 2 + 1]) * texH);
+          uv1 = Offset(uvs[b * 2] * texW, (1.0 - uvs[b * 2 + 1]) * texH);
+          uv2 = Offset(uvs[c * 2] * texW, (1.0 - uvs[c * 2 + 1]) * texH);
+        }
+
         tris.add(_RenderTri3D(
           p0: projVerts[a],
           p1: projVerts[b],
@@ -2115,7 +2299,11 @@ class _Quds3DViewportPainter extends CustomPainter {
           c1: l1,
           c2: l2,
           depth: (camVerts[a].z + camVerts[b].z + camVerts[c].z) / 3.0,
-          wireColor: wireframe ? (customWire ?? col) : customWire,
+          wireColor: wireframe ? (customWire ?? baseColor) : customWire,
+          uv0: uv0,
+          uv1: uv1,
+          uv2: uv2,
+          textureKey: texImg != null ? texKey : null,
         ));
       }
     }
@@ -2124,33 +2312,80 @@ class _Quds3DViewportPainter extends CustomPainter {
     tris.sort((a, b) => a.depth.compareTo(b.depth));
 
     if (!wireframe && tris.isNotEmpty) {
-      // Single hardware-accelerated GPU Gouraud drawVertices batch (zero seam cracks!)
-      final posList = Float32List(tris.length * 6);
-      final colList = Int32List(tris.length * 3);
-      for (var i = 0; i < tris.length; i++) {
-        final t = tris[i];
-        final pi = i * 6;
-        posList[pi] = t.p0.dx;
-        posList[pi + 1] = t.p0.dy;
-        posList[pi + 2] = t.p1.dx;
-        posList[pi + 3] = t.p1.dy;
-        posList[pi + 4] = t.p2.dx;
-        posList[pi + 5] = t.p2.dy;
-        final ci = i * 3;
-        colList[ci] = t.c0.toARGB32();
-        colList[ci + 1] = t.c1.toARGB32();
-        colList[ci + 2] = t.c2.toARGB32();
+      // Hardware-accelerated GPU Gouraud + UV ImageShader drawVertices batches
+      final shaderCache = <String, Paint>{};
+      int start = 0;
+      while (start < tris.length) {
+        final batchKey = tris[start].textureKey;
+        final batchImg =
+            batchKey != null ? decodedTextures[batchKey] : null;
+        int end = start + 1;
+        while (end < tris.length && tris[end].textureKey == batchKey) {
+          end++;
+        }
+        final count = end - start;
+        final posList = Float32List(count * 6);
+        final colList = Int32List(count * 3);
+        final uvList = batchImg != null ? Float32List(count * 6) : null;
+        for (var i = 0; i < count; i++) {
+          final t = tris[start + i];
+          final pi = i * 6;
+          posList[pi] = t.p0.dx;
+          posList[pi + 1] = t.p0.dy;
+          posList[pi + 2] = t.p1.dx;
+          posList[pi + 3] = t.p1.dy;
+          posList[pi + 4] = t.p2.dx;
+          posList[pi + 5] = t.p2.dy;
+          final ci = i * 3;
+          colList[ci] = t.c0.toARGB32();
+          colList[ci + 1] = t.c1.toARGB32();
+          colList[ci + 2] = t.c2.toARGB32();
+          if (uvList != null) {
+            final u0 = t.uv0 ?? Offset.zero;
+            final u1 = t.uv1 ?? Offset.zero;
+            final u2 = t.uv2 ?? Offset.zero;
+            uvList[pi] = u0.dx;
+            uvList[pi + 1] = u0.dy;
+            uvList[pi + 2] = u1.dx;
+            uvList[pi + 3] = u1.dy;
+            uvList[pi + 4] = u2.dx;
+            uvList[pi + 5] = u2.dy;
+          }
+        }
+        if (batchImg != null && uvList != null && batchKey != null) {
+          final paint = shaderCache.putIfAbsent(
+            batchKey,
+            () => Paint()
+              ..shader = ui.ImageShader(
+                batchImg,
+                TileMode.repeated,
+                TileMode.repeated,
+                Matrix4.identity().storage,
+                filterQuality: FilterQuality.medium,
+              )
+              ..isAntiAlias = true,
+          );
+          final gpuVerts = ui.Vertices.raw(
+            ui.VertexMode.triangles,
+            posList,
+            textureCoordinates: uvList,
+            colors: colList,
+          );
+          canvas.drawVertices(gpuVerts, BlendMode.modulate, paint);
+        } else {
+          final gpuVerts = ui.Vertices.raw(
+            ui.VertexMode.triangles,
+            posList,
+            colors: colList,
+          );
+          canvas.drawVertices(
+            gpuVerts,
+            BlendMode.dst,
+            Paint()..isAntiAlias = true,
+          );
+        }
+        start = end;
       }
-      final gpuVerts = ui.Vertices.raw(
-        ui.VertexMode.triangles,
-        posList,
-        colors: colList,
-      );
-      canvas.drawVertices(
-        gpuVerts,
-        BlendMode.dst,
-        Paint()..isAntiAlias = true,
-      );
     }
 
     if (wireframe || tris.any((t) => t.wireColor != null)) {

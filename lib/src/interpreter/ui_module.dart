@@ -31,6 +31,7 @@ import 'dart:convert';
 
 import 'host_bridge.dart';
 import 'model3d_loader.dart';
+import 'shader_module.dart';
 import 'workspace.dart';
 
 /// Builds the built-in `quds:ui` host module returning structured,
@@ -837,6 +838,7 @@ QudsHostModule buildQudsUiModule({
         named['mtl'],
       ).$2,
       'color': named['color'],
+      'texture': _resolveTextureUri(named['texture'] ?? named['textureUri']),
       'lines': named['lines'] ?? const <Object?>[],
       'labels': named['labels'] ?? const <Object?>[],
       'bounds': named['bounds'],
@@ -845,7 +847,7 @@ QudsHostModule buildQudsUiModule({
       'payload': named['payload'],
     }),
     documentation:
-        'General-purpose interactive 3D mesh, Wavefront .obj / .glb model & surface viewport with 360-degree drag orbit, pinch/wheel zoom, smooth Gouraud/specular shading, wireframe toggle, and axes.',
+        'General-purpose interactive 3D mesh, Wavefront .obj / .glb model & surface viewport with 360-degree drag orbit, pinch/wheel zoom, smooth Gouraud/specular shading, UV procedural texture mapping, wireframe toggle, and axes.',
   );
 
   b.function(
@@ -864,6 +866,8 @@ QudsHostModule buildQudsUiModule({
         'vertices': named['vertices'],
         'indices': named['indices'],
         'normals': named['normals'],
+        'uvs': named['uvs'],
+        'texture': _resolveTextureUri(named['texture'] ?? named['textureUri']),
         'pos': named['pos'] ?? const [0.0, 0.0, 0.0],
         'rot': named['rot'] ?? const [0.0, 0.0, 0.0],
         'scale': named['scale'] ?? 1.0,
@@ -876,7 +880,7 @@ QudsHostModule buildQudsUiModule({
       });
     },
     documentation:
-        '3D Wavefront .obj (inline or workspace path: with auto .mtl), .glb, or custom triangle mesh model node for ui.viewport3d.',
+        '3D Wavefront .obj (inline or workspace path: with auto .mtl & UV texture mapping), .glb, or custom triangle mesh model node for ui.viewport3d.',
   );
 
   b.function(
@@ -886,13 +890,14 @@ QudsHostModule buildQudsUiModule({
       'rows': named['rows'] ?? firstPos(pos) ?? const <Object?>[],
       'color': named['color'] ?? '#2563EB',
       'palette': named['palette'],
+      'texture': _resolveTextureUri(named['texture'] ?? named['textureUri']),
       'opacity': named['opacity'] ?? 0.92,
       'wireColor': named['wireColor'],
       'smooth': named['smooth'] ?? true,
       'label': named['label'],
     }),
     documentation:
-        'Generic 3D quad-grid surface mesh defined by a 2D array of [x, y, z] vertices for ui.viewport3d.',
+        'Generic 3D quad-grid surface mesh defined by a 2D array of [x, y, z] vertices with optional GPU UV texture mapping for ui.viewport3d.',
   );
 
   b.function(
@@ -927,4 +932,11 @@ QudsHostModule buildQudsUiModule({
   );
 
   return b.build();
+}
+
+String? _resolveTextureUri(Object? raw) {
+  if (raw == null) return null;
+  if (raw is QudsProceduralTexture) return raw.toDataUri();
+  final s = '$raw'.trim();
+  return s.isEmpty ? null : s;
 }

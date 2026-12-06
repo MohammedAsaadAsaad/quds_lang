@@ -754,4 +754,106 @@ Kd 0.95 0.45 0.12
       expect(find.byType(QudsInteractiveViewport3DWidget), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'ui.viewport3d maps quds:shader procedural textures onto Wavefront .obj (explicit vt + spherical UV) and meshGrid surfaces',
+    (tester) async {
+      final session = QudsSession();
+      final res = await session.run('''
+use "quds:ui" as ui
+use "quds:shader" as shader
+
+marble = shader.preset("marble", width: 32, height: 32)
+ocean = shader.preset("ocean", width: 32, height: 32)
+
+objWithVt = """
+v -1 -1 0
+v  1 -1 0
+v  1  1 0
+v -1  1 0
+v  0  0 1.4
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+vt 0.5 0.5
+f 1/1 2/2 5/5
+f 2/2 3/3 5/5
+f 3/3 4/4 5/5
+f 4/4 1/1 5/5
+"""
+
+objNoVt = """
+v 0 1 0
+v -1 0 0
+v 0 0 1
+v 1 0 0
+v 0 0 -1
+v 0 -1 0
+f 1 2 3
+f 1 3 4
+f 1 4 5
+f 1 5 2
+f 6 3 2
+f 6 4 3
+f 6 5 4
+f 6 2 5
+"""
+
+gridRows = [
+  [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.3]],
+  [[-1.0, 1.0, 0.2], [1.0, 1.0, -0.1]],
+]
+
+ui.page(
+  title: "UV Texture Lab",
+  scroll: true,
+  body: ui.column(
+    children: [
+      ui.banner(title: "Info Tone Check", message: "Crisp blue info banner", tone: "info"),
+      ui.viewport3d(
+        height: 280,
+        smooth: true,
+        models: [
+          ui.model3d(obj: objWithVt, texture: marble, pos: [-1.2, 0.0, 0.0]),
+          ui.model3d(obj: objNoVt, texture: ocean, pos: [1.2, 0.0, 0.0]),
+        ],
+        meshes: [
+          ui.meshGrid(gridRows, texture: ocean, opacity: 0.95),
+        ],
+      ),
+    ],
+  ),
+)
+''');
+      expect(res.succeeded, isTrue, reason: 'Quds eval failed: ${res.error}');
+      final tree = res.value as Map<Object?, Object?>;
+
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (ctx) => QudsSduiRenderer.fromHandler(
+                onAction: (_, __) async {},
+              ).render(ctx, tree),
+            ),
+          ),
+        );
+        // Allow async ui.decodeImageFromList to finish decoding PNG shader textures.
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      });
+      await tester.pump();
+
+      // Orbit-drag to force repaint with decoded ui.ImageShader textures.
+      await tester.drag(
+        find.byType(QudsInteractiveViewport3DWidget),
+        const Offset(45, -18),
+      );
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(QudsInteractiveViewport3DWidget), findsOneWidget);
+      expect(find.text('Info Tone Check'), findsOneWidget);
+    },
+  );
 }

@@ -373,21 +373,33 @@ class _QudsQuickOpenDialogState extends State<QudsQuickOpenDialog> {
                 children: [
                   Row(
                     children: [
-                      ChoiceChip(
-                        key: const Key('quick_open_tab_files'),
-                        selected: !_symbolsMode,
-                        label: Text(_t('ملفات (Ctrl+P)', 'Files (Ctrl+P)')),
-                        onSelected: (_) => setState(() => _symbolsMode = false),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ChoiceChip(
+                                key: const Key('quick_open_tab_files'),
+                                selected: !_symbolsMode,
+                                label: Text(
+                                    _t('ملفات (Ctrl+P)', 'Files (Ctrl+P)')),
+                                onSelected: (_) =>
+                                    setState(() => _symbolsMode = false),
+                              ),
+                              const SizedBox(width: 8),
+                              ChoiceChip(
+                                key: const Key('quick_open_tab_symbols'),
+                                selected: _symbolsMode,
+                                label: Text(_t(
+                                    'رموز ودوال (Ctrl+T)', 'Symbols (Ctrl+T)')),
+                                onSelected: (_) =>
+                                    setState(() => _symbolsMode = true),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                      const SizedBox(width: 8),
-                      ChoiceChip(
-                        key: const Key('quick_open_tab_symbols'),
-                        selected: _symbolsMode,
-                        label:
-                            Text(_t('رموز ودوال (Ctrl+T)', 'Symbols (Ctrl+T)')),
-                        onSelected: (_) => setState(() => _symbolsMode = true),
-                      ),
-                      const Spacer(),
                       IconButton(
                         onPressed: () => Navigator.of(context).pop(),
                         icon: const Icon(Icons.close_rounded,

@@ -17,33 +17,117 @@ class QudsKeybindingEntry {
 }
 
 const List<QudsKeybindingEntry> qudsDefaultKeybindings = [
+  // Workbench & Navigation
   QudsKeybindingEntry('لوحة الأوامر الموحدة', 'Command Palette',
       'Ctrl+Shift+P / F1', 'Workbench'),
   QudsKeybindingEntry(
       'فتح ملف سريع', 'Quick Open File', 'Ctrl+P', 'Navigation'),
+  QudsKeybindingEntry('الانتقال إلى رمز في المشروع',
+      'Go to Symbol in Workspace', 'Ctrl+T', 'Navigation'),
+  QudsKeybindingEntry('الانتقال إلى رمز في الملف', 'Go to Symbol in Editor',
+      'Ctrl+Shift+O', 'Navigation'),
   QudsKeybindingEntry('الانتقال إلى سطر', 'Go to Line', 'Ctrl+G', 'Navigation'),
-  QudsKeybindingEntry('معاينة التعريف والمراجع', 'Peek Definition & Refs',
-      'Alt+F12', 'Intelligence'),
+  QudsKeybindingEntry('التنقل للخلف / للأمام', 'Navigate Back / Forward',
+      'Alt+← / Alt+→', 'Navigation'),
+  QudsKeybindingEntry('التبديل بين التبويبات', 'Next / Previous Editor Tab',
+      'Ctrl+PgDn / Ctrl+PgUp', 'Navigation'),
+  QudsKeybindingEntry('حفظ الملفات', 'Save All Files', 'Ctrl+S', 'Workbench'),
+  QudsKeybindingEntry('ملف جديد', 'New File', 'Ctrl+N', 'Workbench'),
   QudsKeybindingEntry(
-      'إعادة تسمية الرمز', 'Rename Symbol', 'F2', 'Refactoring'),
-  QudsKeybindingEntry('الإجراءات السريعة واستخراج الدوال',
-      'Quick Actions & Refactor', 'Ctrl+.', 'Refactoring'),
-  QudsKeybindingEntry('تنظيم الاستيرادات', 'Organize Imports (use)',
-      'Shift+Alt+O', 'Refactoring'),
-  QudsKeybindingEntry(
-      'تحديد التكرار التالي', 'Select Next Occurrence', 'Ctrl+D', 'Editing'),
+      'إغلاق التبويب', 'Close Editor Tab', 'Ctrl+W', 'Workbench'),
   QudsKeybindingEntry(
       'تقسيم المحرر', 'Split Editor Side-by-Side', 'Ctrl+\\', 'Workbench'),
   QudsKeybindingEntry('المعاينة الحية الجانبية', 'Live Split Preview',
-      'Ctrl+Shift+V', 'Preview'),
-  QudsKeybindingEntry('وضع التركيز الكامل (Zen Mode)', 'Toggle Zen Mode',
-      'Ctrl+Shift+Z', 'Layout'),
-  QudsKeybindingEntry('إضافة / إزالة إشارة مرجعية', 'Toggle Bookmark',
-      'Ctrl+Alt+K', 'Navigation'),
-  QudsKeybindingEntry('التنقل للخلف / للأمام', 'Navigate Back / Forward',
-      'Alt+← / Alt+→', 'Navigation'),
+      'Ctrl+Shift+V', 'Workbench'),
+  QudsKeybindingEntry('إظهار / إخفاء الشريط الجانبي', 'Toggle Primary Side Bar',
+      'Ctrl+B', 'Workbench'),
+  QudsKeybindingEntry('إظهار / إخفاء اللوحة السفلية', 'Toggle Bottom Panel',
+      'Ctrl+J', 'Workbench'),
+  QudsKeybindingEntry('لوحة المشاكل (Problems)', 'Toggle Problems Panel',
+      'Ctrl+Shift+M', 'Workbench'),
+  QudsKeybindingEntry('الطرفية المدمجة (Terminal)',
+      'Toggle Integrated Terminal', 'Ctrl+`', 'Workbench'),
+  QudsKeybindingEntry('المستكشف (Explorer)', 'Focus Explorer Sidebar',
+      'Ctrl+Shift+E', 'Workbench'),
+  QudsKeybindingEntry('البحث في المشروع', 'Search Across Workspace',
+      'Ctrl+Shift+F', 'Workbench'),
+  QudsKeybindingEntry('الاستبدال في المشروع', 'Replace in Workspace',
+      'Ctrl+Shift+H', 'Workbench'),
+  QudsKeybindingEntry('التحكم بالإصدارات (Git)', 'Focus Source Control',
+      'Ctrl+Shift+G', 'Workbench'),
+  QudsKeybindingEntry(
+      'التشغيل والتصحيح', 'Focus Run & Debug', 'Ctrl+Shift+D', 'Workbench'),
+  QudsKeybindingEntry('الحزم والإضافات (Pub)', 'Focus Extensions / Pub',
+      'Ctrl+Shift+X', 'Workbench'),
+  QudsKeybindingEntry(
+      'السجل المحلي', 'Toggle Local History', 'Ctrl+Alt+H', 'Workbench'),
   QudsKeybindingEntry(
       'شاشة الإعدادات البصرية', 'Open Settings UI', 'Ctrl+,', 'Workbench'),
+  QudsKeybindingEntry('وضع التركيز الكامل (Zen Mode)', 'Toggle Zen Mode',
+      'Ctrl+Alt+Z', 'Layout'),
+
+  // Editing (VS Code Core)
+  QudsKeybindingEntry('إكمال تلقائي ذكي', 'Trigger Suggest / Autocomplete',
+      'Ctrl+Space', 'Editing'),
+  QudsKeybindingEntry(
+      'تعليق / إلغاء تعليق السطر', 'Toggle Line Comment', 'Ctrl+/', 'Editing'),
+  QudsKeybindingEntry('بحث / استبدال في الملف', 'Find / Replace in File',
+      'Ctrl+F / Ctrl+H', 'Editing'),
+  QudsKeybindingEntry(
+      'تحديد التكرار التالي', 'Select Next Occurrence', 'Ctrl+D', 'Editing'),
+  QudsKeybindingEntry('تحديد جميع التكرارات', 'Select All Occurrences',
+      'Ctrl+Shift+L', 'Editing'),
+  QudsKeybindingEntry(
+      'تحديد السطر الحالي', 'Select Current Line', 'Ctrl+L', 'Editing'),
+  QudsKeybindingEntry(
+      'حذف السطر الحالي', 'Delete Line', 'Ctrl+Shift+K', 'Editing'),
+  QudsKeybindingEntry('نقل السطر لأعلى / لأسفل', 'Move Line Up / Down',
+      'Alt+↑ / Alt+↓', 'Editing'),
+  QudsKeybindingEntry('تكرار السطر لأعلى / لأسفل', 'Duplicate Line Up / Down',
+      'Alt+Shift+↑ / Alt+Shift+↓', 'Editing'),
+  QudsKeybindingEntry('إدراج سطر أسفل / أعلى', 'Insert Line Below / Above',
+      'Ctrl+Enter / Ctrl+Shift+Enter', 'Editing'),
+  QudsKeybindingEntry('زيادة / تقليل المسافة البادئة', 'Indent / Outdent Line',
+      'Ctrl+] / Ctrl+[', 'Editing'),
+  QudsKeybindingEntry('طي / توسيع الكتلة', 'Fold / Unfold Region',
+      'Ctrl+Shift+[ / Ctrl+Shift+]', 'Editing'),
+  QudsKeybindingEntry('التفاف الأسطر', 'Toggle Word Wrap', 'Alt+Z', 'Editing'),
+  QudsKeybindingEntry('تكبير / تصغير / إعادة الخط', 'Zoom In / Out / Reset',
+      'Ctrl++ / Ctrl+- / Ctrl+0', 'Editing'),
+
+  // Intelligence & Refactoring
+  QudsKeybindingEntry(
+      'الانتقال إلى التعريف', 'Go to Definition', 'F12', 'Intelligence'),
+  QudsKeybindingEntry(
+      'معاينة التعريف', 'Peek Definition', 'Alt+F12', 'Intelligence'),
+  QudsKeybindingEntry('البحث عن جميع المراجع',
+      'Find All References & Call Hierarchy', 'Shift+F12', 'Intelligence'),
+  QudsKeybindingEntry('الخطأ التالي / السابق', 'Next / Previous Problem',
+      'F8 / Shift+F8', 'Intelligence'),
+  QudsKeybindingEntry(
+      'توثيق الرمز عند المؤشر', 'Show Hover Docs', 'Ctrl+K', 'Intelligence'),
+  QudsKeybindingEntry('إضافة / إزالة إشارة مرجعية', 'Toggle Bookmark',
+      'Ctrl+Alt+K', 'Navigation'),
+  QudsKeybindingEntry(
+      'إعادة تسمية الرمز', 'Rename Symbol', 'F2', 'Refactoring'),
+  QudsKeybindingEntry('الإجراءات السريعة ومصباح الإصلاح',
+      'Quick Fix & Code Actions', 'Ctrl+.', 'Refactoring'),
+  QudsKeybindingEntry(
+      'تنسيق المستند', 'Format Document', 'Shift+Alt+F', 'Refactoring'),
+  QudsKeybindingEntry('تنظيم الاستيرادات', 'Organize Imports (use)',
+      'Shift+Alt+O', 'Refactoring'),
+  QudsKeybindingEntry('مولّدات الكود السياقية', 'Generate Code / Unit Tests',
+      'Alt+Insert', 'Refactoring'),
+
+  // Run & Debug
+  QudsKeybindingEntry(
+      'تشغيل / إيقاف المشروع', 'Run / Stop Project', 'F5 / Shift+F5', 'Debug'),
+  QudsKeybindingEntry('تحديث حي (Hot Reload)', 'Restart / Hot Reload',
+      'Ctrl+Shift+F5 / Ctrl+Shift+R', 'Debug'),
+  QudsKeybindingEntry(
+      'نقطة توقف (Breakpoint)', 'Toggle Breakpoint', 'F9', 'Debug'),
+  QudsKeybindingEntry('تتبع خطوة (Over / Into / Out)', 'Step Over / Into / Out',
+      'F10 / F11 / Shift+F11', 'Debug'),
 ];
 
 class QudsKeybindingsAndLayoutsWidget extends StatefulWidget {

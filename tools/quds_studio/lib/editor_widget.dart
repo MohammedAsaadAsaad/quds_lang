@@ -1661,6 +1661,38 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     _publishHandleState();
   }
 
+  /// VS Code `Ctrl+Shift+L`: selects every occurrence of the current word or
+  /// selection in the active editor for simultaneous multi-edit.
+  void _selectAllOccurrences() {
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final offset = (sel.isValid ? sel.baseOffset : 0).clamp(0, text.length);
+
+    String? target;
+    if (sel.isValid && !sel.isCollapsed) {
+      final raw = text.substring(
+        sel.start.clamp(0, text.length),
+        sel.end.clamp(0, text.length),
+      );
+      if (raw.isNotEmpty && !raw.contains('\n')) target = raw;
+    }
+    target ??= extractIdentifierAt(text, offset);
+    if (target == null || target.isEmpty) return;
+
+    final matches = findTextMatches(text, target, caseSensitive: true);
+    if (matches.isEmpty) return;
+    _multiWord = target;
+    _multiAllOccurrences = matches;
+    _multiEditCtrl.text = target;
+    widget.controller.multiSelections = matches;
+    setState(() {
+      _multiSelectedCount = matches.length;
+      _quickActionsOpen = false;
+      _hoverInfo = null;
+    });
+    _publishHandleState();
+  }
+
   void _applyMultiOccurrenceEdit() {
     if (_multiSelectedCount <= 0 || _multiAllOccurrences.isEmpty) return;
     final repl = _multiEditCtrl.text;
@@ -1959,6 +1991,86 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     if (mounted) setState(() {});
   }
 
+  /// VS Code `Ctrl+Enter`: inserts an indented blank line below the current
+  /// line without splitting the current line.
+  void _insertLineBelow() {
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final pos =
+        (sel.isValid ? sel.baseOffset : text.length).clamp(0, text.length);
+    final lineStart = pos == 0 ? 0 : text.lastIndexOf('\n', pos - 1) + 1;
+    final nextNl = text.indexOf('\n', pos);
+    final lineEnd = nextNl >= 0 ? nextNl : text.length;
+    final curLine = text.substring(lineStart, lineEnd);
+    final indent = RegExp(r'^[ \t]*').stringMatch(curLine) ?? '';
+    final extra = curLine.trimRight().endsWith(':') ? '  ' : '';
+    final insertion = '\n$indent$extra';
+    final updated =
+        '${text.substring(0, lineEnd)}$insertion${text.substring(lineEnd)}';
+    _applyEditResult(QudsEditResult(
+      text: updated,
+      selectionStart: lineEnd + insertion.length,
+    ));
+  }
+
+  /// VS Code `Ctrl+Shift+Enter`: inserts an indented blank line above the
+  /// current line.
+  void _insertLineAbove() {
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final pos = (sel.isValid ? sel.baseOffset : 0).clamp(0, text.length);
+    final lineStart = pos == 0 ? 0 : text.lastIndexOf('\n', pos - 1) + 1;
+    final nextNl = text.indexOf('\n', pos);
+    final lineEnd = nextNl >= 0 ? nextNl : text.length;
+    final curLine = text.substring(lineStart, lineEnd);
+    final indent = RegExp(r'^[ \t]*').stringMatch(curLine) ?? '';
+    final insertion = '$indent\n';
+    final updated =
+        '${text.substring(0, lineStart)}$insertion${text.substring(lineStart)}';
+    _applyEditResult(QudsEditResult(
+      text: updated,
+      selectionStart: lineStart + indent.length,
+    ));
+  }
+
+  /// VS Code `Ctrl+Shift+[`: folds the innermost foldable block containing the
+  /// active line.
+  void _foldAtCaret() {
+    final text = widget.controller.text;
+    QudsFoldRange? best;
+    for (final r in widget.analysis.foldRanges) {
+      if (r.startLine <= _activeLine &&
+          _activeLine <= r.endLine &&
+          r.endLine > r.startLine) {
+        if (best == null || r.startLine >= best.startLine) {
+          best = r;
+        }
+      }
+    }
+    if (best == null) return;
+    final folded = _foldManager.foldRange(text, best.startLine, best.endLine);
+    if (folded != null) {
+      _applyEditResult(QudsEditResult(
+        text: folded,
+        selectionStart: offsetForLineColumn(folded, best.startLine),
+      ));
+      _publishHandleState();
+    }
+  }
+
+  /// VS Code `Ctrl+Shift+]`: unfolds the folded block at the active line.
+  void _unfoldAtCaret() {
+    final text = widget.controller.text;
+    final unfolded = _foldManager.unfoldAtLine(text, _activeLine);
+    if (unfolded != null) {
+      _applyEditResult(QudsEditResult(
+        text: unfolded,
+        selectionStart: offsetForLineColumn(unfolded, _activeLine),
+      ));
+      _publishHandleState();
+    }
+  }
+
   bool _copyCurrentLineIfNoSelection() {
     final sel = widget.controller.selection;
     if (!sel.isValid || !sel.isCollapsed) return false;
@@ -2249,12 +2361,50 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
         return KeyEventResult.handled;
       }
 
+      // VS Code Ctrl+Shift+L: Select All Occurrences of current word/selection
+      if (event.logicalKey == LogicalKeyboardKey.keyL &&
+          ctrlOrMeta &&
+          hw.isShiftPressed &&
+          !hw.isAltPressed) {
+        _selectAllOccurrences();
+        return KeyEventResult.handled;
+      }
+
       // VS Code Ctrl+L: Select Current Line
       if (event.logicalKey == LogicalKeyboardKey.keyL &&
           ctrlOrMeta &&
           !hw.isShiftPressed &&
           !hw.isAltPressed) {
         _selectLine();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+Shift+Enter / Ctrl+Enter: Insert Line Above / Below
+      if ((event.logicalKey == LogicalKeyboardKey.enter ||
+              event.logicalKey == LogicalKeyboardKey.numpadEnter) &&
+          ctrlOrMeta &&
+          !hw.isAltPressed) {
+        if (hw.isShiftPressed) {
+          _insertLineAbove();
+        } else {
+          _insertLineBelow();
+        }
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+Shift+[ / Ctrl+Shift+]: Fold / Unfold Block at Caret
+      if (event.logicalKey == LogicalKeyboardKey.bracketLeft &&
+          ctrlOrMeta &&
+          hw.isShiftPressed &&
+          !hw.isAltPressed) {
+        _foldAtCaret();
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.bracketRight &&
+          ctrlOrMeta &&
+          hw.isShiftPressed &&
+          !hw.isAltPressed) {
+        _unfoldAtCaret();
         return KeyEventResult.handled;
       }
 
@@ -3017,11 +3167,18 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                   widget.onSmartTab(true),
               const SingleActivator(LogicalKeyboardKey.bracketRight,
                   control: true): () => widget.onSmartTab(false),
+              const SingleActivator(LogicalKeyboardKey.bracketRight,
+                  meta: true): () => widget.onSmartTab(false),
               const SingleActivator(LogicalKeyboardKey.bracketLeft,
                   control: true): () => widget.onSmartTab(true),
-              if (lang.supportsCommentToggle)
+              const SingleActivator(LogicalKeyboardKey.bracketLeft, meta: true):
+                  () => widget.onSmartTab(true),
+              if (lang.supportsCommentToggle) ...{
                 const SingleActivator(LogicalKeyboardKey.slash, control: true):
                     widget.onToggleComment,
+                const SingleActivator(LogicalKeyboardKey.slash, meta: true):
+                    widget.onToggleComment,
+              },
               if (lang.supportsFormat)
                 const SingleActivator(LogicalKeyboardKey.keyF,
                     shift: true, alt: true): widget.onFormat,

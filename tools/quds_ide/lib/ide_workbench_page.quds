@@ -3627,6 +3627,58 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     off = if ctrl.selection.isValid and ctrl.selection.baseOffset >= 0: ctrl.selection.baseOffset else: 0
     _goToDefinition("", off)
 
+  _openReferencesAtCaret() -> void:
+    ctrl = syntaxCtrl
+    if ctrl == null:
+      return
+    off = if ctrl.selection.isValid and ctrl.selection.baseOffset >= 0: ctrl.selection.baseOffset else: 0
+    ident = extractIdentifierAt(ctrl.text, off)
+    if ident != null and ident.isNotEmpty:
+      _openReferencesAndHierarchyFor(ident)
+    else if analysis.symbols.isNotEmpty:
+      _openReferencesAndHierarchyFor(analysis.symbols.first.name)
+    else:
+      _showSnack(t("ضع المؤشر على رمز للبحث عن جميع المراجع", "Place cursor on a symbol to find references"))
+
+  _toggleBottomTab(tabIdx: int) -> void:
+    upd = () -> :
+      if showBottomPanel and bottomTab == tabIdx:
+        showBottomPanel = false
+      else:
+        bottomTab = tabIdx
+        showBottomPanel = true
+    setState(upd)
+
+  _jumpToNextDiagnostic(reverse: bool) -> void:
+    diags = analysis.diagnostics
+    if diags.isEmpty:
+      _showSnack(t("✓ لا توجد أخطاء أو تحذيرات في الملف الحالي", "✓ No errors or warnings in active file"))
+      return
+    var target: QudsEditorDiagnostic? = null
+    if reverse:
+      for d in diags.reversed:
+        if d.line < cursorLine or (d.line == cursorLine and d.column < cursorColumn):
+          target = d
+          break
+      target = target ?? diags.last
+    else:
+      for d in diags:
+        if d.line > cursorLine or (d.line == cursorLine and d.column > cursorColumn):
+          target = d
+          break
+      target = target ?? diags.first
+    if target != null:
+      editorHandle.jumpToLine(target.line, column: target.column)
+
+  _switchEditorTab(delta: int) -> void:
+    if openTabs.length < 2:
+      return
+    idx = openTabs.indexOf(activeFile)
+    if idx < 0:
+      return
+    nextIdx = (idx + delta + openTabs.length) % openTabs.length
+    _openFile(openTabs[nextIdx])
+
   # --- v2.8 Visual Studios, Smart Refactoring, Git Branches/Conflicts, Layouts & Zen Mode ---
   _buildStudioMenuEntries() -> List<PopupMenuEntry<String>>:
     var items: List<PopupMenuEntry<String>> = [
@@ -3797,27 +3849,29 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       IdeCommandEntry(id: "replay_studio", arLabel: "استوديو إعادة التشغيل الحتمي (.qreplay)", enLabel: "Open Deterministic .qreplay Studio", shortcut: "", icon: Icons.history_toggle_off_rounded, onRun: () -> _openSpecialTab("replay_studio")),
       IdeCommandEntry(id: "live_deploy", arLabel: "النشر عبر QR لهاتفك وCodePush OTA", enLabel: "Open Live QR Deploy & CodePush OTA", shortcut: "", icon: Icons.qr_code_2_rounded, onRun: () -> _openSpecialTab("live_deploy")),
       IdeCommandEntry(id: "keybindings", arLabel: "الاختصارات وتخطيطات العمل (Keybindings & Layouts)", enLabel: "Open Keybindings & Workspace Layouts", shortcut: "", icon: Icons.keyboard_rounded, onRun: () -> _openSpecialTab("keybindings")),
-      IdeCommandEntry(id: "zen_mode", arLabel: "تفعيل / إغلاق وضع التركيز الكامل (Zen Mode)", enLabel: "Toggle Zen Mode", shortcut: "Ctrl+Shift+Z", icon: Icons.center_focus_strong_rounded, onRun: _toggleZenMode),
+      IdeCommandEntry(id: "zen_mode", arLabel: "تفعيل / إغلاق وضع التركيز الكامل (Zen Mode)", enLabel: "Toggle Zen Mode", shortcut: "Ctrl+Alt+Z", icon: Icons.center_focus_strong_rounded, onRun: _toggleZenMode),
       IdeCommandEntry(id: "tests", arLabel: "فتح مستكشف الاختبارات (Test Explorer)", enLabel: "Open Test Explorer", shortcut: "", icon: Icons.science_outlined, onRun: () -> _selectActivityTab(7)),
       IdeCommandEntry(id: "ai_copilot", arLabel: "فتح مساعد قدس الذكي (Quds AI Copilot)", enLabel: "Open Quds AI Copilot", shortcut: "", icon: Icons.auto_awesome_rounded, onRun: () -> _selectActivityTab(8)),
       IdeCommandEntry(id: "shader_lab", arLabel: "فتح مختبر الخامات والشيدر 3D (Live Shader Lab)", enLabel: "Open Live Shader & UV Material Lab", shortcut: "", icon: Icons.gradient_rounded, onRun: () -> _openSpecialTab("shader_lab")),
       IdeCommandEntry(id: "qapp_studio", arLabel: "فتح محرر بيان Qapp وفاحص الحزمة", enLabel: "Open Qapp Studio & Manifest Inspector", shortcut: "", icon: Icons.inventory_2_outlined, onRun: () -> _openSpecialTab("qapp_studio")),
       IdeCommandEntry(id: "dep_graph", arLabel: "فتح خريطة الاعتماديات والمعمارية", enLabel: "Open Dependency & Architecture Graph", shortcut: "", icon: Icons.hub_rounded, onRun: () -> _openSpecialTab("dep_graph")),
       IdeCommandEntry(id: "settings_ui", arLabel: "فتح شاشة الإعدادات البصرية (Settings UI)", enLabel: "Open Visual Settings UI", shortcut: "Ctrl+,", icon: Icons.settings_outlined, onRun: () -> _openSpecialTab("settings")),
-      IdeCommandEntry(id: "peek_refs", arLabel: "معاينة التعريف وكل المراجع (Peek Definition)", enLabel: "Peek Definition & Find References", shortcut: "Alt+F12", icon: Icons.saved_search_rounded, onRun: _triggerPeekAtCaret),
+      IdeCommandEntry(id: "peek_refs", arLabel: "معاينة التعريف (Peek Definition)", enLabel: "Peek Definition", shortcut: "Alt+F12", icon: Icons.saved_search_rounded, onRun: _triggerPeekAtCaret),
+      IdeCommandEntry(id: "find_refs", arLabel: "البحث عن جميع المراجع وشجرة الاستدعاء", enLabel: "Find All References & Call Hierarchy", shortcut: "Shift+F12", icon: Icons.account_tree_rounded, onRun: _openReferencesAtCaret),
+      IdeCommandEntry(id: "problems_panel", arLabel: "إظهار / إخفاء لوحة المشاكل (Problems)", enLabel: "Toggle Problems Panel", shortcut: "Ctrl+Shift+M", icon: Icons.bug_report_rounded, onRun: () -> _toggleBottomTab(0)),
       IdeCommandEntry(id: "bookmark", arLabel: "إضافة / إزالة إشارة مرجعية على السطر", enLabel: "Toggle Bookmark on Current Line", shortcut: "Ctrl+Alt+K", icon: Icons.bookmark_add_outlined, onRun: () -> _toggleBookmarkForFile(activeFile, cursorLine)),
-      IdeCommandEntry(id: "shell_tasks", arLabel: "فتح طرفية الأوامر ومشغّل المهام (Shell & Tasks)", enLabel: "Open Integrated Shell & Tasks Runner", shortcut: "", icon: Icons.terminal_rounded, onRun: () -> _setBottomTab(5)),
+      IdeCommandEntry(id: "shell_tasks", arLabel: "إظهار / إخفاء الطرفية المدمجة (Terminal)", enLabel: "Toggle Integrated Terminal", shortcut: "Ctrl+`", icon: Icons.terminal_rounded, onRun: () -> _toggleBottomTab(5)),
       IdeCommandEntry(id: "quick_fix", arLabel: "إجراءات سريعة ومصباح الإصلاح (Quick Actions)", enLabel: "Quick Actions & Lightbulb", shortcut: "Ctrl+.", icon: Icons.lightbulb_outline_rounded, onRun: () -> editorHandle.triggerQuickFix()),
       IdeCommandEntry(id: "multi_select", arLabel: "تحديد التكرار التالي للتعديل المتعدد", enLabel: "Select Next Occurrence (Multi-Edit)", shortcut: "Ctrl+D", icon: Icons.select_all_rounded, onRun: () -> editorHandle.selectNextOccurrence()),
-      IdeCommandEntry(id: "fold_all", arLabel: "طي جميع الكتل في الملف (Fold All)", enLabel: "Fold All Code Blocks", shortcut: "", icon: Icons.unfold_less_rounded, onRun: () -> editorHandle.foldAll()),
-      IdeCommandEntry(id: "unfold_all", arLabel: "توسيع جميع الكتل المطوية (Unfold All)", enLabel: "Unfold All Code Blocks", shortcut: "", icon: Icons.unfold_more_rounded, onRun: () -> editorHandle.unfoldAll()),
+      IdeCommandEntry(id: "fold_all", arLabel: "طي جميع الكتل في الملف (Fold All)", enLabel: "Fold All Code Blocks", shortcut: "Ctrl+Shift+[", icon: Icons.unfold_less_rounded, onRun: () -> editorHandle.foldAll()),
+      IdeCommandEntry(id: "unfold_all", arLabel: "توسيع جميع الكتل المطوية (Unfold All)", enLabel: "Unfold All Code Blocks", shortcut: "Ctrl+Shift+]", icon: Icons.unfold_more_rounded, onRun: () -> editorHandle.unfoldAll()),
       IdeCommandEntry(id: "inlay_hints", arLabel: "إظهار / إخفاء تلميحات الأنواع (Inlay Hints)", enLabel: "Toggle Inlay Hints", shortcut: "", icon: Icons.label_outline_rounded, onRun: () -> editorHandle.toggleInlayHints()),
       IdeCommandEntry(id: "comment", arLabel: "تعليق / إلغاء تعليق السطر", enLabel: "Toggle Line Comment", shortcut: "Ctrl+/", icon: Icons.comment_outlined, onRun: _toggleComment),
       IdeCommandEntry(id: "find", arLabel: "بحث في الملف الحالي", enLabel: "Find in File", shortcut: "Ctrl+F", icon: Icons.search_rounded, onRun: () -> editorHandle.openFind(replace: false)),
       IdeCommandEntry(id: "replace", arLabel: "بحث واستبدال في الملف", enLabel: "Find and Replace", shortcut: "Ctrl+H", icon: Icons.find_replace_rounded, onRun: () -> editorHandle.openFind(replace: true)),
       IdeCommandEntry(id: "global_search", arLabel: "بحث في جميع ملفات المشروع", enLabel: "Search Across Workspace", shortcut: "Ctrl+Shift+F", icon: Icons.manage_search_rounded, onRun: () -> _selectActivityTab(3)),
       IdeCommandEntry(id: "global_replace", arLabel: "استبدال في جميع ملفات المشروع", enLabel: "Replace in Files", shortcut: "Ctrl+Shift+H", icon: Icons.find_replace_rounded, onRun: _openGlobalReplace),
-      IdeCommandEntry(id: "scm", arLabel: "التحكم بالإصدارات ومقارنة التعديلات (Git / Diff)", enLabel: "Source Control & Git Diff", shortcut: "", icon: Icons.source_outlined, onRun: () -> _selectActivityTab(5)),
+      IdeCommandEntry(id: "scm", arLabel: "التحكم بالإصدارات ومقارنة التعديلات (Git / Diff)", enLabel: "Source Control & Git Diff", shortcut: "Ctrl+Shift+G", icon: Icons.source_outlined, onRun: () -> _selectActivityTab(5)),
       IdeCommandEntry(id: "snippets", arLabel: "إدراج قصاصة قدس ذكية (Smart Snippets)", enLabel: "Insert Quds Smart Snippet", shortcut: "", icon: Icons.auto_awesome_mosaic_outlined, onRun: () -> _selectActivityTab(6)),
       IdeCommandEntry(id: "repl", arLabel: "فتح طرفية قدس التفاعلية (REPL)", enLabel: "Open Quds Interactive REPL", shortcut: "", icon: Icons.terminal_rounded, onRun: () -> _setBottomTab(3)),
       IdeCommandEntry(id: "profiler", arLabel: "فتح محلّل الأداء وتدقيق الصلاحيات", enLabel: "Open Profiler & Audit Log", shortcut: "", icon: Icons.speed_rounded, onRun: () -> _setBottomTab(4)),
@@ -3832,7 +3886,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       IdeCommandEntry(id: "zoom_out", arLabel: "تصغير خط المحرر", enLabel: "Editor Zoom Out", shortcut: "Ctrl+-", icon: Icons.zoom_out_rounded, onRun: () -> editorHandle.zoomOut()),
       IdeCommandEntry(id: "sidebar", arLabel: "إظهار / إخفاء الشريط الجانبي", enLabel: "Toggle Primary Side Bar", shortcut: "Ctrl+B", icon: Icons.view_sidebar_outlined, onRun: _toggleSidebar),
       IdeCommandEntry(id: "panel", arLabel: "إظهار / إخفاء اللوحة السفلية", enLabel: "Toggle Bottom Panel", shortcut: "Ctrl+J", icon: Icons.border_bottom_rounded, onRun: _toggleBottomPanel),
-      IdeCommandEntry(id: "new_file", arLabel: "إنشاء ملف جديد في المشروع", enLabel: "New File", shortcut: "", icon: Icons.note_add_outlined, onRun: () -> _openNewFileDialogIn("lib")),
+      IdeCommandEntry(id: "new_file", arLabel: "إنشاء ملف جديد في المشروع", enLabel: "New File", shortcut: "Ctrl+N", icon: Icons.note_add_outlined, onRun: () -> _openNewFileDialogIn("lib")),
       IdeCommandEntry(id: "new_folder", arLabel: "إنشاء مجلد جديد", enLabel: "New Folder", shortcut: "", icon: Icons.create_new_folder_outlined, onRun: _openNewFolderDialog),
       IdeCommandEntry(id: "new_proj", arLabel: "مشروع جديد (13 قالب)", enLabel: "New Project (13 Templates)", shortcut: "", icon: Icons.auto_awesome_rounded, onRun: _openNewProjectDialog),
       IdeCommandEntry(id: "export_qapp", arLabel: "تحزيم وتصدير .qapp / .qpkg", enLabel: "Package & Export .qapp / .qpkg", shortcut: "", icon: Icons.archive_outlined, onRun: _openPackageExportSheet),
@@ -3982,32 +4036,61 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     ) else: SizedBox.shrink()
 
     shortcutBindings = Map<ShortcutActivator, VoidCallback>()
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyS, control: true)] = _saveAllFiles
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyP, control: true, shift: true)] = () -> _openPalette(">")
+    bindPrimary = (key: LogicalKeyboardKey, cb: VoidCallback, shift: bool = false, alt: bool = false) -> :
+      shortcutBindings[SingleActivator(key, control: true, shift: shift, alt: alt)] = cb
+      shortcutBindings[SingleActivator(key, meta: true, shift: shift, alt: alt)] = cb
+
+    # VS Code File, Palette & Navigation
+    bindPrimary(LogicalKeyboardKey.keyS, _saveAllFiles)
+    bindPrimary(LogicalKeyboardKey.keyN, () -> _openNewFileDialogIn("lib"))
+    bindPrimary(LogicalKeyboardKey.keyW, () -> _closeTab(activeFile))
+    bindPrimary(LogicalKeyboardKey.keyP, () -> _openPalette(">"), shift: true)
     shortcutBindings[SingleActivator(LogicalKeyboardKey.f1)] = () -> _openPalette(">")
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyP, control: true)] = () -> _openPalette("")
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyG, control: true)] = () -> _openPalette(":")
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.comma, control: true)] = () -> _openSpecialTab(if specialEditorTab == "settings": "" else: "settings")
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true)] = _toggleZenMode
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyO, shift: true, alt: true)] = _organizeImportsActiveFile
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyO, control: true, shift: true)] = _organizeImportsActiveFile
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyT, control: true)] = () -> _openQuickOpenModal(true)
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.insert, alt: true)] = _openCodeGenModal
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.f12)] = _goToDefinitionAtCaret
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.f12, shift: true)] = _triggerPeekAtCaret
+    bindPrimary(LogicalKeyboardKey.keyP, () -> _openPalette(""))
+    bindPrimary(LogicalKeyboardKey.keyG, () -> _openPalette(":"))
+    bindPrimary(LogicalKeyboardKey.keyT, () -> _openQuickOpenModal(true))
+    bindPrimary(LogicalKeyboardKey.keyO, () -> _openQuickOpenModal(true), shift: true)
+    bindPrimary(LogicalKeyboardKey.comma, () -> _openSpecialTab(if specialEditorTab == "settings": "" else: "settings"))
+    bindPrimary(LogicalKeyboardKey.pageDown, () -> _switchEditorTab(1))
+    bindPrimary(LogicalKeyboardKey.pageUp, () -> _switchEditorTab(-1))
     shortcutBindings[SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true)] = _navigateBack
     shortcutBindings[SingleActivator(LogicalKeyboardKey.arrowRight, alt: true)] = _navigateForward
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyF, control: true, shift: true)] = () -> _selectActivityTab(3)
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyH, control: true, shift: true)] = _openGlobalReplace
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.backslash, control: true)] = _toggleSplitEditor
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true)] = _toggleLivePreview
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyB, control: true)] = _toggleSidebar
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyJ, control: true)] = _toggleBottomPanel
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyW, control: true)] = () -> _closeTab(activeFile)
+
+    # VS Code Code Intelligence, Refactoring & Diagnostics
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f12)] = _goToDefinitionAtCaret
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f12, alt: true)] = _triggerPeekAtCaret
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f12, shift: true)] = _openReferencesAtCaret
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f8)] = () -> _jumpToNextDiagnostic(false)
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f8, shift: true)] = () -> _jumpToNextDiagnostic(true)
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyO, shift: true, alt: true)] = _organizeImportsActiveFile
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyF, shift: true, alt: true)] = _formatCurrentFile
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.insert, alt: true)] = _openCodeGenModal
+    bindPrimary(LogicalKeyboardKey.keyH, () -> _toggleBottomTab(7), alt: true)
+
+    # VS Code Sidebars, Panels & Layout (Ctrl+Shift+Z reserved for native Redo!)
+    bindPrimary(LogicalKeyboardKey.keyE, () -> _selectActivityTab(0), shift: true)
+    bindPrimary(LogicalKeyboardKey.keyF, () -> _selectActivityTab(3), shift: true)
+    bindPrimary(LogicalKeyboardKey.keyH, _openGlobalReplace, shift: true)
+    bindPrimary(LogicalKeyboardKey.keyD, () -> _selectActivityTab(4), shift: true)
+    bindPrimary(LogicalKeyboardKey.keyG, () -> _selectActivityTab(5), shift: true)
+    bindPrimary(LogicalKeyboardKey.keyX, () -> _selectActivityTab(1), shift: true)
+    bindPrimary(LogicalKeyboardKey.keyM, () -> _toggleBottomTab(0), shift: true)
+    bindPrimary(LogicalKeyboardKey.backquote, () -> _toggleBottomTab(5))
+    bindPrimary(LogicalKeyboardKey.backslash, _toggleSplitEditor)
+    bindPrimary(LogicalKeyboardKey.keyV, _toggleLivePreview, shift: true)
+    bindPrimary(LogicalKeyboardKey.keyB, _toggleSidebar)
+    bindPrimary(LogicalKeyboardKey.keyJ, _toggleBottomPanel)
+    bindPrimary(LogicalKeyboardKey.keyZ, _toggleZenMode, alt: true)
+
+    # VS Code Run & Debug
     shortcutBindings[SingleActivator(LogicalKeyboardKey.f5)] = _runProjectLive
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f5, shift: true)] = _debugStop
+    bindPrimary(LogicalKeyboardKey.f5, _hotReloadLive, shift: true)
+    bindPrimary(LogicalKeyboardKey.keyR, _hotReloadLive, shift: true)
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f9)] = () -> _toggleBp(cursorLine)
     shortcutBindings[SingleActivator(LogicalKeyboardKey.f10)] = _debugStepOver
     shortcutBindings[SingleActivator(LogicalKeyboardKey.f11)] = _debugStepInto
-    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyR, control: true, shift: true)] = _hotReloadLive
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f11, shift: true)] = _debugStepOut
 
     var scaffoldBody: Widget = if loading: Center(child: CircularProgressIndicator(color: th.accentColor)) else: Column(children: [_buildTopBar(wide), Expanded(child: bodyRow), statusBar])
     if not loading and zenMode:
@@ -4032,7 +4115,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
               onPressed: _toggleZenMode,
               style: FilledButton.styleFrom(backgroundColor: Color(0xFF7C3AED), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 6.0)),
               icon: Icon(Icons.fullscreen_exit_rounded, size: 15.0),
-              label: Text(t("خروج من وضع التركيز (Zen Mode)", "Exit Zen Mode (Ctrl+Shift+Z)"), style: TextStyle(fontSize: 11.2, fontWeight: FontWeight.w800))
+              label: Text(t("خروج من وضع التركيز (Zen Mode)", "Exit Zen Mode (Ctrl+Alt+Z)"), style: TextStyle(fontSize: 11.2, fontWeight: FontWeight.w800))
             )
           )
         ]

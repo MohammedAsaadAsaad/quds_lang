@@ -1,0 +1,609 @@
+# لوحات Quds IDE v2.6 الاحترافية: Visual Debugger, Source Control, Snippets Palette, Live Quds REPL, Profiler & Audit — 100% بلغة قدس (Quds 1.2)
+use package:flutter/material.dart
+use package:quds/interpreter.dart
+use package:quds_studio/editor_widget.dart
+use "ide_vscode_workbench.quds"
+
+# 1. لوحة المصحّح المرئي التفاعلي (Run & Debug Sidebar — Point 8)
+class IdeDebugSidebarView extends StatefulWidget:
+  theme: IdeThemeConfig required
+  isArabic: bool required
+  isRunning: bool required
+  pauseEvent: QudsDebugPauseEvent? required
+  breakpointsByFile: Map<String, Set<int>> required
+  watchExpressions: List<String> required
+  onStartDebug: () -> void required
+  onContinue: () -> void required
+  onStepOver: () -> void required
+  onStepInto: () -> void required
+  onStepOut: () -> void required
+  onStop: () -> void required
+  onJumpToFileLine: (String, int) -> void required
+  onRemoveBreakpoint: (String, int) -> void required
+  onAddWatch: (String) -> void required
+  onRemoveWatch: (String) -> void required
+
+  createState() -> State<IdeDebugSidebarView> = _IdeDebugSidebarViewState()
+
+class _IdeDebugSidebarViewState extends State<IdeDebugSidebarView>:
+  watchCtrl: TextEditingController = TextEditingController()
+
+  dispose() -> void:
+    watchCtrl.dispose()
+    super.dispose()
+
+  _t(ar: String, en: String) -> String:
+    if widget.isArabic:
+      return ar
+    return en
+
+  _submitWatch() -> void:
+    expr = watchCtrl.text.trim()
+    if expr.isEmpty:
+      return
+    widget.onAddWatch(expr)
+    watchCtrl.clear()
+
+  build(context: BuildContext) -> Widget:
+    th = widget.theme
+    pe = widget.pauseEvent
+    isPaused = pe != null
+
+    var bpRows: List<Widget> = []
+    bpFiles = widget.breakpointsByFile.keys.toList()
+    bpFiles.sort()
+    for fp in bpFiles:
+      linesSet = widget.breakpointsByFile[fp]
+      if linesSet != null:
+        linesList = linesSet.toList()
+        linesList.sort()
+        for ln in linesList:
+          bpRows.add(
+            InkWell(
+              key: Key("ide_dbg_bp_{fp}_{ln}"),
+              onTap: () -> widget.onJumpToFileLine(fp, ln),
+              child: Container(
+                padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0),
+                child: Row(
+                  children: [
+                    Icon(Icons.circle, size: 9.0, color: Color(0xFFE51400)),
+                    SizedBox(width: 6.0),
+                    Expanded(child: Text("{fp}:{ln}", textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textPrimary, fontFamily: "JetBrainsMono", fontSize: 11.2))),
+                    InkWell(onTap: () -> widget.onRemoveBreakpoint(fp, ln), child: Icon(Icons.close_rounded, size: 13.0, color: th.textMuted))
+                  ]
+                )
+              )
+            )
+          )
+
+    var watchRows: List<Widget> = []
+    for wExpr in widget.watchExpressions:
+      var valText = _t("بانتظار التوقف...", "Waiting for pause...")
+      var isErr = false
+      if pe != null:
+        wr = pe.watchResults[wExpr]
+        if wr != null:
+          if wr.succeeded:
+            valText = wr.summary
+          else:
+            valText = wr.error ?? "Error"
+            isErr = true
+      watchRows.add(
+        Container(
+          key: Key("ide_dbg_watch_{wExpr}"),
+          padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.5),
+          child: Row(
+            children: [
+              Expanded(child: Text("{wExpr} = {valText}", textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: if isErr: Color(0xFFEF4444) else: Color(0xFF9CDCFE), fontFamily: "JetBrainsMono", fontSize: 11.0))),
+              InkWell(onTap: () -> widget.onRemoveWatch(wExpr), child: Icon(Icons.close_rounded, size: 13.0, color: th.textMuted))
+            ]
+          )
+        )
+      )
+
+    var varRows: List<Widget> = []
+    if pe != null:
+      for e in pe.locals.entries:
+        varRows.add(
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0),
+            child: Text("{e.key}: {e.value}", textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFF4EC9B0), fontFamily: "JetBrainsMono", fontSize: 11.0))
+          )
+        )
+      for e in pe.globals.entries:
+        if not pe.locals.containsKey(e.key):
+          varRows.add(
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0),
+              child: Text("{e.key}: {e.value}", textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFF9CDCFE), fontFamily: "JetBrainsMono", fontSize: 11.0))
+            )
+          )
+
+    var stackRows: List<Widget> = []
+    if pe != null:
+      for i in 0..<pe.stackFrames.length:
+        sf = pe.stackFrames[i]
+        stackRows.add(
+          InkWell(
+            onTap: () -> widget.onJumpToFileLine(sf.span.file, sf.span.line),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
+              child: Text("#{i} {sf.functionName} ({sf.span.file}:{sf.span.line})", textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFDCDCAA), fontFamily: "JetBrainsMono", fontSize: 11.0))
+            )
+          )
+        )
+
+    secTitle = (titleText: String) -> Container(
+      padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0),
+      color: th.topBarBg.withValues(alpha: 0.7),
+      child: Text(titleText, style: TextStyle(color: th.textMuted, fontSize: 10.0, fontWeight: FontWeight.w800, letterSpacing: 0.5))
+    )
+
+    var bpSection: Widget = Padding(padding: EdgeInsets.all(8.0), child: Text(_t("اضغط بجانب رقم السطر لإضافة نقطة توقف", "Click line gutter to toggle a breakpoint"), style: TextStyle(color: th.textMuted, fontSize: 10.8)))
+    if bpRows.isNotEmpty:
+      bpSection = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: bpRows)
+    var watchSection: Widget = SizedBox.shrink()
+    if watchRows.isNotEmpty:
+      watchSection = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: watchRows)
+    var varSection: Widget = Padding(padding: EdgeInsets.all(8.0), child: Text(_t("تظهر المتغيرات عند التوقف على نقطة توقف", "Variables appear while paused at a breakpoint"), style: TextStyle(color: th.textMuted, fontSize: 10.8)))
+    if varRows.isNotEmpty:
+      varSection = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: varRows)
+    var stackSection: Widget = Padding(padding: EdgeInsets.all(8.0), child: Text(_t("لا يوجد مكدس نشط حالياً", "No active call stack"), style: TextStyle(color: th.textMuted, fontSize: 10.8)))
+    if stackRows.isNotEmpty:
+      stackSection = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: stackRows)
+
+    return Column:
+      key: Key("ide_debug_sidebar")
+      crossAxisAlignment: CrossAxisAlignment.stretch
+      children:
+        Container:
+          padding: EdgeInsets.all(8.0)
+          decoration: BoxDecoration(color: th.sidebarHeaderBg, border: Border(bottom: BorderSide(color: th.borderColor)))
+          child: Column:
+            crossAxisAlignment: CrossAxisAlignment.stretch
+            children:
+              Row:
+                children:
+                  Icon(Icons.bug_report_outlined, size: 15.0, color: Color(0xFFF59E0B))
+                  SizedBox(width: 6.0)
+                  Expanded(child: Text(_t("التشغيل والتصحيح (Debug)", "RUN AND DEBUG"), style: TextStyle(color: th.textPrimary, fontSize: 11.0, fontWeight: FontWeight.w800)))
+                  if isPaused:
+                    Container(padding: EdgeInsets.symmetric(horizontal: 5.0, vertical: 1.5), decoration: BoxDecoration(color: Color(0xFFF59E0B).withValues(alpha: 0.22), borderRadius: BorderRadius.circular(4.0)), child: Text("PAUSED", style: TextStyle(color: Color(0xFFF59E0B), fontSize: 9.2, fontWeight: FontWeight.w800, fontFamily: "JetBrainsMono")))
+              SizedBox(height: 8.0)
+              Row:
+                children:
+                  Expanded:
+                    child: FilledButton.icon:
+                      key: Key("ide_dbg_start_btn")
+                      onPressed: widget.onStartDebug
+                      icon: Icon(Icons.play_arrow_rounded, size: 15.0)
+                      label: Text(_t("تصحيح (F5)", "Debug (F5)"), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700))
+                      style: FilledButton.styleFrom(backgroundColor: Color(0xFF16A34A), padding: EdgeInsets.symmetric(vertical: 6.0), visualDensity: VisualDensity.compact)
+                  SizedBox(width: 4.0)
+                  IconButton(key: Key("ide_dbg_continue_btn"), onPressed: if isPaused: widget.onContinue else: null, tooltip: _t("متابعة (F5)", "Continue"), icon: Icon(Icons.play_circle_outline_rounded, size: 17.0, color: if isPaused: Color(0xFF4EC9B0) else: th.textMuted), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+                  IconButton(key: Key("ide_dbg_step_over_btn"), onPressed: if isPaused: widget.onStepOver else: null, tooltip: _t("خطوة تالية (F10)", "Step Over"), icon: Icon(Icons.redo_rounded, size: 17.0, color: if isPaused: Color(0xFF38BDF8) else: th.textMuted), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+                  IconButton(key: Key("ide_dbg_step_into_btn"), onPressed: if isPaused: widget.onStepInto else: null, tooltip: _t("دخول (F11)", "Step Into"), icon: Icon(Icons.south_east_rounded, size: 17.0, color: if isPaused: Color(0xFF38BDF8) else: th.textMuted), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+                  IconButton(key: Key("ide_dbg_stop_btn"), onPressed: if widget.isRunning or isPaused: widget.onStop else: null, tooltip: _t("إيقاف", "Stop"), icon: Icon(Icons.stop_circle_outlined, size: 17.0, color: if widget.isRunning or isPaused: Color(0xFFEF4444) else: th.textMuted), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+        Expanded:
+          child: ListView:
+            children:
+              secTitle(_t("نقاط التوقف (BREAKPOINTS)", "BREAKPOINTS"))
+              bpSection
+              secTitle(_t("تعبيرات المراقبة (WATCH)", "WATCH"))
+              Padding:
+                padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0)
+                child: Row:
+                  children:
+                    Expanded:
+                      child: TextField(key: Key("ide_dbg_watch_input"), controller: watchCtrl, onSubmitted: (_: String) -> _submitWatch(), style: TextStyle(color: th.textPrimary, fontFamily: "JetBrainsMono", fontSize: 11.2), decoration: InputDecoration(isDense: true, filled: true, fillColor: th.inputBg, contentPadding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 6.0), border: OutlineInputBorder(), hintText: _t("مثال: x + 1", "e.g. count * 2")))
+                    SizedBox(width: 4.0)
+                    IconButton(key: Key("ide_dbg_watch_add_btn"), onPressed: _submitWatch, icon: Icon(Icons.add_circle_outline_rounded, size: 17.0, color: th.accentColor), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+              watchSection
+              secTitle(_t("المتغيرات الحية (VARIABLES)", "VARIABLES"))
+              varSection
+              secTitle(_t("مكدس الاستدعاء (CALL STACK)", "CALL STACK"))
+              stackSection
+
+# 2. لوحة التحكم بالإصدارات ومقارنة الفروقات (Source Control / Git Diff — Point 11)
+class IdeSourceControlView extends StatefulWidget:
+  theme: IdeThemeConfig required
+  isArabic: bool required
+  modifiedFiles: List<String> required
+  baseline: Map<String, String> required
+  workspace: QudsWorkspace required
+  commitHistory: List<String> required
+  onOpenDiff: (String) -> void required
+  onRevertFile: (String) -> void required
+  onCommitCheckpoint: (String) -> void required
+
+  createState() -> State<IdeSourceControlView> = _IdeSourceControlViewState()
+
+class _IdeSourceControlViewState extends State<IdeSourceControlView>:
+  msgCtrl: TextEditingController = TextEditingController()
+
+  dispose() -> void:
+    msgCtrl.dispose()
+    super.dispose()
+
+  _t(ar: String, en: String) -> String:
+    if widget.isArabic:
+      return ar
+    return en
+
+  _commit() -> void:
+    raw = msgCtrl.text.trim()
+    msg = if raw.isEmpty: _t("نقطة حفظ للمشروع", "Workspace checkpoint") else: raw
+    widget.onCommitCheckpoint(msg)
+    msgCtrl.clear()
+
+  build(context: BuildContext) -> Widget:
+    th = widget.theme
+    mods = widget.modifiedFiles
+    var fileRows: List<Widget> = []
+    for fp in mods:
+      inBase = widget.baseline.containsKey(fp)
+      inNow = widget.workspace.files.containsKey(fp)
+      badge = if not inBase: "A" else if not inNow: "D" else: "M"
+      badgeCol = if badge == "A": Color(0xFF22C55E) else if badge == "D": Color(0xFFEF4444) else: Color(0xFFE2C08D)
+      fileRows.add(
+        InkWell(
+          key: Key("ide_scm_file_{fp}"),
+          onTap: () -> widget.onOpenDiff(fp),
+          child: Container(
+            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
+            child: Row(
+              children: [
+                Icon(ideFileIconFor(fp), size: 14.0, color: ideFileColorFor(fp)),
+                SizedBox(width: 6.0),
+                Expanded(child: Text(fp, textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textPrimary, fontFamily: "JetBrainsMono", fontSize: 11.2))),
+                InkWell(key: Key("ide_scm_revert_{fp}"), onTap: () -> widget.onRevertFile(fp), child: Padding(padding: EdgeInsets.symmetric(horizontal: 4.0), child: Icon(Icons.undo_rounded, size: 14.0, color: th.textMuted))),
+                Text(badge, style: TextStyle(color: badgeCol, fontFamily: "JetBrainsMono", fontSize: 11.0, fontWeight: FontWeight.w800))
+              ]
+            )
+          )
+        )
+      )
+
+    var histRows: List<Widget> = []
+    for h in widget.commitHistory:
+      histRows.add(
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
+          child: Row(
+            children: [
+              Icon(Icons.commit_rounded, size: 13.0, color: Color(0xFF38BDF8)),
+              SizedBox(width: 5.0),
+              Expanded(child: Text(h, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textMuted, fontSize: 10.8)))
+            ]
+          )
+        )
+      )
+
+    var filesSection: Widget = Padding(padding: EdgeInsets.all(14.0), child: Text(_t("لا توجد تعديلات معلّقة — كل الملفات مطابقة لآخر نقطة حفظ.", "Working tree clean — no modified files."), style: TextStyle(color: th.textMuted, fontSize: 11.2)))
+    if fileRows.isNotEmpty:
+      filesSection = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: fileRows)
+    var histHeader: Widget = SizedBox.shrink()
+    var histSection: Widget = SizedBox.shrink()
+    if histRows.isNotEmpty:
+      histHeader = Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0), color: th.topBarBg.withValues(alpha: 0.7), child: Text(_t("سجل النقاط المرجعية", "CHECKPOINT HISTORY"), style: TextStyle(color: th.textMuted, fontSize: 10.0, fontWeight: FontWeight.w800)))
+      histSection = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: histRows)
+
+    return Column:
+      key: Key("ide_source_control_sidebar")
+      crossAxisAlignment: CrossAxisAlignment.stretch
+      children:
+        Container:
+          padding: EdgeInsets.all(8.0)
+          decoration: BoxDecoration(color: th.sidebarHeaderBg, border: Border(bottom: BorderSide(color: th.borderColor)))
+          child: Column:
+            crossAxisAlignment: CrossAxisAlignment.stretch
+            children:
+              Row:
+                children:
+                  Icon(Icons.source_outlined, size: 15.0, color: Color(0xFF38BDF8))
+                  SizedBox(width: 6.0)
+                  Expanded(child: Text(_t("التحكم بالإصدارات (Source Control)", "SOURCE CONTROL"), style: TextStyle(color: th.textPrimary, fontSize: 11.0, fontWeight: FontWeight.w800)))
+                  Text("{mods.length}", style: TextStyle(color: Color(0xFFE2C08D), fontFamily: "JetBrainsMono", fontSize: 11.0, fontWeight: FontWeight.w800))
+              SizedBox(height: 8.0)
+              TextField(key: Key("ide_scm_commit_msg"), controller: msgCtrl, onSubmitted: (_: String) -> _commit(), style: TextStyle(color: th.textPrimary, fontSize: 11.8), decoration: InputDecoration(isDense: true, filled: true, fillColor: th.inputBg, contentPadding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 7.0), border: OutlineInputBorder(), hintText: _t("رسالة الحفظ (Commit)...", "Message (Checkpoint Commit)...")))
+              SizedBox(height: 6.0)
+              FilledButton.icon:
+                key: Key("ide_scm_commit_btn")
+                onPressed: if mods.isEmpty: null else: _commit
+                icon: Icon(Icons.check_rounded, size: 15.0)
+                label: Text(_t("حفظ نقطة مرجعية ({mods.length})", "Commit Checkpoint ({mods.length})"), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700))
+                style: FilledButton.styleFrom(backgroundColor: th.accentColor, padding: EdgeInsets.symmetric(vertical: 6.0), visualDensity: VisualDensity.compact)
+        Expanded:
+          child: ListView:
+            children:
+              filesSection
+              histHeader
+              histSection
+
+# 3. لوحة القوالب والقصاصات الذكية (Quds Smart Snippets & UI Palette — Point 14)
+class IdeSnippetsPaletteView extends StatefulWidget:
+  theme: IdeThemeConfig required
+  isArabic: bool required
+  onInsertSnippet: (String) -> void required
+
+  createState() -> State<IdeSnippetsPaletteView> = _IdeSnippetsPaletteViewState()
+
+class _IdeSnippetsPaletteViewState extends State<IdeSnippetsPaletteView>:
+  filterCtrl: TextEditingController = TextEditingController()
+
+  dispose() -> void:
+    filterCtrl.dispose()
+    super.dispose()
+
+  _t(ar: String, en: String) -> String:
+    if widget.isArabic:
+      return ar
+    return en
+
+  build(context: BuildContext) -> Widget:
+    th = widget.theme
+    q = filterCtrl.text.trim().toLowerCase()
+    var list: List<QudsSnippetItem> = []
+    for s in qudsSmartSnippets:
+      hay = "{s.trigger} {s.category} {s.titleAr} {s.titleEn} {s.descriptionAr} {s.descriptionEn}".toLowerCase()
+      if q.isEmpty or hay.contains(q):
+        list.add(s)
+
+    onChanged = (_: String) -> :
+      upd = () -> :
+        noop = 0
+      setState(upd)
+
+    itemBuilder = (_: BuildContext, i: int) -> :
+      sn = list[i]
+      return Container(
+        key: Key("ide_snippet_{sn.id}"),
+        margin: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
+        padding: EdgeInsets.all(8.0),
+        decoration: BoxDecoration(color: th.inputBg.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(6.0), border: Border.all(color: th.borderColor)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(padding: EdgeInsets.symmetric(horizontal: 5.0, vertical: 1.5), decoration: BoxDecoration(color: th.accentColor.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(4.0)), child: Text(sn.category, style: TextStyle(color: th.accentColor, fontSize: 9.5, fontWeight: FontWeight.w800))),
+                SizedBox(width: 6.0),
+                Expanded(child: Text(sn.trigger, textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFFDCDCAA), fontFamily: "JetBrainsMono", fontSize: 11.0, fontWeight: FontWeight.w700))),
+                InkWell(
+                  key: Key("ide_snippet_insert_{sn.id}"),
+                  onTap: () -> widget.onInsertSnippet(sn.code),
+                  borderRadius: BorderRadius.circular(4.0),
+                  child: Container(
+                    padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 3.0),
+                    decoration: BoxDecoration(color: th.accentColor, borderRadius: BorderRadius.circular(4.0)),
+                    child: Text(_t("إدراج", "Insert"), style: TextStyle(color: Colors.white, fontSize: 10.2, fontWeight: FontWeight.w700))
+                  )
+                )
+              ]
+            ),
+            SizedBox(height: 4.0),
+            Text(sn.title(widget.isArabic), style: TextStyle(color: th.textPrimary, fontSize: 11.6, fontWeight: FontWeight.w700)),
+            SizedBox(height: 2.0),
+            Text(sn.description(widget.isArabic), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textMuted, fontSize: 10.5))
+          ]
+        )
+      )
+
+    return Column:
+      key: Key("ide_snippets_sidebar")
+      crossAxisAlignment: CrossAxisAlignment.stretch
+      children:
+        Container:
+          padding: EdgeInsets.all(8.0)
+          decoration: BoxDecoration(color: th.sidebarHeaderBg, border: Border(bottom: BorderSide(color: th.borderColor)))
+          child: Column:
+            crossAxisAlignment: CrossAxisAlignment.stretch
+            children:
+              Row:
+                children:
+                  Icon(Icons.auto_awesome_mosaic_outlined, size: 15.0, color: Color(0xFFC586C0))
+                  SizedBox(width: 6.0)
+                  Expanded(child: Text(_t("قصاصات قدس الذكية (Snippets)", "QUDS SMART SNIPPETS"), style: TextStyle(color: th.textPrimary, fontSize: 11.0, fontWeight: FontWeight.w800)))
+              SizedBox(height: 6.0)
+              TextField(key: Key("ide_snippets_filter"), controller: filterCtrl, onChanged: onChanged, style: TextStyle(color: th.textPrimary, fontSize: 11.8), decoration: InputDecoration(isDense: true, filled: true, fillColor: th.inputBg, contentPadding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 7.0), border: OutlineInputBorder(), hintText: _t("تصفية القصاصات (ui, 3d, web, mcp)...", "Filter snippets (ui, 3d, web, mcp)...")))
+        Expanded:
+          child: ListView.builder(itemCount: list.length, itemBuilder: itemBuilder)
+
+# 4. الطرفية التفاعلية و REPL المباشر (Interactive Quds REPL & CLI Terminal — Point 9)
+class IdeReplLine:
+  isInput: bool required
+  isError: bool required
+  text: String required
+
+class IdeReplTerminalView extends StatefulWidget:
+  theme: IdeThemeConfig required
+  isArabic: bool required
+  lines: List<IdeReplLine> required
+  onEvalCommand: (String) -> void required
+  onClear: () -> void required
+
+  createState() -> State<IdeReplTerminalView> = _IdeReplTerminalViewState()
+
+class _IdeReplTerminalViewState extends State<IdeReplTerminalView>:
+  inputCtrl: TextEditingController = TextEditingController()
+
+  dispose() -> void:
+    inputCtrl.dispose()
+    super.dispose()
+
+  _t(ar: String, en: String) -> String:
+    if widget.isArabic:
+      return ar
+    return en
+
+  _submit() -> void:
+    cmd = inputCtrl.text.trim()
+    if cmd.isEmpty:
+      return
+    widget.onEvalCommand(cmd)
+    inputCtrl.clear()
+
+  build(context: BuildContext) -> Widget:
+    th = widget.theme
+    quickChip = (cmdText: String) -> Padding(
+      padding: EdgeInsets.only(right: 5.0),
+      child: InkWell(
+        onTap: () -> widget.onEvalCommand(cmdText),
+        borderRadius: BorderRadius.circular(4.0),
+        child: Container(
+          padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0),
+          decoration: BoxDecoration(color: th.inputBg, borderRadius: BorderRadius.circular(4.0), border: Border.all(color: th.borderColor)),
+          child: Text(cmdText, style: TextStyle(fontFamily: "JetBrainsMono", fontSize: 10.0, color: Color(0xFF4EC9B0)))
+        )
+      )
+    )
+
+    lineBuilder = (_: BuildContext, i: int) -> :
+      ln = widget.lines[i]
+      col = if ln.isError: Color(0xFFFB7185) else if ln.isInput: Color(0xFF38BDF8) else: Color(0xFFCCCCCC)
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 1.5),
+        child: SelectableText(ln.text, textDirection: TextDirection.ltr, style: TextStyle(fontFamily: "JetBrainsMono", fontSize: 11.5, color: col, fontWeight: if ln.isInput: FontWeight.w700 else: FontWeight.w400))
+      )
+
+    return Directionality:
+      textDirection: TextDirection.ltr
+      child: Column:
+        key: Key("ide_repl_terminal")
+        crossAxisAlignment: CrossAxisAlignment.stretch
+        children:
+          Container:
+            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0)
+            decoration: BoxDecoration(color: th.topBarBg.withValues(alpha: 0.55), border: Border(bottom: BorderSide(color: th.borderColor)))
+            child: Row:
+              children:
+                quickChip(":check")
+                quickChip(":format")
+                quickChip(":vars")
+                quickChip(":files")
+                quickChip(":help")
+                Spacer()
+                InkWell(key: Key("ide_repl_clear_btn"), onTap: widget.onClear, child: Icon(Icons.delete_sweep_outlined, size: 15.0, color: th.textMuted))
+          Expanded:
+            child: if widget.lines.isEmpty: Center(child: Text(_t("اكتب أي تعبير بلغة قدس (مثال: 2 + 2 * 10 أو :check) واضغط Enter", "Type any Quds expression (e.g. 2 + 2 * 10 or :check) and press Enter"), style: TextStyle(color: th.textMuted, fontSize: 11.2))) else: ListView.builder(itemCount: widget.lines.length, itemBuilder: lineBuilder)
+          Container:
+            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0)
+            decoration: BoxDecoration(color: th.inputBg, border: Border(top: BorderSide(color: th.borderColor)))
+            child: Row:
+              children:
+                Text("quds> ", style: TextStyle(fontFamily: "JetBrainsMono", fontSize: 12.0, fontWeight: FontWeight.w800, color: Color(0xFF4EC9B0)))
+                Expanded:
+                  child: TextField(key: Key("ide_repl_input"), controller: inputCtrl, onSubmitted: (_: String) -> _submit(), style: TextStyle(fontFamily: "JetBrainsMono", fontSize: 12.0, color: th.textPrimary), decoration: InputDecoration(isDense: true, border: InputBorder.none, hintText: "2 + 2 * 10  |  :check  |  :vars", hintStyle: TextStyle(color: th.textMuted, fontSize: 11.2)))
+                InkWell(key: Key("ide_repl_run_btn"), onTap: _submit, child: Icon(Icons.send_rounded, size: 16.0, color: th.accentColor))
+
+# 5. محلّل الأداء وسجل تدقيق الصلاحيات الحي (Live Profiler & Audit Tab — Point 15)
+class IdeProfilerAuditView extends StatelessWidget:
+  theme: IdeThemeConfig required
+  isArabic: bool required
+  profiler: QudsProfiler required
+  auditLog: QudsCapabilityAuditLog required
+  onJumpToFileLine: (String, int) -> void required
+  onReset: () -> void required
+
+  _t(ar: String, en: String) -> String:
+    if isArabic:
+      return ar
+    return en
+
+  build(context: BuildContext) -> Widget:
+    th = theme
+    spots = profiler.hotspots(top: 15)
+    entries = auditLog.entries
+    var maxHits = 1
+    for sp in spots:
+      if sp.hits > maxHits:
+        maxHits = sp.hits
+
+    var spotWidgets: List<Widget> = []
+    for sp in spots:
+      ratio = sp.hits / maxHits
+      msStr = (sp.totalMicros / 1000.0).toStringAsFixed(2)
+      spotWidgets.add(
+        InkWell(
+          onTap: () -> onJumpToFileLine(sp.file, sp.line),
+          child: Container(
+            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.5),
+            child: Row(
+              children: [
+                SizedBox(width: 110.0, child: Text("{sp.file}:{sp.line}", textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFF38BDF8), fontFamily: "JetBrainsMono", fontSize: 11.0, fontWeight: FontWeight.w700))),
+                Expanded(
+                  child: Container(
+                    height: 8.0,
+                    decoration: BoxDecoration(color: th.borderColor.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(4.0)),
+                    child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: ratio.clamp(0.08, 1.0).toDouble(), child: Container(decoration: BoxDecoration(color: Color(0xFFF59E0B), borderRadius: BorderRadius.circular(4.0))))
+                  )
+                ),
+                SizedBox(width: 8.0),
+                Text("{sp.hits}x · {msStr}ms", textDirection: TextDirection.ltr, style: TextStyle(color: th.textPrimary, fontFamily: "JetBrainsMono", fontSize: 10.5))
+              ]
+            )
+          )
+        )
+      )
+
+    var auditWidgets: List<Widget> = []
+    for i in 0..<entries.length:
+      ae = entries[entries.length - 1 - i]
+      auditWidgets.add(
+        InkWell(
+          onTap: () -> onJumpToFileLine(ae.file, ae.line),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
+            child: Row(
+              children: [
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: 5.0, vertical: 1.5),
+                  decoration: BoxDecoration(color: (if ae.allowed: Color(0xFF22C55E) else: Color(0xFFEF4444)).withValues(alpha: 0.2), borderRadius: BorderRadius.circular(4.0)),
+                  child: Text(if ae.allowed: "ALLOW" else: "DENY", style: TextStyle(color: if ae.allowed: Color(0xFF22C55E) else: Color(0xFFEF4444), fontFamily: "JetBrainsMono", fontSize: 9.5, fontWeight: FontWeight.w800))
+                ),
+                SizedBox(width: 6.0),
+                Expanded(child: Text("{ae.capability} → {ae.functionName} ({ae.file}:{ae.line})", textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textPrimary, fontFamily: "JetBrainsMono", fontSize: 10.8)))
+              ]
+            )
+          )
+        )
+      )
+
+    return Container:
+      key: Key("ide_profiler_audit_view")
+      child: Row:
+        children:
+          Expanded:
+            child: Column:
+              crossAxisAlignment: CrossAxisAlignment.stretch
+              children:
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0),
+                  color: th.topBarBg.withValues(alpha: 0.55),
+                  child: Row(
+                    children: [
+                      Icon(Icons.speed_rounded, size: 14.0, color: Color(0xFFF59E0B)),
+                      SizedBox(width: 5.0),
+                      Expanded(child: Text(_t("النقاط الساخنة للأداء ({profiler.totalCalls} استدعاء)", "Profiler Hotspots ({profiler.totalCalls} calls)"), style: TextStyle(color: th.textPrimary, fontSize: 11.0, fontWeight: FontWeight.w800))),
+                      InkWell(onTap: onReset, child: Icon(Icons.refresh_rounded, size: 14.0, color: th.textMuted))
+                    ]
+                  )
+                )
+                Expanded(child: if spotWidgets.isEmpty: Center(child: Text(_t("شغّل الكود لعرض النقاط الساخنة للأداء", "Run code to record execution hotspots"), style: TextStyle(color: th.textMuted, fontSize: 11.0))) else: ListView(children: spotWidgets))
+          Container(width: 1.0, color: th.borderColor)
+          Expanded:
+            child: Column:
+              crossAxisAlignment: CrossAxisAlignment.stretch
+              children:
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0),
+                  color: th.topBarBg.withValues(alpha: 0.55),
+                  child: Row(
+                    children: [
+                      Icon(Icons.shield_outlined, size: 14.0, color: Color(0xFF4EC9B0)),
+                      SizedBox(width: 5.0),
+                      Expanded(child: Text(_t("سجل تدقيق الصلاحيات ({entries.length})", "Capability Audit Log ({entries.length})"), style: TextStyle(color: th.textPrimary, fontSize: 11.0, fontWeight: FontWeight.w800)))
+                    ]
+                  )
+                )
+                Expanded(child: if auditWidgets.isEmpty: Center(child: Text(_t("لا توجد استدعاءات صلاحيات مسجلة بعد", "No capability audit events recorded yet"), style: TextStyle(color: th.textMuted, fontSize: 11.0))) else: ListView(children: auditWidgets))

@@ -104,32 +104,42 @@ ideThemeFor(mode: int) -> IdeThemeConfig:
   )
 
 ideFileIconFor(fp: String) -> IconData:
-  if fp.endsWith(".quds"):
+  low = fp.toLowerCase()
+  if low.endsWith(".quds"):
     return Icons.code_rounded
-  if fp.endsWith(".qhtml") or fp.endsWith(".html"):
+  if low.endsWith(".obj") or low.endsWith(".glb"):
+    return Icons.view_in_ar_rounded
+  if low.endsWith(".png") or low.endsWith(".jpg") or low.endsWith(".jpeg") or low.endsWith(".webp") or low.endsWith(".gif"):
+    return Icons.image_outlined
+  if low.endsWith(".qhtml") or low.endsWith(".html"):
     return Icons.language_rounded
-  if fp.endsWith(".yaml") or fp.endsWith(".yml") or fp.endsWith(".json"):
+  if low.endsWith(".yaml") or low.endsWith(".yml") or low.endsWith(".json"):
     return Icons.data_object_rounded
-  if fp.endsWith(".css"):
+  if low.endsWith(".css"):
     return Icons.style_rounded
-  if fp.endsWith(".md") or fp.endsWith(".txt"):
+  if low.endsWith(".md") or low.endsWith(".txt"):
     return Icons.article_outlined
   return Icons.description_outlined
 
 ideFileColorFor(fp: String) -> Color:
-  if fp.startsWith("packages/"):
+  low = fp.toLowerCase()
+  if low.startsWith("packages/"):
     return Color(0xFF4EC9B0)
-  if fp.endsWith(".quds"):
+  if low.endsWith(".quds"):
     return Color(0xFF38BDF8)
-  if fp.endsWith(".qhtml") or fp.endsWith(".html"):
+  if low.endsWith(".obj") or low.endsWith(".glb"):
+    return Color(0xFF22D3EE)
+  if low.endsWith(".png") or low.endsWith(".jpg") or low.endsWith(".jpeg") or low.endsWith(".webp"):
+    return Color(0xFFF472B6)
+  if low.endsWith(".qhtml") or low.endsWith(".html"):
     return Color(0xFFE37933)
-  if fp.endsWith(".json"):
+  if low.endsWith(".json"):
     return Color(0xFFCBCB41)
-  if fp.endsWith(".yaml") or fp.endsWith(".yml"):
+  if low.endsWith(".yaml") or low.endsWith(".yml"):
     return Color(0xFF4EC9B0)
-  if fp.endsWith(".css"):
+  if low.endsWith(".css"):
     return Color(0xFFC586C0)
-  if fp.endsWith(".md"):
+  if low.endsWith(".md"):
     return Color(0xFF519ABA)
   return Color(0xFF94A3B8)
 
@@ -179,6 +189,8 @@ class IdeActivityBar extends StatelessWidget:
   sidebarTab: int required
   showSidebar: bool required
   depCount: int required
+  modifiedCount: int = 0
+  breakpointCount: int = 0
   isArabic: bool required
   onSelectSidebarTab: (int) -> void required
   onToggleWebControl: () -> void required
@@ -206,16 +218,16 @@ class IdeActivityBar extends StatelessWidget:
         onTap: onTap
         child: Container:
           width: 48.0
-          height: 46.0
+          height: 44.0
           decoration: BoxDecoration(border: BorderDirectional(start: BorderSide(color: if active: theme.activityBarActiveFg else: Colors.transparent, width: 2.5)))
           child: Stack:
             alignment: Alignment.center
             children:
-              Icon(icon, size: 22.0, color: if active: theme.activityBarActiveFg else: theme.activityBarFg)
+              Icon(icon, size: 21.0, color: if active: theme.activityBarActiveFg else: theme.activityBarFg)
               if badgeCount > 0:
                 Positioned(
                   right: 6.0,
-                  top: 7.0,
+                  top: 6.0,
                   child: Container(
                     padding: EdgeInsets.symmetric(horizontal: 4.5, vertical: 1.0),
                     decoration: BoxDecoration(color: theme.accentColor, borderRadius: BorderRadius.circular(99.0)),
@@ -231,9 +243,12 @@ class IdeActivityBar extends StatelessWidget:
       child: Column:
         children:
           _railItem("ide_act_explorer", Icons.file_copy_outlined, _t("مستكشف الملفات (Ctrl+B)", "Explorer (Ctrl+B)"), workspaceMode == 0 and showSidebar and sidebarTab == 0, () -> onSelectSidebarTab(0))
-          _railItem("ide_act_search", Icons.search_rounded, _t("بحث في المشروع (Ctrl+Shift+F)", "Search in Project (Ctrl+Shift+F)"), workspaceMode == 0 and showSidebar and sidebarTab == 3, () -> onSelectSidebarTab(3))
+          _railItem("ide_act_search", Icons.search_rounded, _t("بحث واستبدال في المشروع (Ctrl+Shift+F)", "Search & Replace (Ctrl+Shift+F)"), workspaceMode == 0 and showSidebar and sidebarTab == 3, () -> onSelectSidebarTab(3))
+          _railItem("ide_act_scm", Icons.source_outlined, _t("التحكم بالإصدارات ومقارنة Diff", "Source Control & Diff"), workspaceMode == 0 and showSidebar and sidebarTab == 5, () -> onSelectSidebarTab(5), badgeCount: modifiedCount)
+          _railItem("ide_act_debug", Icons.bug_report_outlined, _t("التشغيل والتصحيح المرئي (F5)", "Run and Debug (F5)"), workspaceMode == 0 and showSidebar and sidebarTab == 4, () -> onSelectSidebarTab(4), badgeCount: breakpointCount)
           _railItem("ide_act_packages", Icons.extension_outlined, _t("حزم pub.dev", "pub.dev Packages"), workspaceMode == 0 and showSidebar and sidebarTab == 1, () -> onSelectSidebarTab(1), badgeCount: depCount)
           _railItem("ide_act_outline", Icons.account_tree_outlined, _t("مخطط الرموز (Outline)", "Symbols Outline"), workspaceMode == 0 and showSidebar and sidebarTab == 2, () -> onSelectSidebarTab(2))
+          _railItem("ide_act_snippets", Icons.auto_awesome_mosaic_outlined, _t("قصاصات قدس الذكية (Snippets)", "Quds Smart Snippets"), workspaceMode == 0 and showSidebar and sidebarTab == 6, () -> onSelectSidebarTab(6))
           _railItem("ide_act_web_control", Icons.hub_outlined, _t("لوحة إدارة الويب", "Web Control Plane"), workspaceMode == 1, onToggleWebControl)
           Spacer()
           _railItem("ide_act_palette", Icons.terminal_rounded, _t("لوحة الأوامر (Ctrl+Shift+P / F1)", "Command Palette (Ctrl+Shift+P / F1)"), false, onOpenCommandPalette)
@@ -438,21 +453,31 @@ class IdeStatusBar extends StatelessWidget:
               tooltip: _t("تبديل الثيم", "Switch Color Theme")
             )
 
-# VS Code Global Workspace Search Sidebar Panel (Ctrl+Shift+F)
+# VS Code Global Workspace Search & Replace Sidebar Panel (Ctrl+Shift+F / Ctrl+Shift+H)
 class IdeWorkspaceSearchView extends StatefulWidget:
   theme: IdeThemeConfig required
   workspace: QudsWorkspace required
   isArabic: bool required
   onOpenHit: (String, int, int) -> void required
+  onReplaceAll: ((String, String, bool) -> int)? = null
+  initialShowReplace: bool = false
 
   createState() -> State<IdeWorkspaceSearchView> = _IdeWorkspaceSearchViewState()
 
 class _IdeWorkspaceSearchViewState extends State<IdeWorkspaceSearchView>:
   queryCtrl: TextEditingController = TextEditingController()
+  replaceCtrl: TextEditingController = TextEditingController()
   var caseSensitive: bool = false
+  var showReplace: bool = false
+  var lastReplaceNote: String = ""
+
+  initState() -> void:
+    super.initState()
+    showReplace = widget.initialShowReplace
 
   dispose() -> void:
     queryCtrl.dispose()
+    replaceCtrl.dispose()
     super.dispose()
 
   _t(ar: String, en: String) -> String:
@@ -460,18 +485,32 @@ class _IdeWorkspaceSearchViewState extends State<IdeWorkspaceSearchView>:
       return ar
     return en
 
+  _runGlobalReplace() -> void:
+    cb = widget.onReplaceAll
+    q = queryCtrl.text
+    if cb == null or q.isEmpty:
+      return
+    n = cb(q, replaceCtrl.text, caseSensitive)
+    upd = () -> :
+      lastReplaceNote = _t("تم استبدال {n} مطابقة في المشروع", "Replaced {n} occurrence(s) across project")
+    setState(upd)
+
   build(context: BuildContext) -> Widget:
     th = widget.theme
     hits = searchWorkspaceFiles(widget.workspace, queryCtrl.text, caseSensitive)
     border = OutlineInputBorder(borderRadius: BorderRadius.circular(5.0), borderSide: BorderSide(color: th.borderColor))
     onQueryChanged = (_: String) -> :
       updQ = () -> :
-        caseSensitive = caseSensitive
+        lastReplaceNote = ""
       setState(updQ)
     onToggleCase = () -> :
       updC = () -> :
         caseSensitive = not caseSensitive
       setState(updC)
+    onToggleRepl = () -> :
+      updR = () -> :
+        showReplace = not showReplace
+      setState(updR)
     hitItemBuilder = (_: BuildContext, i: int) -> :
       h = hits[i]
       return InkWell(
@@ -503,7 +542,15 @@ class _IdeWorkspaceSearchViewState extends State<IdeWorkspaceSearchView>:
       child: Column:
         crossAxisAlignment: CrossAxisAlignment.stretch
         children:
-          Text(_t("بحث في جميع ملفات المشروع", "SEARCH IN WORKSPACE"), style: TextStyle(color: th.textMuted, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.6))
+          Row:
+            children:
+              Expanded(child: Text(_t("بحث واستبدال في المشروع", "SEARCH & REPLACE"), style: TextStyle(color: th.textMuted, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.6)))
+              if widget.onReplaceAll != null:
+                InkWell(
+                  key: Key("ide_global_toggle_replace"),
+                  onTap: onToggleRepl,
+                  child: Icon(if showReplace: Icons.keyboard_arrow_down_rounded else: Icons.find_replace_rounded, size: 16.0, color: if showReplace: th.accentColor else: th.textMuted)
+                )
           SizedBox(height: 8.0)
           Row:
             children:
@@ -524,6 +571,22 @@ class _IdeWorkspaceSearchViewState extends State<IdeWorkspaceSearchView>:
                   decoration: BoxDecoration(color: if caseSensitive: th.accentColor.withValues(alpha: 0.25) else: th.inputBg, borderRadius: BorderRadius.circular(5.0), border: Border.all(color: if caseSensitive: th.accentColor else: th.borderColor)),
                   child: Text("Aa", style: TextStyle(color: if caseSensitive: th.accentColor else: th.textMuted, fontFamily: "JetBrainsMono", fontSize: 11.0, fontWeight: FontWeight.w800))
                 )
+          if showReplace and widget.onReplaceAll != null:
+            SizedBox(height: 6.0)
+          if showReplace and widget.onReplaceAll != null:
+            Row:
+              children:
+                Expanded:
+                  child: TextField:
+                    key: Key("ide_global_replace_input")
+                    controller: replaceCtrl
+                    onSubmitted: (_: String) -> _runGlobalReplace()
+                    style: TextStyle(color: th.textPrimary, fontFamily: "JetBrainsMono", fontSize: 12.0)
+                    decoration: InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 9.0, vertical: 8.0), hintText: _t("استبدل بـ...", "Replace with..."), hintStyle: TextStyle(color: th.textMuted, fontSize: 11.5), filled: true, fillColor: th.inputBg, border: border, enabledBorder: border)
+                SizedBox(width: 4.0)
+                FilledButton(key: Key("ide_global_replace_all_btn"), onPressed: if queryCtrl.text.isEmpty: null else: _runGlobalReplace, style: FilledButton.styleFrom(backgroundColor: th.accentColor, padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0), visualDensity: VisualDensity.compact), child: Text(_t("الكل", "All"), style: TextStyle(fontSize: 11.0, fontWeight: FontWeight.w700)))
+          if lastReplaceNote.isNotEmpty:
+            Padding(padding: EdgeInsets.only(top: 5.0), child: Text(lastReplaceNote, style: TextStyle(color: Color(0xFF4EC9B0), fontSize: 10.8, fontWeight: FontWeight.w700)))
           SizedBox(height: 8.0)
           Text(
             if queryCtrl.text.trim().isEmpty: _t("اكتب أي نص للبحث الفوري في كل الملفات", "Type to search across all project files") else: _t("{hits.length} نتيجة مطابقة", "{hits.length} result(s) found"),

@@ -82,7 +82,7 @@ class QudsWebControlReleaseChecker {
     this.repoSlug = 'MohammedAsaadAsaad/quds_lang',
     this.bundledControlVersion = '4.0.0+7',
     this.bundledStudioVersion = '7.4.0+22',
-    this.bundledIdeVersion = '2.5.0+10',
+    this.bundledIdeVersion = '2.6.0+11',
     this.bundledPlayerVersion = '2.1.1+17',
     this.fetchReleasesOverride,
     this.downloadBytesOverride,
@@ -106,28 +106,28 @@ class QudsWebControlReleaseChecker {
   static const String playerVersionStampFileName = 'quds_player_version.json';
 
   static String expectedAssetName(DesktopOs os) => switch (os) {
-    DesktopOs.windows => 'Quds-Web-Control-Windows-x64.zip',
-    DesktopOs.macos => 'Quds-Web-Control-macOS.zip',
-    DesktopOs.linux => 'Quds-Web-Control-Linux-x64.tar.gz',
-  };
+        DesktopOs.windows => 'Quds-Web-Control-Windows-x64.zip',
+        DesktopOs.macos => 'Quds-Web-Control-macOS.zip',
+        DesktopOs.linux => 'Quds-Web-Control-Linux-x64.tar.gz',
+      };
 
   static String expectedStudioAssetName(DesktopOs os) => switch (os) {
-    DesktopOs.windows => 'Quds-Studio-Windows-x64.zip',
-    DesktopOs.macos => 'Quds-Studio-macOS.zip',
-    DesktopOs.linux => 'Quds-Studio-Linux-x64.tar.gz',
-  };
+        DesktopOs.windows => 'Quds-Studio-Windows-x64.zip',
+        DesktopOs.macos => 'Quds-Studio-macOS.zip',
+        DesktopOs.linux => 'Quds-Studio-Linux-x64.tar.gz',
+      };
 
   static String expectedIdeAssetName(DesktopOs os) => switch (os) {
-    DesktopOs.windows => 'Quds-IDE-Windows-x64.zip',
-    DesktopOs.macos => 'Quds-IDE-macOS.zip',
-    DesktopOs.linux => 'Quds-IDE-Linux-x64.tar.gz',
-  };
+        DesktopOs.windows => 'Quds-IDE-Windows-x64.zip',
+        DesktopOs.macos => 'Quds-IDE-macOS.zip',
+        DesktopOs.linux => 'Quds-IDE-Linux-x64.tar.gz',
+      };
 
   static String expectedPlayerAssetName(DesktopOs os) => switch (os) {
-    DesktopOs.windows => 'Quds-Player-Windows-x64.zip',
-    DesktopOs.macos => 'Quds-Player-macOS.zip',
-    DesktopOs.linux => 'Quds-Player-Linux-x64.tar.gz',
-  };
+        DesktopOs.windows => 'Quds-Player-Windows-x64.zip',
+        DesktopOs.macos => 'Quds-Player-macOS.zip',
+        DesktopOs.linux => 'Quds-Player-Linux-x64.tar.gz',
+      };
 
   /// Reads the installed version stamp from [installDir] (or returns `null`).
   static String? readInstalledVersion(String installDir) =>
@@ -175,52 +175,56 @@ class QudsWebControlReleaseChecker {
     String installDir, {
     required String version,
     String source = 'installer',
-  }) => _writeStamp(
-    installDir,
-    fileName: versionStampFileName,
-    appName: 'Quds Web Control',
-    version: version,
-    source: source,
-  );
+  }) =>
+      _writeStamp(
+        installDir,
+        fileName: versionStampFileName,
+        appName: 'Quds Web Control',
+        version: version,
+        source: source,
+      );
 
   /// Writes `quds_studio_version.json` inside [installDir].
   static void writeInstalledStudioVersion(
     String installDir, {
     required String version,
     String source = 'installer',
-  }) => _writeStamp(
-    installDir,
-    fileName: studioVersionStampFileName,
-    appName: 'Quds Studio',
-    version: version,
-    source: source,
-  );
+  }) =>
+      _writeStamp(
+        installDir,
+        fileName: studioVersionStampFileName,
+        appName: 'Quds Studio',
+        version: version,
+        source: source,
+      );
 
   /// Writes `quds_ide_version.json` inside [installDir].
   static void writeInstalledIdeVersion(
     String installDir, {
     required String version,
     String source = 'installer',
-  }) => _writeStamp(
-    installDir,
-    fileName: ideVersionStampFileName,
-    appName: 'Quds IDE',
-    version: version,
-    source: source,
-  );
+  }) =>
+      _writeStamp(
+        installDir,
+        fileName: ideVersionStampFileName,
+        appName: 'Quds IDE',
+        version: version,
+        source: source,
+      );
 
   /// Writes `quds_player_version.json` inside [installDir].
   static void writeInstalledPlayerVersion(
     String installDir, {
     required String version,
     String source = 'installer',
-  }) => _writeStamp(
-    installDir,
-    fileName: playerVersionStampFileName,
-    appName: 'Quds Player',
-    version: version,
-    source: source,
-  );
+  }) =>
+      _writeStamp(
+        installDir,
+        fileName: playerVersionStampFileName,
+        appName: 'Quds Player',
+        version: version,
+        source: source,
+      );
 
   static void _writeStamp(
     String installDir, {
@@ -233,7 +237,12 @@ class QudsWebControlReleaseChecker {
     final stampFile = File('$installDir$sep$fileName');
     stampFile.parent.createSync(recursive: true);
     stampFile.writeAsStringSync(
-      '${const JsonEncoder.withIndent('  ').convert({'name': appName, 'version': version, 'source': source, 'installedAtIso': DateTime.now().toUtc().toIso8601String()})}\n',
+      '${const JsonEncoder.withIndent('  ').convert({
+            'name': appName,
+            'version': version,
+            'source': source,
+            'installedAtIso': DateTime.now().toUtc().toIso8601String()
+          })}\n',
       flush: true,
     );
   }
@@ -309,15 +318,14 @@ class QudsWebControlReleaseChecker {
         }
         if (matchedAsset == null) continue;
 
-        final downloadUrl = '${matchedAsset['browser_download_url'] ?? ''}'
-            .trim();
+        final downloadUrl =
+            '${matchedAsset['browser_download_url'] ?? ''}'.trim();
         if (downloadUrl.isEmpty) continue;
 
         final verMatch = versionPattern.firstMatch(
           '${rel['name'] ?? ''}\n$body',
         );
-        final ver =
-            verMatch?.group(1) ??
+        final ver = verMatch?.group(1) ??
             QudsSemver.tryParse(tag)?.toString() ??
             fallbackVersion;
 

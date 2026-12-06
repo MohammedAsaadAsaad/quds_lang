@@ -24,6 +24,7 @@ import 'editor_vscode_features.dart';
 import 'studio_power_tools.dart';
 
 export 'editor_vscode_features.dart';
+export 'ide_visual_inspectors.dart';
 
 /// File-type mode for [QudsSyntaxTextController] and [QudsCodeEditorView].
 enum StudioEditorLanguage {
@@ -265,6 +266,7 @@ class QudsSyntaxTextController extends TextEditingController {
   int activeFindIndex = 0;
   (int, int)? matchedBrackets;
   List<(int, int)> wordOccurrences = const [];
+  List<(int, int)> multiSelections = const [];
 
   @override
   TextSpan buildTextSpan({
@@ -425,6 +427,8 @@ class QudsSyntaxTextController extends TextEditingController {
       matchedBrackets: matchedBrackets,
       wordOccurrences: wordOccurrences,
       isDark: isDark,
+      multiSelections: multiSelections,
+      fullTextForRainbow: source,
     );
   }
 
@@ -1228,6 +1232,9 @@ class QudsCodeEditorView extends StatefulWidget {
     this.onOpenCommandPalette,
     this.onOpenQuickOpen,
     this.onOpenGoToLine,
+    this.onRenameSymbol,
+    this.onSplitEditor,
+    this.showInlayHints,
   });
 
   final QudsSyntaxTextController controller;
@@ -1253,11 +1260,15 @@ class QudsCodeEditorView extends StatefulWidget {
   final bool? showQuickKeys;
   final bool? showMinimap;
   final void Function(String symbol, int offset)? onGoToDefinition;
-  final void Function(int line, int column, int selectionLength)? onCursorChanged;
+  final void Function(int line, int column, int selectionLength)?
+      onCursorChanged;
   final VoidCallback? onSave;
   final VoidCallback? onOpenCommandPalette;
   final VoidCallback? onOpenQuickOpen;
   final VoidCallback? onOpenGoToLine;
+  final void Function(String symbol, int offset)? onRenameSymbol;
+  final VoidCallback? onSplitEditor;
+  final bool? showInlayHints;
 
   @override
   State<QudsCodeEditorView> createState() => _QudsCodeEditorViewState();
@@ -1266,11 +1277,24 @@ class QudsCodeEditorView extends StatefulWidget {
 class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   bool _wordWrap = false;
   late bool _showMinimap;
+  late bool _showInlayHints;
   double _fontSize = 13.0;
   int _activeLine = 1;
   int _activeColumn = 1;
   int _selectionLength = 0;
   double _lastRowHeight = 21.06;
+
+  // Interactive Lossless Code Folding
+  final QudsFoldManager _foldManager = QudsFoldManager();
+
+  // VS Code Ctrl+. Lightbulb Quick Actions menu
+  bool _quickActionsOpen = false;
+
+  // VS Code Ctrl+D Multi-Occurrence Batch Edit
+  String _multiWord = '';
+  List<(int, int)> _multiAllOccurrences = const [];
+  int _multiSelectedCount = 0;
+  final TextEditingController _multiEditCtrl = TextEditingController();
 
   // VS Code Find & Replace state
   bool _findOpen = false;
@@ -1325,6 +1349,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   void initState() {
     super.initState();
     _showMinimap = widget.showMinimap ?? widget.vscodeStyle;
+    _showInlayHints = widget.showInlayHints ?? widget.vscodeStyle;
     _lastText = widget.controller.text;
     _lastCursorOffset = widget.controller.selection.baseOffset;
     widget.controller.addListener(_onControllerChanged);
@@ -1351,6 +1376,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       _suppressNextTextChange = false;
       _selectedCompletionIndex = 0;
       _hoverInfo = null;
+      _quickActionsOpen = false;
+      _foldManager.clear();
+      _clearMultiSelectionState(notify: false);
       _syncCursorAndHighlights(notifyHandle: true);
       if (_findOpen) {
         _recomputeFindMatches();
@@ -1383,6 +1411,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       closeFind: _closeFind,
       toggleMinimap: _toggleMinimap,
       toggleWordWrap: _toggleWordWrap,
+      toggleInlayHints: _toggleInlayHints,
       zoomIn: _zoomIn,
       zoomOut: _zoomOut,
       resetZoom: _resetZoom,
@@ -1391,6 +1420,11 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       deleteLine: _deleteLine,
       selectLine: _selectLine,
       showHover: _showHoverAtCaret,
+      foldAll: _foldAll,
+      unfoldAll: _unfoldAll,
+      triggerQuickFix: _toggleQuickActions,
+      selectNextOccurrence: _selectNextOccurrence,
+      unfoldText: (t) => _foldManager.unfoldAll(t, clearStore: false),
     );
   }
 
@@ -1405,15 +1439,180 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       wordWrap: _wordWrap,
       showMinimap: _showMinimap,
       findOpen: _findOpen,
+      showInlayHints: _showInlayHints,
+      foldedCount: _foldManager.foldedCount,
+      multiSelectCount: _multiSelectedCount,
     );
     widget.onCursorChanged?.call(_activeLine, _activeColumn, _selectionLength);
+  }
+
+  void _toggleInlayHints() {
+    setState(() => _showInlayHints = !_showInlayHints);
+    _publishHandleState();
+  }
+
+  void _toggleFoldAtLine(int line) {
+    final text = widget.controller.text;
+    // Unfold if this line or next line is folded
+    final unfolded = _foldManager.unfoldAtLine(text, line);
+    if (unfolded != null) {
+      _applyEditResult(QudsEditResult(
+        text: unfolded,
+        selectionStart: offsetForLineColumn(unfolded, line),
+      ));
+      _publishHandleState();
+      return;
+    }
+    // Otherwise fold matching foldRange starting at `line`
+    for (final fr in widget.analysis.foldRanges) {
+      if (fr.startLine == line && fr.endLine > fr.startLine) {
+        final folded = _foldManager.foldRange(text, fr.startLine, fr.endLine);
+        if (folded != null) {
+          _applyEditResult(QudsEditResult(
+            text: folded,
+            selectionStart: offsetForLineColumn(folded, line),
+          ));
+          _publishHandleState();
+        }
+        return;
+      }
+    }
+  }
+
+  void _foldAll() {
+    var text = widget.controller.text;
+    // Sort fold ranges top-level first (outermost / descending startLine avoids offset shift)
+    final ranges = List<QudsFoldRange>.from(widget.analysis.foldRanges)
+      ..sort((a, b) => b.startLine.compareTo(a.startLine));
+    var changed = false;
+    for (final fr in ranges) {
+      final folded = _foldManager.foldRange(text, fr.startLine, fr.endLine);
+      if (folded != null) {
+        text = folded;
+        changed = true;
+      }
+    }
+    if (changed) {
+      _applyEditResult(QudsEditResult(text: text, selectionStart: 0));
+      _publishHandleState();
+    }
+  }
+
+  void _unfoldAll() {
+    if (!_foldManager.hasFolds) return;
+    final unfolded =
+        _foldManager.unfoldAll(widget.controller.text, clearStore: true);
+    _applyEditResult(QudsEditResult(text: unfolded, selectionStart: 0));
+    _publishHandleState();
+  }
+
+  void _clearMultiSelectionState({bool notify = true}) {
+    _multiWord = '';
+    _multiAllOccurrences = const [];
+    _multiSelectedCount = 0;
+    widget.controller.multiSelections = const [];
+    if (notify) _publishHandleState();
+  }
+
+  void _selectNextOccurrence() {
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final offset = (sel.isValid ? sel.baseOffset : 0).clamp(0, text.length);
+
+    if (_multiSelectedCount > 0 && _multiAllOccurrences.isNotEmpty) {
+      final nextCount =
+          (_multiSelectedCount + 1).clamp(1, _multiAllOccurrences.length);
+      final chosen = _multiAllOccurrences.take(nextCount).toList();
+      widget.controller.multiSelections = chosen;
+      setState(() => _multiSelectedCount = nextCount);
+      _publishHandleState();
+      return;
+    }
+
+    String? target;
+    if (sel.isValid && !sel.isCollapsed) {
+      final raw = text.substring(
+        sel.start.clamp(0, text.length),
+        sel.end.clamp(0, text.length),
+      );
+      if (raw.isNotEmpty && !raw.contains('\n')) target = raw;
+    }
+    target ??= extractIdentifierAt(text, offset);
+    if (target == null || target.isEmpty) return;
+
+    final matches = findTextMatches(text, target, caseSensitive: true);
+    if (matches.isEmpty) return;
+    final startIdx =
+        matches.indexWhere((m) => m.$1 <= offset && offset <= m.$2);
+    final ordered = <(int, int)>[];
+    if (startIdx >= 0) {
+      ordered.addAll(matches.sublist(startIdx));
+      ordered.addAll(matches.sublist(0, startIdx));
+    } else {
+      ordered.addAll(matches);
+    }
+    final initialCount = math.min(2, ordered.length);
+    final chosen = ordered.take(initialCount).toList();
+    _multiWord = target;
+    _multiAllOccurrences = ordered;
+    _multiEditCtrl.text = target;
+    widget.controller.multiSelections = chosen;
+    setState(() {
+      _multiSelectedCount = initialCount;
+      _quickActionsOpen = false;
+      _hoverInfo = null;
+    });
+    _publishHandleState();
+  }
+
+  void _applyMultiOccurrenceEdit() {
+    if (_multiSelectedCount <= 0 || _multiAllOccurrences.isEmpty) return;
+    final repl = _multiEditCtrl.text;
+    final chosen = _multiAllOccurrences.take(_multiSelectedCount).toList()
+      ..sort((a, b) => a.$1.compareTo(b.$1));
+    final text = widget.controller.text;
+    final buf = StringBuffer();
+    var cursor = 0;
+    for (final (s, e) in chosen) {
+      if (s < cursor || e > text.length) continue;
+      buf.write(text.substring(cursor, s));
+      buf.write(repl);
+      cursor = e;
+    }
+    buf.write(text.substring(cursor));
+    final updated = buf.toString();
+    _clearMultiSelectionState(notify: false);
+    _applyEditResult(QudsEditResult(
+      text: updated,
+      selectionStart: (chosen.first.$1 + repl.length).clamp(0, updated.length),
+    ));
+    _publishHandleState();
+  }
+
+  void _toggleQuickActions() {
+    setState(() {
+      _quickActionsOpen = !_quickActionsOpen;
+      if (_quickActionsOpen) {
+        _hoverInfo = null;
+      }
+    });
+  }
+
+  void _triggerRenameSymbol() {
+    if (widget.onRenameSymbol == null) return;
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final offset = (sel.isValid ? sel.baseOffset : 0).clamp(0, text.length);
+    final ident = extractIdentifierAt(text, offset);
+    if (ident != null) {
+      widget.onRenameSymbol!(ident, offset);
+    }
   }
 
   void _syncCursorAndHighlights({bool notifyHandle = true}) {
     final text = widget.controller.text;
     final sel = widget.controller.selection;
-    final offset =
-        (sel.isValid ? sel.extentOffset : 0).clamp(0, text.length);
+    final offset = (sel.isValid ? sel.extentOffset : 0).clamp(0, text.length);
     final (line, col) = computeCursorLineColumn(text, offset);
     final selLen = sel.isValid ? (sel.end - sel.start).abs() : 0;
     final brackets = findMatchingBracketPair(text, offset);
@@ -1440,7 +1639,8 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     widget.focusNode.requestFocus();
     if (_vScrollController.hasClients) {
       final viewport = _vScrollController.position.viewportDimension;
-      final target = math.max(0.0, (line - 1) * _lastRowHeight - viewport * 0.3);
+      final target =
+          math.max(0.0, (line - 1) * _lastRowHeight - viewport * 0.3);
       final clamped =
           target.clamp(0.0, _vScrollController.position.maxScrollExtent);
       _vScrollController.animateTo(
@@ -1529,7 +1729,8 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     final (line, _) = computeCursorLineColumn(widget.controller.text, start);
     if (_vScrollController.hasClients) {
       final viewport = _vScrollController.position.viewportDimension;
-      final target = math.max(0.0, (line - 1) * _lastRowHeight - viewport * 0.35);
+      final target =
+          math.max(0.0, (line - 1) * _lastRowHeight - viewport * 0.35);
       _vScrollController.animateTo(
         target.clamp(0.0, _vScrollController.position.maxScrollExtent),
         duration: const Duration(milliseconds: 140),
@@ -1571,7 +1772,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     widget.controller.value = TextEditingValue(
       text: updated,
       selection: TextSelection.collapsed(
-        offset: math.min(widget.controller.selection.baseOffset.clamp(0, updated.length), updated.length),
+        offset: math.min(
+            widget.controller.selection.baseOffset.clamp(0, updated.length),
+            updated.length),
       ),
     );
     _recomputeFindMatches();
@@ -1678,8 +1881,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   void _showHoverAtCaret() {
     final text = widget.controller.text;
     final sel = widget.controller.selection;
-    final offset =
-        (sel.isValid ? sel.baseOffset : 0).clamp(0, text.length);
+    final offset = (sel.isValid ? sel.baseOffset : 0).clamp(0, text.length);
     final info = widget.controller.engine.hoverAt(text, offset);
     if (mounted) {
       setState(() => _hoverInfo = info);
@@ -1690,8 +1892,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     if (widget.onGoToDefinition == null) return;
     final text = widget.controller.text;
     final sel = widget.controller.selection;
-    final offset =
-        (sel.isValid ? sel.baseOffset : 0).clamp(0, text.length);
+    final offset = (sel.isValid ? sel.baseOffset : 0).clamp(0, text.length);
     final ident = extractIdentifierAt(text, offset);
     if (ident != null) {
       widget.onGoToDefinition!(ident, offset);
@@ -1720,7 +1921,11 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   }
 
   void _onScrollChanged() {
-    if ((_isDesktopPopupVisible || _hoverInfo != null) && mounted) {
+    if ((_isDesktopPopupVisible ||
+            _hoverInfo != null ||
+            _quickActionsOpen ||
+            widget.vscodeStyle) &&
+        mounted) {
       setState(() {});
     }
   }
@@ -1945,6 +2150,44 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
         return KeyEventResult.handled;
       }
 
+      // VS Code F2: Rename Symbol across workspace
+      if (event.logicalKey == LogicalKeyboardKey.f2 &&
+          !ctrlOrMeta &&
+          !hw.isAltPressed &&
+          !hw.isShiftPressed &&
+          widget.onRenameSymbol != null) {
+        _triggerRenameSymbol();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+D: Select Next Occurrence (multi-edit)
+      if (event.logicalKey == LogicalKeyboardKey.keyD &&
+          ctrlOrMeta &&
+          !hw.isShiftPressed &&
+          !hw.isAltPressed) {
+        _selectNextOccurrence();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+.: Quick Fix / Lightbulb Code Actions
+      if (event.logicalKey == LogicalKeyboardKey.period &&
+          ctrlOrMeta &&
+          !hw.isShiftPressed &&
+          !hw.isAltPressed) {
+        _toggleQuickActions();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+\: Split Editor side-by-side
+      if (event.logicalKey == LogicalKeyboardKey.backslash &&
+          ctrlOrMeta &&
+          !hw.isShiftPressed &&
+          !hw.isAltPressed &&
+          widget.onSplitEditor != null) {
+        widget.onSplitEditor!();
+        return KeyEventResult.handled;
+      }
+
       // VS Code Alt+Shift+Up / Alt+Shift+Down: Duplicate Line Up / Down
       if (hw.isAltPressed &&
           hw.isShiftPressed &&
@@ -2010,8 +2253,16 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
         }
       }
 
-      // Esc dismisses Hover Card -> Find Bar -> Completion Popup cleanly
+      // Esc dismisses Quick Actions -> Multi-Select -> Hover Card -> Find Bar -> Completion Popup
       if (event.logicalKey == LogicalKeyboardKey.escape) {
+        if (_quickActionsOpen) {
+          setState(() => _quickActionsOpen = false);
+          return KeyEventResult.handled;
+        }
+        if (_multiSelectedCount > 0) {
+          setState(() => _clearMultiSelectionState(notify: true));
+          return KeyEventResult.handled;
+        }
         if (_hoverInfo != null) {
           setState(() => _hoverInfo = null);
           return KeyEventResult.handled;
@@ -2351,7 +2602,10 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                           (item.detail ?? item.documentation ?? '').trim();
                       final labelStyle = TextStyle(
                         fontFamily: 'JetBrainsMono',
-                        fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
+                        fontFamilyFallback: const [
+                          'Cairo',
+                          'IBMPlexSansArabic'
+                        ],
                         fontSize: 12,
                         fontWeight:
                             isSelected ? FontWeight.w600 : FontWeight.w400,
@@ -2498,6 +2752,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     _findCtrl.removeListener(_recomputeFindMatches);
     _findCtrl.dispose();
     _replaceCtrl.dispose();
+    _multiEditCtrl.dispose();
     _findFocusNode.dispose();
     _hScrollController.removeListener(_onScrollChanged);
     _vScrollController.removeListener(_onScrollChanged);
@@ -2591,6 +2846,15 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                     Color(palette.colorFor(QudsTokenCategory.keyword))
                         .withValues(alpha: 0.48),
                 wordWrap: _wordWrap,
+                inlayHints: (_showInlayHints &&
+                        lang == StudioEditorLanguage.quds &&
+                        !_wordWrap)
+                    ? computeQudsInlayHints(text)
+                    : const {},
+                inlayHintColor:
+                    isDark ? const Color(0xFF9CA3AF) : const Color(0xFF64748B),
+                inlayHintBgColor:
+                    isDark ? const Color(0x229CA3AF) : const Color(0x1864748B),
               ),
             ),
           ),
@@ -2895,8 +3159,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                               height: rowHeight,
                                               alignment: Alignment.centerRight,
                                               decoration: BoxDecoration(
-                                                color: lang
-                                                            .supportsBreakpoints &&
+                                                color: lang.supportsBreakpoints &&
                                                         widget.pausedLine ==
                                                             line
                                                     ? Color(palette
@@ -2975,15 +3238,13 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                                         fontFamilyFallback: const [
                                                           'IBMPlexSansArabic'
                                                         ],
-                                                        fontSize: math.max(
-                                                            10.0,
+                                                        fontSize: math.max(10.0,
                                                             fontSize - 1.5),
                                                         fontWeight: line ==
                                                                 _activeLine
                                                             ? FontWeight.w700
                                                             : FontWeight.w400,
-                                                        color: lang
-                                                                    .supportsBreakpoints &&
+                                                        color: lang.supportsBreakpoints &&
                                                                 widget.pausedLine ==
                                                                     line
                                                             ? const Color(
@@ -2997,19 +3258,54 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                                     ),
                                                   ),
                                                   SizedBox(
-                                                    width: 11,
-                                                    child: foldStartLines
-                                                            .contains(line)
-                                                        ? Icon(
-                                                            Icons
-                                                                .keyboard_arrow_down_rounded,
-                                                            size: 11,
-                                                            color: gutterFg
-                                                                .withValues(
-                                                                    alpha:
-                                                                        0.55),
-                                                          )
-                                                        : null,
+                                                    width: 13,
+                                                    child: (() {
+                                                      final isFoldedHeader =
+                                                          _foldManager
+                                                              .isHeaderFolded(
+                                                                  text, line);
+                                                      final canFold =
+                                                          foldStartLines
+                                                              .contains(line);
+                                                      if (!isFoldedHeader &&
+                                                          !canFold) {
+                                                        return null;
+                                                      }
+                                                      return GestureDetector(
+                                                        key: Key(
+                                                            'fold_toggle_$line'),
+                                                        behavior:
+                                                            HitTestBehavior
+                                                                .opaque,
+                                                        onTap: () =>
+                                                            _toggleFoldAtLine(
+                                                                line),
+                                                        child: Tooltip(
+                                                          message: isFoldedHeader
+                                                              ? (isArabic
+                                                                  ? 'توسيع الكتلة'
+                                                                  : 'Unfold Block')
+                                                              : (isArabic
+                                                                  ? 'طي الكتلة'
+                                                                  : 'Fold Block'),
+                                                          child: Icon(
+                                                            isFoldedHeader
+                                                                ? Icons
+                                                                    .keyboard_arrow_right_rounded
+                                                                : Icons
+                                                                    .keyboard_arrow_down_rounded,
+                                                            size: 12.5,
+                                                            color: isFoldedHeader
+                                                                ? const Color(
+                                                                    0xFF38BDF8)
+                                                                : gutterFg
+                                                                    .withValues(
+                                                                        alpha:
+                                                                            0.68),
+                                                          ),
+                                                        ),
+                                                      );
+                                                    })(),
                                                   ),
                                                 ],
                                               ),
@@ -3066,6 +3362,123 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                         ],
                       ),
 
+                      // Floating VS Code Lightbulb (Ctrl+.) button aligned to active line
+                      if (widget.vscodeStyle &&
+                          lang == StudioEditorLanguage.quds)
+                        (() {
+                          final scrollY = _vScrollController.hasClients
+                              ? _vScrollController.offset
+                              : 0.0;
+                          final bulbTop =
+                              10.0 + (_activeLine - 1) * rowHeight - scrollY;
+                          if (bulbTop < 0 ||
+                              bulbTop > canvasConstraints.maxHeight - 24) {
+                            return const SizedBox.shrink();
+                          }
+                          final allFixes = <QudsQuickFix>[
+                            for (final d in analysis.diagnostics)
+                              ...d.quickFixes,
+                          ];
+                          final hasDiagOrFix = allFixes.isNotEmpty ||
+                              errorLines.contains(_activeLine) ||
+                              warningLines.contains(_activeLine);
+                          return Positioned(
+                            left: gutterWidth + 2,
+                            top: bulbTop + (rowHeight - 18) * 0.5,
+                            child: Tooltip(
+                              message: isArabic
+                                  ? 'إجراءات سريعة (Ctrl+.)'
+                                  : 'Quick Actions (Ctrl+.)',
+                              child: InkWell(
+                                key: const Key('editor_lightbulb_btn'),
+                                onTap: _toggleQuickActions,
+                                borderRadius: BorderRadius.circular(4),
+                                child: Container(
+                                  width: 18,
+                                  height: 18,
+                                  decoration: BoxDecoration(
+                                    color: hasDiagOrFix
+                                        ? const Color(0xFFFACC15)
+                                            .withValues(alpha: 0.18)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Icon(
+                                    Icons.lightbulb_outline_rounded,
+                                    size: 13.5,
+                                    color: hasDiagOrFix
+                                        ? const Color(0xFFFACC15)
+                                        : gutterFg.withValues(alpha: 0.45),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        })(),
+
+                      // Floating VS Code Quick Actions Menu (Ctrl+.)
+                      if (_quickActionsOpen)
+                        Positioned(
+                          left: (gutterWidth + 22)
+                              .clamp(
+                                12.0,
+                                math.max(
+                                    12.0, canvasConstraints.maxWidth - 296),
+                              )
+                              .toDouble(),
+                          top: (() {
+                            final scrollY = _vScrollController.hasClients
+                                ? _vScrollController.offset
+                                : 0.0;
+                            final raw =
+                                10.0 + _activeLine * rowHeight - scrollY;
+                            return raw
+                                .clamp(
+                                  8.0,
+                                  math.max(
+                                      8.0, canvasConstraints.maxHeight - 190),
+                                )
+                                .toDouble();
+                          })(),
+                          child: QudsQuickActionsMenu(
+                            quickFixes: [
+                              for (final d in analysis.diagnostics)
+                                if (d.line == _activeLine) ...d.quickFixes,
+                              for (final d in analysis.diagnostics)
+                                if (d.line != _activeLine) ...d.quickFixes,
+                            ],
+                            isDark: isDark,
+                            isArabic: isArabic,
+                            onApplyQuickFix: widget.onApplyQuickFix,
+                            onRenameSymbol: widget.onRenameSymbol != null
+                                ? _triggerRenameSymbol
+                                : null,
+                            onFormat: widget.onFormat,
+                            onToggleComment: widget.onToggleComment,
+                            onClose: () =>
+                                setState(() => _quickActionsOpen = false),
+                          ),
+                        ),
+
+                      // Floating VS Code Ctrl+D Multi-Occurrence Batch Edit bar
+                      if (_multiSelectedCount > 0)
+                        Positioned(
+                          top: _findOpen ? (_showReplace ? 84 : 50) : 8,
+                          right: showMinimapNow ? 84 : 12,
+                          child: QudsMultiOccurrenceBar(
+                            word: _multiWord,
+                            selectedCount: _multiSelectedCount,
+                            totalCount: _multiAllOccurrences.length,
+                            editController: _multiEditCtrl,
+                            isDark: isDark,
+                            isArabic: isArabic,
+                            onAddNext: _selectNextOccurrence,
+                            onApplyAll: _applyMultiOccurrenceEdit,
+                            onClose: () => setState(
+                                () => _clearMultiSelectionState(notify: true)),
+                          ),
+                        ),
+
                       // Floating VS Code Find & Replace Bar (top-right)
                       if (_findOpen)
                         Positioned(
@@ -3103,8 +3516,8 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                       // Floating VS Code Hover Documentation Card (Ctrl+K)
                       if (_hoverInfo != null)
                         Positioned(
-                          left: (gutterWidth + 16)
-                              .clamp(12.0, math.max(12.0, canvasConstraints.maxWidth - 390)),
+                          left: (gutterWidth + 16).clamp(12.0,
+                              math.max(12.0, canvasConstraints.maxWidth - 390)),
                           top: 12,
                           child: QudsEditorHoverCard(
                             info: _hoverInfo!,
@@ -3209,7 +3622,10 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                         item.label,
                         style: TextStyle(
                           fontFamily: 'JetBrainsMono',
-                          fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
+                          fontFamilyFallback: const [
+                            'Cairo',
+                            'IBMPlexSansArabic'
+                          ],
                           fontSize: 11.5,
                           color: Color(palette.foreground),
                         ),

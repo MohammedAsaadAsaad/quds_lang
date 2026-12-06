@@ -563,10 +563,10 @@ loadDiskWorkspace(projectDirPath: String) -> QudsWorkspace:
     if entity is File:
       full = entity.path.replaceAll("\\", "/")
       rel = if full.startsWith("{prefix}/"): full.substring(prefix.length + 1) else: full
-      if rel.startsWith(".dart_tool/") or rel.startsWith(".quds_web/") or rel.startsWith("dist/") or rel.endsWith(".qapp") or rel.endsWith(".qpkg"):
+      if rel.startsWith(".dart_tool/") or rel.startsWith(".quds_web/") or rel.startsWith(".git/") or rel.startsWith(".quds_preview_data/") or rel.startsWith("dist/") or rel.endsWith(".qapp") or rel.endsWith(".qpkg"):
         continue
       low = rel.toLowerCase()
-      if low.endsWith(".png") or low.endsWith(".jpg") or low.endsWith(".ico") or low.endsWith(".icns") or low.endsWith(".wav"):
+      if low.endsWith(".png") or low.endsWith(".jpg") or low.endsWith(".jpeg") or low.endsWith(".webp") or low.endsWith(".gif") or low.endsWith(".ico") or low.endsWith(".icns") or low.endsWith(".wav"):
         ws.writeAssetBytes(rel, entity.readAsBytesSync())
       else:
         try:
@@ -907,3 +907,193 @@ exportProjectAsQpkg(projectDirPath: String, ws: QudsWorkspace, minRuntime: Strin
     hasIcon: binAssets.containsKey("assets/icon.png")
     copyableB64: "QPKG_B64:{base64Encode(encoded)}"
     osIconNote: "Editable full .quds source bundle (.qpkg)"
+
+# --- Quds IDE v2.6 File Operations (Point 10), Persistent Settings (Point 12), Source Control Baseline (Point 11) & Asset Detectors (Point 13) ---
+
+isImageAssetPath(relPath: String) -> bool:
+  low = relPath.toLowerCase()
+  return low.endsWith(".png") or low.endsWith(".jpg") or low.endsWith(".jpeg") or low.endsWith(".webp") or low.endsWith(".gif")
+
+isObjModelPath(relPath: String) -> bool:
+  return relPath.toLowerCase().endsWith(".obj")
+
+renameFileInProject(projectDirPath: String, ws: QudsWorkspace, oldRel: String, newRel: String) -> bool:
+  cleanNew = newRel.trim().replaceAll("\\", "/")
+  if cleanNew.isEmpty or cleanNew == oldRel:
+    return false
+  if ws.files.containsKey(oldRel):
+    content = ws.files[oldRel] ?? ""
+    ws.writeFile(cleanNew, content)
+    ws.deleteFile(oldRel)
+    if projectDirPath.isNotEmpty:
+      saveFileToDisk(projectDirPath, cleanNew, content)
+      deleteFileFromDisk(projectDirPath, oldRel)
+    return true
+  if ws.binaryAssets.containsKey(oldRel):
+    bytes = ws.binaryAssets[oldRel]
+    if bytes != null:
+      ws.writeAssetBytes(cleanNew, bytes)
+      ws.binaryAssets.remove(oldRel)
+      if projectDirPath.isNotEmpty:
+        dst = File("{projectDirPath}/{cleanNew}")
+        if not dst.parent.existsSync():
+          dst.parent.createSync(recursive: true)
+        dst.writeAsBytesSync(bytes)
+        deleteFileFromDisk(projectDirPath, oldRel)
+      return true
+  return false
+
+duplicateFileInProject(projectDirPath: String, ws: QudsWorkspace, srcRel: String) -> String?:
+  dotIdx = srcRel.lastIndexOf(".")
+  slashIdx = srcRel.lastIndexOf("/")
+  var stem = srcRel
+  var ext = ""
+  if dotIdx > slashIdx:
+    stem = srcRel.substring(0, dotIdx)
+    ext = srcRel.substring(dotIdx)
+  var candidate = "{stem}_copy{ext}"
+  var idx = 2
+  while ws.files.containsKey(candidate) or ws.binaryAssets.containsKey(candidate):
+    candidate = "{stem}_copy{idx}{ext}"
+    idx += 1
+  if ws.files.containsKey(srcRel):
+    content = ws.files[srcRel] ?? ""
+    ws.writeFile(candidate, content)
+    if projectDirPath.isNotEmpty:
+      saveFileToDisk(projectDirPath, candidate, content)
+    return candidate
+  if ws.binaryAssets.containsKey(srcRel):
+    bytes = ws.binaryAssets[srcRel]
+    if bytes != null:
+      ws.writeAssetBytes(candidate, bytes)
+      if projectDirPath.isNotEmpty:
+        dst = File("{projectDirPath}/{candidate}")
+        if not dst.parent.existsSync():
+          dst.parent.createSync(recursive: true)
+        dst.writeAsBytesSync(bytes)
+      return candidate
+  return null
+
+deleteFileInProject(projectDirPath: String, ws: QudsWorkspace, relPath: String) -> bool:
+  var removed = false
+  if ws.files.containsKey(relPath):
+    ws.deleteFile(relPath)
+    removed = true
+  if ws.binaryAssets.containsKey(relPath):
+    ws.binaryAssets.remove(relPath)
+    removed = true
+  if removed and projectDirPath.isNotEmpty:
+    deleteFileFromDisk(projectDirPath, relPath)
+  return removed
+
+captureWorkspaceBaseline(ws: QudsWorkspace) -> Map<String, String>:
+  snap = Map<String, String>()
+  for e in ws.files.entries:
+    snap[e.key] = e.value
+  return snap
+
+computeModifiedFiles(baseline: Map<String, String>, ws: QudsWorkspace) -> List<String>:
+  var changed: List<String> = []
+  for e in ws.files.entries:
+    orig = baseline[e.key]
+    if orig == null or orig != e.value:
+      changed.add(e.key)
+  for k in baseline.keys:
+    if not ws.files.containsKey(k):
+      changed.add(k)
+  changed.sort()
+  return changed
+
+buildExternalProjectSummary(dirPath: String) -> IdeProjectSummary?:
+  dir = Directory(dirPath.trim())
+  if not dir.existsSync():
+    return null
+  norm = dir.path.replaceAll("\\", "/")
+  trimmed = if norm.endsWith("/"): norm.substring(0, norm.length - 1) else: norm
+  folderId = trimmed.split("/").last
+  var count = 0
+  try:
+    for f in dir.listSync(recursive: true):
+      if f is File:
+        p = f.path.replaceAll("\\", "/")
+        if not p.contains("/.git/") and not p.contains("/.dart_tool/") and not p.endsWith(".qapp"):
+          count += 1
+  catch e:
+    noop = 0
+  kind = _detectKindFromDir(dir.path, "app")
+  return IdeProjectSummary(id: folderId, name: folderId, dirPath: dir.path, fileCount: count, kind: kind)
+
+class IdeUserSettings:
+  themeMode: String = "vscode_dark"
+  fontSize: double = 13.0
+  showMinimap: bool = true
+  showInlayHints: bool = true
+  wordWrap: bool = false
+  sidebarWidth: double = 248.0
+  bottomPanelHeight: double = 196.0
+  isArabic: bool = true
+  lastProjectDir: String = ""
+  recentProjects: List<String> = []
+
+_ideSettingsFile() async -> Future<File>:
+  root = await ideProjectsRoot()
+  return File("{root.path}/.quds_ide_settings.json")
+
+loadIdeSettings() async -> Future<IdeUserSettings>:
+  try:
+    f = await _ideSettingsFile()
+    if not f.existsSync():
+      return IdeUserSettings()
+    raw = f.readAsStringSync()
+    decoded = jsonDecode(raw)
+    if decoded is Map<String, Object?>:
+      var recents: List<String> = []
+      rawRec = decoded["recentProjects"]
+      if rawRec is List:
+        recList = rawRec as List<Object?>
+        for item in recList:
+          s = "{item}".trim()
+          if s.isNotEmpty and not recents.contains(s):
+            recents.add(s)
+      rawTheme = decoded["themeMode"]
+      rawFont = decoded["fontSize"]
+      rawMinimap = decoded["showMinimap"]
+      rawHints = decoded["showInlayHints"]
+      rawWrap = decoded["wordWrap"]
+      rawSideW = decoded["sidebarWidth"]
+      rawBotH = decoded["bottomPanelHeight"]
+      rawAr = decoded["isArabic"]
+      rawLast = decoded["lastProjectDir"]
+      return IdeUserSettings:
+        themeMode: if rawTheme is String: rawTheme else: "vscode_dark"
+        fontSize: if rawFont is num: rawFont.toDouble().clamp(10.0, 24.0).toDouble() else: 13.0
+        showMinimap: if rawMinimap is bool: rawMinimap else: true
+        showInlayHints: if rawHints is bool: rawHints else: true
+        wordWrap: if rawWrap is bool: rawWrap else: false
+        sidebarWidth: if rawSideW is num: rawSideW.toDouble().clamp(170.0, 420.0).toDouble() else: 248.0
+        bottomPanelHeight: if rawBotH is num: rawBotH.toDouble().clamp(120.0, 440.0).toDouble() else: 196.0
+        isArabic: if rawAr is bool: rawAr else: true
+        lastProjectDir: if rawLast is String: rawLast else: ""
+        recentProjects: recents
+  catch e:
+    noop = 0
+  return IdeUserSettings()
+
+saveIdeSettings(settings: IdeUserSettings) async -> Future<void>:
+  try:
+    f = await _ideSettingsFile()
+    m = Map<String, Object?>()
+    m["themeMode"] = settings.themeMode
+    m["fontSize"] = settings.fontSize
+    m["showMinimap"] = settings.showMinimap
+    m["showInlayHints"] = settings.showInlayHints
+    m["wordWrap"] = settings.wordWrap
+    m["sidebarWidth"] = settings.sidebarWidth
+    m["bottomPanelHeight"] = settings.bottomPanelHeight
+    m["isArabic"] = settings.isArabic
+    m["lastProjectDir"] = settings.lastProjectDir
+    m["recentProjects"] = settings.recentProjects
+    f.writeAsStringSync(JsonEncoder.withIndent("  ").convert(m))
+  catch e:
+    noop = 0
+

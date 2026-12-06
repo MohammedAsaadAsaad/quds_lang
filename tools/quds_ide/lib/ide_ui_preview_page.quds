@@ -1,4 +1,5 @@
-# معاينة حيّة لتطبيقات quds:ui (بما فيها ui.canvas و ui.viewport3d وحزم pub.dev) داخل Quds IDE — 100% بلغة قدس (Quds 1.2)
+# معاينة حيّة لتطبيقات quds:ui (بما فيها ui.canvas و ui.viewport3d واختبار Web HTTP) داخل Quds IDE — 100% بلغة قدس (Quds 1.2)
+use dart:convert
 use dart:io
 use package:flutter/material.dart
 use package:quds/interpreter.dart
@@ -14,12 +15,56 @@ class IdeUiPreviewPage extends StatefulWidget:
   createState() -> State<IdeUiPreviewPage> = _IdeUiPreviewPageState()
 
 class _IdeUiPreviewPageState extends State<IdeUiPreviewPage>:
+  var reloadTick: int = 0
+
+  t(ar: String, en: String) -> String:
+    if widget.isArabic:
+      return ar
+    return en
+
+  build(context: BuildContext) -> Widget:
+    onReload = () -> :
+      upd = () -> :
+        reloadTick += 1
+      setState(upd)
+    return Scaffold:
+      backgroundColor: Color(0xFF080D14)
+      appBar: AppBar:
+        backgroundColor: Color(0xFF0D1422)
+        foregroundColor: Color(0xFFF8FAFC)
+        title: Text("{widget.title} · {t("معاينة حيّة", "Live Preview")}", style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800))
+        actions:
+          IconButton(onPressed: onReload, tooltip: t("تحديث", "Reload"), icon: Icon(Icons.refresh_rounded, color: Color(0xFF94A3B8)))
+      body: IdeLivePreviewPanel(title: widget.title, workspace: widget.workspace, projectDirPath: widget.projectDirPath, isArabic: widget.isArabic, isDark: true, reloadToken: reloadTick, liveWebUrl: "", showHeader: true, onClose: null, onReload: onReload)
+
+# لوحة المعاينة الحيّة الجانبية (Split Live Preview Panel) لـ quds:ui + اختبار HTTP Web (Point 7)
+class IdeLivePreviewPanel extends StatefulWidget:
+  title: String required
+  workspace: QudsWorkspace required
+  projectDirPath: String required
+  isArabic: bool required
+  isDark: bool = true
+  reloadToken: int = 0
+  liveWebUrl: String = ""
+  showHeader: bool = true
+  onClose: (() -> void)? = null
+  onReload: (() -> void)? = null
+
+  createState() -> State<IdeLivePreviewPanel> = _IdeLivePreviewPanelState()
+
+class _IdeLivePreviewPanelState extends State<IdeLivePreviewPanel>:
   var runner: QappIsolatedRunner? = null
   var appState: Map<String, Object?> = Map<String, Object?>()
   var uiTree: Map<Object?, Object?>? = null
   var errorText: String? = null
   var loading: bool = true
   var mobileFrame: bool = false
+  var modeTab: int = 0
+  var webPathCtrl: TextEditingController = TextEditingController(text: "/")
+  var webMethod: String = "GET"
+  var webRespStatus: String = ""
+  var webRespBody: String = ""
+  var webBusy: bool = false
 
   t(ar: String, en: String) -> String:
     if widget.isArabic:
@@ -28,14 +73,41 @@ class _IdeUiPreviewPageState extends State<IdeUiPreviewPage>:
 
   initState() -> void:
     super.initState()
+    if widget.liveWebUrl.isNotEmpty:
+      modeTab = 1
     _boot()
+
+  didUpdateWidget(oldWidget: IdeLivePreviewPanel) -> void:
+    super.didUpdateWidget(oldWidget)
+    if oldWidget.reloadToken != widget.reloadToken or oldWidget.projectDirPath != widget.projectDirPath:
+      _reboot()
+    if oldWidget.liveWebUrl != widget.liveWebUrl and widget.liveWebUrl.isNotEmpty:
+      upd = () -> :
+        modeTab = 1
+      setState(upd)
 
   dispose() -> void:
     r = runner
     runner = null
     if r != null:
       r.dispose()
+    webPathCtrl.dispose()
     super.dispose()
+
+  _reboot() async -> Future<void>:
+    old = runner
+    runner = null
+    if old != null:
+      try:
+        await old.dispose()
+      catch e:
+        noop = 0
+    if mounted:
+      upd = () -> :
+        loading = true
+        errorText = null
+      setState(upd)
+    await _boot()
 
   _boot() async -> Future<void>:
     try:
@@ -44,7 +116,7 @@ class _IdeUiPreviewPageState extends State<IdeUiPreviewPage>:
         dataDir.createSync(recursive: true)
       appState = Map<String, Object?>()
       appState["ar"] = widget.isArabic
-      appState["_width"] = if mobileFrame: 390.0 else: 1080.0
+      appState["_width"] = if mobileFrame: 390.0 else: 900.0
       spawned = await QappIsolatedRunner.spawn(workspace: widget.workspace, workDirPath: dataDir.path, initialState: appState)
       if not mounted:
         await spawned.dispose()
@@ -62,7 +134,7 @@ class _IdeUiPreviewPageState extends State<IdeUiPreviewPage>:
     r = runner
     if r == null:
       return
-    appState["_width"] = if mobileFrame: 390.0 else: 1080.0
+    appState["_width"] = if mobileFrame: 390.0 else: 900.0
     res = await r.render(appState)
     if not mounted:
       return
@@ -107,29 +179,137 @@ class _IdeUiPreviewPageState extends State<IdeUiPreviewPage>:
     setState(upd)
     _renderNow()
 
+  _sendWebRequest() async -> Future<void>:
+    base = widget.liveWebUrl.trim()
+    if base.isEmpty:
+      upd = () -> :
+        webRespStatus = "OFFLINE"
+        webRespBody = t("شغّل خادم الويب أولاً من زر التشغيل (Run) لتجربة المسارات الحية.", "Start the Web server first via Run to test live HTTP endpoints.")
+      setState(upd)
+      return
+    upd0 = () -> :
+      webBusy = true
+    setState(upd0)
+    try:
+      p = webPathCtrl.text.trim()
+      cleanPath = if p.startsWith("/"): p else: "/{p}"
+      uri = Uri.parse("{base}{cleanPath}")
+      client = HttpClient()
+      req = await client.openUrl(webMethod, uri)
+      resp = await req.close()
+      bodyText = await utf8.decoder.bind(resp).join()
+      client.close(force: true)
+      if mounted:
+        upd1 = () -> :
+          webBusy = false
+          webRespStatus = "HTTP {resp.statusCode}"
+          webRespBody = bodyText
+        setState(upd1)
+    catch e:
+      if mounted:
+        upd2 = () -> :
+          webBusy = false
+          webRespStatus = "ERROR"
+          webRespBody = "{e}"
+        setState(upd2)
+
   build(context: BuildContext) -> Widget:
+    barBg = if widget.isDark: Color(0xFF252526) else: Color(0xFFF3F3F3)
+    bodyBg = if widget.isDark: Color(0xFF141820) else: Color(0xFFF8FAFC)
+    border = if widget.isDark: Color(0xFF2B2B2B) else: Color(0xFFE2E8F0)
+    fg = if widget.isDark: Color(0xFFCCCCCC) else: Color(0xFF0F172A)
+    muted = if widget.isDark: Color(0xFF8C8C8C) else: Color(0xFF64748B)
+
     tree = uiTree
     err = errorText
-    var content: Widget = Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8)))
-    if err != null:
-      errTxt = Text(err, style: TextStyle(color: Color(0xFFFB7185), fontFamily: "JetBrainsMono", fontSize: 12.5))
-      content = Center(child: Padding(padding: EdgeInsets.all(20.0), child: errTxt))
+    var mainView: Widget = Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8)))
+
+    if modeTab == 1:
+      methodTap = () -> :
+        upd = () -> :
+          webMethod = if webMethod == "GET": "POST" else: "GET"
+        setState(upd)
+      mainView = Padding:
+        padding: EdgeInsets.all(10.0)
+        child: Column:
+          crossAxisAlignment: CrossAxisAlignment.stretch
+          children:
+            Row:
+              children:
+                InkWell(onTap: methodTap, child: Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0), decoration: BoxDecoration(color: Color(0xFF007ACC).withValues(alpha: 0.2), borderRadius: BorderRadius.circular(5.0), border: Border.all(color: Color(0xFF007ACC))), child: Text(webMethod, style: TextStyle(fontFamily: "JetBrainsMono", fontSize: 11.0, fontWeight: FontWeight.w800, color: Color(0xFF38BDF8)))))
+                SizedBox(width: 6.0)
+                Expanded(child: TextField(key: Key("ide_preview_web_path"), controller: webPathCtrl, style: TextStyle(fontFamily: "JetBrainsMono", fontSize: 12.0, color: fg), decoration: InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 7.0), border: OutlineInputBorder(), hintText: "/api/health")))
+                SizedBox(width: 6.0)
+                FilledButton(key: Key("ide_preview_web_send"), onPressed: if webBusy: null else: _sendWebRequest, child: Text(t("إرسال", "Send"), style: TextStyle(fontSize: 11.5)))
+            SizedBox(height: 8.0)
+            Row:
+              children:
+                Text(if widget.liveWebUrl.isEmpty: t("الخادم متوقف", "Server offline") else: widget.liveWebUrl, style: TextStyle(fontFamily: "JetBrainsMono", fontSize: 10.8, color: muted))
+                Spacer()
+                if webRespStatus.isNotEmpty:
+                  Text(webRespStatus, style: TextStyle(fontFamily: "JetBrainsMono", fontSize: 11.0, fontWeight: FontWeight.w800, color: Color(0xFF4EC9B0)))
+            SizedBox(height: 6.0)
+            Expanded:
+              child: Container:
+                padding: EdgeInsets.all(10.0)
+                decoration: BoxDecoration(color: if widget.isDark: Color(0xFF1E1E1E) else: Colors.white, borderRadius: BorderRadius.circular(6.0), border: Border.all(color: border))
+                child: SingleChildScrollView:
+                  child: SelectableText(if webRespBody.isEmpty: t("اضغط «إرسال» لمعاينة استجابة الخادم الحية هنا.", "Press Send to inspect live HTTP responses here.") else: webRespBody, style: TextStyle(fontFamily: "JetBrainsMono", fontSize: 11.5, color: fg))
+    else if err != null:
+      errCol = Column:
+        mainAxisSize: MainAxisSize.min
+        children:
+          Icon(Icons.auto_awesome_outlined, size: 28.0, color: Color(0xFF38BDF8))
+          SizedBox(height: 8.0)
+          Text(t("معاينة quds:ui التفاعلية", "Interactive quds:ui Preview"), style: TextStyle(color: fg, fontSize: 13.0, fontWeight: FontWeight.w700))
+          SizedBox(height: 6.0)
+          Text(err, textAlign: TextAlign.center, style: TextStyle(color: Color(0xFFF59E0B), fontFamily: "JetBrainsMono", fontSize: 11.0))
+      mainView = Center(child: Padding(padding: EdgeInsets.all(16.0), child: errCol))
     else if not loading and tree != null:
       rendered = QudsSduiRenderer.fromHandler(onAction: _dispatch).render(context, tree)
       if mobileFrame:
-        frameBox = BoxDecoration(borderRadius: BorderRadius.circular(24.0), border: Border.all(color: Color(0xFF334155), width: 3.0))
-        clipped = ClipRRect(borderRadius: BorderRadius.circular(21.0), child: rendered)
-        content = Center(child: Container(width: 390.0, height: 760.0, decoration: frameBox, child: clipped))
+        frameBox = BoxDecoration(borderRadius: BorderRadius.circular(22.0), border: Border.all(color: Color(0xFF334155), width: 3.0))
+        clipped = ClipRRect(borderRadius: BorderRadius.circular(19.0), child: rendered)
+        mainView = Center(child: Container(width: 340.0, height: 640.0, decoration: frameBox, child: clipped))
       else:
-        content = rendered
+        mainView = rendered
 
-    return Scaffold:
-      backgroundColor: Color(0xFF080D14)
-      appBar: AppBar:
-        backgroundColor: Color(0xFF0D1422)
-        foregroundColor: Color(0xFFF8FAFC)
-        title: Text("{widget.title} · {t("معاينة حيّة", "Live Preview")}", style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800))
-        actions:
-          IconButton(key: Key("ide_preview_viewport_toggle"), onPressed: _toggleFrame, tooltip: t("تبديل الجوال / سطح المكتب", "Toggle Mobile / Desktop"), icon: Icon(if mobileFrame: Icons.desktop_windows_rounded else: Icons.smartphone_rounded, color: Color(0xFF38BDF8)))
-          IconButton(onPressed: _renderNow, tooltip: t("تحديث", "Reload"), icon: Icon(Icons.refresh_rounded, color: Color(0xFF94A3B8)))
-      body: content
+    onTabUi = () -> :
+      upd = () -> :
+        modeTab = 0
+      setState(upd)
+    onTabWeb = () -> :
+      upd = () -> :
+        modeTab = 1
+      setState(upd)
+    onRefreshPressed = () -> :
+      _reboot()
+      cb = widget.onReload
+      if cb != null:
+        cb()
+
+    return Container:
+      key: Key("ide_live_preview_panel")
+      color: bodyBg
+      child: Column:
+        crossAxisAlignment: CrossAxisAlignment.stretch
+        children:
+          if widget.showHeader:
+            Container:
+              height: 35.0
+              padding: EdgeInsets.symmetric(horizontal: 8.0)
+              decoration: BoxDecoration(color: barBg, border: Border(bottom: BorderSide(color: border)))
+              child: Row:
+                children:
+                  Icon(Icons.preview_rounded, size: 15.0, color: Color(0xFF38BDF8))
+                  SizedBox(width: 6.0)
+                  Expanded(child: Text(t("معاينة حيّة", "Live Preview"), style: TextStyle(color: fg, fontSize: 11.8, fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis))
+                  InkWell(key: Key("ide_preview_tab_ui"), onTap: onTabUi, child: Container(padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0), decoration: BoxDecoration(color: if modeTab == 0: Color(0xFF007ACC) else: Colors.transparent, borderRadius: BorderRadius.circular(4.0)), child: Text("UI", style: TextStyle(fontSize: 10.2, fontWeight: FontWeight.w700, color: if modeTab == 0: Colors.white else: muted))))
+                  SizedBox(width: 3.0)
+                  InkWell(key: Key("ide_preview_tab_web"), onTap: onTabWeb, child: Container(padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0), decoration: BoxDecoration(color: if modeTab == 1: Color(0xFF007ACC) else: Colors.transparent, borderRadius: BorderRadius.circular(4.0)), child: Text("HTTP", style: TextStyle(fontSize: 10.2, fontWeight: FontWeight.w700, color: if modeTab == 1: Colors.white else: muted))))
+                  SizedBox(width: 4.0)
+                  IconButton(key: Key("ide_preview_viewport_toggle"), onPressed: _toggleFrame, tooltip: t("جوال / سطح المكتب", "Mobile / Desktop"), icon: Icon(if mobileFrame: Icons.desktop_windows_rounded else: Icons.smartphone_rounded, size: 15.0, color: Color(0xFF38BDF8)), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+                  IconButton(key: Key("ide_preview_reload_btn"), onPressed: onRefreshPressed, tooltip: t("إعادة تحميل", "Hot Reload"), icon: Icon(Icons.refresh_rounded, size: 15.0, color: muted), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+                  if widget.onClose != null:
+                    IconButton(key: Key("ide_preview_close_btn"), onPressed: widget.onClose, tooltip: t("إغلاق", "Close"), icon: Icon(Icons.close_rounded, size: 15.0, color: muted), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+          Expanded(child: mainView)

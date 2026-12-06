@@ -11,6 +11,7 @@ use package:quds_control/quds_control.dart
 use package:quds_studio/editor_widget.dart
 use package:quds_studio/standalone_app_page.dart
 use ide_file_tree
+use ide_pro_panels
 use ide_project_manager
 use ide_pub_explorer_modal
 use ide_ui_preview_page
@@ -55,6 +56,8 @@ class QudsIdeWorkbenchPage extends StatefulWidget:
 class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   editorFocus: FocusNode = FocusNode()
   editorHandle: QudsCodeEditorHandle = QudsCodeEditorHandle()
+  splitFocus: FocusNode = FocusNode()
+  splitHandle: QudsCodeEditorHandle = QudsCodeEditorHandle()
   webVault: QudsNodeVault = QudsNodeVault()
   webApiClient: QudsPanelApiClient = QudsPanelApiClient()
   webLocalPanel: QudsLocalPanelController = QudsLocalPanelController()
@@ -72,6 +75,32 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var activeFile: String = "main.quds"
   var dirtyFiles: Set<String> = Set<String>()
   var breakpoints: Set<int> = Set<int>()
+  var breakpointsByFile: Map<String, Set<int>> = Map<String, Set<int>>()
+  var watchExpressions: List<String> = []
+  var activePauseEvent: QudsDebugPauseEvent? = null
+  var isDebugging: bool = false
+  var sessionSub: StreamSubscription<QudsRuntimeEvent>? = null
+
+  # Split Editor (Point 1) & Side-by-Side Live Preview (Point 7)
+  var splitFile: String = ""
+  var splitSyntaxCtrl: QudsSyntaxTextController? = null
+  var splitAnalysis: QudsEditorAnalysis = _emptyIdeAnalysis()
+  var showLivePreview: bool = false
+  var livePreviewReloadTick: int = 0
+
+  # Source Control / Git Diff (Point 11) & Visual 3D Inspector (Point 13)
+  var workspaceBaseline: Map<String, String> = Map<String, String>()
+  var diffViewerFile: String = ""
+  var commitHistory: List<String> = []
+  var forceRawObjEdit: bool = false
+  var globalSearchShowReplace: bool = false
+  var recentProjects: List<String> = []
+
+  # REPL Terminal (Point 9) & Profiler / Audit (Point 15)
+  var replLines: List<IdeReplLine> = []
+  var profiler: QudsProfiler = QudsProfiler(enabled: true)
+  var auditLog: QudsCapabilityAuditLog = QudsCapabilityAuditLog()
+
   var consoleLines: List<String> = []
   var bottomTab: int = 0
   var sidebarTab: int = 0
@@ -88,6 +117,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var cursorColumn: int = 1
   var selectionLength: int = 0
   var showMinimapState: bool = true
+  var showInlayHintsState: bool = true
   var wordWrapState: bool = false
   var fontSizeState: double = 13.0
 
@@ -126,24 +156,52 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       cursorColumn = editorHandle.cursorColumn
       selectionLength = editorHandle.selectionLength
       showMinimapState = editorHandle.showMinimap
+      showInlayHintsState = editorHandle.showInlayHints
       wordWrapState = editorHandle.wordWrap
       fontSizeState = editorHandle.fontSize
     setState(updH)
 
+  _onSessionEvent(ev: QudsRuntimeEvent) -> void:
+    if not mounted:
+      return
+    if ev is QudsDebugPausedRuntimeEvent:
+      pe = (ev as QudsDebugPausedRuntimeEvent).pause
+      updP = () -> :
+        activePauseEvent = pe
+        isDebugging = true
+        sidebarTab = 4
+        showSidebar = true
+      setState(updP)
+      if pe.span.file.isNotEmpty and workspace.files.containsKey(pe.span.file) and pe.span.file != activeFile:
+        _openFile(pe.span.file)
+    else if ev is QudsDebugResumedRuntimeEvent:
+      updR = () -> :
+        activePauseEvent = null
+      setState(updR)
+
   initState() -> void:
     super.initState()
     editorHandle.addListener(_onEditorHandleChanged)
-    policy = QudsExecutionPolicy.standard(maxSteps: 4000000, maxCallDepth: 128, maxCollectionLength: 50000)
+    audit = QudsCapabilityAuditLog()
+    auditLog = audit
+    prof = QudsProfiler(enabled: true)
+    profiler = prof
+    policy = QudsExecutionPolicy.standard(maxSteps: 4000000, maxCallDepth: 128, maxCollectionLength: 50000, auditLog: audit)
     dbg = QudsDebugController(recordHistory: true)
     debugCtrl = dbg
-    s = QudsSession(policy: policy, debugger: dbg)
+    s = QudsSession(policy: policy, debugger: dbg, profiler: prof)
     qudsSession = s
+    sessionSub = s.events.listen(_onSessionEvent)
     editorEngine = QudsEditorEngine(session: s)
     _bootProjects()
 
   dispose() -> void:
     editorHandle.removeListener(_onEditorHandleChanged)
     editorHandle.dispose()
+    splitHandle.dispose()
+    sub = sessionSub
+    if sub != null:
+      sub.cancel()
     deb = debounceTimer
     if deb != null:
       deb.cancel()
@@ -151,9 +209,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if ctrl != null:
       ctrl.removeListener(_onTextChanged)
       ctrl.dispose()
+    sCtrl = splitSyntaxCtrl
+    if sCtrl != null:
+      sCtrl.removeListener(_onSplitTextChanged)
+      sCtrl.dispose()
     pkgNameCtrl.dispose()
     pkgVerCtrl.dispose()
     editorFocus.dispose()
+    splitFocus.dispose()
     srv = liveWebServer
     if srv != null:
       srv.close(force: true)
@@ -163,16 +226,59 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       s.dispose()
     super.dispose()
 
+  _themeIdFromMode(m: int) -> String:
+    if m == 1:
+      return "midnight"
+    if m == 2:
+      return "light"
+    return "vscode_dark"
+
+  _themeModeFromId(id: String) -> int:
+    if id == "midnight":
+      return 1
+    if id == "light":
+      return 2
+    return 0
+
+  _persistSettings() -> void:
+    settings = IdeUserSettings:
+      themeMode: _themeIdFromMode(themeMode)
+      fontSize: fontSizeState
+      showMinimap: showMinimapState
+      showInlayHints: showInlayHintsState
+      wordWrap: wordWrapState
+      sidebarWidth: sidebarWidth
+      bottomPanelHeight: bottomPanelHeight
+      isArabic: widget.isArabic
+      lastProjectDir: activeProjectDir
+      recentProjects: recentProjects
+    saveIdeSettings(settings)
+
   _bootProjects() async -> Future<void>:
+    saved = await loadIdeSettings()
     list = await listDiskProjects()
     if not mounted:
       return
     upd = () -> :
       projects = list
+      themeMode = _themeModeFromId(saved.themeMode)
+      fontSizeState = saved.fontSize
+      showMinimapState = saved.showMinimap
+      showInlayHintsState = saved.showInlayHints
+      wordWrapState = saved.wordWrap
+      sidebarWidth = saved.sidebarWidth
+      bottomPanelHeight = saved.bottomPanelHeight
+      recentProjects = saved.recentProjects
       loading = false
     setState(upd)
     if list.isNotEmpty:
-      _openProject(list[0])
+      var picked = list[0]
+      if saved.lastProjectDir.isNotEmpty:
+        for p in list:
+          if p.dirPath == saved.lastProjectDir:
+            picked = p
+            break
+      _openProject(picked)
 
   _openProject(summary: IdeProjectSummary) -> void:
     ws = loadDiskWorkspace(summary.dirPath)
@@ -185,20 +291,38 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       firstFile = ws.files.keys.first
     defaultCollapsed = Set<String>()
     defaultCollapsed.add("packages")
+    oldSplit = splitSyntaxCtrl
+    if oldSplit != null:
+      oldSplit.removeListener(_onSplitTextChanged)
+      oldSplit.dispose()
+    var nextRecents: List<String> = [summary.dirPath]
+    for rp in recentProjects:
+      if rp != summary.dirPath and nextRecents.length < 10:
+        nextRecents.add(rp)
     upd = () -> :
       activeProjectDir = summary.dirPath
       activeProjectName = summary.name
       activeProjectKind = summary.kind
       workspace = ws
+      workspaceBaseline = captureWorkspaceBaseline(ws)
+      diffViewerFile = ""
+      commitHistory = []
+      splitFile = ""
+      splitSyntaxCtrl = null
       openTabs = if firstFile.isNotEmpty: [firstFile] else: []
       dirtyFiles = Set<String>()
       breakpoints = Set<int>()
+      breakpointsByFile = Map<String, Set<int>>()
+      activePauseEvent = null
+      isDebugging = false
       collapsedDirs = defaultCollapsed
       extraFolders = Set<String>()
+      recentProjects = nextRecents
       consoleLines = [t("📂 تم فتح المشروع: {summary.name}", "📂 Opened project: {summary.name}")]
     setState(upd)
     if firstFile.isNotEmpty:
       _openFile(firstFile)
+    _persistSettings()
     _syncProjectDepsOnOpen(summary.dirPath)
 
   _syncProjectDepsOnOpen(projDir: String) async -> Future<void>:
@@ -239,11 +363,15 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     eng = editorEngine ?? QudsEditorEngine(workspace: workspace)
     newCtrl = QudsSyntaxTextController(text: content, engine: eng, palette: _theme().editorPalette, language: StudioEditorLanguage.fromFileName(relPath))
     newCtrl.addListener(_onTextChanged)
+    fileBps = breakpointsByFile[relPath] ?? Set<int>()
     upd = () -> :
       activeFile = relPath
+      diffViewerFile = ""
+      forceRawObjEdit = false
       if not openTabs.contains(relPath):
         openTabs.add(relPath)
       syntaxCtrl = newCtrl
+      breakpoints = Set<int>.from(fileBps)
       completions = []
       signatureHelp = null
       cursorLine = 1
@@ -273,7 +401,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     ctrl = syntaxCtrl
     if ctrl == null:
       return
-    workspace.writeFile(activeFile, ctrl.text)
+    unfolded = editorHandle.unfoldText(ctrl.text)
+    workspace.writeFile(activeFile, unfolded)
     if not dirtyFiles.contains(activeFile):
       setState(() -> dirtyFiles.add(activeFile))
     deb = debounceTimer
@@ -290,7 +419,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     offset = if sel.isValid and sel.baseOffset >= 0 and sel.baseOffset <= ctrl.text.length: sel.baseOffset else: ctrl.text.length
     lang = ctrl.language
     if lang == StudioEditorLanguage.quds:
-      res = eng.analyze(ctrl.text, file: activeFile)
+      srcForAnalyze = editorHandle.unfoldText(ctrl.text)
+      res = eng.analyze(srcForAnalyze, file: activeFile)
       ctrl.diagnostics = res.diagnostics
       var comps = eng.completeAt(ctrl.text, offset, file: activeFile)
       if comps.length > 10:
@@ -321,10 +451,18 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _saveAllFiles() -> void:
     if activeProjectDir.isEmpty:
       return
+    ctrl = syntaxCtrl
+    if ctrl != null and activeFile.isNotEmpty:
+      workspace.writeFile(activeFile, editorHandle.unfoldText(ctrl.text))
+    sCtrl = splitSyntaxCtrl
+    if sCtrl != null and splitFile.isNotEmpty:
+      workspace.writeFile(splitFile, splitHandle.unfoldText(sCtrl.text))
     for entry in workspace.files.entries:
       saveFileToDisk(activeProjectDir, entry.key, entry.value)
     upd = () -> :
       dirtyFiles.clear()
+      if showLivePreview:
+        livePreviewReloadTick += 1
       consoleLines.add(t("💾 تم حفظ جميع ملفات المشروع ({workspace.files.length} ملف).", "💾 Saved all {workspace.files.length} project files."))
     setState(upd)
 
@@ -439,10 +577,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       Navigator.of(context).push(MaterialPageRoute<void>(builder: buildPage))
       return
 
-    # Core / CLI execution inside Console panel with Time-Travel recording & Smart Diagnostics
+    # Core / CLI execution inside Console panel with Time-Travel recording, Profiler & Smart Diagnostics
     s = qudsSession
     if s == null:
       return
+    profiler.resetForRun()
     s.attachWorkspace(workspace)
     res = await s.run(entrySrc, file: workspace.entryPoint)
     if not mounted:
@@ -959,7 +1098,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _buildFileTreeWidget(isMobile: bool) -> Widget:
     th = _theme()
     filePaths = workspace.files.keys.toList()
+    for assetPath in workspace.binaryAssets.keys:
+      if not filePaths.contains(assetPath):
+        filePaths.add(assetPath)
     filePaths.sort()
+    modSet = Set<String>.from(computeModifiedFiles(workspaceBaseline, workspace))
     return IdeFileTreeView:
       projectName: activeProjectName
       kindBadge: _kindBadgeText(activeProjectKind)
@@ -968,11 +1111,18 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       collapsedDirs: collapsedDirs
       activeFile: activeFile
       dirtyFiles: dirtyFiles
+      modifiedFiles: modSet
       isArabic: widget.isArabic
       onOpenFile: (fp: String) -> _openFile(fp, switchToEditorOnMobile: isMobile)
       onToggleDir: (d: String) -> _toggleDir(d)
       onNewFileInDir: (d: String) -> _openNewFileDialogIn(d)
       onNewFolder: _openNewFolderDialog
+      onRenameFile: (fp: String) -> _openRenameFileDialog(fp)
+      onDuplicateFile: (fp: String) -> _duplicateFile(fp)
+      onDeleteFile: (fp: String) -> _deleteFile(fp)
+      onOpenInSplit: (fp: String) -> _openInSplit(fp)
+      onCopyPath: (fp: String) -> _copyFilePath(fp)
+      onOpenExternalFolder: _openExternalFolderDialog
       headerBg: th.sidebarHeaderBg
       borderColor: th.borderColor
       textColor: th.textPrimary
@@ -1125,7 +1275,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if sidebarTab == 2:
       return t("مخطط الرموز", "OUTLINE")
     if sidebarTab == 3:
-      return t("البحث في المشروع", "SEARCH")
+      return t("بحث واستبدال", "SEARCH & REPLACE")
+    if sidebarTab == 4:
+      return t("التشغيل والتصحيح", "RUN AND DEBUG")
+    if sidebarTab == 5:
+      return t("التحكم بالإصدارات", "SOURCE CONTROL")
+    if sidebarTab == 6:
+      return t("قصاصات قدس الذكية", "QUDS SNIPPETS")
     return t("المستكشف", "EXPLORER")
 
   _buildSidebar() -> Widget:
@@ -1136,7 +1292,51 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     else if sidebarTab == 2:
       tabBody = _buildOutlineTab()
     else if sidebarTab == 3:
-      tabBody = IdeWorkspaceSearchView(theme: th, workspace: workspace, isArabic: widget.isArabic, onOpenHit: (fp: String, ln: int, col: int) -> _jumpToFileAndLine(fp, ln, column: col))
+      tabBody = IdeWorkspaceSearchView(
+        theme: th,
+        workspace: workspace,
+        isArabic: widget.isArabic,
+        initialShowReplace: globalSearchShowReplace,
+        onOpenHit: (fp: String, ln: int, col: int) -> _jumpToFileAndLine(fp, ln, column: col),
+        onReplaceAll: (q: String, repl: String, cs: bool) -> _replaceAllInWorkspace(q, repl, cs)
+      )
+    else if sidebarTab == 4:
+      tabBody = IdeDebugSidebarView(
+        theme: th,
+        isArabic: widget.isArabic,
+        isRunning: isDebugging,
+        pauseEvent: activePauseEvent,
+        breakpointsByFile: breakpointsByFile,
+        watchExpressions: watchExpressions,
+        onStartDebug: _startDebugRun,
+        onContinue: _debugContinue,
+        onStepOver: _debugStepOver,
+        onStepInto: _debugStepInto,
+        onStepOut: _debugStepOut,
+        onStop: _debugStop,
+        onJumpToFileLine: (fp: String, ln: int) -> _jumpToFileAndLine(fp, ln),
+        onRemoveBreakpoint: (fp: String, ln: int) -> _removeBpInFile(fp, ln),
+        onAddWatch: (expr: String) -> _addWatchExpr(expr),
+        onRemoveWatch: (expr: String) -> _removeWatchExpr(expr)
+      )
+    else if sidebarTab == 5:
+      tabBody = IdeSourceControlView(
+        theme: th,
+        isArabic: widget.isArabic,
+        modifiedFiles: computeModifiedFiles(workspaceBaseline, workspace),
+        baseline: workspaceBaseline,
+        workspace: workspace,
+        commitHistory: commitHistory,
+        onOpenDiff: (fp: String) -> _openDiffForFile(fp),
+        onRevertFile: (fp: String) -> _revertFileToBaseline(fp),
+        onCommitCheckpoint: (msg: String) -> _commitCheckpoint(msg)
+      )
+    else if sidebarTab == 6:
+      tabBody = IdeSnippetsPaletteView(
+        theme: th,
+        isArabic: widget.isArabic,
+        onInsertSnippet: (code: String) -> _insertSnippetAtCursor(code)
+      )
     return Container:
       width: sidebarWidth
       decoration: BoxDecoration(color: th.sidebarBg, border: BorderDirectional(end: BorderSide(color: th.borderColor)))
@@ -1207,9 +1407,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                   borderRadius: BorderRadius.circular(7.0)
                   child: Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0), decoration: BoxDecoration(color: Color(0xFF2E121B), borderRadius: BorderRadius.circular(7.0), border: Border.all(color: Color(0xFFFB7185).withValues(alpha: 0.4))), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.stop_circle_outlined, size: 13.5, color: Color(0xFFFDA4AF)), SizedBox(width: 4.0), Text(t("إيقاف", "Stop"), style: TextStyle(color: Color(0xFFFDA4AF), fontSize: 10.5, fontWeight: FontWeight.w700))]))
 
-  _panelTabChip(selected: bool, text: String, onTap: () -> void) -> Widget:
+  _panelTabChip(selected: bool, text: String, onTap: () -> void, keyId: String = "") -> Widget:
     th = _theme()
     return InkWell:
+      key: if keyId.isNotEmpty: Key(keyId) else: null
       onTap: onTap
       child: Container:
         padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)
@@ -1230,18 +1431,39 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
               scrollDirection: Axis.horizontal
               child: Row:
                 children:
-                  _panelTabChip(bottomTab == 0, t("المشاكل ({diags.length})", "PROBLEMS ({diags.length})"), () -> _setBottomTab(0))
+                  _panelTabChip(bottomTab == 0, t("المشاكل ({diags.length})", "PROBLEMS ({diags.length})"), () -> _setBottomTab(0), keyId: "ide_bottom_tab_0")
                   SizedBox(width: 4.0)
-                  _panelTabChip(bottomTab == 1, t("الطرفية ({consoleLines.length})", "OUTPUT ({consoleLines.length})"), () -> _setBottomTab(1))
+                  _panelTabChip(bottomTab == 1, t("الطرفية ({consoleLines.length})", "OUTPUT ({consoleLines.length})"), () -> _setBottomTab(1), keyId: "ide_bottom_tab_1")
                   SizedBox(width: 4.0)
-                  _panelTabChip(bottomTab == 2, t("السفر الزمني ({histLen})", "TIME-TRAVEL ({histLen})"), () -> _setBottomTab(2))
+                  _panelTabChip(bottomTab == 2, t("السفر الزمني ({histLen})", "TIME-TRAVEL ({histLen})"), () -> _setBottomTab(2), keyId: "ide_bottom_tab_2")
+                  SizedBox(width: 4.0)
+                  _panelTabChip(bottomTab == 3, t("طرفية REPL", "QUDS REPL"), () -> _setBottomTab(3), keyId: "ide_bottom_tab_3")
+                  SizedBox(width: 4.0)
+                  _panelTabChip(bottomTab == 4, t("الأداء والتدقيق", "PROFILER & AUDIT"), () -> _setBottomTab(4), keyId: "ide_bottom_tab_4")
           if bottomTab == 1 and consoleLines.isNotEmpty:
             IconButton(onPressed: () -> setState(() -> consoleLines.clear()), icon: Icon(Icons.delete_sweep_outlined, size: 16.0, color: th.textMuted), tooltip: t("مسح المخرجات", "Clear Output"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
           if not fullHeight:
             IconButton(onPressed: _toggleBottomPanel, icon: Icon(if showBottomPanel: Icons.keyboard_arrow_down_rounded else: Icons.keyboard_arrow_up_rounded, size: 18.0, color: th.textMuted), tooltip: t("طي/فتح اللوحة السفلية (Ctrl+J)", "Toggle Panel (Ctrl+J)"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
     if not fullHeight and not showBottomPanel:
       return Container(decoration: BoxDecoration(color: th.shellBg, border: Border(top: BorderSide(color: th.borderColor))), child: header)
-    tabBody = if bottomTab == 0: _buildProblemsList(diags) else if bottomTab == 1: _buildConsoleList() else: _buildTimeTravelPanel()
+    var tabBody: Widget = _buildProblemsList(diags)
+    if bottomTab == 1:
+      tabBody = _buildConsoleList()
+    else if bottomTab == 2:
+      tabBody = _buildTimeTravelPanel()
+    else if bottomTab == 3:
+      onClearRepl = () -> :
+        updC = () -> :
+          replLines = []
+        setState(updC)
+      tabBody = IdeReplTerminalView(theme: th, isArabic: widget.isArabic, lines: replLines, onEvalCommand: (cmd: String) -> _evalReplCommand(cmd), onClear: onClearRepl)
+    else if bottomTab == 4:
+      onResetProf = () -> :
+        profiler.resetForRun()
+        updP = () -> :
+          noop = 0
+        setState(updP)
+      tabBody = IdeProfilerAuditView(theme: th, isArabic: widget.isArabic, profiler: profiler, auditLog: auditLog, onJumpToFileLine: (fp: String, ln: int) -> _jumpToFileAndLine(fp, ln), onReset: onResetProf)
     body = Column(children: [header, Expanded(child: tabBody)])
     if fullHeight:
       return Container(color: th.shellBg, child: body)
@@ -1461,7 +1683,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                     children:
                       ClipRRect(borderRadius: BorderRadius.circular(6.0), child: Image.asset("assets/icons/app_icon.png", width: 22.0, height: 22.0))
                       SizedBox(width: 7.0)
-                      Expanded(child: Text(if activeProjectName.isEmpty: t("قدس IDE v2.5", "Quds IDE v2.5") else: activeProjectName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textPrimary, fontSize: 12.6, fontWeight: FontWeight.w800)))
+                      Expanded(child: Text(if activeProjectName.isEmpty: t("قدس IDE v2.6", "Quds IDE v2.6") else: activeProjectName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textPrimary, fontSize: 12.6, fontWeight: FontWeight.w800)))
                       Icon(Icons.unfold_more_rounded, size: 16.0, color: th.accentColor)
             SizedBox(width: 6.0)
             if workspaceMode == 0:
@@ -1586,13 +1808,154 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           decoration: BoxDecoration(color: if active: th.accentColor.withValues(alpha: 0.22) else: Colors.transparent, borderRadius: BorderRadius.circular(4.0))
           child: Icon(icon, size: 15.5, color: if active: th.accentColor else: th.textMuted)
 
-  _buildEditorPane(wide: bool) -> Widget:
+  _buildFloatingDebugToolbar(th: IdeThemeConfig) -> Widget:
+    pe = activePauseEvent
+    if pe == null:
+      return SizedBox.shrink()
+    return Container:
+      key: Key("ide_floating_debug_bar")
+      height: 32.0
+      padding: EdgeInsets.symmetric(horizontal: 10.0)
+      decoration: BoxDecoration(color: Color(0xFF33260D), border: Border(bottom: BorderSide(color: Color(0xFFF59E0B))))
+      child: Row:
+        children:
+          Icon(Icons.pause_circle_filled_rounded, size: 15.0, color: Color(0xFFF59E0B))
+          SizedBox(width: 6.0)
+          Expanded(child: Text(t("متوقف عند {pe.span.file}:{pe.span.line}", "Paused at {pe.span.file}:{pe.span.line}"), textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFFFDE68A), fontFamily: "JetBrainsMono", fontSize: 11.2, fontWeight: FontWeight.w700)))
+          IconButton(key: Key("ide_flt_dbg_continue"), onPressed: _debugContinue, tooltip: t("متابعة (F5)", "Continue (F5)"), icon: Icon(Icons.play_arrow_rounded, size: 17.0, color: Color(0xFF4EC9B0)), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+          IconButton(key: Key("ide_flt_dbg_over"), onPressed: _debugStepOver, tooltip: t("خطوة تالية (F10)", "Step Over (F10)"), icon: Icon(Icons.redo_rounded, size: 16.0, color: Color(0xFF38BDF8)), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+          IconButton(key: Key("ide_flt_dbg_into"), onPressed: _debugStepInto, tooltip: t("دخول (F11)", "Step Into (F11)"), icon: Icon(Icons.south_east_rounded, size: 16.0, color: Color(0xFF38BDF8)), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+          IconButton(key: Key("ide_flt_dbg_out"), onPressed: _debugStepOut, tooltip: t("خروج", "Step Out"), icon: Icon(Icons.north_east_rounded, size: 16.0, color: Color(0xFF38BDF8)), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+          IconButton(key: Key("ide_flt_dbg_stop"), onPressed: _debugStop, tooltip: t("إيقاف", "Stop"), icon: Icon(Icons.stop_rounded, size: 17.0, color: Color(0xFFEF4444)), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+
+  _buildPrimaryEditorSurface(wide: bool) -> Widget:
     th = _theme()
     ctrl = syntaxCtrl
+    if diffViewerFile.isNotEmpty:
+      orig = workspaceBaseline[diffViewerFile] ?? ""
+      mod = workspace.files[diffViewerFile] ?? ""
+      onCloseDiff = () -> :
+        upd = () -> :
+          diffViewerFile = ""
+        setState(upd)
+      return QudsDiffViewerWidget(
+        filePath: diffViewerFile,
+        originalText: orig,
+        modifiedText: mod,
+        isDark: th.isDark,
+        isArabic: widget.isArabic,
+        onRevert: () -> _revertFileToBaseline(diffViewerFile),
+        onClose: onCloseDiff
+      )
+    if isImageAssetPath(activeFile):
+      return QudsImageAssetInspectorWidget(
+        filePath: activeFile,
+        diskPath: "{activeProjectDir}/{activeFile}",
+        isDark: th.isDark,
+        isArabic: widget.isArabic
+      )
+    if isObjModelPath(activeFile) and not forceRawObjEdit:
+      onEditObjRaw = () -> :
+        updR = () -> :
+          forceRawObjEdit = true
+        setState(updR)
+      return QudsObj3dInspectorWidget(
+        filePath: activeFile,
+        objSource: workspace.readFile(activeFile) ?? "",
+        isDark: th.isDark,
+        isArabic: widget.isArabic,
+        onEditRaw: onEditObjRaw
+      )
+    if ctrl == null:
+      return Center(child: CircularProgressIndicator(color: th.accentColor))
+    pe = activePauseEvent
+    pausedLn = if pe != null and pe.span.file == activeFile: pe.span.line else: null
+    return QudsCodeEditorView(
+      controller: ctrl,
+      focusNode: editorFocus,
+      palette: th.editorPalette,
+      analysis: analysis,
+      breakpoints: breakpoints,
+      pausedLine: pausedLn,
+      completions: completions,
+      signatureHelp: signatureHelp,
+      onToggleBreakpoint: (ln: int) -> _toggleBp(ln),
+      onApplyCompletion: (it: QudsCompletionItem) -> _applyCompletionItem(it),
+      onApplyQuickFix: (fx: QudsQuickFix) -> _applyQuickFix(fx),
+      onSmartEnter: () -> _noop(),
+      onSmartTab: (outdent: bool) -> _handleSmartTab(outdent),
+      onFormat: _formatCurrentFile,
+      onToggleComment: _toggleComment,
+      isArabic: widget.isArabic,
+      editorHandle: editorHandle,
+      vscodeStyle: true,
+      showHeaderBar: false,
+      showQuickKeys: not wide,
+      showMinimap: wide and showMinimapState,
+      showInlayHints: showInlayHintsState,
+      onGoToDefinition: (sym: String, off: int) -> _goToDefinition(sym, off),
+      onRenameSymbol: (sym: String, off: int) -> _openRenameSymbolDialog(sym),
+      onSplitEditor: _toggleSplitEditor,
+      onSave: _saveAllFiles,
+      onOpenCommandPalette: () -> _openPalette(">"),
+      onOpenQuickOpen: () -> _openPalette(""),
+      onOpenGoToLine: () -> _openPalette(":")
+    )
+
+  _buildSplitSecondaryPane() -> Widget:
+    th = _theme()
+    sCtrl = splitSyntaxCtrl
+    if splitFile.isEmpty or sCtrl == null:
+      return SizedBox.shrink()
+    return Container:
+      key: Key("ide_split_editor_pane")
+      decoration: BoxDecoration(border: BorderDirectional(start: BorderSide(color: th.borderColor, width: 1.5)))
+      child: Column:
+        children:
+          Container:
+            height: 30.0
+            padding: EdgeInsets.symmetric(horizontal: 10.0)
+            decoration: BoxDecoration(color: th.tabBarBg, border: Border(bottom: BorderSide(color: th.borderColor)))
+            child: Row:
+              children:
+                Icon(ideFileIconFor(splitFile), size: 13.5, color: ideFileColorFor(splitFile))
+                SizedBox(width: 6.0)
+                Expanded(child: Text(splitFile, textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textPrimary, fontFamily: "JetBrainsMono", fontSize: 11.2, fontWeight: FontWeight.w700)))
+                InkWell(key: Key("ide_split_close_btn"), onTap: _closeSplitEditor, child: Icon(Icons.close_rounded, size: 15.0, color: th.textMuted))
+          Expanded:
+            child: QudsCodeEditorView(
+              controller: sCtrl,
+              focusNode: splitFocus,
+              palette: th.editorPalette,
+              analysis: splitAnalysis,
+              breakpoints: Set<int>(),
+              pausedLine: null,
+              completions: [],
+              signatureHelp: null,
+              onToggleBreakpoint: (_: int) -> _noop(),
+              onApplyCompletion: (_: QudsCompletionItem) -> _noop(),
+              onApplyQuickFix: (_: QudsQuickFix) -> _noop(),
+              onSmartEnter: () -> _noop(),
+              onSmartTab: (_: bool) -> _noop(),
+              onFormat: _formatCurrentFile,
+              onToggleComment: _toggleComment,
+              isArabic: widget.isArabic,
+              editorHandle: splitHandle,
+              vscodeStyle: true,
+              showHeaderBar: false,
+              showQuickKeys: false,
+              showMinimap: false,
+              showInlayHints: showInlayHintsState,
+              onSave: _saveAllFiles
+            )
+
+  _buildEditorPane(wide: bool) -> Widget:
+    th = _theme()
     return Column:
       children:
         if liveWebUrl.isNotEmpty:
           _buildLiveWebBar()
+        _buildFloatingDebugToolbar(th)
         # Authentic VS Code Tab Bar with file icons, active top border, dirty dot & quick editor actions
         Container:
           height: 35.0
@@ -1638,8 +2001,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    _editorTabActionBtn("ide_ed_split_btn", Icons.vertical_split_rounded, t("تقسيم المحرر (Ctrl+\\)", "Split Editor (Ctrl+\\)"), _toggleSplitEditor, active: splitFile.isNotEmpty),
+                    _editorTabActionBtn("ide_ed_preview_btn", Icons.preview_rounded, t("معاينة حيّة جانبية (Ctrl+Shift+V)", "Split Live Preview (Ctrl+Shift+V)"), _toggleLivePreview, active: showLivePreview),
                     _editorTabActionBtn("ide_ed_find_btn", Icons.search_rounded, t("بحث واستبدال (Ctrl+F / Ctrl+H)", "Find & Replace (Ctrl+F / Ctrl+H)"), () -> editorHandle.openFind(replace: false)),
                     _editorTabActionBtn("ide_ed_hover_btn", Icons.info_outline_rounded, t("توثيق الرمز عند المؤشر (Ctrl+K)", "Show Hover Docs (Ctrl+K)"), () -> editorHandle.showHoverAtCaret()),
+                    _editorTabActionBtn("ide_ed_hints_btn", Icons.label_outline_rounded, t("تلميحات الأنواع المضمنة (Inlay Hints)", "Toggle Inlay Hints"), () -> editorHandle.toggleInlayHints(), active: showInlayHintsState),
                     _editorTabActionBtn("ide_ed_format_btn", Icons.auto_fix_high_rounded, t("تنسيق الكود (Shift+Alt+F)", "Format Document (Shift+Alt+F)"), _formatCurrentFile),
                     _editorTabActionBtn("ide_ed_wrap_btn", Icons.wrap_text_rounded, t("التفاف الأسطر (Alt+Z)", "Toggle Word Wrap (Alt+Z)"), () -> editorHandle.toggleWordWrap(), active: wordWrapState),
                     _editorTabActionBtn("ide_ed_minimap_btn", Icons.map_outlined, t("خريطة الكود (Minimap)", "Toggle Minimap"), () -> editorHandle.toggleMinimap(), active: showMinimapState),
@@ -1658,34 +2024,29 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
             onOpenOutline: () -> _selectActivityTab(2)
           )
         Expanded:
-          child: if ctrl == null: Center(child: CircularProgressIndicator(color: th.accentColor)) else: QudsCodeEditorView(
-            controller: ctrl,
-            focusNode: editorFocus,
-            palette: th.editorPalette,
-            analysis: analysis,
-            breakpoints: breakpoints,
-            pausedLine: null,
-            completions: completions,
-            signatureHelp: signatureHelp,
-            onToggleBreakpoint: (ln: int) -> _toggleBp(ln),
-            onApplyCompletion: (it: QudsCompletionItem) -> _applyCompletionItem(it),
-            onApplyQuickFix: (fx: QudsQuickFix) -> _applyQuickFix(fx),
-            onSmartEnter: () -> _noop(),
-            onSmartTab: (outdent: bool) -> _handleSmartTab(outdent),
-            onFormat: _formatCurrentFile,
-            onToggleComment: _toggleComment,
-            isArabic: widget.isArabic,
-            editorHandle: editorHandle,
-            vscodeStyle: true,
-            showHeaderBar: false,
-            showQuickKeys: not wide,
-            showMinimap: wide,
-            onGoToDefinition: (sym: String, off: int) -> _goToDefinition(sym, off),
-            onSave: _saveAllFiles,
-            onOpenCommandPalette: () -> _openPalette(">"),
-            onOpenQuickOpen: () -> _openPalette(""),
-            onOpenGoToLine: () -> _openPalette(":")
-          )
+          child: Row:
+            crossAxisAlignment: CrossAxisAlignment.stretch
+            children:
+              Expanded(flex: 5, child: _buildPrimaryEditorSurface(wide))
+              if wide and splitFile.isNotEmpty:
+                Expanded(flex: 4, child: _buildSplitSecondaryPane())
+              if wide and showLivePreview:
+                Expanded(
+                  flex: 4,
+                  child: Container(
+                    decoration: BoxDecoration(border: BorderDirectional(start: BorderSide(color: th.borderColor, width: 1.5))),
+                    child: IdeLivePreviewPanel(
+                      title: activeProjectName,
+                      workspace: workspace,
+                      projectDirPath: activeProjectDir,
+                      isArabic: widget.isArabic,
+                      isDark: th.isDark,
+                      reloadToken: livePreviewReloadTick,
+                      liveWebUrl: liveWebUrl,
+                      onClose: _toggleLivePreview
+                    )
+                  )
+                )
 
   _mobileNavItem(tabIdx: int, keyId: String, icon: IconData, title: String, badgeCount: int = 0, badgeColor: Color? = null) -> Widget:
     th = _theme()
@@ -1727,6 +2088,473 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _noop() -> void:
     x = 0
 
+  # --- Split Editor (Point 1) ---
+  _toggleSplitEditor() -> void:
+    if splitFile.isNotEmpty:
+      _closeSplitEditor()
+      return
+    var target = activeFile
+    for fp in workspace.files.keys:
+      if fp != activeFile and not fp.endsWith("/.keep"):
+        target = fp
+        break
+    _openInSplit(target)
+
+  _openInSplit(relPath: String) -> void:
+    content = workspace.readFile(relPath) ?? ""
+    old = splitSyntaxCtrl
+    if old != null:
+      old.removeListener(_onSplitTextChanged)
+      old.dispose()
+    eng = editorEngine ?? QudsEditorEngine(workspace: workspace)
+    ctrl = QudsSyntaxTextController(text: content, engine: eng, palette: _theme().editorPalette, language: StudioEditorLanguage.fromFileName(relPath))
+    ctrl.addListener(_onSplitTextChanged)
+    res = if ctrl.language == StudioEditorLanguage.quds: eng.analyze(content, file: relPath) else: _emptyIdeAnalysis()
+    ctrl.diagnostics = res.diagnostics
+    upd = () -> :
+      splitFile = relPath
+      splitSyntaxCtrl = ctrl
+      splitAnalysis = res
+    setState(upd)
+
+  _closeSplitEditor() -> void:
+    old = splitSyntaxCtrl
+    if old != null:
+      old.removeListener(_onSplitTextChanged)
+      old.dispose()
+    upd = () -> :
+      splitFile = ""
+      splitSyntaxCtrl = null
+      splitAnalysis = _emptyIdeAnalysis()
+    setState(upd)
+
+  _onSplitTextChanged() -> void:
+    sCtrl = splitSyntaxCtrl
+    if sCtrl == null or splitFile.isEmpty:
+      return
+    unfolded = splitHandle.unfoldText(sCtrl.text)
+    workspace.writeFile(splitFile, unfolded)
+    if splitFile == activeFile and syntaxCtrl != null and syntaxCtrl!.text != unfolded:
+      suppressEdit = true
+      syntaxCtrl!.text = unfolded
+      suppressEdit = false
+    if not dirtyFiles.contains(splitFile):
+      setState(() -> dirtyFiles.add(splitFile))
+
+  # --- Side-by-Side Live Preview (Point 7) ---
+  _toggleLivePreview() -> void:
+    upd = () -> :
+      showLivePreview = not showLivePreview
+      if showLivePreview:
+        livePreviewReloadTick += 1
+    setState(upd)
+
+  # --- Rename Symbol F2 & Global Replace Ctrl+Shift+H (Point 3) ---
+  _openRenameSymbolDialog(oldSym: String) -> void:
+    ctrl = TextEditingController(text: oldSym)
+    dlgBuilder = (ctx: BuildContext) -> :
+      onConfirm = () -> :
+        newSym = ctrl.text.trim()
+        Navigator.of(ctx).pop()
+        if newSym.isNotEmpty and newSym != oldSym:
+          _renameSymbolAcrossWorkspace(oldSym, newSym)
+      return AlertDialog:
+        backgroundColor: Color(0xFF1E1E1E)
+        title: Text(t("إعادة تسمية الرمز (F2)", "Rename Symbol (F2)"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.0, fontWeight: FontWeight.w800))
+        content: TextField(key: Key("ide_rename_symbol_input"), controller: ctrl, autofocus: true, onSubmitted: (_: String) -> onConfirm(), style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono"), decoration: InputDecoration(labelText: "{oldSym} →", filled: true, fillColor: Color(0xFF252526), border: OutlineInputBorder()))
+        actions:
+          TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(t("إلغاء", "Cancel")))
+          FilledButton(key: Key("ide_rename_symbol_confirm"), onPressed: onConfirm, child: Text(t("تطبيق في المشروع", "Rename Across Workspace")))
+    showDialog<void>(context: context, builder: dlgBuilder)
+
+  _renameSymbolAcrossWorkspace(oldSym: String, newSym: String) -> void:
+    var filesChanged = 0
+    var totalHits = 0
+    keys = workspace.files.keys.toList()
+    for fp in keys:
+      if not fp.endsWith(".quds"):
+        continue
+      src = workspace.files[fp] ?? ""
+      hitCount = qudsCountTextMatches(src, oldSym, caseSensitive: true, wholeWord: true)
+      if hitCount > 0:
+        updated = qudsReplaceTextMatches(src, oldSym, newSym, caseSensitive: true, wholeWord: true)
+        workspace.writeFile(fp, updated)
+        if activeProjectDir.isNotEmpty:
+          saveFileToDisk(activeProjectDir, fp, updated)
+        dirtyFiles.add(fp)
+        filesChanged += 1
+        totalHits += hitCount
+    if syntaxCtrl != null and workspace.files.containsKey(activeFile):
+      nextSrc = workspace.files[activeFile] ?? ""
+      suppressEdit = true
+      syntaxCtrl!.value = TextEditingValue(text: nextSrc, selection: TextSelection.collapsed(offset: nextSrc.length.clamp(0, nextSrc.length).toInt()))
+      suppressEdit = false
+    _runAnalyzeNow()
+    _showSnack(t("✓ تم إعادة تسمية {oldSym} → {newSym} ({totalHits} موضع في {filesChanged} ملف)", "✓ Renamed {oldSym} → {newSym} ({totalHits} hits in {filesChanged} file(s))"))
+
+  _replaceAllInWorkspace(query: String, replacement: String, caseSensitive: bool) -> int:
+    if query.isEmpty:
+      return 0
+    var totalCount = 0
+    keys = workspace.files.keys.toList()
+    for fp in keys:
+      if fp.endsWith("/.keep"):
+        continue
+      src = workspace.files[fp] ?? ""
+      hits = qudsCountTextMatches(src, query, caseSensitive: caseSensitive, wholeWord: false)
+      if hits > 0:
+        updated = qudsReplaceTextMatches(src, query, replacement, caseSensitive: caseSensitive, wholeWord: false)
+        workspace.writeFile(fp, updated)
+        if activeProjectDir.isNotEmpty:
+          saveFileToDisk(activeProjectDir, fp, updated)
+        dirtyFiles.add(fp)
+        totalCount += hits
+    if totalCount > 0 and syntaxCtrl != null and workspace.files.containsKey(activeFile):
+      nextSrc = workspace.files[activeFile] ?? ""
+      suppressEdit = true
+      syntaxCtrl!.value = TextEditingValue(text: nextSrc, selection: TextSelection.collapsed(offset: nextSrc.length.clamp(0, nextSrc.length).toInt()))
+      suppressEdit = false
+      _runAnalyzeNow()
+    upd = () -> :
+      noop = 0
+    setState(upd)
+    return totalCount
+
+  _openGlobalReplace() -> void:
+    upd = () -> :
+      workspaceMode = 0
+      showSidebar = true
+      sidebarTab = 3
+      globalSearchShowReplace = true
+    setState(upd)
+
+  # --- Interactive Visual Debugger (Point 8) ---
+  _totalBreakpointsCount() -> int:
+    var total = 0
+    for s in breakpointsByFile.values:
+      total += s.length
+    return total
+
+  _syncAllBreakpointsToDebugger() -> void:
+    debugCtrl.clearBreakpoints()
+    for e in breakpointsByFile.entries:
+      if e.value.isNotEmpty:
+        debugCtrl.setLineBreakpoints(e.key, e.value)
+    debugCtrl.setWatchExpressions(watchExpressions)
+
+  _startDebugRun() async -> Future<void>:
+    _saveAllFiles()
+    s = qudsSession
+    if s == null:
+      return
+    _syncAllBreakpointsToDebugger()
+    debugCtrl.stopOnEntry = _totalBreakpointsCount() == 0
+    profiler.resetForRun()
+    s.attachWorkspace(workspace)
+    entrySrc = workspace.readFile(workspace.entryPoint) ?? ""
+    updStart = () -> :
+      isDebugging = true
+      sidebarTab = 4
+      showSidebar = true
+      bottomTab = 1
+      consoleLines.add(t("🐞 بدء التصحيح التفاعلي للملف {workspace.entryPoint}...", "🐞 Starting interactive debug session for {workspace.entryPoint}..."))
+    setState(updStart)
+    res = await s.run(entrySrc, file: workspace.entryPoint)
+    if not mounted:
+      return
+    updEnd = () -> :
+      isDebugging = false
+      activePauseEvent = null
+      for ln in res.printedLines:
+        consoleLines.add(ln)
+      if not res.succeeded and res.error != null:
+        consoleLines.add("❌ {res.error}")
+      consoleLines.add(t("✓ انتهت جلسة التصحيح ({res.elapsed.inMilliseconds} ms)", "✓ Debug session finished ({res.elapsed.inMilliseconds} ms)"))
+    setState(updEnd)
+
+  _debugContinue() -> void:
+    debugCtrl.continueRun()
+
+  _debugStepOver() -> void:
+    debugCtrl.stepOver()
+
+  _debugStepInto() -> void:
+    debugCtrl.stepInto()
+
+  _debugStepOut() -> void:
+    debugCtrl.stepOut()
+
+  _debugStop() -> void:
+    debugCtrl.stop()
+    upd = () -> :
+      isDebugging = false
+      activePauseEvent = null
+    setState(upd)
+
+  _removeBpInFile(fp: String, ln: int) -> void:
+    upd = () -> :
+      setRef = breakpointsByFile[fp]
+      if setRef != null:
+        setRef.remove(ln)
+        if setRef.isEmpty:
+          breakpointsByFile.remove(fp)
+      if fp == activeFile:
+        breakpoints.remove(ln)
+    setState(upd)
+    _syncAllBreakpointsToDebugger()
+
+  _addWatchExpr(expr: String) -> void:
+    if watchExpressions.contains(expr):
+      return
+    upd = () -> :
+      watchExpressions.add(expr)
+    setState(upd)
+    debugCtrl.setWatchExpressions(watchExpressions)
+
+  _removeWatchExpr(expr: String) -> void:
+    upd = () -> :
+      watchExpressions.remove(expr)
+    setState(upd)
+    debugCtrl.setWatchExpressions(watchExpressions)
+
+  # --- Source Control / Git Diff (Point 11) ---
+  _openDiffForFile(fp: String) -> void:
+    upd = () -> :
+      diffViewerFile = fp
+    setState(upd)
+
+  _revertFileToBaseline(fp: String) -> void:
+    orig = workspaceBaseline[fp]
+    if orig == null:
+      deleteFileInProject(activeProjectDir, workspace, fp)
+    else:
+      workspace.writeFile(fp, orig)
+      if activeProjectDir.isNotEmpty:
+        saveFileToDisk(activeProjectDir, fp, orig)
+    if fp == activeFile and syntaxCtrl != null and orig != null:
+      suppressEdit = true
+      syntaxCtrl!.value = TextEditingValue(text: orig, selection: TextSelection.collapsed(offset: 0))
+      suppressEdit = false
+    upd = () -> :
+      dirtyFiles.remove(fp)
+      if diffViewerFile == fp:
+        diffViewerFile = ""
+    setState(upd)
+    _runAnalyzeNow()
+    _showSnack(t("↩ تم التراجع عن تعديلات {fp}", "↩ Reverted changes in {fp}"))
+
+  _commitCheckpoint(msg: String) -> void:
+    _saveAllFiles()
+    upd = () -> :
+      workspaceBaseline = captureWorkspaceBaseline(workspace)
+      diffViewerFile = ""
+      commitHistory.insert(0, "{msg} ({workspace.files.length} files)")
+    setState(upd)
+    _showSnack(t("✓ تم حفظ النقطة المرجعية: {msg}", "✓ Committed checkpoint: {msg}"))
+
+  # --- File Tree Context Menu (Point 10) & Open External Folder (Point 12) ---
+  _openRenameFileDialog(oldPath: String) -> void:
+    ctrl = TextEditingController(text: oldPath)
+    dlgBuilder = (ctx: BuildContext) -> :
+      onConfirm = () -> :
+        newPath = ctrl.text.trim()
+        Navigator.of(ctx).pop()
+        if renameFileInProject(activeProjectDir, workspace, oldPath, newPath):
+          upd = () -> :
+            idx = openTabs.indexOf(oldPath)
+            if idx >= 0:
+              openTabs[idx] = newPath
+            if activeFile == oldPath:
+              activeFile = newPath
+          setState(upd)
+          if activeFile == newPath:
+            _openFile(newPath)
+          _showSnack(t("✓ تمت إعادة التسمية إلى {newPath}", "✓ Renamed to {newPath}"))
+      return AlertDialog:
+        backgroundColor: Color(0xFF1E1E1E)
+        title: Text(t("إعادة تسمية الملف", "Rename File"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.0, fontWeight: FontWeight.w800))
+        content: TextField(key: Key("ide_rename_file_input"), controller: ctrl, autofocus: true, onSubmitted: (_: String) -> onConfirm(), style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono"), decoration: InputDecoration(filled: true, fillColor: Color(0xFF252526), border: OutlineInputBorder()))
+        actions:
+          TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(t("إلغاء", "Cancel")))
+          FilledButton(key: Key("ide_rename_file_confirm"), onPressed: onConfirm, child: Text(t("حفظ", "Rename")))
+    showDialog<void>(context: context, builder: dlgBuilder)
+
+  _duplicateFile(srcPath: String) -> void:
+    created = duplicateFileInProject(activeProjectDir, workspace, srcPath)
+    if created != null:
+      _openFile(created)
+      _showSnack(t("✓ تم تكرار الملف: {created}", "✓ Duplicated file: {created}"))
+
+  _deleteFile(relPath: String) -> void:
+    if deleteFileInProject(activeProjectDir, workspace, relPath):
+      upd = () -> :
+        openTabs.remove(relPath)
+        dirtyFiles.remove(relPath)
+        if splitFile == relPath:
+          splitFile = ""
+      setState(upd)
+      if activeFile == relPath:
+        if openTabs.isNotEmpty:
+          _openFile(openTabs.first)
+        else if workspace.files.isNotEmpty:
+          _openFile(workspace.files.keys.first)
+      _showSnack(t("🗑️ تم حذف الملف: {relPath}", "🗑️ Deleted file: {relPath}"))
+
+  _copyFilePath(relPath: String) -> void:
+    full = if activeProjectDir.isEmpty: relPath else: "{activeProjectDir}/{relPath}"
+    Clipboard.setData(ClipboardData(text: full))
+    _showSnack(t("📋 تم نسخ المسار: {relPath}", "📋 Copied path: {relPath}"))
+
+  _openExternalFolderDialog() -> void:
+    ctrl = TextEditingController(text: activeProjectDir)
+    dlgBuilder = (ctx: BuildContext) -> :
+      onOpenPath = (p: String) -> :
+        summary = buildExternalProjectSummary(p)
+        Navigator.of(ctx).pop()
+        if summary == null:
+          _showSnack(t("❌ المجلد غير موجود: {p}", "❌ Folder not found: {p}"))
+          return
+        resolved: IdeProjectSummary = summary
+        var existsInList = false
+        for existing in projects:
+          if existing.dirPath == resolved.dirPath:
+            existsInList = true
+            break
+        if not existsInList:
+          updL = () -> :
+            projects.add(resolved)
+          setState(updL)
+        _openProject(resolved)
+      var recentChips: List<Widget> = []
+      for rp in recentProjects:
+        recentChips.add(
+          InkWell(
+            onTap: () -> onOpenPath(rp),
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 4.0),
+              child: Row(
+                children: [
+                  Icon(Icons.history_rounded, size: 14.0, color: Color(0xFF38BDF8)),
+                  SizedBox(width: 6.0),
+                  Expanded(child: Text(rp, textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFCCCCCC), fontFamily: "JetBrainsMono", fontSize: 11.0)))
+                ]
+              )
+            )
+          )
+        )
+      return AlertDialog:
+        backgroundColor: Color(0xFF1E1E1E)
+        title: Text(t("فتح مجلد مشروع خارجي", "Open External Project Folder"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.0, fontWeight: FontWeight.w800))
+        content: SizedBox:
+          width: 460.0
+          child: Column:
+            mainAxisSize: MainAxisSize.min
+            crossAxisAlignment: CrossAxisAlignment.stretch
+            children:
+              TextField(key: Key("ide_open_folder_input"), controller: ctrl, autofocus: true, onSubmitted: (v: String) -> onOpenPath(v), style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 12.0), decoration: InputDecoration(labelText: t("مسار المجلد المحلي", "Local Folder Path"), filled: true, fillColor: Color(0xFF252526), border: OutlineInputBorder()))
+              if recentChips.isNotEmpty:
+                SizedBox(height: 10.0)
+              if recentChips.isNotEmpty:
+                Text(t("المشاريع الأخيرة:", "Recent Projects:"), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.0, fontWeight: FontWeight.w700))
+              if recentChips.isNotEmpty:
+                Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: recentChips)
+        actions:
+          TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(t("إلغاء", "Cancel")))
+          FilledButton(key: Key("ide_open_folder_confirm"), onPressed: () -> onOpenPath(ctrl.text), child: Text(t("فتح المجلد", "Open Folder")))
+    showDialog<void>(context: context, builder: dlgBuilder)
+
+  # --- Smart Snippets Insert (Point 14) ---
+  _insertSnippetAtCursor(code: String) -> void:
+    ctrl = syntaxCtrl
+    if ctrl == null:
+      return
+    text = ctrl.text
+    sel = ctrl.selection
+    pos = if sel.isValid and sel.baseOffset >= 0: sel.baseOffset.clamp(0, text.length).toInt() else: text.length
+    nextText = "{text.substring(0, pos)}{code}{text.substring(pos)}"
+    ctrl.value = TextEditingValue(text: nextText, selection: TextSelection.collapsed(offset: (pos + code.length).clamp(0, nextText.length).toInt()))
+    _showSnack(t("✨ تم إدراج القصاصة في المحرر", "✨ Inserted Quds snippet at cursor"))
+
+  # --- Interactive Quds REPL & Embedded Terminal (Point 9) ---
+  _evalReplCommand(rawCmd: String) async -> Future<void>:
+    cmd = rawCmd.trim()
+    if cmd.isEmpty:
+      return
+    updIn = () -> :
+      replLines.add(IdeReplLine(isInput: true, isError: false, text: "quds> {cmd}"))
+    setState(updIn)
+
+    if cmd == ":clear":
+      updCl = () -> :
+        replLines = []
+      setState(updCl)
+      return
+    if cmd == ":help":
+      updH = () -> :
+        replLines.add(IdeReplLine(isInput: false, isError: false, text: "Commands: :check | :format | :vars | :files | :clear | or any Quds code/expression"))
+      setState(updH)
+      return
+    if cmd == ":files":
+      fs = workspace.files.keys.toList()
+      fs.sort()
+      updF = () -> :
+        replLines.add(IdeReplLine(isInput: false, isError: false, text: fs.join(", ")))
+      setState(updF)
+      return
+    if cmd == ":check":
+      _runAnalyzeNow()
+      cnt = analysis.diagnostics.length
+      updCk = () -> :
+        replLines.add(IdeReplLine(isInput: false, isError: cnt > 0, text: if cnt == 0: "OK: 0 diagnostics in {activeFile}" else: "{cnt} diagnostic(s) in {activeFile}"))
+      setState(updCk)
+      return
+    if cmd == ":format":
+      _formatCurrentFile()
+      updFm = () -> :
+        replLines.add(IdeReplLine(isInput: false, isError: false, text: "Formatted {activeFile}"))
+      setState(updFm)
+      return
+
+    s = qudsSession
+    if s == null:
+      return
+    if cmd == ":vars":
+      wsVars = s.workspace
+      var summary = ""
+      if wsVars.isEmpty:
+        summary = "(no session variables yet)"
+      else:
+        var parts: List<String> = []
+        for e in wsVars.entries:
+          parts.add("{e.key}: {e.value.typeName} = {e.value.summary}")
+        summary = parts.join("  |  ")
+      updV = () -> :
+        replLines.add(IdeReplLine(isInput: false, isError: false, text: summary))
+      setState(updV)
+      return
+
+    try:
+      s.attachWorkspace(workspace)
+      res = await s.run(cmd, file: "<repl>")
+      if not mounted:
+        return
+      updOut = () -> :
+        for p in res.printedLines:
+          replLines.add(IdeReplLine(isInput: false, isError: false, text: p))
+        if res.succeeded:
+          if res.value != null:
+            replLines.add(IdeReplLine(isInput: false, isError: false, text: "=> {res.value}"))
+          else if res.printedLines.isEmpty:
+            replLines.add(IdeReplLine(isInput: false, isError: false, text: "ok"))
+        else:
+          replLines.add(IdeReplLine(isInput: false, isError: true, text: "ERR: {res.error}"))
+      setState(updOut)
+    catch e:
+      if mounted:
+        updErr = () -> :
+          replLines.add(IdeReplLine(isInput: false, isError: true, text: "ERR: {e}"))
+        setState(updErr)
+
   _selectActivityTab(tabIdx: int) -> void:
     upd = () -> :
       if workspaceMode != 0:
@@ -1746,9 +2574,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     ctrl = syntaxCtrl
     if ctrl != null:
       ctrl.palette = nextTh.editorPalette
+    sCtrl = splitSyntaxCtrl
+    if sCtrl != null:
+      sCtrl.palette = nextTh.editorPalette
     upd = () -> :
       themeMode = nextMode
     setState(upd)
+    _persistSettings()
     _showSnack(t("🎨 تم تفعيل ثيم: {nextTh.nameAr}", "🎨 Theme switched to: {nextTh.nameEn}"))
 
   _applyEdit(res: QudsEditResult) -> void:
@@ -1795,6 +2627,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       _showSnack(t("✨ تم تنسيق ملف JSON بنجاح", "✨ Formatted JSON document"))
       return
     if ctrl.language == StudioEditorLanguage.quds:
+      editorHandle.unfoldAll()
       formatted = eng.format(ctrl.text)
       if formatted != ctrl.text:
         oldOff = if ctrl.selection.isValid: ctrl.selection.baseOffset.clamp(0, formatted.length).toInt() else: formatted.length
@@ -1818,7 +2651,12 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     upd = () -> :
       if not breakpoints.remove(line):
         breakpoints.add(line)
+      if breakpoints.isEmpty:
+        breakpointsByFile.remove(activeFile)
+      else:
+        breakpointsByFile[activeFile] = Set<int>.from(breakpoints)
     setState(upd)
+    _syncAllBreakpointsToDebugger()
 
   _applyCompletionItem(item: QudsCompletionItem) -> void:
     ctrl = syntaxCtrl
@@ -1866,13 +2704,27 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     files.sort()
     cmds: List<IdeCommandEntry> = [
       IdeCommandEntry(id: "run", arLabel: "تشغيل المشروع (Run / Serve)", enLabel: "Run / Serve Project", shortcut: "F5", icon: Icons.play_arrow_rounded, onRun: _runProjectLive),
+      IdeCommandEntry(id: "debug", arLabel: "بدء التصحيح المرئي التفاعلي (Debug)", enLabel: "Start Interactive Debugging", shortcut: "", icon: Icons.bug_report_outlined, onRun: _startDebugRun),
+      IdeCommandEntry(id: "split_editor", arLabel: "تقسيم المحرر جنباً إلى جنب (Split Editor)", enLabel: "Toggle Split Editor", shortcut: "Ctrl+\\", icon: Icons.vertical_split_rounded, onRun: _toggleSplitEditor),
+      IdeCommandEntry(id: "live_preview", arLabel: "فتح / إغلاق المعاينة الحيّة الجانبية", enLabel: "Toggle Side-by-Side Live Preview", shortcut: "Ctrl+Shift+V", icon: Icons.preview_rounded, onRun: _toggleLivePreview),
       IdeCommandEntry(id: "hot_reload", arLabel: "تحديث حي بدون فقدان الحالة (Hot-Reload)", enLabel: "Stateful Hot-Reload", shortcut: "Ctrl+Shift+R", icon: Icons.bolt_rounded, onRun: _hotReloadLive),
       IdeCommandEntry(id: "save", arLabel: "حفظ جميع ملفات المشروع", enLabel: "Save All Files", shortcut: "Ctrl+S", icon: Icons.save_outlined, onRun: _saveAllFiles),
       IdeCommandEntry(id: "format", arLabel: "تنسيق الملف الحالي (Format Document)", enLabel: "Format Document", shortcut: "Shift+Alt+F", icon: Icons.auto_fix_high_rounded, onRun: _formatCurrentFile),
+      IdeCommandEntry(id: "quick_fix", arLabel: "إجراءات سريعة ومصباح الإصلاح (Quick Actions)", enLabel: "Quick Actions & Lightbulb", shortcut: "Ctrl+.", icon: Icons.lightbulb_outline_rounded, onRun: () -> editorHandle.triggerQuickFix()),
+      IdeCommandEntry(id: "multi_select", arLabel: "تحديد التكرار التالي للتعديل المتعدد", enLabel: "Select Next Occurrence (Multi-Edit)", shortcut: "Ctrl+D", icon: Icons.select_all_rounded, onRun: () -> editorHandle.selectNextOccurrence()),
+      IdeCommandEntry(id: "fold_all", arLabel: "طي جميع الكتل في الملف (Fold All)", enLabel: "Fold All Code Blocks", shortcut: "", icon: Icons.unfold_less_rounded, onRun: () -> editorHandle.foldAll()),
+      IdeCommandEntry(id: "unfold_all", arLabel: "توسيع جميع الكتل المطوية (Unfold All)", enLabel: "Unfold All Code Blocks", shortcut: "", icon: Icons.unfold_more_rounded, onRun: () -> editorHandle.unfoldAll()),
+      IdeCommandEntry(id: "inlay_hints", arLabel: "إظهار / إخفاء تلميحات الأنواع (Inlay Hints)", enLabel: "Toggle Inlay Hints", shortcut: "", icon: Icons.label_outline_rounded, onRun: () -> editorHandle.toggleInlayHints()),
       IdeCommandEntry(id: "comment", arLabel: "تعليق / إلغاء تعليق السطر", enLabel: "Toggle Line Comment", shortcut: "Ctrl+/", icon: Icons.comment_outlined, onRun: _toggleComment),
       IdeCommandEntry(id: "find", arLabel: "بحث في الملف الحالي", enLabel: "Find in File", shortcut: "Ctrl+F", icon: Icons.search_rounded, onRun: () -> editorHandle.openFind(replace: false)),
       IdeCommandEntry(id: "replace", arLabel: "بحث واستبدال في الملف", enLabel: "Find and Replace", shortcut: "Ctrl+H", icon: Icons.find_replace_rounded, onRun: () -> editorHandle.openFind(replace: true)),
       IdeCommandEntry(id: "global_search", arLabel: "بحث في جميع ملفات المشروع", enLabel: "Search Across Workspace", shortcut: "Ctrl+Shift+F", icon: Icons.manage_search_rounded, onRun: () -> _selectActivityTab(3)),
+      IdeCommandEntry(id: "global_replace", arLabel: "استبدال في جميع ملفات المشروع", enLabel: "Replace in Files", shortcut: "Ctrl+Shift+H", icon: Icons.find_replace_rounded, onRun: _openGlobalReplace),
+      IdeCommandEntry(id: "scm", arLabel: "التحكم بالإصدارات ومقارنة التعديلات (Diff)", enLabel: "Source Control & Diff", shortcut: "", icon: Icons.source_outlined, onRun: () -> _selectActivityTab(5)),
+      IdeCommandEntry(id: "snippets", arLabel: "إدراج قصاصة قدس ذكية (Smart Snippets)", enLabel: "Insert Quds Smart Snippet", shortcut: "", icon: Icons.auto_awesome_mosaic_outlined, onRun: () -> _selectActivityTab(6)),
+      IdeCommandEntry(id: "repl", arLabel: "فتح طرفية قدس التفاعلية (REPL)", enLabel: "Open Quds Interactive REPL", shortcut: "", icon: Icons.terminal_rounded, onRun: () -> _setBottomTab(3)),
+      IdeCommandEntry(id: "profiler", arLabel: "فتح محلّل الأداء وتدقيق الصلاحيات", enLabel: "Open Profiler & Audit Log", shortcut: "", icon: Icons.speed_rounded, onRun: () -> _setBottomTab(4)),
+      IdeCommandEntry(id: "open_folder", arLabel: "فتح مجلد مشروع خارجي...", enLabel: "Open External Project Folder...", shortcut: "", icon: Icons.folder_open_outlined, onRun: _openExternalFolderDialog),
       IdeCommandEntry(id: "goto_line", arLabel: "الانتقال إلى سطر محدد...", enLabel: "Go to Line...", shortcut: "Ctrl+G", icon: Icons.format_list_numbered_rounded, onRun: () -> _openPalette(":")),
       IdeCommandEntry(id: "hover", arLabel: "عرض توثيق الرمز عند المؤشر", enLabel: "Show Hover Documentation", shortcut: "Ctrl+K", icon: Icons.info_outline_rounded, onRun: () -> editorHandle.showHoverAtCaret()),
       IdeCommandEntry(id: "dup_line", arLabel: "تكرار السطر الحالي لأسفل", enLabel: "Duplicate Line Down", shortcut: "Alt+Shift+↓", icon: Icons.content_copy_rounded, onRun: () -> editorHandle.duplicateLine(up: false)),
@@ -1921,6 +2773,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     th = _theme()
     wide = MediaQuery.of(context).size.width >= 760.0
     depCnt = readProjectDependencies(workspace).length
+    modCnt = computeModifiedFiles(workspaceBaseline, workspace).length
+    bpCnt = _totalBreakpointsCount()
     langBadge = if syntaxCtrl != null: syntaxCtrl!.language.badgeLabel else: "QUDS"
 
     var codeWorkspace: Widget = SizedBox.shrink()
@@ -1988,6 +2842,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           sidebarTab: sidebarTab,
           showSidebar: showSidebar,
           depCount: depCnt,
+          modifiedCount: modCnt,
+          breakpointCount: bpCnt,
           isArabic: widget.isArabic,
           onSelectSidebarTab: (idx: int) -> _selectActivityTab(idx),
           onToggleWebControl: () -> _setWorkspaceMode(if workspaceMode == 0: 1 else: 0),
@@ -2027,10 +2883,15 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyP, control: true)] = () -> _openPalette("")
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyG, control: true)] = () -> _openPalette(":")
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyF, control: true, shift: true)] = () -> _selectActivityTab(3)
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyH, control: true, shift: true)] = _openGlobalReplace
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.backslash, control: true)] = _toggleSplitEditor
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true)] = _toggleLivePreview
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyB, control: true)] = _toggleSidebar
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyJ, control: true)] = _toggleBottomPanel
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyW, control: true)] = () -> _closeTab(activeFile)
     shortcutBindings[SingleActivator(LogicalKeyboardKey.f5)] = _runProjectLive
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f10)] = _debugStepOver
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f11)] = _debugStepInto
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyR, control: true, shift: true)] = _hotReloadLive
 
     return CallbackShortcuts:

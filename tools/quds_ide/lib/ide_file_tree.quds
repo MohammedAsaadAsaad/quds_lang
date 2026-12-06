@@ -1,4 +1,4 @@
-# مستكشف الملفات والمجلدات الشجري التفاعلي (Collapsible Folder Tree) لـ Quds IDE v2.3 — 100% بلغة قدس (Quds 1.2)
+# مستكشف الملفات والمجلدات الشجري التفاعلي + قائمة السياق (Rename / Duplicate / Delete / Split / Copy Path) لـ Quds IDE v2.6 — 100% بلغة قدس (Quds 1.2)
 use package:flutter/material.dart
 
 class _IdeTreeRow:
@@ -10,28 +10,38 @@ class _IdeTreeRow:
   expanded: bool = false
 
 _treeFileIcon(fp: String) -> IconData:
-  if fp.endsWith(".quds"):
+  low = fp.toLowerCase()
+  if low.endsWith(".quds"):
     return Icons.code_rounded
-  if fp.endsWith(".qhtml") or fp.endsWith(".html"):
+  if low.endsWith(".obj") or low.endsWith(".glb") or low.endsWith(".mtl"):
+    return Icons.view_in_ar_rounded
+  if low.endsWith(".png") or low.endsWith(".jpg") or low.endsWith(".jpeg") or low.endsWith(".webp") or low.endsWith(".gif"):
+    return Icons.image_outlined
+  if low.endsWith(".qhtml") or low.endsWith(".html"):
     return Icons.language_rounded
-  if fp.endsWith(".yaml") or fp.endsWith(".json"):
+  if low.endsWith(".yaml") or low.endsWith(".json"):
     return Icons.data_object_rounded
-  if fp.endsWith(".css"):
+  if low.endsWith(".css"):
     return Icons.style_rounded
-  if fp.endsWith(".md") or fp.endsWith(".txt"):
+  if low.endsWith(".md") or low.endsWith(".txt"):
     return Icons.article_outlined
   return Icons.description_outlined
 
 _treeFileColor(fp: String) -> Color:
-  if fp.startsWith("packages/"):
+  low = fp.toLowerCase()
+  if low.startsWith("packages/"):
     return Color(0xFF2DD4BF)
-  if fp.endsWith(".quds"):
+  if low.endsWith(".quds"):
     return Color(0xFF38BDF8)
-  if fp.endsWith(".qhtml") or fp.endsWith(".html"):
+  if low.endsWith(".obj") or low.endsWith(".glb"):
+    return Color(0xFF22D3EE)
+  if low.endsWith(".png") or low.endsWith(".jpg") or low.endsWith(".jpeg") or low.endsWith(".webp"):
+    return Color(0xFFF472B6)
+  if low.endsWith(".qhtml") or low.endsWith(".html"):
     return Color(0xFF34D399)
-  if fp.endsWith(".yaml") or fp.endsWith(".json"):
+  if low.endsWith(".yaml") or low.endsWith(".json"):
     return Color(0xFFF59E0B)
-  if fp.endsWith(".md"):
+  if low.endsWith(".md"):
     return Color(0xFFA78BFA)
   return Color(0xFF94A3B8)
 
@@ -40,7 +50,6 @@ _buildTreeRows(
   extraFolders: Set<String>,
   collapsedDirs: Set<String>
 ) -> List<_IdeTreeRow>:
-  # Collect all directory paths and direct children map
   dirChildren = Map<String, Set<String>>()
   fileChildren = Map<String, List<String>>()
   dirChildren[""] = Set<String>()
@@ -139,6 +148,13 @@ class IdeFileTreeView extends StatelessWidget:
   onToggleDir: (String) -> void required
   onNewFileInDir: (String) -> void required
   onNewFolder: () -> void required
+  modifiedFiles: Set<String> = Set<String>()
+  onRenameFile: ((String) -> void)? = null
+  onDuplicateFile: ((String) -> void)? = null
+  onDeleteFile: ((String) -> void)? = null
+  onOpenInSplit: ((String) -> void)? = null
+  onCopyPath: ((String) -> void)? = null
+  onOpenExternalFolder: (() -> void)? = null
   headerBg: Color = Color(0xFF252526)
   borderColor: Color = Color(0xFF3C3C3C)
   textColor: Color = Color(0xFFCCCCCC)
@@ -151,8 +167,90 @@ class IdeFileTreeView extends StatelessWidget:
       return ar
     return en
 
+  _dispatchFileMenu(action: String, filePath: String) -> void:
+    if action == "split":
+      cb = onOpenInSplit
+      if cb != null:
+        cb(filePath)
+    else if action == "rename":
+      cb = onRenameFile
+      if cb != null:
+        cb(filePath)
+    else if action == "duplicate":
+      cb = onDuplicateFile
+      if cb != null:
+        cb(filePath)
+    else if action == "copy_path":
+      cb = onCopyPath
+      if cb != null:
+        cb(filePath)
+    else if action == "delete":
+      cb = onDeleteFile
+      if cb != null:
+        cb(filePath)
+
   build(context: BuildContext) -> Widget:
     rows = _buildTreeRows(filePaths, extraFolders, collapsedDirs)
+    itemBuilder = (ctx: BuildContext, i: int) -> :
+      r = rows[i]
+      indent = 8.0 + r.depth * 14.0
+      if r.isDir:
+        isPkgDir = r.path == "packages" or r.path.startsWith("packages/")
+        dirCol = if isPkgDir: Color(0xFF4EC9B0) else: Color(0xFFE8AB53)
+        chevIco = if r.expanded: Icons.keyboard_arrow_down_rounded else: (if isArabic: Icons.keyboard_arrow_left_rounded else: Icons.keyboard_arrow_right_rounded)
+        folderIco = if r.expanded: Icons.folder_open_rounded else: Icons.folder_rounded
+        return InkWell:
+          key: Key("ide_dir_{r.path}")
+          onTap: () -> onToggleDir(r.path)
+          child: Container:
+            padding: EdgeInsetsDirectional.fromSTEB(indent, 5.5, 8.0, 5.5)
+            child: Row:
+              children:
+                Icon(chevIco, size: 16.0, color: mutedColor)
+                SizedBox(width: 2.0)
+                Icon(folderIco, size: 16.0, color: dirCol)
+                SizedBox(width: 6.0)
+                Expanded(child: Text(r.name, textDirection: TextDirection.ltr, textAlign: if isArabic: TextAlign.right else: TextAlign.left, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: textColor, fontFamily: "JetBrainsMono", fontSize: 12.0, fontWeight: FontWeight.w700)))
+                Container(padding: EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.0), decoration: BoxDecoration(color: borderColor.withValues(alpha: 0.45), borderRadius: BorderRadius.circular(5.0)), child: Text("{r.childCount}", style: TextStyle(color: mutedColor, fontSize: 9.5, fontFamily: "JetBrainsMono")))
+                if not isPkgDir:
+                  SizedBox(width: 4.0)
+                if not isPkgDir:
+                  InkWell(onTap: () -> onNewFileInDir(r.path), borderRadius: BorderRadius.circular(6.0), child: Padding(padding: EdgeInsets.all(2.0), child: Icon(Icons.add_rounded, size: 15.0, color: mutedColor)))
+      selected = r.path == activeFile
+      isDirty = dirtyFiles.contains(r.path)
+      isMod = modifiedFiles.contains(r.path)
+      hasMenu = onRenameFile != null or onDuplicateFile != null or onDeleteFile != null or onOpenInSplit != null
+      menuItemsBuilder = (_: BuildContext) -> :
+        var items: List<PopupMenuEntry<String>> = []
+        if onOpenInSplit != null:
+          items.add(PopupMenuItem<String>(value: "split", child: Row(children: [Icon(Icons.vertical_split_rounded, size: 15.0, color: Color(0xFF38BDF8)), SizedBox(width: 8.0), Text(_t("فتح في محرر منقسم", "Open to the Side"), style: TextStyle(fontSize: 12.0))])))
+        if onRenameFile != null:
+          items.add(PopupMenuItem<String>(value: "rename", child: Row(children: [Icon(Icons.drive_file_rename_outline_rounded, size: 15.0, color: Color(0xFF4EC9B0)), SizedBox(width: 8.0), Text(_t("إعادة تسمية", "Rename"), style: TextStyle(fontSize: 12.0))])))
+        if onDuplicateFile != null:
+          items.add(PopupMenuItem<String>(value: "duplicate", child: Row(children: [Icon(Icons.copy_all_rounded, size: 15.0, color: Color(0xFFF59E0B)), SizedBox(width: 8.0), Text(_t("تكرار الملف", "Duplicate"), style: TextStyle(fontSize: 12.0))])))
+        if onCopyPath != null:
+          items.add(PopupMenuItem<String>(value: "copy_path", child: Row(children: [Icon(Icons.link_rounded, size: 15.0, color: mutedColor), SizedBox(width: 8.0), Text(_t("نسخ المسار", "Copy Path"), style: TextStyle(fontSize: 12.0))])))
+        if onDeleteFile != null:
+          items.add(PopupMenuItem<String>(value: "delete", child: Row(children: [Icon(Icons.delete_outline_rounded, size: 15.0, color: Color(0xFFEF4444)), SizedBox(width: 8.0), Text(_t("حذف الملف", "Delete"), style: TextStyle(fontSize: 12.0, color: Color(0xFFEF4444)))])))
+        return items
+      onMenuSelected = (val: String) -> :
+        _dispatchFileMenu(val, r.path)
+      return InkWell:
+        key: Key("ide_file_{r.path}")
+        onTap: () -> onOpenFile(r.path)
+        child: Container:
+          padding: EdgeInsetsDirectional.fromSTEB(indent + 14.0, 4.0, 4.0, 4.0)
+          decoration: BoxDecoration(color: if selected: activeRowBg else: Colors.transparent, border: BorderDirectional(start: BorderSide(color: if selected: accentColor else: Colors.transparent, width: 2.5)))
+          child: Row:
+            children:
+              Icon(_treeFileIcon(r.path), size: 15.0, color: _treeFileColor(r.path))
+              SizedBox(width: 7.0)
+              Expanded(child: Text(if isDirty: "{r.name} •" else: r.name, textDirection: TextDirection.ltr, textAlign: if isArabic: TextAlign.right else: TextAlign.left, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: if isMod: Color(0xFFE2C08D) else: (if selected: textColor else: textColor.withValues(alpha: 0.85)), fontFamily: "JetBrainsMono", fontSize: 12.0, fontWeight: if selected: FontWeight.w700 else: FontWeight.w400)))
+              if isMod:
+                Padding(padding: EdgeInsets.symmetric(horizontal: 3.0), child: Text("M", style: TextStyle(fontFamily: "JetBrainsMono", fontSize: 10.0, fontWeight: FontWeight.w800, color: Color(0xFFE2C08D))))
+              if hasMenu:
+                PopupMenuButton<String>(key: Key("ide_file_menu_{r.path}"), padding: EdgeInsets.zero, iconSize: 15.0, tooltip: _t("خيارات الملف", "File Actions"), icon: Icon(Icons.more_vert_rounded, size: 14.5, color: mutedColor), itemBuilder: menuItemsBuilder, onSelected: onMenuSelected)
+
     return Column:
       crossAxisAlignment: CrossAxisAlignment.stretch
       children:
@@ -166,47 +264,12 @@ class IdeFileTreeView extends StatelessWidget:
               Expanded(child: Text(projectName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: textColor, fontSize: 12.2, fontWeight: FontWeight.w800)))
               Container(padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0), decoration: BoxDecoration(color: accentColor.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(5.0)), child: Text(kindBadge, style: TextStyle(color: accentColor, fontSize: 9.8, fontWeight: FontWeight.w800)))
               SizedBox(width: 4.0)
-              IconButton(key: Key("ide_new_folder_btn"), onPressed: onNewFolder, icon: Icon(Icons.create_new_folder_outlined, size: 17.0, color: Color(0xFFF59E0B)), tooltip: _t("مجلد جديد", "New Folder"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
-              IconButton(key: Key("ide_new_file_btn"), onPressed: () -> onNewFileInDir("lib"), icon: Icon(Icons.note_add_outlined, size: 17.0, color: accentColor), tooltip: _t("ملف جديد", "New File"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
+              if onOpenExternalFolder != null:
+                IconButton(key: Key("ide_open_folder_btn"), onPressed: onOpenExternalFolder, icon: Icon(Icons.folder_open_outlined, size: 16.5, color: Color(0xFF4EC9B0)), tooltip: _t("فتح مجلد خارجي", "Open External Folder"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+              IconButton(key: Key("ide_new_folder_btn"), onPressed: onNewFolder, icon: Icon(Icons.create_new_folder_outlined, size: 16.5, color: Color(0xFFF59E0B)), tooltip: _t("مجلد جديد", "New Folder"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+              IconButton(key: Key("ide_new_file_btn"), onPressed: () -> onNewFileInDir("lib"), icon: Icon(Icons.note_add_outlined, size: 16.5, color: accentColor), tooltip: _t("ملف جديد", "New File"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
         Expanded:
           child: ListView.builder:
             padding: EdgeInsets.symmetric(vertical: 4.0)
             itemCount: rows.length
-            itemBuilder: (_: BuildContext, i: int) -> :
-              r = rows[i]
-              indent = 8.0 + r.depth * 14.0
-              if r.isDir:
-                isPkgDir = r.path == "packages" or r.path.startsWith("packages/")
-                dirCol = if isPkgDir: Color(0xFF4EC9B0) else: Color(0xFFE8AB53)
-                chevIco = if r.expanded: Icons.keyboard_arrow_down_rounded else: (if isArabic: Icons.keyboard_arrow_left_rounded else: Icons.keyboard_arrow_right_rounded)
-                folderIco = if r.expanded: Icons.folder_open_rounded else: Icons.folder_rounded
-                return InkWell:
-                  key: Key("ide_dir_{r.path}")
-                  onTap: () -> onToggleDir(r.path)
-                  child: Container:
-                    padding: EdgeInsetsDirectional.fromSTEB(indent, 5.5, 8.0, 5.5)
-                    child: Row:
-                      children:
-                        Icon(chevIco, size: 16.0, color: mutedColor)
-                        SizedBox(width: 2.0)
-                        Icon(folderIco, size: 16.0, color: dirCol)
-                        SizedBox(width: 6.0)
-                        Expanded(child: Text(r.name, textDirection: TextDirection.ltr, textAlign: if isArabic: TextAlign.right else: TextAlign.left, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: textColor, fontFamily: "JetBrainsMono", fontSize: 12.0, fontWeight: FontWeight.w700)))
-                        Container(padding: EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.0), decoration: BoxDecoration(color: borderColor.withValues(alpha: 0.45), borderRadius: BorderRadius.circular(5.0)), child: Text("{r.childCount}", style: TextStyle(color: mutedColor, fontSize: 9.5, fontFamily: "JetBrainsMono")))
-                        if not isPkgDir:
-                          SizedBox(width: 4.0)
-                        if not isPkgDir:
-                          InkWell(onTap: () -> onNewFileInDir(r.path), borderRadius: BorderRadius.circular(6.0), child: Padding(padding: EdgeInsets.all(2.0), child: Icon(Icons.add_rounded, size: 15.0, color: mutedColor)))
-              selected = r.path == activeFile
-              isDirty = dirtyFiles.contains(r.path)
-              return InkWell:
-                key: Key("ide_file_{r.path}")
-                onTap: () -> onOpenFile(r.path)
-                child: Container:
-                  padding: EdgeInsetsDirectional.fromSTEB(indent + 16.0, 5.5, 10.0, 5.5)
-                  decoration: BoxDecoration(color: if selected: activeRowBg else: Colors.transparent, border: BorderDirectional(start: BorderSide(color: if selected: accentColor else: Colors.transparent, width: 2.5)))
-                  child: Row:
-                    children:
-                      Icon(_treeFileIcon(r.path), size: 15.0, color: _treeFileColor(r.path))
-                      SizedBox(width: 7.0)
-                      Expanded(child: Text(if isDirty: "{r.name} •" else: r.name, textDirection: TextDirection.ltr, textAlign: if isArabic: TextAlign.right else: TextAlign.left, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: if selected: textColor else: textColor.withValues(alpha: 0.85), fontFamily: "JetBrainsMono", fontSize: 12.0, fontWeight: if selected: FontWeight.w700 else: FontWeight.w400)))
+            itemBuilder: itemBuilder

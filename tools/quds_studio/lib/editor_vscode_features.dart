@@ -21,6 +21,9 @@ class QudsCodeEditorHandle extends ChangeNotifier {
   bool _wordWrap = false;
   bool _showMinimap = false;
   bool _findOpen = false;
+  bool _showInlayHints = true;
+  int _foldedCount = 0;
+  int _multiSelectCount = 0;
 
   int get cursorLine => _cursorLine;
   int get cursorColumn => _cursorColumn;
@@ -30,12 +33,16 @@ class QudsCodeEditorHandle extends ChangeNotifier {
   bool get wordWrap => _wordWrap;
   bool get showMinimap => _showMinimap;
   bool get findOpen => _findOpen;
+  bool get showInlayHints => _showInlayHints;
+  int get foldedCount => _foldedCount;
+  int get multiSelectCount => _multiSelectCount;
 
   void Function(int line, {int column})? _jumpToLine;
   void Function({bool replace})? _openFind;
   VoidCallback? _closeFind;
   VoidCallback? _toggleMinimap;
   VoidCallback? _toggleWordWrap;
+  VoidCallback? _toggleInlayHints;
   VoidCallback? _zoomIn;
   VoidCallback? _zoomOut;
   VoidCallback? _resetZoom;
@@ -44,6 +51,11 @@ class QudsCodeEditorHandle extends ChangeNotifier {
   VoidCallback? _deleteLine;
   VoidCallback? _selectLine;
   VoidCallback? _showHover;
+  VoidCallback? _foldAll;
+  VoidCallback? _unfoldAll;
+  VoidCallback? _triggerQuickFix;
+  VoidCallback? _selectNextOccurrence;
+  String Function(String text)? _unfoldText;
 
   void attach({
     required void Function(int line, {int column}) jumpToLine,
@@ -59,12 +71,19 @@ class QudsCodeEditorHandle extends ChangeNotifier {
     required VoidCallback deleteLine,
     required VoidCallback selectLine,
     required VoidCallback showHover,
+    VoidCallback? toggleInlayHints,
+    VoidCallback? foldAll,
+    VoidCallback? unfoldAll,
+    VoidCallback? triggerQuickFix,
+    VoidCallback? selectNextOccurrence,
+    String Function(String text)? unfoldText,
   }) {
     _jumpToLine = jumpToLine;
     _openFind = openFind;
     _closeFind = closeFind;
     _toggleMinimap = toggleMinimap;
     _toggleWordWrap = toggleWordWrap;
+    _toggleInlayHints = toggleInlayHints;
     _zoomIn = zoomIn;
     _zoomOut = zoomOut;
     _resetZoom = resetZoom;
@@ -73,6 +92,11 @@ class QudsCodeEditorHandle extends ChangeNotifier {
     _deleteLine = deleteLine;
     _selectLine = selectLine;
     _showHover = showHover;
+    _foldAll = foldAll;
+    _unfoldAll = unfoldAll;
+    _triggerQuickFix = triggerQuickFix;
+    _selectNextOccurrence = selectNextOccurrence;
+    _unfoldText = unfoldText;
   }
 
   void detach() {
@@ -81,6 +105,7 @@ class QudsCodeEditorHandle extends ChangeNotifier {
     _closeFind = null;
     _toggleMinimap = null;
     _toggleWordWrap = null;
+    _toggleInlayHints = null;
     _zoomIn = null;
     _zoomOut = null;
     _resetZoom = null;
@@ -89,6 +114,11 @@ class QudsCodeEditorHandle extends ChangeNotifier {
     _deleteLine = null;
     _selectLine = null;
     _showHover = null;
+    _foldAll = null;
+    _unfoldAll = null;
+    _triggerQuickFix = null;
+    _selectNextOccurrence = null;
+    _unfoldText = null;
   }
 
   void updateState({
@@ -100,6 +130,9 @@ class QudsCodeEditorHandle extends ChangeNotifier {
     bool? wordWrap,
     bool? showMinimap,
     bool? findOpen,
+    bool? showInlayHints,
+    int? foldedCount,
+    int? multiSelectCount,
   }) {
     var changed = false;
     if (cursorLine != null && cursorLine != _cursorLine) {
@@ -134,6 +167,18 @@ class QudsCodeEditorHandle extends ChangeNotifier {
       _findOpen = findOpen;
       changed = true;
     }
+    if (showInlayHints != null && showInlayHints != _showInlayHints) {
+      _showInlayHints = showInlayHints;
+      changed = true;
+    }
+    if (foldedCount != null && foldedCount != _foldedCount) {
+      _foldedCount = foldedCount;
+      changed = true;
+    }
+    if (multiSelectCount != null && multiSelectCount != _multiSelectCount) {
+      _multiSelectCount = multiSelectCount;
+      changed = true;
+    }
     if (changed) notifyListeners();
   }
 
@@ -143,6 +188,7 @@ class QudsCodeEditorHandle extends ChangeNotifier {
   void closeFind() => _closeFind?.call();
   void toggleMinimap() => _toggleMinimap?.call();
   void toggleWordWrap() => _toggleWordWrap?.call();
+  void toggleInlayHints() => _toggleInlayHints?.call();
   void zoomIn() => _zoomIn?.call();
   void zoomOut() => _zoomOut?.call();
   void resetZoom() => _resetZoom?.call();
@@ -151,6 +197,11 @@ class QudsCodeEditorHandle extends ChangeNotifier {
   void deleteLine() => _deleteLine?.call();
   void selectLine() => _selectLine?.call();
   void showHoverAtCaret() => _showHover?.call();
+  void foldAll() => _foldAll?.call();
+  void unfoldAll() => _unfoldAll?.call();
+  void triggerQuickFix() => _triggerQuickFix?.call();
+  void selectNextOccurrence() => _selectNextOccurrence?.call();
+  String unfoldText(String text) => _unfoldText?.call(text) ?? text;
 }
 
 /// Computes 1-based `(line, column)` for a UTF-16 [offset] in [text].
@@ -344,9 +395,8 @@ QudsEditResult? moveLinesOperation(
   final e = math.max(selStart, selEnd).clamp(0, text.length);
   final lines = text.split('\n');
   final (startLine1, _) = computeCursorLineColumn(text, s);
-  final effectiveEnd = (e > s && e > 0 && text.codeUnitAt(e - 1) == 0x0A)
-      ? e - 1
-      : e;
+  final effectiveEnd =
+      (e > s && e > 0 && text.codeUnitAt(e - 1) == 0x0A) ? e - 1 : e;
   final (endLine1, _) = computeCursorLineColumn(text, effectiveEnd);
   final startIdx = startLine1 - 1;
   final endIdx = endLine1 - 1;
@@ -390,9 +440,8 @@ QudsEditResult duplicateLinesOperation(
   final e = math.max(selStart, selEnd).clamp(0, text.length);
   final lines = text.split('\n');
   final (startLine1, _) = computeCursorLineColumn(text, s);
-  final effectiveEnd = (e > s && e > 0 && text.codeUnitAt(e - 1) == 0x0A)
-      ? e - 1
-      : e;
+  final effectiveEnd =
+      (e > s && e > 0 && text.codeUnitAt(e - 1) == 0x0A) ? e - 1 : e;
   final (endLine1, _) = computeCursorLineColumn(text, effectiveEnd);
   final startIdx = startLine1 - 1;
   final endIdx = endLine1 - 1;
@@ -421,9 +470,8 @@ QudsEditResult deleteLinesOperation(String text, int selStart, int selEnd) {
   final e = math.max(selStart, selEnd).clamp(0, text.length);
   final lines = text.split('\n');
   final (startLine1, _) = computeCursorLineColumn(text, s);
-  final effectiveEnd = (e > s && e > 0 && text.codeUnitAt(e - 1) == 0x0A)
-      ? e - 1
-      : e;
+  final effectiveEnd =
+      (e > s && e > 0 && text.codeUnitAt(e - 1) == 0x0A) ? e - 1 : e;
   final (endLine1, _) = computeCursorLineColumn(text, effectiveEnd);
   final startIdx = startLine1 - 1;
   final endIdx = endLine1 - 1;
@@ -444,16 +492,74 @@ TextSelection selectLineOperation(String text, int selStart, int selEnd) {
   final s = math.min(selStart, selEnd).clamp(0, text.length);
   final e = math.max(selStart, selEnd).clamp(0, text.length);
   final lineStart = s == 0 ? 0 : text.lastIndexOf('\n', s - 1) + 1;
-  final searchFrom = (e > s && e < text.length && text.codeUnitAt(e - 1) == 0x0A)
-      ? e
-      : e;
+  final searchFrom =
+      (e > s && e < text.length && text.codeUnitAt(e - 1) == 0x0A) ? e : e;
   final nextNl = text.indexOf('\n', searchFrom);
   final lineEnd = nextNl >= 0 ? nextNl + 1 : text.length;
   return TextSelection(baseOffset: lineStart, extentOffset: lineEnd);
 }
 
+/// Computes Rainbow Bracket Pair foreground color overrides for `()`, `[]`, `{}`
+/// skipping string literals and comments.
+Map<int, Color> computeRainbowBracketColors(String text,
+    {required bool isDark}) {
+  final palette = isDark
+      ? const [Color(0xFFFFD700), Color(0xFFDA70D6), Color(0xFF179FFF)]
+      : const [Color(0xFFB45309), Color(0xFF9333EA), Color(0xFF0284C7)];
+  final out = <int, Color>{};
+  var depth = 0;
+  var inSingle = false;
+  var inDouble = false;
+  var inLineComment = false;
+
+  for (var i = 0; i < text.length; i++) {
+    final c = text.codeUnitAt(i);
+    if (c == 0x0A) {
+      inLineComment = false;
+      inSingle = false;
+      inDouble = false;
+      continue;
+    }
+    if (inLineComment) continue;
+    if (!inSingle && !inDouble) {
+      if (c == 0x23 ||
+          (c == 0x2F &&
+              i + 1 < text.length &&
+              text.codeUnitAt(i + 1) == 0x2F)) {
+        inLineComment = true;
+        continue;
+      }
+      if (c == 0x22) {
+        inDouble = true;
+        continue;
+      }
+      if (c == 0x27) {
+        inSingle = true;
+        continue;
+      }
+    } else {
+      if (c == 0x5C && i + 1 < text.length) {
+        i++;
+        continue;
+      }
+      if (inDouble && c == 0x22) inDouble = false;
+      if (inSingle && c == 0x27) inSingle = false;
+      continue;
+    }
+    if (c == 0x28 || c == 0x5B || c == 0x7B) {
+      out[i] = palette[depth % palette.length];
+      depth++;
+    } else if (c == 0x29 || c == 0x5D || c == 0x7D) {
+      if (depth > 0) depth--;
+      out[i] = palette[depth % palette.length];
+    }
+  }
+  return out;
+}
+
 /// Applies background overlay highlights (find matches, bracket pairs, word
-/// occurrences) cleanly on top of any language's syntax [TextSpan].
+/// occurrences, Ctrl+D multi-selections) and Rainbow Bracket Pair Colorization
+/// cleanly on top of any language's syntax [TextSpan].
 TextSpan applySpanOverlays(
   TextSpan root, {
   required List<(int, int)> findMatches,
@@ -461,21 +567,32 @@ TextSpan applySpanOverlays(
   required (int, int)? matchedBrackets,
   required List<(int, int)> wordOccurrences,
   required bool isDark,
+  List<(int, int)> multiSelections = const [],
+  String? fullTextForRainbow,
 }) {
+  final rainbowMap = fullTextForRainbow != null && fullTextForRainbow.isNotEmpty
+      ? computeRainbowBracketColors(fullTextForRainbow, isDark: isDark)
+      : const <int, Color>{};
+
   if (findMatches.isEmpty &&
       matchedBrackets == null &&
-      wordOccurrences.isEmpty) {
+      wordOccurrences.isEmpty &&
+      multiSelections.isEmpty &&
+      rainbowMap.isEmpty) {
     return root;
   }
 
   // Collect colored highlight intervals (later entries take higher priority).
-  final intervals = <(int start, int end, Color bg)>[];
+  final intervals = <(int start, int end, Color? bg, Color? fg)>[];
   final wordBg = isDark
       ? const Color(0xFF3A4D6B).withValues(alpha: 0.45)
       : const Color(0xFFBAE6FD).withValues(alpha: 0.55);
   final bracketBg = isDark
       ? const Color(0xFF0E639C).withValues(alpha: 0.65)
       : const Color(0xFF93C5FD).withValues(alpha: 0.72);
+  final multiSelBg = isDark
+      ? const Color(0xFF007ACC).withValues(alpha: 0.58)
+      : const Color(0xFF60A5FA).withValues(alpha: 0.45);
   final matchBg = isDark
       ? const Color(0xFF9A6700).withValues(alpha: 0.55)
       : const Color(0xFFFDE68A).withValues(alpha: 0.85);
@@ -483,16 +600,25 @@ TextSpan applySpanOverlays(
       ? const Color(0xFFD97706).withValues(alpha: 0.88)
       : const Color(0xFFF59E0B).withValues(alpha: 0.90);
 
+  for (final e in rainbowMap.entries) {
+    intervals.add((e.key, e.key + 1, null, e.value));
+  }
   for (final w in wordOccurrences) {
-    intervals.add((w.$1, w.$2, wordBg));
+    intervals.add((w.$1, w.$2, wordBg, null));
   }
   if (matchedBrackets != null) {
-    intervals.add((matchedBrackets.$1, matchedBrackets.$1 + 1, bracketBg));
-    intervals.add((matchedBrackets.$2, matchedBrackets.$2 + 1, bracketBg));
+    intervals
+        .add((matchedBrackets.$1, matchedBrackets.$1 + 1, bracketBg, null));
+    intervals
+        .add((matchedBrackets.$2, matchedBrackets.$2 + 1, bracketBg, null));
+  }
+  for (final ms in multiSelections) {
+    intervals.add((ms.$1, ms.$2, multiSelBg, null));
   }
   for (var i = 0; i < findMatches.length; i++) {
     final m = findMatches[i];
-    intervals.add((m.$1, m.$2, i == activeFindIndex ? activeMatchBg : matchBg));
+    intervals.add(
+        (m.$1, m.$2, i == activeFindIndex ? activeMatchBg : matchBg, null));
   }
 
   // Flatten root TextSpan into leaf (text, style) pairs.
@@ -542,25 +668,65 @@ TextSpan applySpanOverlays(
       final segEnd = sorted[k + 1];
       if (segEnd <= segStart) continue;
       Color? bg;
+      Color? fg;
       for (final iv in intervals) {
         if (iv.$1 <= segStart && iv.$2 >= segEnd) {
-          bg = iv.$3;
+          if (iv.$3 != null) bg = iv.$3;
+          if (iv.$4 != null) fg = iv.$4;
         }
       }
       final sub = chunk.substring(segStart - chunkStart, segEnd - chunkStart);
       out.add(TextSpan(
         text: sub,
-        style: bg == null
+        style: (bg == null && fg == null)
             ? style
-            : (style ?? const TextStyle()).copyWith(backgroundColor: bg),
+            : (style ?? const TextStyle()).copyWith(
+                backgroundColor: bg,
+                color: fg ?? style?.color,
+                fontWeight: fg != null ? FontWeight.w700 : style?.fontWeight,
+              ),
       ));
     }
   }
   return TextSpan(style: root.style, children: out);
 }
 
-/// Paints VS Code-style Active Line highlight, Paused Line highlight, and
-/// crisp vertical 2-space Indent Guides behind the code text field.
+/// Lightweight inferred-type Inlay Hint computed for `.quds` assignments.
+Map<int, String> computeQudsInlayHints(String text) {
+  final hints = <int, String>{};
+  final lines = text.split('\n');
+  final rx = RegExp(r'^\s*(?:var\s+|const\s+)?([A-Za-z_]\w*)\s*=\s*(.+)$');
+  for (var i = 0; i < lines.length; i++) {
+    final ln = lines[i];
+    if (ln.contains('==') || ln.contains('!=') || ln.contains('->')) continue;
+    final m = rx.firstMatch(ln);
+    if (m == null) continue;
+    final rhs = m.group(2)!.trim();
+    if (rhs.isEmpty) continue;
+    String? inferred;
+    if (RegExp(r'^-?\d+$').hasMatch(rhs)) {
+      inferred = ': int';
+    } else if (RegExp(r'^-?\d+\.\d+$').hasMatch(rhs)) {
+      inferred = ': double';
+    } else if (rhs == 'true' || rhs == 'false') {
+      inferred = ': bool';
+    } else if ((rhs.startsWith('"') && rhs.endsWith('"')) ||
+        (rhs.startsWith("'") && rhs.endsWith("'"))) {
+      inferred = ': String';
+    } else if (rhs.startsWith('[') && rhs.endsWith(']')) {
+      inferred = ': List';
+    } else if (rhs.startsWith('map:') || rhs.startsWith('Map<')) {
+      inferred = ': Map';
+    }
+    if (inferred != null) {
+      hints[i + 1] = inferred;
+    }
+  }
+  return hints;
+}
+
+/// Paints VS Code-style Active Line highlight, Paused Line highlight, crisp
+/// vertical 2-space Indent Guides, and optional subtle trailing Inlay Hints.
 class QudsEditorGuidesPainter extends CustomPainter {
   const QudsEditorGuidesPainter({
     required this.text,
@@ -574,6 +740,9 @@ class QudsEditorGuidesPainter extends CustomPainter {
     required this.indentGuideColor,
     required this.activeIndentGuideColor,
     required this.wordWrap,
+    this.inlayHints = const {},
+    this.inlayHintColor = const Color(0xFF6B7280),
+    this.inlayHintBgColor = const Color(0x1F94A3B8),
   });
 
   final String text;
@@ -587,6 +756,9 @@ class QudsEditorGuidesPainter extends CustomPainter {
   final Color indentGuideColor;
   final Color activeIndentGuideColor;
   final bool wordWrap;
+  final Map<int, String> inlayHints;
+  final Color inlayHintColor;
+  final Color inlayHintBgColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -614,7 +786,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
       }
     }
 
-    // 3. Vertical 2-space Indent Guides (exact VS Code style)
+    // 3. Vertical 2-space Indent Guides (exact VS Code style) + trailing Inlay Hints
     final lines = text.split('\n');
     final guidePaint = Paint()
       ..color = indentGuideColor
@@ -630,22 +802,58 @@ class QudsEditorGuidesPainter extends CustomPainter {
 
     for (var i = 0; i < lines.length; i++) {
       final ln = lines[i];
-      if (ln.trim().isEmpty) continue;
-      final spaces = _leadingSpaces(ln);
-      final levels = spaces ~/ 2;
-      if (levels <= 0) continue;
       final yTop = i * rowHeight;
       final yBot = yTop + rowHeight;
       if (yTop > size.height) break;
-      for (var lvl = 1; lvl <= levels; lvl++) {
-        final x = horizontalPadding + (lvl - 1) * 2 * charWidth + 0.5;
-        final isActiveScope =
-            lvl == activeIndent && (i - activeIdx).abs() <= 14;
-        canvas.drawLine(
-          Offset(x, yTop),
-          Offset(x, yBot),
-          isActiveScope ? activeGuidePaint : guidePaint,
-        );
+
+      if (ln.trim().isNotEmpty) {
+        final spaces = _leadingSpaces(ln);
+        final levels = spaces ~/ 2;
+        for (var lvl = 1; lvl <= levels; lvl++) {
+          final x = horizontalPadding + (lvl - 1) * 2 * charWidth + 0.5;
+          final isActiveScope =
+              lvl == activeIndent && (i - activeIdx).abs() <= 14;
+          canvas.drawLine(
+            Offset(x, yTop),
+            Offset(x, yBot),
+            isActiveScope ? activeGuidePaint : guidePaint,
+          );
+        }
+
+        // Subtle VS Code trailing Inlay Hint pill
+        final hint = inlayHints[i + 1];
+        if (hint != null) {
+          final hintX = horizontalPadding + ln.length * charWidth + 10.0;
+          if (hintX + 48 < size.width) {
+            final tp = TextPainter(
+              text: TextSpan(
+                text: hint,
+                style: TextStyle(
+                  fontFamily: 'JetBrainsMono',
+                  fontSize: math.max(9.5, rowHeight * 0.46),
+                  color: inlayHintColor,
+                ),
+              ),
+              textDirection: TextDirection.ltr,
+              maxLines: 1,
+            )..layout();
+            final pillRect = RRect.fromRectAndRadius(
+              Rect.fromLTWH(
+                hintX - 4,
+                yTop + (rowHeight - tp.height) * 0.5 - 1,
+                tp.width + 8,
+                tp.height + 2,
+              ),
+              const Radius.circular(3.5),
+            );
+            canvas.drawRRect(pillRect, Paint()..color = inlayHintBgColor);
+            tp.paint(
+              canvas,
+              Offset(hintX, yTop + (rowHeight - tp.height) * 0.5),
+            );
+            tp.dispose();
+          }
+        }
       }
     }
   }
@@ -673,7 +881,8 @@ class QudsEditorGuidesPainter extends CustomPainter {
       old.rowHeight != rowHeight ||
       old.charWidth != charWidth ||
       old.activeLineColor != activeLineColor ||
-      old.wordWrap != wordWrap;
+      old.wordWrap != wordWrap ||
+      old.inlayHints.length != inlayHints.length;
 }
 
 /// Interactive right-side VS Code Minimap widget.
@@ -742,9 +951,8 @@ class QudsEditorMinimap extends StatelessWidget {
             child: AnimatedBuilder(
               animation: scrollController,
               builder: (context, _) {
-                final scrollOffset = scrollController.hasClients
-                    ? scrollController.offset
-                    : 0.0;
+                final scrollOffset =
+                    scrollController.hasClients ? scrollController.offset : 0.0;
                 return CustomPaint(
                   size: Size(74, h),
                   painter: _MinimapPainter(
@@ -801,8 +1009,7 @@ class _MinimapPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.height < 12 || size.width < 12) return;
     final totalLines = math.max(1, lines.length);
-    final step =
-        math.max(1.0, math.min(2.6, (size.height - 8.0) / totalLines));
+    final step = math.max(1.0, math.min(2.6, (size.height - 8.0) / totalLines));
     final strokeH = math.max(1.2, step * 0.65);
 
     // Viewport slider highlight
@@ -812,8 +1019,8 @@ class _MinimapPainter extends CustomPainter {
       final vpTop = (scrollOffset / totalDocHeight) * miniTotal;
       final vpH = math.max(
         18.0,
-        math.min(
-            size.height, math.min(miniTotal, (viewportHeight / totalDocHeight) * miniTotal)),
+        math.min(size.height,
+            math.min(miniTotal, (viewportHeight / totalDocHeight) * miniTotal)),
       );
       final maxTop = math.max(0.0, size.height - vpH);
       canvas.drawRect(
@@ -979,7 +1186,8 @@ class QudsEditorFindBar extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
             decoration: BoxDecoration(
-              color: active ? accent.withValues(alpha: 0.28) : Colors.transparent,
+              color:
+                  active ? accent.withValues(alpha: 0.28) : Colors.transparent,
               borderRadius: BorderRadius.circular(4),
               border: Border.all(
                 color: active ? accent : Colors.transparent,
@@ -1048,10 +1256,10 @@ class QudsEditorFindBar extends StatelessWidget {
                         color: inputBg,
                         borderRadius: BorderRadius.circular(4),
                         border: Border.all(
-                          color: findController.text.isNotEmpty &&
-                                  matchCount == 0
-                              ? const Color(0xFFF44747)
-                              : border,
+                          color:
+                              findController.text.isNotEmpty && matchCount == 0
+                                  ? const Color(0xFFF44747)
+                                  : border,
                         ),
                       ),
                       child: Row(
@@ -1083,9 +1291,8 @@ class QudsEditorFindBar extends StatelessWidget {
                             label: 'Aa',
                             active: caseSensitive,
                             onTap: onToggleCase,
-                            tooltip: isArabic
-                                ? 'مطابقة حالة الأحرف'
-                                : 'Match Case',
+                            tooltip:
+                                isArabic ? 'مطابقة حالة الأحرف' : 'Match Case',
                           ),
                           const SizedBox(width: 2),
                           toggleBtn(
@@ -1109,9 +1316,8 @@ class QudsEditorFindBar extends StatelessWidget {
                       style: TextStyle(
                         fontFamily: 'JetBrainsMono',
                         fontSize: 10.5,
-                        color: matchCount == 0
-                            ? const Color(0xFFF44747)
-                            : muted,
+                        color:
+                            matchCount == 0 ? const Color(0xFFF44747) : muted,
                       ),
                     ),
                   ],
@@ -1335,7 +1541,8 @@ class QudsEditorHoverCard extends StatelessWidget {
                       color: const Color(0xFF007ACC).withValues(alpha: 0.2),
                       borderRadius: BorderRadius.circular(4),
                       border: Border.all(
-                          color: const Color(0xFF007ACC).withValues(alpha: 0.5)),
+                          color:
+                              const Color(0xFF007ACC).withValues(alpha: 0.5)),
                     ),
                     child: Text(
                       isArabic
@@ -1356,4 +1563,544 @@ class QudsEditorHoverCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Lossless interactive Code Folding manager for indentation/block languages.
+///
+/// Replaces folded body lines with a deterministic visual marker comment
+/// (`# ▸ ... (N lines) [fold:ID]`) and guarantees 100% lossless restoration via
+/// [unfoldAtLine] or [unfoldAll] before saving, analyzing, or running.
+class QudsFoldManager {
+  final Map<String, String> _hiddenBlocks = {};
+  int _nextId = 1;
+
+  int get foldedCount => _hiddenBlocks.length;
+  bool get hasFolds => _hiddenBlocks.isNotEmpty;
+
+  static final RegExp markerRegex =
+      RegExp(r'^\s*#\s*▸\s*\.\.\.\s*\(\d+\s+lines\)\s*\[fold:(\d+)\]\s*$');
+
+  bool isFoldMarkerLine(String line) => markerRegex.hasMatch(line);
+
+  String? markerIdOf(String line) => markerRegex.firstMatch(line)?.group(1);
+
+  void clear() {
+    _hiddenBlocks.clear();
+  }
+
+  /// Folds lines `startLine+1..endLine` (1-based inclusive) into a single
+  /// compact marker line right below `startLine`.
+  String? foldRange(String text, int startLine, int endLine) {
+    final lines = text.split('\n');
+    if (startLine < 1 || endLine <= startLine || endLine > lines.length) {
+      return null;
+    }
+    // Don't double-fold if line immediately below is already a fold marker
+    if (startLine < lines.length && isFoldMarkerLine(lines[startLine])) {
+      return null;
+    }
+    final hidden = lines.sublist(startLine, endLine);
+    if (hidden.isEmpty) return null;
+    final id = '${_nextId++}';
+    _hiddenBlocks[id] = hidden.join('\n');
+    final headerIndent =
+        RegExp(r'^\s*').firstMatch(lines[startLine - 1])?.group(0) ?? '';
+    final marker = '$headerIndent  # ▸ ... (${hidden.length} lines) [fold:$id]';
+    lines.replaceRange(startLine, endLine, [marker]);
+    return lines.join('\n');
+  }
+
+  /// Unfolds the fold marker on [line] OR on `line + 1` (so clicking the
+  /// folded header line chevron expands its body seamlessly!).
+  String? unfoldAtLine(String text, int line) {
+    final lines = text.split('\n');
+    for (final candidate in [line, line + 1]) {
+      if (candidate >= 1 && candidate <= lines.length) {
+        final id = markerIdOf(lines[candidate - 1]);
+        if (id != null && _hiddenBlocks.containsKey(id)) {
+          final original = _hiddenBlocks.remove(id)!;
+          lines.replaceRange(candidate - 1, candidate, original.split('\n'));
+          return lines.join('\n');
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Restores ALL folded blocks losslessly (even nested folds).
+  String unfoldAll(String text, {bool clearStore = false}) {
+    if (_hiddenBlocks.isEmpty) return text;
+    var current = text;
+    var guard = 0;
+    while (guard < 64) {
+      guard++;
+      final lines = current.split('\n');
+      var expandedAny = false;
+      for (var i = 0; i < lines.length; i++) {
+        final id = markerIdOf(lines[i]);
+        if (id != null && _hiddenBlocks.containsKey(id)) {
+          final raw =
+              clearStore ? _hiddenBlocks.remove(id)! : _hiddenBlocks[id]!;
+          lines.replaceRange(i, i + 1, raw.split('\n'));
+          expandedAny = true;
+          break;
+        }
+      }
+      current = lines.join('\n');
+      if (!expandedAny) break;
+    }
+    if (clearStore) _hiddenBlocks.clear();
+    return current;
+  }
+
+  /// Checks whether [line] (1-based) currently has a folded marker directly below it.
+  bool isHeaderFolded(String text, int line) {
+    final lines = text.split('\n');
+    if (line >= 1 && line < lines.length) {
+      return isFoldMarkerLine(lines[line]);
+    }
+    return false;
+  }
+}
+
+/// Floating VS Code `Ctrl+D` Multi-Occurrence Batch Edit bar.
+class QudsMultiOccurrenceBar extends StatelessWidget {
+  const QudsMultiOccurrenceBar({
+    super.key,
+    required this.word,
+    required this.selectedCount,
+    required this.totalCount,
+    required this.editController,
+    required this.isDark,
+    required this.isArabic,
+    required this.onAddNext,
+    required this.onApplyAll,
+    required this.onClose,
+  });
+
+  final String word;
+  final int selectedCount;
+  final int totalCount;
+  final TextEditingController editController;
+  final bool isDark;
+  final bool isArabic;
+  final VoidCallback onAddNext;
+  final VoidCallback onApplyAll;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = isDark ? const Color(0xFF252526) : const Color(0xFFF3F3F3);
+    final inputBg = isDark ? const Color(0xFF3C3C3C) : const Color(0xFFFFFFFF);
+    final border = const Color(0xFF007ACC);
+    final fg = isDark ? const Color(0xFFCCCCCC) : const Color(0xFF0F172A);
+    return TextFieldTapRegion(
+      child: Material(
+        color: Colors.transparent,
+        child: Container(
+          key: const Key('editor_multi_occurrence_bar'),
+          width: 370,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: border),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.5 : 0.16),
+                blurRadius: 14,
+                offset: const Offset(0, 5),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.select_all_rounded,
+                  size: 15, color: Color(0xFF38BDF8)),
+              const SizedBox(width: 6),
+              Text(
+                '$selectedCount/$totalCount',
+                key: const Key('editor_multi_count'),
+                style: const TextStyle(
+                  fontFamily: 'JetBrainsMono',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF38BDF8),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Container(
+                  height: 26,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  decoration: BoxDecoration(
+                    color: inputBg,
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(
+                      color: isDark
+                          ? const Color(0xFF454545)
+                          : const Color(0xFFCBD5E1),
+                    ),
+                  ),
+                  child: TextField(
+                    key: const Key('editor_multi_edit_input'),
+                    controller: editController,
+                    onSubmitted: (_) => onApplyAll(),
+                    style: TextStyle(
+                      fontFamily: 'JetBrainsMono',
+                      fontSize: 11.8,
+                      color: fg,
+                    ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 5),
+                      hintText: isArabic
+                          ? 'تعديل كل النسخ المحددة...'
+                          : 'Edit selected occurrences...',
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Tooltip(
+                message:
+                    isArabic ? 'تحديد التالي (Ctrl+D)' : 'Add Next (Ctrl+D)',
+                child: InkWell(
+                  key: const Key('editor_multi_next_btn'),
+                  onTap: onAddNext,
+                  borderRadius: BorderRadius.circular(4),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: border.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: const Text(
+                      '+D',
+                      style: TextStyle(
+                        fontFamily: 'JetBrainsMono',
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF38BDF8),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              InkWell(
+                key: const Key('editor_multi_apply_btn'),
+                onTap: onApplyAll,
+                borderRadius: BorderRadius.circular(4),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: border,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    isArabic ? 'تطبيق' : 'Apply',
+                    style: const TextStyle(
+                      fontSize: 10.8,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
+              InkWell(
+                key: const Key('editor_multi_close_btn'),
+                onTap: onClose,
+                child: const Padding(
+                  padding: EdgeInsets.all(3),
+                  child: Icon(Icons.close_rounded,
+                      size: 14, color: Color(0xFF8C8C8C)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Floating VS Code Lightbulb (`Ctrl+.`) Quick Fix & Code Actions menu.
+class QudsQuickActionsMenu extends StatelessWidget {
+  const QudsQuickActionsMenu({
+    super.key,
+    required this.quickFixes,
+    required this.isDark,
+    required this.isArabic,
+    required this.onApplyQuickFix,
+    required this.onRenameSymbol,
+    required this.onFormat,
+    required this.onToggleComment,
+    required this.onClose,
+  });
+
+  final List<QudsQuickFix> quickFixes;
+  final bool isDark;
+  final bool isArabic;
+  final void Function(QudsQuickFix fix) onApplyQuickFix;
+  final VoidCallback? onRenameSymbol;
+  final VoidCallback onFormat;
+  final VoidCallback onToggleComment;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = isDark ? const Color(0xFF252526) : const Color(0xFFFFFFFF);
+    final border = isDark ? const Color(0xFF454545) : const Color(0xFFCBD5E1);
+    final fg = isDark ? const Color(0xFFCCCCCC) : const Color(0xFF0F172A);
+
+    Widget row({
+      required Key key,
+      required IconData icon,
+      required Color color,
+      required String title,
+      String shortcut = '',
+      required VoidCallback onTap,
+    }) {
+      return InkWell(
+        key: key,
+        onTap: () {
+          onClose();
+          onTap();
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          child: Row(
+            children: [
+              Icon(icon, size: 15, color: color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(fontSize: 11.8, color: fg),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (shortcut.isNotEmpty)
+                Text(
+                  shortcut,
+                  style: const TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    fontSize: 10,
+                    color: Color(0xFF8C8C8C),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return TextFieldTapRegion(
+      child: Material(
+        color: Colors.transparent,
+        child: Container(
+          key: const Key('editor_quick_actions_menu'),
+          width: 280,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: border),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.5 : 0.16),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                color: const Color(0xFF007ACC).withValues(alpha: 0.16),
+                child: Row(
+                  children: [
+                    const Icon(Icons.lightbulb_outline_rounded,
+                        size: 14, color: Color(0xFFFACC15)),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        isArabic
+                            ? 'إجراءات سريعة (Ctrl+.)'
+                            : 'Quick Actions (Ctrl+.)',
+                        style: TextStyle(
+                          fontSize: 10.8,
+                          fontWeight: FontWeight.w800,
+                          color: fg,
+                        ),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: onClose,
+                      child: const Icon(Icons.close_rounded,
+                          size: 14, color: Color(0xFF8C8C8C)),
+                    ),
+                  ],
+                ),
+              ),
+              for (var i = 0; i < quickFixes.length; i++)
+                row(
+                  key: Key('quick_action_fix_$i'),
+                  icon: Icons.bolt_rounded,
+                  color: const Color(0xFFFACC15),
+                  title: quickFixes[i].title,
+                  onTap: () => onApplyQuickFix(quickFixes[i]),
+                ),
+              if (onRenameSymbol != null)
+                row(
+                  key: const Key('quick_action_rename'),
+                  icon: Icons.drive_file_rename_outline_rounded,
+                  color: const Color(0xFF38BDF8),
+                  title: isArabic ? 'إعادة تسمية الرمز' : 'Rename Symbol',
+                  shortcut: 'F2',
+                  onTap: onRenameSymbol!,
+                ),
+              row(
+                key: const Key('quick_action_format'),
+                icon: Icons.auto_fix_high_rounded,
+                color: const Color(0xFF4EC9B0),
+                title: isArabic ? 'تنسيق المستند' : 'Format Document',
+                shortcut: 'Shift+Alt+F',
+                onTap: onFormat,
+              ),
+              row(
+                key: const Key('quick_action_comment'),
+                icon: Icons.comment_outlined,
+                color: const Color(0xFF94A3B8),
+                title: isArabic ? 'تعليق / إلغاء تعليق' : 'Toggle Comment',
+                shortcut: 'Ctrl+/',
+                onTap: onToggleComment,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One line in a unified / side-by-side Git diff view (`+`, `-`, or ` `).
+class QudsDiffLine {
+  const QudsDiffLine({
+    required this.kind,
+    required this.text,
+    this.oldLine,
+    this.newLine,
+  });
+
+  /// `'context'`, `'added'`, or `'removed'`.
+  final String kind;
+  final String text;
+  final int? oldLine;
+  final int? newLine;
+}
+
+/// Computes a clean LCS-based line diff between [original] and [modified]
+/// for the IDE Source Control Diff Viewer.
+List<QudsDiffLine> computeLineDiff(String original, String modified) {
+  final a = original.isEmpty ? const <String>[] : original.split('\n');
+  final b = modified.isEmpty ? const <String>[] : modified.split('\n');
+  final n = a.length;
+  final m = b.length;
+
+  // Guard huge files with fast linear fallback
+  if (n * m > 250000) {
+    final out = <QudsDiffLine>[];
+    final maxLen = math.max(n, m);
+    for (var i = 0; i < maxLen; i++) {
+      if (i < n && i < m && a[i] == b[i]) {
+        out.add(QudsDiffLine(
+            kind: 'context', text: a[i], oldLine: i + 1, newLine: i + 1));
+      } else {
+        if (i < n) {
+          out.add(QudsDiffLine(kind: 'removed', text: a[i], oldLine: i + 1));
+        }
+        if (i < m) {
+          out.add(QudsDiffLine(kind: 'added', text: b[i], newLine: i + 1));
+        }
+      }
+    }
+    return out;
+  }
+
+  final dp = List.generate(n + 1, (_) => List<int>.filled(m + 1, 0));
+  for (var i = n - 1; i >= 0; i--) {
+    for (var j = m - 1; j >= 0; j--) {
+      dp[i][j] = a[i] == b[j]
+          ? dp[i + 1][j + 1] + 1
+          : math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+
+  final out = <QudsDiffLine>[];
+  var i = 0;
+  var j = 0;
+  while (i < n && j < m) {
+    if (a[i] == b[j]) {
+      out.add(QudsDiffLine(
+          kind: 'context', text: a[i], oldLine: i + 1, newLine: j + 1));
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      out.add(QudsDiffLine(kind: 'removed', text: a[i], oldLine: i + 1));
+      i++;
+    } else {
+      out.add(QudsDiffLine(kind: 'added', text: b[j], newLine: j + 1));
+      j++;
+    }
+  }
+  while (i < n) {
+    out.add(QudsDiffLine(kind: 'removed', text: a[i], oldLine: i + 1));
+    i++;
+  }
+  while (j < m) {
+    out.add(QudsDiffLine(kind: 'added', text: b[j], newLine: j + 1));
+    j++;
+  }
+  return out;
+}
+
+/// Counts matches of [needle] in [source] with optional [caseSensitive] and
+/// [wholeWord] boundaries.
+int qudsCountTextMatches(
+  String source,
+  String needle, {
+  bool caseSensitive = true,
+  bool wholeWord = false,
+}) {
+  if (needle.isEmpty) return 0;
+  final esc = RegExp.escape(needle);
+  final pat =
+      RegExp(wholeWord ? '\\b$esc\\b' : esc, caseSensitive: caseSensitive);
+  return pat.allMatches(source).length;
+}
+
+/// Replaces all matches of [needle] in [source] with [replacement].
+String qudsReplaceTextMatches(
+  String source,
+  String needle,
+  String replacement, {
+  bool caseSensitive = true,
+  bool wholeWord = false,
+}) {
+  if (needle.isEmpty) return source;
+  final esc = RegExp.escape(needle);
+  final pat =
+      RegExp(wholeWord ? '\\b$esc\\b' : esc, caseSensitive: caseSensitive);
+  return source.replaceAll(pat, replacement);
 }

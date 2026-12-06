@@ -450,7 +450,7 @@ QudsHostModule buildQudsUiModule({
     'banner',
     (pos, named, _) => node('banner', {
       'title': '${named['title'] ?? firstPos(pos) ?? ''}',
-      'subtitle': named['subtitle'],
+      'subtitle': named['subtitle'] ?? named['message'],
       'tone': named['tone'] ?? 'info',
       'icon': named['icon'],
       'actionLabel': named['actionLabel'],

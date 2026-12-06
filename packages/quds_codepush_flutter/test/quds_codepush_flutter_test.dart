@@ -811,6 +811,13 @@ ui.page(
   body: ui.column(
     children: [
       ui.banner(title: "Info Tone Check", message: "Crisp blue info banner", tone: "info"),
+      ui.row(
+        gap: 8.0,
+        wrap: true,
+        children: [
+          ui.expanded(child: ui.text("Wrapped expanded safe")),
+        ],
+      ),
       ui.viewport3d(
         height: 280,
         smooth: true,
@@ -854,6 +861,8 @@ ui.page(
       expect(tester.takeException(), isNull);
       expect(find.byType(QudsInteractiveViewport3DWidget), findsOneWidget);
       expect(find.text('Info Tone Check'), findsOneWidget);
+      expect(find.text('Crisp blue info banner'), findsOneWidget);
+      expect(find.text('Wrapped expanded safe'), findsOneWidget);
     },
   );
 }

@@ -511,7 +511,7 @@ class QudsSduiRenderer {
         spacing: gap,
         runSpacing: gap,
         crossAxisAlignment: WrapCrossAlignment.center,
-        children: rawChildren,
+        children: rawChildren.map((w) => w is Flexible ? w.child : w).toList(),
       );
     } else {
       out = Row(

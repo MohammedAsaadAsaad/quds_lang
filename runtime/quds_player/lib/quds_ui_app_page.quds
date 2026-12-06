@@ -684,8 +684,16 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24.0)))
       builder: sheetBuilder
 
+  _effectiveRtl(tree: Map<Object?, Object?>?) -> bool:
+    if tree != null:
+      rawRtl = tree["rtl"]
+      if rawRtl is bool:
+        return rawRtl
+    return widget.isArabic
+
   build(context: BuildContext) -> Widget:
     backdrop = _resolveBackdrop(uiTree)
+    isPageRtl = _effectiveRtl(uiTree)
     return QappLifecycleObserver:
       onLifecycleChanged: _onHostLifecycle
       child: Scaffold:
@@ -710,11 +718,11 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
                     return SizedBox.shrink()
               if not booting and errorText == null:
                 Positioned:
-                  top: 6.0
-                  right: if widget.isArabic: null else: 8.0
-                  left: if widget.isArabic: 8.0 else: null
+                  top: 10.0
+                  right: if isPageRtl: null else: 10.0
+                  left: if isPageRtl: 10.0 else: null
                   child: Material:
-                    color: Color(0xCC0F172A)
+                    color: Color(0xD90F172A)
                     borderRadius: BorderRadius.circular(999.0)
                     child: InkWell:
                       key: Key("quds_player_v2_tools_pill")
@@ -724,7 +732,7 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
                         padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 5.0)
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(999.0),
-                          border: Border.all(color: Color(0xFF38BDF8).withValues(alpha: 0.55), width: 1.0)
+                          border: Border.all(color: Color(0xFF38BDF8).withValues(alpha: 0.65), width: 1.0)
                         )
                         child: Row:
                           mainAxisSize: MainAxisSize.min

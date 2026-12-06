@@ -65,8 +65,15 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   var workspaceMode: int = 0
   var themeMode: int = 0
-  var sidebarWidth: double = 276.0
-  var bottomPanelHeight: double = 182.0
+  var sidebarWidth: double = 256.0
+  var bottomPanelHeight: double = 184.0
+  var sidePanelWidth: double = 320.0
+  var splitEditorRatio: double = 0.5
+  var livePreviewWidth: double = 360.0
+  var sidebarPosition: String = "right"
+  var panelPosition: String = "bottom"
+  var panelMaximized: bool = false
+  var draggingDockId: String = ""
   var projects: List<IdeProjectSummary> = []
   var activeProjectDir: String = ""
   var activeProjectName: String = ""
@@ -1894,20 +1901,137 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         onApplyCodeSuggestion: (code: String) -> _insertSnippetAtCursor(code),
         onCreateGeneratedTest: (fname: String, content: String) -> _createGeneratedTestFile(fname, content)
       )
+    sidebarBorder = if sidebarPosition == "left": Border(right: BorderSide(color: th.borderColor)) else: Border(left: BorderSide(color: th.borderColor))
     return Container:
+      key: Key("ide_primary_sidebar")
       width: sidebarWidth
-      decoration: BoxDecoration(color: th.sidebarBg, border: BorderDirectional(end: BorderSide(color: th.borderColor)))
+      decoration: BoxDecoration(color: th.sidebarBg, border: sidebarBorder)
       child: Column:
         children:
           Container:
-            height: 32.0
-            padding: EdgeInsets.symmetric(horizontal: 10.0)
+            height: 30.0
+            padding: EdgeInsets.symmetric(horizontal: 6.0)
             decoration: BoxDecoration(color: th.sidebarHeaderBg, border: Border(bottom: BorderSide(color: th.borderColor, width: 0.8)))
             child: Row:
               children:
+                QudsDraggableDockGrip(
+                  key: Key("ide_sidebar_drag_grip"),
+                  dockId: "sidebar",
+                  label: t("اسحب لنقل الشريط الجانبي (يسار / يمين)", "Drag to move Primary Side Bar (Left / Right)"),
+                  accentColor: th.accentColor,
+                  mutedColor: th.textMuted,
+                  onDragStarted: () -> _setDraggingDock("sidebar"),
+                  onDragEnded: () -> _setDraggingDock("")
+                )
+                SizedBox(width: 2.0)
                 Expanded(child: Text(_sidebarTitle(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textMuted, fontSize: 10.6, fontWeight: FontWeight.w800, letterSpacing: 0.7)))
-                IconButton(onPressed: () -> _openPalette(">"), icon: Icon(Icons.more_horiz_rounded, size: 16.0, color: th.textMuted), tooltip: t("الأوامر (Ctrl+Shift+P)", "Command Palette (Ctrl+Shift+P)"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 24.0, minHeight: 24.0))
+                IconButton(
+                  key: Key("ide_sidebar_move_side_btn"),
+                  onPressed: () -> _setSidebarPosition(if sidebarPosition == "left": "right" else: "left"),
+                  icon: Icon(if sidebarPosition == "left": Icons.align_horizontal_right_rounded else: Icons.align_horizontal_left_rounded, size: 15.0, color: th.textMuted),
+                  tooltip: if sidebarPosition == "left": t("نقل الشريط الجانبي لليمين", "Move Primary Side Bar Right") else: t("نقل الشريط الجانبي لليسار", "Move Primary Side Bar Left"),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: BoxConstraints(minWidth: 22.0, minHeight: 22.0)
+                )
+                IconButton(onPressed: () -> _openPalette(">"), icon: Icon(Icons.more_horiz_rounded, size: 15.5, color: th.textMuted), tooltip: t("الأوامر (Ctrl+Shift+P)", "Command Palette (Ctrl+Shift+P)"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 22.0, minHeight: 22.0))
           Expanded(child: tabBody)
+
+  _setDraggingDock(dockId: String) -> void:
+    upd = () -> :
+      draggingDockId = dockId
+    setState(upd)
+
+  _resetSidebarWidth() -> void:
+    upd = () -> :
+      sidebarWidth = 256.0
+    setState(upd)
+
+  _resetBottomPanelHeight() -> void:
+    upd = () -> :
+      bottomPanelHeight = 184.0
+    setState(upd)
+
+  _resetSidePanelWidth() -> void:
+    upd = () -> :
+      sidePanelWidth = 320.0
+    setState(upd)
+
+  _resetSplitEditorRatio() -> void:
+    upd = () -> :
+      splitEditorRatio = 0.5
+    setState(upd)
+
+  _resetLivePreviewWidth() -> void:
+    upd = () -> :
+      livePreviewWidth = 360.0
+    setState(upd)
+
+  _setSidebarPosition(pos: String) -> void:
+    if pos != "left" and pos != "right":
+      return
+    upd = () -> :
+      sidebarPosition = pos
+      showSidebar = true
+    setState(upd)
+
+  _setPanelPosition(pos: String) -> void:
+    if pos != "bottom" and pos != "left" and pos != "right":
+      return
+    upd = () -> :
+      panelPosition = pos
+      showBottomPanel = true
+      if pos != "bottom":
+        panelMaximized = false
+    setState(upd)
+
+  _togglePanelMaximized() -> void:
+    upd = () -> :
+      if not showBottomPanel:
+        showBottomPanel = true
+      panelMaximized = not panelMaximized
+    setState(upd)
+
+  _resetWorkbenchLayout() -> void:
+    upd = () -> :
+      sidebarWidth = 256.0
+      bottomPanelHeight = 184.0
+      sidePanelWidth = 320.0
+      splitEditorRatio = 0.5
+      livePreviewWidth = 360.0
+      sidebarPosition = if widget.isArabic: "right" else: "left"
+      panelPosition = "bottom"
+      panelMaximized = false
+      showSidebar = true
+      showBottomPanel = true
+    setState(upd)
+    _showSnack(t("✓ تم إعادة ضبط أحجام ومواقع اللوحات الافتراضية", "✓ Workbench layout reset to defaults"))
+
+  _handleWorkbenchLayoutAction(action: String) -> void:
+    if action == "sidebar_left":
+      _setSidebarPosition("left")
+    else if action == "sidebar_right":
+      _setSidebarPosition("right")
+    else if action == "panel_bottom":
+      _setPanelPosition("bottom")
+    else if action == "panel_left":
+      _setPanelPosition("left")
+    else if action == "panel_right":
+      _setPanelPosition("right")
+    else if action == "panel_maximize":
+      _togglePanelMaximized()
+    else if action == "reset_layout":
+      _resetWorkbenchLayout()
+
+  _handleDockDrop(zone: String) -> void:
+    kind = draggingDockId
+    updClear = () -> :
+      draggingDockId = ""
+    setState(updClear)
+    if kind == "sidebar" and (zone == "left" or zone == "right"):
+      _setSidebarPosition(zone)
+    else if kind == "panel" and (zone == "bottom" or zone == "left" or zone == "right"):
+      _setPanelPosition(zone)
 
   _buildLiveWebBar() -> Widget:
     barBorder = Border(bottom: BorderSide(color: Color(0xFF10B981), width: 1.0))
@@ -1970,51 +2094,71 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       key: if keyId.isNotEmpty: Key(keyId) else: null
       onTap: onTap
       child: Container:
-        padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)
+        padding: EdgeInsets.symmetric(horizontal: 6.5, vertical: 5.5)
         decoration: BoxDecoration(border: Border(bottom: BorderSide(color: if selected: th.accentColor else: Colors.transparent, width: 2.0)))
-        child: Text(text, style: TextStyle(color: if selected: th.textPrimary else: th.textMuted, fontSize: 11.2, fontWeight: if selected: FontWeight.w800 else: FontWeight.w500))
+        child: Text(text, style: TextStyle(color: if selected: th.textPrimary else: th.textMuted, fontSize: 10.6, fontWeight: if selected: FontWeight.w800 else: FontWeight.w500))
 
-  _buildConsoleBody(fullHeight: bool) -> Widget:
+  _buildConsoleBody(fullHeight: bool, sideDocked: bool = false, maximized: bool = false) -> Widget:
     th = _theme()
     diags = analysis.diagnostics
     wsTotal = if workspaceReport.totalCount > diags.length: workspaceReport.totalCount else: diags.length
     histLen = debugCtrl.history.length
     localHistLen = localHistory.snapshotsFor(activeFile).length
     header = Container:
-      padding: EdgeInsets.symmetric(horizontal: 10.0)
+      padding: EdgeInsets.symmetric(horizontal: 4.0)
       decoration: BoxDecoration(color: th.tabBarBg, border: Border(bottom: BorderSide(color: th.borderColor, width: 0.8)))
       child: Row:
         children:
+          if not fullHeight:
+            QudsDraggableDockGrip(
+              key: Key("ide_panel_drag_grip"),
+              dockId: "panel",
+              label: t("اسحب لنقل اللوحة (أسفل / يسار / يمين)", "Drag to move Panel (Bottom / Left / Right)"),
+              accentColor: th.accentColor,
+              mutedColor: th.textMuted,
+              onDragStarted: () -> _setDraggingDock("panel"),
+              onDragEnded: () -> _setDraggingDock("")
+            )
           Expanded:
             child: SingleChildScrollView:
               scrollDirection: Axis.horizontal
               child: Row:
                 children:
                   _panelTabChip(bottomTab == 0, t("المشاكل ({wsTotal})", "PROBLEMS ({wsTotal})"), () -> _setBottomTab(0), keyId: "ide_bottom_tab_0")
-                  SizedBox(width: 4.0)
+                  SizedBox(width: 1.5)
                   _panelTabChip(bottomTab == 1, t("الطرفية ({consoleLines.length})", "OUTPUT ({consoleLines.length})"), () -> _setBottomTab(1), keyId: "ide_bottom_tab_1")
-                  SizedBox(width: 4.0)
+                  SizedBox(width: 1.5)
                   _panelTabChip(bottomTab == 2, t("السفر الزمني ({histLen})", "TIME-TRAVEL ({histLen})"), () -> _setBottomTab(2), keyId: "ide_bottom_tab_2")
-                  SizedBox(width: 4.0)
+                  SizedBox(width: 1.5)
                   _panelTabChip(bottomTab == 3, t("طرفية REPL", "QUDS REPL"), () -> _setBottomTab(3), keyId: "ide_bottom_tab_3")
-                  SizedBox(width: 4.0)
+                  SizedBox(width: 1.5)
                   _panelTabChip(bottomTab == 4, t("الأداء والتدقيق", "PROFILER & AUDIT"), () -> _setBottomTab(4), keyId: "ide_bottom_tab_4")
-                  SizedBox(width: 4.0)
+                  SizedBox(width: 1.5)
                   _panelTabChip(bottomTab == 5, t("الأوامر والمهام", "SHELL & TASKS"), () -> _setBottomTab(5), keyId: "ide_bottom_tab_5")
-                  SizedBox(width: 4.0)
+                  SizedBox(width: 1.5)
                   _panelTabChip(bottomTab == 6, t("المراجع والاستدعاءات", "REFS & CALLS"), () -> _setBottomTab(6), keyId: "ide_bottom_tab_6")
-                  SizedBox(width: 4.0)
+                  SizedBox(width: 1.5)
                   _panelTabChip(bottomTab == 7, t("السجل المحلي ({localHistLen})", "LOCAL HISTORY ({localHistLen})"), () -> _setBottomTab(7), keyId: "ide_bottom_tab_7")
-                  SizedBox(width: 4.0)
+                  SizedBox(width: 1.5)
                   _panelTabChip(bottomTab == 8, t("مهام TODO ({workspaceTodos.length})", "TODOS ({workspaceTodos.length})"), () -> _setBottomTab(8), keyId: "ide_bottom_tab_8")
-                  SizedBox(width: 4.0)
+                  SizedBox(width: 1.5)
                   _panelTabChip(bottomTab == 9, t("المراقبة والفحص", "WATCH & INSPECT"), () -> _setBottomTab(9), keyId: "ide_bottom_tab_9")
           if bottomTab == 1 and consoleLines.isNotEmpty:
-            IconButton(onPressed: () -> setState(() -> consoleLines.clear()), icon: Icon(Icons.delete_sweep_outlined, size: 16.0, color: th.textMuted), tooltip: t("مسح المخرجات", "Clear Output"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
+            IconButton(onPressed: () -> setState(() -> consoleLines.clear()), icon: Icon(Icons.delete_sweep_outlined, size: 15.0, color: th.textMuted), tooltip: t("مسح المخرجات", "Clear Output"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 24.0, minHeight: 24.0))
           if not fullHeight:
-            IconButton(onPressed: _toggleBottomPanel, icon: Icon(if showBottomPanel: Icons.keyboard_arrow_down_rounded else: Icons.keyboard_arrow_up_rounded, size: 18.0, color: th.textMuted), tooltip: t("طي/فتح اللوحة السفلية (Ctrl+J)", "Toggle Panel (Ctrl+J)"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
+            QudsPanelDockControls(
+              panelPosition: panelPosition,
+              showPanel: showBottomPanel,
+              panelMaximized: panelMaximized,
+              accentColor: th.accentColor,
+              mutedColor: th.textMuted,
+              isArabic: widget.isArabic,
+              onMovePanel: (pos: String) -> _setPanelPosition(pos),
+              onToggleMaximize: _togglePanelMaximized,
+              onToggleCollapse: _toggleBottomPanel
+            )
     if not fullHeight and not showBottomPanel:
-      return Container(decoration: BoxDecoration(color: th.shellBg, border: Border(top: BorderSide(color: th.borderColor))), child: header)
+      return Container(key: Key("ide_workbench_panel"), decoration: BoxDecoration(color: th.shellBg, border: Border(top: BorderSide(color: th.borderColor))), child: header)
     var tabBody: Widget = QudsWorkspaceProblemsPanel(
       report: workspaceReport,
       isArabic: widget.isArabic,
@@ -2079,9 +2223,17 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         onRefreshScope: _evaluateActiveFileScopeForWatch
       )
     body = Column(children: [header, Expanded(child: tabBody)])
-    if fullHeight:
-      return Container(color: th.shellBg, child: body)
+    if fullHeight or maximized:
+      return Container(key: Key("ide_workbench_panel"), color: th.shellBg, child: body)
+    if sideDocked:
+      sideBorder = if panelPosition == "left": Border(right: BorderSide(color: th.borderColor)) else: Border(left: BorderSide(color: th.borderColor))
+      return Container:
+        key: Key("ide_workbench_panel")
+        width: sidePanelWidth
+        decoration: BoxDecoration(color: th.shellBg, border: sideBorder)
+        child: body
     return Container:
+      key: Key("ide_workbench_panel")
       height: bottomPanelHeight
       decoration: BoxDecoration(color: th.shellBg, border: Border(top: BorderSide(color: th.borderColor)))
       child: body
@@ -2328,34 +2480,34 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
     # Authentic VS Code Desktop Title & Command Center Bar
     return Container:
-      height: 44.0
-      padding: EdgeInsets.symmetric(horizontal: 10.0)
+      height: 42.0
+      padding: EdgeInsets.symmetric(horizontal: 6.0)
       decoration: BoxDecoration(color: th.topBarBg, border: botEdge)
       child: Row:
         children:
           if workspaceMode == 0:
-            IconButton(key: Key("ide_toggle_sidebar_btn"), tooltip: t("إظهار/إخفاء الشريط الجانبي (Ctrl+B)", "Toggle Sidebar (Ctrl+B)"), onPressed: _toggleSidebar, icon: Icon(if showSidebar: Icons.menu_open_rounded else: Icons.menu_rounded, color: th.textMuted, size: 19.0), visualDensity: VisualDensity.compact)
-          ClipRRect(borderRadius: BorderRadius.circular(6.0), child: Image.asset("assets/icons/app_icon.png", width: 24.0, height: 24.0))
-          SizedBox(width: 7.0)
-          Text(t("قدس IDE", "Quds IDE"), style: TextStyle(color: th.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w800))
-          SizedBox(width: 8.0)
+            IconButton(key: Key("ide_toggle_sidebar_btn"), tooltip: t("إظهار/إخفاء الشريط الجانبي (Ctrl+B)", "Toggle Sidebar (Ctrl+B)"), onPressed: _toggleSidebar, icon: Icon(if showSidebar: Icons.menu_open_rounded else: Icons.menu_rounded, color: th.textMuted, size: 18.0), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
+          ClipRRect(borderRadius: BorderRadius.circular(5.0), child: Image.asset("assets/icons/app_icon.png", width: 22.0, height: 22.0))
+          SizedBox(width: 5.0)
+          Text(t("قدس IDE", "Quds IDE"), style: TextStyle(color: th.textPrimary, fontSize: 12.8, fontWeight: FontWeight.w800))
+          SizedBox(width: 6.0)
           Container:
             padding: EdgeInsets.all(2.0)
             decoration: BoxDecoration(color: th.shellBg, borderRadius: BorderRadius.circular(7.0), border: Border.all(color: th.borderColor))
             child: Row:
               mainAxisSize: MainAxisSize.min
               children:
-                InkWell(key: Key("ide_mode_code"), onTap: () -> _setWorkspaceMode(0), borderRadius: BorderRadius.circular(5.0), child: Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.5), decoration: BoxDecoration(color: if workspaceMode == 0: th.accentColor else: Colors.transparent, borderRadius: BorderRadius.circular(5.0)), child: Row(children: [Icon(Icons.code_rounded, size: 13.5, color: if workspaceMode == 0: Color(0xFFFFFFFF) else: th.textMuted), SizedBox(width: 4.0), Text(t("IDE", "IDE"), style: TextStyle(color: if workspaceMode == 0: Color(0xFFFFFFFF) else: th.textPrimary, fontSize: 11.0, fontWeight: FontWeight.w700))])))
+                InkWell(key: Key("ide_mode_code"), onTap: () -> _setWorkspaceMode(0), borderRadius: BorderRadius.circular(5.0), child: Container(padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 3.0), decoration: BoxDecoration(color: if workspaceMode == 0: th.accentColor else: Colors.transparent, borderRadius: BorderRadius.circular(5.0)), child: Row(children: [Icon(Icons.code_rounded, size: 13.0, color: if workspaceMode == 0: Color(0xFFFFFFFF) else: th.textMuted), SizedBox(width: 3.0), Text(t("IDE", "IDE"), style: TextStyle(color: if workspaceMode == 0: Color(0xFFFFFFFF) else: th.textPrimary, fontSize: 10.6, fontWeight: FontWeight.w700))])))
                 SizedBox(width: 2.0)
-                InkWell(key: Key("ide_mode_web_control"), onTap: () -> _setWorkspaceMode(1), borderRadius: BorderRadius.circular(5.0), child: Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.5), decoration: BoxDecoration(color: if workspaceMode == 1: Color(0xFF0EA5E9) else: Colors.transparent, borderRadius: BorderRadius.circular(5.0)), child: Row(children: [Icon(Icons.hub_rounded, size: 13.5, color: if workspaceMode == 1: Color(0xFFFFFFFF) else: th.textMuted), SizedBox(width: 4.0), Text(t("الويب", "Web"), style: TextStyle(color: if workspaceMode == 1: Color(0xFFFFFFFF) else: th.textPrimary, fontSize: 11.0, fontWeight: FontWeight.w700))])))
-          SizedBox(width: 8.0)
+                InkWell(key: Key("ide_mode_web_control"), onTap: () -> _setWorkspaceMode(1), borderRadius: BorderRadius.circular(5.0), child: Container(padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 3.0), decoration: BoxDecoration(color: if workspaceMode == 1: Color(0xFF0EA5E9) else: Colors.transparent, borderRadius: BorderRadius.circular(5.0)), child: Row(children: [Icon(Icons.hub_rounded, size: 13.0, color: if workspaceMode == 1: Color(0xFFFFFFFF) else: th.textMuted), SizedBox(width: 3.0), Text(t("الويب", "Web"), style: TextStyle(color: if workspaceMode == 1: Color(0xFFFFFFFF) else: th.textPrimary, fontSize: 10.6, fontWeight: FontWeight.w700))])))
+          SizedBox(width: 5.0)
           if workspaceMode == 0 and projects.isNotEmpty:
             DropdownButton<String>:
               value: if activeProjectDir.isEmpty: projects[0].dirPath else: activeProjectDir
               dropdownColor: th.sidebarBg
               underline: SizedBox.shrink()
               isDense: true
-              style: TextStyle(color: th.accentColor, fontFamily: "Cairo", fontSize: 12.0, fontWeight: FontWeight.w700)
+              style: TextStyle(color: th.accentColor, fontFamily: "Cairo", fontSize: 11.4, fontWeight: FontWeight.w700)
               items: projects.map((p: IdeProjectSummary) -> DropdownMenuItem<String>(value: p.dirPath, child: Text("{p.name} ({_kindBadgeText(p.kind)})"))).toList()
               onChanged: (v: String?) -> :
                 if v != null:
@@ -2363,51 +2515,70 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                     if p.dirPath == v:
                       _openProject(p)
                       break
-          SizedBox(width: 10.0)
+          SizedBox(width: 6.0)
           # VS Code Center Command Center / Quick Open Pill
           Expanded:
             child: Center:
               child: ConstrainedBox:
-                constraints: BoxConstraints(maxWidth: 380.0)
+                constraints: BoxConstraints(maxWidth: 360.0)
                 child: InkWell:
                   key: Key("ide_cmd_palette_trigger")
                   onTap: () -> _openPalette("")
                   borderRadius: BorderRadius.circular(6.0)
                   child: Container:
-                    height: 28.0
-                    padding: EdgeInsets.symmetric(horizontal: 10.0)
+                    height: 27.0
+                    padding: EdgeInsets.symmetric(horizontal: 8.0)
                     decoration: BoxDecoration(color: th.inputBg.withValues(alpha: 0.72), borderRadius: BorderRadius.circular(6.0), border: Border.all(color: th.borderColor))
                     child: Row:
                       children:
-                        Icon(Icons.search_rounded, size: 14.0, color: th.textMuted)
-                        SizedBox(width: 6.0)
-                        Expanded(child: Text(t("{activeProjectName} — بحث سريع (Ctrl+P / Ctrl+Shift+P)", "{activeProjectName} — Quick Open (Ctrl+P / Ctrl+Shift+P)"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textMuted, fontSize: 11.2)))
-          SizedBox(width: 8.0)
-          IconButton(key: Key("ide_new_proj_btn"), tooltip: t("مشروع جديد بقوالب متعددة", "New Project (13 Templates)"), onPressed: _openNewProjectDialog, icon: Icon(Icons.create_new_folder_outlined, color: th.textPrimary, size: 18.0), visualDensity: VisualDensity.compact)
+                        Icon(Icons.search_rounded, size: 13.5, color: th.textMuted)
+                        SizedBox(width: 5.0)
+                        Expanded(child: Text(t("{activeProjectName} — بحث سريع (Ctrl+P / Ctrl+Shift+P)", "{activeProjectName} — Quick Open (Ctrl+P / Ctrl+Shift+P)"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textMuted, fontSize: 10.8)))
+          SizedBox(width: 5.0)
+          IconButton(key: Key("ide_new_proj_btn"), tooltip: t("مشروع جديد بقوالب متعددة", "New Project (13 Templates)"), onPressed: _openNewProjectDialog, icon: Icon(Icons.create_new_folder_outlined, color: th.textPrimary, size: 17.5), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
           if workspaceMode == 0:
-            IconButton(key: Key("ide_save_btn"), tooltip: t("حفظ الكل (Ctrl+S)", "Save All (Ctrl+S)"), onPressed: _saveAllFiles, icon: Icon(Icons.save_outlined, color: if dirtyFiles.isNotEmpty: th.accentColor else: th.textPrimary, size: 18.0), visualDensity: VisualDensity.compact)
+            IconButton(key: Key("ide_save_btn"), tooltip: t("حفظ الكل (Ctrl+S)", "Save All (Ctrl+S)"), onPressed: _saveAllFiles, icon: Icon(Icons.save_outlined, color: if dirtyFiles.isNotEmpty: th.accentColor else: th.textPrimary, size: 17.5), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
           if workspaceMode == 0:
-            IconButton(key: Key("ide_hot_reload_btn"), tooltip: t("تحديث حي (Ctrl+Shift+R)", "Stateful Hot-Reload (Ctrl+Shift+R)"), onPressed: _hotReloadLive, icon: Icon(Icons.bolt_rounded, color: Color(0xFFF59E0B), size: 19.0), visualDensity: VisualDensity.compact)
+            IconButton(key: Key("ide_hot_reload_btn"), tooltip: t("تحديث حي (Ctrl+Shift+R)", "Stateful Hot-Reload (Ctrl+Shift+R)"), onPressed: _hotReloadLive, icon: Icon(Icons.bolt_rounded, color: Color(0xFFF59E0B), size: 18.0), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
           if workspaceMode == 0:
-            SizedBox(width: 4.0)
+            SizedBox(width: 3.0)
           if workspaceMode == 0:
             FilledButton.icon:
               key: Key("ide_run_btn")
               onPressed: _runProjectLive
-              style: FilledButton.styleFrom(backgroundColor: runBg, foregroundColor: Color(0xFF04140E), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0), minimumSize: Size(0.0, 30.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6.0)))
-              icon: Icon(runIcon, size: 16.0)
-              label: Text(runLabel, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5))
+              style: FilledButton.styleFrom(backgroundColor: runBg, foregroundColor: Color(0xFF04140E), padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0), minimumSize: Size(0.0, 28.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6.0)))
+              icon: Icon(runIcon, size: 15.0)
+              label: Text(runLabel, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.0))
           if workspaceMode == 0:
-            SizedBox(width: 5.0)
+            SizedBox(width: 4.0)
           if workspaceMode == 0:
             FilledButton.icon:
               key: Key("ide_pack_btn")
               onPressed: _openPackageExportSheet
-              style: FilledButton.styleFrom(backgroundColor: th.accentColor, foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0), minimumSize: Size(0.0, 30.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6.0)))
-              icon: Icon(Icons.archive_outlined, size: 15.0)
-              label: Text(t("تحزيم .qapp", "Pack .qapp"), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5))
+              style: FilledButton.styleFrom(backgroundColor: th.accentColor, foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0), minimumSize: Size(0.0, 28.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6.0)))
+              icon: Icon(Icons.archive_outlined, size: 14.5)
+              label: Text(t("تحزيم .qapp", "Pack .qapp"), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.0))
+          if workspaceMode == 0:
+            SizedBox(width: 4.0)
+          if workspaceMode == 0:
+            QudsVsCodeLayoutToolbar(
+              showSidebar: showSidebar,
+              showPanel: showBottomPanel,
+              sidebarPosition: sidebarPosition,
+              panelPosition: panelPosition,
+              panelMaximized: panelMaximized,
+              accentColor: th.accentColor,
+              mutedColor: th.textMuted,
+              borderColor: th.borderColor,
+              popupBg: th.sidebarBg,
+              textColor: th.textPrimary,
+              isArabic: widget.isArabic,
+              onToggleSidebar: _toggleSidebar,
+              onTogglePanel: _toggleBottomPanel,
+              onSelectLayoutAction: _handleWorkbenchLayoutAction
+            )
           SizedBox(width: 2.0)
-          IconButton(key: Key("ide_lang_toggle"), tooltip: t("تبديل اللغة", "Switch Language"), onPressed: widget.onToggleLanguage, icon: Icon(Icons.translate_rounded, color: th.textMuted, size: 18.0), visualDensity: VisualDensity.compact)
+          IconButton(key: Key("ide_lang_toggle"), tooltip: t("تبديل اللغة", "Switch Language"), onPressed: widget.onToggleLanguage, icon: Icon(Icons.translate_rounded, color: th.textMuted, size: 17.0), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
 
   _activeEnclosingSymbol() -> String:
     var best = ""
@@ -3108,17 +3279,53 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
             onOpenOutline: () -> _selectActivityTab(2)
           )
         Expanded:
-          child: Row:
-            crossAxisAlignment: CrossAxisAlignment.stretch
-            children:
-              Expanded(flex: 5, child: _buildPrimaryEditorSurface(wide))
-              if wide and splitFile.isNotEmpty:
-                Expanded(flex: 4, child: _buildSplitSecondaryPane())
-              if wide and showLivePreview:
-                Expanded(
-                  flex: 4,
-                  child: Container(
-                    decoration: BoxDecoration(border: BorderDirectional(start: BorderSide(color: th.borderColor, width: 1.5))),
+          child: LayoutBuilder:
+            builder: (ctx: BuildContext, box: BoxConstraints) -> :
+              totalW = if box.maxWidth > 200.0: box.maxWidth else: 800.0
+              hasSplit = wide and splitFile.isNotEmpty
+              hasPrev = wide and showLivePreview
+              primFlex = (splitEditorRatio * 1000.0).round().clamp(200, 800).toInt()
+              secFlex = (1000 - primFlex).clamp(200, 800).toInt()
+              onSplitDelta = (dx: double) -> :
+                signed = if widget.isArabic: -dx else: dx
+                updR = () -> :
+                  splitEditorRatio = (splitEditorRatio + signed / totalW).clamp(0.22, 0.78).toDouble()
+                setState(updR)
+              onPrevDelta = (dx: double) -> :
+                signed = if widget.isArabic: dx else: -dx
+                updP = () -> :
+                  livePreviewWidth = (livePreviewWidth + signed).clamp(220.0, 680.0).toDouble()
+                setState(updP)
+              var editorRowChildren: List<Widget> = [
+                Expanded(flex: primFlex, child: _buildPrimaryEditorSurface(wide))
+              ]
+              if hasSplit:
+                editorRowChildren.add(
+                  QudsResizableSplitter(
+                    key: Key("ide_splitter_split_editor"),
+                    axis: Axis.vertical,
+                    borderColor: th.borderColor,
+                    accentColor: th.accentColor,
+                    onDelta: onSplitDelta,
+                    onDoubleTapReset: _resetSplitEditorRatio
+                  )
+                )
+                editorRowChildren.add(Expanded(flex: secFlex, child: _buildSplitSecondaryPane()))
+              if hasPrev:
+                editorRowChildren.add(
+                  QudsResizableSplitter(
+                    key: Key("ide_splitter_live_preview"),
+                    axis: Axis.vertical,
+                    borderColor: th.borderColor,
+                    accentColor: th.accentColor,
+                    onDelta: onPrevDelta,
+                    onDoubleTapReset: _resetLivePreviewWidth
+                  )
+                )
+                editorRowChildren.add(
+                  SizedBox(
+                    key: Key("ide_live_preview_container"),
+                    width: livePreviewWidth,
                     child: IdeLivePreviewPanel(
                       title: activeProjectName,
                       workspace: workspace,
@@ -3131,6 +3338,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                     )
                   )
                 )
+              return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: editorRowChildren)
 
   _mobileNavItem(tabIdx: int, keyId: String, icon: IconData, title: String, badgeCount: int = 0, badgeColor: Color? = null) -> Widget:
     th = _theme()
@@ -4291,7 +4499,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       IdeCommandEntry(id: "zoom_in", arLabel: "تكبير خط المحرر", enLabel: "Editor Zoom In", shortcut: "Ctrl++", icon: Icons.zoom_in_rounded, onRun: () -> editorHandle.zoomIn()),
       IdeCommandEntry(id: "zoom_out", arLabel: "تصغير خط المحرر", enLabel: "Editor Zoom Out", shortcut: "Ctrl+-", icon: Icons.zoom_out_rounded, onRun: () -> editorHandle.zoomOut()),
       IdeCommandEntry(id: "sidebar", arLabel: "إظهار / إخفاء الشريط الجانبي", enLabel: "Toggle Primary Side Bar", shortcut: "Ctrl+B", icon: Icons.view_sidebar_outlined, onRun: _toggleSidebar),
-      IdeCommandEntry(id: "panel", arLabel: "إظهار / إخفاء اللوحة السفلية", enLabel: "Toggle Bottom Panel", shortcut: "Ctrl+J", icon: Icons.border_bottom_rounded, onRun: _toggleBottomPanel),
+      IdeCommandEntry(id: "sidebar_left", arLabel: "نقل الشريط الجانبي إلى اليسار", enLabel: "View: Move Primary Side Bar Left", shortcut: "", icon: Icons.align_horizontal_left_rounded, onRun: () -> _setSidebarPosition("left")),
+      IdeCommandEntry(id: "sidebar_right", arLabel: "نقل الشريط الجانبي إلى اليمين", enLabel: "View: Move Primary Side Bar Right", shortcut: "", icon: Icons.align_horizontal_right_rounded, onRun: () -> _setSidebarPosition("right")),
+      IdeCommandEntry(id: "panel", arLabel: "إظهار / إخفاء اللوحة السفلية", enLabel: "Toggle Panel", shortcut: "Ctrl+J", icon: Icons.border_bottom_rounded, onRun: _toggleBottomPanel),
+      IdeCommandEntry(id: "panel_bottom", arLabel: "نقل اللوحة إلى الأسفل", enLabel: "View: Move Panel to Bottom", shortcut: "", icon: Icons.align_vertical_bottom_rounded, onRun: () -> _setPanelPosition("bottom")),
+      IdeCommandEntry(id: "panel_left", arLabel: "نقل اللوحة إلى اليسار", enLabel: "View: Move Panel Left", shortcut: "", icon: Icons.border_left_rounded, onRun: () -> _setPanelPosition("left")),
+      IdeCommandEntry(id: "panel_right", arLabel: "نقل اللوحة إلى اليمين", enLabel: "View: Move Panel Right", shortcut: "", icon: Icons.border_right_rounded, onRun: () -> _setPanelPosition("right")),
+      IdeCommandEntry(id: "panel_max", arLabel: "تكبير / استعادة حجم اللوحة", enLabel: "View: Toggle Maximized Panel Size", shortcut: "", icon: Icons.open_in_full_rounded, onRun: _togglePanelMaximized),
+      IdeCommandEntry(id: "reset_layout", arLabel: "إعادة ضبط تخطيط ومواقع اللوحات", enLabel: "View: Reset Workbench Layout", shortcut: "", icon: Icons.restart_alt_rounded, onRun: _resetWorkbenchLayout),
       IdeCommandEntry(id: "new_file", arLabel: "إنشاء ملف جديد في المشروع", enLabel: "New File", shortcut: "Ctrl+N", icon: Icons.note_add_outlined, onRun: () -> _openNewFileDialogIn("lib")),
       IdeCommandEntry(id: "new_folder", arLabel: "إنشاء مجلد جديد", enLabel: "New Folder", shortcut: "", icon: Icons.create_new_folder_outlined, onRun: _openNewFolderDialog),
       IdeCommandEntry(id: "new_proj", arLabel: "مشروع جديد (13 قالب)", enLabel: "New Project (13 Templates)", shortcut: "", icon: Icons.auto_awesome_rounded, onRun: _openNewProjectDialog),
@@ -4335,51 +4550,90 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     testCnt = discoverWorkspaceTests(workspace.files).length
     todoCnt = scanWorkspaceTodos(workspace.files).length
     langBadge = if syntaxCtrl != null: syntaxCtrl!.language.badgeLabel else: "QUDS"
+    uiDir = if widget.isArabic: TextDirection.rtl else: TextDirection.ltr
 
     var codeWorkspace: Widget = SizedBox.shrink()
     if wide:
-      onSidebarDrag = (d: DragUpdateDetails) -> :
-        delta = if widget.isArabic: -d.delta.dx else: d.delta.dx
+      onSidebarDelta = (dx: double) -> :
+        signedDelta = if sidebarPosition == "left": dx else: -dx
         updW = () -> :
-          sidebarWidth = (sidebarWidth + delta).clamp(190.0, 440.0).toDouble()
+          sidebarWidth = (sidebarWidth + signedDelta).clamp(170.0, 540.0).toDouble()
         setState(updW)
-      onPanelDrag = (d: DragUpdateDetails) -> :
+      onBottomPanelDelta = (dy: double) -> :
         updH = () -> :
-          bottomPanelHeight = (bottomPanelHeight - d.delta.dy).clamp(110.0, 380.0).toDouble()
+          bottomPanelHeight = (bottomPanelHeight - dy).clamp(100.0, 560.0).toDouble()
         setState(updH)
-      sidebarResizeHandle = MouseRegion(
-        cursor: SystemMouseCursors.resizeColumn,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onHorizontalDragUpdate: onSidebarDrag,
-          child: Container(width: 4.0, color: Colors.transparent)
-        )
+      onSidePanelDelta = (dx: double) -> :
+        signedDelta = if panelPosition == "left": dx else: -dx
+        updSW = () -> :
+          sidePanelWidth = (sidePanelWidth + signedDelta).clamp(220.0, 620.0).toDouble()
+        setState(updSW)
+
+      sidebarSplitter = QudsResizableSplitter(
+        key: Key("ide_splitter_sidebar"),
+        axis: Axis.vertical,
+        borderColor: th.borderColor,
+        accentColor: th.accentColor,
+        onDelta: onSidebarDelta,
+        onDoubleTapReset: _resetSidebarWidth
       )
-      panelResizeHandle = MouseRegion(
-        cursor: SystemMouseCursors.resizeRow,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onVerticalDragUpdate: onPanelDrag,
-          child: Container(height: 4.0, color: Colors.transparent)
-        )
+      bottomPanelSplitter = QudsResizableSplitter(
+        key: Key("ide_splitter_panel"),
+        axis: Axis.horizontal,
+        borderColor: th.borderColor,
+        accentColor: th.accentColor,
+        onDelta: onBottomPanelDelta,
+        onDoubleTapReset: _resetBottomPanelHeight
       )
-      editorAndBottom = Column(
+      sidePanelSplitter = QudsResizableSplitter(
+        key: Key("ide_splitter_panel"),
+        axis: Axis.vertical,
+        borderColor: th.borderColor,
+        accentColor: th.accentColor,
+        onDelta: onSidePanelDelta,
+        onDoubleTapReset: _resetSidePanelWidth
+      )
+
+      var centerColumnChildren: List<Widget> = []
+      if not (showBottomPanel and panelPosition == "bottom" and panelMaximized):
+        centerColumnChildren.add(Expanded(child: _buildEditorPane(true)))
+      if panelPosition == "bottom":
+        if showBottomPanel and not panelMaximized:
+          centerColumnChildren.add(bottomPanelSplitter)
+        if showBottomPanel and panelMaximized:
+          centerColumnChildren.add(Expanded(child: _buildConsoleBody(false, sideDocked: false, maximized: true)))
+        else:
+          centerColumnChildren.add(_buildConsoleBody(false, sideDocked: false, maximized: false))
+
+      centerStack = Stack(
         children: [
-          Expanded(child: _buildEditorPane(true)),
-          if showBottomPanel:
-            panelResizeHandle,
-          _buildConsoleBody(false)
+          Directionality(textDirection: uiDir, child: Column(children: centerColumnChildren)),
+          if draggingDockId.isNotEmpty:
+            QudsDockDropOverlay(
+              draggingDockId: draggingDockId,
+              accentColor: th.accentColor,
+              isArabic: widget.isArabic,
+              onDropPosition: _handleDockDrop
+            )
         ]
       )
-      codeWorkspace = Row(
-        children: [
-          if showSidebar:
-            _buildSidebar(),
-          if showSidebar:
-            sidebarResizeHandle,
-          Expanded(child: editorAndBottom)
-        ]
-      )
+
+      var dockSlots: List<Widget> = []
+      if sidebarPosition == "left" and showSidebar:
+        dockSlots.add(Directionality(textDirection: uiDir, child: _buildSidebar()))
+        dockSlots.add(sidebarSplitter)
+      if showBottomPanel and panelPosition == "left":
+        dockSlots.add(Directionality(textDirection: uiDir, child: _buildConsoleBody(false, sideDocked: true, maximized: false)))
+        dockSlots.add(sidePanelSplitter)
+      dockSlots.add(Expanded(child: centerStack))
+      if showBottomPanel and panelPosition == "right":
+        dockSlots.add(sidePanelSplitter)
+        dockSlots.add(Directionality(textDirection: uiDir, child: _buildConsoleBody(false, sideDocked: true, maximized: false)))
+      if sidebarPosition == "right" and showSidebar:
+        dockSlots.add(sidebarSplitter)
+        dockSlots.add(Directionality(textDirection: uiDir, child: _buildSidebar()))
+
+      codeWorkspace = Row(textDirection: TextDirection.ltr, children: dockSlots)
     else:
       var mobBody: Widget = _buildEditorPane(false)
       if mobileTab == 1:
@@ -4393,28 +4647,31 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     webControlBody = Theme(data: buildQudsControlTheme(fontFamily: "Cairo"), child: QudsControlHome(vault: webVault, apiClient: webApiClient, localPanel: webLocalPanel, isArabic: widget.isArabic, onToggleLang: widget.onToggleLanguage))
     mainContent = IndexedStack(index: workspaceMode, children: [codeWorkspace, webControlBody])
 
+    activityBarWidget = Directionality(
+      textDirection: uiDir,
+      child: IdeActivityBar(
+        theme: th,
+        workspaceMode: workspaceMode,
+        sidebarTab: sidebarTab,
+        showSidebar: showSidebar,
+        depCount: depCnt,
+        modifiedCount: modCnt,
+        breakpointCount: bpCnt,
+        testCount: testCnt,
+        todoCount: todoCnt,
+        isArabic: widget.isArabic,
+        onSelectSidebarTab: (idx: int) -> _selectActivityTab(idx),
+        onToggleWebControl: () -> _setWorkspaceMode(if workspaceMode == 0: 1 else: 0),
+        onOpenCommandPalette: () -> _openPalette(">"),
+        onOpenSettings: () -> _openSpecialTab(if specialEditorTab == "settings": "" else: "settings"),
+        onCycleTheme: _cycleTheme,
+        onToggleLanguage: widget.onToggleLanguage
+      )
+    )
+
     bodyRow: Widget = if wide: Row(
-      children: [
-        IdeActivityBar(
-          theme: th,
-          workspaceMode: workspaceMode,
-          sidebarTab: sidebarTab,
-          showSidebar: showSidebar,
-          depCount: depCnt,
-          modifiedCount: modCnt,
-          breakpointCount: bpCnt,
-          testCount: testCnt,
-          todoCount: todoCnt,
-          isArabic: widget.isArabic,
-          onSelectSidebarTab: (idx: int) -> _selectActivityTab(idx),
-          onToggleWebControl: () -> _setWorkspaceMode(if workspaceMode == 0: 1 else: 0),
-          onOpenCommandPalette: () -> _openPalette(">"),
-          onOpenSettings: () -> _openSpecialTab(if specialEditorTab == "settings": "" else: "settings"),
-          onCycleTheme: _cycleTheme,
-          onToggleLanguage: widget.onToggleLanguage
-        ),
-        Expanded(child: mainContent)
-      ]
+      textDirection: TextDirection.ltr,
+      children: if sidebarPosition == "left": [activityBarWidget, Expanded(child: mainContent)] else: [Expanded(child: mainContent), activityBarWidget]
     ) else: mainContent
 
     statusBar: Widget = if wide: IdeStatusBar(

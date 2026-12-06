@@ -1,9 +1,20 @@
 /// Pure-Dart live static semantic analyzer for [QudsEditorEngine].
 ///
-/// Detects undefined variables, misspelled identifiers (including inside string
-/// interpolations and compound-assignment targets), and local function arity /
-/// unknown named-parameter mismatches in real time as the user types, providing
-/// exact `.quds` source spans and 1-click Levenshtein Quick Fixes.
+/// Detects in real time as the user types:
+/// - `E200`: Undefined variables/functions (including inside string
+///   interpolations and compound-assignment targets), with 1-click Levenshtein
+///   spelling fixes, Auto-Import (`+ Import quds:*` / workspace `.quds`), and
+///   Create Missing Function / Variable Quick Fixes.
+/// - `E212`: Local function argument count & unknown named-parameter errors.
+/// - `E213`: Undefined fields/methods on inferred local class instances with
+///   1-click spelling Quick Fixes.
+/// - `E300`: Clear static type mismatches (argument types, return types,
+///   `await` outside `async` with 1-click Quick Fix).
+/// - Optional quality warnings (`includeWarnings: true`):
+///   - `W001`: Unused local variable inside a function/block.
+///   - `W002`: Unused `use` import (with 1-click Remove Import Quick Fix).
+///   - `W003`: Unreachable code after `return`/`throw`/`break`/`continue`.
+///   - `W004`: `var` binding never reassigned (with 1-click Remove `var` fix).
 ///
 /// Zero `dart:io` or Flutter dependencies.
 library;
@@ -156,12 +167,57 @@ const Set<String> _testBuiltinIdentifiers = {
   'test',
 };
 
+/// Describes an auto-import candidate discovered in `quds:*` SDKs or sibling
+/// workspace `.quds` files for an undefined identifier (`E200`).
+class QudsAutoImportCandidate {
+  const QudsAutoImportCandidate({
+    required this.uri,
+    required this.importStatement,
+    required this.label,
+  });
+
+  final String uri;
+  final String importStatement;
+  final String label;
+}
+
+class _TrackedBinding {
+  _TrackedBinding({
+    required this.name,
+    required this.span,
+    required this.isMutable,
+    required this.isLocal,
+    required this.isParameter,
+  });
+
+  final String name;
+  final SourceSpan span;
+  final bool isMutable;
+  final bool isLocal;
+  final bool isParameter;
+  bool read = false;
+  bool mutated = false;
+}
+
+class _TrackedImport {
+  _TrackedImport({
+    required this.decl,
+    required this.providedNames,
+  });
+
+  final ImportDeclaration decl;
+  final Set<String> providedNames;
+  bool used = false;
+}
+
 class _LexicalScope {
   _LexicalScope({
     required this.names,
     required this.userNames,
     required this.functions,
     required this.shadowedFns,
+    required this.types,
+    required this.bindings,
     required this.suppressUnknown,
   });
 
@@ -169,6 +225,8 @@ class _LexicalScope {
   final Set<String> userNames;
   final Map<String, List<FunctionDeclaration>> functions;
   final Set<String> shadowedFns;
+  final Map<String, String> types;
+  final Map<String, _TrackedBinding> bindings;
   final bool suppressUnknown;
 
   _LexicalScope child({
@@ -176,7 +234,6 @@ class _LexicalScope {
     Iterable<String> extraNames = const [],
     Iterable<String> extraUserNames = const [],
     bool shadowExtras = false,
-    bool copyFunctions = false,
   }) {
     final nextNames = Set<String>.from(names)..addAll(extraNames);
     final nextUsers = Set<String>.from(userNames)..addAll(extraUserNames);
@@ -184,30 +241,40 @@ class _LexicalScope {
     if (shadowExtras) {
       nextShadow.addAll(extraNames);
     }
-    final nextFns = copyFunctions
-        ? <String, List<FunctionDeclaration>>{
-            for (final e in functions.entries) e.key: List.of(e.value),
-          }
-        : functions;
     return _LexicalScope(
       names: nextNames,
       userNames: nextUsers,
-      functions: nextFns,
+      functions: functions,
       shadowedFns: nextShadow,
+      types: Map<String, String>.from(types),
+      bindings: Map<String, _TrackedBinding>.from(bindings),
       suppressUnknown: suppressUnknown ?? this.suppressUnknown,
     );
   }
 
-  void bindLocal(String name) {
+  void bindLocal(
+    String name, {
+    String? type,
+    _TrackedBinding? tracked,
+  }) {
     if (name.isEmpty || name == '_') return;
     names.add(name);
     userNames.add(name);
     shadowedFns.add(name);
+    if (type != null && type.isNotEmpty) {
+      types[name] = type;
+    } else {
+      types.remove(name);
+    }
+    if (tracked != null) {
+      bindings[name] = tracked;
+    }
   }
 }
 
-/// Runs live undefined-identifier (`E200`) and local function arity / named
-/// parameter (`E212`) checks on a parsed list of Quds [statements].
+/// Runs live undefined-identifier (`E200`), local function arity/named-param
+/// (`E212`), local class member (`E213`), static type (`E300`), and optional
+/// quality warning (`W001`–`W004`) checks on parsed Quds [statements].
 class QudsLiveStaticAnalyzer {
   QudsLiveStaticAnalyzer({
     required this.source,
@@ -215,7 +282,9 @@ class QudsLiveStaticAnalyzer {
     required this.diagnostics,
     required this.resolveImportExports,
     required this.editDistance,
+    this.findAutoImports,
     this.sessionGlobals = const {},
+    this.includeWarnings = false,
   });
 
   final String source;
@@ -223,11 +292,20 @@ class QudsLiveStaticAnalyzer {
   final List<QudsEditorDiagnostic> diagnostics;
   final Set<String>? Function(ImportDeclaration stmt) resolveImportExports;
   final int Function(String a, String b) editDistance;
+  final List<QudsAutoImportCandidate> Function(String symbolName)?
+      findAutoImports;
   final Iterable<String> sessionGlobals;
+  final bool includeWarnings;
 
   final Set<String> _emittedKeys = {};
   final Map<String, ClassDeclaration> _topLevelClasses = {};
   final Set<String> _topLevelBindings = {};
+  final Map<String, String> _topLevelBindingTypes = {};
+  final List<_TrackedImport> _trackedImports = [];
+  final List<_TrackedBinding> _allTrackedBindings = [];
+
+  int _importInsertOffset = 0;
+  FunctionDeclaration? _activeFunction;
 
   void analyze(List<Statement> statements) {
     if (statements.isEmpty) return;
@@ -241,19 +319,34 @@ class QudsLiveStaticAnalyzer {
 
     var hasOpaqueScope = false;
     final topLevelFunctions = <String, List<FunctionDeclaration>>{};
+    final rootTypes = <String, String>{};
+    var lastImportLine = 0;
 
     for (final stmt in statements) {
       if (stmt is PartDirective && stmt.of) {
         hasOpaqueScope = true;
       } else if (stmt is ImportDeclaration && !stmt.export) {
+        lastImportLine = stmt.span.line;
         if (stmt.prefix != null) {
           rootNames.add(stmt.prefix!);
           userNames.add(stmt.prefix!);
+          if (stmt.condition == null) {
+            _trackedImports.add(_TrackedImport(
+              decl: stmt,
+              providedNames: {stmt.prefix!},
+            ));
+          }
         } else {
           final exports = resolveImportExports(stmt);
           if (exports != null) {
             rootNames.addAll(exports);
             userNames.addAll(exports);
+            if (stmt.condition == null) {
+              _trackedImports.add(_TrackedImport(
+                decl: stmt,
+                providedNames: exports,
+              ));
+            }
           } else {
             hasOpaqueScope = true;
           }
@@ -287,7 +380,18 @@ class QudsLiveStaticAnalyzer {
       } else if (stmt is Binding && stmt.operator == '=') {
         _topLevelBindings.add(stmt.name);
         userNames.add(stmt.name);
+        if (stmt.type != null && stmt.type!.isNotEmpty) {
+          _topLevelBindingTypes[stmt.name] = _normalizeType(stmt.type!);
+        }
       }
+    }
+
+    if (lastImportLine > 0 && lastImportLine < lineStarts.length) {
+      _importInsertOffset = lineStarts[lastImportLine];
+    } else if (lastImportLine > 0) {
+      _importInsertOffset = source.length;
+    } else {
+      _importInsertOffset = 0;
     }
 
     final rootScope = _LexicalScope(
@@ -295,15 +399,47 @@ class QudsLiveStaticAnalyzer {
       userNames: userNames,
       functions: topLevelFunctions,
       shadowedFns: <String>{},
+      types: rootTypes,
+      bindings: <String, _TrackedBinding>{},
       suppressUnknown: hasOpaqueScope,
     );
     _walkBlock(statements, rootScope, isTopLevel: true);
+
+    if (includeWarnings) {
+      _emitQualityWarnings();
+    }
   }
 
   int _offsetAt(int line, int column) {
     final l = (line - 1).clamp(0, lineStarts.length - 1);
     final c = (column - 1).clamp(0, source.length);
     return (lineStarts[l] + c).clamp(0, source.length);
+  }
+
+  int _lineStartOffset(int line) {
+    final l = (line - 1).clamp(0, lineStarts.length - 1);
+    return lineStarts[l];
+  }
+
+  int _lineEndOffsetWithNewline(int line) {
+    final nextIdx = line;
+    if (nextIdx < lineStarts.length) return lineStarts[nextIdx];
+    return source.length;
+  }
+
+  void _markNameUsed(String name, _LexicalScope scope) {
+    final tb = scope.bindings[name];
+    if (tb != null) tb.read = true;
+    for (final imp in _trackedImports) {
+      if (!imp.used && imp.providedNames.contains(name)) {
+        imp.used = true;
+      }
+    }
+  }
+
+  void _markBindingMutated(String name, _LexicalScope scope) {
+    final tb = scope.bindings[name];
+    if (tb != null) tb.mutated = true;
   }
 
   String? _findClosest(
@@ -335,6 +471,7 @@ class QudsLiveStaticAnalyzer {
     SourceSpan span,
     _LexicalScope scope, {
     bool isMutationTarget = false,
+    CallExpression? asCall,
   }) {
     if (scope.suppressUnknown || name.isEmpty || name == '_') return;
     final start = _offsetAt(span.line, span.column);
@@ -348,25 +485,106 @@ class QudsLiveStaticAnalyzer {
     );
     final fixes = <QudsQuickFix>[];
     String? help;
-    if (closest != null) {
-      if (start < end && source.substring(start, end) == name) {
+
+    // 1. Auto-Import Quick Fixes (`+ Import quds:math` / `+ Import helpers.quds`)
+    if (!isMutationTarget && findAutoImports != null) {
+      final candidates = findAutoImports!(name);
+      for (final cand in candidates.take(2)) {
+        final insertText = _importInsertOffset == source.length &&
+                source.isNotEmpty &&
+                !source.endsWith('\n')
+            ? '\n${cand.importStatement}\n'
+            : '${cand.importStatement}\n';
         fixes.add(QudsQuickFix(
-          title: 'Did you mean `$closest`?',
+          title: 'Import `${cand.label}` (${cand.importStatement})',
           edits: [
             QudsTextEdit(
-              startOffset: start,
-              endOffset: end,
-              replacement: closest,
+              startOffset: _importInsertOffset,
+              endOffset: _importInsertOffset,
+              replacement: insertText,
             ),
           ],
         ));
+        help ??= 'Import `${cand.label}` with `${cand.importStatement}`.';
+      }
+    }
+
+    // 2. Spelling Quick Fix (`Did you mean ...?`)
+    if (closest != null) {
+      if (start < end && source.substring(start, end) == name) {
+        fixes.insert(
+          0,
+          QudsQuickFix(
+            title: 'Did you mean `$closest`?',
+            edits: [
+              QudsTextEdit(
+                startOffset: start,
+                endOffset: end,
+                replacement: closest,
+              ),
+            ],
+          ),
+        );
       }
       help = 'Did you mean `$closest`?';
-    } else if (isMutationTarget) {
-      help = 'Declare `var $name = ...` before updating it.';
-    } else {
-      help = 'Check the spelling or define `$name` before using it.';
     }
+
+    // 3. Create Missing Function / Variable Quick Fix
+    if (asCall != null) {
+      final params = <String>[];
+      for (var i = 0; i < asCall.arguments.length; i++) {
+        final arg = asCall.arguments[i];
+        final pName = arg.name ??
+            (arg.value is Identifier
+                ? (arg.value as Identifier).name
+                : 'arg$i');
+        final pType = _inferExprType(arg.value, scope);
+        params.add(pType != null ? '$pName: $pType' : pName);
+      }
+      final stub =
+          '\n$name(${params.join(', ')}) -> Object?:\n  # TODO: implement $name\n  return null\n';
+      fixes.add(QudsQuickFix(
+        title: 'Create function `$name(${params.join(', ')})`',
+        edits: [
+          QudsTextEdit(
+            startOffset: source.length,
+            endOffset: source.length,
+            replacement: source.endsWith('\n') ? stub : '\n$stub',
+          ),
+        ],
+      ));
+    } else if (!isMutationTarget && closest == null) {
+      final lineStart = _lineStartOffset(span.line);
+      final indentLen = _leadingSpacesAt(lineStart);
+      final indent = ' ' * indentLen;
+      fixes.add(QudsQuickFix(
+        title: 'Declare `$name = ...` above',
+        edits: [
+          QudsTextEdit(
+            startOffset: lineStart,
+            endOffset: lineStart,
+            replacement: '$indent$name = null\n',
+          ),
+        ],
+      ));
+    } else if (isMutationTarget && closest == null) {
+      final lineStart = _lineStartOffset(span.line);
+      final indentLen = _leadingSpacesAt(lineStart);
+      final indent = ' ' * indentLen;
+      fixes.add(QudsQuickFix(
+        title: 'Declare `var $name = 0` above',
+        edits: [
+          QudsTextEdit(
+            startOffset: lineStart,
+            endOffset: lineStart,
+            replacement: '${indent}var $name = 0\n',
+          ),
+        ],
+      ));
+      help ??= 'Declare `var $name = ...` before updating it.';
+    }
+
+    help ??= 'Check the spelling or define `$name` before using it.';
 
     diagnostics.add(QudsEditorDiagnostic(
       code: 'E200',
@@ -381,10 +599,174 @@ class QudsLiveStaticAnalyzer {
     ));
   }
 
+  int _leadingSpacesAt(int lineStart) {
+    var i = lineStart;
+    while (i < source.length && source.codeUnitAt(i) == 32) {
+      i++;
+    }
+    return i - lineStart;
+  }
+
   String _stripTypeArgs(String typeName) {
     final idx = typeName.indexOf('<');
     final base = idx >= 0 ? typeName.substring(0, idx) : typeName;
     return base.endsWith('?') ? base.substring(0, base.length - 1) : base;
+  }
+
+  String _normalizeType(String raw) {
+    final t = raw.trim();
+    if (t.startsWith('readonly ')) {
+      return t.substring('readonly '.length).trim();
+    }
+    return t;
+  }
+
+  String? _inferExprType(Expression expr, _LexicalScope scope) {
+    switch (expr) {
+      case Literal(:final value):
+        if (value is int) return 'int';
+        if (value is double) return 'double';
+        if (value is String) return 'String';
+        if (value is bool) return 'bool';
+        if (value == null) return 'Null';
+        return null;
+      case InterpolatedString():
+        return 'String';
+      case ListExpression():
+      case CollectionFor():
+        return 'List';
+      case MapExpression():
+      case MapComprehension():
+        return 'Map';
+      case SetExpression():
+        return 'Set';
+      case DurationLiteral():
+        return 'Duration';
+      case Identifier(:final name):
+        return scope.types[name];
+      case CallExpression(:final callee):
+        if (callee is Identifier) {
+          final name = callee.name;
+          if (_topLevelClasses.containsKey(name)) return name;
+          final fns = scope.functions[name];
+          if (fns != null && fns.length == 1) {
+            final ret = fns.first.returnType;
+            if (ret != null && ret.isNotEmpty && ret != '<infer>') {
+              return _normalizeType(ret);
+            }
+          }
+        }
+        return null;
+      case UnaryExpression(:final operator, :final operand):
+        if (operator == 'not' || operator == '!') return 'bool';
+        if (operator == '-') return _inferExprType(operand, scope);
+        return null;
+      case BinaryExpression(:final left, :final operator, :final right):
+        if (const {'==', '!=', '<', '<=', '>', '>=', 'and', 'or', '&&', '||'}
+            .contains(operator)) {
+          return 'bool';
+        }
+        final lt = _inferExprType(left, scope);
+        final rt = _inferExprType(right, scope);
+        if (operator == '+') {
+          if (lt == 'String' || rt == 'String') return 'String';
+          if (lt == 'int' && rt == 'int') return 'int';
+          if (lt == 'double' || rt == 'double') return 'double';
+        }
+        if (operator == '/') return 'double';
+        if (operator == '~/') return 'int';
+        if (const {'-', '*', '%'}.contains(operator)) {
+          if (lt == 'int' && rt == 'int') return 'int';
+          if (lt == 'double' || rt == 'double') return 'double';
+        }
+        return null;
+      case TypeTestExpression(:final operator, :final type):
+        if (operator == 'is' || operator == 'is!') return 'bool';
+        if (operator == 'as') return _normalizeType(type);
+        return null;
+      case ConversionExpression(:final type, :final safe):
+        final t = _normalizeType(type);
+        return safe && !t.endsWith('?') ? '$t?' : t;
+      default:
+        return null;
+    }
+  }
+
+  bool _isTypeAssignable(String actualRaw, String expectedRaw) {
+    final actual = _normalizeType(actualRaw);
+    final expected = _normalizeType(expectedRaw);
+    if (actual.isEmpty || expected.isEmpty || expected == '<infer>') {
+      return true;
+    }
+    if (expected == 'dynamic' ||
+        expected == 'Object' ||
+        expected == 'Object?') {
+      return true;
+    }
+    if (actual == 'Null') {
+      return expected.endsWith('?') ||
+          expected == 'Null' ||
+          expected.startsWith('Optional');
+    }
+    final expectedNullable = expected.endsWith('?');
+    final expBase = _stripTypeArgs(expected);
+    final actBase = _stripTypeArgs(actual);
+    if (actBase == expBase) return true;
+    if (expBase == 'num' && (actBase == 'int' || actBase == 'double')) {
+      return true;
+    }
+    if (expBase == 'double' && actBase == 'int') {
+      // Quds/Dart allows numeric promotion of int literals in many contexts;
+      // keep zero false positives for `double` params passed `int`.
+      return true;
+    }
+    if (expBase == 'Iterable' && (actBase == 'List' || actBase == 'Set')) {
+      return true;
+    }
+    if (expBase == 'Optional') return true;
+    if (expBase == 'Future' || expBase == 'FutureOr') return true;
+    // Generic single-letter type parameter like `T`, `E`, `R`, `K`, `V`
+    if (expBase.length == 1 &&
+        expBase.codeUnitAt(0) >= 65 &&
+        expBase.codeUnitAt(0) <= 90) {
+      return true;
+    }
+    // Check local class inheritance
+    if (_topLevelClasses.containsKey(actBase) &&
+        _topLevelClasses.containsKey(expBase)) {
+      var cur = _topLevelClasses[actBase];
+      final seen = <String>{};
+      while (cur != null && seen.add(cur.name)) {
+        if (cur.name == expBase) return true;
+        if (cur.interfaces.any((i) => _stripTypeArgs(i) == expBase)) {
+          return true;
+        }
+        if (cur.mixins.any((m) => _stripTypeArgs(m) == expBase)) return true;
+        final sup = cur.superclass;
+        if (sup == null) break;
+        final supBase = _stripTypeArgs(sup);
+        if (supBase == expBase) return true;
+        cur = _topLevelClasses[supBase];
+      }
+    }
+    // Only flag when BOTH actual and expected are known concrete scalar/collection/local types
+    const knownConcrete = {
+      'int',
+      'double',
+      'num',
+      'String',
+      'bool',
+      'List',
+      'Map',
+      'Set'
+    };
+    final actKnown = knownConcrete.contains(actBase) ||
+        _topLevelClasses.containsKey(actBase);
+    final expKnown = knownConcrete.contains(expBase) ||
+        _topLevelClasses.containsKey(expBase);
+    if (!actKnown || !expKnown) return true;
+    if (expectedNullable && actual == 'Null') return true;
+    return false;
   }
 
   void _collectClassMembers(
@@ -435,6 +817,71 @@ class QudsLiveStaticAnalyzer {
     }
   }
 
+  static const Set<String> _objectBuiltinMembers = {
+    'toString',
+    'hashCode',
+    'runtimeType',
+    'noSuchMethod',
+    'copyWith',
+  };
+
+  void _checkLocalClassMemberAccess(MemberAccess node, _LexicalScope scope) {
+    final recvType = _inferExprType(node.object, scope);
+    if (recvType == null) return;
+    final className = _stripTypeArgs(recvType);
+    final cls = _topLevelClasses[className];
+    if (cls == null) return;
+
+    var hasExternalSuper = cls.kind == 'augment';
+    final members = Set<String>.from(_objectBuiltinMembers);
+    _collectClassMembers(
+      cls,
+      members,
+      visited: <String>{},
+      markExternal: () => hasExternalSuper = true,
+    );
+    if (hasExternalSuper || members.contains(node.name)) return;
+
+    final accessStart = _offsetAt(node.span.line, node.span.column);
+    final dotIdx = source.indexOf('.${node.name}', accessStart);
+    final memberStart = dotIdx >= 0 ? dotIdx + 1 : accessStart;
+    final memberEnd =
+        (memberStart + node.name.length).clamp(memberStart, source.length);
+    if (!_emittedKeys.add('E213:$memberStart:$memberEnd:${node.name}')) return;
+
+    final ownMembers = members.difference(_objectBuiltinMembers);
+    final closest = _findClosest(node.name, ownMembers);
+    final fixes = <QudsQuickFix>[];
+    if (closest != null &&
+        memberStart < memberEnd &&
+        source.substring(memberStart, memberEnd) == node.name) {
+      fixes.add(QudsQuickFix(
+        title: 'Did you mean `.$closest`?',
+        edits: [
+          QudsTextEdit(
+            startOffset: memberStart,
+            endOffset: memberEnd,
+            replacement: closest,
+          ),
+        ],
+      ));
+    }
+
+    diagnostics.add(QudsEditorDiagnostic(
+      code: 'E213',
+      message: 'Class `$className` has no member `${node.name}`.',
+      severity: QudsDiagnosticSeverity.error,
+      line: node.span.line,
+      column: node.span.column,
+      startOffset: memberStart,
+      endOffset: memberEnd,
+      help: closest != null
+          ? 'Did you mean `.$closest`?'
+          : 'Available members: ${ownMembers.take(8).join(', ')}',
+      quickFixes: fixes,
+    ));
+  }
+
   void _walkPattern(
     Pattern pat,
     _LexicalScope exprScope,
@@ -445,8 +892,8 @@ class QudsLiveStaticAnalyzer {
         return;
       case BindingPattern(:final name):
         bindScope.bindLocal(name);
-      case TypedPattern(:final name):
-        if (name != null) bindScope.bindLocal(name);
+      case TypedPattern(:final type, :final name):
+        if (name != null) bindScope.bindLocal(name, type: _normalizeType(type));
       case RestPattern(:final name):
         if (name != null) bindScope.bindLocal(name);
       case LiteralPattern(:final literal):
@@ -479,7 +926,7 @@ class QudsLiveStaticAnalyzer {
     }
   }
 
-  void _checkCallArity(CallExpression call, _LexicalScope scope) {
+  void _checkCallArityAndTypes(CallExpression call, _LexicalScope scope) {
     if (call.callee is! Identifier) return;
     final fnName = (call.callee as Identifier).name;
     if (scope.shadowedFns.contains(fnName)) return;
@@ -489,19 +936,27 @@ class QudsLiveStaticAnalyzer {
     if (fn.parameters.any((p) => p.variadic)) return;
     if (call.arguments.any((a) => a.value is SpreadElement)) return;
 
-    final paramNames = {for (final p in fn.parameters) p.name};
+    final paramByName = {for (final p in fn.parameters) p.name: p};
+    final positionalParams = fn.parameters
+        .where((p) => p.kind != ParameterKind.requiredNamed)
+        .toList();
     var posCount = 0;
     var namedCount = 0;
     for (final arg in call.arguments) {
       if (arg.name == null) {
+        if (posCount < positionalParams.length) {
+          final expectedParam = positionalParams[posCount];
+          _checkArgType(fnName, expectedParam, arg.value, scope);
+        }
         posCount++;
       } else {
         namedCount++;
-        if (!paramNames.contains(arg.name!)) {
+        final expectedParam = paramByName[arg.name!];
+        if (expectedParam == null) {
           final start = _offsetAt(arg.span.line, arg.span.column);
           final end = (start + arg.name!.length).clamp(start, source.length);
           if (_emittedKeys.add('E212:$start:$end:${arg.name}')) {
-            final closest = _findClosest(arg.name!, paramNames);
+            final closest = _findClosest(arg.name!, paramByName.keys);
             final fixes = <QudsQuickFix>[];
             if (closest != null &&
                 start < end &&
@@ -532,6 +987,8 @@ class QudsLiveStaticAnalyzer {
               quickFixes: fixes,
             ));
           }
+        } else {
+          _checkArgType(fnName, expectedParam, arg.value, scope);
         }
       }
     }
@@ -543,11 +1000,7 @@ class QudsLiveStaticAnalyzer {
             p.kind != ParameterKind.optionalNamed &&
             !p.type.startsWith('Optional'))
         .length;
-    // Under QUDS-081 unified call syntax, defaulted parameters may be passed
-    // positionally or by name; only requiredNamed parameters are named-only.
-    final maxPositional = fn.parameters
-        .where((p) => p.kind != ParameterKind.requiredNamed)
-        .length;
+    final maxPositional = positionalParams.length;
     final totalArgs = posCount + namedCount;
 
     String? arityMsg;
@@ -583,33 +1036,112 @@ class QudsLiveStaticAnalyzer {
     }
   }
 
+  void _checkArgType(
+    String fnName,
+    Parameter param,
+    Expression argExpr,
+    _LexicalScope scope,
+  ) {
+    if (param.type.isEmpty || param.type == '<infer>') return;
+    final actualType = _inferExprType(argExpr, scope);
+    if (actualType == null) return;
+    if (_isTypeAssignable(actualType, param.type)) return;
+
+    final start = _offsetAt(argExpr.span.line, argExpr.span.column);
+    final end = (start + argExpr.span.length).clamp(start, source.length);
+    if (!_emittedKeys.add('E300:$start:$end:$actualType:${param.type}')) return;
+
+    diagnostics.add(QudsEditorDiagnostic(
+      code: 'E300',
+      message:
+          'Argument of type `$actualType` cannot be passed to parameter `${param.name}: ${param.type}` of `$fnName`.',
+      severity: QudsDiagnosticSeverity.error,
+      line: argExpr.span.line,
+      column: argExpr.span.column,
+      startOffset: start,
+      endOffset: end,
+      help: 'Expected `${param.type}`, got `$actualType`.',
+    ));
+  }
+
   void _walkExpr(Expression expr, _LexicalScope scope) {
     switch (expr) {
       case Identifier(:final name, :final span):
+        _markNameUsed(name, scope);
         if (!scope.names.contains(name)) {
           _reportUndefined(name, span, scope);
         }
       case AssignExpression(:final name, :final value, :final span):
         _walkExpr(value, scope);
+        _markBindingMutated(name, scope);
         if (!scope.names.contains(name)) {
           _reportUndefined(name, span, scope, isMutationTarget: true);
         }
       case CallExpression(:final callee, :final arguments):
-        _walkExpr(callee, scope);
+        if (callee is Identifier) {
+          _markNameUsed(callee.name, scope);
+          if (!scope.names.contains(callee.name)) {
+            _reportUndefined(
+              callee.name,
+              callee.span,
+              scope,
+              asCall: expr,
+            );
+          }
+        } else {
+          _walkExpr(callee, scope);
+        }
         for (final a in arguments) {
           _walkExpr(a.value, scope);
         }
-        _checkCallArity(expr, scope);
+        _checkCallArityAndTypes(expr, scope);
       case InterpolatedString(:final parts):
         for (final p in parts) {
           _walkExpr(p, scope);
         }
       case ShownExpression(:final value):
         _walkExpr(value, scope);
+      case AwaitExpression(:final operand, :final span):
+        _walkExpr(operand, scope);
+        final fn = _activeFunction;
+        if (fn != null && !fn.isAsync && fn.generator != 'async') {
+          final start = _offsetAt(span.line, span.column);
+          final end = (start + 5).clamp(start, source.length);
+          if (_emittedKeys.add('E300:await:$start')) {
+            final fnStart = _offsetAt(fn.span.line, fn.span.column);
+            final fnLineEnd = _lineEndOffsetWithNewline(fn.span.line);
+            final fnLine = source.substring(fnStart, fnLineEnd);
+            final closeParen = fnLine.indexOf(')');
+            final fixes = <QudsQuickFix>[];
+            if (closeParen >= 0) {
+              final insertPos = fnStart + closeParen + 1;
+              fixes.add(QudsQuickFix(
+                title: 'Make `${fn.name}` `async`',
+                edits: [
+                  QudsTextEdit(
+                    startOffset: insertPos,
+                    endOffset: insertPos,
+                    replacement: ' async',
+                  ),
+                ],
+              ));
+            }
+            diagnostics.add(QudsEditorDiagnostic(
+              code: 'E300',
+              message: '`await` can only be used inside an `async` function.',
+              severity: QudsDiagnosticSeverity.error,
+              line: span.line,
+              column: span.column,
+              startOffset: start,
+              endOffset: end,
+              help: 'Add `async` to `${fn.name}`.',
+              quickFixes: fixes,
+            ));
+          }
+        }
       case UnaryExpression(:final operand):
       case TypeTestExpression(:final operand):
       case ConversionExpression(:final operand):
-      case AwaitExpression(:final operand):
       case PropagateExpression(:final operand):
       case SpreadElement(:final operand):
         _walkExpr(operand, scope);
@@ -639,6 +1171,7 @@ class QudsLiveStaticAnalyzer {
         _walkExpr(end, scope);
       case MemberAccess(:final object):
         _walkExpr(object, scope);
+        _checkLocalClassMemberAccess(expr, scope);
       case IndexExpression(:final object, :final index):
         _walkExpr(object, scope);
         _walkExpr(index, scope);
@@ -678,12 +1211,19 @@ class QudsLiveStaticAnalyzer {
         final lamScope = scope.child();
         for (final p in parameters) {
           if (p.defaultValue != null) _walkExpr(p.defaultValue!, lamScope);
-          lamScope.bindLocal(p.name);
+          lamScope.bindLocal(
+            p.name,
+            type: p.type == '<infer>' ? null : _normalizeType(p.type),
+          );
         }
+        final savedFn = _activeFunction;
+        _activeFunction = null;
         if (expressionBody != null) _walkExpr(expressionBody, lamScope);
         if (body != null) _walkBlock(body, lamScope, isTopLevel: false);
+        _activeFunction = savedFn;
       case CaptureExpression(:final names, :final body, :final span):
         for (final n in names) {
+          _markNameUsed(n, scope);
           if (!scope.names.contains(n)) _reportUndefined(n, span, scope);
         }
         _walkExpr(body, scope);
@@ -795,6 +1335,57 @@ class QudsLiveStaticAnalyzer {
     }
   }
 
+  void _checkReturnType(ReturnStatement stmt, _LexicalScope scope) {
+    final fn = _activeFunction;
+    if (fn == null || fn.generator.isNotEmpty) return;
+    final ret = fn.returnType;
+    if (ret == null || ret.isEmpty || ret == '<infer>') return;
+    final normRet = _normalizeType(ret);
+    if (normRet == 'void' && stmt.value != null) {
+      final start = _offsetAt(stmt.span.line, stmt.span.column);
+      final end = (start + 6).clamp(start, source.length);
+      if (_emittedKeys.add('E300:voidret:$start')) {
+        diagnostics.add(QudsEditorDiagnostic(
+          code: 'E300',
+          message:
+              'Function `${fn.name}` has return type `void` and cannot return a value.',
+          severity: QudsDiagnosticSeverity.error,
+          line: stmt.span.line,
+          column: stmt.span.column,
+          startOffset: start,
+          endOffset: end,
+          help:
+              'Remove the return value or change the return type of `${fn.name}`.',
+        ));
+      }
+      return;
+    }
+    if (stmt.value == null) return;
+    final expected =
+        fn.isAsync && normRet.startsWith('Future<') && normRet.endsWith('>')
+            ? normRet.substring('Future<'.length, normRet.length - 1).trim()
+            : normRet;
+    if (expected == 'void' || expected == 'Future<void>') return;
+    final actual = _inferExprType(stmt.value!, scope);
+    if (actual == null || _isTypeAssignable(actual, expected)) return;
+
+    final start = _offsetAt(stmt.value!.span.line, stmt.value!.span.column);
+    final end = (start + stmt.value!.span.length).clamp(start, source.length);
+    if (_emittedKeys.add('E300:ret:$start:$actual:$expected')) {
+      diagnostics.add(QudsEditorDiagnostic(
+        code: 'E300',
+        message:
+            'Return value of type `$actual` does not match declared return type `$expected` of `${fn.name}`.',
+        severity: QudsDiagnosticSeverity.error,
+        line: stmt.value!.span.line,
+        column: stmt.value!.span.column,
+        startOffset: start,
+        endOffset: end,
+        help: 'Return a `$expected` value or update `-> $expected`.',
+      ));
+    }
+  }
+
   void _checkFunctionBody(
     FunctionDeclaration fn,
     _LexicalScope enclosing, {
@@ -812,12 +1403,57 @@ class QudsLiveStaticAnalyzer {
       ],
       extraUserNames: includeTopLevelBindings ? _topLevelBindings : const [],
     );
+    if (includeTopLevelBindings) {
+      fnScope.types.addAll(_topLevelBindingTypes);
+    }
     for (final p in fn.parameters) {
       if (p.defaultValue != null) _walkExpr(p.defaultValue!, fnScope);
-      fnScope.bindLocal(p.name);
+      fnScope.bindLocal(
+        p.name,
+        type: p.type == '<infer>' ? null : _normalizeType(p.type),
+      );
     }
-    if (fn.expressionBody != null) _walkExpr(fn.expressionBody!, fnScope);
+    final savedFn = _activeFunction;
+    _activeFunction = fn;
+    if (fn.expressionBody != null) {
+      _walkExpr(fn.expressionBody!, fnScope);
+      if (fn.returnType != null &&
+          fn.returnType!.isNotEmpty &&
+          fn.returnType != 'void' &&
+          fn.returnType != '<infer>') {
+        final expected = fn.isAsync &&
+                fn.returnType!.startsWith('Future<') &&
+                fn.returnType!.endsWith('>')
+            ? fn.returnType!
+                .substring('Future<'.length, fn.returnType!.length - 1)
+                .trim()
+            : _normalizeType(fn.returnType!);
+        final actual = _inferExprType(fn.expressionBody!, fnScope);
+        if (actual != null && !_isTypeAssignable(actual, expected)) {
+          final start = _offsetAt(
+            fn.expressionBody!.span.line,
+            fn.expressionBody!.span.column,
+          );
+          final end = (start + fn.expressionBody!.span.length)
+              .clamp(start, source.length);
+          if (_emittedKeys.add('E300:exprret:$start:$actual:$expected')) {
+            diagnostics.add(QudsEditorDiagnostic(
+              code: 'E300',
+              message:
+                  'Expression body of type `$actual` does not match return type `$expected` of `${fn.name}`.',
+              severity: QudsDiagnosticSeverity.error,
+              line: fn.expressionBody!.span.line,
+              column: fn.expressionBody!.span.column,
+              startOffset: start,
+              endOffset: end,
+              help: 'Return a `$expected` value or update `-> $expected`.',
+            ));
+          }
+        }
+      }
+    }
     if (fn.body != null) _walkBlock(fn.body!, fnScope, isTopLevel: false);
+    _activeFunction = savedFn;
   }
 
   void _walkBlock(
@@ -835,6 +1471,8 @@ class QudsLiveStaticAnalyzer {
                 e.key: List.of(e.value),
             },
             shadowedFns: outerScope.shadowedFns,
+            types: outerScope.types,
+            bindings: outerScope.bindings,
             suppressUnknown: outerScope.suppressUnknown,
           );
 
@@ -864,9 +1502,48 @@ class QudsLiveStaticAnalyzer {
       }
     }
 
+    var terminated = false;
     for (final stmt in stmts) {
+      if (terminated && includeWarnings) {
+        final start = _offsetAt(stmt.span.line, stmt.span.column);
+        final end = _lineEndOffsetWithNewline(stmt.span.line);
+        if (_emittedKeys.add('W003:$start')) {
+          diagnostics.add(QudsEditorDiagnostic(
+            code: 'W003',
+            message: 'Unreachable code — this statement will never execute.',
+            severity: QudsDiagnosticSeverity.warning,
+            line: stmt.span.line,
+            column: stmt.span.column,
+            startOffset: start,
+            endOffset: end.clamp(start, source.length),
+            help:
+                'Remove unreachable statements after `return`, `throw`, `break`, or `continue`.',
+            quickFixes: [
+              QudsQuickFix(
+                title: 'Remove unreachable statement',
+                edits: [
+                  QudsTextEdit(
+                    startOffset: _lineStartOffset(stmt.span.line),
+                    endOffset: end.clamp(
+                        _lineStartOffset(stmt.span.line), source.length),
+                    replacement: '',
+                  ),
+                ],
+              ),
+            ],
+          ));
+        }
+      }
+
       switch (stmt) {
-        case Binding(:final name, :final operator, :final value, :final span):
+        case Binding(
+            :final name,
+            :final mode,
+            :final type,
+            :final operator,
+            :final value,
+            :final span,
+          ):
           if (operator == '=' && value is Lambda) {
             final recScope = scope.child(
               extraNames: [name],
@@ -878,11 +1555,38 @@ class QudsLiveStaticAnalyzer {
             _walkExpr(value, scope);
           }
           if (operator != '=') {
+            _markBindingMutated(name, scope);
             if (!scope.names.contains(name)) {
               _reportUndefined(name, span, scope, isMutationTarget: true);
             }
           } else {
-            scope.bindLocal(name);
+            final wantsMut = mode == BindingMode.mutable ||
+                mode == BindingMode.shadowMutable ||
+                mode == BindingMode.lateMutable;
+            final isShadow =
+                mode == BindingMode.shadow || mode == BindingMode.shadowMutable;
+            final existing = scope.bindings[name];
+            final inferredType = (type != null && type.isNotEmpty)
+                ? _normalizeType(type)
+                : _inferExprType(value, scope);
+            if (existing != null && !wantsMut && !isShadow) {
+              // Reassigning an existing mutable binding
+              existing.mutated = true;
+              if (inferredType != null) scope.types[name] = inferredType;
+            } else {
+              final tracked = _TrackedBinding(
+                name: name,
+                span: span,
+                isMutable: wantsMut,
+                isLocal: !isTopLevel,
+                isParameter: false,
+              );
+              _allTrackedBindings.add(tracked);
+              scope.bindLocal(name, type: inferredType, tracked: tracked);
+              if (isTopLevel && inferredType != null) {
+                _topLevelBindingTypes[name] = inferredType;
+              }
+            }
           }
         case ParallelAssignment(:final targets, :final values):
           for (final v in values) {
@@ -905,16 +1609,21 @@ class QudsLiveStaticAnalyzer {
           _walkExpr(expression, scope);
         case ReturnStatement(:final value):
           if (value != null) _walkExpr(value, scope);
+          _checkReturnType(stmt, scope);
+          terminated = true;
         case ResultStatement(:final value):
-        case ThrowStatement(:final value):
         case YieldStatement(:final value):
           _walkExpr(value, scope);
+        case ThrowStatement(:final value):
+          _walkExpr(value, scope);
+          terminated = true;
         case DeferStatement(:final expression):
           _walkExpr(expression, scope);
         case RequireStatement(:final condition, :final message):
           _walkExpr(condition, scope);
           if (message != null) _walkExpr(message, scope);
         case RaiseStatement(:final name, :final arguments, :final span):
+          _markNameUsed(name, scope);
           if (!scope.names.contains(name)) {
             _reportUndefined(name, span, scope);
           }
@@ -1112,6 +1821,12 @@ class QudsLiveStaticAnalyzer {
             extraUserNames: [..._topLevelBindings, ...members],
             shadowExtras: true,
           );
+          clsScope.types['this'] = stmt.name;
+          for (final f in stmt.fields) {
+            if (f.type.isNotEmpty && f.type != '<infer>') {
+              clsScope.types[f.name] = _normalizeType(f.type);
+            }
+          }
           for (final f in stmt.fields) {
             if (f.initializer != null) _walkExpr(f.initializer!, clsScope);
             if (f.lazyBody != null) {
@@ -1132,7 +1847,10 @@ class QudsLiveStaticAnalyzer {
               if (p.defaultValue != null) {
                 _walkExpr(p.defaultValue!, ctorScope);
               }
-              ctorScope.bindLocal(p.name);
+              ctorScope.bindLocal(
+                p.name,
+                type: p.type == '<infer>' ? null : _normalizeType(p.type),
+              );
             }
             if (ctor.superCall != null) {
               for (final a in ctor.superCall!.arguments) {
@@ -1198,15 +1916,134 @@ class QudsLiveStaticAnalyzer {
           scope.userNames.add(root);
         case BreakStatement(:final value):
           if (value != null) _walkExpr(value, scope);
-        case ImportDeclaration(:final condition):
-          if (condition != null) _walkExpr(condition, scope);
+          terminated = true;
         case ContinueStatement():
         case RethrowStatement():
+          terminated = true;
+        case ImportDeclaration(:final condition):
+          if (condition != null) _walkExpr(condition, scope);
         case PartDirective():
         case SectionDeclaration():
         case AliasDeclaration():
         case AnnotationDeclaration():
           break;
+      }
+    }
+  }
+
+  void _emitQualityWarnings() {
+    // W002: Unused imports
+    for (final imp in _trackedImports) {
+      if (imp.used) continue;
+      final line = imp.decl.span.line;
+      final start = _lineStartOffset(line);
+      final end = _lineEndOffsetWithNewline(line);
+      if (!_emittedKeys.add('W002:$start')) continue;
+      diagnostics.add(QudsEditorDiagnostic(
+        code: 'W002',
+        message: 'Unused import `${imp.decl.uri}`.',
+        severity: QudsDiagnosticSeverity.warning,
+        line: line,
+        column: imp.decl.span.column,
+        startOffset: _offsetAt(line, imp.decl.span.column),
+        endOffset:
+            (end - (end > start && source.codeUnitAt(end - 1) == 10 ? 1 : 0))
+                .clamp(start, source.length),
+        help: 'Remove unused import `${imp.decl.uri}`.',
+        quickFixes: [
+          QudsQuickFix(
+            title: 'Remove unused import `${imp.decl.uri}`',
+            edits: [
+              QudsTextEdit(
+                startOffset: start,
+                endOffset: end.clamp(start, source.length),
+                replacement: '',
+              ),
+            ],
+          ),
+        ],
+      ));
+    }
+
+    // W001 (unused local variable) & W004 (var never reassigned)
+    for (final tb in _allTrackedBindings) {
+      if (tb.name.startsWith('_')) continue;
+      final lineStart = _lineStartOffset(tb.span.line);
+      final start = _offsetAt(tb.span.line, tb.span.column);
+      final lineEnd = _lineEndOffsetWithNewline(tb.span.line);
+      final lineText = source.substring(lineStart, lineEnd);
+
+      if (tb.isLocal && !tb.read && !tb.mutated) {
+        final nameIdx = lineText.indexOf(tb.name);
+        final nameStart = nameIdx >= 0 ? lineStart + nameIdx : start;
+        final nameEnd =
+            (nameStart + tb.name.length).clamp(nameStart, source.length);
+        if (_emittedKeys.add('W001:$nameStart:${tb.name}')) {
+          diagnostics.add(QudsEditorDiagnostic(
+            code: 'W001',
+            message: 'Unused local variable `${tb.name}`.',
+            severity: QudsDiagnosticSeverity.warning,
+            line: tb.span.line,
+            column: tb.span.column,
+            startOffset: nameStart,
+            endOffset: nameEnd,
+            help: 'Remove `${tb.name}` or prefix it with `_` (`_${tb.name}`).',
+            quickFixes: [
+              QudsQuickFix(
+                title: 'Prefix with `_` (`_${tb.name}`)',
+                edits: [
+                  QudsTextEdit(
+                    startOffset: nameStart,
+                    endOffset: nameStart,
+                    replacement: '_',
+                  ),
+                ],
+              ),
+              QudsQuickFix(
+                title: 'Remove unused variable `${tb.name}`',
+                edits: [
+                  QudsTextEdit(
+                    startOffset: lineStart,
+                    endOffset: lineEnd.clamp(lineStart, source.length),
+                    replacement: '',
+                  ),
+                ],
+              ),
+            ],
+          ));
+        }
+      } else if (tb.isMutable && !tb.mutated) {
+        final varIdx = lineText.indexOf('var ${tb.name}');
+        if (varIdx >= 0) {
+          final varStart = lineStart + varIdx;
+          final varEnd = (varStart + 4).clamp(varStart, source.length);
+          if (_emittedKeys.add('W004:$varStart:${tb.name}')) {
+            diagnostics.add(QudsEditorDiagnostic(
+              code: 'W004',
+              message:
+                  'Mutable binding `var ${tb.name}` is never reassigned — prefer immutable `${tb.name}`.',
+              severity: QudsDiagnosticSeverity.warning,
+              line: tb.span.line,
+              column: tb.span.column,
+              startOffset: varStart,
+              endOffset: (varStart + 4 + tb.name.length)
+                  .clamp(varStart, source.length),
+              help: 'Remove `var` to make `${tb.name}` immutable.',
+              quickFixes: [
+                QudsQuickFix(
+                  title: 'Make `${tb.name}` immutable (remove `var`)',
+                  edits: [
+                    QudsTextEdit(
+                      startOffset: varStart,
+                      endOffset: varEnd,
+                      replacement: '',
+                    ),
+                  ],
+                ),
+              ],
+            ));
+          }
+        }
       }
     }
   }

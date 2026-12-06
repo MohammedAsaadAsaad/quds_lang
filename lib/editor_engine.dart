@@ -11,8 +11,33 @@
 /// editor extensions.
 library quds.editor_engine;
 
+export 'src/editor_engine/code_intelligence.dart'
+    show
+        QudsCallHierarchy,
+        QudsCallSite,
+        QudsCodeLens,
+        QudsFileProblems,
+        QudsFixAllResult,
+        QudsInlineGhostValue,
+        QudsOrganizeImportsResult,
+        QudsSymbolLocation,
+        QudsWorkspaceProblemReport,
+        analyzeWorkspaceProblems,
+        applyAllSafeQuickFixes,
+        buildCallHierarchyInWorkspace,
+        evaluateInlineGhostValues,
+        extractQudsCodeLenses,
+        findDefinitionInWorkspace,
+        findReferencesInWorkspace,
+        generateClassBoilerplate,
+        generateUnitTestForFunction,
+        organizeQudsImports,
+        quickOpenWorkspaceFiles,
+        searchWorkspaceSymbols;
 export 'src/editor_engine/editor_engine.dart' show QudsEditorEngine;
 export 'src/editor_engine/highlighter.dart' show highlightQudsSource;
+export 'src/editor_engine/live_static_analyzer.dart'
+    show QudsAutoImportCandidate;
 export 'src/editor_engine/models.dart'
     show
         QudsCompletionItem,

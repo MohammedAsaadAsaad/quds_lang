@@ -110,7 +110,11 @@ class QudsEditorEngine {
 
   /// Analyzes [source] for syntax errors, policy violations, semantic warnings,
   /// document outline symbols, highlights, and foldable block ranges.
-  QudsEditorAnalysis analyze(String source, {String file = '<editor>'}) {
+  QudsEditorAnalysis analyze(
+    String source, {
+    String file = '<editor>',
+    bool includeWarnings = false,
+  }) {
     final highlights = highlight(source);
     final diagnostics = <QudsEditorDiagnostic>[];
     final symbols = <QudsDocumentSymbol>[];
@@ -143,6 +147,7 @@ class QudsEditorEngine {
         lineStarts,
         diagnostics,
         file: file,
+        includeWarnings: includeWarnings,
       );
     }
 
@@ -1058,6 +1063,7 @@ class QudsEditorEngine {
     List<int> lineStarts,
     List<QudsEditorDiagnostic> diagnostics, {
     String file = '<editor>',
+    bool includeWarnings = false,
   }) {
     final policy = _effectivePolicy;
     final workspace = _effectiveWorkspace;
@@ -1519,6 +1525,7 @@ class QudsEditorEngine {
       lineStarts,
       diagnostics,
       file: file,
+      includeWarnings: includeWarnings,
     );
   }
 
@@ -1826,12 +1833,70 @@ class QudsEditorEngine {
     });
   }
 
+  List<QudsAutoImportCandidate> _findAutoImportCandidates(
+    String symbolName, {
+    required String currentFile,
+  }) {
+    final out = <QudsAutoImportCandidate>[];
+    final seenUris = <String>{};
+
+    // 1. Sibling `.quds` workspace files exporting `symbolName`
+    final workspace = _effectiveWorkspace;
+    if (workspace != null) {
+      for (final path in workspace.listFiles()..sort()) {
+        if (path == currentFile ||
+            !path.endsWith('.quds') ||
+            workspace.isBinaryFile(path)) {
+          continue;
+        }
+        final exports = _workspaceExportNamesIfValid(workspace, path);
+        if (exports != null && exports.contains(symbolName)) {
+          final modUri = path.endsWith('.quds')
+              ? path.substring(0, path.length - 5).replaceAll('/', '.')
+              : path;
+          if (seenUris.add(modUri)) {
+            out.add(QudsAutoImportCandidate(
+              uri: modUri,
+              importStatement: 'use $modUri show $symbolName',
+              label: path,
+            ));
+          }
+        }
+      }
+    }
+
+    // 2. Embedded `quds:*` SDK libraries exporting `symbolName`
+    for (final libName in const [
+      'math',
+      'text',
+      'collection',
+      'async',
+      'json',
+      'core',
+    ]) {
+      final exports = _sdkExportNames(libName);
+      if (exports.contains(symbolName)) {
+        final uri = 'quds:$libName';
+        if (seenUris.add(uri)) {
+          out.add(QudsAutoImportCandidate(
+            uri: uri,
+            importStatement: 'use $uri show $symbolName',
+            label: uri,
+          ));
+        }
+      }
+    }
+
+    return out;
+  }
+
   void _checkUndefinedIdentifiersAndArity(
     List<Statement> statements,
     String source,
     List<int> lineStarts,
     List<QudsEditorDiagnostic> diagnostics, {
     String file = '<editor>',
+    bool includeWarnings = false,
   }) {
     if (statements.isEmpty) return;
     final workspace = _effectiveWorkspace;
@@ -1848,8 +1913,11 @@ class QudsEditorEngine {
         workspace: workspace,
         file: file,
       ),
+      findAutoImports: (sym) =>
+          _findAutoImportCandidates(sym, currentFile: file),
       editDistance: _editDistance,
       sessionGlobals: session?.workspace.keys ?? const <String>[],
+      includeWarnings: includeWarnings,
     ).analyze(statements);
   }
 
@@ -3081,6 +3149,38 @@ class QudsEditorEngine {
           ? 'عدم تطابق في معاملات الدالة (عدد خاطئ أو اسم معامل غير موجود). ${diag.help ?? ""}'
               .trim()
           : (diag.help != null ? '$msg ${diag.help}' : msg);
+    }
+    if (code == 'E213') {
+      return isArabic
+          ? 'هذا الحقل أو الدالة غير موجودة في هذا الصنف. ${diag.help ?? ""}'
+              .trim()
+          : (diag.help != null ? '$msg ${diag.help}' : msg);
+    }
+    if (code == 'E300') {
+      return isArabic
+          ? 'عدم توافق في النوع أو سياق `async/await`. ${diag.help ?? ""}'
+              .trim()
+          : (diag.help != null ? '$msg ${diag.help}' : msg);
+    }
+    if (code == 'W001') {
+      return isArabic
+          ? 'متغير محلي غير مستخدم. يمكنك حذفه أو إضافة `_` في بدايته.'
+          : msg;
+    }
+    if (code == 'W002') {
+      return isArabic
+          ? 'استيراد غير مستخدم في هذا الملف — يمكنك إزالته لتنظيف الكود.'
+          : msg;
+    }
+    if (code == 'W003') {
+      return isArabic
+          ? 'كود ميت لن يُنفّذ أبداً لوجود `return` أو `throw` أو `break` قبله.'
+          : msg;
+    }
+    if (code == 'W004') {
+      return isArabic
+          ? 'المتغير معرّف بـ `var` لكنه لم يتغير أبداً — يفضّل إزالة `var` ليصبح ثابتاً.'
+          : msg;
     }
     if (msg.contains('Expected :')) {
       return isArabic

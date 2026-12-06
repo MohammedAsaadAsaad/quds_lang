@@ -291,6 +291,16 @@ class QudsSyntaxTextController extends TextEditingController {
         if (d.severity == QudsDiagnosticSeverity.error)
           (d.startOffset, d.endOffset),
     ];
+    final warningRanges = <(int, int)>[
+      for (final d in diagnostics)
+        if (d.severity == QudsDiagnosticSeverity.warning)
+          (d.startOffset, d.endOffset),
+    ];
+    final fadedRanges = <(int, int)>[
+      for (final d in diagnostics)
+        if (d.code == 'W001' || d.code == 'W002' || d.code == 'W003')
+          (d.startOffset, d.endOffset),
+    ];
 
     bool inError(int start, int end) =>
         errorRanges.any((r) => start < r.$2 && end > r.$1);
@@ -301,6 +311,8 @@ class QudsSyntaxTextController extends TextEditingController {
           baseStyle,
           inError,
           errorRanges: errorRanges,
+          warningRanges: warningRanges,
+          fadedRanges: fadedRanges,
           flagLexErrors: true,
         ),
       StudioEditorLanguage.json => _buildJsonSpans(source, baseStyle, inError),
@@ -547,11 +559,37 @@ class QudsSyntaxTextController extends TextEditingController {
     TextStyle baseStyle,
     bool Function(int start, int end) inError, {
     List<(int, int)> errorRanges = const [],
+    List<(int, int)> warningRanges = const [],
+    List<(int, int)> fadedRanges = const [],
     required bool flagLexErrors,
   }) {
     final spans = engine.highlight(source);
     final children = <TextSpan>[];
     var cursor = 0;
+
+    TextStyle applyDiagStyle(
+      TextStyle s, {
+      required bool hasErr,
+      required bool hasWarn,
+      required bool isFaded,
+    }) {
+      var out = s;
+      if (isFaded && out.color != null) {
+        out = out.copyWith(color: out.color!.withValues(alpha: 0.48));
+      }
+      if (hasErr) {
+        return _withErr(out, true);
+      }
+      if (hasWarn) {
+        return out.copyWith(
+          decoration: TextDecoration.underline,
+          decorationColor: const Color(0xFFF59E0B),
+          decorationStyle: TextDecorationStyle.wavy,
+          decorationThickness: 1.8,
+        );
+      }
+      return out;
+    }
 
     for (final s in spans) {
       if (s.startOffset > cursor) {
@@ -580,22 +618,29 @@ class QudsSyntaxTextController extends TextEditingController {
               : FontStyle.normal,
         );
         final lexErr = flagLexErrors && s.category == QudsTokenCategory.error;
-        final overlapping = errorRanges.isEmpty
-            ? const <(int, int)>[]
-            : [
-                for (final r in errorRanges)
-                  if (start < r.$2 && end > r.$1)
-                    (r.$1.clamp(start, end), r.$2.clamp(start, end)),
-              ];
-        if (lexErr || overlapping.isEmpty) {
+        final ovErr = [
+          for (final r in errorRanges)
+            if (start < r.$2 && end > r.$1)
+              (r.$1.clamp(start, end), r.$2.clamp(start, end)),
+        ];
+        final ovWarn = [
+          for (final r in warningRanges)
+            if (start < r.$2 && end > r.$1)
+              (r.$1.clamp(start, end), r.$2.clamp(start, end)),
+        ];
+        final ovFade = [
+          for (final r in fadedRanges)
+            if (start < r.$2 && end > r.$1)
+              (r.$1.clamp(start, end), r.$2.clamp(start, end)),
+        ];
+        if (lexErr || (ovErr.isEmpty && ovWarn.isEmpty && ovFade.isEmpty)) {
           children.add(TextSpan(
             text: source.substring(start, end),
             style: _withErr(tokenStyle, lexErr || inError(start, end)),
           ));
         } else {
-          // Split span cleanly on error boundaries (e.g. `"Score: {scroe}"`).
           final cuts = <int>{start, end};
-          for (final r in overlapping) {
+          for (final r in [...ovErr, ...ovWarn, ...ovFade]) {
             cuts.add(r.$1);
             cuts.add(r.$2);
           }
@@ -604,11 +649,17 @@ class QudsSyntaxTextController extends TextEditingController {
             final segStart = sortedCuts[i];
             final segEnd = sortedCuts[i + 1];
             if (segEnd <= segStart) continue;
-            final segErr =
-                overlapping.any((r) => segStart < r.$2 && segEnd > r.$1);
+            final segErr = ovErr.any((r) => segStart < r.$2 && segEnd > r.$1);
+            final segWarn = ovWarn.any((r) => segStart < r.$2 && segEnd > r.$1);
+            final segFade = ovFade.any((r) => segStart < r.$2 && segEnd > r.$1);
             children.add(TextSpan(
               text: source.substring(segStart, segEnd),
-              style: _withErr(tokenStyle, segErr),
+              style: applyDiagStyle(
+                tokenStyle,
+                hasErr: segErr,
+                hasWarn: segWarn,
+                isFaded: segFade,
+              ),
             ));
           }
         }

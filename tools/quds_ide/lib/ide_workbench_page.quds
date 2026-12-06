@@ -9,6 +9,7 @@ use package:quds/interpreter.dart
 use package:quds/web_server.dart
 use package:quds_control/quds_control.dart
 use package:quds_studio/editor_widget.dart
+use package:quds_studio/ide_studios/ide_studios.dart
 use package:quds_studio/standalone_app_page.dart
 use ide_file_tree
 use ide_pro_panels
@@ -115,6 +116,19 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var aiEndpoint: String = ""
   var aiModel: String = "qwen2.5-coder"
   var zenMode: bool = false
+
+  # Daily-driver developer workflow state (v3.2)
+  localHistory: QudsLocalHistoryStore = QudsLocalHistoryStore()
+  var watchModeEnabled: bool = false
+  var formatOnSave: bool = true
+  var organizeOnSave: bool = true
+  var liveGhostValues: List<QudsInlineGhostValue> = []
+  var liveCodeLenses: List<QudsCodeLens> = []
+  var watchTimer: Timer? = null
+  var workspaceReport: QudsWorkspaceProblemReport = QudsWorkspaceProblemReport(files: [])
+  var activeRefsSymbol: String = ""
+  var activeRefs: List<QudsSymbolLocation> = []
+  var activeCallHierarchy: QudsCallHierarchy? = null
 
   var consoleLines: List<String> = []
   var bottomTab: int = 0
@@ -224,6 +238,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     deb = debounceTimer
     if deb != null:
       deb.cancel()
+    wt = watchTimer
+    if wt != null:
+      wt.cancel()
     ctrl = syntaxCtrl
     if ctrl != null:
       ctrl.removeListener(_onTextChanged)
@@ -439,18 +456,29 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     lang = ctrl.language
     if lang == StudioEditorLanguage.quds:
       srcForAnalyze = editorHandle.unfoldText(ctrl.text)
-      res = eng.analyze(srcForAnalyze, file: activeFile)
+      if localHistory.snapshotsFor(activeFile).isEmpty:
+        localHistory.record(activeFile, srcForAnalyze, label: t("النسخة الأولية", "Initial"))
+      res = eng.analyze(srcForAnalyze, file: activeFile, includeWarnings: true)
       ctrl.diagnostics = res.diagnostics
       var comps = eng.completeAt(ctrl.text, offset, file: activeFile)
       if comps.length > 10:
         comps = comps.take(10).toList()
       sig = eng.signatureHelpAt(ctrl.text, offset)
+      lenses = extractQudsCodeLenses(srcForAnalyze, workspace: workspace, file: activeFile)
+      wsRep = analyzeWorkspaceProblems(eng, workspace, includeWarnings: true)
       if mounted:
         upd = () -> :
           analysis = res
           completions = comps
           signatureHelp = sig
+          liveCodeLenses = lenses
+          workspaceReport = wsRep
         setState(upd)
+      if watchModeEnabled:
+        wt = watchTimer
+        if wt != null:
+          wt.cancel()
+        watchTimer = Timer(Duration(milliseconds: 400), () -> _refreshLiveGhostValues())
       return
 
     var otherRes = _emptyIdeAnalysis()
@@ -465,14 +493,159 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         analysis = otherRes
         completions = mlComps
         signatureHelp = null
+        liveCodeLenses = []
       setState(updOther)
+
+  _refreshLiveGhostValues() async -> Future<void>:
+    ctrl = syntaxCtrl
+    if ctrl == null or not activeFile.endsWith(".quds"):
+      return
+    src = editorHandle.unfoldText(ctrl.text)
+    gvs = await evaluateInlineGhostValues(src, workspace: workspace, file: activeFile)
+    if mounted:
+      updG = () -> :
+        liveGhostValues = gvs
+      setState(updG)
+
+  _toggleWatchMode() -> void:
+    updW = () -> :
+      watchModeEnabled = not watchModeEnabled
+      if not watchModeEnabled:
+        liveGhostValues = []
+    setState(updW)
+    if watchModeEnabled:
+      _refreshLiveGhostValues()
+
+  _toggleFormatOnSave() -> void:
+    updF = () -> :
+      formatOnSave = not formatOnSave
+    setState(updF)
+
+  _toggleOrganizeOnSave() -> void:
+    updO = () -> :
+      organizeOnSave = not organizeOnSave
+    setState(updO)
+
+  _applyFixAllInFile(targetFile: String) -> void:
+    eng = editorEngine
+    if eng == null:
+      return
+    src = workspace.readFile(targetFile) ?? ""
+    if src.isEmpty:
+      return
+    localHistory.record(targetFile, src, label: t("قبل الإصلاح الشامل", "Before Fix All"))
+    fixRes = applyAllSafeQuickFixes(eng, src, file: targetFile, includeWarnings: true)
+    if not fixRes.changed:
+      _showSnack(t("✓ لا توجد إصلاحات آمنة معلّقة في {targetFile}", "✓ No safe auto-fixes pending in {targetFile}"))
+      return
+    workspace.writeFile(targetFile, fixRes.source)
+    localHistory.record(targetFile, fixRes.source, label: t("إصلاح شامل ({fixRes.appliedFixes.length})", "Fix All ({fixRes.appliedFixes.length})"))
+    if targetFile == activeFile:
+      ctrl = syntaxCtrl
+      if ctrl != null:
+        ctrl.value = TextEditingValue(text: fixRes.source, selection: TextSelection.collapsed(offset: 0))
+    _runAnalyzeNow()
+    _showSnack(t("⚡ تم تطبيق {fixRes.appliedFixes.length} إصلاح تلقائي في {targetFile}", "⚡ Applied {fixRes.appliedFixes.length} safe fixes in {targetFile}"))
+
+  _applyQuickFixInFile(targetFile: String, fix: QudsQuickFix) -> void:
+    eng = editorEngine
+    if eng == null or fix.edits.isEmpty:
+      return
+    src = workspace.readFile(targetFile) ?? ""
+    localHistory.record(targetFile, src, label: t("قبل الإصلاح السريع", "Before Quick Fix"))
+    updated = eng.applyEdits(src, fix.edits)
+    workspace.writeFile(targetFile, updated)
+    localHistory.record(targetFile, updated, label: fix.title)
+    if targetFile == activeFile:
+      ctrl = syntaxCtrl
+      if ctrl != null:
+        ctrl.value = TextEditingValue(text: updated, selection: TextSelection.collapsed(offset: fix.edits.first.startOffset.clamp(0, updated.length)))
+    _runAnalyzeNow()
+
+  _openQuickOpenModal(symbolsTab: bool) -> void:
+    showDialog<void>(
+      context: context,
+      builder: (ctx: BuildContext) -> QudsQuickOpenDialog(
+        workspace: workspace,
+        isArabic: widget.isArabic,
+        initialSymbolsTab: symbolsTab,
+        onSelectFile: (fp: String) -> _openFile(fp),
+        onSelectSymbol: (loc: QudsSymbolLocation) -> _jumpToFileAndLine(loc.file, loc.line, column: loc.column)
+      )
+    )
+
+  _openCodeGenModal() -> void:
+    ctrl = syntaxCtrl
+    if ctrl == null:
+      return
+    src = editorHandle.unfoldText(ctrl.text)
+    onInsert = (snippet: String) -> :
+      localHistory.record(activeFile, src, label: t("قبل توليد الكود", "Before Code Gen"))
+      nextSrc = if src.endsWith("\n"): "{src}\n{snippet}" else: "{src}\n\n{snippet}"
+      ctrl.value = TextEditingValue(text: nextSrc, selection: TextSelection.collapsed(offset: nextSrc.length))
+      localHistory.record(activeFile, nextSrc, label: t("توليد كود تلقائي", "Code Generated"))
+      _runAnalyzeNow()
+    onReplace = (nextSrc: String) -> :
+      localHistory.record(activeFile, src, label: t("قبل توليد الكود", "Before Code Gen"))
+      ctrl.value = TextEditingValue(text: nextSrc, selection: TextSelection.collapsed(offset: nextSrc.length))
+      localHistory.record(activeFile, nextSrc, label: t("توليد كود تلقائي", "Code Generated"))
+      _runAnalyzeNow()
+    showDialog<void>(
+      context: context,
+      builder: (ctx: BuildContext) -> QudsCodeGeneratorDialog(
+        source: src,
+        isArabic: widget.isArabic,
+        onInsertSnippet: onInsert,
+        onReplaceSource: onReplace
+      )
+    )
+
+  _openReferencesAndHierarchyFor(sym: String) -> void:
+    cleaned = sym.trim()
+    if cleaned.isEmpty:
+      return
+    ctrl = syntaxCtrl
+    src = if ctrl != null: editorHandle.unfoldText(ctrl.text) else: (workspace.readFile(activeFile) ?? "")
+    refs = findReferencesInWorkspace(activeFile: activeFile, activeSource: src, symbolName: cleaned, workspace: workspace)
+    hier = buildCallHierarchyInWorkspace(activeFile: activeFile, activeSource: src, functionName: cleaned, workspace: workspace)
+    updR = () -> :
+      activeRefsSymbol = cleaned
+      activeRefs = refs
+      activeCallHierarchy = hier
+      bottomTab = 6
+      showBottomPanel = true
+    setState(updR)
+
+  _restoreLocalHistorySnapshot(snap: QudsHistorySnapshot) -> void:
+    ctrl = syntaxCtrl
+    if ctrl != null and snap.filePath == activeFile:
+      localHistory.record(activeFile, editorHandle.unfoldText(ctrl.text), label: t("قبل الاستعادة", "Before Restore"))
+      ctrl.value = TextEditingValue(text: snap.content, selection: TextSelection.collapsed(offset: 0))
+    workspace.writeFile(snap.filePath, snap.content)
+    _runAnalyzeNow()
+    _showSnack(t("⏪ تم استعادة النسخة: {snap.label}", "⏪ Restored snapshot: {snap.label}"))
 
   _saveAllFiles() -> void:
     if activeProjectDir.isEmpty:
       return
     ctrl = syntaxCtrl
+    eng = editorEngine
     if ctrl != null and activeFile.isNotEmpty:
-      workspace.writeFile(activeFile, editorHandle.unfoldText(ctrl.text))
+      var toSave = editorHandle.unfoldText(ctrl.text)
+      if activeFile.endsWith(".quds") and eng != null:
+        if organizeOnSave:
+          orgRes = organizeQudsImports(toSave, engine: eng, file: activeFile)
+          if orgRes.changed:
+            toSave = orgRes.source
+        if formatOnSave and analysis.validSyntax:
+          try:
+            toSave = eng.format(toSave)
+          catch _:
+            noop = 0
+        if toSave != ctrl.text:
+          ctrl.value = TextEditingValue(text: toSave, selection: TextSelection.collapsed(offset: ctrl.selection.baseOffset.clamp(0, toSave.length)))
+      workspace.writeFile(activeFile, toSave)
+      localHistory.record(activeFile, toSave, label: t("حفظ", "Save"))
     sCtrl = splitSyntaxCtrl
     if sCtrl != null and splitFile.isNotEmpty:
       workspace.writeFile(splitFile, splitHandle.unfoldText(sCtrl.text))
@@ -484,6 +657,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         livePreviewReloadTick += 1
       consoleLines.add(t("💾 تم حفظ جميع ملفات المشروع ({workspace.files.length} ملف).", "💾 Saved all {workspace.files.length} project files."))
     setState(upd)
+    if watchModeEnabled:
+      _refreshLiveGhostValues()
 
   _showSnack(msg: String) -> void:
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating))
@@ -1490,7 +1665,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _buildConsoleBody(fullHeight: bool) -> Widget:
     th = _theme()
     diags = analysis.diagnostics
+    wsTotal = if workspaceReport.totalCount > diags.length: workspaceReport.totalCount else: diags.length
     histLen = debugCtrl.history.length
+    localHistLen = localHistory.snapshotsFor(activeFile).length
     header = Container:
       padding: EdgeInsets.symmetric(horizontal: 10.0)
       decoration: BoxDecoration(color: th.tabBarBg, border: Border(bottom: BorderSide(color: th.borderColor, width: 0.8)))
@@ -1501,7 +1678,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
               scrollDirection: Axis.horizontal
               child: Row:
                 children:
-                  _panelTabChip(bottomTab == 0, t("المشاكل ({diags.length})", "PROBLEMS ({diags.length})"), () -> _setBottomTab(0), keyId: "ide_bottom_tab_0")
+                  _panelTabChip(bottomTab == 0, t("المشاكل ({wsTotal})", "PROBLEMS ({wsTotal})"), () -> _setBottomTab(0), keyId: "ide_bottom_tab_0")
                   SizedBox(width: 4.0)
                   _panelTabChip(bottomTab == 1, t("الطرفية ({consoleLines.length})", "OUTPUT ({consoleLines.length})"), () -> _setBottomTab(1), keyId: "ide_bottom_tab_1")
                   SizedBox(width: 4.0)
@@ -1512,13 +1689,25 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                   _panelTabChip(bottomTab == 4, t("الأداء والتدقيق", "PROFILER & AUDIT"), () -> _setBottomTab(4), keyId: "ide_bottom_tab_4")
                   SizedBox(width: 4.0)
                   _panelTabChip(bottomTab == 5, t("الأوامر والمهام", "SHELL & TASKS"), () -> _setBottomTab(5), keyId: "ide_bottom_tab_5")
+                  SizedBox(width: 4.0)
+                  _panelTabChip(bottomTab == 6, t("المراجع والاستدعاءات", "REFS & CALLS"), () -> _setBottomTab(6), keyId: "ide_bottom_tab_6")
+                  SizedBox(width: 4.0)
+                  _panelTabChip(bottomTab == 7, t("السجل المحلي ({localHistLen})", "LOCAL HISTORY ({localHistLen})"), () -> _setBottomTab(7), keyId: "ide_bottom_tab_7")
           if bottomTab == 1 and consoleLines.isNotEmpty:
             IconButton(onPressed: () -> setState(() -> consoleLines.clear()), icon: Icon(Icons.delete_sweep_outlined, size: 16.0, color: th.textMuted), tooltip: t("مسح المخرجات", "Clear Output"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
           if not fullHeight:
             IconButton(onPressed: _toggleBottomPanel, icon: Icon(if showBottomPanel: Icons.keyboard_arrow_down_rounded else: Icons.keyboard_arrow_up_rounded, size: 18.0, color: th.textMuted), tooltip: t("طي/فتح اللوحة السفلية (Ctrl+J)", "Toggle Panel (Ctrl+J)"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
     if not fullHeight and not showBottomPanel:
       return Container(decoration: BoxDecoration(color: th.shellBg, border: Border(top: BorderSide(color: th.borderColor))), child: header)
-    var tabBody: Widget = _buildProblemsList(diags)
+    var tabBody: Widget = QudsWorkspaceProblemsPanel(
+      report: workspaceReport,
+      isArabic: widget.isArabic,
+      activeFile: activeFile,
+      onJumpTo: (fp: String, ln: int, col: int) -> _jumpToFileAndLine(fp, ln, column: col),
+      onApplyQuickFix: (fp: String, fx: QudsQuickFix) -> _applyQuickFixInFile(fp, fx),
+      onFixAllInFile: (fp: String) -> _applyFixAllInFile(fp),
+      onOrganizeImports: (_: String) -> _organizeImportsActiveFile()
+    )
     if bottomTab == 1:
       tabBody = _buildConsoleList()
     else if bottomTab == 2:
@@ -1538,6 +1727,24 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       tabBody = IdeProfilerAuditView(theme: th, isArabic: widget.isArabic, profiler: profiler, auditLog: auditLog, onJumpToFileLine: (fp: String, ln: int) -> _jumpToFileAndLine(fp, ln), onReset: onResetProf)
     else if bottomTab == 5:
       tabBody = QudsShellTasksWidget(workingDirectory: activeProjectDir, isDark: th.isDark, isArabic: widget.isArabic, onRunIdeTask: (taskId: String) -> _runShellIdeTask(taskId))
+    else if bottomTab == 6:
+      hier = activeCallHierarchy ?? QudsCallHierarchy(symbolName: activeRefsSymbol, definition: null, incomingCalls: [], outgoingCalls: [])
+      tabBody = QudsReferencesAndHierarchyPanel(
+        symbolName: if activeRefsSymbol.isEmpty: activeFile else: activeRefsSymbol,
+        references: activeRefs,
+        hierarchy: hier,
+        isArabic: widget.isArabic,
+        onJumpTo: (fp: String, ln: int, col: int) -> _jumpToFileAndLine(fp, ln, column: col)
+      )
+    else if bottomTab == 7:
+      curText = if syntaxCtrl != null: editorHandle.unfoldText(syntaxCtrl!.text) else: (workspace.readFile(activeFile) ?? "")
+      tabBody = QudsLocalHistoryPanel(
+        filePath: activeFile,
+        currentContent: curText,
+        snapshots: localHistory.snapshotsFor(activeFile),
+        isArabic: widget.isArabic,
+        onRestoreSnapshot: (sn: QudsHistorySnapshot) -> _restoreLocalHistorySnapshot(sn)
+      )
     body = Column(children: [header, Expanded(child: tabBody)])
     if fullHeight:
       return Container(color: th.shellBg, child: body)
@@ -2235,16 +2442,35 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       onToggleBookmark: (ln: int) -> _toggleBookmarkForFile(activeFile, ln),
       onGoToDefinition: (sym: String, off: int) -> _goToDefinition(sym, off),
       onPeekDefinition: (sym: String, off: int) -> _openPeekReferences(sym),
-      onFindReferences: (sym: String, off: int) -> _openPeekReferences(sym),
+      onFindReferences: (sym: String, off: int) -> _openReferencesAndHierarchyFor(sym),
       onRenameSymbol: (sym: String, off: int) -> _openRenameSymbolDialog(sym),
       onSplitEditor: _toggleSplitEditor,
       onSave: _saveAllFiles,
       onOpenCommandPalette: () -> _openPalette(">"),
-      onOpenQuickOpen: () -> _openPalette(""),
+      onOpenQuickOpen: () -> _openQuickOpenModal(false),
       onOpenGoToLine: () -> _openPalette(":")
     )
+    var coreSurface: Widget = editorWidget
+    if activeFile.endsWith(".quds"):
+      powerStrip = QudsDeveloperPowerStrip(
+        codeLenses: liveCodeLenses,
+        ghostValues: liveGhostValues,
+        watchModeEnabled: watchModeEnabled,
+        formatOnSave: formatOnSave,
+        organizeOnSave: organizeOnSave,
+        isArabic: widget.isArabic,
+        onToggleWatchMode: _toggleWatchMode,
+        onToggleFormatOnSave: _toggleFormatOnSave,
+        onToggleOrganizeOnSave: _toggleOrganizeOnSave,
+        onRunLens: (_: QudsCodeLens) -> _runProjectLive(),
+        onInspectRefs: (sym: String) -> _openReferencesAndHierarchyFor(sym),
+        onOpenQuickOpen: () -> _openQuickOpenModal(false),
+        onOpenCodeGen: _openCodeGenModal,
+        onOpenHistory: () -> _setBottomTab(7)
+      )
+      coreSurface = Column(children: [powerStrip, Expanded(child: editorWidget)])
     if peekSymbol.isEmpty:
-      return editorWidget
+      return coreSurface
     onClosePeek = () -> :
       updPk = () -> :
         peekSymbol = ""
@@ -2252,7 +2478,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       setState(updPk)
     return Column:
       children:
-        Expanded(child: editorWidget)
+        Expanded(child: coreSurface)
         QudsPeekDefinitionPanel(
           symbol: peekSymbol,
           hits: peekHits,
@@ -3381,21 +3607,25 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   _goToDefinition(symbolName: String, offset: int) -> void:
     _recordNavPosition(activeFile, cursorLine)
+    ctrl = syntaxCtrl
+    if ctrl != null:
+      src = editorHandle.unfoldText(ctrl.text)
+      hit = findDefinitionInWorkspace(file: activeFile, source: src, offset: offset, workspace: workspace)
+      if hit != null:
+        _jumpToFileAndLine(hit.file, hit.line, column: hit.column)
+        return
     for sym in analysis.symbols:
       if sym.name == symbolName:
         editorHandle.jumpToLine(sym.line, column: sym.column)
         return
-    eng = editorEngine
-    if eng != null:
-      for entry in workspace.files.entries:
-        if entry.key == activeFile or not entry.key.endsWith(".quds"):
-          continue
-        otherRes = eng.analyze(entry.value, file: entry.key)
-        for sym in otherRes.symbols:
-          if sym.name == symbolName:
-            _jumpToFileAndLine(entry.key, sym.line, column: sym.column)
-            return
     _showSnack(t("لم يتم العثور على تعريف محلي للرمز: {symbolName}", "No local definition found for: {symbolName}"))
+
+  _goToDefinitionAtCaret() -> void:
+    ctrl = syntaxCtrl
+    if ctrl == null:
+      return
+    off = if ctrl.selection.isValid and ctrl.selection.baseOffset >= 0: ctrl.selection.baseOffset else: 0
+    _goToDefinition("", off)
 
   # --- v2.8 Visual Studios, Smart Refactoring, Git Branches/Conflicts, Layouts & Zen Mode ---
   _buildStudioMenuEntries() -> List<PopupMenuEntry<String>>:
@@ -3501,12 +3731,16 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     ctrl = syntaxCtrl
     if ctrl == null:
       return
-    next = qudsOrganizeImports(ctrl.text)
-    if next != ctrl.text:
-      ctrl.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: 0))
-      _showSnack(t("✨ تم تنظيم وترتيب عبارات use بنجاح", "✨ Organized Quds use imports"))
+    src = editorHandle.unfoldText(ctrl.text)
+    res = organizeQudsImports(src, engine: editorEngine, file: activeFile)
+    if res.changed:
+      localHistory.record(activeFile, src, label: t("قبل تنظيم الاستيرادات", "Before Organize Imports"))
+      ctrl.value = TextEditingValue(text: res.source, selection: TextSelection.collapsed(offset: 0))
+      localHistory.record(activeFile, res.source, label: t("تنظيم الاستيرادات", "Organize Imports"))
+      _runAnalyzeNow()
+      _showSnack(t("✨ تم تنظيم الاستيرادات (حذف {res.removedCount}، ترتيب {res.sortedCount})", "✨ Organized imports (removed {res.removedCount}, sorted {res.sortedCount})"))
     else:
-      _showSnack(t("✓ عبارات use مرتبة بالفعل", "✓ Imports are already organized"))
+      _showSnack(t("✓ عبارات use مرتبة ونظيفة بالفعل", "✓ Imports are already clean & organized"))
 
   _toggleZenMode() -> void:
     upd = () -> :
@@ -3756,6 +3990,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     shortcutBindings[SingleActivator(LogicalKeyboardKey.comma, control: true)] = () -> _openSpecialTab(if specialEditorTab == "settings": "" else: "settings")
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true)] = _toggleZenMode
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyO, shift: true, alt: true)] = _organizeImportsActiveFile
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyO, control: true, shift: true)] = _organizeImportsActiveFile
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyT, control: true)] = () -> _openQuickOpenModal(true)
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.insert, alt: true)] = _openCodeGenModal
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f12)] = _goToDefinitionAtCaret
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f12, shift: true)] = _triggerPeekAtCaret
     shortcutBindings[SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true)] = _navigateBack
     shortcutBindings[SingleActivator(LogicalKeyboardKey.arrowRight, alt: true)] = _navigateForward
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyF, control: true, shift: true)] = () -> _selectActivityTab(3)

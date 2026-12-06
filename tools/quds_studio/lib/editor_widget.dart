@@ -25,6 +25,7 @@ import 'studio_power_tools.dart';
 
 export 'editor_vscode_features.dart';
 export 'ide_pro_studio_tools.dart';
+export 'ide_v28_studios.dart';
 export 'ide_visual_inspectors.dart';
 
 /// File-type mode for [QudsSyntaxTextController] and [QudsCodeEditorView].
@@ -3504,6 +3505,45 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                             onRenameSymbol: widget.onRenameSymbol != null
                                 ? _triggerRenameSymbol
                                 : null,
+                            onExtractFunction: () {
+                              final sel = widget.controller.selection;
+                              if (sel.isValid && !sel.isCollapsed) {
+                                final next = qudsExtractFunction(
+                                  widget.controller.text,
+                                  sel.start,
+                                  sel.end,
+                                );
+                                widget.controller.value = TextEditingValue(
+                                  text: next,
+                                  selection: TextSelection.collapsed(
+                                      offset: sel.start.clamp(0, next.length)),
+                                );
+                              }
+                            },
+                            onExtractVariable: () {
+                              final sel = widget.controller.selection;
+                              if (sel.isValid && !sel.isCollapsed) {
+                                final next = qudsExtractVariable(
+                                  widget.controller.text,
+                                  sel.start,
+                                  sel.end,
+                                );
+                                widget.controller.value = TextEditingValue(
+                                  text: next,
+                                  selection: TextSelection.collapsed(
+                                      offset: sel.start.clamp(0, next.length)),
+                                );
+                              }
+                            },
+                            onOrganizeImports: () {
+                              final next =
+                                  qudsOrganizeImports(widget.controller.text);
+                              widget.controller.value = TextEditingValue(
+                                text: next,
+                                selection: TextSelection.collapsed(
+                                    offset: 0.clamp(0, next.length)),
+                              );
+                            },
                             onFormat: widget.onFormat,
                             onToggleComment: widget.onToggleComment,
                             onClose: () =>

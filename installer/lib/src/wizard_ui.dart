@@ -1683,12 +1683,12 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   title: Text(
                     report.qudsIdeCheck.updateAvailable
                         ? t(
-                            'تحديث Quds IDE إلى الإصدار v${report.qudsIdeCheck.latestVersion ?? '2.7.0'}',
-                            'Update Quds IDE to v${report.qudsIdeCheck.latestVersion ?? '2.7.0'}',
+                            'تحديث Quds IDE إلى الإصدار v${report.qudsIdeCheck.latestVersion ?? '2.8.0'}',
+                            'Update Quds IDE to v${report.qudsIdeCheck.latestVersion ?? '2.8.0'}',
                           )
                         : t(
-                            'تثبيت بيئة التطوير المتكاملة Quds IDE (v2.7.0)',
-                            'Install Quds IDE Desktop App (v2.7.0)',
+                            'تثبيت بيئة التطوير المتكاملة Quds IDE (v2.8.0)',
+                            'Install Quds IDE Desktop App (v2.8.0)',
                           ),
                     style: const TextStyle(
                       fontSize: 13.5,

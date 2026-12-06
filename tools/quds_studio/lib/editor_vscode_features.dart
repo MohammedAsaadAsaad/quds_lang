@@ -1841,6 +1841,9 @@ class QudsQuickActionsMenu extends StatelessWidget {
     required this.onFormat,
     required this.onToggleComment,
     required this.onClose,
+    this.onExtractFunction,
+    this.onExtractVariable,
+    this.onOrganizeImports,
   });
 
   final List<QudsQuickFix> quickFixes;
@@ -1851,6 +1854,9 @@ class QudsQuickActionsMenu extends StatelessWidget {
   final VoidCallback onFormat;
   final VoidCallback onToggleComment;
   final VoidCallback onClose;
+  final VoidCallback? onExtractFunction;
+  final VoidCallback? onExtractVariable;
+  final VoidCallback? onOrganizeImports;
 
   @override
   Widget build(BuildContext context) {
@@ -1969,6 +1975,37 @@ class QudsQuickActionsMenu extends StatelessWidget {
                   title: isArabic ? 'إعادة تسمية الرمز' : 'Rename Symbol',
                   shortcut: 'F2',
                   onTap: onRenameSymbol!,
+                ),
+              if (onExtractFunction != null)
+                row(
+                  key: const Key('quick_action_extract_fn'),
+                  icon: Icons.functions_rounded,
+                  color: const Color(0xFFA78BFA),
+                  title: isArabic
+                      ? 'استخراج دالة (Extract Function)'
+                      : 'Extract Function',
+                  onTap: onExtractFunction!,
+                ),
+              if (onExtractVariable != null)
+                row(
+                  key: const Key('quick_action_extract_var'),
+                  icon: Icons.data_object_rounded,
+                  color: const Color(0xFF38BDF8),
+                  title: isArabic
+                      ? 'استخراج متغير (Extract Variable)'
+                      : 'Extract Variable',
+                  onTap: onExtractVariable!,
+                ),
+              if (onOrganizeImports != null)
+                row(
+                  key: const Key('quick_action_organize_imports'),
+                  icon: Icons.sort_by_alpha_rounded,
+                  color: const Color(0xFF34D399),
+                  title: isArabic
+                      ? 'تنظيم وترتيب الاستيرادات (use)'
+                      : 'Organize Imports (use)',
+                  shortcut: 'Shift+Alt+O',
+                  onTap: onOrganizeImports!,
                 ),
               row(
                 key: const Key('quick_action_format'),
@@ -2762,4 +2799,133 @@ class QudsRichSignatureBar extends StatelessWidget {
       ),
     );
   }
+}
+
+// =============================================================================
+// v2.8 FEATURE 5: SMART REFACTORING ENGINE
+// (Extract Function, Extract Variable, Organize Imports)
+// =============================================================================
+
+/// Extracts the selected expression/block `[selStart, selEnd)` into a clean
+/// top-level Quds 1.2 helper function named [fnName] and replaces the selection
+/// with a call `$fnName()`.
+String qudsExtractFunction(
+  String source,
+  int selStart,
+  int selEnd, {
+  String fnName = 'extractedHelper',
+}) {
+  final s = selStart.clamp(0, source.length);
+  final e = selEnd.clamp(s, source.length);
+  if (e <= s) return source;
+  final selected = source.substring(s, e);
+  final trimmed = selected.trim();
+  if (trimmed.isEmpty) return source;
+
+  // Detect leading indentation of the line containing selStart
+  final lineStart = source.lastIndexOf('\n', math.max(0, s - 1)) + 1;
+  final prefixOnLine = source.substring(lineStart, s);
+  final indentMatch = RegExp(r'^(\s*)').firstMatch(prefixOnLine);
+  final baseIndent = indentMatch?.group(1) ?? '';
+
+  // Normalize extracted block lines to 2-space body indent
+  final rawLines = trimmed.split('\n');
+  final isSingleExpr = rawLines.length == 1 && !trimmed.contains('=');
+  final bodyBuf = StringBuffer();
+  if (isSingleExpr) {
+    bodyBuf.writeln('  return $trimmed');
+  } else {
+    for (final l in rawLines) {
+      final stripped = l.startsWith(baseIndent)
+          ? l.substring(baseIndent.length)
+          : l.trimLeft();
+      bodyBuf.writeln('  $stripped');
+    }
+  }
+
+  final replaced = '${source.substring(0, s)}$fnName()${source.substring(e)}';
+  return '${replaced.trimRight()}\n\n$fnName():\n${bodyBuf.toString().trimRight()}\n';
+}
+
+/// Extracts the selected expression `[selStart, selEnd)` into a local binding
+/// `$varName = <expr>` right above the current line.
+String qudsExtractVariable(
+  String source,
+  int selStart,
+  int selEnd, {
+  String varName = 'extractedValue',
+}) {
+  final s = selStart.clamp(0, source.length);
+  final e = selEnd.clamp(s, source.length);
+  if (e <= s) return source;
+  final expr = source.substring(s, e).trim();
+  if (expr.isEmpty || expr.contains('\n')) return source;
+
+  final lineStart = source.lastIndexOf('\n', math.max(0, s - 1)) + 1;
+  final linePrefix = source.substring(lineStart, s);
+  final indent = RegExp(r'^(\s*)').firstMatch(linePrefix)?.group(1) ?? '';
+  final beforeLine = source.substring(0, lineStart);
+  final afterLineStart =
+      '${source.substring(lineStart, s)}$varName${source.substring(e)}';
+  return '$beforeLine$indent$varName = $expr\n$afterLineStart';
+}
+
+/// Deduplicates and sorts top-of-file Quds `use` imports into 3 clean groups:
+/// 1) `use quds:*` SDK imports,
+/// 2) `use package:*` Pub/Dart imports,
+/// 3) local `use` imports.
+String qudsOrganizeImports(String source) {
+  final lines = source.split('\n');
+  final headerComments = <String>[];
+  final qudsUses = <String>{};
+  final pkgUses = <String>{};
+  final localUses = <String>{};
+  final rest = <String>[];
+
+  var seenNonHeader = false;
+  for (final l in lines) {
+    final t = l.trim();
+    if (!seenNonHeader && (t.isEmpty || t.startsWith('#'))) {
+      headerComments.add(l);
+      continue;
+    }
+    if (t.startsWith('use ')) {
+      seenNonHeader = true;
+      if (t.startsWith('use quds:')) {
+        qudsUses.add(t);
+      } else if (t.startsWith('use package:') || t.startsWith('use dart:')) {
+        pkgUses.add(t);
+      } else {
+        localUses.add(t);
+      }
+    } else {
+      seenNonHeader = true;
+      rest.add(l);
+    }
+  }
+
+  if (qudsUses.isEmpty && pkgUses.isEmpty && localUses.isEmpty) {
+    return source;
+  }
+
+  final out = <String>[];
+  while (headerComments.isNotEmpty && headerComments.last.trim().isEmpty) {
+    headerComments.removeLast();
+  }
+  out.addAll(headerComments);
+  final sortedQuds = qudsUses.toList()..sort();
+  final sortedPkg = pkgUses.toList()..sort();
+  final sortedLocal = localUses.toList()..sort();
+  if (sortedQuds.isNotEmpty) out.addAll(sortedQuds);
+  if (sortedPkg.isNotEmpty) out.addAll(sortedPkg);
+  if (sortedLocal.isNotEmpty) out.addAll(sortedLocal);
+
+  while (rest.isNotEmpty && rest.first.trim().isEmpty) {
+    rest.removeAt(0);
+  }
+  if (rest.isNotEmpty) {
+    out.add('');
+    out.addAll(rest);
+  }
+  return out.join('\n');
 }

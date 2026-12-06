@@ -114,6 +114,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var autoSaveEnabled: bool = false
   var aiEndpoint: String = ""
   var aiModel: String = "qwen2.5-coder"
+  var zenMode: bool = false
 
   var consoleLines: List<String> = []
   var bottomTab: int = 0
@@ -1963,6 +1964,78 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         onAiConfigChanged: (ep: String, mod: String) -> _setAiConfig(ep, mod),
         onClose: () -> _openSpecialTab("")
       )
+    if specialEditorTab == "ui_builder":
+      return QudsVisualUiBuilderWidget(
+        isDark: th.isDark,
+        isArabic: widget.isArabic,
+        onInsertCode: (code: String) -> _insertCodeAndCloseSpecialTab(code),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "scene_3d":
+      return Quds3dSceneEditorWidget(
+        isDark: th.isDark,
+        isArabic: widget.isArabic,
+        onInsertSceneCode: (code: String) -> _insertCodeAndCloseSpecialTab(code),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "data_studio":
+      return QudsDataTableStudioWidget(
+        workspaceFiles: workspace.files,
+        isDark: th.isDark,
+        isArabic: widget.isArabic,
+        onSaveCsv: (fname: String, csv: String) -> _saveTextFileFromStudio(fname, csv),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "api_studio":
+      return QudsApiCollectionsWidget(
+        workspaceFiles: workspace.files,
+        baseUrl: liveWebUrl,
+        isDark: th.isDark,
+        isArabic: widget.isArabic,
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "docs":
+      return QudsInteractiveDocsWidget(
+        isDark: th.isDark,
+        isArabic: widget.isArabic,
+        onInsertCode: (code: String) -> _insertCodeAndCloseSpecialTab(code),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "git_conflicts":
+      return QudsGitBranchesAndConflictsWidget(
+        gitStatus: gitStatus,
+        conflictFile: activeFile,
+        conflictSource: syntaxCtrl?.text ?? "",
+        isDark: th.isDark,
+        isArabic: widget.isArabic,
+        onSwitchBranch: (br: String) -> _gitSwitchBranch(br),
+        onCreateBranch: (br: String) -> _gitCreateBranch(br),
+        onSaveResolved: (resolved: String) -> _applyResolvedConflict(resolved),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "replay_studio":
+      return QudsReplayStudioWidget(
+        isDark: th.isDark,
+        isArabic: widget.isArabic,
+        onExportReplay: (trace: String) -> _saveTextFileFromStudio("session.qreplay", trace),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "live_deploy":
+      return QudsLiveDeployStudioWidget(
+        projectName: activeProjectName,
+        isDark: th.isDark,
+        isArabic: widget.isArabic,
+        onTriggerPackage: _openPackageExportSheet,
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "keybindings":
+      return QudsKeybindingsAndLayoutsWidget(
+        isDark: th.isDark,
+        isArabic: widget.isArabic,
+        onApplyLayout: (layoutId: String) -> _applyWorkspaceLayout(layoutId),
+        onToggleZenMode: _toggleZenMode,
+        onClose: () -> _openSpecialTab("")
+      )
     if diffViewerFile.isNotEmpty:
       orig = workspaceBaseline[diffViewerFile] ?? ""
       mod = workspace.files[diffViewerFile] ?? ""
@@ -2240,6 +2313,15 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    PopupMenuButton<String>(
+                      key: Key("ide_v28_studios_menu"),
+                      tooltip: t("أدوات ومختبرات قدس البصرية (v2.8)", "Quds Visual Studios & Tools (v2.8)"),
+                      icon: Icon(Icons.apps_rounded, size: 17.0, color: Color(0xFF38BDF8)),
+                      padding: EdgeInsets.zero,
+                      constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0),
+                      onSelected: (v: String) -> _handleStudioMenuSelect(v),
+                      itemBuilder: (_: BuildContext) -> _buildStudioMenuEntries()
+                    ),
                     _editorTabActionBtn("ide_ed_shader_lab_btn", Icons.gradient_rounded, t("مختبر الخامات والشيدر 3D (quds:shader)", "Live Shader & UV Material Lab"), () -> _openSpecialTab(if specialEditorTab == "shader_lab": "" else: "shader_lab"), active: specialEditorTab == "shader_lab"),
                     _editorTabActionBtn("ide_ed_qapp_studio_btn", Icons.inventory_2_outlined, t("محرر بيان Qapp وفاحص الحزمة", "Qapp Studio & Manifest Inspector"), () -> _openSpecialTab(if specialEditorTab == "qapp_studio": "" else: "qapp_studio"), active: specialEditorTab == "qapp_studio"),
                     _editorTabActionBtn("ide_ed_dep_graph_btn", Icons.hub_rounded, t("خريطة الاعتماديات والمعمارية", "Dependency & Architecture Graph"), () -> _openSpecialTab(if specialEditorTab == "dep_graph": "" else: "dep_graph"), active: specialEditorTab == "dep_graph"),
@@ -2250,6 +2332,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                     _editorTabActionBtn("ide_ed_find_btn", Icons.search_rounded, t("بحث واستبدال (Ctrl+F / Ctrl+H)", "Find & Replace (Ctrl+F / Ctrl+H)"), () -> editorHandle.openFind(replace: false)),
                     _editorTabActionBtn("ide_ed_hover_btn", Icons.info_outline_rounded, t("توثيق الرمز عند المؤشر (Ctrl+K)", "Show Hover Docs (Ctrl+K)"), () -> editorHandle.showHoverAtCaret()),
                     _editorTabActionBtn("ide_ed_format_btn", Icons.auto_fix_high_rounded, t("تنسيق الكود (Shift+Alt+F)", "Format Document (Shift+Alt+F)"), _formatCurrentFile),
+                    _editorTabActionBtn("ide_ed_zen_btn", Icons.center_focus_strong_rounded, t("وضع التركيز الكامل (Zen Mode — Ctrl+Shift+Z)", "Zen Mode (Ctrl+Shift+Z)"), _toggleZenMode, active: zenMode),
                     SizedBox(width: 4.0)
                   ]
                 )
@@ -3166,6 +3249,102 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
             return
     _showSnack(t("لم يتم العثور على تعريف محلي للرمز: {symbolName}", "No local definition found for: {symbolName}"))
 
+  # --- v2.8 Visual Studios, Smart Refactoring, Git Branches/Conflicts, Layouts & Zen Mode ---
+  _buildStudioMenuEntries() -> List<PopupMenuEntry<String>>:
+    var items: List<PopupMenuEntry<String>> = [
+      PopupMenuItem<String>(value: "ui_builder", child: Text(t("مصمّم واجهات quds:ui البصري", "Visual quds:ui Layout Builder"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "scene_3d", child: Text(t("محرر المشاهد ثلاثية الأبعاد (3D Scene)", "3D Scene & Level Editor"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "shader_lab", child: Text(t("مختبر الخامات والشيدر الحي", "Live Shader & UV Material Lab"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "data_studio", child: Text(t("استوديو الجداول والبيانات الحي (CSV/Table)", "Live Data & Table Studio"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "api_studio", child: Text(t("مختبر REST وAPI ومجموعات الطلبات", "API Collections & REST Studio"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "docs", child: Text(t("موسوعة قدس 1.2 التفاعلية ومختبر الأمثلة", "Interactive Quds 1.2 Docs & Playground"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "git_conflicts", child: Text(t("فروع Git وحل التعارضات الثلاثي", "Git Branches & 3-Way Conflict Resolver"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "replay_studio", child: Text(t("استوديو إعادة التشغيل الحتمي (.qreplay)", "Deterministic .qreplay Replay Studio"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "live_deploy", child: Text(t("النشر عبر QR لهاتفك وCodePush OTA", "LAN QR Deploy & CodePush OTA"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "keybindings", child: Text(t("الاختصارات وتخطيطات العمل وZen Mode", "Keybindings, Layouts & Zen Mode"), style: TextStyle(fontSize: 12.0)))
+    ]
+    return items
+
+  _handleStudioMenuSelect(id: String) -> void:
+    if id == "zen":
+      _toggleZenMode()
+    else:
+      _openSpecialTab(id)
+
+  _saveTextFileFromStudio(fname: String, content: String) -> void:
+    workspace.writeFile(fname, content)
+    dirtyFiles.add(fname)
+    _saveAllFiles()
+    _showSnack(t("✓ تم حفظ الملف: {fname}", "✓ Saved file: {fname}"))
+
+  _gitSwitchBranch(br: String) async -> Future<void>:
+    res = await QudsGitService.switchBranch(activeProjectDir, br)
+    await _refreshGitStatus()
+    if res == "ok":
+      _showSnack(t("✓ تم التبديل إلى الفرع: {br}", "✓ Switched to branch: {br}"))
+    else:
+      _showSnack("Git: {res}")
+
+  _gitCreateBranch(br: String) async -> Future<void>:
+    res = await QudsGitService.createBranch(activeProjectDir, br)
+    await _refreshGitStatus()
+    if res == "ok":
+      _showSnack(t("✓ تم إنشاء الفرع: {br}", "✓ Created branch: {br}"))
+    else:
+      _showSnack("Git: {res}")
+
+  _applyResolvedConflict(resolved: String) -> void:
+    ctrl = syntaxCtrl
+    if ctrl != null:
+      ctrl.value = TextEditingValue(text: resolved, selection: TextSelection.collapsed(offset: 0))
+    _openSpecialTab("")
+    _showSnack(t("✓ تم تطبيق حل التعارض في المحرر", "✓ Applied conflict resolution to editor"))
+
+  _organizeImportsActiveFile() -> void:
+    ctrl = syntaxCtrl
+    if ctrl == null:
+      return
+    next = qudsOrganizeImports(ctrl.text)
+    if next != ctrl.text:
+      ctrl.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: 0))
+      _showSnack(t("✨ تم تنظيم وترتيب عبارات use بنجاح", "✨ Organized Quds use imports"))
+    else:
+      _showSnack(t("✓ عبارات use مرتبة بالفعل", "✓ Imports are already organized"))
+
+  _toggleZenMode() -> void:
+    upd = () -> :
+      zenMode = not zenMode
+      if zenMode:
+        specialEditorTab = ""
+    setState(upd)
+
+  _applyWorkspaceLayout(layoutId: String) -> void:
+    upd = () -> :
+      zenMode = false
+      if layoutId == "web_api":
+        showSidebar = true
+        sidebarTab = 0
+        showBottomPanel = true
+        bottomTab = 5
+        specialEditorTab = "api_studio"
+      else if layoutId == "studio_3d":
+        showSidebar = false
+        showBottomPanel = false
+        specialEditorTab = "scene_3d"
+      else if layoutId == "debug_focus":
+        showSidebar = true
+        sidebarTab = 4
+        showBottomPanel = true
+        bottomTab = 3
+        specialEditorTab = ""
+      else:
+        showSidebar = true
+        sidebarTab = 0
+        showBottomPanel = true
+        bottomTab = 0
+        specialEditorTab = ""
+    setState(upd)
+
   _openPalette(initialPrefix: String) -> void:
     files = workspace.files.keys.toList()
     files.sort()
@@ -3177,6 +3356,17 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       IdeCommandEntry(id: "hot_reload", arLabel: "تحديث حي بدون فقدان الحالة (Hot-Reload)", enLabel: "Stateful Hot-Reload", shortcut: "Ctrl+Shift+R", icon: Icons.bolt_rounded, onRun: _hotReloadLive),
       IdeCommandEntry(id: "save", arLabel: "حفظ جميع ملفات المشروع", enLabel: "Save All Files", shortcut: "Ctrl+S", icon: Icons.save_outlined, onRun: _saveAllFiles),
       IdeCommandEntry(id: "format", arLabel: "تنسيق الملف الحالي (Format Document)", enLabel: "Format Document", shortcut: "Shift+Alt+F", icon: Icons.auto_fix_high_rounded, onRun: _formatCurrentFile),
+      IdeCommandEntry(id: "ui_builder", arLabel: "مصمّم واجهات quds:ui البصري (Visual UI Builder)", enLabel: "Open Visual quds:ui Layout Builder", shortcut: "", icon: Icons.dashboard_customize_rounded, onRun: () -> _openSpecialTab("ui_builder")),
+      IdeCommandEntry(id: "scene_3d", arLabel: "محرر المشاهد ثلاثية الأبعاد (3D Scene Editor)", enLabel: "Open 3D Scene & Level Editor", shortcut: "", icon: Icons.view_in_ar_rounded, onRun: () -> _openSpecialTab("scene_3d")),
+      IdeCommandEntry(id: "data_studio", arLabel: "استوديو الجداول والبيانات الحي (Data & Table Studio)", enLabel: "Open Live Data & Table Studio", shortcut: "", icon: Icons.table_chart_rounded, onRun: () -> _openSpecialTab("data_studio")),
+      IdeCommandEntry(id: "api_studio", arLabel: "مختبر REST وWebSocket ومجموعات API", enLabel: "Open API Collections & REST Studio", shortcut: "", icon: Icons.api_rounded, onRun: () -> _openSpecialTab("api_studio")),
+      IdeCommandEntry(id: "organize_imports", arLabel: "تنظيم وترتيب الاستيرادات (Organize Imports)", enLabel: "Organize Imports (use)", shortcut: "Shift+Alt+O", icon: Icons.sort_by_alpha_rounded, onRun: _organizeImportsActiveFile),
+      IdeCommandEntry(id: "docs", arLabel: "موسوعة قدس 1.2 التفاعلية ومختبر الأمثلة", enLabel: "Open Interactive Quds 1.2 Docs", shortcut: "", icon: Icons.menu_book_rounded, onRun: () -> _openSpecialTab("docs")),
+      IdeCommandEntry(id: "git_conflicts", arLabel: "فروع Git وحل التعارضات الثلاثي", enLabel: "Open Git Branches & Conflict Resolver", shortcut: "", icon: Icons.merge_type_rounded, onRun: () -> _openSpecialTab("git_conflicts")),
+      IdeCommandEntry(id: "replay_studio", arLabel: "استوديو إعادة التشغيل الحتمي (.qreplay)", enLabel: "Open Deterministic .qreplay Studio", shortcut: "", icon: Icons.history_toggle_off_rounded, onRun: () -> _openSpecialTab("replay_studio")),
+      IdeCommandEntry(id: "live_deploy", arLabel: "النشر عبر QR لهاتفك وCodePush OTA", enLabel: "Open Live QR Deploy & CodePush OTA", shortcut: "", icon: Icons.qr_code_2_rounded, onRun: () -> _openSpecialTab("live_deploy")),
+      IdeCommandEntry(id: "keybindings", arLabel: "الاختصارات وتخطيطات العمل (Keybindings & Layouts)", enLabel: "Open Keybindings & Workspace Layouts", shortcut: "", icon: Icons.keyboard_rounded, onRun: () -> _openSpecialTab("keybindings")),
+      IdeCommandEntry(id: "zen_mode", arLabel: "تفعيل / إغلاق وضع التركيز الكامل (Zen Mode)", enLabel: "Toggle Zen Mode", shortcut: "Ctrl+Shift+Z", icon: Icons.center_focus_strong_rounded, onRun: _toggleZenMode),
       IdeCommandEntry(id: "tests", arLabel: "فتح مستكشف الاختبارات (Test Explorer)", enLabel: "Open Test Explorer", shortcut: "", icon: Icons.science_outlined, onRun: () -> _selectActivityTab(7)),
       IdeCommandEntry(id: "ai_copilot", arLabel: "فتح مساعد قدس الذكي (Quds AI Copilot)", enLabel: "Open Quds AI Copilot", shortcut: "", icon: Icons.auto_awesome_rounded, onRun: () -> _selectActivityTab(8)),
       IdeCommandEntry(id: "shader_lab", arLabel: "فتح مختبر الخامات والشيدر 3D (Live Shader Lab)", enLabel: "Open Live Shader & UV Material Lab", shortcut: "", icon: Icons.gradient_rounded, onRun: () -> _openSpecialTab("shader_lab")),
@@ -3367,6 +3557,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyP, control: true)] = () -> _openPalette("")
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyG, control: true)] = () -> _openPalette(":")
     shortcutBindings[SingleActivator(LogicalKeyboardKey.comma, control: true)] = () -> _openSpecialTab(if specialEditorTab == "settings": "" else: "settings")
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true)] = _toggleZenMode
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyO, shift: true, alt: true)] = _organizeImportsActiveFile
     shortcutBindings[SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true)] = _navigateBack
     shortcutBindings[SingleActivator(LogicalKeyboardKey.arrowRight, alt: true)] = _navigateForward
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyF, control: true, shift: true)] = () -> _selectActivityTab(3)
@@ -3381,6 +3573,35 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     shortcutBindings[SingleActivator(LogicalKeyboardKey.f11)] = _debugStepInto
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyR, control: true, shift: true)] = _hotReloadLive
 
+    var scaffoldBody: Widget = if loading: Center(child: CircularProgressIndicator(color: th.accentColor)) else: Column(children: [_buildTopBar(wide), Expanded(child: bodyRow), statusBar])
+    if not loading and zenMode:
+      scaffoldBody = Stack(
+        key: Key("ide_zen_mode_surface"),
+        children: [
+          Positioned.fill(
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: if wide: 72.0 else: 8.0, vertical: 18.0),
+              child: Container(
+                decoration: BoxDecoration(color: th.activeTabBg, borderRadius: BorderRadius.circular(12.0), border: Border.all(color: th.borderColor)),
+                clipBehavior: Clip.antiAlias,
+                child: _buildPrimaryEditorSurface(wide)
+              )
+            )
+          ),
+          Positioned(
+            top: 26.0,
+            right: 88.0,
+            child: FilledButton.icon(
+              key: Key("ide_exit_zen_btn"),
+              onPressed: _toggleZenMode,
+              style: FilledButton.styleFrom(backgroundColor: Color(0xFF7C3AED), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 6.0)),
+              icon: Icon(Icons.fullscreen_exit_rounded, size: 15.0),
+              label: Text(t("خروج من وضع التركيز (Zen Mode)", "Exit Zen Mode (Ctrl+Shift+Z)"), style: TextStyle(fontSize: 11.2, fontWeight: FontWeight.w800))
+            )
+          )
+        ]
+      )
+
     return CallbackShortcuts:
       bindings: shortcutBindings
       child: Theme:
@@ -3388,6 +3609,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         child: Scaffold:
           backgroundColor: th.shellBg
           body: SafeArea:
-            child: if loading: Center(child: CircularProgressIndicator(color: th.accentColor)) else: Column(children: [_buildTopBar(wide), Expanded(child: bodyRow), statusBar])
+            child: scaffoldBody
+
 
 

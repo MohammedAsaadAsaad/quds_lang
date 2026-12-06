@@ -350,6 +350,340 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
       return Color(0xFFF5F7FC)
     return Color(0xFF080D14)
 
+  _runAsyncRefresh(r: QappIsolatedRunner?, onSnap: (Map<String, Object?>) -> void) async -> Future<void>:
+    if r == null:
+      return
+    res = await r.fetchAuditSnapshot()
+    if res.ok:
+      onSnap(res.extra)
+
+  _runAsyncSaveCk(r: QappIsolatedRunner?, onDone: (bool, String, Map<String, Object?>?) -> void) async -> Future<void>:
+    if r == null:
+      return
+    res = await r.saveCheckpoint(appState, label: "player_v2")
+    if res.ok:
+      sz = res.extra["bytes"] ?? 0
+      snap = await r.fetchAuditSnapshot()
+      onDone(true, t("تم حفظ لقطة الحالة بنجاح ({sz} بايت) ✓", "Checkpoint saved successfully ({sz} bytes) ✓"), if snap.ok: snap.extra else: null)
+    else:
+      onDone(false, res.error ?? t("تعذر حفظ اللقطة", "Checkpoint save failed"), null)
+
+  _runAsyncRestoreCk(r: QappIsolatedRunner?, onDone: (bool, String, Map<String, Object?>?) -> void) async -> Future<void>:
+    if r == null:
+      return
+    res = await r.restoreCheckpoint()
+    if res.ok:
+      st = res.state
+      tr = res.uiTree
+      if st != null:
+        appState = st
+      if tr != null and mounted:
+        updTree = () -> :
+          uiTree = tr
+          errorText = null
+          crashed = false
+        setState(updTree)
+      lbl = res.extra["label"] ?? "manual"
+      snap = await r.fetchAuditSnapshot()
+      onDone(true, t("تمت استعادة اللقطة ({lbl}) فوراً ✓", "Restored checkpoint ({lbl}) live ✓"), if snap.ok: snap.extra else: null)
+    else:
+      onDone(false, res.error ?? t("لا توجد لقطة محفوظة بعد", "No saved checkpoint found"), null)
+
+  _runAsyncGrantLease(r: QappIsolatedRunner?, cap: String, ttlSec: int?, maxUses: int?, onDone: (bool, String, Map<String, Object?>?) -> void) async -> Future<void>:
+    if r == null:
+      return
+    res = await r.grantCapabilityLease(cap, ttlSeconds: ttlSec, maxUses: maxUses)
+    if res.ok:
+      kindTxt = if maxUses != null: t("لمرة واحدة", "1-use") else: t("لمدة 5 دقائق", "5-min TTL")
+      snap = await r.fetchAuditSnapshot()
+      onDone(true, t("تم منح تصريح {cap} ({kindTxt}) ✓", "Granted {cap} lease ({kindTxt}) ✓"), if snap.ok: snap.extra else: null)
+    else:
+      onDone(false, res.error ?? t("تعذر منح التصريح", "Lease grant failed"), null)
+
+  _runAsyncRevokeLease(r: QappIsolatedRunner?, lid: String?, allFlag: bool, onDone: (bool, String, Map<String, Object?>?) -> void) async -> Future<void>:
+    if r == null:
+      return
+    res = await r.revokeCapabilityLease(leaseId: lid, all: allFlag)
+    if res.ok:
+      snap = await r.fetchAuditSnapshot()
+      msg = if allFlag: t("تم سحب جميع التصاريح المؤقتة فوراً ✓", "Revoked all active leases ✓") else: t("تم سحب التصريح {lid} ✓", "Revoked lease {lid} ✓")
+      onDone(true, msg, if snap.ok: snap.extra else: null)
+    else:
+      onDone(false, res.error ?? t("تعذر سحب التصريح", "Revoke failed"), null)
+
+  _showV2ToolsSheet() async -> Future<void>:
+    r = runner
+    if r == null or not r.isAlive or not mounted:
+      return
+    var snapExtra: Map<String, Object?> = Map<String, Object?>()
+    var statusMsg = ""
+    var statusTone = "info"
+    var busy = false
+    var selectedCap = "net.http"
+
+    initialSnap = await r.fetchAuditSnapshot()
+    if initialSnap.ok:
+      snapExtra = initialSnap.extra
+    if not mounted:
+      return
+
+    sheetBuilder = (ctx: BuildContext) -> :
+      return StatefulBuilder:
+        builder: (_: BuildContext, setLocal: StateSetter) -> :
+          applyResult = (ok: bool, msg: String, nextSnap: Map<String, Object?>?) -> :
+            updRes = () -> :
+              busy = false
+              statusTone = if ok: "ok" else: "err"
+              statusMsg = msg
+              if nextSnap != null:
+                snapExtra = nextSnap
+            setLocal(updRes)
+
+          refreshSnap = () -> :
+            onSnap = (nx: Map<String, Object?>) -> :
+              updRef = () -> :
+                snapExtra = nx
+              setLocal(updRef)
+            _runAsyncRefresh(r, onSnap)
+
+          doSaveCk = () -> :
+            updB1 = () -> :
+              busy = true
+            setLocal(updB1)
+            _runAsyncSaveCk(r, applyResult)
+
+          doRestoreCk = () -> :
+            updB2 = () -> :
+              busy = true
+            setLocal(updB2)
+            _runAsyncRestoreCk(r, applyResult)
+
+          doGrantLease = (ttlSec: int?, maxUses: int?) -> :
+            updB3 = () -> :
+              busy = true
+            setLocal(updB3)
+            _runAsyncGrantLease(r, selectedCap, ttlSec, maxUses, applyResult)
+
+          doRevokeLease = (lid: String?, allFlag: bool) -> :
+            _runAsyncRevokeLease(r, lid, allFlag, applyResult)
+
+          rawLeases = snapExtra["activeLeases"]
+          var leasesList: List<Object?> = []
+          if rawLeases is List:
+            rl = rawLeases as List<dynamic>
+            for x in rl:
+              leasesList.add(x)
+          rawEntries = snapExtra["entries"]
+          var entriesList: List<Object?> = []
+          if rawEntries is List:
+            re = rawEntries as List<dynamic>
+            for x in re:
+              entriesList.add(x)
+          hasCk = snapExtra["hasCheckpoint"] == true
+          capOptions = ["net.http", "fs.read", "fs.write", "device.camera", "device.location", "clipboard.read"]
+
+          var capChips: List<Widget> = []
+          for capName in capOptions:
+            isSel = selectedCap == capName
+            onPickCap = () -> :
+              updCap = () -> :
+                selectedCap = capName
+              setLocal(updCap)
+            capChips.add(
+              Padding(
+                padding: EdgeInsetsDirectional.only(end: 6.0),
+                child: InkWell(
+                  onTap: onPickCap,
+                  borderRadius: BorderRadius.circular(8.0),
+                  child: Container(
+                    padding: EdgeInsets.symmetric(horizontal: 9.0, vertical: 5.0),
+                    decoration: BoxDecoration(
+                      color: if isSel: Color(0xFF0284C7) else: Color(0xFF1E293B),
+                      borderRadius: BorderRadius.circular(8.0),
+                      border: Border.all(color: if isSel: Color(0xFF38BDF8) else: Color(0xFF334155))
+                    ),
+                    child: Text(capName, style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 10.5, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w700))
+                  )
+                )
+              )
+            )
+
+          var leaseRows: List<Widget> = []
+          for item in leasesList:
+            if item is Map:
+              lm = item as Map<Object?, Object?>
+              lid = "{lm["id"] ?? ""}"
+              lcap = "{lm["capability"] ?? ""}"
+              rem = lm["remainingUses"]
+              meta = if rem != null: t("متبقي: {rem} استخدام", "Remaining: {rem} uses") else: t("تصريح زمني نشط (5 دقائق)", "Active timed lease (5m)")
+              onRevOne = () -> :
+                doRevokeLease(lid, false)
+              leaseRows.add(
+                Container(
+                  margin: EdgeInsets.only(bottom: 6.0),
+                  padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0),
+                  decoration: BoxDecoration(color: Color(0xFF0F172A), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: Color(0xFF10B981).withValues(alpha: 0.45))),
+                  child: Row(
+                    children: [
+                      Icon(Icons.timer_rounded, size: 16.0, color: Color(0xFF34D399)),
+                      SizedBox(width: 8.0),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text("{lcap} ({lid})", style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 11.5, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w700)),
+                            Text(meta, style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.2))
+                          ]
+                        )
+                      ),
+                      TextButton(
+                        onPressed: onRevOne,
+                        child: Text(t("سحب", "Revoke"), style: TextStyle(color: Color(0xFFFB7185), fontSize: 11.0, fontWeight: FontWeight.w800))
+                      )
+                    ]
+                  )
+                )
+              )
+
+          var auditRows: List<Widget> = []
+          for entry in entriesList:
+            if entry is Map:
+              em = entry as Map<Object?, Object?>
+              ecap = "{em["capability"] ?? ""}"
+              efn = "{em["functionName"] ?? ""}"
+              efile = "{em["file"] ?? ""}"
+              eline = "{em["line"] ?? 1}"
+              allowed = em["allowed"] == true
+              badgeCol = if allowed: Color(0xFF10B981) else: Color(0xFFFB7185)
+              auditRows.add(
+                Container(
+                  margin: EdgeInsets.only(bottom: 6.0),
+                  padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0),
+                  decoration: BoxDecoration(color: Color(0xFF0F172A), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: Color(0xFF1E293B))),
+                  child: Row(
+                    children: [
+                      Icon(if allowed: Icons.check_circle_rounded else: Icons.block_rounded, size: 15.0, color: badgeCol),
+                      SizedBox(width: 8.0),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text("{ecap} · {efn}", maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 11.3, fontWeight: FontWeight.w700)),
+                            Text("{efile}:{eline}", style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.2, fontFamily: "JetBrainsMono"))
+                          ]
+                        )
+                      ),
+                      Container(
+                        padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0),
+                        decoration: BoxDecoration(color: badgeCol.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(6.0)),
+                        child: Text(if allowed: t("مسموح", "ALLOW") else: t("مرفوض", "DENY"), style: TextStyle(color: badgeCol, fontSize: 9.8, fontWeight: FontWeight.w800))
+                      )
+                    ]
+                  )
+                )
+              )
+
+          statusBg = if statusTone == "ok": Color(0xFF10B981).withValues(alpha: 0.16) else: (if statusTone == "err": Color(0xFFFB7185).withValues(alpha: 0.16) else: Color(0xFF0284C7).withValues(alpha: 0.16))
+          statusFg = if statusTone == "ok": Color(0xFF34D399) else: (if statusTone == "err": Color(0xFFFB7185) else: Color(0xFF38BDF8))
+          auditView: Widget = if auditRows.isEmpty: Container(padding: EdgeInsets.all(12.0), decoration: BoxDecoration(color: Color(0xFF0F172A), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: Color(0xFF1E293B))), child: Text(t("لا توجد استدعاءات صلاحيات مسجّلة حتى الآن — عند استدعاء أي صلاحية حساسة ستظهر هنا مع السطر والملف.", "No capability audit events yet. Sensitive calls will appear here with exact file:line."), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.2))) else: Column(children: auditRows)
+
+          return Directionality:
+            textDirection: if widget.isArabic: TextDirection.rtl else: TextDirection.ltr
+            child: SafeArea:
+              child: Padding:
+                padding: EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 20.0)
+                child: SingleChildScrollView:
+                  child: Column:
+                    key: Key("quds_player_v2_tools_sheet")
+                    mainAxisSize: MainAxisSize.min
+                    crossAxisAlignment: CrossAxisAlignment.stretch
+                    children:
+                      Center:
+                        child: Container(width: 42.0, height: 4.5, margin: EdgeInsets.only(bottom: 12.0), decoration: BoxDecoration(color: Color(0xFF334155), borderRadius: BorderRadius.circular(99.0)))
+                      Row:
+                        children:
+                          Icon(Icons.bolt_rounded, color: Color(0xFF38BDF8), size: 22.0)
+                          SizedBox(width: 8.0)
+                          Expanded:
+                            child: Column:
+                              crossAxisAlignment: CrossAxisAlignment.start
+                              children:
+                                Text(t("أدوات قدس v2.1 الحيّة", "Quds v2.1 Live Runtime Tools"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.5, fontWeight: FontWeight.w900))
+                                Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.2))
+                          IconButton(onPressed: refreshSnap, icon: Icon(Icons.refresh_rounded, color: Color(0xFF94A3B8), size: 20.0))
+                      if statusMsg.isNotEmpty:
+                        Container(
+                          margin: EdgeInsets.only(top: 8.0),
+                          padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0),
+                          decoration: BoxDecoration(color: statusBg, borderRadius: BorderRadius.circular(10.0)),
+                          child: Text(statusMsg, style: TextStyle(color: statusFg, fontSize: 11.5, fontWeight: FontWeight.w700))
+                        )
+                      SizedBox(height: 12.0)
+                      Text(t("1. لقطات الحالة (Session Checkpoints)", "1. Session Checkpoints"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.2, fontWeight: FontWeight.w800))
+                      SizedBox(height: 7.0)
+                      Wrap:
+                        spacing: 8.0
+                        runSpacing: 8.0
+                        children:
+                          FilledButton.icon:
+                            key: Key("quds_v2_save_ck_btn")
+                            onPressed: if busy: null else: doSaveCk
+                            style: FilledButton.styleFrom(backgroundColor: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF))
+                            icon: Icon(Icons.save_rounded, size: 16.0)
+                            label: Text(t("حفظ لقطة الآن", "Save Checkpoint"))
+                          OutlinedButton.icon:
+                            key: Key("quds_v2_restore_ck_btn")
+                            onPressed: if busy or not hasCk: null else: doRestoreCk
+                            style: OutlinedButton.styleFrom(foregroundColor: Color(0xFF38BDF8), side: BorderSide(color: Color(0xFF38BDF8)))
+                            icon: Icon(Icons.restore_rounded, size: 16.0)
+                            label: Text(t("استعادة اللقطة", "Restore Checkpoint"))
+                      SizedBox(height: 14.0)
+                      Text(t("2. تصاريح مؤقتة / لمرة واحدة (Timed Leases)", "2. Timed & One-Time Capability Leases"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.2, fontWeight: FontWeight.w800))
+                      SizedBox(height: 7.0)
+                      SingleChildScrollView:
+                        scrollDirection: Axis.horizontal
+                        child: Row(children: capChips)
+                      SizedBox(height: 8.0)
+                      Wrap:
+                        spacing: 8.0
+                        runSpacing: 8.0
+                        children:
+                          FilledButton.icon:
+                            key: Key("quds_v2_grant_5m_btn")
+                            onPressed: if busy: null else: () -> doGrantLease(300, null)
+                            style: FilledButton.styleFrom(backgroundColor: Color(0xFF10B981), foregroundColor: Color(0xFF042F2E))
+                            icon: Icon(Icons.timer_rounded, size: 16.0)
+                            label: Text(t("تصريح 5 دقائق", "+5m TTL Lease"))
+                          OutlinedButton.icon:
+                            key: Key("quds_v2_grant_1x_btn")
+                            onPressed: if busy: null else: () -> doGrantLease(null, 1)
+                            style: OutlinedButton.styleFrom(foregroundColor: Color(0xFF34D399), side: BorderSide(color: Color(0xFF10B981)))
+                            icon: Icon(Icons.looks_one_rounded, size: 16.0)
+                            label: Text(t("تصريح لمرة واحدة", "1-Use Lease"))
+                          if leasesList.isNotEmpty:
+                            OutlinedButton.icon:
+                              key: Key("quds_v2_revoke_all_btn")
+                              onPressed: () -> doRevokeLease(null, true)
+                              style: OutlinedButton.styleFrom(foregroundColor: Color(0xFFFB7185), side: BorderSide(color: Color(0xFFFB7185)))
+                              icon: Icon(Icons.block_rounded, size: 16.0)
+                              label: Text(t("سحب الكل", "Revoke All"))
+                      if leaseRows.isNotEmpty:
+                        Padding:
+                          padding: EdgeInsets.only(top: 8.0)
+                          child: Column(children: leaseRows)
+                      SizedBox(height: 14.0)
+                      Text(t("3. سجل المراقبة الحي ({entriesList.length})", "3. Live Capability Audit Trail ({entriesList.length})"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.2, fontWeight: FontWeight.w800))
+                      SizedBox(height: 7.0)
+                      auditView
+
+    showModalBottomSheet<void>:
+      context: context
+      isScrollControlled: true
+      backgroundColor: Color(0xFF0B1220)
+      constraints: BoxConstraints(maxWidth: 560.0)
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24.0)))
+      builder: sheetBuilder
+
   build(context: BuildContext) -> Widget:
     backdrop = _resolveBackdrop(uiTree)
     return QappLifecycleObserver:
@@ -357,17 +691,44 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
       child: Scaffold:
         backgroundColor: backdrop
         body: SafeArea:
-          child: LayoutBuilder:
-            builder: (ctx: BuildContext, constraints: BoxConstraints) -> :
-              w = constraints.maxWidth
-              h = constraints.maxHeight
-              _syncViewportIfChanged(w, h)
-              tree = uiTree
-              err = errorText
-              if booting:
-                return Center(child: CircularProgressIndicator(color: widget.accentColor))
-              if err != null:
-                return _buildCrashRecovery(err)
-              if tree != null:
-                return QudsSduiRenderer.fromHandler(onAction: _handleAction).render(ctx, tree)
-              return SizedBox.shrink()
+          child: Stack:
+            children:
+              Positioned.fill:
+                child: LayoutBuilder:
+                  builder: (ctx: BuildContext, constraints: BoxConstraints) -> :
+                    w = constraints.maxWidth
+                    h = constraints.maxHeight
+                    _syncViewportIfChanged(w, h)
+                    tree = uiTree
+                    err = errorText
+                    if booting:
+                      return Center(child: CircularProgressIndicator(color: widget.accentColor))
+                    if err != null:
+                      return _buildCrashRecovery(err)
+                    if tree != null:
+                      return QudsSduiRenderer.fromHandler(onAction: _handleAction).render(ctx, tree)
+                    return SizedBox.shrink()
+              if not booting and errorText == null:
+                Positioned:
+                  top: 6.0
+                  right: if widget.isArabic: null else: 8.0
+                  left: if widget.isArabic: 8.0 else: null
+                  child: Material:
+                    color: Color(0xCC0F172A)
+                    borderRadius: BorderRadius.circular(999.0)
+                    child: InkWell:
+                      key: Key("quds_player_v2_tools_pill")
+                      onTap: _showV2ToolsSheet
+                      borderRadius: BorderRadius.circular(999.0)
+                      child: Container:
+                        padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 5.0)
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999.0),
+                          border: Border.all(color: Color(0xFF38BDF8).withValues(alpha: 0.55), width: 1.0)
+                        )
+                        child: Row:
+                          mainAxisSize: MainAxisSize.min
+                          children:
+                            Icon(Icons.shield_rounded, color: Color(0xFF38BDF8), size: 14.0)
+                            SizedBox(width: 4.0)
+                            Text("v2.1", style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 10.5, fontWeight: FontWeight.w800))

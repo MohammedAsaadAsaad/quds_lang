@@ -22,6 +22,8 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import '../source.dart';
+import 'capability_audit.dart';
 import 'host_bridge.dart';
 import 'host_capability_bridge.dart';
 import 'platform_channel_shim.dart';
@@ -635,6 +637,42 @@ Future<bool> launchQappInSeparateDesktopWindow(
   }
 }
 
+/// Global host-side live audit trail ring buffer aggregating capability calls
+/// and lease actions across all running `.qapp` isolated instances.
+class QappAuditHistoryHub {
+  QappAuditHistoryHub._();
+
+  static const int _maxEntries = 120;
+  static final List<Map<String, Object?>> _entries = <Map<String, Object?>>[];
+
+  static List<Map<String, Object?>> get recentEntries =>
+      List<Map<String, Object?>>.unmodifiable(_entries.reversed);
+
+  static void record({
+    required String appId,
+    required String capability,
+    required String action,
+    required bool allowed,
+    String source = 'runtime',
+    String detail = '',
+  }) {
+    _entries.add(<String, Object?>{
+      'ts': DateTime.now().toIso8601String(),
+      'appId': appId,
+      'capability': capability,
+      'action': action,
+      'allowed': allowed,
+      'source': source,
+      'detail': detail,
+    });
+    if (_entries.length > _maxEntries) {
+      _entries.removeRange(0, _entries.length - _maxEntries);
+    }
+  }
+
+  static void clear() => _entries.clear();
+}
+
 /// Structured response returned from an isolated `.qapp` operation.
 class QappIsolatedResponse {
   const QappIsolatedResponse({
@@ -646,6 +684,7 @@ class QappIsolatedResponse {
     this.uiTree,
     this.state,
     this.printedLines = const [],
+    this.extra = const {},
   });
 
   final bool ok;
@@ -656,6 +695,7 @@ class QappIsolatedResponse {
   final Map<Object?, Object?>? uiTree;
   final Map<String, Object?>? state;
   final List<String> printedLines;
+  final Map<String, Object?> extra;
 }
 
 /// Manages a dedicated `Isolate` process sandbox & lifecycle state machine for
@@ -1016,6 +1056,86 @@ class QappIsolatedRunner {
     return resp;
   }
 
+  /// Saves a persistent checkpoint (full VM bindings + UI state) to
+  /// `<workDir>/.quds_checkpoint.qck`.
+  Future<QappIsolatedResponse> saveCheckpoint(
+    Map<String, Object?> state, {
+    String label = 'manual',
+  }) {
+    _lastKnownState = Map<String, Object?>.from(state);
+    return _send({
+      'cmd': 'save_checkpoint',
+      'label': label,
+      'state': _sanitizeMap(state),
+    });
+  }
+
+  /// Restores the last saved checkpoint from `<workDir>/.quds_checkpoint.qck`
+  /// and re-renders the UI tree.
+  Future<QappIsolatedResponse> restoreCheckpoint() async {
+    final resp = await _send({'cmd': 'restore_checkpoint'});
+    if (resp.state != null) {
+      _lastKnownState = Map<String, Object?>.from(resp.state!);
+    }
+    return resp;
+  }
+
+  /// Returns a live snapshot of capability audit entries (`file:line`) and
+  /// active timed/one-time leases for this isolated app.
+  Future<QappIsolatedResponse> fetchAuditSnapshot() =>
+      _send({'cmd': 'audit_snapshot'});
+
+  /// Grants a dynamic timed (`ttlSeconds`) or use-counted (`maxUses`) lease
+  /// for [capability] inside this isolated app.
+  Future<QappIsolatedResponse> grantCapabilityLease(
+    String capability, {
+    int? ttlSeconds,
+    int? maxUses,
+  }) async {
+    final resp = await _send({
+      'cmd': 'grant_lease',
+      'capability': capability,
+      if (ttlSeconds != null) 'ttlSeconds': ttlSeconds,
+      if (maxUses != null) 'maxUses': maxUses,
+    });
+    if (resp.ok) {
+      QappAuditHistoryHub.record(
+        appId: appId,
+        capability: capability,
+        action: 'grant_lease',
+        allowed: true,
+        source: 'player_v2',
+        detail: maxUses != null
+            ? '1-time ($maxUses uses)'
+            : (ttlSeconds != null ? '${ttlSeconds}s TTL' : 'active'),
+      );
+    }
+    return resp;
+  }
+
+  /// Revokes a specific lease by [leaseId], or all active leases when [all] is true.
+  Future<QappIsolatedResponse> revokeCapabilityLease({
+    String? leaseId,
+    bool all = false,
+  }) async {
+    final resp = await _send({
+      'cmd': 'revoke_lease',
+      if (leaseId != null) 'leaseId': leaseId,
+      'all': all,
+    });
+    if (resp.ok) {
+      QappAuditHistoryHub.record(
+        appId: appId,
+        capability: all ? '*' : (leaseId ?? '*'),
+        action: all ? 'revoke_all_leases' : 'revoke_lease',
+        allowed: false,
+        source: 'player_v2',
+        detail: all ? 'all active leases revoked' : 'lease $leaseId revoked',
+      );
+    }
+    return resp;
+  }
+
   /// Gracefully shuts down the `.qapp` by firing remaining teardown lifecycle
   /// events (`paused` → `stopped` → `destroyed(reason)`), releasing the
   /// Isolate, unregistering from [QappProcessRegistry], and notifying any
@@ -1208,6 +1328,14 @@ class QappIsolatedRunner {
           for (final e in rawPayload.entries) '${e.key}': e.value,
       };
       if (replyPort is SendPort) {
+        final allowedCap = !_deniedCapabilities.contains(cap);
+        QappAuditHistoryHub.record(
+          appId: appId,
+          capability: cap,
+          action: act,
+          allowed: allowedCap,
+          source: 'host_bridge',
+        );
         QappHostCapabilityBridge.invoke(
           packageId: appId,
           instanceId: instanceId,
@@ -1234,6 +1362,7 @@ class QappIsolatedRunner {
     final rawTree = msg['tree'];
     final rawState = msg['state'];
     final rawPrinted = msg['printed'];
+    final rawExtra = msg['extra'];
     completer.complete(
       QappIsolatedResponse(
         ok: ok,
@@ -1246,6 +1375,9 @@ class QappIsolatedRunner {
             : null,
         printedLines:
             rawPrinted is List ? [for (final p in rawPrinted) '$p'] : const [],
+        extra: rawExtra is Map
+            ? {for (final e in rawExtra.entries) '${e.key}': e.value}
+            : const {},
       ),
     );
   }
@@ -1627,6 +1759,7 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
   final timeoutMs = (init['timeoutMs'] as int?) ?? 12000;
 
   final inbox = ReceivePort();
+  final auditLog = QudsCapabilityAuditLog();
   QudsSession? session;
   try {
     final ws = QudsWorkspace.fromJson(wsJson);
@@ -1636,6 +1769,7 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
         maxCallDepth: maxCallDepth,
         maxCollectionLength: maxCollectionLength,
         timeout: Duration(milliseconds: timeoutMs),
+        auditLog: auditLog,
       ),
     );
     session.attachWorkspace(ws);
@@ -1649,6 +1783,16 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
       String action,
       Map<String, Object?> payload,
     ) async {
+      final lease = auditLog.matchActiveLease(capability, consume: true);
+      final allowed = !deniedCaps.contains(capability) || lease != null;
+      auditLog.record(
+        capability: capability,
+        functionName: 'runtime.$action',
+        span: SourceSpan(1, 1, 1, file: ws.entryPoint),
+        allowed: allowed,
+        argsSummary: payload.keys.join(', '),
+        leaseId: lease?.id,
+      );
       final rp = ReceivePort();
       replyTo.send({
         'hostEvent': 'capability_call',
@@ -1945,6 +2089,148 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
           'state': nextState,
           'tree': _sanitizeValue(renVal),
           'printed': [...actRes.printedLines, ...renRes.printedLines],
+        });
+      } else if (cmd == 'save_checkpoint') {
+        final label = '${raw['label'] ?? 'manual'}';
+        final st = _sanitizeMap(
+          (raw['state'] as Map<Object?, Object?>?) ?? const {},
+        );
+        final vmBytes = activeSession.saveCheckpoint(label: label);
+        final savedAt = DateTime.now().toIso8601String();
+        final envelope = jsonEncode({
+          'version': 1,
+          'label': label,
+          'savedAt': savedAt,
+          'state': st,
+          'vmCheckpoint': base64Encode(vmBytes),
+        });
+        final dir = Directory(workDir);
+        if (!dir.existsSync()) dir.createSync(recursive: true);
+        final file = File('$workDir/.quds_checkpoint.qck');
+        file.writeAsStringSync(envelope);
+        replyTo.send({
+          'id': id,
+          'ok': true,
+          'extra': {
+            'label': label,
+            'savedAt': savedAt,
+            'bytes': envelope.length,
+            'vmBytes': vmBytes.length,
+            'path': file.path,
+          },
+        });
+      } else if (cmd == 'restore_checkpoint') {
+        final file = File('$workDir/.quds_checkpoint.qck');
+        if (!file.existsSync()) {
+          replyTo.send({
+            'id': id,
+            'ok': false,
+            'error': 'No saved checkpoint found for this app.',
+          });
+          continue;
+        }
+        final decoded = jsonDecode(file.readAsStringSync());
+        if (decoded is! Map) {
+          replyTo.send({
+            'id': id,
+            'ok': false,
+            'error': 'Corrupted checkpoint file.',
+          });
+          continue;
+        }
+        final vmB64 = '${decoded['vmCheckpoint'] ?? ''}';
+        if (vmB64.isNotEmpty) {
+          final vmBytes = Uint8List.fromList(base64Decode(vmB64));
+          activeSession.restoreCheckpoint(vmBytes);
+        }
+        final restoredState = decoded['state'] is Map
+            ? _sanitizeMap(decoded['state'] as Map<Object?, Object?>)
+            : <Object?, Object?>{};
+        restoredState['_workDir'] = workDir;
+        restoredState['_appId'] = appId;
+        activeSession.setVariable('__qp_state', restoredState);
+        final renRes = await activeSession.run(
+          'render(__qp_state)',
+          file: '__qapp_isolated__#render',
+        );
+        if (!renRes.succeeded) {
+          replyTo.send({'id': id, 'ok': false, 'error': '${renRes.error}'});
+          continue;
+        }
+        final renVal = await _unwrapAsyncResult(renRes.value);
+        replyTo.send({
+          'id': id,
+          'ok': true,
+          'state': restoredState,
+          'tree': _sanitizeValue(renVal),
+          'extra': {
+            'label': '${decoded['label'] ?? 'manual'}',
+            'savedAt': '${decoded['savedAt'] ?? ''}',
+          },
+        });
+      } else if (cmd == 'audit_snapshot') {
+        final hasCheckpoint = File('$workDir/.quds_checkpoint.qck').existsSync();
+        replyTo.send({
+          'id': id,
+          'ok': true,
+          'extra': {
+            'totalEntries': auditLog.entries.length,
+            'hasCheckpoint': hasCheckpoint,
+            'entries': [
+              for (final e in auditLog.entries.reversed.take(40)) e.toJson(),
+            ],
+            'activeLeases': [
+              for (final l in auditLog.activeLeases) l.toJson(),
+            ],
+          },
+        });
+      } else if (cmd == 'grant_lease') {
+        final cap = '${raw['capability'] ?? ''}'.trim();
+        final ttlSec = raw['ttlSeconds'] is num
+            ? (raw['ttlSeconds'] as num).toInt()
+            : null;
+        final maxUses =
+            raw['maxUses'] is num ? (raw['maxUses'] as num).toInt() : null;
+        if (cap.isEmpty) {
+          replyTo.send({
+            'id': id,
+            'ok': false,
+            'error': 'Capability name is required for lease.',
+          });
+          continue;
+        }
+        final lease = auditLog.grantLease(
+          cap,
+          ttl: (ttlSec != null && ttlSec > 0) ? Duration(seconds: ttlSec) : null,
+          maxUses: (maxUses != null && maxUses > 0) ? maxUses : null,
+        );
+        replyTo.send({
+          'id': id,
+          'ok': true,
+          'extra': {
+            'lease': lease.toJson(),
+            'activeLeases': [
+              for (final l in auditLog.activeLeases) l.toJson(),
+            ],
+          },
+        });
+      } else if (cmd == 'revoke_lease') {
+        final revokeAll = raw['all'] == true;
+        final leaseId = raw['leaseId'] as String?;
+        if (revokeAll) {
+          auditLog.revokeAll();
+        } else if (leaseId != null && leaseId.isNotEmpty) {
+          auditLog.revokeLease(leaseId);
+        }
+        replyTo.send({
+          'id': id,
+          'ok': true,
+          'extra': {
+            'revoked': true,
+            'activeLeases': [
+              for (final l in auditLog.activeLeases) l.toJson(),
+            ],
+          },
         });
       }
     } catch (e) {

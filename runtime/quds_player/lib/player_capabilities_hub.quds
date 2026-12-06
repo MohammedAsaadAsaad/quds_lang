@@ -414,7 +414,7 @@ showPermissionsHubSheet(
               Container:
                 constraints: BoxConstraints(maxHeight: 330.0)
                 child: ListView(shrinkWrap: true, children: capCards)
-        else:
+        else if activeTab == 1:
           if apps.isEmpty:
             bodyWidget = Container:
               padding: EdgeInsets.all(22.0)
@@ -499,6 +499,67 @@ showPermissionsHubSheet(
                 Container:
                   constraints: BoxConstraints(maxHeight: 330.0)
                   child: ListView(shrinkWrap: true, children: capRows)
+        else:
+          auditList = QappAuditHistoryHub.recentEntries
+          var auditItems: List<Widget> = []
+          for ev in auditList:
+            ecap = "{ev["capability"] ?? ""}"
+            eact = "{ev["action"] ?? ""}"
+            eapp = "{ev["appId"] ?? ""}"
+            edet = "{ev["detail"] ?? ""}"
+            allowed = ev["allowed"] == true
+            colA = if allowed: Color(0xFF10B981) else: Color(0xFFE11D48)
+            auditItems.add(
+              Container(
+                margin: EdgeInsets.only(bottom: 7.0),
+                padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0),
+                decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(11.0), border: Border.all(color: borderCol)),
+                child: Row(
+                  children: [
+                    Icon(if allowed: Icons.verified_user_rounded else: Icons.block_rounded, size: 17.0, color: colA),
+                    SizedBox(width: 9.0),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text("{ecap} · {eact}", maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontSize: 12.0, fontWeight: FontWeight.w800)),
+                          Text(if edet.isNotEmpty: "{eapp} · {edet}" else: eapp, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: subFg, fontSize: 10.4, fontFamily: "JetBrainsMono"))
+                        ]
+                      )
+                    ),
+                    Container(
+                      padding: EdgeInsets.symmetric(horizontal: 6.5, vertical: 2.0),
+                      decoration: BoxDecoration(color: colA.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(6.0)),
+                      child: Text(if allowed: _ct(isArabic, "مسموح", "ALLOW") else: _ct(isArabic, "مرفوض", "DENY"), style: TextStyle(color: colA, fontSize: 9.8, fontWeight: FontWeight.w800))
+                    )
+                  ]
+                )
+              )
+            )
+          onClearAudit = () -> :
+            QappAuditHistoryHub.clear()
+            updClr = () -> :
+              osGrantNote = ""
+            setLocal(updClr)
+          bodyWidget = Column:
+            crossAxisAlignment: CrossAxisAlignment.stretch
+            children:
+              Row:
+                children:
+                  Expanded:
+                    child: Text(_ct(isArabic, "سجل الصلاحيات والتصاريح الحي ({auditList.length})", "Live Audit & Lease Trail ({auditList.length})"), style: TextStyle(color: fg, fontSize: 12.2, fontWeight: FontWeight.w800))
+                  if auditList.isNotEmpty:
+                    TextButton.icon(onPressed: onClearAudit, icon: Icon(Icons.delete_outline_rounded, size: 15.0, color: subFg), label: Text(_ct(isArabic, "مسح", "Clear"), style: TextStyle(color: subFg, fontSize: 11.2)))
+              SizedBox(height: 6.0)
+              if auditItems.isEmpty:
+                Container:
+                  padding: EdgeInsets.all(18.0)
+                  decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(13.0), border: Border.all(color: borderCol))
+                  child: Text(_ct(isArabic, "سجل المراقبة فارغ — استخدم زر v2.1 داخل أي تطبيق مشغّل لإصدار تصاريح مؤقتة أو مراقبة الصلاحيات.", "Audit log is empty — open the v2.1 pill inside any running .qapp to grant timed leases or inspect calls."), textAlign: TextAlign.center, style: TextStyle(color: subFg, fontSize: 11.8))
+              else:
+                Container:
+                  constraints: BoxConstraints(maxHeight: 330.0)
+                  child: ListView(shrinkWrap: true, children: auditItems)
 
         return Directionality:
           textDirection: if isArabic: TextDirection.rtl else: TextDirection.ltr
@@ -533,9 +594,11 @@ showPermissionsHubSheet(
                       decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(13.0), border: Border.all(color: borderCol))
                       child: Row:
                         children:
-                          tabPill(0, "perm_hub_tab_os", _ct(isArabic, "صلاحيات النظام ({totalCount})", "OS Capabilities ({totalCount})"), Icons.shield_outlined)
+                          tabPill(0, "perm_hub_tab_os", _ct(isArabic, "النظام ({totalCount})", "OS ({totalCount})"), Icons.shield_outlined)
                           SizedBox(width: 4.0)
-                          tabPill(1, "perm_hub_tab_pkg", _ct(isArabic, "حسب الحزمة ({apps.length})", "By Package ({apps.length})"), Icons.apps_rounded)
+                          tabPill(1, "perm_hub_tab_pkg", _ct(isArabic, "الحزم ({apps.length})", "Apps ({apps.length})"), Icons.apps_rounded)
+                          SizedBox(width: 4.0)
+                          tabPill(2, "perm_hub_tab_audit", _ct(isArabic, "المراقبة", "Audit"), Icons.history_rounded)
                     SizedBox(height: 12.0)
                     bodyWidget
   showModalBottomSheet<void>:

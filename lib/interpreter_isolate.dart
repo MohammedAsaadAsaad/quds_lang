@@ -13,6 +13,7 @@ export 'src/interpreter/isolate_runner.dart'
         QudsIsolateRunner;
 export 'src/interpreter/qapp_isolated_runner.dart'
     show
+        QappAuditHistoryHub,
         QappIsolatedResponse,
         QappIsolatedRunner,
         QappLifecycleEvent,

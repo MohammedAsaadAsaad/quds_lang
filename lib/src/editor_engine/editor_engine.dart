@@ -36,6 +36,7 @@ import '../parser.dart';
 import '../sdk_sources.dart';
 import '../walk.dart';
 import 'highlighter.dart';
+import 'live_static_analyzer.dart';
 import 'models.dart';
 import 'sdk_catalog.dart';
 
@@ -1384,7 +1385,8 @@ class QudsEditorEngine {
                 ),
               ],
             ));
-          } else if (prev == null || isShadow || wantsMut) {
+          } else if (stmt.operator == '=' &&
+              (prev == null || isShadow || wantsMut)) {
             scopeBindings[stmt.name] = (mutable: wantsMut, span: stmt.span);
           }
         }
@@ -1504,7 +1506,20 @@ class QudsEditorEngine {
     }
 
     checkStatements(statements, isTopLevel: true);
-    _checkImportedModuleMembers(statements, source, lineStarts, diagnostics);
+    _checkImportedModuleMembers(
+      statements,
+      source,
+      lineStarts,
+      diagnostics,
+      file: file,
+    );
+    _checkUndefinedIdentifiersAndArity(
+      statements,
+      source,
+      lineStarts,
+      diagnostics,
+      file: file,
+    );
   }
 
   static const Set<String> _dartMathNumericMethods = {
@@ -1518,26 +1533,122 @@ class QudsEditorEngine {
     'toDouble',
   };
 
+  static const Set<String> _coreSdkReExports = {
+    'Float32List',
+    'Float64List',
+    'Int8List',
+    'Uint8List',
+    'Uint8ClampedList',
+    'Int16List',
+    'Uint16List',
+    'Int32List',
+    'Uint32List',
+    'ByteData',
+    'ByteBuffer',
+    'Endian',
+    'TypedData',
+  };
+
+  Set<String> _sdkExportNames(String libName, {String? section}) {
+    final names = <String>{
+      for (final s in QudsSdkCatalog.symbolsOf(libName, section: section))
+        s.name,
+    };
+    if (section == null || section.isEmpty) {
+      if (libName == 'math') {
+        final dartMath = resolveDartStdlib('dart:math');
+        if (dartMath != null) names.addAll(dartMath.keys);
+        names.add('BigInt');
+      } else if (libName == 'core') {
+        names.addAll(_coreSdkReExports);
+      }
+    }
+    return names;
+  }
+
+  Set<String>? _workspaceExportNamesIfValid(
+    QudsWorkspace workspace,
+    String wsPath, {
+    String? section,
+  }) {
+    final src = workspace.readFile(wsPath);
+    if (src == null) return null;
+    try {
+      final tokens = const Lexer().tokenize(src, file: wsPath);
+      final parser = Parser(tokens);
+      parser.parse(partial: true);
+      if (parser.errors.isNotEmpty) return null;
+    } catch (_) {
+      return null;
+    }
+    return {
+      for (final s in _workspaceSymbolsOf(workspace, wsPath, section: section))
+        s.label,
+    };
+  }
+
+  Set<String>? _resolveImportExports(
+    ImportDeclaration stmt, {
+    required Map<String, Set<String>> hostByUri,
+    required QudsWorkspace? workspace,
+    required String file,
+  }) {
+    final target = libraryTarget(stmt.uri);
+    final section = librarySection(stmt.uri);
+    Set<String>? base = hostByUri[stmt.uri] ?? hostByUri[target];
+    if (base == null) {
+      final dartStd = resolveDartStdlib(target);
+      if (dartStd != null) {
+        base = dartStd.keys.toSet();
+      }
+    }
+    if (base == null && target.startsWith('quds:')) {
+      final libName = sdkLibraryName(target);
+      if (libName != null && embeddedSdk.containsKey(libName)) {
+        base = _sdkExportNames(libName, section: section);
+      }
+    }
+    if (base == null && workspace != null) {
+      final wsPath = workspace.resolveImportPath(stmt.uri, fromFile: file);
+      if (wsPath != null) {
+        base = _workspaceExportNamesIfValid(
+          workspace,
+          wsPath,
+          section: section,
+        );
+      }
+    }
+    if (base == null) return null;
+    var filtered = Set<String>.from(base);
+    if (stmt.show.isNotEmpty) {
+      filtered = filtered.intersection(stmt.show.toSet());
+    } else if (stmt.hide.isNotEmpty) {
+      filtered.removeAll(stmt.hide);
+    }
+    return filtered;
+  }
+
   void _checkImportedModuleMembers(
     List<Statement> statements,
     String source,
     List<int> lineStarts,
-    List<QudsEditorDiagnostic> diagnostics,
-  ) {
+    List<QudsEditorDiagnostic> diagnostics, {
+    String file = '<editor>',
+  }) {
+    final workspace = _effectiveWorkspace;
     final hostByUri = <String, Set<String>>{
       for (final m in _effectiveHostModules) m.uri: m.exports.keys.toSet(),
     };
     final aliases =
         <String, ({String uri, ImportDeclaration decl, Set<String> exports})>{};
     for (final stmt in statements) {
-      if (stmt is ImportDeclaration && stmt.prefix != null) {
-        Set<String>? exports = hostByUri[stmt.uri];
-        if (exports == null) {
-          final dartStd = resolveDartStdlib(stmt.uri);
-          if (dartStd != null) {
-            exports = dartStd.keys.toSet();
-          }
-        }
+      if (stmt is ImportDeclaration && !stmt.export && stmt.prefix != null) {
+        final exports = _resolveImportExports(
+          stmt,
+          hostByUri: hostByUri,
+          workspace: workspace,
+          file: file,
+        );
         if (exports != null) {
           aliases[stmt.prefix!] = (uri: stmt.uri, decl: stmt, exports: exports);
         }
@@ -1713,6 +1824,33 @@ class QudsEditorEngine {
         ));
       }
     });
+  }
+
+  void _checkUndefinedIdentifiersAndArity(
+    List<Statement> statements,
+    String source,
+    List<int> lineStarts,
+    List<QudsEditorDiagnostic> diagnostics, {
+    String file = '<editor>',
+  }) {
+    if (statements.isEmpty) return;
+    final workspace = _effectiveWorkspace;
+    final hostByUri = <String, Set<String>>{
+      for (final m in _effectiveHostModules) m.uri: m.exports.keys.toSet(),
+    };
+    QudsLiveStaticAnalyzer(
+      source: source,
+      lineStarts: lineStarts,
+      diagnostics: diagnostics,
+      resolveImportExports: (stmt) => _resolveImportExports(
+        stmt,
+        hostByUri: hostByUri,
+        workspace: workspace,
+        file: file,
+      ),
+      editDistance: _editDistance,
+      sessionGlobals: session?.workspace.keys ?? const <String>[],
+    ).analyze(statements);
   }
 
   static int _editDistance(String a, String b) {
@@ -2886,8 +3024,14 @@ class QudsEditorEngine {
     if (message.contains('indentation') || message.contains('indent')) {
       return 'Use consistent 2-space indentation for blocks.';
     }
+    if (code == 'E200') {
+      return 'Check variable or function spelling, or declare it before use.';
+    }
     if (code == 'E202') {
       return 'Bindings without `var` are immutable. Prefix with `var` to reassign.';
+    }
+    if (code == 'E212') {
+      return 'Check the number and names of arguments against the function signature.';
     }
     return null;
   }
@@ -2900,6 +3044,18 @@ class QudsEditorEngine {
   }) {
     final code = diag.code;
     final msg = diag.message;
+    if (code == 'E200') {
+      final m = RegExp(r'`([^`]+)`').firstMatch(msg);
+      final name = m?.group(1) ?? '';
+      final hint = diag.help;
+      if (isArabic) {
+        final sug = hint != null && hint.startsWith('Did you mean `')
+            ? ' هل تقصد `${hint.substring('Did you mean `'.length, hint.lastIndexOf('`'))}`؟'
+            : '';
+        return 'الاسم `$name` غير معرّف في هذا النطاق. تأكد من الإملاء أو عرّفه قبل استخدامه.$sug';
+      }
+      return hint != null ? '$msg $hint' : msg;
+    }
     if (code == 'E202') {
       final m = RegExp(r'`([^`]+)`|"([^"]+)"|binding\s+(\w+)').firstMatch(msg);
       final name = m?.group(1) ?? m?.group(2) ?? m?.group(3) ?? 'x';
@@ -2913,9 +3069,18 @@ class QudsEditorEngine {
           : 'This function or binding signature is declared more than once in the same scope. Rename it or vary its parameters.';
     }
     if (code == 'E211') {
+      final hint = diag.help;
       return isArabic
           ? 'هذا العضو غير موجود في الحزمة المستوردة. تأكد من الإملاء أو جرّب الإكمال التلقائي بعد النقطة.'
-          : 'That member is not exported by the imported module. Check spelling or use autocomplete after `.`.';
+          : (hint != null
+              ? '$msg $hint'
+              : 'That member is not exported by the imported module. Check spelling or use autocomplete after `.`.');
+    }
+    if (code == 'E212') {
+      return isArabic
+          ? 'عدم تطابق في معاملات الدالة (عدد خاطئ أو اسم معامل غير موجود). ${diag.help ?? ""}'
+              .trim()
+          : (diag.help != null ? '$msg ${diag.help}' : msg);
     }
     if (msg.contains('Expected :')) {
       return isArabic

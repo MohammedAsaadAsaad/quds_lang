@@ -296,8 +296,13 @@ class QudsSyntaxTextController extends TextEditingController {
         errorRanges.any((r) => start < r.$2 && end > r.$1);
 
     final baseSpan = switch (language) {
-      StudioEditorLanguage.quds =>
-        _buildQudsSpans(source, baseStyle, inError, flagLexErrors: true),
+      StudioEditorLanguage.quds => _buildQudsSpans(
+          source,
+          baseStyle,
+          inError,
+          errorRanges: errorRanges,
+          flagLexErrors: true,
+        ),
       StudioEditorLanguage.json => _buildJsonSpans(source, baseStyle, inError),
       StudioEditorLanguage.qhtml ||
       StudioEditorLanguage.html =>
@@ -541,6 +546,7 @@ class QudsSyntaxTextController extends TextEditingController {
     String source,
     TextStyle baseStyle,
     bool Function(int start, int end) inError, {
+    List<(int, int)> errorRanges = const [],
     required bool flagLexErrors,
   }) {
     final spans = engine.highlight(source);
@@ -557,30 +563,55 @@ class QudsSyntaxTextController extends TextEditingController {
       final start = s.startOffset.clamp(cursor, source.length);
       final end = s.endOffset.clamp(start, source.length);
       if (end > start) {
-        final hasErr = inError(start, end) ||
-            (flagLexErrors && s.category == QudsTokenCategory.error);
         final tokenColor =
             !flagLexErrors && s.category == QudsTokenCategory.error
                 ? Color(palette.foreground)
                 : Color(palette.colorFor(s.category));
-        children.add(TextSpan(
-          text: source.substring(start, end),
-          style: _withErr(
-            baseStyle.copyWith(
-              color: tokenColor,
-              fontWeight: s.category == QudsTokenCategory.controlKeyword ||
-                      s.category == QudsTokenCategory.declarationKeyword ||
-                      s.category == QudsTokenCategory.sectionHeader
-                  ? FontWeight.w600
-                  : FontWeight.w400,
-              fontStyle: s.category == QudsTokenCategory.comment ||
-                      s.category == QudsTokenCategory.docComment
-                  ? FontStyle.italic
-                  : FontStyle.normal,
-            ),
-            hasErr,
-          ),
-        ));
+        final tokenStyle = baseStyle.copyWith(
+          color: tokenColor,
+          fontWeight: s.category == QudsTokenCategory.controlKeyword ||
+                  s.category == QudsTokenCategory.declarationKeyword ||
+                  s.category == QudsTokenCategory.sectionHeader
+              ? FontWeight.w600
+              : FontWeight.w400,
+          fontStyle: s.category == QudsTokenCategory.comment ||
+                  s.category == QudsTokenCategory.docComment
+              ? FontStyle.italic
+              : FontStyle.normal,
+        );
+        final lexErr = flagLexErrors && s.category == QudsTokenCategory.error;
+        final overlapping = errorRanges.isEmpty
+            ? const <(int, int)>[]
+            : [
+                for (final r in errorRanges)
+                  if (start < r.$2 && end > r.$1)
+                    (r.$1.clamp(start, end), r.$2.clamp(start, end)),
+              ];
+        if (lexErr || overlapping.isEmpty) {
+          children.add(TextSpan(
+            text: source.substring(start, end),
+            style: _withErr(tokenStyle, lexErr || inError(start, end)),
+          ));
+        } else {
+          // Split span cleanly on error boundaries (e.g. `"Score: {scroe}"`).
+          final cuts = <int>{start, end};
+          for (final r in overlapping) {
+            cuts.add(r.$1);
+            cuts.add(r.$2);
+          }
+          final sortedCuts = cuts.toList()..sort();
+          for (var i = 0; i + 1 < sortedCuts.length; i++) {
+            final segStart = sortedCuts[i];
+            final segEnd = sortedCuts[i + 1];
+            if (segEnd <= segStart) continue;
+            final segErr =
+                overlapping.any((r) => segStart < r.$2 && segEnd > r.$1);
+            children.add(TextSpan(
+              text: source.substring(segStart, segEnd),
+              style: _withErr(tokenStyle, segErr),
+            ));
+          }
+        }
         cursor = end;
       }
     }

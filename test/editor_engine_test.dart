@@ -466,5 +466,186 @@ main() -> void:
       );
       expect(appRes.diagnostics, isEmpty);
     });
+
+    test(
+        'detects undefined variables, string interpolation typos, and compound assignments immediately with E200 and 1-click Quick Fixes',
+        () {
+      final engine = QudsEditorEngine();
+
+      // 1. Misspelled variable in expression -> E200 + 1-click Quick Fix
+      const typoVar = 'score = 10\nprint(scroe)\n';
+      final res1 = engine.analyze(typoVar);
+      final e200Var = res1.diagnostics.where((d) => d.code == 'E200').toList();
+      expect(e200Var, hasLength(1));
+      expect(e200Var.first.line, 2);
+      expect(e200Var.first.message, contains('scroe'));
+      expect(e200Var.first.quickFixes, isNotEmpty);
+      expect(e200Var.first.quickFixes.first.title, contains('score'));
+      final fixed1 =
+          engine.applyEdits(typoVar, e200Var.first.quickFixes.first.edits);
+      expect(fixed1, 'score = 10\nprint(score)\n');
+      expect(engine.analyze(fixed1).diagnostics, isEmpty);
+
+      // 2. Misspelled variable inside string interpolation -> exact span + Quick Fix
+      const typoInterp = 'score = 42\nmsg = "Score: {scroe}"\nprint(msg)\n';
+      final res2 = engine.analyze(typoInterp);
+      final e200Interp =
+          res2.diagnostics.where((d) => d.code == 'E200').toList();
+      expect(e200Interp, hasLength(1));
+      expect(
+        typoInterp.substring(
+          e200Interp.first.startOffset,
+          e200Interp.first.endOffset,
+        ),
+        'scroe',
+      );
+      final fixed2 = engine.applyEdits(
+        typoInterp,
+        e200Interp.first.quickFixes.first.edits,
+      );
+      expect(fixed2, contains('"Score: {score}"'));
+      expect(engine.analyze(fixed2).diagnostics, isEmpty);
+
+      // 3. Misspelled compound-assignment target -> E200 + Quick Fix
+      const typoCompound = 'var score = 0\nscroe += 5\nprint(score)\n';
+      final res3 = engine.analyze(typoCompound);
+      final e200Comp = res3.diagnostics.where((d) => d.code == 'E200').toList();
+      expect(e200Comp, hasLength(1));
+      expect(e200Comp.first.message, contains('scroe'));
+      final fixed3 = engine.applyEdits(
+        typoCompound,
+        e200Comp.first.quickFixes.first.edits,
+      );
+      expect(fixed3, contains('score += 5'));
+      expect(engine.analyze(fixed3).diagnostics, isEmpty);
+
+      // 4. Use-before-define and self-referencing uninitialized binding -> E200
+      final useBeforeDef = engine.analyze('print(total)\ntotal = 99\n');
+      expect(useBeforeDef.diagnostics.any((d) => d.code == 'E200'), isTrue);
+
+      final selfRef = engine.analyze('x = x + 1\n');
+      expect(selfRef.diagnostics.any((d) => d.code == 'E200'), isTrue);
+
+      // 5. Bilingual explanation for E200
+      final arExplain =
+          QudsEditorEngine.explainDiagnostic(e200Var.first, isArabic: true);
+      expect(arExplain, contains('scroe'));
+      expect(arExplain, contains('score'));
+    });
+
+    test(
+        'flags undefined members on quds:* SDK and workspace .quds modules with E211 + Quick Fix, and checks local function arity & named params (E212)',
+        () {
+      final ws = QudsWorkspace(
+        name: 'demo',
+        entryPoint: 'main.quds',
+        files: {
+          'helpers.quds': '''
+greet(name: String) -> String = "Hi {name}"
+''',
+          'main.quds': '''
+use quds:math as math
+use helpers as h
+
+a = math.sqrrt(9.0)
+b = math.remap(5.0, 0.0, 10.0, 0.0, 100.0)
+c = h.greett("Quds")
+
+add(x: int, y: int) -> int = x + y
+r1 = add(1)
+r2 = add(1, 2, 3)
+r3 = add(x: 1, yy: 2)
+''',
+        },
+      );
+      final engine = QudsEditorEngine(workspace: ws);
+      final src = ws.readFile('main.quds')!;
+      final res = engine.analyze(src, file: 'main.quds');
+
+      final e211 = res.diagnostics.where((d) => d.code == 'E211').toList();
+      expect(e211, hasLength(2));
+      expect(
+        e211.any((d) =>
+            d.message.contains('sqrrt') &&
+            d.quickFixes.any((f) => f.title.contains('math.sqrt'))),
+        isTrue,
+      );
+      expect(
+        e211.any((d) =>
+            d.message.contains('greett') &&
+            d.quickFixes.any((f) => f.title.contains('h.greet'))),
+        isTrue,
+      );
+      // Multiline quds:math function `remap` must NOT trigger false E211
+      expect(e211.any((d) => d.message.contains('remap')), isFalse);
+
+      final e212 = res.diagnostics.where((d) => d.code == 'E212').toList();
+      expect(e212, hasLength(3));
+      expect(e212.any((d) => d.message.contains('Too few')), isTrue);
+      expect(e212.any((d) => d.message.contains('Too many')), isTrue);
+      final badNamed =
+          e212.firstWhere((d) => d.message.contains('no parameter named `yy`'));
+      expect(badNamed.quickFixes.first.title, contains('y'));
+    });
+
+    test(
+        'produces zero false-positive E200/E212 diagnostics on valid Quds 1.2 constructs',
+        () {
+      final engine = QudsEditorEngine();
+      const validQuds = '''
+use quds:math as math
+
+class Animal:
+  name: String
+  speak() -> String = "{name}..."
+
+class Dog extends Animal:
+  bark() -> String = "{name} woof!"
+
+showGlobal() -> void:
+  print(globalValue)
+
+globalValue = 42
+
+add(a: int) -> int = a
+add(a: int, b: int) -> int = a + b
+sumAll(...nums: int) -> int:
+  var total = 0
+  for i, n in nums:
+    total += n + \$.index
+  return total
+
+fib = (n) -> if n <= 1: n else: fib(n - 1) + fib(n - 2)
+
+boxVolume(w: double, h: double = w, d: double = h) -> double = w * h * d
+vol1 = boxVolume(2.0)
+vol2 = boxVolume(2.0, 3.0, 4.0)
+vol3 = boxVolume(2.0, d: 5.0)
+
+a = add(1)
+b = add(1, 2)
+c = sumAll(1, 2, 3, 4)
+d = math.integrate((x) -> x * x, 0.0, 1.0)
+squares = [x * x for x in range(1, 5) if x > 1]
+maybe: int? = 10
+if let v = maybe:
+  print("val={v}")
+res = match b:
+  1: "one"
+  n: "other {n}"
+try:
+  print(res)
+catch err:
+  print("err: {err}")
+showGlobal()
+''';
+      final res = engine.analyze(validQuds);
+      expect(
+        res.diagnostics,
+        isEmpty,
+        reason:
+            'Expected zero diagnostics on valid Quds 1.2 code, got: ${res.diagnostics.map((d) => 'L${d.line} ${d.code}: ${d.message}').toList()}',
+      );
+    });
   });
 }

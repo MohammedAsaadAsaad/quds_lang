@@ -68,9 +68,12 @@ class QudsSdkCatalog {
 
   static final _fnHeader = RegExp(
       r'^([A-Za-z][A-Za-z0-9_]*)(?:<[^>]*>)?\(([^)]*)\)(?:\s*async)?(?:\s*->\s*([^:=]+))?[:=]');
+  static final _fnStart =
+      RegExp(r'^(?:decorator\s+)?([A-Za-z][A-Za-z0-9_]*)(?:<[^>]*>)?\(');
   static final _classHeader = RegExp(
       r'^(?:(?:value|sealed|abstract|base|final|interface|mixin|singleton)\s+)*(class|enum|interface|type)\s+([A-Za-z][A-Za-z0-9_]*)');
   static final _constHeader = RegExp(r'^const\s+([A-Za-z][A-Za-z0-9_]*)');
+  static final _aliasHeader = RegExp(r'^alias\s+([A-Za-z][A-Za-z0-9_]*)');
 
   static List<QudsSdkSymbol> _indexLibrary(String library) {
     final source = embeddedSdk[library];
@@ -81,7 +84,8 @@ class QudsSdkCatalog {
     var currentSection = '';
     final docLines = <String>[];
 
-    for (final raw in lines) {
+    for (var i = 0; i < lines.length; i++) {
+      final raw = lines[i];
       final line = raw.endsWith('\r') ? raw.substring(0, raw.length - 1) : raw;
       if (line.startsWith('::')) {
         final header = line.substring(2).split('#').first.trim();
@@ -132,6 +136,22 @@ class QudsSdkCatalog {
         continue;
       }
 
+      final am = _aliasHeader.firstMatch(line);
+      if (am != null) {
+        final name = am.group(1)!;
+        if (!name.startsWith('_') && seen.add('a:$name')) {
+          out.add(QudsSdkSymbol(
+            name: name,
+            library: library,
+            kind: 'class',
+            signature: line.trim(),
+            section: currentSection,
+            documentation: doc,
+          ));
+        }
+        continue;
+      }
+
       final km = _constHeader.firstMatch(line);
       if (km != null) {
         final name = km.group(1)!;
@@ -148,7 +168,29 @@ class QudsSdkCatalog {
         continue;
       }
 
-      final fm = _fnHeader.firstMatch(line);
+      var headerLine = line;
+      if (_fnHeader.firstMatch(headerLine) == null &&
+          _fnStart.hasMatch(headerLine) &&
+          !headerLine.contains(')')) {
+        final buf = StringBuffer(headerLine.trim());
+        var j = i + 1;
+        while (j < lines.length && j - i <= 20) {
+          final nextRaw = lines[j];
+          final next = nextRaw.endsWith('\r')
+              ? nextRaw.substring(0, nextRaw.length - 1)
+              : nextRaw;
+          buf.write(' ');
+          buf.write(next.trim());
+          j++;
+          if (next.contains(')')) break;
+        }
+        headerLine = buf.toString();
+      }
+      if (headerLine.startsWith('decorator ')) {
+        headerLine = headerLine.substring('decorator '.length).trimLeft();
+      }
+
+      final fm = _fnHeader.firstMatch(headerLine);
       if (fm != null) {
         final name = fm.group(1)!;
         if (!name.startsWith('_') &&

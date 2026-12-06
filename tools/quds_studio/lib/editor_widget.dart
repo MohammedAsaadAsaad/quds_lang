@@ -1325,6 +1325,7 @@ class QudsCodeEditorView extends StatefulWidget {
     this.onPeekDefinition,
     this.onFindReferences,
     this.showOverviewRuler = true,
+    this.inlineGhostValues = const [],
   });
 
   final QudsSyntaxTextController controller;
@@ -1365,6 +1366,7 @@ class QudsCodeEditorView extends StatefulWidget {
   final void Function(String symbol, int offset)? onPeekDefinition;
   final void Function(String symbol, int offset)? onFindReferences;
   final bool showOverviewRuler;
+  final List<QudsInlineGhostValue> inlineGhostValues;
 
   @override
   State<QudsCodeEditorView> createState() => _QudsCodeEditorViewState();
@@ -3153,6 +3155,19 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                     isDark ? const Color(0xFF9CA3AF) : const Color(0xFF64748B),
                 inlayHintBgColor:
                     isDark ? const Color(0x229CA3AF) : const Color(0x1864748B),
+                inlineGhostValues: (lang == StudioEditorLanguage.quds &&
+                        !_wordWrap &&
+                        widget.inlineGhostValues.isNotEmpty)
+                    ? {
+                        for (final gv in widget.inlineGhostValues)
+                          gv.line: gv.formattedValue,
+                      }
+                    : const {},
+                inlineGhostColor:
+                    isDark ? const Color(0x9E6EE7B7) : const Color(0x9E047857),
+                lineMeasureStyle:
+                    Theme.of(context).textTheme.bodyLarge?.merge(codeStyle) ??
+                        codeStyle,
               ),
             ),
           ),

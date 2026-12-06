@@ -108,7 +108,9 @@ void main() {
       expect(code.substring(sel.start, sel.end), equals('line2\n'));
     });
 
-    test('QudsSmartEditFormatter auto-closes pairs, overtypes, and pair-backspaces', () {
+    test(
+        'QudsSmartEditFormatter auto-closes pairs, overtypes, and pair-backspaces',
+        () {
       final fmt = QudsSmartEditFormatter(QudsEditorEngine());
 
       // Auto-close '(' -> '()' with cursor inside
@@ -173,8 +175,8 @@ void main() {
       );
       for (var i = 0; i < 16; i++) {
         await tester.pump(const Duration(milliseconds: 60));
-        await tester
-            .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)));
         if (find.byKey(const Key('ide_activity_bar')).evaluate().isNotEmpty) {
           break;
         }
@@ -190,8 +192,12 @@ void main() {
       await _capture(tester, boundaryKey, 'quds_ide_v25_vscode_dark.png');
 
       // 2. Open VS Code inline Find & Replace bar, search, verify match counter!
+      await tester.tap(find.byKey(const Key('btn_editor_quick_settings')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
       await tester.tap(find.byKey(const Key('ide_ed_find_btn')));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
       expect(find.byKey(const Key('editor_find_bar')), findsOneWidget);
       await tester.enterText(find.byKey(const Key('editor_find_input')), 'web');
       await tester.pump();
@@ -222,14 +228,16 @@ void main() {
       expect(find.byKey(const Key('ide_cmd_format')), findsOneWidget);
       await _capture(tester, boundaryKey, 'quds_ide_v25_command_palette.png');
 
-      await tester.enterText(find.byKey(const Key('ide_palette_input')), '>minimap');
+      await tester.enterText(
+          find.byKey(const Key('ide_palette_input')), '>minimap');
       await tester.pump();
       expect(find.byKey(const Key('ide_cmd_minimap')), findsOneWidget);
 
       // Switch to Go to Line (`:5`) and verify cursor jumps to Ln 5 in Status Bar!
       await tester.enterText(find.byKey(const Key('ide_palette_input')), ':5');
       await tester.pump();
-      expect(find.byKey(const Key('ide_palette_goto_line_row')), findsOneWidget);
+      expect(
+          find.byKey(const Key('ide_palette_goto_line_row')), findsOneWidget);
       await tester.tap(find.byKey(const Key('ide_palette_goto_line_row')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 220));

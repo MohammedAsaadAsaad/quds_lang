@@ -1305,10 +1305,11 @@ class _QudsLocalHistoryPanelState extends State<QudsLocalHistoryPanel> {
   }
 }
 
-/// Compact live developer strip rendered above/inside the code editor:
-/// - Inline CodeLens actions (`Run | N refs`)
-/// - Live Inline Ghost Values (`L2 score ⇒ 42`, `L3 msg ⇒ "Hi"`)
-/// - Watch Mode + Format-on-Save + Organize-on-Save toggles!
+/// Minimal single-row bar above the code editor:
+/// - Quiet inline CodeLens chips (`L3 Product 1 refs`, `L15 main ▶ Run`)
+/// - ONE compact Quick Settings & Tools button (`btn_editor_quick_settings`)
+///   housing Watch Mode (in-editor live ghost values), Format/Organize on Save,
+///   Quick Open, Code Generators, Local History, and editor actions.
 class QudsDeveloperPowerStrip extends StatelessWidget {
   const QudsDeveloperPowerStrip({
     super.key,
@@ -1326,6 +1327,12 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
     required this.onOpenQuickOpen,
     required this.onOpenCodeGen,
     required this.onOpenHistory,
+    this.onFind,
+    this.onFormat,
+    this.onHover,
+    this.onPeek,
+    this.onBookmark,
+    this.onToggleZen,
   });
 
   final List<QudsCodeLens> codeLenses;
@@ -1342,281 +1349,393 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
   final VoidCallback onOpenQuickOpen;
   final VoidCallback onOpenCodeGen;
   final VoidCallback onOpenHistory;
+  final VoidCallback? onFind;
+  final VoidCallback? onFormat;
+  final VoidCallback? onHover;
+  final VoidCallback? onPeek;
+  final VoidCallback? onBookmark;
+  final VoidCallback? onToggleZen;
 
   String _t(String ar, String en) => isArabic ? ar : en;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
       decoration: const BoxDecoration(
         color: Color(0xFF101827),
         border: Border(bottom: BorderSide(color: Color(0xFF1E293B))),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Row(
         children: [
-          // Row 1: Watch Mode, Auto-Format, Quick Open, CodeGen, Local History
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _toggleBadge(
-                  key: const Key('btn_watch_mode_toggle'),
-                  icon: Icons.visibility_rounded,
-                  label: watchModeEnabled
-                      ? _t('مراقبة حيّة: مفعّل', 'Watch: ON')
-                      : _t('مراقبة حيّة', 'Watch Mode'),
-                  active: watchModeEnabled,
-                  color: const Color(0xFF34D399),
-                  onTap: onToggleWatchMode,
-                ),
-                const SizedBox(width: 6),
-                _toggleBadge(
-                  key: const Key('btn_format_on_save_toggle'),
-                  icon: Icons.auto_fix_normal_rounded,
-                  label: _t('تنسيق عند الحفظ', 'Format on Save'),
-                  active: formatOnSave,
-                  color: const Color(0xFF38BDF8),
-                  onTap: onToggleFormatOnSave,
-                ),
-                const SizedBox(width: 6),
-                _toggleBadge(
-                  key: const Key('btn_organize_on_save_toggle'),
-                  icon: Icons.sort_rounded,
-                  label: _t('تنظيم الاستيرادات', 'Organize on Save'),
-                  active: organizeOnSave,
-                  color: const Color(0xFFA78BFA),
-                  onTap: onToggleOrganizeOnSave,
-                ),
-                const SizedBox(width: 10),
-                _actionChip(
-                  key: const Key('btn_power_quick_open'),
-                  icon: Icons.search_rounded,
-                  label: _t('فتح سريع Ctrl+P', 'Quick Open Ctrl+P'),
-                  onTap: onOpenQuickOpen,
-                ),
-                const SizedBox(width: 6),
-                _actionChip(
-                  key: const Key('btn_power_codegen'),
-                  icon: Icons.auto_awesome_rounded,
-                  label: _t('توليد كود Alt+Ins', 'Generate Alt+Ins'),
-                  onTap: onOpenCodeGen,
-                ),
-                const SizedBox(width: 6),
-                _actionChip(
-                  key: const Key('btn_power_history'),
-                  icon: Icons.history_rounded,
-                  label: _t('السجل المحلي', 'Local History'),
-                  onTap: onOpenHistory,
-                ),
-              ],
-            ),
-          ),
-          // Row 2: Inline CodeLens pills
-          if (codeLenses.isNotEmpty) ...[
-            const SizedBox(height: 5),
-            Directionality(
+          // Quiet CodeLens strip (left/start)
+          Expanded(
+            child: Directionality(
               textDirection: TextDirection.ltr,
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
-                    const Text(
-                      'CodeLens:',
-                      style: TextStyle(
-                        color: Color(0xFF64748B),
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    for (final lens in codeLenses.take(6)) ...[
+                    if (codeLenses.isNotEmpty) ...[
+                      for (final lens in codeLenses.take(6))
+                        Container(
+                          margin: const EdgeInsets.only(right: 6),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF151E30),
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(color: const Color(0xFF23304A)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'L${lens.line} ${lens.symbolName}',
+                                style: const TextStyle(
+                                  color: Color(0xFF94A3B8),
+                                  fontFamily: 'JetBrainsMono',
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (lens.canRun) ...[
+                                const SizedBox(width: 5),
+                                InkWell(
+                                  onTap: () => onRunLens(lens),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.play_arrow_rounded,
+                                          size: 12, color: Color(0xFF34D399)),
+                                      SizedBox(width: 1),
+                                      Text(
+                                        'Run',
+                                        style: TextStyle(
+                                          color: Color(0xFF34D399),
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              if (lens.kind != 'test') ...[
+                                const SizedBox(width: 5),
+                                InkWell(
+                                  onTap: () => onInspectRefs(lens.symbolName),
+                                  child: Text(
+                                    '${lens.referenceCount} refs',
+                                    style: const TextStyle(
+                                      color: Color(0xFF38BDF8),
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                    ],
+                    if (watchModeEnabled && ghostValues.isNotEmpty)
                       Container(
-                        margin: const EdgeInsets.only(right: 6),
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 7, vertical: 2),
+                            horizontal: 6, vertical: 1.5),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF172133),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFF283752)),
+                          color: const Color(0x1810B981),
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(color: const Color(0x4010B981)),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            const Icon(Icons.bolt_rounded,
+                                size: 11, color: Color(0xFF34D399)),
+                            const SizedBox(width: 3),
                             Text(
-                              'L${lens.line} ${lens.symbolName}',
+                              'Live (${ghostValues.length})',
                               style: const TextStyle(
-                                color: Color(0xFFCBD5E1),
+                                color: Color(0xFF6EE7B7),
                                 fontFamily: 'JetBrainsMono',
-                                fontSize: 10.5,
+                                fontSize: 10,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                            if (lens.canRun) ...[
-                              const SizedBox(width: 6),
-                              InkWell(
-                                onTap: () => onRunLens(lens),
-                                child: const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.play_arrow_rounded,
-                                        size: 13, color: Color(0xFF34D399)),
-                                    SizedBox(width: 2),
-                                    Text(
-                                      'Run',
-                                      style: TextStyle(
-                                        color: Color(0xFF34D399),
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                            if (lens.kind != 'test') ...[
-                              const SizedBox(width: 6),
-                              InkWell(
-                                onTap: () => onInspectRefs(lens.symbolName),
-                                child: Text(
-                                  '${lens.referenceCount} refs',
-                                  style: const TextStyle(
-                                    color: Color(0xFF38BDF8),
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ],
                           ],
                         ),
                       ),
-                    ],
                   ],
                 ),
               ),
             ),
-          ],
-          // Row 3: Live Inline Ghost Values (`⇒ 42`)
-          if (ghostValues.isNotEmpty) ...[
-            const SizedBox(height: 5),
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    const Text(
-                      'Live Values:',
-                      style: TextStyle(
+          ),
+          const SizedBox(width: 6),
+          // Single Quick Settings & Tools button replacing all cluttered buttons
+          PopupMenuButton<String>(
+            key: const Key('btn_editor_quick_settings'),
+            tooltip: _t('إعدادات وأدوات المحرر السريعة',
+                'Quick Editor Settings & Tools'),
+            color: const Color(0xFF141C2B),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+              side: const BorderSide(color: Color(0xFF283548)),
+            ),
+            onSelected: (value) {
+              switch (value) {
+                case 'watch':
+                  onToggleWatchMode();
+                case 'format_save':
+                  onToggleFormatOnSave();
+                case 'organize_save':
+                  onToggleOrganizeOnSave();
+                case 'quick_open':
+                  onOpenQuickOpen();
+                case 'codegen':
+                  onOpenCodeGen();
+                case 'history':
+                  onOpenHistory();
+                case 'find':
+                  onFind?.call();
+                case 'format':
+                  onFormat?.call();
+                case 'hover':
+                  onHover?.call();
+                case 'peek':
+                  onPeek?.call();
+                case 'bookmark':
+                  onBookmark?.call();
+                case 'zen':
+                  onToggleZen?.call();
+              }
+            },
+            itemBuilder: (ctx) => [
+              _toggleMenuItem(
+                key: const Key('btn_watch_mode_toggle'),
+                value: 'watch',
+                icon: Icons.visibility_rounded,
+                label: _t('مراقبة حيّة (القيم داخل المحرر)',
+                    'Watch Mode (Inline Values)'),
+                active: watchModeEnabled,
+                color: const Color(0xFF34D399),
+              ),
+              _toggleMenuItem(
+                key: const Key('btn_format_on_save_toggle'),
+                value: 'format_save',
+                icon: Icons.auto_fix_normal_rounded,
+                label: _t('تنسيق تلقائي عند الحفظ', 'Format on Save'),
+                active: formatOnSave,
+                color: const Color(0xFF38BDF8),
+              ),
+              _toggleMenuItem(
+                key: const Key('btn_organize_on_save_toggle'),
+                value: 'organize_save',
+                icon: Icons.sort_rounded,
+                label: _t('تنظيم الاستيرادات عند الحفظ', 'Organize on Save'),
+                active: organizeOnSave,
+                color: const Color(0xFFA78BFA),
+              ),
+              const PopupMenuDivider(height: 8),
+              _actionMenuItem(
+                key: const Key('btn_power_quick_open'),
+                value: 'quick_open',
+                icon: Icons.search_rounded,
+                label: _t('فتح سريع للملفات والرموز', 'Quick Open & Symbols'),
+                shortcut: 'Ctrl+P',
+              ),
+              _actionMenuItem(
+                key: const Key('btn_power_codegen'),
+                value: 'codegen',
+                icon: Icons.auto_awesome_rounded,
+                label: _t('مولّدات الكود السياقية', 'Code Generators'),
+                shortcut: 'Alt+Ins',
+              ),
+              _actionMenuItem(
+                key: const Key('btn_power_history'),
+                value: 'history',
+                icon: Icons.history_rounded,
+                label: _t('السجل المحلي والفروقات', 'Local History & Diff'),
+                shortcut: 'Ctrl+Alt+H',
+              ),
+              if (onFind != null ||
+                  onFormat != null ||
+                  onPeek != null ||
+                  onBookmark != null ||
+                  onToggleZen != null) ...[
+                const PopupMenuDivider(height: 8),
+                if (onFind != null)
+                  _actionMenuItem(
+                    key: const Key('ide_ed_find_btn'),
+                    value: 'find',
+                    icon: Icons.find_in_page_outlined,
+                    label: _t('بحث واستبدال في الملف', 'Find & Replace'),
+                    shortcut: 'Ctrl+F',
+                  ),
+                if (onFormat != null)
+                  _actionMenuItem(
+                    key: const Key('ide_ed_format_btn'),
+                    value: 'format',
+                    icon: Icons.auto_fix_high_rounded,
+                    label: _t('تنسيق المستند', 'Format Document'),
+                    shortcut: 'Shift+Alt+F',
+                  ),
+                if (onPeek != null)
+                  _actionMenuItem(
+                    key: const Key('ide_ed_peek_btn'),
+                    value: 'peek',
+                    icon: Icons.saved_search_rounded,
+                    label: _t('معاينة التعريف', 'Peek Definition'),
+                    shortcut: 'Alt+F12',
+                  ),
+                if (onHover != null)
+                  _actionMenuItem(
+                    key: const Key('ide_ed_hover_btn'),
+                    value: 'hover',
+                    icon: Icons.info_outline_rounded,
+                    label: _t('توثيق الرمز عند المؤشر', 'Show Hover Docs'),
+                    shortcut: 'Ctrl+K',
+                  ),
+                if (onBookmark != null)
+                  _actionMenuItem(
+                    key: const Key('ide_ed_bookmark_btn'),
+                    value: 'bookmark',
+                    icon: Icons.bookmark_add_outlined,
+                    label: _t('إشارة مرجعية للسطر', 'Toggle Bookmark'),
+                    shortcut: 'Ctrl+Alt+K',
+                  ),
+                if (onToggleZen != null)
+                  _actionMenuItem(
+                    key: const Key('ide_ed_zen_btn'),
+                    value: 'zen',
+                    icon: Icons.center_focus_strong_rounded,
+                    label: _t('وضع التركيز (Zen Mode)', 'Toggle Zen Mode'),
+                    shortcut: 'Ctrl+Alt+Z',
+                  ),
+              ],
+            ],
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+              decoration: BoxDecoration(
+                color: watchModeEnabled
+                    ? const Color(0xFF132A24)
+                    : const Color(0xFF172133),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: watchModeEnabled
+                      ? const Color(0x6634D399)
+                      : const Color(0xFF283752),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.tune_rounded,
+                    size: 13,
+                    color: watchModeEnabled
+                        ? const Color(0xFF34D399)
+                        : const Color(0xFF94A3B8),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    _t('إعدادات سريعة', 'Quick Settings'),
+                    style: TextStyle(
+                      color: watchModeEnabled
+                          ? const Color(0xFF6EE7B7)
+                          : const Color(0xFFCBD5E1),
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (watchModeEnabled) ...[
+                    const SizedBox(width: 4),
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: const BoxDecoration(
                         color: Color(0xFF34D399),
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
+                        shape: BoxShape.circle,
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    for (final gv in ghostValues.take(8))
-                      Container(
-                        margin: const EdgeInsets.only(right: 6),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0x1810B981),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0x4410B981)),
-                        ),
-                        child: Text(
-                          'L${gv.line} ${gv.label} ⇒ ${gv.formattedValue}',
-                          style: const TextStyle(
-                            color: Color(0xFF6EE7B7),
-                            fontFamily: 'JetBrainsMono',
-                            fontSize: 10.5,
-                          ),
-                        ),
-                      ),
                   ],
-                ),
+                  const SizedBox(width: 2),
+                  const Icon(Icons.keyboard_arrow_down_rounded,
+                      size: 13, color: Color(0xFF94A3B8)),
+                ],
               ),
             ),
-          ],
+          ),
         ],
       ),
     );
   }
 
-  Widget _toggleBadge({
+  PopupMenuItem<String> _toggleMenuItem({
     required Key key,
+    required String value,
     required IconData icon,
     required String label,
     required bool active,
     required Color color,
-    required VoidCallback onTap,
   }) {
-    return InkWell(
+    return PopupMenuItem<String>(
       key: key,
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-        decoration: BoxDecoration(
-          color:
-              active ? color.withValues(alpha: 0.2) : const Color(0xFF182234),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: active ? color : const Color(0xFF2D3C55)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon,
-                size: 13, color: active ? color : const Color(0xFF94A3B8)),
-            const SizedBox(width: 5),
-            Text(
+      value: value,
+      height: 36,
+      child: Row(
+        children: [
+          Icon(icon, size: 15, color: active ? color : const Color(0xFF64748B)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
               label,
-              style: TextStyle(
-                color: active ? color : const Color(0xFF94A3B8),
-                fontSize: 10.8,
-                fontWeight: FontWeight.w700,
-              ),
+              style: const TextStyle(color: Color(0xFFE2E8F0), fontSize: 12),
             ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 10),
+          Icon(
+            active ? Icons.check_circle_rounded : Icons.circle_outlined,
+            size: 15,
+            color: active ? color : const Color(0xFF475569),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _actionChip({
+  PopupMenuItem<String> _actionMenuItem({
     required Key key,
+    required String value,
     required IconData icon,
     required String label,
-    required VoidCallback onTap,
+    required String shortcut,
   }) {
-    return InkWell(
+    return PopupMenuItem<String>(
       key: key,
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-        decoration: BoxDecoration(
-          color: const Color(0xFF182234),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFF2D3C55)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13, color: const Color(0xFF38BDF8)),
-            const SizedBox(width: 5),
-            Text(
+      value: value,
+      height: 36,
+      child: Row(
+        children: [
+          Icon(icon, size: 15, color: const Color(0xFF38BDF8)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
               label,
-              style: const TextStyle(
-                color: Color(0xFFE2E8F0),
-                fontSize: 10.8,
-                fontWeight: FontWeight.w600,
-              ),
+              style: const TextStyle(color: Color(0xFFE2E8F0), fontSize: 12),
             ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            shortcut,
+            textDirection: TextDirection.ltr,
+            style: const TextStyle(
+              color: Color(0xFF64748B),
+              fontFamily: 'JetBrainsMono',
+              fontSize: 10,
+            ),
+          ),
+        ],
       ),
     );
   }

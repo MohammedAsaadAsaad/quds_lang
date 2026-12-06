@@ -2414,6 +2414,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     pausedLn = if pe != null and pe.span.file == activeFile: pe.span.line else: null
     activeBookmarks = bookmarksByFile[activeFile] ?? Set<int>()
     modLines = _computeModifiedLinesForActiveFile()
+    emptyGhosts: List<QudsInlineGhostValue> = []
     editorWidget: Widget = QudsCodeEditorView(
       controller: ctrl,
       focusNode: editorFocus,
@@ -2448,7 +2449,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       onSave: _saveAllFiles,
       onOpenCommandPalette: () -> _openPalette(">"),
       onOpenQuickOpen: () -> _openQuickOpenModal(false),
-      onOpenGoToLine: () -> _openPalette(":")
+      onOpenGoToLine: () -> _openPalette(":"),
+      inlineGhostValues: if watchModeEnabled: liveGhostValues else: emptyGhosts
     )
     var coreSurface: Widget = editorWidget
     if activeFile.endsWith(".quds"):
@@ -2466,7 +2468,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         onInspectRefs: (sym: String) -> _openReferencesAndHierarchyFor(sym),
         onOpenQuickOpen: () -> _openQuickOpenModal(false),
         onOpenCodeGen: _openCodeGenModal,
-        onOpenHistory: () -> _setBottomTab(7)
+        onOpenHistory: () -> _setBottomTab(7),
+        onFind: () -> editorHandle.openFind(replace: false),
+        onFormat: _formatCurrentFile,
+        onHover: () -> editorHandle.showHoverAtCaret(),
+        onPeek: _triggerPeekAtCaret,
+        onBookmark: () -> _toggleBookmarkForFile(activeFile, cursorLine),
+        onToggleZen: _toggleZenMode
       )
       coreSurface = Column(children: [powerStrip, Expanded(child: editorWidget)])
     if peekSymbol.isEmpty:
@@ -2696,17 +2704,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                       onSelected: (v: String) -> _handleStudioMenuSelect(v),
                       itemBuilder: (_: BuildContext) -> _buildV31CreativeMenuEntries()
                     ),
-                    _editorTabActionBtn("ide_ed_shader_lab_btn", Icons.gradient_rounded, t("مختبر الخامات والشيدر 3D (quds:shader)", "Live Shader & UV Material Lab"), () -> _openSpecialTab(if specialEditorTab == "shader_lab": "" else: "shader_lab"), active: specialEditorTab == "shader_lab"),
-                    _editorTabActionBtn("ide_ed_qapp_studio_btn", Icons.inventory_2_outlined, t("محرر بيان Qapp وفاحص الحزمة", "Qapp Studio & Manifest Inspector"), () -> _openSpecialTab(if specialEditorTab == "qapp_studio": "" else: "qapp_studio"), active: specialEditorTab == "qapp_studio"),
-                    _editorTabActionBtn("ide_ed_dep_graph_btn", Icons.hub_rounded, t("خريطة الاعتماديات والمعمارية", "Dependency & Architecture Graph"), () -> _openSpecialTab(if specialEditorTab == "dep_graph": "" else: "dep_graph"), active: specialEditorTab == "dep_graph"),
-                    _editorTabActionBtn("ide_ed_peek_btn", Icons.saved_search_rounded, t("معاينة التعريف والمراجع (Alt+F12)", "Peek Definition & References (Alt+F12)"), _triggerPeekAtCaret, active: peekSymbol.isNotEmpty),
-                    _editorTabActionBtn("ide_ed_bookmark_btn", Icons.bookmark_add_outlined, t("إضافة/إزالة إشارة مرجعية (Ctrl+Alt+K)", "Toggle Bookmark (Ctrl+Alt+K)"), () -> _toggleBookmarkForFile(activeFile, cursorLine)),
                     _editorTabActionBtn("ide_ed_split_btn", Icons.vertical_split_rounded, t("تقسيم المحرر (Ctrl+\\)", "Split Editor (Ctrl+\\)"), _toggleSplitEditor, active: splitFile.isNotEmpty),
                     _editorTabActionBtn("ide_ed_preview_btn", Icons.preview_rounded, t("معاينة حيّة جانبية (Ctrl+Shift+V)", "Split Live Preview (Ctrl+Shift+V)"), _toggleLivePreview, active: showLivePreview),
-                    _editorTabActionBtn("ide_ed_find_btn", Icons.search_rounded, t("بحث واستبدال (Ctrl+F / Ctrl+H)", "Find & Replace (Ctrl+F / Ctrl+H)"), () -> editorHandle.openFind(replace: false)),
-                    _editorTabActionBtn("ide_ed_hover_btn", Icons.info_outline_rounded, t("توثيق الرمز عند المؤشر (Ctrl+K)", "Show Hover Docs (Ctrl+K)"), () -> editorHandle.showHoverAtCaret()),
-                    _editorTabActionBtn("ide_ed_format_btn", Icons.auto_fix_high_rounded, t("تنسيق الكود (Shift+Alt+F)", "Format Document (Shift+Alt+F)"), _formatCurrentFile),
-                    _editorTabActionBtn("ide_ed_zen_btn", Icons.center_focus_strong_rounded, t("وضع التركيز الكامل (Zen Mode — Ctrl+Shift+Z)", "Zen Mode (Ctrl+Shift+Z)"), _toggleZenMode, active: zenMode),
                     SizedBox(width: 4.0)
                   ]
                 )
@@ -3685,6 +3684,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       PopupMenuItem<String>(value: "ui_builder", child: Text(t("مصمّم واجهات quds:ui البصري", "Visual quds:ui Layout Builder"), style: TextStyle(fontSize: 12.0))),
       PopupMenuItem<String>(value: "scene_3d", child: Text(t("محرر المشاهد ثلاثية الأبعاد (3D Scene)", "3D Scene & Level Editor"), style: TextStyle(fontSize: 12.0))),
       PopupMenuItem<String>(value: "shader_lab", child: Text(t("مختبر الخامات والشيدر الحي", "Live Shader & UV Material Lab"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "qapp_studio", child: Text(t("محرر بيان Qapp وفاحص الحزمة", "Qapp Studio & Manifest Inspector"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "dep_graph", child: Text(t("خريطة الاعتماديات والمعمارية", "Dependency & Architecture Graph"), style: TextStyle(fontSize: 12.0))),
       PopupMenuItem<String>(value: "data_studio", child: Text(t("استوديو الجداول والبيانات الحي (CSV/Table)", "Live Data & Table Studio"), style: TextStyle(fontSize: 12.0))),
       PopupMenuItem<String>(value: "api_studio", child: Text(t("مختبر REST وAPI ومجموعات الطلبات", "API Collections & REST Studio"), style: TextStyle(fontSize: 12.0))),
       PopupMenuItem<String>(value: "docs", child: Text(t("موسوعة قدس 1.2 التفاعلية ومختبر الأمثلة", "Interactive Quds 1.2 Docs & Playground"), style: TextStyle(fontSize: 12.0))),

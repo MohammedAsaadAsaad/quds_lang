@@ -123,11 +123,20 @@ void main() {
             () => Future<void>.delayed(const Duration(milliseconds: 30)),
           );
           if (find
-              .byKey(const Key('btn_watch_mode_toggle'))
+              .byKey(const Key('btn_editor_quick_settings'))
               .evaluate()
               .isNotEmpty) {
             break;
           }
+        }
+
+        Future<void> pickQuickSetting(Key itemKey) async {
+          await tester.tap(find.byKey(const Key('btn_editor_quick_settings')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 220));
+          await tester.tap(find.byKey(itemKey));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 220));
         }
 
         // 1. Live Diagnostics (E200 + Auto-Import + E213 + E300 + W001–W004) + Workspace Problems + Fix All
@@ -169,7 +178,7 @@ computeBonus(base: int) -> int:
           'quds_ide_v32_01_live_diagnostics_auto_import_warnings.png',
         );
 
-        // 2. Clean file + Watch Mode ON -> Live Inline Ghost Values + CodeLens!
+        // 2. Clean file + Watch Mode ON -> In-Editor Live Inline Ghost Values + Clean Header!
         const cleanDemo = '''
 use quds:math show sqrt
 
@@ -199,28 +208,43 @@ test "discount computes correctly":
         );
         await tester.pump();
 
-        // Toggle Watch Mode ON so Live Inline Ghost Values (`⇒ 42`, `⇒ 102.0`, `⇒ 4.0`) populate!
-        await tester.tap(find.byKey(const Key('btn_watch_mode_toggle')));
+        // Toggle Watch Mode ON from the compact Quick Settings menu
+        await pickQuickSetting(const Key('btn_watch_mode_toggle'));
         for (var i = 0; i < 15; i++) {
           await tester.pump(const Duration(milliseconds: 60));
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 25)),
           );
-          if (find.textContaining('Live Values:').evaluate().isNotEmpty) {
+          if (find.textContaining('Live (').evaluate().isNotEmpty) {
             break;
           }
         }
         await tester.pump();
 
-        expect(find.textContaining('Live Values:'), findsOneWidget);
-        expect(find.textContaining('CodeLens:'), findsOneWidget);
+        // Confirm live inline ghost values are passed directly into the code editor
+        final edView = tester.widget<QudsCodeEditorView>(
+          find.byType(QudsCodeEditorView).first,
+        );
+        expect(edView.inlineGhostValues.length, greaterThanOrEqualTo(4));
+        expect(find.textContaining('Live ('), findsOneWidget);
         await _capturePng(
           tester,
           boundaryKey,
           'quds_ide_v32_02_codelens_ghost_values_watch_mode.png',
         );
 
-        // 3. Quick Open (`Ctrl+P`) & Go to Workspace Symbol (`Ctrl+T`)
+        // 2b. Capture the consolidated Quick Settings popover menu open over the clean editor
+        await tester.tap(find.byKey(const Key('btn_editor_quick_settings')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 240));
+        expect(find.byKey(const Key('btn_watch_mode_toggle')), findsOneWidget);
+        await _capturePng(
+          tester,
+          boundaryKey,
+          'quds_ide_v32_07_quick_settings_menu.png',
+        );
+
+        // 3. Quick Open (`Ctrl+P`) & Go to Workspace Symbol (`Ctrl+T`) directly from open menu
         await tester.tap(find.byKey(const Key('btn_power_quick_open')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 240));
@@ -251,9 +275,7 @@ test "discount computes correctly":
         );
 
         // 5. Smart Context Code Generators (`Alt+Insert`)
-        await tester.tap(find.byKey(const Key('btn_power_codegen')));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 260));
+        await pickQuickSetting(const Key('btn_power_codegen'));
         expect(find.byType(QudsCodeGeneratorDialog), findsOneWidget);
         await _capturePng(
           tester,
@@ -266,9 +288,7 @@ test "discount computes correctly":
         await tester.pump(const Duration(milliseconds: 280));
 
         // 6. JetBrains-style Local History & Colored Diff Viewer
-        await tester.tap(find.byKey(const Key('btn_power_history')));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 260));
+        await pickQuickSetting(const Key('btn_power_history'));
         expect(find.byType(QudsLocalHistoryPanel), findsOneWidget);
         expect(
           find.byKey(const Key('btn_restore_history_snapshot')),

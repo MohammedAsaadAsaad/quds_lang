@@ -164,13 +164,32 @@ test_fail_case():
         // Ensure Editor Overview Ruler is rendered!
         expect(find.byKey(const Key('editor_overview_ruler')), findsOneWidget);
 
+        Future<void> pickQuickAction(Key itemKey) async {
+          await tester.tap(find.byKey(const Key('btn_editor_quick_settings')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 220));
+          await tester.ensureVisible(find.byKey(itemKey));
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.tap(find.byKey(itemKey));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 180));
+        }
+
+        Future<void> pickStudioEntry(String labelSubstr) async {
+          await tester.tap(find.byKey(const Key('ide_v28_studios_menu')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 220));
+          await tester.tap(find.textContaining(labelSubstr).last);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+
         // --- SHOT 1: Bookmarks + TODOs + Overview Ruler + Peek Definition + Tab Pinning ---
         // Add a TODO comment & bookmark on active line
         final editable = find.byType(EditableText).first;
-        await tester.tap(editable);
+        await tester.tap(editable, warnIfMissed: false);
         await tester.pump();
-        await tester.tap(find.byKey(const Key('ide_ed_bookmark_btn')));
-        await tester.pump(const Duration(milliseconds: 120));
+        await pickQuickAction(const Key('ide_ed_bookmark_btn'));
 
         // Open Outline / Bookmarks / TODOs sidebar
         await tester.tap(find.byKey(const Key('ide_act_outline')));
@@ -179,8 +198,7 @@ test_fail_case():
             findsOneWidget);
 
         // Trigger Peek Definition & References panel
-        await tester.tap(find.byKey(const Key('ide_ed_peek_btn')));
-        await tester.pump(const Duration(milliseconds: 180));
+        await pickQuickAction(const Key('ide_ed_peek_btn'));
         expect(
             find.byKey(const Key('ide_peek_definition_panel')), findsOneWidget);
 
@@ -259,8 +277,7 @@ test_fail_case():
         );
 
         // --- SHOT 4: Live Shader & UV Material Lab (3D quds:shader) ---
-        await tester.tap(find.byKey(const Key('ide_ed_shader_lab_btn')));
-        await tester.pump(const Duration(milliseconds: 200));
+        await pickStudioEntry('الشيدر');
         expect(find.byKey(const Key('ide_shader_lab_view')), findsOneWidget);
 
         await _capturePng(
@@ -270,8 +287,7 @@ test_fail_case():
         );
 
         // --- SHOT 5: Visual Qapp Studio & Manifest Inspector ---
-        await tester.tap(find.byKey(const Key('ide_ed_qapp_studio_btn')));
-        await tester.pump(const Duration(milliseconds: 200));
+        await pickStudioEntry('Qapp');
         expect(find.byKey(const Key('ide_qapp_studio_view')), findsOneWidget);
 
         await _capturePng(
@@ -281,8 +297,7 @@ test_fail_case():
         );
 
         // --- SHOT 6: Interactive Project Dependency & Architecture Graph ---
-        await tester.tap(find.byKey(const Key('ide_ed_dep_graph_btn')));
-        await tester.pump(const Duration(milliseconds: 200));
+        await pickStudioEntry('خريطة الاعتماديات');
         expect(
             find.byKey(const Key('ide_dependency_graph_view')), findsOneWidget);
 

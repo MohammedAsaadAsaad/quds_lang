@@ -743,6 +743,9 @@ class QudsEditorGuidesPainter extends CustomPainter {
     this.inlayHints = const {},
     this.inlayHintColor = const Color(0xFF6B7280),
     this.inlayHintBgColor = const Color(0x1F94A3B8),
+    this.inlineGhostValues = const {},
+    this.inlineGhostColor = const Color(0xA894A3B8),
+    this.lineMeasureStyle,
   });
 
   final String text;
@@ -759,6 +762,9 @@ class QudsEditorGuidesPainter extends CustomPainter {
   final Map<int, String> inlayHints;
   final Color inlayHintColor;
   final Color inlayHintBgColor;
+  final Map<int, String> inlineGhostValues;
+  final Color inlineGhostColor;
+  final TextStyle? lineMeasureStyle;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -786,7 +792,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
       }
     }
 
-    // 3. Vertical 2-space Indent Guides (exact VS Code style) + trailing Inlay Hints
+    // 3. Vertical 2-space Indent Guides + trailing Inlay Hints + Live Inline Ghost Values
     final lines = text.split('\n');
     final guidePaint = Paint()
       ..color = indentGuideColor
@@ -820,11 +826,25 @@ class QudsEditorGuidesPainter extends CustomPainter {
           );
         }
 
-        // Subtle VS Code trailing Inlay Hint pill
         final hint = inlayHints[i + 1];
-        if (hint != null) {
-          final hintX = horizontalPadding + ln.length * charWidth + 10.0;
-          if (hintX + 48 < size.width) {
+        final ghost = inlineGhostValues[i + 1];
+        if (hint != null || (ghost != null && ghost.isNotEmpty)) {
+          double linePixelWidth;
+          if (lineMeasureStyle != null) {
+            final ltp = TextPainter(
+              text: TextSpan(text: ln, style: lineMeasureStyle),
+              textDirection: TextDirection.ltr,
+              maxLines: 1,
+            )..layout();
+            linePixelWidth = ltp.width;
+            ltp.dispose();
+          } else {
+            linePixelWidth = ln.length * charWidth;
+          }
+          var trailingX = horizontalPadding + linePixelWidth + 14.0;
+
+          // Subtle VS Code trailing Inlay Hint pill
+          if (hint != null && trailingX + 48 < size.width) {
             final tp = TextPainter(
               text: TextSpan(
                 text: hint,
@@ -839,7 +859,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
             )..layout();
             final pillRect = RRect.fromRectAndRadius(
               Rect.fromLTWH(
-                hintX - 4,
+                trailingX - 4,
                 yTop + (rowHeight - tp.height) * 0.5 - 1,
                 tp.width + 8,
                 tp.height + 2,
@@ -849,9 +869,38 @@ class QudsEditorGuidesPainter extends CustomPainter {
             canvas.drawRRect(pillRect, Paint()..color = inlayHintBgColor);
             tp.paint(
               canvas,
-              Offset(hintX, yTop + (rowHeight - tp.height) * 0.5),
+              Offset(trailingX, yTop + (rowHeight - tp.height) * 0.5),
             );
+            trailingX += tp.width + 14.0;
             tp.dispose();
+          }
+
+          // Live Inline Ghost Value right next to the variable line in a soft faded font
+          if (ghost != null && ghost.isNotEmpty) {
+            final ghostX = trailingX + 4.0;
+            final availW = size.width - ghostX - 10.0;
+            if (availW > 36.0) {
+              final gtp = TextPainter(
+                text: TextSpan(
+                  text: '⇒ $ghost',
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    fontSize: math.max(10.0, rowHeight * 0.50),
+                    fontStyle: FontStyle.italic,
+                    fontWeight: FontWeight.w400,
+                    color: inlineGhostColor,
+                  ),
+                ),
+                textDirection: TextDirection.ltr,
+                maxLines: 1,
+                ellipsis: '…',
+              )..layout(maxWidth: availW);
+              gtp.paint(
+                canvas,
+                Offset(ghostX, yTop + (rowHeight - gtp.height) * 0.5),
+              );
+              gtp.dispose();
+            }
           }
         }
       }
@@ -873,6 +922,15 @@ class QudsEditorGuidesPainter extends CustomPainter {
     return n;
   }
 
+  static bool _ghostMapsEqual(Map<int, String> a, Map<int, String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (final e in a.entries) {
+      if (b[e.key] != e.value) return false;
+    }
+    return true;
+  }
+
   @override
   bool shouldRepaint(covariant QudsEditorGuidesPainter old) =>
       old.text != text ||
@@ -882,7 +940,8 @@ class QudsEditorGuidesPainter extends CustomPainter {
       old.charWidth != charWidth ||
       old.activeLineColor != activeLineColor ||
       old.wordWrap != wordWrap ||
-      old.inlayHints.length != inlayHints.length;
+      old.inlayHints.length != inlayHints.length ||
+      !_ghostMapsEqual(old.inlineGhostValues, inlineGhostValues);
 }
 
 /// Interactive right-side VS Code Minimap widget.

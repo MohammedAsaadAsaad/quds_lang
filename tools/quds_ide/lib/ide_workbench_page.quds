@@ -130,6 +130,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var activeRefsSymbol: String = ""
   var activeRefs: List<QudsSymbolLocation> = []
   var activeCallHierarchy: QudsCallHierarchy? = null
+  var activeCoverageReport: QudsLineCoverageReport? = null
+  var activeCoverageSource: String = ""
+  var activeHeatProfile: QudsFileHeatProfile? = null
+  var activeHeatSource: String = ""
+  var heatOverlayEnabled: bool = false
 
   var consoleLines: List<String> = []
   var bottomTab: int = 0
@@ -355,7 +360,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       collapsedDirs = defaultCollapsed
       extraFolders = Set<String>()
       recentProjects = nextRecents
-      consoleLines = [t("📂 تم فتح المشروع: {summary.name}", "📂 Opened project: {summary.name}")]
+      consoleLines = [t("[OPEN] تم فتح المشروع: {summary.name}", "[OPEN] Opened project: {summary.name}")]
     setState(upd)
     if firstFile.isNotEmpty:
       _openFile(firstFile)
@@ -414,6 +419,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       cursorLine = 1
       cursorColumn = 1
       selectionLength = 0
+      activeCoverageReport = null
+      activeCoverageSource = ""
+      activeHeatProfile = null
+      activeHeatSource = ""
+      heatOverlayEnabled = false
       if switchToEditorOnMobile:
         mobileTab = 0
     setState(upd)
@@ -537,6 +547,67 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     updO = () -> :
       organizeOnSave = not organizeOnSave
     setState(updO)
+
+  _handleCodeLensRun(lens: QudsCodeLens) -> void:
+    if lens.kind == "test":
+      _runTestsAndCoverage(onlyTestLine: lens.line)
+    else:
+      _runProjectLive()
+
+  _runTestsAndCoverage(onlyTestLine: int? = null) async -> Future<void>:
+    ctrl = syntaxCtrl
+    if ctrl == null or not activeFile.endsWith(".quds"):
+      return
+    src = editorHandle.unfoldText(ctrl.text)
+    workspace.writeFile(activeFile, src)
+    report = await runQudsTestsWithCoverage(src, workspace: workspace, file: activeFile, onlyTestLine: onlyTestLine)
+    if not mounted:
+      return
+    updCov = () -> :
+      activeCoverageReport = report
+      activeCoverageSource = src
+      bottomTab = 1
+      showBottomPanel = true
+      covPct = report.coveragePercent.round()
+      consoleLines.add("--- [TEST] {activeFile} · Passed {report.passedCount} / Failed {report.failedCount} · Coverage {covPct}% ---")
+      for tr in report.testResults:
+        if tr.passed:
+          consoleLines.add("[PASS] {activeFile}:{tr.line}:1 — {tr.title} ({tr.durationMs}ms)")
+        else:
+          fLine = tr.failureLine ?? tr.line
+          fMsg = tr.failureMessage ?? "Test failed"
+          consoleLines.add("[FAIL] {activeFile}:{fLine}:1 — {tr.title}: {fMsg}")
+    setState(updCov)
+    covPctMsg = report.coveragePercent.round()
+    _showSnack(t("الاختبارات: نجح {report.passedCount} / فشل {report.failedCount} · التغطية {covPctMsg}%", "Tests: {report.passedCount} passed / {report.failedCount} failed · Coverage {covPctMsg}%"))
+
+  _togglePerformanceHeat() async -> Future<void>:
+    ctrl = syntaxCtrl
+    if ctrl == null or not activeFile.endsWith(".quds"):
+      return
+    src = editorHandle.unfoldText(ctrl.text)
+    if heatOverlayEnabled and activeHeatSource == src:
+      updOff = () -> :
+        heatOverlayEnabled = false
+        activeHeatProfile = null
+        activeHeatSource = ""
+      setState(updOff)
+      return
+    workspace.writeFile(activeFile, src)
+    prof = await profileQudsFileHotLines(src, workspace: workspace, file: activeFile)
+    if not mounted:
+      return
+    updOn = () -> :
+      heatOverlayEnabled = true
+      activeHeatProfile = prof
+      activeHeatSource = src
+      totalMs = (prof.totalMicros / 1000.0).toStringAsFixed(2)
+      consoleLines.add("[PERF] Profile {activeFile}: {prof.entries.length} lines · total {totalMs}ms")
+      for entry in prof.entries:
+        if entry.heatLevel == 2:
+          consoleLines.add("[HOT] {activeFile}:{entry.line}:1 — {entry.formattedLabel}")
+    setState(updOn)
+    _showSnack(t("تم تفعيل خريطة حرارة الأداء ({prof.entries.length} سطر)", "Performance Heat Overlay active ({prof.entries.length} lines)"))
 
   _applyFixAllInFile(targetFile: String) -> void:
     eng = editorEngine
@@ -807,7 +878,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       if not res.succeeded and res.error != null:
         errObj = res.error
         if errObj is QudsRuntimeException:
-          detailed = (errObj as QudsRuntimeException).formatDetailed(sourceCode: entrySrc, arabic: widget.isArabic)
+          rtErr = errObj as QudsRuntimeException
+          consoleLines.add("❌ {rtErr.span.file}:{rtErr.span.line}:{rtErr.span.column} — {rtErr.message}")
+          detailed = rtErr.formatDetailed(sourceCode: entrySrc, arabic: widget.isArabic)
           for line in detailed.split("\n"):
             consoleLines.add(line)
         else:
@@ -1862,10 +1935,18 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   _buildConsoleList() -> Widget:
     th = _theme()
-    return ListView.builder:
-      padding: EdgeInsets.all(10.0)
-      itemCount: consoleLines.length
-      itemBuilder: (_: BuildContext, i: int) -> Padding(padding: EdgeInsets.only(bottom: 4.0), child: SelectableText(consoleLines[i], style: qudsMonoStyle(size: 11.4, color: th.textPrimary)))
+    onClearOut = () -> :
+      updClr = () -> :
+        consoleLines.clear()
+      setState(updClr)
+    return QudsInteractiveOutputPanel(
+      lines: consoleLines,
+      knownFiles: workspace.files.keys,
+      isArabic: widget.isArabic,
+      onJumpToFileLine: (fp: String, ln: int, col: int) -> _jumpToFileAndLine(fp, ln, column: col),
+      onClear: onClearOut,
+      accentColor: th.accentColor
+    )
 
   _openMobileProjectPicker() -> void:
     sheetBuilder = (ctx: BuildContext) -> :
@@ -2431,6 +2512,20 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     activeBookmarks = bookmarksByFile[activeFile] ?? Set<int>()
     modLines = _computeModifiedLinesForActiveFile()
     emptyGhosts: List<QudsInlineGhostValue> = []
+    emptyHeat: List<QudsLineHeatEntry> = []
+    emptyCovLines: Set<int> = Set<int>()
+    curEditorText = editorHandle.unfoldText(ctrl.text)
+    covRep = activeCoverageReport
+    covValid = covRep != null and covRep.file == activeFile and activeCoverageSource == curEditorText
+    var testStatusMap: Map<int, QudsTestBlockRunResult> = Map<int, QudsTestBlockRunResult>()
+    if covValid:
+      for tr in covRep!.testResults:
+        testStatusMap[tr.line] = tr
+    covHits = if covValid: covRep!.coveredLines else: emptyCovLines
+    covMisses = if covValid: covRep!.uncoveredLines else: emptyCovLines
+    heatProf = activeHeatProfile
+    heatValid = heatOverlayEnabled and heatProf != null and heatProf.file == activeFile and activeHeatSource == curEditorText
+    heatEntries = if heatValid: heatProf!.entries else: emptyHeat
     editorWidget: Widget = QudsCodeEditorView(
       controller: ctrl,
       focusNode: editorFocus,
@@ -2466,10 +2561,19 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       onOpenCommandPalette: () -> _openPalette(">"),
       onOpenQuickOpen: () -> _openQuickOpenModal(false),
       onOpenGoToLine: () -> _openPalette(":"),
-      inlineGhostValues: if watchModeEnabled: liveGhostValues else: emptyGhosts
+      inlineGhostValues: if watchModeEnabled: liveGhostValues else: emptyGhosts,
+      testStatuses: testStatusMap,
+      coveredLines: covHits,
+      uncoveredLines: covMisses,
+      inlineHeatEntries: heatEntries,
+      onRunSingleTest: (ln: int) -> _runTestsAndCoverage(onlyTestLine: ln)
     )
     var coreSurface: Widget = editorWidget
     if activeFile.endsWith(".quds"):
+      covPctVal = if covValid: covRep!.coveragePercent else: null
+      passedCnt = if covValid: covRep!.passedCount else: 0
+      failedCnt = if covValid: covRep!.failedCount else: 0
+      heatTotal = if heatValid: heatProf!.totalMicros else: null
       powerStrip = QudsDeveloperPowerStrip(
         codeLenses: liveCodeLenses,
         ghostValues: liveGhostValues,
@@ -2480,7 +2584,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         onToggleWatchMode: _toggleWatchMode,
         onToggleFormatOnSave: _toggleFormatOnSave,
         onToggleOrganizeOnSave: _toggleOrganizeOnSave,
-        onRunLens: (_: QudsCodeLens) -> _runProjectLive(),
+        onRunLens: (lens: QudsCodeLens) -> _handleCodeLensRun(lens),
         onInspectRefs: (sym: String) -> _openReferencesAndHierarchyFor(sym),
         onOpenQuickOpen: () -> _openQuickOpenModal(false),
         onOpenCodeGen: _openCodeGenModal,
@@ -2491,7 +2595,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         onPeek: _triggerPeekAtCaret,
         onBookmark: () -> _toggleBookmarkForFile(activeFile, cursorLine),
         onToggleZen: _toggleZenMode,
-        isDebugging: isDebugging
+        isDebugging: isDebugging,
+        coveragePercent: covPctVal,
+        testPassedCount: passedCnt,
+        testFailedCount: failedCnt,
+        heatTotalMicros: heatTotal,
+        heatOverlayActive: heatValid,
+        onRunTestsAndCoverage: () -> _runTestsAndCoverage(),
+        onTogglePerformanceHeat: _togglePerformanceHeat
       )
       coreSurface = Column(children: [powerStrip, Expanded(child: editorWidget)])
     if peekSymbol.isEmpty:

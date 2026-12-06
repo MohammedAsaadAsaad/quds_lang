@@ -320,5 +320,90 @@ discount(amount: double, rate: double) -> double = amount * (1.0 - rate)
       expect(json,
           contains('static fromJson(data: Map<String, Object?>) -> Product:'));
     });
+
+    test('#5 Gutter Test Runner, Inline Failure Diff & Live Code Coverage',
+        () async {
+      const src = '''
+classify(n: int) -> String:
+  if n > 0:
+    return "positive"
+  return "non-positive"
+
+unusedBranch() -> int:
+  return 999
+
+test "classify positive passes":
+  expect(classify(5), "positive")
+
+test "classify mismatch fails with exact line":
+  expect(classify(0), "wrong")
+''';
+      final report = await runQudsTestsWithCoverage(src, file: 'calc.quds');
+      expect(report.testResults, hasLength(2));
+      expect(report.passedCount, 1);
+      expect(report.failedCount, 1);
+      expect(report.testResults.first.passed, isTrue);
+      expect(report.testResults.last.passed, isFalse);
+      expect(report.testResults.last.failureLine, 13);
+      expect(report.testResults.last.failureMessage, isNotEmpty);
+      // Covered lines include classify's branches; unusedBranch line 7 stays uncovered.
+      expect(report.coveredLines, contains(3));
+      expect(report.uncoveredLines, contains(7));
+      expect(report.coveragePercent, greaterThan(40.0));
+      expect(report.coveragePercent, lessThan(100.0));
+    });
+
+    test('#6 Clickable Terminal File:Line[:Col] Link Extraction', () {
+      const line =
+          'RuntimeError at routes.quds:42:11 (called from app/health.quds:7)';
+      final links = extractTerminalFileLinks(
+        line,
+        knownFiles: const ['lib/routes.quds', 'app/health.quds'],
+      );
+      expect(links, hasLength(2));
+      expect(links[0].file, 'lib/routes.quds');
+      expect(links[0].line, 42);
+      expect(links[0].column, 11);
+      expect(links[1].file, 'app/health.quds');
+      expect(links[1].line, 7);
+      expect(links[1].column, 1);
+    });
+
+    test('#7 Read vs Write Symbol Occurrence Classification', () {
+      const src = '''
+var total = 10
+total += 5
+doubled = total * 2
+print("Total is {total}")
+''';
+      final off = src.indexOf('total');
+      final occs = computeReadWriteOccurrences(src, off);
+      expect(occs, hasLength(4));
+      final writes = occs.where((o) => o.isWrite).toList();
+      final reads = occs.where((o) => !o.isWrite).toList();
+      expect(writes.map((o) => o.line), containsAll([1, 2]));
+      expect(reads.map((o) => o.line), containsAll([3, 4]));
+    });
+
+    test('#10 In-Editor Performance Heat Profile tracks hot loop lines',
+        () async {
+      const src = '''
+sumTo(n: int) -> int:
+  var acc = 0
+  for i in 1..n:
+    acc += i
+  return acc
+
+main() -> void:
+  res = sumTo(120)
+  print(res)
+''';
+      final prof = await profileQudsFileHotLines(src, file: 'perf.quds');
+      expect(prof.entries, isNotEmpty);
+      final loopBody = prof.entries.firstWhere((e) => e.line == 4);
+      expect(loopBody.hits, greaterThanOrEqualTo(100));
+      expect(loopBody.heatLevel, equals(2));
+      expect(loopBody.formattedLabel, contains('x'));
+    });
   });
 }

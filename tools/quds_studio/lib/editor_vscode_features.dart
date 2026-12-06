@@ -567,6 +567,7 @@ TextSpan applySpanOverlays(
   required (int, int)? matchedBrackets,
   required List<(int, int)> wordOccurrences,
   required bool isDark,
+  List<(int, int)> writeOccurrences = const [],
   List<(int, int)> multiSelections = const [],
   String? fullTextForRainbow,
 }) {
@@ -577,6 +578,7 @@ TextSpan applySpanOverlays(
   if (findMatches.isEmpty &&
       matchedBrackets == null &&
       wordOccurrences.isEmpty &&
+      writeOccurrences.isEmpty &&
       multiSelections.isEmpty &&
       rainbowMap.isEmpty) {
     return root;
@@ -584,9 +586,12 @@ TextSpan applySpanOverlays(
 
   // Collect colored highlight intervals (later entries take higher priority).
   final intervals = <(int start, int end, Color? bg, Color? fg)>[];
-  final wordBg = isDark
-      ? const Color(0xFF3A4D6B).withValues(alpha: 0.45)
-      : const Color(0xFFBAE6FD).withValues(alpha: 0.55);
+  final readWordBg = isDark
+      ? const Color(0xFF0EA5E9).withValues(alpha: 0.25)
+      : const Color(0xFF38BDF8).withValues(alpha: 0.30);
+  final writeWordBg = isDark
+      ? const Color(0xFFF59E0B).withValues(alpha: 0.34)
+      : const Color(0xFFF59E0B).withValues(alpha: 0.30);
   final bracketBg = isDark
       ? const Color(0xFF0E639C).withValues(alpha: 0.65)
       : const Color(0xFF93C5FD).withValues(alpha: 0.72);
@@ -604,7 +609,10 @@ TextSpan applySpanOverlays(
     intervals.add((e.key, e.key + 1, null, e.value));
   }
   for (final w in wordOccurrences) {
-    intervals.add((w.$1, w.$2, wordBg, null));
+    intervals.add((w.$1, w.$2, readWordBg, null));
+  }
+  for (final wr in writeOccurrences) {
+    intervals.add((wr.$1, wr.$2, writeWordBg, null));
   }
   if (matchedBrackets != null) {
     intervals
@@ -745,6 +753,8 @@ class QudsEditorGuidesPainter extends CustomPainter {
     this.inlayHintBgColor = const Color(0x1F94A3B8),
     this.inlineGhostValues = const {},
     this.inlineGhostColor = const Color(0xA894A3B8),
+    this.inlineFailureMessages = const {},
+    this.inlineHeatEntries = const {},
     this.lineMeasureStyle,
   });
 
@@ -764,6 +774,8 @@ class QudsEditorGuidesPainter extends CustomPainter {
   final Color inlayHintBgColor;
   final Map<int, String> inlineGhostValues;
   final Color inlineGhostColor;
+  final Map<int, String> inlineFailureMessages;
+  final Map<int, QudsLineHeatEntry> inlineHeatEntries;
   final TextStyle? lineMeasureStyle;
 
   @override
@@ -792,7 +804,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
       }
     }
 
-    // 3. Vertical 2-space Indent Guides + trailing Inlay Hints + Live Inline Ghost Values
+    // 3. Vertical 2-space Indent Guides + trailing Inlay Hints + Ghost Values + Failures + Heat
     final lines = text.split('\n');
     final guidePaint = Paint()
       ..color = indentGuideColor
@@ -826,9 +838,29 @@ class QudsEditorGuidesPainter extends CustomPainter {
           );
         }
 
-        final hint = inlayHints[i + 1];
-        final ghost = inlineGhostValues[i + 1];
-        if (hint != null || (ghost != null && ghost.isNotEmpty)) {
+        final lineNum = i + 1;
+        final hint = inlayHints[lineNum];
+        final ghost = inlineGhostValues[lineNum];
+        final failure = inlineFailureMessages[lineNum];
+        final heat = inlineHeatEntries[lineNum];
+
+        // Subtle crimson row wash on hot bottleneck lines (heatLevel == 2)
+        if (heat != null && heat.heatLevel == 2) {
+          canvas.drawRect(
+            Rect.fromLTWH(0, yTop, size.width, rowHeight),
+            Paint()..color = const Color(0x18EF4444),
+          );
+        } else if (failure != null && failure.isNotEmpty) {
+          canvas.drawRect(
+            Rect.fromLTWH(0, yTop, size.width, rowHeight),
+            Paint()..color = const Color(0x1CEF4444),
+          );
+        }
+
+        if (hint != null ||
+            (ghost != null && ghost.isNotEmpty) ||
+            (failure != null && failure.isNotEmpty) ||
+            heat != null) {
           double linePixelWidth;
           if (lineMeasureStyle != null) {
             final ltp = TextPainter(
@@ -873,6 +905,100 @@ class QudsEditorGuidesPainter extends CustomPainter {
             );
             trailingX += tp.width + 14.0;
             tp.dispose();
+          }
+
+          // Feature #5: Inline Test Failure Diff Pill (`✗ Expected ..., got ...`)
+          if (failure != null && failure.isNotEmpty) {
+            final failX = trailingX + 4.0;
+            final availW = size.width - failX - 10.0;
+            if (availW > 48.0) {
+              final ftp = TextPainter(
+                text: TextSpan(
+                  text: '✗ $failure',
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    fontSize: math.max(9.8, rowHeight * 0.48),
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFFFCA5A5),
+                  ),
+                ),
+                textDirection: TextDirection.ltr,
+                maxLines: 1,
+                ellipsis: '…',
+              )..layout(maxWidth: availW - 10.0);
+              final pill = RRect.fromRectAndRadius(
+                Rect.fromLTWH(
+                  failX - 5,
+                  yTop + (rowHeight - ftp.height) * 0.5 - 1.5,
+                  ftp.width + 10,
+                  ftp.height + 3,
+                ),
+                const Radius.circular(4.0),
+              );
+              canvas.drawRRect(pill, Paint()..color = const Color(0x3CEF4444));
+              ftp.paint(
+                canvas,
+                Offset(failX, yTop + (rowHeight - ftp.height) * 0.5),
+              );
+              trailingX = failX + ftp.width + 14.0;
+              ftp.dispose();
+            }
+          }
+
+          // Feature #10: In-Editor Performance Heat Pill (`1.4ms · 120x`)
+          if (heat != null) {
+            final heatX = trailingX + 4.0;
+            final availW = size.width - heatX - 10.0;
+            if (availW > 44.0) {
+              final (bgCol, fgCol, prefix) = switch (heat.heatLevel) {
+                2 => (
+                    const Color(0x3CEF4444),
+                    const Color(0xFFFCA5A5),
+                    'HOT ',
+                  ),
+                1 => (
+                    const Color(0x30F59E0B),
+                    const Color(0xFFFDE68A),
+                    '',
+                  ),
+                _ => (
+                    const Color(0x2238BDF8),
+                    const Color(0xFF7DD3FC),
+                    '',
+                  ),
+              };
+              final htp = TextPainter(
+                text: TextSpan(
+                  text: '$prefix${heat.formattedLabel}',
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    fontSize: math.max(9.5, rowHeight * 0.46),
+                    fontWeight:
+                        heat.heatLevel == 2 ? FontWeight.w700 : FontWeight.w500,
+                    color: fgCol,
+                  ),
+                ),
+                textDirection: TextDirection.ltr,
+                maxLines: 1,
+                ellipsis: '…',
+              )..layout(maxWidth: availW - 10.0);
+              final pill = RRect.fromRectAndRadius(
+                Rect.fromLTWH(
+                  heatX - 5,
+                  yTop + (rowHeight - htp.height) * 0.5 - 1.5,
+                  htp.width + 10,
+                  htp.height + 3,
+                ),
+                const Radius.circular(4.0),
+              );
+              canvas.drawRRect(pill, Paint()..color = bgCol);
+              htp.paint(
+                canvas,
+                Offset(heatX, yTop + (rowHeight - htp.height) * 0.5),
+              );
+              trailingX = heatX + htp.width + 14.0;
+              htp.dispose();
+            }
           }
 
           // Live Inline Ghost Value right next to the variable line in a soft faded font
@@ -941,7 +1067,9 @@ class QudsEditorGuidesPainter extends CustomPainter {
       old.activeLineColor != activeLineColor ||
       old.wordWrap != wordWrap ||
       old.inlayHints.length != inlayHints.length ||
-      !_ghostMapsEqual(old.inlineGhostValues, inlineGhostValues);
+      !_ghostMapsEqual(old.inlineGhostValues, inlineGhostValues) ||
+      !_ghostMapsEqual(old.inlineFailureMessages, inlineFailureMessages) ||
+      old.inlineHeatEntries.length != inlineHeatEntries.length;
 }
 
 /// Interactive right-side VS Code Minimap widget.

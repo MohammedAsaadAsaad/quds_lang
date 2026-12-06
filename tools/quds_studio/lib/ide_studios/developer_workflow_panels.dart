@@ -15,6 +15,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:quds/editor_engine.dart';
 import 'package:quds/interpreter.dart';
 
@@ -1334,6 +1335,13 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
     this.onBookmark,
     this.onToggleZen,
     this.isDebugging = false,
+    this.coveragePercent,
+    this.testPassedCount = 0,
+    this.testFailedCount = 0,
+    this.heatTotalMicros,
+    this.heatOverlayActive = false,
+    this.onRunTestsAndCoverage,
+    this.onTogglePerformanceHeat,
   });
 
   final List<QudsCodeLens> codeLenses;
@@ -1357,11 +1365,33 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
   final VoidCallback? onBookmark;
   final VoidCallback? onToggleZen;
   final bool isDebugging;
+  final double? coveragePercent;
+  final int testPassedCount;
+  final int testFailedCount;
+  final int? heatTotalMicros;
+  final bool heatOverlayActive;
+  final VoidCallback? onRunTestsAndCoverage;
+  final VoidCallback? onTogglePerformanceHeat;
 
   String _t(String ar, String en) => isArabic ? ar : en;
 
+  String _formatHeatTotal(int micros) {
+    if (micros >= 1000) {
+      return '${(micros / 1000.0).toStringAsFixed(1)}ms';
+    }
+    return '$microsµs';
+  }
+
   @override
   Widget build(BuildContext context) {
+    final covPct = coveragePercent;
+    final covColor = covPct == null
+        ? const Color(0xFF34D399)
+        : (testFailedCount > 0 || covPct < 50.0
+            ? const Color(0xFFF87171)
+            : (covPct < 80.0
+                ? const Color(0xFFFBBF24)
+                : const Color(0xFF34D399)));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
       decoration: BoxDecoration(
@@ -1375,7 +1405,7 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
       ),
       child: Row(
         children: [
-          // Quiet CodeLens strip (left/start)
+          // Quiet CodeLens strip + active Coverage/Heat/Live status pills
           Expanded(
             child: Directionality(
               textDirection: TextDirection.ltr,
@@ -1446,6 +1476,78 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
                           ),
                         ),
                     ],
+                    if (covPct != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: InkWell(
+                          key: const Key('pill_coverage_status'),
+                          onTap: onRunTestsAndCoverage,
+                          borderRadius: BorderRadius.circular(5),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6.5, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: covColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(
+                                  color: covColor.withValues(alpha: 0.45)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.verified_outlined,
+                                    size: 11, color: covColor),
+                                const SizedBox(width: 3),
+                                Text(
+                                  'Cov ${covPct.round()}% · $testPassedCount✓${testFailedCount > 0 ? ' $testFailedCount✗' : ''}',
+                                  style: TextStyle(
+                                    color: covColor,
+                                    fontFamily: 'JetBrainsMono',
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (heatOverlayActive && heatTotalMicros != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: InkWell(
+                          key: const Key('pill_heat_status'),
+                          onTap: onTogglePerformanceHeat,
+                          borderRadius: BorderRadius.circular(5),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6.5, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: const Color(0x28F97316),
+                              borderRadius: BorderRadius.circular(5),
+                              border:
+                                  Border.all(color: const Color(0x88F97316)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.local_fire_department_rounded,
+                                    size: 11.5, color: Color(0xFFFB923C)),
+                                const SizedBox(width: 3),
+                                Text(
+                                  'Heat ${_formatHeatTotal(heatTotalMicros!)}',
+                                  style: const TextStyle(
+                                    color: Color(0xFFFDBA74),
+                                    fontFamily: 'JetBrainsMono',
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                     if (watchModeEnabled && ghostValues.isNotEmpty)
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -1497,6 +1599,10 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
                   onToggleFormatOnSave();
                 case 'organize_save':
                   onToggleOrganizeOnSave();
+                case 'tests_coverage':
+                  onRunTestsAndCoverage?.call();
+                case 'profile_heat':
+                  onTogglePerformanceHeat?.call();
                 case 'quick_open':
                   onOpenQuickOpen();
                 case 'codegen':
@@ -1543,7 +1649,26 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
                 active: organizeOnSave,
                 color: const Color(0xFFA78BFA),
               ),
+              if (onTogglePerformanceHeat != null)
+                _toggleMenuItem(
+                  key: const Key('btn_profile_heat'),
+                  value: 'profile_heat',
+                  icon: Icons.local_fire_department_rounded,
+                  label: _t('خريطة حرارة الأداء (Profile File)',
+                      'Performance Heat Overlay'),
+                  active: heatOverlayActive,
+                  color: const Color(0xFFF97316),
+                ),
               const PopupMenuDivider(height: 8),
+              if (onRunTestsAndCoverage != null)
+                _actionMenuItem(
+                  key: const Key('btn_run_tests_coverage'),
+                  value: 'tests_coverage',
+                  icon: Icons.science_rounded,
+                  label:
+                      _t('تشغيل الاختبارات والتغطية', 'Run Tests & Coverage'),
+                  shortcut: 'Cov',
+                ),
               _actionMenuItem(
                 key: const Key('btn_power_quick_open'),
                 value: 'quick_open',
@@ -1624,14 +1749,16 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
               decoration: BoxDecoration(
-                color: watchModeEnabled
+                color: (watchModeEnabled || heatOverlayActive)
                     ? const Color(0xFF132A24)
                     : const Color(0xFF172133),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: watchModeEnabled
-                      ? const Color(0x6634D399)
-                      : const Color(0xFF283752),
+                  color: heatOverlayActive
+                      ? const Color(0x88F97316)
+                      : (watchModeEnabled
+                          ? const Color(0x6634D399)
+                          : const Color(0xFF283752)),
                 ),
               ),
               child: Row(
@@ -1640,28 +1767,34 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
                   Icon(
                     Icons.tune_rounded,
                     size: 13,
-                    color: watchModeEnabled
-                        ? const Color(0xFF34D399)
-                        : const Color(0xFF94A3B8),
+                    color: heatOverlayActive
+                        ? const Color(0xFFFB923C)
+                        : (watchModeEnabled
+                            ? const Color(0xFF34D399)
+                            : const Color(0xFF94A3B8)),
                   ),
                   const SizedBox(width: 4),
                   Text(
                     _t('إعدادات سريعة', 'Quick Settings'),
                     style: TextStyle(
-                      color: watchModeEnabled
-                          ? const Color(0xFF6EE7B7)
-                          : const Color(0xFFCBD5E1),
+                      color: heatOverlayActive
+                          ? const Color(0xFFFDBA74)
+                          : (watchModeEnabled
+                              ? const Color(0xFF6EE7B7)
+                              : const Color(0xFFCBD5E1)),
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  if (watchModeEnabled) ...[
+                  if (watchModeEnabled || heatOverlayActive) ...[
                     const SizedBox(width: 4),
                     Container(
                       width: 6,
                       height: 6,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF34D399),
+                      decoration: BoxDecoration(
+                        color: heatOverlayActive
+                            ? const Color(0xFFF97316)
+                            : const Color(0xFF34D399),
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -1743,6 +1876,384 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Interactive OUTPUT / Stack Trace terminal panel with live search,
+/// quick filter chips (`All` / `Errors` / `File Links`), copy/clear controls,
+/// and clickable `file.quds:line[:col]` hyperlinks that jump straight into
+/// the editor at the target line & column.
+class QudsInteractiveOutputPanel extends StatefulWidget {
+  const QudsInteractiveOutputPanel({
+    super.key,
+    required this.lines,
+    required this.knownFiles,
+    required this.isArabic,
+    required this.onJumpToFileLine,
+    required this.onClear,
+    this.accentColor = const Color(0xFF38BDF8),
+  });
+
+  final List<String> lines;
+  final Iterable<String> knownFiles;
+  final bool isArabic;
+  final void Function(String file, int line, int column) onJumpToFileLine;
+  final VoidCallback onClear;
+  final Color accentColor;
+
+  @override
+  State<QudsInteractiveOutputPanel> createState() =>
+      _QudsInteractiveOutputPanelState();
+}
+
+enum _OutputFilterMode { all, errors, links }
+
+class _QudsInteractiveOutputPanelState
+    extends State<QudsInteractiveOutputPanel> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  _OutputFilterMode _filterMode = _OutputFilterMode.all;
+  bool _copiedFlash = false;
+
+  String _t(String ar, String en) => widget.isArabic ? ar : en;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  bool _isErrorLine(String line) {
+    final low = line.toLowerCase();
+    return low.contains('error') ||
+        low.contains('exception') ||
+        low.contains('fail') ||
+        line.contains('✗') ||
+        line.contains('❌') ||
+        line.contains('خطأ');
+  }
+
+  bool _isWarningLine(String line) {
+    final low = line.toLowerCase();
+    return low.contains('warn') || line.contains('⚠') || line.contains('تحذير');
+  }
+
+  bool _isSuccessLine(String line) {
+    final low = line.toLowerCase();
+    return low.contains('passed') ||
+        low.contains('ok') ||
+        line.contains('✓') ||
+        line.contains('✅');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final known = widget.knownFiles.toList(growable: false);
+    final entries = <(int, String, List<QudsTerminalLinkMatch>)>[];
+    for (var i = 0; i < widget.lines.length; i++) {
+      final line = widget.lines[i];
+      final links = extractTerminalFileLinks(line, knownFiles: known);
+      if (_filterMode == _OutputFilterMode.errors && !_isErrorLine(line)) {
+        continue;
+      }
+      if (_filterMode == _OutputFilterMode.links && links.isEmpty) {
+        continue;
+      }
+      if (q.isNotEmpty && !line.toLowerCase().contains(q)) {
+        continue;
+      }
+      entries.add((i, line, links));
+    }
+
+    return Container(
+      color: const Color(0xFF0C121E),
+      child: Column(
+        children: [
+          // Compact search & filter toolbar
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: const BoxDecoration(
+              color: Color(0xFF131B2B),
+              border: Border(bottom: BorderSide(color: Color(0xFF223047))),
+            ),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: 210,
+                  height: 26,
+                  child: TextField(
+                    key: const Key('output_search_input'),
+                    controller: _searchCtrl,
+                    onChanged: (_) => setState(() {}),
+                    style: const TextStyle(
+                      color: Color(0xFFE2E8F0),
+                      fontFamily: 'JetBrainsMono',
+                      fontSize: 11.5,
+                    ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      prefixIcon: const Icon(Icons.search_rounded,
+                          size: 14, color: Color(0xFF64748B)),
+                      prefixIconConstraints:
+                          const BoxConstraints(minWidth: 26, minHeight: 24),
+                      suffixIcon: q.isNotEmpty
+                          ? InkWell(
+                              onTap: () {
+                                _searchCtrl.clear();
+                                setState(() {});
+                              },
+                              child: const Icon(Icons.close_rounded,
+                                  size: 13, color: Color(0xFF94A3B8)),
+                            )
+                          : null,
+                      suffixIconConstraints:
+                          const BoxConstraints(minWidth: 24, minHeight: 24),
+                      hintText: _t('تصفية المخرجات والروابط...',
+                          'Filter output & stack traces...'),
+                      hintStyle: const TextStyle(
+                          color: Color(0xFF64748B), fontSize: 11),
+                      filled: true,
+                      fillColor: const Color(0xFF0B1120),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(6),
+                        borderSide: const BorderSide(color: Color(0xFF283548)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(6),
+                        borderSide: const BorderSide(color: Color(0xFF283548)),
+                      ),
+                    ),
+                  ),
+                ),
+                _filterChip(
+                  key: const Key('output_filter_all'),
+                  label: _t('الكل', 'All'),
+                  selected: _filterMode == _OutputFilterMode.all,
+                  color: widget.accentColor,
+                  onTap: () =>
+                      setState(() => _filterMode = _OutputFilterMode.all),
+                ),
+                _filterChip(
+                  key: const Key('output_filter_errors'),
+                  label: _t('أخطاء', 'Errors'),
+                  selected: _filterMode == _OutputFilterMode.errors,
+                  color: const Color(0xFFF87171),
+                  onTap: () =>
+                      setState(() => _filterMode = _OutputFilterMode.errors),
+                ),
+                _filterChip(
+                  key: const Key('output_filter_links'),
+                  label: _t('روابط ملفات', 'File Links'),
+                  selected: _filterMode == _OutputFilterMode.links,
+                  color: const Color(0xFF38BDF8),
+                  onTap: () =>
+                      setState(() => _filterMode = _OutputFilterMode.links),
+                ),
+                _badgeChip(
+                  '${entries.length}/${widget.lines.length}',
+                  const Color(0xFF94A3B8),
+                ),
+                Tooltip(
+                  message: _t('نسخ المخرجات', 'Copy Output'),
+                  child: InkWell(
+                    key: const Key('output_copy_btn'),
+                    onTap: () {
+                      final joined = entries.map((e) => e.$2).join('\n');
+                      Clipboard.setData(ClipboardData(text: joined));
+                      setState(() => _copiedFlash = true);
+                      Future<void>.delayed(const Duration(milliseconds: 900),
+                          () {
+                        if (mounted) setState(() => _copiedFlash = false);
+                      });
+                    },
+                    borderRadius: BorderRadius.circular(5),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        _copiedFlash ? Icons.check_rounded : Icons.copy_rounded,
+                        size: 14,
+                        color: _copiedFlash
+                            ? const Color(0xFF34D399)
+                            : const Color(0xFF94A3B8),
+                      ),
+                    ),
+                  ),
+                ),
+                Tooltip(
+                  message: _t('مسح المخرجات', 'Clear Output'),
+                  child: InkWell(
+                    key: const Key('output_clear_btn'),
+                    onTap: widget.onClear,
+                    borderRadius: BorderRadius.circular(5),
+                    child: const Padding(
+                      padding: EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.delete_outline_rounded,
+                        size: 14.5,
+                        color: Color(0xFF94A3B8),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Scrollable output lines with clickable file:line links
+          Expanded(
+            child: entries.isEmpty
+                ? Center(
+                    child: Text(
+                      widget.lines.isEmpty
+                          ? _t('اضغط تشغيل لعرض المخرجات وروابط الأخطاء.',
+                              'Run project or tests to see output & clickable links.')
+                          : _t('لا توجد أسطر مطابقة للتصفية الحالية.',
+                              'No output lines match the current filter.'),
+                      style: const TextStyle(
+                        color: Color(0xFF64748B),
+                        fontSize: 12,
+                      ),
+                    ),
+                  )
+                : Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: ListView.builder(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      itemCount: entries.length,
+                      itemBuilder: (context, idx) {
+                        final (origIdx, line, links) = entries[idx];
+                        final baseColor = _isErrorLine(line)
+                            ? const Color(0xFFFCA5A5)
+                            : _isWarningLine(line)
+                                ? const Color(0xFFFDE68A)
+                                : _isSuccessLine(line)
+                                    ? const Color(0xFF6EE7B7)
+                                    : const Color(0xFFCBD5E1);
+                        final baseStyle = TextStyle(
+                          color: baseColor,
+                          fontFamily: 'JetBrainsMono',
+                          fontFamilyFallback: const [
+                            'Cairo',
+                            'IBMPlexSansArabic',
+                          ],
+                          fontSize: 11.5,
+                          height: 1.5,
+                        );
+                        if (links.isEmpty) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 1.5),
+                            child: Text(
+                              line,
+                              style: baseStyle,
+                            ),
+                          );
+                        }
+                        final spans = <InlineSpan>[];
+                        var cursor = 0;
+                        for (var li = 0; li < links.length; li++) {
+                          final link = links[li];
+                          if (link.start > cursor) {
+                            spans.add(TextSpan(
+                              text: line.substring(cursor, link.start),
+                              style: baseStyle,
+                            ));
+                          }
+                          spans.add(
+                            WidgetSpan(
+                              alignment: PlaceholderAlignment.baseline,
+                              baseline: TextBaseline.alphabetic,
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: GestureDetector(
+                                  key: Key(
+                                      'terminal_link_${link.file}_${link.line}_$origIdx'),
+                                  onTap: () => widget.onJumpToFileLine(
+                                    link.file,
+                                    link.line,
+                                    link.column,
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 3, vertical: 0.5),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0x1E38BDF8),
+                                      borderRadius: BorderRadius.circular(3),
+                                    ),
+                                    child: Text(
+                                      link.rawText,
+                                      style: baseStyle.copyWith(
+                                        color: const Color(0xFF38BDF8),
+                                        fontWeight: FontWeight.w700,
+                                        decoration: TextDecoration.underline,
+                                        decorationColor:
+                                            const Color(0xFF38BDF8),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                          cursor = link.end;
+                        }
+                        if (cursor < line.length) {
+                          spans.add(TextSpan(
+                            text: line.substring(cursor),
+                            style: baseStyle,
+                          ));
+                        }
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 1.5),
+                          child: Text.rich(
+                            TextSpan(children: spans),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _filterChip({
+    required Key key,
+    required String label,
+    required bool selected,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color:
+              selected ? color.withValues(alpha: 0.2) : const Color(0xFF0E1523),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? color : const Color(0xFF283548),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? color : const Color(0xFF94A3B8),
+            fontSize: 10.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
       ),
     );
   }

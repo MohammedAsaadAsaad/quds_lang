@@ -268,6 +268,7 @@ class QudsSyntaxTextController extends TextEditingController {
   int activeFindIndex = 0;
   (int, int)? matchedBrackets;
   List<(int, int)> wordOccurrences = const [];
+  List<(int, int)> writeOccurrences = const [];
   List<(int, int)> multiSelections = const [];
 
   @override
@@ -445,6 +446,7 @@ class QudsSyntaxTextController extends TextEditingController {
       activeFindIndex: activeFindIndex,
       matchedBrackets: matchedBrackets,
       wordOccurrences: wordOccurrences,
+      writeOccurrences: writeOccurrences,
       isDark: isDark,
       multiSelections: multiSelections,
       fullTextForRainbow: source,
@@ -1326,6 +1328,11 @@ class QudsCodeEditorView extends StatefulWidget {
     this.onFindReferences,
     this.showOverviewRuler = true,
     this.inlineGhostValues = const [],
+    this.testStatuses = const {},
+    this.coveredLines = const {},
+    this.uncoveredLines = const {},
+    this.inlineHeatEntries = const [],
+    this.onRunSingleTest,
   });
 
   final QudsSyntaxTextController controller;
@@ -1367,6 +1374,11 @@ class QudsCodeEditorView extends StatefulWidget {
   final void Function(String symbol, int offset)? onFindReferences;
   final bool showOverviewRuler;
   final List<QudsInlineGhostValue> inlineGhostValues;
+  final Map<int, QudsTestBlockRunResult> testStatuses;
+  final Set<int> coveredLines;
+  final Set<int> uncoveredLines;
+  final List<QudsLineHeatEntry> inlineHeatEntries;
+  final void Function(int testLine)? onRunSingleTest;
 
   @override
   State<QudsCodeEditorView> createState() => _QudsCodeEditorViewState();
@@ -1746,10 +1758,26 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     final (line, col) = computeCursorLineColumn(text, offset);
     final selLen = sel.isValid ? (sel.end - sel.start).abs() : 0;
     final brackets = findMatchingBracketPair(text, offset);
-    final occurrences = findWordOccurrences(text, offset);
+
+    if (widget.controller.language == StudioEditorLanguage.quds) {
+      final rw = computeReadWriteOccurrences(text, offset);
+      final reads = <(int, int)>[];
+      final writes = <(int, int)>[];
+      for (final occ in rw) {
+        if (occ.isWrite) {
+          writes.add((occ.start, occ.end));
+        } else {
+          reads.add((occ.start, occ.end));
+        }
+      }
+      widget.controller.wordOccurrences = reads;
+      widget.controller.writeOccurrences = writes;
+    } else {
+      widget.controller.wordOccurrences = findWordOccurrences(text, offset);
+      widget.controller.writeOccurrences = const [];
+    }
 
     widget.controller.matchedBrackets = brackets;
-    widget.controller.wordOccurrences = occurrences;
 
     final changed = line != _activeLine ||
         col != _activeColumn ||
@@ -2649,7 +2677,11 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       }
       painter.dispose();
     }
-    return math.max(minWidth, maxLineWidth + 96.0);
+    final hasInlineOverlays = widget.inlineGhostValues.isNotEmpty ||
+        widget.inlineHeatEntries.isNotEmpty ||
+        widget.testStatuses.values.any((r) => !r.passed);
+    final extraTail = hasInlineOverlays ? 300.0 : 96.0;
+    return math.max(minWidth, maxLineWidth + extraTail);
   }
 
   (IconData, Color) _completionKindStyle(QudsCompletionKind kind) =>
@@ -3139,7 +3171,20 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       for (final m in _findMatches) computeCursorLineColumn(text, m.$1).$1,
     };
 
-    final gutterWidth = (lang.supportsBreakpoints ? 46.0 : 32.0) +
+    final sourceLines = text.split('\n');
+    final hasCoverageOverlay =
+        widget.coveredLines.isNotEmpty || widget.uncoveredLines.isNotEmpty;
+    final inlineFailureMap = <int, String>{
+      for (final r in widget.testStatuses.values)
+        if (!r.passed && r.failureLine != null && r.failureMessage != null)
+          r.failureLine!: r.failureMessage!,
+    };
+    final inlineHeatMap = <int, QudsLineHeatEntry>{
+      for (final h in widget.inlineHeatEntries) h.line: h,
+    };
+
+    final gutterWidth = (lang.supportsBreakpoints ? 48.0 : 32.0) +
+        (hasCoverageOverlay ? 5.0 : 0.0) +
         math.max(2, lineCount.toString().length) * (fontSize * 0.65);
     final codeStyle = TextStyle(
       fontFamily: 'JetBrainsMono',
@@ -3187,6 +3232,14 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                     : const {},
                 inlineGhostColor:
                     isDark ? const Color(0x9E6EE7B7) : const Color(0x9E047857),
+                inlineFailureMessages:
+                    (lang == StudioEditorLanguage.quds && !_wordWrap)
+                        ? inlineFailureMap
+                        : const {},
+                inlineHeatEntries:
+                    (lang == StudioEditorLanguage.quds && !_wordWrap)
+                        ? inlineHeatMap
+                        : const {},
                 lineMeasureStyle:
                     Theme.of(context).textTheme.bodyLarge?.merge(codeStyle) ??
                         codeStyle,
@@ -3500,46 +3553,121 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                                 children: [
                                                   if (lang.supportsBreakpoints)
                                                     SizedBox(
-                                                      width: 13,
+                                                      width: 15,
                                                       child: Center(
-                                                        child: widget
-                                                                .breakpoints
-                                                                .contains(line)
-                                                            ? Container(
-                                                                key: Key(
-                                                                    'bp_dot_$line'),
-                                                                width: 8.5,
-                                                                height: 8.5,
-                                                                decoration:
-                                                                    BoxDecoration(
-                                                                  color: Color(
-                                                                      palette
-                                                                          .breakpointColor),
-                                                                  shape: BoxShape
-                                                                      .circle,
+                                                        child: (() {
+                                                          final testStatus =
+                                                              widget.testStatuses[
+                                                                  line];
+                                                          final rawLine = line <=
+                                                                  sourceLines
+                                                                      .length
+                                                              ? sourceLines[
+                                                                  line - 1]
+                                                              : '';
+                                                          final isTestDecl = testStatus !=
+                                                                  null ||
+                                                              (widget.onRunSingleTest !=
+                                                                      null &&
+                                                                  rawLine
+                                                                      .trimLeft()
+                                                                      .startsWith(
+                                                                          'test '));
+                                                          if (isTestDecl &&
+                                                              widget.onRunSingleTest !=
+                                                                  null) {
+                                                            final icon = testStatus ==
+                                                                    null
+                                                                ? Icons
+                                                                    .play_circle_outline_rounded
+                                                                : (testStatus
+                                                                        .passed
+                                                                    ? Icons
+                                                                        .check_circle_rounded
+                                                                    : Icons
+                                                                        .cancel_rounded);
+                                                            final color = testStatus ==
+                                                                    null
+                                                                ? const Color(
+                                                                    0xFF34D399)
+                                                                : (testStatus
+                                                                        .passed
+                                                                    ? const Color(
+                                                                        0xFF10B981)
+                                                                    : const Color(
+                                                                        0xFFEF4444));
+                                                            final tip = testStatus ==
+                                                                    null
+                                                                ? (isArabic
+                                                                    ? 'تشغيل هذا الاختبار'
+                                                                    : 'Run this test')
+                                                                : (testStatus
+                                                                        .passed
+                                                                    ? (isArabic
+                                                                        ? 'نجح (${testStatus.durationMs}ms) — اضغط لإعادة التشغيل'
+                                                                        : 'Passed (${testStatus.durationMs}ms) — click to re-run')
+                                                                    : (isArabic
+                                                                        ? 'فشل: ${testStatus.failureMessage ?? ''} — اضغط لإعادة التشغيل'
+                                                                        : 'Failed: ${testStatus.failureMessage ?? ''} — click to re-run'));
+                                                            return GestureDetector(
+                                                              key: Key(
+                                                                  'gutter_test_btn_$line'),
+                                                              behavior:
+                                                                  HitTestBehavior
+                                                                      .opaque,
+                                                              onTap: () => widget
+                                                                      .onRunSingleTest!(
+                                                                  line),
+                                                              child: Tooltip(
+                                                                message: tip,
+                                                                child: Icon(
+                                                                  icon,
+                                                                  size: 13.5,
+                                                                  color: color,
                                                                 ),
-                                                              )
-                                                            : widget.pausedLine ==
-                                                                    line
-                                                                ? const Icon(
-                                                                    Icons
-                                                                        .play_arrow_rounded,
-                                                                    size: 13,
-                                                                    color: Color(
-                                                                        0xFFF59E0B),
-                                                                  )
-                                                                : widget.bookmarkedLines
-                                                                        .contains(
-                                                                            line)
-                                                                    ? const Icon(
-                                                                        Icons
-                                                                            .bookmark_rounded,
-                                                                        size:
-                                                                            11.5,
-                                                                        color: Color(
-                                                                            0xFF38BDF8),
-                                                                      )
-                                                                    : null,
+                                                              ),
+                                                            );
+                                                          }
+                                                          if (widget.breakpoints
+                                                              .contains(line)) {
+                                                            return Container(
+                                                              key: Key(
+                                                                  'bp_dot_$line'),
+                                                              width: 8.5,
+                                                              height: 8.5,
+                                                              decoration:
+                                                                  BoxDecoration(
+                                                                color: Color(palette
+                                                                    .breakpointColor),
+                                                                shape: BoxShape
+                                                                    .circle,
+                                                              ),
+                                                            );
+                                                          }
+                                                          if (widget
+                                                                  .pausedLine ==
+                                                              line) {
+                                                            return const Icon(
+                                                              Icons
+                                                                  .play_arrow_rounded,
+                                                              size: 13,
+                                                              color: Color(
+                                                                  0xFFF59E0B),
+                                                            );
+                                                          }
+                                                          if (widget
+                                                              .bookmarkedLines
+                                                              .contains(line)) {
+                                                            return const Icon(
+                                                              Icons
+                                                                  .bookmark_rounded,
+                                                              size: 11.5,
+                                                              color: Color(
+                                                                  0xFF38BDF8),
+                                                            );
+                                                          }
+                                                          return null;
+                                                        })(),
                                                       ),
                                                     ),
                                                   Expanded(
@@ -3622,6 +3750,43 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                                       );
                                                     })(),
                                                   ),
+                                                  if (hasCoverageOverlay)
+                                                    Container(
+                                                      key: widget.coveredLines
+                                                              .contains(line)
+                                                          ? Key(
+                                                              'gutter_cov_hit_$line')
+                                                          : (widget
+                                                                  .uncoveredLines
+                                                                  .contains(
+                                                                      line)
+                                                              ? Key(
+                                                                  'gutter_cov_miss_$line')
+                                                              : null),
+                                                      width: 3.5,
+                                                      height: rowHeight - 2,
+                                                      margin:
+                                                          const EdgeInsets.only(
+                                                              left: 1.5),
+                                                      decoration: BoxDecoration(
+                                                        color: widget
+                                                                .coveredLines
+                                                                .contains(line)
+                                                            ? const Color(
+                                                                0xFF10B981)
+                                                            : (widget
+                                                                    .uncoveredLines
+                                                                    .contains(
+                                                                        line)
+                                                                ? const Color(
+                                                                    0xD9EF4444)
+                                                                : Colors
+                                                                    .transparent),
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(1.5),
+                                                      ),
+                                                    ),
                                                 ],
                                               ),
                                             ),

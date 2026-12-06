@@ -11,7 +11,9 @@
 library;
 
 import '../ast.dart';
+import '../interpreter/exceptions.dart';
 import '../interpreter/policy.dart';
+import '../interpreter/profiler.dart';
 import '../interpreter/session.dart';
 import '../interpreter/values.dart';
 import '../interpreter/workspace.dart';
@@ -1065,4 +1067,702 @@ bool _isSubsequence(String needle, String haystack) {
     if (haystack.codeUnitAt(hi) == needle.codeUnitAt(ni)) ni++;
   }
   return ni == needle.length;
+}
+
+bool _qudsValuesEqual(Object? a, Object? b) {
+  if (a == b) return true;
+  if (a is num && b is num) return (a - b).abs() < 1e-9;
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_qudsValuesEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final k in a.keys) {
+      if (!b.containsKey(k) || !_qudsValuesEqual(a[k], b[k])) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+// =============================================================================
+// FEATURE #5: In-Editor Gutter Test Status, Inline Failures & Live Coverage
+// =============================================================================
+
+/// Result of executing a single `test "..."` block in a Quds file.
+class QudsTestBlockRunResult {
+  const QudsTestBlockRunResult({
+    required this.title,
+    required this.line,
+    required this.passed,
+    required this.durationMs,
+    this.failureLine,
+    this.failureMessage,
+  });
+
+  final String title;
+  final int line;
+  final bool passed;
+  final int durationMs;
+  final int? failureLine;
+  final String? failureMessage;
+}
+
+/// Live test execution & per-line coverage report for a Quds file.
+class QudsLineCoverageReport {
+  const QudsLineCoverageReport({
+    required this.file,
+    required this.coveredLines,
+    required this.uncoveredLines,
+    required this.testResults,
+    required this.coveragePercent,
+  });
+
+  final String file;
+  final Set<int> coveredLines;
+  final Set<int> uncoveredLines;
+  final List<QudsTestBlockRunResult> testResults;
+  final double coveragePercent;
+
+  int get passedCount => testResults.where((r) => r.passed).length;
+  int get failedCount => testResults.where((r) => !r.passed).length;
+}
+
+/// Runs `test "..."` blocks in [source] individually (preserving exact 1-to-1
+/// line numbers) while recording executed lines via [QudsProfiler] to produce
+/// gutter test statuses, inline `expect(...)` failure locations, and live line
+/// code coverage.
+Future<QudsLineCoverageReport> runQudsTestsWithCoverage(
+  String source, {
+  QudsWorkspace? workspace,
+  String file = 'main.quds',
+  int? onlyTestLine,
+}) async {
+  final prog = _tryParse(source, file);
+  if (prog == null) {
+    return QudsLineCoverageReport(
+      file: file,
+      coveredLines: const {},
+      uncoveredLines: const {},
+      testResults: const [],
+      coveragePercent: 0.0,
+    );
+  }
+
+  final lines = source.split('\n');
+  final tests = <TestDeclaration>[];
+  final executableLines = <int>{};
+
+  void collectExecutable(List<Statement> stmts) {
+    for (final s in stmts) {
+      if (s is ImportDeclaration ||
+          s is TestDeclaration ||
+          s is AliasDeclaration) {
+        continue;
+      }
+      if (s is FunctionDeclaration) {
+        if (s.expressionBody != null) {
+          executableLines.add(s.span.line);
+        } else if (s.body != null) {
+          collectExecutable(s.body!);
+        }
+        continue;
+      }
+      if (s is ClassDeclaration) {
+        for (final m in s.methods) {
+          if (m.expressionBody != null) {
+            executableLines.add(m.span.line);
+          } else if (m.body != null) {
+            collectExecutable(m.body!);
+          }
+        }
+        continue;
+      }
+      executableLines.add(s.span.line);
+      if (s is IfStatement) {
+        collectExecutable(s.thenBody);
+        collectExecutable(s.elseBody);
+      } else if (s is WhileStatement) {
+        collectExecutable(s.body);
+      } else if (s is ForStatement) {
+        collectExecutable(s.body);
+      } else if (s is TryStatement) {
+        collectExecutable(s.body);
+        for (final c in s.catches) {
+          collectExecutable(c.body);
+        }
+        collectExecutable(s.finallyBody);
+      }
+    }
+  }
+
+  for (final stmt in prog.statements) {
+    if (stmt is TestDeclaration) {
+      tests.add(stmt);
+    }
+  }
+  collectExecutable(prog.statements);
+
+  // Compute exact inclusive [startLine, endLine] (1-based) for each test block
+  // so we can mask out sibling tests with blank lines without shifting line numbers!
+  int blockEndLine(TestDeclaration t) {
+    var end = t.span.line;
+    for (final s in t.body) {
+      if (s.span.line > end) end = s.span.line;
+    }
+    while (end < lines.length) {
+      final next = lines[end];
+      if (next.trim().isEmpty) {
+        var peek = end + 1;
+        while (peek < lines.length && lines[peek].trim().isEmpty) {
+          peek++;
+        }
+        if (peek < lines.length &&
+            (lines[peek].startsWith('  ') || lines[peek].startsWith('\t'))) {
+          end = peek;
+          continue;
+        }
+        break;
+      }
+      if (next.startsWith('  ') || next.startsWith('\t')) {
+        end++;
+        continue;
+      }
+      break;
+    }
+    return end;
+  }
+
+  final testRanges = <(TestDeclaration, int, int)>[
+    for (final t in tests) (t, t.span.line, blockEndLine(t)),
+  ];
+
+  final covered = <int>{};
+  final results = <QudsTestBlockRunResult>[];
+
+  QudsSession makeSession(QudsProfiler prof) {
+    final s = QudsSession(
+      projectWorkspace: workspace,
+      policy: QudsExecutionPolicy.standard(
+        maxSteps: 120000,
+        timeout: const Duration(milliseconds: 800),
+      ),
+      profiler: prof,
+    );
+    s.registerFunction('expect', (pos, named, ctx) {
+      if (pos.length < 2) {
+        throw QudsRuntimeException(
+          'expect(actual, expected) requires 2 arguments',
+          ctx.span,
+        );
+      }
+      final actual = pos[0];
+      final expected = pos[1];
+      if (!_qudsValuesEqual(actual, expected)) {
+        throw QudsRuntimeException(
+          'Expected ${qudsFormatValue(expected)}, got ${qudsFormatValue(actual)}',
+          ctx.span,
+        );
+      }
+      return null;
+    });
+    return s;
+  }
+
+  if (tests.isEmpty) {
+    // No explicit test blocks — run the file once to compute execution coverage.
+    final prof = QudsProfiler(enabled: true);
+    final session = makeSession(prof);
+    try {
+      await session.run(source, file: file);
+      for (final lp in prof.lineProfiles) {
+        if (lp.file == file && lp.hits > 0) covered.add(lp.line);
+      }
+    } catch (_) {
+      // Best-effort coverage
+    } finally {
+      await session.dispose();
+    }
+  } else {
+    for (final (t, startLn, _) in testRanges) {
+      if (onlyTestLine != null && startLn != onlyTestLine) continue;
+      // Mask out all OTHER test blocks with empty lines -> 100% identical line numbers.
+      final masked = List<String>.from(lines);
+      for (final (other, oStart, oEnd) in testRanges) {
+        if (identical(other, t)) continue;
+        for (var ln = oStart; ln <= oEnd && ln <= masked.length; ln++) {
+          masked[ln - 1] = '';
+        }
+      }
+      final testSource = masked.join('\n');
+      final prof = QudsProfiler(enabled: true);
+      final session = makeSession(prof);
+      final sw = Stopwatch()..start();
+      try {
+        final res = await session.run(testSource, file: file);
+        sw.stop();
+        for (final lp in prof.lineProfiles) {
+          if (lp.file == file && lp.hits > 0) covered.add(lp.line);
+        }
+        if (res.succeeded) {
+          results.add(QudsTestBlockRunResult(
+            title: t.title,
+            line: t.span.line,
+            passed: true,
+            durationMs: sw.elapsedMilliseconds,
+          ));
+        } else {
+          final err = res.error;
+          final failLine =
+              err is QudsRuntimeException ? err.span.line : t.span.line;
+          final rawMsg = err is QudsRuntimeException
+              ? err.message
+              : (err?.toString() ?? 'Test failed');
+          results.add(QudsTestBlockRunResult(
+            title: t.title,
+            line: t.span.line,
+            passed: false,
+            durationMs: sw.elapsedMilliseconds,
+            failureLine: failLine,
+            failureMessage: _truncateGhost(rawMsg),
+          ));
+        }
+      } catch (e) {
+        sw.stop();
+        results.add(QudsTestBlockRunResult(
+          title: t.title,
+          line: t.span.line,
+          passed: false,
+          durationMs: sw.elapsedMilliseconds,
+          failureLine: t.span.line,
+          failureMessage: _truncateGhost('$e'),
+        ));
+      } finally {
+        await session.dispose();
+      }
+    }
+  }
+
+  final coveredExec = covered.intersection(executableLines);
+  final uncovered = executableLines.difference(coveredExec);
+  final pct = executableLines.isEmpty
+      ? 100.0
+      : (coveredExec.length * 100.0) / executableLines.length;
+
+  return QudsLineCoverageReport(
+    file: file,
+    coveredLines: coveredExec,
+    uncoveredLines: uncovered,
+    testResults: results,
+    coveragePercent: pct,
+  );
+}
+
+// =============================================================================
+// FEATURE #6: Clickable Terminal Stack Traces & File:Line Links
+// =============================================================================
+
+/// A clickable `file:line[:column]` match extracted from a terminal/output line.
+class QudsTerminalLinkMatch {
+  const QudsTerminalLinkMatch({
+    required this.start,
+    required this.end,
+    required this.file,
+    required this.line,
+    required this.column,
+    required this.rawText,
+  });
+
+  final int start;
+  final int end;
+  final String file;
+  final int line;
+  final int column;
+  final String rawText;
+}
+
+final RegExp _terminalFileLinkRe = RegExp(
+  r'([A-Za-z0-9_\-./]+\.(?:quds|qhtml|dart|json|yaml|yml|css|js)):(\d+)(?::(\d+))?',
+);
+
+/// Extracts clickable `file:line[:col]` links from a terminal/output line.
+List<QudsTerminalLinkMatch> extractTerminalFileLinks(
+  String line, {
+  Iterable<String> knownFiles = const [],
+}) {
+  if (line.isEmpty) return const [];
+  final known = knownFiles.toSet();
+  final out = <QudsTerminalLinkMatch>[];
+  for (final m in _terminalFileLinkRe.allMatches(line)) {
+    final rawPath = m.group(1)!;
+    final ln = int.tryParse(m.group(2) ?? '') ?? 1;
+    final col = int.tryParse(m.group(3) ?? '') ?? 1;
+    var resolved = rawPath;
+    if (known.isNotEmpty && !known.contains(resolved)) {
+      for (final kf in known) {
+        if (kf == resolved || kf.endsWith('/$resolved')) {
+          resolved = kf;
+          break;
+        }
+      }
+    }
+    out.add(QudsTerminalLinkMatch(
+      start: m.start,
+      end: m.end,
+      file: resolved,
+      line: ln < 1 ? 1 : ln,
+      column: col < 1 ? 1 : col,
+      rawText: m.group(0)!,
+    ));
+  }
+  return out;
+}
+
+// =============================================================================
+// FEATURE #7: Read vs Write Symbol Occurrence Classification (AST + Lexer)
+// =============================================================================
+
+/// One occurrence of the symbol under the cursor, classified as Read or Write.
+class QudsSymbolOccurrence {
+  const QudsSymbolOccurrence({
+    required this.start,
+    required this.end,
+    required this.line,
+    required this.column,
+    required this.isWrite,
+  });
+
+  final int start;
+  final int end;
+  final int line;
+  final int column;
+  final bool isWrite;
+}
+
+/// Finds all occurrences of the identifier under [caretOffset] in [source] and
+/// accurately classifies each occurrence as a **Write** (assignment target,
+/// `var`/`const` declaration, parameter, or `for` loop binding) or **Read**.
+List<QudsSymbolOccurrence> computeReadWriteOccurrences(
+  String source,
+  int caretOffset, {
+  String file = 'main.quds',
+}) {
+  final word = _wordAt(source, caretOffset);
+  if (word == null) return const [];
+  final target = word.$1;
+  if (_qudsReservedWords.contains(target)) return const [];
+
+  // Collect exact (line, column) write positions from AST statements & declarations.
+  final writeLineCols = <(int, int)>{};
+  final writeLinesOnly = <int>{};
+  final prog = _tryParse(source, file);
+  if (prog != null) {
+    void markWrites(List<Statement> stmts) {
+      for (final s in stmts) {
+        if (s is Binding && s.name == target) {
+          writeLineCols.add((s.span.line, s.span.column));
+          writeLinesOnly.add(s.span.line);
+        } else if (s is FunctionDeclaration) {
+          if (s.name == target) {
+            writeLineCols.add((s.span.line, s.span.column));
+          }
+          for (final p in s.parameters) {
+            if (p.name == target) {
+              writeLineCols.add((p.span.line, p.span.column));
+            }
+          }
+          if (s.body != null) markWrites(s.body!);
+        } else if (s is ClassDeclaration) {
+          if (s.name == target) {
+            writeLineCols.add((s.span.line, s.span.column));
+          }
+          for (final f in s.fields) {
+            if (f.name == target) {
+              writeLineCols.add((f.span.line, f.span.column));
+            }
+          }
+          for (final m in s.methods) {
+            for (final p in m.parameters) {
+              if (p.name == target) {
+                writeLineCols.add((p.span.line, p.span.column));
+              }
+            }
+            if (m.body != null) markWrites(m.body!);
+          }
+        } else if (s is ForStatement) {
+          if (s.name == target || s.index == target) {
+            writeLineCols.add((s.span.line, s.span.column));
+            writeLinesOnly.add(s.span.line);
+          }
+          markWrites(s.body);
+        } else if (s is IfStatement) {
+          markWrites(s.thenBody);
+          markWrites(s.elseBody);
+        } else if (s is WhileStatement) {
+          markWrites(s.body);
+        } else if (s is TryStatement) {
+          markWrites(s.body);
+          for (final c in s.catches) {
+            if (c.name == target) {
+              writeLinesOnly.add(c.span.line);
+            }
+            markWrites(c.body);
+          }
+          markWrites(s.finallyBody);
+        } else if (s is TestDeclaration) {
+          markWrites(s.body);
+        }
+      }
+    }
+
+    markWrites(prog.statements);
+  }
+
+  // Scan lexer tokens so comments and plain strings are excluded accurately,
+  // while interpolated `{target}` reads inside strings are still included!
+  final out = <QudsSymbolOccurrence>[];
+  try {
+    final tokens = const Lexer().tokenize(source, file: file);
+    final seenWriteOnLine = <int>{};
+    for (var i = 0; i < tokens.length; i++) {
+      final tok = tokens[i];
+      if (tok.kind == TokenKind.identifier && tok.lexeme == target) {
+        final prev = i > 0 ? tokens[i - 1] : null;
+        final isMemberAccess =
+            prev?.kind == TokenKind.dot || prev?.kind == TokenKind.questionDot;
+        if (isMemberAccess) continue;
+
+        final nextKind = i + 1 < tokens.length ? tokens[i + 1].kind : null;
+        final isAssignNext = nextKind == TokenKind.equals ||
+            nextKind == TokenKind.plusEquals ||
+            nextKind == TokenKind.minusEquals ||
+            nextKind == TokenKind.starEquals ||
+            nextKind == TokenKind.slashEquals ||
+            nextKind == TokenKind.questionQuestionEquals;
+
+        var isWrite = isAssignNext ||
+            writeLineCols.contains((tok.span.line, tok.span.column));
+        if (!isWrite &&
+            writeLinesOnly.contains(tok.span.line) &&
+            !seenWriteOnLine.contains(tok.span.line)) {
+          final prevLex = prev?.lexeme;
+          if (prevLex == 'var' ||
+              prevLex == 'const' ||
+              prevLex == 'shadow' ||
+              prevLex == 'for' ||
+              prevLex == 'catch') {
+            isWrite = true;
+          }
+        }
+        if (isWrite) seenWriteOnLine.add(tok.span.line);
+
+        out.add(QudsSymbolOccurrence(
+          start: tok.span.offset,
+          end: tok.span.offset + tok.span.length,
+          line: tok.span.line,
+          column: tok.span.column,
+          isWrite: isWrite,
+        ));
+      } else if (tok.kind == TokenKind.string &&
+          tok.lexeme.contains('{$target}')) {
+        final needle = '{$target}';
+        var searchFrom = 0;
+        while (true) {
+          final idx = tok.lexeme.indexOf(needle, searchFrom);
+          if (idx < 0) break;
+          final absStart = tok.span.offset + idx + 1;
+          out.add(QudsSymbolOccurrence(
+            start: absStart,
+            end: absStart + target.length,
+            line: tok.span.line,
+            column: tok.span.column + idx + 1,
+            isWrite: false,
+          ));
+          searchFrom = idx + needle.length;
+        }
+      }
+    }
+  } catch (_) {
+    return const [];
+  }
+  return out;
+}
+
+const Set<String> _qudsReservedWords = {
+  'if',
+  'else',
+  'for',
+  'in',
+  'while',
+  'return',
+  'class',
+  'var',
+  'const',
+  'shadow',
+  'use',
+  'as',
+  'show',
+  'hide',
+  'true',
+  'false',
+  'null',
+  'and',
+  'or',
+  'not',
+  'try',
+  'catch',
+  'finally',
+  'test',
+  'async',
+  'await',
+  'break',
+  'continue',
+  'is',
+  'to',
+  'void',
+  'int',
+  'double',
+  'String',
+  'bool',
+  'List',
+  'Map',
+  'Object',
+};
+
+// =============================================================================
+// FEATURE #10: In-Editor Performance Heat Overlay (Real QudsProfiler)
+// =============================================================================
+
+/// Per-line runtime timing & hit count entry for the in-editor Heat Overlay.
+class QudsLineHeatEntry {
+  const QudsLineHeatEntry({
+    required this.line,
+    required this.hits,
+    required this.totalMicros,
+    required this.heatLevel,
+    required this.formattedLabel,
+  });
+
+  final int line;
+  final int hits;
+  final int totalMicros;
+
+  /// `0` = cool (<15% of max), `1` = warm (15–44%), `2` = hot bottleneck (>=45%).
+  final int heatLevel;
+  final String formattedLabel;
+}
+
+/// Complete performance heat profile for a Quds file.
+class QudsFileHeatProfile {
+  const QudsFileHeatProfile({
+    required this.file,
+    required this.totalMicros,
+    required this.entries,
+  });
+
+  final String file;
+  final int totalMicros;
+  final List<QudsLineHeatEntry> entries;
+}
+
+/// Profiles [source] in a sandboxed [QudsSession] with [QudsProfiler] attached,
+/// returning real per-line execution counts and microsecond/millisecond heat
+/// badges ready to paint directly inside the editor.
+Future<QudsFileHeatProfile> profileQudsFileHotLines(
+  String source, {
+  QudsWorkspace? workspace,
+  String file = 'main.quds',
+}) async {
+  final prog = _tryParse(source, file);
+  final prof = QudsProfiler(enabled: true);
+  final session = QudsSession(
+    projectWorkspace: workspace,
+    policy: QudsExecutionPolicy.standard(
+      maxSteps: 180000,
+      timeout: const Duration(milliseconds: 900),
+    ),
+    profiler: prof,
+  );
+
+  try {
+    final originalLineCount = '\n'.allMatches(source).length + 1;
+    final hasMain = prog != null &&
+        prog.statements.any(
+          (s) =>
+              s is FunctionDeclaration &&
+              s.name == 'main' &&
+              s.parameters.isEmpty,
+        );
+    final hasTopLevelMainCall = prog != null &&
+        prog.statements.any(
+          (s) =>
+              s is ExpressionStatement &&
+              s.expression is CallExpression &&
+              (s.expression as CallExpression).callee is Identifier &&
+              ((s.expression as CallExpression).callee as Identifier).name ==
+                  'main',
+        );
+    final runnableSource =
+        (hasMain && !hasTopLevelMainCall) ? '$source\nmain()\n' : source;
+
+    final sw = Stopwatch()..start();
+    await session.run(runnableSource, file: file);
+    sw.stop();
+
+    final fileLines = [
+      for (final lp in prof.lineProfiles)
+        if (lp.file == file && lp.hits > 0 && lp.line <= originalLineCount) lp,
+    ];
+    if (fileLines.isEmpty) {
+      return QudsFileHeatProfile(
+        file: file,
+        totalMicros: sw.elapsedMicroseconds,
+        entries: const [],
+      );
+    }
+
+    var maxScore = 1;
+    var totalUs = 0;
+    for (final lp in fileLines) {
+      totalUs += lp.totalMicros;
+      final score = lp.totalMicros + lp.hits * 8;
+      if (score > maxScore) maxScore = score;
+    }
+
+    final entries = <QudsLineHeatEntry>[];
+    for (final lp in fileLines) {
+      final score = lp.totalMicros + lp.hits * 8;
+      final ratio = score / maxScore;
+      final level = ratio >= 0.45 ? 2 : (ratio >= 0.15 ? 1 : 0);
+      final timeTxt = lp.totalMicros >= 1000
+          ? '${(lp.totalMicros / 1000.0).toStringAsFixed(1)}ms'
+          : '${lp.totalMicros}µs';
+      final hitsTxt = lp.hits > 1 ? ' · ${lp.hits}x' : '';
+      entries.add(QudsLineHeatEntry(
+        line: lp.line,
+        hits: lp.hits,
+        totalMicros: lp.totalMicros,
+        heatLevel: level,
+        formattedLabel: '$timeTxt$hitsTxt',
+      ));
+    }
+    entries.sort((a, b) => a.line.compareTo(b.line));
+    return QudsFileHeatProfile(
+      file: file,
+      totalMicros: totalUs > 0 ? totalUs : sw.elapsedMicroseconds,
+      entries: entries,
+    );
+  } catch (_) {
+    return QudsFileHeatProfile(
+      file: file,
+      totalMicros: 0,
+      entries: const [],
+    );
+  } finally {
+    await session.dispose();
+  }
 }

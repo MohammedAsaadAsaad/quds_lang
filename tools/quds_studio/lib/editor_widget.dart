@@ -27,6 +27,7 @@ export 'editor_vscode_features.dart';
 export 'ide_pro_studio_tools.dart';
 export 'ide_v28_studios.dart';
 export 'ide_v29_studios.dart';
+export 'ide_v30_studios.dart';
 export 'ide_visual_inspectors.dart';
 
 /// File-type mode for [QudsSyntaxTextController] and [QudsCodeEditorView].

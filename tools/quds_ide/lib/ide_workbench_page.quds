@@ -2085,6 +2085,29 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         onPlayMacro: (steps: List<QudsMacroStep>) -> _playEditorMacro(steps),
         onClose: () -> _openSpecialTab("")
       )
+    if specialEditorTab == "physics_lab":
+      return QudsPhysicsLabStudioWidget(
+        arabic: widget.isArabic,
+        isDark: th.isDark,
+        onInsertCode: (code: String) -> _insertCodeAndCloseSpecialTab(code),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "audio_sfx":
+      return QudsAudioSfxStudioWidget(
+        arabic: widget.isArabic,
+        isDark: th.isDark,
+        onInsertCode: (code: String) -> _insertCodeAndCloseSpecialTab(code),
+        onExportWavBase64: (fname: String, b64: String) -> _saveTextFileFromStudio(fname, b64),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "qhtml_studio":
+      return QudsQhtmlStudioWidget(
+        projectFiles: workspace.files,
+        arabic: widget.isArabic,
+        isDark: th.isDark,
+        onSaveHtml: (fname: String, html: String) -> _saveTextFileFromStudio(fname, html),
+        onClose: () -> _openSpecialTab("")
+      )
     if diffViewerFile.isNotEmpty:
       orig = workspaceBaseline[diffViewerFile] ?? ""
       mod = workspace.files[diffViewerFile] ?? ""
@@ -3330,7 +3353,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       PopupMenuItem<String>(value: "security_audit", child: Text(t("تدقيق الأمان والصلاحيات وكشف الأسرار", "Security & Capability Audit Studio"), style: TextStyle(fontSize: 12.0))),
       PopupMenuItem<String>(value: "sprite_studio", child: Text(t("استوديو الرسوم المتحركة 2D Sprite & Timeline", "2D Sprite Sheet & Animation Timeline"), style: TextStyle(fontSize: 12.0))),
       PopupMenuItem<String>(value: "regex_mock", child: Text(t("مختبر Regex وتوليد البيانات الوهمية", "Regex Lab & Smart Mock Data Studio"), style: TextStyle(fontSize: 12.0))),
-      PopupMenuItem<String>(value: "project_health", child: Text(t("صحة المشروع ومؤتمت المهام ومسجل الماكرو", "Project Health, Task Runner & Macros"), style: TextStyle(fontSize: 12.0)))
+      PopupMenuItem<String>(value: "project_health", child: Text(t("صحة المشروع ومؤتمت المهام ومسجل الماكرو", "Project Health, Task Runner & Macros"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "physics_lab", child: Text(t("مختبر الفيزياء 2D والمحاكاة الحية (quds:physics)", "2D Physics & Colliders Lab (quds:physics)"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "audio_sfx", child: Text(t("استوديو المؤثرات الصوتية والموجات (quds:audio SFX)", "Procedural Audio SFX & Waveform Synth"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "qhtml_studio", child: Text(t("استوديو قوالب QHTML المتجاوب وحقن البيانات", "QHTML Live Template & Responsive Studio"), style: TextStyle(fontSize: 12.0)))
     ]
     return items
 

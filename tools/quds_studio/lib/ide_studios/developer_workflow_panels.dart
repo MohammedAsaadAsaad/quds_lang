@@ -1342,6 +1342,9 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
     this.heatOverlayActive = false,
     this.onRunTestsAndCoverage,
     this.onTogglePerformanceHeat,
+    this.onOpenRefactor,
+    this.onOpenSafeRename,
+    this.onConfigureBreakpointAtLine,
   });
 
   final List<QudsCodeLens> codeLenses;
@@ -1372,6 +1375,9 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
   final bool heatOverlayActive;
   final VoidCallback? onRunTestsAndCoverage;
   final VoidCallback? onTogglePerformanceHeat;
+  final VoidCallback? onOpenRefactor;
+  final VoidCallback? onOpenSafeRename;
+  final VoidCallback? onConfigureBreakpointAtLine;
 
   String _t(String ar, String en) => isArabic ? ar : en;
 
@@ -1603,6 +1609,12 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
                   onRunTestsAndCoverage?.call();
                 case 'profile_heat':
                   onTogglePerformanceHeat?.call();
+                case 'refactor':
+                  onOpenRefactor?.call();
+                case 'safe_rename':
+                  onOpenSafeRename?.call();
+                case 'bp_config':
+                  onConfigureBreakpointAtLine?.call();
                 case 'quick_open':
                   onOpenQuickOpen();
                 case 'codegen':
@@ -1668,6 +1680,33 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
                   label:
                       _t('تشغيل الاختبارات والتغطية', 'Run Tests & Coverage'),
                   shortcut: 'Cov',
+                ),
+              if (onOpenRefactor != null)
+                _actionMenuItem(
+                  key: const Key('btn_open_refactor'),
+                  value: 'refactor',
+                  icon: Icons.auto_fix_high_rounded,
+                  label: _t('إعادة الهيكلة الذكية (AST Refactor)',
+                      'AST Refactor & Smart Select'),
+                  shortcut: 'Ctrl+Alt+M',
+                ),
+              if (onOpenSafeRename != null)
+                _actionMenuItem(
+                  key: const Key('btn_open_safe_rename'),
+                  value: 'safe_rename',
+                  icon: Icons.drive_file_move_rounded,
+                  label: _t(
+                      'نقل/إعادة تسمية الملف بأمان', 'Safe Rename / Move File'),
+                  shortcut: 'Move',
+                ),
+              if (onConfigureBreakpointAtLine != null)
+                _actionMenuItem(
+                  key: const Key('btn_configure_bp_at_line'),
+                  value: 'bp_config',
+                  icon: Icons.diamond_outlined,
+                  label: _t('نقطة توقف شرطية / Logpoint',
+                      'Conditional Breakpoint / Logpoint'),
+                  shortcut: 'BP',
                 ),
               _actionMenuItem(
                 key: const Key('btn_power_quick_open'),

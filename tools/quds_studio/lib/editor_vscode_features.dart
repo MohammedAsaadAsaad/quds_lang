@@ -56,6 +56,9 @@ class QudsCodeEditorHandle extends ChangeNotifier {
   VoidCallback? _triggerQuickFix;
   VoidCallback? _selectNextOccurrence;
   String Function(String text)? _unfoldText;
+  VoidCallback? _expandSelection;
+  VoidCallback? _shrinkSelection;
+  void Function(int line)? _scrollToTopLine;
 
   void attach({
     required void Function(int line, {int column}) jumpToLine,
@@ -77,6 +80,9 @@ class QudsCodeEditorHandle extends ChangeNotifier {
     VoidCallback? triggerQuickFix,
     VoidCallback? selectNextOccurrence,
     String Function(String text)? unfoldText,
+    VoidCallback? expandSelection,
+    VoidCallback? shrinkSelection,
+    void Function(int line)? scrollToTopLine,
   }) {
     _jumpToLine = jumpToLine;
     _openFind = openFind;
@@ -97,6 +103,9 @@ class QudsCodeEditorHandle extends ChangeNotifier {
     _triggerQuickFix = triggerQuickFix;
     _selectNextOccurrence = selectNextOccurrence;
     _unfoldText = unfoldText;
+    _expandSelection = expandSelection;
+    _shrinkSelection = shrinkSelection;
+    _scrollToTopLine = scrollToTopLine;
   }
 
   void detach() {
@@ -119,6 +128,9 @@ class QudsCodeEditorHandle extends ChangeNotifier {
     _triggerQuickFix = null;
     _selectNextOccurrence = null;
     _unfoldText = null;
+    _expandSelection = null;
+    _shrinkSelection = null;
+    _scrollToTopLine = null;
   }
 
   void updateState({
@@ -202,6 +214,9 @@ class QudsCodeEditorHandle extends ChangeNotifier {
   void triggerQuickFix() => _triggerQuickFix?.call();
   void selectNextOccurrence() => _selectNextOccurrence?.call();
   String unfoldText(String text) => _unfoldText?.call(text) ?? text;
+  void expandSelection() => _expandSelection?.call();
+  void shrinkSelection() => _shrinkSelection?.call();
+  void scrollToTopLine(int line) => _scrollToTopLine?.call(line);
 }
 
 /// Computes 1-based `(line, column)` for a UTF-16 [offset] in [text].
@@ -755,6 +770,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
     this.inlineGhostColor = const Color(0xA894A3B8),
     this.inlineFailureMessages = const {},
     this.inlineHeatEntries = const {},
+    this.inlineParamHints = const {},
     this.lineMeasureStyle,
   });
 
@@ -776,6 +792,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
   final Color inlineGhostColor;
   final Map<int, String> inlineFailureMessages;
   final Map<int, QudsLineHeatEntry> inlineHeatEntries;
+  final Map<int, QudsParamHint> inlineParamHints;
   final TextStyle? lineMeasureStyle;
 
   @override
@@ -840,6 +857,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
 
         final lineNum = i + 1;
         final hint = inlayHints[lineNum];
+        final paramHint = inlineParamHints[lineNum];
         final ghost = inlineGhostValues[lineNum];
         final failure = inlineFailureMessages[lineNum];
         final heat = inlineHeatEntries[lineNum];
@@ -858,6 +876,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
         }
 
         if (hint != null ||
+            paramHint != null ||
             (ghost != null && ghost.isNotEmpty) ||
             (failure != null && failure.isNotEmpty) ||
             heat != null) {
@@ -905,6 +924,43 @@ class QudsEditorGuidesPainter extends CustomPainter {
             );
             trailingX += tp.width + 14.0;
             tp.dispose();
+          }
+
+          // Feature #3: AST Inline Parameter Name Hints pill (`(x: 10, y: 20, ...)`)
+          if (paramHint != null && trailingX + 54 < size.width) {
+            final availW = size.width - trailingX - 12.0;
+            final ptp = TextPainter(
+              text: TextSpan(
+                text: '(${paramHint.formattedSummary})',
+                style: TextStyle(
+                  fontFamily: 'JetBrainsMono',
+                  fontSize: math.max(9.4, rowHeight * 0.45),
+                  color: const Color(0xFFB4C6FC),
+                ),
+              ),
+              textDirection: TextDirection.ltr,
+              maxLines: 1,
+              ellipsis: '…',
+            )..layout(maxWidth: availW);
+            final pRect = RRect.fromRectAndRadius(
+              Rect.fromLTWH(
+                trailingX - 4,
+                yTop + (rowHeight - ptp.height) * 0.5 - 1,
+                ptp.width + 8,
+                ptp.height + 2,
+              ),
+              const Radius.circular(3.5),
+            );
+            canvas.drawRRect(
+              pRect,
+              Paint()..color = const Color(0x226366F1),
+            );
+            ptp.paint(
+              canvas,
+              Offset(trailingX, yTop + (rowHeight - ptp.height) * 0.5),
+            );
+            trailingX += ptp.width + 14.0;
+            ptp.dispose();
           }
 
           // Feature #5: Inline Test Failure Diff Pill (`✗ Expected ..., got ...`)
@@ -1069,7 +1125,8 @@ class QudsEditorGuidesPainter extends CustomPainter {
       old.inlayHints.length != inlayHints.length ||
       !_ghostMapsEqual(old.inlineGhostValues, inlineGhostValues) ||
       !_ghostMapsEqual(old.inlineFailureMessages, inlineFailureMessages) ||
-      old.inlineHeatEntries.length != inlineHeatEntries.length;
+      old.inlineHeatEntries.length != inlineHeatEntries.length ||
+      old.inlineParamHints.length != inlineParamHints.length;
 }
 
 /// Interactive right-side VS Code Minimap widget.

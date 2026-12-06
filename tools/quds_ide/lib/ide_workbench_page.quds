@@ -135,6 +135,12 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var activeHeatProfile: QudsFileHeatProfile? = null
   var activeHeatSource: String = ""
   var heatOverlayEnabled: bool = false
+  var breakpointConfigsByFile: Map<String, Map<int, QudsBreakpoint>> = Map<String, Map<int, QudsBreakpoint>>()
+  var liveParamHints: Map<int, QudsParamHint> = Map<int, QudsParamHint>()
+  var workspaceTodos: List<QudsWorkspaceTodoEntry> = []
+  var watchEvalRows: List<QudsWatchEvalRow> = []
+  var pinnedWatchVars: Set<String> = Set<String>()
+  var lastRunScopeVars: Map<String, Object?> = Map<String, Object?>()
 
   var consoleLines: List<String> = []
   var bottomTab: int = 0
@@ -211,6 +217,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         sidebarTab = 4
         showSidebar = true
       setState(updP)
+      _refreshWatchExpressions()
       if pe.span.file.isNotEmpty and workspace.files.containsKey(pe.span.file) and pe.span.file != activeFile:
         _openFile(pe.span.file)
     else if ev is QudsDebugResumedRuntimeEvent:
@@ -476,14 +483,18 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         comps = comps.take(10).toList()
       sig = eng.signatureHelpAt(ctrl.text, offset)
       lenses = extractQudsCodeLenses(srcForAnalyze, workspace: workspace, file: activeFile)
+      pHints = computeParameterNameHints(srcForAnalyze, workspace: workspace, file: activeFile)
       wsRep = analyzeWorkspaceProblems(eng, workspace, includeWarnings: true)
+      wsTodos = scanWorkspaceTodoItems(workspace)
       if mounted:
         upd = () -> :
           analysis = res
           completions = comps
           signatureHelp = sig
           liveCodeLenses = lenses
+          liveParamHints = pHints
           workspaceReport = wsRep
+          workspaceTodos = wsTodos
           if srcForAnalyze != liveGhostSource:
             liveGhostValues = []
         setState(upd)
@@ -608,6 +619,213 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           consoleLines.add("[HOT] {activeFile}:{entry.line}:1 — {entry.formattedLabel}")
     setState(updOn)
     _showSnack(t("تم تفعيل خريطة حرارة الأداء ({prof.entries.length} سطر)", "Performance Heat Overlay active ({prof.entries.length} lines)"))
+
+  _openBreakpointConfigModal(line: int) -> void:
+    fileCfgs = breakpointConfigsByFile[activeFile]
+    existing = if fileCfgs != null: fileCfgs[line] else: null
+    onSaveBp = (bp: QudsBreakpoint) -> :
+      updBp = () -> :
+        breakpoints.add(line)
+        breakpointsByFile[activeFile] = Set<int>.from(breakpoints)
+        var mapForFile: Map<int, QudsBreakpoint> = breakpointConfigsByFile[activeFile] ?? Map<int, QudsBreakpoint>()
+        mapForFile[line] = bp
+        breakpointConfigsByFile[activeFile] = mapForFile
+      setState(updBp)
+      _syncAllBreakpointsToDebugger()
+      if bp.logMessage != null and bp.logMessage!.isNotEmpty:
+        _showSnack(t("تم حفظ Logpoint في السطر {line}", "Saved Logpoint at L{line}"))
+      else if bp.condition != null and bp.condition!.isNotEmpty:
+        _showSnack(t("تم حفظ نقطة توقف شرطية في السطر {line}", "Saved conditional breakpoint at L{line}"))
+      else:
+        _showSnack(t("تم حفظ نقطة التوقف في السطر {line}", "Saved breakpoint at L{line}"))
+    onRemoveBp = () -> :
+      updRm = () -> :
+        breakpoints.remove(line)
+        if breakpoints.isEmpty:
+          breakpointsByFile.remove(activeFile)
+        else:
+          breakpointsByFile[activeFile] = Set<int>.from(breakpoints)
+        fileMap = breakpointConfigsByFile[activeFile]
+        if fileMap != null:
+          fileMap.remove(line)
+      setState(updRm)
+      _syncAllBreakpointsToDebugger()
+    showDialog(
+      context: context,
+      builder: (_: BuildContext) -> QudsBreakpointConfigDialog(
+        file: activeFile,
+        line: line,
+        isArabic: widget.isArabic,
+        initial: existing,
+        onSave: onSaveBp,
+        onRemove: onRemoveBp
+      )
+    )
+
+  _openRefactorModal() -> void:
+    ctrl = syntaxCtrl
+    if ctrl == null or not activeFile.endsWith(".quds"):
+      return
+    src = editorHandle.unfoldText(ctrl.text)
+    sel = ctrl.selection
+    sStart = if sel.isValid: sel.start.clamp(0, src.length).toInt() else: 0
+    sEnd = if sel.isValid: sel.end.clamp(0, src.length).toInt() else: sStart
+    onApplyRef = (res: QudsRefactorResult) -> :
+      localHistory.record(activeFile, src, label: t("قبل إعادة الهيكلة", "Before Refactor"))
+      ctrl!.value = TextEditingValue(text: res.updatedSource, selection: TextSelection.collapsed(offset: res.cursorOffset.clamp(0, res.updatedSource.length).toInt()))
+      workspace.writeFile(activeFile, res.updatedSource)
+      localHistory.record(activeFile, res.updatedSource, label: res.summary)
+      _runAnalyzeNow()
+      _showSnack(res.summary)
+    showDialog(
+      context: context,
+      builder: (_: BuildContext) -> QudsRefactorActionDialog(
+        source: src,
+        selectionStart: sStart,
+        selectionEnd: sEnd,
+        isArabic: widget.isArabic,
+        onApplyRefactor: onApplyRef,
+        onExpandSelection: () -> editorHandle.expandSelection(),
+        onShrinkSelection: () -> editorHandle.shrinkSelection()
+      )
+    )
+
+  _openDiffHunkModal(hunk: QudsDiffHunk) -> void:
+    ctrl = syntaxCtrl
+    if ctrl == null:
+      return
+    base = workspaceBaseline[activeFile] ?? ""
+    curr = editorHandle.unfoldText(ctrl.text)
+    onRevHunk = () -> :
+      reverted = revertSingleHunk(base, curr, hunk)
+      localHistory.record(activeFile, curr, label: t("قبل التراجع عن فقرة", "Before Hunk Revert"))
+      ctrl!.value = TextEditingValue(text: reverted, selection: TextSelection.collapsed(offset: 0))
+      workspace.writeFile(activeFile, reverted)
+      _runAnalyzeNow()
+      _showSnack(t("تم التراجع عن التعديل في السطر L{hunk.startLine} فقط", "Reverted hunk at L{hunk.startLine}"))
+    showDialog(
+      context: context,
+      builder: (_: BuildContext) -> QudsDiffHunkDialog(
+        file: activeFile,
+        hunk: hunk,
+        isArabic: widget.isArabic,
+        onRevertHunk: onRevHunk
+      )
+    )
+
+  _openSafeRenameModal() -> void:
+    if activeFile.isEmpty:
+      return
+    onApplyMove = (plan: QudsSafeRenamePlan) -> :
+      applySafeRenamePlan(workspace, plan)
+      if activeProjectDir.isNotEmpty:
+        try:
+          oldDisk = File("{activeProjectDir}/{plan.oldPath}")
+          if oldDisk.existsSync():
+            oldDisk.deleteSync()
+          newDisk = File("{activeProjectDir}/{plan.newPath}")
+          newDisk.parent.createSync(recursive: true)
+          newDisk.writeAsStringSync(workspace.readFile(plan.newPath) ?? "")
+          for e in plan.rewrittenFiles.entries:
+            if e.key != plan.newPath:
+              f = File("{activeProjectDir}/{e.key}")
+              f.parent.createSync(recursive: true)
+              f.writeAsStringSync(e.value)
+        catch err:
+          noop = 0
+      updMv = () -> :
+        oldBase = workspaceBaseline.remove(plan.oldPath)
+        if oldBase != null:
+          workspaceBaseline[plan.newPath] = oldBase
+        idx = openTabs.indexOf(plan.oldPath)
+        if idx >= 0:
+          openTabs[idx] = plan.newPath
+        else if not openTabs.contains(plan.newPath):
+          openTabs.add(plan.newPath)
+      setState(updMv)
+      _openFile(plan.newPath)
+      _showSnack(t("تم نقل الملف إلى {plan.newPath} وتحديث {plan.updates.length} استيراد تلقائياً", "Moved to {plan.newPath} and updated {plan.updates.length} import(s)"))
+    showDialog(
+      context: context,
+      builder: (_: BuildContext) -> QudsSafeRenameFileDialog(
+        workspace: workspace,
+        oldPath: activeFile,
+        isArabic: widget.isArabic,
+        onApplyPlan: onApplyMove
+      )
+    )
+
+  _openColorPickerModal(colorMatch: QudsColorLiteralMatch) -> void:
+    ctrl = syntaxCtrl
+    if ctrl == null:
+      return
+    onPickCol = (formatted: String) -> :
+      curText = ctrl!.text
+      if colorMatch.start >= 0 and colorMatch.end <= curText.length:
+        nextText = "{curText.substring(0, colorMatch.start)}{formatted}{curText.substring(colorMatch.end)}"
+        ctrl!.value = TextEditingValue(text: nextText, selection: TextSelection.collapsed(offset: colorMatch.start + formatted.length))
+        workspace.writeFile(activeFile, editorHandle.unfoldText(nextText))
+        _runAnalyzeNow()
+        _showSnack(t("تم تحديث اللون إلى {formatted}", "Updated color to {formatted}"))
+    showDialog(
+      context: context,
+      builder: (_: BuildContext) -> QudsInlineColorPickerDialog(
+        colorMatch: colorMatch,
+        isArabic: widget.isArabic,
+        onApplyColor: onPickCol
+      )
+    )
+
+  _currentScopeVarsForWatch() -> Map<String, Object?>:
+    var merged: Map<String, Object?> = Map<String, Object?>()
+    pe = activePauseEvent
+    if pe != null:
+      for e in pe.globals.entries:
+        merged[e.key] = e.value
+      for e in pe.locals.entries:
+        merged[e.key] = e.value
+      return merged
+    for e in lastRunScopeVars.entries:
+      merged[e.key] = e.value
+    return merged
+
+  _refreshWatchExpressions() async -> Future<void>:
+    scope = _currentScopeVarsForWatch()
+    rows = await evaluateWatchExpressionsInScope(watchExpressions, scope)
+    if mounted:
+      updW = () -> :
+        watchEvalRows = rows
+      setState(updW)
+
+  _togglePinWatchVar(name: String) -> void:
+    updP = () -> :
+      if not pinnedWatchVars.remove(name):
+        pinnedWatchVars.add(name)
+    setState(updP)
+
+  _evaluateActiveFileScopeForWatch() async -> Future<void>:
+    ctrl = syntaxCtrl
+    if ctrl == null or not activeFile.endsWith(".quds"):
+      return
+    src = editorHandle.unfoldText(ctrl.text)
+    s = QudsSession(
+      projectWorkspace: workspace,
+      policy: QudsExecutionPolicy.standard(maxSteps: 60000, timeout: Duration(milliseconds: 500))
+    )
+    try:
+      await s.run(src, file: activeFile)
+      var snap: Map<String, Object?> = Map<String, Object?>()
+      for kv in s.workspace.entries:
+        snap[kv.key] = kv.value.value
+      if mounted:
+        updS = () -> :
+          lastRunScopeVars = snap
+        setState(updS)
+        await _refreshWatchExpressions()
+    catch err:
+      noop = 0
+    finally:
+      await s.dispose()
 
   _applyFixAllInFile(targetFile: String) -> void:
     eng = editorEngine
@@ -868,24 +1086,29 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if not mounted:
       return
     histLen = debugCtrl.history.length
+    var capturedVars: Map<String, Object?> = Map<String, Object?>()
+    for kv in s.workspace.entries:
+      capturedVars[kv.key] = kv.value.value
     upd = () -> :
+      lastRunScopeVars = capturedVars
       bottomTab = 1
       if histLen > 0:
         scrubIndex = histLen - 1
-      consoleLines.add("─── ▶️ {workspace.entryPoint} ({res.elapsed.inMilliseconds} ms · {histLen} TT steps) ───")
+      consoleLines.add("--- [RUN] {workspace.entryPoint} ({res.elapsed.inMilliseconds} ms · {histLen} TT steps) ---")
       for ln in res.printedLines:
         consoleLines.add(ln)
       if not res.succeeded and res.error != null:
         errObj = res.error
         if errObj is QudsRuntimeException:
           rtErr = errObj as QudsRuntimeException
-          consoleLines.add("❌ {rtErr.span.file}:{rtErr.span.line}:{rtErr.span.column} — {rtErr.message}")
+          consoleLines.add("[ERR] {rtErr.span.file}:{rtErr.span.line}:{rtErr.span.column} — {rtErr.message}")
           detailed = rtErr.formatDetailed(sourceCode: entrySrc, arabic: widget.isArabic)
           for line in detailed.split("\n"):
             consoleLines.add(line)
         else:
-          consoleLines.add("❌ {errObj}")
+          consoleLines.add("[ERR] {errObj}")
     setState(upd)
+    _refreshWatchExpressions()
 
   _hotReloadLive() async -> Future<void>:
     _saveAllFiles()
@@ -1782,6 +2005,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                   _panelTabChip(bottomTab == 6, t("المراجع والاستدعاءات", "REFS & CALLS"), () -> _setBottomTab(6), keyId: "ide_bottom_tab_6")
                   SizedBox(width: 4.0)
                   _panelTabChip(bottomTab == 7, t("السجل المحلي ({localHistLen})", "LOCAL HISTORY ({localHistLen})"), () -> _setBottomTab(7), keyId: "ide_bottom_tab_7")
+                  SizedBox(width: 4.0)
+                  _panelTabChip(bottomTab == 8, t("مهام TODO ({workspaceTodos.length})", "TODOS ({workspaceTodos.length})"), () -> _setBottomTab(8), keyId: "ide_bottom_tab_8")
+                  SizedBox(width: 4.0)
+                  _panelTabChip(bottomTab == 9, t("المراقبة والفحص", "WATCH & INSPECT"), () -> _setBottomTab(9), keyId: "ide_bottom_tab_9")
           if bottomTab == 1 and consoleLines.isNotEmpty:
             IconButton(onPressed: () -> setState(() -> consoleLines.clear()), icon: Icon(Icons.delete_sweep_outlined, size: 16.0, color: th.textMuted), tooltip: t("مسح المخرجات", "Clear Output"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
           if not fullHeight:
@@ -1833,6 +2060,23 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         snapshots: localHistory.snapshotsFor(activeFile),
         isArabic: widget.isArabic,
         onRestoreSnapshot: (sn: QudsHistorySnapshot) -> _restoreLocalHistorySnapshot(sn)
+      )
+    else if bottomTab == 8:
+      tabBody = QudsWorkspaceTodosPanel(
+        todos: workspaceTodos,
+        isArabic: widget.isArabic,
+        onJumpTo: (fp: String, ln: int, col: int) -> _jumpToFileAndLine(fp, ln, column: col)
+      )
+    else if bottomTab == 9:
+      tabBody = QudsWatchAndInspectorPanel(
+        watchRows: watchEvalRows,
+        scopeVariables: _currentScopeVarsForWatch(),
+        pinnedVariables: pinnedWatchVars,
+        isArabic: widget.isArabic,
+        onAddWatch: (expr: String) -> _addWatchExpr(expr),
+        onRemoveWatch: (expr: String) -> _removeWatchExpr(expr),
+        onTogglePin: (nm: String) -> _togglePinWatchVar(nm),
+        onRefreshScope: _evaluateActiveFileScopeForWatch
       )
     body = Column(children: [header, Expanded(child: tabBody)])
     if fullHeight:
@@ -2514,7 +2758,12 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     emptyGhosts: List<QudsInlineGhostValue> = []
     emptyHeat: List<QudsLineHeatEntry> = []
     emptyCovLines: Set<int> = Set<int>()
+    emptyBpCfgs: Map<int, QudsBreakpoint> = Map<int, QudsBreakpoint>()
+    emptyDiffHunks: List<QudsDiffHunk> = []
     curEditorText = editorHandle.unfoldText(ctrl.text)
+    baseText = workspaceBaseline[activeFile] ?? ""
+    activeDiffHunks = if baseText.isNotEmpty and baseText != curEditorText: computeLineDiffHunks(baseText, curEditorText) else: emptyDiffHunks
+    activeBpCfgs = breakpointConfigsByFile[activeFile] ?? emptyBpCfgs
     covRep = activeCoverageReport
     covValid = covRep != null and covRep.file == activeFile and activeCoverageSource == curEditorText
     var testStatusMap: Map<int, QudsTestBlockRunResult> = Map<int, QudsTestBlockRunResult>()
@@ -2566,7 +2815,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       coveredLines: covHits,
       uncoveredLines: covMisses,
       inlineHeatEntries: heatEntries,
-      onRunSingleTest: (ln: int) -> _runTestsAndCoverage(onlyTestLine: ln)
+      onRunSingleTest: (ln: int) -> _runTestsAndCoverage(onlyTestLine: ln),
+      breakpointConfigs: activeBpCfgs,
+      onConfigureBreakpoint: (ln: int) -> _openBreakpointConfigModal(ln),
+      inlineParamHints: liveParamHints,
+      diffHunks: activeDiffHunks,
+      onTapDiffHunk: (hk: QudsDiffHunk) -> _openDiffHunkModal(hk),
+      onTapColorSwatch: (cm: QudsColorLiteralMatch) -> _openColorPickerModal(cm),
+      enableStickyScroll: true
     )
     var coreSurface: Widget = editorWidget
     if activeFile.endsWith(".quds"):
@@ -2602,7 +2858,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         heatTotalMicros: heatTotal,
         heatOverlayActive: heatValid,
         onRunTestsAndCoverage: () -> _runTestsAndCoverage(),
-        onTogglePerformanceHeat: _togglePerformanceHeat
+        onTogglePerformanceHeat: _togglePerformanceHeat,
+        onOpenRefactor: _openRefactorModal,
+        onOpenSafeRename: _openSafeRenameModal,
+        onConfigureBreakpointAtLine: () -> _openBreakpointConfigModal(cursorLine)
       )
       coreSurface = Column(children: [powerStrip, Expanded(child: editorWidget)])
     if peekSymbol.isEmpty:
@@ -3064,7 +3323,15 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     debugCtrl.clearBreakpoints()
     for e in breakpointsByFile.entries:
       if e.value.isNotEmpty:
-        debugCtrl.setLineBreakpoints(e.key, e.value)
+        fileCfgs = breakpointConfigsByFile[e.key]
+        var listBps: List<QudsBreakpoint> = []
+        for ln in e.value:
+          cfg = if fileCfgs != null: fileCfgs[ln] else: null
+          if cfg != null:
+            listBps.add(cfg)
+          else:
+            listBps.add(QudsBreakpoint(file: e.key, line: ln))
+        debugCtrl.setBreakpoints(e.key, listBps)
     debugCtrl.setWatchExpressions(watchExpressions)
 
   _startDebugRun() async -> Future<void>:
@@ -3082,20 +3349,25 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       sidebarTab = 4
       showSidebar = true
       bottomTab = 1
-      consoleLines.add(t("🐞 بدء التصحيح التفاعلي للملف {workspace.entryPoint}...", "🐞 Starting interactive debug session for {workspace.entryPoint}..."))
+      consoleLines.add(t("[DBG] بدء التصحيح التفاعلي للملف {workspace.entryPoint}...", "[DBG] Starting interactive debug session for {workspace.entryPoint}..."))
     setState(updStart)
     res = await s.run(entrySrc, file: workspace.entryPoint)
     if not mounted:
       return
+    var dbgVars: Map<String, Object?> = Map<String, Object?>()
+    for kv in s.workspace.entries:
+      dbgVars[kv.key] = kv.value.value
     updEnd = () -> :
       isDebugging = false
       activePauseEvent = null
+      lastRunScopeVars = dbgVars
       for ln in res.printedLines:
         consoleLines.add(ln)
       if not res.succeeded and res.error != null:
-        consoleLines.add("❌ {res.error}")
-      consoleLines.add(t("✓ انتهت جلسة التصحيح ({res.elapsed.inMilliseconds} ms)", "✓ Debug session finished ({res.elapsed.inMilliseconds} ms)"))
+        consoleLines.add("[ERR] {res.error}")
+      consoleLines.add(t("[OK] انتهت جلسة التصحيح ({res.elapsed.inMilliseconds} ms)", "[OK] Debug session finished ({res.elapsed.inMilliseconds} ms)"))
     setState(updEnd)
+    _refreshWatchExpressions()
 
   _debugContinue() -> void:
     debugCtrl.continueRun()
@@ -3123,6 +3395,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         setRef.remove(ln)
         if setRef.isEmpty:
           breakpointsByFile.remove(fp)
+      fileCfgs = breakpointConfigsByFile[fp]
+      if fileCfgs != null:
+        fileCfgs.remove(ln)
       if fp == activeFile:
         breakpoints.remove(ln)
     setState(upd)
@@ -3135,12 +3410,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       watchExpressions.add(expr)
     setState(upd)
     debugCtrl.setWatchExpressions(watchExpressions)
+    _refreshWatchExpressions()
 
   _removeWatchExpr(expr: String) -> void:
     upd = () -> :
       watchExpressions.remove(expr)
     setState(upd)
     debugCtrl.setWatchExpressions(watchExpressions)
+    _refreshWatchExpressions()
 
   # --- Source Control / Git Diff (Point 11) ---
   _openDiffForFile(fp: String) -> void:
@@ -4195,6 +4472,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyO, shift: true, alt: true)] = _organizeImportsActiveFile
     shortcutBindings[SingleActivator(LogicalKeyboardKey.keyF, shift: true, alt: true)] = _formatCurrentFile
     shortcutBindings[SingleActivator(LogicalKeyboardKey.insert, alt: true)] = _openCodeGenModal
+    bindPrimary(LogicalKeyboardKey.keyM, _openRefactorModal, alt: true)
+    bindPrimary(LogicalKeyboardKey.keyV, _openRefactorModal, alt: true)
+    bindPrimary(LogicalKeyboardKey.keyR, _openRefactorModal, alt: true)
     bindPrimary(LogicalKeyboardKey.keyH, () -> _toggleBottomTab(7), alt: true)
 
     # VS Code Sidebars, Panels & Layout (Ctrl+Shift+Z reserved for native Redo!)

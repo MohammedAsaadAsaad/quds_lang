@@ -19,8 +19,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds/editor_engine.dart';
+import 'package:quds/interpreter.dart' show QudsBreakpoint;
 
 import 'editor_vscode_features.dart';
+import 'ide_studios/pro_ide_panels.dart';
 import 'studio_power_tools.dart';
 
 export 'editor_vscode_features.dart';
@@ -1333,6 +1335,13 @@ class QudsCodeEditorView extends StatefulWidget {
     this.uncoveredLines = const {},
     this.inlineHeatEntries = const [],
     this.onRunSingleTest,
+    this.breakpointConfigs = const {},
+    this.onConfigureBreakpoint,
+    this.inlineParamHints = const {},
+    this.diffHunks = const [],
+    this.onTapDiffHunk,
+    this.onTapColorSwatch,
+    this.enableStickyScroll = true,
   });
 
   final QudsSyntaxTextController controller;
@@ -1379,6 +1388,13 @@ class QudsCodeEditorView extends StatefulWidget {
   final Set<int> uncoveredLines;
   final List<QudsLineHeatEntry> inlineHeatEntries;
   final void Function(int testLine)? onRunSingleTest;
+  final Map<int, QudsBreakpoint> breakpointConfigs;
+  final void Function(int line)? onConfigureBreakpoint;
+  final Map<int, QudsParamHint> inlineParamHints;
+  final List<QudsDiffHunk> diffHunks;
+  final void Function(QudsDiffHunk hunk)? onTapDiffHunk;
+  final void Function(QudsColorLiteralMatch match)? onTapColorSwatch;
+  final bool enableStickyScroll;
 
   @override
   State<QudsCodeEditorView> createState() => _QudsCodeEditorViewState();
@@ -1514,6 +1530,8 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     }
   }
 
+  final List<TextSelection> _smartSelectionStack = [];
+
   void _attachHandle(QudsCodeEditorHandle? handle) {
     handle?.attach(
       jumpToLine: _jumpToLine,
@@ -1535,7 +1553,56 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       triggerQuickFix: _toggleQuickActions,
       selectNextOccurrence: _selectNextOccurrence,
       unfoldText: (t) => _foldManager.unfoldAll(t, clearStore: false),
+      expandSelection: _expandSmartSelection,
+      shrinkSelection: _shrinkSmartSelection,
+      scrollToTopLine: _scrollToTopLine,
     );
+  }
+
+  void _expandSmartSelection() {
+    final text = widget.controller.text;
+    if (text.isEmpty) return;
+    final sel = widget.controller.selection;
+    final curStart = (sel.isValid ? sel.start : 0).clamp(0, text.length);
+    final curEnd = (sel.isValid ? sel.end : 0).clamp(0, text.length);
+    final anchor = curStart;
+    final chain = computeSmartSelectionChain(text, anchor);
+    for (final range in chain) {
+      final strictlyLarger = range.start <= curStart &&
+          range.end >= curEnd &&
+          (range.end - range.start) > (curEnd - curStart);
+      if (strictlyLarger) {
+        _smartSelectionStack.add(sel);
+        widget.controller.selection = TextSelection(
+          baseOffset: range.start,
+          extentOffset: range.end,
+        );
+        _syncCursorAndHighlights(notifyHandle: true);
+        if (mounted) setState(() {});
+        return;
+      }
+    }
+  }
+
+  void _shrinkSmartSelection() {
+    if (_smartSelectionStack.isEmpty) return;
+    final prev = _smartSelectionStack.removeLast();
+    final len = widget.controller.text.length;
+    widget.controller.selection = TextSelection(
+      baseOffset: prev.baseOffset.clamp(0, len),
+      extentOffset: prev.extentOffset.clamp(0, len),
+    );
+    _syncCursorAndHighlights(notifyHandle: true);
+    if (mounted) setState(() {});
+  }
+
+  void _scrollToTopLine(int line) {
+    if (!_vScrollController.hasClients) return;
+    final target = math.max(0.0, (line - 1) * _lastRowHeight);
+    final clamped =
+        target.clamp(0.0, _vScrollController.position.maxScrollExtent);
+    _vScrollController.jumpTo(clamped);
+    if (mounted) setState(() {});
   }
 
   void _publishHandleState() {
@@ -2679,6 +2746,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     }
     final hasInlineOverlays = widget.inlineGhostValues.isNotEmpty ||
         widget.inlineHeatEntries.isNotEmpty ||
+        widget.inlineParamHints.isNotEmpty ||
         widget.testStatuses.values.any((r) => !r.passed);
     final extraTail = hasInlineOverlays ? 300.0 : 96.0;
     return math.max(minWidth, maxLineWidth + extraTail);
@@ -3174,6 +3242,35 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     final sourceLines = text.split('\n');
     final hasCoverageOverlay =
         widget.coveredLines.isNotEmpty || widget.uncoveredLines.isNotEmpty;
+    final diffHunkByLine = <int, QudsDiffHunk>{};
+    for (final h in widget.diffHunks) {
+      for (var ln = h.startLine; ln <= h.endLine; ln++) {
+        diffHunkByLine.putIfAbsent(ln, () => h);
+      }
+    }
+    final hasDiffOverlay = diffHunkByLine.isNotEmpty;
+    final colorByLine = <int, QudsColorLiteralMatch>{};
+    if (widget.onTapColorSwatch != null &&
+        (lang == StudioEditorLanguage.quds ||
+            lang == StudioEditorLanguage.css ||
+            lang == StudioEditorLanguage.qhtml ||
+            lang == StudioEditorLanguage.html ||
+            lang == StudioEditorLanguage.json)) {
+      for (final cm in extractColorLiterals(text)) {
+        colorByLine.putIfAbsent(cm.line, () => cm);
+      }
+    }
+    final hasColorOverlay = colorByLine.isNotEmpty;
+    final topVisibleLine = _vScrollController.hasClients
+        ? ((_vScrollController.offset / rowHeight).floor() + 1)
+            .clamp(1, lineCount)
+        : 1;
+    final stickyScopes = (widget.enableStickyScroll &&
+            lang == StudioEditorLanguage.quds &&
+            !_wordWrap &&
+            topVisibleLine > 1)
+        ? computeStickyScrollScopes(text, topVisibleLine)
+        : const <QudsStickyScope>[];
     final inlineFailureMap = <int, String>{
       for (final r in widget.testStatuses.values)
         if (!r.passed && r.failureLine != null && r.failureMessage != null)
@@ -3184,7 +3281,8 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     };
 
     final gutterWidth = (lang.supportsBreakpoints ? 48.0 : 32.0) +
-        (hasCoverageOverlay ? 5.0 : 0.0) +
+        (hasColorOverlay ? 14.0 : 0.0) +
+        ((hasCoverageOverlay || hasDiffOverlay) ? 5.0 : 0.0) +
         math.max(2, lineCount.toString().length) * (fontSize * 0.65);
     final codeStyle = TextStyle(
       fontFamily: 'JetBrainsMono',
@@ -3240,6 +3338,11 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                     (lang == StudioEditorLanguage.quds && !_wordWrap)
                         ? inlineHeatMap
                         : const {},
+                inlineParamHints: (_showInlayHints &&
+                        lang == StudioEditorLanguage.quds &&
+                        !_wordWrap)
+                    ? widget.inlineParamHints
+                    : const {},
                 lineMeasureStyle:
                     Theme.of(context).textTheme.bodyLarge?.merge(codeStyle) ??
                         codeStyle,
@@ -3263,6 +3366,10 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                   control: true): () => widget.onSmartTab(true),
               const SingleActivator(LogicalKeyboardKey.bracketLeft, meta: true):
                   () => widget.onSmartTab(true),
+              const SingleActivator(LogicalKeyboardKey.arrowRight,
+                  shift: true, alt: true): _expandSmartSelection,
+              const SingleActivator(LogicalKeyboardKey.arrowLeft,
+                  shift: true, alt: true): _shrinkSmartSelection,
               if (lang.supportsCommentToggle) ...{
                 const SingleActivator(LogicalKeyboardKey.slash, control: true):
                     widget.onToggleComment,
@@ -3477,6 +3584,14 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
               palette: palette,
             ),
 
+          // Feature #1: Sticky Scroll pinned class / function / loop scope headers
+          if (stickyScopes.isNotEmpty)
+            QudsStickyScrollBar(
+              scopes: stickyScopes,
+              isDark: isDark,
+              onJumpToLine: (ln) => _jumpToLine(ln),
+            ),
+
           // Main LTR Code Canvas + Line Number / Diagnostic Gutter + Optional Minimap + Floating Overlays
           Expanded(
             child: Directionality(
@@ -3511,6 +3626,22 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                             onTap: lang.supportsBreakpoints
                                                 ? () => widget
                                                     .onToggleBreakpoint(line)
+                                                : null,
+                                            onSecondaryTap: lang
+                                                        .supportsBreakpoints &&
+                                                    widget.onConfigureBreakpoint !=
+                                                        null
+                                                ? () => widget
+                                                        .onConfigureBreakpoint!(
+                                                    line)
+                                                : null,
+                                            onLongPress: lang
+                                                        .supportsBreakpoints &&
+                                                    widget.onConfigureBreakpoint !=
+                                                        null
+                                                ? () => widget
+                                                        .onConfigureBreakpoint!(
+                                                    line)
                                                 : null,
                                             child: Container(
                                               height: rowHeight,
@@ -3628,8 +3759,84 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                                               ),
                                                             );
                                                           }
-                                                          if (widget.breakpoints
-                                                              .contains(line)) {
+                                                          final bpCfg = widget
+                                                                  .breakpointConfigs[
+                                                              line];
+                                                          if (bpCfg != null ||
+                                                              widget.breakpoints
+                                                                  .contains(
+                                                                      line)) {
+                                                            final isLogpoint = bpCfg
+                                                                        ?.logMessage !=
+                                                                    null &&
+                                                                bpCfg!
+                                                                    .logMessage!
+                                                                    .isNotEmpty;
+                                                            final isConditional = (bpCfg
+                                                                            ?.condition !=
+                                                                        null &&
+                                                                    bpCfg!
+                                                                        .condition!
+                                                                        .isNotEmpty) ||
+                                                                bpCfg?.hitCount !=
+                                                                    null;
+                                                            if (isLogpoint) {
+                                                              return Tooltip(
+                                                                message:
+                                                                    'Logpoint: ${bpCfg.logMessage}',
+                                                                child: Icon(
+                                                                  Icons
+                                                                      .diamond_rounded,
+                                                                  key: Key(
+                                                                      'bp_log_$line'),
+                                                                  size: 11.5,
+                                                                  color: const Color(
+                                                                      0xFFF97316),
+                                                                ),
+                                                              );
+                                                            }
+                                                            if (isConditional) {
+                                                              return Tooltip(
+                                                                message: bpCfg
+                                                                            ?.condition !=
+                                                                        null
+                                                                    ? 'Condition: ${bpCfg!.condition}'
+                                                                    : 'Hit >= ${bpCfg?.hitCount}',
+                                                                child:
+                                                                    Container(
+                                                                  key: Key(
+                                                                      'bp_cond_$line'),
+                                                                  width: 11.5,
+                                                                  height: 11.5,
+                                                                  alignment:
+                                                                      Alignment
+                                                                          .center,
+                                                                  decoration:
+                                                                      const BoxDecoration(
+                                                                    color: Color(
+                                                                        0xFFEF4444),
+                                                                    shape: BoxShape
+                                                                        .circle,
+                                                                  ),
+                                                                  child:
+                                                                      const Text(
+                                                                    '?',
+                                                                    style:
+                                                                        TextStyle(
+                                                                      color: Colors
+                                                                          .white,
+                                                                      fontSize:
+                                                                          8,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w900,
+                                                                      height:
+                                                                          1.0,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                              );
+                                                            }
                                                             return Container(
                                                               key: Key(
                                                                   'bp_dot_$line'),
@@ -3667,6 +3874,52 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                                             );
                                                           }
                                                           return null;
+                                                        })(),
+                                                      ),
+                                                    ),
+                                                  if (hasColorOverlay)
+                                                    SizedBox(
+                                                      width: 14,
+                                                      child: Center(
+                                                        child: (() {
+                                                          final cm =
+                                                              colorByLine[line];
+                                                          if (cm == null) {
+                                                            return null;
+                                                          }
+                                                          return GestureDetector(
+                                                            key: Key(
+                                                                'gutter_color_swatch_$line'),
+                                                            behavior:
+                                                                HitTestBehavior
+                                                                    .opaque,
+                                                            onTap: () => widget
+                                                                .onTapColorSwatch
+                                                                ?.call(cm),
+                                                            child: Tooltip(
+                                                              message: isArabic
+                                                                  ? 'تعديل اللون ${cm.rawText}'
+                                                                  : 'Pick color ${cm.rawText}',
+                                                              child: Container(
+                                                                width: 10.5,
+                                                                height: 10.5,
+                                                                decoration:
+                                                                    BoxDecoration(
+                                                                  color: Color(
+                                                                      cm.argb),
+                                                                  borderRadius:
+                                                                      BorderRadius
+                                                                          .circular(
+                                                                              2.5),
+                                                                  border: Border.all(
+                                                                      color: Colors
+                                                                          .white70,
+                                                                      width:
+                                                                          0.9),
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          );
                                                         })(),
                                                       ),
                                                     ),
@@ -3786,7 +4039,63 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                                             BorderRadius
                                                                 .circular(1.5),
                                                       ),
-                                                    ),
+                                                    )
+                                                  else if (hasDiffOverlay)
+                                                    (() {
+                                                      final dh =
+                                                          diffHunkByLine[line];
+                                                      if (dh == null) {
+                                                        return const SizedBox(
+                                                            width: 5);
+                                                      }
+                                                      final dc =
+                                                          switch (dh.kind) {
+                                                        QudsDiffHunkKind
+                                                              .added =>
+                                                          const Color(
+                                                              0xFF10B981),
+                                                        QudsDiffHunkKind
+                                                              .modified =>
+                                                          const Color(
+                                                              0xFF38BDF8),
+                                                        QudsDiffHunkKind
+                                                              .deleted =>
+                                                          const Color(
+                                                              0xFFEF4444),
+                                                      };
+                                                      return GestureDetector(
+                                                        key: Key(
+                                                            'gutter_diff_hunk_$line'),
+                                                        behavior:
+                                                            HitTestBehavior
+                                                                .opaque,
+                                                        onTap: () => widget
+                                                            .onTapDiffHunk
+                                                            ?.call(dh),
+                                                        child: Tooltip(
+                                                          message: isArabic
+                                                              ? 'عرض فرق التعديل أو التراجع عن الفقرة'
+                                                              : 'Inspect Diff Hunk / Revert',
+                                                          child: Container(
+                                                            width: 3.5,
+                                                            height:
+                                                                rowHeight - 2,
+                                                            margin:
+                                                                const EdgeInsets
+                                                                    .only(
+                                                                    left: 1.5),
+                                                            decoration:
+                                                                BoxDecoration(
+                                                              color: dc,
+                                                              borderRadius:
+                                                                  BorderRadius
+                                                                      .circular(
+                                                                          1.5),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      );
+                                                    })(),
                                                 ],
                                               ),
                                             ),

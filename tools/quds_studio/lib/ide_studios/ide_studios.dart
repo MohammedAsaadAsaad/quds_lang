@@ -17,6 +17,7 @@ export 'math_plotter_studio.dart';
 export 'openapi_contract_studio.dart';
 export 'particle_effects_studio.dart';
 export 'physics_lab_studio.dart';
+export 'pro_ide_panels.dart';
 export 'project_health_macros_studio.dart';
 export 'qhtml_template_studio.dart';
 export 'regex_mock_studio.dart';

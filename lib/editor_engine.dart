@@ -48,6 +48,34 @@ export 'src/editor_engine/editor_engine.dart' show QudsEditorEngine;
 export 'src/editor_engine/highlighter.dart' show highlightQudsSource;
 export 'src/editor_engine/live_static_analyzer.dart'
     show QudsAutoImportCandidate;
+export 'src/editor_engine/pro_ide_features.dart'
+    show
+        QudsColorFormat,
+        QudsColorLiteralMatch,
+        QudsDiffHunk,
+        QudsDiffHunkKind,
+        QudsFileImportUpdate,
+        QudsParamHint,
+        QudsRefactorResult,
+        QudsSafeRenamePlan,
+        QudsSelectionRange,
+        QudsStickyScope,
+        QudsWatchEvalRow,
+        QudsWorkspaceTodoEntry,
+        applySafeRenamePlan,
+        computeLineDiffHunks,
+        computeParameterNameHints,
+        computeSmartSelectionChain,
+        computeStickyScrollScopes,
+        evaluateWatchExpressionsInScope,
+        extractColorLiterals,
+        extractFunctionRefactoring,
+        extractVariableRefactoring,
+        formatColorLiteral,
+        inlineVariableRefactoring,
+        planSafeRenameFile,
+        revertSingleHunk,
+        scanWorkspaceTodoItems;
 export 'src/editor_engine/models.dart'
     show
         QudsCompletionItem,

@@ -1,4 +1,4 @@
-# Quds IDE (`v3.0.0`)
+# Quds IDE (`v3.1.0`)
 
 The official cross-platform development environment for **Quds 1.2** — **100% written in Quds** (`tools/quds_ide/lib/*.quds`) and bundled inside the **Quds Desktop Installer (`v2.1.0`)**.
 

@@ -2108,6 +2108,64 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         onSaveHtml: (fname: String, html: String) -> _saveTextFileFromStudio(fname, html),
         onClose: () -> _openSpecialTab("")
       )
+    if specialEditorTab == "particles_studio":
+      return QudsParticleEffectsStudioWidget(
+        arabic: widget.isArabic,
+        isDark: th.isDark,
+        onInsertCode: (code: String) -> _insertCodeAndCloseSpecialTab(code),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "tilemap_editor":
+      return QudsTilemapEditorWidget(
+        arabic: widget.isArabic,
+        isDark: th.isDark,
+        onInsertCode: (code: String) -> _insertCodeAndCloseSpecialTab(code),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "math_plotter":
+      return QudsMathPlotterStudioWidget(
+        arabic: widget.isArabic,
+        isDark: th.isDark,
+        onInsertCode: (code: String) -> _insertCodeAndCloseSpecialTab(code),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "svg_studio":
+      return QudsVectorSvgStudioWidget(
+        arabic: widget.isArabic,
+        isDark: th.isDark,
+        onSaveSvg: (svg: String) -> _saveTextFileFromStudio("assets/app_icon.svg", svg),
+        onInsertUiSvg: (code: String) -> _insertCodeAndCloseSpecialTab(code),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "ws_lab":
+      return QudsWebSocketLabStudioWidget(
+        arabic: widget.isArabic,
+        isDark: th.isDark,
+        onInsertCode: (code: String) -> _insertCodeAndCloseSpecialTab(code),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "i18n_studio":
+      return QudsI18nManagerStudioWidget(
+        arabic: widget.isArabic,
+        isDark: th.isDark,
+        onExportLocale: (fname: String, json: String) -> _saveTextFileFromStudio(fname, json),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "fsm_studio":
+      return QudsStateMachineStudioWidget(
+        arabic: widget.isArabic,
+        isDark: th.isDark,
+        onInsertCode: (code: String) -> _insertCodeAndCloseSpecialTab(code),
+        onClose: () -> _openSpecialTab("")
+      )
+    if specialEditorTab == "env_vault":
+      return QudsEnvVaultManagerWidget(
+        projectFiles: workspace.files,
+        arabic: widget.isArabic,
+        isDark: th.isDark,
+        onSaveEnv: (envTxt: String) -> _saveTextFileFromStudio(".env", envTxt),
+        onClose: () -> _openSpecialTab("")
+      )
     if diffViewerFile.isNotEmpty:
       orig = workspaceBaseline[diffViewerFile] ?? ""
       mod = workspace.files[diffViewerFile] ?? ""
@@ -2396,12 +2454,21 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                     ),
                     PopupMenuButton<String>(
                       key: Key("ide_v29_power_menu"),
-                      tooltip: t("مختبرات القوة المتقدمة (v2.9: AST/Bytecode، OpenAPI، الأمان، Sprite، Regex، صحة المشروع)", "Power Studios (v2.9: AST/Bytecode, OpenAPI, Security, Sprite, Regex, Health)"),
+                      tooltip: t("مختبرات القوة المتقدمة (v2.9–v3.0)", "Power Studios (v2.9–v3.0)"),
                       icon: Icon(Icons.auto_awesome_mosaic_rounded, size: 17.0, color: Color(0xFF10B981)),
                       padding: EdgeInsets.zero,
                       constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0),
                       onSelected: (v: String) -> _handleStudioMenuSelect(v),
                       itemBuilder: (_: BuildContext) -> _buildV29PowerMenuEntries()
+                    ),
+                    PopupMenuButton<String>(
+                      key: Key("ide_v31_creative_menu"),
+                      tooltip: t("استوديوهات الإبداع والهندسة (v3.1: الجسيمات، الخرائط، المعادلات، SVG، WebSocket، i18n، آلة الحالات، .env)", "Creative & Engineering Studios (v3.1)"),
+                      icon: Icon(Icons.palette_rounded, size: 17.0, color: Color(0xFFA78BFA)),
+                      padding: EdgeInsets.zero,
+                      constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0),
+                      onSelected: (v: String) -> _handleStudioMenuSelect(v),
+                      itemBuilder: (_: BuildContext) -> _buildV31CreativeMenuEntries()
                     ),
                     _editorTabActionBtn("ide_ed_shader_lab_btn", Icons.gradient_rounded, t("مختبر الخامات والشيدر 3D (quds:shader)", "Live Shader & UV Material Lab"), () -> _openSpecialTab(if specialEditorTab == "shader_lab": "" else: "shader_lab"), active: specialEditorTab == "shader_lab"),
                     _editorTabActionBtn("ide_ed_qapp_studio_btn", Icons.inventory_2_outlined, t("محرر بيان Qapp وفاحص الحزمة", "Qapp Studio & Manifest Inspector"), () -> _openSpecialTab(if specialEditorTab == "qapp_studio": "" else: "qapp_studio"), active: specialEditorTab == "qapp_studio"),
@@ -3357,6 +3424,19 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       PopupMenuItem<String>(value: "physics_lab", child: Text(t("مختبر الفيزياء 2D والمحاكاة الحية (quds:physics)", "2D Physics & Colliders Lab (quds:physics)"), style: TextStyle(fontSize: 12.0))),
       PopupMenuItem<String>(value: "audio_sfx", child: Text(t("استوديو المؤثرات الصوتية والموجات (quds:audio SFX)", "Procedural Audio SFX & Waveform Synth"), style: TextStyle(fontSize: 12.0))),
       PopupMenuItem<String>(value: "qhtml_studio", child: Text(t("استوديو قوالب QHTML المتجاوب وحقن البيانات", "QHTML Live Template & Responsive Studio"), style: TextStyle(fontSize: 12.0)))
+    ]
+    return items
+
+  _buildV31CreativeMenuEntries() -> List<PopupMenuEntry<String>>:
+    var items: List<PopupMenuEntry<String>> = [
+      PopupMenuItem<String>(value: "particles_studio", child: Text(t("استوديو الجسيمات والمؤثرات البصرية (Particles)", "2D/3D Particle Effects Studio"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "tilemap_editor", child: Text(t("محرر الخرائط والمستويات الشبكية (Tilemap)", "2D Tilemap & Level Painter"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "math_plotter", child: Text(t("مختبر المعادلات والرسوم الرياضية (quds:math)", "Interactive Math & Formula Plotter"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "svg_studio", child: Text(t("استوديو الأيقونات المتجهة وملفات SVG", "Vector Icon & SVG Studio"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "ws_lab", child: Text(t("مختبر الـ WebSocket والبث اللحظي", "Realtime WebSocket & Streams Lab"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "i18n_studio", child: Text(t("استوديو الترجمة وتعدد اللغات (i18n AR/EN/FR)", "i18n & Localization Manager"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "fsm_studio", child: Text(t("معماري آلة الحالات ومخطط التدفق (FSM)", "Visual State Machine Builder"), style: TextStyle(fontSize: 12.0))),
+      PopupMenuItem<String>(value: "env_vault", child: Text(t("مدير متغيرات البيئة ومفاتيح Ed25519 (.env)", ".env & Ed25519 Vault Manager"), style: TextStyle(fontSize: 12.0)))
     ]
     return items
 

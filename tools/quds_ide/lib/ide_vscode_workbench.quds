@@ -1,0 +1,742 @@
+# مكونات تجربة VS Code المتكاملة لبيئة تطوير قدس (Quds IDE v2.5) — 100% بلغة قدس (Quds 1.2)
+use package:flutter/material.dart
+use package:quds/editor_engine.dart
+use package:quds/interpreter.dart
+use package:quds_studio/editor_widget.dart
+
+class IdeThemeConfig:
+  mode: int required
+  nameAr: String required
+  nameEn: String required
+  isDark: bool required
+  shellBg: Color required
+  activityBarBg: Color required
+  activityBarFg: Color required
+  activityBarActiveFg: Color required
+  sidebarBg: Color required
+  sidebarHeaderBg: Color required
+  topBarBg: Color required
+  tabBarBg: Color required
+  activeTabBg: Color required
+  borderColor: Color required
+  statusBarBg: Color required
+  statusBarFg: Color required
+  accentColor: Color required
+  textPrimary: Color required
+  textMuted: Color required
+  inputBg: Color required
+  editorPalette: QudsEditorThemePalette required
+
+ideThemeFor(mode: int) -> IdeThemeConfig:
+  if mode == 1:
+    # Quds Midnight Dark
+    return IdeThemeConfig(
+      mode: 1,
+      nameAr: "ليلي قدس",
+      nameEn: "Quds Midnight",
+      isDark: true,
+      shellBg: Color(0xFF080D14),
+      activityBarBg: Color(0xFF090F1A),
+      activityBarFg: Color(0xFF64748B),
+      activityBarActiveFg: Color(0xFF38BDF8),
+      sidebarBg: Color(0xFF0B111C),
+      sidebarHeaderBg: Color(0xFF0F1726),
+      topBarBg: Color(0xFF0D1422),
+      tabBarBg: Color(0xFF0D1420),
+      activeTabBg: Color(0xFF0F172A),
+      borderColor: Color(0xFF1E293B),
+      statusBarBg: Color(0xFF0369A1),
+      statusBarFg: Color(0xFFF8FAFC),
+      accentColor: Color(0xFF38BDF8),
+      textPrimary: Color(0xFFF8FAFC),
+      textMuted: Color(0xFF94A3B8),
+      inputBg: Color(0xFF0A0F17),
+      editorPalette: QudsEditorThemePalette.dark()
+    )
+  if mode == 2:
+    # VS Code Light+
+    return IdeThemeConfig(
+      mode: 2,
+      nameAr: "فاتح VS Code",
+      nameEn: "Light+",
+      isDark: false,
+      shellBg: Color(0xFFF3F3F3),
+      activityBarBg: Color(0xFF2C2C2C),
+      activityBarFg: Color(0xFF9E9E9E),
+      activityBarActiveFg: Color(0xFFFFFFFF),
+      sidebarBg: Color(0xFFF3F3F3),
+      sidebarHeaderBg: Color(0xFFE8E8E8),
+      topBarBg: Color(0xFFDDDDDD),
+      tabBarBg: Color(0xFFECECEC),
+      activeTabBg: Color(0xFFFFFFFF),
+      borderColor: Color(0xFFD4D4D4),
+      statusBarBg: Color(0xFF007ACC),
+      statusBarFg: Color(0xFFFFFFFF),
+      accentColor: Color(0xFF007ACC),
+      textPrimary: Color(0xFF1E293B),
+      textMuted: Color(0xFF64748B),
+      inputBg: Color(0xFFFFFFFF),
+      editorPalette: QudsEditorThemePalette.light()
+    )
+  # Default (0): Authentic VS Code Dark+
+  return IdeThemeConfig(
+    mode: 0,
+    nameAr: "VS Code داكن+",
+    nameEn: "VS Code Dark+",
+    isDark: true,
+    shellBg: Color(0xFF1E1E1E),
+    activityBarBg: Color(0xFF333333),
+    activityBarFg: Color(0xFF858585),
+    activityBarActiveFg: Color(0xFFFFFFFF),
+    sidebarBg: Color(0xFF252526),
+    sidebarHeaderBg: Color(0xFF252526),
+    topBarBg: Color(0xFF323233),
+    tabBarBg: Color(0xFF252526),
+    activeTabBg: Color(0xFF1E1E1E),
+    borderColor: Color(0xFF3C3C3C),
+    statusBarBg: Color(0xFF007ACC),
+    statusBarFg: Color(0xFFFFFFFF),
+    accentColor: Color(0xFF007ACC),
+    textPrimary: Color(0xFFCCCCCC),
+    textMuted: Color(0xFF8C8C8C),
+    inputBg: Color(0xFF3C3C3C),
+    editorPalette: QudsEditorThemePalette.vsCodeDark()
+  )
+
+ideFileIconFor(fp: String) -> IconData:
+  if fp.endsWith(".quds"):
+    return Icons.code_rounded
+  if fp.endsWith(".qhtml") or fp.endsWith(".html"):
+    return Icons.language_rounded
+  if fp.endsWith(".yaml") or fp.endsWith(".yml") or fp.endsWith(".json"):
+    return Icons.data_object_rounded
+  if fp.endsWith(".css"):
+    return Icons.style_rounded
+  if fp.endsWith(".md") or fp.endsWith(".txt"):
+    return Icons.article_outlined
+  return Icons.description_outlined
+
+ideFileColorFor(fp: String) -> Color:
+  if fp.startsWith("packages/"):
+    return Color(0xFF4EC9B0)
+  if fp.endsWith(".quds"):
+    return Color(0xFF38BDF8)
+  if fp.endsWith(".qhtml") or fp.endsWith(".html"):
+    return Color(0xFFE37933)
+  if fp.endsWith(".json"):
+    return Color(0xFFCBCB41)
+  if fp.endsWith(".yaml") or fp.endsWith(".yml"):
+    return Color(0xFF4EC9B0)
+  if fp.endsWith(".css"):
+    return Color(0xFFC586C0)
+  if fp.endsWith(".md"):
+    return Color(0xFF519ABA)
+  return Color(0xFF94A3B8)
+
+class IdeCommandEntry:
+  id: String required
+  arLabel: String required
+  enLabel: String required
+  shortcut: String = ""
+  icon: IconData required
+  onRun: () -> void required
+
+class IdeGlobalSearchHit:
+  filePath: String required
+  line: int required
+  column: int required
+  preview: String required
+
+searchWorkspaceFiles(workspace: QudsWorkspace, query: String, caseSensitive: bool) -> List<IdeGlobalSearchHit>:
+  q = query.trim()
+  if q.isEmpty:
+    return []
+  needle = if caseSensitive: q else: q.toLowerCase()
+  var hits: List<IdeGlobalSearchHit> = []
+  keys = workspace.files.keys.toList()
+  keys.sort()
+  for fp in keys:
+    if fp.endsWith("/.keep"):
+      continue
+    content = workspace.files[fp] ?? ""
+    lines = content.split("\n")
+    for i in 0..<lines.length:
+      rawLine = lines[i]
+      hay = if caseSensitive: rawLine else: rawLine.toLowerCase()
+      idx = hay.indexOf(needle)
+      if idx >= 0:
+        trimmed = rawLine.trim()
+        snippet = if trimmed.length > 90: "{trimmed.substring(0, 90)}..." else: trimmed
+        hits.add(IdeGlobalSearchHit(filePath: fp, line: i + 1, column: idx + 1, preview: snippet))
+        if hits.length >= 250:
+          return hits
+  return hits
+
+# Authentic VS Code Activity Bar (vertical left icon rail on desktop)
+class IdeActivityBar extends StatelessWidget:
+  theme: IdeThemeConfig required
+  workspaceMode: int required
+  sidebarTab: int required
+  showSidebar: bool required
+  depCount: int required
+  isArabic: bool required
+  onSelectSidebarTab: (int) -> void required
+  onToggleWebControl: () -> void required
+  onOpenCommandPalette: () -> void required
+  onCycleTheme: () -> void required
+  onToggleLanguage: () -> void required
+
+  _t(ar: String, en: String) -> String:
+    if isArabic:
+      return ar
+    return en
+
+  _railItem(
+    keyId: String,
+    icon: IconData,
+    tooltip: String,
+    active: bool,
+    onTap: () -> void,
+    badgeCount: int = 0
+  ) -> Widget:
+    return Tooltip:
+      message: tooltip
+      child: InkWell:
+        key: Key(keyId)
+        onTap: onTap
+        child: Container:
+          width: 48.0
+          height: 46.0
+          decoration: BoxDecoration(border: BorderDirectional(start: BorderSide(color: if active: theme.activityBarActiveFg else: Colors.transparent, width: 2.5)))
+          child: Stack:
+            alignment: Alignment.center
+            children:
+              Icon(icon, size: 22.0, color: if active: theme.activityBarActiveFg else: theme.activityBarFg)
+              if badgeCount > 0:
+                Positioned(
+                  right: 6.0,
+                  top: 7.0,
+                  child: Container(
+                    padding: EdgeInsets.symmetric(horizontal: 4.5, vertical: 1.0),
+                    decoration: BoxDecoration(color: theme.accentColor, borderRadius: BorderRadius.circular(99.0)),
+                    child: Text("{badgeCount}", style: TextStyle(color: Color(0xFFFFFFFF), fontSize: 8.8, fontWeight: FontWeight.w800, fontFamily: "JetBrainsMono"))
+                  )
+                )
+
+  build(context: BuildContext) -> Widget:
+    return Container:
+      key: Key("ide_activity_bar")
+      width: 48.0
+      decoration: BoxDecoration(color: theme.activityBarBg, border: BorderDirectional(end: BorderSide(color: theme.borderColor)))
+      child: Column:
+        children:
+          _railItem("ide_act_explorer", Icons.file_copy_outlined, _t("مستكشف الملفات (Ctrl+B)", "Explorer (Ctrl+B)"), workspaceMode == 0 and showSidebar and sidebarTab == 0, () -> onSelectSidebarTab(0))
+          _railItem("ide_act_search", Icons.search_rounded, _t("بحث في المشروع (Ctrl+Shift+F)", "Search in Project (Ctrl+Shift+F)"), workspaceMode == 0 and showSidebar and sidebarTab == 3, () -> onSelectSidebarTab(3))
+          _railItem("ide_act_packages", Icons.extension_outlined, _t("حزم pub.dev", "pub.dev Packages"), workspaceMode == 0 and showSidebar and sidebarTab == 1, () -> onSelectSidebarTab(1), badgeCount: depCount)
+          _railItem("ide_act_outline", Icons.account_tree_outlined, _t("مخطط الرموز (Outline)", "Symbols Outline"), workspaceMode == 0 and showSidebar and sidebarTab == 2, () -> onSelectSidebarTab(2))
+          _railItem("ide_act_web_control", Icons.hub_outlined, _t("لوحة إدارة الويب", "Web Control Plane"), workspaceMode == 1, onToggleWebControl)
+          Spacer()
+          _railItem("ide_act_palette", Icons.terminal_rounded, _t("لوحة الأوامر (Ctrl+Shift+P / F1)", "Command Palette (Ctrl+Shift+P / F1)"), false, onOpenCommandPalette)
+          _railItem("ide_act_theme", if theme.isDark: Icons.palette_outlined else: Icons.dark_mode_outlined, _t("تبديل الثيم: {theme.nameAr}", "Switch Theme: {theme.nameEn}"), false, onCycleTheme)
+          _railItem("ide_act_lang", Icons.translate_rounded, _t("تبديل اللغة (AR/EN)", "Switch Language (AR/EN)"), false, onToggleLanguage)
+          SizedBox(height: 6.0)
+
+# VS Code Breadcrumbs Bar (project > dir > file.quds > activeSymbol)
+class IdeBreadcrumbsBar extends StatelessWidget:
+  theme: IdeThemeConfig required
+  projectName: String required
+  filePath: String required
+  activeSymbol: String required
+  isArabic: bool required
+  onOpenQuickOpen: () -> void required
+  onOpenOutline: () -> void required
+
+  build(context: BuildContext) -> Widget:
+    segs = filePath.split("/")
+    var crumbs: List<Widget> = []
+    crumbs.add(
+      InkWell(
+        onTap: onOpenQuickOpen,
+        child: Text(projectName, style: TextStyle(color: theme.textMuted, fontSize: 11.0, fontWeight: FontWeight.w600))
+      )
+    )
+    for i in 0..<segs.length:
+      s = segs[i]
+      if s.isEmpty:
+        continue
+      isLast = i == segs.length - 1
+      crumbs.add(Icon(Icons.chevron_right_rounded, size: 14.0, color: theme.textMuted))
+      crumbs.add(
+        InkWell(
+          onTap: onOpenQuickOpen,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if isLast:
+                Icon(ideFileIconFor(filePath), size: 13.0, color: ideFileColorFor(filePath)),
+              if isLast:
+                SizedBox(width: 4.0),
+              Text(s, style: TextStyle(color: if isLast: theme.textPrimary else: theme.textMuted, fontFamily: "JetBrainsMono", fontSize: 11.2, fontWeight: if isLast: FontWeight.w600 else: FontWeight.w400))
+            ]
+          )
+        )
+      )
+    if activeSymbol.isNotEmpty:
+      crumbs.add(Icon(Icons.chevron_right_rounded, size: 14.0, color: theme.textMuted))
+      crumbs.add(
+        InkWell(
+          onTap: onOpenOutline,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.functions_rounded, size: 13.0, color: Color(0xFFDCDCAA)),
+              SizedBox(width: 3.0),
+              Text(activeSymbol, style: TextStyle(color: Color(0xFFDCDCAA), fontFamily: "JetBrainsMono", fontSize: 11.0, fontWeight: FontWeight.w600))
+            ]
+          )
+        )
+      )
+    return Container:
+      key: Key("ide_breadcrumbs_bar")
+      height: 25.0
+      alignment: Alignment.centerLeft
+      padding: EdgeInsets.symmetric(horizontal: 10.0)
+      decoration: BoxDecoration(color: theme.activeTabBg, border: Border(bottom: BorderSide(color: theme.borderColor, width: 0.7)))
+      child: Directionality:
+        textDirection: TextDirection.ltr
+        child: SingleChildScrollView:
+          scrollDirection: Axis.horizontal
+          child: Row(children: crumbs)
+
+# VS Code Bottom Status Bar
+class IdeStatusBar extends StatelessWidget:
+  theme: IdeThemeConfig required
+  errorCount: int required
+  warningCount: int required
+  cursorLine: int required
+  cursorColumn: int required
+  selectionLength: int required
+  languageBadge: String required
+  wordWrap: bool required
+  showMinimap: bool required
+  fontSize: double required
+  liveWebUrl: String required
+  isArabic: bool required
+  onTapProblems: () -> void required
+  onTapGoToLine: () -> void required
+  onTapWordWrap: () -> void required
+  onTapMinimap: () -> void required
+  onTapTheme: () -> void required
+  onTapLiveWeb: () -> void required
+
+  _t(ar: String, en: String) -> String:
+    if isArabic:
+      return ar
+    return en
+
+  _item(keyId: String, child: Widget, onTap: () -> void, tooltip: String = "") -> Widget:
+    w = InkWell(
+      key: Key(keyId),
+      onTap: onTap,
+      child: Padding(padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 3.0), child: child)
+    )
+    if tooltip.isNotEmpty:
+      return Tooltip(message: tooltip, child: w)
+    return w
+
+  build(context: BuildContext) -> Widget:
+    fg = theme.statusBarFg
+    posText = if selectionLength > 0: "Ln {cursorLine}, Col {cursorColumn} ({selectionLength} sel)" else: "Ln {cursorLine}, Col {cursorColumn}"
+    return Container:
+      key: Key("ide_status_bar")
+      height: 25.0
+      padding: EdgeInsets.symmetric(horizontal: 6.0)
+      color: theme.statusBarBg
+      child: Directionality:
+        textDirection: TextDirection.ltr
+        child: Row:
+          children:
+            Container(
+              padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 2.0),
+              decoration: BoxDecoration(color: Color(0x28000000), borderRadius: BorderRadius.circular(3.0)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.bolt_rounded, size: 12.5, color: fg),
+                  SizedBox(width: 3.0),
+                  Text("Quds 1.2", style: TextStyle(color: fg, fontFamily: "JetBrainsMono", fontSize: 10.5, fontWeight: FontWeight.w700))
+                ]
+              )
+            )
+            SizedBox(width: 4.0)
+            _item(
+              "ide_status_problems",
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.cancel_outlined, size: 12.5, color: if errorCount > 0: Color(0xFFFFD6D6) else: fg),
+                  SizedBox(width: 3.0),
+                  Text("{errorCount}", style: TextStyle(color: fg, fontFamily: "JetBrainsMono", fontSize: 10.5, fontWeight: FontWeight.w600)),
+                  SizedBox(width: 6.0),
+                  Icon(Icons.warning_amber_rounded, size: 12.5, color: fg),
+                  SizedBox(width: 2.0),
+                  Text("{warningCount}", style: TextStyle(color: fg, fontFamily: "JetBrainsMono", fontSize: 10.5, fontWeight: FontWeight.w600))
+                ]
+              ),
+              onTapProblems,
+              tooltip: _t("عرض المشاكل والتحذيرات", "Toggle Problems Panel")
+            )
+            if liveWebUrl.isNotEmpty:
+              _item(
+                "ide_status_web",
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.podcasts_rounded, size: 12.0, color: Color(0xFFA7F3D0)),
+                    SizedBox(width: 4.0),
+                    Text(liveWebUrl, style: TextStyle(color: Color(0xFFA7F3D0), fontFamily: "JetBrainsMono", fontSize: 10.2, fontWeight: FontWeight.w700))
+                  ]
+                ),
+                onTapLiveWeb,
+                tooltip: _t("فتح موقع الويب المحلي", "Open Live Web Server")
+              )
+            Spacer()
+            _item(
+              "ide_status_cursor",
+              Text(posText, style: TextStyle(color: fg, fontFamily: "JetBrainsMono", fontSize: 10.5, fontWeight: FontWeight.w600)),
+              onTapGoToLine,
+              tooltip: _t("الانتقال إلى سطر (Ctrl+G)", "Go to Line (Ctrl+G)")
+            )
+            Text("Spaces: 2", style: TextStyle(color: fg.withValues(alpha: 0.85), fontFamily: "JetBrainsMono", fontSize: 10.2))
+            SizedBox(width: 8.0)
+            Text("UTF-8", style: TextStyle(color: fg.withValues(alpha: 0.85), fontFamily: "JetBrainsMono", fontSize: 10.2))
+            SizedBox(width: 4.0)
+            _item(
+              "ide_status_wrap",
+              Text(if wordWrap: "Wrap: ON" else: "Wrap: OFF", style: TextStyle(color: fg, fontFamily: "JetBrainsMono", fontSize: 10.2, fontWeight: if wordWrap: FontWeight.w700 else: FontWeight.w500)),
+              onTapWordWrap,
+              tooltip: _t("التفاف الأسطر (Alt+Z)", "Toggle Word Wrap (Alt+Z)")
+            )
+            _item(
+              "ide_status_minimap",
+              Text(if showMinimap: "Map: ON" else: "Map: OFF", style: TextStyle(color: fg, fontFamily: "JetBrainsMono", fontSize: 10.2, fontWeight: if showMinimap: FontWeight.w700 else: FontWeight.w500)),
+              onTapMinimap,
+              tooltip: _t("إظهار/إخفاء Minimap", "Toggle Minimap")
+            )
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: 5.0),
+              child: Text("{fontSize.round()}px", style: TextStyle(color: fg.withValues(alpha: 0.9), fontFamily: "JetBrainsMono", fontSize: 10.2))
+            )
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: 6.0),
+              child: Text(languageBadge, style: TextStyle(color: fg, fontFamily: "JetBrainsMono", fontSize: 10.5, fontWeight: FontWeight.w800))
+            )
+            _item(
+              "ide_status_theme",
+              Text(_t(theme.nameAr, theme.nameEn), style: TextStyle(color: fg, fontSize: 10.2, fontWeight: FontWeight.w700)),
+              onTapTheme,
+              tooltip: _t("تبديل الثيم", "Switch Color Theme")
+            )
+
+# VS Code Global Workspace Search Sidebar Panel (Ctrl+Shift+F)
+class IdeWorkspaceSearchView extends StatefulWidget:
+  theme: IdeThemeConfig required
+  workspace: QudsWorkspace required
+  isArabic: bool required
+  onOpenHit: (String, int, int) -> void required
+
+  createState() -> State<IdeWorkspaceSearchView> = _IdeWorkspaceSearchViewState()
+
+class _IdeWorkspaceSearchViewState extends State<IdeWorkspaceSearchView>:
+  queryCtrl: TextEditingController = TextEditingController()
+  var caseSensitive: bool = false
+
+  dispose() -> void:
+    queryCtrl.dispose()
+    super.dispose()
+
+  _t(ar: String, en: String) -> String:
+    if widget.isArabic:
+      return ar
+    return en
+
+  build(context: BuildContext) -> Widget:
+    th = widget.theme
+    hits = searchWorkspaceFiles(widget.workspace, queryCtrl.text, caseSensitive)
+    border = OutlineInputBorder(borderRadius: BorderRadius.circular(5.0), borderSide: BorderSide(color: th.borderColor))
+    onQueryChanged = (_: String) -> :
+      updQ = () -> :
+        caseSensitive = caseSensitive
+      setState(updQ)
+    onToggleCase = () -> :
+      updC = () -> :
+        caseSensitive = not caseSensitive
+      setState(updC)
+    hitItemBuilder = (_: BuildContext, i: int) -> :
+      h = hits[i]
+      return InkWell(
+        key: Key("ide_search_hit_{i}"),
+        onTap: () -> widget.onOpenHit(h.filePath, h.line, h.column),
+        borderRadius: BorderRadius.circular(5.0),
+        child: Container(
+          margin: EdgeInsets.only(bottom: 4.0),
+          padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
+          decoration: BoxDecoration(color: th.inputBg.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(5.0), border: Border.all(color: th.borderColor.withValues(alpha: 0.6))),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(ideFileIconFor(h.filePath), size: 13.0, color: ideFileColorFor(h.filePath)),
+                  SizedBox(width: 5.0),
+                  Expanded(child: Text("{h.filePath}:{h.line}", textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.accentColor, fontFamily: "JetBrainsMono", fontSize: 10.8, fontWeight: FontWeight.w700)))
+                ]
+              ),
+              SizedBox(height: 2.0),
+              Text(h.preview, textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textPrimary, fontFamily: "JetBrainsMono", fontSize: 10.8))
+            ]
+          )
+        )
+      )
+    return Padding:
+      padding: EdgeInsets.all(10.0)
+      child: Column:
+        crossAxisAlignment: CrossAxisAlignment.stretch
+        children:
+          Text(_t("بحث في جميع ملفات المشروع", "SEARCH IN WORKSPACE"), style: TextStyle(color: th.textMuted, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.6))
+          SizedBox(height: 8.0)
+          Row:
+            children:
+              Expanded:
+                child: TextField:
+                  key: Key("ide_global_search_input")
+                  controller: queryCtrl
+                  onChanged: onQueryChanged
+                  style: TextStyle(color: th.textPrimary, fontFamily: "JetBrainsMono", fontSize: 12.0)
+                  decoration: InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 9.0, vertical: 8.0), hintText: _t("ابحث في المشروع...", "Search across files..."), hintStyle: TextStyle(color: th.textMuted, fontSize: 11.5), filled: true, fillColor: th.inputBg, border: border, enabledBorder: border, prefixIcon: Icon(Icons.search_rounded, size: 16.0, color: th.textMuted))
+              SizedBox(width: 4.0)
+              InkWell:
+                key: Key("ide_global_search_case")
+                onTap: onToggleCase
+                borderRadius: BorderRadius.circular(5.0)
+                child: Container(
+                  padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 7.0),
+                  decoration: BoxDecoration(color: if caseSensitive: th.accentColor.withValues(alpha: 0.25) else: th.inputBg, borderRadius: BorderRadius.circular(5.0), border: Border.all(color: if caseSensitive: th.accentColor else: th.borderColor)),
+                  child: Text("Aa", style: TextStyle(color: if caseSensitive: th.accentColor else: th.textMuted, fontFamily: "JetBrainsMono", fontSize: 11.0, fontWeight: FontWeight.w800))
+                )
+          SizedBox(height: 8.0)
+          Text(
+            if queryCtrl.text.trim().isEmpty: _t("اكتب أي نص للبحث الفوري في كل الملفات", "Type to search across all project files") else: _t("{hits.length} نتيجة مطابقة", "{hits.length} result(s) found"),
+            style: TextStyle(color: th.textMuted, fontSize: 10.8, fontWeight: FontWeight.w600)
+          )
+          SizedBox(height: 6.0)
+          Expanded:
+            child: if hits.isEmpty: Center(child: Icon(Icons.manage_search_rounded, size: 36.0, color: th.textMuted.withValues(alpha: 0.3))) else: ListView.builder(itemCount: hits.length, itemBuilder: hitItemBuilder)
+
+# VS Code Unified Command Palette (`>`), Quick Open File (`Ctrl+P`), and Go to Line (`:`)
+showIdeCommandPalette(
+  context: BuildContext,
+  theme: IdeThemeConfig,
+  initialPrefix: String,
+  commands: List<IdeCommandEntry>,
+  filePaths: List<String>,
+  activeFileContent: String,
+  isArabic: bool,
+  onOpenFile: (String) -> void,
+  onGoToLine: (int, int) -> void
+) -> void:
+  ctrl = TextEditingController(text: initialPrefix)
+  ctrl.selection = TextSelection.collapsed(offset: initialPrefix.length)
+  var selectedIdx = 0
+
+  t = (ar: String, en: String) -> if isArabic: ar else: en
+
+  dlgBuilder = (ctx: BuildContext) -> :
+    return StatefulBuilder:
+      builder: (sCtx: BuildContext, setDlg: StateSetter) -> :
+        raw = ctrl.text
+        isCmdMode = raw.startsWith(">")
+        isLineMode = raw.startsWith(":")
+        query = if isCmdMode or isLineMode: raw.substring(1).trim().toLowerCase() else: raw.trim().toLowerCase()
+
+        var filteredCmds: List<IdeCommandEntry> = []
+        var filteredFiles: List<String> = []
+        var targetLine = 1
+        var targetCol = 1
+        var linePreview = ""
+
+        if isCmdMode:
+          for c in commands:
+            hay = "{c.arLabel} {c.enLabel} {c.shortcut}".toLowerCase()
+            if query.isEmpty or hay.contains(query):
+              filteredCmds.add(c)
+        else if isLineMode:
+          parts = query.split(":")
+          if parts.isNotEmpty:
+            targetLine = int.tryParse(parts[0].trim()) ?? 1
+          if parts.length > 1:
+            targetCol = int.tryParse(parts[1].trim()) ?? 1
+          lines = activeFileContent.split("\n")
+          safeL = if targetLine < 1: 1 else if targetLine > lines.length: lines.length else: targetLine
+          targetLine = safeL
+          linePreview = if lines.isNotEmpty: lines[safeL - 1].trim() else: ""
+        else:
+          for fp in filePaths:
+            if fp.endsWith("/.keep"):
+              continue
+            if query.isEmpty or fp.toLowerCase().contains(query):
+              filteredFiles.add(fp)
+
+        itemCount = if isCmdMode: filteredCmds.length else if isLineMode: 1 else: filteredFiles.length
+        safeSel = if itemCount <= 0: 0 else if selectedIdx >= itemCount: itemCount - 1 else: selectedIdx
+
+        executeSelected = () -> :
+          Navigator.of(ctx).pop()
+          if isCmdMode:
+            if filteredCmds.isNotEmpty:
+              filteredCmds[safeSel].onRun()
+          else if isLineMode:
+            onGoToLine(targetLine, targetCol)
+          else:
+            if filteredFiles.isNotEmpty:
+              onOpenFile(filteredFiles[safeSel])
+
+        modeHint = if isCmdMode: t("اكتب اسماً لتنفيذ أمر IDE...", "Type a command to run...") else if isLineMode: t("اكتب رقم السطر (مثال :42 أو :42:10)", "Type line number (e.g. :42 or :42:10)") else: t("ابحث عن ملف لفتحه (أو اكتب > للأوامر، : للسطر)", "Search files by name (type > for commands, : for line)")
+        onPaletteChanged = (_: String) -> :
+          updSel = () -> :
+            selectedIdx = 0
+          setDlg(updSel)
+
+        paletteItemBuilder = (_: BuildContext, i: int) -> :
+          isSel = i == safeSel
+          if isCmdMode:
+            cmd = filteredCmds[i]
+            onRunThis = () -> :
+              Navigator.of(ctx).pop()
+              cmd.onRun()
+            return InkWell(
+              key: Key("ide_cmd_{cmd.id}"),
+              onTap: onRunThis,
+              child: Container(
+                padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0),
+                color: if isSel: theme.accentColor.withValues(alpha: 0.22) else: Colors.transparent,
+                child: Row(
+                  children: [
+                    Icon(cmd.icon, size: 16.0, color: if isSel: theme.accentColor else: theme.textMuted),
+                    SizedBox(width: 9.0),
+                    Expanded(child: Text(t(cmd.arLabel, cmd.enLabel), style: TextStyle(color: theme.textPrimary, fontSize: 12.5, fontWeight: if isSel: FontWeight.w700 else: FontWeight.w500))),
+                    if cmd.shortcut.isNotEmpty:
+                      Container(
+                        padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0),
+                        decoration: BoxDecoration(color: theme.inputBg, borderRadius: BorderRadius.circular(4.0), border: Border.all(color: theme.borderColor)),
+                        child: Text(cmd.shortcut, textDirection: TextDirection.ltr, style: TextStyle(color: theme.textMuted, fontFamily: "JetBrainsMono", fontSize: 10.0, fontWeight: FontWeight.w600))
+                      )
+                  ]
+                )
+              )
+            )
+          fp = filteredFiles[i]
+          slash = fp.lastIndexOf("/")
+          baseName = if slash >= 0: fp.substring(slash + 1) else: fp
+          dirName = if slash >= 0: fp.substring(0, slash) else: ""
+          onOpenThis = () -> :
+            Navigator.of(ctx).pop()
+            onOpenFile(fp)
+          return InkWell(
+            key: Key("ide_quickopen_{fp}"),
+            onTap: onOpenThis,
+            child: Container(
+              padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0),
+              color: if isSel: theme.accentColor.withValues(alpha: 0.22) else: Colors.transparent,
+              child: Row(
+                children: [
+                  Icon(ideFileIconFor(fp), size: 16.0, color: ideFileColorFor(fp)),
+                  SizedBox(width: 9.0),
+                  Text(baseName, textDirection: TextDirection.ltr, style: TextStyle(color: theme.textPrimary, fontFamily: "JetBrainsMono", fontSize: 12.2, fontWeight: FontWeight.w700)),
+                  if dirName.isNotEmpty:
+                    SizedBox(width: 8.0),
+                  if dirName.isNotEmpty:
+                    Expanded(child: Text(dirName, textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: theme.textMuted, fontFamily: "JetBrainsMono", fontSize: 10.8)))
+                ]
+              )
+            )
+          )
+
+        var paletteBody: Widget = SizedBox.shrink()
+        if isLineMode:
+          paletteBody = InkWell(
+            key: Key("ide_palette_goto_line_row"),
+            onTap: executeSelected,
+            child: Container(
+              padding: EdgeInsets.symmetric(horizontal: 14.0, vertical: 12.0),
+              color: theme.accentColor.withValues(alpha: 0.16),
+              child: Row(
+                children: [
+                  Icon(Icons.subdirectory_arrow_right_rounded, size: 17.0, color: theme.accentColor),
+                  SizedBox(width: 8.0),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(t("الانتقال إلى السطر {targetLine}، العمود {targetCol}", "Go to Line {targetLine}, Column {targetCol}"), style: TextStyle(color: theme.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                        if linePreview.isNotEmpty:
+                          Text(linePreview, textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: theme.textMuted, fontFamily: "JetBrainsMono", fontSize: 11.0))
+                      ]
+                    )
+                  )
+                ]
+              )
+            )
+          )
+        else:
+          paletteBody = Flexible(
+            child: if itemCount == 0: Padding(padding: EdgeInsets.all(18.0), child: Text(t("لا توجد نتائج مطابقة", "No matching results"), style: TextStyle(color: theme.textMuted, fontSize: 12.0))) else: ListView.builder(shrinkWrap: true, padding: EdgeInsets.symmetric(vertical: 4.0), itemCount: itemCount, itemBuilder: paletteItemBuilder)
+          )
+
+        return Align:
+          alignment: Alignment.topCenter
+          child: Padding:
+            padding: EdgeInsets.only(top: 52.0, left: 16.0, right: 16.0)
+            child: Material:
+              color: Colors.transparent
+              child: Container:
+                key: Key("ide_command_palette")
+                width: 560.0
+                constraints: BoxConstraints(maxHeight: 420.0)
+                decoration: BoxDecoration(
+                  color: theme.sidebarBg,
+                  borderRadius: BorderRadius.circular(8.0),
+                  border: Border.all(color: theme.borderColor),
+                  boxShadow: [BoxShadow(color: Color(0x88000000), blurRadius: 24.0, offset: Offset(0.0, 10.0))]
+                )
+                clipBehavior: Clip.antiAlias
+                child: Column:
+                  mainAxisSize: MainAxisSize.min
+                  children:
+                    Container(
+                      padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0),
+                      decoration: BoxDecoration(color: theme.topBarBg, border: Border(bottom: BorderSide(color: theme.borderColor))),
+                      child: Row(
+                        children: [
+                          Icon(if isCmdMode: Icons.terminal_rounded else if isLineMode: Icons.format_list_numbered_rounded else: Icons.search_rounded, size: 18.0, color: theme.accentColor),
+                          SizedBox(width: 8.0),
+                          Expanded(
+                            child: TextField(
+                              key: Key("ide_palette_input"),
+                              controller: ctrl,
+                              autofocus: true,
+                              onChanged: onPaletteChanged,
+                              onSubmitted: (_: String) -> executeSelected(),
+                              style: TextStyle(color: theme.textPrimary, fontFamily: "JetBrainsMono", fontSize: 13.0),
+                              decoration: InputDecoration(isDense: true, border: InputBorder.none, hintText: modeHint, hintStyle: TextStyle(color: theme.textMuted, fontSize: 12.0))
+                            )
+                          ),
+                          InkWell(
+                            onTap: () -> Navigator.of(ctx).pop(),
+                            child: Padding(padding: EdgeInsets.all(4.0), child: Icon(Icons.close_rounded, size: 16.0, color: theme.textMuted))
+                          )
+                        ]
+                      )
+                    )
+                    paletteBody
+  showDialog<void>(context: context, barrierColor: Color(0x55000000), builder: dlgBuilder)

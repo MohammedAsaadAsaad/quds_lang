@@ -20,7 +20,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds/editor_engine.dart';
 
+import 'editor_vscode_features.dart';
 import 'studio_power_tools.dart';
+
+export 'editor_vscode_features.dart';
 
 /// File-type mode for [QudsSyntaxTextController] and [QudsCodeEditorView].
 enum StudioEditorLanguage {
@@ -258,6 +261,10 @@ class QudsSyntaxTextController extends TextEditingController {
   QudsEditorThemePalette palette;
   StudioEditorLanguage language;
   List<QudsEditorDiagnostic> diagnostics = const [];
+  List<(int, int)> findMatches = const [];
+  int activeFindIndex = 0;
+  (int, int)? matchedBrackets;
+  List<(int, int)> wordOccurrences = const [];
 
   @override
   TextSpan buildTextSpan({
@@ -284,7 +291,7 @@ class QudsSyntaxTextController extends TextEditingController {
     bool inError(int start, int end) =>
         errorRanges.any((r) => start < r.$2 && end > r.$1);
 
-    return switch (language) {
+    final baseSpan = switch (language) {
       StudioEditorLanguage.quds =>
         _buildQudsSpans(source, baseStyle, inError, flagLexErrors: true),
       StudioEditorLanguage.json => _buildJsonSpans(source, baseStyle, inError),
@@ -409,6 +416,16 @@ class QudsSyntaxTextController extends TextEditingController {
       StudioEditorLanguage.csv => _buildCsvSpans(source, baseStyle, inError),
       StudioEditorLanguage.plain => TextSpan(style: baseStyle, text: source),
     };
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return applySpanOverlays(
+      baseSpan,
+      findMatches: findMatches,
+      activeFindIndex: activeFindIndex,
+      matchedBrackets: matchedBrackets,
+      wordOccurrences: wordOccurrences,
+      isDark: isDark,
+    );
   }
 
   TextSpan _buildKeywordLangSpans(
@@ -498,8 +515,9 @@ class QudsSyntaxTextController extends TextEditingController {
           ? headStyle
           : (trimmed.startsWith('```') ? codeStyle : baseStyle);
       spans.add(TextSpan(text: line, style: style));
-      if (i + 1 < lines.length)
+      if (i + 1 < lines.length) {
         spans.add(TextSpan(text: '\n', style: baseStyle));
+      }
     }
     return TextSpan(style: _withErr(baseStyle, inError(0, 0)), children: spans);
   }
@@ -1199,6 +1217,17 @@ class QudsCodeEditorView extends StatefulWidget {
     required this.onToggleComment,
     required this.isArabic,
     this.onInlineValueEdited,
+    this.editorHandle,
+    this.vscodeStyle = false,
+    this.showHeaderBar,
+    this.showQuickKeys,
+    this.showMinimap,
+    this.onGoToDefinition,
+    this.onCursorChanged,
+    this.onSave,
+    this.onOpenCommandPalette,
+    this.onOpenQuickOpen,
+    this.onOpenGoToLine,
   });
 
   final QudsSyntaxTextController controller;
@@ -1218,6 +1247,17 @@ class QudsCodeEditorView extends StatefulWidget {
   final VoidCallback onToggleComment;
   final bool isArabic;
   final VoidCallback? onInlineValueEdited;
+  final QudsCodeEditorHandle? editorHandle;
+  final bool vscodeStyle;
+  final bool? showHeaderBar;
+  final bool? showQuickKeys;
+  final bool? showMinimap;
+  final void Function(String symbol, int offset)? onGoToDefinition;
+  final void Function(int line, int column, int selectionLength)? onCursorChanged;
+  final VoidCallback? onSave;
+  final VoidCallback? onOpenCommandPalette;
+  final VoidCallback? onOpenQuickOpen;
+  final VoidCallback? onOpenGoToLine;
 
   @override
   State<QudsCodeEditorView> createState() => _QudsCodeEditorViewState();
@@ -1225,6 +1265,27 @@ class QudsCodeEditorView extends StatefulWidget {
 
 class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   bool _wordWrap = false;
+  late bool _showMinimap;
+  double _fontSize = 13.0;
+  int _activeLine = 1;
+  int _activeColumn = 1;
+  int _selectionLength = 0;
+  double _lastRowHeight = 21.06;
+
+  // VS Code Find & Replace state
+  bool _findOpen = false;
+  bool _showReplace = false;
+  bool _caseSensitive = false;
+  bool _useRegex = false;
+  final TextEditingController _findCtrl = TextEditingController();
+  final TextEditingController _replaceCtrl = TextEditingController();
+  final FocusNode _findFocusNode = FocusNode();
+  List<(int, int)> _findMatches = const [];
+  int _activeFindIndex = 0;
+
+  // VS Code Hover Info state
+  QudsHoverInfo? _hoverInfo;
+
   final ScrollController _hScrollController = ScrollController();
   final ScrollController _vScrollController = ScrollController();
   final ScrollController _popupScrollController = ScrollController();
@@ -1263,12 +1324,19 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   @override
   void initState() {
     super.initState();
+    _showMinimap = widget.showMinimap ?? widget.vscodeStyle;
     _lastText = widget.controller.text;
     _lastCursorOffset = widget.controller.selection.baseOffset;
     widget.controller.addListener(_onControllerChanged);
+    _findCtrl.addListener(_recomputeFindMatches);
     _attachFocusNode(widget.focusNode);
+    _attachHandle(widget.editorHandle);
     _hScrollController.addListener(_onScrollChanged);
     _vScrollController.addListener(_onScrollChanged);
+    _syncCursorAndHighlights(notifyHandle: false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _publishHandleState();
+    });
   }
 
   @override
@@ -1282,16 +1350,351 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       _popupTriggered = false;
       _suppressNextTextChange = false;
       _selectedCompletionIndex = 0;
+      _hoverInfo = null;
+      _syncCursorAndHighlights(notifyHandle: true);
+      if (_findOpen) {
+        _recomputeFindMatches();
+      }
     }
     if (oldWidget.focusNode != widget.focusNode) {
       _detachFocusNode(oldWidget.focusNode);
       _attachFocusNode(widget.focusNode);
+    }
+    if (oldWidget.editorHandle != widget.editorHandle) {
+      oldWidget.editorHandle?.detach();
+      _attachHandle(widget.editorHandle);
+    }
+    if (oldWidget.showMinimap != widget.showMinimap &&
+        widget.showMinimap != null) {
+      _showMinimap = widget.showMinimap!;
     }
     if (oldWidget.completions != widget.completions) {
       final len = math.min(widget.completions.length, 10);
       if (len == 0 || _selectedCompletionIndex >= len) {
         _selectedCompletionIndex = 0;
       }
+    }
+  }
+
+  void _attachHandle(QudsCodeEditorHandle? handle) {
+    handle?.attach(
+      jumpToLine: _jumpToLine,
+      openFind: _openFind,
+      closeFind: _closeFind,
+      toggleMinimap: _toggleMinimap,
+      toggleWordWrap: _toggleWordWrap,
+      zoomIn: _zoomIn,
+      zoomOut: _zoomOut,
+      resetZoom: _resetZoom,
+      duplicateLine: _duplicateLine,
+      moveLine: _moveLine,
+      deleteLine: _deleteLine,
+      selectLine: _selectLine,
+      showHover: _showHoverAtCaret,
+    );
+  }
+
+  void _publishHandleState() {
+    final totalLines = '\n'.allMatches(widget.controller.text).length + 1;
+    widget.editorHandle?.updateState(
+      cursorLine: _activeLine,
+      cursorColumn: _activeColumn,
+      selectionLength: _selectionLength,
+      totalLines: totalLines,
+      fontSize: _fontSize,
+      wordWrap: _wordWrap,
+      showMinimap: _showMinimap,
+      findOpen: _findOpen,
+    );
+    widget.onCursorChanged?.call(_activeLine, _activeColumn, _selectionLength);
+  }
+
+  void _syncCursorAndHighlights({bool notifyHandle = true}) {
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final offset =
+        (sel.isValid ? sel.extentOffset : 0).clamp(0, text.length);
+    final (line, col) = computeCursorLineColumn(text, offset);
+    final selLen = sel.isValid ? (sel.end - sel.start).abs() : 0;
+    final brackets = findMatchingBracketPair(text, offset);
+    final occurrences = findWordOccurrences(text, offset);
+
+    widget.controller.matchedBrackets = brackets;
+    widget.controller.wordOccurrences = occurrences;
+
+    final changed = line != _activeLine ||
+        col != _activeColumn ||
+        selLen != _selectionLength;
+    _activeLine = line;
+    _activeColumn = col;
+    _selectionLength = selLen;
+    if (notifyHandle && changed) {
+      _publishHandleState();
+    }
+  }
+
+  void _jumpToLine(int line, {int column = 1}) {
+    final text = widget.controller.text;
+    final off = offsetForLineColumn(text, line, column: column);
+    widget.controller.selection = TextSelection.collapsed(offset: off);
+    widget.focusNode.requestFocus();
+    if (_vScrollController.hasClients) {
+      final viewport = _vScrollController.position.viewportDimension;
+      final target = math.max(0.0, (line - 1) * _lastRowHeight - viewport * 0.3);
+      final clamped =
+          target.clamp(0.0, _vScrollController.position.maxScrollExtent);
+      _vScrollController.animateTo(
+        clamped,
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+      );
+    }
+    _syncCursorAndHighlights(notifyHandle: true);
+    if (mounted) setState(() {});
+  }
+
+  void _openFind({bool replace = false}) {
+    final sel = widget.controller.selection;
+    final text = widget.controller.text;
+    if (sel.isValid && !sel.isCollapsed) {
+      final selected = text.substring(
+        sel.start.clamp(0, text.length),
+        sel.end.clamp(0, text.length),
+      );
+      if (selected.isNotEmpty && !selected.contains('\n')) {
+        _findCtrl.text = selected;
+        _findCtrl.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: selected.length,
+        );
+      }
+    }
+    setState(() {
+      _findOpen = true;
+      _showReplace = replace || _showReplace;
+      _hoverInfo = null;
+    });
+    _recomputeFindMatches();
+    _publishHandleState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _findFocusNode.requestFocus();
+    });
+  }
+
+  void _closeFind() {
+    if (!_findOpen) return;
+    widget.controller.findMatches = const [];
+    widget.controller.activeFindIndex = 0;
+    setState(() {
+      _findOpen = false;
+      _findMatches = const [];
+      _activeFindIndex = 0;
+    });
+    _publishHandleState();
+    widget.focusNode.requestFocus();
+  }
+
+  void _recomputeFindMatches() {
+    if (!_findOpen) return;
+    final matches = findTextMatches(
+      widget.controller.text,
+      _findCtrl.text,
+      caseSensitive: _caseSensitive,
+      useRegex: _useRegex,
+    );
+    var nextIdx = _activeFindIndex;
+    if (matches.isEmpty) {
+      nextIdx = 0;
+    } else if (nextIdx >= matches.length) {
+      nextIdx = 0;
+    }
+    widget.controller.findMatches = matches;
+    widget.controller.activeFindIndex = nextIdx;
+    if (mounted) {
+      setState(() {
+        _findMatches = matches;
+        _activeFindIndex = nextIdx;
+      });
+    }
+  }
+
+  void _navigateFindMatch(int delta) {
+    if (_findMatches.isEmpty) return;
+    final next =
+        (_activeFindIndex + delta + _findMatches.length) % _findMatches.length;
+    final (start, end) = _findMatches[next];
+    widget.controller.activeFindIndex = next;
+    widget.controller.selection =
+        TextSelection(baseOffset: start, extentOffset: end);
+    final (line, _) = computeCursorLineColumn(widget.controller.text, start);
+    if (_vScrollController.hasClients) {
+      final viewport = _vScrollController.position.viewportDimension;
+      final target = math.max(0.0, (line - 1) * _lastRowHeight - viewport * 0.35);
+      _vScrollController.animateTo(
+        target.clamp(0.0, _vScrollController.position.maxScrollExtent),
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOut,
+      );
+    }
+    setState(() => _activeFindIndex = next);
+  }
+
+  void _replaceOneMatch() {
+    if (_findMatches.isEmpty) return;
+    final idx = _activeFindIndex.clamp(0, _findMatches.length - 1);
+    final (start, end) = _findMatches[idx];
+    final text = widget.controller.text;
+    if (start < 0 || end > text.length || start > end) return;
+    final repl = _replaceCtrl.text;
+    final updated = text.replaceRange(start, end, repl);
+    widget.controller.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: start + repl.length),
+    );
+    _recomputeFindMatches();
+  }
+
+  void _replaceAllMatches() {
+    if (_findMatches.isEmpty) return;
+    final text = widget.controller.text;
+    final repl = _replaceCtrl.text;
+    final buf = StringBuffer();
+    var cursor = 0;
+    for (final (s, e) in _findMatches) {
+      if (s < cursor || e > text.length) continue;
+      buf.write(text.substring(cursor, s));
+      buf.write(repl);
+      cursor = e;
+    }
+    buf.write(text.substring(cursor));
+    final updated = buf.toString();
+    widget.controller.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(
+        offset: math.min(widget.controller.selection.baseOffset.clamp(0, updated.length), updated.length),
+      ),
+    );
+    _recomputeFindMatches();
+  }
+
+  void _toggleMinimap() {
+    setState(() => _showMinimap = !_showMinimap);
+    _publishHandleState();
+  }
+
+  void _zoomIn() {
+    setState(() => _fontSize = (_fontSize + 1.0).clamp(10.0, 24.0));
+    _publishHandleState();
+  }
+
+  void _zoomOut() {
+    setState(() => _fontSize = (_fontSize - 1.0).clamp(10.0, 24.0));
+    _publishHandleState();
+  }
+
+  void _resetZoom() {
+    setState(() => _fontSize = 13.0);
+    _publishHandleState();
+  }
+
+  void _applyEditResult(QudsEditResult res) {
+    _suppressNextTextChange = true;
+    widget.controller.value = TextEditingValue(
+      text: res.text,
+      selection: TextSelection(
+        baseOffset: res.selectionStart.clamp(0, res.text.length),
+        extentOffset: res.selectionEnd.clamp(0, res.text.length),
+      ),
+    );
+    _lastText = res.text;
+    _lastCursorOffset = res.selectionEnd;
+    _suppressNextTextChange = false;
+    _syncCursorAndHighlights(notifyHandle: true);
+    if (mounted) setState(() {});
+  }
+
+  void _moveLine({bool up = false}) {
+    final sel = widget.controller.selection;
+    if (!sel.isValid) return;
+    final res = moveLinesOperation(
+      widget.controller.text,
+      sel.start,
+      sel.end,
+      up: up,
+    );
+    if (res != null) _applyEditResult(res);
+  }
+
+  void _duplicateLine({bool up = false}) {
+    final sel = widget.controller.selection;
+    if (!sel.isValid) return;
+    final res = duplicateLinesOperation(
+      widget.controller.text,
+      sel.start,
+      sel.end,
+      up: up,
+    );
+    _applyEditResult(res);
+  }
+
+  void _deleteLine() {
+    final sel = widget.controller.selection;
+    if (!sel.isValid) return;
+    final res = deleteLinesOperation(
+      widget.controller.text,
+      sel.start,
+      sel.end,
+    );
+    _applyEditResult(res);
+  }
+
+  void _selectLine() {
+    final sel = widget.controller.selection;
+    if (!sel.isValid) return;
+    widget.controller.selection = selectLineOperation(
+      widget.controller.text,
+      sel.start,
+      sel.end,
+    );
+    _syncCursorAndHighlights(notifyHandle: true);
+    if (mounted) setState(() {});
+  }
+
+  bool _copyCurrentLineIfNoSelection() {
+    final sel = widget.controller.selection;
+    if (!sel.isValid || !sel.isCollapsed) return false;
+    final text = widget.controller.text;
+    if (text.isEmpty) return true;
+    final pos = sel.baseOffset.clamp(0, text.length);
+    final lineStart = pos == 0 ? 0 : text.lastIndexOf('\n', pos - 1) + 1;
+    final nextNl = text.indexOf('\n', pos);
+    final copied = nextNl >= 0
+        ? text.substring(lineStart, nextNl + 1)
+        : '${text.substring(lineStart)}\n';
+    Clipboard.setData(ClipboardData(text: copied));
+    return true;
+  }
+
+  void _showHoverAtCaret() {
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final offset =
+        (sel.isValid ? sel.baseOffset : 0).clamp(0, text.length);
+    final info = widget.controller.engine.hoverAt(text, offset);
+    if (mounted) {
+      setState(() => _hoverInfo = info);
+    }
+  }
+
+  void _triggerGoToDefinition() {
+    if (widget.onGoToDefinition == null) return;
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final offset =
+        (sel.isValid ? sel.baseOffset : 0).clamp(0, text.length);
+    final ident = extractIdentifierAt(text, offset);
+    if (ident != null) {
+      widget.onGoToDefinition!(ident, offset);
     }
   }
 
@@ -1317,7 +1720,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   }
 
   void _onScrollChanged() {
-    if (_isDesktopPopupVisible && mounted) {
+    if ((_isDesktopPopupVisible || _hoverInfo != null) && mounted) {
       setState(() {});
     }
   }
@@ -1325,9 +1728,14 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   void _onControllerChanged() {
     final text = widget.controller.text;
     final offset = widget.controller.selection.baseOffset;
+    _syncCursorAndHighlights(notifyHandle: true);
     if (text != _lastText) {
       _lastText = text;
       _lastCursorOffset = offset;
+      _hoverInfo = null;
+      if (_findOpen) {
+        _recomputeFindMatches();
+      }
       if (_suppressNextTextChange) {
         _suppressNextTextChange = false;
         if (_popupTriggered && mounted) {
@@ -1343,8 +1751,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
         offset,
         widget.controller.language.documentLanguage,
       );
-      if (mounted &&
-          (_popupTriggered != shouldShow || _selectedCompletionIndex != 0)) {
+      if (mounted) {
         setState(() {
           _popupTriggered = shouldShow;
           _selectedCompletionIndex = 0;
@@ -1352,11 +1759,14 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       }
     } else if (offset != _lastCursorOffset) {
       _lastCursorOffset = offset;
-      // Moving the cursor without typing dismisses the popup cleanly.
-      if (_popupTriggered && mounted) {
+      // Moving the cursor without typing dismisses popups & refreshes active-line highlight cleanly.
+      if (mounted) {
         setState(() {
-          _popupTriggered = false;
-          _selectedCompletionIndex = 0;
+          if (_popupTriggered) {
+            _popupTriggered = false;
+            _selectedCompletionIndex = 0;
+          }
+          _hoverInfo = null;
         });
       }
     }
@@ -1373,6 +1783,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     _lastText = widget.controller.text;
     _lastCursorOffset = widget.controller.selection.baseOffset;
     _suppressNextTextChange = false;
+    _syncCursorAndHighlights(notifyHandle: true);
   }
 
   void _scrollSelectedIntoView(int index) {
@@ -1437,18 +1848,178 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
 
   KeyEventResult _handleEditorKeyEvent(FocusNode node, KeyEvent event) {
     final hw = HardwareKeyboard.instance;
+    final ctrlOrMeta = hw.isControlPressed || hw.isMetaPressed;
 
-    // Smart Cut (Ctrl+X / Cmd+X): cut full line when no text is selected;
-    // when text is selected, fall through to standard selection cut.
-    if (event is KeyDownEvent &&
-        event.logicalKey == LogicalKeyboardKey.keyX &&
-        (hw.isControlPressed || hw.isMetaPressed) &&
-        !hw.isAltPressed &&
-        !hw.isShiftPressed &&
-        widget.controller.selection.isValid &&
-        widget.controller.selection.isCollapsed) {
-      if (_cutCurrentLineIfNoSelection()) {
+    if (event is KeyDownEvent) {
+      // VS Code Ctrl+S / Cmd+S: Save
+      if (event.logicalKey == LogicalKeyboardKey.keyS &&
+          ctrlOrMeta &&
+          !hw.isAltPressed &&
+          widget.onSave != null) {
+        widget.onSave!();
         return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+Shift+P / F1: Command Palette
+      if (((event.logicalKey == LogicalKeyboardKey.keyP &&
+                  ctrlOrMeta &&
+                  hw.isShiftPressed) ||
+              event.logicalKey == LogicalKeyboardKey.f1) &&
+          widget.onOpenCommandPalette != null) {
+        widget.onOpenCommandPalette!();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+P: Quick Open File
+      if (event.logicalKey == LogicalKeyboardKey.keyP &&
+          ctrlOrMeta &&
+          !hw.isShiftPressed &&
+          !hw.isAltPressed &&
+          widget.onOpenQuickOpen != null) {
+        widget.onOpenQuickOpen!();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+G: Go to Line
+      if (event.logicalKey == LogicalKeyboardKey.keyG &&
+          ctrlOrMeta &&
+          !hw.isShiftPressed &&
+          !hw.isAltPressed &&
+          widget.onOpenGoToLine != null) {
+        widget.onOpenGoToLine!();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+F: Find
+      if (event.logicalKey == LogicalKeyboardKey.keyF &&
+          ctrlOrMeta &&
+          !hw.isShiftPressed &&
+          !hw.isAltPressed) {
+        _openFind(replace: false);
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+H: Find & Replace
+      if (event.logicalKey == LogicalKeyboardKey.keyH &&
+          ctrlOrMeta &&
+          !hw.isShiftPressed &&
+          !hw.isAltPressed) {
+        _openFind(replace: true);
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+Shift+K: Delete Line
+      if (event.logicalKey == LogicalKeyboardKey.keyK &&
+          ctrlOrMeta &&
+          hw.isShiftPressed &&
+          !hw.isAltPressed) {
+        _deleteLine();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+K: Show Hover Documentation at Caret
+      if (event.logicalKey == LogicalKeyboardKey.keyK &&
+          ctrlOrMeta &&
+          !hw.isShiftPressed &&
+          !hw.isAltPressed) {
+        _showHoverAtCaret();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+L: Select Current Line
+      if (event.logicalKey == LogicalKeyboardKey.keyL &&
+          ctrlOrMeta &&
+          !hw.isShiftPressed &&
+          !hw.isAltPressed) {
+        _selectLine();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code F12: Go to Definition
+      if (event.logicalKey == LogicalKeyboardKey.f12 &&
+          !ctrlOrMeta &&
+          !hw.isAltPressed &&
+          !hw.isShiftPressed &&
+          widget.onGoToDefinition != null) {
+        _triggerGoToDefinition();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Alt+Shift+Up / Alt+Shift+Down: Duplicate Line Up / Down
+      if (hw.isAltPressed &&
+          hw.isShiftPressed &&
+          !ctrlOrMeta &&
+          (event.logicalKey == LogicalKeyboardKey.arrowUp ||
+              event.logicalKey == LogicalKeyboardKey.arrowDown)) {
+        _duplicateLine(up: event.logicalKey == LogicalKeyboardKey.arrowUp);
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Alt+Up / Alt+Down: Move Line Up / Down
+      if (hw.isAltPressed &&
+          !hw.isShiftPressed &&
+          !ctrlOrMeta &&
+          (event.logicalKey == LogicalKeyboardKey.arrowUp ||
+              event.logicalKey == LogicalKeyboardKey.arrowDown)) {
+        _moveLine(up: event.logicalKey == LogicalKeyboardKey.arrowUp);
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Zoom In / Out / Reset (Ctrl+= / Ctrl+- / Ctrl+0)
+      if (ctrlOrMeta && !hw.isAltPressed) {
+        if (event.logicalKey == LogicalKeyboardKey.equal ||
+            event.logicalKey == LogicalKeyboardKey.add ||
+            event.logicalKey == LogicalKeyboardKey.numpadAdd) {
+          _zoomIn();
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.minus ||
+            event.logicalKey == LogicalKeyboardKey.numpadSubtract) {
+          _zoomOut();
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.digit0 ||
+            event.logicalKey == LogicalKeyboardKey.numpad0) {
+          _resetZoom();
+          return KeyEventResult.handled;
+        }
+      }
+
+      // Smart Copy (Ctrl+C / Cmd+C): copy full line when no text is selected
+      if (event.logicalKey == LogicalKeyboardKey.keyC &&
+          ctrlOrMeta &&
+          !hw.isAltPressed &&
+          !hw.isShiftPressed &&
+          widget.controller.selection.isValid &&
+          widget.controller.selection.isCollapsed) {
+        if (_copyCurrentLineIfNoSelection()) {
+          return KeyEventResult.handled;
+        }
+      }
+
+      // Smart Cut (Ctrl+X / Cmd+X): cut full line when no text is selected;
+      // when text is selected, fall through to standard selection cut.
+      if (event.logicalKey == LogicalKeyboardKey.keyX &&
+          ctrlOrMeta &&
+          !hw.isAltPressed &&
+          !hw.isShiftPressed &&
+          widget.controller.selection.isValid &&
+          widget.controller.selection.isCollapsed) {
+        if (_cutCurrentLineIfNoSelection()) {
+          return KeyEventResult.handled;
+        }
+      }
+
+      // Esc dismisses Hover Card -> Find Bar -> Completion Popup cleanly
+      if (event.logicalKey == LogicalKeyboardKey.escape) {
+        if (_hoverInfo != null) {
+          setState(() => _hoverInfo = null);
+          return KeyEventResult.handled;
+        }
+        if (_findOpen) {
+          _closeFind();
+          return KeyEventResult.handled;
+        }
       }
     }
 
@@ -1501,7 +2072,10 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     return _chainedOnKeyEvent?.call(node, event) ?? KeyEventResult.ignored;
   }
 
-  void _toggleWordWrap() => setState(() => _wordWrap = !_wordWrap);
+  void _toggleWordWrap() {
+    setState(() => _wordWrap = !_wordWrap);
+    _publishHandleState();
+  }
 
   double _measureCanvasWidth(
     String text,
@@ -1919,7 +2493,12 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChanged);
+    widget.editorHandle?.detach();
     _detachFocusNode(widget.focusNode);
+    _findCtrl.removeListener(_recomputeFindMatches);
+    _findCtrl.dispose();
+    _replaceCtrl.dispose();
+    _findFocusNode.dispose();
     _hScrollController.removeListener(_onScrollChanged);
     _vScrollController.removeListener(_onScrollChanged);
     _hScrollController.dispose();
@@ -1928,24 +2507,60 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     super.dispose();
   }
 
+  double _measureCharWidth(TextStyle style, TextScaler textScaler) {
+    final tp = TextPainter(
+      text: TextSpan(text: '0', style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+      maxLines: 1,
+    )..layout();
+    final w = tp.width;
+    tp.dispose();
+    return w > 0 ? w : 7.8;
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = widget.palette;
     final analysis = widget.analysis;
     final isArabic = widget.isArabic;
     final lang = widget.controller.language;
-    final lineCount = '\n'.allMatches(widget.controller.text).length + 1;
+    final text = widget.controller.text;
+    final lineCount = '\n'.allMatches(text).length + 1;
     final bg = Color(palette.background);
     final gutterBg = Color(palette.gutterBackground);
     final gutterFg = Color(palette.gutterForeground);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final isDesktop = MediaQuery.of(context).size.width >= 700;
     _isDesktopLayout = isDesktop;
-    const fontSize = 13.0;
+    final fontSize = _fontSize;
     const lineHeight = 1.62;
     final textScaler = MediaQuery.textScalerOf(context);
     final rowHeight = textScaler.scale(fontSize) * lineHeight;
-    final gutterWidth = (lang.supportsBreakpoints ? 44.0 : 30.0) +
-        math.max(2, lineCount.toString().length) * 8.5;
+    _lastRowHeight = rowHeight;
+    final showHeader = widget.showHeaderBar ?? !widget.vscodeStyle;
+    final showQuickKeysBar =
+        widget.showQuickKeys ?? (!widget.vscodeStyle || !isDesktop);
+    final showMinimapNow = isDesktop && _showMinimap;
+
+    final errorLines = <int>{};
+    final warningLines = <int>{};
+    for (final d in analysis.diagnostics) {
+      if (d.severity == QudsDiagnosticSeverity.error) {
+        errorLines.add(d.line);
+      } else {
+        warningLines.add(d.line);
+      }
+    }
+    final foldStartLines = <int>{
+      for (final f in analysis.foldRanges) f.startLine,
+    };
+    final findMatchLines = <int>{
+      for (final m in _findMatches) computeCursorLineColumn(text, m.$1).$1,
+    };
+
+    final gutterWidth = (lang.supportsBreakpoints ? 46.0 : 32.0) +
+        math.max(2, lineCount.toString().length) * (fontSize * 0.65);
     final codeStyle = TextStyle(
       fontFamily: 'JetBrainsMono',
       fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
@@ -1953,201 +2568,295 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       height: lineHeight,
       color: Color(palette.foreground),
     );
+    final charWidth = _measureCharWidth(codeStyle, textScaler);
 
-    final editorField = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      child: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.tab): () =>
-              widget.onSmartTab(false),
-          const SingleActivator(LogicalKeyboardKey.tab, shift: true): () =>
-              widget.onSmartTab(true),
-          const SingleActivator(LogicalKeyboardKey.bracketRight, control: true):
-              () => widget.onSmartTab(false),
-          const SingleActivator(LogicalKeyboardKey.bracketLeft, control: true):
-              () => widget.onSmartTab(true),
-          if (lang.supportsCommentToggle)
-            const SingleActivator(LogicalKeyboardKey.slash, control: true):
-                widget.onToggleComment,
-          if (lang.supportsFormat)
-            const SingleActivator(LogicalKeyboardKey.keyF,
-                shift: true, alt: true): widget.onFormat,
-          const SingleActivator(LogicalKeyboardKey.keyZ, alt: true):
-              _toggleWordWrap,
-        },
-        child: TextField(
-          key: const Key('quds_code_textfield'),
-          controller: widget.controller,
-          focusNode: widget.focusNode,
-          maxLines: null,
-          keyboardType: TextInputType.multiline,
-          autocorrect: false,
-          enableSuggestions: false,
-          inputFormatters: lang == StudioEditorLanguage.quds
-              ? [QudsSmartEditFormatter(widget.controller.engine)]
-              : const [],
-          style: codeStyle,
-          decoration: const InputDecoration(
-            border: InputBorder.none,
-            isDense: true,
-            contentPadding: EdgeInsets.zero,
+    final editorField = Stack(
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: CustomPaint(
+              painter: QudsEditorGuidesPainter(
+                text: text,
+                activeLine: _activeLine,
+                pausedLine: widget.pausedLine,
+                rowHeight: rowHeight,
+                charWidth: charWidth,
+                horizontalPadding: 10.0,
+                activeLineColor: Color(palette.activeLineBackground)
+                    .withValues(alpha: isDark ? 0.68 : 0.78),
+                pausedLineColor: Color(palette.pausedLineBackground),
+                indentGuideColor:
+                    gutterFg.withValues(alpha: isDark ? 0.22 : 0.28),
+                activeIndentGuideColor:
+                    Color(palette.colorFor(QudsTokenCategory.keyword))
+                        .withValues(alpha: 0.48),
+                wordWrap: _wordWrap,
+              ),
+            ),
           ),
         ),
-      ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.tab): () =>
+                  widget.onSmartTab(false),
+              const SingleActivator(LogicalKeyboardKey.tab, shift: true): () =>
+                  widget.onSmartTab(true),
+              const SingleActivator(LogicalKeyboardKey.bracketRight,
+                  control: true): () => widget.onSmartTab(false),
+              const SingleActivator(LogicalKeyboardKey.bracketLeft,
+                  control: true): () => widget.onSmartTab(true),
+              if (lang.supportsCommentToggle)
+                const SingleActivator(LogicalKeyboardKey.slash, control: true):
+                    widget.onToggleComment,
+              if (lang.supportsFormat)
+                const SingleActivator(LogicalKeyboardKey.keyF,
+                    shift: true, alt: true): widget.onFormat,
+              const SingleActivator(LogicalKeyboardKey.keyZ, alt: true):
+                  _toggleWordWrap,
+            },
+            child: TextField(
+              key: const Key('quds_code_textfield'),
+              controller: widget.controller,
+              focusNode: widget.focusNode,
+              maxLines: null,
+              keyboardType: TextInputType.multiline,
+              autocorrect: false,
+              enableSuggestions: false,
+              cursorColor: const Color(0xFFAEAFAD),
+              cursorWidth: 2.0,
+              inputFormatters: lang == StudioEditorLanguage.quds
+                  ? [QudsSmartEditFormatter(widget.controller.engine)]
+                  : const [],
+              style: codeStyle,
+              decoration: const InputDecoration(
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
 
     return Container(
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: Color(palette.gutterForeground).withValues(alpha: 0.25),
-        ),
-      ),
+      decoration: widget.vscodeStyle
+          ? BoxDecoration(color: bg)
+          : BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: Color(palette.gutterForeground).withValues(alpha: 0.25),
+              ),
+            ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Compact adaptive editor action bar
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: gutterBg,
-              border: Border(
-                bottom: BorderSide(
-                  color: gutterFg.withValues(alpha: 0.2),
+          // Compact adaptive editor action bar (shown in Studio or when showHeaderBar is true)
+          if (showHeader)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: gutterBg,
+                border: Border(
+                  bottom: BorderSide(
+                    color: gutterFg.withValues(alpha: 0.2),
+                  ),
                 ),
               ),
-            ),
-            child: Row(
-              children: [
-                Icon(lang.icon, size: 16, color: lang.badgeColor),
-                if (MediaQuery.sizeOf(context).width >= 480) ...[
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      lang.title(isArabic),
-                      style: TextStyle(
-                        color: Color(palette.foreground),
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+              child: Row(
+                children: [
+                  Icon(lang.icon, size: 16, color: lang.badgeColor),
+                  if (MediaQuery.sizeOf(context).width >= 480) ...[
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        lang.title(isArabic),
+                        style: TextStyle(
+                          color: Color(palette.foreground),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                ],
-                const SizedBox(width: 6),
-                _StatusPill(
-                  key: const Key('editor_language_badge'),
-                  color: lang.badgeColor,
-                  label: lang.badgeLabel,
-                ),
-                const SizedBox(width: 5),
-                if (analysis.hasErrors)
+                  ],
+                  const SizedBox(width: 6),
                   _StatusPill(
-                    color: const Color(0xFFEF4444),
-                    label: isArabic
-                        ? '${analysis.diagnostics.length} خطأ'
-                        : '${analysis.diagnostics.length} error(s)',
-                  )
-                else
-                  _StatusPill(
-                    color: const Color(0xFF10B981),
-                    label: isArabic ? 'سليم' : 'Valid',
+                    key: const Key('editor_language_badge'),
+                    color: lang.badgeColor,
+                    label: lang.badgeLabel,
                   ),
-                const Spacer(),
-                Tooltip(
-                  message: isArabic
-                      ? (_wordWrap
-                          ? 'التفاف الأسطر مفعّل — اضغط للتمرير الأفقي (Alt+Z)'
-                          : 'تمرير أفقي مفعّل — اضغط لتفعيل التفاف الأسطر (Alt+Z)')
-                      : (_wordWrap
-                          ? 'Word Wrap ON — switch to Horizontal Scroll (Alt+Z)'
-                          : 'Horizontal Scroll ON — toggle Word Wrap (Alt+Z)'),
-                  child: IconButton(
-                    key: const Key('btn_toggle_wrap'),
-                    onPressed: _toggleWordWrap,
-                    icon: Icon(
-                      Icons.wrap_text_rounded,
-                      size: 16,
-                      color: _wordWrap ? lang.badgeColor : gutterFg,
+                  const SizedBox(width: 5),
+                  if (analysis.hasErrors)
+                    _StatusPill(
+                      color: const Color(0xFFEF4444),
+                      label: isArabic
+                          ? '${analysis.diagnostics.length} خطأ'
+                          : '${analysis.diagnostics.length} error(s)',
+                    )
+                  else
+                    _StatusPill(
+                      color: const Color(0xFF10B981),
+                      label: isArabic ? 'سليم' : 'Valid',
                     ),
-                    style: _wordWrap
-                        ? IconButton.styleFrom(
-                            backgroundColor:
-                                lang.badgeColor.withValues(alpha: 0.16),
-                          )
-                        : null,
-                    visualDensity: VisualDensity.compact,
-                    constraints:
-                        const BoxConstraints(minWidth: 32, minHeight: 32),
-                    padding: const EdgeInsets.all(4),
-                  ),
-                ),
-                if (lang.supportsCommentToggle)
+                  const Spacer(),
                   Tooltip(
-                    message:
-                        isArabic ? 'تعليق/إلغاء تعليق السطر' : 'Toggle Comment',
+                    message: isArabic
+                        ? 'بحث واستبدال (Ctrl+F / Ctrl+H)'
+                        : 'Find & Replace (Ctrl+F / Ctrl+H)',
                     child: IconButton(
-                      key: const Key('btn_toggle_comment'),
-                      onPressed: widget.onToggleComment,
-                      icon: Icon(Icons.comment_outlined,
-                          size: 16, color: gutterFg),
+                      key: const Key('btn_open_find'),
+                      onPressed: () => _openFind(replace: false),
+                      icon: Icon(
+                        Icons.search_rounded,
+                        size: 16,
+                        color: _findOpen ? lang.badgeColor : gutterFg,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      constraints:
+                          const BoxConstraints(minWidth: 30, minHeight: 30),
+                      padding: const EdgeInsets.all(4),
+                    ),
+                  ),
+                  if (isDesktop)
+                    Tooltip(
+                      message: isArabic
+                          ? 'إظهار/إخفاء خريطة الكود (Minimap)'
+                          : 'Toggle Minimap',
+                      child: IconButton(
+                        key: const Key('btn_toggle_minimap'),
+                        onPressed: _toggleMinimap,
+                        icon: Icon(
+                          Icons.map_outlined,
+                          size: 16,
+                          color: _showMinimap ? lang.badgeColor : gutterFg,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        constraints:
+                            const BoxConstraints(minWidth: 30, minHeight: 30),
+                        padding: const EdgeInsets.all(4),
+                      ),
+                    ),
+                  Tooltip(
+                    message: isArabic
+                        ? (_wordWrap
+                            ? 'التفاف الأسطر مفعّل — اضغط للتمرير الأفقي (Alt+Z)'
+                            : 'تمرير أفقي مفعّل — اضغط لتفعيل التفاف الأسطر (Alt+Z)')
+                        : (_wordWrap
+                            ? 'Word Wrap ON — switch to Horizontal Scroll (Alt+Z)'
+                            : 'Horizontal Scroll ON — toggle Word Wrap (Alt+Z)'),
+                    child: IconButton(
+                      key: const Key('btn_toggle_wrap'),
+                      onPressed: _toggleWordWrap,
+                      icon: Icon(
+                        Icons.wrap_text_rounded,
+                        size: 16,
+                        color: _wordWrap ? lang.badgeColor : gutterFg,
+                      ),
+                      style: _wordWrap
+                          ? IconButton.styleFrom(
+                              backgroundColor:
+                                  lang.badgeColor.withValues(alpha: 0.16),
+                            )
+                          : null,
                       visualDensity: VisualDensity.compact,
                       constraints:
                           const BoxConstraints(minWidth: 32, minHeight: 32),
                       padding: const EdgeInsets.all(4),
                     ),
                   ),
-                if (lang.supportsFormat)
-                  Tooltip(
-                    message: lang == StudioEditorLanguage.json
-                        ? (isArabic ? 'تنسيق JSON' : 'Format JSON')
-                        : (isArabic
-                            ? 'تنسيق الكود (quds format)'
-                            : 'Format Code'),
-                    child: TextButton.icon(
-                      key: const Key('btn_format_code'),
-                      onPressed: widget.onFormat,
-                      icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
-                      label: Text(
-                        isArabic ? 'تنسيق' : 'Format',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                  if (lang.supportsCommentToggle)
+                    Tooltip(
+                      message: isArabic
+                          ? 'تعليق/إلغاء تعليق السطر'
+                          : 'Toggle Comment',
+                      child: IconButton(
+                        key: const Key('btn_toggle_comment'),
+                        onPressed: widget.onToggleComment,
+                        icon: Icon(Icons.comment_outlined,
+                            size: 16, color: gutterFg),
                         visualDensity: VisualDensity.compact,
+                        constraints:
+                            const BoxConstraints(minWidth: 32, minHeight: 32),
+                        padding: const EdgeInsets.all(4),
                       ),
                     ),
-                  ),
-              ],
+                  if (lang.supportsFormat)
+                    Tooltip(
+                      message: lang == StudioEditorLanguage.json
+                          ? (isArabic ? 'تنسيق JSON' : 'Format JSON')
+                          : (isArabic
+                              ? 'تنسيق الكود (quds format)'
+                              : 'Format Code'),
+                      child: TextButton.icon(
+                        key: const Key('btn_format_code'),
+                        onPressed: widget.onFormat,
+                        icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
+                        label: Text(
+                          isArabic ? 'تنسيق' : 'Format',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
 
           // Signature help bar when typing inside a Quds call
           if (lang == StudioEditorLanguage.quds && widget.signatureHelp != null)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-              color: Color(palette.activeLineBackground),
+              decoration: BoxDecoration(
+                color: Color(palette.activeLineBackground),
+                border: Border(
+                  bottom: BorderSide(
+                    color: gutterFg.withValues(alpha: 0.2),
+                  ),
+                ),
+              ),
               child: Directionality(
                 textDirection: TextDirection.ltr,
-                child: Text(
-                  widget.signatureHelp!.label,
-                  style: TextStyle(
-                    fontFamily: 'JetBrainsMono',
-                    fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
-                    fontSize: 11.5,
-                    color:
-                        Color(palette.colorFor(QudsTokenCategory.functionName)),
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.functions_rounded,
+                      size: 13.5,
+                      color: Color(
+                          palette.colorFor(QudsTokenCategory.functionName)),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        widget.signatureHelp!.label,
+                        style: TextStyle(
+                          fontFamily: 'JetBrainsMono',
+                          fontFamilyFallback: const [
+                            'Cairo',
+                            'IBMPlexSansArabic'
+                          ],
+                          fontSize: 11.5,
+                          color: Color(
+                              palette.colorFor(QudsTokenCategory.functionName)),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
 
-          // Main LTR Code Canvas + Line Number / Breakpoint Gutter + Desktop Floating Autocomplete
+          // Main LTR Code Canvas + Line Number / Diagnostic Gutter + Optional Minimap + Floating Overlays
           Expanded(
             child: Directionality(
               textDirection: TextDirection.ltr,
@@ -2155,128 +2864,260 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                 builder: (context, canvasConstraints) {
                   return Stack(
                     children: [
-                      SingleChildScrollView(
-                        controller: _vScrollController,
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // Line numbers & optional clickable breakpoint gutter
-                            Container(
-                              width: gutterWidth,
-                              color: gutterBg,
-                              padding: const EdgeInsets.only(right: 8, left: 6),
-                              child: Column(
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: SingleChildScrollView(
+                              controller: _vScrollController,
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  for (var line = 1; line <= lineCount; line++)
-                                    InkWell(
-                                      key: Key('gutter_line_$line'),
-                                      onTap: lang.supportsBreakpoints
-                                          ? () =>
-                                              widget.onToggleBreakpoint(line)
-                                          : null,
-                                      child: Container(
-                                        height: rowHeight,
-                                        alignment: Alignment.centerRight,
-                                        decoration: lang.supportsBreakpoints &&
-                                                widget.pausedLine == line
-                                            ? BoxDecoration(
-                                                color: Color(palette
-                                                    .pausedLineBackground),
-                                                borderRadius:
-                                                    BorderRadius.circular(4),
-                                              )
-                                            : null,
-                                        child: Row(
-                                          mainAxisAlignment: lang
-                                                  .supportsBreakpoints
-                                              ? MainAxisAlignment.spaceBetween
-                                              : MainAxisAlignment.end,
-                                          children: [
-                                            if (lang.supportsBreakpoints)
-                                              SizedBox(
-                                                width: 14,
-                                                child: Center(
-                                                  child: widget.breakpoints
-                                                          .contains(line)
-                                                      ? Container(
-                                                          key: Key(
-                                                              'bp_dot_$line'),
-                                                          width: 9,
-                                                          height: 9,
-                                                          decoration:
-                                                              BoxDecoration(
-                                                            color: Color(palette
-                                                                .breakpointColor),
-                                                            shape:
-                                                                BoxShape.circle,
-                                                          ),
-                                                        )
-                                                      : widget.pausedLine ==
-                                                              line
-                                                          ? const Icon(
-                                                              Icons
-                                                                  .play_arrow_rounded,
-                                                              size: 13,
+                                  // Line numbers, diagnostic indicator & clickable breakpoint gutter
+                                  Container(
+                                    width: gutterWidth,
+                                    color: gutterBg,
+                                    padding: const EdgeInsets.only(
+                                        right: 6, left: 4),
+                                    child: Column(
+                                      children: [
+                                        for (var line = 1;
+                                            line <= lineCount;
+                                            line++)
+                                          InkWell(
+                                            key: Key('gutter_line_$line'),
+                                            onTap: lang.supportsBreakpoints
+                                                ? () => widget
+                                                    .onToggleBreakpoint(line)
+                                                : null,
+                                            child: Container(
+                                              height: rowHeight,
+                                              alignment: Alignment.centerRight,
+                                              decoration: BoxDecoration(
+                                                color: lang
+                                                            .supportsBreakpoints &&
+                                                        widget.pausedLine ==
+                                                            line
+                                                    ? Color(palette
+                                                        .pausedLineBackground)
+                                                    : (line == _activeLine
+                                                        ? Color(palette
+                                                                .activeLineBackground)
+                                                            .withValues(
+                                                                alpha: 0.5)
+                                                        : null),
+                                                border: errorLines
+                                                        .contains(line)
+                                                    ? const Border(
+                                                        left: BorderSide(
+                                                          color:
+                                                              Color(0xFFEF4444),
+                                                          width: 2.5,
+                                                        ),
+                                                      )
+                                                    : warningLines
+                                                            .contains(line)
+                                                        ? const Border(
+                                                            left: BorderSide(
                                                               color: Color(
                                                                   0xFFF59E0B),
-                                                            )
-                                                          : null,
-                                                ),
+                                                              width: 2.5,
+                                                            ),
+                                                          )
+                                                        : null,
                                               ),
-                                            Text(
-                                              '$line',
-                                              style: TextStyle(
-                                                fontFamily: 'JetBrainsMono',
-                                                fontFamilyFallback: const [
-                                                  'IBMPlexSansArabic'
+                                              child: Row(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.end,
+                                                children: [
+                                                  if (lang.supportsBreakpoints)
+                                                    SizedBox(
+                                                      width: 13,
+                                                      child: Center(
+                                                        child: widget
+                                                                .breakpoints
+                                                                .contains(line)
+                                                            ? Container(
+                                                                key: Key(
+                                                                    'bp_dot_$line'),
+                                                                width: 8.5,
+                                                                height: 8.5,
+                                                                decoration:
+                                                                    BoxDecoration(
+                                                                  color: Color(
+                                                                      palette
+                                                                          .breakpointColor),
+                                                                  shape: BoxShape
+                                                                      .circle,
+                                                                ),
+                                                              )
+                                                            : widget.pausedLine ==
+                                                                    line
+                                                                ? const Icon(
+                                                                    Icons
+                                                                        .play_arrow_rounded,
+                                                                    size: 13,
+                                                                    color: Color(
+                                                                        0xFFF59E0B),
+                                                                  )
+                                                                : null,
+                                                      ),
+                                                    ),
+                                                  Expanded(
+                                                    child: Text(
+                                                      '$line',
+                                                      textAlign:
+                                                          TextAlign.right,
+                                                      style: TextStyle(
+                                                        fontFamily:
+                                                            'JetBrainsMono',
+                                                        fontFamilyFallback: const [
+                                                          'IBMPlexSansArabic'
+                                                        ],
+                                                        fontSize: math.max(
+                                                            10.0,
+                                                            fontSize - 1.5),
+                                                        fontWeight: line ==
+                                                                _activeLine
+                                                            ? FontWeight.w700
+                                                            : FontWeight.w400,
+                                                        color: lang
+                                                                    .supportsBreakpoints &&
+                                                                widget.pausedLine ==
+                                                                    line
+                                                            ? const Color(
+                                                                0xFFF59E0B)
+                                                            : (line ==
+                                                                    _activeLine
+                                                                ? Color(palette
+                                                                    .foreground)
+                                                                : gutterFg),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  SizedBox(
+                                                    width: 11,
+                                                    child: foldStartLines
+                                                            .contains(line)
+                                                        ? Icon(
+                                                            Icons
+                                                                .keyboard_arrow_down_rounded,
+                                                            size: 11,
+                                                            color: gutterFg
+                                                                .withValues(
+                                                                    alpha:
+                                                                        0.55),
+                                                          )
+                                                        : null,
+                                                  ),
                                                 ],
-                                                fontSize: 11.5,
-                                                color:
-                                                    lang.supportsBreakpoints &&
-                                                            widget.pausedLine ==
-                                                                line
-                                                        ? const Color(
-                                                            0xFFF59E0B)
-                                                        : gutterFg,
                                               ),
                                             ),
-                                          ],
-                                        ),
-                                      ),
+                                          ),
+                                      ],
                                     ),
+                                  ),
+
+                                  // Syntax-highlighted editable text surface
+                                  Expanded(
+                                    child: _wordWrap
+                                        ? editorField
+                                        : LayoutBuilder(
+                                            builder: (context, constraints) {
+                                              final canvasWidth =
+                                                  _measureCanvasWidth(
+                                                text,
+                                                codeStyle,
+                                                constraints.maxWidth,
+                                                textScaler,
+                                              );
+                                              return SingleChildScrollView(
+                                                key: const Key(
+                                                    'studio_editor_hscroll'),
+                                                controller: _hScrollController,
+                                                scrollDirection:
+                                                    Axis.horizontal,
+                                                child: SizedBox(
+                                                  width: canvasWidth,
+                                                  child: editorField,
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                  ),
                                 ],
                               ),
                             ),
-
-                            // Syntax-highlighted editable text surface
-                            Expanded(
-                              child: _wordWrap
-                                  ? editorField
-                                  : LayoutBuilder(
-                                      builder: (context, constraints) {
-                                        final canvasWidth = _measureCanvasWidth(
-                                          widget.controller.text,
-                                          codeStyle,
-                                          constraints.maxWidth,
-                                          textScaler,
-                                        );
-                                        return SingleChildScrollView(
-                                          key: const Key(
-                                              'studio_editor_hscroll'),
-                                          controller: _hScrollController,
-                                          scrollDirection: Axis.horizontal,
-                                          child: SizedBox(
-                                            width: canvasWidth,
-                                            child: editorField,
-                                          ),
-                                        );
-                                      },
-                                    ),
+                          ),
+                          if (showMinimapNow)
+                            QudsEditorMinimap(
+                              text: text,
+                              palette: palette,
+                              activeLine: _activeLine,
+                              breakpoints: widget.breakpoints,
+                              errorLines: errorLines,
+                              warningLines: warningLines,
+                              findMatchLines: findMatchLines,
+                              scrollController: _vScrollController,
+                              rowHeight: rowHeight,
+                              viewportHeight: canvasConstraints.maxHeight,
                             ),
-                          ],
-                        ),
+                        ],
                       ),
+
+                      // Floating VS Code Find & Replace Bar (top-right)
+                      if (_findOpen)
+                        Positioned(
+                          top: 8,
+                          right: showMinimapNow ? 84 : 12,
+                          child: QudsEditorFindBar(
+                            findController: _findCtrl,
+                            replaceController: _replaceCtrl,
+                            findFocusNode: _findFocusNode,
+                            showReplace: _showReplace,
+                            caseSensitive: _caseSensitive,
+                            useRegex: _useRegex,
+                            matchCount: _findMatches.length,
+                            activeMatchIndex: _activeFindIndex,
+                            isDark: isDark,
+                            isArabic: isArabic,
+                            onToggleReplace: () =>
+                                setState(() => _showReplace = !_showReplace),
+                            onToggleCase: () {
+                              setState(() => _caseSensitive = !_caseSensitive);
+                              _recomputeFindMatches();
+                            },
+                            onToggleRegex: () {
+                              setState(() => _useRegex = !_useRegex);
+                              _recomputeFindMatches();
+                            },
+                            onNext: () => _navigateFindMatch(1),
+                            onPrev: () => _navigateFindMatch(-1),
+                            onReplaceOne: _replaceOneMatch,
+                            onReplaceAll: _replaceAllMatches,
+                            onClose: _closeFind,
+                          ),
+                        ),
+
+                      // Floating VS Code Hover Documentation Card (Ctrl+K)
+                      if (_hoverInfo != null)
+                        Positioned(
+                          left: (gutterWidth + 16)
+                              .clamp(12.0, math.max(12.0, canvasConstraints.maxWidth - 390)),
+                          top: 12,
+                          child: QudsEditorHoverCard(
+                            info: _hoverInfo!,
+                            isDark: isDark,
+                            isArabic: isArabic,
+                            onClose: () => setState(() => _hoverInfo = null),
+                            onGoToDefinition: widget.onGoToDefinition != null
+                                ? _triggerGoToDefinition
+                                : null,
+                          ),
+                        ),
+
+                      // Floating Desktop IntelliSense Autocomplete Popup
                       if (_isDesktopPopupVisible)
                         _buildDesktopCompletionPopup(
                           constraints: canvasConstraints,
@@ -2308,9 +3149,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                 isDark: Theme.of(context).brightness == Brightness.dark,
                 isArabic: isArabic,
                 onReplaceLiteral: (start, end, replacement) {
-                  final text = widget.controller.text;
-                  if (start < 0 || end > text.length || start > end) return;
-                  final updated = text.replaceRange(start, end, replacement);
+                  final curText = widget.controller.text;
+                  if (start < 0 || end > curText.length || start > end) return;
+                  final updated = curText.replaceRange(start, end, replacement);
                   widget.controller.value = TextEditingValue(
                     text: updated,
                     selection: TextSelection.collapsed(
@@ -2323,24 +3164,25 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
             },
           ),
 
-          // Adaptive Quick-Keys & Indent Bar (essential for mobile phones!)
-          Container(
-            height: 40,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-            decoration: BoxDecoration(
-              color: gutterBg,
-              border: Border(
-                top: BorderSide(color: gutterFg.withValues(alpha: 0.2)),
+          // Adaptive Quick-Keys & Indent Bar (shown on mobile phones or Studio mode)
+          if (showQuickKeysBar)
+            Container(
+              height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              decoration: BoxDecoration(
+                color: gutterBg,
+                border: Border(
+                  top: BorderSide(color: gutterFg.withValues(alpha: 0.2)),
+                ),
+              ),
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: _buildQuickKeys(lang, palette, isArabic),
+                ),
               ),
             ),
-            child: Directionality(
-              textDirection: TextDirection.ltr,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: _buildQuickKeys(lang, palette, isArabic),
-              ),
-            ),
-          ),
 
           // Context-aware Autocomplete suggestion strip (Mobile compact chips; Desktop uses cursor-anchored dropdown above)
           if (!isDesktop && widget.completions.isNotEmpty)
@@ -2605,11 +3447,37 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
 
 /// Smart IME & hardware-keyboard formatter for Quds: auto-indents after `:`,
 /// preserves block indent, exits blank indented lines, auto-dedents `else:` /
-/// `catch:` / `finally:`, and snaps Backspace on leading spaces (VS Code style).
+/// `catch:` / `finally:`, snaps Backspace on leading spaces, and auto-closes
+/// brackets & quotes (`()`, `[]`, `{}`, `""`, `''`) in VS Code style.
 class QudsSmartEditFormatter extends TextInputFormatter {
   QudsSmartEditFormatter(this.engine);
 
   final QudsEditorEngine engine;
+
+  static const _openPairs = <String, String>{
+    '(': ')',
+    '[': ']',
+    '{': '}',
+    '"': '"',
+    "'": "'",
+  };
+
+  static const _closingChars = <String>{')', ']', '}', '"', "'"};
+
+  static bool _shouldAutoCloseBefore(String suffix) {
+    if (suffix.isEmpty) return true;
+    final next = suffix.codeUnitAt(0);
+    return next == 0x20 ||
+        next == 0x09 ||
+        next == 0x0A ||
+        next == 0x0D ||
+        next == 0x29 || // )
+        next == 0x5D || // ]
+        next == 0x7D || // }
+        next == 0x2C || // ,
+        next == 0x3A || // :
+        next == 0x3B; // ;
+  }
 
   @override
   TextEditingValue formatEditUpdate(
@@ -2637,18 +3505,33 @@ class QudsSmartEditFormatter extends TextInputFormatter {
       );
     }
 
+    // Backspace: snap leading indent spaces OR delete empty auto-closed pair `()` / `""`
     if (oldSel.isCollapsed &&
         newSel.isCollapsed &&
         newText.length == oldText.length - 1 &&
         newSel.baseOffset == start - 1 &&
-        start > 0 &&
-        oldText[start - 1] == ' ') {
-      final res = engine.handleBackspace(oldText, start);
-      if (res != null) {
-        return TextEditingValue(
-          text: res.text,
-          selection: TextSelection.collapsed(offset: res.selectionStart),
-        );
+        start > 0) {
+      final deleted = oldText[start - 1];
+      if (deleted == ' ') {
+        final res = engine.handleBackspace(oldText, start);
+        if (res != null) {
+          return TextEditingValue(
+            text: res.text,
+            selection: TextSelection.collapsed(offset: res.selectionStart),
+          );
+        }
+      } else {
+        final expectedClose = _openPairs[deleted];
+        if (expectedClose != null &&
+            start < oldText.length &&
+            oldText[start] == expectedClose) {
+          final updated =
+              '${oldText.substring(0, start - 1)}${oldText.substring(start + 1)}';
+          return TextEditingValue(
+            text: updated,
+            selection: TextSelection.collapsed(offset: start - 1),
+          );
+        }
       }
     }
 
@@ -2661,6 +3544,40 @@ class QudsSmartEditFormatter extends TextInputFormatter {
           text: res.text,
           selection: TextSelection.collapsed(offset: res.selectionStart),
         );
+      }
+    }
+
+    // VS Code single-char Auto-Closing Pairs & Closing-Char Overtype
+    if (oldSel.isCollapsed &&
+        newSel.isCollapsed &&
+        newText.length == oldText.length + 1 &&
+        newSel.baseOffset == start + 1 &&
+        newText.startsWith(prefix) &&
+        newText.endsWith(suffix)) {
+      final typed = newText[start];
+      // Overtype existing closing bracket/quote
+      if (_closingChars.contains(typed) &&
+          suffix.isNotEmpty &&
+          suffix[0] == typed) {
+        return TextEditingValue(
+          text: oldText,
+          selection: TextSelection.collapsed(offset: start + 1),
+        );
+      }
+      // Auto-insert matching closing bracket/quote
+      final closer = _openPairs[typed];
+      if (closer != null && _shouldAutoCloseBefore(suffix)) {
+        // Avoid auto-closing quote right after an identifier char (e.g. contractions)
+        final prevIsWord = (typed == '"' || typed == "'") &&
+            prefix.isNotEmpty &&
+            RegExp(r'[A-Za-z0-9_]').hasMatch(prefix[prefix.length - 1]);
+        if (!prevIsWord) {
+          final updated = '$prefix$typed$closer$suffix';
+          return TextEditingValue(
+            text: updated,
+            selection: TextSelection.collapsed(offset: start + 1),
+          );
+        }
       }
     }
 

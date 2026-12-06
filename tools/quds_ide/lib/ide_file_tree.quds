@@ -139,6 +139,12 @@ class IdeFileTreeView extends StatelessWidget:
   onToggleDir: (String) -> void required
   onNewFileInDir: (String) -> void required
   onNewFolder: () -> void required
+  headerBg: Color = Color(0xFF252526)
+  borderColor: Color = Color(0xFF3C3C3C)
+  textColor: Color = Color(0xFFCCCCCC)
+  mutedColor: Color = Color(0xFF8C8C8C)
+  activeRowBg: Color = Color(0xFF37373D)
+  accentColor: Color = Color(0xFF007ACC)
 
   _t(ar: String, en: String) -> String:
     if isArabic:
@@ -152,16 +158,16 @@ class IdeFileTreeView extends StatelessWidget:
       children:
         Container:
           padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0)
-          decoration: BoxDecoration(color: Color(0xFF0E1626), border: Border(bottom: BorderSide(color: Color(0xFF1E293B))))
+          decoration: BoxDecoration(color: headerBg, border: Border(bottom: BorderSide(color: borderColor)))
           child: Row:
             children:
-              Icon(Icons.account_tree_rounded, size: 15.0, color: Color(0xFF38BDF8))
+              Icon(Icons.account_tree_rounded, size: 15.0, color: accentColor)
               SizedBox(width: 6.0)
-              Expanded(child: Text(projectName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.2, fontWeight: FontWeight.w800)))
-              Container(padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0), decoration: BoxDecoration(color: Color(0xFF16253E), borderRadius: BorderRadius.circular(6.0)), child: Text(kindBadge, style: TextStyle(color: Color(0xFF38BDF8), fontSize: 9.8, fontWeight: FontWeight.w800)))
+              Expanded(child: Text(projectName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: textColor, fontSize: 12.2, fontWeight: FontWeight.w800)))
+              Container(padding: EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0), decoration: BoxDecoration(color: accentColor.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(5.0)), child: Text(kindBadge, style: TextStyle(color: accentColor, fontSize: 9.8, fontWeight: FontWeight.w800)))
               SizedBox(width: 4.0)
               IconButton(key: Key("ide_new_folder_btn"), onPressed: onNewFolder, icon: Icon(Icons.create_new_folder_outlined, size: 17.0, color: Color(0xFFF59E0B)), tooltip: _t("مجلد جديد", "New Folder"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
-              IconButton(key: Key("ide_new_file_btn"), onPressed: () -> onNewFileInDir("lib"), icon: Icon(Icons.note_add_outlined, size: 17.0, color: Color(0xFF38BDF8)), tooltip: _t("ملف جديد", "New File"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
+              IconButton(key: Key("ide_new_file_btn"), onPressed: () -> onNewFileInDir("lib"), icon: Icon(Icons.note_add_outlined, size: 17.0, color: accentColor), tooltip: _t("ملف جديد", "New File"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
         Expanded:
           child: ListView.builder:
             padding: EdgeInsets.symmetric(vertical: 4.0)
@@ -171,36 +177,36 @@ class IdeFileTreeView extends StatelessWidget:
               indent = 8.0 + r.depth * 14.0
               if r.isDir:
                 isPkgDir = r.path == "packages" or r.path.startsWith("packages/")
-                dirCol = if isPkgDir: Color(0xFF2DD4BF) else: Color(0xFFF59E0B)
+                dirCol = if isPkgDir: Color(0xFF4EC9B0) else: Color(0xFFE8AB53)
                 chevIco = if r.expanded: Icons.keyboard_arrow_down_rounded else: (if isArabic: Icons.keyboard_arrow_left_rounded else: Icons.keyboard_arrow_right_rounded)
                 folderIco = if r.expanded: Icons.folder_open_rounded else: Icons.folder_rounded
                 return InkWell:
                   key: Key("ide_dir_{r.path}")
                   onTap: () -> onToggleDir(r.path)
                   child: Container:
-                    padding: EdgeInsetsDirectional.fromSTEB(indent, 6.0, 8.0, 6.0)
+                    padding: EdgeInsetsDirectional.fromSTEB(indent, 5.5, 8.0, 5.5)
                     child: Row:
                       children:
-                        Icon(chevIco, size: 16.0, color: Color(0xFF64748B))
+                        Icon(chevIco, size: 16.0, color: mutedColor)
                         SizedBox(width: 2.0)
                         Icon(folderIco, size: 16.0, color: dirCol)
                         SizedBox(width: 6.0)
-                        Expanded(child: Text(r.name, textDirection: TextDirection.ltr, textAlign: if isArabic: TextAlign.right else: TextAlign.left, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFE2E8F0), fontFamily: "JetBrainsMono", fontSize: 12.0, fontWeight: FontWeight.w700)))
-                        Container(padding: EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.0), decoration: BoxDecoration(color: Color(0xFF152033), borderRadius: BorderRadius.circular(5.0)), child: Text("{r.childCount}", style: TextStyle(color: Color(0xFF64748B), fontSize: 9.5, fontFamily: "JetBrainsMono")))
+                        Expanded(child: Text(r.name, textDirection: TextDirection.ltr, textAlign: if isArabic: TextAlign.right else: TextAlign.left, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: textColor, fontFamily: "JetBrainsMono", fontSize: 12.0, fontWeight: FontWeight.w700)))
+                        Container(padding: EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.0), decoration: BoxDecoration(color: borderColor.withValues(alpha: 0.45), borderRadius: BorderRadius.circular(5.0)), child: Text("{r.childCount}", style: TextStyle(color: mutedColor, fontSize: 9.5, fontFamily: "JetBrainsMono")))
                         if not isPkgDir:
                           SizedBox(width: 4.0)
                         if not isPkgDir:
-                          InkWell(onTap: () -> onNewFileInDir(r.path), borderRadius: BorderRadius.circular(6.0), child: Padding(padding: EdgeInsets.all(2.0), child: Icon(Icons.add_rounded, size: 15.0, color: Color(0xFF64748B))))
+                          InkWell(onTap: () -> onNewFileInDir(r.path), borderRadius: BorderRadius.circular(6.0), child: Padding(padding: EdgeInsets.all(2.0), child: Icon(Icons.add_rounded, size: 15.0, color: mutedColor)))
               selected = r.path == activeFile
               isDirty = dirtyFiles.contains(r.path)
               return InkWell:
                 key: Key("ide_file_{r.path}")
                 onTap: () -> onOpenFile(r.path)
                 child: Container:
-                  padding: EdgeInsetsDirectional.fromSTEB(indent + 16.0, 6.5, 10.0, 6.5)
-                  decoration: BoxDecoration(color: if selected: Color(0xFF162742) else: Colors.transparent, border: BorderDirectional(start: BorderSide(color: if selected: Color(0xFF38BDF8) else: Colors.transparent, width: 2.5)))
+                  padding: EdgeInsetsDirectional.fromSTEB(indent + 16.0, 5.5, 10.0, 5.5)
+                  decoration: BoxDecoration(color: if selected: activeRowBg else: Colors.transparent, border: BorderDirectional(start: BorderSide(color: if selected: accentColor else: Colors.transparent, width: 2.5)))
                   child: Row:
                     children:
                       Icon(_treeFileIcon(r.path), size: 15.0, color: _treeFileColor(r.path))
                       SizedBox(width: 7.0)
-                      Expanded(child: Text(if isDirty: "{r.name} •" else: r.name, textDirection: TextDirection.ltr, textAlign: if isArabic: TextAlign.right else: TextAlign.left, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: if selected: Color(0xFFF8FAFC) else: Color(0xFFCBD5E1), fontFamily: "JetBrainsMono", fontSize: 12.0, fontWeight: if selected: FontWeight.w700 else: FontWeight.w400)))
+                      Expanded(child: Text(if isDirty: "{r.name} •" else: r.name, textDirection: TextDirection.ltr, textAlign: if isArabic: TextAlign.right else: TextAlign.left, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: if selected: textColor else: textColor.withValues(alpha: 0.85), fontFamily: "JetBrainsMono", fontSize: 12.0, fontWeight: if selected: FontWeight.w700 else: FontWeight.w400)))

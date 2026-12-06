@@ -22,9 +22,9 @@ class _QudsIdeAppState extends State<QudsIdeApp>:
       brightness: Brightness.dark
       fontFamily: "Cairo"
       fontFamilyFallback: ["Cairo"]
-      scaffoldBackgroundColor: Color(0xFF080D14)
-      snackBarTheme: SnackBarThemeData(backgroundColor: Color(0xFF1E293B), contentTextStyle: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "Cairo", fontSize: 13.0))
-      colorScheme: ColorScheme.dark(primary: Color(0xFF38BDF8), secondary: Color(0xFF2DD4BF), surface: Color(0xFF101722))
+      scaffoldBackgroundColor: Color(0xFF1E1E1E)
+      snackBarTheme: SnackBarThemeData(backgroundColor: Color(0xFF252526), contentTextStyle: TextStyle(color: Color(0xFFCCCCCC), fontFamily: "Cairo", fontSize: 13.0))
+      colorScheme: ColorScheme.dark(primary: Color(0xFF007ACC), secondary: Color(0xFF4EC9B0), surface: Color(0xFF252526))
 
     return MaterialApp:
       title: if isArabic: "بيئة تطوير قدس · Quds IDE" else: "Quds IDE"

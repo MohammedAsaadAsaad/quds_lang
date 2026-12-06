@@ -106,6 +106,41 @@ class QudsEditorThemePalette {
         },
       );
 
+  /// Authentic VS Code Dark+ editor color palette.
+  factory QudsEditorThemePalette.vsCodeDark() => const QudsEditorThemePalette(
+        background: 0xFF1E1E1E,
+        foreground: 0xFFD4D4D4,
+        gutterBackground: 0xFF1E1E1E,
+        gutterForeground: 0xFF858585,
+        activeLineBackground: 0xFF282828,
+        breakpointColor: 0xFFE51400,
+        pausedLineBackground: 0x44FFCC00,
+        colors: {
+          QudsTokenCategory.keyword: 0xFF569CD6,
+          QudsTokenCategory.controlKeyword: 0xFFC586C0,
+          QudsTokenCategory.declarationKeyword: 0xFF569CD6,
+          QudsTokenCategory.literalKeyword: 0xFF569CD6,
+          QudsTokenCategory.typeName: 0xFF4EC9B0,
+          QudsTokenCategory.functionName: 0xFFDCDCAA,
+          QudsTokenCategory.methodName: 0xFFDCDCAA,
+          QudsTokenCategory.variable: 0xFF9CDCFE,
+          QudsTokenCategory.parameter: 0xFF9CDCFE,
+          QudsTokenCategory.property: 0xFF9CDCFE,
+          QudsTokenCategory.number: 0xFFB5CEA8,
+          QudsTokenCategory.duration: 0xFFB5CEA8,
+          QudsTokenCategory.string: 0xFFCE9178,
+          QudsTokenCategory.interpolation: 0xFF569CD6,
+          QudsTokenCategory.comment: 0xFF6A9955,
+          QudsTokenCategory.docComment: 0xFF6A9955,
+          QudsTokenCategory.operator: 0xFFD4D4D4,
+          QudsTokenCategory.punctuation: 0xFFD4D4D4,
+          QudsTokenCategory.annotation: 0xFFDCDCAA,
+          QudsTokenCategory.sectionHeader: 0xFF4EC9B0,
+          QudsTokenCategory.builtin: 0xFF4FC1FF,
+          QudsTokenCategory.error: 0xFFF44747,
+        },
+      );
+
   factory QudsEditorThemePalette.light() => const QudsEditorThemePalette(
         background: 0xFFFFFFFF,
         foreground: 0xFF0F172A,

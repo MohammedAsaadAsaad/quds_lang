@@ -14,6 +14,7 @@ use ide_file_tree
 use ide_project_manager
 use ide_pub_explorer_modal
 use ide_ui_preview_page
+use ide_vscode_workbench
 
 _emptyIdeAnalysis() -> QudsEditorAnalysis:
   return QudsEditorAnalysis(highlights: [], diagnostics: [], symbols: [], foldRanges: [], validSyntax: true)
@@ -53,11 +54,15 @@ class QudsIdeWorkbenchPage extends StatefulWidget:
 
 class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   editorFocus: FocusNode = FocusNode()
+  editorHandle: QudsCodeEditorHandle = QudsCodeEditorHandle()
   webVault: QudsNodeVault = QudsNodeVault()
   webApiClient: QudsPanelApiClient = QudsPanelApiClient()
   webLocalPanel: QudsLocalPanelController = QudsLocalPanelController()
 
   var workspaceMode: int = 0
+  var themeMode: int = 0
+  var sidebarWidth: double = 276.0
+  var bottomPanelHeight: double = 182.0
   var projects: List<IdeProjectSummary> = []
   var activeProjectDir: String = ""
   var activeProjectName: String = ""
@@ -79,6 +84,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var loading: bool = true
   var suppressEdit: bool = false
 
+  var cursorLine: int = 1
+  var cursorColumn: int = 1
+  var selectionLength: int = 0
+  var showMinimapState: bool = true
+  var wordWrapState: bool = false
+  var fontSizeState: double = 13.0
+
   var qudsSession: QudsSession? = null
   var debugCtrl: QudsDebugController = QudsDebugController(recordHistory: true)
   var scrubIndex: int = 0
@@ -86,6 +98,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var syntaxCtrl: QudsSyntaxTextController? = null
   var analysis: QudsEditorAnalysis = _emptyIdeAnalysis()
   var completions: List<QudsCompletionItem> = []
+  var signatureHelp: QudsSignatureHelp? = null
   var debounceTimer: Timer? = null
 
   # Embedded QudsHttpServer state for running Web projects right inside Quds IDE
@@ -98,13 +111,28 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   pkgNameCtrl: TextEditingController = TextEditingController()
   pkgVerCtrl: TextEditingController = TextEditingController(text: "^0.1.0")
 
+  _theme() -> IdeThemeConfig = ideThemeFor(themeMode)
+
   t(ar: String, en: String) -> String:
     if widget.isArabic:
       return ar
     return en
 
+  _onEditorHandleChanged() -> void:
+    if not mounted:
+      return
+    updH = () -> :
+      cursorLine = editorHandle.cursorLine
+      cursorColumn = editorHandle.cursorColumn
+      selectionLength = editorHandle.selectionLength
+      showMinimapState = editorHandle.showMinimap
+      wordWrapState = editorHandle.wordWrap
+      fontSizeState = editorHandle.fontSize
+    setState(updH)
+
   initState() -> void:
     super.initState()
+    editorHandle.addListener(_onEditorHandleChanged)
     policy = QudsExecutionPolicy.standard(maxSteps: 4000000, maxCallDepth: 128, maxCollectionLength: 50000)
     dbg = QudsDebugController(recordHistory: true)
     debugCtrl = dbg
@@ -114,6 +142,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     _bootProjects()
 
   dispose() -> void:
+    editorHandle.removeListener(_onEditorHandleChanged)
+    editorHandle.dispose()
     deb = debounceTimer
     if deb != null:
       deb.cancel()
@@ -207,7 +237,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       oldCtrl.removeListener(_onTextChanged)
       oldCtrl.dispose()
     eng = editorEngine ?? QudsEditorEngine(workspace: workspace)
-    newCtrl = QudsSyntaxTextController(text: content, engine: eng, palette: QudsEditorThemePalette.dark(), language: StudioEditorLanguage.fromFileName(relPath))
+    newCtrl = QudsSyntaxTextController(text: content, engine: eng, palette: _theme().editorPalette, language: StudioEditorLanguage.fromFileName(relPath))
     newCtrl.addListener(_onTextChanged)
     upd = () -> :
       activeFile = relPath
@@ -215,6 +245,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         openTabs.add(relPath)
       syntaxCtrl = newCtrl
       completions = []
+      signatureHelp = null
+      cursorLine = 1
+      cursorColumn = 1
+      selectionLength = 0
       if switchToEditorOnMobile:
         mobileTab = 0
     setState(upd)
@@ -245,32 +279,44 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     deb = debounceTimer
     if deb != null:
       deb.cancel()
-    debounceTimer = Timer(Duration(milliseconds: 180), () -> _runAnalyzeNow())
+    debounceTimer = Timer(Duration(milliseconds: 140), () -> _runAnalyzeNow())
 
   _runAnalyzeNow() -> void:
     eng = editorEngine
     ctrl = syntaxCtrl
     if eng == null or ctrl == null:
       return
-    if not activeFile.endsWith(".quds"):
-      updNonQuds = () -> :
-        analysis = _emptyIdeAnalysis()
-        completions = []
-      setState(updNonQuds)
-      return
-    res = eng.analyze(ctrl.text, file: activeFile)
-    ctrl.diagnostics = res.diagnostics
-    var comps: List<QudsCompletionItem> = []
     sel = ctrl.selection
-    if sel.isValid and sel.baseOffset >= 0 and sel.baseOffset <= ctrl.text.length:
-      comps = eng.completeAt(ctrl.text, sel.baseOffset, file: activeFile)
-      if comps.length > 8:
-        comps = comps.take(8).toList()
+    offset = if sel.isValid and sel.baseOffset >= 0 and sel.baseOffset <= ctrl.text.length: sel.baseOffset else: ctrl.text.length
+    lang = ctrl.language
+    if lang == StudioEditorLanguage.quds:
+      res = eng.analyze(ctrl.text, file: activeFile)
+      ctrl.diagnostics = res.diagnostics
+      var comps = eng.completeAt(ctrl.text, offset, file: activeFile)
+      if comps.length > 10:
+        comps = comps.take(10).toList()
+      sig = eng.signatureHelpAt(ctrl.text, offset)
+      if mounted:
+        upd = () -> :
+          analysis = res
+          completions = comps
+          signatureHelp = sig
+        setState(upd)
+      return
+
+    var otherRes = _emptyIdeAnalysis()
+    if lang == StudioEditorLanguage.json:
+      otherRes = analyzeJsonDocument(ctrl.text)
+    ctrl.diagnostics = otherRes.diagnostics
+    var mlComps = completeMultiLanguageDocument(ctrl.text, offset, lang.documentLanguage)
+    if mlComps.length > 10:
+      mlComps = mlComps.take(10).toList()
     if mounted:
-      upd = () -> :
-        analysis = res
-        completions = comps
-      setState(upd)
+      updOther = () -> :
+        analysis = otherRes
+        completions = mlComps
+        signatureHelp = null
+      setState(updOther)
 
   _saveAllFiles() -> void:
     if activeProjectDir.isEmpty:
@@ -911,6 +957,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     showIdePubExplorerSheet(context, initialQuery, widget.isArabic, (pkg: String, ver: String) -> _addPubDep(pkg, ver))
 
   _buildFileTreeWidget(isMobile: bool) -> Widget:
+    th = _theme()
     filePaths = workspace.files.keys.toList()
     filePaths.sort()
     return IdeFileTreeView:
@@ -926,6 +973,12 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       onToggleDir: (d: String) -> _toggleDir(d)
       onNewFileInDir: (d: String) -> _openNewFileDialogIn(d)
       onNewFolder: _openNewFolderDialog
+      headerBg: th.sidebarHeaderBg
+      borderColor: th.borderColor
+      textColor: th.textPrimary
+      mutedColor: th.textMuted
+      activeRowBg: th.accentColor.withValues(alpha: if th.isDark: 0.2 else: 0.14)
+      accentColor: th.accentColor
 
   _buildPackagesTab() -> Widget:
     deps = readProjectDependencies(workspace)
@@ -1028,10 +1081,29 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
               SizedBox(width: 2.0)
               IconButton(onPressed: () -> _removePubDep(pkg), icon: Icon(Icons.delete_outline_rounded, size: 16.0, color: Color(0xFFFB7185)), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
 
+  _symbolKindIcon(kind: String) -> IconData:
+    if kind == "class":
+      return Icons.category_rounded
+    if kind == "function" or kind == "method":
+      return Icons.functions_rounded
+    if kind == "section":
+      return Icons.tag_rounded
+    return Icons.data_object_rounded
+
+  _symbolKindColor(kind: String) -> Color:
+    if kind == "class":
+      return Color(0xFF4EC9B0)
+    if kind == "function" or kind == "method":
+      return Color(0xFFDCDCAA)
+    if kind == "section":
+      return Color(0xFFCE9178)
+    return Color(0xFF9CDCFE)
+
   _buildOutlineTab() -> Widget:
+    th = _theme()
     syms = analysis.symbols
     if syms.isEmpty:
-      return Center(child: Text(t("لا توجد رموز في {activeFile}", "No symbols in {activeFile}"), style: TextStyle(color: Color(0xFF64748B), fontSize: 12.0)))
+      return Center(child: Text(t("لا توجد رموز في {activeFile}", "No symbols in {activeFile}"), style: TextStyle(color: th.textMuted, fontSize: 12.0)))
     return ListView.builder:
       padding: EdgeInsets.symmetric(vertical: 6.0)
       itemCount: syms.length
@@ -1040,33 +1112,44 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         return Material:
           color: Colors.transparent
           child: ListTile:
+            key: Key("ide_outline_sym_{i}")
             dense: true
-            leading: Icon(Icons.functions_rounded, size: 16.0, color: Color(0xFFF59E0B))
-            title: Text(sym.name, style: TextStyle(color: Color(0xFFE2E8F0), fontFamily: "JetBrainsMono", fontSize: 12.0))
-            subtitle: Text("L{sym.line}", style: TextStyle(color: Color(0xFF64748B), fontSize: 10.5))
+            onTap: () -> editorHandle.jumpToLine(sym.line, column: sym.column)
+            leading: Icon(_symbolKindIcon(sym.kind), size: 16.0, color: _symbolKindColor(sym.kind))
+            title: Text(sym.name, textDirection: TextDirection.ltr, style: TextStyle(color: th.textPrimary, fontFamily: "JetBrainsMono", fontSize: 12.0, fontWeight: FontWeight.w600))
+            subtitle: Text("{sym.kind} · L{sym.line}", textDirection: TextDirection.ltr, style: TextStyle(color: th.textMuted, fontFamily: "JetBrainsMono", fontSize: 10.2))
+
+  _sidebarTitle() -> String:
+    if sidebarTab == 1:
+      return t("حزم pub.dev", "PUB PACKAGES")
+    if sidebarTab == 2:
+      return t("مخطط الرموز", "OUTLINE")
+    if sidebarTab == 3:
+      return t("البحث في المشروع", "SEARCH")
+    return t("المستكشف", "EXPLORER")
 
   _buildSidebar() -> Widget:
-    depCnt = readProjectDependencies(workspace).length
+    th = _theme()
     var tabBody: Widget = _buildFileTreeWidget(false)
     if sidebarTab == 1:
       tabBody = _buildPackagesTab()
     else if sidebarTab == 2:
       tabBody = _buildOutlineTab()
+    else if sidebarTab == 3:
+      tabBody = IdeWorkspaceSearchView(theme: th, workspace: workspace, isArabic: widget.isArabic, onOpenHit: (fp: String, ln: int, col: int) -> _jumpToFileAndLine(fp, ln, column: col))
     return Container:
-      width: 276.0
-      decoration: BoxDecoration(color: Color(0xFF0B111C), border: BorderDirectional(end: BorderSide(color: Color(0xFF1E293B))))
+      width: sidebarWidth
+      decoration: BoxDecoration(color: th.sidebarBg, border: BorderDirectional(end: BorderSide(color: th.borderColor)))
       child: Column:
         children:
           Container:
-            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0)
-            color: Color(0xFF0F1726)
+            height: 32.0
+            padding: EdgeInsets.symmetric(horizontal: 10.0)
+            decoration: BoxDecoration(color: th.sidebarHeaderBg, border: Border(bottom: BorderSide(color: th.borderColor, width: 0.8)))
             child: Row:
               children:
-                Expanded(child: _tplChip(sidebarTab == 0, t("الملفات", "Files"), () -> _setSidebarTab(0)))
-                SizedBox(width: 4.0)
-                Expanded(child: _tplChip(sidebarTab == 1, t("الحزم ({depCnt})", "Pub ({depCnt})"), () -> _setSidebarTab(1)))
-                SizedBox(width: 4.0)
-                Expanded(child: _tplChip(sidebarTab == 2, t("الرموز", "Outline"), () -> _setSidebarTab(2)))
+                Expanded(child: Text(_sidebarTitle(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textMuted, fontSize: 10.6, fontWeight: FontWeight.w800, letterSpacing: 0.7)))
+                IconButton(onPressed: () -> _openPalette(">"), icon: Icon(Icons.more_horiz_rounded, size: 16.0, color: th.textMuted), tooltip: t("الأوامر (Ctrl+Shift+P)", "Command Palette (Ctrl+Shift+P)"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 24.0, minHeight: 24.0))
           Expanded(child: tabBody)
 
   _buildLiveWebBar() -> Widget:
@@ -1124,12 +1207,22 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                   borderRadius: BorderRadius.circular(7.0)
                   child: Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0), decoration: BoxDecoration(color: Color(0xFF2E121B), borderRadius: BorderRadius.circular(7.0), border: Border.all(color: Color(0xFFFB7185).withValues(alpha: 0.4))), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.stop_circle_outlined, size: 13.5, color: Color(0xFFFDA4AF)), SizedBox(width: 4.0), Text(t("إيقاف", "Stop"), style: TextStyle(color: Color(0xFFFDA4AF), fontSize: 10.5, fontWeight: FontWeight.w700))]))
 
+  _panelTabChip(selected: bool, text: String, onTap: () -> void) -> Widget:
+    th = _theme()
+    return InkWell:
+      onTap: onTap
+      child: Container:
+        padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: if selected: th.accentColor else: Colors.transparent, width: 2.0)))
+        child: Text(text, style: TextStyle(color: if selected: th.textPrimary else: th.textMuted, fontSize: 11.2, fontWeight: if selected: FontWeight.w800 else: FontWeight.w500))
+
   _buildConsoleBody(fullHeight: bool) -> Widget:
+    th = _theme()
     diags = analysis.diagnostics
     histLen = debugCtrl.history.length
     header = Container:
-      padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0)
-      color: Color(0xFF0E1624)
+      padding: EdgeInsets.symmetric(horizontal: 10.0)
+      decoration: BoxDecoration(color: th.tabBarBg, border: Border(bottom: BorderSide(color: th.borderColor, width: 0.8)))
       child: Row:
         children:
           Expanded:
@@ -1137,22 +1230,24 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
               scrollDirection: Axis.horizontal
               child: Row:
                 children:
-                  _tplChip(bottomTab == 0, t("المشاكل ({diags.length})", "Problems ({diags.length})"), () -> _setBottomTab(0))
-                  SizedBox(width: 6.0)
-                  _tplChip(bottomTab == 1, t("الطرفية ({consoleLines.length})", "Console ({consoleLines.length})"), () -> _setBottomTab(1))
-                  SizedBox(width: 6.0)
-                  _tplChip(bottomTab == 2, t("السفر الزمني ({histLen})", "Time-Travel ({histLen})"), () -> _setBottomTab(2))
+                  _panelTabChip(bottomTab == 0, t("المشاكل ({diags.length})", "PROBLEMS ({diags.length})"), () -> _setBottomTab(0))
+                  SizedBox(width: 4.0)
+                  _panelTabChip(bottomTab == 1, t("الطرفية ({consoleLines.length})", "OUTPUT ({consoleLines.length})"), () -> _setBottomTab(1))
+                  SizedBox(width: 4.0)
+                  _panelTabChip(bottomTab == 2, t("السفر الزمني ({histLen})", "TIME-TRAVEL ({histLen})"), () -> _setBottomTab(2))
+          if bottomTab == 1 and consoleLines.isNotEmpty:
+            IconButton(onPressed: () -> setState(() -> consoleLines.clear()), icon: Icon(Icons.delete_sweep_outlined, size: 16.0, color: th.textMuted), tooltip: t("مسح المخرجات", "Clear Output"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 26.0, minHeight: 26.0))
           if not fullHeight:
-            IconButton(onPressed: _toggleBottomPanel, icon: Icon(if showBottomPanel: Icons.keyboard_arrow_down_rounded else: Icons.keyboard_arrow_up_rounded, size: 18.0, color: Color(0xFF94A3B8)), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
+            IconButton(onPressed: _toggleBottomPanel, icon: Icon(if showBottomPanel: Icons.keyboard_arrow_down_rounded else: Icons.keyboard_arrow_up_rounded, size: 18.0, color: th.textMuted), tooltip: t("طي/فتح اللوحة السفلية (Ctrl+J)", "Toggle Panel (Ctrl+J)"), visualDensity: VisualDensity.compact, padding: EdgeInsets.zero, constraints: BoxConstraints(minWidth: 28.0, minHeight: 28.0))
     if not fullHeight and not showBottomPanel:
-      return Container(decoration: BoxDecoration(color: Color(0xFF0A101A), border: Border(top: BorderSide(color: Color(0xFF1E293B)))), child: header)
+      return Container(decoration: BoxDecoration(color: th.shellBg, border: Border(top: BorderSide(color: th.borderColor))), child: header)
     tabBody = if bottomTab == 0: _buildProblemsList(diags) else if bottomTab == 1: _buildConsoleList() else: _buildTimeTravelPanel()
     body = Column(children: [header, Expanded(child: tabBody)])
     if fullHeight:
-      return Container(color: Color(0xFF0A101A), child: body)
+      return Container(color: th.shellBg, child: body)
     return Container:
-      height: 168.0
-      decoration: BoxDecoration(color: Color(0xFF0A101A), border: Border(top: BorderSide(color: Color(0xFF1E293B))))
+      height: bottomPanelHeight
+      decoration: BoxDecoration(color: th.shellBg, border: Border(top: BorderSide(color: th.borderColor)))
       child: body
 
   _scrubToStep(idx: int) -> void:
@@ -1166,12 +1261,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     setState(updIdx)
 
   _buildTimeTravelPanel() -> Widget:
+    th = _theme()
     hist = debugCtrl.history
     if hist.isEmpty:
       return Center:
         child: Padding:
           padding: EdgeInsets.all(14.0)
-          child: Text(t("شغّل أي سكربت Core/CLI لتسجيل كل خطوة وتفعيل شريط السفر عبر الزمن (Time-Travel Scrubber) وفروقات المتغيرات.", "Run any Core/CLI script to record snapshots and scrub across execution history with live variable diffs."), textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.6))
+          child: Text(t("شغّل أي سكربت Core/CLI لتسجيل كل خطوة وتفعيل شريط السفر عبر الزمن (Time-Travel Scrubber) وفروقات المتغيرات.", "Run any Core/CLI script to record snapshots and scrub across execution history with live variable diffs."), textAlign: TextAlign.center, style: TextStyle(color: th.textMuted, fontSize: 11.6))
     safeIdx = if scrubIndex < 0: 0 else if scrubIndex >= hist.length: hist.length - 1 else: scrubIndex
     entry = hist[safeIdx]
     prevIdx = if safeIdx > 0: safeIdx - 1 else: 0
@@ -1193,13 +1289,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         varPills.add(
           Container(
             padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
-            decoration: BoxDecoration(color: Color(0xFF131D30), borderRadius: BorderRadius.circular(8.0), border: Border.all(color: Color(0xFF1E293B))),
-            child: Text("{lv.key} = {lv.value}", style: qudsMonoStyle(size: 10.6, color: Color(0xFFCBD5E1)))
+            decoration: BoxDecoration(color: th.inputBg, borderRadius: BorderRadius.circular(8.0), border: Border.all(color: th.borderColor)),
+            child: Text("{lv.key} = {lv.value}", style: qudsMonoStyle(size: 10.6, color: th.textPrimary))
           )
         )
     maxVal = if hist.length > 1: (hist.length - 1).toDouble() else: 1.0
     onSlide = (v: double) -> _scrubToStep(v.round())
-    pillsView: Widget = if varPills.isEmpty: Text(t("لا توجد متغيرات محلية عند السطر L{entry.span.line}", "No local variables at L{entry.span.line}"), style: TextStyle(color: Color(0xFF64748B), fontSize: 11.0)) else: Wrap(spacing: 6.0, runSpacing: 6.0, children: varPills)
+    pillsView: Widget = if varPills.isEmpty: Text(t("لا توجد متغيرات محلية عند السطر L{entry.span.line}", "No local variables at L{entry.span.line}"), style: TextStyle(color: th.textMuted, fontSize: 11.0)) else: Wrap(spacing: 6.0, runSpacing: 6.0, children: varPills)
     return SingleChildScrollView:
       padding: EdgeInsets.all(10.0)
       child: Column:
@@ -1207,44 +1303,50 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         children:
           Row:
             children:
-              IconButton(key: Key("ide_tt_back_btn"), onPressed: if safeIdx > 0: () -> _scrubToStep(safeIdx - 1) else: null, icon: Icon(Icons.skip_previous_rounded, size: 19.0, color: Color(0xFF38BDF8)), visualDensity: VisualDensity.compact)
+              IconButton(key: Key("ide_tt_back_btn"), onPressed: if safeIdx > 0: () -> _scrubToStep(safeIdx - 1) else: null, icon: Icon(Icons.skip_previous_rounded, size: 19.0, color: th.accentColor), visualDensity: VisualDensity.compact)
               Expanded:
-                child: Slider(key: Key("ide_tt_slider"), value: safeIdx.toDouble().clamp(0.0, maxVal), min: 0.0, max: maxVal, activeColor: Color(0xFF38BDF8), inactiveColor: Color(0xFF1E293B), onChanged: onSlide)
-              IconButton(key: Key("ide_tt_fwd_btn"), onPressed: if safeIdx + 1 < hist.length: () -> _scrubToStep(safeIdx + 1) else: null, icon: Icon(Icons.skip_next_rounded, size: 19.0, color: Color(0xFF38BDF8)), visualDensity: VisualDensity.compact)
+                child: Slider(key: Key("ide_tt_slider"), value: safeIdx.toDouble().clamp(0.0, maxVal), min: 0.0, max: maxVal, activeColor: th.accentColor, inactiveColor: th.borderColor, onChanged: onSlide)
+              IconButton(key: Key("ide_tt_fwd_btn"), onPressed: if safeIdx + 1 < hist.length: () -> _scrubToStep(safeIdx + 1) else: null, icon: Icon(Icons.skip_next_rounded, size: 19.0, color: th.accentColor), visualDensity: VisualDensity.compact)
               Container(
                 padding: EdgeInsets.symmetric(horizontal: 7.0, vertical: 3.0),
-                decoration: BoxDecoration(color: Color(0xFF1E293B), borderRadius: BorderRadius.circular(7.0)),
-                child: Text("#{safeIdx + 1}/{hist.length} · L{entry.span.line}", style: qudsMonoStyle(size: 10.5, color: Color(0xFF38BDF8)))
+                decoration: BoxDecoration(color: th.inputBg, borderRadius: BorderRadius.circular(6.0)),
+                child: Text("#{safeIdx + 1}/{hist.length} · L{entry.span.line}", style: qudsMonoStyle(size: 10.5, color: th.accentColor))
               )
           SizedBox(height: 6.0)
           pillsView
 
   _buildProblemsList(diags: List<QudsEditorDiagnostic>) -> Widget:
+    th = _theme()
     if diags.isEmpty:
-      return Center(child: Text(t("✓ لا توجد أخطاء في {activeFile}", "✓ Zero diagnostics in {activeFile}"), style: TextStyle(color: Color(0xFF34D399), fontSize: 12.5, fontWeight: FontWeight.w700)))
+      return Center(child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.check_circle_outline_rounded, size: 16.0, color: Color(0xFF34D399)), SizedBox(width: 6.0), Text(t("لا توجد أخطاء في {activeFile}", "Zero diagnostics in {activeFile}"), style: TextStyle(color: Color(0xFF34D399), fontSize: 12.2, fontWeight: FontWeight.w700))]))
     return ListView.builder:
-      padding: EdgeInsets.all(10.0)
+      padding: EdgeInsets.all(8.0)
       itemCount: diags.length
       itemBuilder: (_: BuildContext, i: int) -> :
         d = diags[i]
         isErr = d.severity == QudsDiagnosticSeverity.error
-        col = if isErr: Color(0xFFFB7185) else: Color(0xFFFBBF24)
-        return Container:
-          margin: EdgeInsets.only(bottom: 6.0)
-          padding: EdgeInsets.all(9.0)
-          decoration: BoxDecoration(color: Color(0xFF121A2B), borderRadius: BorderRadius.circular(9.0), border: Border.all(color: col.withValues(alpha: 0.35)))
-          child: Row:
-            crossAxisAlignment: CrossAxisAlignment.start
-            children:
-              Icon(if isErr: Icons.error_outline_rounded else: Icons.warning_amber_rounded, size: 16.0, color: col)
-              SizedBox(width: 7.0)
-              Expanded(child: Text("L{d.line} [{d.code}] {d.message}", style: qudsMonoStyle(size: 11.4, color: col)))
+        col = if isErr: Color(0xFFF44747) else: Color(0xFFF59E0B)
+        return InkWell:
+          key: Key("ide_problem_{i}")
+          onTap: () -> editorHandle.jumpToLine(d.line, column: d.column)
+          borderRadius: BorderRadius.circular(6.0)
+          child: Container:
+            margin: EdgeInsets.only(bottom: 5.0)
+            padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0)
+            decoration: BoxDecoration(color: th.sidebarBg, borderRadius: BorderRadius.circular(6.0), border: Border.all(color: col.withValues(alpha: 0.35)))
+            child: Row:
+              crossAxisAlignment: CrossAxisAlignment.start
+              children:
+                Icon(if isErr: Icons.error_outline_rounded else: Icons.warning_amber_rounded, size: 15.0, color: col)
+                SizedBox(width: 7.0)
+                Expanded(child: Text("L{d.line}:{d.column} [{d.code}] {d.message}", textDirection: TextDirection.ltr, style: qudsMonoStyle(size: 11.2, color: col)))
 
   _buildConsoleList() -> Widget:
+    th = _theme()
     return ListView.builder:
       padding: EdgeInsets.all(10.0)
       itemCount: consoleLines.length
-      itemBuilder: (_: BuildContext, i: int) -> Padding(padding: EdgeInsets.only(bottom: 4.0), child: Text(consoleLines[i], style: qudsMonoStyle(size: 11.4, color: Color(0xFFCBD5E1))))
+      itemBuilder: (_: BuildContext, i: int) -> Padding(padding: EdgeInsets.only(bottom: 4.0), child: SelectableText(consoleLines[i], style: qudsMonoStyle(size: 11.4, color: th.textPrimary)))
 
   _openMobileProjectPicker() -> void:
     sheetBuilder = (ctx: BuildContext) -> :
@@ -1299,7 +1401,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     showModalBottomSheet<void>(context: context, backgroundColor: Color(0xFF0B1220), isScrollControlled: true, shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22.0))), builder: sheetBuilder)
 
   _handleMobileMenuAction(val: String) -> void:
-    if val == "save":
+    if val == "palette":
+      _openPalette(">")
+    else if val == "find":
+      editorHandle.openFind(replace: false)
+    else if val == "format":
+      _formatCurrentFile()
+    else if val == "save":
       _saveAllFiles()
     else if val == "hot_reload":
       _hotReloadLive()
@@ -1307,31 +1415,38 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       _openNewProjectDialog()
     else if val == "web_ctrl":
       _setWorkspaceMode(if workspaceMode == 0: 1 else: 0)
+    else if val == "theme":
+      _cycleTheme()
     else if val == "lang":
       widget.onToggleLanguage()
 
   _buildTopBar(wide: bool) -> Widget:
+    th = _theme()
     isWebProj = isWebProjectDir(activeProjectDir, workspace)
     webRunningHere = liveWebServer != null and liveWebProjectDir == activeProjectDir
     runLabel = if isWebProj: (if webRunningHere: t("إيقاف", "Stop") else: t("تشغيل الويب", "Serve")) else: t("تشغيل", "Run")
     runIcon = if isWebProj: (if webRunningHere: Icons.stop_rounded else: Icons.podcasts_rounded) else: Icons.play_arrow_rounded
     runBg = if webRunningHere: Color(0xFFFB7185) else: Color(0xFF10B981)
-    botEdge = Border(bottom: BorderSide(color: Color(0xFF1E293B)))
+    botEdge = Border(bottom: BorderSide(color: th.borderColor))
 
     if not wide:
       menuBuilder = (_: BuildContext) -> :
         var entries: List<PopupMenuEntry<String>> = [
-          PopupMenuItem<String>(value: "hot_reload", child: Row(children: [Icon(Icons.bolt_rounded, size: 17.0, color: Color(0xFFF59E0B)), SizedBox(width: 8.0), Text(t("تحديث حي بدون فقدان الحالة (Hot-Reload)", "Stateful Hot-Reload (v2.4)"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
+          PopupMenuItem<String>(value: "palette", child: Row(children: [Icon(Icons.terminal_rounded, size: 17.0, color: Color(0xFF38BDF8)), SizedBox(width: 8.0), Text(t("لوحة الأوامر (Command Palette)", "Command Palette"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
+          PopupMenuItem<String>(value: "find", child: Row(children: [Icon(Icons.search_rounded, size: 17.0, color: Color(0xFF60A5FA)), SizedBox(width: 8.0), Text(t("بحث واستبدال في الملف", "Find & Replace"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
+          PopupMenuItem<String>(value: "format", child: Row(children: [Icon(Icons.auto_fix_high_rounded, size: 17.0, color: Color(0xFF2DD4BF)), SizedBox(width: 8.0), Text(t("تنسيق الكود (Format)", "Format Document"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
+          PopupMenuItem<String>(value: "hot_reload", child: Row(children: [Icon(Icons.bolt_rounded, size: 17.0, color: Color(0xFFF59E0B)), SizedBox(width: 8.0), Text(t("تحديث حي بدون فقدان الحالة (Hot-Reload)", "Stateful Hot-Reload"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
           PopupMenuItem<String>(value: "save", child: Row(children: [Icon(Icons.save_outlined, size: 17.0, color: Color(0xFF38BDF8)), SizedBox(width: 8.0), Text(t("حفظ جميع الملفات", "Save All Files"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
           PopupMenuItem<String>(value: "new_proj", child: Row(children: [Icon(Icons.create_new_folder_outlined, size: 17.0, color: Color(0xFF10B981)), SizedBox(width: 8.0), Text(t("مشروع جديد (13 قالب)", "New Project (13 Templates)"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
           PopupMenuItem<String>(value: "web_ctrl", child: Row(children: [Icon(Icons.hub_rounded, size: 17.0, color: Color(0xFF2DD4BF)), SizedBox(width: 8.0), Text(if workspaceMode == 0: t("لوحة إدارة الويب", "Web Control Plane") else: t("العودة لمحرر الكود", "Back to Code IDE"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
+          PopupMenuItem<String>(value: "theme", child: Row(children: [Icon(Icons.palette_outlined, size: 17.0, color: Color(0xFFA78BFA)), SizedBox(width: 8.0), Text(t("تبديل الثيم ({th.nameAr})", "Switch Theme ({th.nameEn})"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
           PopupMenuItem<String>(value: "lang", child: Row(children: [Icon(Icons.translate_rounded, size: 17.0, color: Color(0xFFF59E0B)), SizedBox(width: 8.0), Text(t("تبديل اللغة (AR/EN)", "Switch Language (AR/EN)"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))]))
         ]
         return entries
       # Clean, ZERO-overflow Mobile Top Bar!
       return Container:
         padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0)
-        decoration: BoxDecoration(color: Color(0xFF0D1422), border: botEdge)
+        decoration: BoxDecoration(color: th.topBarBg, border: botEdge)
         child: Row:
           children:
             Expanded:
@@ -1341,13 +1456,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                 borderRadius: BorderRadius.circular(10.0)
                 child: Container:
                   padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0)
-                  decoration: BoxDecoration(color: Color(0xFF131D30), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: Color(0xFF1E293B)))
+                  decoration: BoxDecoration(color: th.inputBg, borderRadius: BorderRadius.circular(10.0), border: Border.all(color: th.borderColor))
                   child: Row:
                     children:
                       ClipRRect(borderRadius: BorderRadius.circular(6.0), child: Image.asset("assets/icons/app_icon.png", width: 22.0, height: 22.0))
                       SizedBox(width: 7.0)
-                      Expanded(child: Text(if activeProjectName.isEmpty: t("قدس IDE v2.4", "Quds IDE v2.4") else: activeProjectName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.6, fontWeight: FontWeight.w800)))
-                      Icon(Icons.unfold_more_rounded, size: 16.0, color: Color(0xFF38BDF8))
+                      Expanded(child: Text(if activeProjectName.isEmpty: t("قدس IDE v2.5", "Quds IDE v2.5") else: activeProjectName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textPrimary, fontSize: 12.6, fontWeight: FontWeight.w800)))
+                      Icon(Icons.unfold_more_rounded, size: 16.0, color: th.accentColor)
             SizedBox(width: 6.0)
             if workspaceMode == 0:
               FilledButton.icon:
@@ -1365,36 +1480,38 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                 style: FilledButton.styleFrom(backgroundColor: Color(0xFF38BDF8), foregroundColor: Color(0xFF061018), padding: EdgeInsets.symmetric(horizontal: 9.0, vertical: 7.0), minimumSize: Size(0.0, 34.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9.0)))
                 child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.archive_outlined, size: 15.0), SizedBox(width: 4.0), Text(".qapp", textDirection: TextDirection.ltr, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 11.2, fontFamily: "JetBrainsMono"))])
             SizedBox(width: 2.0)
-            PopupMenuButton<String>(key: Key("ide_mobile_more_menu"), color: Color(0xFF101929), icon: Icon(Icons.more_vert_rounded, color: Color(0xFFCBD5E1), size: 21.0), onSelected: _handleMobileMenuAction, itemBuilder: menuBuilder)
+            PopupMenuButton<String>(key: Key("ide_mobile_more_menu"), color: Color(0xFF1E1E1E), icon: Icon(Icons.more_vert_rounded, color: th.textPrimary, size: 21.0), onSelected: _handleMobileMenuAction, itemBuilder: menuBuilder)
 
-    # Spacious Pro Desktop Top Bar
+    # Authentic VS Code Desktop Title & Command Center Bar
     return Container:
-      padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0)
-      decoration: BoxDecoration(color: Color(0xFF0D1422), border: botEdge)
+      height: 44.0
+      padding: EdgeInsets.symmetric(horizontal: 10.0)
+      decoration: BoxDecoration(color: th.topBarBg, border: botEdge)
       child: Row:
         children:
           if workspaceMode == 0:
-            IconButton(key: Key("ide_toggle_sidebar_btn"), onPressed: _toggleSidebar, icon: Icon(if showSidebar: Icons.menu_open_rounded else: Icons.menu_rounded, color: Color(0xFF94A3B8)), visualDensity: VisualDensity.compact)
-          ClipRRect(borderRadius: BorderRadius.circular(8.0), child: Image.asset("assets/icons/app_icon.png", width: 28.0, height: 28.0))
+            IconButton(key: Key("ide_toggle_sidebar_btn"), tooltip: t("إظهار/إخفاء الشريط الجانبي (Ctrl+B)", "Toggle Sidebar (Ctrl+B)"), onPressed: _toggleSidebar, icon: Icon(if showSidebar: Icons.menu_open_rounded else: Icons.menu_rounded, color: th.textMuted, size: 19.0), visualDensity: VisualDensity.compact)
+          ClipRRect(borderRadius: BorderRadius.circular(6.0), child: Image.asset("assets/icons/app_icon.png", width: 24.0, height: 24.0))
+          SizedBox(width: 7.0)
+          Text(t("قدس IDE", "Quds IDE"), style: TextStyle(color: th.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w800))
           SizedBox(width: 8.0)
-          Text(t("قدس IDE v2.4", "Quds IDE v2.4"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.0, fontWeight: FontWeight.w800))
-          SizedBox(width: 10.0)
           Container:
-            padding: EdgeInsets.all(3.0)
-            decoration: BoxDecoration(color: Color(0xFF080D14), borderRadius: BorderRadius.circular(10.0), border: Border.all(color: Color(0xFF1E293B)))
+            padding: EdgeInsets.all(2.0)
+            decoration: BoxDecoration(color: th.shellBg, borderRadius: BorderRadius.circular(7.0), border: Border.all(color: th.borderColor))
             child: Row:
               mainAxisSize: MainAxisSize.min
               children:
-                InkWell(key: Key("ide_mode_code"), onTap: () -> _setWorkspaceMode(0), borderRadius: BorderRadius.circular(8.0), child: Container(padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 5.0), decoration: BoxDecoration(color: if workspaceMode == 0: Color(0xFF38BDF8) else: Colors.transparent, borderRadius: BorderRadius.circular(8.0)), child: Row(children: [Icon(Icons.code_rounded, size: 15.0, color: if workspaceMode == 0: Color(0xFF061018) else: Color(0xFF94A3B8)), SizedBox(width: 5.0), Text(t("البرمجة IDE", "Code IDE"), style: TextStyle(color: if workspaceMode == 0: Color(0xFF061018) else: Color(0xFFCBD5E1), fontSize: 11.5, fontWeight: FontWeight.w800))])))
-                SizedBox(width: 3.0)
-                InkWell(key: Key("ide_mode_web_control"), onTap: () -> _setWorkspaceMode(1), borderRadius: BorderRadius.circular(8.0), child: Container(padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 5.0), decoration: BoxDecoration(color: if workspaceMode == 1: Color(0xFF2DD4BF) else: Colors.transparent, borderRadius: BorderRadius.circular(8.0)), child: Row(children: [Icon(Icons.hub_rounded, size: 15.0, color: if workspaceMode == 1: Color(0xFF061018) else: Color(0xFF94A3B8)), SizedBox(width: 5.0), Text(t("إدارة الويب", "Web Control"), style: TextStyle(color: if workspaceMode == 1: Color(0xFF061018) else: Color(0xFFCBD5E1), fontSize: 11.5, fontWeight: FontWeight.w800))])))
-          SizedBox(width: 10.0)
+                InkWell(key: Key("ide_mode_code"), onTap: () -> _setWorkspaceMode(0), borderRadius: BorderRadius.circular(5.0), child: Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.5), decoration: BoxDecoration(color: if workspaceMode == 0: th.accentColor else: Colors.transparent, borderRadius: BorderRadius.circular(5.0)), child: Row(children: [Icon(Icons.code_rounded, size: 13.5, color: if workspaceMode == 0: Color(0xFFFFFFFF) else: th.textMuted), SizedBox(width: 4.0), Text(t("IDE", "IDE"), style: TextStyle(color: if workspaceMode == 0: Color(0xFFFFFFFF) else: th.textPrimary, fontSize: 11.0, fontWeight: FontWeight.w700))])))
+                SizedBox(width: 2.0)
+                InkWell(key: Key("ide_mode_web_control"), onTap: () -> _setWorkspaceMode(1), borderRadius: BorderRadius.circular(5.0), child: Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.5), decoration: BoxDecoration(color: if workspaceMode == 1: Color(0xFF0EA5E9) else: Colors.transparent, borderRadius: BorderRadius.circular(5.0)), child: Row(children: [Icon(Icons.hub_rounded, size: 13.5, color: if workspaceMode == 1: Color(0xFFFFFFFF) else: th.textMuted), SizedBox(width: 4.0), Text(t("الويب", "Web"), style: TextStyle(color: if workspaceMode == 1: Color(0xFFFFFFFF) else: th.textPrimary, fontSize: 11.0, fontWeight: FontWeight.w700))])))
+          SizedBox(width: 8.0)
           if workspaceMode == 0 and projects.isNotEmpty:
             DropdownButton<String>:
               value: if activeProjectDir.isEmpty: projects[0].dirPath else: activeProjectDir
-              dropdownColor: Color(0xFF101722)
+              dropdownColor: th.sidebarBg
               underline: SizedBox.shrink()
-              style: TextStyle(color: Color(0xFF38BDF8), fontFamily: "Cairo", fontSize: 12.5, fontWeight: FontWeight.w700)
+              isDense: true
+              style: TextStyle(color: th.accentColor, fontFamily: "Cairo", fontSize: 12.0, fontWeight: FontWeight.w700)
               items: projects.map((p: IdeProjectSummary) -> DropdownMenuItem<String>(value: p.dirPath, child: Text("{p.name} ({_kindBadgeText(p.kind)})"))).toList()
               onChanged: (v: String?) -> :
                 if v != null:
@@ -1402,78 +1519,186 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
                     if p.dirPath == v:
                       _openProject(p)
                       break
-          Spacer()
-          IconButton(key: Key("ide_new_proj_btn"), tooltip: t("مشروع جديد بقوالب متعددة", "New Project (13 Templates)"), onPressed: _openNewProjectDialog, icon: Icon(Icons.create_new_folder_outlined, color: Color(0xFFCBD5E1), size: 20.0))
+          SizedBox(width: 10.0)
+          # VS Code Center Command Center / Quick Open Pill
+          Expanded:
+            child: Center:
+              child: ConstrainedBox:
+                constraints: BoxConstraints(maxWidth: 380.0)
+                child: InkWell:
+                  key: Key("ide_cmd_palette_trigger")
+                  onTap: () -> _openPalette("")
+                  borderRadius: BorderRadius.circular(6.0)
+                  child: Container:
+                    height: 28.0
+                    padding: EdgeInsets.symmetric(horizontal: 10.0)
+                    decoration: BoxDecoration(color: th.inputBg.withValues(alpha: 0.72), borderRadius: BorderRadius.circular(6.0), border: Border.all(color: th.borderColor))
+                    child: Row:
+                      children:
+                        Icon(Icons.search_rounded, size: 14.0, color: th.textMuted)
+                        SizedBox(width: 6.0)
+                        Expanded(child: Text(t("{activeProjectName} — بحث سريع (Ctrl+P / Ctrl+Shift+P)", "{activeProjectName} — Quick Open (Ctrl+P / Ctrl+Shift+P)"), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textMuted, fontSize: 11.2)))
+          SizedBox(width: 8.0)
+          IconButton(key: Key("ide_new_proj_btn"), tooltip: t("مشروع جديد بقوالب متعددة", "New Project (13 Templates)"), onPressed: _openNewProjectDialog, icon: Icon(Icons.create_new_folder_outlined, color: th.textPrimary, size: 18.0), visualDensity: VisualDensity.compact)
           if workspaceMode == 0:
-            IconButton(key: Key("ide_save_btn"), tooltip: t("حفظ الكل", "Save All"), onPressed: _saveAllFiles, icon: Icon(Icons.save_outlined, color: Color(0xFFCBD5E1), size: 20.0))
+            IconButton(key: Key("ide_save_btn"), tooltip: t("حفظ الكل (Ctrl+S)", "Save All (Ctrl+S)"), onPressed: _saveAllFiles, icon: Icon(Icons.save_outlined, color: if dirtyFiles.isNotEmpty: th.accentColor else: th.textPrimary, size: 18.0), visualDensity: VisualDensity.compact)
           if workspaceMode == 0:
-            IconButton(key: Key("ide_hot_reload_btn"), tooltip: t("تحديث حي بدون فقدان الحالة (Hot-Reload)", "Stateful Hot-Reload"), onPressed: _hotReloadLive, icon: Icon(Icons.bolt_rounded, color: Color(0xFFF59E0B), size: 21.0))
+            IconButton(key: Key("ide_hot_reload_btn"), tooltip: t("تحديث حي (Ctrl+Shift+R)", "Stateful Hot-Reload (Ctrl+Shift+R)"), onPressed: _hotReloadLive, icon: Icon(Icons.bolt_rounded, color: Color(0xFFF59E0B), size: 19.0), visualDensity: VisualDensity.compact)
           if workspaceMode == 0:
             SizedBox(width: 4.0)
           if workspaceMode == 0:
             FilledButton.icon:
               key: Key("ide_run_btn")
               onPressed: _runProjectLive
-              style: FilledButton.styleFrom(backgroundColor: runBg, foregroundColor: Color(0xFF04140E), padding: EdgeInsets.symmetric(horizontal: 11.0, vertical: 8.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9.0)))
-              icon: Icon(runIcon, size: 17.0)
-              label: Text(runLabel, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.0))
+              style: FilledButton.styleFrom(backgroundColor: runBg, foregroundColor: Color(0xFF04140E), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0), minimumSize: Size(0.0, 30.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6.0)))
+              icon: Icon(runIcon, size: 16.0)
+              label: Text(runLabel, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5))
           if workspaceMode == 0:
-            SizedBox(width: 6.0)
+            SizedBox(width: 5.0)
           if workspaceMode == 0:
             FilledButton.icon:
               key: Key("ide_pack_btn")
               onPressed: _openPackageExportSheet
-              style: FilledButton.styleFrom(backgroundColor: Color(0xFF38BDF8), foregroundColor: Color(0xFF061018), padding: EdgeInsets.symmetric(horizontal: 11.0, vertical: 8.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9.0)))
-              icon: Icon(Icons.archive_outlined, size: 17.0)
-              label: Text(t("تحزيم .qapp", "Pack .qapp"), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.0))
-          SizedBox(width: 4.0)
-          IconButton(key: Key("ide_lang_toggle"), onPressed: widget.onToggleLanguage, icon: Icon(Icons.translate_rounded, color: Color(0xFF94A3B8), size: 19.0))
+              style: FilledButton.styleFrom(backgroundColor: th.accentColor, foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0), minimumSize: Size(0.0, 30.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6.0)))
+              icon: Icon(Icons.archive_outlined, size: 15.0)
+              label: Text(t("تحزيم .qapp", "Pack .qapp"), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5))
+          SizedBox(width: 2.0)
+          IconButton(key: Key("ide_lang_toggle"), tooltip: t("تبديل اللغة", "Switch Language"), onPressed: widget.onToggleLanguage, icon: Icon(Icons.translate_rounded, color: th.textMuted, size: 18.0), visualDensity: VisualDensity.compact)
 
-  _buildEditorPane() -> Widget:
+  _activeEnclosingSymbol() -> String:
+    var best = ""
+    for sym in analysis.symbols:
+      if sym.line <= cursorLine:
+        best = sym.name
+    return best
+
+  _editorTabActionBtn(keyId: String, icon: IconData, tooltip: String, onTap: () -> void, active: bool = false) -> Widget:
+    th = _theme()
+    return Tooltip:
+      message: tooltip
+      child: InkWell:
+        key: Key(keyId)
+        onTap: onTap
+        borderRadius: BorderRadius.circular(4.0)
+        child: Container:
+          padding: EdgeInsets.all(5.0)
+          margin: EdgeInsets.symmetric(horizontal: 1.5)
+          decoration: BoxDecoration(color: if active: th.accentColor.withValues(alpha: 0.22) else: Colors.transparent, borderRadius: BorderRadius.circular(4.0))
+          child: Icon(icon, size: 15.5, color: if active: th.accentColor else: th.textMuted)
+
+  _buildEditorPane(wide: bool) -> Widget:
+    th = _theme()
     ctrl = syntaxCtrl
     return Column:
       children:
         if liveWebUrl.isNotEmpty:
           _buildLiveWebBar()
+        # Authentic VS Code Tab Bar with file icons, active top border, dirty dot & quick editor actions
         Container:
-          height: 36.0
-          decoration: BoxDecoration(color: Color(0xFF0D1420), border: Border(bottom: BorderSide(color: Color(0xFF1E293B))))
-          child: ListView.builder:
-            scrollDirection: Axis.horizontal
-            itemCount: openTabs.length
-            itemBuilder: (_: BuildContext, i: int) -> :
-              tabPath = openTabs[i]
-              active = tabPath == activeFile
-              slash = tabPath.lastIndexOf("/")
-              tabName = if slash >= 0: tabPath.substring(slash + 1) else: tabPath
-              return InkWell:
-                onTap: () -> _openFile(tabPath)
-                child: Container:
-                  padding: EdgeInsets.symmetric(horizontal: 10.0)
-                  alignment: Alignment.center
-                  decoration: BoxDecoration(color: if active: Color(0xFF141E30) else: Colors.transparent, border: Border(bottom: BorderSide(color: if active: Color(0xFF38BDF8) else: Colors.transparent, width: 2.0)))
-                  child: Row:
-                    mainAxisSize: MainAxisSize.min
-                    children:
-                      Text(if dirtyFiles.contains(tabPath): "{tabName} •" else: tabName, style: TextStyle(color: if active: Color(0xFFF8FAFC) else: Color(0xFF94A3B8), fontFamily: "JetBrainsMono", fontSize: 11.5, fontWeight: if active: FontWeight.w700 else: FontWeight.w400))
-                      if openTabs.length > 1:
-                        SizedBox(width: 6.0)
-                      if openTabs.length > 1:
-                        InkWell(onTap: () -> _closeTab(tabPath), child: Icon(Icons.close_rounded, size: 13.5, color: Color(0xFF64748B)))
+          height: 35.0
+          decoration: BoxDecoration(color: th.tabBarBg, border: Border(bottom: BorderSide(color: th.borderColor)))
+          child: Row:
+            children:
+              Expanded:
+                child: ListView.builder:
+                  scrollDirection: Axis.horizontal
+                  itemCount: openTabs.length
+                  itemBuilder: (_: BuildContext, i: int) -> :
+                    tabPath = openTabs[i]
+                    active = tabPath == activeFile
+                    slash = tabPath.lastIndexOf("/")
+                    tabName = if slash >= 0: tabPath.substring(slash + 1) else: tabPath
+                    isDirty = dirtyFiles.contains(tabPath)
+                    return InkWell:
+                      key: Key("ide_tab_{tabPath}")
+                      onTap: () -> _openFile(tabPath)
+                      child: Container:
+                        padding: EdgeInsets.symmetric(horizontal: 11.0)
+                        alignment: Alignment.center
+                        decoration: BoxDecoration(
+                          color: if active: th.activeTabBg else: Colors.transparent,
+                          border: Border(
+                            top: BorderSide(color: if active: th.accentColor else: Colors.transparent, width: 2.0),
+                            right: BorderSide(color: th.borderColor, width: 0.7)
+                          )
+                        )
+                        child: Row:
+                          mainAxisSize: MainAxisSize.min
+                          children:
+                            Icon(ideFileIconFor(tabPath), size: 14.0, color: ideFileColorFor(tabPath))
+                            SizedBox(width: 6.0)
+                            Text(tabName, textDirection: TextDirection.ltr, style: TextStyle(color: if active: th.textPrimary else: th.textMuted, fontFamily: "JetBrainsMono", fontSize: 11.6, fontWeight: if active: FontWeight.w700 else: FontWeight.w400))
+                            if isDirty:
+                              Container(width: 6.5, height: 6.5, margin: EdgeInsets.only(left: 6.0), decoration: BoxDecoration(color: th.accentColor, shape: BoxShape.circle))
+                            if openTabs.length > 1:
+                              SizedBox(width: 6.0)
+                            if openTabs.length > 1:
+                              InkWell(onTap: () -> _closeTab(tabPath), child: Icon(Icons.close_rounded, size: 13.5, color: th.textMuted))
+              if wide:
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _editorTabActionBtn("ide_ed_find_btn", Icons.search_rounded, t("بحث واستبدال (Ctrl+F / Ctrl+H)", "Find & Replace (Ctrl+F / Ctrl+H)"), () -> editorHandle.openFind(replace: false)),
+                    _editorTabActionBtn("ide_ed_hover_btn", Icons.info_outline_rounded, t("توثيق الرمز عند المؤشر (Ctrl+K)", "Show Hover Docs (Ctrl+K)"), () -> editorHandle.showHoverAtCaret()),
+                    _editorTabActionBtn("ide_ed_format_btn", Icons.auto_fix_high_rounded, t("تنسيق الكود (Shift+Alt+F)", "Format Document (Shift+Alt+F)"), _formatCurrentFile),
+                    _editorTabActionBtn("ide_ed_wrap_btn", Icons.wrap_text_rounded, t("التفاف الأسطر (Alt+Z)", "Toggle Word Wrap (Alt+Z)"), () -> editorHandle.toggleWordWrap(), active: wordWrapState),
+                    _editorTabActionBtn("ide_ed_minimap_btn", Icons.map_outlined, t("خريطة الكود (Minimap)", "Toggle Minimap"), () -> editorHandle.toggleMinimap(), active: showMinimapState),
+                    SizedBox(width: 6.0)
+                  ]
+                )
+        # VS Code Breadcrumbs Bar
+        if wide and activeFile.isNotEmpty:
+          IdeBreadcrumbsBar(
+            theme: th,
+            projectName: activeProjectName,
+            filePath: activeFile,
+            activeSymbol: _activeEnclosingSymbol(),
+            isArabic: widget.isArabic,
+            onOpenQuickOpen: () -> _openPalette(""),
+            onOpenOutline: () -> _selectActivityTab(2)
+          )
         Expanded:
-          child: if ctrl == null: Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8))) else: QudsCodeEditorView(controller: ctrl, focusNode: editorFocus, palette: QudsEditorThemePalette.dark(), analysis: analysis, breakpoints: breakpoints, pausedLine: null, completions: completions, signatureHelp: null, onToggleBreakpoint: (ln: int) -> _toggleBp(ln), onApplyCompletion: (it: QudsCompletionItem) -> _insertCompletion(it.insertText), onApplyQuickFix: (fx: QudsQuickFix) -> _applyQuickFix(fx), onSmartEnter: () -> _noop(), onSmartTab: (outdent: bool) -> _handleSmartTab(outdent), onFormat: () -> _saveAllFiles(), onToggleComment: () -> _noop(), isArabic: widget.isArabic)
+          child: if ctrl == null: Center(child: CircularProgressIndicator(color: th.accentColor)) else: QudsCodeEditorView(
+            controller: ctrl,
+            focusNode: editorFocus,
+            palette: th.editorPalette,
+            analysis: analysis,
+            breakpoints: breakpoints,
+            pausedLine: null,
+            completions: completions,
+            signatureHelp: signatureHelp,
+            onToggleBreakpoint: (ln: int) -> _toggleBp(ln),
+            onApplyCompletion: (it: QudsCompletionItem) -> _applyCompletionItem(it),
+            onApplyQuickFix: (fx: QudsQuickFix) -> _applyQuickFix(fx),
+            onSmartEnter: () -> _noop(),
+            onSmartTab: (outdent: bool) -> _handleSmartTab(outdent),
+            onFormat: _formatCurrentFile,
+            onToggleComment: _toggleComment,
+            isArabic: widget.isArabic,
+            editorHandle: editorHandle,
+            vscodeStyle: true,
+            showHeaderBar: false,
+            showQuickKeys: not wide,
+            showMinimap: wide,
+            onGoToDefinition: (sym: String, off: int) -> _goToDefinition(sym, off),
+            onSave: _saveAllFiles,
+            onOpenCommandPalette: () -> _openPalette(">"),
+            onOpenQuickOpen: () -> _openPalette(""),
+            onOpenGoToLine: () -> _openPalette(":")
+          )
 
   _mobileNavItem(tabIdx: int, keyId: String, icon: IconData, title: String, badgeCount: int = 0, badgeColor: Color? = null) -> Widget:
+    th = _theme()
     sel = mobileTab == tabIdx
-    fg = if sel: Color(0xFF38BDF8) else: Color(0xFF94A3B8)
-    bCol = badgeColor ?? Color(0xFF38BDF8)
+    fg = if sel: th.accentColor else: th.textMuted
+    bCol = badgeColor ?? th.accentColor
     return Expanded:
       child: InkWell:
         key: Key(keyId)
         onTap: () -> _setMobileTab(tabIdx)
         child: Container:
           padding: EdgeInsets.symmetric(vertical: 7.0)
-          decoration: BoxDecoration(border: Border(top: BorderSide(color: if sel: Color(0xFF38BDF8) else: Colors.transparent, width: 2.0)))
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: if sel: th.accentColor else: Colors.transparent, width: 2.0)))
           child: Column:
             mainAxisSize: MainAxisSize.min
             children:
@@ -1487,10 +1712,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
               Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontSize: 10.5, fontWeight: if sel: FontWeight.w800 else: FontWeight.w600))
 
   _buildMobileBottomNav() -> Widget:
+    th = _theme()
     depCnt = readProjectDependencies(workspace).length
     errCnt = analysis.diagnostics.length
     return Container:
-      decoration: BoxDecoration(color: Color(0xFF0B1220), border: Border(top: BorderSide(color: Color(0xFF1E293B))))
+      decoration: BoxDecoration(color: th.topBarBg, border: Border(top: BorderSide(color: th.borderColor)))
       child: Row:
         children:
           _mobileNavItem(0, "ide_mobile_tab_code", Icons.code_rounded, t("الكود", "Code"))
@@ -1501,9 +1727,81 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _noop() -> void:
     x = 0
 
+  _selectActivityTab(tabIdx: int) -> void:
+    upd = () -> :
+      if workspaceMode != 0:
+        workspaceMode = 0
+        showSidebar = true
+        sidebarTab = tabIdx
+      else if showSidebar and sidebarTab == tabIdx:
+        showSidebar = false
+      else:
+        showSidebar = true
+        sidebarTab = tabIdx
+    setState(upd)
+
+  _cycleTheme() -> void:
+    nextMode = (themeMode + 1) % 3
+    nextTh = ideThemeFor(nextMode)
+    ctrl = syntaxCtrl
+    if ctrl != null:
+      ctrl.palette = nextTh.editorPalette
+    upd = () -> :
+      themeMode = nextMode
+    setState(upd)
+    _showSnack(t("🎨 تم تفعيل ثيم: {nextTh.nameAr}", "🎨 Theme switched to: {nextTh.nameEn}"))
+
+  _applyEdit(res: QudsEditResult) -> void:
+    ctrl = syntaxCtrl
+    if ctrl == null:
+      return
+    s = res.selectionStart.clamp(0, res.text.length).toInt()
+    e = res.selectionEnd.clamp(0, res.text.length).toInt()
+    ctrl.value = TextEditingValue(text: res.text, selection: TextSelection(baseOffset: s, extentOffset: e))
+
   _handleSmartTab(outdent: bool) -> void:
-    if not outdent:
-      _insertCompletion("  ")
+    eng = editorEngine
+    ctrl = syntaxCtrl
+    if eng == null or ctrl == null:
+      return
+    sel = ctrl.selection
+    s = if sel.isValid: sel.start.clamp(0, ctrl.text.length).toInt() else: ctrl.text.length
+    e = if sel.isValid: sel.end.clamp(s, ctrl.text.length).toInt() else: s
+    res = eng.handleTab(ctrl.text, s, e, outdent: outdent)
+    _applyEdit(res)
+
+  _toggleComment() -> void:
+    eng = editorEngine
+    ctrl = syntaxCtrl
+    if eng == null or ctrl == null:
+      return
+    sel = ctrl.selection
+    s = if sel.isValid: sel.start.clamp(0, ctrl.text.length).toInt() else: 0
+    e = if sel.isValid: sel.end.clamp(s, ctrl.text.length).toInt() else: s
+    res = eng.toggleLineComment(ctrl.text, s, e)
+    _applyEdit(res)
+
+  _formatCurrentFile() -> void:
+    eng = editorEngine
+    ctrl = syntaxCtrl
+    if eng == null or ctrl == null:
+      return
+    if ctrl.language == StudioEditorLanguage.json:
+      formattedJson = formatJsonDocument(ctrl.text)
+      if formattedJson == null:
+        _showSnack(t("❌ لا يمكن تنسيق JSON لوجود خطأ نحوي", "❌ Cannot format invalid JSON"))
+        return
+      ctrl.value = TextEditingValue(text: formattedJson, selection: TextSelection.collapsed(offset: formattedJson.length.clamp(0, formattedJson.length).toInt()))
+      _showSnack(t("✨ تم تنسيق ملف JSON بنجاح", "✨ Formatted JSON document"))
+      return
+    if ctrl.language == StudioEditorLanguage.quds:
+      formatted = eng.format(ctrl.text)
+      if formatted != ctrl.text:
+        oldOff = if ctrl.selection.isValid: ctrl.selection.baseOffset.clamp(0, formatted.length).toInt() else: formatted.length
+        ctrl.value = TextEditingValue(text: formatted, selection: TextSelection.collapsed(offset: oldOff))
+        _showSnack(t("✨ تم تنسيق كود قدس بنجاح (quds format)", "✨ Formatted Quds code"))
+      else:
+        _showSnack(t("✓ الكود منسّق بالفعل", "✓ Code is already formatted"))
 
   _applyQuickFix(fix: QudsQuickFix) -> void:
     ctrl = syntaxCtrl
@@ -1522,26 +1820,159 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         breakpoints.add(line)
     setState(upd)
 
-  _insertCompletion(insertText: String) -> void:
+  _applyCompletionItem(item: QudsCompletionItem) -> void:
     ctrl = syntaxCtrl
     if ctrl == null:
       return
+    text = ctrl.text
     sel = ctrl.selection
-    pos = if sel.isValid and sel.baseOffset >= 0: sel.baseOffset else: ctrl.text.length
-    nextText = "{ctrl.text.substring(0, pos)}{insertText}{ctrl.text.substring(pos)}"
-    ctrl.value = TextEditingValue(text: nextText, selection: TextSelection.collapsed(offset: pos + insertText.length))
+    pos = if sel.isValid and sel.baseOffset >= 0: sel.baseOffset.clamp(0, text.length).toInt() else: text.length
+    repLen = item.replaceLength ?? extractCompletionPrefix(text, pos).length
+    repStart = (pos - repLen).clamp(0, pos).toInt()
+    nextText = "{text.substring(0, repStart)}{item.insertText}{text.substring(pos)}"
+    caretDelta = item.cursorOffset ?? item.insertText.length
+    nextCaret = (repStart + caretDelta).clamp(0, nextText.length).toInt()
+    ctrl.value = TextEditingValue(text: nextText, selection: TextSelection.collapsed(offset: nextCaret))
+
+  _jumpToFileAndLine(filePath: String, line: int, column: int = 1) -> void:
+    if activeFile != filePath:
+      _openFile(filePath, switchToEditorOnMobile: true)
+      Timer(Duration(milliseconds: 30), () -> editorHandle.jumpToLine(line, column: column))
+    else:
+      updMob = () -> :
+        mobileTab = 0
+      setState(updMob)
+      editorHandle.jumpToLine(line, column: column)
+
+  _goToDefinition(symbolName: String, offset: int) -> void:
+    for sym in analysis.symbols:
+      if sym.name == symbolName:
+        editorHandle.jumpToLine(sym.line, column: sym.column)
+        return
+    eng = editorEngine
+    if eng != null:
+      for entry in workspace.files.entries:
+        if entry.key == activeFile or not entry.key.endsWith(".quds"):
+          continue
+        otherRes = eng.analyze(entry.value, file: entry.key)
+        for sym in otherRes.symbols:
+          if sym.name == symbolName:
+            _jumpToFileAndLine(entry.key, sym.line, column: sym.column)
+            return
+    _showSnack(t("لم يتم العثور على تعريف محلي للرمز: {symbolName}", "No local definition found for: {symbolName}"))
+
+  _openPalette(initialPrefix: String) -> void:
+    files = workspace.files.keys.toList()
+    files.sort()
+    cmds: List<IdeCommandEntry> = [
+      IdeCommandEntry(id: "run", arLabel: "تشغيل المشروع (Run / Serve)", enLabel: "Run / Serve Project", shortcut: "F5", icon: Icons.play_arrow_rounded, onRun: _runProjectLive),
+      IdeCommandEntry(id: "hot_reload", arLabel: "تحديث حي بدون فقدان الحالة (Hot-Reload)", enLabel: "Stateful Hot-Reload", shortcut: "Ctrl+Shift+R", icon: Icons.bolt_rounded, onRun: _hotReloadLive),
+      IdeCommandEntry(id: "save", arLabel: "حفظ جميع ملفات المشروع", enLabel: "Save All Files", shortcut: "Ctrl+S", icon: Icons.save_outlined, onRun: _saveAllFiles),
+      IdeCommandEntry(id: "format", arLabel: "تنسيق الملف الحالي (Format Document)", enLabel: "Format Document", shortcut: "Shift+Alt+F", icon: Icons.auto_fix_high_rounded, onRun: _formatCurrentFile),
+      IdeCommandEntry(id: "comment", arLabel: "تعليق / إلغاء تعليق السطر", enLabel: "Toggle Line Comment", shortcut: "Ctrl+/", icon: Icons.comment_outlined, onRun: _toggleComment),
+      IdeCommandEntry(id: "find", arLabel: "بحث في الملف الحالي", enLabel: "Find in File", shortcut: "Ctrl+F", icon: Icons.search_rounded, onRun: () -> editorHandle.openFind(replace: false)),
+      IdeCommandEntry(id: "replace", arLabel: "بحث واستبدال في الملف", enLabel: "Find and Replace", shortcut: "Ctrl+H", icon: Icons.find_replace_rounded, onRun: () -> editorHandle.openFind(replace: true)),
+      IdeCommandEntry(id: "global_search", arLabel: "بحث في جميع ملفات المشروع", enLabel: "Search Across Workspace", shortcut: "Ctrl+Shift+F", icon: Icons.manage_search_rounded, onRun: () -> _selectActivityTab(3)),
+      IdeCommandEntry(id: "goto_line", arLabel: "الانتقال إلى سطر محدد...", enLabel: "Go to Line...", shortcut: "Ctrl+G", icon: Icons.format_list_numbered_rounded, onRun: () -> _openPalette(":")),
+      IdeCommandEntry(id: "hover", arLabel: "عرض توثيق الرمز عند المؤشر", enLabel: "Show Hover Documentation", shortcut: "Ctrl+K", icon: Icons.info_outline_rounded, onRun: () -> editorHandle.showHoverAtCaret()),
+      IdeCommandEntry(id: "dup_line", arLabel: "تكرار السطر الحالي لأسفل", enLabel: "Duplicate Line Down", shortcut: "Alt+Shift+↓", icon: Icons.content_copy_rounded, onRun: () -> editorHandle.duplicateLine(up: false)),
+      IdeCommandEntry(id: "del_line", arLabel: "حذف السطر الحالي", enLabel: "Delete Current Line", shortcut: "Ctrl+Shift+K", icon: Icons.backspace_outlined, onRun: () -> editorHandle.deleteLine()),
+      IdeCommandEntry(id: "minimap", arLabel: "إظهار / إخفاء خريطة الكود (Minimap)", enLabel: "Toggle Minimap", shortcut: "", icon: Icons.map_outlined, onRun: () -> editorHandle.toggleMinimap()),
+      IdeCommandEntry(id: "wrap", arLabel: "تفعيل / تعطيل التفاف الأسطر", enLabel: "Toggle Word Wrap", shortcut: "Alt+Z", icon: Icons.wrap_text_rounded, onRun: () -> editorHandle.toggleWordWrap()),
+      IdeCommandEntry(id: "zoom_in", arLabel: "تكبير خط المحرر", enLabel: "Editor Zoom In", shortcut: "Ctrl++", icon: Icons.zoom_in_rounded, onRun: () -> editorHandle.zoomIn()),
+      IdeCommandEntry(id: "zoom_out", arLabel: "تصغير خط المحرر", enLabel: "Editor Zoom Out", shortcut: "Ctrl+-", icon: Icons.zoom_out_rounded, onRun: () -> editorHandle.zoomOut()),
+      IdeCommandEntry(id: "sidebar", arLabel: "إظهار / إخفاء الشريط الجانبي", enLabel: "Toggle Primary Side Bar", shortcut: "Ctrl+B", icon: Icons.view_sidebar_outlined, onRun: _toggleSidebar),
+      IdeCommandEntry(id: "panel", arLabel: "إظهار / إخفاء اللوحة السفلية", enLabel: "Toggle Bottom Panel", shortcut: "Ctrl+J", icon: Icons.border_bottom_rounded, onRun: _toggleBottomPanel),
+      IdeCommandEntry(id: "new_file", arLabel: "إنشاء ملف جديد في المشروع", enLabel: "New File", shortcut: "", icon: Icons.note_add_outlined, onRun: () -> _openNewFileDialogIn("lib")),
+      IdeCommandEntry(id: "new_folder", arLabel: "إنشاء مجلد جديد", enLabel: "New Folder", shortcut: "", icon: Icons.create_new_folder_outlined, onRun: _openNewFolderDialog),
+      IdeCommandEntry(id: "new_proj", arLabel: "مشروع جديد (13 قالب)", enLabel: "New Project (13 Templates)", shortcut: "", icon: Icons.auto_awesome_rounded, onRun: _openNewProjectDialog),
+      IdeCommandEntry(id: "export_qapp", arLabel: "تحزيم وتصدير .qapp / .qpkg", enLabel: "Package & Export .qapp / .qpkg", shortcut: "", icon: Icons.archive_outlined, onRun: _openPackageExportSheet),
+      IdeCommandEntry(id: "theme", arLabel: "تبديل ثيم الألوان (Dark+ / Midnight / Light+)", enLabel: "Switch Color Theme", shortcut: "", icon: Icons.palette_outlined, onRun: _cycleTheme),
+      IdeCommandEntry(id: "web_ctrl", arLabel: "التبديل إلى لوحة إدارة الويب", enLabel: "Switch to Web Control Plane", shortcut: "", icon: Icons.hub_outlined, onRun: () -> _setWorkspaceMode(if workspaceMode == 0: 1 else: 0)),
+      IdeCommandEntry(id: "lang", arLabel: "تبديل لغة الواجهة (عربي / English)", enLabel: "Switch Interface Language (AR / EN)", shortcut: "", icon: Icons.translate_rounded, onRun: widget.onToggleLanguage)
+    ]
+    showIdeCommandPalette(
+      context,
+      _theme(),
+      initialPrefix,
+      cmds,
+      files,
+      syntaxCtrl?.text ?? "",
+      widget.isArabic,
+      (fp: String) -> _openFile(fp, switchToEditorOnMobile: true),
+      (ln: int, col: int) -> editorHandle.jumpToLine(ln, column: col)
+    )
+
+  _countErrors() -> int:
+    var n = 0
+    for d in analysis.diagnostics:
+      if d.severity == QudsDiagnosticSeverity.error:
+        n += 1
+    return n
+
+  _countWarnings() -> int:
+    var n = 0
+    for d in analysis.diagnostics:
+      if d.severity != QudsDiagnosticSeverity.error:
+        n += 1
+    return n
 
   build(context: BuildContext) -> Widget:
+    th = _theme()
     wide = MediaQuery.of(context).size.width >= 760.0
+    depCnt = readProjectDependencies(workspace).length
+    langBadge = if syntaxCtrl != null: syntaxCtrl!.language.badgeLabel else: "QUDS"
+
     var codeWorkspace: Widget = SizedBox.shrink()
     if wide:
-      codeWorkspace = Column(children: [Expanded(child: Row(children: [if showSidebar: _buildSidebar(), Expanded(child: _buildEditorPane())])), _buildConsoleBody(false)])
+      onSidebarDrag = (d: DragUpdateDetails) -> :
+        delta = if widget.isArabic: -d.delta.dx else: d.delta.dx
+        updW = () -> :
+          sidebarWidth = (sidebarWidth + delta).clamp(190.0, 440.0).toDouble()
+        setState(updW)
+      onPanelDrag = (d: DragUpdateDetails) -> :
+        updH = () -> :
+          bottomPanelHeight = (bottomPanelHeight - d.delta.dy).clamp(110.0, 380.0).toDouble()
+        setState(updH)
+      sidebarResizeHandle = MouseRegion(
+        cursor: SystemMouseCursors.resizeColumn,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragUpdate: onSidebarDrag,
+          child: Container(width: 4.0, color: Colors.transparent)
+        )
+      )
+      panelResizeHandle = MouseRegion(
+        cursor: SystemMouseCursors.resizeRow,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onVerticalDragUpdate: onPanelDrag,
+          child: Container(height: 4.0, color: Colors.transparent)
+        )
+      )
+      editorAndBottom = Column(
+        children: [
+          Expanded(child: _buildEditorPane(true)),
+          if showBottomPanel:
+            panelResizeHandle,
+          _buildConsoleBody(false)
+        ]
+      )
+      codeWorkspace = Row(
+        children: [
+          if showSidebar:
+            _buildSidebar(),
+          if showSidebar:
+            sidebarResizeHandle,
+          Expanded(child: editorAndBottom)
+        ]
+      )
     else:
-      var mobBody: Widget = _buildEditorPane()
+      var mobBody: Widget = _buildEditorPane(false)
       if mobileTab == 1:
-        mobBody = Container(color: Color(0xFF0B111C), child: _buildFileTreeWidget(true))
+        mobBody = Container(color: th.sidebarBg, child: _buildFileTreeWidget(true))
       else if mobileTab == 2:
-        mobBody = Container(color: Color(0xFF0B111C), child: _buildPackagesTab())
+        mobBody = Container(color: th.sidebarBg, child: _buildPackagesTab())
       else if mobileTab == 3:
         mobBody = _buildConsoleBody(true)
       codeWorkspace = Column(children: [Expanded(child: mobBody), _buildMobileBottomNav()])
@@ -1549,8 +1980,65 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     webControlBody = Theme(data: buildQudsControlTheme(fontFamily: "Cairo"), child: QudsControlHome(vault: webVault, apiClient: webApiClient, localPanel: webLocalPanel, isArabic: widget.isArabic, onToggleLang: widget.onToggleLanguage))
     mainContent = IndexedStack(index: workspaceMode, children: [codeWorkspace, webControlBody])
 
-    return Scaffold:
-      backgroundColor: Color(0xFF080D14)
-      body: SafeArea:
-        child: if loading: Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8))) else: Column(children: [_buildTopBar(wide), Expanded(child: mainContent)])
+    bodyRow: Widget = if wide: Row(
+      children: [
+        IdeActivityBar(
+          theme: th,
+          workspaceMode: workspaceMode,
+          sidebarTab: sidebarTab,
+          showSidebar: showSidebar,
+          depCount: depCnt,
+          isArabic: widget.isArabic,
+          onSelectSidebarTab: (idx: int) -> _selectActivityTab(idx),
+          onToggleWebControl: () -> _setWorkspaceMode(if workspaceMode == 0: 1 else: 0),
+          onOpenCommandPalette: () -> _openPalette(">"),
+          onCycleTheme: _cycleTheme,
+          onToggleLanguage: widget.onToggleLanguage
+        ),
+        Expanded(child: mainContent)
+      ]
+    ) else: mainContent
+
+    statusBar: Widget = if wide: IdeStatusBar(
+      theme: th,
+      errorCount: _countErrors(),
+      warningCount: _countWarnings(),
+      cursorLine: cursorLine,
+      cursorColumn: cursorColumn,
+      selectionLength: selectionLength,
+      languageBadge: langBadge,
+      wordWrap: wordWrapState,
+      showMinimap: showMinimapState,
+      fontSize: fontSizeState,
+      liveWebUrl: liveWebUrl,
+      isArabic: widget.isArabic,
+      onTapProblems: () -> _setBottomTab(0),
+      onTapGoToLine: () -> _openPalette(":"),
+      onTapWordWrap: () -> editorHandle.toggleWordWrap(),
+      onTapMinimap: () -> editorHandle.toggleMinimap(),
+      onTapTheme: _cycleTheme,
+      onTapLiveWeb: _openLiveWebHome
+    ) else: SizedBox.shrink()
+
+    shortcutBindings = Map<ShortcutActivator, VoidCallback>()
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyS, control: true)] = _saveAllFiles
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyP, control: true, shift: true)] = () -> _openPalette(">")
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f1)] = () -> _openPalette(">")
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyP, control: true)] = () -> _openPalette("")
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyG, control: true)] = () -> _openPalette(":")
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyF, control: true, shift: true)] = () -> _selectActivityTab(3)
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyB, control: true)] = _toggleSidebar
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyJ, control: true)] = _toggleBottomPanel
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyW, control: true)] = () -> _closeTab(activeFile)
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.f5)] = _runProjectLive
+    shortcutBindings[SingleActivator(LogicalKeyboardKey.keyR, control: true, shift: true)] = _hotReloadLive
+
+    return CallbackShortcuts:
+      bindings: shortcutBindings
+      child: Theme:
+        data: Theme.of(context).copyWith(brightness: if th.isDark: Brightness.dark else: Brightness.light)
+        child: Scaffold:
+          backgroundColor: th.shellBg
+          body: SafeArea:
+            child: if loading: Center(child: CircularProgressIndicator(color: th.accentColor)) else: Column(children: [_buildTopBar(wide), Expanded(child: bodyRow), statusBar])
 

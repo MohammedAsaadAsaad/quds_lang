@@ -221,10 +221,10 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
     }
 
-    // 1. Switch sidebar to Pub (الحزم) tab
-    final pubTab = find.textContaining('الحزم');
-    expect(pubTab, findsWidgets);
-    await tester.tap(pubTab.first);
+    // 1. Switch sidebar to Pub (الحزم) tab via VS Code Activity Bar
+    final pubTab = find.byKey(const Key('ide_act_packages'));
+    expect(pubTab, findsOneWidget);
+    await tester.tap(pubTab);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 

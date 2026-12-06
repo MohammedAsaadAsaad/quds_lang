@@ -73,20 +73,27 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           # 1. Prebuild Quds IDE (written 100% in Quds) & package standalone archive
           Push-Location tools\quds_ide
-          dart run ..\..\bin\quds.dart build
           flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dart run ..\..\bin\quds.dart build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter build windows --release --target .dart_tool/quds/out/lib/main.dart
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\Quds-IDE-Windows-x64.zip" -Force
           Pop-Location
 
           # 2. Prebuild Quds Player (.qapp Runtime, written 100% in Quds) & package standalone archive
           Push-Location runtime\quds_player
-          dart run ..\..\bin\quds.dart build
           flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dart run ..\..\bin\quds.dart build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter build windows --release --target .dart_tool/quds/out/lib/main.dart
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\Quds-Player-Windows-x64.zip" -Force
           Pop-Location
@@ -94,7 +101,9 @@ jobs:
           # 3. Prebuild Quds Web Control desktop app & package standalone archive
           Push-Location tools\quds_control
           flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\Quds-Web-Control-Windows-x64.zip" -Force
           Pop-Location
@@ -102,7 +111,9 @@ jobs:
           # 4. Prebuild optional Quds Studio interactive desktop app & package standalone archive
           Push-Location tools\quds_studio
           flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\Quds-Studio-Windows-x64.zip" -Force
           Pop-Location
@@ -110,6 +121,7 @@ jobs:
           # 5. Build Quds Installer and embed all 4 Developer Tools inside the single payload
           Push-Location installer
           flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $bundles = @(
             @{ src = "..\tools\quds_ide\build\windows\x64\runner\Release"; dst = "build\windows\x64\runner\Release\quds_ide_bundle" },
@@ -132,14 +144,15 @@ jobs:
 
           Push-Location launcher
           go build -tags bundle -ldflags="-s -w -H=windowsgui" -o "..\dist\Quds-Installer-Windows-x64.exe" .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
           Pop-Location
 
       - name: Build single-file Linux installer (standalone ELF + bundled Developer Tools Suite) & standalone archives
         if: matrix.platform == 'linux'
         run: |
-          (cd tools/quds_ide && dart run ../../bin/quds.dart build && flutter pub get && flutter build linux --release --target .dart_tool/quds/out/lib/main.dart && mkdir -p dist && tar -czf dist/Quds-IDE-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
-          (cd runtime/quds_player && dart run ../../bin/quds.dart build && flutter pub get && flutter build linux --release --target .dart_tool/quds/out/lib/main.dart && mkdir -p dist && tar -czf dist/Quds-Player-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
+          (cd tools/quds_ide && flutter pub get && dart run ../../bin/quds.dart build && flutter build linux --release --target .dart_tool/quds/out/lib/main.dart && mkdir -p dist && tar -czf dist/Quds-IDE-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
+          (cd runtime/quds_player && flutter pub get && dart run ../../bin/quds.dart build && flutter build linux --release --target .dart_tool/quds/out/lib/main.dart && mkdir -p dist && tar -czf dist/Quds-Player-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
           (cd tools/quds_control && flutter pub get && flutter build linux --release && mkdir -p dist && tar -czf dist/Quds-Web-Control-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
           (cd tools/quds_studio && flutter pub get && flutter build linux --release && mkdir -p dist && tar -czf dist/Quds-Studio-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
 
@@ -159,13 +172,13 @@ jobs:
       - name: Build single-file macOS installer (.dmg + bundled Developer Tools Suite) & standalone archives
         if: matrix.platform == 'macos'
         run: |
-          (cd tools/quds_ide && dart run ../../bin/quds.dart build && flutter pub get && flutter build macos --release --target .dart_tool/quds/out/lib/main.dart)
+          (cd tools/quds_ide && flutter pub get && dart run ../../bin/quds.dart build && flutter build macos --release --target .dart_tool/quds/out/lib/main.dart)
           IDE_APP="tools/quds_ide/build/macos/Build/Products/Release/Quds IDE.app"
           [ -d "$IDE_APP" ] || IDE_APP="tools/quds_ide/build/macos/Build/Products/Release/quds_ide.app"
           mkdir -p tools/quds_ide/dist
           ditto -c -k --sequesterRsrc --keepParent "$IDE_APP" tools/quds_ide/dist/Quds-IDE-macOS.zip
 
-          (cd runtime/quds_player && dart run ../../bin/quds.dart build && flutter pub get && flutter build macos --release --target .dart_tool/quds/out/lib/main.dart)
+          (cd runtime/quds_player && flutter pub get && dart run ../../bin/quds.dart build && flutter build macos --release --target .dart_tool/quds/out/lib/main.dart)
           PLAYER_APP="runtime/quds_player/build/macos/Build/Products/Release/Quds Player.app"
           [ -d "$PLAYER_APP" ] || PLAYER_APP="runtime/quds_player/build/macos/Build/Products/Release/quds_player.app"
           mkdir -p runtime/quds_player/dist

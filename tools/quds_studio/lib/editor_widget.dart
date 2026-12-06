@@ -2766,6 +2766,31 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     );
   }
 
+  static Map<int, String> _buildVerifiedGhostLineMap(
+    String text,
+    List<QudsInlineGhostValue> values,
+  ) {
+    final lines = text.split('\n');
+    final out = <int, String>{};
+    for (final gv in values) {
+      if (gv.line < 1 || gv.line > lines.length) continue;
+      final trimmed = lines[gv.line - 1].trimLeft();
+      if (trimmed.isEmpty) continue;
+      final lbl = gv.label.trim();
+      if (lbl.isEmpty) continue;
+      if (lbl == 'print') {
+        if (!trimmed.startsWith('print(')) continue;
+      } else {
+        final pat = RegExp(
+          '^(?:var\\s+|const\\s+|shadow\\s+)?${RegExp.escape(lbl)}\\b',
+        );
+        if (!pat.hasMatch(trimmed)) continue;
+      }
+      out[gv.line] = gv.formattedValue;
+    }
+    return out;
+  }
+
   Offset _computeCaretOffset({
     required String text,
     required int offset,
@@ -3158,10 +3183,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                 inlineGhostValues: (lang == StudioEditorLanguage.quds &&
                         !_wordWrap &&
                         widget.inlineGhostValues.isNotEmpty)
-                    ? {
-                        for (final gv in widget.inlineGhostValues)
-                          gv.line: gv.formattedValue,
-                      }
+                    ? _buildVerifiedGhostLineMap(text, widget.inlineGhostValues)
                     : const {},
                 inlineGhostColor:
                     isDark ? const Color(0x9E6EE7B7) : const Color(0x9E047857),

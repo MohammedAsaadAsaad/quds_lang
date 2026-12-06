@@ -1333,6 +1333,7 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
     this.onPeek,
     this.onBookmark,
     this.onToggleZen,
+    this.isDebugging = false,
   });
 
   final List<QudsCodeLens> codeLenses;
@@ -1355,6 +1356,7 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
   final VoidCallback? onPeek;
   final VoidCallback? onBookmark;
   final VoidCallback? onToggleZen;
+  final bool isDebugging;
 
   String _t(String ar, String en) => isArabic ? ar : en;
 
@@ -1362,9 +1364,14 @@ class QudsDeveloperPowerStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-      decoration: const BoxDecoration(
-        color: Color(0xFF101827),
-        border: Border(bottom: BorderSide(color: Color(0xFF1E293B))),
+      decoration: BoxDecoration(
+        color: isDebugging ? const Color(0xFF261409) : const Color(0xFF101827),
+        border: Border(
+          bottom: BorderSide(
+            color:
+                isDebugging ? const Color(0xFF9A3412) : const Color(0xFF1E293B),
+          ),
+        ),
       ),
       child: Row(
         children: [

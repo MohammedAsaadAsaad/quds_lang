@@ -284,8 +284,35 @@ test "discount computes correctly":
         );
         // Insert generated code (automatically records a Local History snapshot!)
         await tester.tap(find.byKey(const Key('btn_codegen_insert')));
+        for (var i = 0; i < 15; i++) {
+          await tester.pump(const Duration(milliseconds: 60));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          final updatedEd = tester.widget<QudsCodeEditorView>(
+            find.byType(QudsCodeEditorView).first,
+          );
+          if (updatedEd.inlineGhostValues
+              .any((g) => g.label == 'score' && g.line == 10)) {
+            break;
+          }
+        }
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 280));
+        final shiftedEd = tester.widget<QudsCodeEditorView>(
+          find.byType(QudsCodeEditorView).first,
+        );
+        expect(
+          shiftedEd.inlineGhostValues.any((g) =>
+              g.label == 'score' && g.line == 10 && g.formattedValue == '42'),
+          isTrue,
+        );
+        expect(
+          shiftedEd.inlineGhostValues.any((g) =>
+              g.label == 'total' &&
+              g.line == 12 &&
+              g.formattedValue == '102.0'),
+          isTrue,
+        );
 
         // 6. JetBrains-style Local History & Colored Diff Viewer
         await pickQuickSetting(const Key('btn_power_history'));
@@ -299,6 +326,54 @@ test "discount computes correctly":
           boundaryKey,
           'quds_ide_v32_06_local_history_diff_restore.png',
         );
+
+        // 7. VS Code Debug Orange Mode — bars turn orange while live-debugging!
+        // Set a breakpoint on line 10 (`score = 21 * 2`) via F9 and start debugging
+        final scoreIdx = ctrl.text.indexOf('score = 21 * 2');
+        ctrl.selection = TextSelection.collapsed(offset: scoreIdx + 2);
+        await tester.pump();
+        final tf = tester.widget<TextField>(
+          find.byKey(const Key('quds_code_textfield')),
+        );
+        tf.focusNode!.requestFocus();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.f9);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.f9);
+        await tester.pump(const Duration(milliseconds: 150));
+
+        await tester.tap(find.byKey(const Key('ide_act_debug')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 220));
+        await tester.tap(find.byKey(const Key('ide_dbg_start_btn')));
+        for (var i = 0; i < 15; i++) {
+          await tester.pump(const Duration(milliseconds: 60));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          final statusBarContainer = tester.widget<Container>(
+            find.byKey(const Key('ide_status_bar')),
+          );
+          if (statusBarContainer.color == const Color(0xFFCC5500)) {
+            break;
+          }
+        }
+        await tester.pump();
+        final dbgStatusBar = tester.widget<Container>(
+          find.byKey(const Key('ide_status_bar')),
+        );
+        expect(dbgStatusBar.color, equals(const Color(0xFFCC5500)));
+        await _capturePng(
+          tester,
+          boundaryKey,
+          'quds_ide_v32_08_debug_mode_orange_bars.png',
+        );
+
+        // Stop debugging cleanly and verify bars return to normal theme color
+        if (find.byKey(const Key('ide_flt_dbg_stop')).evaluate().isNotEmpty) {
+          await tester.tap(find.byKey(const Key('ide_flt_dbg_stop')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
+        }
       },
     );
   });

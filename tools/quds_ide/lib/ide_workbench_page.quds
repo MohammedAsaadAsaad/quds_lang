@@ -123,6 +123,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var formatOnSave: bool = true
   var organizeOnSave: bool = true
   var liveGhostValues: List<QudsInlineGhostValue> = []
+  var liveGhostSource: String = ""
   var liveCodeLenses: List<QudsCodeLens> = []
   var watchTimer: Timer? = null
   var workspaceReport: QudsWorkspaceProblemReport = QudsWorkspaceProblemReport(files: [])
@@ -170,7 +171,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   pkgNameCtrl: TextEditingController = TextEditingController()
   pkgVerCtrl: TextEditingController = TextEditingController(text: "^0.1.0")
 
-  _theme() -> IdeThemeConfig = ideThemeFor(themeMode)
+  _theme() -> IdeThemeConfig = if isDebugging: ideDebugTheme(ideThemeFor(themeMode)) else: ideThemeFor(themeMode)
 
   t(ar: String, en: String) -> String:
     if widget.isArabic:
@@ -473,12 +474,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           signatureHelp = sig
           liveCodeLenses = lenses
           workspaceReport = wsRep
+          if srcForAnalyze != liveGhostSource:
+            liveGhostValues = []
         setState(upd)
       if watchModeEnabled:
         wt = watchTimer
         if wt != null:
           wt.cancel()
-        watchTimer = Timer(Duration(milliseconds: 400), () -> _refreshLiveGhostValues())
+        watchTimer = Timer(Duration(milliseconds: 350), () -> _refreshLiveGhostValues())
       return
 
     var otherRes = _emptyIdeAnalysis()
@@ -494,6 +497,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         completions = mlComps
         signatureHelp = null
         liveCodeLenses = []
+        liveGhostValues = []
+        liveGhostSource = ""
       setState(updOther)
 
   _refreshLiveGhostValues() async -> Future<void>:
@@ -503,8 +508,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     src = editorHandle.unfoldText(ctrl.text)
     gvs = await evaluateInlineGhostValues(src, workspace: workspace, file: activeFile)
     if mounted:
+      curCtrl = syntaxCtrl
+      if curCtrl == null:
+        return
+      if editorHandle.unfoldText(curCtrl.text) != src:
+        return
       updG = () -> :
         liveGhostValues = gvs
+        liveGhostSource = src
       setState(updG)
 
   _toggleWatchMode() -> void:
@@ -512,6 +523,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       watchModeEnabled = not watchModeEnabled
       if not watchModeEnabled:
         liveGhostValues = []
+        liveGhostSource = ""
     setState(updW)
     if watchModeEnabled:
       _refreshLiveGhostValues()
@@ -585,11 +597,15 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       ctrl.value = TextEditingValue(text: nextSrc, selection: TextSelection.collapsed(offset: nextSrc.length))
       localHistory.record(activeFile, nextSrc, label: t("توليد كود تلقائي", "Code Generated"))
       _runAnalyzeNow()
+      if watchModeEnabled:
+        _refreshLiveGhostValues()
     onReplace = (nextSrc: String) -> :
       localHistory.record(activeFile, src, label: t("قبل توليد الكود", "Before Code Gen"))
       ctrl.value = TextEditingValue(text: nextSrc, selection: TextSelection.collapsed(offset: nextSrc.length))
       localHistory.record(activeFile, nextSrc, label: t("توليد كود تلقائي", "Code Generated"))
       _runAnalyzeNow()
+      if watchModeEnabled:
+        _refreshLiveGhostValues()
     showDialog<void>(
       context: context,
       builder: (ctx: BuildContext) -> QudsCodeGeneratorDialog(
@@ -2474,7 +2490,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         onHover: () -> editorHandle.showHoverAtCaret(),
         onPeek: _triggerPeekAtCaret,
         onBookmark: () -> _toggleBookmarkForFile(activeFile, cursorLine),
-        onToggleZen: _toggleZenMode
+        onToggleZen: _toggleZenMode,
+        isDebugging: isDebugging
       )
       coreSurface = Column(children: [powerStrip, Expanded(child: editorWidget)])
     if peekSymbol.isEmpty:
@@ -4026,6 +4043,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       liveWebUrl: liveWebUrl,
       gitBranch: gitStatus.branch,
       gitBlame: gitBlameText,
+      isDebugging: isDebugging,
       isArabic: widget.isArabic,
       onTapProblems: () -> _setBottomTab(0),
       onTapGoToLine: () -> _openPalette(":"),

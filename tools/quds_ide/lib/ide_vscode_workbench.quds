@@ -178,6 +178,31 @@ ideThemeFor(mode: int) -> IdeThemeConfig:
     editorPalette: QudsEditorThemePalette.vsCodeDark()
   )
 
+ideDebugTheme(base: IdeThemeConfig) -> IdeThemeConfig:
+  return IdeThemeConfig(
+    mode: base.mode,
+    nameAr: base.nameAr,
+    nameEn: base.nameEn,
+    isDark: base.isDark,
+    shellBg: base.shellBg,
+    activityBarBg: if base.isDark: Color(0xFF231309) else: Color(0xFF3B1F0F),
+    activityBarFg: if base.isDark: Color(0xFFD6A88C) else: Color(0xFFE5BFA8),
+    activityBarActiveFg: Color(0xFFF97316),
+    sidebarBg: base.sidebarBg,
+    sidebarHeaderBg: if base.isDark: Color(0xFF26150A) else: Color(0xFFFFF1E6),
+    topBarBg: if base.isDark: Color(0xFF2B170A) else: Color(0xFFFFEDE0),
+    tabBarBg: if base.isDark: Color(0xFF231309) else: Color(0xFFFFE5D0),
+    activeTabBg: base.activeTabBg,
+    borderColor: if base.isDark: Color(0xFF9A3412) else: Color(0xFFFB923C),
+    statusBarBg: Color(0xFFCC5500),
+    statusBarFg: Color(0xFFFFFFFF),
+    accentColor: Color(0xFFF97316),
+    textPrimary: base.textPrimary,
+    textMuted: base.textMuted,
+    inputBg: base.inputBg,
+    editorPalette: base.editorPalette
+  )
+
 ideFileIconFor(fp: String) -> IconData:
   low = fp.toLowerCase()
   if low.endsWith(".quds"):
@@ -423,6 +448,7 @@ class IdeStatusBar extends StatelessWidget:
   liveWebUrl: String required
   gitBranch: String = ""
   gitBlame: String = ""
+  isDebugging: bool = false
   isArabic: bool required
   onTapProblems: () -> void required
   onTapGoToLine: () -> void required
@@ -470,9 +496,9 @@ class IdeStatusBar extends StatelessWidget:
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.bolt_rounded, size: 12.5, color: fg),
+                  Icon(if isDebugging: Icons.bug_report_rounded else: Icons.bolt_rounded, size: 12.5, color: fg),
                   SizedBox(width: 3.0),
-                  Text("Quds 1.2", style: TextStyle(color: fg, fontFamily: "JetBrainsMono", fontSize: 10.5, fontWeight: FontWeight.w700))
+                  Text(if isDebugging: _t("تصحيح حي (DEBUG)", "DEBUGGING") else: "Quds 1.2", style: TextStyle(color: fg, fontFamily: "JetBrainsMono", fontSize: 10.5, fontWeight: FontWeight.w700))
                 ]
               )
             )

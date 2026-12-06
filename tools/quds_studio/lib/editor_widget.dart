@@ -24,6 +24,7 @@ import 'editor_vscode_features.dart';
 import 'studio_power_tools.dart';
 
 export 'editor_vscode_features.dart';
+export 'ide_pro_studio_tools.dart';
 export 'ide_visual_inspectors.dart';
 
 /// File-type mode for [QudsSyntaxTextController] and [QudsCodeEditorView].
@@ -1235,6 +1236,12 @@ class QudsCodeEditorView extends StatefulWidget {
     this.onRenameSymbol,
     this.onSplitEditor,
     this.showInlayHints,
+    this.bookmarkedLines = const {},
+    this.modifiedLines = const {},
+    this.onToggleBookmark,
+    this.onPeekDefinition,
+    this.onFindReferences,
+    this.showOverviewRuler = true,
   });
 
   final QudsSyntaxTextController controller;
@@ -1269,6 +1276,12 @@ class QudsCodeEditorView extends StatefulWidget {
   final void Function(String symbol, int offset)? onRenameSymbol;
   final VoidCallback? onSplitEditor;
   final bool? showInlayHints;
+  final Set<int> bookmarkedLines;
+  final Set<int> modifiedLines;
+  final void Function(int line)? onToggleBookmark;
+  final void Function(String symbol, int offset)? onPeekDefinition;
+  final void Function(String symbol, int offset)? onFindReferences;
+  final bool showOverviewRuler;
 
   @override
   State<QudsCodeEditorView> createState() => _QudsCodeEditorViewState();
@@ -1899,6 +1912,28 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     }
   }
 
+  void _triggerPeekDefinition() {
+    if (widget.onPeekDefinition == null) return;
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final offset = (sel.isValid ? sel.baseOffset : 0).clamp(0, text.length);
+    final ident = extractIdentifierAt(text, offset);
+    if (ident != null) {
+      widget.onPeekDefinition!(ident, offset);
+    }
+  }
+
+  void _triggerFindReferences() {
+    if (widget.onFindReferences == null) return;
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final offset = (sel.isValid ? sel.baseOffset : 0).clamp(0, text.length);
+    final ident = extractIdentifierAt(text, offset);
+    if (ident != null) {
+      widget.onFindReferences!(ident, offset);
+    }
+  }
+
   void _attachFocusNode(FocusNode node) {
     node.addListener(_onFocusChanged);
     _chainedOnKeyEvent = node.onKeyEvent;
@@ -2147,6 +2182,36 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
           !hw.isShiftPressed &&
           widget.onGoToDefinition != null) {
         _triggerGoToDefinition();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Alt+F12: Peek Definition
+      if (event.logicalKey == LogicalKeyboardKey.f12 &&
+          !ctrlOrMeta &&
+          hw.isAltPressed &&
+          !hw.isShiftPressed &&
+          widget.onPeekDefinition != null) {
+        _triggerPeekDefinition();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Shift+F12: Find All References
+      if (event.logicalKey == LogicalKeyboardKey.f12 &&
+          !ctrlOrMeta &&
+          !hw.isAltPressed &&
+          hw.isShiftPressed &&
+          widget.onFindReferences != null) {
+        _triggerFindReferences();
+        return KeyEventResult.handled;
+      }
+
+      // VS Code Ctrl+Alt+K: Toggle Bookmark on current line
+      if (event.logicalKey == LogicalKeyboardKey.keyK &&
+          ctrlOrMeta &&
+          hw.isAltPressed &&
+          !hw.isShiftPressed &&
+          widget.onToggleBookmark != null) {
+        widget.onToggleBookmark!(_activeLine);
         return KeyEventResult.handled;
       }
 
@@ -3075,49 +3140,11 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
               ),
             ),
 
-          // Signature help bar when typing inside a Quds call
+          // Signature help bar when typing inside a Quds call (with active param highlight)
           if (lang == StudioEditorLanguage.quds && widget.signatureHelp != null)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-              decoration: BoxDecoration(
-                color: Color(palette.activeLineBackground),
-                border: Border(
-                  bottom: BorderSide(
-                    color: gutterFg.withValues(alpha: 0.2),
-                  ),
-                ),
-              ),
-              child: Directionality(
-                textDirection: TextDirection.ltr,
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.functions_rounded,
-                      size: 13.5,
-                      color: Color(
-                          palette.colorFor(QudsTokenCategory.functionName)),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        widget.signatureHelp!.label,
-                        style: TextStyle(
-                          fontFamily: 'JetBrainsMono',
-                          fontFamilyFallback: const [
-                            'Cairo',
-                            'IBMPlexSansArabic'
-                          ],
-                          fontSize: 11.5,
-                          color: Color(
-                              palette.colorFor(QudsTokenCategory.functionName)),
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            QudsRichSignatureBar(
+              signatureHelp: widget.signatureHelp!,
+              palette: palette,
             ),
 
           // Main LTR Code Canvas + Line Number / Diagnostic Gutter + Optional Minimap + Floating Overlays
@@ -3224,7 +3251,18 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                                                     color: Color(
                                                                         0xFFF59E0B),
                                                                   )
-                                                                : null,
+                                                                : widget.bookmarkedLines
+                                                                        .contains(
+                                                                            line)
+                                                                    ? const Icon(
+                                                                        Icons
+                                                                            .bookmark_rounded,
+                                                                        size:
+                                                                            11.5,
+                                                                        color: Color(
+                                                                            0xFF38BDF8),
+                                                                      )
+                                                                    : null,
                                                       ),
                                                     ),
                                                   Expanded(
@@ -3358,6 +3396,19 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                               scrollController: _vScrollController,
                               rowHeight: rowHeight,
                               viewportHeight: canvasConstraints.maxHeight,
+                            ),
+                          if (widget.showOverviewRuler)
+                            QudsOverviewRuler(
+                              totalLines: lineCount,
+                              activeLine: _activeLine,
+                              errorLines: errorLines,
+                              warningLines: warningLines,
+                              findMatchLines: findMatchLines,
+                              bookmarkLines: widget.bookmarkedLines,
+                              modifiedLines: widget.modifiedLines,
+                              isDark: isDark,
+                              onJumpToLine: (targetLine) =>
+                                  _jumpToLine(targetLine),
                             ),
                         ],
                       ),

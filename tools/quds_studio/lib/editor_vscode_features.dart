@@ -2104,3 +2104,662 @@ String qudsReplaceTextMatches(
       RegExp(wholeWord ? '\\b$esc\\b' : esc, caseSensitive: caseSensitive);
   return source.replaceAll(pat, replacement);
 }
+
+// =============================================================================
+// v2.7 PRO FEATURES: OVERVIEW RULER, PEEK DEFINITION & REFERENCES, TODO SCANNER,
+// AND ENHANCED SIGNATURE HELP BAR
+// =============================================================================
+
+/// VS Code Overview Ruler: thin vertical diagnostic/marker strip along the
+/// scrollbar showing errors, warnings, bookmarks, find hits, and modified lines.
+class QudsOverviewRuler extends StatelessWidget {
+  const QudsOverviewRuler({
+    super.key,
+    required this.totalLines,
+    required this.activeLine,
+    required this.errorLines,
+    required this.warningLines,
+    required this.findMatchLines,
+    required this.bookmarkLines,
+    required this.modifiedLines,
+    required this.isDark,
+    required this.onJumpToLine,
+  });
+
+  final int totalLines;
+  final int activeLine;
+  final Set<int> errorLines;
+  final Set<int> warningLines;
+  final Set<int> findMatchLines;
+  final Set<int> bookmarkLines;
+  final Set<int> modifiedLines;
+  final bool isDark;
+  final void Function(int line) onJumpToLine;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final h = math.max(1.0, constraints.maxHeight);
+        final lines = math.max(1, totalLines);
+        return GestureDetector(
+          key: const Key('editor_overview_ruler'),
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (details) {
+            final frac = (details.localPosition.dy / h).clamp(0.0, 1.0);
+            final targetLine = (frac * lines).round().clamp(1, lines);
+            onJumpToLine(targetLine);
+          },
+          child: Container(
+            width: 11,
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF1E1E1E) : const Color(0xFFF3F3F3),
+              border: Border(
+                left: BorderSide(
+                  color: isDark
+                      ? const Color(0xFF333333)
+                      : const Color(0xFFD4D4D4),
+                ),
+              ),
+            ),
+            child: CustomPaint(
+              painter: _OverviewRulerPainter(
+                totalLines: lines,
+                activeLine: activeLine,
+                errorLines: errorLines,
+                warningLines: warningLines,
+                findMatchLines: findMatchLines,
+                bookmarkLines: bookmarkLines,
+                modifiedLines: modifiedLines,
+                isDark: isDark,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _OverviewRulerPainter extends CustomPainter {
+  _OverviewRulerPainter({
+    required this.totalLines,
+    required this.activeLine,
+    required this.errorLines,
+    required this.warningLines,
+    required this.findMatchLines,
+    required this.bookmarkLines,
+    required this.modifiedLines,
+    required this.isDark,
+  });
+
+  final int totalLines;
+  final int activeLine;
+  final Set<int> errorLines;
+  final Set<int> warningLines;
+  final Set<int> findMatchLines;
+  final Set<int> bookmarkLines;
+  final Set<int> modifiedLines;
+  final bool isDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    double yFor(int line) {
+      if (totalLines <= 1) return 6.0;
+      return ((line - 1) / (totalLines - 1)).clamp(0.0, 1.0) *
+              (size.height - 6.0) +
+          2.0;
+    }
+
+    void drawTicks(Set<int> lines, Color color, double left, double width,
+        {double height = 2.6}) {
+      if (lines.isEmpty) return;
+      final paint = Paint()..color = color;
+      for (final l in lines) {
+        final y = yFor(l);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(left, y, width, height),
+            const Radius.circular(1),
+          ),
+          paint,
+        );
+      }
+    }
+
+    drawTicks(modifiedLines, const Color(0xFF22C55E), 0.5, 2.5, height: 3.0);
+    drawTicks(bookmarkLines, const Color(0xFF38BDF8), 1.5, 4.0, height: 3.2);
+    drawTicks(findMatchLines, const Color(0xFF60A5FA), 2.5, 5.5, height: 2.4);
+    drawTicks(warningLines, const Color(0xFFF59E0B), 4.0, 6.0, height: 2.8);
+    drawTicks(errorLines, const Color(0xFFEF4444), 4.0, 6.5, height: 3.2);
+
+    // Active caret line indicator
+    final caretY = yFor(activeLine);
+    canvas.drawRect(
+      Rect.fromLTWH(0, caretY, size.width, 1.8),
+      Paint()
+        ..color = isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _OverviewRulerPainter oldDelegate) {
+    return oldDelegate.totalLines != totalLines ||
+        oldDelegate.activeLine != activeLine ||
+        oldDelegate.errorLines != errorLines ||
+        oldDelegate.warningLines != warningLines ||
+        oldDelegate.findMatchLines != findMatchLines ||
+        oldDelegate.bookmarkLines != bookmarkLines ||
+        oldDelegate.modifiedLines != modifiedLines ||
+        oldDelegate.isDark != isDark;
+  }
+}
+
+/// A symbol reference or definition match discovered across workspace files.
+class QudsReferenceHit {
+  const QudsReferenceHit({
+    required this.filePath,
+    required this.line,
+    required this.column,
+    required this.lineText,
+    required this.isDefinition,
+  });
+
+  final String filePath;
+  final int line;
+  final int column;
+  final String lineText;
+  final bool isDefinition;
+}
+
+/// Scans all [files] in a workspace for exact identifier occurrences of [symbol]
+/// and marks definitions (`class Foo:`, `foo(...):`, `var foo =`, etc.) first.
+List<QudsReferenceHit> findWorkspaceReferences(
+  Map<String, String> files,
+  String symbol,
+) {
+  final sym = symbol.trim();
+  if (sym.isEmpty) return const [];
+  final esc = RegExp.escape(sym);
+  final wordRe = RegExp('\\b$esc\\b');
+  final defRe = RegExp(
+    '^\\s*(?:class|enum|struct|interface|extension|fn|def|var|const)?\\s*$esc\\s*(?:\\(|:|->|=)',
+  );
+  final defs = <QudsReferenceHit>[];
+  final refs = <QudsReferenceHit>[];
+  final sortedPaths = files.keys.toList()..sort();
+  for (final fp in sortedPaths) {
+    if (fp.endsWith('/.keep')) continue;
+    final src = files[fp] ?? '';
+    final lines = src.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      final lineStr = lines[i];
+      final m = wordRe.firstMatch(lineStr);
+      if (m == null) continue;
+      final isDef =
+          defRe.hasMatch(lineStr) && !lineStr.trimLeft().startsWith('#');
+      final hit = QudsReferenceHit(
+        filePath: fp,
+        line: i + 1,
+        column: m.start + 1,
+        lineText: lineStr.trim(),
+        isDefinition: isDef,
+      );
+      if (isDef) {
+        defs.add(hit);
+      } else {
+        refs.add(hit);
+      }
+      if (defs.length + refs.length >= 200) break;
+    }
+  }
+  return [...defs, ...refs];
+}
+
+/// VS Code inline Peek Definition & Find All References panel (`Alt+F12` / `Shift+F12`).
+class QudsPeekDefinitionPanel extends StatefulWidget {
+  const QudsPeekDefinitionPanel({
+    super.key,
+    required this.symbol,
+    required this.hits,
+    required this.files,
+    required this.isDark,
+    required this.isArabic,
+    required this.onJumpToHit,
+    required this.onClose,
+  });
+
+  final String symbol;
+  final List<QudsReferenceHit> hits;
+  final Map<String, String> files;
+  final bool isDark;
+  final bool isArabic;
+  final void Function(QudsReferenceHit hit) onJumpToHit;
+  final VoidCallback onClose;
+
+  @override
+  State<QudsPeekDefinitionPanel> createState() =>
+      _QudsPeekDefinitionPanelState();
+}
+
+class _QudsPeekDefinitionPanelState extends State<QudsPeekDefinitionPanel> {
+  int _selectedIdx = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg =
+        widget.isDark ? const Color(0xFF1B2432) : const Color(0xFFF8FAFC);
+    final headerBg =
+        widget.isDark ? const Color(0xFF0E3A5D) : const Color(0xFFDBEAFE);
+    final border =
+        widget.isDark ? const Color(0xFF0284C7) : const Color(0xFF3B82F6);
+    final fg =
+        widget.isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A);
+    final muted =
+        widget.isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+    final safeIdx =
+        widget.hits.isEmpty ? 0 : _selectedIdx.clamp(0, widget.hits.length - 1);
+    final selected = widget.hits.isEmpty ? null : widget.hits[safeIdx];
+
+    List<String> previewLines = const [];
+    int startLine = 1;
+    if (selected != null) {
+      final allLines = (widget.files[selected.filePath] ?? '').split('\n');
+      startLine = math.max(1, selected.line - 3);
+      final endLine = math.min(allLines.length, selected.line + 7);
+      previewLines = allLines.sublist(startLine - 1, endLine);
+    }
+
+    return Container(
+      key: const Key('ide_peek_definition_panel'),
+      height: 215,
+      decoration: BoxDecoration(
+        color: bg,
+        border: Border(
+          top: BorderSide(color: border, width: 2),
+          bottom: BorderSide(color: border, width: 2),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.32),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          // Header
+          Container(
+            height: 30,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            color: headerBg,
+            child: Row(
+              children: [
+                Icon(Icons.saved_search_rounded, size: 15, color: border),
+                const SizedBox(width: 6),
+                Text(
+                  widget.isArabic
+                      ? 'معاينة التعريف والمراجع: ${widget.symbol}'
+                      : 'Peek Definition & References: ${widget.symbol}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: fg,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: border.withValues(alpha: 0.22),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    widget.isArabic
+                        ? '${widget.hits.length} مرجع'
+                        : '${widget.hits.length} refs',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                if (selected != null)
+                  TextButton.icon(
+                    onPressed: () => widget.onJumpToHit(selected),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 13),
+                    label: Text(
+                      widget.isArabic ? 'فتح الملف' : 'Open File',
+                      style: const TextStyle(fontSize: 10.5),
+                    ),
+                    style: TextButton.styleFrom(
+                      foregroundColor: fg,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: const Size(0, 24),
+                    ),
+                  ),
+                IconButton(
+                  key: const Key('ide_peek_close_btn'),
+                  onPressed: widget.onClose,
+                  icon: Icon(Icons.close_rounded, size: 15, color: fg),
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints(minWidth: 26, minHeight: 26),
+                  tooltip: widget.isArabic ? 'إغلاق (Esc)' : 'Close (Esc)',
+                ),
+              ],
+            ),
+          ),
+          // Body: Code snippet + References list
+          Expanded(
+            child: widget.hits.isEmpty
+                ? Center(
+                    child: Text(
+                      widget.isArabic
+                          ? 'لم يتم العثور على مراجع للرمز "${widget.symbol}".'
+                          : 'No references found for "${widget.symbol}".',
+                      style: TextStyle(color: muted, fontSize: 12),
+                    ),
+                  )
+                : Row(
+                    children: [
+                      // Code snippet viewer (LTR)
+                      Expanded(
+                        flex: 3,
+                        child: Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Container(
+                            color: widget.isDark
+                                ? const Color(0xFF141B26)
+                                : Colors.white,
+                            child: ListView.builder(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 6),
+                              itemCount: previewLines.length,
+                              itemBuilder: (context, idx) {
+                                final ln = startLine + idx;
+                                final isTarget =
+                                    selected != null && ln == selected.line;
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 1.5),
+                                  color: isTarget
+                                      ? border.withValues(alpha: 0.22)
+                                      : Colors.transparent,
+                                  child: Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 34,
+                                        child: Text(
+                                          '$ln',
+                                          textAlign: TextAlign.right,
+                                          style: TextStyle(
+                                            fontFamily: 'JetBrainsMono',
+                                            fontSize: 11,
+                                            color: isTarget ? border : muted,
+                                            fontWeight: isTarget
+                                                ? FontWeight.w800
+                                                : FontWeight.normal,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          previewLines[idx],
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontFamily: 'JetBrainsMono',
+                                            fontSize: 11.5,
+                                            color: fg,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                      Container(width: 1, color: border.withValues(alpha: 0.4)),
+                      // References list
+                      Expanded(
+                        flex: 2,
+                        child: ListView.builder(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          itemCount: widget.hits.length,
+                          itemBuilder: (context, i) {
+                            final h = widget.hits[i];
+                            final active = i == safeIdx;
+                            return InkWell(
+                              onTap: () => setState(() => _selectedIdx = i),
+                              onDoubleTap: () => widget.onJumpToHit(h),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 5),
+                                color: active
+                                    ? border.withValues(alpha: 0.22)
+                                    : Colors.transparent,
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 4, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: h.isDefinition
+                                            ? const Color(0xFF10B981)
+                                                .withValues(alpha: 0.22)
+                                            : border.withValues(alpha: 0.18),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        h.isDefinition ? 'DEF' : 'REF',
+                                        style: TextStyle(
+                                          fontFamily: 'JetBrainsMono',
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.w800,
+                                          color: h.isDefinition
+                                              ? const Color(0xFF10B981)
+                                              : border,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${h.filePath}:${h.line}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontFamily: 'JetBrainsMono',
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: fg,
+                                            ),
+                                          ),
+                                          Text(
+                                            h.lineText,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontFamily: 'JetBrainsMono',
+                                              fontSize: 9.8,
+                                              color: muted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Discovered `TODO`, `FIXME`, `HACK`, or `NOTE` annotation in a workspace.
+class QudsTodoItem {
+  const QudsTodoItem({
+    required this.filePath,
+    required this.line,
+    required this.tag,
+    required this.message,
+  });
+
+  final String filePath;
+  final int line;
+  final String tag;
+  final String message;
+}
+
+/// Scans all [files] in the workspace for `TODO`, `FIXME`, `HACK`, and `NOTE`
+/// comments.
+List<QudsTodoItem> scanWorkspaceTodos(Map<String, String> files) {
+  final re = RegExp(
+    r'(?:#|//)\s*(TODO|FIXME|HACK|NOTE)\b[:\s-]*(.*)$',
+    caseSensitive: false,
+  );
+  final out = <QudsTodoItem>[];
+  final keys = files.keys.toList()..sort();
+  for (final fp in keys) {
+    if (fp.endsWith('/.keep')) continue;
+    final lines = (files[fp] ?? '').split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      final m = re.firstMatch(lines[i]);
+      if (m != null) {
+        final tag = (m.group(1) ?? 'TODO').toUpperCase();
+        final msg = (m.group(2) ?? '').trim();
+        out.add(QudsTodoItem(
+          filePath: fp,
+          line: i + 1,
+          tag: tag,
+          message: msg.isEmpty ? lines[i].trim() : msg,
+        ));
+      }
+    }
+  }
+  return out;
+}
+
+/// Enhanced VS Code Signature Help bar highlighting the active parameter in
+/// cyan bold alongside optional documentation.
+class QudsRichSignatureBar extends StatelessWidget {
+  const QudsRichSignatureBar({
+    super.key,
+    required this.signatureHelp,
+    required this.palette,
+  });
+
+  final QudsSignatureHelp signatureHelp;
+  final QudsEditorThemePalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = signatureHelp.label;
+    final activeIdx = signatureHelp.activeParameter;
+    final fnColor = Color(palette.colorFor(QudsTokenCategory.functionName));
+    final fgColor = Color(palette.foreground);
+    final mutedColor = Color(palette.gutterForeground);
+    const activeParamColor = Color(0xFF38BDF8);
+
+    final spans = <TextSpan>[];
+    final openIdx = label.indexOf('(');
+    final closeIdx = label.lastIndexOf(')');
+    if (openIdx >= 0 && closeIdx > openIdx) {
+      spans.add(TextSpan(
+        text: label.substring(0, openIdx + 1),
+        style: TextStyle(color: fnColor, fontWeight: FontWeight.w700),
+      ));
+      final paramStr = label.substring(openIdx + 1, closeIdx);
+      final parts = paramStr.isEmpty ? <String>[] : paramStr.split(',');
+      for (var i = 0; i < parts.length; i++) {
+        if (i > 0) {
+          spans.add(TextSpan(text: ',', style: TextStyle(color: mutedColor)));
+        }
+        final isActive = i == activeIdx;
+        spans.add(TextSpan(
+          text: parts[i],
+          style: TextStyle(
+            color: isActive ? activeParamColor : fgColor,
+            fontWeight: isActive ? FontWeight.w900 : FontWeight.normal,
+            decoration:
+                isActive ? TextDecoration.underline : TextDecoration.none,
+            decorationColor: activeParamColor,
+          ),
+        ));
+      }
+      spans.add(TextSpan(
+        text: label.substring(closeIdx),
+        style: TextStyle(color: fnColor),
+      ));
+    } else {
+      spans.add(TextSpan(text: label, style: TextStyle(color: fnColor)));
+    }
+
+    return Container(
+      key: const Key('editor_rich_signature_bar'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      decoration: BoxDecoration(
+        color: Color(palette.activeLineBackground),
+        border: Border(
+          bottom: BorderSide(color: mutedColor.withValues(alpha: 0.25)),
+        ),
+      ),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(
+          children: [
+            Icon(Icons.functions_rounded, size: 14, color: activeParamColor),
+            const SizedBox(width: 7),
+            Expanded(
+              child: RichText(
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                text: TextSpan(
+                  style: const TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    fontFamilyFallback: ['Cairo', 'IBMPlexSansArabic'],
+                    fontSize: 11.5,
+                  ),
+                  children: spans,
+                ),
+              ),
+            ),
+            if (signatureHelp.documentation != null &&
+                signatureHelp.documentation!.trim().isNotEmpty) ...[
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  signatureHelp.documentation!.trim(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 10.5, color: mutedColor),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

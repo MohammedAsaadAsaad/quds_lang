@@ -212,9 +212,14 @@ class IdeSourceControlView extends StatefulWidget:
   baseline: Map<String, String> required
   workspace: QudsWorkspace required
   commitHistory: List<String> required
+  gitStatus: QudsGitStatus = QudsGitStatus.empty
   onOpenDiff: (String) -> void required
   onRevertFile: (String) -> void required
   onCommitCheckpoint: (String) -> void required
+  onRefreshGit: (() -> void)? = null
+  onGitStage: ((String) -> void)? = null
+  onGitUnstage: ((String) -> void)? = null
+  onGitCommit: ((String) -> void)? = null
 
   createState() -> State<IdeSourceControlView> = _IdeSourceControlViewState()
 
@@ -233,12 +238,15 @@ class _IdeSourceControlViewState extends State<IdeSourceControlView>:
   _commit() -> void:
     raw = msgCtrl.text.trim()
     msg = if raw.isEmpty: _t("نقطة حفظ للمشروع", "Workspace checkpoint") else: raw
+    if widget.gitStatus.isGitRepo and widget.onGitCommit != null and widget.gitStatus.changes.isNotEmpty:
+      widget.onGitCommit!(msg)
     widget.onCommitCheckpoint(msg)
     msgCtrl.clear()
 
   build(context: BuildContext) -> Widget:
     th = widget.theme
     mods = widget.modifiedFiles
+    git = widget.gitStatus
     var fileRows: List<Widget> = []
     for fp in mods:
       inBase = widget.baseline.containsKey(fp)
@@ -262,6 +270,67 @@ class _IdeSourceControlViewState extends State<IdeSourceControlView>:
             )
           )
         )
+      )
+
+    var gitSection: Widget = SizedBox.shrink()
+    if git.isGitRepo:
+      var gitRows: List<Widget> = []
+      for ch in git.changes:
+        p = ch.path
+        st = ch.staged
+        gitRows.add(
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.5),
+            child: Row(
+              children: [
+                Icon(if st: Icons.check_circle_outline_rounded else: Icons.radio_button_unchecked_rounded, size: 13.0, color: if st: Color(0xFF22C55E) else: Color(0xFFF59E0B)),
+                SizedBox(width: 5.0),
+                Expanded(child: Text(p, textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textPrimary, fontFamily: "JetBrainsMono", fontSize: 10.8))),
+                if not st and widget.onGitStage != null:
+                  InkWell(onTap: () -> widget.onGitStage!(p), child: Padding(padding: EdgeInsets.symmetric(horizontal: 4.0), child: Icon(Icons.add_rounded, size: 14.0, color: Color(0xFF22C55E)))),
+                if st and widget.onGitUnstage != null:
+                  InkWell(onTap: () -> widget.onGitUnstage!(p), child: Padding(padding: EdgeInsets.symmetric(horizontal: 4.0), child: Icon(Icons.remove_rounded, size: 14.0, color: Color(0xFFF59E0B)))),
+                Text(ch.code, style: TextStyle(color: Color(0xFF38BDF8), fontFamily: "JetBrainsMono", fontSize: 10.5, fontWeight: FontWeight.w800))
+              ]
+            )
+          )
+        )
+      var gitCommits: List<Widget> = []
+      for c in git.recentCommits:
+        gitCommits.add(
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.5),
+            child: Row(
+              children: [
+                Text(c.hash, style: TextStyle(color: Color(0xFF38BDF8), fontFamily: "JetBrainsMono", fontSize: 10.0, fontWeight: FontWeight.w700)),
+                SizedBox(width: 6.0),
+                Expanded(child: Text(c.message, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textPrimary, fontSize: 10.5))),
+                Text(c.when, style: TextStyle(color: th.textMuted, fontSize: 9.2))
+              ]
+            )
+          )
+        )
+      gitSection = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0),
+            color: Color(0xFF0EA5E9).withValues(alpha: 0.14),
+            child: Row(
+              children: [
+                Icon(Icons.call_split_rounded, size: 13.0, color: Color(0xFF38BDF8)),
+                SizedBox(width: 5.0),
+                Expanded(child: Text("Git: {git.branch} ({git.changes.length})", style: TextStyle(color: Color(0xFF38BDF8), fontFamily: "JetBrainsMono", fontSize: 10.5, fontWeight: FontWeight.w800))),
+                if widget.onRefreshGit != null:
+                  InkWell(onTap: () -> widget.onRefreshGit!(), child: Icon(Icons.refresh_rounded, size: 14.0, color: Color(0xFF38BDF8)))
+              ]
+            )
+          ),
+          ...gitRows,
+          if gitCommits.isNotEmpty:
+            Container(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0), color: th.topBarBg.withValues(alpha: 0.6), child: Text(_t("آخر التزامات Git", "RECENT GIT COMMITS"), style: TextStyle(color: th.textMuted, fontSize: 9.8, fontWeight: FontWeight.w800))),
+          ...gitCommits
+        ]
       )
 
     var histRows: List<Widget> = []
@@ -302,20 +371,21 @@ class _IdeSourceControlViewState extends State<IdeSourceControlView>:
                 children:
                   Icon(Icons.source_outlined, size: 15.0, color: Color(0xFF38BDF8))
                   SizedBox(width: 6.0)
-                  Expanded(child: Text(_t("التحكم بالإصدارات (Source Control)", "SOURCE CONTROL"), style: TextStyle(color: th.textPrimary, fontSize: 11.0, fontWeight: FontWeight.w800)))
+                  Expanded(child: Text(_t("التحكم بالإصدارات (Git / Source Control)", "SOURCE CONTROL & GIT"), style: TextStyle(color: th.textPrimary, fontSize: 11.0, fontWeight: FontWeight.w800)))
                   Text("{mods.length}", style: TextStyle(color: Color(0xFFE2C08D), fontFamily: "JetBrainsMono", fontSize: 11.0, fontWeight: FontWeight.w800))
               SizedBox(height: 8.0)
-              TextField(key: Key("ide_scm_commit_msg"), controller: msgCtrl, onSubmitted: (_: String) -> _commit(), style: TextStyle(color: th.textPrimary, fontSize: 11.8), decoration: InputDecoration(isDense: true, filled: true, fillColor: th.inputBg, contentPadding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 7.0), border: OutlineInputBorder(), hintText: _t("رسالة الحفظ (Commit)...", "Message (Checkpoint Commit)...")))
+              TextField(key: Key("ide_scm_commit_msg"), controller: msgCtrl, onSubmitted: (_: String) -> _commit(), style: TextStyle(color: th.textPrimary, fontSize: 11.8), decoration: InputDecoration(isDense: true, filled: true, fillColor: th.inputBg, contentPadding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 7.0), border: OutlineInputBorder(), hintText: _t("رسالة الحفظ (Commit)...", "Message (Git / Checkpoint Commit)...")))
               SizedBox(height: 6.0)
               FilledButton.icon:
                 key: Key("ide_scm_commit_btn")
-                onPressed: if mods.isEmpty: null else: _commit
+                onPressed: if mods.isEmpty and git.changes.isEmpty: null else: _commit
                 icon: Icon(Icons.check_rounded, size: 15.0)
-                label: Text(_t("حفظ نقطة مرجعية ({mods.length})", "Commit Checkpoint ({mods.length})"), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700))
+                label: Text(_t("حفظ / التزام ({mods.length})", "Commit ({mods.length})"), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700))
                 style: FilledButton.styleFrom(backgroundColor: th.accentColor, padding: EdgeInsets.symmetric(vertical: 6.0), visualDensity: VisualDensity.compact)
         Expanded:
           child: ListView:
             children:
+              gitSection
               filesSection
               histHeader
               histSection
@@ -607,3 +677,118 @@ class IdeProfilerAuditView extends StatelessWidget:
                   )
                 )
                 Expanded(child: if auditWidgets.isEmpty: Center(child: Text(_t("لا توجد استدعاءات صلاحيات مسجلة بعد", "No capability audit events recorded yet"), style: TextStyle(color: th.textMuted, fontSize: 11.0))) else: ListView(children: auditWidgets))
+
+# 6. لوحة الإشارات المرجعية وتعليقات TODO/FIXME (Bookmarks & TODOs — v2.7 Point 3)
+class IdeTodosBookmarksSection extends StatelessWidget:
+  theme: IdeThemeConfig required
+  isArabic: bool required
+  bookmarks: Map<String, Set<int>> required
+  todos: List<QudsTodoItem> required
+  onJumpTo: (String, int) -> void required
+  onRemoveBookmark: (String, int) -> void required
+  onAddCurrentBookmark: () -> void required
+
+  _t(ar: String, en: String) -> String:
+    if isArabic:
+      return ar
+    return en
+
+  build(context: BuildContext) -> Widget:
+    th = theme
+    var bmRows: List<Widget> = []
+    bmKeys = bookmarks.keys.toList()
+    bmKeys.sort()
+    for fp in bmKeys:
+      lset = bookmarks[fp] ?? Set<int>()
+      lines = lset.toList()
+      lines.sort()
+      for ln in lines:
+        filePath = fp
+        lineNum = ln
+        bmRows.add(
+          InkWell(
+            onTap: () -> onJumpTo(filePath, lineNum),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
+              child: Row(
+                children: [
+                  Icon(Icons.bookmark_rounded, size: 13.0, color: Color(0xFF38BDF8)),
+                  SizedBox(width: 6.0),
+                  Expanded(child: Text("{filePath}:{lineNum}", textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textPrimary, fontFamily: "JetBrainsMono", fontSize: 10.6))),
+                  InkWell(onTap: () -> onRemoveBookmark(filePath, lineNum), child: Icon(Icons.close_rounded, size: 13.0, color: th.textMuted))
+                ]
+              )
+            )
+          )
+        )
+
+    var todoRows: List<Widget> = []
+    for item in todos:
+      it = item
+      tagCol = if it.tag == "FIXME": Color(0xFFEF4444) else if it.tag == "HACK": Color(0xFFF59E0B) else if it.tag == "NOTE": Color(0xFF10B981) else: Color(0xFF38BDF8)
+      todoRows.add(
+        InkWell(
+          onTap: () -> onJumpTo(it.filePath, it.line),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.5),
+            child: Row(
+              children: [
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: 4.5, vertical: 1.0),
+                  decoration: BoxDecoration(color: tagCol.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(4.0)),
+                  child: Text(it.tag, style: TextStyle(color: tagCol, fontFamily: "JetBrainsMono", fontSize: 8.8, fontWeight: FontWeight.w800))
+                ),
+                SizedBox(width: 6.0),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(it.message, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: th.textPrimary, fontSize: 10.6)),
+                      Text("{it.filePath}:{it.line}", textDirection: TextDirection.ltr, style: TextStyle(color: th.textMuted, fontFamily: "JetBrainsMono", fontSize: 9.2))
+                    ]
+                  )
+                )
+              ]
+            )
+          )
+        )
+      )
+
+    var bmBody: Widget = Padding(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0), child: Text(_t("لا توجد إشارات مرجعية (Ctrl+Alt+K)", "No bookmarks yet (Ctrl+Alt+K)"), style: TextStyle(color: th.textMuted, fontSize: 10.2)))
+    if bmRows.isNotEmpty:
+      bmBody = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: bmRows)
+
+    var todoBody: Widget = Padding(padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0), child: Text(_t("لا توجد تعليقات TODO / FIXME", "No TODO / FIXME items found"), style: TextStyle(color: th.textMuted, fontSize: 10.2)))
+    if todoRows.isNotEmpty:
+      todoBody = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: todoRows)
+
+    return Column:
+      key: Key("ide_todos_bookmarks_section")
+      crossAxisAlignment: CrossAxisAlignment.stretch
+      children:
+        Container(
+          padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0),
+          color: th.topBarBg.withValues(alpha: 0.65),
+          child: Row(
+            children: [
+              Icon(Icons.bookmarks_outlined, size: 13.0, color: Color(0xFF38BDF8)),
+              SizedBox(width: 5.0),
+              Expanded(child: Text(_t("الإشارات المرجعية ({bmRows.length})", "BOOKMARKS ({bmRows.length})"), style: TextStyle(color: th.textMuted, fontSize: 9.8, fontWeight: FontWeight.w800))),
+              InkWell(key: Key("ide_add_bookmark_btn"), onTap: onAddCurrentBookmark, child: Icon(Icons.bookmark_add_outlined, size: 15.0, color: Color(0xFF38BDF8)))
+            ]
+          )
+        )
+        bmBody
+        Container(
+          padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0),
+          color: th.topBarBg.withValues(alpha: 0.65),
+          child: Row(
+            children: [
+              Icon(Icons.checklist_rounded, size: 13.0, color: Color(0xFFF59E0B)),
+              SizedBox(width: 5.0),
+              Expanded(child: Text(_t("قائمة المهام TODO / FIXME ({todos.length})", "TODO / FIXME ({todos.length})"), style: TextStyle(color: th.textMuted, fontSize: 9.8, fontWeight: FontWeight.w800)))
+            ]
+          )
+        )
+        todoBody
+

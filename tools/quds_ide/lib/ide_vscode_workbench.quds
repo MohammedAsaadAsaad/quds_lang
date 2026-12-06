@@ -78,6 +78,81 @@ ideThemeFor(mode: int) -> IdeThemeConfig:
       inputBg: Color(0xFFFFFFFF),
       editorPalette: QudsEditorThemePalette.light()
     )
+  if mode == 3:
+    # Tokyo Night
+    return IdeThemeConfig(
+      mode: 3,
+      nameAr: "طوكيو الليلي",
+      nameEn: "Tokyo Night",
+      isDark: true,
+      shellBg: Color(0xFF1A1B26),
+      activityBarBg: Color(0xFF16161E),
+      activityBarFg: Color(0xFF565F89),
+      activityBarActiveFg: Color(0xFF7AA2F7),
+      sidebarBg: Color(0xFF16161E),
+      sidebarHeaderBg: Color(0xFF1A1B26),
+      topBarBg: Color(0xFF16161E),
+      tabBarBg: Color(0xFF16161E),
+      activeTabBg: Color(0xFF1A1B26),
+      borderColor: Color(0xFF292E42),
+      statusBarBg: Color(0xFF3D59A1),
+      statusBarFg: Color(0xFFC0CAF5),
+      accentColor: Color(0xFF7AA2F7),
+      textPrimary: Color(0xFFC0CAF5),
+      textMuted: Color(0xFF787C99),
+      inputBg: Color(0xFF24283B),
+      editorPalette: QudsEditorThemePalette.vsCodeDark()
+    )
+  if mode == 4:
+    # Catppuccin Mocha
+    return IdeThemeConfig(
+      mode: 4,
+      nameAr: "كاتبوتشين موكا",
+      nameEn: "Catppuccin Mocha",
+      isDark: true,
+      shellBg: Color(0xFF1E1E2E),
+      activityBarBg: Color(0xFF181825),
+      activityBarFg: Color(0xFF6C7086),
+      activityBarActiveFg: Color(0xFFCBA6F7),
+      sidebarBg: Color(0xFF181825),
+      sidebarHeaderBg: Color(0xFF1E1E2E),
+      topBarBg: Color(0xFF181825),
+      tabBarBg: Color(0xFF181825),
+      activeTabBg: Color(0xFF1E1E2E),
+      borderColor: Color(0xFF313244),
+      statusBarBg: Color(0xFF7C3AED),
+      statusBarFg: Color(0xFFCDD6F4),
+      accentColor: Color(0xFFCBA6F7),
+      textPrimary: Color(0xFFCDD6F4),
+      textMuted: Color(0xFF9399B2),
+      inputBg: Color(0xFF313244),
+      editorPalette: QudsEditorThemePalette.vsCodeDark()
+    )
+  if mode == 5:
+    # High Contrast Dark
+    return IdeThemeConfig(
+      mode: 5,
+      nameAr: "تباين عالٍ",
+      nameEn: "High Contrast",
+      isDark: true,
+      shellBg: Color(0xFF000000),
+      activityBarBg: Color(0xFF000000),
+      activityBarFg: Color(0xFFCBD5E1),
+      activityBarActiveFg: Color(0xFFFACC15),
+      sidebarBg: Color(0xFF000000),
+      sidebarHeaderBg: Color(0xFF0A0A0A),
+      topBarBg: Color(0xFF000000),
+      tabBarBg: Color(0xFF000000),
+      activeTabBg: Color(0xFF0F172A),
+      borderColor: Color(0xFF64748B),
+      statusBarBg: Color(0xFF0F172A),
+      statusBarFg: Color(0xFFFACC15),
+      accentColor: Color(0xFFFACC15),
+      textPrimary: Color(0xFFFFFFFF),
+      textMuted: Color(0xFFCBD5E1),
+      inputBg: Color(0xFF111827),
+      editorPalette: QudsEditorThemePalette.vsCodeDark()
+    )
   # Default (0): Authentic VS Code Dark+
   return IdeThemeConfig(
     mode: 0,
@@ -191,10 +266,13 @@ class IdeActivityBar extends StatelessWidget:
   depCount: int required
   modifiedCount: int = 0
   breakpointCount: int = 0
+  testCount: int = 0
+  todoCount: int = 0
   isArabic: bool required
   onSelectSidebarTab: (int) -> void required
   onToggleWebControl: () -> void required
   onOpenCommandPalette: () -> void required
+  onOpenSettings: (() -> void)? = null
   onCycleTheme: () -> void required
   onToggleLanguage: () -> void required
 
@@ -218,20 +296,20 @@ class IdeActivityBar extends StatelessWidget:
         onTap: onTap
         child: Container:
           width: 48.0
-          height: 44.0
+          height: 40.0
           decoration: BoxDecoration(border: BorderDirectional(start: BorderSide(color: if active: theme.activityBarActiveFg else: Colors.transparent, width: 2.5)))
           child: Stack:
             alignment: Alignment.center
             children:
-              Icon(icon, size: 21.0, color: if active: theme.activityBarActiveFg else: theme.activityBarFg)
+              Icon(icon, size: 20.0, color: if active: theme.activityBarActiveFg else: theme.activityBarFg)
               if badgeCount > 0:
                 Positioned(
                   right: 6.0,
-                  top: 6.0,
+                  top: 5.0,
                   child: Container(
                     padding: EdgeInsets.symmetric(horizontal: 4.5, vertical: 1.0),
                     decoration: BoxDecoration(color: theme.accentColor, borderRadius: BorderRadius.circular(99.0)),
-                    child: Text("{badgeCount}", style: TextStyle(color: Color(0xFFFFFFFF), fontSize: 8.8, fontWeight: FontWeight.w800, fontFamily: "JetBrainsMono"))
+                    child: Text("{badgeCount}", style: TextStyle(color: Color(0xFFFFFFFF), fontSize: 8.5, fontWeight: FontWeight.w800, fontFamily: "JetBrainsMono"))
                   )
                 )
 
@@ -242,19 +320,26 @@ class IdeActivityBar extends StatelessWidget:
       decoration: BoxDecoration(color: theme.activityBarBg, border: BorderDirectional(end: BorderSide(color: theme.borderColor)))
       child: Column:
         children:
-          _railItem("ide_act_explorer", Icons.file_copy_outlined, _t("مستكشف الملفات (Ctrl+B)", "Explorer (Ctrl+B)"), workspaceMode == 0 and showSidebar and sidebarTab == 0, () -> onSelectSidebarTab(0))
-          _railItem("ide_act_search", Icons.search_rounded, _t("بحث واستبدال في المشروع (Ctrl+Shift+F)", "Search & Replace (Ctrl+Shift+F)"), workspaceMode == 0 and showSidebar and sidebarTab == 3, () -> onSelectSidebarTab(3))
-          _railItem("ide_act_scm", Icons.source_outlined, _t("التحكم بالإصدارات ومقارنة Diff", "Source Control & Diff"), workspaceMode == 0 and showSidebar and sidebarTab == 5, () -> onSelectSidebarTab(5), badgeCount: modifiedCount)
-          _railItem("ide_act_debug", Icons.bug_report_outlined, _t("التشغيل والتصحيح المرئي (F5)", "Run and Debug (F5)"), workspaceMode == 0 and showSidebar and sidebarTab == 4, () -> onSelectSidebarTab(4), badgeCount: breakpointCount)
-          _railItem("ide_act_packages", Icons.extension_outlined, _t("حزم pub.dev", "pub.dev Packages"), workspaceMode == 0 and showSidebar and sidebarTab == 1, () -> onSelectSidebarTab(1), badgeCount: depCount)
-          _railItem("ide_act_outline", Icons.account_tree_outlined, _t("مخطط الرموز (Outline)", "Symbols Outline"), workspaceMode == 0 and showSidebar and sidebarTab == 2, () -> onSelectSidebarTab(2))
-          _railItem("ide_act_snippets", Icons.auto_awesome_mosaic_outlined, _t("قصاصات قدس الذكية (Snippets)", "Quds Smart Snippets"), workspaceMode == 0 and showSidebar and sidebarTab == 6, () -> onSelectSidebarTab(6))
-          _railItem("ide_act_web_control", Icons.hub_outlined, _t("لوحة إدارة الويب", "Web Control Plane"), workspaceMode == 1, onToggleWebControl)
-          Spacer()
+          Expanded:
+            child: SingleChildScrollView:
+              child: Column:
+                children:
+                  _railItem("ide_act_explorer", Icons.file_copy_outlined, _t("مستكشف الملفات (Ctrl+B)", "Explorer (Ctrl+B)"), workspaceMode == 0 and showSidebar and sidebarTab == 0, () -> onSelectSidebarTab(0))
+                  _railItem("ide_act_search", Icons.search_rounded, _t("بحث واستبدال في المشروع (Ctrl+Shift+F)", "Search & Replace (Ctrl+Shift+F)"), workspaceMode == 0 and showSidebar and sidebarTab == 3, () -> onSelectSidebarTab(3))
+                  _railItem("ide_act_scm", Icons.source_outlined, _t("التحكم بالإصدارات ومقارنة Diff / Git", "Source Control & Git"), workspaceMode == 0 and showSidebar and sidebarTab == 5, () -> onSelectSidebarTab(5), badgeCount: modifiedCount)
+                  _railItem("ide_act_debug", Icons.bug_report_outlined, _t("التشغيل والتصحيح المرئي (F5)", "Run and Debug (F5)"), workspaceMode == 0 and showSidebar and sidebarTab == 4, () -> onSelectSidebarTab(4), badgeCount: breakpointCount)
+                  _railItem("ide_act_tests", Icons.science_outlined, _t("مستكشف الاختبارات التفاعلي", "Test Explorer"), workspaceMode == 0 and showSidebar and sidebarTab == 7, () -> onSelectSidebarTab(7), badgeCount: testCount)
+                  _railItem("ide_act_ai", Icons.auto_awesome_rounded, _t("مساعد قدس الذكي (AI Copilot)", "Quds AI Copilot"), workspaceMode == 0 and showSidebar and sidebarTab == 8, () -> onSelectSidebarTab(8))
+                  _railItem("ide_act_packages", Icons.extension_outlined, _t("حزم pub.dev", "pub.dev Packages"), workspaceMode == 0 and showSidebar and sidebarTab == 1, () -> onSelectSidebarTab(1), badgeCount: depCount)
+                  _railItem("ide_act_outline", Icons.account_tree_outlined, _t("الرموز والإشارات وTODO", "Outline, Bookmarks & TODOs"), workspaceMode == 0 and showSidebar and sidebarTab == 2, () -> onSelectSidebarTab(2), badgeCount: todoCount)
+                  _railItem("ide_act_snippets", Icons.auto_awesome_mosaic_outlined, _t("قصاصات قدس الذكية (Snippets)", "Quds Smart Snippets"), workspaceMode == 0 and showSidebar and sidebarTab == 6, () -> onSelectSidebarTab(6))
+                  _railItem("ide_act_web_control", Icons.hub_outlined, _t("لوحة إدارة الويب", "Web Control Plane"), workspaceMode == 1, onToggleWebControl)
           _railItem("ide_act_palette", Icons.terminal_rounded, _t("لوحة الأوامر (Ctrl+Shift+P / F1)", "Command Palette (Ctrl+Shift+P / F1)"), false, onOpenCommandPalette)
+          if onOpenSettings != null:
+            _railItem("ide_act_settings", Icons.settings_outlined, _t("إعدادات بيئة التطوير (Ctrl+,)", "IDE Settings (Ctrl+,)"), false, () -> onOpenSettings!())
           _railItem("ide_act_theme", if theme.isDark: Icons.palette_outlined else: Icons.dark_mode_outlined, _t("تبديل الثيم: {theme.nameAr}", "Switch Theme: {theme.nameEn}"), false, onCycleTheme)
           _railItem("ide_act_lang", Icons.translate_rounded, _t("تبديل اللغة (AR/EN)", "Switch Language (AR/EN)"), false, onToggleLanguage)
-          SizedBox(height: 6.0)
+          SizedBox(height: 4.0)
 
 # VS Code Breadcrumbs Bar (project > dir > file.quds > activeSymbol)
 class IdeBreadcrumbsBar extends StatelessWidget:
@@ -336,6 +421,8 @@ class IdeStatusBar extends StatelessWidget:
   showMinimap: bool required
   fontSize: double required
   liveWebUrl: String required
+  gitBranch: String = ""
+  gitBlame: String = ""
   isArabic: bool required
   onTapProblems: () -> void required
   onTapGoToLine: () -> void required
@@ -343,6 +430,7 @@ class IdeStatusBar extends StatelessWidget:
   onTapMinimap: () -> void required
   onTapTheme: () -> void required
   onTapLiveWeb: () -> void required
+  onTapGitBranch: (() -> void)? = null
 
   _t(ar: String, en: String) -> String:
     if isArabic:
@@ -358,6 +446,11 @@ class IdeStatusBar extends StatelessWidget:
     if tooltip.isNotEmpty:
       return Tooltip(message: tooltip, child: w)
     return w
+
+  _fireGitTap() -> void:
+    cb = onTapGitBranch
+    if cb != null:
+      cb()
 
   build(context: BuildContext) -> Widget:
     fg = theme.statusBarFg
@@ -383,6 +476,20 @@ class IdeStatusBar extends StatelessWidget:
                 ]
               )
             )
+            if gitBranch.isNotEmpty:
+              _item(
+                "ide_status_git_branch",
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.call_split_rounded, size: 12.0, color: fg),
+                    SizedBox(width: 3.0),
+                    Text(gitBranch, style: TextStyle(color: fg, fontFamily: "JetBrainsMono", fontSize: 10.3, fontWeight: FontWeight.w700))
+                  ]
+                ),
+                _fireGitTap,
+                tooltip: _t("فرع Git الحالي — اضغط لإدارة Git", "Current Git Branch — Click for Source Control")
+              )
             SizedBox(width: 4.0)
             _item(
               "ide_status_problems",
@@ -401,6 +508,11 @@ class IdeStatusBar extends StatelessWidget:
               onTapProblems,
               tooltip: _t("عرض المشاكل والتحذيرات", "Toggle Problems Panel")
             )
+            if gitBlame.isNotEmpty:
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: 6.0),
+                child: Text(gitBlame, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg.withValues(alpha: 0.78), fontSize: 10.0))
+              )
             if liveWebUrl.isNotEmpty:
               _item(
                 "ide_status_web",

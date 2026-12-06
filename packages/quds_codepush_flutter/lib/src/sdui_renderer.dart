@@ -273,8 +273,12 @@ class QudsSduiRenderer {
     final actions = _renderChildren(context, node['actions']);
     final rawBody = _renderChild(context, node['body']);
     final shouldScroll = node['scroll'] == true;
-    final bodyContent =
-        shouldScroll ? SingleChildScrollView(child: rawBody) : rawBody;
+    final bodyContent = shouldScroll
+        ? SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 36),
+            child: rawBody,
+          )
+        : rawBody;
 
     final body = topOverlay == null
         ? bodyContent
@@ -1688,6 +1692,25 @@ class QudsSduiRenderer {
         'diamond' => Icons.diamond_rounded,
         'heart' => Icons.favorite_rounded,
         'skip' => Icons.fast_forward_rounded,
+        'bug_report' || 'bug' => Icons.bug_report_rounded,
+        'auto_awesome' => Icons.auto_awesome_rounded,
+        'table_chart' || 'table' => Icons.table_chart_rounded,
+        'smart_toy' || 'ai' || 'robot' => Icons.smart_toy_rounded,
+        'memory' || 'cpu' => Icons.memory_rounded,
+        'save' => Icons.save_rounded,
+        'restore' => Icons.restore_rounded,
+        'tune' => Icons.tune_rounded,
+        'layers' => Icons.layers_rounded,
+        'security' => Icons.security_rounded,
+        'analytics' || 'chart' => Icons.analytics_rounded,
+        'terminal' => Icons.terminal_rounded,
+        'verified' => Icons.verified_rounded,
+        'science' => Icons.science_rounded,
+        'timer' => Icons.timer_rounded,
+        'delete' => Icons.delete_outline_rounded,
+        'edit' => Icons.edit_rounded,
+        'folder' => Icons.folder_rounded,
+        'key' => Icons.key_rounded,
         'close' => Icons.close_rounded,
         'calculate' || 'calc' => Icons.calculate_rounded,
         'history' => Icons.history_rounded,

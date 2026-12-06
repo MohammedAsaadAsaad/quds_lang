@@ -202,6 +202,17 @@ jobs:
           path: installer/dist/${{ matrix.artifact_name }}
           if-no-files-found: error
 
+      - name: Upload standalone Developer Tools archives
+        uses: actions/upload-artifact@v7
+        with:
+          name: Quds-DevTools-${{ matrix.platform }}
+          path: |
+            tools/quds_ide/dist/*
+            runtime/quds_player/dist/*
+            tools/quds_control/dist/*
+            tools/quds_studio/dist/*
+          if-no-files-found: error
+
       - name: Attach installer & all 4 Developer Tools archives to GitHub Release (if tag exists)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

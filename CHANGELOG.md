@@ -2,6 +2,32 @@
 
 All notable changes to the Quds compiler, SDK, and CLI are documented here.
 
+## 0.1.0-alpha.13
+
+Major **Interpreter v2 (15 Engine Upgrades)**, **GPU UV Texture Mapping for `.obj` & `meshGrid`**, **Quds IDE `v2.4.0`**, **Quds Player `v2.1.1`**, and **Desktop Installer `v2.1.0`** release:
+
+### Interpreter v2 — 15 Core VM, DX, Reactivity, Concurrency, Data, Shaders & AI Upgrades
+1. **Bytecode `try`/`catch`/`finally` + Closures/Upvalues + `.qbc` Persistence:** Full exception-handler tables and live shared mutable upvalues compiled directly into `QudsFnBytecodeVm` and serialized in `.qbc` bytecode bundles.
+2. **Bytecode Optimizer (`QudsFnBytecodeOptimizer`):** Constant folding, peephole optimizations, and dead-code elimination preserving exception tables.
+3. **Monomorphic Inline Caching & Typed Buffers:** Hot field-read/write IC slots plus `Float32Array`, `Float64Array`, `Int32Array`, and `Uint8Array` fast typed arrays with direct VM indexing.
+4. **Memory & Allocation Quotas (`maxHeapBytes`):** Strict per-session memory budgeting across typed buffers, strings, collections, and objects.
+5. **Bilingual Smart Diagnostics (`formatDetailed`):** Source line snippet + `^~~~` caret pointer, Levenshtein "Did you mean...?" / "هل تقصد...؟" suggestions on variables/members/modules, and live locals snapshot.
+6. **Stateful Hot-Reload (`hotPatchFunction` & `hotReloadPreservingState`):** Updates functions and live class methods without resetting runtime state.
+7. **Session Checkpoints & Time-Travel Debugging:** Binary `saveCheckpoint`/`restoreCheckpoint` for VM globals, typed buffers & instances, plus `QudsDebugController(recordHistory: true)` with `scrubTo`, `diffHistory`, and timeline JSON export.
+8. **Deterministic Replay & `.qreplay`:** Seeded PRNG/clock recording with bit-for-bit identical trajectory replay across `.qreplay` encode/decode.
+9. **Fine-Grained Reactive Signals (`quds:signals`):** Lazy dependency-tracked signals, batched effects, and minimal UI tree diffing.
+10. **Multi-Core Workers (`quds:workers`):** Parallel Dart `Isolate` worker pool (`workers.map`) with zero-copy `TransferableTypedData` for `Float32Array`.
+11. **Lazy Generators & Async Streams (`quds:streams`):** O(1)-memory lazy infinite sequences (`range`, `filter`, `map`, `take`, `chunked`) plus `AsyncChannel`.
+12. **In-Memory Indexed Table Engine (`quds:table`):** O(1) hash indexes, `where`, `join`, `groupBy`, `aggregate`, `orderBy`, and compact serialization.
+13. **Procedural Texture & Heightmap Shaders (`quds:shader`) + GPU UV Texture Mapping:** Built-in presets (`marble`, `wood`, `ocean`, `plasma`, `checker`), custom Quds `(u, v, t)` pixel shaders, and hardware-accelerated GPU `ui.ImageShader` + `BlendMode.modulate` UV texture mapping onto Wavefront `.obj` models (explicit `vt` UVs + automatic spherical projection) and 3D `ui.meshGrid` surfaces with smooth Gouraud lighting.
+14. **Live Capability Audit Trail & Timed / One-Time Leases (`quds:audit`):** Records sensitive capability invocations with exact `file:line:column` coordinates and supports TTL or use-counted leases with instant revocation.
+15. **Sandboxed AI Tool-Calling & MCP Runtime (`@tool` / `quds:mcp`):** Extracts JSON Schema from `@tool`-annotated Quds functions (including Tier-1 bytecode-promoted functions), validates argument types, enforces capabilities, and dispatches sandboxed JSON-RPC calls.
+
+### Developer Tools Suite (`v2.1.0` Desktop Installers)
+- **Quds IDE (`v2.4.0`):** Added **Stateful Hot-Reload (`⚡`)**, interactive **Time-Travel Scrubber** tab (`scrubTo` + `diffHistory` variable deltas), **Smart Diagnostics** console formatting, and **4 new v2 starter templates** (total **13 templates**: UV 3D `.obj` + Shader, `quds:table`, `quds:workers` + `quds:streams`, and AI MCP Tools + Audit).
+- **Quds Player (`v2.1.1`):** Added GPU UV-textured `.obj`/`meshGrid` rendering, floating RTL-aware **`v2.1` Live Runtime Tools** sheet (Save/Restore Checkpoints, Live `file:line` Audit Trail, and 5-min / 1-use Capability Leases with instant revoke), 3rd **`Audit`** tab in the Unified Permissions Hub, crisp blue `info` banners, `ui.banner(message:)` alias, and automatic unwrapping of `Flexible`/`Expanded` children inside `ui.row(wrap: true)`.
+- **Desktop Installer (`v2.1.0`):** Updated Windows (`.exe`), macOS (`.dmg`), and Linux (ELF) single-file installers and standalone archives to bundle **Quds CLI `0.1.0-alpha.13`**, **Quds IDE `v2.4.0`**, **Quds Player `v2.1.1`**, **Quds Web Control `v4.0.0`**, and optional **Quds Studio `v7.4.0`**.
+
 ## 0.1.0-alpha.12
 
 Major interactive & developer-joy release featuring the independent `quds:game` package, 6 `quds:viz` 2D code-shortening features, real 2D/3D image textures & sprites, Quds Studio (`v7.2`) with real Gamepad controls & Power Tools, and Desktop Installer (`v1.3.0`) with **optional prebuilt Quds Studio** bundled inside:

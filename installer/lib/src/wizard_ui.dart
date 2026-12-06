@@ -1690,12 +1690,12 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   title: Text(
                     report.qudsIdeCheck.updateAvailable
                         ? t(
-                            'تحديث Quds IDE إلى الإصدار v${report.qudsIdeCheck.latestVersion ?? '2.3.1'}',
-                            'Update Quds IDE to v${report.qudsIdeCheck.latestVersion ?? '2.3.1'}',
+                            'تحديث Quds IDE إلى الإصدار v${report.qudsIdeCheck.latestVersion ?? '2.4.0'}',
+                            'Update Quds IDE to v${report.qudsIdeCheck.latestVersion ?? '2.4.0'}',
                           )
                         : t(
-                            'تثبيت بيئة التطوير المتكاملة Quds IDE',
-                            'Install Quds IDE Desktop App',
+                            'تثبيت بيئة التطوير المتكاملة Quds IDE (v2.4.0)',
+                            'Install Quds IDE Desktop App (v2.4.0)',
                           ),
                     style: const TextStyle(
                       fontSize: 13.5,
@@ -1705,12 +1705,12 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   subtitle: Text(
                     widget.engine.hasPrebuiltQudsIdeBundle()
                         ? t(
-                            'نسخة جاهزة ومضمّنة داخل المثبّت — مشاريع متعددة المجلدات، شجرة ملفات، مستكشف pub.dev بـ 4 مستويات، معاينة حية 2D/3D وخادم ويب، وتصدير .qapp/.qpkg.',
-                            'Prebuilt copy bundled inside this installer — multi-folder projects, collapsible file tree, 4-tier pub.dev explorer, live 2D/3D & web preview, and .qapp/.qpkg packaging.',
+                            'نسخة جاهزة ومضمّنة داخل المثبّت — 13 قالباً، التحديث الحي Hot-Reload، شريط السفر عبر الزمن Time-Travel، التشخيص الذكي، مستكشف pub.dev، ومعاينة 2D/3D GPU وخادم ويب.',
+                            'Prebuilt copy bundled inside this installer — 13 templates, Stateful Hot-Reload, Time-Travel Scrubber, Smart Diagnostics, 4-tier pub.dev explorer, GPU 2D/3D & web preview, and signed .qapp export.',
                           )
                         : t(
-                            'بيئة التطوير الرسمية لكتابة وتجربة وتصدير مشاريع قدس (تطبيقات، ألعاب 2D/3D، ومواقع ويب) بدون الحاجة لأدوات خارجية.',
-                            'Official standalone Quds IDE for apps, 2D/3D games, web servers, pub.dev packages & signed .qapp bundles.',
+                            'بيئة التطوير الرسمية لكتابة وتجربة وتصدير مشاريع قدس (تطبيقات، ألعاب 2D/3D، شادر، ومواقع ويب) بدون الحاجة لأدوات خارجية.',
+                            'Official standalone Quds IDE for apps, 2D/3D games, shaders, web servers, pub.dev packages & signed .qapp bundles.',
                           ),
                     style: TextStyle(fontSize: 12, color: _textSecondary),
                   ),
@@ -1753,12 +1753,12 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   title: Text(
                     report.qudsPlayerCheck.updateAvailable
                         ? t(
-                            'تحديث Quds Player إلى الإصدار v${report.qudsPlayerCheck.latestVersion ?? '1.7.1'}',
-                            'Update Quds Player to v${report.qudsPlayerCheck.latestVersion ?? '1.7.1'}',
+                            'تحديث Quds Player إلى الإصدار v${report.qudsPlayerCheck.latestVersion ?? '2.1.1'}',
+                            'Update Quds Player to v${report.qudsPlayerCheck.latestVersion ?? '2.1.1'}',
                           )
                         : t(
-                            'تثبيت مشغّل الحزم Quds Player (.qapp Runtime)',
-                            'Install Quds Player (.qapp Runtime Launcher)',
+                            'تثبيت مشغّل الحزم Quds Player (.qapp Runtime v2.1.1)',
+                            'Install Quds Player (.qapp Runtime Launcher v2.1.1)',
                           ),
                     style: const TextStyle(
                       fontSize: 13.5,

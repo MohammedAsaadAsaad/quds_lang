@@ -82,8 +82,8 @@ class QudsWebControlReleaseChecker {
     this.repoSlug = 'MohammedAsaadAsaad/quds_lang',
     this.bundledControlVersion = '4.0.0+7',
     this.bundledStudioVersion = '7.4.0+22',
-    this.bundledIdeVersion = '2.3.1+8',
-    this.bundledPlayerVersion = '1.7.1+12',
+    this.bundledIdeVersion = '2.4.0+9',
+    this.bundledPlayerVersion = '2.1.1+17',
     this.fetchReleasesOverride,
     this.downloadBytesOverride,
   });

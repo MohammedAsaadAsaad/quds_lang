@@ -161,6 +161,8 @@ class QudsExecutionPolicy {
     this.allowClasses = true,
     this.allowExceptions = true,
     this.allowImports = true,
+    this.allowFfi = false,
+    this.allowedFfiLibraries,
     this.allowedLibraries,
     this.deniedLibraries = const {},
     this.capabilities = const [],
@@ -191,6 +193,8 @@ class QudsExecutionPolicy {
     bool allowClasses = true,
     bool allowExceptions = true,
     bool allowImports = true,
+    bool allowFfi = false,
+    Set<String>? allowedFfiLibraries,
     Set<String>? allowedLibraries,
     Set<String> deniedLibraries = const {},
     List<QudsCapability> capabilities = const [],
@@ -216,6 +220,8 @@ class QudsExecutionPolicy {
         allowClasses: allowClasses,
         allowExceptions: allowExceptions,
         allowImports: allowImports,
+        allowFfi: allowFfi,
+        allowedFfiLibraries: allowedFfiLibraries,
         allowedLibraries: allowedLibraries,
         deniedLibraries: deniedLibraries,
         capabilities: capabilities,
@@ -396,6 +402,8 @@ class QudsExecutionPolicy {
   final bool allowClasses;
   final bool allowExceptions;
   final bool allowImports;
+  final bool allowFfi;
+  final Set<String>? allowedFfiLibraries;
   final Set<String>? allowedLibraries;
   final Set<String> deniedLibraries;
   final List<QudsCapability> capabilities;
@@ -427,6 +435,9 @@ class QudsExecutionPolicy {
     final base = libraryUri.contains('::')
         ? libraryUri.substring(0, libraryUri.indexOf('::'))
         : libraryUri;
+    if (base == 'quds:ffi' && !allowFfi) {
+      return false;
+    }
     if (deniedLibraries.contains(libraryUri) ||
         deniedLibraries.contains(base)) {
       return false;
@@ -594,6 +605,8 @@ class QudsExecutionPolicy {
     bool? allowClasses,
     bool? allowExceptions,
     bool? allowImports,
+    bool? allowFfi,
+    Set<String>? allowedFfiLibraries,
     Set<String>? allowedLibraries,
     Set<String>? deniedLibraries,
     List<QudsCapability>? capabilities,
@@ -620,6 +633,8 @@ class QudsExecutionPolicy {
         allowClasses: allowClasses ?? this.allowClasses,
         allowExceptions: allowExceptions ?? this.allowExceptions,
         allowImports: allowImports ?? this.allowImports,
+        allowFfi: allowFfi ?? this.allowFfi,
+        allowedFfiLibraries: allowedFfiLibraries ?? this.allowedFfiLibraries,
         allowedLibraries: allowedLibraries ?? this.allowedLibraries,
         deniedLibraries: deniedLibraries ?? this.deniedLibraries,
         capabilities: capabilities ?? this.capabilities,

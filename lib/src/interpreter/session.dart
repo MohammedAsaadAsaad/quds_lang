@@ -27,6 +27,7 @@ import 'engine3d_module.dart';
 import 'environment.dart';
 import 'evaluator.dart';
 import 'exceptions.dart';
+import 'ffi_module.dart';
 import 'game_module.dart';
 import 'host_bridge.dart';
 import 'mcp_runtime.dart';
@@ -350,6 +351,7 @@ class QudsSession {
     );
     return _deterministic!;
   }
+
   final List<(ExtensionDeclaration, QudsEnvironment)> _sessionExtensions = [];
   List<String>? _activePrinted;
   List<Object>? _activeOutputs;
@@ -677,7 +679,9 @@ class QudsSession {
       },
       virtualModules: virtualModules,
       allowedLibraries: policy.allowedLibraries,
-      deniedLibraries: policy.deniedLibraries,
+      deniedLibraries: policy.allowFfi
+          ? policy.deniedLibraries
+          : {...policy.deniedLibraries, 'quds:ffi'},
       importResolver: policy.importResolver,
       workspace: _projectWorkspace,
       sharedCompileCache: _sharedCompileCache,
@@ -752,6 +756,7 @@ class QudsSession {
           () => policy.auditLog ?? QudsCapabilityAuditLog(),
         );
     _lazyBuiltInFactories['quds:mcp'] = () => buildQudsMcpModule(mcpRegistry);
+    _lazyBuiltInFactories['quds:ffi'] = () => buildQudsFfiModule(() => policy);
 
     for (final entry in _lazyBuiltInFactories.entries) {
       final uri = entry.key;
@@ -2024,8 +2029,8 @@ class QudsSession {
           // Skip bare re-assignments to existing state variables on hot reload
           if (stmt is ExpressionStatement &&
               stmt.expression is AssignExpression &&
-              _globalEnv.containsLocal(
-                  (stmt.expression as AssignExpression).name)) {
+              _globalEnv
+                  .containsLocal((stmt.expression as AssignExpression).name)) {
             preservedVariables.add((stmt.expression as AssignExpression).name);
           }
         }
@@ -2042,8 +2047,10 @@ class QudsSession {
         final subProgram = Program(newStatements, program.span);
         final eval = QudsEvaluator(
           globalEnv: _globalEnv,
-          onPrint: (text, span) => _events.add(QudsPrintEvent(text, span: span)),
-          onOutput: (out, span) => _events.add(QudsOutputEvent(out, span: span)),
+          onPrint: (text, span) =>
+              _events.add(QudsPrintEvent(text, span: span)),
+          onOutput: (out, span) =>
+              _events.add(QudsOutputEvent(out, span: span)),
           onImport: _handleImport,
           maxSteps: policy.maxSteps,
           timeout: policy.timeout,

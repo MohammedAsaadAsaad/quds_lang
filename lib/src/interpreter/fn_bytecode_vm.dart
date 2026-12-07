@@ -94,6 +94,9 @@ abstract final class QudsFnOp {
   static const int loadBoxed = 54;
   static const int storeBoxed = 55;
   static const int makeClosure = 56;
+  static const int getThisField = 57;
+  static const int setThisField = 58;
+  static const int loadThis = 59;
 }
 
 /// Exception handler entry in a [QudsCompiledUserFn]'s exception table.
@@ -347,7 +350,8 @@ class QudsCompiledUserFn {
           file: s[0] as String,
         ),
     ];
-    final rawHandlers = (map['exceptionHandlers'] as List? ?? const []).cast<Map>();
+    final rawHandlers =
+        (map['exceptionHandlers'] as List? ?? const []).cast<Map>();
     final handlers = [
       for (final h in rawHandlers)
         QudsFnExceptionHandler(
@@ -367,8 +371,10 @@ class QudsCompiledUserFn {
       spans: List.unmodifiable(spans),
       numRegs: (map['numRegs'] as num).toInt(),
       arity: (map['arity'] as num).toInt(),
-      outerNames: List<String>.unmodifiable((map['outerNames'] as List).cast<String>()),
-      mutatedOuters: List<bool>.unmodifiable((map['mutatedOuters'] as List).cast<bool>()),
+      outerNames:
+          List<String>.unmodifiable((map['outerNames'] as List).cast<String>()),
+      mutatedOuters:
+          List<bool>.unmodifiable((map['mutatedOuters'] as List).cast<bool>()),
       exceptionHandlers: List.unmodifiable(handlers),
     );
   }
@@ -425,9 +431,19 @@ class _UnsupportedFnBytecode implements Exception {
 
 /// Lazily compiles a [QudsUserFunction] into [QudsCompiledUserFn].
 class QudsFnBytecodeCompiler {
-  QudsFnBytecodeCompiler._(this._closure);
+  QudsFnBytecodeCompiler._(
+    this._closure, {
+    bool isMethod = false,
+    Map<String, bool> instanceFields = const {},
+    Set<String> instanceMethods = const {},
+  })  : _isMethod = isMethod,
+        _instanceFields = instanceFields,
+        _instanceMethods = instanceMethods;
 
   final QudsEnvironment _closure;
+  final bool _isMethod;
+  final Map<String, bool> _instanceFields;
+  final Set<String> _instanceMethods;
   final List<int> _code = [];
   final List<Object?> _constants = [];
   final List<SourceSpan> _spans = [];
@@ -456,21 +472,27 @@ class QudsFnBytecodeCompiler {
 
   /// Returns a cached [QudsCompiledUserFn] for [fn], or `null` if [fn] uses
   /// features that require [QudsEvaluator].
-  static QudsCompiledUserFn? getOrCompile(QudsUserFunction fn) {
+  static QudsCompiledUserFn? getOrCompile(
+    QudsUserFunction fn, {
+    QudsClass? receiverClass,
+  }) {
     final existing = _cache[fn];
-    if (existing != null) return existing.compiled;
-    final compiled = tryCompile(fn);
-    _cache[fn] = _FnCacheBox(compiled);
+    if (existing != null && existing.receiverClass == receiverClass) {
+      return existing.compiled;
+    }
+    final compiled = tryCompile(fn, receiverClass: receiverClass);
+    _cache[fn] = _FnCacheBox(compiled, receiverClass: receiverClass);
     return compiled;
   }
 
   static QudsCompiledUserFn? tryCompile(
     QudsUserFunction fn, {
     bool optimize = true,
+    QudsClass? receiverClass,
   }) {
     if (fn.isAsync ||
         fn.generator.isNotEmpty ||
-        fn.receiver != null ||
+        (fn.receiver != null && receiverClass == null) ||
         (fn.body == null && fn.expressionBody == null)) {
       return null;
     }
@@ -482,7 +504,31 @@ class QudsFnBytecodeCompiler {
         return null;
       }
     }
-    final c = QudsFnBytecodeCompiler._(fn.closure);
+    var instanceFields = const <String, bool>{};
+    var instanceMethods = const <String>{};
+    if (receiverClass != null) {
+      if (receiverClass.hasAnyFieldHooks ||
+          receiverClass.hasAnyMethodDecorators ||
+          receiverClass.superclass != null ||
+          receiverClass.mixins.isNotEmpty ||
+          receiverClass.properties.isNotEmpty) {
+        return null;
+      }
+      final fields = <String, bool>{};
+      for (final f in receiverClass.declaration.fields) {
+        if (f.isStatic) continue;
+        if (f.lazyBody != null || f.isEvent) return null;
+        fields[f.name] = f.mutable;
+      }
+      instanceFields = fields;
+      instanceMethods = receiverClass.methods.keys.toSet();
+    }
+    final c = QudsFnBytecodeCompiler._(
+      fn.closure,
+      isMethod: receiverClass != null,
+      instanceFields: instanceFields,
+      instanceMethods: instanceMethods,
+    );
     try {
       c._compileFunction(fn);
       final raw = QudsCompiledUserFn(
@@ -656,7 +702,12 @@ class QudsFnBytecodeCompiler {
           collectNamesInExpr(value, out);
         case ThrowStatement(:final value):
           collectNamesInExpr(value, out);
-        case TryStatement(:final body, :final catches, :final finallyBody, :final elseBody):
+        case TryStatement(
+            :final body,
+            :final catches,
+            :final finallyBody,
+            :final elseBody
+          ):
           for (final st in body) {
             collectNamesInStmt(st, out);
           }
@@ -790,7 +841,12 @@ class QudsFnBytecodeCompiler {
           scanForClosuresExpr(value);
         case ThrowStatement(:final value):
           scanForClosuresExpr(value);
-        case TryStatement(:final body, :final catches, :final finallyBody, :final elseBody):
+        case TryStatement(
+            :final body,
+            :final catches,
+            :final finallyBody,
+            :final elseBody
+          ):
           for (final st in body) {
             scanForClosuresStmt(st);
           }
@@ -956,6 +1012,7 @@ class QudsFnBytecodeCompiler {
     Expression? expressionBody,
     SourceSpan span,
   ) {
+    if (_isMethod) throw const _UnsupportedFnBytecode();
     // Capture every currently-visible local variable (already boxed into live QudsSlot).
     final captureNames = <String>[];
     final captureIsLocal = <bool>[];
@@ -1039,8 +1096,7 @@ class QudsFnBytecodeCompiler {
 
       final catchScope = <String, (int, bool, bool)>{
         clause.name: (errReg, false, errBoxed),
-        if (clause.trace != null)
-          clause.trace!: (traceReg, false, traceBoxed),
+        if (clause.trace != null) clause.trace!: (traceReg, false, traceBoxed),
       };
       _scopes.add(catchScope);
       _activeCatchErrRegs.add(errReg);
@@ -1106,7 +1162,7 @@ class QudsFnBytecodeCompiler {
         }
 
         if (operator != '=') {
-          // Compound assignment (`+=`, `-=`, etc.) to existing mutable var.
+          // Compound assignment (`+=`, `-=`, etc.) to existing mutable var or instance field.
           final baseOp = operator.substring(0, operator.length - 1);
           final local = _lookupLocal(name);
           final savedTmp = _nextReg;
@@ -1123,6 +1179,20 @@ class QudsFnBytecodeCompiler {
               final rhs = _compileExpr(value);
               _emitBinary(local.$1, local.$1, rhs, baseOp, stmt.span);
             }
+            _nextReg = savedTmp;
+            return;
+          }
+          if (_isMethod && _instanceFields.containsKey(name)) {
+            if (_instanceFields[name] != true) {
+              throw const _UnsupportedFnBytecode(); // E202 immutable field
+            }
+            final kName = _addConst(name);
+            final curReg = _allocReg();
+            _emit(QudsFnOp.getThisField, curReg, kName, 0, stmt.span);
+            final rhs = _compileExpr(value);
+            final resReg = _allocReg();
+            _emitBinary(resReg, curReg, rhs, baseOp, stmt.span);
+            _emit(QudsFnOp.setThisField, resReg, kName, 0, stmt.span);
             _nextReg = savedTmp;
             return;
           }
@@ -1143,6 +1213,9 @@ class QudsFnBytecodeCompiler {
             throw const _UnsupportedFnBytecode(); // E201 duplicate
           }
           if (_lookupLocal(name) != null ||
+              (_isMethod &&
+                  (_instanceFields.containsKey(name) ||
+                      _instanceMethods.contains(name))) ||
               _closure.resolveSlot(name) != null) {
             throw const _UnsupportedFnBytecode(); // E203 shadow check
           }
@@ -1152,7 +1225,7 @@ class QudsFnBytecodeCompiler {
         }
 
         // BindingMode.inferred (`x = expr`):
-        // Reassign if `x` is an existing mutable local/outer; otherwise bind new immutable local.
+        // Reassign if `x` is an existing mutable local/field/outer; otherwise bind new immutable local.
         final existingLocal = _lookupLocal(name);
         if (existingLocal != null) {
           if (!existingLocal.$2) {
@@ -1167,6 +1240,20 @@ class QudsFnBytecodeCompiler {
           }
           _nextReg = savedTmp;
           return;
+        }
+        if (_isMethod && _instanceFields.containsKey(name)) {
+          if (_instanceFields[name] != true) {
+            throw const _UnsupportedFnBytecode(); // E202 immutable field
+          }
+          final savedTmp = _nextReg;
+          final valReg = _compileExpr(value);
+          final kName = _addConst(name);
+          _emit(QudsFnOp.setThisField, valReg, kName, 0, stmt.span);
+          _nextReg = savedTmp;
+          return;
+        }
+        if (_isMethod && _instanceMethods.contains(name)) {
+          throw const _UnsupportedFnBytecode();
         }
         final outerSlot = _closure.resolveSlot(name);
         if (outerSlot != null) {
@@ -1345,6 +1432,31 @@ class QudsFnBytecodeCompiler {
           :final operator,
           :final value,
         ):
+        if (_isMethod &&
+            (object is ThisExpression ||
+                (object is Identifier && object.name == 'this')) &&
+            _instanceFields.containsKey(name) &&
+            operator != '??=') {
+          if (_instanceFields[name] != true) {
+            throw const _UnsupportedFnBytecode(); // E202 immutable field
+          }
+          final savedTmp = _nextReg;
+          final kName = _addConst(name);
+          if (operator == '=') {
+            final valReg = _compileExpr(value);
+            _emit(QudsFnOp.setThisField, valReg, kName, 0, stmt.span);
+          } else {
+            final baseOp = operator.substring(0, operator.length - 1);
+            final curReg = _allocReg();
+            _emit(QudsFnOp.getThisField, curReg, kName, 0, stmt.span);
+            final rhs = _compileExpr(value);
+            final resReg = _allocReg();
+            _emitBinary(resReg, curReg, rhs, baseOp, stmt.span);
+            _emit(QudsFnOp.setThisField, resReg, kName, 0, stmt.span);
+          }
+          _nextReg = savedTmp;
+          return;
+        }
         if (operator != '=') throw const _UnsupportedFnBytecode();
         final savedTmp = _nextReg;
         final objReg = _compileExpr(object);
@@ -1396,8 +1508,19 @@ class QudsFnBytecodeCompiler {
         _emit(QudsFnOp.loadConst, dst, k, 0, expr.span);
         return dst;
 
+      case ThisExpression():
+        if (!_isMethod) throw const _UnsupportedFnBytecode();
+        final dst = _allocReg();
+        _emit(QudsFnOp.loadThis, dst, 0, 0, expr.span);
+        return dst;
+
       case Identifier(:final name):
         if (name == r'$') throw const _UnsupportedFnBytecode();
+        if (_isMethod && name == 'this') {
+          final dst = _allocReg();
+          _emit(QudsFnOp.loadThis, dst, 0, 0, expr.span);
+          return dst;
+        }
         if (name == 'missing') {
           final dst = _allocReg();
           final k = _addConst(QudsMissing.instance);
@@ -1412,6 +1535,17 @@ class QudsFnBytecodeCompiler {
             return dst;
           }
           return local.$1;
+        }
+        if (_isMethod) {
+          if (_instanceMethods.contains(name)) {
+            throw const _UnsupportedFnBytecode();
+          }
+          if (_instanceFields.containsKey(name)) {
+            final dst = _allocReg();
+            final kName = _addConst(name);
+            _emit(QudsFnOp.getThisField, dst, kName, 0, expr.span);
+            return dst;
+          }
         }
         final outerIdx = _ensureOuter(name);
         final dst = _allocReg();
@@ -1497,6 +1631,16 @@ class QudsFnBytecodeCompiler {
         return dst;
 
       case MemberAccess(:final object, :final name, :final nullAware):
+        if (_isMethod &&
+            !nullAware &&
+            (object is ThisExpression ||
+                (object is Identifier && object.name == 'this')) &&
+            _instanceFields.containsKey(name)) {
+          final dst = _allocReg();
+          final kName = _addConst(name);
+          _emit(QudsFnOp.getThisField, dst, kName, 0, expr.span);
+          return dst;
+        }
         final objReg = _compileExpr(object);
         final dst = _allocReg();
         if (!nullAware && name == 'length') {
@@ -1736,8 +1880,9 @@ class QudsFnBytecodeCompiler {
 }
 
 class _FnCacheBox {
-  const _FnCacheBox(this.compiled);
+  const _FnCacheBox(this.compiled, {this.receiverClass});
   final QudsCompiledUserFn? compiled;
+  final QudsClass? receiverClass;
 }
 
 /// Synchronous-first Register Bytecode Executor for [QudsCompiledUserFn].
@@ -1753,6 +1898,7 @@ class QudsFnBytecodeVm {
     icHits = 0;
     icMisses = 0;
   }
+
   const QudsFnBytecodeVm._();
 
   static FutureOr<Object?> execute(
@@ -1760,8 +1906,9 @@ class QudsFnBytecodeVm {
     QudsUserFunction fn,
     List<Object?> positional,
     QudsEvaluator runtime,
-    SourceSpan callSpan,
-  ) {
+    SourceSpan callSpan, {
+    QudsInstance? receiver,
+  }) {
     final outerCount = compiled.outerNames.length;
     final outerSlots = List<QudsSlot?>.filled(outerCount, null);
     for (var i = 0; i < outerCount; i++) {
@@ -1783,8 +1930,9 @@ class QudsFnBytecodeVm {
       outerSlots[i] = slot;
     }
 
-    final regs = List<Object?>.filled(compiled.numRegs + 1, null);
+    final regs = List<Object?>.filled(compiled.numRegs + 2, null);
     regs[compiled.numRegs] = fn.closure;
+    regs[compiled.numRegs + 1] = receiver;
     for (var i = 0; i < compiled.arity; i++) {
       regs[i] = positional[i];
     }
@@ -1838,6 +1986,8 @@ class QudsFnBytecodeVm {
     var pc = startPc;
     final checkExt = runtime.hasExtensionOperators;
     final checkPrimExt = runtime.hasPrimitiveExtensionOperators;
+    final receiver = regs[compiled.numRegs + 1] as QudsInstance?;
+    final recvFields = receiver?.fields;
     final arg1 = List<Object?>.filled(1, null);
     final arg2 = List<Object?>.filled(2, null);
 
@@ -1852,797 +2002,811 @@ class QudsFnBytecodeVm {
           pc += 4;
 
           switch (op) {
-        case QudsFnOp.retNull:
-          return null;
+            case QudsFnOp.retNull:
+              return null;
 
-        case QudsFnOp.ret:
-          return regs[dst];
+            case QudsFnOp.ret:
+              return regs[dst];
 
-        case QudsFnOp.loadConst:
-          regs[dst] = constants[a];
+            case QudsFnOp.loadConst:
+              regs[dst] = constants[a];
 
-        case QudsFnOp.move:
-          regs[dst] = regs[a];
+            case QudsFnOp.move:
+              regs[dst] = regs[a];
 
-        case QudsFnOp.loadOuter:
-          final slot = outerSlots[a]!;
-          if (!slot.initialized) {
-            throw QudsRuntimeException(
-              'Late variable `${slot.name}` was read before initialization.',
-              spans[spanIdx],
-              code: 'E204',
-            );
-          }
-          regs[dst] = slot.value;
+            case QudsFnOp.loadOuter:
+              final slot = outerSlots[a]!;
+              if (!slot.initialized) {
+                throw QudsRuntimeException(
+                  'Late variable `${slot.name}` was read before initialization.',
+                  spans[spanIdx],
+                  code: 'E204',
+                );
+              }
+              regs[dst] = slot.value;
 
-        case QudsFnOp.storeOuter:
-          final slot = outerSlots[a]!;
-          if (!runtime.allowMutation) {
-            throw QudsPolicyViolationException(
-              QudsPolicyViolationKind.featureDisabled,
-              'Mutation of `${slot.name}` is disallowed by policy.',
-              spans[spanIdx],
-            );
-          }
-          slot.value = regs[dst];
-          if (runtime.vmHasReactiveState) {
-            return _resumeAfterVoid(
-              runtime.vmNotifyStateChanged(),
-              compiled,
-              regs,
-              outerSlots,
-              runtime,
-              pc,
-            );
-          }
+            case QudsFnOp.storeOuter:
+              final slot = outerSlots[a]!;
+              if (!runtime.allowMutation) {
+                throw QudsPolicyViolationException(
+                  QudsPolicyViolationKind.featureDisabled,
+                  'Mutation of `${slot.name}` is disallowed by policy.',
+                  spans[spanIdx],
+                );
+              }
+              slot.value = regs[dst];
+              if (runtime.vmHasReactiveState) {
+                return _resumeAfterVoid(
+                  runtime.vmNotifyStateChanged(),
+                  compiled,
+                  regs,
+                  outerSlots,
+                  runtime,
+                  pc,
+                );
+              }
 
-        case QudsFnOp.add:
-          final l = regs[a];
-          final r = regs[b];
-          if (l is int && r is int && !checkPrimExt) {
-            regs[dst] = l + r;
-          } else if (l is num && r is num && !checkPrimExt) {
-            regs[dst] = l + r;
-          } else if (l is String && r is String && !checkExt) {
-            final out = l + r;
-            runtime.vmCheckStringLength(out.length, spans[spanIdx]);
-            regs[dst] = out;
-          } else {
-            final res = runtime.vmApplyBinary(l, '+', r, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.add:
+              final l = regs[a];
+              final r = regs[b];
+              if (l is int && r is int && !checkPrimExt) {
+                regs[dst] = l + r;
+              } else if (l is num && r is num && !checkPrimExt) {
+                regs[dst] = l + r;
+              } else if (l is String && r is String && !checkExt) {
+                final out = l + r;
+                runtime.vmCheckStringLength(out.length, spans[spanIdx]);
+                regs[dst] = out;
+              } else {
+                final res = runtime.vmApplyBinary(l, '+', r, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.sub:
-          final l = regs[a];
-          final r = regs[b];
-          if (l is int && r is int && !checkPrimExt) {
-            regs[dst] = l - r;
-          } else if (l is num && r is num && !checkPrimExt) {
-            regs[dst] = l - r;
-          } else {
-            final res = runtime.vmApplyBinary(l, '-', r, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.sub:
+              final l = regs[a];
+              final r = regs[b];
+              if (l is int && r is int && !checkPrimExt) {
+                regs[dst] = l - r;
+              } else if (l is num && r is num && !checkPrimExt) {
+                regs[dst] = l - r;
+              } else {
+                final res = runtime.vmApplyBinary(l, '-', r, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.mul:
-          final l = regs[a];
-          final r = regs[b];
-          if (l is int && r is int && !checkPrimExt) {
-            regs[dst] = l * r;
-          } else if (l is num && r is num && !checkPrimExt) {
-            regs[dst] = l * r;
-          } else {
-            final res = runtime.vmApplyBinary(l, '*', r, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.mul:
+              final l = regs[a];
+              final r = regs[b];
+              if (l is int && r is int && !checkPrimExt) {
+                regs[dst] = l * r;
+              } else if (l is num && r is num && !checkPrimExt) {
+                regs[dst] = l * r;
+              } else {
+                final res = runtime.vmApplyBinary(l, '*', r, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.div:
-          final l = regs[a];
-          final r = regs[b];
-          if (l is num && r is num && !checkPrimExt) {
-            regs[dst] = l / r;
-          } else {
-            final res = runtime.vmApplyBinary(l, '/', r, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.div:
+              final l = regs[a];
+              final r = regs[b];
+              if (l is num && r is num && !checkPrimExt) {
+                regs[dst] = l / r;
+              } else {
+                final res = runtime.vmApplyBinary(l, '/', r, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.intDiv:
-          final l = regs[a];
-          final r = regs[b];
-          if (l is int && r is int && r != 0 && !checkPrimExt) {
-            regs[dst] = l ~/ r;
-          } else {
-            final res = runtime.vmApplyBinary(l, '~/', r, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.intDiv:
+              final l = regs[a];
+              final r = regs[b];
+              if (l is int && r is int && r != 0 && !checkPrimExt) {
+                regs[dst] = l ~/ r;
+              } else {
+                final res = runtime.vmApplyBinary(l, '~/', r, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.mod:
-          final l = regs[a];
-          final r = regs[b];
-          if (l is int && r is int && r != 0 && !checkPrimExt) {
-            regs[dst] = l % r;
-          } else if (l is num && r is num && r != 0 && !checkPrimExt) {
-            regs[dst] = l % r;
-          } else {
-            final res = runtime.vmApplyBinary(l, '%', r, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.mod:
+              final l = regs[a];
+              final r = regs[b];
+              if (l is int && r is int && r != 0 && !checkPrimExt) {
+                regs[dst] = l % r;
+              } else if (l is num && r is num && r != 0 && !checkPrimExt) {
+                regs[dst] = l % r;
+              } else {
+                final res = runtime.vmApplyBinary(l, '%', r, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.lt:
-          final l = regs[a];
-          final r = regs[b];
-          if (l is int && r is int && !checkPrimExt) {
-            regs[dst] = l < r;
-          } else if (l is num && r is num && !checkPrimExt) {
-            regs[dst] = l < r;
-          } else {
-            final res = runtime.vmApplyBinary(l, '<', r, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.lt:
+              final l = regs[a];
+              final r = regs[b];
+              if (l is int && r is int && !checkPrimExt) {
+                regs[dst] = l < r;
+              } else if (l is num && r is num && !checkPrimExt) {
+                regs[dst] = l < r;
+              } else {
+                final res = runtime.vmApplyBinary(l, '<', r, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.le:
-          final l = regs[a];
-          final r = regs[b];
-          if (l is int && r is int && !checkPrimExt) {
-            regs[dst] = l <= r;
-          } else if (l is num && r is num && !checkPrimExt) {
-            regs[dst] = l <= r;
-          } else {
-            final res = runtime.vmApplyBinary(l, '<=', r, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.le:
+              final l = regs[a];
+              final r = regs[b];
+              if (l is int && r is int && !checkPrimExt) {
+                regs[dst] = l <= r;
+              } else if (l is num && r is num && !checkPrimExt) {
+                regs[dst] = l <= r;
+              } else {
+                final res = runtime.vmApplyBinary(l, '<=', r, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.gt:
-          final l = regs[a];
-          final r = regs[b];
-          if (l is int && r is int && !checkPrimExt) {
-            regs[dst] = l > r;
-          } else if (l is num && r is num && !checkPrimExt) {
-            regs[dst] = l > r;
-          } else {
-            final res = runtime.vmApplyBinary(l, '>', r, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.gt:
+              final l = regs[a];
+              final r = regs[b];
+              if (l is int && r is int && !checkPrimExt) {
+                regs[dst] = l > r;
+              } else if (l is num && r is num && !checkPrimExt) {
+                regs[dst] = l > r;
+              } else {
+                final res = runtime.vmApplyBinary(l, '>', r, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.ge:
-          final l = regs[a];
-          final r = regs[b];
-          if (l is int && r is int && !checkPrimExt) {
-            regs[dst] = l >= r;
-          } else if (l is num && r is num && !checkPrimExt) {
-            regs[dst] = l >= r;
-          } else {
-            final res = runtime.vmApplyBinary(l, '>=', r, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.ge:
+              final l = regs[a];
+              final r = regs[b];
+              if (l is int && r is int && !checkPrimExt) {
+                regs[dst] = l >= r;
+              } else if (l is num && r is num && !checkPrimExt) {
+                regs[dst] = l >= r;
+              } else {
+                final res = runtime.vmApplyBinary(l, '>=', r, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.eq:
-          final l = regs[a];
-          final r = regs[b];
-          if (l is int && r is int && !checkPrimExt) {
-            regs[dst] = l == r;
-          } else if (l is String && r is String && !checkExt) {
-            regs[dst] = l == r;
-          } else if (l is bool && r is bool && !checkPrimExt) {
-            regs[dst] = l == r;
-          } else {
-            final res = runtime.vmApplyBinary(l, '==', r, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.eq:
+              final l = regs[a];
+              final r = regs[b];
+              if (l is int && r is int && !checkPrimExt) {
+                regs[dst] = l == r;
+              } else if (l is String && r is String && !checkExt) {
+                regs[dst] = l == r;
+              } else if (l is bool && r is bool && !checkPrimExt) {
+                regs[dst] = l == r;
+              } else {
+                final res = runtime.vmApplyBinary(l, '==', r, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.ne:
-          final l = regs[a];
-          final r = regs[b];
-          if (l is int && r is int && !checkPrimExt) {
-            regs[dst] = l != r;
-          } else if (l is String && r is String && !checkExt) {
-            regs[dst] = l != r;
-          } else if (l is bool && r is bool && !checkPrimExt) {
-            regs[dst] = l != r;
-          } else {
-            final res = runtime.vmApplyBinary(l, '!=', r, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.ne:
+              final l = regs[a];
+              final r = regs[b];
+              if (l is int && r is int && !checkPrimExt) {
+                regs[dst] = l != r;
+              } else if (l is String && r is String && !checkExt) {
+                regs[dst] = l != r;
+              } else if (l is bool && r is bool && !checkPrimExt) {
+                regs[dst] = l != r;
+              } else {
+                final res = runtime.vmApplyBinary(l, '!=', r, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.neg:
-          final v = regs[a];
-          if (v is num && !checkPrimExt) {
-            regs[dst] = -v;
-          } else {
-            final res = runtime.vmApplyUnary('-', v, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.neg:
+              final v = regs[a];
+              if (v is num && !checkPrimExt) {
+                regs[dst] = -v;
+              } else {
+                final res = runtime.vmApplyUnary('-', v, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.not:
-          regs[dst] = !runtime.vmExpectBool(regs[a], spans[spanIdx]);
+            case QudsFnOp.not:
+              regs[dst] = !runtime.vmExpectBool(regs[a], spans[spanIdx]);
 
-        case QudsFnOp.bitNot:
-          final res = runtime.vmApplyUnary('~', regs[a], spans[spanIdx]);
-          if (res is Future<Object?>) {
-            return _resumeAssign(
-                res, dst, compiled, regs, outerSlots, runtime, pc);
-          }
-          regs[dst] = res;
+            case QudsFnOp.bitNot:
+              final res = runtime.vmApplyUnary('~', regs[a], spans[spanIdx]);
+              if (res is Future<Object?>) {
+                return _resumeAssign(
+                    res, dst, compiled, regs, outerSlots, runtime, pc);
+              }
+              regs[dst] = res;
 
-        case QudsFnOp.binaryFallback:
-          final (rReg, opStr) = constants[b] as (int, String);
-          final res =
-              runtime.vmApplyBinary(regs[a], opStr, regs[rReg], spans[spanIdx]);
-          if (res is Future<Object?>) {
-            return _resumeAssign(
-                res, dst, compiled, regs, outerSlots, runtime, pc);
-          }
-          regs[dst] = res;
+            case QudsFnOp.binaryFallback:
+              final (rReg, opStr) = constants[b] as (int, String);
+              final res = runtime.vmApplyBinary(
+                  regs[a], opStr, regs[rReg], spans[spanIdx]);
+              if (res is Future<Object?>) {
+                return _resumeAssign(
+                    res, dst, compiled, regs, outerSlots, runtime, pc);
+              }
+              regs[dst] = res;
 
-        case QudsFnOp.expectBool:
-          runtime.vmExpectBool(regs[dst], spans[spanIdx]);
+            case QudsFnOp.expectBool:
+              runtime.vmExpectBool(regs[dst], spans[spanIdx]);
 
-        case QudsFnOp.jump:
-          pc = a;
+            case QudsFnOp.jump:
+              pc = a;
 
-        case QudsFnOp.jumpBack:
-          pc = a;
-          if (runtime.vmAddStepsNeedsYield(b, spans[spanIdx])) {
-            return _resumeAfterVoid(
-              Future<void>.delayed(Duration.zero),
-              compiled,
-              regs,
-              outerSlots,
-              runtime,
-              pc,
-            );
-          }
+            case QudsFnOp.jumpBack:
+              pc = a;
+              if (runtime.vmAddStepsNeedsYield(b, spans[spanIdx])) {
+                return _resumeAfterVoid(
+                  Future<void>.delayed(Duration.zero),
+                  compiled,
+                  regs,
+                  outerSlots,
+                  runtime,
+                  pc,
+                );
+              }
 
-        case QudsFnOp.jumpIfFalse:
-          final v = regs[dst];
-          if (v is bool) {
-            if (!v) pc = a;
-          } else if (!runtime.vmExpectBool(v, spans[spanIdx])) {
-            pc = a;
-          }
+            case QudsFnOp.jumpIfFalse:
+              final v = regs[dst];
+              if (v is bool) {
+                if (!v) pc = a;
+              } else if (!runtime.vmExpectBool(v, spans[spanIdx])) {
+                pc = a;
+              }
 
-        case QudsFnOp.jumpIfTrue:
-          final v = regs[dst];
-          if (v is bool) {
-            if (v) pc = a;
-          } else if (runtime.vmExpectBool(v, spans[spanIdx])) {
-            pc = a;
-          }
+            case QudsFnOp.jumpIfTrue:
+              final v = regs[dst];
+              if (v is bool) {
+                if (v) pc = a;
+              } else if (runtime.vmExpectBool(v, spans[spanIdx])) {
+                pc = a;
+              }
 
-        case QudsFnOp.jumpIfPresent:
-          final v = regs[dst];
-          if (v != null && v is! QudsMissing) pc = a;
+            case QudsFnOp.jumpIfPresent:
+              final v = regs[dst];
+              if (v != null && v is! QudsMissing) pc = a;
 
-        case QudsFnOp.makeList:
-          final List<Object?> out;
-          if (b == 0) {
-            out = <Object?>[];
-          } else if (b == 1) {
-            out = <Object?>[regs[a]];
-          } else if (b == 2) {
-            out = <Object?>[regs[a], regs[a + 1]];
-          } else if (b == 3) {
-            out = <Object?>[regs[a], regs[a + 1], regs[a + 2]];
-          } else {
-            out = List<Object?>.filled(b, null, growable: true);
-            for (var i = 0; i < b; i++) {
-              out[i] = regs[a + i];
-            }
-          }
-          runtime.vmCheckCollectionSize(b, spans[spanIdx]);
-          regs[dst] = out;
+            case QudsFnOp.makeList:
+              final List<Object?> out;
+              if (b == 0) {
+                out = <Object?>[];
+              } else if (b == 1) {
+                out = <Object?>[regs[a]];
+              } else if (b == 2) {
+                out = <Object?>[regs[a], regs[a + 1]];
+              } else if (b == 3) {
+                out = <Object?>[regs[a], regs[a + 1], regs[a + 2]];
+              } else {
+                out = List<Object?>.filled(b, null, growable: true);
+                for (var i = 0; i < b; i++) {
+                  out[i] = regs[a + i];
+                }
+              }
+              runtime.vmCheckCollectionSize(b, spans[spanIdx]);
+              regs[dst] = out;
 
-        case QudsFnOp.makeSet:
-          final out = <Object?>{};
-          for (var i = 0; i < b; i++) {
-            out.add(regs[a + i]);
-          }
-          runtime.vmCheckCollectionSize(out.length, spans[spanIdx]);
-          regs[dst] = out;
+            case QudsFnOp.makeSet:
+              final out = <Object?>{};
+              for (var i = 0; i < b; i++) {
+                out.add(regs[a + i]);
+              }
+              runtime.vmCheckCollectionSize(out.length, spans[spanIdx]);
+              regs[dst] = out;
 
-        case QudsFnOp.makeMap:
-          final out = <Object?, Object?>{};
-          for (var i = 0; i < b; i++) {
-            out[regs[a + i * 2]] = regs[a + i * 2 + 1];
-          }
-          runtime.vmCheckCollectionSize(out.length, spans[spanIdx]);
-          regs[dst] = out;
+            case QudsFnOp.makeMap:
+              final out = <Object?, Object?>{};
+              for (var i = 0; i < b; i++) {
+                out[regs[a + i * 2]] = regs[a + i * 2 + 1];
+              }
+              runtime.vmCheckCollectionSize(out.length, spans[spanIdx]);
+              regs[dst] = out;
 
-        case QudsFnOp.makeMapConstKeys:
-          final spec = constants[a] as _FnMapConstKeysSpec;
-          final keys = spec.keys;
-          final base = spec.valStartReg;
-          final out = <Object?, Object?>{};
-          for (var i = 0; i < b; i++) {
-            out[keys[i]] = regs[base + i];
-          }
-          runtime.vmCheckCollectionSize(out.length, spans[spanIdx]);
-          regs[dst] = out;
+            case QudsFnOp.makeMapConstKeys:
+              final spec = constants[a] as _FnMapConstKeysSpec;
+              final keys = spec.keys;
+              final base = spec.valStartReg;
+              final out = <Object?, Object?>{};
+              for (var i = 0; i < b; i++) {
+                out[keys[i]] = regs[base + i];
+              }
+              runtime.vmCheckCollectionSize(out.length, spans[spanIdx]);
+              regs[dst] = out;
 
-        case QudsFnOp.makeString2:
-          final v0 = regs[a];
-          final v1 = regs[b];
-          if (v0 is String && v1 is int) {
-            final out = '$v0$v1';
-            runtime.vmCheckStringLength(out.length, spans[spanIdx]);
-            regs[dst] = out;
-          } else if (v0 is String && v1 is String) {
-            final out = '$v0$v1';
-            runtime.vmCheckStringLength(out.length, spans[spanIdx]);
-            regs[dst] = out;
-          } else if ((v0 is String || v0 is num || v0 is bool || v0 == null) &&
-              (v1 is String || v1 is num || v1 is bool || v1 == null)) {
-            final out = '$v0$v1';
-            runtime.vmCheckStringLength(out.length, spans[spanIdx]);
-            regs[dst] = out;
-          } else {
-            final s0 = runtime.formatValueForOutput(v0, spans[spanIdx]);
-            final s1 = runtime.formatValueForOutput(v1, spans[spanIdx]);
-            if (s0 is Future<String> || s1 is Future<String>) {
-              return _resumeString2(s0, s1, dst, spans[spanIdx], compiled, regs,
-                  outerSlots, runtime, pc);
-            }
-            final out = '$s0$s1';
-            runtime.vmCheckStringLength(out.length, spans[spanIdx]);
-            regs[dst] = out;
-          }
+            case QudsFnOp.makeString2:
+              final v0 = regs[a];
+              final v1 = regs[b];
+              if (v0 is String && v1 is int) {
+                final out = '$v0$v1';
+                runtime.vmCheckStringLength(out.length, spans[spanIdx]);
+                regs[dst] = out;
+              } else if (v0 is String && v1 is String) {
+                final out = '$v0$v1';
+                runtime.vmCheckStringLength(out.length, spans[spanIdx]);
+                regs[dst] = out;
+              } else if ((v0 is String ||
+                      v0 is num ||
+                      v0 is bool ||
+                      v0 == null) &&
+                  (v1 is String || v1 is num || v1 is bool || v1 == null)) {
+                final out = '$v0$v1';
+                runtime.vmCheckStringLength(out.length, spans[spanIdx]);
+                regs[dst] = out;
+              } else {
+                final s0 = runtime.formatValueForOutput(v0, spans[spanIdx]);
+                final s1 = runtime.formatValueForOutput(v1, spans[spanIdx]);
+                if (s0 is Future<String> || s1 is Future<String>) {
+                  return _resumeString2(s0, s1, dst, spans[spanIdx], compiled,
+                      regs, outerSlots, runtime, pc);
+                }
+                final out = '$s0$s1';
+                runtime.vmCheckStringLength(out.length, spans[spanIdx]);
+                regs[dst] = out;
+              }
 
-        case QudsFnOp.makeString3:
-          final v0 = regs[a];
-          final v1 = regs[a + 1];
-          final v2 = regs[a + 2];
-          if ((v0 is String || v0 is num || v0 is bool || v0 == null) &&
-              (v1 is String || v1 is num || v1 is bool || v1 == null) &&
-              (v2 is String || v2 is num || v2 is bool || v2 == null)) {
-            final out = '$v0$v1$v2';
-            runtime.vmCheckStringLength(out.length, spans[spanIdx]);
-            regs[dst] = out;
-          } else {
-            final res = _formatStringN(regs, a, 3, spans[spanIdx], runtime);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.makeString3:
+              final v0 = regs[a];
+              final v1 = regs[a + 1];
+              final v2 = regs[a + 2];
+              if ((v0 is String || v0 is num || v0 is bool || v0 == null) &&
+                  (v1 is String || v1 is num || v1 is bool || v1 == null) &&
+                  (v2 is String || v2 is num || v2 is bool || v2 == null)) {
+                final out = '$v0$v1$v2';
+                runtime.vmCheckStringLength(out.length, spans[spanIdx]);
+                regs[dst] = out;
+              } else {
+                final res = _formatStringN(regs, a, 3, spans[spanIdx], runtime);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
 
-        case QudsFnOp.makeStringN:
-          final res = _formatStringN(regs, a, b, spans[spanIdx], runtime);
-          if (res is Future<Object?>) {
-            return _resumeAssign(
-                res, dst, compiled, regs, outerSlots, runtime, pc);
-          }
-          regs[dst] = res;
+            case QudsFnOp.makeStringN:
+              final res = _formatStringN(regs, a, b, spans[spanIdx], runtime);
+              if (res is Future<Object?>) {
+                return _resumeAssign(
+                    res, dst, compiled, regs, outerSlots, runtime, pc);
+              }
+              regs[dst] = res;
 
-        case QudsFnOp.getIndex:
-          final c = regs[a];
-          final idx = regs[b];
-          if (c is QudsTypedBuffer && idx is int && !checkExt) {
-            regs[dst] = c.getAt(idx, spans[spanIdx]);
-          } else if (c is Map && !checkExt) {
-            regs[dst] = c[idx];
-          } else if (c is List && idx is int && !checkExt) {
-            final realIdx = idx < 0 ? c.length + idx : idx;
-            if (realIdx < 0 || realIdx >= c.length) {
-              throw QudsRuntimeException(
-                'Index $idx out of range for list of length ${c.length}.',
+            case QudsFnOp.getIndex:
+              final c = regs[a];
+              final idx = regs[b];
+              if (c is QudsTypedBuffer && idx is int && !checkExt) {
+                regs[dst] = c.getAt(idx, spans[spanIdx]);
+              } else if (c is Map && !checkExt) {
+                regs[dst] = c[idx];
+              } else if (c is List && idx is int && !checkExt) {
+                final realIdx = idx < 0 ? c.length + idx : idx;
+                if (realIdx < 0 || realIdx >= c.length) {
+                  throw QudsRuntimeException(
+                    'Index $idx out of range for list of length ${c.length}.',
+                    spans[spanIdx],
+                  );
+                }
+                regs[dst] = c[realIdx];
+              } else {
+                final res = runtime.vmEvalIndexRead(c, idx, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
+
+            case QudsFnOp.setIndex:
+              final obj = regs[dst];
+              final idx = regs[a];
+              final val = regs[b];
+              if (obj is QudsTypedBuffer && idx is int) {
+                obj.setAt(idx, val, spans[spanIdx]);
+              } else if ((obj is List && idx is int) || obj is Map) {
+                runtime.vmAssignIndexSync(obj, idx, val, spans[spanIdx]);
+              } else {
+                return _resumeAfterVoid(
+                  runtime.vmExecIndexAssign(obj, idx, '=', val, spans[spanIdx]),
+                  compiled,
+                  regs,
+                  outerSlots,
+                  runtime,
+                  pc,
+                );
+              }
+
+            case QudsFnOp.getLength:
+              final obj = regs[a];
+              if (obj is QudsTypedBuffer) {
+                regs[dst] = obj.length;
+              } else if (obj is String) {
+                regs[dst] = obj.length;
+              } else if (obj is List) {
+                regs[dst] = obj.length;
+              } else if (obj is Map) {
+                regs[dst] = obj.length;
+              } else if (obj is Set) {
+                regs[dst] = obj.length;
+              } else {
+                final res = runtime.vmEvalMemberRead(
+                    obj, 'length', false, spans[spanIdx]);
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
+              }
+
+            case QudsFnOp.getMember:
+              final spec = constants[b] as _FnMemberSpec;
+              final recv = regs[a];
+              if (recv is QudsInstance) {
+                if (identical(spec.cachedClass, recv.qudsClass)) {
+                  if (spec.cachedPlainField &&
+                      recv.fields.containsKey(spec.name)) {
+                    icHits++;
+                    regs[dst] = recv.fields[spec.name];
+                    continue;
+                  }
+                } else {
+                  icMisses++;
+                  final canFast =
+                      runtime.vmCanFastReadField(recv.qudsClass, spec.name);
+                  spec.cachedClass = recv.qudsClass;
+                  spec.cachedPlainField = canFast;
+                  spec.cachedMutableField = canFast &&
+                      runtime.vmCanFastWriteField(recv.qudsClass, spec.name);
+                  if (canFast && recv.fields.containsKey(spec.name)) {
+                    regs[dst] = recv.fields[spec.name];
+                    continue;
+                  }
+                }
+              }
+              final res = runtime.vmEvalMemberRead(
+                  recv, spec.name, spec.nullAware, spans[spanIdx]);
+              if (res is Future<Object?>) {
+                return _resumeAssign(
+                    res, dst, compiled, regs, outerSlots, runtime, pc);
+              }
+              regs[dst] = res;
+
+            case QudsFnOp.setMember:
+              final rawConst = constants[b];
+              final spec = rawConst is _FnMemberSpec ? rawConst : null;
+              final propName = spec?.name ?? rawConst as String;
+              final recv = regs[dst];
+              if (spec != null &&
+                  recv is QudsInstance &&
+                  runtime.allowMutation &&
+                  !runtime.vmHasReactiveState) {
+                if (identical(spec.cachedClass, recv.qudsClass)) {
+                  if (spec.cachedMutableField) {
+                    icHits++;
+                    recv.fields[propName] = regs[a];
+                    continue;
+                  }
+                } else {
+                  icMisses++;
+                  final canWrite =
+                      runtime.vmCanFastWriteField(recv.qudsClass, propName);
+                  spec.cachedClass = recv.qudsClass;
+                  spec.cachedPlainField =
+                      runtime.vmCanFastReadField(recv.qudsClass, propName);
+                  spec.cachedMutableField = canWrite;
+                  if (canWrite) {
+                    recv.fields[propName] = regs[a];
+                    continue;
+                  }
+                }
+              }
+              final fut = runtime.vmExecMemberAssign(
+                recv,
+                propName,
+                '=',
+                regs[a],
+                runtime.globalEnv,
                 spans[spanIdx],
               );
-            }
-            regs[dst] = c[realIdx];
-          } else {
-            final res = runtime.vmEvalIndexRead(c, idx, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+              return _resumeAfterVoid(
+                  fut, compiled, regs, outerSlots, runtime, pc);
 
-        case QudsFnOp.setIndex:
-          final obj = regs[dst];
-          final idx = regs[a];
-          final val = regs[b];
-          if (obj is QudsTypedBuffer && idx is int) {
-            obj.setAt(idx, val, spans[spanIdx]);
-          } else if ((obj is List && idx is int) || obj is Map) {
-            runtime.vmAssignIndexSync(obj, idx, val, spans[spanIdx]);
-          } else {
-            return _resumeAfterVoid(
-              runtime.vmExecIndexAssign(obj, idx, '=', val, spans[spanIdx]),
-              compiled,
-              regs,
-              outerSlots,
-              runtime,
-              pc,
-            );
-          }
-
-        case QudsFnOp.getLength:
-          final obj = regs[a];
-          if (obj is QudsTypedBuffer) {
-            regs[dst] = obj.length;
-          } else if (obj is String) {
-            regs[dst] = obj.length;
-          } else if (obj is List) {
-            regs[dst] = obj.length;
-          } else if (obj is Map) {
-            regs[dst] = obj.length;
-          } else if (obj is Set) {
-            regs[dst] = obj.length;
-          } else {
-            final res =
-                runtime.vmEvalMemberRead(obj, 'length', false, spans[spanIdx]);
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
-
-        case QudsFnOp.getMember:
-          final spec = constants[b] as _FnMemberSpec;
-          final recv = regs[a];
-          if (recv is QudsInstance) {
-            if (identical(spec.cachedClass, recv.qudsClass)) {
-              if (spec.cachedPlainField && recv.fields.containsKey(spec.name)) {
-                icHits++;
-                regs[dst] = recv.fields[spec.name];
-                continue;
+            case QudsFnOp.resultUnwrap:
+              final recv = regs[a];
+              if (recv is QudsResult) {
+                regs[dst] = recv.unwrap();
+              } else {
+                final res = runtime.vmInvokeMemberCall(
+                  recv,
+                  'unwrap',
+                  false,
+                  const <Object?>[],
+                  const <String, Object?>{},
+                  spans[spanIdx],
+                );
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
               }
-            } else {
-              icMisses++;
-              final canFast =
-                  runtime.vmCanFastReadField(recv.qudsClass, spec.name);
-              spec.cachedClass = recv.qudsClass;
-              spec.cachedPlainField = canFast;
-              spec.cachedMutableField = canFast &&
-                  runtime.vmCanFastWriteField(recv.qudsClass, spec.name);
-              if (canFast && recv.fields.containsKey(spec.name)) {
-                regs[dst] = recv.fields[spec.name];
-                continue;
+
+            case QudsFnOp.listAdd:
+              final recv = regs[a];
+              if (recv is List) {
+                recv.add(regs[b]);
+                runtime.vmCheckCollectionSize(recv.length, spans[spanIdx]);
+                regs[dst] = null;
+              } else {
+                final res = runtime.vmInvokeMemberCall(
+                  recv,
+                  'add',
+                  false,
+                  <Object?>[regs[b]],
+                  const <String, Object?>{},
+                  spans[spanIdx],
+                );
+                if (res is Future<Object?>) {
+                  return _resumeAssign(
+                      res, dst, compiled, regs, outerSlots, runtime, pc);
+                }
+                regs[dst] = res;
               }
-            }
-          }
-          final res = runtime.vmEvalMemberRead(
-              recv, spec.name, spec.nullAware, spans[spanIdx]);
-          if (res is Future<Object?>) {
-            return _resumeAssign(
-                res, dst, compiled, regs, outerSlots, runtime, pc);
-          }
-          regs[dst] = res;
 
-        case QudsFnOp.setMember:
-          final rawConst = constants[b];
-          final spec = rawConst is _FnMemberSpec ? rawConst : null;
-          final propName = spec?.name ?? rawConst as String;
-          final recv = regs[dst];
-          if (spec != null &&
-              recv is QudsInstance &&
-              runtime.allowMutation &&
-              !runtime.vmHasReactiveState) {
-            if (identical(spec.cachedClass, recv.qudsClass)) {
-              if (spec.cachedMutableField) {
-                icHits++;
-                recv.fields[propName] = regs[a];
-                continue;
+            case QudsFnOp.call0:
+              final callee = regs[a];
+              final FutureOr<Object?> res;
+              if (callee is QudsNativeFunction && callee.isSync) {
+                res = runtime.vmInvokeSyncNative(
+                    callee, const <Object?>[], spans[spanIdx]);
+              } else {
+                res = runtime.vmInvokeCallable(callee, const <Object?>[],
+                    const <String, Object?>{}, spans[spanIdx]);
               }
-            } else {
-              icMisses++;
-              final canWrite =
-                  runtime.vmCanFastWriteField(recv.qudsClass, propName);
-              spec.cachedClass = recv.qudsClass;
-              spec.cachedPlainField =
-                  runtime.vmCanFastReadField(recv.qudsClass, propName);
-              spec.cachedMutableField = canWrite;
-              if (canWrite) {
-                recv.fields[propName] = regs[a];
-                continue;
+              if (res is Future<Object?>) {
+                return _resumeAssign(
+                    res, dst, compiled, regs, outerSlots, runtime, pc);
               }
-            }
-          }
-          final fut = runtime.vmExecMemberAssign(
-            recv,
-            propName,
-            '=',
-            regs[a],
-            runtime.globalEnv,
-            spans[spanIdx],
-          );
-          return _resumeAfterVoid(fut, compiled, regs, outerSlots, runtime, pc);
+              regs[dst] = res;
 
-        case QudsFnOp.resultUnwrap:
-          final recv = regs[a];
-          if (recv is QudsResult) {
-            regs[dst] = recv.unwrap();
-          } else {
-            final res = runtime.vmInvokeMemberCall(
-              recv,
-              'unwrap',
-              false,
-              const <Object?>[],
-              const <String, Object?>{},
-              spans[spanIdx],
-            );
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.call1:
+              final callee = regs[a];
+              final FutureOr<Object?> res;
+              if (callee is QudsNativeFunction && callee.isSync) {
+                arg1[0] = regs[b];
+                res = runtime.vmInvokeSyncNative(callee, arg1, spans[spanIdx]);
+                arg1[0] = null;
+              } else {
+                res = runtime.vmInvokeCallable(callee, <Object?>[regs[b]],
+                    const <String, Object?>{}, spans[spanIdx]);
+              }
+              if (res is Future<Object?>) {
+                return _resumeAssign(
+                    res, dst, compiled, regs, outerSlots, runtime, pc);
+              }
+              regs[dst] = res;
 
-        case QudsFnOp.listAdd:
-          final recv = regs[a];
-          if (recv is List) {
-            recv.add(regs[b]);
-            runtime.vmCheckCollectionSize(recv.length, spans[spanIdx]);
-            regs[dst] = null;
-          } else {
-            final res = runtime.vmInvokeMemberCall(
-              recv,
-              'add',
-              false,
-              <Object?>[regs[b]],
-              const <String, Object?>{},
-              spans[spanIdx],
-            );
-            if (res is Future<Object?>) {
-              return _resumeAssign(
-                  res, dst, compiled, regs, outerSlots, runtime, pc);
-            }
-            regs[dst] = res;
-          }
+            case QudsFnOp.call2:
+              final callee = regs[a];
+              final FutureOr<Object?> res;
+              if (callee is QudsNativeFunction && callee.isSync) {
+                arg2[0] = regs[b];
+                arg2[1] = regs[b + 1];
+                res = runtime.vmInvokeSyncNative(callee, arg2, spans[spanIdx]);
+                arg2[0] = null;
+                arg2[1] = null;
+              } else {
+                res = runtime.vmInvokeCallable(
+                    callee,
+                    <Object?>[regs[b], regs[b + 1]],
+                    const <String, Object?>{},
+                    spans[spanIdx]);
+              }
+              if (res is Future<Object?>) {
+                return _resumeAssign(
+                    res, dst, compiled, regs, outerSlots, runtime, pc);
+              }
+              regs[dst] = res;
 
-        case QudsFnOp.call0:
-          final callee = regs[a];
-          final FutureOr<Object?> res;
-          if (callee is QudsNativeFunction && callee.isSync) {
-            res = runtime.vmInvokeSyncNative(
-                callee, const <Object?>[], spans[spanIdx]);
-          } else {
-            res = runtime.vmInvokeCallable(callee, const <Object?>[],
-                const <String, Object?>{}, spans[spanIdx]);
-          }
-          if (res is Future<Object?>) {
-            return _resumeAssign(
-                res, dst, compiled, regs, outerSlots, runtime, pc);
-          }
-          regs[dst] = res;
+            case QudsFnOp.callN:
+              final spec = constants[b] as _FnCallNSpec;
+              final pos = List<Object?>.generate(
+                  spec.argc, (i) => regs[spec.startReg + i],
+                  growable: false);
+              final callee = regs[a];
+              final FutureOr<Object?> res;
+              if (callee is QudsNativeFunction && callee.isSync) {
+                res = runtime.vmInvokeSyncNative(callee, pos, spans[spanIdx]);
+              } else {
+                res = runtime.vmInvokeCallable(
+                    callee, pos, const <String, Object?>{}, spans[spanIdx]);
+              }
+              if (res is Future<Object?>) {
+                return _resumeAssign(
+                    res, dst, compiled, regs, outerSlots, runtime, pc);
+              }
+              regs[dst] = res;
 
-        case QudsFnOp.call1:
-          final callee = regs[a];
-          final FutureOr<Object?> res;
-          if (callee is QudsNativeFunction && callee.isSync) {
-            arg1[0] = regs[b];
-            res = runtime.vmInvokeSyncNative(callee, arg1, spans[spanIdx]);
-            arg1[0] = null;
-          } else {
-            res = runtime.vmInvokeCallable(callee, <Object?>[regs[b]],
-                const <String, Object?>{}, spans[spanIdx]);
-          }
-          if (res is Future<Object?>) {
-            return _resumeAssign(
-                res, dst, compiled, regs, outerSlots, runtime, pc);
-          }
-          regs[dst] = res;
-
-        case QudsFnOp.call2:
-          final callee = regs[a];
-          final FutureOr<Object?> res;
-          if (callee is QudsNativeFunction && callee.isSync) {
-            arg2[0] = regs[b];
-            arg2[1] = regs[b + 1];
-            res = runtime.vmInvokeSyncNative(callee, arg2, spans[spanIdx]);
-            arg2[0] = null;
-            arg2[1] = null;
-          } else {
-            res = runtime.vmInvokeCallable(
-                callee,
-                <Object?>[regs[b], regs[b + 1]],
+            case QudsFnOp.callMember0:
+              final spec = constants[b] as _FnMemberCallSpec;
+              final recv = regs[a];
+              if (recv is QudsResult && spec.name == 'unwrap') {
+                if (recv.isOk) {
+                  regs[dst] = recv.value;
+                  continue;
+                }
+              }
+              final res = runtime.vmInvokeMemberCall(
+                recv,
+                spec.name,
+                spec.nullAware,
+                const <Object?>[],
                 const <String, Object?>{},
-                spans[spanIdx]);
-          }
-          if (res is Future<Object?>) {
-            return _resumeAssign(
-                res, dst, compiled, regs, outerSlots, runtime, pc);
-          }
-          regs[dst] = res;
+                spans[spanIdx],
+              );
+              if (res is Future<Object?>) {
+                return _resumeAssign(
+                    res, dst, compiled, regs, outerSlots, runtime, pc);
+              }
+              regs[dst] = res;
 
-        case QudsFnOp.callN:
-          final spec = constants[b] as _FnCallNSpec;
-          final pos = List<Object?>.generate(
-              spec.argc, (i) => regs[spec.startReg + i],
-              growable: false);
-          final callee = regs[a];
-          final FutureOr<Object?> res;
-          if (callee is QudsNativeFunction && callee.isSync) {
-            res = runtime.vmInvokeSyncNative(callee, pos, spans[spanIdx]);
-          } else {
-            res = runtime.vmInvokeCallable(
-                callee, pos, const <String, Object?>{}, spans[spanIdx]);
-          }
-          if (res is Future<Object?>) {
-            return _resumeAssign(
-                res, dst, compiled, regs, outerSlots, runtime, pc);
-          }
-          regs[dst] = res;
+            case QudsFnOp.callMember1:
+              final spec = constants[b] as _FnMemberCallSpec;
+              final res = runtime.vmInvokeMemberCall(
+                regs[a],
+                spec.name,
+                spec.nullAware,
+                <Object?>[regs[spec.startReg]],
+                const <String, Object?>{},
+                spans[spanIdx],
+              );
+              if (res is Future<Object?>) {
+                return _resumeAssign(
+                    res, dst, compiled, regs, outerSlots, runtime, pc);
+              }
+              regs[dst] = res;
 
-        case QudsFnOp.callMember0:
-          final spec = constants[b] as _FnMemberCallSpec;
-          final recv = regs[a];
-          if (recv is QudsResult && spec.name == 'unwrap') {
-            if (recv.isOk) {
-              regs[dst] = recv.value;
-              continue;
-            }
-          }
-          final res = runtime.vmInvokeMemberCall(
-            recv,
-            spec.name,
-            spec.nullAware,
-            const <Object?>[],
-            const <String, Object?>{},
-            spans[spanIdx],
-          );
-          if (res is Future<Object?>) {
-            return _resumeAssign(
-                res, dst, compiled, regs, outerSlots, runtime, pc);
-          }
-          regs[dst] = res;
+            case QudsFnOp.callMemberN:
+              final spec = constants[b] as _FnMemberCallSpec;
+              final pos = List<Object?>.generate(
+                  spec.argc, (i) => regs[spec.startReg + i],
+                  growable: false);
+              final res = runtime.vmInvokeMemberCall(
+                regs[a],
+                spec.name,
+                spec.nullAware,
+                pos,
+                const <String, Object?>{},
+                spans[spanIdx],
+              );
+              if (res is Future<Object?>) {
+                return _resumeAssign(
+                    res, dst, compiled, regs, outerSlots, runtime, pc);
+              }
+              regs[dst] = res;
 
-        case QudsFnOp.callMember1:
-          final spec = constants[b] as _FnMemberCallSpec;
-          final res = runtime.vmInvokeMemberCall(
-            regs[a],
-            spec.name,
-            spec.nullAware,
-            <Object?>[regs[spec.startReg]],
-            const <String, Object?>{},
-            spans[spanIdx],
-          );
-          if (res is Future<Object?>) {
-            return _resumeAssign(
-                res, dst, compiled, regs, outerSlots, runtime, pc);
-          }
-          regs[dst] = res;
+            case QudsFnOp.typeTest:
+              final spec = constants[b] as _FnTypeTestSpec;
+              regs[dst] = runtime.vmApplyTypeTest(
+                  regs[a], spec.operator, spec.type, spans[spanIdx]);
 
-        case QudsFnOp.callMemberN:
-          final spec = constants[b] as _FnMemberCallSpec;
-          final pos = List<Object?>.generate(
-              spec.argc, (i) => regs[spec.startReg + i],
-              growable: false);
-          final res = runtime.vmInvokeMemberCall(
-            regs[a],
-            spec.name,
-            spec.nullAware,
-            pos,
-            const <String, Object?>{},
-            spans[spanIdx],
-          );
-          if (res is Future<Object?>) {
-            return _resumeAssign(
-                res, dst, compiled, regs, outerSlots, runtime, pc);
-          }
-          regs[dst] = res;
+            case QudsFnOp.convert:
+              final spec = constants[b] as _FnConvertSpec;
+              final res = runtime.vmApplyConversion(
+                  regs[a], spec.type, spec.safe, spans[spanIdx]);
+              if (res is Future<Object?>) {
+                return _resumeAssign(
+                    res, dst, compiled, regs, outerSlots, runtime, pc);
+              }
+              regs[dst] = res;
 
-        case QudsFnOp.typeTest:
-          final spec = constants[b] as _FnTypeTestSpec;
-          regs[dst] = runtime.vmApplyTypeTest(
-              regs[a], spec.operator, spec.type, spans[spanIdx]);
+            case QudsFnOp.throwErr:
+              throw QudsThrownValue(
+                regs[dst],
+                spans[spanIdx],
+                runtime.stackFrames,
+              );
 
-        case QudsFnOp.convert:
-          final spec = constants[b] as _FnConvertSpec;
-          final res = runtime.vmApplyConversion(
-              regs[a], spec.type, spec.safe, spans[spanIdx]);
-          if (res is Future<Object?>) {
-            return _resumeAssign(
-                res, dst, compiled, regs, outerSlots, runtime, pc);
-          }
-          regs[dst] = res;
+            case QudsFnOp.rethrowErr:
+              final raw = regs[dst];
+              if (raw is _FnPendingThrow) {
+                throw raw.error;
+              }
+              final unwrapped = raw is QudsSlot ? raw.value : raw;
+              throw QudsThrownValue(
+                unwrapped,
+                spans[spanIdx],
+                runtime.stackFrames,
+              );
 
-        case QudsFnOp.throwErr:
-          throw QudsThrownValue(
-            regs[dst],
-            spans[spanIdx],
-            runtime.stackFrames,
-          );
+            case QudsFnOp.boxLocal:
+              final name = constants[a] as String;
+              regs[dst] = QudsSlot(
+                name: name,
+                value: regs[dst],
+                mutable: b != 0,
+              );
 
-        case QudsFnOp.rethrowErr:
-          final raw = regs[dst];
-          if (raw is _FnPendingThrow) {
-            throw raw.error;
-          }
-          final unwrapped = raw is QudsSlot ? raw.value : raw;
-          throw QudsThrownValue(
-            unwrapped,
-            spans[spanIdx],
-            runtime.stackFrames,
-          );
+            case QudsFnOp.loadBoxed:
+              final slot = regs[a] as QudsSlot;
+              regs[dst] = slot.value;
 
-        case QudsFnOp.boxLocal:
-          final name = constants[a] as String;
-          regs[dst] = QudsSlot(
-            name: name,
-            value: regs[dst],
-            mutable: b != 0,
-          );
+            case QudsFnOp.storeBoxed:
+              final slot = regs[a] as QudsSlot;
+              slot.value = regs[dst];
 
-        case QudsFnOp.loadBoxed:
-          final slot = regs[a] as QudsSlot;
-          regs[dst] = slot.value;
+            case QudsFnOp.makeClosure:
+              final spec = constants[a] as _FnClosureSpec;
+              final parentEnv = regs[compiled.numRegs] as QudsEnvironment;
+              final closureEnv = QudsEnvironment(parent: parentEnv);
+              for (var i = 0; i < spec.captureNames.length; i++) {
+                final cell = regs[spec.captureIndices[i]] as QudsSlot;
+                closureEnv.attachSlot(spec.captureNames[i], cell);
+              }
+              regs[dst] = QudsUserFunction(
+                name: spec.name,
+                parameters: spec.parameters,
+                body: spec.body,
+                expressionBody: spec.expressionBody,
+                closure: closureEnv,
+                span: spec.span,
+              );
 
-        case QudsFnOp.storeBoxed:
-          final slot = regs[a] as QudsSlot;
-          slot.value = regs[dst];
+            case QudsFnOp.getThisField:
+              regs[dst] = recvFields![constants[a] as String];
 
-        case QudsFnOp.makeClosure:
-          final spec = constants[a] as _FnClosureSpec;
-          final parentEnv = regs[compiled.numRegs] as QudsEnvironment;
-          final closureEnv = QudsEnvironment(parent: parentEnv);
-          for (var i = 0; i < spec.captureNames.length; i++) {
-            final cell = regs[spec.captureIndices[i]] as QudsSlot;
-            closureEnv.attachSlot(spec.captureNames[i], cell);
-          }
-          regs[dst] = QudsUserFunction(
-            name: spec.name,
-            parameters: spec.parameters,
-            body: spec.body,
-            expressionBody: spec.expressionBody,
-            closure: closureEnv,
-            span: spec.span,
-          );
+            case QudsFnOp.setThisField:
+              recvFields![constants[a] as String] = regs[dst];
+
+            case QudsFnOp.loadThis:
+              regs[dst] = receiver;
           }
         }
         return null;

@@ -7688,7 +7688,13 @@ class QudsEvaluator {
     QudsInstance? receiverOverride,
   }) {
     final receiver = receiverOverride ?? fn.receiver;
-    // General-purpose Indexed-Local Register Bytecode fast path!
+    // General-purpose Indexed-Local Register Bytecode fast path (functions + plain class methods)!
+    final canBytecodeReceiver = receiver == null ||
+        (!receiver.qudsClass.hasAnyFieldHooks &&
+            !receiver.qudsClass.hasAnyMethodDecorators &&
+            receiver.qudsClass.superclass == null &&
+            receiver.qudsClass.mixins.isEmpty &&
+            receiver.qudsClass.properties.isEmpty);
     if (enableTier1Loops &&
         allowMutation &&
         onBeforeStatement == null &&
@@ -7696,10 +7702,13 @@ class QudsEvaluator {
         profiler == null &&
         maxLoopIterations == null &&
         named.isEmpty &&
-        receiver == null &&
-        fn.body != null &&
+        canBytecodeReceiver &&
+        (fn.body != null || fn.expressionBody != null) &&
         positional.length == fn.parameters.length) {
-      final compiled = QudsFnBytecodeCompiler.getOrCompile(fn);
+      final compiled = QudsFnBytecodeCompiler.getOrCompile(
+        fn,
+        receiverClass: receiver?.qudsClass,
+      );
       if (compiled != null) {
         _callDepth++;
         try {
@@ -7709,6 +7718,7 @@ class QudsEvaluator {
             positional,
             this,
             span,
+            receiver: receiver,
           );
           if (res is Future<Object?>) {
             return res.whenComplete(() => _callDepth--);

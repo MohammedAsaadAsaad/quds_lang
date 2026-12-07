@@ -117,7 +117,10 @@ abstract final class QudsFnBytecodeOptimizer {
     int addConst(Object? v) {
       for (var i = 0; i < constants.length; i++) {
         if (identical(constants[i], v) ||
-            (v is num && constants[i] is num && v.runtimeType == constants[i].runtimeType && v == constants[i]) ||
+            (v is num &&
+                constants[i] is num &&
+                v.runtimeType == constants[i].runtimeType &&
+                v == constants[i]) ||
             (v is String && constants[i] == v)) {
           return i;
         }
@@ -143,7 +146,11 @@ abstract final class QudsFnBytecodeOptimizer {
         switch (op) {
           case QudsFnOp.loadConst:
             final v = constants[a];
-            if (v == null || v is bool || v is int || v is double || v is String) {
+            if (v == null ||
+                v is bool ||
+                v is int ||
+                v is double ||
+                v is String) {
               knownConsts[dst] = _ConstVal(v);
             } else {
               knownConsts.remove(dst);
@@ -199,8 +206,9 @@ abstract final class QudsFnBytecodeOptimizer {
           case QudsFnOp.ne:
             final lv = knownConsts[a];
             final rv = knownConsts[b];
-            final folded =
-                (lv != null && rv != null) ? _tryFoldBinary(op, lv.value, rv.value) : null;
+            final folded = (lv != null && rv != null)
+                ? _tryFoldBinary(op, lv.value, rv.value)
+                : null;
             if (folded != null) {
               final k = addConst(folded.value);
               code[pc] = QudsFnOp.loadConst;
@@ -254,6 +262,7 @@ abstract final class QudsFnBytecodeOptimizer {
           case QudsFnOp.storeBoxed:
           case QudsFnOp.setIndex:
           case QudsFnOp.setMember:
+          case QudsFnOp.setThisField:
             // Calls / stores only invalidate dst (registers are function-local).
             knownConsts.remove(dst);
 
@@ -400,7 +409,8 @@ abstract final class QudsFnBytecodeOptimizer {
       final op = code[oldPc];
       outCode[w] = op;
       outCode[w + 1] = code[oldPc + 1];
-      outCode[w + 2] = _isJumpOp(op) ? remapPc(code[oldPc + 2]) : code[oldPc + 2];
+      outCode[w + 2] =
+          _isJumpOp(op) ? remapPc(code[oldPc + 2]) : code[oldPc + 2];
       outCode[w + 3] = code[oldPc + 3];
       outSpans.add(spans[i]);
       w += 4;
@@ -473,9 +483,14 @@ abstract final class QudsFnBytecodeOptimizer {
           op == QudsFnOp.rethrowErr ||
           op == QudsFnOp.storeOuter ||
           op == QudsFnOp.storeBoxed ||
+          op == QudsFnOp.setThisField ||
           op == QudsFnOp.setIndex ||
           op == QudsFnOp.setMember ||
           op == QudsFnOp.expectBool) {
+        if (op == QudsFnOp.setThisField) {
+          if (dst == reg) return true;
+          continue;
+        }
         if (dst == reg || a == reg || b == reg) return true;
         if (op == QudsFnOp.ret ||
             op == QudsFnOp.throwErr ||
@@ -485,7 +500,9 @@ abstract final class QudsFnBytecodeOptimizer {
         continue;
       }
       if (op == QudsFnOp.retNull) return false;
-      if (op == QudsFnOp.loadConst) {
+      if (op == QudsFnOp.loadConst ||
+          op == QudsFnOp.getThisField ||
+          op == QudsFnOp.loadThis) {
         if (dst == reg) return false;
         continue;
       }

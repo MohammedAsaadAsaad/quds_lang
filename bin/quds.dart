@@ -24,6 +24,7 @@ import 'package:quds/src/doc_html_site.dart';
 import 'package:quds/src/linter.dart';
 import 'package:quds/src/linter_fixer.dart';
 import 'package:quds/src/parallel_package_builder.dart';
+import 'package:quds/src/rich_diagnostic_formatter.dart';
 import 'package:quds/src/toolchain.dart';
 
 Future<void> main(List<String> rawArguments) async {
@@ -468,6 +469,28 @@ String? _helpText(String? topic) {
 }
 
 void _reportCompilerError(CompilerException error, {String? source}) {
+  String? resolved = source;
+  if (resolved == null &&
+      error.span.file.isNotEmpty &&
+      error.span.file != '<input>') {
+    final file = File(error.span.file);
+    if (file.existsSync()) {
+      try {
+        resolved = file.readAsStringSync();
+      } catch (_) {}
+    }
+  }
+  if (resolved != null) {
+    final diag = QudsRichDiagnostic.fromCompilerException(error);
+    stderr.write(
+      renderRustStyleDiagnostic(
+        diag,
+        resolved,
+        color: stderr.supportsAnsiEscapes,
+      ),
+    );
+    return;
+  }
   stderr.writeln(formatRichDiagnostic(error, source: source));
 }
 
@@ -2470,6 +2493,7 @@ Future<int> _analyzeOne(
 void _lint(List<String> arguments) {
   var strict = false;
   var fix = false;
+  var jsonFormat = false;
   String? configPath;
   final targets = <String>[];
   for (var i = 1; i < arguments.length; i++) {
@@ -2478,6 +2502,16 @@ void _lint(List<String> arguments) {
       strict = true;
     } else if (arg == '--fix') {
       fix = true;
+    } else if (arg == '--format=json') {
+      jsonFormat = true;
+    } else if (arg == '--format' && i + 1 < arguments.length) {
+      final fmt = arguments[++i];
+      if (fmt != 'json' && fmt != 'text') {
+        stderr.writeln('Unknown --format value: $fmt (expected text or json)');
+        exitCode = 64;
+        return;
+      }
+      jsonFormat = fmt == 'json';
     } else if (arg == '--config' && i + 1 < arguments.length) {
       configPath = arguments[++i];
     } else if (arg.startsWith('--config=')) {
@@ -2526,10 +2560,12 @@ void _lint(List<String> arguments) {
         file.writeAsStringSync(res.source);
         totalFixes += res.appliedFixes.length;
         fixedFiles++;
-        for (final applied in res.appliedFixes) {
-          stdout.writeln(
-            'Fixed ${file.path}:${applied.line} [${applied.rule}] — ${applied.description}',
-          );
+        if (!jsonFormat) {
+          for (final applied in res.appliedFixes) {
+            stdout.writeln(
+              'Fixed ${file.path}:${applied.line} [${applied.rule}] — ${applied.description}',
+            );
+          }
         }
       }
       findings.addAll(res.remainingDiagnostics);
@@ -2542,6 +2578,20 @@ void _lint(List<String> arguments) {
         ),
       );
     }
+  }
+  if (jsonFormat) {
+    final rich = [
+      for (final d in findings)
+        QudsRichDiagnostic(
+          code: d.rule,
+          severity: d.severity.name,
+          message: d.message,
+          span: SourceSpan(d.line, d.column, 1, file: d.file),
+        ),
+    ];
+    stdout.writeln(formatRichDiagnosticsJson(rich));
+    if (findings.isNotEmpty && config.strict) exitCode = 1;
+    return;
   }
   for (final d in findings) {
     stdout.writeln(d);

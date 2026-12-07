@@ -3765,32 +3765,22 @@ class QudsEvaluator {
     QudsEnvironment env, {
     bool allowImmutableWrite = false,
   }) {
+    final cls = instance.qudsClass;
     for (final entry in instance.fields.entries) {
       if (!env.containsLocal(entry.key)) {
-        final decl = _findFieldDecl(instance.qudsClass, entry.key);
         env.define(
           entry.key,
           entry.value,
-          mutable: allowImmutableWrite || (decl?.mutable ?? true),
+          mutable: allowImmutableWrite || cls.isFieldMutable(entry.key),
         );
       }
     }
-    // Also expose instance methods (including mixins & superclasses) so bare `method()` calls work!
-    QudsClass? cursor = instance.qudsClass;
-    while (cursor != null) {
-      for (final m in cursor.methods.entries) {
-        if (!env.containsLocal(m.key)) {
-          env.define(m.key, m.value.bind(instance));
-        }
+    // Only pre-bind instance methods that shadow a binding in an enclosing
+    // scope; non-shadowed bare method calls resolve lazily through `this`.
+    for (final m in cls.allHierarchyMethods) {
+      if (!env.containsLocal(m.key) && env.resolveOuterSlot(m.key) != null) {
+        env.define(m.key, m.value.bind(instance));
       }
-      for (final mix in cursor.mixins.reversed) {
-        for (final m in mix.methods.entries) {
-          if (!env.containsLocal(m.key)) {
-            env.define(m.key, m.value.bind(instance));
-          }
-        }
-      }
-      cursor = cursor.superclass;
     }
   }
 
@@ -3800,43 +3790,31 @@ class QudsEvaluator {
     SourceSpan span, {
     bool allowImmutableWrite = false,
   }) async {
+    final cls = instance.qudsClass;
     for (final entry in instance.fields.entries) {
       if (!env.containsLocal(entry.key)) {
-        final decl = _findFieldDecl(instance.qudsClass, entry.key);
         env.define(
           entry.key,
           entry.value,
-          mutable: allowImmutableWrite || (decl?.mutable ?? true),
+          mutable: allowImmutableWrite || cls.isFieldMutable(entry.key),
         );
       }
     }
-    QudsClass? cursor = instance.qudsClass;
-    while (cursor != null) {
-      for (final m in cursor.methods.entries) {
-        if (!env.containsLocal(m.key)) {
-          final bound =
-              await _getOrWrapInstanceMethod(instance, m.key, m.value, span);
-          env.define(m.key, bound);
-        }
+    for (final m in cls.allHierarchyMethods) {
+      if (!env.containsLocal(m.key)) {
+        final bound =
+            await _getOrWrapInstanceMethod(instance, m.key, m.value, span);
+        env.define(m.key, bound);
       }
-      for (final mix in cursor.mixins.reversed) {
-        for (final m in mix.methods.entries) {
-          if (!env.containsLocal(m.key)) {
-            final bound =
-                await _getOrWrapInstanceMethod(instance, m.key, m.value, span);
-            env.define(m.key, bound);
-          }
-        }
-      }
-      cursor = cursor.superclass;
     }
   }
 
   void _syncInstanceFieldsBack(QudsInstance instance, QudsEnvironment env) {
-    for (final key in instance.fields.keys.toList()) {
-      final slot = env.localSlots[key];
+    final fields = instance.fields;
+    for (final key in fields.keys) {
+      final slot = env.getLocalSlot(key);
       if (slot != null) {
-        instance.fields[key] = slot.value;
+        fields[key] = slot.value;
       }
     }
   }
@@ -6178,6 +6156,164 @@ class QudsEvaluator {
     return null;
   }
 
+  static final Expando<bool> _forSimpleRangeCache =
+      Expando<bool>('quds_for_simple_range');
+
+  /// True when a `for i in a..b:` body has no `$` loop context usage, no
+  /// closures/local functions/classes that could capture the per-iteration slot,
+  /// and no local variable declarations (only outer assignments/calls/control).
+  bool _isSimpleForRangeBody(ForStatement stmt) {
+    final cached = _forSimpleRangeCache[stmt];
+    if (cached != null) return cached;
+    var ok = true;
+    void walkExpr(Expression e) {
+      if (!ok) return;
+      switch (e) {
+        case Identifier(:final name):
+          if (name == r'$') ok = false;
+        case Lambda() ||
+              CaptureExpression() ||
+              DoExpression() ||
+              AwaitExpression():
+          ok = false;
+        case BinaryExpression(:final left, :final right):
+          walkExpr(left);
+          walkExpr(right);
+        case UnaryExpression(:final operand):
+          walkExpr(operand);
+        case MemberAccess(:final object):
+          walkExpr(object);
+        case IndexExpression(:final object, :final index):
+          walkExpr(object);
+          walkExpr(index);
+        case CallExpression(:final callee, :final arguments):
+          walkExpr(callee);
+          for (final a in arguments) {
+            walkExpr(a.value);
+          }
+        case IfExpression(:final condition, :final thenValue, :final elseValue):
+          walkExpr(condition);
+          walkExpr(thenValue);
+          walkExpr(elseValue);
+        case Literal() || ThisExpression() || DurationLiteral():
+          break;
+        default:
+          ok = false;
+      }
+    }
+
+    void walkStmt(Statement s) {
+      if (!ok) return;
+      switch (s) {
+        case ExpressionStatement(:final expression):
+          walkExpr(expression);
+        case Binding(:final operator, :final value, :final mode, :final open):
+          if (mode != BindingMode.inferred || open) {
+            ok = false;
+            return;
+          }
+          if (operator != '=' &&
+              operator != '+=' &&
+              operator != '-=' &&
+              operator != '*=' &&
+              operator != '/=') {
+            ok = false;
+            return;
+          }
+          walkExpr(value);
+        case MemberAssignment(:final object, :final value):
+          walkExpr(object);
+          walkExpr(value);
+        case IndexAssignment(:final target, :final value):
+          walkExpr(target);
+          walkExpr(value);
+        case IfStatement(:final condition, :final thenBody, :final elseBody):
+          walkExpr(condition);
+          for (final t in thenBody) {
+            walkStmt(t);
+          }
+          for (final e in elseBody) {
+            walkStmt(e);
+          }
+        case ReturnStatement(:final value):
+          if (value != null) walkExpr(value);
+        case BreakStatement() || ContinueStatement():
+          break;
+        default:
+          ok = false;
+      }
+    }
+
+    for (final s in stmt.body) {
+      walkStmt(s);
+    }
+    // Also ensure every Binding inside body targets an existing outer binding
+    // at runtime (verified via `iterEnv` having only `stmt.name`, and checked
+    // below before reusing the single slot).
+    _forSimpleRangeCache[stmt] = ok;
+    return ok;
+  }
+
+  Future<Object?> _execForRangeAsyncTail(
+    ForStatement stmt,
+    QudsEnvironment env,
+    QudsEnvironment iterEnv,
+    QudsSlot iterSlot,
+    int cur,
+    int end,
+    bool inclusive,
+    int step,
+    int iterCount, {
+    required bool yieldFirst,
+    Future<Object?>? pendingBody,
+  }) async {
+    if (pendingBody != null) {
+      try {
+        await pendingBody;
+      } on ContinueSignal catch (sig) {
+        if (sig.label != null) rethrow;
+      } on BreakSignal catch (sig) {
+        if (sig.label != null) rethrow;
+        return sig.value;
+      }
+      cur += step;
+      iterCount++;
+    }
+    var first = yieldFirst;
+    while (step > 0
+        ? (inclusive ? cur <= end : cur < end)
+        : (inclusive ? cur >= end : cur > end)) {
+      if (first) {
+        first = false;
+        await Future<void>.delayed(Duration.zero);
+      } else {
+        final t = _tick(stmt.span);
+        if (t != null) await t;
+      }
+      if (maxLoopIterations != null && iterCount >= maxLoopIterations!) {
+        throw QudsPolicyViolationException(
+          QudsPolicyViolationKind.loopLimit,
+          'Loop exceeded maximum iteration limit ($maxLoopIterations).',
+          stmt.span,
+          stackFrames: stackFrames,
+        );
+      }
+      iterSlot.value = cur;
+      try {
+        final r = _execBlockFast(stmt.body, iterEnv, hoistDeclarations: false);
+        if (r is Future<Object?>) await r;
+      } on ContinueSignal catch (sig) {
+        if (sig.label != null) rethrow;
+      } on BreakSignal catch (sig) {
+        if (sig.label != null) rethrow;
+        return sig.value;
+      }
+      cur += step;
+      iterCount++;
+    }
+    return null;
+  }
+
   FutureOr<Object?> _execForFast(ForStatement stmt, QudsEnvironment env) {
     final iterVal = _evalExprFast(stmt.iterable, env);
     if (iterVal is Future<Object?>) {
@@ -6199,6 +6335,101 @@ class QudsEvaluator {
       }
       stepVal = sv;
     }
+
+    // Zero-allocation fast path for integer range loops `for i in a..b:`:
+    // avoids materializing a List and avoids allocating a child QudsEnvironment
+    // + QudsLoopContext on every iteration.
+    if (iterVal is QudsRange &&
+        stmt.index == null &&
+        stmt.elseBody.isEmpty &&
+        _isSimpleForRangeBody(stmt)) {
+      final stepInt = stmt.step != null
+          ? _expectInt(stepVal, stmt.step!.span)
+          : iterVal.step;
+      if (stepInt == 0) {
+        throw QudsRuntimeException(
+          'For-loop step cannot be 0.',
+          stmt.step?.span ?? stmt.iterable.span,
+        );
+      }
+      // Verify no body binding would create a fresh local in iterEnv (only
+      // assignments to already-existing outer mutable vars).
+      var allOuterMut = true;
+      for (final s in stmt.body) {
+        if (s is Binding) {
+          final outer = env.resolveSlot(s.name);
+          if (outer == null || !outer.mutable) {
+            allOuterMut = false;
+            break;
+          }
+        }
+      }
+      if (allOuterMut) {
+        final end = iterVal.end;
+        final inclusive = iterVal.inclusive;
+        var cur = iterVal.start;
+        final iterEnv = env.child();
+        final iterSlot = QudsSlot(name: stmt.name, value: cur, mutable: false);
+        iterEnv.attachSlot(stmt.name, iterSlot);
+        var iterCount = 0;
+        while (stepInt > 0
+            ? (inclusive ? cur <= end : cur < end)
+            : (inclusive ? cur >= end : cur > end)) {
+          if (_tickNeedsYield(stmt.span)) {
+            onStepProgress?.call(_steps, stmt.span);
+            return _execForRangeAsyncTail(
+              stmt,
+              env,
+              iterEnv,
+              iterSlot,
+              cur,
+              end,
+              inclusive,
+              stepInt,
+              iterCount,
+              yieldFirst: true,
+            );
+          }
+          if (maxLoopIterations != null && iterCount >= maxLoopIterations!) {
+            throw QudsPolicyViolationException(
+              QudsPolicyViolationKind.loopLimit,
+              'Loop exceeded maximum iteration limit ($maxLoopIterations).',
+              stmt.span,
+              stackFrames: stackFrames,
+            );
+          }
+          iterSlot.value = cur;
+          try {
+            final r =
+                _execBlockFast(stmt.body, iterEnv, hoistDeclarations: false);
+            if (r is Future<Object?>) {
+              return _execForRangeAsyncTail(
+                stmt,
+                env,
+                iterEnv,
+                iterSlot,
+                cur,
+                end,
+                inclusive,
+                stepInt,
+                iterCount,
+                yieldFirst: false,
+                pendingBody: r,
+              );
+            }
+          } on ContinueSignal catch (sig) {
+            if (sig.label != null) rethrow;
+          } on BreakSignal catch (sig) {
+            if (sig.label != null) rethrow;
+            return sig.value;
+          }
+          cur += stepInt;
+          iterCount++;
+        }
+        return null;
+      }
+    }
+
     final material = _materializeForIterable(iterVal, stepVal, stmt);
     for (var i = 0; i < material.length; i++) {
       if (_tickNeedsYield(stmt.span)) {
@@ -6496,6 +6727,18 @@ class QudsEvaluator {
         if (recv is Future<Object?>) {
           return recv
               .then((r) => _evalMemberReadFast(r, name, nullAware, expr.span));
+        }
+        if (recv is QudsInstance) {
+          final ic = _memberFieldIc[expr];
+          if (ic != null && identical(ic, recv.qudsClass)) {
+            return recv.fields[name];
+          }
+          if (!recv.qudsClass.hasAnyFieldHooks &&
+              !recv.qudsClass.hasAnyMethodDecorators &&
+              recv.fields.containsKey(name)) {
+            _memberFieldIc[expr] = recv.qudsClass;
+            return recv.fields[name];
+          }
         }
         return _evalMemberReadFast(recv, name, nullAware, expr.span);
       case ListExpression(:final elements, :final nullAware):
@@ -6998,6 +7241,61 @@ class QudsEvaluator {
       }
     }
 
+    if (recv is QudsInstance) {
+      final cls = recv.qudsClass;
+      final cached = _memberMethodIc[calleeExpr];
+      if (cached != null && identical(cached.$1, cls)) {
+        final method = cached.$2;
+        if (_callDepth >= maxCallDepth) {
+          throw QudsPolicyViolationException(
+            QudsPolicyViolationKind.callDepth,
+            'Maximum call depth ($maxCallDepth) exceeded.',
+            span,
+            stackFrames: stackFrames,
+          );
+        }
+        return _evalArgsThen(
+          arguments,
+          env,
+          (pos, named) => _invokeUserFunctionFast(
+            method,
+            pos,
+            named,
+            span,
+            receiverOverride: recv,
+          ),
+        );
+      }
+      if (!cls.hasAnyFieldHooks &&
+          !cls.hasAnyMethodDecorators &&
+          !recv.fields.containsKey(calleeExpr.name) &&
+          cls.lookupProperty(calleeExpr.name) == null) {
+        final method = cls.lookupMethod(calleeExpr.name);
+        if (method != null && !method.isAsync && method.generator.isEmpty) {
+          _memberMethodIc[calleeExpr] = (cls, method);
+          if (_callDepth >= maxCallDepth) {
+            throw QudsPolicyViolationException(
+              QudsPolicyViolationKind.callDepth,
+              'Maximum call depth ($maxCallDepth) exceeded.',
+              span,
+              stackFrames: stackFrames,
+            );
+          }
+          return _evalArgsThen(
+            arguments,
+            env,
+            (pos, named) => _invokeUserFunctionFast(
+              method,
+              pos,
+              named,
+              span,
+              receiverOverride: recv,
+            ),
+          );
+        }
+      }
+    }
+
     if (recv is QudsNamespace || recv is QudsCallableNamespace) {
       final member = recv is QudsNamespace
           ? recv.getMember(calleeExpr.name, calleeExpr.span)
@@ -7353,12 +7651,43 @@ class QudsEvaluator {
     }
   }
 
+  static final Expando<QudsClass> _memberFieldIc =
+      Expando<QudsClass>('quds_member_field_ic');
+  static final Expando<(QudsClass, QudsUserFunction)> _memberMethodIc =
+      Expando<(QudsClass, QudsUserFunction)>('quds_member_method_ic');
+  static final Expando<bool> _tailReturnOnlyCache =
+      Expando<bool>('quds_tail_return_only');
+
+  /// True when [body] ends with a `ReturnStatement` and contains no local
+  /// function declarations needing hoisting (allowing tail-return evaluation
+  /// without throwing [ReturnSignal]).
+  static bool _canUseTailReturnFastPath(List<Statement> body) {
+    final cached = _tailReturnOnlyCache[body];
+    if (cached != null) return cached;
+    var ok = body.isNotEmpty && body.last is ReturnStatement;
+    if (ok) {
+      for (var i = 0; i < body.length - 1; i++) {
+        final s = body[i];
+        if (s is FunctionDeclaration ||
+            s is ClassDeclaration ||
+            s is ReturnStatement) {
+          ok = false;
+          break;
+        }
+      }
+    }
+    _tailReturnOnlyCache[body] = ok;
+    return ok;
+  }
+
   FutureOr<Object?> _invokeUserFunctionFast(
     QudsUserFunction fn,
     List<Object?> positional,
     Map<String, Object?> named,
-    SourceSpan span,
-  ) {
+    SourceSpan span, {
+    QudsInstance? receiverOverride,
+  }) {
+    final receiver = receiverOverride ?? fn.receiver;
     // General-purpose Indexed-Local Register Bytecode fast path!
     if (enableTier1Loops &&
         allowMutation &&
@@ -7367,7 +7696,7 @@ class QudsEvaluator {
         profiler == null &&
         maxLoopIterations == null &&
         named.isEmpty &&
-        fn.receiver == null &&
+        receiver == null &&
         fn.body != null &&
         positional.length == fn.parameters.length) {
       final compiled = QudsFnBytecodeCompiler.getOrCompile(fn);
@@ -7394,20 +7723,21 @@ class QudsEvaluator {
     }
 
     final callEnv = fn.closure.child(isFunctionBoundary: true);
-    if (fn.receiver != null) {
-      callEnv.define('this', fn.receiver);
-      if (fn.receiver!.qudsClass.superclass != null) {
+    if (receiver != null) {
+      callEnv.define('this', receiver);
+      if (receiver.qudsClass.superclass != null) {
         callEnv.define(
           'super',
-          QudsSuperProxy(fn.receiver!, fn.receiver!.qudsClass.superclass!),
+          QudsSuperProxy(receiver, receiver.qudsClass.superclass!),
         );
       }
-      _exposeInstanceFields(fn.receiver!, callEnv);
+      _exposeInstanceFields(receiver, callEnv);
     }
 
     // Bind parameters; fall back seamlessly to async helper only if a default value is async.
     var posIdx = 0;
-    final usedNamed = <String>{};
+    Set<String>? usedNamed;
+    final hasNamed = named.isNotEmpty;
     for (var i = 0; i < fn.parameters.length; i++) {
       final param = fn.parameters[i];
       if (param.variadic) {
@@ -7418,8 +7748,8 @@ class QudsEvaluator {
         callEnv.define(param.name, rest, mutable: param.mutable);
         continue;
       }
-      if (named.containsKey(param.name)) {
-        usedNamed.add(param.name);
+      if (hasNamed && named.containsKey(param.name)) {
+        (usedNamed ??= <String>{}).add(param.name);
         final val = named[param.name];
         callEnv.define(
           param.name,
@@ -7450,7 +7780,9 @@ class QudsEvaluator {
       } else if (param.defaultValue != null) {
         final defVal = _evalExprFast(param.defaultValue!, callEnv);
         if (defVal is Future<Object?>) {
-          return _invokeUserFunction(fn, positional, named, span);
+          final bound =
+              receiverOverride != null ? fn.bind(receiverOverride) : fn;
+          return _invokeUserFunction(bound, positional, named, span);
         }
         callEnv.define(param.name, defVal,
             mutable: param.mutable, declaredType: param.type);
@@ -7472,50 +7804,109 @@ class QudsEvaluator {
         code: 'E500',
       );
     }
-    for (final key in named.keys) {
-      if (!usedNamed.contains(key)) {
-        throw QudsRuntimeException(
-          'Unknown named argument `$key`.',
-          span,
-          code: 'E500',
-        );
+    if (hasNamed) {
+      for (final key in named.keys) {
+        if (usedNamed == null || !usedNamed.contains(key)) {
+          throw QudsRuntimeException(
+            'Unknown named argument `$key`.',
+            span,
+            code: 'E500',
+          );
+        }
       }
     }
 
     _callDepth++;
     try {
       FutureOr<Object?> res;
+      var returnsDirectValue = fn.expressionBody != null;
       if (fn.expressionBody != null) {
         res = _evalExprFast(fn.expressionBody!, callEnv);
       } else if (fn.body != null) {
-        res = _execBlockFast(fn.body!, callEnv, hoistDeclarations: true);
+        final body = fn.body!;
+        if (_canUseTailReturnFastPath(body)) {
+          // Execute prefix statements and evaluate the final `return expr`
+          // directly without throwing/catching a ReturnSignal exception.
+          final lastIdx = body.length - 1;
+          var syncDone = true;
+          Future<Object?>? pendingPrefix;
+          for (var i = 0; i < lastIdx; i++) {
+            final stmt = body[i];
+            if (_tickNeedsYield(stmt.span)) {
+              onStepProgress?.call(_steps, stmt.span);
+              pendingPrefix = _execBlockAsyncTail(
+                body,
+                i,
+                callEnv,
+                returnLastExpression: false,
+                hoistDeclarations: false,
+                lastValue: null,
+                yieldFirst: true,
+              );
+              syncDone = false;
+              break;
+            }
+            final sr = _execStatementFast(stmt, callEnv, alreadyHoisted: true);
+            if (sr is Future<Object?>) {
+              pendingPrefix = _execBlockAsyncAfterStmt(
+                sr,
+                stmt,
+                body,
+                i,
+                callEnv,
+                returnLastExpression: false,
+                hoistDeclarations: false,
+                lastValue: null,
+              );
+              syncDone = false;
+              break;
+            }
+          }
+          if (syncDone) {
+            final tailRet = body[lastIdx] as ReturnStatement;
+            returnsDirectValue = true;
+            res = tailRet.value == null
+                ? null
+                : _evalExprFast(tailRet.value!, callEnv);
+          } else {
+            res = pendingPrefix;
+          }
+        } else {
+          res = _execBlockFast(body, callEnv, hoistDeclarations: true);
+        }
       } else {
         res = null;
       }
       if (res is Future<Object?>) {
-        return _finishUserFnAsync(res, fn, callEnv);
+        return _finishUserFnAsync(
+          res,
+          fn,
+          callEnv,
+          receiver: receiver,
+          returnsDirectValue: returnsDirectValue,
+        );
       }
       _callDepth--;
-      if (fn.receiver != null) {
-        _syncInstanceFieldsBack(fn.receiver!, callEnv);
+      if (receiver != null) {
+        _syncInstanceFieldsBack(receiver, callEnv);
       }
-      return fn.expressionBody != null ? res : null;
+      return returnsDirectValue ? res : null;
     } on ReturnSignal catch (ret) {
       _callDepth--;
-      if (fn.receiver != null) {
-        _syncInstanceFieldsBack(fn.receiver!, callEnv);
+      if (receiver != null) {
+        _syncInstanceFieldsBack(receiver, callEnv);
       }
       return ret.value;
     } on PropagateErrorSignal catch (prop) {
       _callDepth--;
-      if (fn.receiver != null) {
-        _syncInstanceFieldsBack(fn.receiver!, callEnv);
+      if (receiver != null) {
+        _syncInstanceFieldsBack(receiver, callEnv);
       }
       return prop.errorResult;
     } catch (_) {
       _callDepth--;
-      if (fn.receiver != null) {
-        _syncInstanceFieldsBack(fn.receiver!, callEnv);
+      if (receiver != null) {
+        _syncInstanceFieldsBack(receiver, callEnv);
       }
       rethrow;
     }
@@ -7524,19 +7915,22 @@ class QudsEvaluator {
   Future<Object?> _finishUserFnAsync(
     Future<Object?> pending,
     QudsUserFunction fn,
-    QudsEnvironment callEnv,
-  ) async {
+    QudsEnvironment callEnv, {
+    QudsInstance? receiver,
+    bool returnsDirectValue = false,
+  }) async {
+    final target = receiver ?? fn.receiver;
     try {
       final res = await pending;
-      return fn.expressionBody != null ? res : null;
+      return (returnsDirectValue || fn.expressionBody != null) ? res : null;
     } on ReturnSignal catch (ret) {
       return ret.value;
     } on PropagateErrorSignal catch (prop) {
       return prop.errorResult;
     } finally {
       _callDepth--;
-      if (fn.receiver != null) {
-        _syncInstanceFieldsBack(fn.receiver!, callEnv);
+      if (target != null) {
+        _syncInstanceFieldsBack(target, callEnv);
       }
     }
   }

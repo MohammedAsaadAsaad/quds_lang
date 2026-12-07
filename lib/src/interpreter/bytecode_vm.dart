@@ -6025,6 +6025,341 @@ class QudsBytecodeVm {
   const QudsBytecodeVm._();
 
   static final _VmScratchBanks _scratchPool = _VmScratchBanks();
+  static final Expando<bool> _scalarOnlyCache =
+      Expando<bool>('quds_vm_scalar_only');
+
+  static bool _isFastScalarFunction(QudsBytecodeFunction fn) {
+    final cached = _scalarOnlyCache[fn];
+    if (cached != null) return cached;
+    final code = fn.code;
+    var ok = true;
+    for (var i = 0; i < code.length; i += 2) {
+      final op = code[i] & 0xFF;
+      switch (op) {
+        case QudsOp.iAdd:
+        case QudsOp.iAddImm:
+        case QudsOp.iSub:
+        case QudsOp.iMul:
+        case QudsOp.iDivF:
+        case QudsOp.iIdiv:
+        case QudsOp.iMod:
+        case QudsOp.iNeg:
+        case QudsOp.iLoadImm:
+        case QudsOp.iLoadK:
+        case QudsOp.iMove:
+        case QudsOp.iJge:
+        case QudsOp.iJgt:
+        case QudsOp.iJle:
+        case QudsOp.iJlt:
+        case QudsOp.iJne:
+        case QudsOp.iJeq:
+        case QudsOp.iJgtK:
+        case QudsOp.iJgeK:
+        case QudsOp.iJltK:
+        case QudsOp.iJleK:
+        case QudsOp.iJneK:
+        case QudsOp.iJeqK:
+        case QudsOp.iIncJle:
+        case QudsOp.iIncJlt:
+        case QudsOp.fAdd:
+        case QudsOp.fSub:
+        case QudsOp.fMul:
+        case QudsOp.fDiv:
+        case QudsOp.fMulAdd:
+        case QudsOp.fNeg:
+        case QudsOp.fLoadK:
+        case QudsOp.fMove:
+        case QudsOp.fSqrt:
+        case QudsOp.iToF:
+        case QudsOp.fToI:
+        case QudsOp.iToO:
+        case QudsOp.fToO:
+        case QudsOp.oLoadK:
+        case QudsOp.oMove:
+        case QudsOp.iIncJump:
+        case QudsOp.iAddJump:
+        case QudsOp.jump:
+        case QudsOp.printI:
+        case QudsOp.printF:
+        case QudsOp.printO:
+        case QudsOp.halt:
+          break;
+        default:
+          ok = false;
+      }
+      if (!ok) break;
+    }
+    _scalarOnlyCache[fn] = ok;
+    return ok;
+  }
+
+  /// Compact, JIT-friendly register dispatch kernel for pure scalar numeric
+  /// programs (small enough for Dart's optimizing JIT to compile into native
+  /// register code instead of bailing out on the 2,300-line full dispatcher).
+  @pragma('vm:never-inline')
+  static QudsBytecodeRunResult _runFastScalarMain(
+    QudsBytecodeProgram program,
+    QudsBytecodeFunction curFn,
+    Stopwatch stopwatch, {
+    int? maxSteps,
+    Duration? timeout,
+    void Function(String line)? onPrint,
+  }) {
+    final code = curFn.code;
+    final iConsts = curFn.iConsts;
+    final fConsts = curFn.fConsts;
+    final oConsts = curFn.oConsts;
+    final iReg = Int64List(math.max(16, curFn.iSize + 2));
+    final fReg = Float64List(math.max(16, curFn.fSize + 2));
+    final oReg = List<Object?>.filled(math.max(8, curFn.oSize + 2), null);
+    final printed = <String>[];
+    final globals = List<Object?>.filled(program.globalNames.length, null);
+
+    const int unboundedLimit = 0x1FFFFFFFFFFFFF;
+    final int stepLimit = maxSteps ?? unboundedLimit;
+    final int timeoutMicros = timeout?.inMicroseconds ?? unboundedLimit;
+    var ip = 0;
+    var steps = 0;
+    var timeoutTicks = 4096;
+
+    try {
+      while (true) {
+        final w0 = code[ip];
+        final c = code[ip + 1];
+        ip += 2;
+        final op = w0 & 0xFF;
+        final a = (w0 >> 8) & 0x3FF;
+        final b = (w0 >> 18) & 0x3FF;
+
+        switch (op) {
+          case QudsOp.iAdd:
+            iReg[a] = iReg[b] + iReg[c];
+          case QudsOp.iAddImm:
+            iReg[a] = iReg[b] + c;
+          case QudsOp.iSub:
+            iReg[a] = iReg[b] - iReg[c];
+          case QudsOp.iMul:
+            iReg[a] = iReg[b] * iReg[c];
+          case QudsOp.iDivF:
+            fReg[a] = iReg[b] / iReg[c];
+          case QudsOp.iIdiv:
+            iReg[a] = iReg[b] ~/ iReg[c];
+          case QudsOp.iMod:
+            iReg[a] = iReg[b] % iReg[c];
+          case QudsOp.iNeg:
+            iReg[a] = -iReg[b];
+          case QudsOp.iLoadImm:
+            iReg[a] = c;
+          case QudsOp.iLoadK:
+            iReg[a] = iConsts[c];
+          case QudsOp.iMove:
+            iReg[a] = iReg[b];
+          case QudsOp.iJge:
+            if (iReg[a] >= iReg[b]) ip = c;
+          case QudsOp.iJgt:
+            if (iReg[a] > iReg[b]) ip = c;
+          case QudsOp.iJle:
+            if (iReg[a] <= iReg[b]) ip = c;
+          case QudsOp.iJlt:
+            if (iReg[a] < iReg[b]) ip = c;
+          case QudsOp.iJne:
+            if (iReg[a] != iReg[b]) ip = c;
+          case QudsOp.iJeq:
+            if (iReg[a] == iReg[b]) ip = c;
+          case QudsOp.iJgtK:
+            if (iReg[a] > iConsts[b]) ip = c;
+          case QudsOp.iJgeK:
+            if (iReg[a] >= iConsts[b]) ip = c;
+          case QudsOp.iJltK:
+            if (iReg[a] < iConsts[b]) ip = c;
+          case QudsOp.iJleK:
+            if (iReg[a] <= iConsts[b]) ip = c;
+          case QudsOp.iJneK:
+            if (iReg[a] != iConsts[b]) ip = c;
+          case QudsOp.iJeqK:
+            if (iReg[a] == iConsts[b]) ip = c;
+          case QudsOp.iIncJle:
+            final nv = iReg[a] + 1;
+            iReg[a] = nv;
+            if (nv <= iReg[b]) {
+              steps += ((ip - c) >> 1) + 2;
+              if (steps > stepLimit) {
+                throw QudsPolicyViolationException(
+                  QudsPolicyViolationKind.stepLimit,
+                  'Bytecode VM exceeded maximum step limit ($maxSteps).',
+                  SourceSpan(curFn.lines[(ip - 2) >> 1], 1, 1,
+                      file: program.file),
+                );
+              }
+              if (--timeoutTicks <= 0) {
+                timeoutTicks = 4096;
+                if (stopwatch.elapsedMicroseconds > timeoutMicros) {
+                  throw QudsPolicyViolationException(
+                    QudsPolicyViolationKind.timeout,
+                    'Bytecode VM execution timed out.',
+                    SourceSpan(curFn.lines[(ip - 2) >> 1], 1, 1,
+                        file: program.file),
+                  );
+                }
+              }
+              ip = c;
+            }
+          case QudsOp.iIncJlt:
+            final nv = iReg[a] + 1;
+            iReg[a] = nv;
+            if (nv < iReg[b]) {
+              steps += ((ip - c) >> 1) + 2;
+              if (steps > stepLimit) {
+                throw QudsPolicyViolationException(
+                  QudsPolicyViolationKind.stepLimit,
+                  'Bytecode VM exceeded maximum step limit ($maxSteps).',
+                  SourceSpan(curFn.lines[(ip - 2) >> 1], 1, 1,
+                      file: program.file),
+                );
+              }
+              if (--timeoutTicks <= 0) {
+                timeoutTicks = 4096;
+                if (stopwatch.elapsedMicroseconds > timeoutMicros) {
+                  throw QudsPolicyViolationException(
+                    QudsPolicyViolationKind.timeout,
+                    'Bytecode VM execution timed out.',
+                    SourceSpan(curFn.lines[(ip - 2) >> 1], 1, 1,
+                        file: program.file),
+                  );
+                }
+              }
+              ip = c;
+            }
+          case QudsOp.iIncJump:
+            iReg[a] = iReg[a] + 1;
+            if (c < ip) {
+              steps += ((ip - c) >> 1) + 2;
+              if (steps > stepLimit) {
+                throw QudsPolicyViolationException(
+                  QudsPolicyViolationKind.stepLimit,
+                  'Bytecode VM exceeded maximum step limit ($maxSteps).',
+                  SourceSpan(curFn.lines[(ip - 2) >> 1], 1, 1,
+                      file: program.file),
+                );
+              }
+            }
+            ip = c;
+          case QudsOp.iAddJump:
+            iReg[a] = iReg[a] + iReg[b];
+            if (c < ip) {
+              steps += ((ip - c) >> 1) + 2;
+              if (steps > stepLimit) {
+                throw QudsPolicyViolationException(
+                  QudsPolicyViolationKind.stepLimit,
+                  'Bytecode VM exceeded maximum step limit ($maxSteps).',
+                  SourceSpan(curFn.lines[(ip - 2) >> 1], 1, 1,
+                      file: program.file),
+                );
+              }
+            }
+            ip = c;
+          case QudsOp.fAdd:
+            fReg[a] = fReg[b] + fReg[c];
+          case QudsOp.fSub:
+            fReg[a] = fReg[b] - fReg[c];
+          case QudsOp.fMul:
+            fReg[a] = fReg[b] * fReg[c];
+          case QudsOp.fDiv:
+            fReg[a] = fReg[b] / fReg[c];
+          case QudsOp.fMulAdd:
+            fReg[a] = fReg[a] + fReg[b] * fReg[c];
+          case QudsOp.fNeg:
+            fReg[a] = -fReg[b];
+          case QudsOp.fLoadK:
+            fReg[a] = fConsts[c];
+          case QudsOp.fMove:
+            fReg[a] = fReg[b];
+          case QudsOp.fSqrt:
+            fReg[a] = math.sqrt(fReg[b]);
+          case QudsOp.iToF:
+            fReg[a] = iReg[b].toDouble();
+          case QudsOp.fToI:
+            iReg[a] = fReg[b].toInt();
+          case QudsOp.iToO:
+            oReg[a] = iReg[b];
+          case QudsOp.fToO:
+            oReg[a] = fReg[b];
+          case QudsOp.oLoadK:
+            oReg[a] = oConsts[c];
+          case QudsOp.oMove:
+            oReg[a] = oReg[b];
+          case QudsOp.jump:
+            if (c < ip) {
+              steps += ((ip - c) >> 1) + 1;
+              if (steps > stepLimit) {
+                throw QudsPolicyViolationException(
+                  QudsPolicyViolationKind.stepLimit,
+                  'Bytecode VM exceeded maximum step limit ($maxSteps).',
+                  SourceSpan(curFn.lines[(ip - 2) >> 1], 1, 1,
+                      file: program.file),
+                );
+              }
+              if (--timeoutTicks <= 0) {
+                timeoutTicks = 4096;
+                if (stopwatch.elapsedMicroseconds > timeoutMicros) {
+                  throw QudsPolicyViolationException(
+                    QudsPolicyViolationKind.timeout,
+                    'Bytecode VM execution timed out.',
+                    SourceSpan(curFn.lines[(ip - 2) >> 1], 1, 1,
+                        file: program.file),
+                  );
+                }
+              }
+            }
+            ip = c;
+          case QudsOp.printI:
+            final text = iReg[a].toString();
+            printed.add(text);
+            onPrint?.call(text);
+          case QudsOp.printF:
+            final text = qudsFormatValue(fReg[a]);
+            printed.add(text);
+            onPrint?.call(text);
+          case QudsOp.printO:
+            final text = qudsFormatValue(oReg[a]);
+            printed.add(text);
+            onPrint?.call(text);
+          case QudsOp.halt:
+            for (final exp in curFn.exports) {
+              globals[exp.globalSlot] = switch (exp.bank) {
+                _Bank.i => iReg[exp.reg],
+                _Bank.f => fReg[exp.reg],
+                _Bank.o => oReg[exp.reg],
+                _ => null,
+              };
+            }
+            final globalMap = <String, Object?>{};
+            for (var i = 0; i < program.globalNames.length; i++) {
+              globalMap[program.globalNames[i]] = globals[i];
+            }
+            stopwatch.stop();
+            return QudsBytecodeRunResult(
+              succeeded: true,
+              value: oReg[a],
+              printedLines: printed,
+              globals: globalMap,
+              stepsExecuted: steps + (ip >> 1),
+              elapsed: stopwatch.elapsed,
+            );
+        }
+      }
+    } catch (err) {
+      stopwatch.stop();
+      return QudsBytecodeRunResult(
+        succeeded: false,
+        printedLines: printed,
+        globals: const {},
+        stepsExecuted: steps,
+        elapsed: stopwatch.elapsed,
+        error: err,
+      );
+    }
+  }
 
   static QudsBytecodeRunResult run(
     QudsBytecodeProgram program, {
@@ -6035,6 +6370,17 @@ class QudsBytecodeVm {
     void Function(String line)? onPrint,
   }) {
     final stopwatch = Stopwatch()..start();
+    final mainFn = program.functions[program.mainIndex];
+    if (_isFastScalarFunction(mainFn)) {
+      return _runFastScalarMain(
+        program,
+        mainFn,
+        stopwatch,
+        maxSteps: maxSteps,
+        timeout: timeout,
+        onPrint: onPrint,
+      );
+    }
     final printed = <String>[];
     final functions = program.functions;
     final globals = List<Object?>.filled(program.globalNames.length, null);

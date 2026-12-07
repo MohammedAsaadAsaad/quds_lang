@@ -601,6 +601,54 @@ class QudsClass extends QudsCallable {
     return out;
   }
 
+  Map<String, bool>? _fieldMutabilityCache;
+  List<MapEntry<String, QudsUserFunction>>? _hierarchyMethodsCache;
+
+  /// Cached mutability of field [fieldName] across this class, mixins, and superclasses.
+  bool isFieldMutable(String fieldName) {
+    final cache = _fieldMutabilityCache ??= _buildFieldMutabilityCache();
+    return cache[fieldName] ?? true;
+  }
+
+  Map<String, bool> _buildFieldMutabilityCache() {
+    final out = <String, bool>{};
+    void collect(QudsClass? cls) {
+      if (cls == null) return;
+      for (final f in cls.declaration.fields) {
+        out.putIfAbsent(f.name, () => f.mutable);
+      }
+      for (var i = cls.mixins.length - 1; i >= 0; i--) {
+        collect(cls.mixins[i]);
+      }
+      collect(cls.superclass);
+    }
+
+    collect(this);
+    return out;
+  }
+
+  /// Cached flattened method list in resolution priority order.
+  List<MapEntry<String, QudsUserFunction>> get allHierarchyMethods {
+    final cached = _hierarchyMethodsCache;
+    if (cached != null) return cached;
+    final seen = <String>{};
+    final out = <MapEntry<String, QudsUserFunction>>[];
+    QudsClass? cursor = this;
+    while (cursor != null) {
+      for (final m in cursor.methods.entries) {
+        if (seen.add(m.key)) out.add(m);
+      }
+      for (final mix in cursor.mixins.reversed) {
+        for (final m in mix.methods.entries) {
+          if (seen.add(m.key)) out.add(m);
+        }
+      }
+      cursor = cursor.superclass;
+    }
+    _hierarchyMethodsCache = out;
+    return out;
+  }
+
   PropertyDeclaration? lookupProperty(String propName) {
     final own = properties[propName];
     if (own != null) return own;

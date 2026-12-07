@@ -54,6 +54,10 @@ class QudsEnvironment {
   /// Returns true if [name] exists directly in this frame.
   bool containsLocal(String name) => _slots.containsKey(name);
 
+  /// Direct O(1) lookup of a local slot without allocating an unmodifiable view.
+  @pragma('vm:prefer-inline')
+  QudsSlot? getLocalSlot(String name) => _slots[name];
+
   /// Clears all local bindings directly in this frame so a non-escaping loop
   /// iteration scope can be reused without reallocating a new HashMap per step.
   void clearLocalSlots() => _slots.clear();

@@ -200,7 +200,10 @@ Future<void> _version(List<String> arguments) async {
     return;
   }
   final root = await _compilerRoot();
-  final version = root == null ? '' : _pubspecVersion(root);
+  var version = root == null ? '' : _pubspecVersion(root);
+  if (version.isEmpty) {
+    version = const String.fromEnvironment('quds.version');
+  }
   final dartVersion = Platform.version.split(' ').first;
   stdout.writeln(version.isEmpty
       ? 'Quds CLI (Dart $dartVersion)'

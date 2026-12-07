@@ -209,6 +209,7 @@ class InstallPlan {
     this.createDesktopShortcut = true,
     this.installQudsStudio = false,
     this.createStudioShortcut = true,
+    this.installAotCli = false,
   });
 
   final InstallSource source;
@@ -261,6 +262,9 @@ class InstallPlan {
 
   /// Whether to create OS launcher / Desktop / Start Menu shortcuts for Quds Studio.
   final bool createStudioShortcut;
+
+  /// Whether to install the native AOT-compiled `quds` CLI (~25ms startup) into `~/.quds/bin`.
+  final bool installAotCli;
 }
 
 enum StepRunState { pending, running, done, warning, failed }

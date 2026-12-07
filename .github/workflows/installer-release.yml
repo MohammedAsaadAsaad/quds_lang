@@ -118,12 +118,18 @@ jobs:
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\Quds-Studio-Windows-x64.zip" -Force
           Pop-Location
 
-          # 5. Build Quds Installer and embed all 4 Developer Tools inside the single payload
+          # 4b. Prebuild native AOT quds CLI (~25ms startup)
+          New-Item -ItemType Directory -Force -Path dist\aot_cli | Out-Null
+          dart run tool\build_cli_aot.dart --output dist\aot_cli\quds.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # 5. Build Quds Installer and embed Native AOT CLI + all 4 Developer Tools inside the single payload
           Push-Location installer
           flutter build windows --release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $bundles = @(
+            @{ src = "..\dist\aot_cli"; dst = "build\windows\x64\runner\Release\quds_cli_aot_bundle" },
             @{ src = "..\tools\quds_ide\build\windows\x64\runner\Release"; dst = "build\windows\x64\runner\Release\quds_ide_bundle" },
             @{ src = "..\runtime\quds_player\build\windows\x64\runner\Release"; dst = "build\windows\x64\runner\Release\quds_player_bundle" },
             @{ src = "..\tools\quds_control\build\windows\x64\runner\Release"; dst = "build\windows\x64\runner\Release\quds_web_control_bundle" },
@@ -151,6 +157,9 @@ jobs:
       - name: Build single-file Linux installer (standalone ELF + bundled Developer Tools Suite) & standalone archives
         if: matrix.platform == 'linux'
         run: |
+          mkdir -p dist/aot_cli
+          dart run tool/build_cli_aot.dart --output dist/aot_cli/quds
+          chmod +x dist/aot_cli/quds
           (cd tools/quds_ide && flutter pub get && dart run ../../bin/quds.dart build && flutter build linux --release --target .dart_tool/quds/out/lib/main.dart && mkdir -p dist && tar -czf dist/Quds-IDE-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
           (cd runtime/quds_player && flutter pub get && dart run ../../bin/quds.dart build && flutter build linux --release --target .dart_tool/quds/out/lib/main.dart && mkdir -p dist && tar -czf dist/Quds-Player-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
           (cd tools/quds_control && flutter pub get && flutter build linux --release && mkdir -p dist && tar -czf dist/Quds-Web-Control-Linux-x64.tar.gz -C build/linux/x64/release/bundle .)
@@ -158,7 +167,8 @@ jobs:
 
           (cd installer && flutter build linux --release)
           BUNDLE_DIR="installer/build/linux/x64/release/bundle"
-          rm -rf "$BUNDLE_DIR/quds_ide_bundle" "$BUNDLE_DIR/quds_player_bundle" "$BUNDLE_DIR/quds_web_control_bundle" "$BUNDLE_DIR/quds_control_bundle" "$BUNDLE_DIR/quds_studio_bundle"
+          rm -rf "$BUNDLE_DIR/quds_cli_aot_bundle" "$BUNDLE_DIR/quds_ide_bundle" "$BUNDLE_DIR/quds_player_bundle" "$BUNDLE_DIR/quds_web_control_bundle" "$BUNDLE_DIR/quds_control_bundle" "$BUNDLE_DIR/quds_studio_bundle"
+          cp -R dist/aot_cli "$BUNDLE_DIR/quds_cli_aot_bundle"
           cp -R tools/quds_ide/build/linux/x64/release/bundle "$BUNDLE_DIR/quds_ide_bundle"
           cp -R runtime/quds_player/build/linux/x64/release/bundle "$BUNDLE_DIR/quds_player_bundle"
           cp -R tools/quds_control/build/linux/x64/release/bundle "$BUNDLE_DIR/quds_web_control_bundle"
@@ -172,6 +182,9 @@ jobs:
       - name: Build single-file macOS installer (.dmg + bundled Developer Tools Suite) & standalone archives
         if: matrix.platform == 'macos'
         run: |
+          mkdir -p dist/aot_cli
+          dart run tool/build_cli_aot.dart --output dist/aot_cli/quds
+          chmod +x dist/aot_cli/quds
           (cd tools/quds_ide && flutter pub get && dart run ../../bin/quds.dart build && flutter build macos --release --target .dart_tool/quds/out/lib/main.dart)
           IDE_APP="tools/quds_ide/build/macos/Build/Products/Release/Quds IDE.app"
           [ -d "$IDE_APP" ] || IDE_APP="tools/quds_ide/build/macos/Build/Products/Release/quds_ide.app"
@@ -201,6 +214,7 @@ jobs:
           cp -R "installer/build/macos/Build/Products/Release/Quds Installer.app" installer/dmg_stage/
           RES_DIR="installer/dmg_stage/Quds Installer.app/Contents/Resources"
           mkdir -p "$RES_DIR"
+          cp -R dist/aot_cli "$RES_DIR/quds_cli_aot_bundle"
           cp -R "$IDE_APP" "$RES_DIR/quds_ide_bundle"
           cp -R "$PLAYER_APP" "$RES_DIR/quds_player_bundle"
           cp -R "$CONTROL_APP" "$RES_DIR/quds_web_control_bundle"

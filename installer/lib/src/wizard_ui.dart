@@ -125,6 +125,7 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
   bool _createControlShortcut = true;
   bool _installQudsStudio = false;
   bool _createStudioShortcut = true;
+  bool _installAotCli = false;
   bool _installEditors = true;
   bool _showAllEditors = false;
   final Set<String> _selectedEditors = {};
@@ -189,6 +190,7 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
           report.os,
         );
       }
+      _installAotCli = widget.engine.hasPrebuiltAotCliBundle();
       final hasBundledIde = widget.engine.hasPrebuiltQudsIdeBundle();
       _installQudsIde = report.qudsIdeCheck.updateAvailable ||
           hasBundledIde ||
@@ -268,6 +270,7 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
         createDesktopShortcut: _createControlShortcut,
         installQudsStudio: _installQudsStudio,
         createStudioShortcut: _createStudioShortcut,
+        installAotCli: _installAotCli,
       );
 
   Future<void> _startInstallation() async {
@@ -1373,6 +1376,29 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                 ],
                 const Divider(),
                 SwitchListTile(
+                  key: const Key('toggle-install-aot-cli'),
+                  value: _installAotCli,
+                  onChanged: (v) => setState(() => _installAotCli = v),
+                  title: Text(
+                    t(
+                      'تثبيت أداة quds الأصلية المترجمة AOT (إقلاع فوري ~25ms)',
+                      'Install native AOT quds CLI (~25ms instant startup)',
+                    ),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    t(
+                      'تثبيت النسخة التنفيذية الأصلية في ~/.quds/bin — أسرع 965× عند بدء التشغيل، مع أوامر Quds 1.3 (lint --fix، audit، lock، compile exe/wasm).',
+                      'Installs precompiled native binary to ~/.quds/bin — 965× faster CLI startup with Quds 1.3 commands (lint --fix, audit, lock, compile exe/wasm).',
+                    ),
+                    style: TextStyle(fontSize: 12, color: _textSecondary),
+                  ),
+                ),
+                const Divider(),
+                SwitchListTile(
                   value: _runVerification,
                   onChanged: (v) => setState(() => _runVerification = v),
                   title: Text(
@@ -1683,12 +1709,12 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   title: Text(
                     report.qudsIdeCheck.updateAvailable
                         ? t(
-                            'تحديث Quds IDE إلى الإصدار v${report.qudsIdeCheck.latestVersion ?? '3.1.0'}',
-                            'Update Quds IDE to v${report.qudsIdeCheck.latestVersion ?? '3.1.0'}',
+                            'تحديث Quds IDE إلى الإصدار v${report.qudsIdeCheck.latestVersion ?? '3.5.0'}',
+                            'Update Quds IDE to v${report.qudsIdeCheck.latestVersion ?? '3.5.0'}',
                           )
                         : t(
-                            'تثبيت بيئة التطوير المتكاملة Quds IDE (v3.1.0)',
-                            'Install Quds IDE Desktop App (v3.1.0)',
+                            'تثبيت بيئة التطوير المتكاملة Quds IDE (v3.5.0)',
+                            'Install Quds IDE Desktop App (v3.5.0)',
                           ),
                     style: const TextStyle(
                       fontSize: 13.5,
@@ -1698,12 +1724,12 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   subtitle: Text(
                     widget.engine.hasPrebuiltQudsIdeBundle()
                         ? t(
-                            'نسخة جاهزة ومضمّنة داخل المثبّت — 13 قالباً، التحديث الحي Hot-Reload، شريط السفر عبر الزمن Time-Travel، التشخيص الذكي، مستكشف pub.dev، ومعاينة 2D/3D GPU وخادم ويب.',
-                            'Prebuilt copy bundled inside this installer — 13 templates, Stateful Hot-Reload, Time-Travel Scrubber, Smart Diagnostics, 4-tier pub.dev explorer, GPU 2D/3D & web preview, and signed .qapp export.',
+                            'نسخة جاهزة ومضمّنة — أيقونة الشريط الانسيابي الجديدة، تخطيط VS Code مرن مع تحجيم ونقل اللوحات، مستكشف ملفات مضغوط، 13 قالباً، Hot-Reload، التشخيص الذكي، ومعاينة 2D/3D GPU.',
+                            'Prebuilt copy bundled — new smooth ribbon Q icon, VS Code resizable/repositionable panels, compact explorer, 13 templates, Stateful Hot-Reload, Smart Diagnostics & GPU 2D/3D preview.',
                           )
                         : t(
-                            'بيئة التطوير الرسمية لكتابة وتجربة وتصدير مشاريع قدس (تطبيقات، ألعاب 2D/3D، شادر، ومواقع ويب) بدون الحاجة لأدوات خارجية.',
-                            'Official standalone Quds IDE for apps, 2D/3D games, shaders, web servers, pub.dev packages & signed .qapp bundles.',
+                            'بيئة التطوير الرسمية Quds IDE v3.5 لكتابة وتجربة وتصدير مشاريع قدس 1.3 (تطبيقات، ألعاب 2D/3D، شادر، ومواقع ويب) بدون أدوات خارجية.',
+                            'Official standalone Quds IDE v3.5 for Quds 1.3 apps, 2D/3D games, shaders, web servers, pub.dev packages & signed .qapp bundles.',
                           ),
                     style: TextStyle(fontSize: 12, color: _textSecondary),
                   ),

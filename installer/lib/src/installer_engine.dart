@@ -36,6 +36,9 @@ class InstallerEngine {
   /// Path to the optional Quds Studio executable/app installed in the most recent run.
   String? lastInstalledQudsStudioPath;
 
+  /// Path to the native AOT-compiled `quds` CLI binary installed in the most recent run.
+  String? lastInstalledAotCliPath;
+
   /// Path to the generated `qweb.conf.json` in the most recent run.
   String? lastQwebConfigPath;
 
@@ -73,6 +76,21 @@ class InstallerEngine {
         state: StepRunState.pending,
       ),
     );
+    if (plan.installAotCli) {
+      final hasAotBundled = hasPrebuiltAotCliBundle();
+      steps.add(
+        InstallStepProgress(
+          id: 'aot_cli',
+          titleAr: hasAotBundled
+              ? 'تثبيت أداة quds الأصلية المترجمة AOT (إقلاع فوري ~25ms)'
+              : 'بناء وتثبيت أداة quds الأصلية AOT (إقلاع فوري ~25ms)',
+          titleEn: hasAotBundled
+              ? 'Install native AOT quds CLI (bundled, ~25ms startup)'
+              : 'Build & install native AOT quds CLI (~25ms startup)',
+          state: StepRunState.pending,
+        ),
+      );
+    }
     if (plan.addToPath) {
       steps.add(
         const InstallStepProgress(
@@ -345,6 +363,19 @@ class InstallerEngine {
       log(LogLevel.error, 'Failed to activate Quds CLI: $e');
       updateStep('activate', StepRunState.failed);
       return false;
+    }
+
+    // 2b. Optional native AOT-compiled `quds` CLI (~25ms startup).
+    if (plan.installAotCli) {
+      updateStep('aot_cli', StepRunState.running);
+      final aotState = await _installAotCli(
+        report: report,
+        plan: plan,
+        dartExe: dartExe,
+        runInShell: runInShell,
+        log: log,
+      );
+      updateStep('aot_cli', aotState);
     }
 
     // 3. Ensure pub-cache/bin is on PATH.
@@ -1022,6 +1053,95 @@ class InstallerEngine {
         projectDir: playerProjectDir,
       ) !=
       null;
+
+  /// Returns `true` when a precompiled native AOT `quds` CLI binary is packaged
+  /// beside this installer binary (`quds_cli_aot_bundle/quds` or `quds.exe`).
+  bool hasPrebuiltAotCliBundle([String? customBundleDir]) =>
+      findPrebuiltAotCliBinary(customBundleDir) != null;
+
+  /// Locates a precompiled native AOT `quds` CLI executable inside
+  /// `quds_cli_aot_bundle` beside the installer (or [customBundleDir] in tests).
+  File? findPrebuiltAotCliBinary([String? customBundleDir]) {
+    final exeName = _os == DesktopOs.windows ? 'quds.exe' : 'quds';
+    final candidates = <String>[
+      if (customBundleDir != null && customBundleDir.trim().isNotEmpty)
+        '$customBundleDir/$exeName',
+    ];
+    final selfDir = File(Platform.resolvedExecutable).parent;
+    candidates.add('${selfDir.path}/quds_cli_aot_bundle/$exeName');
+    if (_os == DesktopOs.macos) {
+      candidates.add(
+        '${selfDir.parent.path}/Resources/quds_cli_aot_bundle/$exeName',
+      );
+    }
+    for (final path in candidates) {
+      final f = File(path);
+      if (f.existsSync()) return f;
+    }
+    return null;
+  }
+
+  Future<StepRunState> _installAotCli({
+    required SystemReport report,
+    required InstallPlan plan,
+    required String dartExe,
+    required bool runInShell,
+    required void Function(LogLevel level, String message) log,
+    String? customBundleDir,
+  }) async {
+    final sep = _os == DesktopOs.windows ? '\\' : '/';
+    final binDir = Directory('${report.homeDir}$sep.quds${sep}bin');
+    final exeName = _os == DesktopOs.windows ? 'quds.exe' : 'quds';
+    final destFile = File('${binDir.path}$sep$exeName');
+    try {
+      binDir.createSync(recursive: true);
+      final bundled = findPrebuiltAotCliBinary(customBundleDir);
+      if (bundled != null) {
+        log(LogLevel.info, 'Installing bundled native AOT quds CLI from ${bundled.path}...');
+        bundled.copySync(destFile.path);
+      } else if (plan.localRepoPath != null &&
+          File('${plan.localRepoPath}/tool/build_cli_aot.dart').existsSync()) {
+        final args = [
+          'run',
+          '${plan.localRepoPath}/tool/build_cli_aot.dart',
+          '--output',
+          destFile.path,
+        ];
+        log(LogLevel.command, '\$ dart ${args.join(' ')}');
+        final code = await _runner.stream(
+          dartExe,
+          args,
+          workingDirectory: plan.localRepoPath,
+          runInShell: runInShell,
+          onLine: (line, {required isError}) =>
+              log(isError ? LogLevel.warning : LogLevel.info, line),
+        );
+        if (code != 0 || !destFile.existsSync()) {
+          log(LogLevel.warning, 'AOT CLI compilation exited with code $code; falling back to dart pub global quds.');
+          return StepRunState.warning;
+        }
+      } else {
+        log(LogLevel.info, 'No prebuilt AOT CLI bundle present; continuing with pub-cache quds CLI.');
+        return StepRunState.done;
+      }
+
+      if (_os != DesktopOs.windows) {
+        await _runner.run('chmod', ['+x', destFile.path]);
+      }
+      if (plan.addToPath) {
+        await _persistPath(report.homeDir, binDir.path, log);
+      }
+      lastInstalledAotCliPath = destFile.path;
+      log(
+        LogLevel.success,
+        'Native AOT quds CLI installed at ${destFile.path} (~25ms startup).',
+      );
+      return StepRunState.done;
+    } catch (e) {
+      log(LogLevel.warning, 'Native AOT CLI step skipped: $e');
+      return StepRunState.warning;
+    }
+  }
 
   Future<StepRunState> _installQudsIde({
     required SystemReport report,

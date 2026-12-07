@@ -1132,5 +1132,54 @@ void main() {
         tmpHome.deleteSync(recursive: true);
       }
     });
+
+    test('v2.2.0 bundles Quds IDE 3.5.0+20 and detects native AOT CLI bundle',
+        () {
+      const checker = QudsWebControlReleaseChecker();
+      expect(checker.bundledIdeVersion, '3.5.0+20');
+
+      final tmpDir = Directory.systemTemp.createTempSync('quds_aot_bundle_');
+      try {
+        File('${tmpDir.path}/quds').writeAsStringSync('#!/bin/sh\necho ok\n');
+        File('${tmpDir.path}/quds.exe').writeAsStringSync('MZ');
+
+        final linuxEngine = InstallerEngine(
+          runner: _FakeCommandRunner(),
+          osOverride: DesktopOs.linux,
+        );
+        expect(linuxEngine.hasPrebuiltAotCliBundle(tmpDir.path), isTrue);
+        expect(
+          linuxEngine.findPrebuiltAotCliBinary(tmpDir.path)?.path,
+          endsWith('/quds'),
+        );
+
+        final winEngine = InstallerEngine(
+          runner: _FakeCommandRunner(),
+          osOverride: DesktopOs.windows,
+        );
+        expect(winEngine.hasPrebuiltAotCliBundle(tmpDir.path), isTrue);
+        expect(
+          winEngine.findPrebuiltAotCliBinary(tmpDir.path)?.path,
+          endsWith('/quds.exe'),
+        );
+
+        final steps = linuxEngine.buildSteps(
+          const InstallPlan(
+            source: InstallSource.pubDev,
+            qudsVersion: '0.2.0-beta.1',
+            addToPath: true,
+            removeLegacyQudsLang: false,
+            installEditorSupport: false,
+            selectedEditorIds: {},
+            runVerification: false,
+            setupQweb: false,
+            installAotCli: true,
+          ),
+        );
+        expect(steps.map((s) => s.id), contains('aot_cli'));
+      } finally {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
   });
 }

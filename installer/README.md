@@ -1,26 +1,26 @@
-# Quds Desktop Installer (`quds_installer` v2.1.0)
+# Quds Desktop Installer (`quds_installer` v2.2.0)
 
 Cross-platform desktop installer, environment analyzer, and **complete Quds Developer Tools Suite bundler** for the **Quds programming language**, distributed as a **single clickable file** for **Windows (`.exe`), macOS (`.dmg`), and Linux (standalone binary)**.
 
-## Bundled Quds Developer Tools Suite (v2.1.0)
+## Bundled Quds Developer Tools Suite (v2.2.0)
 
-Every single-file desktop installer accommodates, detects, installs, updates, and creates OS shortcuts & CLI launchers for the entire Quds ecosystem — **zero Flutter SDK required on the user's machine**:
+Every single-file desktop installer detects, installs, updates, and configures OS shortcuts & CLI launchers for the entire Quds 1.3 ecosystem — **zero Flutter SDK required on the user's machine**:
 
 | Tool | Bundled Version | CLI Launcher | What It Provides |
 |---|---|---|---|
-| **Quds CLI & Quds Web** | `0.1.0-alpha.13` | `quds`, `qweb` | Compiler, Interpreter v2 (15 engine upgrades), static analyzer, `quds test`, `.qapp` / `.qpkg` packager, Ed25519 signing, `qweb serve`, and `qweb panel` |
-| **Quds IDE** (`tools/quds_ide`) | `v2.4.0` | `quds-ide` | Standalone Quds IDE (written 100% in Quds) with **13 project templates** (including UV 3D `.obj` + Shader, `quds:table`, `quds:workers` + `quds:streams`, AI MCP Tools), **Stateful Hot-Reload**, **Time-Travel Scrubber**, **Smart Diagnostics**, 4-tier `pub.dev` Explorer, GPU 2D/3D & web preview, and signed `.qapp` export |
+| **Native AOT Quds CLI & Quds Web** | `v1.3` (`quds` AOT + `qweb`) | `quds`, `qweb` | **Precompiled native AOT `quds` binary (~25ms startup, 965× faster)**, 9.4×–24.9× faster incremental compiler, multi-core `quds build --jobs=auto`, `quds compile exe` & `wasm --html`, `quds lint --fix`, `quds test --coverage`, `quds doc --serve`, `quds audit`, `quds lock`, Rust-style rich diagnostics (`--format=json`), safe policy-gated `quds:ffi`, Interpreter v2 + class-method Bytecode VM, and `qweb serve` / `qweb panel` |
+| **Quds IDE** (`tools/quds_ide`) | `v3.5.0` | `quds-ide` | Standalone VS Code-class Quds IDE (written 100% in Quds) with **new smooth ribbon Q app icon**, **VS Code-style resizable & repositionable sidebar/panel**, compact 25px file explorer, Sticky Scroll, Inline Color Picker, Conditional Breakpoints & Logpoints, AST Refactoring, Gutter Diff & Coverage, 13 templates, **Stateful Hot-Reload**, **Time-Travel Scrubber**, **Smart Diagnostics**, 4-tier `pub.dev` Explorer, GPU 2D/3D & web preview, and signed `.qapp` export |
 | **Quds Player** (`runtime/quds_player`) | `v2.1.1` | `quds-player` | Universal `.qapp` executable runtime launcher (written 100% in Quds) with **GPU UV Texture Mapping** for `.obj` & `meshGrid`, **Live Session Checkpoints**, **Capability Audit Trail & Timed/1-Use Leases**, 28-Capability Permissions Hub, `quds:channels` shims, background services, and OS `.qapp` MIME file association |
 | **Quds Web Control** (`tools/quds_control`) | `v4.0.0` | `quds-web-control` | Hardened desktop cockpit for local & remote `qweb panel` servers (smart multi-language editor, package manager, workspace sync, startup hooks, and host telemetry) |
 | **Quds Studio** (`tools/quds_studio`) *(Optional)* | `v7.4.0` | `quds-studio` | Interactive playground with 72 2D/3D games, 347 live examples, AST debugger, Pixel Art studio, and scientific geometry/plot canvas |
 | **8 Editor & AI Extensions** | Latest | `quds install` | VS Code, Cursor, Antigravity IDE, Windsurf, VSCodium, VS Code Insiders, Android Studio / JetBrains, and Claude Code |
 
-## What's New in v2.1.0
+## What's New in v2.2.0
 
-- **Interpreter v2 + Visual Dev Tools Bundled:** Bundles prebuilt **Quds IDE (`v2.4.0`)**, **Quds Player (`v2.1.1`)**, **Quds Web Control (`v4.0.0`)**, and optional **Quds Studio (`v7.4.0`)** directly inside the Windows `.exe`, Linux ELF, and macOS `.dmg` payloads (`quds_ide_bundle`, `quds_player_bundle`, `quds_web_control_bundle`, `quds_studio_bundle`).
-- **One-Click Full Dev Suite Selector & Individual Controls:** Step 1 presents a dedicated **Developer Tools & Runtime Suite** readiness checklist; Step 2 provides a 1-click **"Select Full Dev Suite"** toggle alongside per-tool switches and shortcut toggles; Step 4 adds direct **Launch** buttons for every installed tool.
-- **Automatic `.qapp` File Association & Local Quds Source Builds:** On Linux, installing **Quds Player** registers `application/x-quds-app` (`*.qapp`) MIME metadata alongside `~/.local/bin/quds-player` and `.desktop` launchers. When building from a local repository checkout, the installer automatically runs `dart run bin/quds.dart build` before `flutter build --release --target .dart_tool/quds/out/lib/main.dart` for 100%-Quds apps (`Quds IDE` & `Quds Player`).
-- **Automatic SemVer Release Upgrade Detection:** Compares per-tool JSON version stamps (`quds_ide_version.json`, `quds_player_version.json`, `quds_studio_version.json`, `quds_web_control_version.json`) against GitHub Releases and downloads newer prebuilt archives automatically.
+- **Native AOT `quds` CLI Bundled (`quds_cli_aot_bundle`):** Installs a precompiled native executable directly into `~/.quds/bin/quds` (or `%LOCALAPPDATA%\Quds\bin\quds.exe`) and adds it to `PATH`, cutting CLI startup from `~24s` (JIT cold run) down to **~25ms (965× faster)**.
+- **Quds IDE `v3.5.0` Bundled:** Includes the new smooth ribbon Q app icon, flexible VS Code-style resizable/repositionable panels & sidebar, compact explorer, and full Quds 1.3 ergonomics + lint auto-fix support.
+- **Full Quds 1.3 Toolchain Ready Out of the Box:** Ships `quds build --jobs=auto`, `quds compile exe` & `wasm --html`, `quds lint --fix`, `quds test --coverage`, `quds doc --serve`, `quds audit`, `quds lock`, and Rust-style diagnostics (`--format=json`).
+- **One-Click Full Dev Suite Selector & Automatic `.qapp` MIME Association:** Step 1 checks all 4 Developer Tools + Native AOT CLI; Step 2 provides a 1-click **"Select Full Dev Suite"** toggle plus per-tool & AOT CLI toggles; Step 4 adds direct **Launch** buttons for every installed tool.
 
 ## Features
 

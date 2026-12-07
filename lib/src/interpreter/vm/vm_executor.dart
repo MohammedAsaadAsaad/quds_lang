@@ -1,16 +1,16 @@
 part of '../bytecode_vm.dart';
 
 final class _VmScratchBanks {
-  static final Int64List emptyI64 = Int64List(0);
+  static final List<int> emptyI64 = _allocIntBuf(0);
   static final Float64List emptyF64 = Float64List(0);
 
   bool inUse = false;
-  Int64List iReg = Int64List(4096);
+  List<int> iReg = _allocIntBuf(4096);
   Float64List fReg = Float64List(2048);
   List<Object?> oReg = List<Object?>.filled(1024, null);
   List<_QudsIntList?> ilReg = List<_QudsIntList?>.filled(256, null);
   List<_QudsFloatList?> flReg = List<_QudsFloatList?>.filled(256, null);
-  List<Int64List> ilData = List<Int64List>.filled(256, emptyI64);
+  List<List<int>> ilData = List<List<int>>.filled(256, emptyI64);
   List<Float64List> flData = List<Float64List>.filled(256, emptyF64);
   Int32List retFn = Int32List(260);
   Int32List retIp = Int32List(260);
@@ -30,12 +30,12 @@ final class _VmScratchBanks {
     int needFL,
     int needFrames,
   ) {
-    if (iReg.length < needI) iReg = Int64List(needI);
+    if (iReg.length < needI) iReg = _allocIntBuf(needI);
     if (fReg.length < needF) fReg = Float64List(needF);
     if (oReg.length < needO) oReg = List<Object?>.filled(needO, null);
     if (ilReg.length < needIL) {
       ilReg = List<_QudsIntList?>.filled(needIL, null);
-      ilData = List<Int64List>.filled(needIL, emptyI64);
+      ilData = List<List<int>>.filled(needIL, emptyI64);
     }
     if (flReg.length < needFL) {
       flReg = List<_QudsFloatList?>.filled(needFL, null);
@@ -144,7 +144,7 @@ class QudsBytecodeVm {
     final iConsts = curFn.iConsts;
     final fConsts = curFn.fConsts;
     final oConsts = curFn.oConsts;
-    final iReg = Int64List(math.max(16, curFn.iSize + 2));
+    final iReg = _allocIntBuf(math.max(16, curFn.iSize + 2));
     final fReg = Float64List(math.max(16, curFn.fSize + 2));
     final oReg = List<Object?>.filled(math.max(8, curFn.oSize + 2), null);
     final printed = <String>[];
@@ -1569,7 +1569,7 @@ class QudsBytecodeVm {
                 );
               }
             }
-            final argVal = iReg[iBp + b] + (c >> 10);
+            final argVal = iReg[iBp + b] + _unpackSignedDelta10(c);
             retFn[spFrame] = curFnIdx;
             retIp[spFrame] = ip;
             retDst[spFrame] = a;
@@ -2081,7 +2081,7 @@ class QudsBytecodeVm {
   /// loop counters and typed-data pointers in hardware registers with zero spills.
   @pragma('vm:never-inline')
   static int _execIListStrideSet(
-    Int64List data,
+    List<int> data,
     int m,
     int end,
     int stride,
@@ -2484,7 +2484,7 @@ class QudsBytecodeVm {
       returnBank: effectiveRetBank,
       code: Int32List.fromList(code),
       lines: Int32List.fromList(lines),
-      iConsts: Int64List.fromList(iConsts),
+      iConsts: _intBufFrom(iConsts),
       fConsts: Float64List.fromList(fConsts),
       oConsts: oConsts,
       callSites: [site],
@@ -2518,7 +2518,7 @@ class QudsBytecodeVm {
     QudsBytecodeFunction fn,
     QudsPureIntSelfRecSpec spec,
     int argVal, {
-    required Int64List iReg,
+    required List<int> iReg,
     required int iBpStart,
     required Int32List retIp,
     required Int32List retDst,
@@ -2593,7 +2593,7 @@ class QudsBytecodeVm {
             iReg[iBp + retDst[sp]] = v;
           }
         case QudsOp.callSelfI1Sub:
-          final nextArg = iReg[iBp + b] + (c >> 10);
+          final nextArg = iReg[iBp + b] + _unpackSignedDelta10(c);
           steps += 5;
           if (steps > stepLimit) {
             throw QudsPolicyViolationException(

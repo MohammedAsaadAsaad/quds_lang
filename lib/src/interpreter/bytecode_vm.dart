@@ -40,3 +40,24 @@ part 'vm/vm_program_compiler.dart';
 part 'vm/vm_function_compiler.dart';
 part 'vm/vm_loop_fusion.dart';
 part 'vm/vm_executor.dart';
+
+/// True when running under Dart-to-JavaScript (Web), where `Int64List` throws
+/// `UnsupportedError` at runtime.
+const bool _isWebJs = identical(0, 0.0);
+
+/// Allocates a fixed-length integer buffer: unboxed [Int64List] on native
+/// VM/AOT/Wasm, and fixed-length [List<int>] on JavaScript Web.
+List<int> _allocIntBuf(int length) =>
+    _isWebJs ? List<int>.filled(length, 0) : Int64List(length);
+
+/// Copies [values] into an integer buffer: [Int64List] on native VM/AOT/Wasm,
+/// and fixed-length [List<int>] on JavaScript Web.
+List<int> _intBufFrom(List<int> values) => _isWebJs
+    ? List<int>.from(values, growable: false)
+    : Int64List.fromList(values);
+
+/// Unpacks a signed delta packed in bits 10..31 of a 32-bit instruction operand
+/// without Dart2JS's unsigned bitwise right-shift wraparound.
+@pragma('vm:prefer-inline')
+int _unpackSignedDelta10(int c) =>
+    _isWebJs ? (c - (c & 0x3FF)) ~/ 1024 : (c >> 10);

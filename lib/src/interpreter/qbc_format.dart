@@ -1169,8 +1169,17 @@ class _BinWriter {
     _builder.add(_scratch.buffer.asUint8List(0, 4).sublist(0));
   }
 
+  static const bool _isWebJs = identical(0, 0.0);
+
   void writeInt64(int v) {
-    _scratch.setInt64(0, v, Endian.little);
+    if (_isWebJs) {
+      final lo = v & 0xFFFFFFFF;
+      final hi = (v - lo) ~/ 0x100000000;
+      _scratch.setUint32(0, lo, Endian.little);
+      _scratch.setInt32(4, hi, Endian.little);
+    } else {
+      _scratch.setInt64(0, v, Endian.little);
+    }
     _builder.add(_scratch.buffer.asUint8List(0, 8).sublist(0));
   }
 
@@ -1192,7 +1201,7 @@ class _BinWriter {
     }
   }
 
-  void writeInt64List(Int64List list) {
+  void writeInt64List(List<int> list) {
     writeUint32(list.length);
     for (var i = 0; i < list.length; i++) {
       writeInt64(list[i]);
@@ -1211,6 +1220,8 @@ class _BinWriter {
 
 class _BinReader {
   _BinReader(this._bytes) : _bd = ByteData.sublistView(_bytes);
+
+  static const bool _isWebJs = identical(0, 0.0);
 
   final Uint8List _bytes;
   final ByteData _bd;
@@ -1248,6 +1259,12 @@ class _BinReader {
 
   int readInt64() {
     _require(8);
+    if (_isWebJs) {
+      final lo = _bd.getUint32(_pos, Endian.little);
+      final hi = _bd.getInt32(_pos + 4, Endian.little);
+      _pos += 8;
+      return hi * 0x100000000 + lo;
+    }
     final v = _bd.getInt64(_pos, Endian.little);
     _pos += 8;
     return v;
@@ -1278,10 +1295,10 @@ class _BinReader {
     return out;
   }
 
-  Int64List readInt64List() {
+  List<int> readInt64List() {
     final len = readUint32();
     _require(len * 8);
-    final out = Int64List(len);
+    final out = _isWebJs ? List<int>.filled(len, 0) : Int64List(len);
     for (var i = 0; i < len; i++) {
       out[i] = readInt64();
     }

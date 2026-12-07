@@ -375,7 +375,7 @@ class QudsBytecodeFunction {
   final int returnBank;
   final Int32List code;
   final Int32List lines;
-  final Int64List iConsts;
+  final List<int> iConsts;
   final Float64List fConsts;
   final List<Object?> oConsts;
   final List<QudsBytecodeCallSite> callSites;

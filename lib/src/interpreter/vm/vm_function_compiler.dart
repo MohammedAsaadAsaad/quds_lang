@@ -69,8 +69,8 @@ QudsPureIntSelfRecSpec? _analyzePureIntSelfRec(List<int> code) {
       final r3 = (w3 >> 8) & 0x3FF;
       final addB = (w3 >> 18) & 0x3FF;
       final retA = (w4 >> 8) & 0x3FF;
-      final d1 = c1 >> 10;
-      final d2 = c2 >> 10;
+      final d1 = _unpackSignedDelta10(c1);
+      final d2 = _unpackSignedDelta10(c2);
       if (r1 != 0 &&
           r2 != 0 &&
           r1 != r2 &&
@@ -560,7 +560,7 @@ abstract class _RegFnCompilerBase {
     } else {
       // Patch final `iSize` into all `callSelfI1Sub` and `retSelfI` instructions!
       for (final (ip, delta) in _selfCallPatches) {
-        _patchC(ip, (delta << 10) | (_iMax & 0x3FF));
+        _patchC(ip, (delta * 1024) + (_iMax & 0x3FF));
       }
       for (final ip in _selfRetPatches) {
         _patchC(ip, _iMax);
@@ -592,7 +592,7 @@ abstract class _RegFnCompilerBase {
       returnBank: retBank,
       code: Int32List.fromList(_code),
       lines: Int32List.fromList(_lines),
-      iConsts: Int64List.fromList(_iConsts),
+      iConsts: _intBufFrom(_iConsts),
       fConsts: Float64List.fromList(_fConsts),
       oConsts: List<Object?>.unmodifiable(_oConsts),
       callSites: List<QudsBytecodeCallSite>.unmodifiable(_callSites),
@@ -643,7 +643,7 @@ abstract class _RegFnCompilerBase {
       returnBank: _Bank.o,
       code: Int32List.fromList(_code),
       lines: Int32List.fromList(_lines),
-      iConsts: Int64List.fromList(_iConsts),
+      iConsts: _intBufFrom(_iConsts),
       fConsts: Float64List.fromList(_fConsts),
       oConsts: List<Object?>.unmodifiable(_oConsts),
       callSites: List<QudsBytecodeCallSite>.unmodifiable(_callSites),

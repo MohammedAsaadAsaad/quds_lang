@@ -105,6 +105,9 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
     setState(() {
       _isRunning = true;
       _runtimeError = null;
+      if (!preserveInputs) {
+        _richOutputs = const [];
+      }
     });
 
     final sw = Stopwatch()..start();
@@ -143,6 +146,8 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
       setState(() {
         _isRunning = false;
         _lastElapsedMs = sw.elapsedMilliseconds;
+        _consoleLines = const [];
+        _richOutputs = const [];
         _runtimeError = '$e';
       });
     }

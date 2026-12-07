@@ -1,29 +1,30 @@
 part of '../bytecode_vm.dart';
 
-/// Fast unboxed growable 64-bit integer list backed by [Int64List].
+/// Fast unboxed growable 64-bit integer list backed by [Int64List] on native
+/// platforms and fixed-length [List<int>] on JavaScript Web.
 final class _QudsIntList {
-  _QudsIntList() : data = Int64List(16);
+  _QudsIntList() : data = _allocIntBuf(16);
 
-  Int64List data;
+  List<int> data;
   int length = 0;
 
   @pragma('vm:prefer-inline')
-  Int64List grow() {
+  List<int> grow() {
     final len = length;
-    final grown = Int64List(len << 1);
+    final grown = _allocIntBuf(len << 1);
     grown.setRange(0, len, data);
     data = grown;
     return grown;
   }
 
   @pragma('vm:prefer-inline')
-  Int64List ensureCapacity(int needed) {
+  List<int> ensureCapacity(int needed) {
     if (needed <= data.length) return data;
     var cap = data.length;
     while (cap < needed) {
       cap <<= 1;
     }
-    final grown = Int64List(cap);
+    final grown = _allocIntBuf(cap);
     grown.setRange(0, length, data);
     data = grown;
     return grown;

@@ -274,34 +274,51 @@ class _QudsPadCodeEditorState extends State<QudsPadCodeEditor> {
                 ),
               ),
               Expanded(
-                child: TextField(
-                  key: const Key('qudspad_code_field'),
-                  controller: widget.controller,
-                  focusNode: _focusNode,
-                  scrollController: _editorScroll,
-                  maxLines: null,
-                  expands: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  keyboardType: TextInputType.multiline,
-                  cursorColor: const Color(0xFF10B981),
-                  style: TextStyle(
-                    fontFamily: 'JetBrains Mono',
-                    fontSize: fontSize,
-                    height: lineHeight,
-                    color: widget.isDark
-                        ? const Color(0xFFE2E8F0)
-                        : const Color(0xFF0F172A),
-                  ),
-                  decoration: const InputDecoration(
-                    border: InputBorder.none,
-                    isCollapsed: true,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 14,
-                    ),
-                  ),
-                  onChanged: widget.onChanged,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    var maxCols = 40;
+                    for (final ln in widget.controller.text.split('\n')) {
+                      if (ln.length > maxCols) maxCols = ln.length;
+                    }
+                    final contentWidth = (maxCols * 8.6 + 64)
+                        .clamp(constraints.maxWidth, 2400.0);
+                    return SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        width: contentWidth,
+                        height: constraints.maxHeight,
+                        child: TextField(
+                          key: const Key('qudspad_code_field'),
+                          controller: widget.controller,
+                          focusNode: _focusNode,
+                          scrollController: _editorScroll,
+                          maxLines: null,
+                          expands: true,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          keyboardType: TextInputType.multiline,
+                          cursorColor: const Color(0xFF10B981),
+                          style: TextStyle(
+                            fontFamily: 'JetBrains Mono',
+                            fontSize: fontSize,
+                            height: lineHeight,
+                            color: widget.isDark
+                                ? const Color(0xFFE2E8F0)
+                                : const Color(0xFF0F172A),
+                          ),
+                          decoration: const InputDecoration(
+                            border: InputBorder.none,
+                            isCollapsed: true,
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 14,
+                            ),
+                          ),
+                          onChanged: widget.onChanged,
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ),
             ],

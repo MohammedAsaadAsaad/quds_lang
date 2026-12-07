@@ -748,7 +748,8 @@ class _DartToQudsEmitter {
       if (stmts.length != 1) return true;
       final single = stmts.single;
       if (single is d.ExpressionStatement) {
-        return !_canInlineLambdaExpr(single.expression);
+        return !_canInlineLambdaExpr(single.expression) &&
+            !_isInlineLambdaAssignment(single.expression);
       }
       if (single is d.ReturnStatement && single.expression != null) {
         return !_canInlineLambdaExpr(single.expression!);
@@ -756,6 +757,21 @@ class _DartToQudsEmitter {
       return true;
     }
     return true;
+  }
+
+  bool _isInlineLambdaAssignment(d.Expression expr) {
+    if (expr is! d.AssignmentExpression) return false;
+    const allowedOps = {'=', '+=', '-=', '*=', '/='};
+    if (!allowedOps.contains(expr.operator.lexeme)) return false;
+    final lhs = expr.leftHandSide;
+    if (lhs is! d.SimpleIdentifier &&
+        lhs is! d.PrefixedIdentifier &&
+        lhs is! d.PropertyAccess &&
+        lhs is! d.IndexExpression) {
+      return false;
+    }
+    if (expr.rightHandSide is d.AssignmentExpression) return false;
+    return _canInlineLambdaExpr(expr.rightHandSide);
   }
 
   bool _canInlineLambdaExpr(d.Expression expr) {
@@ -1306,8 +1322,7 @@ class _DartToQudsEmitter {
       final iifeBody = _extractIifeBlockBody(v.initializer);
       if (isLate && isFinal && !isStatic && iifeBody != null) {
         final stmts = _statements(iifeBody.block.statements, depth + 1);
-        final bodyText =
-            stmts.isEmpty ? '${'  ' * (depth + 1)}return' : stmts;
+        final bodyText = stmts.isEmpty ? '${'  ' * (depth + 1)}return' : stmts;
         final lazyType = typeText ?? 'dynamic';
         lines.add('$pad$name: $lazyType by lazy:\n$bodyText');
       } else if (v.initializer != null) {
@@ -1424,7 +1439,8 @@ class _DartToQudsEmitter {
       return '$pad${staticPrefix}property $safeName: $typeName';
     }
 
-    final buf = StringBuffer('$pad${staticPrefix}property $safeName: $typeName:\n');
+    final buf =
+        StringBuffer('$pad${staticPrefix}property $safeName: $typeName:\n');
     if (getter != null && getter.body is! d.EmptyFunctionBody) {
       final body = getter.body;
       _withScope(() {
@@ -2004,6 +2020,65 @@ class _DartToQudsEmitter {
     return buf.toString();
   }
 
+  (String, String, String)? _tryQuds13PairForHeader(
+    d.DartPattern pattern,
+    d.Expression iterable,
+    int depth,
+  ) {
+    // 1) `for (final MapEntry(key: k, value: v) in map.entries)` -> `for (k, v) in map:`
+    if (pattern is d.ObjectPattern &&
+        pattern.type.name.lexeme == 'MapEntry' &&
+        pattern.fields.length == 2) {
+      String? keyVar;
+      String? valVar;
+      for (final field in pattern.fields) {
+        final effectiveName = field.effectiveName;
+        final sub = field.pattern;
+        if (sub is! d.DeclaredVariablePattern) return null;
+        if (effectiveName == 'key') {
+          keyVar = sub.name.lexeme;
+        } else if (effectiveName == 'value') {
+          valVar = sub.name.lexeme;
+        } else {
+          return null;
+        }
+      }
+      if (keyVar != null &&
+          valVar != null &&
+          !_qudsReservedIdentifiers.contains(keyVar) &&
+          !_qudsReservedIdentifiers.contains(valVar)) {
+        if (iterable is d.PrefixedIdentifier &&
+            iterable.identifier.name == 'entries') {
+          return (keyVar, valVar, iterable.prefix.name);
+        }
+        if (iterable is d.PropertyAccess &&
+            !iterable.isNullAware &&
+            iterable.propertyName.name == 'entries' &&
+            iterable.target != null) {
+          return (keyVar, valVar, _expression(iterable.target!, depth));
+        }
+      }
+    }
+
+    // 2) `for (final (a, b) in pairs)` -> `for (a, b) in pairs:`
+    if (pattern is d.RecordPattern && pattern.fields.length == 2) {
+      final f0 = pattern.fields[0];
+      final f1 = pattern.fields[1];
+      if (f0.name == null &&
+          f1.name == null &&
+          f0.pattern is d.DeclaredVariablePattern &&
+          f1.pattern is d.DeclaredVariablePattern) {
+        final a = (f0.pattern as d.DeclaredVariablePattern).name.lexeme;
+        final b = (f1.pattern as d.DeclaredVariablePattern).name.lexeme;
+        if (!_qudsReservedIdentifiers.contains(a) &&
+            !_qudsReservedIdentifiers.contains(b)) {
+          return (a, b, _expression(iterable, depth));
+        }
+      }
+    }
+    return null;
+  }
+
   String _forStatement(d.ForStatement node, int depth) {
     final pad = '  ' * depth;
     final parts = node.forLoopParts;
@@ -2023,9 +2098,22 @@ class _DartToQudsEmitter {
     }
     if (parts is d.ForEachPartsWithPattern) {
       final awaitPrefix = node.awaitKeyword != null ? 'await ' : '';
+      final mutable = parts.keyword.lexeme == 'var';
+      if (!mutable) {
+        final pairDestructure =
+            _tryQuds13PairForHeader(parts.pattern, parts.iterable, depth);
+        if (pairDestructure != null) {
+          final (firstVar, secondVar, targetIter) = pairDestructure;
+          final body = _branchBody(
+            node.body,
+            depth + 1,
+            extraScope: [firstVar, secondVar],
+          );
+          return '$pad${awaitPrefix}for ($firstVar, $secondVar) in $targetIter:\n$body';
+        }
+      }
       final iter = _expression(parts.iterable, depth);
       final temp = _freshTemp('_qItem');
-      final mutable = parts.keyword.lexeme == 'var';
       final bodyText = _withScope(() {
         final boundNames = <String>[];
         final destructLines = _patternDestructureLines(
@@ -3088,6 +3176,14 @@ class _DartToQudsEmitter {
           return '($params)$asyncMod -> ${_withoutHoisting(() => _expression(body.expression, depth))}';
         }
         if (body is d.BlockFunctionBody) {
+          if (body.block.statements.length == 1 &&
+              body.block.statements.single is d.ExpressionStatement) {
+            final expr = (body.block.statements.single as d.ExpressionStatement)
+                .expression;
+            if (_isInlineLambdaAssignment(expr)) {
+              return '($params)$asyncMod -> ${_withoutHoisting(() => _expression(expr, depth))}';
+            }
+          }
           if (!allowBlock) {
             if (body.block.statements.length == 1 &&
                 body.block.statements.single is d.ExpressionStatement) {
@@ -3150,8 +3246,8 @@ class _DartToQudsEmitter {
         final pad = '  ' * frame.depth;
         final targetRhs = _expression(node.target, frame.depth);
         frame.lines.add('$pad$tmp = $targetRhs');
-        frame.lines.add(
-            _emitCascadeSections(tmp, node.cascadeSections, frame.depth));
+        frame.lines
+            .add(_emitCascadeSections(tmp, node.cascadeSections, frame.depth));
         return tmp;
       }
       _fail(node, 'Dart cascade (..) requires manual migration to Quds with');

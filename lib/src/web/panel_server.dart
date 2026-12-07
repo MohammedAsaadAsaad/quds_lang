@@ -81,7 +81,7 @@ class QudsPanelServer {
     this.behindTlsProxy = false,
     List<String> allowedIps = const [],
     this.qudsCliEntrypoint,
-    this.panelVersion = '0.1.0-alpha.8',
+    this.panelVersion = '0.2.0',
     this.serverStarter,
   }) : _ipAllowlist = QudsIpAllowlist(allowedIps);
 

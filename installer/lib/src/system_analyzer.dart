@@ -5,7 +5,7 @@ import 'models.dart';
 import 'release_checker.dart';
 
 /// Default Quds version targeted on pub.dev by the installer.
-const defaultQudsVersion = '0.1.0-alpha.13';
+const defaultQudsVersion = '0.2.0';
 
 /// Abstraction for launching external processes so tests can simulate any OS.
 abstract class CommandRunner {
@@ -72,19 +72,17 @@ class SystemCommandRunner implements CommandRunner {
     final outDone = process.stdout
         .transform(const SystemEncoding().decoder)
         .listen((chunk) {
-          for (final line in chunk.split(RegExp(r'\r?\n'))) {
-            if (line.trim().isNotEmpty) onLine(line, isError: false);
-          }
-        })
-        .asFuture<void>();
+      for (final line in chunk.split(RegExp(r'\r?\n'))) {
+        if (line.trim().isNotEmpty) onLine(line, isError: false);
+      }
+    }).asFuture<void>();
     final errDone = process.stderr
         .transform(const SystemEncoding().decoder)
         .listen((chunk) {
-          for (final line in chunk.split(RegExp(r'\r?\n'))) {
-            if (line.trim().isNotEmpty) onLine(line, isError: true);
-          }
-        })
-        .asFuture<void>();
+      for (final line in chunk.split(RegExp(r'\r?\n'))) {
+        if (line.trim().isNotEmpty) onLine(line, isError: true);
+      }
+    }).asFuture<void>();
     final code = await process.exitCode;
     await Future.wait([outDone, errDone]);
     return code;
@@ -99,10 +97,11 @@ class SystemAnalyzer {
     DesktopOs? osOverride,
     Map<String, String>? environmentOverride,
     QudsWebControlReleaseChecker? releaseChecker,
-  }) : _runner = runner ?? const SystemCommandRunner(),
-       _os = osOverride ?? _detectOs(),
-       _env = environmentOverride ?? Platform.environment,
-       _releaseChecker = releaseChecker ?? const QudsWebControlReleaseChecker();
+  })  : _runner = runner ?? const SystemCommandRunner(),
+        _os = osOverride ?? _detectOs(),
+        _env = environmentOverride ?? Platform.environment,
+        _releaseChecker =
+            releaseChecker ?? const QudsWebControlReleaseChecker();
 
   final CommandRunner _runner;
   final DesktopOs _os;
@@ -136,104 +135,106 @@ class SystemAnalyzer {
       case 'dart':
         return switch (os) {
           DesktopOs.windows => const PrerequisiteAction(
-            titleAr: 'تثبيت Dart SDK عبر winget',
-            titleEn: 'Install Dart SDK via winget',
-            command: 'winget install --id Google.DartSDK -e',
-            downloadUrl: 'https://dart.dev/get-dart',
-            executable: 'winget',
-            arguments: [
-              'install',
-              '--id',
-              'Google.DartSDK',
-              '-e',
-              '--accept-package-agreements',
-              '--accept-source-agreements',
-            ],
-            canRunDirectly: true,
-          ),
+              titleAr: 'تثبيت Dart SDK عبر winget',
+              titleEn: 'Install Dart SDK via winget',
+              command: 'winget install --id Google.DartSDK -e',
+              downloadUrl: 'https://dart.dev/get-dart',
+              executable: 'winget',
+              arguments: [
+                'install',
+                '--id',
+                'Google.DartSDK',
+                '-e',
+                '--accept-package-agreements',
+                '--accept-source-agreements',
+              ],
+              canRunDirectly: true,
+            ),
           DesktopOs.macos => const PrerequisiteAction(
-            titleAr: 'تثبيت Dart SDK عبر Homebrew',
-            titleEn: 'Install Dart SDK via Homebrew',
-            command: 'brew tap dart-lang/dart && brew install dart',
-            downloadUrl: 'https://dart.dev/get-dart',
-            executable: 'sh',
-            arguments: ['-c', 'brew tap dart-lang/dart && brew install dart'],
-            canRunDirectly: true,
-          ),
+              titleAr: 'تثبيت Dart SDK عبر Homebrew',
+              titleEn: 'Install Dart SDK via Homebrew',
+              command: 'brew tap dart-lang/dart && brew install dart',
+              downloadUrl: 'https://dart.dev/get-dart',
+              executable: 'sh',
+              arguments: ['-c', 'brew tap dart-lang/dart && brew install dart'],
+              canRunDirectly: true,
+            ),
           DesktopOs.linux => const PrerequisiteAction(
-            titleAr: 'تثبيت Dart SDK من مستودع Google الرسمي',
-            titleEn: 'Install Dart SDK from Google APT repo',
-            command: 'sudo apt-get update && sudo apt-get install -y apt-transport-https curl gnupg && curl -fsSL https://dl-ssl.google.com/linux/linux_signing_key.pub | sudo gpg --dearmor -o /usr/share/keyrings/dart.gpg && echo "deb [signed-by=/usr/share/keyrings/dart.gpg arch=\$(dpkg --print-architecture)] https://storage.googleapis.com/download.dartlang.org/linux/debian stable main" | sudo tee /etc/apt/sources.list.d/dart_stable.list && sudo apt-get update && sudo apt-get install -y dart',
-            downloadUrl: 'https://dart.dev/get-dart',
-          ),
+              titleAr: 'تثبيت Dart SDK من مستودع Google الرسمي',
+              titleEn: 'Install Dart SDK from Google APT repo',
+              command:
+                  'sudo apt-get update && sudo apt-get install -y apt-transport-https curl gnupg && curl -fsSL https://dl-ssl.google.com/linux/linux_signing_key.pub | sudo gpg --dearmor -o /usr/share/keyrings/dart.gpg && echo "deb [signed-by=/usr/share/keyrings/dart.gpg arch=\$(dpkg --print-architecture)] https://storage.googleapis.com/download.dartlang.org/linux/debian stable main" | sudo tee /etc/apt/sources.list.d/dart_stable.list && sudo apt-get update && sudo apt-get install -y dart',
+              downloadUrl: 'https://dart.dev/get-dart',
+            ),
         };
       case 'git':
         return switch (os) {
           DesktopOs.windows => const PrerequisiteAction(
-            titleAr: 'تثبيت Git عبر winget',
-            titleEn: 'Install Git via winget',
-            command: 'winget install --id Git.Git -e',
-            downloadUrl: 'https://git-scm.com/downloads',
-            executable: 'winget',
-            arguments: [
-              'install',
-              '--id',
-              'Git.Git',
-              '-e',
-              '--accept-package-agreements',
-              '--accept-source-agreements',
-            ],
-            canRunDirectly: true,
-          ),
+              titleAr: 'تثبيت Git عبر winget',
+              titleEn: 'Install Git via winget',
+              command: 'winget install --id Git.Git -e',
+              downloadUrl: 'https://git-scm.com/downloads',
+              executable: 'winget',
+              arguments: [
+                'install',
+                '--id',
+                'Git.Git',
+                '-e',
+                '--accept-package-agreements',
+                '--accept-source-agreements',
+              ],
+              canRunDirectly: true,
+            ),
           DesktopOs.macos => const PrerequisiteAction(
-            titleAr: 'تثبيت أدوات Git عبر Xcode CLT',
-            titleEn: 'Install Git via Xcode Command Line Tools',
-            command: 'xcode-select --install',
-            downloadUrl: 'https://git-scm.com/download/mac',
-            executable: 'xcode-select',
-            arguments: ['--install'],
-            canRunDirectly: true,
-          ),
+              titleAr: 'تثبيت أدوات Git عبر Xcode CLT',
+              titleEn: 'Install Git via Xcode Command Line Tools',
+              command: 'xcode-select --install',
+              downloadUrl: 'https://git-scm.com/download/mac',
+              executable: 'xcode-select',
+              arguments: ['--install'],
+              canRunDirectly: true,
+            ),
           DesktopOs.linux => const PrerequisiteAction(
-            titleAr: 'تثبيت Git عبر apt',
-            titleEn: 'Install Git via apt',
-            command: 'sudo apt-get update && sudo apt-get install -y git',
-            downloadUrl: 'https://git-scm.com/download/linux',
-          ),
+              titleAr: 'تثبيت Git عبر apt',
+              titleEn: 'Install Git via apt',
+              command: 'sudo apt-get update && sudo apt-get install -y git',
+              downloadUrl: 'https://git-scm.com/download/linux',
+            ),
         };
       case 'flutter':
         return switch (os) {
           DesktopOs.windows => const PrerequisiteAction(
-            titleAr: 'دليل تثبيت Flutter لنظام Windows',
-            titleEn: 'Flutter Setup Guide for Windows',
-            command: 'winget install --id Google.Flutter -e',
-            downloadUrl: 'https://docs.flutter.dev/get-started/install/windows',
-            executable: 'winget',
-            arguments: [
-              'install',
-              '--id',
-              'Google.Flutter',
-              '-e',
-              '--accept-package-agreements',
-              '--accept-source-agreements',
-            ],
-            canRunDirectly: true,
-          ),
+              titleAr: 'دليل تثبيت Flutter لنظام Windows',
+              titleEn: 'Flutter Setup Guide for Windows',
+              command: 'winget install --id Google.Flutter -e',
+              downloadUrl:
+                  'https://docs.flutter.dev/get-started/install/windows',
+              executable: 'winget',
+              arguments: [
+                'install',
+                '--id',
+                'Google.Flutter',
+                '-e',
+                '--accept-package-agreements',
+                '--accept-source-agreements',
+              ],
+              canRunDirectly: true,
+            ),
           DesktopOs.macos => const PrerequisiteAction(
-            titleAr: 'تثبيت Flutter عبر Homebrew',
-            titleEn: 'Install Flutter via Homebrew',
-            command: 'brew install --cask flutter',
-            downloadUrl: 'https://docs.flutter.dev/get-started/install/macos',
-            executable: 'brew',
-            arguments: ['install', '--cask', 'flutter'],
-            canRunDirectly: true,
-          ),
+              titleAr: 'تثبيت Flutter عبر Homebrew',
+              titleEn: 'Install Flutter via Homebrew',
+              command: 'brew install --cask flutter',
+              downloadUrl: 'https://docs.flutter.dev/get-started/install/macos',
+              executable: 'brew',
+              arguments: ['install', '--cask', 'flutter'],
+              canRunDirectly: true,
+            ),
           DesktopOs.linux => const PrerequisiteAction(
-            titleAr: 'دليل تثبيت Flutter لنظام Linux',
-            titleEn: 'Flutter Setup Guide for Linux',
-            command: 'sudo snap install flutter --classic',
-            downloadUrl: 'https://docs.flutter.dev/get-started/install/linux',
-          ),
+              titleAr: 'دليل تثبيت Flutter لنظام Linux',
+              titleEn: 'Flutter Setup Guide for Linux',
+              command: 'sudo snap install flutter --classic',
+              downloadUrl: 'https://docs.flutter.dev/get-started/install/linux',
+            ),
         };
       default:
         return const PrerequisiteAction(
@@ -367,12 +368,15 @@ class SystemAnalyzer {
   Future<bool> openUrl(String url) async {
     try {
       final result = switch (_os) {
-        DesktopOs.windows => await _runner.run('cmd', [
-          '/c',
-          'start',
-          '',
-          url,
-        ], runInShell: true),
+        DesktopOs.windows => await _runner.run(
+            'cmd',
+            [
+              '/c',
+              'start',
+              '',
+              url,
+            ],
+            runInShell: true),
         DesktopOs.macos => await _runner.run('open', [url]),
         DesktopOs.linux => await _runner.run('xdg-open', [url]),
       };
@@ -483,9 +487,8 @@ class SystemAnalyzer {
     // On Windows, NEVER match extensionless files (e.g. Flutter's Unix bash
     // `flutter` / `dart` scripts sitting next to `flutter.bat` / `dart.bat`),
     // because CreateProcess cannot execute Unix shell scripts.
-    final suffixes = _os == DesktopOs.windows
-        ? const ['.exe', '.cmd', '.bat']
-        : const [''];
+    final suffixes =
+        _os == DesktopOs.windows ? const ['.exe', '.cmd', '.bat'] : const [''];
     for (final dir in dirs) {
       final cleanDir = dir.trim().replaceAll('"', '');
       for (final name in names) {
@@ -576,9 +579,12 @@ class SystemAnalyzer {
     SystemCheckItem? olderMatch;
     for (final exe in candidates) {
       try {
-        final res = await _runner.run(exe, [
-          '--version',
-        ], runInShell: _needsShell(exe));
+        final res = await _runner.run(
+            exe,
+            [
+              '--version',
+            ],
+            runInShell: _needsShell(exe));
         final combined = '${res.stdout} ${res.stderr}'.trim();
         final ver = extractSemver(combined);
         if (isDartVersionSupported(ver)) {
@@ -738,11 +744,14 @@ class SystemAnalyzer {
     var legacy = false;
     if (dartExe != null) {
       try {
-        final listRes = await _runner.run(dartExe, [
-          'pub',
-          'global',
-          'list',
-        ], runInShell: _needsShell(dartExe));
+        final listRes = await _runner.run(
+            dartExe,
+            [
+              'pub',
+              'global',
+              'list',
+            ],
+            runInShell: _needsShell(dartExe));
         final text = '${listRes.stdout}';
         if (RegExp(r'^quds_lang\b', multiLine: true).hasMatch(text)) {
           legacy = true;
@@ -771,9 +780,12 @@ class SystemAnalyzer {
 
     String? ver;
     try {
-      final res = await _runner.run(exe, [
-        '--version',
-      ], runInShell: _os == DesktopOs.windows);
+      final res = await _runner.run(
+          exe,
+          [
+            '--version',
+          ],
+          runInShell: _os == DesktopOs.windows);
       final match = RegExp(r'Quds CLI\s+([^\s(]+)').firstMatch('${res.stdout}');
       ver = match?.group(1);
     } catch (_) {}
@@ -837,9 +849,12 @@ class SystemAnalyzer {
 
     String? ver;
     try {
-      final res = await _runner.run(exe, [
-        '--version',
-      ], runInShell: _os == DesktopOs.windows);
+      final res = await _runner.run(
+          exe,
+          [
+            '--version',
+          ],
+          runInShell: _os == DesktopOs.windows);
       final match = RegExp(r'Quds CLI\s+([^\s(]+)').firstMatch('${res.stdout}');
       ver = match?.group(1);
     } catch (_) {}
@@ -938,8 +953,7 @@ class SystemAnalyzer {
     final latestVer = latest?.version ?? _releaseChecker.bundledControlVersion;
 
     if (detectedPath != null) {
-      final installedVer =
-          (detectedDir != null
+      final installedVer = (detectedDir != null
               ? QudsWebControlReleaseChecker.readInstalledVersion(detectedDir)
               : null) ??
           (isLegacyInstall ? '3.2.0' : null);
@@ -1082,8 +1096,10 @@ class SystemAnalyzer {
       status: CheckStatus.optional,
       latestVersion: latestVer,
       downloadUrl: latest?.downloadUrl,
-      detailAr: 'اختياري (غير إلزامي) — نسخة جاهزة لتجربة اللغة ومشاهدة أكوادها مباشرةً.',
-      detailEn: 'Optional (not required) — prebuilt interactive IDE to try Quds and inspect live code.',
+      detailAr:
+          'اختياري (غير إلزامي) — نسخة جاهزة لتجربة اللغة ومشاهدة أكوادها مباشرةً.',
+      detailEn:
+          'Optional (not required) — prebuilt interactive IDE to try Quds and inspect live code.',
     );
   }
 
@@ -1365,17 +1381,17 @@ class SystemAnalyzer {
     // JetBrains / Android Studio detection
     final jbRoots = switch (_os) {
       DesktopOs.windows => [
-        '${_env['APPDATA'] ?? '$home\\AppData\\Roaming'}\\Google',
-        '${_env['APPDATA'] ?? '$home\\AppData\\Roaming'}\\JetBrains',
-      ],
+          '${_env['APPDATA'] ?? '$home\\AppData\\Roaming'}\\Google',
+          '${_env['APPDATA'] ?? '$home\\AppData\\Roaming'}\\JetBrains',
+        ],
       DesktopOs.macos => [
-        '$home/Library/Application Support/Google',
-        '$home/Library/Application Support/JetBrains',
-      ],
+          '$home/Library/Application Support/Google',
+          '$home/Library/Application Support/JetBrains',
+        ],
       DesktopOs.linux => [
-        '${_env['XDG_CONFIG_HOME'] ?? '$home/.config'}/Google',
-        '${_env['XDG_CONFIG_HOME'] ?? '$home/.config'}/JetBrains',
-      ],
+          '${_env['XDG_CONFIG_HOME'] ?? '$home/.config'}/Google',
+          '${_env['XDG_CONFIG_HOME'] ?? '$home/.config'}/JetBrains',
+        ],
     };
     var jbDetected = false;
     var jbConfigured = false;

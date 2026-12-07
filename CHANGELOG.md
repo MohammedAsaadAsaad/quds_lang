@@ -2,6 +2,35 @@
 
 All notable changes to the Quds compiler, SDK, and CLI are documented here.
 
+## 0.2.0
+
+First non-prerelease `0.x` milestone introducing **Quds 1.3 Language Ergonomics**, a **9.4×–292.8× faster incremental compiler**, **Native AOT `quds` CLI (25 ms startup / 965× speedup)**, **class-method Bytecode VM compilation (5.35× faster)**, **multi-core Isolate builds (`--jobs=auto`)**, **first-class tooling (`lint --fix`, `test --coverage`, `doc --serve`, `compile exe/wasm --html`, `lock`, `audit`, Rust-grade rich diagnostics & `--format=json`)**, **policy-gated `quds:ffi`**, **clean modular core architecture (45 focused files)**, **Quds IDE `v3.5.0`**, and **Desktop Installer `v2.2.0`**:
+
+### Compiler, CLI & Runtime Performance
+- **Native AOT Precompiled `quds` CLI (`tool/build_cli_aot.dart`):** Compiles `quds` itself into a standalone native binary with embedded `-Dquds.version=0.2.0` — cutting CLI startup from `24,126 ms` (cold JIT) to **`25 ms` (965.0× faster)**.
+- **Smart Incremental Disk Cache & Fast Emitter:** Eliminated O(N²) emitter bottlenecks and added dependency-hashed disk caching — Cold compile `62,514 ms -> 6,674 ms` (**9.4×**), Warm compile `44,518 ms -> 1,718 ms` (**25.9×**), Dart emitter `33,089 ms -> 113 ms` (**292.8×**).
+- **Multi-Core Isolate Parallel Package Builder (`quds build --package --jobs=auto`):** Distributes multi-file package builds round-robin across Dart Isolates with byte-identical outputs and structured per-file error reporting.
+- **Bytecode VM Upgrades:** Added fast scalar kernels (`200k` numeric loop `1,166 ms -> 74 ms` = **15.8× faster**) and **plain class instance method & field bytecode compilation** (`getThisField`, `setThisField`, `loadThis` — `200k` class-method field loop `594 ms -> 111 ms` = **5.35× faster**) while preserving `E202` immutability and subclass/closure fallbacks.
+- **Standalone Native & WebAssembly Targets:** Enhanced `quds compile exe` (with artifact size summaries — `21 ms` native run vs `567 ms` interpreter = **27.0× faster**) and `quds compile wasm --html` (auto-generated WasmGC HTML runner harness).
+
+### Quds 1.3 Language Ergonomics & Migrator
+- **Inline Assignment Lambdas:** Single-statement assignment & compound-assignment lambdas (`() -> count += 1`, `() -> state.score = 0`) across compiler and interpreter.
+- **Closure Flow Promotion:** Immutable nullable locals & parameters checked via early guards/null checks stay promoted inside nested closures while mutable locals remain strictly unpromoted for soundness.
+- **Pipeline First-Arg Shorthand & Pair Destructuring:** `value |> clamp(0, 100)` alongside `_` hole placement, plus `for (k, v) in scores:` for Maps and 2-tuple records.
+- **Quds 1.3 Dart Migrator (`quds migrate`):** Emits Quds 1.3 inline assignment lambdas and `for (k, v) in map:` / `for (a, b) in pairs:` directly without temporary `_qfn`/`_qItem` boilerplate.
+
+### Developer Tooling, Diagnostics, Security & Native FFI
+- **Linter + Auto-Fixer (`quds lint --fix [--format=json]`):** 7 AST rules (`quds_lint.yaml`), safe idempotent auto-fixing for `prefer_immutable`, `unused_import`, and `unreachable_code`, plus LSP `textDocument/codeAction` quick fixes.
+- **Test Coverage & Live Docs:** `quds test --coverage` emits standard `coverage/lcov.info` mapped to original `.quds` lines; `quds doc --serve` generates searchable HTML API sites and serves them live over HTTP.
+- **Rust-Grade Rich Diagnostics (`--format=json`):** Multi-line source context snippets, aligned `^^^` carets, ANSI color support, targeted fix-it hints (`E202`, `E203`, `E308`, `{`/`;`, `import`), and machine-readable JSON output.
+- **Deterministic `quds.lock` & Security Auditor (`quds audit`):** SHA-256 project lockfile generation/tamper detection (`quds lock --verify`) and static AST capability scanning (`quds audit --strict --verify-lock`).
+- **Safe Policy-Gated `quds:ffi`:** Native C FFI bridge denied by default under `QudsExecutionPolicy`, enabled only with explicit `allowFfi: true` and library allowlists, with conditional VM/stub backends keeping `package:quds/editor_engine.dart` 100% free of `dart:io`/`dart:ffi`.
+
+### Modular Core Architecture, Quds IDE `v3.5.0` & Desktop Installer `v2.2.0`
+- **Core Modularization:** Refactored the 6 largest monolithic files (`semantics.dart`, `emitter.dart`, `bytecode_vm.dart`, `evaluator.dart`, `parser.dart`, `bin/quds.dart`) into **45 focused single-responsibility domain files** (`-81.1%` max file size, `0` analyzer issues, `0` pub publish warnings).
+- **Quds IDE (`v3.5.0`):** Ships the new smooth ribbon Q app icon, VS Code-style resizable & repositionable sidebar/panels, compact 25px file explorer, Sticky Scroll, Inline Color Picker, Conditional Breakpoints & Logpoints, AST Refactoring, and Gutter Diff/Coverage.
+- **Desktop Installer (`v2.2.0`):** Single-file Windows (`.exe`), macOS (`.dmg`), and Linux (ELF) installers now bundle **Native AOT `quds` CLI (`0.2.0`)**, **Quds IDE `v3.5.0`**, **Quds Player `v2.1.1`**, **Quds Web Control `v4.0.0`**, and optional **Quds Studio `v7.4.0`**.
+
 ## 0.1.0-alpha.13
 
 Major **Interpreter v2 (15 Engine Upgrades)**, **GPU UV Texture Mapping for `.obj` & `meshGrid`**, **Quds IDE `v2.4.0`**, **Quds Player `v2.1.1`**, and **Desktop Installer `v2.1.0`** release:

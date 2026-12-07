@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional existing GitHub Release tag to attach single-file installers to (e.g. v0.1.0-alpha.12)'
+        description: 'Optional existing GitHub Release tag to attach single-file installers to (e.g. v0.2.0)'
         required: false
         default: ''
 
@@ -229,18 +229,19 @@ jobs:
           path: installer/dist/${{ matrix.artifact_name }}
           if-no-files-found: error
 
-      - name: Upload standalone Developer Tools archives
+      - name: Upload standalone Developer Tools & Native AOT CLI archives
         uses: actions/upload-artifact@v7
         with:
           name: Quds-DevTools-${{ matrix.platform }}
           path: |
+            dist/aot_cli/*
             tools/quds_ide/dist/*
             runtime/quds_player/dist/*
             tools/quds_control/dist/*
             tools/quds_studio/dist/*
           if-no-files-found: error
 
-      - name: Attach installer & all 4 Developer Tools archives to GitHub Release (if tag exists)
+      - name: Attach installer, Native AOT CLI & all 4 Developer Tools archives to GitHub Release (if tag exists)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
@@ -252,16 +253,22 @@ jobs:
             if gh release view "$TAG" >/dev/null 2>&1; then
               gh release upload "$TAG" "$ARTIFACT" --clobber
               if [ "$PLATFORM" = "windows" ]; then
+                cp dist/aot_cli/quds.exe dist/aot_cli/Quds-CLI-Windows-x64.exe
+                gh release upload "$TAG" dist/aot_cli/Quds-CLI-Windows-x64.exe --clobber
                 gh release upload "$TAG" tools/quds_ide/dist/Quds-IDE-Windows-x64.zip --clobber
                 gh release upload "$TAG" runtime/quds_player/dist/Quds-Player-Windows-x64.zip --clobber
                 gh release upload "$TAG" tools/quds_control/dist/Quds-Web-Control-Windows-x64.zip --clobber
                 gh release upload "$TAG" tools/quds_studio/dist/Quds-Studio-Windows-x64.zip --clobber
               elif [ "$PLATFORM" = "linux" ]; then
+                cp dist/aot_cli/quds dist/aot_cli/Quds-CLI-Linux-x64
+                gh release upload "$TAG" dist/aot_cli/Quds-CLI-Linux-x64 --clobber
                 gh release upload "$TAG" tools/quds_ide/dist/Quds-IDE-Linux-x64.tar.gz --clobber
                 gh release upload "$TAG" runtime/quds_player/dist/Quds-Player-Linux-x64.tar.gz --clobber
                 gh release upload "$TAG" tools/quds_control/dist/Quds-Web-Control-Linux-x64.tar.gz --clobber
                 gh release upload "$TAG" tools/quds_studio/dist/Quds-Studio-Linux-x64.tar.gz --clobber
               elif [ "$PLATFORM" = "macos" ]; then
+                cp dist/aot_cli/quds dist/aot_cli/Quds-CLI-macOS
+                gh release upload "$TAG" dist/aot_cli/Quds-CLI-macOS --clobber
                 gh release upload "$TAG" tools/quds_ide/dist/Quds-IDE-macOS.zip --clobber
                 gh release upload "$TAG" runtime/quds_player/dist/Quds-Player-macOS.zip --clobber
                 gh release upload "$TAG" tools/quds_control/dist/Quds-Web-Control-macOS.zip --clobber

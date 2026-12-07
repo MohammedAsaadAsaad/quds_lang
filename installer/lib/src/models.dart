@@ -107,16 +107,20 @@ class SystemReport {
       nameAr: 'بيئة التطوير المتكاملة Quds IDE',
       nameEn: 'Quds IDE Desktop App',
       status: CheckStatus.optional,
-      detailAr: 'بيئة تطوير متكاملة لإنشاء تطبيقات وألعاب ومواقع قدس وإدارة حزم pub.dev وحزم .qapp.',
-      detailEn: 'Standalone Quds IDE with multi-folder projects, 4-tier pub.dev explorer, live preview & .qapp packager.',
+      detailAr:
+          'بيئة تطوير متكاملة لإنشاء تطبيقات وألعاب ومواقع قدس وإدارة حزم pub.dev وحزم .qapp.',
+      detailEn:
+          'Standalone Quds IDE with multi-folder projects, 4-tier pub.dev explorer, live preview & .qapp packager.',
     ),
     this.qudsPlayerCheck = const SystemCheckItem(
       id: 'quds_player',
       nameAr: 'مشغّل حزم قدس Quds Player (Runtime)',
       nameEn: 'Quds Player (.qapp Runtime)',
       status: CheckStatus.optional,
-      detailAr: 'مشغّل خفيف لحزم .qapp مع 28 صلاحية موحدة، خدمات خلفية، وطبقة توافق quds:channels.',
-      detailEn: 'Universal .qapp executable launcher with 28 capabilities, background services & quds:channels shims.',
+      detailAr:
+          'مشغّل خفيف لحزم .qapp مع 28 صلاحية موحدة، خدمات خلفية، وطبقة توافق quds:channels.',
+      detailEn:
+          'Universal .qapp executable launcher with 28 capabilities, background services & quds:channels shims.',
     ),
     this.qudsControlCheck = const SystemCheckItem(
       id: 'quds_control',
@@ -132,7 +136,8 @@ class SystemReport {
       nameEn: 'Quds Studio Interactive IDE (Optional)',
       status: CheckStatus.optional,
       detailAr: 'بيئة تفاعلية لتجربة اللغة مع 72 لعبة و347 مثالاً (اختياري).',
-      detailEn: 'Interactive playground with 72 games & 347 examples to explore Quds (optional).',
+      detailEn:
+          'Interactive playground with 72 games & 347 examples to explore Quds (optional).',
     ),
     required this.legacyQudsLangActive,
     required this.editors,
@@ -160,16 +165,16 @@ class SystemReport {
   final DateTime scannedAt;
 
   List<SystemCheckItem> get coreChecks => [
-    dartCheck,
-    qudsCheck,
-    qwebCheck,
-    qudsIdeCheck,
-    qudsPlayerCheck,
-    qudsStudioCheck,
-    qudsControlCheck,
-    gitCheck,
-    flutterCheck,
-  ];
+        dartCheck,
+        qudsCheck,
+        qwebCheck,
+        qudsIdeCheck,
+        qudsPlayerCheck,
+        qudsStudioCheck,
+        qudsControlCheck,
+        gitCheck,
+        flutterCheck,
+      ];
 
   bool get canInstallQuds => dartCheck.status == CheckStatus.ready;
 

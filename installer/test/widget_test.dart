@@ -373,7 +373,9 @@ void main() {
       },
     );
 
-    test('configures qweb panel files and installs Quds Control bundle with Linux desktop shortcut', () async {
+    test(
+        'configures qweb panel files and installs Quds Control bundle with Linux desktop shortcut',
+        () async {
       final tempRoot = Directory.systemTemp.createTempSync('quds_inst_e2e_');
       addTearDown(() {
         if (tempRoot.existsSync()) tempRoot.deleteSync(recursive: true);
@@ -534,7 +536,9 @@ void main() {
       );
     });
 
-    test('detects legacy Quds Control and auto-downloads newer Quds Web Control release', () async {
+    test(
+        'detects legacy Quds Control and auto-downloads newer Quds Web Control release',
+        () async {
       expect(QudsSemver.isNewer('4.0.0+6', '3.2.0+5'), isTrue);
       expect(QudsSemver.isNewer('4.0.0+6', '4.0.0+6'), isFalse);
 
@@ -836,7 +840,9 @@ void main() {
       },
     );
 
-    test('installs optional prebuilt Quds Studio bundle, symlink, desktop entry & version stamp', () async {
+    test(
+        'installs optional prebuilt Quds Studio bundle, symlink, desktop entry & version stamp',
+        () async {
       final tmpHome = Directory.systemTemp.createTempSync('quds_studio_home_');
       final fakeRepo = Directory('${tmpHome.path}/repo');
       final fakeStudioDir = Directory('${fakeRepo.path}/tools/quds_studio')
@@ -952,7 +958,9 @@ void main() {
       }
     });
 
-    test('installs prebuilt Quds IDE and Quds Player bundles with symlinks, shortcuts, .qapp MIME & analyzer detection', () async {
+    test(
+        'installs prebuilt Quds IDE and Quds Player bundles with symlinks, shortcuts, .qapp MIME & analyzer detection',
+        () async {
       final tmpHome = Directory.systemTemp.createTempSync(
         'quds_devtools_home_',
       );
@@ -1133,8 +1141,10 @@ void main() {
       }
     });
 
-    test('v2.2.0 bundles Quds IDE 3.5.0+20 and detects native AOT CLI bundle',
+    test(
+        'v2.2.0 targets Quds 0.2.0, bundles Quds IDE 3.5.0+20, and detects native AOT CLI bundle',
         () {
+      expect(defaultQudsVersion, '0.2.0');
       const checker = QudsWebControlReleaseChecker();
       expect(checker.bundledIdeVersion, '3.5.0+20');
 
@@ -1166,7 +1176,7 @@ void main() {
         final steps = linuxEngine.buildSteps(
           const InstallPlan(
             source: InstallSource.pubDev,
-            qudsVersion: '0.2.0-beta.1',
+            qudsVersion: '0.2.0',
             addToPath: true,
             removeLegacyQudsLang: false,
             installEditorSupport: false,

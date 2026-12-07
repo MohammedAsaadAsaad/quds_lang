@@ -14,10 +14,11 @@ class InstallerEngine {
     DesktopOs? osOverride,
     Map<String, String>? environmentOverride,
     QudsWebControlReleaseChecker? releaseChecker,
-  }) : _runner = runner ?? const SystemCommandRunner(),
-       _os = osOverride ?? _detectOs(),
-       _env = environmentOverride ?? Platform.environment,
-       _releaseChecker = releaseChecker ?? const QudsWebControlReleaseChecker();
+  })  : _runner = runner ?? const SystemCommandRunner(),
+        _os = osOverride ?? _detectOs(),
+        _env = environmentOverride ?? Platform.environment,
+        _releaseChecker =
+            releaseChecker ?? const QudsWebControlReleaseChecker();
 
   final CommandRunner _runner;
   final DesktopOs _os;
@@ -179,7 +180,8 @@ class InstallerEngine {
       steps.add(
         const InstallStepProgress(
           id: 'editors',
-          titleAr: 'تثبيت إضافات المحررات ودعم .quds / .qhtml وQuds Web (VS Code / Cursor / JetBrains / Claude)',
+          titleAr:
+              'تثبيت إضافات المحررات ودعم .quds / .qhtml وQuds Web (VS Code / Cursor / JetBrains / Claude)',
           titleEn:
               'Install editor extensions (.quds, .qhtml & Quds Web shortcuts)',
           state: StepRunState.pending,
@@ -574,9 +576,8 @@ class InstallerEngine {
     final port = (plan.qwebPanelPort >= 1 && plan.qwebPanelPort <= 65535)
         ? plan.qwebPanelPort
         : 9090;
-    final adminUser = plan.qwebAdminUser.trim().isEmpty
-        ? 'admin'
-        : plan.qwebAdminUser.trim();
+    final adminUser =
+        plan.qwebAdminUser.trim().isEmpty ? 'admin' : plan.qwebAdminUser.trim();
     final sitesRoot = plan.qwebSitesRoot.trim().isEmpty
         ? SystemAnalyzer.defaultQwebSitesRoot(report.homeDir, _os)
         : plan.qwebSitesRoot.trim();
@@ -681,15 +682,14 @@ class InstallerEngine {
       _os,
       _env,
     );
-    final targetVersion =
-        report.qudsControlCheck.latestVersion ??
+    final targetVersion = report.qudsControlCheck.latestVersion ??
         _releaseChecker.bundledControlVersion;
 
     // 1. Resolve Quds Web Control source directory, downloadable release, or prebuilt bundle.
     String? repoRoot =
         (plan.localRepoPath != null && plan.localRepoPath!.trim().isNotEmpty)
-        ? plan.localRepoPath!.trim()
-        : report.detectedLocalRepo;
+            ? plan.localRepoPath!.trim()
+            : report.detectedLocalRepo;
 
     String? controlProjectDir;
     if (repoRoot != null) {
@@ -941,8 +941,7 @@ class InstallerEngine {
         }
 
         if (plan.createDesktopShortcut) {
-          final desktopContent =
-              '[Desktop Entry]\n'
+          final desktopContent = '[Desktop Entry]\n'
               'Type=Application\n'
               'Name=Quds Web Control\n'
               'GenericName=Quds Web Server Control Plane\n'
@@ -984,8 +983,7 @@ class InstallerEngine {
           "'",
           "''",
         );
-        final script =
-            '''
+        final script = '''
 \$wsh = New-Object -ComObject WScript.Shell
 \$s = \$wsh.CreateShortcut('$escapedStart')
 \$s.TargetPath = '$escapedExe'
@@ -1097,7 +1095,8 @@ class InstallerEngine {
       binDir.createSync(recursive: true);
       final bundled = findPrebuiltAotCliBinary(customBundleDir);
       if (bundled != null) {
-        log(LogLevel.info, 'Installing bundled native AOT quds CLI from ${bundled.path}...');
+        log(LogLevel.info,
+            'Installing bundled native AOT quds CLI from ${bundled.path}...');
         bundled.copySync(destFile.path);
       } else if (plan.localRepoPath != null &&
           File('${plan.localRepoPath}/tool/build_cli_aot.dart').existsSync()) {
@@ -1117,11 +1116,13 @@ class InstallerEngine {
               log(isError ? LogLevel.warning : LogLevel.info, line),
         );
         if (code != 0 || !destFile.existsSync()) {
-          log(LogLevel.warning, 'AOT CLI compilation exited with code $code; falling back to dart pub global quds.');
+          log(LogLevel.warning,
+              'AOT CLI compilation exited with code $code; falling back to dart pub global quds.');
           return StepRunState.warning;
         }
       } else {
-        log(LogLevel.info, 'No prebuilt AOT CLI bundle present; continuing with pub-cache quds CLI.');
+        log(LogLevel.info,
+            'No prebuilt AOT CLI bundle present; continuing with pub-cache quds CLI.');
         return StepRunState.done;
       }
 
@@ -1149,41 +1150,44 @@ class InstallerEngine {
     required String dartExe,
     required bool runInShell,
     required void Function(LogLevel level, String message) log,
-  }) => _installQudsDeveloperTool(
-    report: report,
-    plan: plan,
-    dartExe: dartExe,
-    runInShell: runInShell,
-    log: log,
-    displayName: 'Quds IDE',
-    genericName: 'Quds Integrated Development Environment',
-    comment: 'Write, preview, manage pub.dev packages, and package Quds apps, 2D/3D games & web servers',
-    desktopFileId: 'quds-ide',
-    cliLinkName: 'quds-ide',
-    bundleFolderName: 'quds_ide_bundle',
-    binaryBaseName: 'quds_ide',
-    macNiceAppName: 'Quds IDE.app',
-    relativeProjectSubpaths: const ['tools/quds_ide'],
-    installDir: SystemAnalyzer.defaultQudsIdeInstallDir(
-      report.homeDir,
-      _os,
-      _env,
-    ),
-    checkItem: report.qudsIdeCheck,
-    bundledVersion: _releaseChecker.bundledIdeVersion,
-    expectedAssetName: QudsWebControlReleaseChecker.expectedIdeAssetName(_os),
-    fetchLatest: () => _releaseChecker.fetchLatestIdeForOs(_os),
-    writeStamp: (dir, version, source) =>
-        QudsWebControlReleaseChecker.writeInstalledIdeVersion(
+  }) =>
+      _installQudsDeveloperTool(
+        report: report,
+        plan: plan,
+        dartExe: dartExe,
+        runInShell: runInShell,
+        log: log,
+        displayName: 'Quds IDE',
+        genericName: 'Quds Integrated Development Environment',
+        comment:
+            'Write, preview, manage pub.dev packages, and package Quds apps, 2D/3D games & web servers',
+        desktopFileId: 'quds-ide',
+        cliLinkName: 'quds-ide',
+        bundleFolderName: 'quds_ide_bundle',
+        binaryBaseName: 'quds_ide',
+        macNiceAppName: 'Quds IDE.app',
+        relativeProjectSubpaths: const ['tools/quds_ide'],
+        installDir: SystemAnalyzer.defaultQudsIdeInstallDir(
+          report.homeDir,
+          _os,
+          _env,
+        ),
+        checkItem: report.qudsIdeCheck,
+        bundledVersion: _releaseChecker.bundledIdeVersion,
+        expectedAssetName:
+            QudsWebControlReleaseChecker.expectedIdeAssetName(_os),
+        fetchLatest: () => _releaseChecker.fetchLatestIdeForOs(_os),
+        writeStamp: (dir, version, source) =>
+            QudsWebControlReleaseChecker.writeInstalledIdeVersion(
           dir,
           version: version,
           source: source,
         ),
-    onInstalledPath: (path) => lastInstalledQudsIdePath = path,
-    createShortcut: plan.createIdeShortcut,
-    transpileQudsFirst: true,
-    registerQappMime: false,
-  );
+        onInstalledPath: (path) => lastInstalledQudsIdePath = path,
+        createShortcut: plan.createIdeShortcut,
+        transpileQudsFirst: true,
+        registerQappMime: false,
+      );
 
   Future<StepRunState> _installQudsPlayer({
     required SystemReport report,
@@ -1191,43 +1195,45 @@ class InstallerEngine {
     required String dartExe,
     required bool runInShell,
     required void Function(LogLevel level, String message) log,
-  }) => _installQudsDeveloperTool(
-    report: report,
-    plan: plan,
-    dartExe: dartExe,
-    runInShell: runInShell,
-    log: log,
-    displayName: 'Quds Player',
-    genericName: 'Quds .qapp Runtime Launcher',
-    comment: 'Run signed .qapp bundles with 28 unified capabilities, background services & quds:channels',
-    desktopFileId: 'quds-player',
-    cliLinkName: 'quds-player',
-    bundleFolderName: 'quds_player_bundle',
-    binaryBaseName: 'quds_player',
-    macNiceAppName: 'Quds Player.app',
-    relativeProjectSubpaths: const ['runtime/quds_player'],
-    installDir: SystemAnalyzer.defaultQudsPlayerInstallDir(
-      report.homeDir,
-      _os,
-      _env,
-    ),
-    checkItem: report.qudsPlayerCheck,
-    bundledVersion: _releaseChecker.bundledPlayerVersion,
-    expectedAssetName: QudsWebControlReleaseChecker.expectedPlayerAssetName(
-      _os,
-    ),
-    fetchLatest: () => _releaseChecker.fetchLatestPlayerForOs(_os),
-    writeStamp: (dir, version, source) =>
-        QudsWebControlReleaseChecker.writeInstalledPlayerVersion(
+  }) =>
+      _installQudsDeveloperTool(
+        report: report,
+        plan: plan,
+        dartExe: dartExe,
+        runInShell: runInShell,
+        log: log,
+        displayName: 'Quds Player',
+        genericName: 'Quds .qapp Runtime Launcher',
+        comment:
+            'Run signed .qapp bundles with 28 unified capabilities, background services & quds:channels',
+        desktopFileId: 'quds-player',
+        cliLinkName: 'quds-player',
+        bundleFolderName: 'quds_player_bundle',
+        binaryBaseName: 'quds_player',
+        macNiceAppName: 'Quds Player.app',
+        relativeProjectSubpaths: const ['runtime/quds_player'],
+        installDir: SystemAnalyzer.defaultQudsPlayerInstallDir(
+          report.homeDir,
+          _os,
+          _env,
+        ),
+        checkItem: report.qudsPlayerCheck,
+        bundledVersion: _releaseChecker.bundledPlayerVersion,
+        expectedAssetName: QudsWebControlReleaseChecker.expectedPlayerAssetName(
+          _os,
+        ),
+        fetchLatest: () => _releaseChecker.fetchLatestPlayerForOs(_os),
+        writeStamp: (dir, version, source) =>
+            QudsWebControlReleaseChecker.writeInstalledPlayerVersion(
           dir,
           version: version,
           source: source,
         ),
-    onInstalledPath: (path) => lastInstalledQudsPlayerPath = path,
-    createShortcut: plan.createPlayerShortcut,
-    transpileQudsFirst: true,
-    registerQappMime: true,
-  );
+        onInstalledPath: (path) => lastInstalledQudsPlayerPath = path,
+        createShortcut: plan.createPlayerShortcut,
+        transpileQudsFirst: true,
+        registerQappMime: true,
+      );
 
   Future<StepRunState> _installQudsDeveloperTool({
     required SystemReport report,
@@ -1250,7 +1256,7 @@ class InstallerEngine {
     required String expectedAssetName,
     required Future<QudsWebControlReleaseInfo?> Function() fetchLatest,
     required void Function(String dir, String version, String source)
-    writeStamp,
+        writeStamp,
     required void Function(String path) onInstalledPath,
     required bool createShortcut,
     required bool transpileQudsFirst,
@@ -1362,9 +1368,8 @@ class InstallerEngine {
       }
 
       if (transpileQudsFirst) {
-        final qudsBinDart = repoRoot != null
-            ? '$repoRoot${sep}bin${sep}quds.dart'
-            : null;
+        final qudsBinDart =
+            repoRoot != null ? '$repoRoot${sep}bin${sep}quds.dart' : null;
         if (qudsBinDart != null && File(qudsBinDart).existsSync()) {
           log(
             LogLevel.command,
@@ -1478,12 +1483,10 @@ class InstallerEngine {
         Link(linkPath).createSync(installedExe);
 
         if (createShortcut) {
-          final mimeLine = registerQappMime
-              ? 'MimeType=application/x-quds-app;\n'
-              : '';
+          final mimeLine =
+              registerQappMime ? 'MimeType=application/x-quds-app;\n' : '';
           final execSuffix = registerQappMime ? ' %f' : '';
-          final desktopContent =
-              '[Desktop Entry]\n'
+          final desktopContent = '[Desktop Entry]\n'
               'Type=Application\n'
               'Name=$displayName\n'
               'GenericName=$genericName\n'
@@ -1532,8 +1535,7 @@ class InstallerEngine {
           "'",
           "''",
         );
-        final script =
-            '''
+        final script = '''
 \$wsh = New-Object -ComObject WScript.Shell
 \$s = \$wsh.CreateShortcut('$escapedStart')
 \$s.TargetPath = '$escapedExe'
@@ -1630,11 +1632,11 @@ class InstallerEngine {
     return switch (_os) {
       DesktopOs.windows => '$projectDir\\build\\windows\\x64\\runner\\Release',
       DesktopOs.macos => () {
-        final nice =
-            '$projectDir/build/macos/Build/Products/Release/$macNiceAppName';
-        if (Directory(nice).existsSync()) return nice;
-        return '$projectDir/build/macos/Build/Products/Release/$binaryBaseName.app';
-      }(),
+          final nice =
+              '$projectDir/build/macos/Build/Products/Release/$macNiceAppName';
+          if (Directory(nice).existsSync()) return nice;
+          return '$projectDir/build/macos/Build/Products/Release/$binaryBaseName.app';
+        }(),
       DesktopOs.linux => '$projectDir/build/linux/x64/release/bundle',
     };
   }
@@ -1686,8 +1688,7 @@ class InstallerEngine {
     String? builtBundlePath;
     Directory? downloadedStageDir;
     var installSourceTag = 'installer';
-    final targetVersion =
-        report.qudsStudioCheck.latestVersion ??
+    final targetVersion = report.qudsStudioCheck.latestVersion ??
         _releaseChecker.bundledStudioVersion;
 
     final localPrebuilt = _findPrebuiltQudsStudioBundle(studioProjectDir);
@@ -1839,8 +1840,7 @@ class InstallerEngine {
         Link(linkPath).createSync(installedExe);
 
         if (plan.createStudioShortcut) {
-          final desktopContent =
-              '[Desktop Entry]\n'
+          final desktopContent = '[Desktop Entry]\n'
               'Type=Application\n'
               'Name=Quds Studio\n'
               'GenericName=Quds Interactive IDE & Playground\n'
@@ -1872,8 +1872,7 @@ class InstallerEngine {
           "'",
           "''",
         );
-        final script =
-            '''
+        final script = '''
 \$wsh = New-Object -ComObject WScript.Shell
 \$s = \$wsh.CreateShortcut('$escapedStart')
 \$s.TargetPath = '$escapedExe'
@@ -1949,11 +1948,11 @@ class InstallerEngine {
       DesktopOs.windows =>
         '$studioProjectDir\\build\\windows\\x64\\runner\\Release',
       DesktopOs.macos => () {
-        final nice =
-            '$studioProjectDir/build/macos/Build/Products/Release/Quds Studio.app';
-        if (Directory(nice).existsSync()) return nice;
-        return '$studioProjectDir/build/macos/Build/Products/Release/quds_studio.app';
-      }(),
+          final nice =
+              '$studioProjectDir/build/macos/Build/Products/Release/Quds Studio.app';
+          if (Directory(nice).existsSync()) return nice;
+          return '$studioProjectDir/build/macos/Build/Products/Release/quds_studio.app';
+        }(),
       DesktopOs.linux => '$studioProjectDir/build/linux/x64/release/bundle',
     };
   }
@@ -2068,9 +2067,8 @@ class InstallerEngine {
       destination.createSync(recursive: true);
     }
     for (final entity in source.listSync(followLinks: false)) {
-      final name = entity.uri.pathSegments
-          .where((segment) => segment.isNotEmpty)
-          .last;
+      final name =
+          entity.uri.pathSegments.where((segment) => segment.isNotEmpty).last;
       final targetPath = '${destination.path}${Platform.pathSeparator}$name';
       if (entity is File) {
         entity.copySync(targetPath);
@@ -2090,8 +2088,7 @@ class InstallerEngine {
     try {
       if (_os == DesktopOs.windows) {
         final escaped = binDir.replaceAll("'", "''");
-        final script =
-            '''
+        final script = '''
 \$bin = '$escaped'
 \$user = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (\$user -split ';' -notcontains \$bin) {

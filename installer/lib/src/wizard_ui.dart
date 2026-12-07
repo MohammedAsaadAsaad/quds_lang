@@ -2293,6 +2293,22 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
         ),
       ],
       (
+        cmd: 'quds lint --fix',
+        descAr: 'تدقيق وإصلاح مشاكل الكود تلقائياً بأداة Quds Linter',
+        descEn: 'Lint & auto-fix Quds source files cleanly',
+      ),
+      (
+        cmd: 'quds compile exe lib/main.quds',
+        descAr:
+            'ترجمة مشروع قدس إلى ملف تنفيذي أصلي مستقل بدون الاعتماد على Dart',
+        descEn: 'Compile a Quds app into a standalone native executable',
+      ),
+      (
+        cmd: 'quds audit --verify-lock',
+        descAr: 'فحص أمان الصلاحيات والتحقق من بصمات SHA-256 في quds.lock',
+        descEn: 'Audit elevated capabilities and verify SHA-256 quds.lock',
+      ),
+      (
         cmd: 'quds doctor',
         descAr: 'فحص صحة البيئة وqweb والمحررات',
         descEn: 'Verify CLI, qweb, and editor health',

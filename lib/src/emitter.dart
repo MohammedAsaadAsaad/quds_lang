@@ -4831,6 +4831,20 @@ class DartEmitter {
         final header =
             '${node.awaiting ? 'await ' : ''}for (final ${_dartType(symbol.type)} ${symbol.dartName} in $iterable) {';
         if (model.loopPairs.contains(node) && indexSymbol != null) {
+          final iterType = _bareType(model.types[node.iterable]);
+          if (iterType == 'Map' || iterType.startsWith('Map<')) {
+            final entry = '_qe${_temps++}';
+            line(
+                '${node.awaiting ? 'await ' : ''}for (final $entry in ($iterable).entries) {');
+            _depth++;
+            line('final ${indexSymbol.dartName} = $entry.key;');
+            line('final ${symbol.dartName} = $entry.value;');
+            _iterationStatements(node, node.body);
+            _depth--;
+            line('}');
+            _endLoop(node.elseBody);
+            break;
+          }
           final record = '_qp${_temps++}';
           final element = '(${indexSymbol.type}, ${symbol.type})';
           line(

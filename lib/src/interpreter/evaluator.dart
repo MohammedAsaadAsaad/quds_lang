@@ -1309,6 +1309,8 @@ class QudsEvaluator {
       }
     } else if (iterableVal is QudsTypedBuffer) {
       items = iterableVal.elements;
+    } else if (iterableVal is Map) {
+      items = iterableVal.entries;
     } else if (iterableVal is Iterable) {
       items = iterableVal;
     } else if (iterableVal is String) {
@@ -3588,8 +3590,8 @@ class QudsEvaluator {
             ...superNamedForward,
             ...scNamed,
           };
-          await _runConstructorChain(
-              targetClass, targetCtor, instance, mergedPos, mergedNamed, sc.span);
+          await _runConstructorChain(targetClass, targetCtor, instance,
+              mergedPos, mergedNamed, sc.span);
         }
       }
     } else if (ownerClass.superclass != null) {
@@ -4930,8 +4932,10 @@ class QudsEvaluator {
           QudsNativeFunction('group', (p, n, c) => receiver.group(p[0] as int)),
         'namedGroup' => QudsNativeFunction(
             'namedGroup', (p, n, c) => receiver.namedGroup('${p[0]}')),
-        'groups' => QudsNativeFunction('groups',
-            (p, n, c) => receiver.groups((p[0] as Iterable).cast<int>().toList())),
+        'groups' => QudsNativeFunction(
+            'groups',
+            (p, n, c) =>
+                receiver.groups((p[0] as Iterable).cast<int>().toList())),
         _ => _noMember,
       };
     }
@@ -6247,6 +6251,8 @@ class QudsEvaluator {
       material = List<Object?>.from(iterableVal.elements);
     } else if (iterableVal is List) {
       material = List<Object?>.from(iterableVal);
+    } else if (iterableVal is Map) {
+      material = iterableVal.entries.toList();
     } else if (iterableVal is Iterable) {
       material = iterableVal.toList();
     } else if (iterableVal is String) {
@@ -6593,9 +6599,8 @@ class QudsEvaluator {
       case TypeTestExpression(:final operand, :final operator, :final type):
         final v = _evalExprFast(operand, env);
         if (v is Future<Object?>) {
-          return v.then(
-              (val) =>
-                  _applyTypeTestSync(val, operator, type, expr.span, env: env));
+          return v.then((val) =>
+              _applyTypeTestSync(val, operator, type, expr.span, env: env));
         }
         return _applyTypeTestSync(v, operator, type, expr.span, env: env);
       case ConversionExpression(:final operand, :final type, :final safe):

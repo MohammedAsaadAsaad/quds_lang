@@ -6121,6 +6121,8 @@ class Analyzer {
         if (node.awaiting && (_function == null || !_function!.isAsync)) {
           error('E803', 'await for is only valid inside async', node);
         }
+        final mapPair =
+            node.awaiting || node.index == null ? null : _mapPairTypes(type);
         final element = node.awaiting
             ? (stripReadonlyType(type).startsWith('Stream<') &&
                     type.endsWith('>')
@@ -6129,7 +6131,9 @@ class Analyzer {
                     stripReadonlyType(type)
                         .substring(7, stripReadonlyType(type).length - 1))
                 : fail('await for requires a Stream', node.iterable))
-            : elementType(type, node.iterable);
+            : (mapPair != null
+                ? '(${mapPair[0]}, ${mapPair[1]})'
+                : elementType(type, node.iterable));
         if (_lookupNonCore(node.name) != null) {
           fail('Loop binding would shadow ${node.name}', node);
         }
@@ -8676,6 +8680,25 @@ class Analyzer {
     return null;
   }
 
+  /// The key and value types of a `Map<K, V>`, preserving `readonly` views.
+  List<String>? _mapPairTypes(String type) {
+    final readonly = type.startsWith('readonly ');
+    final bare = readonly ? type.substring(9) : type;
+    if (bare == 'Map') {
+      return [
+        readonly ? _readonlyView(type, 'Object?') : 'Object?',
+        readonly ? _readonlyView(type, 'Object?') : 'Object?',
+      ];
+    }
+    if (!bare.startsWith('Map<') || !bare.endsWith('>')) return null;
+    final parts = _splitTypes(bare.substring(4, bare.length - 1));
+    if (parts.length != 2) return null;
+    return [
+      readonly ? _readonlyView(type, parts[0]) : parts[0],
+      readonly ? _readonlyView(type, parts[1]) : parts[1],
+    ];
+  }
+
   String lambda(Lambda node) {
     final rawExpected = _expected;
     final expected = rawExpected == null
@@ -8706,9 +8729,25 @@ class Analyzer {
     final savedPromoted = Map<String, String>.from(_promoted);
     final savedConsumed = Map<Symbol, SourceSpan>.from(_consumed);
     _promoted.clear();
+    // Quds 1.3: preserve flow-narrowed non-null types for immutable outer locals
+    // and parameters inside closures (cannot be mutated back to null).
+    for (final entry in savedPromoted.entries) {
+      final outer = saved.lookup(entry.key);
+      if (outer != null &&
+          !outer.mutable &&
+          !outer.late &&
+          !outer.field &&
+          !outer.external &&
+          outer.function == null &&
+          outer.classDeclaration == null &&
+          outer.namespace == null) {
+        _promoted[entry.key] = entry.value;
+      }
+    }
     _scope = _Scope(saved);
     final parameterNames = <String>[];
     for (final parameter in node.parameters) {
+      _promoted.remove(parameter.name);
       if (parameter.defaultValue case final value?) {
         restrictDefault(value, parameterNames.toSet(),
             node.parameters.map((item) => item.name).toSet());
@@ -12048,7 +12087,14 @@ class Analyzer {
       }
       fail('Invalid unary operator ${node.operator} for $type', node);
     }
-    if (node.operator == '!' && isNullableType(type)) return unwrap(type);
+    if (node.operator == '!') {
+      if (isNullableType(type)) return unwrap(type);
+      final op = node.operand;
+      if (op is Identifier && _promoted.containsKey(op.name)) {
+        final sym = _scope.lookup(op.name);
+        if (sym != null && isNullableType(sym.type)) return type;
+      }
+    }
     if (node.operator == 'not' && type == 'bool') return 'bool';
     fail('Invalid unary operator ${node.operator} for $type', node);
   }

@@ -29,6 +29,8 @@ class Parser {
       value is CallExpression ||
       (value is AwaitExpression && _canBeNamedBlockCallee(value.operand));
 
+  final Set<Lambda> _inlineStatementLambdas = Set<Lambda>.identity();
+
   bool _endsWithBlock(Expression value) =>
       _blockCalls.contains(value) ||
       value is MapExpression ||
@@ -44,7 +46,7 @@ class Parser {
       (value is TimeoutExpression && value.block) ||
       (value is IfExpression && !at(TokenKind.newline)) ||
       (value is Lambda &&
-          (value.body != null ||
+          ((value.body != null && !_inlineStatementLambdas.contains(value)) ||
               (value.expressionBody != null &&
                   _endsWithBlock(value.expressionBody!))));
 
@@ -799,7 +801,9 @@ class Parser {
         value is TimeoutExpression && value.block ||
         value is MapExpression ||
         value is SetExpression ||
-        value is Lambda && value.body != null) {
+        value is Lambda &&
+            value.body != null &&
+            !_inlineStatementLambdas.contains(value)) {
       return true;
     }
     if (value is CallExpression) {
@@ -1277,6 +1281,32 @@ class Parser {
       bool keywordTaken = false,
       bool asValue = false}) {
     if (!keywordTaken) take();
+    if (at(TokenKind.leftParen) &&
+        peek().kind == TokenKind.identifier &&
+        peek(2).kind == TokenKind.comma &&
+        peek(3).kind == TokenKind.identifier &&
+        peek(4).kind == TokenKind.rightParen &&
+        peek(5).lexeme == 'in') {
+      take(); // (
+      final first = name();
+      take(); // ,
+      final second = name();
+      take(); // )
+      take(); // in
+      final iterable = expression();
+      Expression? step;
+      if (word('step')) {
+        take();
+        step = expression();
+      }
+      final body = block();
+      final elseBody = asValue ? const <Statement>[] : _statementElse();
+      return ForStatement(second.lexeme, iterable, body, extent(span),
+          awaiting: awaiting,
+          index: first.lexeme,
+          step: step,
+          elseBody: elseBody);
+    }
     if (at(TokenKind.identifier) &&
         (peek().lexeme == 'in' || peek().kind == TokenKind.comma)) {
       final first = name();
@@ -3498,6 +3528,30 @@ class Parser {
     }
     final allowBlock = allowNamedBlock ?? _allowLambdaNamedBlock;
     var body = expression(bare: allowBlock);
+    if (assignments.contains(current.kind)) {
+      Statement? stmt;
+      if (body is Identifier) {
+        final operator = take().lexeme;
+        final rhs = expression(bare: allowBlock);
+        stmt = Binding(body.name, BindingMode.inferred, null, operator, rhs,
+            extent(body.span));
+      } else if (body is MemberAccess) {
+        if (body.nullAware) fail('Cannot assign through ?.');
+        final operator = take().lexeme;
+        final rhs = expression(bare: allowBlock);
+        stmt = MemberAssignment(
+            body.object, body.name, operator, rhs, extent(body.span));
+      } else if (body is IndexExpression) {
+        final operator = take().lexeme;
+        final rhs = expression(bare: allowBlock);
+        stmt = IndexAssignment(body, operator, rhs, extent(body.span));
+      }
+      if (stmt != null) {
+        final lambda = Lambda(parameters, null, [stmt], extent(span));
+        _inlineStatementLambdas.add(lambda);
+        return lambda;
+      }
+    }
     if (allowBlock &&
         _canBeNamedBlockCallee(body) &&
         at(TokenKind.colon) &&
@@ -3508,7 +3562,7 @@ class Parser {
   }
 
   Expression pipeline(Expression left, Expression right) {
-    if (right is Identifier) {
+    if (right is Identifier || right is MemberAccess) {
       return CallExpression(
           right, [Argument(null, left, left.span)], extent(left.span));
     }
@@ -3518,9 +3572,10 @@ class Parser {
           argument.value is Identifier &&
           (argument.value as Identifier).name == '_');
       if (hole < 0) {
-        fail('Pipeline target needs a bare function or one _ hole', right.span);
+        arguments.insert(0, Argument(null, left, left.span));
+      } else {
+        arguments[hole] = Argument(arguments[hole].name, left, left.span);
       }
-      arguments[hole] = Argument(arguments[hole].name, left, left.span);
       return CallExpression(right.callee, arguments, extent(left.span));
     }
     fail('Pipeline target must be a function', right.span);

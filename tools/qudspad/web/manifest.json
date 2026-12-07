@@ -1,0 +1,9 @@
+{
+  "name": "QudsPad — Quds Language Playground",
+  "short_name": "QudsPad",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0B1220",
+  "theme_color": "#10B981",
+  "description": "Interactive zero-backend Web Playground for the Quds programming language."
+}

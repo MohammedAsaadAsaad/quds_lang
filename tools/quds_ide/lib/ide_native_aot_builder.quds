@@ -1,0 +1,682 @@
+# بناء تطبيقات قدس بالوضع الأصلي (Native AOT: exe / wasm / Flutter) مع القائمة المنسدلة وفحص أدوات الجهاز — 100% بلغة قدس
+use dart:io
+use package:flutter/material.dart
+use package:quds/quds.dart as qcompiler
+
+class IdeAotToolchainStatus:
+  isDesktop: bool required
+  hostOs: String required
+  qudsPath: String? = null
+  dartPath: String? = null
+  flutterPath: String? = null
+  dartVersion: String = ""
+
+  canBuildExe() -> bool = isDesktop and dartPath != null
+  canBuildWasm() -> bool = isDesktop and dartPath != null
+  canBuildFlutter() -> bool = isDesktop and flutterPath != null
+
+class IdeAotBuildResult:
+  success: bool required
+  targetId: String required
+  targetLabel: String required
+  commandDisplay: String required
+  outputPath: String = ""
+  htmlRunnerPath: String = ""
+  sizeBytes: int = 0
+  elapsedMs: int = 0
+  stdoutLog: String = ""
+  stderrLog: String = ""
+  errorMessage: String = ""
+
+class IdeAotRunResult:
+  exitCode: int required
+  stdoutText: String required
+  stderrText: String required
+  elapsedMs: int required
+
+_aotT(isArabic: bool, ar: String, en: String) -> String = if isArabic: ar else: en
+
+formatAotBytes(bytes: int) -> String:
+  if bytes < 1024:
+    return "{bytes} B"
+  kb = bytes / 1024.0
+  if kb < 1024.0:
+    return "{kb.toStringAsFixed(1)} KB"
+  mb = kb / 1024.0
+  return "{mb.toStringAsFixed(2)} MB"
+
+_hostOsId() -> String:
+  if Platform.isWindows:
+    return "windows"
+  if Platform.isMacOS:
+    return "macos"
+  if Platform.isLinux:
+    return "linux"
+  if Platform.isAndroid:
+    return "android"
+  if Platform.isIOS:
+    return "ios"
+  return Platform.operatingSystem
+
+_whichSync(command: String) -> String?:
+  try:
+    finder = if Platform.isWindows: "where" else: "which"
+    res = Process.runSync(finder, [command])
+    if res.exitCode == 0:
+      out = "{res.stdout}".trim()
+      if out.isNotEmpty:
+        firstLine = out.split("\n").first.trim()
+        if firstLine.isNotEmpty and File(firstLine).existsSync():
+          return firstLine
+  catch _:
+    return null
+  return null
+
+_firstExistingPath(candidates: List<String>) -> String?:
+  for c in candidates:
+    if c.isNotEmpty and File(c).existsSync():
+      return c
+  return null
+
+_resolveDartExecutable() -> String?:
+  fromPath = _whichSync(if Platform.isWindows: "dart.exe" else: "dart")
+  if fromPath != null:
+    return fromPath
+  home = Platform.environment["HOME"] ?? Platform.environment["USERPROFILE"] ?? ""
+  flutterRoot = Platform.environment["FLUTTER_ROOT"] ?? ""
+  exe = Platform.resolvedExecutable
+  sep = Platform.pathSeparator
+  exeDir = File(exe).parent.path
+  var candidates: List<String> = [
+    "{exeDir}{sep}dart",
+    "{exeDir}{sep}dart.exe"
+  ]
+  if flutterRoot.isNotEmpty:
+    candidates.add("{flutterRoot}{sep}bin{sep}cache{sep}dart-sdk{sep}bin{sep}dart")
+    candidates.add("{flutterRoot}{sep}bin{sep}cache{sep}dart-sdk{sep}bin{sep}dart.exe")
+  if home.isNotEmpty:
+    candidates.add("{home}{sep}flutter{sep}bin{sep}cache{sep}dart-sdk{sep}bin{sep}dart")
+    candidates.add("{home}{sep}flutter{sep}bin{sep}cache{sep}dart-sdk{sep}bin{sep}dart.exe")
+    candidates.add("{home}{sep}development{sep}flutter{sep}bin{sep}cache{sep}dart-sdk{sep}bin{sep}dart")
+  candidates.add("/usr/lib/dart/bin/dart")
+  candidates.add("/opt/flutter/bin/cache/dart-sdk/bin/dart")
+  candidates.add("/usr/local/bin/dart")
+  return _firstExistingPath(candidates)
+
+_resolveFlutterExecutable() -> String?:
+  fromPath = _whichSync(if Platform.isWindows: "flutter.bat" else: "flutter")
+  if fromPath != null:
+    return fromPath
+  home = Platform.environment["HOME"] ?? Platform.environment["USERPROFILE"] ?? ""
+  flutterRoot = Platform.environment["FLUTTER_ROOT"] ?? ""
+  sep = Platform.pathSeparator
+  var candidates: List<String> = []
+  if flutterRoot.isNotEmpty:
+    candidates.add("{flutterRoot}{sep}bin{sep}flutter")
+    candidates.add("{flutterRoot}{sep}bin{sep}flutter.bat")
+  if home.isNotEmpty:
+    candidates.add("{home}{sep}flutter{sep}bin{sep}flutter")
+    candidates.add("{home}{sep}flutter{sep}bin{sep}flutter.bat")
+    candidates.add("{home}{sep}development{sep}flutter{sep}bin{sep}flutter")
+  candidates.add("/opt/flutter/bin/flutter")
+  return _firstExistingPath(candidates)
+
+_resolveQudsExecutable() -> String?:
+  home = Platform.environment["HOME"] ?? Platform.environment["USERPROFILE"] ?? ""
+  localApp = Platform.environment["LOCALAPPDATA"] ?? ""
+  sep = Platform.pathSeparator
+  var candidates: List<String> = []
+  if home.isNotEmpty:
+    candidates.add("{home}{sep}.quds{sep}bin{sep}quds")
+    candidates.add("{home}{sep}.quds{sep}bin{sep}quds.exe")
+    candidates.add("{home}{sep}.pub-cache{sep}bin{sep}quds")
+    candidates.add("{home}{sep}.pub-cache{sep}bin{sep}quds.bat")
+  if localApp.isNotEmpty:
+    candidates.add("{localApp}{sep}Quds{sep}bin{sep}quds.exe")
+    candidates.add("{localApp}{sep}Pub{sep}Cache{sep}bin{sep}quds.bat")
+  direct = _firstExistingPath(candidates)
+  if direct != null:
+    return direct
+  return _whichSync(if Platform.isWindows: "quds.exe" else: "quds")
+
+detectIdeAotToolchain() async -> Future<IdeAotToolchainStatus>:
+  host = _hostOsId()
+  desktop = host == "linux" or host == "windows" or host == "macos"
+  if not desktop:
+    return IdeAotToolchainStatus(isDesktop: false, hostOs: host)
+  dartBin = _resolveDartExecutable()
+  flutterBin = _resolveFlutterExecutable()
+  qudsBin = _resolveQudsExecutable()
+  var dartVer = ""
+  if dartBin != null:
+    try:
+      r = await Process.run(dartBin, ["--version"])
+      raw = "{r.stdout}{r.stderr}".trim()
+      if raw.isNotEmpty:
+        dartVer = raw.split("\n").first.trim()
+    catch _:
+      dartVer = ""
+  return IdeAotToolchainStatus:
+    isDesktop: true
+    hostOs: host
+    qudsPath: qudsBin
+    dartPath: dartBin
+    flutterPath: flutterBin
+    dartVersion: dartVer
+
+findProjectAotEntry(projectDirPath: String, activeFile: String) -> String?:
+  if activeFile.endsWith(".quds"):
+    activeAbs = File("{projectDirPath}/{activeFile}")
+    if activeAbs.existsSync():
+      src = activeAbs.readAsStringSync()
+      if src.contains("main(") or src.contains("main ("):
+        return activeAbs.path
+  for rel in ["lib/main.quds", "main.quds", "bin/main.quds"]:
+    f = File("{projectDirPath}/{rel}")
+    if f.existsSync():
+      return f.path
+  if activeFile.endsWith(".quds"):
+    f = File("{projectDirPath}/{activeFile}")
+    if f.existsSync():
+      return f.path
+  return null
+
+checkSourceAotCompatibility(source: String, projectDirPath: String, targetId: String, isArabic: bool) -> String?:
+  if targetId == "flutter_desktop" or targetId == "flutter_apk":
+    pubspec = File("{projectDirPath}/pubspec.yaml")
+    if not pubspec.existsSync():
+      return _aotT(isArabic, "بناء Flutter AOT يتطلب مشروع Flutter يحتوي على pubspec.yaml (مثل مشاريع `quds create --f`). لمشاريع قدس المستقلة استخدم AOT Exe أو حزمة .qapp.", "Flutter AOT build requires a Flutter project with pubspec.yaml (e.g. `quds create --f`). For standalone Quds projects use Native AOT Exe or .qapp.")
+    return null
+  var vmOnlyImports = [
+    "quds:ui",
+    "quds:viz",
+    "quds:game",
+    "quds:engine3d",
+    "quds:physics",
+    "quds:runtime",
+    "quds:channels",
+    "quds:shader",
+    "quds:audit",
+    "quds:mcp",
+    "quds:workers",
+    "quds:signals",
+    "quds:streams",
+    "quds:table",
+    "quds:web",
+    "quds:audio",
+    "quds:assets",
+    "quds:pen"
+  ]
+  for mod in vmOnlyImports:
+    if source.contains("use {mod}") or source.contains("use \"{mod}\"") or source.contains("use '{mod}'"):
+      return _aotT(isArabic, "هذا الملف يستخدم وحدة وقت التشغيل المفسّر ({mod}) المصممة للعمل داخل Quds Player (.qapp). لبناء ملف تنفيذي أصلي (AOT Exe / WasmGC) استخدم مكتبات قدس القياسية (quds:math, quds:json, quds:text, quds:collection, quds:core, dart:*) أو أنشئ مشروع Flutter.", "This file imports an interpreter host module ({mod}) built for Quds Player (.qapp). For standalone Native AOT (Exe / WasmGC), use standard Quds libraries (quds:math, quds:json, quds:text, quds:collection, quds:core, dart:*) or build a Flutter project.")
+  return null
+
+_aotTargetDisplayName(targetId: String, hostOs: String, isArabic: bool) -> String:
+  if targetId == "exe":
+    return _aotT(isArabic, "ملف تنفيذي أصلي (Native AOT Exe)", "Native Executable (AOT Exe)")
+  if targetId == "wasm":
+    return _aotT(isArabic, "ويب أسمبلي (WasmGC + HTML)", "WebAssembly (WasmGC + HTML)")
+  if targetId == "flutter_desktop":
+    return _aotT(isArabic, "تطبيق Flutter أصلي ({hostOs})", "Flutter Native Desktop ({hostOs})")
+  if targetId == "flutter_apk":
+    return _aotT(isArabic, "تطبيق أندرويد (Flutter APK AOT)", "Flutter Android APK (AOT)")
+  return targetId
+
+_sanitizeStem(raw: String) -> String:
+  var sb = StringBuffer()
+  trimmed = raw.trim()
+  for i in 0..<trimmed.length:
+    c = trimmed.codeUnitAt(i)
+    isAlphaNum = (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or c == 45
+    if isAlphaNum:
+      sb.write(trimmed.substring(i, i + 1))
+    else:
+      sb.write("_")
+  cleaned = sb.toString()
+  if cleaned.isEmpty:
+    return "quds_app"
+  return cleaned
+
+_hasMainDecl(source: String) -> bool:
+  for line in source.split("\n"):
+    tr = line.trim()
+    if tr.startsWith("main(") or tr.startsWith("main ("):
+      return true
+  return false
+
+_ensureEntryHasMain(source: String) -> String:
+  if _hasMainDecl(source):
+    return source
+  var headerLines: List<String> = []
+  var bodyLines: List<String> = []
+  var inHeader = true
+  for line in source.split("\n"):
+    trimmed = line.trim()
+    if inHeader and (trimmed.isEmpty or trimmed.startsWith("#") or trimmed.startsWith("use ")):
+      headerLines.add(line)
+    else:
+      inHeader = false
+      bodyLines.add(line)
+  if bodyLines.isEmpty:
+    return "{source}\nmain():\n  return\n"
+  indented = bodyLines.map((ln: String) -> if ln.trim().isEmpty: "" else: "  {ln}").join("\n")
+  header = headerLines.join("\n")
+  return "{header}\n\nmain():\n{indented}\n"
+
+_collectProjectQudsFiles(projectDirPath: String) -> List<String>:
+  root = Directory(projectDirPath)
+  if not root.existsSync():
+    return []
+  prefix = root.path.replaceAll("\\", "/")
+  var out: List<String> = []
+  for ent in root.listSync(recursive: true, followLinks: false):
+    if (ent is File) and ent.path.endsWith(".quds"):
+      norm = ent.path.replaceAll("\\", "/")
+      rel = if norm.startsWith("{prefix}/"): norm.substring(prefix.length + 1) else: norm
+      if rel.startsWith(".dart_tool/") or rel.startsWith("dist/") or rel.startsWith("build/") or rel.startsWith(".git/") or rel.startsWith("test/"):
+        continue
+      out.add(rel)
+  out.sort()
+  return out
+
+_wasmHtmlTemplate(title: String, mjsFile: String, wasmFile: String) -> String:
+  raw = r"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>__TITLE__ — Quds WasmGC</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0b1220; color: #e2e8f0; margin: 24px; }
+    pre { background: #111a2c; border: 1px solid #263449; border-radius: 10px; padding: 14px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h2>__TITLE__ · Quds WasmGC (AOT)</h2>
+  <pre id="out">Loading __WASM__...</pre>
+  <script type="module">
+    const out = document.getElementById('out');
+    const origLog = console.log;
+    const lines = [];
+    console.log = (...args) => { lines.push(args.join(' ')); out.textContent = lines.join('\n'); origLog(...args); };
+    const mod = await import('./__MJS__');
+    const inst = await mod.instantiate(WebAssembly.compileStreaming(fetch('./__WASM__')), {});
+    mod.invoke(inst);
+    if (lines.length === 0) out.textContent = 'WasmGC module executed successfully.';
+  </script>
+</body>
+</html>
+"""
+  return raw.replaceAll("__TITLE__", title).replaceAll("__MJS__", mjsFile).replaceAll("__WASM__", wasmFile)
+
+buildProjectNativeAot(projectDirPath: String, activeFile: String, targetId: String, isArabic: bool, releaseMode: bool = true, customOutputName: String = "") async -> Future<IdeAotBuildResult>:
+  sw = Stopwatch()
+  sw.start()
+  tc = await detectIdeAotToolchain()
+  targetTitle = _aotTargetDisplayName(targetId, tc.hostOs, isArabic)
+
+  if not tc.isDesktop:
+    sw.stop()
+    return IdeAotBuildResult(success: false, targetId: targetId, targetLabel: targetTitle, commandDisplay: "", elapsedMs: sw.elapsedMilliseconds, errorMessage: _aotT(isArabic, "البناء الأصلي (Native AOT) متاح على أجهزة سطح المكتب (Linux / Windows / macOS). على الجوال استخدم تحزيم .qapp.", "Native AOT compilation requires Desktop (Linux / Windows / macOS). On mobile, use .qapp packaging."))
+
+  entryPath = findProjectAotEntry(projectDirPath, activeFile)
+  if entryPath == null:
+    sw.stop()
+    return IdeAotBuildResult(success: false, targetId: targetId, targetLabel: targetTitle, commandDisplay: "", elapsedMs: sw.elapsedMilliseconds, errorMessage: _aotT(isArabic, "لم يتم العثور على ملف نقطة دخول .quds داخل المشروع.", "No .quds entry file found in this project."))
+
+  entryFile = File(entryPath)
+  source = entryFile.readAsStringSync()
+  compatErr = checkSourceAotCompatibility(source, projectDirPath, targetId, isArabic)
+  if compatErr != null:
+    sw.stop()
+    return IdeAotBuildResult(success: false, targetId: targetId, targetLabel: targetTitle, commandDisplay: "", elapsedMs: sw.elapsedMilliseconds, errorMessage: compatErr)
+
+  if targetId == "exe" or targetId == "wasm":
+    dartBin = tc.dartPath
+    if dartBin == null:
+      sw.stop()
+      return IdeAotBuildResult(success: false, targetId: targetId, targetLabel: targetTitle, commandDisplay: "", elapsedMs: sw.elapsedMilliseconds, errorMessage: _aotT(isArabic, "لم يتم العثور على Dart SDK على الجهاز. ثبّت Dart SDK (>=3.3.0) لبناء ملفات AOT.", "Dart SDK was not found on this machine. Install Dart SDK (>=3.3.0) to build Native AOT binaries."))
+
+    plat = if targetId == "wasm": "web" else: "vm"
+    stageDir = Directory("{projectDirPath}/.dart_tool/quds_aot")
+    if not stageDir.existsSync():
+      stageDir.createSync(recursive: true)
+
+    normRoot = Directory(projectDirPath).path.replaceAll("\\", "/")
+    normEntry = entryPath.replaceAll("\\", "/")
+    entryRel = if normEntry.startsWith("{normRoot}/"): normEntry.substring(normRoot.length + 1) else: "main.quds"
+
+    # Compile sibling .quds files first so relative imports resolve cleanly
+    projectFiles = _collectProjectQudsFiles(projectDirPath)
+    for relQuds in projectFiles:
+      if relQuds == entryRel:
+        continue
+      subFile = File("{projectDirPath}/{relQuds}")
+      if not subFile.existsSync():
+        continue
+      subSrc = subFile.readAsStringSync()
+      if checkSourceAotCompatibility(subSrc, projectDirPath, targetId, isArabic) != null:
+        continue
+      try:
+        subCompiled = qcompiler.compile(subSrc, file: subFile.path, targetPlatform: plat)
+        outRelDart = "{relQuds.substring(0, relQuds.length - 5)}.dart"
+        subOut = File("{stageDir.path}/{outRelDart}")
+        subOut.parent.createSync(recursive: true)
+        qcompiler.writeSdkBundles(subOut.parent.path, subCompiled)
+        subOut.writeAsStringSync(subCompiled.dart)
+      catch _:
+        continue
+
+    entrySourceForAot = _ensureEntryHasMain(source)
+    var compiled: qcompiler.Compilation? = null
+    try:
+      compiled = qcompiler.compile(entrySourceForAot, file: entryPath, targetPlatform: plat)
+    catch e:
+      sw.stop()
+      return IdeAotBuildResult(success: false, targetId: targetId, targetLabel: targetTitle, commandDisplay: "quds compile {targetId}", elapsedMs: sw.elapsedMilliseconds, errorMessage: _aotT(isArabic, "خطأ في ترجمة كود قدس إلى Dart: {e}", "Quds compilation error: {e}"))
+
+    if compiled == null:
+      sw.stop()
+      return IdeAotBuildResult(success: false, targetId: targetId, targetLabel: targetTitle, commandDisplay: "quds compile {targetId}", elapsedMs: sw.elapsedMilliseconds, errorMessage: _aotT(isArabic, "فشلت ترجمة كود قدس.", "Quds compilation failed."))
+
+    entryOutRel = "{entryRel.substring(0, entryRel.length - 5)}.dart"
+    stagedDart = File("{stageDir.path}/{entryOutRel}")
+    stagedDart.parent.createSync(recursive: true)
+    qcompiler.writeSdkBundles(stagedDart.parent.path, compiled)
+    stagedDart.writeAsStringSync(compiled.dart)
+
+    baseName = if customOutputName.trim().isNotEmpty: _sanitizeStem(customOutputName.trim()) else: _sanitizeStem(Directory(projectDirPath).uri.pathSegments.where((s: String) -> s.isNotEmpty).last)
+    distDir = Directory("{projectDirPath}/dist")
+    if not distDir.existsSync():
+      distDir.createSync(recursive: true)
+
+    ext = if targetId == "wasm": ".wasm" else if Platform.isWindows: ".exe" else: ""
+    outPath = "{distDir.path}/{baseName}{ext}"
+    var args: List<String> = ["compile", targetId, "-o", outPath, stagedDart.path]
+    cmdDisplay = "dart compile {targetId} -o dist/{baseName}{ext} .dart_tool/quds_aot/{entryOutRel}"
+
+    proc = await Process.run(dartBin, args, workingDirectory: projectDirPath)
+    sw.stop()
+    outLog = "{proc.stdout}".trim()
+    errLog = "{proc.stderr}".trim()
+    if proc.exitCode != 0:
+      return IdeAotBuildResult(success: false, targetId: targetId, targetLabel: targetTitle, commandDisplay: cmdDisplay, elapsedMs: sw.elapsedMilliseconds, stdoutLog: outLog, stderrLog: errLog, errorMessage: if errLog.isNotEmpty: errLog else: outLog)
+
+    outFile = File(outPath)
+    size = if outFile.existsSync(): outFile.lengthSync() else: 0
+    var htmlPath = ""
+    if targetId == "wasm":
+      htmlPath = "{distDir.path}/{baseName}.html"
+      File(htmlPath).writeAsStringSync(_wasmHtmlTemplate(baseName, "{baseName}.mjs", "{baseName}.wasm"))
+
+    return IdeAotBuildResult(success: true, targetId: targetId, targetLabel: targetTitle, commandDisplay: cmdDisplay, outputPath: outPath, htmlRunnerPath: htmlPath, sizeBytes: size, elapsedMs: sw.elapsedMilliseconds, stdoutLog: outLog, stderrLog: errLog)
+
+  if targetId == "flutter_desktop" or targetId == "flutter_apk":
+    flutterBin = tc.flutterPath
+    if flutterBin == null:
+      sw.stop()
+      return IdeAotBuildResult(success: false, targetId: targetId, targetLabel: targetTitle, commandDisplay: "", elapsedMs: sw.elapsedMilliseconds, errorMessage: _aotT(isArabic, "لم يتم العثور على Flutter SDK على الجهاز لبناء تطبيق Flutter أصلي.", "Flutter SDK was not found on this machine to build a native Flutter AOT app."))
+
+    subTarget = if targetId == "flutter_apk": "apk" else: tc.hostOs
+    modeFlag = if releaseMode: "--release" else: "--debug"
+    qudsBin = tc.qudsPath
+    if qudsBin != null:
+      args = ["build", subTarget, modeFlag]
+      cmdDisplay = "quds build {subTarget} {modeFlag}"
+      proc = await Process.run(qudsBin, args, workingDirectory: projectDirPath)
+      sw.stop()
+      outLog = "{proc.stdout}".trim()
+      errLog = "{proc.stderr}".trim()
+      if proc.exitCode != 0:
+        return IdeAotBuildResult(success: false, targetId: targetId, targetLabel: targetTitle, commandDisplay: cmdDisplay, elapsedMs: sw.elapsedMilliseconds, stdoutLog: outLog, stderrLog: errLog, errorMessage: if errLog.isNotEmpty: errLog else: outLog)
+      return IdeAotBuildResult(success: true, targetId: targetId, targetLabel: targetTitle, commandDisplay: cmdDisplay, outputPath: "{projectDirPath}/build/{subTarget}", elapsedMs: sw.elapsedMilliseconds, stdoutLog: outLog, stderrLog: errLog)
+
+    try:
+      compiled = qcompiler.compile(source, file: entryPath, targetPlatform: "flutter", flutter: true)
+      outDir = Directory("{projectDirPath}/.dart_tool/quds/out/lib")
+      if not outDir.existsSync():
+        outDir.createSync(recursive: true)
+      qcompiler.writeSdkBundles(outDir.path, compiled)
+      File("{outDir.path}/main.dart").writeAsStringSync(compiled.dart)
+    catch e:
+      sw.stop()
+      return IdeAotBuildResult(success: false, targetId: targetId, targetLabel: targetTitle, commandDisplay: "flutter build {subTarget}", elapsedMs: sw.elapsedMilliseconds, errorMessage: _aotT(isArabic, "خطأ في ترجمة مشروع Flutter: {e}", "Flutter Quds compilation error: {e}"))
+
+    args = ["build", subTarget, modeFlag, "--target", ".dart_tool/quds/out/lib/main.dart"]
+    cmdDisplay = "flutter build {subTarget} {modeFlag} --target .dart_tool/quds/out/lib/main.dart"
+    proc = await Process.run(flutterBin, args, workingDirectory: projectDirPath)
+    sw.stop()
+    outLog = "{proc.stdout}".trim()
+    errLog = "{proc.stderr}".trim()
+    if proc.exitCode != 0:
+      return IdeAotBuildResult(success: false, targetId: targetId, targetLabel: targetTitle, commandDisplay: cmdDisplay, elapsedMs: sw.elapsedMilliseconds, stdoutLog: outLog, stderrLog: errLog, errorMessage: if errLog.isNotEmpty: errLog else: outLog)
+    return IdeAotBuildResult(success: true, targetId: targetId, targetLabel: targetTitle, commandDisplay: cmdDisplay, outputPath: "{projectDirPath}/build/{subTarget}", elapsedMs: sw.elapsedMilliseconds, stdoutLog: outLog, stderrLog: errLog)
+
+  sw.stop()
+  return IdeAotBuildResult(success: false, targetId: targetId, targetLabel: targetTitle, commandDisplay: "", elapsedMs: sw.elapsedMilliseconds, errorMessage: _aotT(isArabic, "هدف بناء غير معروف: {targetId}", "Unknown build target: {targetId}"))
+
+runCompiledAotExecutable(exePath: String) async -> Future<IdeAotRunResult>:
+  sw = Stopwatch()
+  sw.start()
+  try:
+    r = await Process.run(exePath, [])
+    sw.stop()
+    return IdeAotRunResult(exitCode: r.exitCode, stdoutText: "{r.stdout}".trim(), stderrText: "{r.stderr}".trim(), elapsedMs: sw.elapsedMilliseconds)
+  catch e:
+    sw.stop()
+    return IdeAotRunResult(exitCode: 1, stdoutText: "", stderrText: "{e}", elapsedMs: sw.elapsedMilliseconds)
+
+buildIdeBuildDropdownEntries(isArabic: bool, textPrimary: Color, textMuted: Color, accentColor: Color) -> List<PopupMenuEntry<String>>:
+  host = _hostOsId()
+  desktopTitle = if host == "windows": "Windows" else if host == "macos": "macOS" else: "Linux"
+  var entries: List<PopupMenuEntry<String>> = [
+    PopupMenuItem<String>(enabled: false, height: 26.0, child: Text(_aotT(isArabic, "البناء الأصلي (Native AOT)", "NATIVE AOT COMPILATION"), style: TextStyle(color: textMuted, fontSize: 10.2, fontWeight: FontWeight.w800, letterSpacing: 0.4))),
+    PopupMenuItem<String>(value: "aot_exe", height: 38.0, child: Row(children: [Icon(Icons.memory_rounded, size: 15.5, color: Color(0xFF10B981)), SizedBox(width: 9.0), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text(_aotT(isArabic, "ملف تنفيذي أصلي (AOT Exe)", "Build Native Executable (AOT Exe)"), style: TextStyle(color: textPrimary, fontSize: 12.0, fontWeight: FontWeight.w700)), Text("quds compile exe · ~20ms startup", style: TextStyle(color: textMuted, fontSize: 10.0, fontFamily: "JetBrainsMono"))]))])),
+    PopupMenuItem<String>(value: "aot_wasm", height: 38.0, child: Row(children: [Icon(Icons.public_rounded, size: 15.5, color: Color(0xFF38BDF8)), SizedBox(width: 9.0), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text(_aotT(isArabic, "حزمة ويب أسمبلي (WasmGC + HTML)", "Build WebAssembly (WasmGC + HTML)"), style: TextStyle(color: textPrimary, fontSize: 12.0, fontWeight: FontWeight.w700)), Text("quds compile wasm --html", style: TextStyle(color: textMuted, fontSize: 10.0, fontFamily: "JetBrainsMono"))]))])),
+    PopupMenuItem<String>(value: "aot_flutter_desktop", height: 38.0, child: Row(children: [Icon(Icons.desktop_windows_rounded, size: 15.5, color: Color(0xFF818CF8)), SizedBox(width: 9.0), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text(_aotT(isArabic, "تطبيق Flutter أصلي ({desktopTitle})", "Build Flutter Desktop AOT ({desktopTitle})"), style: TextStyle(color: textPrimary, fontSize: 12.0, fontWeight: FontWeight.w700)), Text("quds build {host} --release", style: TextStyle(color: textMuted, fontSize: 10.0, fontFamily: "JetBrainsMono"))]))])),
+    PopupMenuItem<String>(value: "aot_flutter_apk", height: 38.0, child: Row(children: [Icon(Icons.android_rounded, size: 15.5, color: Color(0xFF34D399)), SizedBox(width: 9.0), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text(_aotT(isArabic, "تطبيق أندرويد (Flutter APK AOT)", "Build Flutter Android APK (AOT)"), style: TextStyle(color: textPrimary, fontSize: 12.0, fontWeight: FontWeight.w700)), Text("quds build apk --release", style: TextStyle(color: textMuted, fontSize: 10.0, fontFamily: "JetBrainsMono"))]))])),
+    PopupMenuItem<String>(value: "aot_options", height: 36.0, child: Row(children: [Icon(Icons.tune_rounded, size: 15.5, color: Color(0xFFF59E0B)), SizedBox(width: 9.0), Text(_aotT(isArabic, "إعدادات البناء الأصلي وفحص الأدوات…", "Native AOT Targets & Toolchain…"), style: TextStyle(color: textPrimary, fontSize: 12.0, fontWeight: FontWeight.w600))])),
+    PopupMenuItem<String>(enabled: false, height: 9.0, padding: EdgeInsets.zero, child: Divider(height: 1.0, thickness: 1.0, color: Color(0xFF334155))),
+    PopupMenuItem<String>(enabled: false, height: 26.0, child: Text(_aotT(isArabic, "الحزم المحمولة (Bytecode VM)", "PORTABLE BYTECODE (VM)"), style: TextStyle(color: textMuted, fontSize: 10.2, fontWeight: FontWeight.w800, letterSpacing: 0.4))),
+    PopupMenuItem<String>(value: "pack_qapp", height: 36.0, child: Row(children: [Icon(Icons.archive_outlined, size: 15.5, color: accentColor), SizedBox(width: 9.0), Text(_aotT(isArabic, "تحزيم .qapp / .qpkg لـ Quds Player…", "Package .qapp / .qpkg for Quds Player…"), style: TextStyle(color: textPrimary, fontSize: 12.0, fontWeight: FontWeight.w600))]))
+  ]
+  return entries
+
+buildIdeCompactBuildSplitControl(isArabic: bool, isBuildingAot: bool, accentColor: Color, popupBg: Color, borderColor: Color, textPrimary: Color, textMuted: Color, onPackQapp: () -> void, onSelectBuildAction: (String) -> void) -> Widget:
+  return Container:
+    height: 28.0
+    decoration: BoxDecoration(color: accentColor, borderRadius: BorderRadius.circular(6.0))
+    child: Row:
+      mainAxisSize: MainAxisSize.min
+      children:
+        InkWell:
+          key: Key("ide_pack_btn")
+          onTap: onPackQapp
+          borderRadius: BorderRadius.circular(6.0)
+          child: Padding:
+            padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0)
+            child: Row:
+              mainAxisSize: MainAxisSize.min
+              children:
+                Icon(Icons.archive_outlined, size: 14.0, color: Color(0xFFFFFFFF))
+                SizedBox(width: 4.0)
+                Text(_aotT(isArabic, "تحزيم .qapp", "Pack .qapp"), style: TextStyle(color: Color(0xFFFFFFFF), fontWeight: FontWeight.w800, fontSize: 11.0))
+        Container(width: 1.0, height: 16.0, color: Color(0x44FFFFFF))
+        PopupMenuButton<String>:
+          key: Key("ide_build_dropdown")
+          tooltip: _aotT(isArabic, "خيارات البناء (Native AOT و .qapp)", "Build Targets (Native AOT & .qapp)")
+          color: popupBg
+          surfaceTintColor: Colors.transparent
+          offset: Offset(0.0, 32.0)
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8.0), side: BorderSide(color: borderColor))
+          onSelected: onSelectBuildAction
+          itemBuilder: (_: BuildContext) -> buildIdeBuildDropdownEntries(isArabic, textPrimary, textMuted, accentColor)
+          child: Container:
+            width: 24.0
+            height: 28.0
+            alignment: Alignment.center
+            child: if isBuildingAot: SizedBox(width: 12.0, height: 12.0, child: CircularProgressIndicator(strokeWidth: 1.8, color: Color(0xFFFFFFFF))) else: Icon(Icons.keyboard_arrow_down_rounded, size: 16.0, color: Color(0xFFFFFFFF))
+
+_toolchainChip(chipTitle: String, ok: bool, detail: String, textPrimary: Color, textMuted: Color, borderColor: Color) -> Widget:
+  dotColor = if ok: Color(0xFF10B981) else: Color(0xFF64748B)
+  return Container:
+    padding: EdgeInsets.symmetric(horizontal: 9.0, vertical: 6.0)
+    decoration: BoxDecoration(color: Color(0xFF0A0F17), borderRadius: BorderRadius.circular(8.0), border: Border.all(color: if ok: Color(0xFF10B981).withValues(alpha: 0.45) else: borderColor))
+    child: Row:
+      mainAxisSize: MainAxisSize.min
+      children:
+        Container(width: 7.0, height: 7.0, decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle))
+        SizedBox(width: 6.0)
+        Text(chipTitle, style: TextStyle(color: textPrimary, fontSize: 11.2, fontWeight: FontWeight.w700))
+        if detail.isNotEmpty:
+          Padding(padding: EdgeInsetsDirectional.only(start: 5.0), child: Text(detail, textDirection: TextDirection.ltr, style: TextStyle(color: textMuted, fontSize: 10.2, fontFamily: "JetBrainsMono")))
+
+showIdeNativeAotDialog(context: BuildContext, isArabic: bool, projectDirPath: String, activeFile: String, initialTarget: String, lastResult: IdeAotBuildResult?, onRunBuild: (String, bool, String) -> Future<IdeAotBuildResult>, onAfterRunExe: (IdeAotRunResult) -> void) -> void:
+  var selectedTarget = if initialTarget.isEmpty: "exe" else: initialTarget
+  var releaseMode = true
+  var running = false
+  var runningExe = false
+  var tcLoaded = false
+  var tc: IdeAotToolchainStatus? = null
+  var buildRes: IdeAotBuildResult? = lastResult
+  var exeRunRes: IdeAotRunResult? = null
+  outCtrl = TextEditingController()
+
+  dialogBuilder = (ctx: BuildContext) -> :
+    stateBuilder = (sCtx: BuildContext, setDlg: StateSetter) -> :
+      if not tcLoaded:
+        tcLoaded = true
+        onTc = (status: IdeAotToolchainStatus) -> :
+          if sCtx.mounted:
+            setDlg(() -> tc = status)
+        detectIdeAotToolchain().then(onTc)
+
+      curTc = tc
+      host = curTc?.hostOs ?? _hostOsId()
+      desktopName = if host == "windows": "Windows" else if host == "macos": "macOS" else: "Linux"
+      border = OutlineInputBorder(borderRadius: BorderRadius.circular(8.0), borderSide: BorderSide(color: Color(0xFF334155)))
+
+      doBuild = () -> :
+        if running:
+          return
+        updStart = () -> :
+          running = true
+          exeRunRes = null
+        setDlg(updStart)
+        onDone = (res: IdeAotBuildResult) -> :
+          if sCtx.mounted:
+            updEnd = () -> :
+              running = false
+              buildRes = res
+            setDlg(updEnd)
+        onRunBuild(selectedTarget, releaseMode, outCtrl.text.trim()).then(onDone)
+
+      doRunExe = () -> :
+        br = buildRes
+        if br == null or not br.success or br.outputPath.isEmpty or runningExe:
+          return
+        setDlg(() -> runningExe = true)
+        onExeDone = (runOut: IdeAotRunResult) -> :
+          onAfterRunExe(runOut)
+          if sCtx.mounted:
+            updExe = () -> :
+              runningExe = false
+              exeRunRes = runOut
+            setDlg(updExe)
+        runCompiledAotExecutable(br.outputPath).then(onExeDone)
+
+      onTargetChanged = (v: String?) -> :
+        if v != null:
+          setDlg(() -> selectedTarget = v)
+
+      targetItems: List<DropdownMenuItem<String>> = [
+        DropdownMenuItem<String>(value: "exe", child: Text(_aotT(isArabic, "ملف تنفيذي أصلي — Native AOT Exe (quds compile exe)", "Native Executable — AOT Exe (quds compile exe)"))),
+        DropdownMenuItem<String>(value: "wasm", child: Text(_aotT(isArabic, "ويب أسمبلي — WasmGC + HTML (quds compile wasm --html)", "WebAssembly — WasmGC + HTML (quds compile wasm --html)"))),
+        DropdownMenuItem<String>(value: "flutter_desktop", child: Text(_aotT(isArabic, "تطبيق Flutter أصلي لسطح المكتب ({desktopName})", "Flutter Native Desktop ({desktopName})"))),
+        DropdownMenuItem<String>(value: "flutter_apk", child: Text(_aotT(isArabic, "تطبيق أندرويد Flutter APK (--release)", "Flutter Android APK (--release)")))
+      ]
+
+      dialogActions: List<Widget> = [
+        TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(_aotT(isArabic, "إغلاق", "Close"), style: TextStyle(color: Color(0xFF94A3B8)))),
+        FilledButton.icon(key: Key("ide_aot_start_build_btn"), onPressed: if running: null else: doBuild, style: FilledButton.styleFrom(backgroundColor: Color(0xFF10B981), foregroundColor: Color(0xFF04140E)), icon: if running: SizedBox(width: 13.0, height: 13.0, child: CircularProgressIndicator(strokeWidth: 2.0, color: Color(0xFF04140E))) else: Icon(Icons.build_rounded, size: 15.5), label: Text(if running: _aotT(isArabic, "جارٍ البناء…", "Building…") else: _aotT(isArabic, "بدء البناء الأصلي", "Build Native AOT"), style: TextStyle(fontWeight: FontWeight.w800)))
+      ]
+
+      var extraOption: Widget = SwitchListTile(contentPadding: EdgeInsets.zero, dense: true, value: releaseMode, onChanged: (v: bool) -> setDlg(() -> releaseMode = v), title: Text(_aotT(isArabic, "وضع الإصدار المحسّن (--release AOT)", "Optimized Release Mode (--release AOT)"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.2)))
+      if selectedTarget == "exe" or selectedTarget == "wasm":
+        extraOption = TextField(key: Key("ide_aot_output_name"), controller: outCtrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 12.0), decoration: InputDecoration(isDense: true, labelText: _aotT(isArabic, "اسم الملف الناتج (اختياري — يُحفظ في dist/)", "Output Filename (optional — saved under dist/)"), labelStyle: TextStyle(color: Color(0xFF94A3B8)), hintText: "my_app", hintStyle: TextStyle(color: Color(0xFF475569)), filled: true, fillColor: Color(0xFF0A0F17), border: border, enabledBorder: border))
+
+      brNow = buildRes
+      exeNow = exeRunRes
+      return AlertDialog:
+        key: Key("ide_aot_build_dialog")
+        backgroundColor: Color(0xFF101722)
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.0), side: BorderSide(color: Color(0xFF263449)))
+        titlePadding: EdgeInsets.fromLTRB(18.0, 16.0, 18.0, 6.0)
+        contentPadding: EdgeInsets.fromLTRB(18.0, 6.0, 18.0, 14.0)
+        title: Row:
+          children:
+            Icon(Icons.memory_rounded, size: 19.0, color: Color(0xFF10B981))
+            SizedBox(width: 8.0)
+            Expanded(child: Text(_aotT(isArabic, "البناء الأصلي (Native AOT)", "Native AOT Build"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.5, fontWeight: FontWeight.w800)))
+            IconButton(onPressed: () -> Navigator.of(ctx).pop(), icon: Icon(Icons.close_rounded, size: 18.0, color: Color(0xFF94A3B8)), visualDensity: VisualDensity.compact)
+        content: SizedBox:
+          width: 520.0
+          child: SingleChildScrollView:
+            child: Column:
+              mainAxisSize: MainAxisSize.min
+              crossAxisAlignment: CrossAxisAlignment.start
+              children:
+                Text(_aotT(isArabic, "ترجمة مشروع قدس مباشرة إلى ملف تنفيذي أصلي أو WasmGC أو تطبيق Flutter AOT عبر أدوات الجهاز.", "Compile your Quds project directly to a standalone Native AOT executable, WasmGC bundle, or Flutter AOT app."), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.0))
+                SizedBox(height: 12.0)
+                Wrap:
+                  spacing: 8.0
+                  runSpacing: 8.0
+                  children:
+                    _toolchainChip("Dart SDK", curTc?.dartPath != null, if curTc == null: "..." else if curTc.dartPath != null: "ready" else: "missing", Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFF334155))
+                    _toolchainChip("Quds CLI", curTc?.qudsPath != null, if curTc == null: "..." else if curTc.qudsPath != null: "ready" else: "in-process", Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFF334155))
+                    _toolchainChip("Flutter SDK", curTc?.flutterPath != null, if curTc == null: "..." else if curTc.flutterPath != null: "ready" else: "optional", Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFF334155))
+                    _toolchainChip("OS", true, host, Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFF334155))
+                SizedBox(height: 14.0)
+                DropdownButtonFormField<String>:
+                  key: Key("ide_aot_target_select")
+                  initialValue: selectedTarget
+                  dropdownColor: Color(0xFF162030)
+                  style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5, fontFamily: "Cairo")
+                  decoration: InputDecoration(isDense: true, labelText: _aotT(isArabic, "هدف البناء الأصلي", "Native AOT Target"), labelStyle: TextStyle(color: Color(0xFF94A3B8)), filled: true, fillColor: Color(0xFF0A0F17), border: border, enabledBorder: border)
+                  items: targetItems
+                  onChanged: onTargetChanged
+                SizedBox(height: 10.0)
+                extraOption
+                if brNow != null:
+                  Container:
+                    key: Key("ide_aot_result_card")
+                    width: double.infinity
+                    margin: EdgeInsets.only(top: 12.0)
+                    padding: EdgeInsets.all(11.0)
+                    decoration: BoxDecoration(color: Color(0xFF0A0F17), borderRadius: BorderRadius.circular(9.0), border: Border.all(color: if brNow.success: Color(0xFF10B981).withValues(alpha: 0.6) else: Color(0xFFEF4444).withValues(alpha: 0.6)))
+                    child: Column:
+                      crossAxisAlignment: CrossAxisAlignment.start
+                      children:
+                        Row:
+                          children:
+                            Icon(if brNow.success: Icons.check_circle_rounded else: Icons.error_outline_rounded, size: 16.0, color: if brNow.success: Color(0xFF10B981) else: Color(0xFFEF4444))
+                            SizedBox(width: 6.0)
+                            Expanded(child: Text(if brNow.success: _aotT(isArabic, "تم البناء الأصلي بنجاح ({brNow.elapsedMs} ms)", "Native AOT build succeeded ({brNow.elapsedMs} ms)") else: _aotT(isArabic, "فشل البناء الأصلي", "Native AOT build failed"), style: TextStyle(color: if brNow.success: Color(0xFF34D399) else: Color(0xFFFCA5A5), fontSize: 12.2, fontWeight: FontWeight.w800)))
+                            if brNow.success and brNow.sizeBytes > 0:
+                              Text(formatAotBytes(brNow.sizeBytes), textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11.0, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w700))
+                        if brNow.commandDisplay.isNotEmpty:
+                          Padding(padding: EdgeInsets.only(top: 5.0), child: Text("\$ {brNow.commandDisplay}", textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.6, fontFamily: "JetBrainsMono")))
+                        if brNow.success and brNow.outputPath.isNotEmpty:
+                          Padding(padding: EdgeInsets.only(top: 4.0), child: Text(brNow.outputPath, textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFFE2E8F0), fontSize: 10.8, fontFamily: "JetBrainsMono")))
+                        if brNow.success and brNow.htmlRunnerPath.isNotEmpty:
+                          Padding(padding: EdgeInsets.only(top: 3.0), child: Text("HTML: {brNow.htmlRunnerPath}", textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF38BDF8), fontSize: 10.6, fontFamily: "JetBrainsMono")))
+                        if not brNow.success and brNow.errorMessage.isNotEmpty:
+                          Padding(padding: EdgeInsets.only(top: 6.0), child: Text(brNow.errorMessage, style: TextStyle(color: Color(0xFFFECACA), fontSize: 11.2)))
+                        if brNow.success and brNow.targetId == "exe":
+                          Padding(padding: EdgeInsets.only(top: 8.0), child: OutlinedButton.icon(key: Key("ide_aot_run_exe_btn"), onPressed: if runningExe: null else: doRunExe, style: OutlinedButton.styleFrom(foregroundColor: Color(0xFF34D399), side: BorderSide(color: Color(0xFF10B981).withValues(alpha: 0.55)), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0), minimumSize: Size(0.0, 30.0)), icon: Icon(Icons.play_arrow_rounded, size: 15.0), label: Text(if runningExe: _aotT(isArabic, "جارٍ التشغيل…", "Running…") else: _aotT(isArabic, "اختبار تشغيل الملف التنفيذي", "Test-Run Built Binary"), style: TextStyle(fontSize: 11.4, fontWeight: FontWeight.w700))))
+                        if exeNow != null:
+                          Container(width: double.infinity, margin: EdgeInsets.only(top: 6.0), padding: EdgeInsets.all(8.0), decoration: BoxDecoration(color: Color(0xFF060B12), borderRadius: BorderRadius.circular(6.0), border: Border.all(color: Color(0xFF1E293B))), child: Text("exit={exeNow.exitCode} ({exeNow.elapsedMs} ms)\n{if exeNow.stdoutText.isNotEmpty: exeNow.stdoutText else: exeNow.stderrText}", textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF86EFAC), fontSize: 10.8, fontFamily: "JetBrainsMono")))
+        actions: dialogActions
+    return StatefulBuilder(builder: stateBuilder)
+  showDialog<void>(context: context, builder: dialogBuilder)

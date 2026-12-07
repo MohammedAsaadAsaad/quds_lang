@@ -17,6 +17,7 @@ use ide_project_manager
 use ide_pub_explorer_modal
 use ide_ui_preview_page
 use ide_vscode_workbench
+use ide_native_aot_builder
 
 _emptyIdeAnalysis() -> QudsEditorAnalysis:
   return QudsEditorAnalysis(highlights: [], diagnostics: [], symbols: [], foldRanges: [], validSyntax: true)
@@ -184,6 +185,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var liveWebUrl: String = ""
   var liveWebProjectDir: String = ""
   var startingWebServer: bool = false
+  var isBuildingAot: bool = false
+  var lastAotBuildResult: IdeAotBuildResult? = null
 
   # Packages tab input controllers
   pkgNameCtrl: TextEditingController = TextEditingController()
@@ -1196,6 +1199,81 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       consoleLines.add("📁 .qpkg -> {res.filePath} ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB)")
     setState(upd)
     _showSnack(t("تم تصدير حزمة الكود .qpkg ونسخها للحافظة!", "Exported editable .qpkg & copied to clipboard!"))
+
+  _handleBuildDropdownAction(action: String) -> void:
+    if action == "pack_qapp":
+      _openPackageExportSheet()
+    else if action == "aot_options":
+      _openNativeAotDialog("exe")
+    else if action == "aot_exe":
+      _runNativeAotBuild("exe", true, "")
+    else if action == "aot_wasm":
+      _runNativeAotBuild("wasm", true, "")
+    else if action == "aot_flutter_desktop":
+      _runNativeAotBuild("flutter_desktop", true, "")
+    else if action == "aot_flutter_apk":
+      _runNativeAotBuild("flutter_apk", true, "")
+
+  _openNativeAotDialog(initialTarget: String) -> void:
+    _saveAllFiles()
+    onRun = (targetId: String, releaseMode: bool, customName: String) -> _runNativeAotBuild(targetId, releaseMode, customName)
+    onAfter = (runOut: IdeAotRunResult) -> :
+      if mounted:
+        updRun = () -> :
+          showBottomPanel = true
+          bottomTab = 1
+          consoleLines.add("[AOT RUN] exit={runOut.exitCode} ({runOut.elapsedMs} ms)")
+          if runOut.stdoutText.isNotEmpty:
+            for ln in runOut.stdoutText.split("\n"):
+              consoleLines.add("  {ln}")
+          if runOut.stderrText.isNotEmpty:
+            for ln in runOut.stderrText.split("\n"):
+              consoleLines.add("  [stderr] {ln}")
+        setState(updRun)
+    showIdeNativeAotDialog(
+      context,
+      widget.isArabic,
+      activeProjectDir,
+      activeFile,
+      initialTarget,
+      lastAotBuildResult,
+      onRun,
+      onAfter
+    )
+
+  _runNativeAotBuild(targetId: String, releaseMode: bool, customOutputName: String) async -> Future<IdeAotBuildResult>:
+    _saveAllFiles()
+    if mounted:
+      updStart = () -> :
+        isBuildingAot = true
+        showBottomPanel = true
+        bottomTab = 1
+        consoleLines.add(t("[AOT] جارٍ بدء البناء الأصلي ({targetId})...", "[AOT] Starting Native AOT build ({targetId})..."))
+      setState(updStart)
+    res = await buildProjectNativeAot(activeProjectDir, activeFile, targetId, widget.isArabic, releaseMode: releaseMode, customOutputName: customOutputName)
+    if not mounted:
+      return res
+    updDone = () -> :
+      isBuildingAot = false
+      lastAotBuildResult = res
+      showBottomPanel = true
+      bottomTab = 1
+      if res.commandDisplay.isNotEmpty:
+        consoleLines.add("[AOT CMD] {res.commandDisplay}")
+      if res.success:
+        sizeTxt = if res.sizeBytes > 0: " ({formatAotBytes(res.sizeBytes)})" else: ""
+        consoleLines.add("[AOT OK] {res.targetLabel} -> {res.outputPath}{sizeTxt} in {res.elapsedMs} ms")
+        if res.htmlRunnerPath.isNotEmpty:
+          consoleLines.add("[AOT HTML] {res.htmlRunnerPath}")
+      else:
+        consoleLines.add("[AOT ERROR] {res.errorMessage}")
+    setState(updDone)
+    if res.success:
+      sizeTxt = if res.sizeBytes > 0: " ({formatAotBytes(res.sizeBytes)})" else: ""
+      _showSnack(t("✓ تم البناء الأصلي بنجاح{sizeTxt} في {res.elapsedMs} ms", "✓ Native AOT built{sizeTxt} in {res.elapsedMs} ms"))
+    else:
+      _showSnack("❌ {res.errorMessage}")
+    return res
 
   _addPubDep(name: String, ver: String) -> void:
     clean = name.trim()
@@ -2409,6 +2487,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       _hotReloadLive()
     else if val == "new_proj":
       _openNewProjectDialog()
+    else if val == "aot_options":
+      _openNativeAotDialog("exe")
     else if val == "web_ctrl":
       _setWorkspaceMode(if workspaceMode == 0: 1 else: 0)
     else if val == "theme":
@@ -2434,6 +2514,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           PopupMenuItem<String>(value: "hot_reload", child: Row(children: [Icon(Icons.bolt_rounded, size: 17.0, color: Color(0xFFF59E0B)), SizedBox(width: 8.0), Text(t("تحديث حي بدون فقدان الحالة (Hot-Reload)", "Stateful Hot-Reload"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
           PopupMenuItem<String>(value: "save", child: Row(children: [Icon(Icons.save_outlined, size: 17.0, color: Color(0xFF38BDF8)), SizedBox(width: 8.0), Text(t("حفظ جميع الملفات", "Save All Files"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
           PopupMenuItem<String>(value: "new_proj", child: Row(children: [Icon(Icons.create_new_folder_outlined, size: 17.0, color: Color(0xFF10B981)), SizedBox(width: 8.0), Text(t("مشروع جديد (13 قالب)", "New Project (13 Templates)"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
+          PopupMenuItem<String>(value: "aot_options", child: Row(children: [Icon(Icons.memory_rounded, size: 17.0, color: Color(0xFF10B981)), SizedBox(width: 8.0), Text(t("البناء الأصلي (Native AOT: exe / wasm / Flutter)", "Native AOT Build (exe / wasm / Flutter)"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
           PopupMenuItem<String>(value: "web_ctrl", child: Row(children: [Icon(Icons.hub_rounded, size: 17.0, color: Color(0xFF2DD4BF)), SizedBox(width: 8.0), Text(if workspaceMode == 0: t("لوحة إدارة الويب", "Web Control Plane") else: t("العودة لمحرر الكود", "Back to Code IDE"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
           PopupMenuItem<String>(value: "theme", child: Row(children: [Icon(Icons.palette_outlined, size: 17.0, color: Color(0xFFA78BFA)), SizedBox(width: 8.0), Text(t("تبديل الثيم ({th.nameAr})", "Switch Theme ({th.nameEn})"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))])),
           PopupMenuItem<String>(value: "lang", child: Row(children: [Icon(Icons.translate_rounded, size: 17.0, color: Color(0xFFF59E0B)), SizedBox(width: 8.0), Text(t("تبديل اللغة (AR/EN)", "Switch Language (AR/EN)"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5))]))
@@ -2552,12 +2633,17 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           if workspaceMode == 0:
             SizedBox(width: 4.0)
           if workspaceMode == 0:
-            FilledButton.icon:
-              key: Key("ide_pack_btn")
-              onPressed: _openPackageExportSheet
-              style: FilledButton.styleFrom(backgroundColor: th.accentColor, foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(horizontal: 8.0, vertical: 5.0), minimumSize: Size(0.0, 28.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6.0)))
-              icon: Icon(Icons.archive_outlined, size: 14.5)
-              label: Text(t("تحزيم .qapp", "Pack .qapp"), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.0))
+            buildIdeCompactBuildSplitControl(
+              widget.isArabic,
+              isBuildingAot,
+              th.accentColor,
+              th.sidebarBg,
+              th.borderColor,
+              th.textPrimary,
+              th.textMuted,
+              _openPackageExportSheet,
+              _handleBuildDropdownAction
+            )
           if workspaceMode == 0:
             SizedBox(width: 4.0)
           if workspaceMode == 0:
@@ -4511,6 +4597,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       IdeCommandEntry(id: "new_folder", arLabel: "إنشاء مجلد جديد", enLabel: "New Folder", shortcut: "", icon: Icons.create_new_folder_outlined, onRun: _openNewFolderDialog),
       IdeCommandEntry(id: "new_proj", arLabel: "مشروع جديد (13 قالب)", enLabel: "New Project (13 Templates)", shortcut: "", icon: Icons.auto_awesome_rounded, onRun: _openNewProjectDialog),
       IdeCommandEntry(id: "export_qapp", arLabel: "تحزيم وتصدير .qapp / .qpkg", enLabel: "Package & Export .qapp / .qpkg", shortcut: "", icon: Icons.archive_outlined, onRun: _openPackageExportSheet),
+      IdeCommandEntry(id: "aot_exe", arLabel: "بناء ملف تنفيذي أصلي (Native AOT Exe)", enLabel: "Build Native Executable (AOT Exe)", shortcut: "", icon: Icons.memory_rounded, onRun: () -> _handleBuildDropdownAction("aot_exe")),
+      IdeCommandEntry(id: "aot_wasm", arLabel: "بناء حزمة ويب أسمبلي (WasmGC + HTML)", enLabel: "Build WebAssembly (WasmGC + HTML)", shortcut: "", icon: Icons.public_rounded, onRun: () -> _handleBuildDropdownAction("aot_wasm")),
+      IdeCommandEntry(id: "aot_flutter_desktop", arLabel: "بناء تطبيق Flutter أصلي لسطح المكتب (AOT)", enLabel: "Build Flutter Desktop AOT", shortcut: "", icon: Icons.desktop_windows_rounded, onRun: () -> _handleBuildDropdownAction("aot_flutter_desktop")),
+      IdeCommandEntry(id: "aot_flutter_apk", arLabel: "بناء تطبيق أندرويد Flutter APK (AOT)", enLabel: "Build Flutter Android APK (AOT)", shortcut: "", icon: Icons.android_rounded, onRun: () -> _handleBuildDropdownAction("aot_flutter_apk")),
+      IdeCommandEntry(id: "aot_options", arLabel: "إعدادات البناء الأصلي وفحص الأدوات (Native AOT)", enLabel: "Native AOT Build Targets & Toolchain", shortcut: "", icon: Icons.tune_rounded, onRun: () -> _openNativeAotDialog("exe")),
       IdeCommandEntry(id: "theme", arLabel: "تبديل ثيم الألوان (6 ثيمات احترافية)", enLabel: "Switch Color Theme (6 Themes)", shortcut: "", icon: Icons.palette_outlined, onRun: _cycleTheme),
       IdeCommandEntry(id: "web_ctrl", arLabel: "التبديل إلى لوحة إدارة الويب", enLabel: "Switch to Web Control Plane", shortcut: "", icon: Icons.hub_outlined, onRun: () -> _setWorkspaceMode(if workspaceMode == 0: 1 else: 0)),
       IdeCommandEntry(id: "lang", arLabel: "تبديل لغة الواجهة (عربي / English)", enLabel: "Switch Interface Language (AR / EN)", shortcut: "", icon: Icons.translate_rounded, onRun: widget.onToggleLanguage)

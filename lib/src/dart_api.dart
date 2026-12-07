@@ -1817,6 +1817,31 @@ class _Parser {
         continue;
       }
       if (!isIdent) {
+        final isUntypedField = (peek == ';' || peek == '=' || peek == ',') &&
+            (modifiers.contains('final') ||
+                modifiers.contains('const') ||
+                modifiers.contains('var') ||
+                modifiers.contains('late')) &&
+            RegExp(r'^[A-Za-z_$][A-Za-z0-9_$]*$').hasMatch(leading);
+        if (isUntypedField && !leading.startsWith('_')) {
+          final isWritable =
+              !modifiers.contains('final') && !modifiers.contains('const');
+          final dart = _noted(
+            leading,
+            'dynamic',
+            _here,
+            doc,
+            getter: true,
+            writable: isWritable,
+            setterType: isWritable ? 'dynamic' : null,
+          );
+          if (isStatic) {
+            type.statics[leading] = dart;
+          } else {
+            type.members[leading] = dart;
+            type.fields[leading] = 'dynamic';
+          }
+        }
         _skipMember();
         if (i == before) i++;
         continue;

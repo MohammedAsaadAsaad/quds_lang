@@ -12,7 +12,7 @@ import 'dart:io';
 import 'dart_api.dart';
 import 'hash.dart';
 
-const _cacheSchemaVersion = 'dart-surface-v1';
+const _cacheSchemaVersion = 'dart-surface-v2';
 
 File? _diskCacheFile(String key, String? cacheDir) {
   if (cacheDir == null || cacheDir.isEmpty) return null;

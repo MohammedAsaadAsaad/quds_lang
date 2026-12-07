@@ -1,24 +1,16 @@
-# Quds IDE (`v3.1.0`)
+# Quds IDE (`v3.5.0`)
 
-The official cross-platform development environment for **Quds 1.2** — **100% written in Quds** (`tools/quds_ide/lib/*.quds`) and bundled inside the **Quds Desktop Installer (`v2.1.0`)**.
+The official standalone development environment for **Quds 1.3** — **100% written in Quds** (`tools/quds_ide/lib/*.quds`) and bundled inside the **Quds Desktop Installer (`v2.2.0`)**.
 
-## Key Features (`v2.5` + `v2.6` + `v2.7` + `v2.8`)
+## What Quds IDE Does
 
-### Next-Gen Visual Builders, Data/API Studios & Live Delivery (`v2.8`)
-- **Visual `quds:ui` Layout Builder:** Drag-and-drop / click-to-compose `ui.card`, `ui.stat`, `ui.chart`, `ui.button`, and `ui.input` screens with Mobile/Desktop preview frame, live Property Inspector, and synced Quds 1.2 code generation.
-- **Visual 3D Scene & Level Editor (`quds:engine3d`):** Multi-object 3D viewport with floor grid, XYZ gizmo, Scene Hierarchy, live Position/Scale sliders, and `.quds` scene export.
-- **Live Data & Table Studio (`quds:table` / CSV):** Interactive sortable/filterable DataGrid with instant bar chart visualization and CSV export.
-- **API Collections & Live REST Studio:** Auto-discovers `@web.get`/`@web.post` routes across the workspace with JSON request/response tester and latency telemetry.
-- **Smart Refactoring Engine (`Ctrl+.` & `Shift+Alt+O`):** Extract Function, Extract Variable, and Organize Imports (`use quds:*` / `package:*` / local).
-- **Interactive Quds 1.2 Docs & Live Playground:** Searchable syntax & SDK encyclopedia with 1-click live execution inside `QudsSession`.
-- **Git Branches & 3-Way Merge Conflict Resolver:** Branch switching/creation plus visual `<<<<<<< / ======= / >>>>>>>` hunk resolver (*Accept Current / Incoming / Both*).
-- **Deterministic `.qreplay` Replay Studio:** Frame-by-frame timeline scrubber, Frame A vs Frame B state diffing, and `.qreplay` export.
-- **One-Click LAN QR Deploy (Quds Player) & CodePush OTA:** Instant QR code for Android Quds Player + Ed25519-signed CodePush OTA release panel.
-- **Zen Mode (`Ctrl+Shift+Z`), 4 Saved Workspace Layouts & Searchable Keybindings Editor.**
-
-### Authentic VS Code-Class Editor, Real Git, Test Explorer, Shader Lab & AI Copilot (`v2.5`–`v2.7`)
-- **6 Pro Themes & Visual Settings UI (`Ctrl+,`):** VS Code Dark+, Quds Midnight, VS Code Light+, Tokyo Night, Catppuccin Mocha, High Contrast; Command Palette (`Ctrl+Shift+P`/`F1`); Peek Definition & References (`Alt+F12`); Back/Forward Nav (`Alt+←`/`→`); Bookmarks (`Ctrl+Alt+K`), `TODO/FIXME` Scanner & Overview Ruler; Tab Pinning & Context Actions; Split Editor (`Ctrl+\`), Lossless Folding, Rainbow Brackets, Inlay Hints, Lightbulb (`Ctrl+.`), Multi-Occurrence (`Ctrl+D`), Rename (`F2`), and Global Search/Replace.
-- **Real Git + LCS Diff Viewer, Interactive Test Explorer, Integrated Shell & Tasks Runner, Side-by-Side Live Preview (`Ctrl+Shift+V`), Visual Debugger, Quds REPL, Live Shader & UV Material Lab, Qapp Studio & Manifest Inspector, Dependency Graph, Quds AI Copilot, 3D `.obj` & Image Inspector, Profiler & Capability Audit Log, and 13 Templates.**
+- **Full Quds Editing, Static Analysis & Refactoring:** Real-time syntax and semantic diagnostics, instant `quds format` and lint auto-fixes, AST refactoring (workspace symbol rename, safe file rename with automatic import updates, extract/smart selection), inlay type & parameter hints, inline test runner with line coverage, Git diff & hunk revert, and project-wide search & replace.
+- **Native AOT & Portable Bytecode Building (Build Dropdown Menu):**
+  - **Native AOT Compilation (`quds` / `dart` / `flutter`):** Compile Quds projects directly to standalone **Native AOT Executables (`exe`)**, **WebAssembly (`wasm --html`)**, **Flutter Desktop AOT (`linux` / `windows` / `macos`)**, and **Flutter Android APK (`apk --release`)** from a compact Build dropdown menu with automatic toolchain detection and one-click binary test execution.
+  - **Portable Bytecode Packaging (`.qapp` / `.qpkg`):** Export Ed25519-signed `.qapp` applications (for Quds Player) and `.qpkg` plugins with automatic `pub.dev` dependency bundling and OS icons.
+- **Live App & Web Preview with Stateful Hot Reload:** Run `quds:ui` apps, 2D/3D scenes (`ui.canvas`, `ui.viewport3d`, `.obj` models, `quds:shader`), and embedded Quds Web servers alongside your code with automatic hot reload on save.
+- **Interactive Debugger, Time-Travel & Embedded REPL:** Set line breakpoints, conditional breakpoints, and logpoints across files; inspect live variables, watch expressions, and call stacks; scrub execution history with the Time-Travel Debugger; evaluate code in the embedded Quds REPL; and inspect performance profiles and live capability audit logs.
+- **13 Project Templates & `pub.dev` Integration:** Start from ready-to-run templates (UI apps, web sites, REST APIs, CLI tools, 2D/3D games, UV 3D shaders, indexed `quds:table` analytics, multi-core `quds:workers` & `quds:streams`, and sandboxed AI `@tool` / `quds:mcp`), install compatible pure-Dart `pub.dev` packages, and manage servers with integrated Quds Web Control.
 
 ## Build & Run
 

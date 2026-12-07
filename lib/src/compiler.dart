@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'ast.dart';
 import 'augment.dart';
+import 'dart_api.dart';
 import 'emitter.dart';
 import 'lexer.dart';
 import 'libraries.dart';
@@ -189,26 +190,68 @@ Compilation compile(String source,
       sourcePath != '<input>' && packageDependsOnMeta(sourcePath);
   final emitter = DartEmitter(semantics);
   final dart = emitter.emit(program);
+  final dependencies = _collectDependencies(
+    libraries,
+    semantics,
+    sourcePath,
+    configOrigin,
+  );
   if (!emitDart) {
-    return Compilation(program, semantics, '',
-        dependencies: [
-          for (final key in libraries.keys)
-            if (!key.startsWith('quds:')) key,
-        ]..sort());
+    return Compilation(program, semantics, '', dependencies: dependencies);
   }
   final generated = file.endsWith('.quds')
       ? '${file.substring(0, file.length - 5)}.dart'
       : 'out.dart';
-  final dependencies = [
-    for (final key in libraries.keys)
-      if (!key.startsWith('quds:')) key,
-  ]..sort();
   return Compilation(program, semantics, dart,
       sourceMap: sourceMapFor(emitter, generated, file,
           program: program, source: source),
       dependencies: dependencies,
       models: _generatedModels(program, file),
       bundles: _compilationBundles(semantics, dart));
+}
+
+List<String> _collectDependencies(
+  Map<String, Program> libraries,
+  SemanticModel semantics,
+  String sourcePath,
+  String? configOrigin,
+) {
+  final deps = <String>{
+    for (final key in libraries.keys)
+      if (!key.startsWith('quds:')) key,
+  };
+  final sdkRoot = dartSdkRoot();
+  final flutterRoot = Platform.environment['FLUTTER_ROOT'];
+  bool isImmutableSdkPath(String p) {
+    if (sdkRoot != null && p.startsWith(sdkRoot)) return true;
+    if (flutterRoot != null &&
+        flutterRoot.isNotEmpty &&
+        p.startsWith(flutterRoot)) {
+      return true;
+    }
+    if (p.contains('/.pub-cache/') || p.contains(r'\.pub-cache\')) return true;
+    return false;
+  }
+
+  for (final imp in semantics.imports) {
+    if (!imp.uri.startsWith('package:') || !imp.uri.endsWith('.dart')) continue;
+    final from = imp.span.file == '<input>' ? sourcePath : imp.span.file;
+    if (from == '<input>') continue;
+    final dartFile = packageDartFile(
+      from,
+      imp.uri,
+      packageConfigFrom: configOrigin,
+    );
+    if (dartFile == null) continue;
+    final abs = dartFile.absolute.path;
+    if (!isImmutableSdkPath(abs)) {
+      deps.add(abs);
+      for (final f in dartApiTransitiveFiles(dartFile, from: from)) {
+        if (!isImmutableSdkPath(f)) deps.add(f);
+      }
+    }
+  }
+  return deps.toList()..sort();
 }
 
 List<SdkBundle> _compilationBundles(SemanticModel semantics, String dart) {

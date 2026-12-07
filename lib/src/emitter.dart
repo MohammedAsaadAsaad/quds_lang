@@ -2802,28 +2802,50 @@ class DartEmitter {
   String _resolveType(String type) =>
       model.resolve(type, boundNames: _openGenerics);
 
+  static final _backendTypeKeyRe = RegExp(r'@[A-Za-z0-9_.]+');
+  List<(RegExp, String)>? _escapedPrefixPatterns;
+
+  List<(RegExp, String)> _getEscapedPrefixPatterns() =>
+      _escapedPrefixPatterns ??= [
+        for (final entry in model.moduleSymbols.entries)
+          if (entry.value.namespace != null &&
+              entry.value.type == 'prefix' &&
+              _dartImportPrefix(entry.key) != entry.key)
+            (
+              RegExp('\\b${RegExp.escape(entry.key)}\\.'),
+              '${_dartImportPrefix(entry.key)}.',
+            ),
+      ];
+
   String _dartType(String type) {
     type = substituteBridgeType(type, _interfaceTypeBindings);
     if (type == 'ConversionError') {
       _requireReadonlyRuntime();
       return '$_readonlyRuntime.ConversionError';
     }
-    for (final entry in model.moduleSymbols.entries) {
-      if (entry.value.namespace != null &&
-          entry.value.type == 'prefix' &&
-          _dartImportPrefix(entry.key) != entry.key) {
-        type = type.replaceAll(RegExp('\\b${RegExp.escape(entry.key)}\\.'),
-            '${_dartImportPrefix(entry.key)}.');
+    final escapedPrefixes = _getEscapedPrefixPatterns();
+    if (escapedPrefixes.isNotEmpty && type.contains('.')) {
+      for (final (pattern, replacement) in escapedPrefixes) {
+        type = type.replaceAll(pattern, replacement);
       }
     }
     final resolved = _resolveType(type);
     if (resolved != type) return _dartType(resolved);
-    for (final entry in model.backendTypes.entries) {
-      final pattern = RegExp('${RegExp.escape(entry.key)}\\b');
-      if (!pattern.hasMatch(type)) continue;
-      final prefix = entry.value.split('.').first;
-      _imports.add("import '${model.backendTypeImports[prefix]}' as $prefix;");
-      type = type.replaceAll(pattern, entry.value);
+    if (type.contains('@') && model.backendTypes.isNotEmpty) {
+      type = type.replaceAllMapped(_backendTypeKeyRe, (match) {
+        final key = match.group(0)!;
+        final mapped = model.backendTypes[key];
+        if (mapped == null) return key;
+        final dot = mapped.indexOf('.');
+        if (dot > 0) {
+          final prefix = mapped.substring(0, dot);
+          final importUri = model.backendTypeImports[prefix];
+          if (importUri != null) {
+            _imports.add("import '$importUri' as $prefix;");
+          }
+        }
+        return mapped;
+      });
     }
     if (type.startsWith('readonly ')) return _dartType(type.substring(9));
     if (type.contains(' & ') &&
@@ -4361,7 +4383,8 @@ class DartEmitter {
     final st = node.isStatic ? 'static ' : '';
     _markProtected(node.visibility);
     if (node.getter != null) {
-      line('$st${_dartType(node.type)} get $dart => ${expression(node.getter!)};');
+      line(
+          '$st${_dartType(node.type)} get $dart => ${expression(node.getter!)};');
     } else if (node.getterBody != null) {
       line('$st${_dartType(node.type)} get $dart {');
       _depth++;

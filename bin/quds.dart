@@ -1420,13 +1420,38 @@ bool _writeTree(File input, Set<String> seen,
     _compiledHash[path] = sha256Hex(bytes);
     final ownerRoot = projectRoot ?? _packageRoot(input.absolute.parent);
     final origin = configOrigin ?? path;
+    final destination = _outputFileForRoot(input, ownerRoot,
+        flutter: flutter, configOrigin: origin);
+    if (initial == null &&
+        _cachedOutput(input, destination, projectRoot: ownerRoot)) {
+      if (announce) stdout.writeln('Unchanged ${destination.path}');
+      _watched.add(path);
+      final saved = jsonDecode(
+          _cacheFile(input, projectRoot: ownerRoot).readAsStringSync()) as Map;
+      final cachedPaths = (saved['paths'] as List?)?.cast<String>() ?? const [];
+      for (final dependency in cachedPaths) {
+        if (dependency.endsWith('.dart')) {
+          _watched.add(dependency);
+          continue;
+        }
+        if (!dependency.endsWith('.quds')) continue;
+        _watched.add(dependency);
+        if (dependency == path) continue;
+        if (!_writeTree(File(dependency), seen,
+            announce: announce,
+            flutter: flutter,
+            projectRoot: ownerRoot,
+            configOrigin: origin)) {
+          return false;
+        }
+      }
+      return exitCode == 0;
+    }
     final source = utf8.decode(bytes);
     final result =
         initial ?? compile(source, file: input.path, packageConfigFrom: origin);
     final artifactRoot =
         flutter ? Directory('${ownerRoot.path}/.dart_tool/quds/out') : null;
-    final destination = _outputFileForRoot(input, ownerRoot,
-        flutter: flutter, configOrigin: origin);
     if (!_emitGenerated(input, result,
         announce: announce,
         destination: destination,
@@ -7614,8 +7639,8 @@ Usage:
       if (cliTags != null && cliTags.trim().isNotEmpty) {
         resolvedTags = QudsAppManifest.parseTagsString(cliTags);
       } else if (rawManifestTags is List) {
-        resolvedTags =
-            QudsAppManifest.normalizeTags([for (final t in rawManifestTags) '$t']);
+        resolvedTags = QudsAppManifest.normalizeTags(
+            [for (final t in rawManifestTags) '$t']);
       } else if (rawManifestTags is String) {
         resolvedTags = QudsAppManifest.parseTagsString(rawManifestTags);
       } else {
@@ -7656,8 +7681,8 @@ Usage:
         mode: QudsAppMode.fromId(
           opt('--mode') ?? manifestJson['mode'] as String?,
         ),
-        serviceEntry: opt('--service-entry') ??
-            (manifestJson['serviceEntry'] as String?),
+        serviceEntry:
+            opt('--service-entry') ?? (manifestJson['serviceEntry'] as String?),
         autoStart: manifestJson['autoStart'] == true,
         showInLauncher: manifestJson['showInLauncher'] != false,
         multiInstance: manifestJson['multiInstance'] != false,

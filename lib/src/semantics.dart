@@ -260,14 +260,48 @@ bool supportsInterfaceDefaults(
         if (p.bound != null) p.bound!
     ].every((type) => !type.contains(' & ') && !type.contains(' | '));
 
+final _bridgeIdentRe = RegExp(
+  r'(?<![\w.])([@$A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\b(?!\s*:)(\?)?',
+);
+
 String substituteBridgeType(String type, Map<String, String> substitution) {
-  if (substitution.isEmpty) return type;
-  final names = substitution.keys.map(RegExp.escape).join('|');
-  return type.replaceAllMapped(
-      RegExp('(?<![\\w.])($names)\\b(?!\\s*:)(\\?)?'),
-      (match) => match.group(2) == null
-          ? substitution[match.group(1)]!
-          : nullableType(substitution[match.group(1)]!));
+  if (substitution.isEmpty || type.isEmpty) return type;
+  return _substituteBridgeTypeFiltered(type, substitution);
+}
+
+String _substituteBridgeTypeFiltered(
+  String type,
+  Map<String, String> substitution, {
+  Set<String> excluded = const {},
+  Map<String, String> overrides = const {},
+}) {
+  if (substitution.isEmpty && overrides.isEmpty) return type;
+  if (type.isEmpty) return type;
+  return type.replaceAllMapped(_bridgeIdentRe, (match) {
+    final token = match.group(1)!;
+    final nullable = match.group(2) != null;
+    String? lookup(String key) {
+      final ov = overrides[key];
+      if (ov != null) return ov;
+      if (excluded.contains(key)) return null;
+      return substitution[key];
+    }
+
+    final direct = lookup(token);
+    if (direct != null) {
+      return nullable ? nullableType(direct) : direct;
+    }
+    final dot = token.indexOf('.');
+    if (dot > 0) {
+      final head = token.substring(0, dot);
+      final headRepl = lookup(head);
+      if (headRepl != null) {
+        final tail = token.substring(dot);
+        return nullable ? '$headRepl$tail?' : '$headRepl$tail';
+      }
+    }
+    return match.group(0)!;
+  });
 }
 
 class InterfaceForwardingPlan {
@@ -623,18 +657,16 @@ class SemanticModel {
     };
     var current =
         protected.isEmpty ? type : substituteBridgeType(type, protected);
-    final bindings = activeAliasShadows.isEmpty && lexicalTypes.isEmpty
-        ? aliases
-        : {
-            for (final entry in aliases.entries)
-              if (!activeAliasShadows.contains(entry.key))
-                entry.key: entry.value,
-            ...lexicalTypes
-          };
     final seen = <String>{};
     while (seen.add(current)) {
-      var next =
-          bindings.isEmpty ? current : substituteBridgeType(current, bindings);
+      var next = (aliases.isEmpty && lexicalTypes.isEmpty)
+          ? current
+          : _substituteBridgeTypeFiltered(
+              current,
+              aliases,
+              excluded: activeAliasShadows,
+              overrides: lexicalTypes,
+            );
       if (genericAliases.isNotEmpty) {
         Set<String>? idents;
         for (final entry in genericAliases.entries) {
@@ -679,20 +711,28 @@ class SemanticModel {
     return current;
   }
 
+  static final _backendKeyRe = RegExp(r'@[A-Za-z0-9_.]+');
+  final _reverseVisibleAliasCache = <String, String>{};
+  int _reverseAliasCacheVersion = -1;
+
   /// Internal native identity keys are never part of user-facing type text.
   String displayType(String text) {
-    var result = text;
-    for (final entry in backendTypes.entries) {
-      if (!entry.key.startsWith('@')) continue;
-      final visible = aliases.entries
-          .where(
-              (alias) => !alias.key.startsWith('@') && alias.value == entry.key)
-          .firstOrNull;
-      final name = visible?.key ?? entry.value.split('.').last;
-      result =
-          result.replaceAll(RegExp('${RegExp.escape(entry.key)}\\b'), name);
+    if (!text.contains('@') || backendTypes.isEmpty) return text;
+    if (_reverseAliasCacheVersion != aliases.length) {
+      _reverseVisibleAliasCache.clear();
+      for (final alias in aliases.entries) {
+        if (!alias.key.startsWith('@') && alias.value.startsWith('@')) {
+          _reverseVisibleAliasCache.putIfAbsent(alias.value, () => alias.key);
+        }
+      }
+      _reverseAliasCacheVersion = aliases.length;
     }
-    return result;
+    return text.replaceAllMapped(_backendKeyRe, (match) {
+      final key = match.group(0)!;
+      final backend = backendTypes[key];
+      if (backend == null) return key;
+      return _reverseVisibleAliasCache[key] ?? backend.split('.').last;
+    });
   }
 
   final wrapAs = <Expression, String>{};
@@ -3831,6 +3871,7 @@ class Analyzer {
 
   DartSurface? _typedSurface;
   final _typedTypeNames = <String, String>{};
+  static final _nativeSurfaceCache = <String, _NativeSurfaceMemo>{};
 
   DartSurface _nativeSurface(String uri, DartSurface surface) {
     if (!uri.startsWith('dart:')) {
@@ -3838,7 +3879,21 @@ class Analyzer {
         final typed = readDartLibrary('dart:typed_data');
         if (typed != null) _nativeSurface('dart:typed_data', typed);
       }
+      final cacheKey =
+          '${identityHashCode(surface)}|$uri|${_packageConfigFrom ?? _file}';
+      final hit = _nativeSurfaceCache[cacheKey];
+      if (hit != null && identical(hit.source, surface)) {
+        model.backendTypes.addAll(hit.backendTypes);
+        model.backendTypeImports.addAll(hit.backendTypeImports);
+        model.internalTypes.addAll(hit.internalTypes);
+        model.dartShapes.addAll(hit.dartShapes);
+        return hit.mapped;
+      }
       final names = <String, String>{};
+      final localBackendTypes = <String, String>{};
+      final localBackendImports = <String, String>{};
+      final localInternalTypes = <String, Symbol>{};
+      final localDartShapes = <String, DartShape>{};
       List<(String name, String rawDir, String canonDir)>? resolvedLibs;
       List<(String name, String rawDir, String canonDir)> getResolvedLibs() {
         if (resolvedLibs != null) return resolvedLibs!;
@@ -3896,7 +3951,7 @@ class Analyzer {
         final prefix = cachedFile.$3;
         final key = '@dart.native.$digest.$name';
         names[name] = key;
-        model.backendTypes[key] = '$prefix.$name';
+        localBackendTypes[key] = '$prefix.$name';
         final declaredLibrary =
             surface.declarationLibraries[origin.toFilePath()] ?? top.file;
         final importUri = declaredUriCache.putIfAbsent(declaredLibrary, () {
@@ -3944,8 +3999,8 @@ class Analyzer {
           }
           return resolved;
         });
-        model.backendTypeImports[prefix] = importUri;
-        model.internalTypes[key] =
+        localBackendImports[prefix] = importUri;
+        localInternalTypes[key] =
             Symbol(key, '$prefix.$name', key, external: true);
       }
       final wordRe = RegExp(r'[A-Za-z_][A-Za-z0-9_]*');
@@ -3953,8 +4008,23 @@ class Analyzer {
           wordRe, (m) => names[m[0]] ?? _typedTypeNames[m[0]] ?? m[0]!);
       final mapped = mapDartSurfaceTypes(surface, canonical);
       for (final name in names.keys) {
-        model.dartShapes[names[name]!] = mapped.types[name]!;
+        localDartShapes[names[name]!] = mapped.types[name]!;
       }
+      model.backendTypes.addAll(localBackendTypes);
+      model.backendTypeImports.addAll(localBackendImports);
+      model.internalTypes.addAll(localInternalTypes);
+      model.dartShapes.addAll(localDartShapes);
+      if (_nativeSurfaceCache.length > 64) {
+        _nativeSurfaceCache.clear();
+      }
+      _nativeSurfaceCache[cacheKey] = _NativeSurfaceMemo(
+        surface,
+        mapped,
+        localBackendTypes,
+        localBackendImports,
+        localInternalTypes,
+        localDartShapes,
+      );
       return mapped;
     }
     if (uri != 'dart:typed_data') return surface;
@@ -5260,13 +5330,6 @@ class Analyzer {
                   classDeclaration: statement, library: home);
               model.classes[key] = statement;
             }
-          case ImportDeclaration()
-              when !statement.export &&
-                  (statement.uri.startsWith('dart:') ||
-                      statement.uri.startsWith('package:') &&
-                          statement.uri.endsWith('.dart') ||
-                      _isLocalDart(statement)):
-            _bindDartScope(scope, statement, home: home);
           default:
             break;
         }
@@ -16266,4 +16329,22 @@ String jsonDiscriminator(ClassDeclaration cls) {
     }
   }
   return 'type';
+}
+
+class _NativeSurfaceMemo {
+  const _NativeSurfaceMemo(
+    this.source,
+    this.mapped,
+    this.backendTypes,
+    this.backendTypeImports,
+    this.internalTypes,
+    this.dartShapes,
+  );
+
+  final DartSurface source;
+  final DartSurface mapped;
+  final Map<String, String> backendTypes;
+  final Map<String, String> backendTypeImports;
+  final Map<String, Symbol> internalTypes;
+  final Map<String, DartShape> dartShapes;
 }

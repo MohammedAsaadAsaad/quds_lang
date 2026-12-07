@@ -1,3 +1,4 @@
+import 'dart_api_disk_cache.dart';
 import 'type_syntax.dart';
 import 'libraries.dart';
 
@@ -245,8 +246,11 @@ class DartSurface {
 /// Preserve source metadata while giving external signature types a library identity.
 DartSurface mapDartSurfaceTypes(
   DartSurface surface,
-  String Function(String) type,
+  String Function(String) typeFn,
 ) {
+  final memo = <String, String>{};
+  String type(String raw) => memo[raw] ??= typeFn(raw);
+
   DartMember member(DartMember source) => DartMember(
         name: source.name,
         type: type(source.type),
@@ -332,14 +336,25 @@ DartSurface mapDartSurfaceTypes(
 }
 
 class _Cached {
-  _Cached(this.stamp, this.surface, this.files);
+  _Cached(this.stamp, this.surface, this.files, this.verifiedAtMs);
 
   final String stamp;
   final DartSurface surface;
   final List<String> files;
+  int verifiedAtMs;
 }
 
 final _cache = <String, _Cached>{};
+
+/// Clears the in-process [DartSurface] cache (useful in tests or file watchers).
+void clearDartApiMemoryCache() => _cache.clear();
+
+/// Returns all transitive `.dart` source file paths recorded for [file] if loaded.
+List<String> dartApiTransitiveFiles(File file, {String? from}) {
+  final fullKey =
+      '${file.absolute.path}|${from == null ? "" : packageRoot(from)?.directory ?? from}';
+  return _cache[fullKey]?.files ?? const [];
+}
 
 /// The Dart SDK that belongs to the `dart` executable running this compiler.
 String? dartSdkRoot() {
@@ -419,28 +434,67 @@ DartSurface? readDartLibrary(String uri, {String? sdkRoot}) {
 
 final _loadingFiles = <String>{};
 
+String? _diskCacheDirFor(File file, String? from) {
+  final origin = from ?? file.absolute.path;
+  final root = packageRoot(origin)?.directory;
+  if (root != null && root.isNotEmpty) {
+    return '$root${Platform.pathSeparator}.dart_tool${Platform.pathSeparator}quds${Platform.pathSeparator}dart_api_cache';
+  }
+  final tmp = Directory.systemTemp.path;
+  return '$tmp${Platform.pathSeparator}quds_dart_api_cache';
+}
+
+bool _isCacheValid(_Cached cached, int nowMs) {
+  // Within the same compilation burst (<= 400ms), skip re-statting hundreds of files.
+  if (nowMs - cached.verifiedAtMs <= 400) return true;
+  if (_stamp(cached.files) == cached.stamp) {
+    cached.verifiedAtMs = nowMs;
+    return true;
+  }
+  return false;
+}
+
 /// Public names of one Dart library file, including its `part` and `export` files.
 DartSurface? readDartFile(File file, {String? from, int importDepth = 0}) {
   if (!file.existsSync()) return null;
+  final nowMs = DateTime.now().millisecondsSinceEpoch;
   final fullKey =
       '${file.absolute.path}|${from == null ? "" : packageRoot(from)?.directory ?? from}';
   final fullCached = _cache[fullKey];
-  if (fullCached != null && _stamp(fullCached.files) == fullCached.stamp) {
+  if (fullCached != null && _isCacheValid(fullCached, nowMs)) {
     return fullCached.surface;
   }
   final key = importDepth == 0 ? fullKey : '$fullKey|shallow';
   if (importDepth > 0) {
     final shallowCached = _cache[key];
-    if (shallowCached != null &&
-        _stamp(shallowCached.files) == shallowCached.stamp) {
+    if (shallowCached != null && _isCacheValid(shallowCached, nowMs)) {
       return shallowCached.surface;
+    }
+  }
+  // Check persistent disk cache for top-level Dart package/SDK surfaces (importDepth == 0)
+  final diskDir = importDepth == 0 ? _diskCacheDirFor(file, from) : null;
+  if (diskDir != null) {
+    final diskHit = readDartSurfaceDiskCache(fullKey, diskDir, _stamp);
+    if (diskHit != null) {
+      _cache[fullKey] = _Cached(diskHit.$3, diskHit.$1, diskHit.$2, nowMs);
+      return diskHit.$1;
     }
   }
   final guardKey = file.absolute.uri.normalizePath().toFilePath();
   if (!_loadingFiles.add(guardKey)) return null;
   try {
     final loaded = _load(file, from: from, importDepth: importDepth);
-    _cache[key] = _Cached(_stamp(loaded.files), loaded.surface, loaded.files);
+    final stamp = _stamp(loaded.files);
+    _cache[key] = _Cached(stamp, loaded.surface, loaded.files, nowMs);
+    if (diskDir != null && loaded.files.length >= 3) {
+      writeDartSurfaceDiskCache(
+        fullKey,
+        diskDir,
+        loaded.surface,
+        loaded.files,
+        stamp,
+      );
+    }
     return loaded.surface;
   } finally {
     _loadingFiles.remove(guardKey);

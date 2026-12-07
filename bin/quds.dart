@@ -22,6 +22,7 @@ import 'package:quds/src/compile_bundle_writer.dart';
 import 'package:quds/src/coverage_lcov.dart';
 import 'package:quds/src/doc_html_site.dart';
 import 'package:quds/src/linter.dart';
+import 'package:quds/src/parallel_package_builder.dart';
 import 'package:quds/src/toolchain.dart';
 
 Future<void> main(List<String> rawArguments) async {
@@ -81,7 +82,7 @@ Future<void> main(List<String> rawArguments) async {
           }.contains(arguments[1])) {
         await _run(['run', ...arguments.skip(2)], buildTarget: arguments[1]);
       } else {
-        _build(arguments);
+        await _build(arguments);
       }
       await _maybeNotifyCachedUpdate();
     case 'compile':
@@ -1031,22 +1032,61 @@ const _generatedAbi = 'provider-defaults-v16';
 final _watched = <String>{};
 final _compiledHash = <String, String>{};
 
-void _build(List<String> arguments) {
-  if (arguments.length > 1 && arguments[1] == '--package') {
-    if (arguments.length > 3) {
-      stderr.writeln('Usage: quds build --package [dir]');
+Future<void> _build(List<String> arguments) async {
+  int? jobs;
+  final filtered = <String>[];
+  for (var i = 1; i < arguments.length; i++) {
+    final arg = arguments[i];
+    if (arg == '--jobs' || arg == '-j') {
+      if (i + 1 >= arguments.length) {
+        stderr.writeln('Missing value for $arg (expected integer or "auto").');
+        exitCode = 64;
+        return;
+      }
+      final raw = arguments[++i];
+      if (raw == 'auto') {
+        jobs = 0;
+      } else {
+        final parsed = int.tryParse(raw);
+        if (parsed == null || parsed < 1) {
+          stderr.writeln('Invalid --jobs value: $raw');
+          exitCode = 64;
+          return;
+        }
+        jobs = parsed;
+      }
+    } else if (arg.startsWith('--jobs=')) {
+      final raw = arg.substring('--jobs='.length);
+      if (raw == 'auto') {
+        jobs = 0;
+      } else {
+        final parsed = int.tryParse(raw);
+        if (parsed == null || parsed < 1) {
+          stderr.writeln('Invalid --jobs value: $raw');
+          exitCode = 64;
+          return;
+        }
+        jobs = parsed;
+      }
+    } else {
+      filtered.add(arg);
+    }
+  }
+  if (filtered.isNotEmpty && filtered.first == '--package') {
+    if (filtered.length > 2) {
+      stderr.writeln('Usage: quds build --package [dir] [--jobs=<N|auto>]');
       exitCode = 64;
       return;
     }
-    final target = arguments.length == 3 ? arguments[2] : '.';
-    _buildPackage(Directory(target));
+    final target = filtered.length == 2 ? filtered[1] : '.';
+    await _buildPackage(Directory(target), jobs: jobs);
     return;
   }
-  final watch = arguments.length > 1 && arguments[1] == '--watch';
-  final rest = watch ? arguments.skip(2).toList() : arguments.skip(1).toList();
+  final watch = filtered.isNotEmpty && filtered.first == '--watch';
+  final rest = watch ? filtered.skip(1).toList() : filtered;
   if (rest.length > 1) {
     stderr.writeln(
-        'Usage: quds build [--watch] [input.quds] | quds build --package [dir]');
+        'Usage: quds build [--watch] [input.quds] | quds build --package [dir] [--jobs=<N|auto>]');
     exitCode = 64;
     return;
   }
@@ -1065,7 +1105,7 @@ void _build(List<String> arguments) {
     final path = rest.single;
     if (!path.endsWith('.quds')) {
       stderr.writeln(
-          'Usage: quds build [--watch] [input.quds] | quds build --package [dir]');
+          'Usage: quds build [--watch] [input.quds] | quds build --package [dir] [--jobs=<N|auto>]');
       exitCode = 64;
       return;
     }
@@ -1082,7 +1122,7 @@ void _build(List<String> arguments) {
   }
   CliUi.current
       .status('Watching ${input.path} for changes (Ctrl+C to stop)...');
-  _watch(input);
+  await _watch(input);
 }
 
 Future<void> _compile(List<String> arguments) async {
@@ -1275,7 +1315,7 @@ Future<void> _compile(List<String> arguments) async {
   }
 }
 
-void _buildPackage(Directory target) {
+Future<void> _buildPackage(Directory target, {int? jobs}) async {
   if (!target.existsSync()) {
     stderr.writeln('Directory not found: ${target.path}');
     exitCode = 64;
@@ -1318,6 +1358,69 @@ void _buildPackage(Directory target) {
   final totalWatch = Stopwatch()..start();
   var builtCount = 0;
   final sdkDir = Directory('${root.path}/lib/src/_quds_sdk');
+
+  final effectiveJobs = jobs ?? (sources.length >= 4 ? 0 : 1);
+  final useParallel = effectiveJobs != 1 && sources.length >= 2;
+  if (useParallel) {
+    final sdkDirMap = <String, String>{};
+    for (final input in sources) {
+      final output =
+          File('${input.path.substring(0, input.path.length - 5)}.dart');
+      final runtime = File('${sdkDir.path}/quds_readonly.dart');
+      final runtimeUri = _relativeGeneratedUri(output.parent, runtime);
+      sdkDirMap[input.path] =
+          runtimeUri.substring(0, runtimeUri.lastIndexOf('/') + 1);
+    }
+    ui.status(
+        'Compiling ${sources.length} file(s) in parallel across worker isolates...');
+    final summary = await compileQudsFilesInParallel(
+      sources,
+      jobs: effectiveJobs,
+      sdkDirectoryByPath: sdkDirMap,
+    );
+    for (final item in summary.results) {
+      if (!item.succeeded) {
+        stderr.writeln(
+          '${item.inputPath}:${item.errorLine ?? 1}:${item.errorColumn ?? 1}: '
+          'error[${item.errorCode ?? 'E000'}]: ${item.errorMessage ?? 'Compilation failed'}',
+        );
+        exitCode = 65;
+        return;
+      }
+      final output = File(
+          '${item.inputPath.substring(0, item.inputPath.length - 5)}.dart');
+      final existing = output.existsSync() ? output.readAsStringSync() : null;
+      if (existing != null && !existing.startsWith(_generatedHeader)) {
+        stderr.writeln(
+            'Refusing to overwrite non-generated file: ${output.path}');
+        exitCode = 73;
+        return;
+      }
+      for (final (fileName, bundleSrc) in item.bundles) {
+        final bundleOut = File('${output.parent.path}/$fileName');
+        bundleOut.parent.createSync(recursive: true);
+        if (!bundleOut.existsSync() ||
+            bundleOut.readAsStringSync() != bundleSrc) {
+          bundleOut.writeAsStringSync(bundleSrc);
+        }
+      }
+      final dartCode = item.dartSource!;
+      if (existing != null && existing == dartCode) {
+        stdout.writeln('Unchanged ${output.path}');
+        continue;
+      }
+      output.parent.createSync(recursive: true);
+      output.writeAsStringSync(dartCode);
+      builtCount++;
+      stdout.writeln('Built ${output.path}');
+    }
+    ui.done(
+      'Package build finished ($builtCount rebuilt, ${sources.length - builtCount} unchanged, ${summary.workerCount} workers)',
+      elapsed: totalWatch.elapsed,
+    );
+    return;
+  }
+
   for (var i = 0; i < sources.length; i++) {
     final input = sources[i];
     ui.step(i + 1, sources.length, 'Building ${input.path}');

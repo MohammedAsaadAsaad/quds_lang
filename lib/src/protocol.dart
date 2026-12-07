@@ -12,6 +12,7 @@ import 'fix.dart';
 import 'format.dart';
 import 'lexer.dart';
 import 'libraries.dart';
+import 'linter_fixer.dart';
 import 'navigate.dart';
 import 'parser.dart';
 import 'sdk.dart';
@@ -772,13 +773,13 @@ class LspSession {
       if (!f.existsSync()) return const [];
       source = f.readAsStringSync();
     }
+    final actions = <Map<String, dynamic>>[];
     final fixed = fixQudsSource(source, file: path);
-    if (!fixed.changed) return const [];
-    final summary = fixed.fixes.length == 1
-        ? '${fixed.fixes.first.code}: ${fixed.fixes.first.description}'
-        : 'Apply ${fixed.fixes.length} Quds quick fixes';
-    return [
-      {
+    if (fixed.changed) {
+      final summary = fixed.fixes.length == 1
+          ? '${fixed.fixes.first.code}: ${fixed.fixes.first.description}'
+          : 'Apply ${fixed.fixes.length} Quds quick fixes';
+      actions.add({
         'title': summary,
         'kind': 'quickfix',
         'isPreferred': true,
@@ -787,8 +788,25 @@ class LspSession {
             uri: _edits(source, fixed.source),
           },
         },
-      },
-    ];
+      });
+    }
+    final lintFixed = autoFixLintIssues(source, file: path);
+    if (lintFixed.changed) {
+      final summary = lintFixed.appliedFixes.length == 1
+          ? 'Lint fix (${lintFixed.appliedFixes.first.rule}): ${lintFixed.appliedFixes.first.description}'
+          : 'Apply ${lintFixed.appliedFixes.length} Quds lint auto-fixes';
+      actions.add({
+        'title': summary,
+        'kind': 'quickfix',
+        'isPreferred': actions.isEmpty,
+        'edit': {
+          'changes': {
+            uri: _edits(source, lintFixed.source),
+          },
+        },
+      });
+    }
+    return actions;
   }
 
   List<String> _workspaceQudsFiles(String currentFile) {

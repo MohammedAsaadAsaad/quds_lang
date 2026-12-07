@@ -22,6 +22,7 @@ import 'package:quds/src/compile_bundle_writer.dart';
 import 'package:quds/src/coverage_lcov.dart';
 import 'package:quds/src/doc_html_site.dart';
 import 'package:quds/src/linter.dart';
+import 'package:quds/src/linter_fixer.dart';
 import 'package:quds/src/parallel_package_builder.dart';
 import 'package:quds/src/toolchain.dart';
 
@@ -2468,12 +2469,15 @@ Future<int> _analyzeOne(
 
 void _lint(List<String> arguments) {
   var strict = false;
+  var fix = false;
   String? configPath;
   final targets = <String>[];
   for (var i = 1; i < arguments.length; i++) {
     final arg = arguments[i];
     if (arg == '--strict') {
       strict = true;
+    } else if (arg == '--fix') {
+      fix = true;
     } else if (arg == '--config' && i + 1 < arguments.length) {
       configPath = arguments[++i];
     } else if (arg.startsWith('--config=')) {
@@ -2512,17 +2516,39 @@ void _lint(List<String> arguments) {
   }
   files.sort((a, b) => a.path.compareTo(b.path));
   final findings = <QudsLintDiagnostic>[];
+  var totalFixes = 0;
+  var fixedFiles = 0;
   for (final file in files) {
-    findings.addAll(
-      lintQudsSource(
-        file.readAsStringSync(),
-        file: file.path,
-        config: config,
-      ),
-    );
+    final src = file.readAsStringSync();
+    if (fix) {
+      final res = autoFixLintIssues(src, file: file.path, config: config);
+      if (res.changed) {
+        file.writeAsStringSync(res.source);
+        totalFixes += res.appliedFixes.length;
+        fixedFiles++;
+        for (final applied in res.appliedFixes) {
+          stdout.writeln(
+            'Fixed ${file.path}:${applied.line} [${applied.rule}] — ${applied.description}',
+          );
+        }
+      }
+      findings.addAll(res.remainingDiagnostics);
+    } else {
+      findings.addAll(
+        lintQudsSource(
+          src,
+          file: file.path,
+          config: config,
+        ),
+      );
+    }
   }
   for (final d in findings) {
     stdout.writeln(d);
+  }
+  if (fix && totalFixes > 0) {
+    stdout.writeln(
+        'Applied $totalFixes auto-fix(es) across $fixedFiles file(s).');
   }
   if (findings.isEmpty) {
     stdout.writeln('No lint issues found across ${files.length} file(s).');

@@ -22,7 +22,7 @@ import 'package:quds/editor_engine.dart';
 import 'package:quds/interpreter.dart' show QudsBreakpoint;
 
 import 'editor_vscode_features.dart';
-import 'ide_studios/pro_ide_panels.dart';
+import 'ide_studios/sticky_scroll_bar.dart';
 import 'studio_power_tools.dart';
 
 export 'editor_vscode_features.dart';

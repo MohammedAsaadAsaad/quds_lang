@@ -48,34 +48,36 @@ export 'src/editor_engine/editor_engine.dart' show QudsEditorEngine;
 export 'src/editor_engine/highlighter.dart' show highlightQudsSource;
 export 'src/editor_engine/live_static_analyzer.dart'
     show QudsAutoImportCandidate;
-export 'src/editor_engine/pro_ide_features.dart'
+export 'src/editor_engine/ast_refactoring.dart'
+    show
+        QudsRefactorResult,
+        extractFunctionRefactoring,
+        extractVariableRefactoring,
+        inlineVariableRefactoring;
+export 'src/editor_engine/color_literals.dart'
     show
         QudsColorFormat,
         QudsColorLiteralMatch,
-        QudsDiffHunk,
-        QudsDiffHunkKind,
-        QudsFileImportUpdate,
-        QudsParamHint,
-        QudsRefactorResult,
-        QudsSafeRenamePlan,
-        QudsSelectionRange,
-        QudsStickyScope,
-        QudsWatchEvalRow,
-        QudsWorkspaceTodoEntry,
-        applySafeRenamePlan,
-        computeLineDiffHunks,
-        computeParameterNameHints,
-        computeSmartSelectionChain,
-        computeStickyScrollScopes,
-        evaluateWatchExpressionsInScope,
         extractColorLiterals,
-        extractFunctionRefactoring,
-        extractVariableRefactoring,
-        formatColorLiteral,
-        inlineVariableRefactoring,
-        planSafeRenameFile,
-        revertSingleHunk,
-        scanWorkspaceTodoItems;
+        formatColorLiteral;
+export 'src/editor_engine/diff_hunks.dart'
+    show QudsDiffHunk, QudsDiffHunkKind, computeLineDiffHunks, revertSingleHunk;
+export 'src/editor_engine/parameter_hints.dart'
+    show QudsParamHint, computeParameterNameHints;
+export 'src/editor_engine/safe_file_rename.dart'
+    show
+        QudsFileImportUpdate,
+        QudsSafeRenamePlan,
+        applySafeRenamePlan,
+        planSafeRenameFile;
+export 'src/editor_engine/smart_selection.dart'
+    show QudsSelectionRange, computeSmartSelectionChain;
+export 'src/editor_engine/sticky_scroll.dart'
+    show QudsStickyScope, computeStickyScrollScopes;
+export 'src/editor_engine/watch_evaluator.dart'
+    show QudsWatchEvalRow, evaluateWatchExpressionsInScope;
+export 'src/editor_engine/workspace_todo_scanner.dart'
+    show QudsWorkspaceTodoEntry, scanWorkspaceTodoItems;
 export 'src/editor_engine/models.dart'
     show
         QudsCompletionItem,

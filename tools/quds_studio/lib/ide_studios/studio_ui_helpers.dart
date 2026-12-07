@@ -148,3 +148,22 @@ Widget studioCompactSlider(
     ],
   );
 }
+
+Widget studioTagChip(String label, Color color) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          fontFamily: 'JetBrainsMono',
+          fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
+        ),
+      ),
+    );

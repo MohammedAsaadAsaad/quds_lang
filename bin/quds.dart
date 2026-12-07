@@ -19,6 +19,9 @@ import 'package:quds/src/walk.dart';
 import 'package:quds/src/sdk.dart';
 import 'package:quds/src/cli_ui.dart';
 import 'package:quds/src/compile_bundle_writer.dart';
+import 'package:quds/src/coverage_lcov.dart';
+import 'package:quds/src/doc_html_site.dart';
+import 'package:quds/src/linter.dart';
 import 'package:quds/src/toolchain.dart';
 
 Future<void> main(List<String> rawArguments) async {
@@ -42,6 +45,7 @@ Future<void> main(List<String> rawArguments) async {
     'build',
     'compile',
     'analyze',
+    'lint',
     'test',
     'format',
     'fix',
@@ -93,6 +97,8 @@ Future<void> main(List<String> rawArguments) async {
     case 'analyze':
       await _analyze(arguments);
       await _maybeNotifyCachedUpdate();
+    case 'lint':
+      _lint(arguments);
     case 'test':
       await _test(arguments);
       await _maybeNotifyCachedUpdate();
@@ -124,7 +130,7 @@ Future<void> main(List<String> rawArguments) async {
     case 'publish':
       await _pub(first, arguments);
     case 'doc':
-      _doc(arguments);
+      await _doc(arguments);
     case 'migrate':
       await _migrate(arguments);
     case 'benchmark':
@@ -2354,12 +2360,80 @@ Future<int> _analyzeOne(
   }
 }
 
+void _lint(List<String> arguments) {
+  var strict = false;
+  String? configPath;
+  final targets = <String>[];
+  for (var i = 1; i < arguments.length; i++) {
+    final arg = arguments[i];
+    if (arg == '--strict') {
+      strict = true;
+    } else if (arg == '--config' && i + 1 < arguments.length) {
+      configPath = arguments[++i];
+    } else if (arg.startsWith('--config=')) {
+      configPath = arg.substring('--config='.length);
+    } else if (arg.startsWith('-')) {
+      stderr.writeln('Unknown option for lint: $arg');
+      exitCode = 64;
+      return;
+    } else {
+      targets.add(arg);
+    }
+  }
+  final root = _packageRoot(Directory.current);
+  final config = configPath != null
+      ? QudsLintConfig.fromYaml(File(configPath).readAsStringSync(),
+          strictOverride: strict)
+      : QudsLintConfig.loadFor(root, strictOverride: strict);
+
+  if (targets.isEmpty) {
+    targets.add(Directory('lib').existsSync() ? 'lib' : '.');
+  }
+  final files = <File>[];
+  final seen = <String>{};
+  for (final target in targets) {
+    final type = FileSystemEntity.typeSync(target);
+    if (type == FileSystemEntityType.notFound) {
+      stderr.writeln('Cannot open file: $target');
+      exitCode = 74;
+      return;
+    }
+    if (type == FileSystemEntityType.file) {
+      if (target.endsWith('.quds')) files.add(File(target));
+    } else if (type == FileSystemEntityType.directory) {
+      _collectQudsFiles(Directory(target), files, seen);
+    }
+  }
+  files.sort((a, b) => a.path.compareTo(b.path));
+  final findings = <QudsLintDiagnostic>[];
+  for (final file in files) {
+    findings.addAll(
+      lintQudsSource(
+        file.readAsStringSync(),
+        file: file.path,
+        config: config,
+      ),
+    );
+  }
+  for (final d in findings) {
+    stdout.writeln(d);
+  }
+  if (findings.isEmpty) {
+    stdout.writeln('No lint issues found across ${files.length} file(s).');
+  } else {
+    stdout.writeln(
+        '${findings.length} lint issue(s) found across ${files.length} file(s).');
+    if (config.strict) exitCode = 1;
+  }
+}
+
 Future<void> _test(List<String> arguments) async {
   final regexPatterns = <String>[];
   final plainPatterns = <String>[];
   var failFast = false;
   var enableAsserts = true;
   var reporter = 'compact';
+  String? coveragePath;
   final targets = <String>[];
 
   for (var i = 1; i < arguments.length; i++) {
@@ -2388,6 +2462,10 @@ Future<void> _test(List<String> arguments) async {
       enableAsserts = true;
     } else if (arg == '--no-enable-asserts') {
       enableAsserts = false;
+    } else if (arg == '--coverage') {
+      coveragePath = 'coverage/lcov.info';
+    } else if (arg.startsWith('--coverage=')) {
+      coveragePath = arg.substring('--coverage='.length);
     } else if (arg == '-r' || arg == '--reporter') {
       if (i + 1 >= arguments.length) {
         stderr.writeln('Missing value for $arg');
@@ -2558,6 +2636,18 @@ Future<void> _test(List<String> arguments) async {
   if (hasFlutterDartTests && (worstExit == 0 || !failFast)) {
     final flutterCode = await runFlutterDartTests();
     if (flutterCode != 0 && worstExit == 0) worstExit = flutterCode;
+  }
+  if (coveragePath != null && files.isNotEmpty) {
+    final reports = <QudsFileCoverage>[];
+    for (final f in files) {
+      reports.add(await collectQudsFileCoverage(
+        f.readAsStringSync(),
+        filePath: f.path,
+      ));
+    }
+    final outFile = writeLcovFile(reports, coveragePath);
+    stdout.writeln('Wrote LCOV coverage -> ${outFile.path}');
+    stdout.write(formatCoverageSummary(reports));
   }
   ui.detail(
       'Test run finished in ${ui.formatDuration(totalWatch.elapsed)} ($passedSuites/${files.length} suites passed).');
@@ -3973,7 +4063,7 @@ Future<void> _pubCommand(List<String> arguments) async {
   exitCode = await result.exitCode;
 }
 
-void _doc(List<String> arguments) {
+Future<void> _doc(List<String> arguments) async {
   final testing = arguments.length >= 2 && arguments[1] == 'test';
   final html = arguments.length >= 2 && arguments[1] == 'html';
   if (testing || html) {
@@ -4007,6 +4097,8 @@ void _doc(List<String> arguments) {
 
   String? outputPath;
   String? target;
+  var serve = false;
+  var port = 8088;
   for (var i = 1; i < arguments.length; i++) {
     final arg = arguments[i];
     if (arg == '-o' || arg == '--output') {
@@ -4018,6 +4110,12 @@ void _doc(List<String> arguments) {
       outputPath = arguments[++i];
     } else if (arg.startsWith('--output=')) {
       outputPath = arg.substring('--output='.length);
+    } else if (arg == '--serve') {
+      serve = true;
+    } else if (arg == '--port' && i + 1 < arguments.length) {
+      port = int.tryParse(arguments[++i]) ?? 8088;
+    } else if (arg.startsWith('--port=')) {
+      port = int.tryParse(arg.substring('--port='.length)) ?? 8088;
     } else if (arg.startsWith('-')) {
       stderr.writeln('Unknown option for doc: $arg');
       exitCode = 64;
@@ -4025,7 +4123,8 @@ void _doc(List<String> arguments) {
     } else if (target == null) {
       target = arg;
     } else {
-      stderr.writeln('Usage: quds doc [-o/--output <path>] <input.quds|dir>');
+      stderr.writeln(
+          'Usage: quds doc [--serve] [--port <n>] [-o/--output <path>] <input.quds|dir>');
       exitCode = 64;
       return;
     }
@@ -4038,6 +4137,24 @@ void _doc(List<String> arguments) {
     return;
   }
   try {
+    if (serve) {
+      final files = <File>[];
+      if (type == FileSystemEntityType.file) {
+        files.add(File(target));
+      } else {
+        _collectQudsFiles(Directory(target), files, <String>{});
+      }
+      files.sort((a, b) => a.path.compareTo(b.path));
+      final siteDir = Directory(outputPath ?? 'doc/api');
+      generateSearchableDocSite(files, siteDir);
+      final server = await serveDocSite(siteDir, port: port);
+      stdout.writeln(
+          'Serving Quds searchable docs (${files.length} file(s)) at http://${server.address.address}:${server.port}/');
+      stdout.writeln('Press Ctrl+C to stop.');
+      await ProcessSignal.sigint.watch().first;
+      await server.close(force: true);
+      return;
+    }
     if (type == FileSystemEntityType.file) {
       if (!target.endsWith('.quds')) {
         stderr.writeln('Usage: quds doc [-o/--output <path>] <input.quds|dir>');

@@ -18,6 +18,7 @@ import 'package:quds/src/libraries.dart'
 import 'package:quds/src/walk.dart';
 import 'package:quds/src/sdk.dart';
 import 'package:quds/src/cli_ui.dart';
+import 'package:quds/src/compile_bundle_writer.dart';
 import 'package:quds/src/toolchain.dart';
 
 Future<void> main(List<String> rawArguments) async {
@@ -1130,23 +1131,35 @@ Future<void> _compile(List<String> arguments) async {
   final flags = <String>[];
   final trainingArgs = <String>[];
   String? entry;
+  String? explicitOutput;
   var hasOutput = false;
   var hasPackages = false;
+  var emitWasmHtml = false;
   for (var i = 0; i < rest.length; i++) {
     final arg = rest[i];
     if (arg == '--') {
       trainingArgs.addAll(rest.skip(i + 1));
       break;
     }
+    if (arg == '--html' && target == 'wasm') {
+      emitWasmHtml = true;
+      continue;
+    }
     if (entry != null && target == 'jit-snapshot' && !arg.startsWith('-')) {
       trainingArgs.add(arg);
       continue;
     }
-    if (arg == '-o' ||
-        arg == '--output' ||
-        arg.startsWith('--output=') ||
-        (arg.startsWith('-o') && arg.length > 2 && !arg.startsWith('--'))) {
+    if (arg == '-o' || arg == '--output') {
       hasOutput = true;
+      if (i + 1 < rest.length) explicitOutput = rest[i + 1];
+    } else if (arg.startsWith('--output=')) {
+      hasOutput = true;
+      explicitOutput = arg.substring('--output='.length);
+    } else if (arg.startsWith('-o') &&
+        arg.length > 2 &&
+        !arg.startsWith('--')) {
+      hasOutput = true;
+      explicitOutput = arg.substring(2);
     }
     if (arg == '-p' || arg == '--packages' || arg.startsWith('--packages=')) {
       hasPackages = true;
@@ -1192,7 +1205,7 @@ Future<void> _compile(List<String> arguments) async {
     );
     if (output == null) return;
     final compileArgs = <String>['compile', target, ...flags];
-    String? targetOutput;
+    String? targetOutput = explicitOutput;
     if (!hasOutput) {
       final stem = input.path.endsWith('.quds')
           ? input.path.substring(0, input.path.length - 5)
@@ -1226,10 +1239,21 @@ Future<void> _compile(List<String> arguments) async {
     );
     exitCode = await child.exitCode;
     if (exitCode == 0) {
+      var sizeSuffix = '';
+      if (targetOutput != null) {
+        final outFile = File(targetOutput);
+        if (outFile.existsSync()) {
+          sizeSuffix = ' (${formatArtifactSize(outFile.lengthSync())})';
+        }
+        if (emitWasmHtml && target == 'wasm') {
+          final htmlFile = writeWasmHtmlHarness(targetOutput);
+          ui.detail('Generated WasmGC HTML runner -> ${htmlFile.path}');
+        }
+      }
       ui.done(
         targetOutput == null
             ? 'Compiled $target'
-            : 'Compiled $target -> $targetOutput',
+            : 'Compiled $target -> $targetOutput$sizeSuffix',
         elapsed: total.elapsed,
       );
     }

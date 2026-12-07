@@ -1552,7 +1552,13 @@ class QudsFnBytecodeCompiler {
         _emit(QudsFnOp.loadOuter, dst, outerIdx, 0, expr.span);
         return dst;
 
-      case Lambda(:final parameters, :final expressionBody, :final body):
+      case Lambda(
+          :final parameters,
+          :final expressionBody,
+          :final body,
+          :final isAsync
+        ):
+        if (isAsync) throw const _UnsupportedFnBytecode();
         return _emitMakeClosure(
           '<lambda>',
           parameters,

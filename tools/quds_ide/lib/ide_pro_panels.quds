@@ -420,9 +420,9 @@ class _IdeSnippetsPaletteViewState extends State<IdeSnippetsPaletteView>:
         list.add(s)
 
     onChanged = (_: String) -> :
-      upd = () -> :
+      setState(() -> :
         noop = 0
-      setState(upd)
+      )
 
     itemBuilder = (_: BuildContext, i: int) -> :
       sn = list[i]

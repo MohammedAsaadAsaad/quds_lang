@@ -558,6 +558,8 @@ abstract class _AnalyzerBase {
   String whereExpression(WhereExpression node);
   String ifExpression(IfExpression node);
   String matchExpression(MatchExpression node);
+  String? tryJoinTypes(String left, String right);
+  bool _externalNominal(String type);
   String thisExpression(ThisExpression node);
   String tryExpression(TryExpression node);
   String joinTypes(String left, String right, Node node);

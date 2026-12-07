@@ -224,19 +224,8 @@ _aotTargetDisplayName(targetId: String, hostOs: String, isArabic: bool) -> Strin
   return targetId
 
 _sanitizeStem(raw: String) -> String:
-  var sb = StringBuffer()
-  trimmed = raw.trim()
-  for i in 0..<trimmed.length:
-    c = trimmed.codeUnitAt(i)
-    isAlphaNum = (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or c == 45
-    if isAlphaNum:
-      sb.write(trimmed.substring(i, i + 1))
-    else:
-      sb.write("_")
-  cleaned = sb.toString()
-  if cleaned.isEmpty:
-    return "quds_app"
-  return cleaned
+  cleaned = raw.trim().replaceAll(RegExp(r"[^a-zA-Z0-9_-]"), "_")
+  return cleaned if cleaned.isNotEmpty else "quds_app"
 
 _hasMainDecl(source: String) -> bool:
   for line in source.split("\n"):
@@ -543,140 +532,137 @@ showIdeNativeAotDialog(context: BuildContext, isArabic: bool, projectDirPath: St
   var exeRunRes: IdeAotRunResult? = null
   outCtrl = TextEditingController()
 
-  dialogBuilder = (ctx: BuildContext) -> :
-    stateBuilder = (sCtx: BuildContext, setDlg: StateSetter) -> :
-      if not tcLoaded:
-        tcLoaded = true
-        onTc = (status: IdeAotToolchainStatus) -> :
-          if sCtx.mounted:
-            setDlg(() -> tc = status)
-        detectIdeAotToolchain().then(onTc)
+  showDialog<void>(
+    context: context,
+    builder: (ctx: BuildContext) -> StatefulBuilder(
+      builder: (sCtx: BuildContext, setDlg: StateSetter) -> :
+        if not tcLoaded:
+          tcLoaded = true
+          detectIdeAotToolchain().then((status: IdeAotToolchainStatus) -> :
+            if sCtx.mounted:
+              setDlg(() -> tc = status)
+          )
 
-      curTc = tc
-      host = curTc?.hostOs ?? _hostOsId()
-      desktopName = if host == "windows": "Windows" else if host == "macos": "macOS" else: "Linux"
-      border = OutlineInputBorder(borderRadius: BorderRadius.circular(8.0), borderSide: BorderSide(color: Color(0xFF334155)))
+        curTc = tc
+        host = curTc?.hostOs ?? _hostOsId()
+        desktopName = if host == "windows": "Windows" else if host == "macos": "macOS" else: "Linux"
+        border = OutlineInputBorder(borderRadius: BorderRadius.circular(8.0), borderSide: BorderSide(color: Color(0xFF334155)))
 
-      doBuild = () -> :
-        if running:
-          return
-        updStart = () -> :
-          running = true
-          exeRunRes = null
-        setDlg(updStart)
-        onDone = (res: IdeAotBuildResult) -> :
+        doBuild = async () -> :
+          if running:
+            return
+          setDlg(() -> :
+            running = true
+            exeRunRes = null
+          )
+          res = await onRunBuild(selectedTarget, releaseMode, outCtrl.text.trim())
           if sCtx.mounted:
-            updEnd = () -> :
+            setDlg(() -> :
               running = false
               buildRes = res
-            setDlg(updEnd)
-        onRunBuild(selectedTarget, releaseMode, outCtrl.text.trim()).then(onDone)
+            )
 
-      doRunExe = () -> :
-        br = buildRes
-        if br == null or not br.success or br.outputPath.isEmpty or runningExe:
-          return
-        setDlg(() -> runningExe = true)
-        onExeDone = (runOut: IdeAotRunResult) -> :
+        doRunExe = async () -> :
+          br = buildRes
+          if br == null or not br.success or br.outputPath.isEmpty or runningExe:
+            return
+          setDlg(() -> runningExe = true)
+          runOut = await runCompiledAotExecutable(br.outputPath)
           onAfterRunExe(runOut)
           if sCtx.mounted:
-            updExe = () -> :
+            setDlg(() -> :
               runningExe = false
               exeRunRes = runOut
-            setDlg(updExe)
-        runCompiledAotExecutable(br.outputPath).then(onExeDone)
+            )
 
-      onTargetChanged = (v: String?) -> :
-        if v != null:
-          setDlg(() -> selectedTarget = v)
-
-      targetItems: List<DropdownMenuItem<String>> = [
-        DropdownMenuItem<String>(value: "exe", child: Text(_aotT(isArabic, "ملف تنفيذي أصلي — Native AOT Exe (quds compile exe)", "Native Executable — AOT Exe (quds compile exe)"))),
-        DropdownMenuItem<String>(value: "wasm", child: Text(_aotT(isArabic, "ويب أسمبلي — WasmGC + HTML (quds compile wasm --html)", "WebAssembly — WasmGC + HTML (quds compile wasm --html)"))),
-        DropdownMenuItem<String>(value: "flutter_desktop", child: Text(_aotT(isArabic, "تطبيق Flutter أصلي لسطح المكتب ({desktopName})", "Flutter Native Desktop ({desktopName})"))),
-        DropdownMenuItem<String>(value: "flutter_apk", child: Text(_aotT(isArabic, "تطبيق أندرويد Flutter APK (--release)", "Flutter Android APK (--release)")))
-      ]
-
-      dialogActions: List<Widget> = [
-        TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(_aotT(isArabic, "إغلاق", "Close"), style: TextStyle(color: Color(0xFF94A3B8)))),
-        FilledButton.icon(key: Key("ide_aot_start_build_btn"), onPressed: if running: null else: doBuild, style: FilledButton.styleFrom(backgroundColor: Color(0xFF10B981), foregroundColor: Color(0xFF04140E)), icon: if running: SizedBox(width: 13.0, height: 13.0, child: CircularProgressIndicator(strokeWidth: 2.0, color: Color(0xFF04140E))) else: Icon(Icons.build_rounded, size: 15.5), label: Text(if running: _aotT(isArabic, "جارٍ البناء…", "Building…") else: _aotT(isArabic, "بدء البناء الأصلي", "Build Native AOT"), style: TextStyle(fontWeight: FontWeight.w800)))
-      ]
-
-      var extraOption: Widget = SwitchListTile(contentPadding: EdgeInsets.zero, dense: true, value: releaseMode, onChanged: (v: bool) -> setDlg(() -> releaseMode = v), title: Text(_aotT(isArabic, "وضع الإصدار المحسّن (--release AOT)", "Optimized Release Mode (--release AOT)"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.2)))
-      if selectedTarget == "exe" or selectedTarget == "wasm":
-        extraOption = TextField(key: Key("ide_aot_output_name"), controller: outCtrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 12.0), decoration: InputDecoration(isDense: true, labelText: _aotT(isArabic, "اسم الملف الناتج (اختياري — يُحفظ في dist/)", "Output Filename (optional — saved under dist/)"), labelStyle: TextStyle(color: Color(0xFF94A3B8)), hintText: "my_app", hintStyle: TextStyle(color: Color(0xFF475569)), filled: true, fillColor: Color(0xFF0A0F17), border: border, enabledBorder: border))
-
-      brNow = buildRes
-      exeNow = exeRunRes
-      return AlertDialog:
-        key: Key("ide_aot_build_dialog")
-        backgroundColor: Color(0xFF101722)
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.0), side: BorderSide(color: Color(0xFF263449)))
-        titlePadding: EdgeInsets.fromLTRB(18.0, 16.0, 18.0, 6.0)
-        contentPadding: EdgeInsets.fromLTRB(18.0, 6.0, 18.0, 14.0)
-        title: Row:
-          children:
-            Icon(Icons.memory_rounded, size: 19.0, color: Color(0xFF10B981))
-            SizedBox(width: 8.0)
-            Expanded(child: Text(_aotT(isArabic, "البناء الأصلي (Native AOT)", "Native AOT Build"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.5, fontWeight: FontWeight.w800)))
-            IconButton(onPressed: () -> Navigator.of(ctx).pop(), icon: Icon(Icons.close_rounded, size: 18.0, color: Color(0xFF94A3B8)), visualDensity: VisualDensity.compact)
-        content: SizedBox:
-          width: 520.0
-          child: SingleChildScrollView:
-            child: Column:
-              mainAxisSize: MainAxisSize.min
-              crossAxisAlignment: CrossAxisAlignment.start
-              children:
-                Text(_aotT(isArabic, "ترجمة مشروع قدس مباشرة إلى ملف تنفيذي أصلي أو WasmGC أو تطبيق Flutter AOT عبر أدوات الجهاز.", "Compile your Quds project directly to a standalone Native AOT executable, WasmGC bundle, or Flutter AOT app."), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.0))
-                SizedBox(height: 12.0)
-                Wrap:
-                  spacing: 8.0
-                  runSpacing: 8.0
-                  children:
-                    _toolchainChip("Dart SDK", curTc?.dartPath != null, if curTc == null: "..." else if curTc.dartPath != null: "ready" else: "missing", Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFF334155))
-                    _toolchainChip("Quds CLI", curTc?.qudsPath != null, if curTc == null: "..." else if curTc.qudsPath != null: "ready" else: "in-process", Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFF334155))
-                    _toolchainChip("Flutter SDK", curTc?.flutterPath != null, if curTc == null: "..." else if curTc.flutterPath != null: "ready" else: "optional", Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFF334155))
-                    _toolchainChip("OS", true, host, Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFF334155))
-                SizedBox(height: 14.0)
-                DropdownButtonFormField<String>:
-                  key: Key("ide_aot_target_select")
-                  initialValue: selectedTarget
-                  dropdownColor: Color(0xFF162030)
-                  style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5, fontFamily: "Cairo")
-                  decoration: InputDecoration(isDense: true, labelText: _aotT(isArabic, "هدف البناء الأصلي", "Native AOT Target"), labelStyle: TextStyle(color: Color(0xFF94A3B8)), filled: true, fillColor: Color(0xFF0A0F17), border: border, enabledBorder: border)
-                  items: targetItems
-                  onChanged: onTargetChanged
-                SizedBox(height: 10.0)
-                extraOption
-                if brNow != null:
-                  Container:
-                    key: Key("ide_aot_result_card")
-                    width: double.infinity
-                    margin: EdgeInsets.only(top: 12.0)
-                    padding: EdgeInsets.all(11.0)
-                    decoration: BoxDecoration(color: Color(0xFF0A0F17), borderRadius: BorderRadius.circular(9.0), border: Border.all(color: if brNow.success: Color(0xFF10B981).withValues(alpha: 0.6) else: Color(0xFFEF4444).withValues(alpha: 0.6)))
-                    child: Column:
-                      crossAxisAlignment: CrossAxisAlignment.start
-                      children:
-                        Row:
-                          children:
-                            Icon(if brNow.success: Icons.check_circle_rounded else: Icons.error_outline_rounded, size: 16.0, color: if brNow.success: Color(0xFF10B981) else: Color(0xFFEF4444))
-                            SizedBox(width: 6.0)
-                            Expanded(child: Text(if brNow.success: _aotT(isArabic, "تم البناء الأصلي بنجاح ({brNow.elapsedMs} ms)", "Native AOT build succeeded ({brNow.elapsedMs} ms)") else: _aotT(isArabic, "فشل البناء الأصلي", "Native AOT build failed"), style: TextStyle(color: if brNow.success: Color(0xFF34D399) else: Color(0xFFFCA5A5), fontSize: 12.2, fontWeight: FontWeight.w800)))
-                            if brNow.success and brNow.sizeBytes > 0:
-                              Text(formatAotBytes(brNow.sizeBytes), textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11.0, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w700))
-                        if brNow.commandDisplay.isNotEmpty:
-                          Padding(padding: EdgeInsets.only(top: 5.0), child: Text("\$ {brNow.commandDisplay}", textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.6, fontFamily: "JetBrainsMono")))
-                        if brNow.success and brNow.outputPath.isNotEmpty:
-                          Padding(padding: EdgeInsets.only(top: 4.0), child: Text(brNow.outputPath, textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFFE2E8F0), fontSize: 10.8, fontFamily: "JetBrainsMono")))
-                        if brNow.success and brNow.htmlRunnerPath.isNotEmpty:
-                          Padding(padding: EdgeInsets.only(top: 3.0), child: Text("HTML: {brNow.htmlRunnerPath}", textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF38BDF8), fontSize: 10.6, fontFamily: "JetBrainsMono")))
-                        if not brNow.success and brNow.errorMessage.isNotEmpty:
-                          Padding(padding: EdgeInsets.only(top: 6.0), child: Text(brNow.errorMessage, style: TextStyle(color: Color(0xFFFECACA), fontSize: 11.2)))
-                        if brNow.success and brNow.targetId == "exe":
-                          Padding(padding: EdgeInsets.only(top: 8.0), child: OutlinedButton.icon(key: Key("ide_aot_run_exe_btn"), onPressed: if runningExe: null else: doRunExe, style: OutlinedButton.styleFrom(foregroundColor: Color(0xFF34D399), side: BorderSide(color: Color(0xFF10B981).withValues(alpha: 0.55)), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0), minimumSize: Size(0.0, 30.0)), icon: Icon(Icons.play_arrow_rounded, size: 15.0), label: Text(if runningExe: _aotT(isArabic, "جارٍ التشغيل…", "Running…") else: _aotT(isArabic, "اختبار تشغيل الملف التنفيذي", "Test-Run Built Binary"), style: TextStyle(fontSize: 11.4, fontWeight: FontWeight.w700))))
-                        if exeNow != null:
-                          Container(width: double.infinity, margin: EdgeInsets.only(top: 6.0), padding: EdgeInsets.all(8.0), decoration: BoxDecoration(color: Color(0xFF060B12), borderRadius: BorderRadius.circular(6.0), border: Border.all(color: Color(0xFF1E293B))), child: Text("exit={exeNow.exitCode} ({exeNow.elapsedMs} ms)\n{if exeNow.stdoutText.isNotEmpty: exeNow.stdoutText else: exeNow.stderrText}", textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF86EFAC), fontSize: 10.8, fontFamily: "JetBrainsMono")))
-        actions: dialogActions
-    return StatefulBuilder(builder: stateBuilder)
-  showDialog<void>(context: context, builder: dialogBuilder)
+        brNow = buildRes
+        exeNow = exeRunRes
+        return AlertDialog:
+          key: Key("ide_aot_build_dialog")
+          backgroundColor: Color(0xFF101722)
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.0), side: BorderSide(color: Color(0xFF263449)))
+          titlePadding: EdgeInsets.fromLTRB(18.0, 16.0, 18.0, 6.0)
+          contentPadding: EdgeInsets.fromLTRB(18.0, 6.0, 18.0, 14.0)
+          title: Row:
+            children:
+              Icon(Icons.memory_rounded, size: 19.0, color: Color(0xFF10B981))
+              SizedBox(width: 8.0)
+              Expanded(child: Text(_aotT(isArabic, "البناء الأصلي (Native AOT)", "Native AOT Build"), style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 15.5, fontWeight: FontWeight.w800)))
+              IconButton(onPressed: () -> Navigator.of(ctx).pop(), icon: Icon(Icons.close_rounded, size: 18.0, color: Color(0xFF94A3B8)), visualDensity: VisualDensity.compact)
+          content: SizedBox:
+            width: 520.0
+            child: SingleChildScrollView:
+              child: Column:
+                mainAxisSize: MainAxisSize.min
+                crossAxisAlignment: CrossAxisAlignment.start
+                children:
+                  Text(_aotT(isArabic, "ترجمة مشروع قدس مباشرة إلى ملف تنفيذي أصلي أو WasmGC أو تطبيق Flutter AOT عبر أدوات الجهاز.", "Compile your Quds project directly to a standalone Native AOT executable, WasmGC bundle, or Flutter AOT app."), style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.0))
+                  SizedBox(height: 12.0)
+                  Wrap:
+                    spacing: 8.0
+                    runSpacing: 8.0
+                    children:
+                      _toolchainChip("Dart SDK", curTc?.dartPath != null, if curTc == null: "..." else if curTc.dartPath != null: "ready" else: "missing", Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFF334155))
+                      _toolchainChip("Quds CLI", curTc?.qudsPath != null, if curTc == null: "..." else if curTc.qudsPath != null: "ready" else: "in-process", Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFF334155))
+                      _toolchainChip("Flutter SDK", curTc?.flutterPath != null, if curTc == null: "..." else if curTc.flutterPath != null: "ready" else: "optional", Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFF334155))
+                      _toolchainChip("OS", true, host, Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFF334155))
+                  SizedBox(height: 14.0)
+                  DropdownButtonFormField<String>:
+                    key: Key("ide_aot_target_select")
+                    initialValue: selectedTarget
+                    dropdownColor: Color(0xFF162030)
+                    style: TextStyle(color: Color(0xFFF8FAFC), fontSize: 12.5, fontFamily: "Cairo")
+                    decoration: InputDecoration(isDense: true, labelText: _aotT(isArabic, "هدف البناء الأصلي", "Native AOT Target"), labelStyle: TextStyle(color: Color(0xFF94A3B8)), filled: true, fillColor: Color(0xFF0A0F17), border: border, enabledBorder: border)
+                    items:
+                      DropdownMenuItem<String>(value: "exe", child: Text(_aotT(isArabic, "ملف تنفيذي أصلي — Native AOT Exe (quds compile exe)", "Native Executable — AOT Exe (quds compile exe)")))
+                      DropdownMenuItem<String>(value: "wasm", child: Text(_aotT(isArabic, "ويب أسمبلي — WasmGC + HTML (quds compile wasm --html)", "WebAssembly — WasmGC + HTML (quds compile wasm --html)")))
+                      DropdownMenuItem<String>(value: "flutter_desktop", child: Text(_aotT(isArabic, "تطبيق Flutter أصلي لسطح المكتب ({desktopName})", "Flutter Native Desktop ({desktopName})")))
+                      DropdownMenuItem<String>(value: "flutter_apk", child: Text(_aotT(isArabic, "تطبيق أندرويد Flutter APK (--release)", "Flutter Android APK (--release)")))
+                    onChanged: (v: String?) -> :
+                      if v != null:
+                        setDlg(() -> selectedTarget = v)
+                  SizedBox(height: 10.0)
+                  if selectedTarget == "exe" or selectedTarget == "wasm":
+                    TextField(key: Key("ide_aot_output_name"), controller: outCtrl, style: TextStyle(color: Color(0xFFF8FAFC), fontFamily: "JetBrainsMono", fontSize: 12.0), decoration: InputDecoration(isDense: true, labelText: _aotT(isArabic, "اسم الملف الناتج (اختياري — يُحفظ في dist/)", "Output Filename (optional — saved under dist/)"), labelStyle: TextStyle(color: Color(0xFF94A3B8)), hintText: "my_app", hintStyle: TextStyle(color: Color(0xFF475569)), filled: true, fillColor: Color(0xFF0A0F17), border: border, enabledBorder: border))
+                  else:
+                    SwitchListTile(contentPadding: EdgeInsets.zero, dense: true, value: releaseMode, onChanged: (v: bool) -> setDlg(() -> releaseMode = v), title: Text(_aotT(isArabic, "وضع الإصدار المحسّن (--release AOT)", "Optimized Release Mode (--release AOT)"), style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.2)))
+                  if brNow != null:
+                    SizedBox(height: 12.0)
+                    Container:
+                      key: Key("ide_aot_result_card")
+                      width: double.infinity
+                      padding: EdgeInsets.all(11.0)
+                      decoration: BoxDecoration(color: Color(0xFF0A0F17), borderRadius: BorderRadius.circular(9.0), border: Border.all(color: if brNow.success: Color(0xFF10B981).withValues(alpha: 0.6) else: Color(0xFFEF4444).withValues(alpha: 0.6)))
+                      child: Column:
+                        crossAxisAlignment: CrossAxisAlignment.start
+                        children:
+                          Row:
+                            children:
+                              Icon(if brNow.success: Icons.check_circle_rounded else: Icons.error_outline_rounded, size: 16.0, color: if brNow.success: Color(0xFF10B981) else: Color(0xFFEF4444))
+                              SizedBox(width: 6.0)
+                              Expanded(child: Text(if brNow.success: _aotT(isArabic, "تم البناء الأصلي بنجاح ({brNow.elapsedMs} ms)", "Native AOT build succeeded ({brNow.elapsedMs} ms)") else: _aotT(isArabic, "فشل البناء الأصلي", "Native AOT build failed"), style: TextStyle(color: if brNow.success: Color(0xFF34D399) else: Color(0xFFFCA5A5), fontSize: 12.2, fontWeight: FontWeight.w800)))
+                              if brNow.success and brNow.sizeBytes > 0:
+                                Text(formatAotBytes(brNow.sizeBytes), textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11.0, fontFamily: "JetBrainsMono", fontWeight: FontWeight.w700))
+                          if brNow.commandDisplay.isNotEmpty:
+                            SizedBox(height: 5.0)
+                            Text("\$ {brNow.commandDisplay}", textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10.6, fontFamily: "JetBrainsMono"))
+                          if brNow.success and brNow.outputPath.isNotEmpty:
+                            SizedBox(height: 4.0)
+                            Text(brNow.outputPath, textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFFE2E8F0), fontSize: 10.8, fontFamily: "JetBrainsMono"))
+                          if brNow.success and brNow.htmlRunnerPath.isNotEmpty:
+                            SizedBox(height: 3.0)
+                            Text("HTML: {brNow.htmlRunnerPath}", textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF38BDF8), fontSize: 10.6, fontFamily: "JetBrainsMono"))
+                          if not brNow.success and brNow.errorMessage.isNotEmpty:
+                            SizedBox(height: 6.0)
+                            Text(brNow.errorMessage, style: TextStyle(color: Color(0xFFFECACA), fontSize: 11.2))
+                          if brNow.success and brNow.targetId == "exe":
+                            SizedBox(height: 8.0)
+                            OutlinedButton.icon(key: Key("ide_aot_run_exe_btn"), onPressed: if runningExe: null else: doRunExe, style: OutlinedButton.styleFrom(foregroundColor: Color(0xFF34D399), side: BorderSide(color: Color(0xFF10B981).withValues(alpha: 0.55)), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0), minimumSize: Size(0.0, 30.0)), icon: Icon(Icons.play_arrow_rounded, size: 15.0), label: Text(if runningExe: _aotT(isArabic, "جارٍ التشغيل…", "Running…") else: _aotT(isArabic, "اختبار تشغيل الملف التنفيذي", "Test-Run Built Binary"), style: TextStyle(fontSize: 11.4, fontWeight: FontWeight.w700)))
+                          if exeNow != null:
+                            SizedBox(height: 6.0)
+                            Container(width: double.infinity, padding: EdgeInsets.all(8.0), decoration: BoxDecoration(color: Color(0xFF060B12), borderRadius: BorderRadius.circular(6.0), border: Border.all(color: Color(0xFF1E293B))), child: Text("exit={exeNow.exitCode} ({exeNow.elapsedMs} ms)\n{if exeNow.stdoutText.isNotEmpty: exeNow.stdoutText else: exeNow.stderrText}", textDirection: TextDirection.ltr, style: TextStyle(color: Color(0xFF86EFAC), fontSize: 10.8, fontFamily: "JetBrainsMono")))
+          actions:
+            TextButton(onPressed: () -> Navigator.of(ctx).pop(), child: Text(_aotT(isArabic, "إغلاق", "Close"), style: TextStyle(color: Color(0xFF94A3B8))))
+            FilledButton.icon(key: Key("ide_aot_start_build_btn"), onPressed: if running: null else: doBuild, style: FilledButton.styleFrom(backgroundColor: Color(0xFF10B981), foregroundColor: Color(0xFF04140E)), icon: if running: SizedBox(width: 13.0, height: 13.0, child: CircularProgressIndicator(strokeWidth: 2.0, color: Color(0xFF04140E))) else: Icon(Icons.build_rounded, size: 15.5), label: Text(if running: _aotT(isArabic, "جارٍ البناء…", "Building…") else: _aotT(isArabic, "بدء البناء الأصلي", "Build Native AOT"), style: TextStyle(fontWeight: FontWeight.w800)))
+    )
+  )

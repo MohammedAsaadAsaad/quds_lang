@@ -524,13 +524,19 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         // Type arguments are erased at runtime in the dynamic evaluator.
         return _evalExpr(callee, env);
 
-      case Lambda(:final parameters, :final expressionBody, :final body):
+      case Lambda(
+          :final parameters,
+          :final expressionBody,
+          :final body,
+          :final isAsync
+        ):
         return QudsUserFunction(
           name: '<lambda>',
           parameters: parameters,
           body: body,
           expressionBody: expressionBody,
           closure: env,
+          isAsync: isAsync,
           span: expr.span,
         );
 

@@ -538,6 +538,7 @@ mixin _StatementParserMixin on _ParserBase {
       return true;
     }
     if (value is CallExpression) {
+      if (at(TokenKind.newline)) return false;
       return value.arguments.any((argument) => _ownsLine(argument.value));
     }
     return false;
@@ -1530,7 +1531,16 @@ mixin _StatementParserMixin on _ParserBase {
       if (tokens[j].kind == TokenKind.rightParen) {
         depth--;
         if (depth == 0) {
-          return j + 1 < tokens.length && tokens[j + 1].kind == TokenKind.arrow;
+          if (j + 1 < tokens.length && tokens[j + 1].kind == TokenKind.arrow) {
+            return true;
+          }
+          if (j + 2 < tokens.length &&
+              tokens[j + 1].kind == TokenKind.identifier &&
+              tokens[j + 1].lexeme == 'async' &&
+              tokens[j + 2].kind == TokenKind.arrow) {
+            return true;
+          }
+          return false;
         }
       }
     }
@@ -1538,10 +1548,14 @@ mixin _StatementParserMixin on _ParserBase {
   }
 
   Expression finishLambda(List<Parameter> parameters, SourceSpan span,
-      {bool? allowNamedBlock}) {
+      {bool? allowNamedBlock, bool isAsync = false}) {
+    if (!isAsync && word('async') && peek().kind == TokenKind.arrow) {
+      take();
+      isAsync = true;
+    }
     expect(TokenKind.arrow, '->');
     if (at(TokenKind.colon)) {
-      return Lambda(parameters, null, block(), extent(span));
+      return Lambda(parameters, null, block(), extent(span), isAsync: isAsync);
     }
     final allowBlock = allowNamedBlock ?? _allowLambdaNamedBlock;
     var body = expression(bare: allowBlock);
@@ -1564,7 +1578,8 @@ mixin _StatementParserMixin on _ParserBase {
         stmt = IndexAssignment(body, operator, rhs, extent(body.span));
       }
       if (stmt != null) {
-        final lambda = Lambda(parameters, null, [stmt], extent(span));
+        final lambda =
+            Lambda(parameters, null, [stmt], extent(span), isAsync: isAsync);
         _inlineStatementLambdas.add(lambda);
         return lambda;
       }
@@ -1575,7 +1590,7 @@ mixin _StatementParserMixin on _ParserBase {
         peek().kind == TokenKind.newline) {
       body = namedBlock(body);
     }
-    return Lambda(parameters, body, null, extent(span));
+    return Lambda(parameters, body, null, extent(span), isAsync: isAsync);
   }
 
   Expression pipeline(Expression left, Expression right) {

@@ -132,14 +132,14 @@ class _IdePubExplorerSheetState extends State<_IdePubExplorerSheet>:
     Navigator.of(context).pop()
 
   _backToHits() -> void:
-    upd = () -> :
+    setState(() -> :
       details = null
-    setState(upd)
+    )
 
   _toggleQappOnly() -> void:
-    upd = () -> :
+    setState(() -> :
       qappOnlyFilter = not qappOnlyFilter
-    setState(upd)
+    )
 
   _quickChip(pkgName: String) -> Widget:
     onTapQuick = () -> :

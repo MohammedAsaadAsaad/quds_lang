@@ -2054,6 +2054,7 @@ mixin _StatementAnalyzer on _AnalyzerBase {
       }
     }
     if (to == 'num' && (from == 'int' || from == 'double')) return true;
+    if (to == 'Pattern' && (from == 'String' || from == 'RegExp')) return true;
     if (to.startsWith('Comparable<') && to.endsWith('>')) {
       final arg = to.substring(11, to.length - 1).trim();
       if ((from == 'num' || from == 'int' || from == 'double') &&

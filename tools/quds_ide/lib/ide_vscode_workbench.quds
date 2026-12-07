@@ -629,26 +629,26 @@ class _IdeWorkspaceSearchViewState extends State<IdeWorkspaceSearchView>:
     if cb == null or q.isEmpty:
       return
     n = cb(q, replaceCtrl.text, caseSensitive)
-    upd = () -> :
+    setState(() -> :
       lastReplaceNote = _t("تم استبدال {n} مطابقة في المشروع", "Replaced {n} occurrence(s) across project")
-    setState(upd)
+    )
 
   build(context: BuildContext) -> Widget:
     th = widget.theme
     hits = searchWorkspaceFiles(widget.workspace, queryCtrl.text, caseSensitive)
     border = OutlineInputBorder(borderRadius: BorderRadius.circular(5.0), borderSide: BorderSide(color: th.borderColor))
     onQueryChanged = (_: String) -> :
-      updQ = () -> :
+      setState(() -> :
         lastReplaceNote = ""
-      setState(updQ)
+      )
     onToggleCase = () -> :
-      updC = () -> :
+      setState(() -> :
         caseSensitive = not caseSensitive
-      setState(updC)
+      )
     onToggleRepl = () -> :
-      updR = () -> :
+      setState(() -> :
         showReplace = not showReplace
-      setState(updR)
+      )
     hitItemBuilder = (_: BuildContext, i: int) -> :
       h = hits[i]
       return InkWell(

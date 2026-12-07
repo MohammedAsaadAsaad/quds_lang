@@ -919,8 +919,13 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
           _externalNominal(next)) {
         type = 'dynamic';
       } else if (type != next) {
-        fail('List elements must have a common supported static type',
-            node.elements[i]);
+        final common = tryJoinTypes(type, next);
+        if (common != null) {
+          type = common;
+        } else {
+          fail('List elements must have a common supported static type',
+              node.elements[i]);
+        }
       }
     }
     return _widenCollection('List<$type>', 'List<');

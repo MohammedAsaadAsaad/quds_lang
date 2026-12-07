@@ -1058,7 +1058,8 @@ class OnceStatement extends Statement {
 /// AST node representing a lambda.
 class Lambda extends Expression {
   /// Creates a [Lambda] AST node.
-  const Lambda(this.parameters, this.expressionBody, this.body, super.span);
+  const Lambda(this.parameters, this.expressionBody, this.body, super.span,
+      {this.isAsync = false});
 
   /// The parameters of this node.
   final List<Parameter> parameters;
@@ -1068,6 +1069,9 @@ class Lambda extends Expression {
 
   /// The body of this node.
   final List<Statement>? body;
+
+  /// Whether this lambda was explicitly marked `async`.
+  final bool isAsync;
 }
 
 /// AST node representing a member access.

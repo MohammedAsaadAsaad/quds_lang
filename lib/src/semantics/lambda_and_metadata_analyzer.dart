@@ -562,10 +562,16 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         : null;
     final expectedReturn =
         rawExpectedReturn == '<infer>' ? null : rawExpectedReturn;
+    final bodyExpectedReturn = (node.isAsync &&
+            expectedReturn != null &&
+            expectedReturn.startsWith('Future<') &&
+            expectedReturn.endsWith('>'))
+        ? expectedReturn.substring(7, expectedReturn.length - 1)
+        : expectedReturn;
     String type;
     if (node.expressionBody case final value?) {
       final savedBodyExpected = _expected;
-      _expected = expectedReturn;
+      _expected = bodyExpectedReturn;
       try {
         type = expression(value);
       } finally {
@@ -590,7 +596,7 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       }
       _returnType = savedReturn;
     }
-    if (_lambdaAwait) {
+    if (node.isAsync || _lambdaAwait) {
       model.asyncLambdas.add(node);
       if (!type.startsWith('Future<')) type = 'Future<$type>';
     }

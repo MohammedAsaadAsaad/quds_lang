@@ -24,9 +24,9 @@ class _IdeUiPreviewPageState extends State<IdeUiPreviewPage>:
 
   build(context: BuildContext) -> Widget:
     onReload = () -> :
-      upd = () -> :
+      setState(() -> :
         reloadTick += 1
-      setState(upd)
+      )
     return Scaffold:
       backgroundColor: Color(0xFF080D14)
       appBar: AppBar:
@@ -82,9 +82,9 @@ class _IdeLivePreviewPanelState extends State<IdeLivePreviewPanel>:
     if oldWidget.reloadToken != widget.reloadToken or oldWidget.projectDirPath != widget.projectDirPath:
       _reboot()
     if oldWidget.liveWebUrl != widget.liveWebUrl and widget.liveWebUrl.isNotEmpty:
-      upd = () -> :
+      setState(() -> :
         modeTab = 1
-      setState(upd)
+      )
 
   dispose() -> void:
     r = runner
@@ -103,10 +103,10 @@ class _IdeLivePreviewPanelState extends State<IdeLivePreviewPanel>:
       catch e:
         noop = 0
     if mounted:
-      upd = () -> :
+      setState(() -> :
         loading = true
         errorText = null
-      setState(upd)
+      )
     await _boot()
 
   _boot() async -> Future<void>:
@@ -125,10 +125,10 @@ class _IdeLivePreviewPanelState extends State<IdeLivePreviewPanel>:
       await _renderNow()
     catch e:
       if mounted:
-        upd = () -> :
+        setState(() -> :
           errorText = "{e}"
           loading = false
-        setState(upd)
+        )
 
   _renderNow() async -> Future<void>:
     r = runner
@@ -138,14 +138,14 @@ class _IdeLivePreviewPanelState extends State<IdeLivePreviewPanel>:
     res = await r.render(appState)
     if not mounted:
       return
-    upd = () -> :
+    setState(() -> :
       loading = false
       if res.ok and res.uiTree != null:
         uiTree = res.uiTree
         errorText = null
       else:
         errorText = res.error ?? "Render failed"
-    setState(upd)
+    )
 
   _dispatch(action: String, payload: Map<String, Object?>) async -> Future<void>:
     r = runner
@@ -162,34 +162,34 @@ class _IdeLivePreviewPanelState extends State<IdeLivePreviewPanel>:
           copied[e.key] = e.value
         appState = copied
       if res.uiTree != null:
-        upd = () -> :
+        setState(() -> :
           uiTree = res.uiTree
           errorText = null
-        setState(upd)
+        )
       else:
         await _renderNow()
     else:
-      upd = () -> :
+      setState(() -> :
         errorText = res.error ?? "Action failed"
-      setState(upd)
+      )
 
   _toggleFrame() -> void:
-    upd = () -> :
+    setState(() -> :
       mobileFrame = not mobileFrame
-    setState(upd)
+    )
     _renderNow()
 
   _sendWebRequest() async -> Future<void>:
     base = widget.liveWebUrl.trim()
     if base.isEmpty:
-      upd = () -> :
+      setState(() -> :
         webRespStatus = "OFFLINE"
         webRespBody = t("شغّل خادم الويب أولاً من زر التشغيل (Run) لتجربة المسارات الحية.", "Start the Web server first via Run to test live HTTP endpoints.")
-      setState(upd)
+      )
       return
-    upd0 = () -> :
+    setState(() -> :
       webBusy = true
-    setState(upd0)
+    )
     try:
       p = webPathCtrl.text.trim()
       cleanPath = if p.startsWith("/"): p else: "/{p}"
@@ -200,18 +200,18 @@ class _IdeLivePreviewPanelState extends State<IdeLivePreviewPanel>:
       bodyText = await utf8.decoder.bind(resp).join()
       client.close(force: true)
       if mounted:
-        upd1 = () -> :
+        setState(() -> :
           webBusy = false
           webRespStatus = "HTTP {resp.statusCode}"
           webRespBody = bodyText
-        setState(upd1)
+        )
     catch e:
       if mounted:
-        upd2 = () -> :
+        setState(() -> :
           webBusy = false
           webRespStatus = "ERROR"
           webRespBody = "{e}"
-        setState(upd2)
+        )
 
   build(context: BuildContext) -> Widget:
     barBg = if widget.isDark: Color(0xFF252526) else: Color(0xFFF3F3F3)
@@ -226,9 +226,9 @@ class _IdeLivePreviewPanelState extends State<IdeLivePreviewPanel>:
 
     if modeTab == 1:
       methodTap = () -> :
-        upd = () -> :
+        setState(() -> :
           webMethod = if webMethod == "GET": "POST" else: "GET"
-        setState(upd)
+        )
       mainView = Padding:
         padding: EdgeInsets.all(10.0)
         child: Column:
@@ -275,13 +275,13 @@ class _IdeLivePreviewPanelState extends State<IdeLivePreviewPanel>:
         mainView = rendered
 
     onTabUi = () -> :
-      upd = () -> :
+      setState(() -> :
         modeTab = 0
-      setState(upd)
+      )
     onTabWeb = () -> :
-      upd = () -> :
+      setState(() -> :
         modeTab = 1
-      setState(upd)
+      )
     onRefreshPressed = () -> :
       _reboot()
       cb = widget.onReload

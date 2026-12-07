@@ -225,7 +225,9 @@ mixin _ExpressionParserMixin on _ParserBase {
         left = PropagateExpression(left, extent(left.span));
         continue;
       }
-      if (at(TokenKind.arrow) && left is Identifier) {
+      if ((at(TokenKind.arrow) ||
+              (word('async') && peek().kind == TokenKind.arrow)) &&
+          left is Identifier) {
         final parameter = Parameter(left.name, '<infer>', false, left.span);
         left = finishLambda([parameter], left.span, allowNamedBlock: bare);
         continue;
@@ -496,6 +498,23 @@ mixin _ExpressionParserMixin on _ParserBase {
             },
             token.span);
       }
+      if (token.lexeme == 'async') {
+        if (at(TokenKind.leftParen)) {
+          take();
+          if (arrowAfterGroup()) {
+            final parameters = _lambdaParameters();
+            expect(TokenKind.rightParen, ')');
+            return finishLambda(parameters, token.span, isAsync: true);
+          }
+          fail('Expected -> after async parameter list', token.span);
+        }
+        if (at(TokenKind.identifier) && peek().kind == TokenKind.arrow) {
+          final ident = take();
+          final parameter =
+              Parameter(ident.lexeme, '<infer>', false, ident.span);
+          return finishLambda([parameter], token.span, isAsync: true);
+        }
+      }
       const unsupported = {
         'readonly',
         'capture',
@@ -525,22 +544,7 @@ mixin _ExpressionParserMixin on _ParserBase {
     }
     if (token.kind == TokenKind.leftParen) {
       if (arrowAfterGroup()) {
-        final parameters = <Parameter>[];
-        if (!at(TokenKind.rightParen)) {
-          do {
-            if (match(TokenKind.leftBracket)) {
-              if (at(TokenKind.rightBracket)) {
-                fail('An optional parameter group cannot be empty');
-              }
-              do {
-                parameters.add(lambdaParameter(optionalPositional: true));
-              } while (match(TokenKind.comma) && !at(TokenKind.rightBracket));
-              expect(TokenKind.rightBracket, ']');
-            } else {
-              parameters.add(lambdaParameter());
-            }
-          } while (match(TokenKind.comma) && !at(TokenKind.rightParen));
-        }
+        final parameters = _lambdaParameters();
         expect(TokenKind.rightParen, ')');
         return finishLambda(parameters, token.span);
       }
@@ -610,6 +614,26 @@ mixin _ExpressionParserMixin on _ParserBase {
       return ListExpression(values, extent(token.span));
     }
     fail('Expected expression', token.span);
+  }
+
+  List<Parameter> _lambdaParameters() {
+    final parameters = <Parameter>[];
+    if (!at(TokenKind.rightParen)) {
+      do {
+        if (match(TokenKind.leftBracket)) {
+          if (at(TokenKind.rightBracket)) {
+            fail('An optional parameter group cannot be empty');
+          }
+          do {
+            parameters.add(lambdaParameter(optionalPositional: true));
+          } while (match(TokenKind.comma) && !at(TokenKind.rightBracket));
+          expect(TokenKind.rightBracket, ']');
+        } else {
+          parameters.add(lambdaParameter());
+        }
+      } while (match(TokenKind.comma) && !at(TokenKind.rightParen));
+    }
+    return parameters;
   }
 
   TimeoutExpression _timeoutExpression(SourceSpan span) {

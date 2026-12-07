@@ -297,6 +297,11 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
         () => groupElementType(node.elseElements),
       );
       if (other != type) {
+        final common = tryJoinTypes(type, other);
+        if (common != null) return common;
+        if (_externalNominal(type) && _externalNominal(other)) {
+          return 'dynamic';
+        }
         fail('List elements must have a common supported static type', node);
       }
     }
@@ -404,8 +409,15 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
       if (numeric(type) && numeric(next) && type != next) {
         type = 'num';
       } else if (type != next) {
-        fail('List elements must have a common supported static type',
-            elements[i]);
+        final common = tryJoinTypes(type, next);
+        if (common != null) {
+          type = common;
+        } else if (_externalNominal(type) && _externalNominal(next)) {
+          type = 'dynamic';
+        } else {
+          fail('List elements must have a common supported static type',
+              elements[i]);
+        }
       }
     }
     return type;
@@ -677,7 +689,7 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
     return joined;
   }
 
-  String joinTypes(String left, String right, Node node) {
+  String? tryJoinTypes(String left, String right) {
     left = _resolveType(left);
     right = _resolveType(right);
     if (left == 'dynamic' || right == 'dynamic') return 'dynamic';
@@ -719,8 +731,11 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
         pending.add(candidate);
       }
     }
-    fail('Branches must share a type', node);
+    return null;
   }
+
+  String joinTypes(String left, String right, Node node) =>
+      tryJoinTypes(left, right) ?? fail('Branches must share a type', node);
 
   Set<String>? _sealedSubtypes(ClassDeclaration? declaration) {
     if (declaration == null) return null;

@@ -2327,20 +2327,24 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
       ('Map', 'addAll') => ([('other', 'Map<K, V>')], 'void'),
       ('Map', 'putIfAbsent') => ([('key', 'K'), ('ifAbsent', '() -> V')], 'V'),
       ('Map', 'forEach') => ([('action', '(K, V) -> void')], 'void'),
-      ('String', 'contains' || 'startsWith' || 'endsWith') => (
-          [('other', 'String')],
+      ('String', 'contains' || 'startsWith') => (
+          [('other', 'Pattern')],
           'bool'
         ),
+      ('String', 'endsWith') => ([('other', 'String')], 'bool'),
       ('String', 'substring') => ([('start', 'int')], 'String'),
       ('String', 'codeUnitAt') => ([('index', 'int')], 'int'),
       ('String', 'toUpperCase' || 'toLowerCase' || 'trim') => (
           <(String, String)>[],
           'String'
         ),
-      ('String', 'split') => ([('pattern', 'String')], 'List<String>'),
-      ('String', 'indexOf') => ([('pattern', 'String')], 'int'),
-      ('String', 'replaceAll') => (
-          [('from', 'String'), ('to', 'String')],
+      ('String', 'split') => ([('pattern', 'Pattern')], 'List<String>'),
+      ('String', 'indexOf' || 'lastIndexOf') => (
+          [('pattern', 'Pattern')],
+          'int'
+        ),
+      ('String', 'replaceAll' || 'replaceFirst') => (
+          [('from', 'Pattern'), ('to', 'String')],
           'String'
         ),
       _ => null,
@@ -2659,26 +2663,26 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
           fail('$name expects one or two arguments', node);
         }
         final parameters = [
-          Parameter('pattern', 'String', false, node.span),
+          Parameter('pattern', 'Pattern', false, node.span),
           if (node.arguments.length == 2)
             Parameter('start', 'int', false, node.span),
         ];
         final signature = node.arguments.length == 1
-            ? '$name(pattern: String) -> int'
-            : '$name(pattern: String, start: int) -> int';
+            ? '$name(pattern: Pattern) -> int'
+            : '$name(pattern: Pattern, start: int) -> int';
         return _bindCollection(name, name, parameters, 'int', node, signature);
       case 'startsWith':
         if (node.arguments.isEmpty || node.arguments.length > 2) {
           fail('startsWith expects one or two arguments', node);
         }
         final parameters = [
-          Parameter('pattern', 'String', false, node.span),
+          Parameter('pattern', 'Pattern', false, node.span),
           if (node.arguments.length == 2)
             Parameter('index', 'int', false, node.span),
         ];
         final signature = node.arguments.length == 1
-            ? 'startsWith(pattern: String) -> bool'
-            : 'startsWith(pattern: String, index: int) -> bool';
+            ? 'startsWith(pattern: Pattern) -> bool'
+            : 'startsWith(pattern: Pattern, index: int) -> bool';
         return _bindCollection(
             'startsWith', 'startsWith', parameters, 'bool', node, signature);
       case 'take' || 'drop' || 'takeLast' || 'dropLast':

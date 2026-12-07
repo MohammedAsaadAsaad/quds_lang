@@ -205,7 +205,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     postFn = () -> :
       if not mounted:
         return
-      updH = () -> :
+      setState(() -> :
         cursorLine = editorHandle.cursorLine
         cursorColumn = editorHandle.cursorColumn
         selectionLength = editorHandle.selectionLength
@@ -213,7 +213,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         showInlayHintsState = editorHandle.showInlayHints
         wordWrapState = editorHandle.wordWrap
         fontSizeState = editorHandle.fontSize
-      setState(updH)
+      )
     Future.microtask(postFn)
 
   _onSessionEvent(ev: QudsRuntimeEvent) -> void:
@@ -221,19 +221,19 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       return
     if ev is QudsDebugPausedRuntimeEvent:
       pe = (ev as QudsDebugPausedRuntimeEvent).pause
-      updP = () -> :
+      setState(() -> :
         activePauseEvent = pe
         isDebugging = true
         sidebarTab = 4
         showSidebar = true
-      setState(updP)
+      )
       _refreshWatchExpressions()
       if pe.span.file.isNotEmpty and workspace.files.containsKey(pe.span.file) and pe.span.file != activeFile:
         _openFile(pe.span.file)
     else if ev is QudsDebugResumedRuntimeEvent:
-      updR = () -> :
+      setState(() -> :
         activePauseEvent = null
-      setState(updR)
+      )
 
   initState() -> void:
     super.initState()
@@ -318,7 +318,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     list = await listDiskProjects()
     if not mounted:
       return
-    upd = () -> :
+    setState(() -> :
       projects = list
       themeMode = _themeModeFromId(saved.themeMode)
       fontSizeState = saved.fontSize
@@ -329,7 +329,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       bottomPanelHeight = saved.bottomPanelHeight
       recentProjects = saved.recentProjects
       loading = false
-    setState(upd)
+    )
     if list.isNotEmpty:
       var picked = list[0]
       if saved.lastProjectDir.isNotEmpty:
@@ -358,7 +358,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     for rp in recentProjects:
       if rp != summary.dirPath and nextRecents.length < 10:
         nextRecents.add(rp)
-    upd = () -> :
+    setState(() -> :
       activeProjectDir = summary.dirPath
       activeProjectName = summary.name
       activeProjectKind = summary.kind
@@ -378,7 +378,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       extraFolders = Set<String>()
       recentProjects = nextRecents
       consoleLines = [t("[OPEN] تم فتح المشروع: {summary.name}", "[OPEN] Opened project: {summary.name}")]
-    setState(upd)
+    )
     if firstFile.isNotEmpty:
       _openFile(firstFile)
     _persistSettings()
@@ -396,9 +396,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if not hasMissing:
       return
     if mounted:
-      updStart = () -> :
+      setState(() -> :
         installingPkgName = "sync"
-      setState(updStart)
+      )
     synced = await syncMissingProjectDependencies(projDir, workspace)
     if not mounted or activeProjectDir != projDir:
       return
@@ -406,11 +406,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if s != null:
       s.attachWorkspace(workspace)
     editorEngine = QudsEditorEngine(session: s, workspace: workspace)
-    updSync = () -> :
+    setState(() -> :
       installingPkgName = ""
       if synced.isNotEmpty:
         consoleLines.add(t("[PUB] ✓ تمت مزامنة وتثبيت الحزم تلقائياً: {synced.join(', ')}", "[PUB] ✓ Auto-synced packages: {synced.join(', ')}"))
-    setState(updSync)
+    )
     _runAnalyzeNow()
 
   _openFile(relPath: String, switchToEditorOnMobile: bool = false) -> void:
@@ -423,7 +423,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     newCtrl = QudsSyntaxTextController(text: content, engine: eng, palette: _theme().editorPalette, language: StudioEditorLanguage.fromFileName(relPath))
     newCtrl.addListener(_onTextChanged)
     fileBps = breakpointsByFile[relPath] ?? Set<int>()
-    upd = () -> :
+    setState(() -> :
       activeFile = relPath
       diffViewerFile = ""
       forceRawObjEdit = false
@@ -443,7 +443,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       heatOverlayEnabled = false
       if switchToEditorOnMobile:
         mobileTab = 0
-    setState(upd)
+    )
     _runAnalyzeNow()
 
   _closeTab(tabPath: String) -> void:
@@ -452,9 +452,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     idx = openTabs.indexOf(tabPath)
     if idx < 0:
       return
-    upd = () -> :
+    setState(() -> :
       openTabs.removeAt(idx)
-    setState(upd)
+    )
     if activeFile == tabPath and openTabs.isNotEmpty:
       nextIdx = if idx >= openTabs.length: openTabs.length - 1 else: idx
       _openFile(openTabs[nextIdx])
@@ -497,7 +497,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       wsRep = analyzeWorkspaceProblems(eng, workspace, includeWarnings: true)
       wsTodos = scanWorkspaceTodoItems(workspace)
       if mounted:
-        upd = () -> :
+        setState(() -> :
           analysis = res
           completions = comps
           signatureHelp = sig
@@ -507,7 +507,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           workspaceTodos = wsTodos
           if srcForAnalyze != liveGhostSource:
             liveGhostValues = []
-        setState(upd)
+        )
       if watchModeEnabled:
         wt = watchTimer
         if wt != null:
@@ -523,14 +523,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if mlComps.length > 10:
       mlComps = mlComps.take(10).toList()
     if mounted:
-      updOther = () -> :
+      setState(() -> :
         analysis = otherRes
         completions = mlComps
         signatureHelp = null
         liveCodeLenses = []
         liveGhostValues = []
         liveGhostSource = ""
-      setState(updOther)
+      )
 
   _refreshLiveGhostValues() async -> Future<void>:
     ctrl = syntaxCtrl
@@ -544,30 +544,30 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         return
       if editorHandle.unfoldText(curCtrl.text) != src:
         return
-      updG = () -> :
+      setState(() -> :
         liveGhostValues = gvs
         liveGhostSource = src
-      setState(updG)
+      )
 
   _toggleWatchMode() -> void:
-    updW = () -> :
+    setState(() -> :
       watchModeEnabled = not watchModeEnabled
       if not watchModeEnabled:
         liveGhostValues = []
         liveGhostSource = ""
-    setState(updW)
+    )
     if watchModeEnabled:
       _refreshLiveGhostValues()
 
   _toggleFormatOnSave() -> void:
-    updF = () -> :
+    setState(() -> :
       formatOnSave = not formatOnSave
-    setState(updF)
+    )
 
   _toggleOrganizeOnSave() -> void:
-    updO = () -> :
+    setState(() -> :
       organizeOnSave = not organizeOnSave
-    setState(updO)
+    )
 
   _handleCodeLensRun(lens: QudsCodeLens) -> void:
     if lens.kind == "test":
@@ -584,7 +584,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     report = await runQudsTestsWithCoverage(src, workspace: workspace, file: activeFile, onlyTestLine: onlyTestLine)
     if not mounted:
       return
-    updCov = () -> :
+    setState(() -> :
       activeCoverageReport = report
       activeCoverageSource = src
       bottomTab = 1
@@ -598,7 +598,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           fLine = tr.failureLine ?? tr.line
           fMsg = tr.failureMessage ?? "Test failed"
           consoleLines.add("[FAIL] {activeFile}:{fLine}:1 — {tr.title}: {fMsg}")
-    setState(updCov)
+    )
     covPctMsg = report.coveragePercent.round()
     _showSnack(t("الاختبارات: نجح {report.passedCount} / فشل {report.failedCount} · التغطية {covPctMsg}%", "Tests: {report.passedCount} passed / {report.failedCount} failed · Coverage {covPctMsg}%"))
 
@@ -608,17 +608,17 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       return
     src = editorHandle.unfoldText(ctrl.text)
     if heatOverlayEnabled and activeHeatSource == src:
-      updOff = () -> :
+      setState(() -> :
         heatOverlayEnabled = false
         activeHeatProfile = null
         activeHeatSource = ""
-      setState(updOff)
+      )
       return
     workspace.writeFile(activeFile, src)
     prof = await profileQudsFileHotLines(src, workspace: workspace, file: activeFile)
     if not mounted:
       return
-    updOn = () -> :
+    setState(() -> :
       heatOverlayEnabled = true
       activeHeatProfile = prof
       activeHeatSource = src
@@ -627,20 +627,20 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       for entry in prof.entries:
         if entry.heatLevel == 2:
           consoleLines.add("[HOT] {activeFile}:{entry.line}:1 — {entry.formattedLabel}")
-    setState(updOn)
+    )
     _showSnack(t("تم تفعيل خريطة حرارة الأداء ({prof.entries.length} سطر)", "Performance Heat Overlay active ({prof.entries.length} lines)"))
 
   _openBreakpointConfigModal(line: int) -> void:
     fileCfgs = breakpointConfigsByFile[activeFile]
     existing = if fileCfgs != null: fileCfgs[line] else: null
     onSaveBp = (bp: QudsBreakpoint) -> :
-      updBp = () -> :
+      setState(() -> :
         breakpoints.add(line)
         breakpointsByFile[activeFile] = Set<int>.from(breakpoints)
         var mapForFile: Map<int, QudsBreakpoint> = breakpointConfigsByFile[activeFile] ?? Map<int, QudsBreakpoint>()
         mapForFile[line] = bp
         breakpointConfigsByFile[activeFile] = mapForFile
-      setState(updBp)
+      )
       _syncAllBreakpointsToDebugger()
       if bp.logMessage != null and bp.logMessage!.isNotEmpty:
         _showSnack(t("تم حفظ Logpoint في السطر {line}", "Saved Logpoint at L{line}"))
@@ -649,7 +649,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       else:
         _showSnack(t("تم حفظ نقطة التوقف في السطر {line}", "Saved breakpoint at L{line}"))
     onRemoveBp = () -> :
-      updRm = () -> :
+      setState(() -> :
         breakpoints.remove(line)
         if breakpoints.isEmpty:
           breakpointsByFile.remove(activeFile)
@@ -658,7 +658,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         fileMap = breakpointConfigsByFile[activeFile]
         if fileMap != null:
           fileMap.remove(line)
-      setState(updRm)
+      )
       _syncAllBreakpointsToDebugger()
     showDialog(
       context: context,
@@ -743,7 +743,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
               f.writeAsStringSync(e.value)
         catch err:
           noop = 0
-      updMv = () -> :
+      setState(() -> :
         oldBase = workspaceBaseline.remove(plan.oldPath)
         if oldBase != null:
           workspaceBaseline[plan.newPath] = oldBase
@@ -752,7 +752,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           openTabs[idx] = plan.newPath
         else if not openTabs.contains(plan.newPath):
           openTabs.add(plan.newPath)
-      setState(updMv)
+      )
       _openFile(plan.newPath)
       _showSnack(t("تم نقل الملف إلى {plan.newPath} وتحديث {plan.updates.length} استيراد تلقائياً", "Moved to {plan.newPath} and updated {plan.updates.length} import(s)"))
     showDialog(
@@ -803,15 +803,15 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     scope = _currentScopeVarsForWatch()
     rows = await evaluateWatchExpressionsInScope(watchExpressions, scope)
     if mounted:
-      updW = () -> :
+      setState(() -> :
         watchEvalRows = rows
-      setState(updW)
+      )
 
   _togglePinWatchVar(name: String) -> void:
-    updP = () -> :
+    setState(() -> :
       if not pinnedWatchVars.remove(name):
         pinnedWatchVars.add(name)
-    setState(updP)
+    )
 
   _evaluateActiveFileScopeForWatch() async -> Future<void>:
     ctrl = syntaxCtrl
@@ -828,9 +828,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       for kv in s.workspace.entries:
         snap[kv.key] = kv.value.value
       if mounted:
-        updS = () -> :
+        setState(() -> :
           lastRunScopeVars = snap
-        setState(updS)
+        )
         await _refreshWatchExpressions()
     catch err:
       noop = 0
@@ -923,13 +923,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     src = if ctrl != null: editorHandle.unfoldText(ctrl.text) else: (workspace.readFile(activeFile) ?? "")
     refs = findReferencesInWorkspace(activeFile: activeFile, activeSource: src, symbolName: cleaned, workspace: workspace)
     hier = buildCallHierarchyInWorkspace(activeFile: activeFile, activeSource: src, functionName: cleaned, workspace: workspace)
-    updR = () -> :
+    setState(() -> :
       activeRefsSymbol = cleaned
       activeRefs = refs
       activeCallHierarchy = hier
       bottomTab = 6
       showBottomPanel = true
-    setState(updR)
+    )
 
   _restoreLocalHistorySnapshot(snap: QudsHistorySnapshot) -> void:
     ctrl = syntaxCtrl
@@ -966,12 +966,12 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       workspace.writeFile(splitFile, splitHandle.unfoldText(sCtrl.text))
     for entry in workspace.files.entries:
       saveFileToDisk(activeProjectDir, entry.key, entry.value)
-    upd = () -> :
+    setState(() -> :
       dirtyFiles.clear()
       if showLivePreview:
         livePreviewReloadTick += 1
       consoleLines.add(t("💾 تم حفظ جميع ملفات المشروع ({workspace.files.length} ملف).", "💾 Saved all {workspace.files.length} project files."))
-    setState(upd)
+    )
     if watchModeEnabled:
       _refreshLiveGhostValues()
 
@@ -984,21 +984,21 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       await existing.close(force: true)
       if not mounted:
         return
-      updStop = () -> :
+      setState(() -> :
         liveWebServer = null
         liveWebUrl = ""
         liveWebProjectDir = ""
         bottomTab = 1
         consoleLines.add(t("[STOP] تم إيقاف خادم الويب المحلي.", "[STOP] Local Quds Web server stopped."))
-      setState(updStop)
+      )
       return
 
     if existing != null:
       await existing.close(force: true)
     _saveAllFiles()
-    updStartFlag = () -> :
+    setState(() -> :
       startingWebServer = true
-    setState(updStartFlag)
+    )
     try:
       srv = QudsHttpServer(rootDir: activeProjectDir, host: "127.0.0.1", port: 0, logRequests: false, runStartupOnBoot: true)
       await srv.start()
@@ -1007,23 +1007,23 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       if not mounted:
         await srv.close(force: true)
         return
-      updStart = () -> :
+      setState(() -> :
         liveWebServer = srv
         liveWebUrl = url
         liveWebProjectDir = activeProjectDir
         startingWebServer = false
         bottomTab = 1
         consoleLines.add("[WEB] {t("خادم قدس ويب يعمل الآن على:", "Quds Web Server live at:")} {url}")
-      setState(updStart)
+      )
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t("خادم الويب يعمل الآن على {url}", "Live server running at {url}")), behavior: SnackBarBehavior.floating, action: SnackBarAction(label: t("فتح الموقع", "Open Site"), textColor: Color(0xFF34D399), onPressed: _openLiveWebHome)))
     catch e:
       if not mounted:
         return
-      updErr = () -> :
+      setState(() -> :
         startingWebServer = false
         bottomTab = 1
         consoleLines.add("[ERR] Web Server Error: {e}")
-      setState(updErr)
+      )
 
   _openLiveWebHome() async -> Future<void>:
     if liveWebUrl.isEmpty:
@@ -1058,11 +1058,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       client.close()
       preview = if body.length > 140: "{body.substring(0, 140)}..." else: body
       if mounted:
-        upd = () -> :
+        setState(() -> :
           bottomTab = 1
           consoleLines.add("[OK] GET {liveWebUrl}/ -> HTTP {resp.statusCode} ({body.length} bytes)")
           consoleLines.add("   {preview.replaceAll("\n", " ")}")
-        setState(upd)
+        )
     catch e:
       if mounted:
         setState(() -> consoleLines.add("[ERR] HTTP Probe Error: {e}"))
@@ -1099,7 +1099,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     var capturedVars: Map<String, Object?> = Map<String, Object?>()
     for kv in s.workspace.entries:
       capturedVars[kv.key] = kv.value.value
-    upd = () -> :
+    setState(() -> :
       lastRunScopeVars = capturedVars
       bottomTab = 1
       if histLen > 0:
@@ -1117,7 +1117,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
             consoleLines.add(line)
         else:
           consoleLines.add("[ERR] {errObj}")
-    setState(upd)
+    )
     _refreshWatchExpressions()
 
   _hotReloadLive() async -> Future<void>:
@@ -1130,7 +1130,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     hr = await s.hotReloadPreservingState(entrySrc, file: workspace.entryPoint)
     if not mounted:
       return
-    upd = () -> :
+    setState(() -> :
       bottomTab = 1
       if hr.succeeded:
         fnList = if hr.updatedFunctions.isEmpty: "—" else: hr.updatedFunctions.join(", ")
@@ -1143,7 +1143,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
             consoleLines.add(line)
         else:
           consoleLines.add("❌ Hot-Reload: {errObj}")
-    setState(upd)
+    )
     if hr.succeeded:
       _showSnack(t("⚡ تم التحديث الحي مع الحفاظ على {hr.preservedVariables.length} متغير!", "⚡ Hot-Reloaded preserving {hr.preservedVariables.length} live vars!"))
     else:
@@ -1154,10 +1154,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     list = await listDiskProjects()
     if not mounted:
       return
-    updProj = () -> :
+    setState(() -> :
       projects = list
       workspaceMode = 0
-    setState(updProj)
+    )
     for p in list:
       if p.dirPath == dir.path:
         _openProject(p)
@@ -1170,7 +1170,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       if not mounted:
         return
       platsText = targetPlatforms.join(", ")
-      upd = () -> :
+      setState(() -> :
         bottomTab = 1
         consoleLines.add("[QAPP] {res.filePath} ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB)")
         consoleLines.add("[PLAT] Manifest Platforms: {platsText}")
@@ -1179,14 +1179,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         if res.bundledPackages.isNotEmpty:
           consoleLines.add("[PUB] Bundled pub.dev: {res.bundledPackages.join(", ")}")
         consoleLines.add("[ICON] OS Icons: {res.osIconNote}")
-      setState(upd)
+      )
       _showSnack(t("تم بناء .qapp للبيئات ({platsText}) ونسخ QAPP_B64!", "Built .qapp for ({platsText}) & copied QAPP_B64!"))
     catch e:
       if mounted:
-        updErr = () -> :
+        setState(() -> :
           bottomTab = 1
           consoleLines.add("❌ Export Error: {e}")
-        setState(updErr)
+        )
         _showSnack("❌ {e}")
 
   _doExportQpkg(minRt: String) async -> Future<void>:
@@ -1194,10 +1194,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     await Clipboard.setData(ClipboardData(text: res.copyableB64))
     if not mounted:
       return
-    upd = () -> :
+    setState(() -> :
       bottomTab = 1
       consoleLines.add("📁 .qpkg -> {res.filePath} ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB)")
-    setState(upd)
+    )
     _showSnack(t("تم تصدير حزمة الكود .qpkg ونسخها للحافظة!", "Exported editable .qpkg & copied to clipboard!"))
 
   _handleBuildDropdownAction(action: String) -> void:
@@ -1216,20 +1216,6 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   _openNativeAotDialog(initialTarget: String) -> void:
     _saveAllFiles()
-    onRun = (targetId: String, releaseMode: bool, customName: String) -> _runNativeAotBuild(targetId, releaseMode, customName)
-    onAfter = (runOut: IdeAotRunResult) -> :
-      if mounted:
-        updRun = () -> :
-          showBottomPanel = true
-          bottomTab = 1
-          consoleLines.add("[AOT RUN] exit={runOut.exitCode} ({runOut.elapsedMs} ms)")
-          if runOut.stdoutText.isNotEmpty:
-            for ln in runOut.stdoutText.split("\n"):
-              consoleLines.add("  {ln}")
-          if runOut.stderrText.isNotEmpty:
-            for ln in runOut.stderrText.split("\n"):
-              consoleLines.add("  [stderr] {ln}")
-        setState(updRun)
     showIdeNativeAotDialog(
       context,
       widget.isArabic,
@@ -1237,23 +1223,35 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       activeFile,
       initialTarget,
       lastAotBuildResult,
-      onRun,
-      onAfter
+      (targetId: String, releaseMode: bool, customName: String) -> _runNativeAotBuild(targetId, releaseMode, customName),
+      (runOut: IdeAotRunResult) -> :
+        if mounted:
+          setState(() -> :
+            showBottomPanel = true
+            bottomTab = 1
+            consoleLines.add("[AOT RUN] exit={runOut.exitCode} ({runOut.elapsedMs} ms)")
+            if runOut.stdoutText.isNotEmpty:
+              for ln in runOut.stdoutText.split("\n"):
+                consoleLines.add("  {ln}")
+            if runOut.stderrText.isNotEmpty:
+              for ln in runOut.stderrText.split("\n"):
+                consoleLines.add("  [stderr] {ln}")
+          )
     )
 
   _runNativeAotBuild(targetId: String, releaseMode: bool, customOutputName: String) async -> Future<IdeAotBuildResult>:
     _saveAllFiles()
     if mounted:
-      updStart = () -> :
+      setState(() -> :
         isBuildingAot = true
         showBottomPanel = true
         bottomTab = 1
         consoleLines.add(t("[AOT] جارٍ بدء البناء الأصلي ({targetId})...", "[AOT] Starting Native AOT build ({targetId})..."))
-      setState(updStart)
+      )
     res = await buildProjectNativeAot(activeProjectDir, activeFile, targetId, widget.isArabic, releaseMode: releaseMode, customOutputName: customOutputName)
     if not mounted:
       return res
-    updDone = () -> :
+    setState(() -> :
       isBuildingAot = false
       lastAotBuildResult = res
       showBottomPanel = true
@@ -1267,7 +1265,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           consoleLines.add("[AOT HTML] {res.htmlRunnerPath}")
       else:
         consoleLines.add("[AOT ERROR] {res.errorMessage}")
-    setState(updDone)
+    )
     if res.success:
       sizeTxt = if res.sizeBytes > 0: " ({formatAotBytes(res.sizeBytes)})" else: ""
       _showSnack(t("✓ تم البناء الأصلي بنجاح{sizeTxt} في {res.elapsedMs} ms", "✓ Native AOT built{sizeTxt} in {res.elapsedMs} ms"))
@@ -1281,10 +1279,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       return
     addProjectDependency(activeProjectDir, workspace, clean, ver)
     pkgNameCtrl.clear()
-    upd = () -> :
+    setState(() -> :
       bottomTab = 1
       consoleLines.add(t("[PUB] تم إضافة {clean} ({ver}) — جارٍ تحميل وتثبيت ملفات الحزمة في المشروع...", "[PUB] Added {clean} ({ver}) — downloading & installing package files..."))
-    setState(upd)
+    )
     if activeFile == "quds_app.json":
       _openFile("quds_app.json")
     _installPubPkgAsync(clean, ver)
@@ -1292,9 +1290,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _installPubPkgAsync(pkgName: String, ver: String) async -> Future<void>:
     projDir = activeProjectDir
     if mounted:
-      updStart = () -> :
-        installingPkgName = pkgName
-      setState(updStart)
+      setState(() -> installingPkgName = pkgName)
     try:
       res = await installProjectDependencyPackage(projDir, workspace, pkgName, ver)
       if not mounted or activeProjectDir != projDir:
@@ -1303,22 +1299,22 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       if s != null:
         s.attachWorkspace(workspace)
       editorEngine = QudsEditorEngine(session: s, workspace: workspace)
-      updDone = () -> :
+      setState(() -> :
         installingPkgName = ""
         if res.files.isNotEmpty:
           consoleLines.add(t("[PUB] ✓ تم تثبيت {pkgName} بنجاح ({res.files.length} ملف .quds) — يمكنك الآن كتابة: use {pkgName} as {pkgName}", "[PUB] ✓ Installed {pkgName} ({res.files.length} .quds files) — ready via: use {pkgName} as {pkgName}"))
         else:
           consoleLines.add(t("[PUB] تم تسجيل {pkgName} في quds_app.json (تحقّق من الاتصال لتنزيل الكود).", "[PUB] Recorded {pkgName} in quds_app.json (check connection to sync sources)."))
-      setState(updDone)
+      )
       _runAnalyzeNow()
       if res.files.isNotEmpty:
         _showSnack(t("تم تثبيت الحزمة {pkgName} وجاهزة للاستيراد (use {pkgName})!", "Installed {pkgName} — ready to import (use {pkgName})!"))
     catch e:
       if mounted:
-        updErr = () -> :
+        setState(() -> :
           installingPkgName = ""
           consoleLines.add(t("[PUB] تعذّر تثبيت {pkgName}: {e}", "[PUB] Install failed for {pkgName}: {e}"))
-        setState(updErr)
+        )
 
   _insertPackageImport(pkgName: String) -> void:
     clean = pkgName.trim().toLowerCase()
@@ -1333,9 +1329,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     stmt = "use {clean} as {clean}"
     if ctrl.text.contains("use {clean}") or ctrl.text.contains("package:{clean}"):
       _showSnack(t("الحزمة {clean} مستوردة بالفعل في {targetFile}", "{clean} is already imported in {targetFile}"))
-      updSwitch = () -> :
+      setState(() -> :
         mobileTab = 0
-      setState(updSwitch)
+      )
       return
     lines = ctrl.text.split("\n")
     var insertAt = 0
@@ -1348,9 +1344,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     lines.insert(insertAt, stmt)
     nextText = lines.join("\n")
     ctrl.value = TextEditingValue(text: nextText, selection: TextSelection.collapsed(offset: stmt.length))
-    updDone = () -> :
+    setState(() -> :
       mobileTab = 0
-    setState(updDone)
+    )
     _showSnack(t("تم إدراج: {stmt}", "Inserted: {stmt}"))
 
   _removePubDep(name: String) -> void:
@@ -1361,21 +1357,21 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if s != null:
       s.attachWorkspace(workspace)
     editorEngine = QudsEditorEngine(session: s, workspace: workspace)
-    upd = () -> :
+    setState(() -> :
       consoleLines.add(t("🗑️ تم حذف الحزمة {name} وملفاتها من المشروع", "🗑️ Removed dependency {name} and its bundled files"))
-    setState(upd)
+    )
     if activeFile == "quds_app.json":
       _openFile("quds_app.json")
     else:
       _runAnalyzeNow()
 
   _toggleDir(dirPath: String) -> void:
-    upd = () -> :
+    setState(() -> :
       if collapsedDirs.contains(dirPath):
         collapsedDirs.remove(dirPath)
       else:
         collapsedDirs.add(dirPath)
-    setState(upd)
+    )
 
   _openNewProjectDialog() -> void:
     nameCtrl = TextEditingController(text: t("مشروع قدس جديد", "My Quds Project"))
@@ -1497,11 +1493,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         if rel.isNotEmpty:
           created = createFolderOnDisk(activeProjectDir, workspace, rel)
           if created.isNotEmpty:
-            updF = () -> :
+            setState(() -> :
               extraFolders.add(created)
               collapsedDirs.remove(created)
               consoleLines.add(t("📁 تم إنشاء المجلد: {created}/", "📁 Created folder: {created}/"))
-            setState(updF)
+            )
       folderBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(10.0))
       return AlertDialog:
         backgroundColor: Color(0xFF101722)
@@ -1644,35 +1640,35 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     showModalBottomSheet<void>(context: context, backgroundColor: Color(0xFF101722), isScrollControlled: true, builder: sheetBuilder)
 
   _setWorkspaceMode(mode: int) -> void:
-    upd = () -> :
+    setState(() -> :
       workspaceMode = mode
-    setState(upd)
+    )
 
   _setSidebarTab(idx: int) -> void:
-    upd = () -> :
+    setState(() -> :
       sidebarTab = idx
-    setState(upd)
+    )
 
   _setMobileTab(idx: int) -> void:
-    upd = () -> :
+    setState(() -> :
       mobileTab = idx
-    setState(upd)
+    )
 
   _setBottomTab(idx: int) -> void:
-    upd = () -> :
+    setState(() -> :
       bottomTab = idx
       showBottomPanel = true
-    setState(upd)
+    )
 
   _toggleBottomPanel() -> void:
-    upd = () -> :
+    setState(() -> :
       showBottomPanel = not showBottomPanel
-    setState(upd)
+    )
 
   _toggleSidebar() -> void:
-    upd = () -> :
+    setState(() -> :
       showSidebar = not showSidebar
-    setState(upd)
+    )
 
   _kindBadgeText(k: String) -> String:
     if k == "web":
@@ -2016,62 +2012,62 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           Expanded(child: tabBody)
 
   _setDraggingDock(dockId: String) -> void:
-    upd = () -> :
+    setState(() -> :
       draggingDockId = dockId
-    setState(upd)
+    )
 
   _resetSidebarWidth() -> void:
-    upd = () -> :
+    setState(() -> :
       sidebarWidth = 256.0
-    setState(upd)
+    )
 
   _resetBottomPanelHeight() -> void:
-    upd = () -> :
+    setState(() -> :
       bottomPanelHeight = 184.0
-    setState(upd)
+    )
 
   _resetSidePanelWidth() -> void:
-    upd = () -> :
+    setState(() -> :
       sidePanelWidth = 320.0
-    setState(upd)
+    )
 
   _resetSplitEditorRatio() -> void:
-    upd = () -> :
+    setState(() -> :
       splitEditorRatio = 0.5
-    setState(upd)
+    )
 
   _resetLivePreviewWidth() -> void:
-    upd = () -> :
+    setState(() -> :
       livePreviewWidth = 360.0
-    setState(upd)
+    )
 
   _setSidebarPosition(pos: String) -> void:
     if pos != "left" and pos != "right":
       return
-    upd = () -> :
+    setState(() -> :
       sidebarPosition = pos
       showSidebar = true
-    setState(upd)
+    )
 
   _setPanelPosition(pos: String) -> void:
     if pos != "bottom" and pos != "left" and pos != "right":
       return
-    upd = () -> :
+    setState(() -> :
       panelPosition = pos
       showBottomPanel = true
       if pos != "bottom":
         panelMaximized = false
-    setState(upd)
+    )
 
   _togglePanelMaximized() -> void:
-    upd = () -> :
+    setState(() -> :
       if not showBottomPanel:
         showBottomPanel = true
       panelMaximized = not panelMaximized
-    setState(upd)
+    )
 
   _resetWorkbenchLayout() -> void:
-    upd = () -> :
+    setState(() -> :
       sidebarWidth = 256.0
       bottomPanelHeight = 184.0
       sidePanelWidth = 320.0
@@ -2082,7 +2078,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       panelMaximized = false
       showSidebar = true
       showBottomPanel = true
-    setState(upd)
+    )
     _showSnack(t("✓ تم إعادة ضبط أحجام ومواقع اللوحات الافتراضية", "✓ Workbench layout reset to defaults"))
 
   _handleWorkbenchLayoutAction(action: String) -> void:
@@ -2103,9 +2099,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   _handleDockDrop(zone: String) -> void:
     kind = draggingDockId
-    updClear = () -> :
+    setState(() -> :
       draggingDockId = ""
-    setState(updClear)
+    )
     if kind == "sidebar" and (zone == "left" or zone == "right"):
       _setSidebarPosition(zone)
     else if kind == "panel" and (zone == "bottom" or zone == "left" or zone == "right"):
@@ -2252,16 +2248,16 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       tabBody = _buildTimeTravelPanel()
     else if bottomTab == 3:
       onClearRepl = () -> :
-        updC = () -> :
+        setState(() -> :
           replLines = []
-        setState(updC)
+        )
       tabBody = IdeReplTerminalView(theme: th, isArabic: widget.isArabic, lines: replLines, onEvalCommand: (cmd: String) -> _evalReplCommand(cmd), onClear: onClearRepl)
     else if bottomTab == 4:
       onResetProf = () -> :
         profiler.resetForRun()
-        updP = () -> :
+        setState(() -> :
           noop = 0
-        setState(updP)
+        )
       tabBody = IdeProfilerAuditView(theme: th, isArabic: widget.isArabic, profiler: profiler, auditLog: auditLog, onJumpToFileLine: (fp: String, ln: int) -> _jumpToFileAndLine(fp, ln), onReset: onResetProf)
     else if bottomTab == 5:
       tabBody = QudsShellTasksWidget(workingDirectory: activeProjectDir, isDark: th.isDark, isArabic: widget.isArabic, onRunIdeTask: (taskId: String) -> _runShellIdeTask(taskId))
@@ -2322,9 +2318,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       return
     clamped = if idx < 0: 0 else if idx >= hist.length: hist.length - 1 else: idx
     debugCtrl.scrubTo(clamped)
-    updIdx = () -> :
+    setState(() -> :
       scrubIndex = clamped
-    setState(updIdx)
+    )
 
   _buildTimeTravelPanel() -> Widget:
     th = _theme()
@@ -2410,9 +2406,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _buildConsoleList() -> Widget:
     th = _theme()
     onClearOut = () -> :
-      updClr = () -> :
+      setState(() -> :
         consoleLines.clear()
-      setState(updClr)
+      )
     return QudsInteractiveOutputPanel(
       lines: consoleLines,
       knownFiles: workspace.files.keys,
@@ -2975,9 +2971,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       orig = workspaceBaseline[diffViewerFile] ?? ""
       mod = workspace.files[diffViewerFile] ?? ""
       onCloseDiff = () -> :
-        upd = () -> :
+        setState(() -> :
           diffViewerFile = ""
-        setState(upd)
+        )
       return QudsDiffViewerWidget(
         filePath: diffViewerFile,
         originalText: orig,
@@ -2996,9 +2992,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       )
     if isObjModelPath(activeFile) and not forceRawObjEdit:
       onEditObjRaw = () -> :
-        updR = () -> :
+        setState(() -> :
           forceRawObjEdit = true
-        setState(updR)
+        )
       return QudsObj3dInspectorWidget(
         filePath: activeFile,
         objSource: workspace.readFile(activeFile) ?? "",
@@ -3124,10 +3120,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if peekSymbol.isEmpty:
       return coreSurface
     onClosePeek = () -> :
-      updPk = () -> :
+      setState(() -> :
         peekSymbol = ""
         peekHits = []
-      setState(updPk)
+      )
     return Column:
       children:
         Expanded(child: coreSurface)
@@ -3200,23 +3196,23 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   _handleTabContextAction(tabPath: String, act: String) -> void:
     if act == "pin":
-      updPin = () -> :
+      setState(() -> :
         if not pinnedTabs.remove(tabPath):
           pinnedTabs.add(tabPath)
-      setState(updPin)
+      )
     else if act == "side":
       _openInSplit(tabPath)
     else if act == "close_others":
-      updOth = () -> :
+      setState(() -> :
         var kept: List<String> = []
         for tpath in openTabs:
           if tpath == tabPath or pinnedTabs.contains(tpath):
             kept.add(tpath)
         openTabs = kept
-      setState(updOth)
+      )
       _openFile(tabPath)
     else if act == "close_saved":
-      updSav = () -> :
+      setState(() -> :
         var kept: List<String> = []
         for tpath in openTabs:
           if tpath == activeFile or dirtyFiles.contains(tpath) or pinnedTabs.contains(tpath):
@@ -3224,21 +3220,21 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         if kept.isEmpty and openTabs.isNotEmpty:
           kept.add(openTabs.first)
         openTabs = kept
-      setState(updSav)
+      )
     else if act == "move_left":
       idx = openTabs.indexOf(tabPath)
       if idx > 0:
-        updL = () -> :
+        setState(() -> :
           item = openTabs.removeAt(idx)
           openTabs.insert(idx - 1, item)
-        setState(updL)
+        )
     else if act == "move_right":
       idx = openTabs.indexOf(tabPath)
       if idx >= 0 and idx < openTabs.length - 1:
-        updR = () -> :
+        setState(() -> :
           item = openTabs.removeAt(idx)
           openTabs.insert(idx + 1, item)
-        setState(updR)
+        )
 
   _buildEditorPane(wide: bool) -> Widget:
     th = _theme()
@@ -3374,14 +3370,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
               secFlex = (1000 - primFlex).clamp(200, 800).toInt()
               onSplitDelta = (dx: double) -> :
                 signed = if widget.isArabic: -dx else: dx
-                updR = () -> :
+                setState(() -> :
                   splitEditorRatio = (splitEditorRatio + signed / totalW).clamp(0.22, 0.78).toDouble()
-                setState(updR)
+                )
               onPrevDelta = (dx: double) -> :
                 signed = if widget.isArabic: dx else: -dx
-                updP = () -> :
+                setState(() -> :
                   livePreviewWidth = (livePreviewWidth + signed).clamp(220.0, 680.0).toDouble()
-                setState(updP)
+                )
               var editorRowChildren: List<Widget> = [
                 Expanded(flex: primFlex, child: _buildPrimaryEditorSurface(wide))
               ]
@@ -3489,22 +3485,22 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     ctrl.addListener(_onSplitTextChanged)
     res = if ctrl.language == StudioEditorLanguage.quds: eng.analyze(content, file: relPath) else: _emptyIdeAnalysis()
     ctrl.diagnostics = res.diagnostics
-    upd = () -> :
+    setState(() -> :
       splitFile = relPath
       splitSyntaxCtrl = ctrl
       splitAnalysis = res
-    setState(upd)
+    )
 
   _closeSplitEditor() -> void:
     old = splitSyntaxCtrl
     if old != null:
       old.removeListener(_onSplitTextChanged)
       old.dispose()
-    upd = () -> :
+    setState(() -> :
       splitFile = ""
       splitSyntaxCtrl = null
       splitAnalysis = _emptyIdeAnalysis()
-    setState(upd)
+    )
 
   _onSplitTextChanged() -> void:
     sCtrl = splitSyntaxCtrl
@@ -3521,11 +3517,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   # --- Side-by-Side Live Preview (Point 7) ---
   _toggleLivePreview() -> void:
-    upd = () -> :
+    setState(() -> :
       showLivePreview = not showLivePreview
       if showLivePreview:
         livePreviewReloadTick += 1
-    setState(upd)
+    )
 
   # --- Rename Symbol F2 & Global Replace Ctrl+Shift+H (Point 3) ---
   _openRenameSymbolDialog(oldSym: String) -> void:
@@ -3593,18 +3589,18 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       syntaxCtrl!.value = TextEditingValue(text: nextSrc, selection: TextSelection.collapsed(offset: nextSrc.length.clamp(0, nextSrc.length).toInt()))
       suppressEdit = false
       _runAnalyzeNow()
-    upd = () -> :
+    setState(() -> :
       noop = 0
-    setState(upd)
+    )
     return totalCount
 
   _openGlobalReplace() -> void:
-    upd = () -> :
+    setState(() -> :
       workspaceMode = 0
       showSidebar = true
       sidebarTab = 3
       globalSearchShowReplace = true
-    setState(upd)
+    )
 
   # --- Interactive Visual Debugger (Point 8) ---
   _totalBreakpointsCount() -> int:
@@ -3638,20 +3634,20 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     profiler.resetForRun()
     s.attachWorkspace(workspace)
     entrySrc = workspace.readFile(workspace.entryPoint) ?? ""
-    updStart = () -> :
+    setState(() -> :
       isDebugging = true
       sidebarTab = 4
       showSidebar = true
       bottomTab = 1
       consoleLines.add(t("[DBG] بدء التصحيح التفاعلي للملف {workspace.entryPoint}...", "[DBG] Starting interactive debug session for {workspace.entryPoint}..."))
-    setState(updStart)
+    )
     res = await s.run(entrySrc, file: workspace.entryPoint)
     if not mounted:
       return
     var dbgVars: Map<String, Object?> = Map<String, Object?>()
     for kv in s.workspace.entries:
       dbgVars[kv.key] = kv.value.value
-    updEnd = () -> :
+    setState(() -> :
       isDebugging = false
       activePauseEvent = null
       lastRunScopeVars = dbgVars
@@ -3660,7 +3656,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       if not res.succeeded and res.error != null:
         consoleLines.add("[ERR] {res.error}")
       consoleLines.add(t("[OK] انتهت جلسة التصحيح ({res.elapsed.inMilliseconds} ms)", "[OK] Debug session finished ({res.elapsed.inMilliseconds} ms)"))
-    setState(updEnd)
+    )
     _refreshWatchExpressions()
 
   _debugContinue() -> void:
@@ -3677,13 +3673,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   _debugStop() -> void:
     debugCtrl.stop()
-    upd = () -> :
+    setState(() -> :
       isDebugging = false
       activePauseEvent = null
-    setState(upd)
+    )
 
   _removeBpInFile(fp: String, ln: int) -> void:
-    upd = () -> :
+    setState(() -> :
       setRef = breakpointsByFile[fp]
       if setRef != null:
         setRef.remove(ln)
@@ -3694,30 +3690,30 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         fileCfgs.remove(ln)
       if fp == activeFile:
         breakpoints.remove(ln)
-    setState(upd)
+    )
     _syncAllBreakpointsToDebugger()
 
   _addWatchExpr(expr: String) -> void:
     if watchExpressions.contains(expr):
       return
-    upd = () -> :
+    setState(() -> :
       watchExpressions.add(expr)
-    setState(upd)
+    )
     debugCtrl.setWatchExpressions(watchExpressions)
     _refreshWatchExpressions()
 
   _removeWatchExpr(expr: String) -> void:
-    upd = () -> :
+    setState(() -> :
       watchExpressions.remove(expr)
-    setState(upd)
+    )
     debugCtrl.setWatchExpressions(watchExpressions)
     _refreshWatchExpressions()
 
   # --- Source Control / Git Diff (Point 11) ---
   _openDiffForFile(fp: String) -> void:
-    upd = () -> :
+    setState(() -> :
       diffViewerFile = fp
-    setState(upd)
+    )
 
   _revertFileToBaseline(fp: String) -> void:
     orig = workspaceBaseline[fp]
@@ -3731,21 +3727,21 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       suppressEdit = true
       syntaxCtrl!.value = TextEditingValue(text: orig, selection: TextSelection.collapsed(offset: 0))
       suppressEdit = false
-    upd = () -> :
+    setState(() -> :
       dirtyFiles.remove(fp)
       if diffViewerFile == fp:
         diffViewerFile = ""
-    setState(upd)
+    )
     _runAnalyzeNow()
     _showSnack(t("↩ تم التراجع عن تعديلات {fp}", "↩ Reverted changes in {fp}"))
 
   _commitCheckpoint(msg: String) -> void:
     _saveAllFiles()
-    upd = () -> :
+    setState(() -> :
       workspaceBaseline = captureWorkspaceBaseline(workspace)
       diffViewerFile = ""
       commitHistory.insert(0, "{msg} ({workspace.files.length} files)")
-    setState(upd)
+    )
     _showSnack(t("✓ تم حفظ النقطة المرجعية: {msg}", "✓ Committed checkpoint: {msg}"))
 
   # --- File Tree Context Menu (Point 10) & Open External Folder (Point 12) ---
@@ -3756,13 +3752,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         newPath = ctrl.text.trim()
         Navigator.of(ctx).pop()
         if renameFileInProject(activeProjectDir, workspace, oldPath, newPath):
-          upd = () -> :
+          setState(() -> :
             idx = openTabs.indexOf(oldPath)
             if idx >= 0:
               openTabs[idx] = newPath
             if activeFile == oldPath:
               activeFile = newPath
-          setState(upd)
+          )
           if activeFile == newPath:
             _openFile(newPath)
           _showSnack(t("✓ تمت إعادة التسمية إلى {newPath}", "✓ Renamed to {newPath}"))
@@ -3783,12 +3779,12 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   _deleteFile(relPath: String) -> void:
     if deleteFileInProject(activeProjectDir, workspace, relPath):
-      upd = () -> :
+      setState(() -> :
         openTabs.remove(relPath)
         dirtyFiles.remove(relPath)
         if splitFile == relPath:
           splitFile = ""
-      setState(upd)
+      )
       if activeFile == relPath:
         if openTabs.isNotEmpty:
           _openFile(openTabs.first)
@@ -3817,9 +3813,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
             existsInList = true
             break
         if not existsInList:
-          updL = () -> :
+          setState(() -> :
             projects.add(resolved)
-          setState(updL)
+          )
         _openProject(resolved)
       var recentChips: List<Widget> = []
       for rp in recentProjects:
@@ -3876,39 +3872,39 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     cmd = rawCmd.trim()
     if cmd.isEmpty:
       return
-    updIn = () -> :
+    setState(() -> :
       replLines.add(IdeReplLine(isInput: true, isError: false, text: "quds> {cmd}"))
-    setState(updIn)
+    )
 
     if cmd == ":clear":
-      updCl = () -> :
+      setState(() -> :
         replLines = []
-      setState(updCl)
+      )
       return
     if cmd == ":help":
-      updH = () -> :
+      setState(() -> :
         replLines.add(IdeReplLine(isInput: false, isError: false, text: "Commands: :check | :format | :vars | :files | :clear | or any Quds code/expression"))
-      setState(updH)
+      )
       return
     if cmd == ":files":
       fs = workspace.files.keys.toList()
       fs.sort()
-      updF = () -> :
+      setState(() -> :
         replLines.add(IdeReplLine(isInput: false, isError: false, text: fs.join(", ")))
-      setState(updF)
+      )
       return
     if cmd == ":check":
       _runAnalyzeNow()
       cnt = analysis.diagnostics.length
-      updCk = () -> :
+      setState(() -> :
         replLines.add(IdeReplLine(isInput: false, isError: cnt > 0, text: if cnt == 0: "OK: 0 diagnostics in {activeFile}" else: "{cnt} diagnostic(s) in {activeFile}"))
-      setState(updCk)
+      )
       return
     if cmd == ":format":
       _formatCurrentFile()
-      updFm = () -> :
+      setState(() -> :
         replLines.add(IdeReplLine(isInput: false, isError: false, text: "Formatted {activeFile}"))
-      setState(updFm)
+      )
       return
 
     s = qudsSession
@@ -3924,9 +3920,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         for e in wsVars.entries:
           parts.add("{e.key}: {e.value.typeName} = {e.value.summary}")
         summary = parts.join("  |  ")
-      updV = () -> :
+      setState(() -> :
         replLines.add(IdeReplLine(isInput: false, isError: false, text: summary))
-      setState(updV)
+      )
       return
 
     try:
@@ -3934,7 +3930,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       res = await s.run(cmd, file: "<repl>")
       if not mounted:
         return
-      updOut = () -> :
+      setState(() -> :
         for p in res.printedLines:
           replLines.add(IdeReplLine(isInput: false, isError: false, text: p))
         if res.succeeded:
@@ -3944,26 +3940,26 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
             replLines.add(IdeReplLine(isInput: false, isError: false, text: "ok"))
         else:
           replLines.add(IdeReplLine(isInput: false, isError: true, text: "ERR: {res.error}"))
-      setState(updOut)
+      )
     catch e:
       if mounted:
-        updErr = () -> :
+        setState(() -> :
           replLines.add(IdeReplLine(isInput: false, isError: true, text: "ERR: {e}"))
-        setState(updErr)
+        )
 
   # --- v2.7 Pro IDE Handlers (Peek/Refs, Nav History, Bookmarks, Git, Tests, Shell Tasks, Studio Tabs, Settings, AI) ---
   _openSpecialTab(tab: String) -> void:
-    upd = () -> :
+    setState(() -> :
       specialEditorTab = tab
       diffViewerFile = ""
       workspaceMode = 0
-    setState(upd)
+    )
 
   _openCodeFileClearingSpecial(tabPath: String) -> void:
     if specialEditorTab.isNotEmpty:
-      updSp = () -> :
+      setState(() -> :
         specialEditorTab = ""
-      setState(updSp)
+      )
     _recordNavPosition(activeFile, cursorLine)
     _openFile(tabPath)
 
@@ -3989,34 +3985,34 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     sCtrl = splitSyntaxCtrl
     if sCtrl != null:
       sCtrl.palette = nextTh.editorPalette
-    upd = () -> :
+    setState(() -> :
       themeMode = safeMode
-    setState(upd)
+    )
     _persistSettings()
 
   _toggleAutoSave() -> void:
-    upd = () -> :
+    setState(() -> :
       autoSaveEnabled = not autoSaveEnabled
-    setState(upd)
+    )
     if autoSaveEnabled and dirtyFiles.isNotEmpty:
       _saveAllFiles()
 
   _setFontSize(sz: double) -> void:
-    upd = () -> :
+    setState(() -> :
       fontSizeState = sz
-    setState(upd)
+    )
 
   _setAiConfig(ep: String, mod: String) -> void:
-    upd = () -> :
+    setState(() -> :
       aiEndpoint = ep
       aiModel = mod
-    setState(upd)
+    )
     _showSnack(t("✓ تم حفظ إعدادات مساعد قدس الذكي", "✓ Saved Quds AI Copilot configuration"))
 
   _toggleBookmarkForFile(fp: String, ln: int) -> void:
     if fp.isEmpty or ln < 1:
       return
-    upd = () -> :
+    setState(() -> :
       existing = bookmarksByFile[fp] ?? Set<int>()
       if not existing.remove(ln):
         existing.add(ln)
@@ -4024,7 +4020,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         bookmarksByFile.remove(fp)
       else:
         bookmarksByFile[fp] = existing
-    setState(upd)
+    )
 
   _recordNavPosition(fp: String, ln: int) -> void:
     if fp.isEmpty:
@@ -4047,9 +4043,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       fp = target.substring(0, sep)
       ln = int.tryParse(target.substring(sep + 1)) ?? 1
       _jumpToFileAndLine(fp, ln)
-    upd = () -> :
+    setState(() -> :
       noop = 0
-    setState(upd)
+    )
 
   _navigateForward() -> void:
     if navForwardHistory.isEmpty:
@@ -4062,20 +4058,20 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       fp = target.substring(0, sep)
       ln = int.tryParse(target.substring(sep + 1)) ?? 1
       _jumpToFileAndLine(fp, ln)
-    upd = () -> :
+    setState(() -> :
       noop = 0
-    setState(upd)
+    )
 
   _openPeekReferences(sym: String) -> void:
     cleaned = sym.trim()
     if cleaned.isEmpty:
       return
     hits = findWorkspaceReferences(workspace.files, cleaned)
-    upd = () -> :
+    setState(() -> :
       specialEditorTab = ""
       peekSymbol = cleaned
       peekHits = hits
-    setState(upd)
+    )
 
   _triggerPeekAtCaret() -> void:
     ctrl = syntaxCtrl
@@ -4093,10 +4089,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   _jumpToPeekHit(hit: QudsReferenceHit) -> void:
     _recordNavPosition(activeFile, cursorLine)
-    upd = () -> :
+    setState(() -> :
       peekSymbol = ""
       peekHits = []
-    setState(upd)
+    )
     _jumpToFileAndLine(hit.filePath, hit.line, column: hit.column)
 
   _refreshGitStatus() async -> Future<void>:
@@ -4107,10 +4103,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if st.isGitRepo and activeFile.isNotEmpty:
       blame = await QudsGitService.blameLine(activeProjectDir, activeFile, cursorLine)
     if mounted:
-      upd = () -> :
+      setState(() -> :
         gitStatus = st
         gitBlameText = blame
-      setState(upd)
+      )
 
   _gitStageFile(fp: String) async -> Future<void>:
     res = await QudsGitService.stageFile(activeProjectDir, fp)
@@ -4141,10 +4137,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     dirtyFiles.add(fname)
     _saveAllFiles()
     _openCodeFileClearingSpecial(fname)
-    upd = () -> :
+    setState(() -> :
       sidebarTab = 7
       showSidebar = true
-    setState(upd)
+    )
     _showSnack(t("✓ تم إنشاء ملف الاختبارات: {fname}", "✓ Created test suite: {fname}"))
 
   _runShellIdeTask(taskId: String) async -> Future<String>:
@@ -4180,7 +4176,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     return "Done: {taskId}"
 
   _selectActivityTab(tabIdx: int) -> void:
-    upd = () -> :
+    setState(() -> :
       if workspaceMode != 0:
         workspaceMode = 0
         showSidebar = true
@@ -4190,7 +4186,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       else:
         showSidebar = true
         sidebarTab = tabIdx
-    setState(upd)
+    )
     if tabIdx == 5:
       _refreshGitStatus()
 
@@ -4265,14 +4261,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       ctrl.value = TextEditingValue(text: nextText, selection: TextSelection.collapsed(offset: start + edit.replacement.length))
 
   _toggleBp(line: int) -> void:
-    upd = () -> :
+    setState(() -> :
       if not breakpoints.remove(line):
         breakpoints.add(line)
       if breakpoints.isEmpty:
         breakpointsByFile.remove(activeFile)
       else:
         breakpointsByFile[activeFile] = Set<int>.from(breakpoints)
-    setState(upd)
+    )
     _syncAllBreakpointsToDebugger()
 
   _applyCompletionItem(item: QudsCompletionItem) -> void:
@@ -4291,16 +4287,16 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   _jumpToFileAndLine(filePath: String, line: int, column: int = 1) -> void:
     if specialEditorTab.isNotEmpty:
-      updSp = () -> :
+      setState(() -> :
         specialEditorTab = ""
-      setState(updSp)
+      )
     if activeFile != filePath:
       _openFile(filePath, switchToEditorOnMobile: true)
       Timer(Duration(milliseconds: 30), () -> editorHandle.jumpToLine(line, column: column))
     else:
-      updMob = () -> :
+      setState(() -> :
         mobileTab = 0
-      setState(updMob)
+      )
       editorHandle.jumpToLine(line, column: column)
 
   _goToDefinition(symbolName: String, offset: int) -> void:
@@ -4339,13 +4335,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       _showSnack(t("ضع المؤشر على رمز للبحث عن جميع المراجع", "Place cursor on a symbol to find references"))
 
   _toggleBottomTab(tabIdx: int) -> void:
-    upd = () -> :
+    setState(() -> :
       if showBottomPanel and bottomTab == tabIdx:
         showBottomPanel = false
       else:
         bottomTab = tabIdx
         showBottomPanel = true
-    setState(upd)
+    )
 
   _jumpToNextDiagnostic(reverse: bool) -> void:
     diags = analysis.diagnostics
@@ -4495,14 +4491,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       _showSnack(t("✓ عبارات use مرتبة ونظيفة بالفعل", "✓ Imports are already clean & organized"))
 
   _toggleZenMode() -> void:
-    upd = () -> :
+    setState(() -> :
       zenMode = not zenMode
       if zenMode:
         specialEditorTab = ""
-    setState(upd)
+    )
 
   _applyWorkspaceLayout(layoutId: String) -> void:
-    upd = () -> :
+    setState(() -> :
       zenMode = false
       if layoutId == "web_api":
         showSidebar = true
@@ -4526,7 +4522,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         showBottomPanel = true
         bottomTab = 0
         specialEditorTab = ""
-    setState(upd)
+    )
 
   _openPalette(initialPrefix: String) -> void:
     files = workspace.files.keys.toList()
@@ -4647,18 +4643,18 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if wide:
       onSidebarDelta = (dx: double) -> :
         signedDelta = if sidebarPosition == "left": dx else: -dx
-        updW = () -> :
+        setState(() -> :
           sidebarWidth = (sidebarWidth + signedDelta).clamp(170.0, 540.0).toDouble()
-        setState(updW)
+        )
       onBottomPanelDelta = (dy: double) -> :
-        updH = () -> :
+        setState(() -> :
           bottomPanelHeight = (bottomPanelHeight - dy).clamp(100.0, 560.0).toDouble()
-        setState(updH)
+        )
       onSidePanelDelta = (dx: double) -> :
         signedDelta = if panelPosition == "left": dx else: -dx
-        updSW = () -> :
+        setState(() -> :
           sidePanelWidth = (sidePanelWidth + signedDelta).clamp(220.0, 620.0).toDouble()
-        setState(updSW)
+        )
 
       sidebarSplitter = QudsResizableSplitter(
         key: Key("ide_splitter_sidebar"),

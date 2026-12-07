@@ -12,9 +12,9 @@ class _QudsIdeAppState extends State<QudsIdeApp>:
   var isArabic: bool = true
 
   _toggleLang() -> void:
-    upd = () -> :
+    setState(() -> :
       isArabic = not isArabic
-    setState(upd)
+    )
 
   build(context: BuildContext) -> Widget:
     theme = ThemeData:

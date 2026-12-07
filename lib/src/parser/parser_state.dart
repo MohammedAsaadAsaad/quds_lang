@@ -186,7 +186,7 @@ abstract class _ParserBase {
   Parameter lambdaParameter({bool optionalPositional = false});
 
   Expression finishLambda(List<Parameter> parameters, SourceSpan span,
-      {bool? allowNamedBlock});
+      {bool? allowNamedBlock, bool isAsync = false});
 
   Expression pipeline(Expression left, Expression right);
 

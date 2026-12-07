@@ -110,13 +110,34 @@ class _Scanner {
   final tokens = <Token>[];
   final indents = <int>[0];
   final brackets = <Token>[];
+  final _parenSuites = <_ParenSuite>[];
   final _pendingDocs = <String>[];
   var _docLine = 0;
+  var _lineIndent = 0;
 
-  /// Parentheses hide newlines. Square brackets keep them so a collection
-  /// `if` or `for` can use an indented suite.
-  bool get _insideParen =>
-      brackets.any((token) => token.kind == TokenKind.leftParen);
+  /// Parentheses hide newlines unless we are inside an indented `-> :` lambda
+  /// suite opened at or inside the innermost parenthesis. Square brackets keep
+  /// newlines so a collection `if` or `for` can use an indented suite.
+  bool get _hidesNewlines {
+    final floor = _parenSuites.isEmpty ? 0 : _parenSuites.last.bracketDepth;
+    for (var k = floor; k < brackets.length; k++) {
+      if (brackets[k].kind == TokenKind.leftParen) return true;
+    }
+    return false;
+  }
+
+  void _closeParenSuite({bool emitNewline = false}) {
+    final suite = _parenSuites.removeLast();
+    if (emitNewline && hasCode) {
+      tokens.add(Token(TokenKind.newline, '', here));
+      hasCode = false;
+    }
+    while (indents.length > suite.indentStackStart) {
+      indents.removeLast();
+      tokens.add(Token(TokenKind.dedent, '', here));
+    }
+  }
+
   int i = 0, line = 1, column = 1;
   bool lineStart = true, hasCode = false;
   static final identifierStart = RegExp(r'^[\p{L}\p{Nl}_]$', unicode: true);
@@ -222,21 +243,50 @@ class _Scanner {
           }
         }
         if (end) break;
+        _lineIndent = spaces;
         if (ch != '\n' &&
             ch != '\r' &&
             ch != '#' &&
             !at('///') &&
-            !_insideParen) {
-          if (spaces > indents.last) {
-            indents.add(spaces);
-            tokens.add(Token(TokenKind.indent, '', here));
-          } else {
-            while (spaces < indents.last) {
-              indents.removeLast();
-              tokens.add(Token(TokenKind.dedent, '', here));
+            !_hidesNewlines) {
+          if (_parenSuites.isNotEmpty &&
+              _parenSuites.last.bracketDepth == brackets.length) {
+            final suite = _parenSuites.last;
+            if (!suite.started) {
+              if (spaces > suite.baseIndent) {
+                suite.started = true;
+                indents.add(spaces);
+                tokens.add(Token(TokenKind.indent, '', here));
+              } else {
+                _closeParenSuite();
+              }
+            } else if (spaces <= suite.baseIndent) {
+              _closeParenSuite();
+            } else if (spaces > indents.last) {
+              indents.add(spaces);
+              tokens.add(Token(TokenKind.indent, '', here));
+            } else {
+              while (indents.length > suite.indentStackStart &&
+                  spaces < indents.last) {
+                indents.removeLast();
+                tokens.add(Token(TokenKind.dedent, '', here));
+              }
+              if (spaces != indents.last) {
+                fail('E001', 'Indentation does not match any outer block');
+              }
             }
-            if (spaces != indents.last) {
-              fail('E001', 'Indentation does not match any outer block');
+          } else {
+            if (spaces > indents.last) {
+              indents.add(spaces);
+              tokens.add(Token(TokenKind.indent, '', here));
+            } else {
+              while (spaces < indents.last) {
+                indents.removeLast();
+                tokens.add(Token(TokenKind.dedent, '', here));
+              }
+              if (spaces != indents.last) {
+                fail('E001', 'Indentation does not match any outer block');
+              }
             }
           }
         }
@@ -279,7 +329,19 @@ class _Scanner {
         if (!hasCode && _pendingDocs.isNotEmpty && line != _docLine) {
           _pendingDocs.clear();
         }
-        if (hasCode && !_insideParen) {
+        if (hasCode &&
+            _hidesNewlines &&
+            tokens.length >= 2 &&
+            tokens[tokens.length - 2].kind == TokenKind.arrow &&
+            tokens.last.kind == TokenKind.colon) {
+          _parenSuites.add(_ParenSuite(
+            bracketDepth: brackets.length,
+            indentStackStart: indents.length,
+            baseIndent: _lineIndent,
+          ));
+          tokens.add(Token(TokenKind.newline, '', here));
+          hasCode = false;
+        } else if (hasCode && !_hidesNewlines) {
           tokens.add(Token(TokenKind.newline, '', here));
           hasCode = false;
         }
@@ -484,6 +546,11 @@ class _Scanner {
         fail('E003',
             'Increment/decrement are not supported; use compound assignment');
       }
+      if (kind == TokenKind.rightParen &&
+          _parenSuites.isNotEmpty &&
+          _parenSuites.last.bracketDepth == brackets.length) {
+        _closeParenSuite(emitNewline: true);
+      }
       advance();
       emit(kind, start, sl, sc);
       if (kind == TokenKind.leftParen || kind == TokenKind.leftBracket) {
@@ -560,6 +627,19 @@ class _Scanner {
     }
     fail('E004', 'Unterminated string', location);
   }
+}
+
+class _ParenSuite {
+  _ParenSuite({
+    required this.bracketDepth,
+    required this.indentStackStart,
+    required this.baseIndent,
+  });
+
+  final int bracketDepth;
+  final int indentStackStart;
+  final int baseIndent;
+  bool started = false;
 }
 
 // Index UTF-8 offsets once rather than re-encoding every token's source prefix.

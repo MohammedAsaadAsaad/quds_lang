@@ -129,6 +129,7 @@ const _spaceBeforeParenKeywords = {
   'yield',
   'print',
   'throw',
+  'async',
   'await',
   'assert',
   'match',

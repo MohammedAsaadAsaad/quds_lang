@@ -23,8 +23,10 @@ import 'package:quds/src/coverage_lcov.dart';
 import 'package:quds/src/doc_html_site.dart';
 import 'package:quds/src/linter.dart';
 import 'package:quds/src/linter_fixer.dart';
+import 'package:quds/src/package_lockfile.dart';
 import 'package:quds/src/parallel_package_builder.dart';
 import 'package:quds/src/rich_diagnostic_formatter.dart';
+import 'package:quds/src/security_auditor.dart';
 import 'package:quds/src/toolchain.dart';
 
 Future<void> main(List<String> rawArguments) async {
@@ -102,6 +104,10 @@ Future<void> main(List<String> rawArguments) async {
       await _maybeNotifyCachedUpdate();
     case 'lint':
       _lint(arguments);
+    case 'audit':
+      _audit(arguments);
+    case 'lock':
+      _lock(arguments);
     case 'test':
       await _test(arguments);
       await _maybeNotifyCachedUpdate();
@@ -2606,6 +2612,128 @@ void _lint(List<String> arguments) {
     stdout.writeln(
         '${findings.length} lint issue(s) found across ${files.length} file(s).');
     if (config.strict) exitCode = 1;
+  }
+}
+
+void _lock(List<String> arguments) {
+  var verify = false;
+  var targetDir = '.';
+  for (var i = 1; i < arguments.length; i++) {
+    final arg = arguments[i];
+    if (arg == '--verify' || arg == '--check') {
+      verify = true;
+    } else if (arg.startsWith('-')) {
+      stderr.writeln('Unknown option for lock: $arg');
+      stderr.writeln('Usage: quds lock [--verify] [dir]');
+      exitCode = 64;
+      return;
+    } else {
+      targetDir = arg;
+    }
+  }
+  final root = Directory(targetDir).absolute;
+  if (!root.existsSync()) {
+    stderr.writeln('Directory not found: $targetDir');
+    exitCode = 74;
+    return;
+  }
+  final lockFile = File('${root.path}/quds.lock');
+  if (verify) {
+    if (!lockFile.existsSync()) {
+      stderr.writeln(
+          'No quds.lock found in ${root.path}. Run `quds lock` first.');
+      exitCode = 1;
+      return;
+    }
+    final expected = QudsLockfile.fromJsonString(lockFile.readAsStringSync());
+    final issues = verifyQudsLockfile(root, expected);
+    if (issues.isEmpty) {
+      stdout.writeln(
+        'Verified quds.lock (${expected.entries.length} file(s), root ${expected.rootDigest.substring(0, 12)}).',
+      );
+      return;
+    }
+    for (final issue in issues) {
+      stderr.writeln('  - $issue');
+    }
+    stderr.writeln(
+        'Lockfile verification failed (${issues.length} mismatch(es)).');
+    exitCode = 1;
+    return;
+  }
+
+  final generated = generateQudsLockfile(root);
+  lockFile.writeAsStringSync('${generated.toJsonString()}\n');
+  stdout.writeln(
+    'Wrote ${lockFile.path} (${generated.entries.length} file(s), root ${generated.rootDigest.substring(0, 12)}).',
+  );
+}
+
+void _audit(List<String> arguments) {
+  var strict = false;
+  var verifyLock = false;
+  final targets = <String>[];
+  for (var i = 1; i < arguments.length; i++) {
+    final arg = arguments[i];
+    if (arg == '--strict') {
+      strict = true;
+    } else if (arg == '--verify-lock') {
+      verifyLock = true;
+    } else if (arg.startsWith('-')) {
+      stderr.writeln('Unknown option for audit: $arg');
+      stderr
+          .writeln('Usage: quds audit [--strict] [--verify-lock] [targets...]');
+      exitCode = 64;
+      return;
+    } else {
+      targets.add(arg);
+    }
+  }
+  if (targets.isEmpty) {
+    targets.add(Directory('lib').existsSync() ? 'lib' : '.');
+  }
+  final files = <File>[];
+  final seen = <String>{};
+  for (final target in targets) {
+    final type = FileSystemEntity.typeSync(target);
+    if (type == FileSystemEntityType.notFound) {
+      stderr.writeln('Cannot open target: $target');
+      exitCode = 74;
+      return;
+    }
+    if (type == FileSystemEntityType.file) {
+      if (target.endsWith('.quds')) files.add(File(target));
+    } else if (type == FileSystemEntityType.directory) {
+      _collectQudsFiles(Directory(target), files, seen);
+    }
+  }
+  files.sort((a, b) => a.path.compareTo(b.path));
+  final report = auditQudsFiles(files);
+  stdout.write(report.formatSummary());
+
+  if (verifyLock) {
+    final root = _packageRoot(Directory.current);
+    final lockFile = File('${root.path}/quds.lock');
+    if (!lockFile.existsSync()) {
+      stderr.writeln('quds.lock missing in ${root.path}.');
+      exitCode = 1;
+      return;
+    }
+    final expected = QudsLockfile.fromJsonString(lockFile.readAsStringSync());
+    final issues = verifyQudsLockfile(root, expected);
+    if (issues.isNotEmpty) {
+      for (final issue in issues) {
+        stderr.writeln('  [LOCK] $issue');
+      }
+      exitCode = 1;
+      return;
+    }
+    stdout.writeln(
+        'Lockfile verified: ${expected.entries.length} file(s) intact.');
+  }
+
+  if (strict && report.highRiskCount > 0) {
+    exitCode = 1;
   }
 }
 

@@ -130,8 +130,8 @@ String? _helpText(String? topic) {
     'compile': 'quds compile <exe|aot-snapshot|jit-snapshot|kernel|js|wasm> [options] <input.quds>\n'
         '    Compile a Quds program to a native binary, snapshot, JavaScript, or WebAssembly via Dart.\n'
         '    Forwards Dart compile options (-o/--output, -D/--define, -O0..-O4, --target-os, --target-arch, etc.).\n',
-    'test': 'quds test [file.quds|dir ...] [-n/--name <regex>] [-N/--plain-name <text>] [--fail-fast] [--[no-]enable-asserts] [-r/--reporter <compact|expanded>]\n'
-        '    Run Quds test declarations (defaults to test/ when no target is given).\n',
+    'test': 'quds test [file.quds|dir ...] [-n/--name <regex>] [-N/--plain-name <text>] [--fail-fast] [--[no-]enable-asserts] [--coverage[=lcov.info]] [--html[=coverage/index.html]] [--watch] [--doc] [-r/--reporter <compact|expanded>]\n'
+        '    Run Quds test declarations (or ```quds doc-comment examples with --doc). Supports --watch and HTML line coverage.\n',
     'benchmark':
         'quds benchmark <input.quds> [--baseline <microseconds>] [--measure] [--warmup <count>] [--repeat <count>]\n'
             '    Check debug/release output; --measure separates Quds compilation, Dart AOT compilation and AOT process execution including startup.\n',

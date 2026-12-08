@@ -709,6 +709,7 @@ Future<void> _test(List<String> arguments) async {
   String? coveragePath;
   String? coverageHtmlPath;
   var watchMode = false;
+  var docTests = false;
   final targets = <String>[];
 
   for (var i = 1; i < arguments.length; i++) {
@@ -749,6 +750,8 @@ Future<void> _test(List<String> arguments) async {
       coveragePath ??= 'coverage/lcov.info';
     } else if (arg == '--watch' || arg == '-w') {
       watchMode = true;
+    } else if (arg == '--doc') {
+      docTests = true;
     } else if (arg == '-r' || arg == '--reporter') {
       if (i + 1 >= arguments.length) {
         stderr.writeln('Missing value for $arg');
@@ -765,6 +768,51 @@ Future<void> _test(List<String> arguments) async {
     } else {
       targets.add(arg);
     }
+  }
+  if (docTests) {
+    final docTargets = targets.isEmpty
+        ? [Directory('lib').existsSync() ? 'lib' : '.']
+        : targets;
+    final docFiles = <File>[];
+    final seenDoc = <String>{};
+    for (final target in docTargets) {
+      final type = FileSystemEntity.typeSync(target);
+      if (type == FileSystemEntityType.notFound) {
+        stderr.writeln('Cannot open file: $target');
+        exitCode = 74;
+        return;
+      }
+      if (type == FileSystemEntityType.file && target.endsWith('.quds')) {
+        final f = File(target);
+        if (seenDoc.add(f.absolute.path)) docFiles.add(f);
+      } else if (type == FileSystemEntityType.directory) {
+        final collected = <File>[];
+        _collectQudsFiles(Directory(target), collected, <String>{});
+        for (final f in collected) {
+          if (seenDoc.add(f.absolute.path)) docFiles.add(f);
+        }
+      }
+    }
+    docFiles.sort((a, b) => a.path.compareTo(b.path));
+    stdout.writeln('Running doc tests...');
+    final report = await runQudsDocTests(docFiles);
+    if (report.total == 0) {
+      stdout.writeln('No ```quds doc examples found.');
+      exitCode = 0;
+      return;
+    }
+    for (final o in report.outcomes) {
+      if (o.passed) {
+        stdout.writeln(
+            '  ✓ ${o.example.file}:${o.example.line} (${o.example.symbolName}) — passed (${o.elapsedMs}ms)');
+      } else {
+        stderr.writeln(
+            '  ✗ ${o.example.file}:${o.example.line} (${o.example.symbolName}) — failed: ${o.error}');
+      }
+    }
+    stdout.writeln('Doc tests: ${report.passed}/${report.total} passed.');
+    exitCode = report.allPassed ? 0 : 1;
+    return;
   }
   if (reporter != 'compact' && reporter != 'expanded') {
     stderr

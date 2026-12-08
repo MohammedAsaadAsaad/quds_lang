@@ -708,6 +708,9 @@ List<BinaryExpression> operators(Expression node, String op) {
         for (final argument in arguments) {
           walk(argument.value);
         }
+      case NullSafePipeExpression(:final left, :final call):
+        walk(left);
+        walk(call);
       case InterpolatedString(:final parts):
         for (final part in parts) {
           walk(part);

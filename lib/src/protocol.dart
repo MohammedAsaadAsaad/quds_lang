@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'ast.dart' show Program;
+import 'ast.dart';
 import 'doc_markup.dart';
 import 'compiler.dart';
 import 'semantics.dart';
@@ -17,6 +17,7 @@ import 'navigate.dart';
 import 'parser.dart';
 import 'sdk.dart';
 import 'source_index.dart';
+import 'walk.dart';
 import 'web/qhtml_formatter.dart';
 import 'web/qhtml_lsp.dart';
 
@@ -132,6 +133,11 @@ class LspSession {
           'renameProvider': true,
           'documentFormattingProvider': true,
           'foldingRangeProvider': true,
+          'inlayHintProvider': true,
+          'referencesProvider': true,
+          'documentSymbolProvider': true,
+          'workspaceSymbolProvider': true,
+          'callHierarchyProvider': true,
         }
       }));
     }
@@ -203,6 +209,27 @@ class LspSession {
     }
     if (method == 'textDocument/foldingRange') {
       return LspExchange(_result(id, _folding(_params(request))));
+    }
+    if (method == 'textDocument/inlayHint') {
+      return LspExchange(_result(id, _inlayHints(_params(request))));
+    }
+    if (method == 'textDocument/references') {
+      return LspExchange(_result(id, _references(_params(request))));
+    }
+    if (method == 'textDocument/documentSymbol') {
+      return LspExchange(_result(id, _documentSymbols(_params(request))));
+    }
+    if (method == 'workspace/symbol') {
+      return LspExchange(_result(id, _workspaceSymbols(_params(request))));
+    }
+    if (method == 'textDocument/prepareCallHierarchy') {
+      return LspExchange(_result(id, _prepareCallHierarchy(_params(request))));
+    }
+    if (method == 'callHierarchy/incomingCalls') {
+      return LspExchange(_result(id, _incomingCalls(_params(request))));
+    }
+    if (method == 'callHierarchy/outgoingCalls') {
+      return LspExchange(_result(id, _outgoingCalls(_params(request))));
     }
     if (id == null) return const LspExchange();
     return LspExchange(_error(id, -32601, 'Method not found'));
@@ -961,6 +988,421 @@ class LspSession {
       uri,
       text
     );
+  }
+
+  List<Map<String, dynamic>> _inlayHints(Map<String, dynamic> params) {
+    final compiled = _compile(params);
+    if (compiled == null) return const [];
+    final (compilation, _, text) = compiled;
+    final range = _map(params['range']);
+    final startLine =
+        ((_map(range['start'])['line'] as num?)?.toInt() ?? 0) + 1;
+    final endLine =
+        ((_map(range['end'])['line'] as num?)?.toInt() ?? 1 << 20) + 1;
+    final lines = text.split('\n');
+    final hints = <Map<String, dynamic>>[];
+
+    walkAst(compilation.program, (node) {
+      if (node.span.line < startLine || node.span.line > endLine) return;
+      if (node is Binding && node.type == null && !node.name.startsWith('__')) {
+        final sym = compilation.semantics.declarations[node];
+        final inferred = sym?.type;
+        if (inferred != null &&
+            inferred.isNotEmpty &&
+            inferred != 'dynamic' &&
+            inferred != 'void') {
+          final lineIdx = node.span.line - 1;
+          if (lineIdx >= 0 && lineIdx < lines.length) {
+            final lineText = lines[lineIdx];
+            final nameStart = lineText.indexOf(
+                node.name, (node.span.column - 1).clamp(0, lineText.length));
+            if (nameStart >= 0) {
+              hints.add({
+                'position': {
+                  'line': lineIdx,
+                  'character': nameStart + node.name.length,
+                },
+                'label': ': $inferred',
+                'kind': 1, // Type hint
+                'paddingLeft': false,
+                'paddingRight': true,
+              });
+            }
+          }
+        }
+      } else if (node is CallExpression && node.arguments.isNotEmpty) {
+        final sym = compilation.semantics.references[node] ??
+            compilation.semantics.references[node.callee];
+        final overloads = sym?.overloads;
+        final decl = (overloads != null && overloads.isNotEmpty)
+            ? overloads.firstWhere(
+                (f) => f.parameters.length >= node.arguments.length,
+                orElse: () => overloads.first,
+              )
+            : null;
+        if (decl == null || decl.parameters.isEmpty) return;
+        for (var i = 0; i < node.arguments.length; i++) {
+          final arg = node.arguments[i];
+          if (arg.name != null) continue;
+          if (i >= decl.parameters.length) break;
+          final param = decl.parameters[i];
+          if (param.name.startsWith('_')) continue;
+          if (arg.value is Identifier &&
+              (arg.value as Identifier).name == param.name) {
+            continue;
+          }
+          hints.add({
+            'position': {
+              'line': arg.span.line - 1,
+              'character': arg.span.column - 1,
+            },
+            'label': '${param.name}:',
+            'kind': 2, // Parameter hint
+            'paddingLeft': false,
+            'paddingRight': true,
+          });
+        }
+      }
+    });
+    return hints;
+  }
+
+  List<Map<String, dynamic>> _references(Map<String, dynamic> params) {
+    final opened = _document(params);
+    if (opened == null) return const [];
+    final position = _map(params['position']);
+    final line = (position['line'] as num?)?.toInt() ?? 0;
+    final character = (position['character'] as num?)?.toInt() ?? 0;
+    final includeDecl = _map(params['context'])['includeDeclaration'] != false;
+    final symbolName = _identifierAt(opened.text, line, character);
+    if (symbolName == null || symbolName.isEmpty) return const [];
+
+    final defMap = _map(_definition(params));
+    final defUri = defMap['uri'] as String?;
+    final defLine =
+        (_map(_map(defMap['range'])['start'])['line'] as num?)?.toInt();
+
+    final locations = <Map<String, dynamic>>[];
+    final docs = <String, String>{
+      for (final d in _documents.values) d.uri: d.text,
+    };
+    for (final entry in docs.entries) {
+      final docUri = entry.key;
+      final tokens = const Lexer().tokenize(entry.value, file: docUri);
+      for (final tok in tokens) {
+        if (tok.kind != TokenKind.identifier || tok.lexeme != symbolName) {
+          continue;
+        }
+        final tokLine = tok.span.line - 1;
+        final tokCol = tok.span.column - 1;
+        if (!includeDecl && docUri == defUri && tokLine == defLine) continue;
+        locations.add({
+          'uri': docUri,
+          'range': {
+            'start': {'line': tokLine, 'character': tokCol},
+            'end': {'line': tokLine, 'character': tokCol + symbolName.length},
+          },
+        });
+      }
+    }
+    return locations;
+  }
+
+  List<Map<String, dynamic>> _documentSymbols(Map<String, dynamic> params) {
+    final opened = _document(params);
+    if (opened == null) return const [];
+    return _extractDocumentSymbols(opened.text, opened.uri);
+  }
+
+  List<Map<String, dynamic>> _workspaceSymbols(Map<String, dynamic> params) {
+    final query = ((params['query'] as String?) ?? '').trim().toLowerCase();
+    final results = <Map<String, dynamic>>[];
+    for (final doc in _documents.values) {
+      final symbols = _extractDocumentSymbols(doc.text, doc.uri);
+      void collect(List<Map<String, dynamic>> list, String container) {
+        for (final sym in list) {
+          final name = sym['name'] as String;
+          if (query.isEmpty || name.toLowerCase().contains(query)) {
+            results.add({
+              'name': name,
+              'kind': sym['kind'],
+              'location': {
+                'uri': doc.uri,
+                'range': sym['selectionRange'],
+              },
+              if (container.isNotEmpty) 'containerName': container,
+            });
+          }
+          final children =
+              (sym['children'] as List?)?.cast<Map<String, dynamic>>();
+          if (children != null && children.isNotEmpty) {
+            collect(children, name);
+          }
+        }
+      }
+
+      collect(symbols, '');
+    }
+    return results;
+  }
+
+  List<Map<String, dynamic>> _extractDocumentSymbols(String text, String uri) {
+    Program program;
+    try {
+      program = Parser(const Lexer().tokenize(text, file: uri)).parse();
+    } on CompilerException {
+      return const [];
+    }
+    final symbols = <Map<String, dynamic>>[];
+    Map<String, dynamic> spanRange(SourceSpan span, int nameLen) => {
+          'start': {'line': span.line - 1, 'character': span.column - 1},
+          'end': {
+            'line': span.line - 1,
+            'character': span.column - 1 + nameLen,
+          },
+        };
+
+    for (final stmt in program.statements) {
+      if (stmt is FunctionDeclaration) {
+        final r = spanRange(stmt.span, stmt.name.length);
+        symbols.add({
+          'name': stmt.name,
+          'kind': 12, // Function
+          'range': r,
+          'selectionRange': r,
+          'children': const <Map<String, dynamic>>[],
+        });
+      } else if (stmt is ClassDeclaration) {
+        final children = <Map<String, dynamic>>[];
+        for (final f in stmt.fields) {
+          final r = spanRange(f.span, f.name.length);
+          children.add({
+            'name': f.name,
+            'kind': 8, // Field
+            'range': r,
+            'selectionRange': r,
+            'children': const <Map<String, dynamic>>[],
+          });
+        }
+        for (final c in stmt.cases) {
+          final r = spanRange(c.span, c.name.length);
+          children.add({
+            'name': c.name,
+            'kind': 22, // EnumMember / Sealed case
+            'range': r,
+            'selectionRange': r,
+            'children': const <Map<String, dynamic>>[],
+          });
+        }
+        for (final m in stmt.methods) {
+          final r = spanRange(m.span, m.name.length);
+          children.add({
+            'name': m.name,
+            'kind': 6, // Method
+            'range': r,
+            'selectionRange': r,
+            'children': const <Map<String, dynamic>>[],
+          });
+        }
+        final r = spanRange(stmt.span, stmt.name.length);
+        symbols.add({
+          'name': stmt.name,
+          'kind': stmt.kind == 'enum' ? 10 : 5, // Enum : Class
+          'range': r,
+          'selectionRange': r,
+          'children': children,
+        });
+      } else if (stmt is Binding) {
+        final r = spanRange(stmt.span, stmt.name.length);
+        symbols.add({
+          'name': stmt.name,
+          'kind': stmt.mode == BindingMode.constant ? 14 : 13,
+          'range': r,
+          'selectionRange': r,
+          'children': const <Map<String, dynamic>>[],
+        });
+      } else if (stmt is TestDeclaration) {
+        final r = spanRange(stmt.span, stmt.title.length);
+        symbols.add({
+          'name': stmt.title,
+          'kind': 12,
+          'range': r,
+          'selectionRange': r,
+          'children': const <Map<String, dynamic>>[],
+        });
+      }
+    }
+    return symbols;
+  }
+
+  List<Map<String, dynamic>>? _prepareCallHierarchy(
+      Map<String, dynamic> params) {
+    final opened = _document(params);
+    if (opened == null) return null;
+    final position = _map(params['position']);
+    final line = (position['line'] as num?)?.toInt() ?? 0;
+    final character = (position['character'] as num?)?.toInt() ?? 0;
+    final ident = _identifierAt(opened.text, line, character);
+    if (ident == null || ident.isEmpty) return null;
+
+    final target = _findFunctionDeclByName(ident);
+    if (target == null) return null;
+    final (decl, uri) = target;
+    return [_callHierarchyItem(decl, uri)];
+  }
+
+  List<Map<String, dynamic>> _incomingCalls(Map<String, dynamic> params) {
+    final item = _map(params['item']);
+    final targetName = item['name'] as String?;
+    if (targetName == null || targetName.isEmpty) return const [];
+    final results = <Map<String, dynamic>>[];
+
+    for (final doc in _documents.values) {
+      Program program;
+      try {
+        program =
+            Parser(const Lexer().tokenize(doc.text, file: doc.uri)).parse();
+      } on CompilerException {
+        continue;
+      }
+      for (final decl in _allFunctionDecls(program)) {
+        final ranges = <Map<String, dynamic>>[];
+        walkAst(decl, (node) {
+          if (node is CallExpression) {
+            final calleeName = _calleeName(node.callee);
+            if (calleeName == targetName) {
+              ranges.add({
+                'start': {
+                  'line': node.callee.span.line - 1,
+                  'character': node.callee.span.column - 1,
+                },
+                'end': {
+                  'line': node.callee.span.line - 1,
+                  'character': node.callee.span.column - 1 + targetName.length,
+                },
+              });
+            }
+          }
+        });
+        if (ranges.isNotEmpty) {
+          results.add({
+            'from': _callHierarchyItem(decl, doc.uri),
+            'fromRanges': ranges,
+          });
+        }
+      }
+    }
+    return results;
+  }
+
+  List<Map<String, dynamic>> _outgoingCalls(Map<String, dynamic> params) {
+    final item = _map(params['item']);
+    final sourceName = item['name'] as String?;
+    if (sourceName == null || sourceName.isEmpty) return const [];
+    final found = _findFunctionDeclByName(sourceName);
+    if (found == null) return const [];
+    final (decl, _) = found;
+
+    final byCallee = <String, List<Map<String, dynamic>>>{};
+    walkAst(decl, (node) {
+      if (node is CallExpression) {
+        final name = _calleeName(node.callee);
+        if (name == null || name.isEmpty) return;
+        byCallee.putIfAbsent(name, () => []).add({
+          'start': {
+            'line': node.callee.span.line - 1,
+            'character': node.callee.span.column - 1,
+          },
+          'end': {
+            'line': node.callee.span.line - 1,
+            'character': node.callee.span.column - 1 + name.length,
+          },
+        });
+      }
+    });
+
+    final results = <Map<String, dynamic>>[];
+    for (final entry in byCallee.entries) {
+      final callee = _findFunctionDeclByName(entry.key);
+      if (callee == null) continue;
+      results.add({
+        'to': _callHierarchyItem(callee.$1, callee.$2),
+        'fromRanges': entry.value,
+      });
+    }
+    return results;
+  }
+
+  (FunctionDeclaration, String)? _findFunctionDeclByName(String name) {
+    for (final doc in _documents.values) {
+      Program program;
+      try {
+        program =
+            Parser(const Lexer().tokenize(doc.text, file: doc.uri)).parse();
+      } on CompilerException {
+        continue;
+      }
+      for (final decl in _allFunctionDecls(program)) {
+        if (decl.name == name) return (decl, doc.uri);
+      }
+    }
+    return null;
+  }
+
+  Iterable<FunctionDeclaration> _allFunctionDecls(Program program) sync* {
+    for (final stmt in program.statements) {
+      if (stmt is FunctionDeclaration) {
+        yield stmt;
+      } else if (stmt is ClassDeclaration) {
+        yield* stmt.methods;
+      }
+    }
+  }
+
+  Map<String, dynamic> _callHierarchyItem(
+      FunctionDeclaration decl, String uri) {
+    final range = {
+      'start': {'line': decl.span.line - 1, 'character': decl.span.column - 1},
+      'end': {
+        'line': decl.span.line - 1,
+        'character': decl.span.column - 1 + decl.name.length,
+      },
+    };
+    return {
+      'name': decl.name,
+      'kind': 12,
+      'uri': uri,
+      'range': range,
+      'selectionRange': range,
+    };
+  }
+
+  String? _calleeName(Expression callee) {
+    if (callee is Identifier) return callee.name;
+    if (callee is MemberAccess) return callee.name;
+    return null;
+  }
+
+  String? _identifierAt(String text, int line, int character) {
+    final lines = text.split('\n');
+    if (line < 0 || line >= lines.length) return null;
+    final row = lines[line];
+    if (row.isEmpty) return null;
+    var pos = character.clamp(0, row.length - 1);
+    bool isWord(String ch) => RegExp(r'[A-Za-z0-9_]').hasMatch(ch);
+    if (!isWord(row[pos]) && pos > 0 && isWord(row[pos - 1])) {
+      pos--;
+    }
+    if (!isWord(row[pos])) return null;
+    var start = pos;
+    while (start > 0 && isWord(row[start - 1])) {
+      start--;
+    }
+    var end = pos + 1;
+    while (end < row.length && isWord(row[end])) {
+      end++;
+    }
+    return row.substring(start, end);
   }
 }
 

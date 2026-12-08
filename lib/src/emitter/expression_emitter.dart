@@ -3037,24 +3037,53 @@ mixin _ExpressionEmitter on _DartEmitterBase {
   String _with(WithExpression node) {
     final type = model.types[node.receiver]!;
     final bare = type.endsWith('?') ? type.substring(0, type.length - 1) : type;
-    final names = model.shapes[node] ?? node.fields;
-    final written = {
-      for (var i = 0; i < node.fields.length; i++)
-        node.fields[i]: node.values[i]
-    };
+    final plan = model.withPlans[node];
     final receiver = '_qw${_temps++}';
-    final arguments = names.map((name) {
-      final value = written[name];
-      return value == null
-          ? '$name: $receiver.$name'
-          : '$name: ${expression(value)}';
-    }).join(', ');
     final value = expression(node.receiver);
     final nullable = node.nullAware && type.endsWith('?');
-    if (!nullable) {
-      return '(() { final $receiver = $value; return $bare($arguments); })()';
+    final String body;
+    if (plan != null) {
+      body = _emitWithNode(receiver, plan);
+    } else {
+      final names = model.shapes[node] ?? node.fields;
+      final written = {
+        for (var i = 0; i < node.fields.length; i++)
+          node.fields[i]: node.values[i]
+      };
+      final arguments = names.map((name) {
+        final v = written[name];
+        return v == null ? '$name: $receiver.$name' : '$name: ${expression(v)}';
+      }).join(', ');
+      body = '$bare($arguments)';
     }
-    return '(() { final $receiver = $value; if ($receiver != null) return $bare($arguments); return $receiver; })()';
+    if (!nullable) {
+      return '(() { final $receiver = $value; return $body; })()';
+    }
+    return '(() { final $receiver = $value; if ($receiver != null) return $body; return $receiver; })()';
+  }
+
+  String _emitWithNode(String receiverExpr, WithUpdateNode plan) {
+    if (plan.useCopyWith) {
+      final args = <String>[];
+      for (final entry in plan.directValues.entries) {
+        args.add('${entry.key}: ${expression(entry.value)}');
+      }
+      for (final entry in plan.nested.entries) {
+        args.add(
+            '${entry.key}: ${_emitWithNode('$receiverExpr.${entry.key}', entry.value)}');
+      }
+      return '($receiverExpr).copyWith(${args.join(', ')})';
+    }
+    final args = plan.allFields.map((name) {
+      final direct = plan.directValues[name];
+      if (direct != null) return '$name: ${expression(direct)}';
+      final child = plan.nested[name];
+      if (child != null) {
+        return '$name: ${_emitWithNode('$receiverExpr.$name', child)}';
+      }
+      return '$name: $receiverExpr.$name';
+    }).join(', ');
+    return '${_dartType(plan.className)}($args)';
   }
 
   String _nullSafePipe(NullSafePipeExpression node,

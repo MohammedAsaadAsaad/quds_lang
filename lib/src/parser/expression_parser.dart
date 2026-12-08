@@ -239,6 +239,14 @@ mixin _ExpressionParserMixin on _ParserBase {
         left = ConversionExpression(left, type, safe, extent(left.span));
         continue;
       }
+      if ((word('with') || at(TokenKind.withQuestion)) &&
+          peek().kind == TokenKind.colon &&
+          minimum <= 0) {
+        final nullAware = at(TokenKind.withQuestion);
+        take();
+        left = _parseWithBlock(left, nullAware, left.span);
+        continue;
+      }
       if (typeTest && (word('is') || word('as')) && 4 >= minimum) {
         var operator = take().lexeme;
         if (operator == 'is' && match(TokenKind.bang)) operator = 'is!';
@@ -453,22 +461,8 @@ mixin _ExpressionParserMixin on _ParserBase {
     }
     if (token.lexeme == 'with' || token.kind == TokenKind.withQuestion) {
       final receiver = expression();
-      expect(TokenKind.colon, ':');
-      endLine();
-      expect(TokenKind.indent, 'indented block');
-      final fields = <String>[];
-      final values = <Expression>[];
-      while (!at(TokenKind.dedent) && !at(TokenKind.eof)) {
-        fields.add(name().lexeme);
-        if (!match(TokenKind.colon) && !match(TokenKind.equals)) {
-          fail('Expected : or =');
-        }
-        values.add(expression(bare: true));
-        endLine();
-      }
-      expect(TokenKind.dedent, 'end of block');
-      return WithExpression(receiver, fields, values,
-          token.kind == TokenKind.withQuestion, extent(token.span));
+      return _parseWithBlock(
+          receiver, token.kind == TokenKind.withQuestion, token.span);
     }
     if (token.kind == TokenKind.dot) {
       final member = word('new') ? (take().lexeme) : name().lexeme;
@@ -804,5 +798,29 @@ mixin _ExpressionParserMixin on _ParserBase {
       return Literal(parts.map((p) => (p as Literal).value).join(), token.span);
     }
     return InterpolatedString(parts, token.span);
+  }
+
+  WithExpression _parseWithBlock(
+      Expression receiver, bool nullAware, SourceSpan startSpan) {
+    expect(TokenKind.colon, ':');
+    endLine();
+    expect(TokenKind.indent, 'indented block');
+    final fields = <String>[];
+    final values = <Expression>[];
+    while (!at(TokenKind.dedent) && !at(TokenKind.eof)) {
+      var fieldPath = name().lexeme;
+      while (match(TokenKind.dot)) {
+        fieldPath += '.${name().lexeme}';
+      }
+      fields.add(fieldPath);
+      if (!match(TokenKind.colon) && !match(TokenKind.equals)) {
+        fail('Expected : or =');
+      }
+      values.add(expression(bare: true));
+      endLine();
+    }
+    expect(TokenKind.dedent, 'end of block');
+    return WithExpression(
+        receiver, fields, values, nullAware, extent(startSpan));
   }
 }

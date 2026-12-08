@@ -748,11 +748,15 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
               '`with` requires a class instance, got `${qudsTypeName(target)}`.',
               expr.span);
         }
-        final updatedFields = Map<String, Object?>.from(target.fields);
+        var current = QudsInstance(
+            target.qudsClass, Map<String, Object?>.from(target.fields));
         for (var i = 0; i < fields.length; i++) {
-          updatedFields[fields[i]] = await _evalExpr(values[i], env);
+          final val = await _evalExpr(values[i], env);
+          final segments = fields[i].split('.');
+          current =
+              _applyDeepWithPath(current, segments, 0, val, values[i].span);
         }
-        return QudsInstance(target.qudsClass, updatedFields);
+        return current;
 
       case NullSafePipeExpression(:final left, :final tempName, :final call):
         final leftVal = await _evalExpr(left, env);
@@ -1652,6 +1656,31 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         stackFrames,
       );
     }
+  }
+
+  QudsInstance _applyDeepWithPath(
+    QudsInstance target,
+    List<String> segments,
+    int depth,
+    Object? value,
+    SourceSpan span,
+  ) {
+    final key = segments[depth];
+    final nextFields = Map<String, Object?>.from(target.fields);
+    if (depth == segments.length - 1) {
+      nextFields[key] = value;
+      return QudsInstance(target.qudsClass, nextFields);
+    }
+    final nested = nextFields[key];
+    if (nested is! QudsInstance) {
+      throw QudsRuntimeException(
+        'Deep `with` field `$key` is `${qudsTypeName(nested)}`, expected a class instance.',
+        span,
+      );
+    }
+    nextFields[key] =
+        _applyDeepWithPath(nested, segments, depth + 1, value, span);
+    return QudsInstance(target.qudsClass, nextFields);
   }
 
   Future<void> _tryCloseResource(Object? resource, SourceSpan span) async {

@@ -1,0 +1,82 @@
+value class Address:
+  city: String
+  zip: String?
+
+value class Customer:
+  name: String
+  address: Address
+
+value class Order:
+  id: int
+  status: String
+  customer: Customer
+
+test "postfix deep with updates nested value classes immutably":
+  order = Order(
+    id: 101,
+    status: "pending",
+    customer: Customer(
+      name: "Ali",
+      address: Address(city: "Ramallah", zip: "00970")
+    )
+  )
+
+  updated = order with:
+    status = "shipped"
+    customer.name = "Omar"
+    customer.address.city = "Jerusalem"
+    customer.address.zip = null
+
+  expect(updated.id, equals(101))
+  expect(updated.status, equals("shipped"))
+  expect(updated.customer.name, equals("Omar"))
+  expect(updated.customer.address.city, equals("Jerusalem"))
+  expect(updated.customer.address.zip, equals(null))
+
+  # Original hierarchy remains completely untouched
+  expect(order.status, equals("pending"))
+  expect(order.customer.name, equals("Ali"))
+  expect(order.customer.address.city, equals("Ramallah"))
+  expect(order.customer.address.zip, equals("00970"))
+
+test "prefix with and null-aware with? support deep paths":
+  order = Order(
+    id: 7,
+    status: "new",
+    customer: Customer(name: "Noor", address: Address(city: "Hebron", zip: "123"))
+  )
+  updated = with order:
+    customer.address.city: "Nablus"
+  expect(updated.customer.address.city, equals("Nablus"))
+  expect(order.customer.address.city, equals("Hebron"))
+
+  none: Order? = null
+  stillNone = none with?:
+    customer.address.city = "Gaza"
+  expect(stillNone, equals(null))
+
+  some: Order? = order
+  changed = some with?:
+    customer.address.city = "Gaza"
+  expect(changed != null, equals(true))
+  if let o = changed:
+    expect(o.customer.address.city, equals("Gaza"))
+
+test "receiver expression in deep with is evaluated once":
+  var calls = 0
+  loadOrder() -> Order:
+    calls += 1
+    return Order(
+      id: 1,
+      status: "draft",
+      customer: Customer(name: "A", address: Address(city: "X", zip: "1"))
+    )
+
+  res = loadOrder() with:
+    status = "done"
+    customer.address.city = "Y"
+    customer.address.zip = "2"
+  expect(calls, equals(1))
+  expect(res.status, equals("done"))
+  expect(res.customer.address.city, equals("Y"))
+  expect(res.customer.address.zip, equals("2"))

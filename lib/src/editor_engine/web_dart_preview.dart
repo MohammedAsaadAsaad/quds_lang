@@ -612,7 +612,7 @@ class _WebDartPreviewEmitter {
       MatchExpression(:final value, :final arms) =>
         'switch (${_expr(value)}) {\n${arms.map((a) => '$_pad  ${_pattern(a.pattern)} => ${_expr(a.result)},').join('\n')}\n$_pad}',
       WithExpression(:final receiver, :final fields, :final values) =>
-        '${_expr(receiver)}.copyWith(${List.generate(fields.length, (i) => '${fields[i]}: ${_expr(values[i])}').join(', ')})',
+        _emitWithPreview(_expr(receiver), fields, values),
       NullSafePipeExpression(:final left, :final tempName, :final call) =>
         '(() { final $tempName = ${_expr(left)}; return $tempName == null ? null : ${_expr(call)}; })()',
       ConversionExpression(:final operand, :final type, :final safe) =>
@@ -743,5 +743,33 @@ class _WebDartPreviewEmitter {
     }
     buf.write("'");
     return buf.toString();
+  }
+
+  String _emitWithPreview(
+      String receiverExpr, List<String> fields, List<Expression> values) {
+    final entries = <(List<String>, Expression)>[
+      for (var i = 0; i < fields.length; i++) (fields[i].split('.'), values[i]),
+    ];
+    String build(String target, List<(List<String>, Expression)> items) {
+      final direct = <String, Expression>{};
+      final grouped = <String, List<(List<String>, Expression)>>{};
+      for (final (segs, expr) in items) {
+        if (segs.length == 1) {
+          direct[segs.first] = expr;
+        } else {
+          grouped
+              .putIfAbsent(segs.first, () => [])
+              .add((segs.sublist(1), expr));
+        }
+      }
+      final args = <String>[
+        for (final e in direct.entries) '${e.key}: ${_expr(e.value)}',
+        for (final e in grouped.entries)
+          '${e.key}: ${build('$target.${e.key}', e.value)}',
+      ];
+      return '$target.copyWith(${args.join(', ')})';
+    }
+
+    return build(receiverExpr, entries);
   }
 }

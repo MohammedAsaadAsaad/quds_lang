@@ -167,24 +167,108 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
       error('E308', 'Use with? for nullable receiver $type', node);
     }
     final bare = unwrap(type);
-    final declaration = _global.symbols[bare]?.classDeclaration;
+    final declaration = _typeSymbol(_genericHead(bare))?.classDeclaration;
     if (declaration == null) {
       error('E300', 'with requires a class value', node);
     }
     final allFields =
         _fieldsOf(declaration).where((field) => !field.isStatic).toList();
     model.shapes[node] = allFields.map((field) => field.name).toList();
+
+    // Detect duplicate exact paths and conflicting ancestor/descendant updates.
+    final seenPaths = <String>{};
     for (var i = 0; i < node.fields.length; i++) {
-      final fields = allFields.where((field) => field.name == node.fields[i]);
-      if (fields.length != 1) {
-        error('E300', 'No field ${node.fields[i]} on $bare', node);
-      }
-      final value = expression(node.values[i]);
-      if (!_acceptExpected(node.values[i], value, fields.single.type)) {
-        error(
-            'E300', 'Cannot set ${node.fields[i]} from $value', node.values[i]);
+      final full = node.fields[i];
+      if (!seenPaths.add(full)) {
+        error('E300', 'Duplicate field update $full in with expression',
+            node.values[i]);
       }
     }
+    for (var i = 0; i < node.fields.length; i++) {
+      final parts = node.fields[i].split('.');
+      for (var len = 1; len < parts.length; len++) {
+        final prefix = parts.sublist(0, len).join('.');
+        if (seenPaths.contains(prefix)) {
+          error(
+            'E300',
+            'Cannot update both $prefix and ${node.fields[i]} in the same with block',
+            node.values[i],
+          );
+        }
+      }
+    }
+
+    WithUpdateNode buildNode(
+      String ownerType,
+      ClassDeclaration decl,
+      List<(List<String>, Expression)> entries,
+    ) {
+      final fields = _fieldsOf(decl).where((field) => !field.isStatic).toList();
+      final direct = <String, Expression>{};
+      final grouped = <String, List<(List<String>, Expression)>>{};
+      final fieldMap = <String, FieldDeclaration>{
+        for (final f in fields) f.name: f,
+      };
+      for (final (segments, valueExpr) in entries) {
+        final head = segments.first;
+        final field = fieldMap[head];
+        if (field == null) {
+          error('E300', 'No field $head on $ownerType', valueExpr);
+        }
+        if (segments.length == 1) {
+          final valType = expression(valueExpr);
+          if (!_acceptExpected(valueExpr, valType, field.type)) {
+            error('E300', 'Cannot set $head from $valType', valueExpr);
+          }
+          direct[head] = valueExpr;
+        } else {
+          final fieldType = _resolveType(field.type);
+          if (fieldType.startsWith('readonly ')) {
+            error('E307', 'A readonly field $head cannot be updated with with',
+                valueExpr);
+          }
+          if (isNullableType(fieldType)) {
+            error(
+              'E308',
+              'Intermediate field $head of type $fieldType is nullable; cannot perform deep with update through nullable field',
+              valueExpr,
+            );
+          }
+          grouped
+              .putIfAbsent(head, () => [])
+              .add((segments.sublist(1), valueExpr));
+        }
+      }
+      final nested = <String, WithUpdateNode>{};
+      for (final entry in grouped.entries) {
+        final field = fieldMap[entry.key]!;
+        final childType = unwrap(_resolveType(field.type));
+        final childDecl =
+            _typeSymbol(_genericHead(childType))?.classDeclaration;
+        if (childDecl == null) {
+          error(
+            'E300',
+            'Field ${entry.key} of type $childType is not a class and cannot be updated deeply',
+            entry.value.first.$2,
+          );
+        }
+        nested[entry.key] = buildNode(childType, childDecl, entry.value);
+      }
+      final isValue = decl.kind == 'value' || decl.modifiers.contains('value');
+      return WithUpdateNode(
+        className: ownerType,
+        allFields: fields.map((f) => f.name).toList(),
+        directValues: direct,
+        nested: nested,
+        useCopyWith: isValue,
+      );
+    }
+
+    final entries = <(List<String>, Expression)>[
+      for (var i = 0; i < node.fields.length; i++)
+        (node.fields[i].split('.'), node.values[i]),
+    ];
+    model.withPlans[node] = buildNode(bare, declaration, entries);
     return type;
   }
 

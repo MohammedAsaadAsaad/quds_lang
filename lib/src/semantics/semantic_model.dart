@@ -365,6 +365,7 @@ class SemanticModel {
   final unionExpressionPrefixes = <Expression, String>{};
   final captures = <CaptureExpression, List<(Symbol outer, Symbol copy)>>{};
   final shapes = <Node, List<String>>{};
+  final withPlans = <WithExpression, WithUpdateNode>{};
   final skipped = <Statement>{};
   final parts = <PartDirective>[];
   final asyncDefers = <DeferStatement>{};
@@ -756,4 +757,22 @@ class _NativeSurfaceMemo {
   final Map<String, String> backendTypeImports;
   final Map<String, Symbol> internalTypes;
   final Map<String, DartShape> dartShapes;
+}
+
+/// Tree plan for shallow and deep `with:` immutable object updates.
+class WithUpdateNode {
+  /// Creates a [WithUpdateNode].
+  const WithUpdateNode({
+    required this.className,
+    required this.allFields,
+    required this.directValues,
+    required this.nested,
+    required this.useCopyWith,
+  });
+
+  final String className;
+  final List<String> allFields;
+  final Map<String, Expression> directValues;
+  final Map<String, WithUpdateNode> nested;
+  final bool useCopyWith;
 }

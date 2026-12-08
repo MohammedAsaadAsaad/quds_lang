@@ -456,6 +456,57 @@ runCompiledAotExecutable(exePath: String) async -> Future<IdeAotRunResult>:
     sw.stop()
     return IdeAotRunResult(exitCode: 1, stdoutText: "", stderrText: "{e}", elapsedMs: sw.elapsedMilliseconds)
 
+findQudsPlayerExecutable() -> String?:
+  if not (Platform.isLinux or Platform.isMacOS or Platform.isWindows):
+    return null
+  home = Platform.environment["HOME"] ?? Platform.environment["USERPROFILE"] ?? ""
+  localAppData = Platform.environment["LOCALAPPDATA"] ?? ""
+  candidates: List<String> = [
+    if Platform.isWindows: "quds-player.exe" else: "quds-player",
+    if Platform.isWindows and localAppData.isNotEmpty: "{localAppData}\\Quds\\bin\\quds-player.exe" else: "",
+    if home.isNotEmpty: "{home}/.quds/bin/quds-player" else: "",
+    if home.isNotEmpty: "{home}/.local/bin/quds-player" else: "",
+    if Platform.isMacOS: "/Applications/Quds Player.app/Contents/MacOS/quds_player" else: "",
+  ]
+  for cand in candidates:
+    if cand.isEmpty:
+      continue
+    if cand.contains("/") or cand.contains("\\"):
+      if File(cand).existsSync():
+        return cand
+    else:
+      found = _whichSync(cand)
+      if found != null:
+        return found
+  return null
+
+launchQappInPlayer(qappPath: String, isArabic: bool) async -> Future<IdeAotRunResult>:
+  sw = Stopwatch()
+  sw.start()
+  if not File(qappPath).existsSync():
+    sw.stop()
+    return IdeAotRunResult(exitCode: 1, stdoutText: "", stderrText: _aotT(isArabic, "ملف الحزمة غير موجود: {qappPath}", "Bundle file not found: {qappPath}"), elapsedMs: sw.elapsedMilliseconds)
+  playerBin = findQudsPlayerExecutable()
+  if playerBin != null:
+    try:
+      await Process.start(playerBin, [qappPath], mode: ProcessStartMode.detached)
+      sw.stop()
+      return IdeAotRunResult(exitCode: 0, stdoutText: _aotT(isArabic, "تم فتح الحزمة في Quds Player: {playerBin} {qappPath}", "Launched in Quds Player: {playerBin} {qappPath}"), stderrText: "", elapsedMs: sw.elapsedMilliseconds)
+    catch e:
+      sw.stop()
+      return IdeAotRunResult(exitCode: 1, stdoutText: "", stderrText: "{e}", elapsedMs: sw.elapsedMilliseconds)
+  qudsBin = _resolveQudsExecutable()
+  if qudsBin != null:
+    try:
+      await Process.start(qudsBin, ["app", "run", qappPath], mode: ProcessStartMode.detached)
+      sw.stop()
+      return IdeAotRunResult(exitCode: 0, stdoutText: _aotT(isArabic, "تم تشغيل الحزمة عبر quds CLI: {qudsBin} app run {qappPath}", "Launched via quds CLI: {qudsBin} app run {qappPath}"), stderrText: "", elapsedMs: sw.elapsedMilliseconds)
+    catch e:
+      sw.stop()
+      return IdeAotRunResult(exitCode: 1, stdoutText: "", stderrText: "{e}", elapsedMs: sw.elapsedMilliseconds)
+  sw.stop()
+  return IdeAotRunResult(exitCode: 127, stdoutText: "", stderrText: _aotT(isArabic, "لم يتم العثور على Quds Player (`quds-player`) على الجهاز. ثبّته عبر Quds Desktop Installer أو افتح الملف يدوياً: {qappPath}", "Quds Player (`quds-player`) was not found on PATH. Install it via Quds Desktop Installer or open manually: {qappPath}"), elapsedMs: sw.elapsedMilliseconds)
+
 buildIdeBuildDropdownEntries(isArabic: bool, textPrimary: Color, textMuted: Color, accentColor: Color) -> List<PopupMenuEntry<String>>:
   host = _hostOsId()
   desktopTitle = if host == "windows": "Windows" else if host == "macos": "macOS" else: "Linux"
@@ -468,6 +519,7 @@ buildIdeBuildDropdownEntries(isArabic: bool, textPrimary: Color, textMuted: Colo
     PopupMenuItem<String>(value: "aot_options", height: 36.0, child: Row(children: [Icon(Icons.tune_rounded, size: 15.5, color: Color(0xFFF59E0B)), SizedBox(width: 9.0), Text(_aotT(isArabic, "إعدادات البناء الأصلي وفحص الأدوات…", "Native AOT Targets & Toolchain…"), style: TextStyle(color: textPrimary, fontSize: 12.0, fontWeight: FontWeight.w600))])),
     PopupMenuItem<String>(enabled: false, height: 9.0, padding: EdgeInsets.zero, child: Divider(height: 1.0, thickness: 1.0, color: Color(0xFF334155))),
     PopupMenuItem<String>(enabled: false, height: 26.0, child: Text(_aotT(isArabic, "الحزم المحمولة (Bytecode VM)", "PORTABLE BYTECODE (VM)"), style: TextStyle(color: textMuted, fontSize: 10.2, fontWeight: FontWeight.w800, letterSpacing: 0.4))),
+    PopupMenuItem<String>(value: "run_in_player", height: 38.0, child: Row(children: [Icon(Icons.play_circle_outline_rounded, size: 15.5, color: Color(0xFF10B981)), SizedBox(width: 9.0), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [Text(_aotT(isArabic, "تشغيل فوري في Quds Player (.qapp)", "Run in Quds Player (.qapp)"), style: TextStyle(color: textPrimary, fontSize: 12.0, fontWeight: FontWeight.w700)), Text(_aotT(isArabic, "تحزيم وتشغيل فوري بنقرة واحدة", "One-click pack & launch in Player"), style: TextStyle(color: textMuted, fontSize: 10.0))]))])),
     PopupMenuItem<String>(value: "pack_qapp", height: 36.0, child: Row(children: [Icon(Icons.archive_outlined, size: 15.5, color: accentColor), SizedBox(width: 9.0), Text(_aotT(isArabic, "تحزيم .qapp / .qpkg لـ Quds Player…", "Package .qapp / .qpkg for Quds Player…"), style: TextStyle(color: textPrimary, fontSize: 12.0, fontWeight: FontWeight.w600))]))
   ]
   return entries

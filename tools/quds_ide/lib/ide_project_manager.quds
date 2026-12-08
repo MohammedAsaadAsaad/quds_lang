@@ -470,6 +470,63 @@ createDiskProject(id: String, name: String, kind: String) async -> Future<Direct
       File("{projDir.path}/README.md").writeAsStringSync("# {name} — بوابة ويب متكاملة (Quds Web + API)\n\nمبنية عبر Quds IDE v2.4 وتعمل مباشرة على خادم `QudsHttpServer` المدمج أو لوحة إدارة الويب.\n")
     return projDir
 
+  if kind == "flutter_aot_app":
+    Directory("{projDir.path}/lib").createSync(recursive: true)
+    Directory("{projDir.path}/test").createSync(recursive: true)
+    pubspecYaml = "name: {finalId}\ndescription: \"{name} — Native AOT Flutter app written in Quds 1.4\"\npublish_to: \"none\"\nversion: 1.0.0+1\n\nenvironment:\n  sdk: \">=3.3.0 <4.0.0\"\n\ndependencies:\n  flutter:\n    sdk: flutter\n\nflutter:\n  uses-material-design: true\n"
+    qudsYamlAot = "name: {finalId}\nversion: 1.0.0\ndescription: \"{name} — Flutter AOT (Desktop & Android)\"\nentry: lib/main.quds\nflutter: true\ntarget: aot\n"
+    flutterMainQuds = r"""# __APP_NAME__ — تطبيق Flutter أصلي (AOT) بلغة قدس 1.4
+use package:flutter/material.dart
+
+main() -> void:
+  runApp(QudsAotApp())
+
+class QudsAotApp extends StatelessWidget:
+  build(context: BuildContext) -> Widget:
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: "__APP_NAME__",
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: Color(0xFF10B981), brightness: Brightness.dark),
+        useMaterial3: true,
+      ),
+      home: HomePage(),
+    )
+
+class HomePage extends StatefulWidget:
+  createState() -> State<HomePage> = _HomePageState()
+
+class _HomePageState extends State<HomePage>:
+  var counter: int = 0
+  var status: String = "Ready for Native AOT (Desktop & Android APK)"
+
+  build(context: BuildContext) -> Widget:
+    return Scaffold:
+      appBar: AppBar(title: Text("__APP_NAME__"))
+      body: Center:
+        child: Column:
+          mainAxisSize: MainAxisSize.min
+          children:
+            Text(status, style: TextStyle(fontSize: 15.0))
+            SizedBox(height: 16.0)
+            Text("Count: {counter}", style: TextStyle(fontSize: 36.0, fontWeight: FontWeight.bold))
+            SizedBox(height: 20.0)
+            ElevatedButton(
+              onPressed: () -> :
+                setState(() -> :
+                  counter += 1
+                  status = "Updated natively at step {counter}"
+                )
+              ,
+              child: Text("Increment")
+            )
+""".replaceAll("__APP_NAME__", name)
+    File("{projDir.path}/pubspec.yaml").writeAsStringSync(pubspecYaml)
+    File("{projDir.path}/quds.yaml").writeAsStringSync(qudsYamlAot)
+    File("{projDir.path}/lib/main.quds").writeAsStringSync(flutterMainQuds)
+    File("{projDir.path}/README.md").writeAsStringSync("# {name}\n\nReady-to-build **Flutter Desktop / Android (Native AOT)** project written in Quds 1.4.\n\nUse the Build dropdown in Quds IDE -> **Flutter Desktop AOT** or **Flutter Android APK (AOT)**.\n")
+    return projDir
+
   Directory("{projDir.path}/lib/models").createSync(recursive: true)
   Directory("{projDir.path}/lib/services").createSync(recursive: true)
   Directory("{projDir.path}/assets").createSync(recursive: true)

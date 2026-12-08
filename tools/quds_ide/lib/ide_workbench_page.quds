@@ -38,6 +38,7 @@ _allProjectTemplates() -> List<_IdeTemplateMeta>:
     _IdeTemplateMeta(id: "table_analytics", category: "v2", arTitle: "تحليل جداول quds:table", enTitle: "Indexed Table Analytics", arDesc: "فهارس فورية + where/groupBy/aggregate", enDesc: "Indexed DataFrame queries & aggregations", icon: Icons.table_chart_rounded, accent: Color(0xFF10B981)),
     _IdeTemplateMeta(id: "workers_streams", category: "v2", arTitle: "أنوية Workers و Streams", enTitle: "Workers & Lazy Streams", arDesc: "توازي متعدد الأنوية + تدفقات كسولة O(1)", enDesc: "Multi-core workers.map + lazy O(1) streams", icon: Icons.bolt_rounded, accent: Color(0xFFF59E0B)),
     _IdeTemplateMeta(id: "mcp_ai_audit", category: "v2", arTitle: "أدوات الذكاء MCP والمراقبة", enTitle: "AI MCP Tools & Audit", arDesc: "@tool + JSON-RPC MCP + سجل quds:audit", enDesc: "@tool decorator + MCP dispatch + live audit", icon: Icons.smart_toy_rounded, accent: Color(0xFF8B5CF6)),
+    _IdeTemplateMeta(id: "flutter_aot_app", category: "standard", arTitle: "تطبيق Flutter أصلي (AOT)", enTitle: "Flutter Desktop/Android AOT", arDesc: "مشروع Flutter جاهز للبناء الأصلي (Desktop / APK) بقدس 1.4", enDesc: "Ready-to-build Flutter AOT project (Desktop / APK) in Quds 1.4", icon: Icons.rocket_launch_rounded, accent: Color(0xFF10B981)),
     _IdeTemplateMeta(id: "sdui_app", category: "standard", arTitle: "تطبيق واجهة حديث", enTitle: "Modern UI App", arDesc: "quds:ui + quds:storage + تنقلات سلسة", enDesc: "quds:ui + quds:storage + transitions", icon: Icons.dashboard_customize_rounded, accent: Color(0xFF38BDF8)),
     _IdeTemplateMeta(id: "canvas_3d_app", category: "standard", arTitle: "رسوم 2D و 3D تفاعلية", enTitle: "2D/3D Interactive App", arDesc: "ui.canvas + ui.viewport3d + حزم pub.dev", enDesc: "ui.canvas + ui.viewport3d + pub.dev", icon: Icons.auto_graph_rounded, accent: Color(0xFF818CF8)),
     _IdeTemplateMeta(id: "ui_app", category: "standard", arTitle: "مختبر موجات تفاعلي", enTitle: "Interactive Viz Lab", arDesc: "quds:viz مع منحنيات وشرائح تحكّم", enDesc: "quds:viz curves & interactive sliders", icon: Icons.waves_rounded, accent: Color(0xFF2DD4BF)),
@@ -1203,6 +1204,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _handleBuildDropdownAction(action: String) -> void:
     if action == "pack_qapp":
       _openPackageExportSheet()
+    else if action == "run_in_player":
+      _packAndRunInPlayer()
     else if action == "aot_options":
       _openNativeAotDialog("exe")
     else if action == "aot_exe":
@@ -1213,6 +1216,29 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       _runNativeAotBuild("flutter_desktop", true, "")
     else if action == "aot_flutter_apk":
       _runNativeAotBuild("flutter_apk", true, "")
+
+  _packAndRunInPlayer() async -> Future<void>:
+    _saveAllFiles()
+    if activeProjectDir.isEmpty:
+      return
+    try:
+      res = await exportProjectAsQapp(activeProjectDir, workspace, "1.2.0", "ui", false)
+      launch = await launchQappInPlayer(res.filePath, widget.isArabic)
+      if not mounted:
+        return
+      setState(() -> :
+        showBottomPanel = true
+        bottomTab = 1
+        consoleLines.add("📦 .qapp -> {res.filePath} ({(res.sizeBytes / 1024.0).toStringAsFixed(1)} KB)")
+        if launch.exitCode == 0:
+          consoleLines.add("▶ {launch.stdoutText}")
+        else:
+          consoleLines.add("⚠ {launch.stderrText}")
+      )
+      _showSnack(if launch.exitCode == 0: t("تم تشغيل الحزمة في Quds Player!", "Launched .qapp in Quds Player!") else: launch.stderrText)
+    catch e:
+      if mounted:
+        _showSnack(t("فشل تحزيم أو تشغيل الحزمة: {e}", "Failed to pack or launch .qapp: {e}"))
 
   _openNativeAotDialog(initialTarget: String) -> void:
     _saveAllFiles()

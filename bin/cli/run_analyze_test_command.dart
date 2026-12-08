@@ -707,6 +707,8 @@ Future<void> _test(List<String> arguments) async {
   var enableAsserts = true;
   var reporter = 'compact';
   String? coveragePath;
+  String? coverageHtmlPath;
+  var watchMode = false;
   final targets = <String>[];
 
   for (var i = 1; i < arguments.length; i++) {
@@ -739,6 +741,14 @@ Future<void> _test(List<String> arguments) async {
       coveragePath = 'coverage/lcov.info';
     } else if (arg.startsWith('--coverage=')) {
       coveragePath = arg.substring('--coverage='.length);
+    } else if (arg == '--html') {
+      coverageHtmlPath = 'coverage/index.html';
+      coveragePath ??= 'coverage/lcov.info';
+    } else if (arg.startsWith('--html=')) {
+      coverageHtmlPath = arg.substring('--html='.length);
+      coveragePath ??= 'coverage/lcov.info';
+    } else if (arg == '--watch' || arg == '-w') {
+      watchMode = true;
     } else if (arg == '-r' || arg == '--reporter') {
       if (i + 1 >= arguments.length) {
         stderr.writeln('Missing value for $arg');
@@ -912,19 +922,89 @@ Future<void> _test(List<String> arguments) async {
   }
   if (coveragePath != null && files.isNotEmpty) {
     final reports = <QudsFileCoverage>[];
+    final sources = <String, String>{};
     for (final f in files) {
+      final src = f.readAsStringSync();
+      sources[f.path] = src;
       reports.add(await collectQudsFileCoverage(
-        f.readAsStringSync(),
+        src,
         filePath: f.path,
       ));
     }
     final outFile = writeLcovFile(reports, coveragePath);
     stdout.writeln('Wrote LCOV coverage -> ${outFile.path}');
+    if (coverageHtmlPath != null) {
+      final htmlFile =
+          writeCoverageHtmlFile(reports, coverageHtmlPath, sources: sources);
+      stdout.writeln('Wrote HTML coverage -> ${htmlFile.path}');
+    }
     stdout.write(formatCoverageSummary(reports));
   }
   ui.detail(
       'Test run finished in ${ui.formatDuration(totalWatch.elapsed)} ($passedSuites/${files.length} suites passed).');
   exitCode = worstExit;
+
+  if (watchMode) {
+    stdout.writeln(
+        '[watch] Watching ${files.length} test file${files.length == 1 ? '' : 's'} for changes (Ctrl+C to stop)...');
+    final mtimes = <String, DateTime>{};
+    List<File> scanWatched() {
+      final list = <File>[...files];
+      final libDir = Directory('${rootDir.path}/lib');
+      if (libDir.existsSync()) {
+        _collectQudsFiles(libDir, list, <String>{});
+      }
+      final seenPaths = <String>{};
+      return [
+        for (final f in list)
+          if (f.existsSync() && seenPaths.add(f.absolute.path)) f,
+      ];
+    }
+
+    for (final f in scanWatched()) {
+      mtimes[f.absolute.path] = f.lastModifiedSync();
+    }
+    while (true) {
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      final changed = <File>[];
+      for (final f in scanWatched()) {
+        final modified = f.lastModifiedSync();
+        final prev = mtimes[f.absolute.path];
+        if (prev == null || modified.isAfter(prev)) {
+          mtimes[f.absolute.path] = modified;
+          changed.add(f);
+        }
+      }
+      if (changed.isEmpty) continue;
+      final affected = <File>{};
+      for (final c in changed) {
+        final abs = c.absolute.path;
+        final direct = files.where((t) => t.absolute.path == abs).toList();
+        if (direct.isNotEmpty) {
+          affected.addAll(direct);
+        } else {
+          final base = c.uri.pathSegments.last;
+          final matching = files
+              .where(
+                  (t) => t.existsSync() && t.readAsStringSync().contains(base))
+              .toList();
+          affected.addAll(matching.isNotEmpty ? matching : files);
+        }
+      }
+      stdout.writeln(
+          '[watch] Changed ${changed.map((f) => f.path).join(', ')} -> re-running ${affected.length} suite(s)...');
+      for (final t in affected) {
+        await _runTestFile(
+          t,
+          regexPatterns: regexPatterns,
+          plainPatterns: plainPatterns,
+          failFast: failFast,
+          enableAsserts: enableAsserts,
+          reporter: reporter,
+        );
+      }
+    }
+  }
 }
 
 Iterable<Statement> _activeTestStatements(

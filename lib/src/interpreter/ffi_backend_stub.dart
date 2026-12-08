@@ -23,4 +23,8 @@ double invokeDouble2(QudsNativeLibraryHandle handle, String symbol, double arg0,
 int invokeInt1(QudsNativeLibraryHandle handle, String symbol, int arg0) =>
     throw UnsupportedError('Native FFI is not available on this platform.');
 
+int invokeInt2(
+        QudsNativeLibraryHandle handle, String symbol, int arg0, int arg1) =>
+    throw UnsupportedError('Native FFI is not available on this platform.');
+
 void closeNativeLibrary(QudsNativeLibraryHandle handle) {}

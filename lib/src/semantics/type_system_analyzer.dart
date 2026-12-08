@@ -630,9 +630,7 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
   }
 
   String ifExpression(IfExpression node) {
-    if (expression(node.condition) != 'bool') {
-      fail('if condition must be bool', node.condition);
-    }
+    _requireBool(node.condition, 'if condition must be bool');
     final thenType = _withPromoted(
       _promotions(node.condition, whenTrue: true),
       () => expression(node.thenValue),

@@ -1187,6 +1187,14 @@ mixin _StatementAnalyzer on _AnalyzerBase {
     if (raw.startsWith('readonly ')) {
       error('E307', 'A readonly reference cannot be mutated', node.target);
     }
+    if (raw == 'dynamic' || raw == 'Map') {
+      final value = expression(node.value);
+      if (node.operator != '=' && node.operator != '??=') {
+        binaryType(readType,
+            node.operator.substring(0, node.operator.length - 1), value, node);
+      }
+      return;
+    }
     final isMap = raw.startsWith('Map<');
     if (!isMap && _listElement(raw) == null) {
       final indexType = model.types[node.target.index]!;
@@ -1337,6 +1345,18 @@ mixin _StatementAnalyzer on _AnalyzerBase {
   }
 
   bool _assignNativeMember(MemberAssignment node, String raw, String type) {
+    if (type == 'dynamic') {
+      final value = expression(node.value);
+      if (node.operator != '=' && node.operator != '??=') {
+        binaryType(
+          'dynamic',
+          node.operator.substring(0, node.operator.length - 1),
+          value,
+          node,
+        );
+      }
+      return true;
+    }
     final isTypeRef = model.references[node.object]?.nativeTop?.isType == true;
     final shape = _nativeShape(type);
     final sdk = isTypeRef
@@ -1491,6 +1511,13 @@ mixin _StatementAnalyzer on _AnalyzerBase {
       return type.substring(7, type.length - 1);
     }
     if (type == 'String') return 'String';
+    if (type == 'dynamic' ||
+        type == 'List' ||
+        type == 'Set' ||
+        type == 'Iterable' ||
+        type == 'Stream') {
+      return 'dynamic';
+    }
     fail('for-in requires a List, Set, range, iterable, or String', node);
   }
 

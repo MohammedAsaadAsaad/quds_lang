@@ -823,6 +823,7 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
       fail('Invalid unary operator ${node.operator} for $type', node);
     }
     if (node.operator == '!') {
+      if (type == 'dynamic') return 'dynamic';
       if (isNullableType(type)) return unwrap(type);
       final op = node.operand;
       if (op is Identifier && _promoted.containsKey(op.name)) {
@@ -830,7 +831,9 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
         if (sym != null && isNullableType(sym.type)) return type;
       }
     }
-    if (node.operator == 'not' && type == 'bool') return 'bool';
+    if (node.operator == 'not' && (type == 'bool' || type == 'dynamic')) {
+      return 'bool';
+    }
     fail('Invalid unary operator ${node.operator} for $type', node);
   }
 

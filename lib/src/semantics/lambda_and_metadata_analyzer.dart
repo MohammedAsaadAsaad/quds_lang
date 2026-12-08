@@ -2238,6 +2238,9 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       final lookup = nullableType(value);
       return _readonlyView(raw, lookup);
     }
+    if (type == 'dynamic' || type == 'Map') {
+      return _readonlyView(raw, 'dynamic');
+    }
     if (type == 'String') {
       if (!compatible(indexType, 'int')) {
         fail('String index must be int', node.index);
@@ -2567,7 +2570,7 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
           'A nullable value is used where a non-null value is required',
           condition);
     }
-    if (type != 'bool') fail(message, condition);
+    if (type != 'bool' && type != 'dynamic') fail(message, condition);
   }
 
   void _withPromotions(Map<String, String> extra, void Function() body) {
@@ -2992,7 +2995,10 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
             'A nullable value is used where a non-null value is required',
             node);
       }
-      if (left == 'bool' && right == 'bool') return 'bool';
+      if ((left == 'bool' || left == 'dynamic') &&
+          (right == 'bool' || right == 'dynamic')) {
+        return 'bool';
+      }
     }
     if (!isNullableType(left) && op != '??') {
       final owner = _typeSymbol(_genericHead(unwrap(left)))?.classDeclaration;
@@ -3049,6 +3055,10 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         native.parameters.length == 1 &&
         compatible(right, native.parameters.single.$2)) {
       return native.type;
+    }
+    if (left == 'dynamic' || right == 'dynamic') {
+      if ({'<', '<=', '>', '>='}.contains(op)) return 'bool';
+      return 'dynamic';
     }
     error('E300', 'Operator $op is not defined for $left and $right', node);
   }

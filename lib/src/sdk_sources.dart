@@ -19591,6 +19591,38 @@ jsonEquals(a: Object?, b: Object?) -> bool:
   return a == b
 ''';
 
+/// Source of `quds:ffi`. Kept equal to `lib/sdk/ffi.quds`.
+const ffiSdkSource = r'''
+# Native C dynamic library FFI bridge (`quds:ffi`).
+#
+# Provides unified API parity across the embedded Quds VM (policy-gated via
+# `QudsExecutionPolicy.allowFfi`) and compiled Dart / `quds compile exe`
+# targets (backed by `dart:ffi`).
+
+/// Returns `true` when native C FFI is available on the current platform.
+isSupported() -> bool = false
+
+/// Opens a native shared library by path (or `"process"` for the current
+/// process symbols) and returns an integer library handle.
+open(path: String) -> int = 0
+
+/// Invokes a native `double fn(double)` C symbol.
+callDouble1(handle: int, symbol: String, x: double) -> double = 0.0
+
+/// Invokes a native `double fn(double, double)` C symbol.
+callDouble2(handle: int, symbol: String, x: double, y: double) -> double = 0.0
+
+/// Invokes a native `int32_t fn(int32_t)` C symbol.
+callInt1(handle: int, symbol: String, x: int) -> int = 0
+
+/// Invokes a native `int32_t fn(int32_t, int32_t)` C symbol.
+callInt2(handle: int, symbol: String, x: int, y: int) -> int = 0
+
+/// Releases an opened library handle and clears cached symbol bindings.
+close(handle: int) -> void:
+  return
+''';
+
 const embeddedSdk = <String, String>{
   'core': coreSdkSource,
   'ext': extSdkSource,
@@ -19599,4 +19631,5 @@ const embeddedSdk = <String, String>{
   'collection': collectionSdkSource,
   'async': asyncSdkSource,
   'json': jsonSdkSource,
+  'ffi': ffiSdkSource,
 };

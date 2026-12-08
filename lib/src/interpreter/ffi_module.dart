@@ -140,6 +140,29 @@ QudsHostModule buildQudsFfiModule(QudsExecutionPolicy Function() getPolicy) {
         },
         isSync: true,
       ),
+      'callInt2': QudsNativeFunction(
+        'callInt2',
+        (pos, named, ctx) {
+          requireFfiAllowed(ctx);
+          if (pos.length < 4 ||
+              pos[1] is! String ||
+              pos[2] is! int ||
+              pos[3] is! int) {
+            throw QudsRuntimeException(
+              'ffi.callInt2(handle, symbol, x, y) expects (int, String, int, int).',
+              ctx.span,
+            );
+          }
+          final handle = resolveHandle(pos[0], ctx);
+          return backend.invokeInt2(
+            handle,
+            pos[1] as String,
+            pos[2] as int,
+            pos[3] as int,
+          );
+        },
+        isSync: true,
+      ),
       'close': QudsNativeFunction(
         'close',
         (pos, named, ctx) {

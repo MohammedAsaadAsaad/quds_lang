@@ -64,7 +64,8 @@ abstract final class QudsFnBytecodeOptimizer {
       op == QudsFnOp.throwErr ||
       op == QudsFnOp.rethrowErr ||
       op == QudsFnOp.jump ||
-      op == QudsFnOp.jumpBack;
+      op == QudsFnOp.jumpBack ||
+      op == QudsFnOp.matchTable;
 
   /// Optimizes [fn] and returns the optimized [QudsCompiledUserFn].
   static QudsCompiledUserFn optimize(QudsCompiledUserFn fn) =>
@@ -103,6 +104,11 @@ abstract final class QudsFnBytecodeOptimizer {
         final op = c[pc];
         if (_isJumpOp(op)) {
           leaders.add(c[pc + 2]);
+          leaders.add(pc + 4);
+        } else if (op == QudsFnOp.matchTable) {
+          final spec = constants[c[pc + 2]] as QudsFnMatchTableSpec;
+          leaders.addAll(spec.targets.values);
+          if (spec.defaultPc >= 0) leaders.add(spec.defaultPc);
           leaders.add(pc + 4);
         }
       }
@@ -372,6 +378,12 @@ abstract final class QudsFnBytecodeOptimizer {
       }
       if (_isJumpOp(op)) {
         markPc(code[pc + 2]);
+      } else if (op == QudsFnOp.matchTable) {
+        final spec = constants[code[pc + 2]] as QudsFnMatchTableSpec;
+        for (final targetPc in spec.targets.values) {
+          markPc(targetPc);
+        }
+        if (spec.defaultPc >= 0) markPc(spec.defaultPc);
       }
       if (!_isUnconditionalTerminator(op) && idx + 1 < nInst) {
         markPc(pc + 4);
@@ -398,6 +410,20 @@ abstract final class QudsFnBytecodeOptimizer {
     int remapPc(int oldPc) {
       final idx = (oldPc >> 2).clamp(0, nInst);
       return oldToNewPc[idx];
+    }
+
+    for (var i = 0; i < constants.length; i++) {
+      final c = constants[i];
+      if (c is QudsFnMatchTableSpec) {
+        final remapped = <Object?, int>{
+          for (final entry in c.targets.entries)
+            entry.key: remapPc(entry.value),
+        };
+        constants[i] = QudsFnMatchTableSpec(
+          remapped,
+          c.defaultPc >= 0 ? remapPc(c.defaultPc) : -1,
+        );
+      }
     }
 
     final outCode = Int32List(newPc);

@@ -97,6 +97,13 @@ abstract final class QudsFnOp {
   static const int getThisField = 57;
   static const int setThisField = 58;
   static const int loadThis = 59;
+  static const int matchTable = 60;
+}
+
+class QudsFnMatchTableSpec {
+  QudsFnMatchTableSpec(this.targets, this.defaultPc);
+  final Map<Object?, int> targets;
+  int defaultPc;
 }
 
 /// Exception handler entry in a [QudsCompiledUserFn]'s exception table.
@@ -1784,6 +1791,9 @@ class QudsFnBytecodeCompiler {
         _emit(QudsFnOp.makeMap, dst, start, count, expr.span);
         return dst;
 
+      case MatchExpression():
+        return _compileLiteralMatchExpression(expr);
+
       case CallExpression(:final callee, :final arguments):
         for (final a in arguments) {
           if (a.name != null || a.value is SpreadElement) {
@@ -1791,6 +1801,10 @@ class QudsFnBytecodeCompiler {
           }
         }
         if (callee is MemberAccess) {
+          if (!callee.nullAware) {
+            final chained = _tryCompileChainedListPipeline(expr);
+            if (chained != null) return chained;
+          }
           final recvReg = _compileExpr(callee.object);
           if (!callee.nullAware &&
               callee.name == 'unwrap' &&
@@ -2060,6 +2074,306 @@ class QudsFnBytecodeCompiler {
 
     _patchJump(jEnd, _code.length);
     return dst;
+  }
+
+  /// Fuses chains of 2+ List higher-order operations such as
+  /// `xs.where(p).map(f).fold(init, combine)` into a SINGLE register bytecode
+  /// loop with zero intermediate List allocations, guarded by a runtime
+  /// `is List` check with exact left-to-right fallback for non-List receivers.
+  int? _tryCompileChainedListPipeline(CallExpression outer) {
+    final outerCallee = outer.callee;
+    if (outerCallee is! MemberAccess || outerCallee.nullAware) return null;
+    final termName = outerCallee.name;
+    final isFold = termName == 'fold';
+    final isUnaryTerm = termName == 'map' ||
+        termName == 'where' ||
+        termName == 'any' ||
+        termName == 'every';
+    if (!isFold && !isUnaryTerm) return null;
+    if (isUnaryTerm && outer.arguments.length != 1) return null;
+    if (isFold && outer.arguments.length != 2) return null;
+
+    final termLambda =
+        isFold ? outer.arguments[1].value : outer.arguments[0].value;
+    if (termLambda is! Lambda ||
+        termLambda.isAsync ||
+        termLambda.expressionBody == null) {
+      return null;
+    }
+    if (termLambda.parameters.length != (isFold ? 2 : 1)) return null;
+    for (final p in termLambda.parameters) {
+      if (!_isSimplePositionalParam(p)) return null;
+    }
+
+    // Peel intermediate `.where(p)` / `.map(f)` stages from receiver chain.
+    final stages = <(String, Lambda, SourceSpan)>[];
+    var cursor = outerCallee.object;
+    while (cursor is CallExpression) {
+      final c = cursor.callee;
+      if (c is! MemberAccess || c.nullAware) break;
+      if (c.name != 'where' && c.name != 'map') break;
+      if (cursor.arguments.length != 1) break;
+      if (cursor.arguments[0].name != null) break;
+      final lam = cursor.arguments[0].value;
+      if (lam is! Lambda ||
+          lam.isAsync ||
+          lam.expressionBody == null ||
+          lam.parameters.length != 1 ||
+          !_isSimplePositionalParam(lam.parameters[0])) {
+        break;
+      }
+      stages.add((c.name, lam, cursor.span));
+      cursor = c.object;
+    }
+    // Single-stage calls are handled by `_tryCompileFusedListHigherOrder`.
+    if (stages.isEmpty) return null;
+    final orderedStages = stages.reversed.toList();
+    final span = outer.span;
+
+    final baseReg = _compileExpr(cursor);
+    final initReg = isFold ? _compileExpr(outer.arguments[0].value) : -1;
+
+    final dst = _allocReg();
+    final isListReg = _allocReg();
+    final typeSpec = _addConst(const _FnTypeTestSpec('is', 'List'));
+    _emit(QudsFnOp.typeTest, isListReg, baseReg, typeSpec, span);
+    final jFallback = _emit(QudsFnOp.jumpIfFalse, isListReg, 0, 0, span);
+
+    // --- Single fused zero-allocation loop ---
+    final lenReg = _allocReg();
+    final idxReg = _allocReg();
+    final oneReg = _allocReg();
+    final curReg = _allocReg();
+    final cmpReg = _allocReg();
+    final discardReg = _allocReg();
+
+    _emit(QudsFnOp.getLength, lenReg, baseReg, 0, span);
+    _emit(QudsFnOp.loadConst, idxReg, _addConst(0), 0, span);
+    _emit(QudsFnOp.loadConst, oneReg, _addConst(1), 0, span);
+
+    if (termName == 'map' || termName == 'where') {
+      _emit(QudsFnOp.makeList, dst, 0, 0, span);
+    } else if (isFold) {
+      if (dst != initReg) _emit(QudsFnOp.move, dst, initReg, 0, span);
+    } else if (termName == 'any') {
+      _emit(QudsFnOp.loadConst, dst, _addConst(false), 0, span);
+    } else if (termName == 'every') {
+      _emit(QudsFnOp.loadConst, dst, _addConst(true), 0, span);
+    }
+
+    final loopStart = _code.length;
+    _emit(QudsFnOp.lt, cmpReg, idxReg, lenReg, span);
+    final jDone = _emit(QudsFnOp.jumpIfFalse, cmpReg, 0, 0, span);
+    _emit(QudsFnOp.getIndex, curReg, baseReg, idxReg, span);
+
+    final savedBodyReg = _nextReg;
+    final skipJumps = <int>[];
+
+    // Execute intermediate `.where` / `.map` stages in-register.
+    for (final (stageName, lam, stageSpan) in orderedStages) {
+      final p = lam.parameters[0];
+      final stageScope = <String, (int, bool, bool)>{};
+      if (_capturedNames.contains(p.name)) {
+        final box = _allocReg();
+        _emit(QudsFnOp.move, box, curReg, 0, stageSpan);
+        _emit(QudsFnOp.boxLocal, box, _addConst(p.name), 0, stageSpan);
+        stageScope[p.name] = (box, false, true);
+      } else {
+        stageScope[p.name] = (curReg, false, false);
+      }
+      _scopes.add(stageScope);
+      final stageVal = _compileExpr(lam.expressionBody!);
+      _scopes.removeLast();
+      if (stageName == 'where') {
+        skipJumps.add(_emit(QudsFnOp.jumpIfFalse, stageVal, 0, 0, stageSpan));
+      } else {
+        // `map` transforms `curReg` in place for subsequent stages.
+        if (stageVal != curReg) {
+          _emit(QudsFnOp.move, curReg, stageVal, 0, stageSpan);
+        }
+      }
+    }
+
+    // Execute terminal stage on surviving `curReg`.
+    final termScope = <String, (int, bool, bool)>{};
+    if (isFold) {
+      final pAcc = termLambda.parameters[0];
+      final pElem = termLambda.parameters[1];
+      if (_capturedNames.contains(pAcc.name)) {
+        final boxAcc = _allocReg();
+        _emit(QudsFnOp.move, boxAcc, dst, 0, span);
+        _emit(QudsFnOp.boxLocal, boxAcc, _addConst(pAcc.name), 0, span);
+        termScope[pAcc.name] = (boxAcc, false, true);
+      } else {
+        termScope[pAcc.name] = (dst, false, false);
+      }
+      if (_capturedNames.contains(pElem.name)) {
+        final boxElem = _allocReg();
+        _emit(QudsFnOp.move, boxElem, curReg, 0, span);
+        _emit(QudsFnOp.boxLocal, boxElem, _addConst(pElem.name), 0, span);
+        termScope[pElem.name] = (boxElem, false, true);
+      } else {
+        termScope[pElem.name] = (curReg, false, false);
+      }
+    } else {
+      final pElem = termLambda.parameters[0];
+      if (_capturedNames.contains(pElem.name)) {
+        final boxElem = _allocReg();
+        _emit(QudsFnOp.move, boxElem, curReg, 0, span);
+        _emit(QudsFnOp.boxLocal, boxElem, _addConst(pElem.name), 0, span);
+        termScope[pElem.name] = (boxElem, false, true);
+      } else {
+        termScope[pElem.name] = (curReg, false, false);
+      }
+    }
+    _scopes.add(termScope);
+    final termVal = _compileExpr(termLambda.expressionBody!);
+    _scopes.removeLast();
+
+    int? jShortCircuit;
+    if (termName == 'map') {
+      _emit(QudsFnOp.listAdd, discardReg, dst, termVal, span);
+    } else if (termName == 'where') {
+      final jSkip = _emit(QudsFnOp.jumpIfFalse, termVal, 0, 0, span);
+      _emit(QudsFnOp.listAdd, discardReg, dst, curReg, span);
+      _patchJump(jSkip, _code.length);
+    } else if (isFold) {
+      if (termVal != dst) _emit(QudsFnOp.move, dst, termVal, 0, span);
+    } else if (termName == 'any') {
+      final jCont = _emit(QudsFnOp.jumpIfFalse, termVal, 0, 0, span);
+      _emit(QudsFnOp.loadConst, dst, _addConst(true), 0, span);
+      jShortCircuit = _emit(QudsFnOp.jump, 0, 0, 0, span);
+      _patchJump(jCont, _code.length);
+    } else if (termName == 'every') {
+      final jCont = _emit(QudsFnOp.jumpIfTrue, termVal, 0, 0, span);
+      _emit(QudsFnOp.loadConst, dst, _addConst(false), 0, span);
+      jShortCircuit = _emit(QudsFnOp.jump, 0, 0, 0, span);
+      _patchJump(jCont, _code.length);
+    }
+
+    final continuePc = _code.length;
+    for (final j in skipJumps) {
+      _patchJump(j, continuePc);
+    }
+    _nextReg = savedBodyReg;
+    _emit(QudsFnOp.add, idxReg, idxReg, oneReg, span);
+    final bodyOps = ((_code.length - loopStart) >> 2).clamp(1, 10000);
+    _emit(QudsFnOp.jumpBack, 0, loopStart, bodyOps, span);
+
+    final afterFast = _code.length;
+    _patchJump(jDone, afterFast);
+    if (jShortCircuit != null) _patchJump(jShortCircuit, afterFast);
+    final jEnd = _emit(QudsFnOp.jump, 0, 0, 0, span);
+
+    // --- Non-List runtime fallback: replay each stage via dynamic member call ---
+    _patchJump(jFallback, _code.length);
+    var curFallbackReg = baseReg;
+    for (final (stageName, lam, stageSpan) in orderedStages) {
+      final fnReg = _compileExpr(lam);
+      final nextRecv = _allocReg();
+      final spec = _addConst(_FnMemberCallSpec(stageName, false, fnReg, 1));
+      _emit(QudsFnOp.callMember1, nextRecv, curFallbackReg, spec, stageSpan);
+      curFallbackReg = nextRecv;
+    }
+    if (isUnaryTerm) {
+      final fnReg = _compileExpr(termLambda);
+      final spec = _addConst(_FnMemberCallSpec(termName, false, fnReg, 1));
+      _emit(QudsFnOp.callMember1, dst, curFallbackReg, spec, span);
+    } else {
+      final start = _allocContiguous(2);
+      if (initReg != start) _emit(QudsFnOp.move, start, initReg, 0, span);
+      final fnReg = _compileExpr(termLambda);
+      if (fnReg != start + 1) _emit(QudsFnOp.move, start + 1, fnReg, 0, span);
+      final spec = _addConst(_FnMemberCallSpec(termName, false, start, 2));
+      _emit(QudsFnOp.callMemberN, dst, curFallbackReg, spec, span);
+    }
+
+    _patchJump(jEnd, _code.length);
+    return dst;
+  }
+
+  /// Compiles a literal-keyed `MatchExpression` (`int`, `String`, `bool`, `null`
+  /// arms + optional trailing `_` wildcard) into an O(1) [QudsFnOp.matchTable]
+  /// direct jump table.
+  int _compileLiteralMatchExpression(MatchExpression expr) {
+    if (expr.arms.isEmpty) throw const _UnsupportedFnBytecode();
+    final keyGroups = <List<Object?>?>[];
+    var seenDefault = false;
+    for (final arm in expr.arms) {
+      if (arm.guard != null || seenDefault) {
+        throw const _UnsupportedFnBytecode();
+      }
+      final pat = arm.pattern;
+      if (pat is WildcardPattern) {
+        seenDefault = true;
+        keyGroups.add(null);
+        continue;
+      }
+      final keys = _extractLiteralPatternKeys(pat);
+      if (keys == null || keys.isEmpty) {
+        throw const _UnsupportedFnBytecode();
+      }
+      keyGroups.add(keys);
+    }
+
+    final scrutineeReg = _compileExpr(expr.value);
+    final dst = _allocReg();
+    final targets = <Object?, int>{};
+    final spec = QudsFnMatchTableSpec(targets, -1);
+    final specIdx = _addConst(spec);
+    _emit(QudsFnOp.matchTable, scrutineeReg, specIdx, 0, expr.span);
+
+    final exitJumps = <int>[];
+    for (var i = 0; i < expr.arms.length; i++) {
+      final armPc = _code.length;
+      final keys = keyGroups[i];
+      if (keys == null) {
+        spec.defaultPc = armPc;
+      } else {
+        for (final k in keys) {
+          targets.putIfAbsent(k, () => armPc);
+        }
+      }
+      final savedReg = _nextReg;
+      final valReg = _compileExpr(expr.arms[i].result);
+      if (valReg != dst) {
+        _emit(QudsFnOp.move, dst, valReg, 0, expr.arms[i].span);
+      }
+      _nextReg = savedReg;
+      exitJumps.add(_emit(QudsFnOp.jump, 0, 0, 0, expr.arms[i].span));
+    }
+
+    final endPc = _code.length;
+    if (spec.defaultPc < 0) {
+      // No wildcard arm: emit null fallback (unreachable for exhaustive matches).
+      spec.defaultPc = _code.length;
+      _emit(QudsFnOp.loadConst, dst, _addConst(null), 0, expr.span);
+    }
+    final finalPc = _code.length;
+    for (final j in exitJumps) {
+      _patchJump(j, finalPc);
+    }
+    if (endPc != finalPc) {
+      // Nothing extra needed; exitJumps already land at finalPc.
+    }
+    return dst;
+  }
+
+  List<Object?>? _extractLiteralPatternKeys(Pattern pat) {
+    if (pat is LiteralPattern && pat.literal is Literal) {
+      final v = (pat.literal as Literal).value;
+      if (v is int || v is String || v is bool || v == null) {
+        return [v];
+      }
+      return null;
+    }
+    if (pat is OrPattern) {
+      final left = _extractLiteralPatternKeys(pat.left);
+      final right = _extractLiteralPatternKeys(pat.right);
+      if (left == null || right == null) return null;
+      return [...left, ...right];
+    }
+    return null;
   }
 }
 
@@ -2991,6 +3305,11 @@ class QudsFnBytecodeVm {
 
             case QudsFnOp.loadThis:
               regs[dst] = receiver;
+
+            case QudsFnOp.matchTable:
+              final spec = constants[a] as QudsFnMatchTableSpec;
+              final key = regs[dst];
+              pc = spec.targets[key] ?? spec.defaultPc;
           }
         }
         return null;

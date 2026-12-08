@@ -2,8 +2,10 @@ import 'package:quds/interpreter.dart';
 import 'package:test/test.dart';
 
 void main() {
-  group('Point 1: QudsFnBytecodeVm try/catch/finally, Closures/Upvalues & .qbc', () {
-    test('compiles and executes try/catch/else/finally, throw, rethrow, and typed catch in QudsFnBytecodeVm',
+  group('Point 1: QudsFnBytecodeVm try/catch/finally, Closures/Upvalues & .qbc',
+      () {
+    test(
+        'compiles and executes try/catch/else/finally, throw, rethrow, and typed catch in QudsFnBytecodeVm',
         () async {
       final session = QudsSession();
       addTearDown(session.dispose);
@@ -60,10 +62,12 @@ r4 = rethrowDemo(false)
       final rethrowFn = session.getVariable('rethrowDemo') as QudsUserFunction;
       final compiledRethrow = QudsFnBytecodeCompiler.getOrCompile(rethrowFn);
       expect(compiledRethrow, isNotNull);
-      expect(compiledRethrow!.exceptionHandlers.length, greaterThanOrEqualTo(2));
+      expect(
+          compiledRethrow!.exceptionHandlers.length, greaterThanOrEqualTo(2));
     });
 
-    test('compiles closures & local functions with live shared mutable upvalues in QudsFnBytecodeVm',
+    test(
+        'compiles closures & local functions with live shared mutable upvalues in QudsFnBytecodeVm',
         () async {
       final session = QudsSession();
       addTearDown(session.dispose);
@@ -105,7 +109,8 @@ c = peek()
       expect(compiledPeek, isNotNull);
     });
 
-    test('QbcBundle precompiles & round-trips QudsCompiledUserFn with exceptionHandlers in .qbc',
+    test(
+        'QbcBundle precompiles & round-trips QudsCompiledUserFn with exceptionHandlers in .qbc',
         () async {
       const src = '''
 guardedAdd(a: int, b: int) -> int:
@@ -124,7 +129,8 @@ guardedAdd(a: int, b: int) -> int:
         precompileTier1: false,
         precompileFunctions: true,
       );
-      expect(bundle.compiledFunctions.containsKey('main.quds::guardedAdd'), isTrue);
+      expect(bundle.compiledFunctions.containsKey('main.quds::guardedAdd'),
+          isTrue);
       final origFn = bundle.compiledFunctions['main.quds::guardedAdd']!;
       expect(origFn.exceptionHandlers, isNotEmpty);
 
@@ -143,8 +149,10 @@ guardedAdd(a: int, b: int) -> int:
     });
   });
 
-  group('Point 2: QudsFnBytecodeOptimizer (Constant Folding + Peephole + DCE)', () {
-    test('folds constant arithmetic/branches, eliminates dead code, and preserves exception tables',
+  group('Point 2: QudsFnBytecodeOptimizer (Constant Folding + Peephole + DCE)',
+      () {
+    test(
+        'folds constant arithmetic/branches, eliminates dead code, and preserves exception tables',
         () async {
       final session = QudsSession();
       addTearDown(session.dispose);
@@ -179,7 +187,8 @@ computeOptimized(x: int) -> int:
   });
 
   group('Point 3: Monomorphic Inline Caching & Typed Buffers', () {
-    test('records monomorphic IC hits on hot QudsInstance field reads and writes',
+    test(
+        'records monomorphic IC hits on hot QudsInstance field reads and writes',
         () async {
       QudsFnBytecodeVm.resetIcStats();
       final session = QudsSession();
@@ -208,7 +217,8 @@ stepMany(p, 50)
       expect(QudsFnBytecodeVm.icMisses, greaterThanOrEqualTo(1));
     });
 
-    test('supports Float32Array, Float64Array, Int32Array, Uint8Array fast operations and VM indexing',
+    test(
+        'supports Float32Array, Float64Array, Int32Array, Uint8Array fast operations and VM indexing',
         () async {
       final session = QudsSession();
       addTearDown(session.dispose);

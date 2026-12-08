@@ -350,7 +350,8 @@ Future<QappPubBundleResult> downloadAndConvertPubPackagesDirect(
     var fileCount = 0;
     final sortedPaths = tarEntries.keys.toList()..sort();
     for (final rawPath in sortedPaths) {
-      final norm = rawPath.replaceAll('\\', '/').replaceFirst(RegExp(r'^\./'), '');
+      final norm =
+          rawPath.replaceAll('\\', '/').replaceFirst(RegExp(r'^\./'), '');
       if (!norm.startsWith('lib/') || !norm.endsWith('.dart')) continue;
       final rel = norm.substring(4);
       final dartSrc = utf8.decode(tarEntries[rawPath]!, allowMalformed: true);
@@ -526,8 +527,8 @@ Map<String, List<int>> _extractUstarTarFiles(List<int> bytes) {
       continue;
     }
 
-    final fullName = gnuLongName ??
-        (prefix.isNotEmpty ? '$prefix/$rawName' : rawName);
+    final fullName =
+        gnuLongName ?? (prefix.isNotEmpty ? '$prefix/$rawName' : rawName);
     gnuLongName = null;
 
     // Regular file: typeflag == 0 or '0' (48)
@@ -549,7 +550,8 @@ void _writeDepMap(
     final spec = entry.value;
     if (spec == null || spec is String) {
       final constraint = (spec as String?)?.trim() ?? 'any';
-      buf.writeln("  $name: ${_yamlQuote(constraint.isEmpty ? 'any' : constraint)}");
+      buf.writeln(
+          "  $name: ${_yamlQuote(constraint.isEmpty ? 'any' : constraint)}");
     } else if (spec is Map) {
       buf.writeln('  $name:');
       spec.forEach((k, v) {

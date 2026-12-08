@@ -6,7 +6,8 @@ import 'package:quds/interpreter_isolate.dart';
 import 'package:test/test.dart';
 
 void main() {
-  group('Quds .qapp Background Services, Multi-Instance & Host Permissions', () {
+  group('Quds .qapp Background Services, Multi-Instance & Host Permissions',
+      () {
     late Directory tempRoot;
 
     setUp(() {
@@ -21,7 +22,9 @@ void main() {
       }
     });
 
-    test('Manifest v1.3 encodes/decodes service & hybrid modes and headless service packages', () {
+    test(
+        'Manifest v1.3 encodes/decodes service & hybrid modes and headless service packages',
+        () {
       final manifest = QudsAppManifest(
         id: 'org.quds.headless_daemon',
         name: 'Headless Daemon',
@@ -59,7 +62,9 @@ void main() {
       expect(m.tags, contains('daemon'));
     });
 
-    test('Docker-style multi-instance runs two isolated copies of the same image in parallel', () async {
+    test(
+        'Docker-style multi-instance runs two isolated copies of the same image in parallel',
+        () async {
       final ws = QudsWorkspace(
         name: 'multi_img',
         entryPoint: 'main.quds',
@@ -103,8 +108,10 @@ onAction(action: String, data: Map, payload: Map) -> Map:
         env: const {'PORT': '8082'},
       );
 
-      final actA = await runnerA.dispatchAction('save', {}, {'val': 'alpha_secret'});
-      final actB = await runnerB.dispatchAction('save', {}, {'val': 'beta_secret'});
+      final actA =
+          await runnerA.dispatchAction('save', {}, {'val': 'alpha_secret'});
+      final actB =
+          await runnerB.dispatchAction('save', {}, {'val': 'beta_secret'});
 
       expect(actA.ok, isTrue, reason: actA.error);
       expect(actB.ok, isTrue, reason: actB.error);
@@ -126,7 +133,9 @@ onAction(action: String, data: Map, payload: Map) -> Map:
       await runnerB.terminate();
     });
 
-    test('Hybrid package: background service ticks, serves IPC calls, and survives UI close', () async {
+    test(
+        'Hybrid package: background service ticks, serves IPC calls, and survives UI close',
+        () async {
       final ws = QudsWorkspace(
         name: 'hybrid_worker',
         entryPoint: 'main.quds',
@@ -242,7 +251,9 @@ onAction(action: String, data: Map, payload: Map) async -> Map:
       expect(QappServiceRegistry.isRunning('hybrid_worker#1'), isFalse);
     });
 
-    test('Host-trusted permissions: .qapp cannot self-grant and receives live host updates', () async {
+    test(
+        'Host-trusted permissions: .qapp cannot self-grant and receives live host updates',
+        () async {
       final ws = QudsWorkspace(
         name: 'perm_demo',
         entryPoint: 'main.quds',

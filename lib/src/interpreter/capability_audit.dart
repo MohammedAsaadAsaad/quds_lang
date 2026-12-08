@@ -238,7 +238,9 @@ class QudsCapabilityAuditLog {
 
   String exportJson() => jsonEncode({
         'entries': [for (final e in _entries) e.toJson()],
-        'activeLeases': [for (final l in activeLeases) l.toJson(nowMicros: _now)],
+        'activeLeases': [
+          for (final l in activeLeases) l.toJson(nowMicros: _now)
+        ],
       });
 
   void clear() => _entries.clear();
@@ -258,7 +260,8 @@ QudsHostModule buildQudsAuditModule(QudsCapabilityAuditLog Function() getLog) {
       ),
       'activeLeases': QudsNativeFunction(
         'audit.activeLeases',
-        (pos, named, ctx) => [for (final l in getLog().activeLeases) l.toJson()],
+        (pos, named, ctx) =>
+            [for (final l in getLog().activeLeases) l.toJson()],
         isSync: true,
       ),
       'count': QudsNativeFunction(

@@ -179,7 +179,8 @@ class QudsReplayLog {
         bytes[1] != magic[1] ||
         bytes[2] != magic[2] ||
         bytes[3] != magic[3]) {
-      throw const FormatException('Invalid .qreplay file header (expected QRPL).');
+      throw const FormatException(
+          'Invalid .qreplay file header (expected QRPL).');
     }
     return QudsReplayLog.fromJsonString(utf8.decode(bytes.sublist(6)));
   }
@@ -235,7 +236,8 @@ class QudsDeterministicController {
   /// Builds the `quds:replay` module namespace exposed to Quds scripts.
   QudsNamespace buildReplayModule() {
     return QudsNamespace('quds:replay', {
-      'seed': QudsNativeFunction('seed', (pos, named, ctx) => seed, isSync: true),
+      'seed':
+          QudsNativeFunction('seed', (pos, named, ctx) => seed, isSync: true),
       'random': QudsNativeFunction(
         'random',
         (pos, named, ctx) => rng.nextDouble(),
@@ -322,15 +324,25 @@ QudsHostModule buildQudsReplayModule(
     description:
         'Deterministic Mulberry32 PRNG, virtual clock, and .qreplay frame recorder.',
     exports: {
-      'seed': QudsNativeFunction('seed', (pos, named, ctx) => getController().seed, isSync: true),
-      'random': QudsNativeFunction('random', (pos, named, ctx) => getController().rng.nextDouble(), isSync: true),
+      'seed': QudsNativeFunction(
+          'seed', (pos, named, ctx) => getController().seed,
+          isSync: true),
+      'random': QudsNativeFunction(
+          'random', (pos, named, ctx) => getController().rng.nextDouble(),
+          isSync: true),
       'randomInt': QudsNativeFunction('randomInt', (pos, named, ctx) {
         final max = pos.isEmpty ? 100 : (pos[0] as num).toInt();
         return getController().rng.nextInt(max);
       }, isSync: true),
-      'randomBool': QudsNativeFunction('randomBool', (pos, named, ctx) => getController().rng.nextBool(), isSync: true),
-      'nowMs': QudsNativeFunction('nowMs', (pos, named, ctx) => getController().clock.nowMs, isSync: true),
-      'elapsed': QudsNativeFunction('elapsed', (pos, named, ctx) => getController().clock.elapsedSeconds, isSync: true),
+      'randomBool': QudsNativeFunction(
+          'randomBool', (pos, named, ctx) => getController().rng.nextBool(),
+          isSync: true),
+      'nowMs': QudsNativeFunction(
+          'nowMs', (pos, named, ctx) => getController().clock.nowMs,
+          isSync: true),
+      'elapsed': QudsNativeFunction(
+          'elapsed', (pos, named, ctx) => getController().clock.elapsedSeconds,
+          isSync: true),
       'advance': QudsNativeFunction('advance', (pos, named, ctx) {
         final dt = pos.isEmpty ? (1.0 / 60.0) : (pos[0] as num).toDouble();
         getController().clock.advanceSeconds(dt);
@@ -346,8 +358,12 @@ QudsHostModule buildQudsReplayModule(
             .recordFrame(dt: dt, inputs: inputs, resultSummary: summary)
             .frame;
       }, isSync: true),
-      'exportJson': QudsNativeFunction('exportJson', (pos, named, ctx) => getController().log.toJsonString(), isSync: true),
-      'frameCount': QudsNativeFunction('frameCount', (pos, named, ctx) => getController().log.frames.length, isSync: true),
+      'exportJson': QudsNativeFunction(
+          'exportJson', (pos, named, ctx) => getController().log.toJsonString(),
+          isSync: true),
+      'frameCount': QudsNativeFunction(
+          'frameCount', (pos, named, ctx) => getController().log.frames.length,
+          isSync: true),
       'reset': QudsNativeFunction('reset', (pos, named, ctx) {
         getController().reset();
         return true;

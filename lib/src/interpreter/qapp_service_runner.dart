@@ -91,8 +91,7 @@ class QappServiceRegistry {
 
   static QappServiceRunner? get(String instanceId) => _services[instanceId];
 
-  static int activeCount() =>
-      _services.values.where((s) => s.isAlive).length;
+  static int activeCount() => _services.values.where((s) => s.isAlive).length;
 
   static List<QappServiceInfo> activeServices() {
     final out = <QappServiceInfo>[];
@@ -143,9 +142,8 @@ class QappServiceRegistry {
   }
 
   static Future<void> stopPackageServices(String packageId) async {
-    final matches = _services.values
-        .where((s) => s.packageId == packageId)
-        .toList();
+    final matches =
+        _services.values.where((s) => s.packageId == packageId).toList();
     for (final svc in matches) {
       await svc.stop();
     }
@@ -312,7 +310,8 @@ class QappServiceRunner {
     Map<Object?, Object?> bootMsg;
     final bootTimer = Zone.root.createTimer(const Duration(seconds: 12), () {
       if (!bootCompleter.isCompleted) {
-        bootCompleter.complete({'ok': false, 'error': 'Service boot timed out.'});
+        bootCompleter
+            .complete({'ok': false, 'error': 'Service boot timed out.'});
       }
     });
     try {
@@ -501,10 +500,9 @@ class QappServiceRunner {
     );
     QappServiceRegistry._notify();
 
-    final shouldRestart =
-        (restartPolicy == QudsRestartPolicy.always ||
-                restartPolicy == QudsRestartPolicy.onFailure) &&
-            _restartCount < 5;
+    final shouldRestart = (restartPolicy == QudsRestartPolicy.always ||
+            restartPolicy == QudsRestartPolicy.onFailure) &&
+        _restartCount < 5;
     if (shouldRestart) {
       _restartCount++;
       final backoff = Duration(seconds: _restartCount * 2);
@@ -545,7 +543,9 @@ class QappServiceRunner {
     }
     _alive = false;
     for (final c in _pending.values) {
-      if (!c.isCompleted) c.complete({'ok': false, 'error': 'Service stopped.'});
+      if (!c.isCompleted) {
+        c.complete({'ok': false, 'error': 'Service stopped.'});
+      }
     }
     _pending.clear();
     await _cleanupIsolate();
@@ -755,7 +755,8 @@ Future<void> _serviceWorkerEntry(Map<String, Object?> init) async {
           replyTo.send({
             'id': id,
             'ok': false,
-            'error': 'Service does not define onServiceCommand(cmd, payload, ctx).',
+            'error':
+                'Service does not define onServiceCommand(cmd, payload, ctx).',
           });
           continue;
         }

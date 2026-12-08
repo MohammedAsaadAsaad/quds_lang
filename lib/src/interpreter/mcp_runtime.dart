@@ -44,7 +44,8 @@ class QudsMcpToolDescriptor {
     for (final p in parameters) {
       final rawType = p.type.trim();
       final nullable = rawType.endsWith('?');
-      final base = nullable ? rawType.substring(0, rawType.length - 1) : rawType;
+      final base =
+          nullable ? rawType.substring(0, rawType.length - 1) : rawType;
       final jsonType = switch (base) {
         'int' => 'integer',
         'double' || 'num' => 'number',
@@ -120,7 +121,8 @@ class QudsMcpToolRegistry implements QudsMemberObject {
   @override
   String get qudsTypeName => 'McpToolRegistry';
 
-  List<QudsMcpToolDescriptor> get tools => _tools.values.toList(growable: false);
+  List<QudsMcpToolDescriptor> get tools =>
+      _tools.values.toList(growable: false);
   List<QudsMcpCallRecord> get history => List.unmodifiable(_history);
 
   /// Registers a Quds function as an MCP tool with auto-extracted parameter schema.
@@ -271,7 +273,8 @@ class QudsMcpToolRegistry implements QudsMemberObject {
       final val = arguments[p.name];
       final rawType = p.type.trim();
       final nullable = rawType.endsWith('?');
-      final base = nullable ? rawType.substring(0, rawType.length - 1) : rawType;
+      final base =
+          nullable ? rawType.substring(0, rawType.length - 1) : rawType;
 
       if (!provided) {
         if (!nullable && p.defaultValue == null) {
@@ -406,7 +409,8 @@ class QudsMcpToolRegistry implements QudsMemberObject {
           (pos, named, ctx) => [for (final h in _history) h.toJson()],
           isSync: true,
         ),
-      _ => throw QudsRuntimeException('McpToolRegistry has no member `$name`.', span),
+      _ => throw QudsRuntimeException(
+          'McpToolRegistry has no member `$name`.', span),
     };
   }
 }
@@ -462,7 +466,8 @@ QudsHostModule buildQudsMcpModule(QudsMcpToolRegistry registry) {
             args['${e.key}'] = e.value;
           }
         }
-        return registry.invokeTool(toolName, args, ctx.invokeCallable, ctx.span);
+        return registry.invokeTool(
+            toolName, args, ctx.invokeCallable, ctx.span);
       }),
       'history': QudsNativeFunction(
         'mcp.history',

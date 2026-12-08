@@ -76,7 +76,8 @@ class QudsProceduralTexture implements QudsMemberObject {
           (pos, named, ctx) => toDataUri(),
           isSync: true,
         ),
-      'pixelAt' => QudsNativeFunction('ProceduralTexture.pixelAt', (pos, named, ctx) {
+      'pixelAt' =>
+        QudsNativeFunction('ProceduralTexture.pixelAt', (pos, named, ctx) {
           final x = pos.isNotEmpty ? (pos[0] as num).toInt() : 0;
           final y = pos.length > 1 ? (pos[1] as num).toInt() : 0;
           return pixelAt(x, y);
@@ -131,7 +132,8 @@ class QudsProceduralTexture implements QudsMemberObject {
       return (r.clamp(0, 255), g.clamp(0, 255), b.clamp(0, 255));
     case 'marble':
       final n = math.sin(x * 3.0 + math.sin(y * 5.0 + t * 0.4) * 2.0);
-      final vein = math.pow((math.sin((x + n * 0.35) * math.pi * 4.0) * 0.5 + 0.5), 0.45);
+      final vein = math.pow(
+          (math.sin((x + n * 0.35) * math.pi * 4.0) * 0.5 + 0.5), 0.45);
       final r = (180 + vein * 70).round();
       final g = (182 + vein * 68).round();
       final b = (192 + vein * 60).round();
@@ -166,7 +168,11 @@ class QudsProceduralTexture implements QudsMemberObject {
           .clamp(0.0, 1.0);
       if (h < 0.35) return (24, (90 + h * 200).round(), 190);
       if (h < 0.72) return ((45 + h * 80).round(), (130 + h * 85).round(), 55);
-      return ((170 + h * 80).round(), (170 + h * 80).round(), (180 + h * 70).round());
+      return (
+        (170 + h * 80).round(),
+        (170 + h * 80).round(),
+        (180 + h * 70).round()
+      );
   }
 }
 
@@ -221,7 +227,8 @@ QudsHostModule buildQudsShaderModule() {
           final v = h > 1 ? py / (h - 1) : 0.0;
           for (var px = 0; px < w; px++) {
             final u = w > 1 ? px / (w - 1) : 0.0;
-            final res = await ctx.invokeCallable(fn, [u, v, t], const {}, ctx.span);
+            final res =
+                await ctx.invokeCallable(fn, [u, v, t], const {}, ctx.span);
             var r = 0;
             var g = 0;
             var b = 0;
@@ -232,6 +239,7 @@ QudsHostModule buildQudsShaderModule() {
                 return (d <= 1.0 && d >= 0.0 ? (d * 255.0).round() : d.round())
                     .clamp(0, 255);
               }
+
               r = ch(res[0]);
               g = ch(res[1]);
               b = ch(res[2]);
@@ -251,7 +259,8 @@ QudsHostModule buildQudsShaderModule() {
           presetName: 'kernel',
         );
       }),
-      'heightmap': QudsNativeFunction('shader.heightmap', (pos, named, ctx) async {
+      'heightmap':
+          QudsNativeFunction('shader.heightmap', (pos, named, ctx) async {
         if (pos.length < 3) {
           throw QudsRuntimeException(
             'shader.heightmap(width, height, heightFn, t: 0.0) requires width, height, and (u, v, t) -> double.',
@@ -267,8 +276,10 @@ QudsHostModule buildQudsShaderModule() {
           final v = h > 1 ? py / (h - 1) : 0.0;
           for (var px = 0; px < w; px++) {
             final u = w > 1 ? px / (w - 1) : 0.0;
-            final val = await ctx.invokeCallable(fn, [u, v, t], const {}, ctx.span);
-            hm.setAt(py * w + px, (val is num) ? val.toDouble() : 0.0, ctx.span);
+            final val =
+                await ctx.invokeCallable(fn, [u, v, t], const {}, ctx.span);
+            hm.setAt(
+                py * w + px, (val is num) ? val.toDouble() : 0.0, ctx.span);
           }
         }
         return hm;

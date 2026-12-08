@@ -693,9 +693,12 @@ onAction(action: String, data: Map, payload: Map) -> Map:
       },
     );
 
-    test('QudsAppManifest tags normalize, deduplicate, and round-trip inside signed .qapp bundles', () {
+    test(
+        'QudsAppManifest tags normalize, deduplicate, and round-trip inside signed .qapp bundles',
+        () {
       expect(
-        QudsAppManifest.parseTagsString('#رياضيات, 3D، #3d ; أدوات ,  رياضيات '),
+        QudsAppManifest.parseTagsString(
+            '#رياضيات, 3D، #3d ; أدوات ,  رياضيات '),
         equals(['رياضيات', '3D', 'أدوات']),
       );
       final manifest = QudsAppManifest(
@@ -714,7 +717,8 @@ onAction(action: String, data: Map, payload: Map) -> Map:
       final inspected = QappCodec.inspect(bytes);
       expect(inspected.manifest.tags, equals(['رياضيات', '3D', 'تعليمي']));
       final decoded = QappCodec.decode(bytes);
-      expect(decoded.package.manifest.tags, equals(['رياضيات', '3D', 'تعليمي']));
+      expect(
+          decoded.package.manifest.tags, equals(['رياضيات', '3D', 'تعليمي']));
     });
   });
 }

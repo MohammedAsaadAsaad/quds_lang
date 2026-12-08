@@ -221,8 +221,7 @@ isDeviceSupported() async -> bool:
       packageName: 'wakelock_plus',
       channelNames: ['dev.fluttercommunity.plus/wakelock'],
       requiredCapabilities: ['wakelock'],
-      summaryEn:
-          'Keep screen / CPU awake via Quds Host wakelock capability.',
+      summaryEn: 'Keep screen / CPU awake via Quds Host wakelock capability.',
       summaryAr:
           'منع سكون الشاشة والمعالج عبر مشغّل قدس (تتطلب صلاحية wakelock).',
       shimEntryPath: 'packages/wakelock_plus/lib/wakelock_plus.quds',
@@ -354,8 +353,7 @@ deviceInfo() async -> Map:
       requiredCapabilities: ['network'],
       summaryEn:
           'Network connectivity status mediated through the Quds network capability.',
-      summaryAr:
-          'فحص حالة اتصال الشبكة عبر صلاحية network في مشغّل قدس.',
+      summaryAr: 'فحص حالة اتصال الشبكة عبر صلاحية network في مشغّل قدس.',
       shimEntryPath: 'packages/connectivity_plus/lib/connectivity_plus.quds',
       shimSource: '''
 use quds:channels as ch
@@ -465,9 +463,16 @@ QudsHostModule buildQudsChannelsModule({
       }
       if (m == 'get') {
         final k = '${args['key'] ?? ''}';
-        return {'ok': true, 'exists': memPrefs.containsKey(k), 'value': memPrefs[k]};
+        return {
+          'ok': true,
+          'exists': memPrefs.containsKey(k),
+          'value': memPrefs[k]
+        };
       }
-      if (m == 'setString' || m == 'setInt' || m == 'setBool' || m == 'setDouble') {
+      if (m == 'setString' ||
+          m == 'setInt' ||
+          m == 'setBool' ||
+          m == 'setDouble') {
         final k = '${args['key'] ?? ''}';
         memPrefs[k] = args['value'];
         return {'ok': true, 'key': k};
@@ -481,7 +486,10 @@ QudsHostModule buildQudsChannelsModule({
         memPrefs.clear();
         return {'ok': true};
       }
-      return {'ok': false, 'error': 'Unsupported shared_preferences method: $m'};
+      return {
+        'ok': false,
+        'error': 'Unsupported shared_preferences method: $m'
+      };
     }
 
     // 2. path_provider (jailed strictly inside app's private workDirPath!)
@@ -512,7 +520,10 @@ QudsHostModule buildQudsChannelsModule({
       final url = '${args['url'] ?? ''}'.trim();
       if (m == 'canLaunch') {
         final valid = url.startsWith('https://') || url.startsWith('http://');
-        return {'ok': true, 'canLaunch': valid && !denied.contains('intent.open')};
+        return {
+          'ok': true,
+          'canLaunch': valid && !denied.contains('intent.open')
+        };
       }
       return await callCap('intent.open', 'open_external_url', {'url': url});
     }
@@ -535,7 +546,10 @@ QudsHostModule buildQudsChannelsModule({
       if (m == 'readAll') {
         return await callCap('keystore', 'secret_keys', const {});
       }
-      return {'ok': false, 'error': 'Unsupported flutter_secure_storage method: $m'};
+      return {
+        'ok': false,
+        'error': 'Unsupported flutter_secure_storage method: $m'
+      };
     }
 
     // 5. local_auth -> Host biometrics
@@ -599,7 +613,8 @@ QudsHostModule buildQudsChannelsModule({
     // 10. share_plus -> clipboard.write
     if (ch == 'dev.fluttercommunity.plus/share') {
       final text = '${args['text'] ?? ''}';
-      return await callCap('clipboard.write', 'clipboard_write', {'text': text});
+      return await callCap(
+          'clipboard.write', 'clipboard_write', {'text': text});
     }
 
     // 11. device_info_plus -> safe read-only platform info

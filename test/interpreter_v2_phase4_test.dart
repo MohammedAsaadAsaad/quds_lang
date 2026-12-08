@@ -3,7 +3,8 @@ import 'package:test/test.dart';
 
 void main() {
   group('Point 12: In-Memory Indexed Table & Query Engine (quds:table)', () {
-    test('supports O(1) hash indexes, where, join, aggregate, orderBy, and compact persistence',
+    test(
+        'supports O(1) hash indexes, where, join, aggregate, orderBy, and compact persistence',
         () async {
       final session = QudsSession();
       addTearDown(session.dispose);
@@ -74,8 +75,11 @@ restoredFound = restored.findBy("id", 3)
     });
   });
 
-  group('Point 13: Procedural Texture & Heightmap Shader Generator (quds:shader)', () {
-    test('generates procedural preset textures, custom Quds pixel shaders, BMP data URIs, and 3D heightmap meshes',
+  group(
+      'Point 13: Procedural Texture & Heightmap Shader Generator (quds:shader)',
+      () {
+    test(
+        'generates procedural preset textures, custom Quds pixel shaders, BMP data URIs, and 3D heightmap meshes',
         () async {
       final session = QudsSession();
       addTearDown(session.dispose);
@@ -111,8 +115,11 @@ mesh = sh.toMesh(hm, 6, 6, scaleY: 2.0)
     });
   });
 
-  group('Point 14: Live Capability Audit Trail & Timed / One-Time Capability Leases', () {
-    test('enforces one-time & TTL leases, records file:line audit entries, and supports instant revocation',
+  group(
+      'Point 14: Live Capability Audit Trail & Timed / One-Time Capability Leases',
+      () {
+    test(
+        'enforces one-time & TTL leases, records file:line audit entries, and supports instant revocation',
         () async {
       var fakeClockMicros = 1000000000;
       final audit = QudsCapabilityAuditLog(clockMicros: () => fakeClockMicros);
@@ -186,8 +193,10 @@ mesh = sh.toMesh(hm, 6, 6, scaleY: 2.0)
     });
   });
 
-  group('Point 15: Sandboxed AI Tool-Calling & MCP Runtime (@tool / quds:mcp)', () {
-    test('extracts @tool JSON Schema, validates argument types, enforces capabilities, and executes sandboxed calls',
+  group('Point 15: Sandboxed AI Tool-Calling & MCP Runtime (@tool / quds:mcp)',
+      () {
+    test(
+        'extracts @tool JSON Schema, validates argument types, enforces capabilities, and executes sandboxed calls',
         () async {
       final audit = QudsCapabilityAuditLog();
       final session = QudsSession(

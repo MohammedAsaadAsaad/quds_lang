@@ -113,7 +113,8 @@ QudsWorkerTaskHandle spawnQudsWorkerTask({
         }
         completer.complete(raw);
       } else {
-        completer.complete({'ok': false, 'error': 'Unexpected worker message: $msg'});
+        completer.complete(
+            {'ok': false, 'error': 'Unexpected worker message: $msg'});
       }
     }
     cleanup();

@@ -135,7 +135,8 @@ class QappHostCapabilityBridge {
           'packageId': s.packageId,
           'address': s.bindAddress,
           'port': s.port,
-          'url': 'http://${s.bindAddress == '0.0.0.0' ? '127.0.0.1' : s.bindAddress}:${s.port}',
+          'url':
+              'http://${s.bindAddress == '0.0.0.0' ? '127.0.0.1' : s.bindAddress}:${s.port}',
           'requests': s.requestCount,
           'startedAt': s.startedAt.toIso8601String(),
         });
@@ -297,7 +298,8 @@ class QappHostCapabilityBridge {
 
         // ── Scheduled Alarms ───────────────────────────────────────────────
         case 'alarm_schedule':
-          final alarmId = '${payload['id'] ?? 'alarm_${DateTime.now().millisecondsSinceEpoch}'}';
+          final alarmId =
+              '${payload['id'] ?? 'alarm_${DateTime.now().millisecondsSinceEpoch}'}';
           final delaySec = (payload['delaySec'] is num)
               ? (payload['delaySec'] as num).toDouble().clamp(0.2, 86400.0)
               : 5.0;
@@ -313,8 +315,8 @@ class QappHostCapabilityBridge {
             () => <String, _ScheduledAlarm>{},
           );
           instAlarms.remove(alarmId)?.timer.cancel();
-          final fireAt =
-              DateTime.now().add(Duration(milliseconds: (delaySec * 1000).round()));
+          final fireAt = DateTime.now()
+              .add(Duration(milliseconds: (delaySec * 1000).round()));
           final timer = Zone.root.createTimer(
             Duration(milliseconds: (delaySec * 1000).round()),
             () async {
@@ -356,7 +358,8 @@ class QappHostCapabilityBridge {
 
         case 'alarm_list':
           final list = [
-            for (final a in (_alarmsByInstance[instanceId]?.values ?? const <_ScheduledAlarm>[]))
+            for (final a in (_alarmsByInstance[instanceId]?.values ??
+                const <_ScheduledAlarm>[]))
               {
                 'id': a.id,
                 'command': a.command,
@@ -395,7 +398,8 @@ class QappHostCapabilityBridge {
           if (reqPort > 0 && instServers.containsKey(reqPort)) {
             await instServers.remove(reqPort)!.server.close(force: true);
           }
-          final server = await HttpServer.bind(bindAddr, reqPort, shared: false);
+          final server =
+              await HttpServer.bind(bindAddr, reqPort, shared: false);
           final actualPort = server.port;
           final active = _ActiveLocalServer(
             instanceId: instanceId,
@@ -422,9 +426,8 @@ class QappHostCapabilityBridge {
             req.response.headers.set('X-Quds-Instance', instanceId);
             if (routeVal is String) {
               final isHtml = routeVal.trimLeft().startsWith('<');
-              req.response.headers.contentType = isHtml
-                  ? ContentType.html
-                  : ContentType.text;
+              req.response.headers.contentType =
+                  isHtml ? ContentType.html : ContentType.text;
               req.response.write(routeVal);
             } else {
               req.response.headers.contentType = ContentType.json;
@@ -532,8 +535,11 @@ class QappHostCapabilityBridge {
           final vol = _safeVolumeName('${payload['volume'] ?? ''}');
           final relPath = _safeRelFilePath('${payload['path'] ?? ''}');
           final content = '${payload['content'] ?? ''}';
-          final file = File('${_resolveSharedVolumeDir(workDirPath, vol).path}/$relPath');
-          if (!file.parent.existsSync()) file.parent.createSync(recursive: true);
+          final file = File(
+              '${_resolveSharedVolumeDir(workDirPath, vol).path}/$relPath');
+          if (!file.parent.existsSync()) {
+            file.parent.createSync(recursive: true);
+          }
           file.writeAsStringSync(content);
           return {
             'ok': true,
@@ -545,7 +551,8 @@ class QappHostCapabilityBridge {
         case 'volume_read':
           final vol = _safeVolumeName('${payload['volume'] ?? ''}');
           final relPath = _safeRelFilePath('${payload['path'] ?? ''}');
-          final file = File('${_resolveSharedVolumeDir(workDirPath, vol).path}/$relPath');
+          final file = File(
+              '${_resolveSharedVolumeDir(workDirPath, vol).path}/$relPath');
           if (!file.existsSync()) {
             return {'ok': true, 'exists': false, 'content': null};
           }
@@ -576,7 +583,8 @@ class QappHostCapabilityBridge {
         case 'volume_delete':
           final vol = _safeVolumeName('${payload['volume'] ?? ''}');
           final relPath = _safeRelFilePath('${payload['path'] ?? ''}');
-          final file = File('${_resolveSharedVolumeDir(workDirPath, vol).path}/$relPath');
+          final file = File(
+              '${_resolveSharedVolumeDir(workDirPath, vol).path}/$relPath');
           var deleted = false;
           if (file.existsSync()) {
             file.deleteSync();
@@ -629,8 +637,7 @@ class QappHostCapabilityBridge {
         case 'open_external_url':
           final url = '${payload['url'] ?? ''}'.trim();
           final uri = Uri.tryParse(url);
-          if (uri == null ||
-              (uri.scheme != 'https' && uri.scheme != 'http')) {
+          if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
             return {
               'ok': false,
               'error': 'Only validated http:// or https:// URLs are permitted.',
@@ -659,8 +666,8 @@ class QappHostCapabilityBridge {
           if (exe.isEmpty) {
             return {'ok': false, 'error': 'Executable name is required.'};
           }
-          final procRes = await Process.run(exe, args)
-              .timeout(const Duration(seconds: 6));
+          final procRes =
+              await Process.run(exe, args).timeout(const Duration(seconds: 6));
           return {
             'ok': procRes.exitCode == 0,
             'exitCode': procRes.exitCode,
@@ -670,7 +677,8 @@ class QappHostCapabilityBridge {
 
         // ── OS Permission & Hardware Status Probes ─────────────────────────
         case 'check_os_permission':
-          final targetCap = '${payload['capability'] ?? cap}'.trim().toLowerCase();
+          final targetCap =
+              '${payload['capability'] ?? cap}'.trim().toLowerCase();
           if (_delegate.onCheckOsPermission != null) {
             return await _delegate.onCheckOsPermission!(targetCap);
           }
@@ -685,7 +693,8 @@ class QappHostCapabilityBridge {
           };
 
         case 'hardware_status':
-          final targetCap = '${payload['capability'] ?? cap}'.trim().toLowerCase();
+          final targetCap =
+              '${payload['capability'] ?? cap}'.trim().toLowerCase();
           if (_delegate.onHardwareStatus != null) {
             return await _delegate.onHardwareStatus!(targetCap);
           }
@@ -700,7 +709,10 @@ class QappHostCapabilityBridge {
           };
 
         default:
-          return {'ok': false, 'error': 'Unknown host capability action: $action'};
+          return {
+            'ok': false,
+            'error': 'Unknown host capability action: $action'
+          };
       }
     } catch (e) {
       return {'ok': false, 'error': '$e'};
@@ -752,7 +764,9 @@ class QappHostCapabilityBridge {
       final plainBytes = _xorStream(cipher, key, nonce);
       final decoded = jsonDecode(utf8.decode(plainBytes));
       if (decoded is Map) {
-        return {for (final e in decoded.entries) '${e.key}': '${e.value ?? ''}'};
+        return {
+          for (final e in decoded.entries) '${e.key}': '${e.value ?? ''}'
+        };
       }
     } catch (_) {}
     return <String, String>{};
@@ -767,8 +781,10 @@ class QappHostCapabilityBridge {
     final dir = Directory(workDirPath);
     if (!dir.existsSync()) dir.createSync(recursive: true);
     final rng = Random.secure();
-    final salt = Uint8List.fromList(List<int>.generate(16, (_) => rng.nextInt(256)));
-    final nonce = Uint8List.fromList(List<int>.generate(16, (_) => rng.nextInt(256)));
+    final salt =
+        Uint8List.fromList(List<int>.generate(16, (_) => rng.nextInt(256)));
+    final nonce =
+        Uint8List.fromList(List<int>.generate(16, (_) => rng.nextInt(256)));
     final key = _deriveKey(pkgId, salt);
     final plain = Uint8List.fromList(utf8.encode(jsonEncode(vault)));
     final cipher = _xorStream(plain, key, nonce);
@@ -782,7 +798,8 @@ class QappHostCapabilityBridge {
       'c': base64Encode(cipher),
       'm': mac,
     };
-    File('$workDirPath/.quds_keystore.enc').writeAsStringSync(jsonEncode(envelope));
+    File('$workDirPath/.quds_keystore.enc')
+        .writeAsStringSync(jsonEncode(envelope));
   }
 
   // ── Shared Volume Sandbox Helpers ────────────────────────────────────────

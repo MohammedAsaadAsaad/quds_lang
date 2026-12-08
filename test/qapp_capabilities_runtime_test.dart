@@ -11,7 +11,8 @@ void main() {
 
     setUp(() {
       tempRoot = Directory.systemTemp.createTempSync('quds_cap_test_');
-      QappHostCapabilityBridge.setSharedVolumesRoot('${tempRoot.path}/shared_vols');
+      QappHostCapabilityBridge.setSharedVolumesRoot(
+          '${tempRoot.path}/shared_vols');
     });
 
     tearDown(() async {
@@ -24,7 +25,9 @@ void main() {
       }
     });
 
-    test('Catalog exposes all 28 capabilities with OS platform matrix and strict opt-in defaults', () {
+    test(
+        'Catalog exposes all 28 capabilities with OS platform matrix and strict opt-in defaults',
+        () {
       expect(QudsCapabilityCatalog.all.length, 28);
       expect(QudsCapabilityCatalog.isDefaultAllowed('storage'), isTrue);
       expect(QudsCapabilityCatalog.isDefaultAllowed('workdir'), isTrue);
@@ -52,14 +55,21 @@ void main() {
         'ipc.connect',
         'process.exec',
       ]) {
-        expect(QudsCapabilityCatalog.isDefaultAllowed(cap), isFalse, reason: cap);
+        expect(QudsCapabilityCatalog.isDefaultAllowed(cap), isFalse,
+            reason: cap);
       }
 
       // Platform filtering
-      expect(QudsCapabilityCatalog.isSupportedOn('process.exec', 'linux'), isTrue);
-      expect(QudsCapabilityCatalog.isSupportedOn('process.exec', 'android'), isFalse);
-      expect(QudsCapabilityCatalog.isSupportedOn('location.background', 'android'), isTrue);
-      expect(QudsCapabilityCatalog.isSupportedOn('location.background', 'windows'), isFalse);
+      expect(
+          QudsCapabilityCatalog.isSupportedOn('process.exec', 'linux'), isTrue);
+      expect(QudsCapabilityCatalog.isSupportedOn('process.exec', 'android'),
+          isFalse);
+      expect(
+          QudsCapabilityCatalog.isSupportedOn('location.background', 'android'),
+          isTrue);
+      expect(
+          QudsCapabilityCatalog.isSupportedOn('location.background', 'windows'),
+          isFalse);
 
       // RuntimeInfo platform filtering drops unsupported capabilities cleanly
       final androidRt = QudsRuntimeInfo.currentPlayer.withPlatform('android');
@@ -68,7 +78,9 @@ void main() {
       expect(androidRt.capabilities.containsKey('process.exec'), isFalse);
     });
 
-    test('Host strictly denies ungranted capabilities, then live-grants local HTTP server, encrypted keystore, notifications & clipboard', () async {
+    test(
+        'Host strictly denies ungranted capabilities, then live-grants local HTTP server, encrypted keystore, notifications & clipboard',
+        () async {
       final ws = QudsWorkspace(
         name: 'cap_all_in_one',
         entryPoint: 'main.quds',
@@ -169,7 +181,9 @@ onAction(action: String, data: Map, payload: Map) async -> Map:
       expect(QappHostCapabilityBridge.activeServers(), isEmpty);
     });
 
-    test('Shared Volumes (volumes.shared) & Cross-Package Service IPC (ipc.connect) bridge two separate packages', () async {
+    test(
+        'Shared Volumes (volumes.shared) & Cross-Package Service IPC (ipc.connect) bridge two separate packages',
+        () async {
       final svcWs = QudsWorkspace(
         name: 'provider_svc',
         entryPoint: 'main.quds',

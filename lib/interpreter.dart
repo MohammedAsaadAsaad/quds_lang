@@ -179,11 +179,7 @@ export 'src/interpreter/deterministic_replay.dart'
         QudsVirtualClock,
         buildQudsReplayModule;
 export 'src/interpreter/session.dart'
-    show
-        QudsCheckpointInfo,
-        QudsHotReloadResult,
-        QudsRunResult,
-        QudsSession;
+    show QudsCheckpointInfo, QudsHotReloadResult, QudsRunResult, QudsSession;
 export 'src/interpreter/signals_module.dart'
     show
         QudsComputed,
@@ -196,8 +192,7 @@ export 'src/interpreter/streams_module.dart'
     show QudsAsyncChannel, QudsLazyStream, buildQudsStreamsModule;
 export 'src/interpreter/workers_module.dart'
     show QudsWorkerPool, buildQudsWorkersModule;
-export 'src/interpreter/table_module.dart'
-    show QudsTable, buildQudsTableModule;
+export 'src/interpreter/table_module.dart' show QudsTable, buildQudsTableModule;
 export 'src/interpreter/shader_module.dart'
     show QudsProceduralTexture, buildQudsShaderModule;
 export 'src/interpreter/capability_audit.dart'

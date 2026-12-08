@@ -116,8 +116,7 @@ class QudsTable implements QudsMemberObject {
     return QudsTable(
       '${name}_proj',
       rows: [
-        for (final r in _rows)
-          {for (final c in columns) c: r[c]},
+        for (final r in _rows) {for (final c in columns) c: r[c]},
       ],
     );
   }
@@ -342,7 +341,8 @@ class QudsTable implements QudsMemberObject {
       'tableScans' => _tableScans,
       'indexedColumns' => indexedColumns,
       'rows' => rows,
-      'createIndex' => QudsNativeFunction('Table.createIndex', (pos, named, ctx) {
+      'createIndex' =>
+        QudsNativeFunction('Table.createIndex', (pos, named, ctx) {
           if (pos.isEmpty) {
             throw QudsRuntimeException(
                 'Table.createIndex(column) requires a column name.', ctx.span);
@@ -428,8 +428,8 @@ class QudsTable implements QudsMemberObject {
               ctx.span,
             );
           }
-          final op =
-              (named['op']?.toString()) ?? (pos.length > 2 ? '${pos[2]}' : 'sum');
+          final op = (named['op']?.toString()) ??
+              (pos.length > 2 ? '${pos[2]}' : 'sum');
           final asCol = named['as']?.toString();
           return aggregate('${pos[0]}', '${pos[1]}', op: op, asColumn: asCol);
         }, isSync: true),
@@ -481,7 +481,8 @@ class QudsTable implements QudsMemberObject {
   }
 
   @override
-  String toString() => 'Table<$name>(rows: ${_rows.length}, indexes: ${_indexes.keys.join(", ")})';
+  String toString() =>
+      'Table<$name>(rows: ${_rows.length}, indexes: ${_indexes.keys.join(", ")})';
 }
 
 /// Builds the `quds:table` [QudsHostModule].
@@ -510,7 +511,8 @@ QudsHostModule buildQudsTableModule() {
         }
         return QudsTable.fromJsonString(pos[0] as String);
       }, isSync: true),
-      'decodeBase64': QudsNativeFunction('table.decodeBase64', (pos, named, ctx) {
+      'decodeBase64':
+          QudsNativeFunction('table.decodeBase64', (pos, named, ctx) {
         if (pos.isEmpty || pos[0] is! String) {
           throw QudsRuntimeException(
               'table.decodeBase64(b64) requires a Base64 String.', ctx.span);

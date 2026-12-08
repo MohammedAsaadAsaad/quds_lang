@@ -6,7 +6,8 @@ import 'package:test/test.dart';
 
 void main() {
   group('General-purpose pub package bundling & interpreter execution', () {
-    test('bundles a pure-Dart package into .qapp and executes it via use package:',
+    test(
+        'bundles a pure-Dart package into .qapp and executes it via use package:',
         () async {
       final tempDir = Directory.systemTemp.createTempSync('quds_pub_pkg_test_');
       try {
@@ -93,7 +94,8 @@ res = st.pop()
           policy: QudsExecutionPolicy.standard(maxSteps: 1000000),
         );
         session.attachWorkspace(ws);
-        final runRes = await session.run(ws.readFile('main.quds')!, file: 'main.quds');
+        final runRes =
+            await session.run(ws.readFile('main.quds')!, file: 'main.quds');
         await session.dispose();
 
         expect(runRes.succeeded, isTrue, reason: '${runRes.error}');

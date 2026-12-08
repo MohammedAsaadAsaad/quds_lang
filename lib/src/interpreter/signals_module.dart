@@ -39,7 +39,8 @@ class QudsSignalGraph {
       final res = fn();
       if (res is Future<T>) {
         return res.whenComplete(() {
-          if (_trackingStack.isNotEmpty && identical(_trackingStack.last, deps)) {
+          if (_trackingStack.isNotEmpty &&
+              identical(_trackingStack.last, deps)) {
             _trackingStack.removeLast();
           } else {
             _trackingStack.remove(deps);
@@ -146,7 +147,15 @@ class QudsSignal implements QudsMemberObject {
           span,
           suggestions: qudsSuggestSimilar(
             name,
-            const ['value', 'get', 'set', 'peek', 'update', 'version', 'subscribers'],
+            const [
+              'value',
+              'get',
+              'set',
+              'peek',
+              'update',
+              'version',
+              'subscribers'
+            ],
           ),
         ),
     };
@@ -395,7 +404,8 @@ abstract final class QudsUiTreeDiff {
         if (path.isEmpty) {
           current = _deepClone(p['node']);
         } else {
-          final parent = _resolveNode(current, path.sublist(0, path.length - 1));
+          final parent =
+              _resolveNode(current, path.sublist(0, path.length - 1));
           if (parent is Map) {
             final children =
                 (parent['children'] as List? ?? <Object?>[]).toList();
@@ -522,7 +532,8 @@ QudsHostModule buildQudsSignalsModule() {
         'signals.batch',
         (pos, named, ctx) {
           if (pos.isEmpty) return null;
-          return graph.batch(() => ctx.invokeCallable(pos[0], const [], const {}, ctx.span));
+          return graph.batch(
+              () => ctx.invokeCallable(pos[0], const [], const {}, ctx.span));
         },
       ),
       'diffTree': QudsNativeFunction(

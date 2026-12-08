@@ -9,7 +9,9 @@ void main() {
       QudsPubRegistryClient.testHttpGetter = null;
     });
 
-    test('Classifies pure Dart 3, Flutter-only, FFI, legacy SDK, and retracted versions accurately', () {
+    test(
+        'Classifies pure Dart 3, Flutter-only, FFI, legacy SDK, and retracted versions accurately',
+        () {
       // 1. Pure Dart 3 -> qappFull
       final pure = QudsPubRegistryClient.evaluatePubspecCompatibility({
         'name': 'quds_formula_parser',
@@ -67,7 +69,9 @@ void main() {
       expect(retracted.tier, QudsPubCompatibilityTier.incompatible);
     });
 
-    test('searchPackages & fetchPackageDetails return enriched descriptions, versions, and recommended Quds version', () async {
+    test(
+        'searchPackages & fetchPackageDetails return enriched descriptions, versions, and recommended Quds version',
+        () async {
       QudsPubRegistryClient.testHttpGetter = (Uri uri) async {
         final p = uri.path;
         if (p.endsWith('/api/search')) {
@@ -85,7 +89,8 @@ void main() {
               'version': '0.2.0',
               'pubspec': {
                 'name': 'quds_formula_parser',
-                'description': 'Fast pure-Dart mathematical expression parser for Quds & Dart.',
+                'description':
+                    'Fast pure-Dart mathematical expression parser for Quds & Dart.',
                 'environment': {'sdk': '>=3.0.0 <4.0.0'},
               },
             },
@@ -130,7 +135,8 @@ void main() {
               'version': '0.11.0',
               'pubspec': {
                 'name': 'camera',
-                'description': 'Flutter plugin for getting information about and controlling the camera.',
+                'description':
+                    'Flutter plugin for getting information about and controlling the camera.',
                 'environment': {'sdk': '^3.4.0'},
                 'dependencies': {
                   'flutter': {'sdk': 'flutter'},
@@ -168,7 +174,8 @@ void main() {
       expect(hits[1].name, 'camera');
       expect(hits[1].compatibility, QudsPubCompatibilityTier.compiledFlutter);
 
-      final details = await QudsPubRegistryClient.fetchPackageDetails('quds_formula_parser');
+      final details = await QudsPubRegistryClient.fetchPackageDetails(
+          'quds_formula_parser');
       expect(details, isNotNull);
       expect(details!.publisher, 'quds.dev');
       expect(details.recommendedQappVersion, '0.2.0');
@@ -176,7 +183,8 @@ void main() {
       expect(details.versions[0].version, '0.2.0');
       expect(details.versions[0].isQappCompatible, isTrue);
       expect(details.versions[2].version, '0.0.9');
-      expect(details.versions[2].compatibility, QudsPubCompatibilityTier.incompatible);
+      expect(details.versions[2].compatibility,
+          QudsPubCompatibilityTier.incompatible);
       expect(details.qappCompatibleCount, 2);
     });
   });

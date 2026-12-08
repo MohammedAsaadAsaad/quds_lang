@@ -17,7 +17,8 @@ import 'interpreter/platform_channel_shim.dart';
 /// Compatibility classification for a `pub.dev` package version in Quds.
 enum QudsPubCompatibilityTier {
   /// Pure Dart 3 package: works in interpreted `.qapp` bundles AND compiled Quds apps.
-  qappFull('qapp_full', 'Quds .qapp + Compiled', 'متوافق بالكامل (.qapp + مترجَم)'),
+  qappFull(
+      'qapp_full', 'Quds .qapp + Compiled', 'متوافق بالكامل (.qapp + مترجَم)'),
 
   /// Popular Flutter `MethodChannel` package bridged inside `.qapp` via Quds
   /// Player's Host-enforced 28-capability Platform Channel Shim (`quds:channels`).
@@ -77,9 +78,11 @@ class QudsPubVersionInfo {
   bool get isPureDartQapp => compatibility == QudsPubCompatibilityTier.qappFull;
   bool get isShimmedQapp =>
       compatibility == QudsPubCompatibilityTier.qappShimmed;
-  bool get isQudsUsable => compatibility != QudsPubCompatibilityTier.incompatible;
+  bool get isQudsUsable =>
+      compatibility != QudsPubCompatibilityTier.incompatible;
 
-  String displayReason({required bool isArabic}) => isArabic ? reasonAr : reasonEn;
+  String displayReason({required bool isArabic}) =>
+      isArabic ? reasonAr : reasonEn;
 }
 
 /// Compact search result entry from `pub.dev`.
@@ -390,7 +393,8 @@ class QudsPubRegistryClient {
     final clean = packageName.trim().toLowerCase();
     if (clean.isEmpty) return null;
 
-    final pkgUri = Uri.parse('$_baseUrl/packages/${Uri.encodeComponent(clean)}');
+    final pkgUri =
+        Uri.parse('$_baseUrl/packages/${Uri.encodeComponent(clean)}');
     final scoreUri =
         Uri.parse('$_baseUrl/packages/${Uri.encodeComponent(clean)}/score');
     final responses = await Future.wait([_httpGet(pkgUri), _httpGet(scoreUri)]);
@@ -488,7 +492,9 @@ class QudsPubRegistryClient {
     QudsPubVersionInfo? recQappInfo;
     String? recCompiled;
     for (final v in parsedVersions) {
-      if (recQappInfo == null && v.isQappCompatible && !v.version.contains('-')) {
+      if (recQappInfo == null &&
+          v.isQappCompatible &&
+          !v.version.contains('-')) {
         recQappInfo = v;
       }
       if (recCompiled == null && v.isQudsUsable && !v.version.contains('-')) {

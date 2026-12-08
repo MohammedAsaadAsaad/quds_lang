@@ -165,7 +165,8 @@ QudsHostModule buildQudsRuntimeModule({
       }
       return {
         'known': true,
-        ...spec.toInfoMap(platform: normPlatform, granted: checkAllowed(spec.id)),
+        ...spec.toInfoMap(
+            platform: normPlatform, granted: checkAllowed(spec.id)),
       };
     },
     signature: 'capabilityInfo(capability: String) -> Map',
@@ -189,9 +190,10 @@ QudsHostModule buildQudsRuntimeModule({
   b.function(
     'requestPermission',
     (pos, named, ctx) {
-      final cap = (pos.isNotEmpty ? '${pos[0]}' : '${named['capability'] ?? ''}')
-          .trim()
-          .toLowerCase();
+      final cap =
+          (pos.isNotEmpty ? '${pos[0]}' : '${named['capability'] ?? ''}')
+              .trim()
+              .toLowerCase();
       final reason = pos.length > 1
           ? '${pos[1] ?? ''}'
           : '${named['reason'] ?? ''}'.trim();
@@ -200,7 +202,8 @@ QudsHostModule buildQudsRuntimeModule({
       onRequestPermission?.call(cap, reason);
       return false;
     },
-    signature: 'requestPermission(capability: String, reason: String = "") -> bool',
+    signature:
+        'requestPermission(capability: String, reason: String = "") -> bool',
   );
 
   // ── Background Service IPC (Paired + Cross-Package) ───────────────────────
@@ -243,7 +246,8 @@ QudsHostModule buildQudsRuntimeModule({
         'payload': toStrMap(rawPayload),
       });
     },
-    signature: 'serviceCallTarget(targetInstanceId: String, command: String, payload: Map = {}) -> Future<Map>',
+    signature:
+        'serviceCallTarget(targetInstanceId: String, command: String, payload: Map = {}) -> Future<Map>',
   );
 
   // ── System & Lifecycle Capabilities ───────────────────────────────────────
@@ -259,7 +263,8 @@ QudsHostModule buildQudsRuntimeModule({
         if (id is int) 'id': id,
       });
     },
-    signature: 'notify(title: String, body: String, id: int = 0) -> Future<Map>',
+    signature:
+        'notify(title: String, body: String, id: int = 0) -> Future<Map>',
   );
   b.function(
     'clipboardRead',
@@ -277,7 +282,8 @@ QudsHostModule buildQudsRuntimeModule({
   b.function(
     'setWakeLock',
     (pos, named, ctx) {
-      final enabled = pos.isNotEmpty ? pos[0] == true : named['enabled'] == true;
+      final enabled =
+          pos.isNotEmpty ? pos[0] == true : named['enabled'] == true;
       return callHost('wakelock', 'wakelock_set', {'enabled': enabled});
     },
     signature: 'setWakeLock(enabled: bool) -> Future<Map>',
@@ -287,7 +293,8 @@ QudsHostModule buildQudsRuntimeModule({
     (pos, named, ctx) {
       final id = pos.isNotEmpty ? '${pos[0]}' : '${named['id'] ?? 'alarm_1'}';
       final delaySec = pos.length > 1 ? pos[1] : (named['delaySec'] ?? 5);
-      final cmd = pos.length > 2 ? '${pos[2]}' : '${named['command'] ?? 'alarm_fired'}';
+      final cmd =
+          pos.length > 2 ? '${pos[2]}' : '${named['command'] ?? 'alarm_fired'}';
       final rawPayload = pos.length > 3 ? pos[3] : named['payload'];
       return callHost('alarms', 'alarm_schedule', {
         'id': id,
@@ -296,7 +303,8 @@ QudsHostModule buildQudsRuntimeModule({
         'payload': toStrMap(rawPayload),
       });
     },
-    signature: 'scheduleAlarm(id: String, delaySec: num, command: String = "alarm_fired", payload: Map = {}) -> Future<Map>',
+    signature:
+        'scheduleAlarm(id: String, delaySec: num, command: String = "alarm_fired", payload: Map = {}) -> Future<Map>',
   );
   b.function(
     'cancelAlarm',
@@ -318,9 +326,8 @@ QudsHostModule buildQudsRuntimeModule({
     (pos, named, ctx) {
       final port = pos.isNotEmpty ? pos[0] : (named['port'] ?? 0);
       final routes = pos.length > 1 ? pos[1] : named['routes'];
-      final exposeLan = pos.length > 2
-          ? pos[2] == true
-          : named['exposeLan'] == true;
+      final exposeLan =
+          pos.length > 2 ? pos[2] == true : named['exposeLan'] == true;
       final cap = exposeLan ? 'server.lan' : 'server.local';
       return callHost(cap, 'http_server_start', {
         'port': port,
@@ -328,7 +335,8 @@ QudsHostModule buildQudsRuntimeModule({
         'exposeLan': exposeLan,
       });
     },
-    signature: 'httpServerStart(port: int, routes: Map = {}, exposeLan: bool = false) -> Future<Map>',
+    signature:
+        'httpServerStart(port: int, routes: Map = {}, exposeLan: bool = false) -> Future<Map>',
   );
   b.function(
     'httpServerStop',
@@ -392,14 +400,16 @@ QudsHostModule buildQudsRuntimeModule({
     (pos, named, ctx) {
       final vol = pos.isNotEmpty ? '${pos[0]}' : '${named['volume'] ?? ''}';
       final path = pos.length > 1 ? '${pos[1]}' : '${named['path'] ?? ''}';
-      final content = pos.length > 2 ? '${pos[2]}' : '${named['content'] ?? ''}';
+      final content =
+          pos.length > 2 ? '${pos[2]}' : '${named['content'] ?? ''}';
       return callHost('volumes.shared', 'volume_write', {
         'volume': vol,
         'path': path,
         'content': content,
       });
     },
-    signature: 'volumeWrite(volume: String, path: String, content: String) -> Future<Map>',
+    signature:
+        'volumeWrite(volume: String, path: String, content: String) -> Future<Map>',
   );
   b.function(
     'volumeRead',
@@ -462,7 +472,8 @@ QudsHostModule buildQudsRuntimeModule({
         'args': args,
       });
     },
-    signature: 'execProcess(executable: String, args: List = []) -> Future<Map>',
+    signature:
+        'execProcess(executable: String, args: List = []) -> Future<Map>',
   );
   b.function(
     'checkOsPermission',
@@ -488,7 +499,8 @@ QudsHostModule buildQudsRuntimeModule({
       final rawPayload = pos.length > 2 ? pos[2] : named['payload'];
       return callHost(cap, act, toStrMap(rawPayload));
     },
-    signature: 'invokeCapability(capability: String, action: String, payload: Map = {}) -> Future<Map>',
+    signature:
+        'invokeCapability(capability: String, action: String, payload: Map = {}) -> Future<Map>',
   );
 
   return b.build();

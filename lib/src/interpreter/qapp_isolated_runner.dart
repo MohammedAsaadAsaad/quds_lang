@@ -2169,7 +2169,8 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
           },
         });
       } else if (cmd == 'audit_snapshot') {
-        final hasCheckpoint = File('$workDir/.quds_checkpoint.qck').existsSync();
+        final hasCheckpoint =
+            File('$workDir/.quds_checkpoint.qck').existsSync();
         replyTo.send({
           'id': id,
           'ok': true,
@@ -2201,7 +2202,8 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
         }
         final lease = auditLog.grantLease(
           cap,
-          ttl: (ttlSec != null && ttlSec > 0) ? Duration(seconds: ttlSec) : null,
+          ttl:
+              (ttlSec != null && ttlSec > 0) ? Duration(seconds: ttlSec) : null,
           maxUses: (maxUses != null && maxUses > 0) ? maxUses : null,
         );
         replyTo.send({
@@ -2313,4 +2315,3 @@ QudsShimStorageOp makeFileSharedPrefsHandler(String workDirPath) {
     return {'ok': false, 'error': 'Unsupported shared_preferences method: $op'};
   };
 }
-

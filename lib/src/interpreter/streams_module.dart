@@ -164,7 +164,8 @@ class QudsLazyStream implements QudsMemberObject {
           }
           return mapLazy(pos[0], ctx.invokeCallable);
         }, isSync: true),
-      'filter' || 'where' =>
+      'filter' ||
+      'where' =>
         QudsNativeFunction('LazyStream.filter', (pos, named, ctx) {
           if (pos.isEmpty) {
             throw QudsRuntimeException(
@@ -191,16 +192,19 @@ class QudsLazyStream implements QudsMemberObject {
           }
           return scanLazy(pos[0], pos[1], ctx.invokeCallable);
         }, isSync: true),
-      'toList' || 'collect' =>
+      'toList' ||
+      'collect' =>
         QudsNativeFunction('LazyStream.toList', (pos, named, ctx) {
           final limit = pos.isNotEmpty ? (pos[0] as num).toInt() : null;
           return collectToList(ctx.span, limit: limit);
         }),
-      'first' => QudsNativeFunction('LazyStream.first', (pos, named, ctx) async {
+      'first' =>
+        QudsNativeFunction('LazyStream.first', (pos, named, ctx) async {
           final item = await nextItem(ctx.span);
           return item.$1 ? item.$2 : (pos.isNotEmpty ? pos[0] : null);
         }),
-      'reduce' || 'fold' =>
+      'reduce' ||
+      'fold' =>
         QudsNativeFunction('LazyStream.fold', (pos, named, ctx) async {
           if (pos.length < 2) {
             throw QudsRuntimeException(
@@ -211,7 +215,8 @@ class QudsLazyStream implements QudsMemberObject {
           while (true) {
             final item = await nextItem(ctx.span);
             if (!item.$1) break;
-            acc = await ctx.invokeCallable(fn, [acc, item.$2], const {}, ctx.span);
+            acc = await ctx.invokeCallable(
+                fn, [acc, item.$2], const {}, ctx.span);
           }
           return acc;
         }),
@@ -228,7 +233,8 @@ class QudsLazyStream implements QudsMemberObject {
           }
           return count;
         }),
-      'count' => QudsNativeFunction('LazyStream.count', (pos, named, ctx) async {
+      'count' =>
+        QudsNativeFunction('LazyStream.count', (pos, named, ctx) async {
           var n = 0;
           while ((await nextItem(ctx.span)).$1) {
             n++;
@@ -399,7 +405,8 @@ QudsHostModule buildQudsStreamsModule() {
             : (pos.isNotEmpty ? (pos[0] as num) : 0);
         final step = pos.length >= 3 ? (pos[2] as num) : 1;
         if (step == 0) {
-          throw QudsRuntimeException('streams.range step cannot be 0.', ctx.span);
+          throw QudsRuntimeException(
+              'streams.range step cannot be 0.', ctx.span);
         }
         var cur = start;
         return QudsLazyStream((span) {
@@ -436,7 +443,8 @@ QudsHostModule buildQudsStreamsModule() {
         var state = pos[0];
         final stepFn = pos[1];
         return QudsLazyStream((span) async {
-          final next = await ctx.invokeCallable(stepFn, [state], const {}, span);
+          final next =
+              await ctx.invokeCallable(stepFn, [state], const {}, span);
           if (next == null) return (false, null);
           if (next is List && next.length >= 2) {
             state = next[1];
@@ -488,7 +496,8 @@ QudsHostModule buildQudsStreamsModule() {
           return (true, [ra.$2, rb.$2]);
         });
       }, isSync: true),
-      'asyncChannel': QudsNativeFunction('streams.asyncChannel', (pos, named, ctx) {
+      'asyncChannel':
+          QudsNativeFunction('streams.asyncChannel', (pos, named, ctx) {
         final cap = pos.isNotEmpty ? (pos[0] as num).toInt() : 64;
         return QudsAsyncChannel(capacity: cap);
       }, isSync: true),

@@ -11,7 +11,8 @@ enum QudsCapabilityGroup {
   network('network', 'Network & Hosting', 'الشبكة والخوادم'),
   storage('storage', 'Storage & Security', 'البيانات والأمان'),
   hardware('hardware', 'Hardware & Media', 'العتاد والوسائط'),
-  interpackage('interpackage', 'Inter-Package & Host', 'التواصل والنظام المتقدّم');
+  interpackage(
+      'interpackage', 'Inter-Package & Host', 'التواصل والنظام المتقدّم');
 
   const QudsCapabilityGroup(this.id, this.titleEn, this.titleAr);
 
@@ -423,7 +424,8 @@ class QudsCapabilityCatalog {
       titleEn: 'Location (While In Use)',
       titleAr: 'الموقع الجغرافي (أثناء الاستخدام)',
       descriptionEn: 'Read device GPS/network coordinates while app is open.',
-      descriptionAr: 'قراءة إحداثيات الموقع الجغرافي أثناء استخدام التطبيق فقط.',
+      descriptionAr:
+          'قراءة إحداثيات الموقع الجغرافي أثناء استخدام التطبيق فقط.',
       iconKey: 'location',
       defaultAllowed: false,
       requiresOsPermission: true,
@@ -436,7 +438,8 @@ class QudsCapabilityCatalog {
       titleEn: 'Location (Background)',
       titleAr: 'الموقع الجغرافي (في الخلفية)',
       descriptionEn: 'Receive location updates inside background services.',
-      descriptionAr: 'تلقي تحديثات الموقع الجغرافي أثناء عمل الخدمة في الخلفية.',
+      descriptionAr:
+          'تلقي تحديثات الموقع الجغرافي أثناء عمل الخدمة في الخلفية.',
       iconKey: 'location_bg',
       defaultAllowed: false,
       requiresOsPermission: true,
@@ -490,8 +493,7 @@ class QudsCapabilityCatalog {
       risk: QudsCapabilityRisk.medium,
       titleEn: 'Background Audio Playback',
       titleAr: 'تشغيل الصوت في الخلفية',
-      descriptionEn:
-          'Continue playing audio/synthesized cues when minimized.',
+      descriptionEn: 'Continue playing audio/synthesized cues when minimized.',
       descriptionAr: 'استمرار تشغيل الصوت أو التنبيهات عند تصغير التطبيق.',
       iconKey: 'audio',
       defaultAllowed: false,
@@ -555,12 +557,16 @@ class QudsCapabilityCatalog {
   static List<String> get allIds => [for (final s in all) s.id];
 
   /// Capabilities supported on [platform] (`android`, `linux`, `macos`, `windows`, `ios`).
-  static List<QudsCapabilitySpec> forPlatform(String platform) =>
-      [for (final s in all) if (s.isSupportedOn(platform)) s];
+  static List<QudsCapabilitySpec> forPlatform(String platform) => [
+        for (final s in all)
+          if (s.isSupportedOn(platform)) s
+      ];
 
   /// Capabilities belonging to [group].
-  static List<QudsCapabilitySpec> byGroup(QudsCapabilityGroup group) =>
-      [for (final s in all) if (s.group == group) s];
+  static List<QudsCapabilitySpec> byGroup(QudsCapabilityGroup group) => [
+        for (final s in all)
+          if (s.group == group) s
+      ];
 
   /// Whether [id] is supported on [platform].
   static bool isSupportedOn(String id, String platform) =>
@@ -610,6 +616,9 @@ class QudsCapabilityCatalog {
       ids.addAll(const ['storage', 'workdir', 'network']);
     }
 
-    return [for (final s in all) if (ids.contains(s.id)) s];
+    return [
+      for (final s in all)
+        if (ids.contains(s.id)) s
+    ];
   }
 }

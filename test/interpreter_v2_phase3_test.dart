@@ -2,8 +2,10 @@ import 'package:quds/interpreter.dart';
 import 'package:test/test.dart';
 
 void main() {
-  group('Point 9: Fine-Grained Reactive Signals & Minimal UI Tree Patching', () {
-    test('tracks signal dependencies lazily, coalesces batched effects, and computes minimal UI patches',
+  group('Point 9: Fine-Grained Reactive Signals & Minimal UI Tree Patching',
+      () {
+    test(
+        'tracks signal dependencies lazily, coalesces batched effects, and computes minimal UI patches',
         () async {
       final session = QudsSession();
       addTearDown(session.dispose);
@@ -89,7 +91,8 @@ patched = sig.applyPatch(oldTree, patches)
       expect(out[4], 1); // unrelated write did NOT dirty `total`!
       expect(out[5], 100); // 25 * 4
       expect(out[6], 2); // recomputed exactly once!
-      expect(out[7], [12, 29]); // initial + 1 batched flush (disposed before 99!)
+      expect(
+          out[7], [12, 29]); // initial + 1 batched flush (disposed before 99!)
       expect(out[8], 2); // only 2 minimal patch ops: 1 setProp + 1 insertChild!
       expect(out[9], 3);
       expect(out[10], '100');
@@ -97,7 +100,8 @@ patched = sig.applyPatch(oldTree, patches)
   });
 
   group('Point 10: Multi-Core Concurrency via quds:workers', () {
-    test('runs isolated workers in parallel with TransferableTypedData for Float32Array',
+    test(
+        'runs isolated workers in parallel with TransferableTypedData for Float32Array',
         () async {
       final session = QudsSession();
       addTearDown(session.dispose);
@@ -126,7 +130,8 @@ mapped = w.mapParallel([10, 20, 30, 40], "item * item + index")
   });
 
   group('Point 11: Lazy Generators & Async Streams', () {
-    test('evaluates infinite lazy sequences on demand without materializing, plus chunked & AsyncChannel',
+    test(
+        'evaluates infinite lazy sequences on demand without materializing, plus chunked & AsyncChannel',
         () async {
       final session = QudsSession();
       addTearDown(session.dispose);

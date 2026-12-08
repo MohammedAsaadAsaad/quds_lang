@@ -3,7 +3,8 @@ import 'package:test/test.dart';
 
 void main() {
   group('Point 5: Smart Error Messages & Bilingual Rich Stack Traces', () {
-    test('suggests closest variable name, attaches source line caret and locals snapshot',
+    test(
+        'suggests closest variable name, attaches source line caret and locals snapshot',
         () async {
       final session = QudsSession();
       addTearDown(session.dispose);
@@ -61,7 +62,8 @@ m.sinn(1.0)
   });
 
   group('Point 6: Stateful Hot-Reload', () {
-    test('hotPatchFunction and hotReloadPreservingState update functions and live class methods without losing state',
+    test(
+        'hotPatchFunction and hotReloadPreservingState update functions and live class methods without losing state',
         () async {
       final session = QudsSession();
       addTearDown(session.dispose);
@@ -112,7 +114,8 @@ bonus(x: int) -> int:
   });
 
   group('Point 7: Session Checkpoints & Time-Travel Replay Scrubbing', () {
-    test('saveCheckpoint and restoreCheckpoint round-trip globals, typed buffers, and class instances',
+    test(
+        'saveCheckpoint and restoreCheckpoint round-trip globals, typed buffers, and class instances',
         () async {
       final session = QudsSession();
       addTearDown(session.dispose);
@@ -139,7 +142,8 @@ hero.level = 7
       expect(info.label, 'boss_room');
       expect(info.restoredVariables, greaterThanOrEqualTo(3));
 
-      final check = await session.run('[counter, weights[0], weights.sum(), hero.level]');
+      final check =
+          await session.run('[counter, weights[0], weights.sum(), hero.level]');
       expect(check.succeeded, isTrue, reason: '${check.error}');
       final vals = check.value as List;
       expect(vals[0], 42);
@@ -148,7 +152,8 @@ hero.level = 7
       expect(vals[3], 7);
     });
 
-    test('QudsDebugController records time-travel snapshots, supports scrubTo, diffHistory, and JSON export',
+    test(
+        'QudsDebugController records time-travel snapshots, supports scrubTo, diffHistory, and JSON export',
         () async {
       final dbg = QudsDebugController(recordHistory: true);
       final session = QudsSession(debugger: dbg);
@@ -179,7 +184,8 @@ total
   });
 
   group('Point 8: Deterministic Replay Mode & .qreplay', () {
-    test('produces bit-for-bit identical trajectories across .qreplay encode/decode and replayFromLog',
+    test(
+        'produces bit-for-bit identical trajectories across .qreplay encode/decode and replayFromLog',
         () async {
       const simScript = '''
 use quds:replay as rp

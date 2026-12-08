@@ -346,8 +346,7 @@ class QudsTypedBuffer implements QudsNamedType {
   }
 
   @override
-  String toString() =>
-      '${kind.typeName}(length: $length, bytes: $byteLength)';
+  String toString() => '${kind.typeName}(length: $length, bytes: $byteLength)';
 }
 
 /// Constructs a built-in factory callable for `Float32Array` / `Float64Array` /

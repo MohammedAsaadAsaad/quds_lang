@@ -66,8 +66,8 @@ Object? lookupStdlibInstanceMember(
           'Queue.removeFirst', (p, n, c) => receiver.removeFirst()),
       'removeLast' => QudsNativeFunction(
           'Queue.removeLast', (p, n, c) => receiver.removeLast()),
-      'remove' => QudsNativeFunction(
-          'Queue.remove', (p, n, c) => receiver.remove(p[0])),
+      'remove' =>
+        QudsNativeFunction('Queue.remove', (p, n, c) => receiver.remove(p[0])),
       'clear' => QudsNativeFunction('Queue.clear', (p, n, c) {
           receiver.clear();
           return null;

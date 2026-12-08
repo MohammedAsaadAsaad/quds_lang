@@ -1192,8 +1192,7 @@ class QudsModuleLoader {
           fromFile: fileName,
           onExtension: (ext, extEnv) {
             evaluator.registerExtension(ext, extEnv);
-            moduleExtensions
-                .add((ext, extEnv, exportSectionByDecl[imp] ?? ''));
+            moduleExtensions.add((ext, extEnv, exportSectionByDecl[imp] ?? ''));
           },
         );
         if (imp.export) {

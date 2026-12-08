@@ -6,7 +6,9 @@ import 'package:quds/interpreter_isolate.dart';
 import 'package:test/test.dart';
 
 void main() {
-  group('LIVE pub.dev 4-Tier Classification & Real .qapp Platform Channel Shim E2E', () {
+  group(
+      'LIVE pub.dev 4-Tier Classification & Real .qapp Platform Channel Shim E2E',
+      () {
     late Directory tempRoot;
 
     setUp(() {
@@ -27,16 +29,20 @@ void main() {
       'LIVE pub.dev API classifies real packages across all 4 compatibility tiers',
       () async {
         // Tier 1: Pure Dart 3 -> qappFull
-        final formula =
-            await QudsPubRegistryClient.fetchPackageDetails('quds_formula_parser');
-        expect(formula, isNotNull, reason: 'Live fetch failed: ${QudsPubRegistryClient.lastNetworkError}');
-        expect(formula!.overallCompatibility, QudsPubCompatibilityTier.qappFull);
+        final formula = await QudsPubRegistryClient.fetchPackageDetails(
+            'quds_formula_parser');
+        expect(formula, isNotNull,
+            reason:
+                'Live fetch failed: ${QudsPubRegistryClient.lastNetworkError}');
+        expect(
+            formula!.overallCompatibility, QudsPubCompatibilityTier.qappFull);
         expect(formula.recommendedQappVersion, isNotNull);
         expect(formula.requiredHostCapabilities, isEmpty);
 
         final pathPkg = await QudsPubRegistryClient.fetchPackageDetails('path');
         expect(pathPkg, isNotNull);
-        expect(pathPkg!.overallCompatibility, QudsPubCompatibilityTier.qappFull);
+        expect(
+            pathPkg!.overallCompatibility, QudsPubCompatibilityTier.qappFull);
 
         // Tier 2: Popular Flutter MethodChannel plugins -> qappShimmed + exact Host capabilities
         final expectedShims = <String, List<String>>{
@@ -132,7 +138,8 @@ void main() {
         );
         expect(
           bundle.autoRequiredCapabilities,
-          containsAll(['intent.open', 'keystore', 'storage', 'wakelock', 'workdir']),
+          containsAll(
+              ['intent.open', 'keystore', 'storage', 'wakelock', 'workdir']),
         );
 
         final mainSource = '''
@@ -270,7 +277,8 @@ onAction(action: String, data: Map, payload: Map) async -> Map:
         expect(prefsFile.readAsStringSync(), contains('QudsDev'));
 
         // 3. Shimmed `path_provider` (jailed strictly inside workDir!) + `device_info_plus`
-        final dRes = await runner.dispatchAction('test_paths_and_device', {}, {});
+        final dRes =
+            await runner.dispatchAction('test_paths_and_device', {}, {});
         expect(dRes.ok, isTrue, reason: '${dRes.error}');
         final dMap = (dRes.state?['result'] as Map?) ?? const {};
         expect(dMap['docs'], '${workDir.path}/documents');
@@ -287,7 +295,8 @@ onAction(action: String, data: Map, payload: Map) async -> Map:
         // 5. Shimmed `wakelock_plus` MUST be BLOCKED when `wakelock` is denied!
         final wakeBlocked = await runner.dispatchAction('wake_enable', {}, {});
         expect(wakeBlocked.ok, isTrue, reason: '${wakeBlocked.error}');
-        expect(((wakeBlocked.state?['result'] as Map?) ?? const {})['denied'], isTrue);
+        expect(((wakeBlocked.state?['result'] as Map?) ?? const {})['denied'],
+            isTrue);
 
         // 6. Host live-grants `keystore`, `intent.open`, `wakelock`, `clipboard.read`!
         runner.updateDeniedCapabilities(const <String>{});
@@ -302,7 +311,8 @@ onAction(action: String, data: Map, payload: Map) async -> Map:
         expect(
           keystoreFile.readAsStringSync().contains('eyJ_live_quds_secret'),
           isFalse,
-          reason: 'Keystore on disk MUST be encrypted ciphertext, never plaintext!',
+          reason:
+              'Keystore on disk MUST be encrypted ciphertext, never plaintext!',
         );
         final secRead = await runner.dispatchAction('secure_read', {}, {});
         expect(secRead.ok, isTrue, reason: '${secRead.error}');
@@ -318,7 +328,8 @@ onAction(action: String, data: Map, payload: Map) async -> Map:
         expect(((wakeOk.state?['result'] as Map?) ?? const {})['ok'], isTrue);
 
         // 9. `url_launcher` now opens https://pub.dev via Host `intent.open`!
-        final urlOk = await runner.dispatchAction('url_check_and_launch', {}, {});
+        final urlOk =
+            await runner.dispatchAction('url_check_and_launch', {}, {});
         expect(urlOk.ok, isTrue, reason: '${urlOk.error}');
         final urlMap = (urlOk.state?['result'] as Map?) ?? const {};
         expect(urlMap['can'], isTrue);
@@ -326,7 +337,8 @@ onAction(action: String, data: Map, payload: Map) async -> Map:
         expect(openedUrls, contains('https://pub.dev'));
 
         // 10. Direct `quds:channels.invoke("flutter/platform", "Clipboard.*")` round-trip!
-        final clipRes = await runner.dispatchAction('clipboard_channel', {}, {});
+        final clipRes =
+            await runner.dispatchAction('clipboard_channel', {}, {});
         expect(clipRes.ok, isTrue, reason: '${clipRes.error}');
         final clipMap = (clipRes.state?['result'] as Map?) ?? const {};
         expect((clipMap['write'] as Map)['ok'], isTrue);
@@ -386,7 +398,8 @@ conv.evaluate().value
         expect(
           errors,
           isEmpty,
-          reason: 'Unexpected editor errors: ${errors.map((e) => '${e.code}: ${e.message}')}',
+          reason:
+              'Unexpected editor errors: ${errors.map((e) => '${e.code}: ${e.message}')}',
         );
 
         // 2. Interpreter MUST execute `use quds_formula_parser as par` and return 42!

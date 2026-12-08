@@ -3,10 +3,83 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/editor_engine.dart';
 import 'package:quds/interpreter.dart';
 import 'package:qudspad/main.dart';
+import 'package:qudspad/qudspad_code_editor.dart';
 import 'package:qudspad/qudspad_examples.dart';
 import 'package:qudspad/qudspad_share_codec.dart';
 
 void main() {
+  test(
+      'QudsSmartIndentFormatter preserves block indent and auto-indents after :',
+      () {
+    final formatter = QudsSmartIndentFormatter();
+
+    // 1. Enter inside an indented block preserves 2-space block indentation
+    const src1 = 'main() -> void:\n  print("Doubled")\n  print("Total")';
+    final pos1 = src1.indexOf('\n  print("Total")');
+    final res1 = formatter.formatEditUpdate(
+      TextEditingValue(
+        text: src1,
+        selection: TextSelection.collapsed(offset: pos1),
+      ),
+      TextEditingValue(
+        text: '${src1.substring(0, pos1)}\n${src1.substring(pos1)}',
+        selection: TextSelection.collapsed(offset: pos1 + 1),
+      ),
+    );
+    expect(
+      res1.text,
+      equals('main() -> void:\n  print("Doubled")\n  \n  print("Total")'),
+    );
+    expect(res1.selection.baseOffset, equals(pos1 + 3));
+
+    // 2. Enter right after a `:` block header adds +2 spaces
+    const src2 = 'main() -> void:\n  if true:';
+    final res2 = formatter.formatEditUpdate(
+      const TextEditingValue(
+        text: src2,
+        selection: TextSelection.collapsed(offset: src2.length),
+      ),
+      const TextEditingValue(
+        text: '$src2\n',
+        selection: TextSelection.collapsed(offset: src2.length + 1),
+      ),
+    );
+    expect(res2.text, equals('$src2\n    '));
+    expect(res2.selection.baseOffset, equals(src2.length + 5));
+
+    // 3. Typing `:` on `    else` auto-dedents to `  else:`
+    const src3 = 'main() -> void:\n  if x > 0:\n    print(x)\n    else';
+    final res3 = formatter.formatEditUpdate(
+      const TextEditingValue(
+        text: src3,
+        selection: TextSelection.collapsed(offset: src3.length),
+      ),
+      const TextEditingValue(
+        text: '$src3:',
+        selection: TextSelection.collapsed(offset: src3.length + 1),
+      ),
+    );
+    expect(
+      res3.text,
+      equals('main() -> void:\n  if x > 0:\n    print(x)\n  else:'),
+    );
+
+    // 4. Smart backspace inside leading indentation removes 2 spaces
+    const src4 = 'main() -> void:\n    ';
+    final res4 = formatter.formatEditUpdate(
+      const TextEditingValue(
+        text: src4,
+        selection: TextSelection.collapsed(offset: src4.length),
+      ),
+      TextEditingValue(
+        text: src4.substring(0, src4.length - 1),
+        selection: TextSelection.collapsed(offset: src4.length - 1),
+      ),
+    );
+    expect(res4.text, equals('main() -> void:\n  '));
+    expect(res4.selection.baseOffset, equals(src4.length - 2));
+  });
+
   test('URL share codec round-trips Quds snippets cleanly', () {
     const sample = 'main() -> void:\n  print("مرحباً Quds!")\n';
     final url = buildQudsPadShareUrl(

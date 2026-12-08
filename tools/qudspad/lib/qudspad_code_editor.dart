@@ -125,6 +125,129 @@ class QudsHighlightController extends TextEditingController {
   }
 }
 
+/// Indentation-aware [TextInputFormatter] backed by [QudsEditorEngine].
+///
+/// Works identically across Android/iOS soft keyboards (IME) and desktop
+/// hardware keyboards:
+/// - Preserves current block indentation when pressing Enter.
+/// - Auto-indents +2 spaces after lines ending in `:`.
+/// - Auto-dedents after `return` / `break` / `continue` / `pass` / `throw`,
+///   and exits one indent level when pressing Enter on a blank indented line.
+/// - Auto-dedents continuation headers (`else:`, `elif ...:`, `catch:`,
+///   `finally:`) when typing `:`.
+/// - Smart-backspaces leading indentation by one indent stop.
+class QudsSmartIndentFormatter extends TextInputFormatter {
+  QudsSmartIndentFormatter({
+    QudsEditorEngine? engine,
+    this.indent = 2,
+  }) : _engine = engine ?? QudsEditorEngine();
+
+  final QudsEditorEngine _engine;
+  final int indent;
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final oldText = oldValue.text;
+    final newText = newValue.text;
+    if (oldText == newText || !newValue.selection.isCollapsed) {
+      return newValue;
+    }
+
+    final cursor = newValue.selection.baseOffset;
+    if (cursor < 0 || cursor > newText.length) {
+      return newValue;
+    }
+
+    // 1. Detect single newline insertion (`\n` or `\r\n`) from Enter key / IME.
+    if (cursor > 0 && newText[cursor - 1] == '\n') {
+      final nlLen = (cursor >= 2 && newText[cursor - 2] == '\r') ? 2 : 1;
+      final insertStart = cursor - nlLen;
+      String? baseText;
+      int? insertAt;
+
+      if (oldValue.selection.isValid) {
+        final oStart = oldValue.selection.start;
+        final oEnd = oldValue.selection.end;
+        final expectedLen = oldText.length - (oEnd - oStart) + nlLen;
+        if (insertStart == oStart &&
+            newText.length == expectedLen &&
+            newText.substring(0, oStart) == oldText.substring(0, oStart) &&
+            newText.substring(cursor) == oldText.substring(oEnd)) {
+          baseText =
+              oEnd > oStart ? oldText.replaceRange(oStart, oEnd, '') : oldText;
+          insertAt = oStart;
+        }
+      }
+
+      if (baseText == null &&
+          newText.length == oldText.length + nlLen &&
+          insertStart <= oldText.length &&
+          newText.substring(0, insertStart) ==
+              oldText.substring(0, insertStart) &&
+          newText.substring(cursor) == oldText.substring(insertStart)) {
+        baseText = oldText;
+        insertAt = insertStart;
+      }
+
+      if (baseText != null && insertAt != null) {
+        final result = _engine.handleNewline(
+          baseText,
+          insertAt,
+          indent: indent,
+        );
+        return TextEditingValue(
+          text: result.text,
+          selection: TextSelection.collapsed(offset: result.selectionStart),
+        );
+      }
+    }
+
+    // 2. Auto-dedent `else:`, `elif ...:`, `catch:`, `finally:` on typing `:`.
+    if (cursor > 0 &&
+        newText.length == oldText.length + 1 &&
+        newText[cursor - 1] == ':' &&
+        newText.substring(0, cursor - 1) == oldText.substring(0, cursor - 1) &&
+        newText.substring(cursor) == oldText.substring(cursor - 1)) {
+      final result = _engine.handleTypedColon(
+        newText,
+        cursor,
+        indent: indent,
+      );
+      if (result != null) {
+        return TextEditingValue(
+          text: result.text,
+          selection: TextSelection.collapsed(offset: result.selectionStart),
+        );
+      }
+    }
+
+    // 3. Smart backspace when deleting a leading indentation space.
+    if (oldText.length == newText.length + 1 &&
+        oldValue.selection.isCollapsed &&
+        oldValue.selection.baseOffset == cursor + 1 &&
+        oldText[cursor] == ' ' &&
+        newText.substring(0, cursor) == oldText.substring(0, cursor) &&
+        newText.substring(cursor) == oldText.substring(cursor + 1)) {
+      final result = _engine.handleBackspace(
+        oldText,
+        oldValue.selection.baseOffset,
+        indent: indent,
+      );
+      if (result != null) {
+        return TextEditingValue(
+          text: result.text,
+          selection: TextSelection.collapsed(offset: result.selectionStart),
+        );
+      }
+    }
+
+    return newValue;
+  }
+}
+
 class QudsPadCodeEditor extends StatefulWidget {
   const QudsPadCodeEditor({
     super.key,
@@ -149,6 +272,9 @@ class _QudsPadCodeEditorState extends State<QudsPadCodeEditor> {
   final ScrollController _editorScroll = ScrollController();
   final ScrollController _gutterScroll = ScrollController();
   final FocusNode _focusNode = FocusNode();
+  final QudsEditorEngine _engine = QudsEditorEngine();
+  late final QudsSmartIndentFormatter _indentFormatter =
+      QudsSmartIndentFormatter(engine: _engine);
 
   @override
   void initState() {
@@ -174,17 +300,23 @@ class _QudsPadCodeEditorState extends State<QudsPadCodeEditor> {
     super.dispose();
   }
 
-  void _insertSpaces(int count) {
+  void _applyTab({required bool outdent}) {
     final sel = widget.controller.selection;
     if (!sel.isValid) return;
-    final spaces = ' ' * count;
-    final text = widget.controller.text;
-    final updated = text.replaceRange(sel.start, sel.end, spaces);
-    widget.controller.value = TextEditingValue(
-      text: updated,
-      selection: TextSelection.collapsed(offset: sel.start + count),
+    final res = _engine.handleTab(
+      widget.controller.text,
+      sel.start,
+      sel.end,
+      outdent: outdent,
     );
-    widget.onChanged(updated);
+    widget.controller.value = TextEditingValue(
+      text: res.text,
+      selection: TextSelection(
+        baseOffset: res.selectionStart,
+        extentOffset: res.selectionEnd,
+      ),
+    );
+    widget.onChanged(res.text);
   }
 
   @override
@@ -213,9 +345,8 @@ class _QudsPadCodeEditorState extends State<QudsPadCodeEditor> {
               widget.onRunShortcut();
               return KeyEventResult.handled;
             }
-            if (event.logicalKey == LogicalKeyboardKey.tab &&
-                !HardwareKeyboard.instance.isShiftPressed) {
-              _insertSpaces(2);
+            if (event.logicalKey == LogicalKeyboardKey.tab) {
+              _applyTab(outdent: HardwareKeyboard.instance.isShiftPressed);
               return KeyEventResult.handled;
             }
           }
@@ -292,6 +423,7 @@ class _QudsPadCodeEditorState extends State<QudsPadCodeEditor> {
                           controller: widget.controller,
                           focusNode: _focusNode,
                           scrollController: _editorScroll,
+                          inputFormatters: [_indentFormatter],
                           maxLines: null,
                           expands: true,
                           autocorrect: false,

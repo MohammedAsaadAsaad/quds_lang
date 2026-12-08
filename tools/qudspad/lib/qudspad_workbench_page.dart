@@ -542,6 +542,26 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
     );
   }
 
+  void _indentSelection({required bool outdent}) {
+    final sel = _controller.selection;
+    final start = sel.isValid ? sel.start : _controller.text.length;
+    final end = sel.isValid ? sel.end : _controller.text.length;
+    final res = _editorEngine.handleTab(
+      _controller.text,
+      start,
+      end,
+      outdent: outdent,
+    );
+    _controller.value = TextEditingValue(
+      text: res.text,
+      selection: TextSelection(
+        baseOffset: res.selectionStart,
+        extentOffset: res.selectionEnd,
+      ),
+    );
+    _onCodeChanged(res.text);
+  }
+
   Widget _buildEditorPane(
     Color surface,
     Color border,
@@ -578,6 +598,40 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
                 ),
               ),
               const Spacer(),
+              Tooltip(
+                message: _t('إنقاص الإزاحة (Shift+Tab)', 'Outdent (Shift+Tab)'),
+                child: InkWell(
+                  key: const Key('qudspad_outdent_btn'),
+                  borderRadius: BorderRadius.circular(5),
+                  onTap: () => _indentSelection(outdent: true),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.format_indent_decrease_rounded,
+                      size: 15,
+                      color: muted,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
+              Tooltip(
+                message: _t('زيادة الإزاحة (Tab)', 'Indent (Tab)'),
+                child: InkWell(
+                  key: const Key('qudspad_indent_btn'),
+                  borderRadius: BorderRadius.circular(5),
+                  onTap: () => _indentSelection(outdent: false),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.format_indent_increase_rounded,
+                      size: 15,
+                      color: muted,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
               Text(
                 'Ctrl+Enter',
                 style: TextStyle(

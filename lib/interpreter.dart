@@ -53,6 +53,8 @@ export 'src/interpreter/physics_module.dart'
         QudsPhysicsSpring,
         QudsPhysicsWorld,
         buildQudsPhysicsModule;
+export 'src/interpreter/dap_server.dart'
+    show QudsDapEmitter, QudsDapFileReader, QudsDapSession;
 export 'src/interpreter/debugger.dart'
     show
         QudsBreakpoint,

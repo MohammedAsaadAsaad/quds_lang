@@ -501,6 +501,33 @@ void _migrateQudsYaml(String path) {
 /// A `.quds` program is built first. Breakpoints and stopped frames use the
 /// `.quds` line. The Dart adapter debugs the generated file.
 Future<void> _debug(List<String> arguments) async {
+  if (arguments.contains('--vm')) {
+    var outbound = Future<void>.value();
+    void write(Map<String, dynamic> message) {
+      outbound = outbound.then((_) async {
+        stdout.write(encodeFrame(message));
+        await stdout.flush();
+      });
+    }
+
+    final dap = QudsDapSession(
+      send: write,
+      readFile: (path) {
+        final f = File(path);
+        return f.existsSync() ? f.readAsStringSync() : null;
+      },
+    );
+    await for (final message in _readFrames(stdin)) {
+      await dap.handleMessage(message);
+      if (message['command'] == 'disconnect' ||
+          message['command'] == 'terminate') {
+        break;
+      }
+    }
+    await dap.dispose();
+    await outbound;
+    return;
+  }
   final translator = DebugTranslator(build: _debugBuild);
   final target = arguments.length >= 2 ? arguments[1] : null;
   final flutter = target != null && _flutterPackage(File(target));

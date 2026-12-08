@@ -498,7 +498,19 @@ class QudsDebugController {
       ),
       ...evaluator.stackFrames,
     ];
-    final activeLocals = env.snapshotLocals();
+    final activeLocals = <String, Object?>{};
+    final scopeChain = <QudsEnvironment>[];
+    QudsEnvironment? curScope = env;
+    while (curScope != null && !identical(curScope, globalEnv)) {
+      scopeChain.add(curScope);
+      curScope = curScope.parent;
+    }
+    for (final scope in scopeChain.reversed) {
+      activeLocals.addAll(scope.snapshotLocals());
+    }
+    if (activeLocals.isEmpty && identical(env, globalEnv)) {
+      activeLocals.addAll(globalEnv.snapshotLocals());
+    }
     final globals = globalEnv.snapshotLocals();
 
     // Evaluate configured watch expressions safely inside the paused frame.

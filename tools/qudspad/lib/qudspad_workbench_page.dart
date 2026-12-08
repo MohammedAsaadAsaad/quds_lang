@@ -13,17 +13,47 @@ import 'qudspad_examples.dart';
 import 'qudspad_output_renderer.dart';
 import 'qudspad_share_codec.dart';
 
+const String _defaultDartConvertSample = '''
+class User {
+  final String name;
+  final int age;
+  const User({required this.name, required this.age});
+
+  User copyWith({String? name, int? age}) =>
+      User(name: name ?? this.name, age: age ?? this.age);
+
+  Map<String, dynamic> toJson() => {'name': name, 'age': age};
+
+  factory User.fromJson(Map<String, dynamic> json) =>
+      User(name: json['name'], age: json['age']);
+
+  @override
+  bool operator ==(Object other) =>
+      other is User && other.name == name && other.age == age;
+
+  @override
+  int get hashCode => Object.hash(name, age);
+}
+
+void main() {
+  final u = User(name: 'Ali', age: 28);
+  print(u.name);
+}
+''';
+
 class QudsPadWorkbenchPage extends StatefulWidget {
   const QudsPadWorkbenchPage({
     super.key,
     this.initialSource,
     this.initialArabic = false,
     this.initialDark = true,
+    this.embedMode = false,
   });
 
   final String? initialSource;
   final bool initialArabic;
   final bool initialDark;
+  final bool embedMode;
 
   @override
   State<QudsPadWorkbenchPage> createState() => _QudsPadWorkbenchPageState();
@@ -32,6 +62,7 @@ class QudsPadWorkbenchPage extends StatefulWidget {
 class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
     with SingleTickerProviderStateMixin {
   late final QudsHighlightController _controller;
+  late final TextEditingController _dartInputController;
   late final TabController _rightTabs;
   final QudsEditorEngine _editorEngine = QudsEditorEngine();
 
@@ -42,6 +73,9 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
 
   QudsEditorAnalysis? _analysis;
   QudsDartPreviewResult? _dartPreview;
+  late QudsDartToQudsResult _dartToQudsResult;
+  List<QudsLineProfile> _profileHotLines = const [];
+  int _profileTotalCalls = 0;
   List<String> _consoleLines = const [];
   List<QudsOutput> _richOutputs = const [];
   String? _runtimeError;
@@ -59,7 +93,10 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
     _isArabic = widget.initialArabic;
     final startCode = widget.initialSource ?? qudsPadExamples.first.source;
     _controller = QudsHighlightController(text: startCode, isDark: _isDark);
-    _rightTabs = TabController(length: 3, vsync: this);
+    _dartInputController =
+        TextEditingController(text: _defaultDartConvertSample.trim());
+    _dartToQudsResult = convertDartSnippetToQuds(_dartInputController.text);
+    _rightTabs = TabController(length: 5, vsync: this);
     _analyzeNow(startCode);
     unawaited(_runCode());
   }
@@ -68,6 +105,7 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
   void dispose() {
     _analyzeDebounce?.cancel();
     _controller.dispose();
+    _dartInputController.dispose();
     _rightTabs.dispose();
     super.dispose();
   }
@@ -113,8 +151,10 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
     final sw = Stopwatch()..start();
     try {
       final sharedInteractive = <String, QudsInteractiveInput>{};
+      final profiler = QudsProfiler(enabled: true);
       final session = QudsSession(
         policy: QudsExecutionPolicy.scientific(),
+        profiler: profiler,
         hostModules: [
           buildQudsVizModule(sharedInteractiveRegistry: sharedInteractive),
           buildQudsDecoratorsModule(),
@@ -140,6 +180,8 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
         _consoleLines = List<String>.from(res.printedLines);
         _richOutputs = List<QudsOutput>.from(res.outputs);
         _runtimeError = res.succeeded ? null : '${res.error}';
+        _profileHotLines = profiler.hotspots(top: 25);
+        _profileTotalCalls = profiler.totalCalls;
       });
     } catch (e) {
       sw.stop();
@@ -281,6 +323,57 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
   }
 
   Widget _buildTopBar(Color surface, Color border, Color fg, Color muted) {
+    if (widget.embedMode) {
+      return Container(
+        key: const Key('qudspad_embed_bar'),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: surface,
+          border: Border(bottom: BorderSide(color: border)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.bolt_rounded, size: 16, color: Color(0xFF10B981)),
+            const SizedBox(width: 6),
+            Text(
+              'QudsPad',
+              style: TextStyle(
+                color: fg,
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const Spacer(),
+            FilledButton.icon(
+              key: const Key('qudspad_run_btn'),
+              onPressed: _isRunning ? null : () => _runCode(),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF10B981),
+                foregroundColor: const Color(0xFF04140E),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                minimumSize: const Size(0, 28),
+              ),
+              icon: const Icon(Icons.play_arrow_rounded, size: 16),
+              label: Text(
+                _t('تشغيل', 'Run'),
+                style:
+                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+              ),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              key: const Key('qudspad_share_btn'),
+              tooltip: _t('نسخ الرابط', 'Copy Link'),
+              onPressed: _shareCode,
+              icon: Icon(Icons.share_rounded, size: 16, color: muted),
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              padding: EdgeInsets.zero,
+            ),
+          ],
+        ),
+      );
+    }
     final selected = qudsPadExamples.firstWhere(
       (e) => e.id == _selectedExampleId,
       orElse: () => qudsPadExamples.first,
@@ -720,6 +813,7 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
             controller: _rightTabs,
             isScrollable: true,
             tabAlignment: TabAlignment.start,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 10),
             indicatorColor: const Color(0xFF10B981),
             labelColor: fg,
             unselectedLabelColor: muted,
@@ -735,6 +829,14 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
               Tab(
                 key: const Key('qudspad_tab_dart'),
                 text: _t('كود Dart المولّد', 'Generated Dart'),
+              ),
+              Tab(
+                key: const Key('qudspad_tab_dart_to_quds'),
+                text: _t('Dart ← قدس', 'Dart → Quds'),
+              ),
+              Tab(
+                key: const Key('qudspad_tab_profile'),
+                text: _t('تحليل الأداء', 'Profile'),
               ),
               Tab(
                 key: const Key('qudspad_tab_bytecode'),
@@ -756,6 +858,8 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
                 copyLabel: _t('نسخ Dart', 'Copy Dart'),
                 showConcisenessStats: true,
               ),
+              _buildDartToQudsTab(fg, muted, border),
+              _buildProfileTab(fg, muted, border),
               _buildCodePreviewTab(
                 _bytecodeText,
                 fg,
@@ -767,6 +871,294 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildDartToQudsTab(Color fg, Color muted, Color border) {
+    final panelBg = _isDark ? const Color(0xFF070D19) : const Color(0xFFFAFAFC);
+    final cardBg = _isDark ? const Color(0xFF0F172A) : const Color(0xFFFFFFFF);
+    final res = _dartToQudsResult;
+
+    return Container(
+      color: panelBg,
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.compare_arrows_rounded,
+                    size: 16,
+                    color: Color(0xFF38BDF8),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    _t('الصق كود Dart لتحويله إلى قدس 1.4',
+                        'Paste Dart → Quds 1.4'),
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    key: const Key('qudspad_d2q_badge'),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      '${res.dartLines} Dart → ${res.qudsLines} Quds (-${res.savedPercent}%)',
+                      style: const TextStyle(
+                        color: Color(0xFF10B981),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  FilledButton.icon(
+                    key: const Key('qudspad_d2q_load_btn'),
+                    onPressed: res.qudsCode.trim().isEmpty
+                        ? null
+                        : () {
+                            setState(() {
+                              _controller.text = res.qudsCode;
+                              _rightTabs.animateTo(0);
+                            });
+                            _analyzeNow(res.qudsCode);
+                            unawaited(_runCode());
+                          },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF10B981),
+                      foregroundColor: const Color(0xFF04140E),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      minimumSize: const Size(0, 28),
+                    ),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 15),
+                    label: Text(
+                      _t('تشغيل في المحرر', 'Load & Run'),
+                      style: const TextStyle(
+                          fontSize: 11.5, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: Column(
+              children: [
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: border),
+                    ),
+                    padding: const EdgeInsets.all(8),
+                    child: TextField(
+                      key: const Key('qudspad_d2q_input'),
+                      controller: _dartInputController,
+                      maxLines: null,
+                      expands: true,
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        color: fg,
+                        height: 1.4,
+                      ),
+                      decoration: InputDecoration(
+                        border: InputBorder.none,
+                        hintText: _t('الصق كود Dart هنا...',
+                            'Paste Dart / Flutter code here...'),
+                        hintStyle: TextStyle(color: muted, fontSize: 12),
+                      ),
+                      onChanged: (value) {
+                        setState(() {
+                          _dartToQudsResult = convertDartSnippetToQuds(value);
+                        });
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: Container(
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.45),
+                      ),
+                    ),
+                    padding: const EdgeInsets.all(8),
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        key: const Key('qudspad_d2q_output'),
+                        res.qudsCode,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          color: fg,
+                          height: 1.45,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProfileTab(Color fg, Color muted, Color border) {
+    final panelBg = _isDark ? const Color(0xFF070D19) : const Color(0xFFFAFAFC);
+    final cardBg = _isDark ? const Color(0xFF0F172A) : const Color(0xFFFFFFFF);
+    final srcLines = _controller.text.split('\n');
+    final maxHits = _profileHotLines.isEmpty
+        ? 1
+        : _profileHotLines
+            .map((e) => e.hits)
+            .reduce((a, b) => a > b ? a : b)
+            .clamp(1, 1 << 30);
+
+    return Container(
+      color: panelBg,
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.local_fire_department_rounded,
+                  size: 16, color: Color(0xFFF59E0B)),
+              const SizedBox(width: 6),
+              Text(
+                _t('أكثر الأسطر استهلاكاً للأداء', 'Hot .quds Lines'),
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${_lastElapsedMs}ms • $_profileTotalCalls calls',
+                style: TextStyle(color: muted, fontSize: 11.5),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: _profileHotLines.isEmpty
+                ? Center(
+                    child: Text(
+                      _t('شغّل الكود لعرض تحليل الأداء.',
+                          'Run code to inspect per-line hotspots.'),
+                      style: TextStyle(color: muted, fontSize: 12),
+                    ),
+                  )
+                : ListView.separated(
+                    itemCount: _profileHotLines.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 5),
+                    itemBuilder: (_, idx) {
+                      final entry = _profileHotLines[idx];
+                      final ratio = (entry.hits / maxHits).clamp(0.05, 1.0);
+                      final snippet =
+                          (entry.line >= 1 && entry.line <= srcLines.length)
+                              ? srcLines[entry.line - 1].trim()
+                              : '';
+                      final ms =
+                          (entry.totalMicros / 1000.0).toStringAsFixed(2);
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  'L${entry.line}',
+                                  style: const TextStyle(
+                                    color: Color(0xFF38BDF8),
+                                    fontFamily: 'monospace',
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    snippet,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: fg,
+                                      fontFamily: 'monospace',
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${entry.hits}x • ${ms}ms',
+                                  style: TextStyle(
+                                    color: muted,
+                                    fontFamily: 'monospace',
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 5),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(4),
+                              child: LinearProgressIndicator(
+                                value: ratio,
+                                minHeight: 4,
+                                backgroundColor: border.withValues(alpha: 0.45),
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                  ratio > 0.65
+                                      ? const Color(0xFFEF4444)
+                                      : const Color(0xFFF59E0B),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
     );
   }
 

@@ -44,6 +44,8 @@ export 'src/editor_engine/code_intelligence.dart'
         quickOpenWorkspaceFiles,
         runQudsTestsWithCoverage,
         searchWorkspaceSymbols;
+export 'src/editor_engine/dart_to_quds_converter.dart'
+    show QudsDartToQudsResult, convertDartSnippetToQuds;
 export 'src/editor_engine/editor_engine.dart' show QudsEditorEngine;
 export 'src/editor_engine/highlighter.dart' show highlightQudsSource;
 export 'src/editor_engine/live_static_analyzer.dart'

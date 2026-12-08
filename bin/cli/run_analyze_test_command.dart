@@ -312,11 +312,20 @@ Future<void> _copyMapped(Stream<List<int>> input, IOSink output,
     final dart = emitter.emit(compiled.program);
     final target = targets[path]!;
     target.writeAsStringSync(dart);
+    final moduleMap = sourceMapFor(
+      emitter,
+      target.path,
+      path,
+      program: compiled.program,
+      source: File(path).existsSync() ? File(path).readAsStringSync() : null,
+    );
+    if (moduleMap != null) {
+      File('${target.path}.map').writeAsStringSync(moduleMap);
+    }
     writeSdkBundles(directory.path, compiled);
     if (path == inputPath) {
       stagedRoot = Compilation(compiled.program, compiled.semantics, dart,
-          sourceMap: sourceMapFor(emitter, target.path, path,
-              program: compiled.program, source: input.readAsStringSync()),
+          sourceMap: moduleMap,
           dependencies: compiled.dependencies,
           models: compiled.models,
           bundles: compiled.bundles);

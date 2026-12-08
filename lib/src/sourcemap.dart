@@ -579,6 +579,19 @@ class SourcePositions {
   (String, int, int)? original(int generatedLine) =>
       byGeneratedLine[generatedLine];
 
+  /// Returns the exact original position for [generatedLine], or walks back up
+  /// to [maxLookback] lines to locate the nearest enclosing `.quds` statement.
+  (String, int, int)? nearestOriginal(int generatedLine,
+      {int maxLookback = 5}) {
+    final exact = byGeneratedLine[generatedLine];
+    if (exact != null) return exact;
+    for (var delta = 1; delta <= maxLookback; delta++) {
+      final candidate = byGeneratedLine[generatedLine - delta];
+      if (candidate != null) return candidate;
+    }
+    return null;
+  }
+
   /// Rewrites frames whose path is [generatedPath] back to the Quds source.
   String rewriteStack(String text, String generatedPath) {
     final normalized = _normalizePath(generatedPath);
@@ -588,7 +601,7 @@ class SourcePositions {
       if (!_pathsMatch(path, name) && !_pathsMatch(path, normalized)) {
         return match.group(0)!;
       }
-      final hit = original(int.parse(match.group(2)!));
+      final hit = nearestOriginal(int.parse(match.group(2)!));
       if (hit == null) return match.group(0)!;
       return '${hit.$1}:${hit.$2}:${hit.$3}';
     });
@@ -609,7 +622,15 @@ class SourcePositions {
 }
 
 String _normalizePath(String value) {
-  var normalized = value.replaceAll('\\', '/');
+  var raw = value;
+  if (raw.startsWith('file://')) {
+    try {
+      raw = Uri.parse(raw).toFilePath();
+    } catch (_) {
+      raw = raw.substring('file://'.length);
+    }
+  }
+  var normalized = raw.replaceAll('\\', '/');
   if (RegExp(r'^/[A-Za-z]:/').hasMatch(normalized)) {
     normalized = normalized.substring(1);
   }
@@ -618,7 +639,7 @@ String _normalizePath(String value) {
   } else {
     normalized = normalized.replaceAll(RegExp(r'/+'), '/');
   }
-  if (value.contains('\\') || RegExp(r'^[A-Za-z]:/').hasMatch(normalized)) {
+  if (raw.contains('\\') || RegExp(r'^[A-Za-z]:/').hasMatch(normalized)) {
     normalized = normalized.toLowerCase();
   }
   return normalized;
@@ -641,16 +662,107 @@ String mapStack(String stack, String sourceMap) {
   final data = jsonDecode(sourceMap) as Map<String, Object?>;
   final file = data['file'] as String;
   final positions = SourcePositions.parse(sourceMap);
-  return stack.replaceAllMapped(_frame, (match) {
-    final path = match.group(1)!;
-    if (!_sameFile(path, file)) return match.group(0)!;
-    final hit = positions.original(int.parse(match.group(2)!));
-    if (hit == null) return match.group(0)!;
-    return '${hit.$1}:${hit.$2}:${hit.$3}';
-  });
+  return _rewriteStackWithResolver(
+    stack,
+    (path) => _sameFile(path, file) ? positions : null,
+  );
 }
 
-final _frame = RegExp(r'([\w./\\:+\-]+\.(?:dart|js)):(\d+):(\d+)');
+/// Rewrites runtime stack trace frames across multiple generated `.dart` / `.js`
+/// files back to their original `.quds` coordinates and restores mangled Quds
+/// symbol names from `x_qudsNames`.
+///
+/// Maps may be supplied eagerly via [sourceMaps] (keyed by generated path or
+/// basename) and/or resolved lazily per frame via [resolveMap] (for example,
+/// loading sibling `<file>.dart.map` files on disk).
+String mapStackMulti(
+  String stack, {
+  Map<String, String> sourceMaps = const <String, String>{},
+  String? Function(String generatedPath)? resolveMap,
+}) {
+  if (stack.isEmpty) return stack;
+  final parsedByKey = <String, SourcePositions>{};
+  for (final entry in sourceMaps.entries) {
+    try {
+      parsedByKey[_normalizePath(entry.key)] =
+          SourcePositions.parse(entry.value);
+    } catch (_) {
+      // Ignore malformed map entries.
+    }
+  }
+  final resolvedCache = <String, SourcePositions?>{};
+  SourcePositions? lookup(String framePath) {
+    final norm = _normalizePath(framePath);
+    if (resolvedCache.containsKey(norm)) return resolvedCache[norm];
+    for (final entry in parsedByKey.entries) {
+      if (_pathsMatch(norm, entry.key)) {
+        resolvedCache[norm] = entry.value;
+        return entry.value;
+      }
+    }
+    if (resolveMap != null) {
+      final rawMap = resolveMap(norm);
+      if (rawMap != null) {
+        try {
+          final pos = SourcePositions.parse(rawMap);
+          resolvedCache[norm] = pos;
+          return pos;
+        } catch (_) {
+          // Ignore malformed sibling map.
+        }
+      }
+    }
+    resolvedCache[norm] = null;
+    return null;
+  }
+
+  return _rewriteStackWithResolver(stack, lookup);
+}
+
+String _rewriteStackWithResolver(
+  String stack,
+  SourcePositions? Function(String framePath) lookup,
+) {
+  final lines = stack.split('\n');
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    final matches = _frame.allMatches(line).toList();
+    if (matches.isEmpty) continue;
+    SourcePositions? matchedPos;
+    final rewritten = line.replaceAllMapped(_frame, (match) {
+      final path = match.group(1)!;
+      final pos = lookup(path);
+      if (pos == null) return match.group(0)!;
+      final hit = pos.nearestOriginal(int.parse(match.group(2)!));
+      if (hit == null) return match.group(0)!;
+      matchedPos = pos;
+      return '${hit.$1}:${hit.$2}:${hit.$3}';
+    });
+    if (matchedPos != null && matchedPos!.names.isNotEmpty) {
+      lines[i] = _unmangleFrameLine(rewritten, matchedPos!.names);
+    } else {
+      lines[i] = rewritten;
+    }
+  }
+  return lines.join('\n');
+}
+
+String _unmangleFrameLine(String line, Map<String, String> names) {
+  var result = line;
+  for (final entry in names.entries) {
+    final dartName = entry.key;
+    final qudsName = entry.value;
+    if (dartName.isEmpty || qudsName.isEmpty || dartName == qudsName) continue;
+    result = result.replaceAll(
+      RegExp(
+          '(?<![A-Za-z0-9_\\\$])${RegExp.escape(dartName)}(?![A-Za-z0-9_\\\$])'),
+      qudsName,
+    );
+  }
+  return result;
+}
+
+final _frame = RegExp(r'((?:file://)?[\w./\\:+\-%]+\.(?:dart|js)):(\d+):(\d+)');
 
 bool _sameFile(String path, String file) => _pathsMatch(path, file);
 

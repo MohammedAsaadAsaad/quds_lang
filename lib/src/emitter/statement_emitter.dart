@@ -211,15 +211,21 @@ mixin _StatementEmitter on _DartEmitterBase {
           }
         }
         _depth--;
-        line('} on StateError catch (error) {');
+        line('} on StateError catch (error, stackTrace) {');
         _depth++;
         line('_qTestFailed = _qTestFailed + 1;');
         line("print('FAIL ' + $title + ': ' + error.message);");
+        line(
+            "final _qFrames = stackTrace.toString().split('\\n').where((l) => l.contains('.dart:')).take(4).join('\\n');");
+        line('if (_qFrames.isNotEmpty) print(_qFrames);');
         _depth--;
-        line('} catch (error) {');
+        line('} catch (error, stackTrace) {');
         _depth++;
         line('_qTestFailed = _qTestFailed + 1;');
         line("print('FAIL ' + $title + ': ' + error.toString());");
+        line(
+            "final _qFrames = stackTrace.toString().split('\\n').where((l) => l.contains('.dart:')).take(4).join('\\n');");
+        line('if (_qFrames.isNotEmpty) print(_qFrames);');
         _depth--;
         if (isGroup) {
           line('} finally {');

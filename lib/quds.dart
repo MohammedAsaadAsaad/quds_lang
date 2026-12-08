@@ -31,6 +31,7 @@ export 'src/sourcemap.dart'
     show
         encodeSourceMap,
         mapStack,
+        mapStackMulti,
         preferQudsSnippet,
         sourceMapFor,
         QudsLocal,

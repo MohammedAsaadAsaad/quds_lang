@@ -67,12 +67,25 @@ void _writeQuds(
 String _atQuds(Object? text, String? sourceMap, String generatedName,
     {String? qudsSource}) {
   final value = text is String ? text : '';
-  if (sourceMap == null || value.isEmpty) return value;
-  final decoded = jsonDecode(sourceMap);
-  if (decoded is! Map) return value;
-  final data = Map<String, Object?>.from(decoded);
-  data['file'] = generatedName;
-  final mapped = mapStack(value, jsonEncode(data));
+  if (value.isEmpty) return value;
+  final maps = <String, String>{};
+  if (sourceMap != null) {
+    final decoded = jsonDecode(sourceMap);
+    if (decoded is Map) {
+      final data = Map<String, Object?>.from(decoded);
+      data['file'] = generatedName;
+      maps[generatedName] = jsonEncode(data);
+    }
+  }
+  final mapped = mapStackMulti(
+    value,
+    sourceMaps: maps,
+    resolveMap: (dartPath) {
+      final sibling = File('$dartPath.map');
+      if (sibling.existsSync()) return sibling.readAsStringSync();
+      return null;
+    },
+  );
   if (qudsSource == null) return mapped;
   return preferQudsSnippet(mapped, qudsSource);
 }

@@ -5,8 +5,63 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
       {Expression? calleeOverride, List<String>? explicitMethodTypes}) {
     final callee = calleeOverride ?? node.callee;
     if (callee is TypeApplication) return callApplied(node, callee);
+    if (callee is Identifier && model.units.containsKey(callee.name)) {
+      final unit = model.units[callee.name]!;
+      final sym = _scope.lookup(callee.name);
+      if (sym != null) model.references[callee] = sym;
+      if (node.arguments.length != 1 || node.arguments.single.name != null) {
+        error(
+            'E300',
+            '${unit.name}(value) expects a single positional ${unit.underlyingType} argument',
+            node);
+      }
+      final argExpr = node.arguments.single.value;
+      final argType = expression(argExpr);
+      final ok = unit.isInt
+          ? argType == 'int'
+          : (argType == 'int' || argType == 'double' || argType == 'num');
+      if (!ok) {
+        error(
+            'E300',
+            '${unit.name}(...) expects ${unit.isInt ? 'int' : 'num'}, got $argType',
+            argExpr);
+      }
+      model.unitCalls[node] = (unit: unit, scale: null);
+      return unit.name;
+    }
     if (callee is MemberAccess && callee.object is Identifier) {
-      final owner = _scope.lookup((callee.object as Identifier).name);
+      final unitName = (callee.object as Identifier).name;
+      final unit = model.units[unitName];
+      if (unit != null) {
+        final sym = _scope.lookup(unitName);
+        if (sym != null) model.references[callee.object] = sym;
+        model.types[callee.object] = unit.name;
+        if (!unit.factors.containsKey(callee.name)) {
+          error('E300', 'Unknown scale "${callee.name}" on unit ${unit.name}',
+              callee);
+        }
+        if (node.arguments.length != 1 || node.arguments.single.name != null) {
+          error(
+              'E300',
+              '${unit.name}.${callee.name}(value) expects a single positional ${unit.underlyingType} argument',
+              node);
+        }
+        final argExpr = node.arguments.single.value;
+        final argType = expression(argExpr);
+        final ok = unit.isInt
+            ? argType == 'int'
+            : (argType == 'int' || argType == 'double' || argType == 'num');
+        if (!ok) {
+          error(
+              'E300',
+              '${unit.name}.${callee.name}(...) expects ${unit.isInt ? 'int' : 'num'}, got $argType',
+              argExpr);
+        }
+        model.unitCalls[node] = (unit: unit, scale: callee.name);
+        model.references[callee] = Symbol(callee.name, callee.name, unit.name);
+        return unit.name;
+      }
+      final owner = _scope.lookup(unitName);
       if (owner?.namespace != null) {
         return _callPrefixed(node, callee, owner!);
       }

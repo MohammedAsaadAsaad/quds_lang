@@ -855,10 +855,134 @@ String qudsTypeName(Object? value) {
   if (value is QudsRecord) return 'Record';
   if (value is QudsInstance) return value.qudsClass.name;
   if (value is QudsClass) return 'Type<${value.name}>';
+  if (value is QudsUnitValue) return value.unitType.name;
+  if (value is QudsUnitType) return 'Unit<${value.name}>';
   if (value is QudsCallable) return 'Function';
   if (value is QudsNamespace) return 'Module<${value.name}>';
   if (value is QudsNamedType) return value.qudsTypeName;
   return value.runtimeType.toString();
+}
+
+/// Runtime descriptor for a Quds `unit` family (callable as `Unit(baseValue)`
+/// and exposing scale factory constructors like `Distance.km(2.5)`).
+class QudsUnitType extends QudsNativeFunction implements QudsMemberObject {
+  QudsUnitType({
+    required String name,
+    required this.underlyingType,
+    required this.baseScaleName,
+    required this.factors,
+  }) : super(
+          name,
+          (pos, named, ctx) {
+            if (pos.length != 1 || pos.first is! num) {
+              throw QudsRuntimeException(
+                  '$name(value) expects one numeric argument.', ctx.span);
+            }
+            final raw = pos.first as num;
+            final isInt = underlyingType == 'int';
+            if (isInt && raw is! int) {
+              throw QudsRuntimeException(
+                  '$name wraps int, got ${raw.runtimeType}.', ctx.span);
+            }
+            return QudsUnitValue(
+              QudsUnitType._ref(name, underlyingType, baseScaleName, factors),
+              isInt ? raw as int : raw.toDouble(),
+            );
+          },
+          isSync: true,
+        );
+
+  QudsUnitType._ref(
+    String name,
+    this.underlyingType,
+    this.baseScaleName,
+    this.factors,
+  ) : super(name, (pos, named, ctx) => null, isSync: true);
+
+  final String underlyingType;
+  final String baseScaleName;
+  final Map<String, num> factors;
+
+  bool get isInt => underlyingType == 'int';
+
+  @override
+  String get qudsTypeName => 'Unit<$name>';
+
+  QudsUnitValue wrapBase(num baseValue) =>
+      QudsUnitValue(this, isInt ? baseValue.toInt() : baseValue.toDouble());
+
+  QudsUnitValue fromScale(String scale, num amount, SourceSpan span) {
+    final factor = factors[scale];
+    if (factor == null) {
+      throw QudsRuntimeException(
+          'Unknown scale `$scale` on unit `$name`.', span);
+    }
+    if (isInt) {
+      if (amount is! int) {
+        throw QudsRuntimeException(
+            'Unit `$name` wraps int and cannot accept `$amount`.', span);
+      }
+      return QudsUnitValue(this, amount * (factor as int));
+    }
+    return QudsUnitValue(this, amount.toDouble() * factor.toDouble());
+  }
+
+  @override
+  Object? resolveMember(String memberName, SourceSpan span) {
+    if (factors.containsKey(memberName)) {
+      return QudsNativeFunction(
+        '$name.$memberName',
+        (pos, named, ctx) {
+          if (pos.length != 1 || pos.first is! num) {
+            throw QudsRuntimeException(
+                '$name.$memberName(value) expects one numeric argument.',
+                ctx.span);
+          }
+          return fromScale(memberName, pos.first as num, ctx.span);
+        },
+        isSync: true,
+      );
+    }
+    throw QudsRuntimeException(
+        'Unit `$name` has no scale `$memberName`.', span);
+  }
+}
+
+/// Runtime value of a compile-time `unit` family (e.g. `2.5km` -> `2500.0`).
+class QudsUnitValue implements QudsMemberObject {
+  const QudsUnitValue(this.unitType, this.value);
+
+  final QudsUnitType unitType;
+  final num value;
+
+  @override
+  String get qudsTypeName => unitType.name;
+
+  @override
+  Object? resolveMember(String memberName, SourceSpan span) {
+    if (memberName == 'value') return value;
+    if (memberName == 'toString') {
+      return QudsNativeFunction(
+        'toString',
+        (pos, named, ctx) => toString(),
+        isSync: true,
+      );
+    }
+    throw QudsRuntimeException(
+        'Unit `${unitType.name}` has no member `$memberName`.', span);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is QudsUnitValue &&
+      other.unitType.name == unitType.name &&
+      other.value == value;
+
+  @override
+  int get hashCode => Object.hash(unitType.name, value);
+
+  @override
+  String toString() => '$value';
 }
 
 /// Interface for runtime objects that expose a custom Quds type name.

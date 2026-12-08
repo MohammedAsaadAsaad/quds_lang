@@ -317,8 +317,11 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
       case Literal(:final value):
         return value;
 
-      case DurationLiteral(:final microseconds):
-        return Duration(microseconds: microseconds);
+      case DurationLiteral(:final microseconds, :final raw):
+        return _evalDurationOrUnit(microseconds, raw, expr.span);
+
+      case UnitLiteral(:final numberText, :final suffix, :final isFloat):
+        return _evalUnitLiteral(numberText, suffix, isFloat, expr.span);
 
       case Identifier(:final name):
         if (name == 'missing') return QudsMissing.instance;
@@ -1112,6 +1115,7 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         if (v is num) return -v;
         if (v is BigInt) return -v;
         if (v is Duration) return -v;
+        if (v is QudsUnitValue) return v.unitType.wrapBase(-v.value);
         if (v is math.Point) {
           final x = -v.x;
           final y = -v.y;
@@ -1121,7 +1125,11 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         }
         throw QudsRuntimeException('Cannot negate `${qudsTypeName(v)}`.', span);
       case '+':
-        if (v is num || v is BigInt || v is Duration || v is math.Point) {
+        if (v is num ||
+            v is BigInt ||
+            v is Duration ||
+            v is QudsUnitValue ||
+            v is math.Point) {
           return v;
         }
         throw QudsRuntimeException('Unary `+` requires a number.', span);
@@ -1166,8 +1174,30 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
       return l ?? await _evalExpr(rightExpr, env);
     }
 
-    final left = await _evalExpr(leftExpr, env);
-    final right = await _evalExpr(rightExpr, env);
+    final savedExpected = _expectedUnitName;
+    if (_expectedUnitName == null &&
+        (leftExpr is DurationLiteral || leftExpr is UnitLiteral) &&
+        rightExpr is UnitLiteral) {
+      final matches = [
+        for (final u in _units.values)
+          if (u.factors.containsKey(rightExpr.suffix)) u.name,
+      ];
+      if (matches.length == 1) _expectedUnitName = matches.single;
+    }
+    final Object? left;
+    final Object? right;
+    try {
+      left = await _evalExpr(leftExpr, env);
+      if (left is QudsUnitValue &&
+          (rightExpr is DurationLiteral || rightExpr is UnitLiteral)) {
+        _expectedUnitName = left.unitType.name;
+      } else {
+        _expectedUnitName = savedExpected;
+      }
+      right = await _evalExpr(rightExpr, env);
+    } finally {
+      _expectedUnitName = savedExpected;
+    }
     return _applyBinaryOp(left, op, right, span);
   }
 
@@ -1177,6 +1207,55 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
     Object? right,
     SourceSpan span,
   ) async {
+    // Unit arithmetic and comparisons.
+    if (left is QudsUnitValue || right is QudsUnitValue) {
+      if (op == '==') return qudsEquals(left, right);
+      if (op == '!=') return !qudsEquals(left, right);
+      if (left is QudsUnitValue && right is QudsUnitValue) {
+        if (left.unitType.name != right.unitType.name) {
+          throw QudsRuntimeException(
+            'Cannot combine incompatible units `${left.unitType.name}` and `${right.unitType.name}`.',
+            span,
+          );
+        }
+        return switch (op) {
+          '+' => left.unitType.wrapBase(left.value + right.value),
+          '-' => left.unitType.wrapBase(left.value - right.value),
+          '/' => left.value.toDouble() / right.value.toDouble(),
+          '<' => left.value < right.value,
+          '<=' => left.value <= right.value,
+          '>' => left.value > right.value,
+          '>=' => left.value >= right.value,
+          _ => throw QudsRuntimeException(
+              'Operator `$op` is not defined for unit `${left.unitType.name}`.',
+              span),
+        };
+      }
+      if (left is QudsUnitValue && right is num) {
+        return switch (op) {
+          '*' => left.unitType.wrapBase(left.unitType.isInt
+              ? (left.value as int) * (right as int)
+              : left.value.toDouble() * right.toDouble()),
+          '/' when !left.unitType.isInt =>
+            left.unitType.wrapBase(left.value.toDouble() / right.toDouble()),
+          '~/' when left.unitType.isInt =>
+            left.unitType.wrapBase((left.value as int) ~/ (right as int)),
+          _ => throw QudsRuntimeException(
+              'Operator `$op` is not defined for `${left.unitType.name}` and `${qudsTypeName(right)}`.',
+              span),
+        };
+      }
+      if (left is num && right is QudsUnitValue && op == '*') {
+        return right.unitType.wrapBase(right.unitType.isInt
+            ? (left as int) * (right.value as int)
+            : left.toDouble() * right.value.toDouble());
+      }
+      throw QudsRuntimeException(
+        'Operator `$op` is not defined for `${qudsTypeName(left)}` and `${qudsTypeName(right)}`.',
+        span,
+      );
+    }
+
     // Operator overloading on user-defined classes, augments, and extensions
     if (left is QudsInstance || _extensionOperators.isNotEmpty) {
       final overload = _resolveOperatorOverload(left, op, [right]);
@@ -1516,6 +1595,24 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
       }
     }
 
+    // Convert a QudsUnitValue to a scale (`d to km`, `d to Distance.km`)
+    // or to its underlying numeric type (`d to double`, `size to int`).
+    if (value is QudsUnitValue) {
+      final unit = value.unitType;
+      String? scaleName;
+      if (unit.factors.containsKey(base)) {
+        scaleName = base;
+      } else if (base.startsWith('${unit.name}.')) {
+        final candidate = base.substring(unit.name.length + 1);
+        if (unit.factors.containsKey(candidate)) scaleName = candidate;
+      }
+      if (scaleName != null) {
+        return value.value.toDouble() / unit.factors[scaleName]!.toDouble();
+      }
+      if (base == unit.underlyingType) return value.value;
+      if (unit.isInt && base == 'double') return value.value.toDouble();
+    }
+
     // Unwrap an extensionType instance (`port to int` / `port to? int`).
     if (value is QudsInstance &&
         value.qudsClass.declaration.kind == 'extensionType' &&
@@ -1681,6 +1778,89 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
     nextFields[key] =
         _applyDeepWithPath(nested, segments, depth + 1, value, span);
     return QudsInstance(target.qudsClass, nextFields);
+  }
+
+  Object _evalDurationOrUnit(int microseconds, String raw, SourceSpan span) {
+    if (_units.isNotEmpty) {
+      final match =
+          RegExp(r'^([0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(.+)$')
+              .firstMatch(raw);
+      if (match != null) {
+        final numPart = match.group(1)!.replaceAll('_', '');
+        final suffix = match.group(2)!;
+        final isFloat = numPart.contains('.') ||
+            numPart.contains('e') ||
+            numPart.contains('E');
+        final matches = [
+          for (final u in _units.values)
+            if (u.factors.containsKey(suffix)) u,
+        ];
+        if (matches.isNotEmpty) {
+          if (_expectedUnitName == 'Duration') {
+            return Duration(microseconds: microseconds);
+          }
+          if (_expectedUnitName != null) {
+            final exact =
+                matches.where((u) => u.name == _expectedUnitName).firstOrNull;
+            if (exact != null) {
+              return _constructUnitLiteral(
+                  exact, numPart, suffix, isFloat, span);
+            }
+          }
+          throw QudsRuntimeException(
+            'Ambiguous unit suffix `$suffix`: matches ${matches.map((u) => u.name).join(', ')} and Duration.',
+            span,
+          );
+        }
+      }
+    }
+    return Duration(microseconds: microseconds);
+  }
+
+  Object _evalUnitLiteral(
+      String numberText, String suffix, bool isFloat, SourceSpan span) {
+    final matches = [
+      for (final u in _units.values)
+        if (u.factors.containsKey(suffix)) u,
+    ];
+    if (matches.isEmpty) {
+      throw QudsRuntimeException('Unknown unit suffix `$suffix`.', span);
+    }
+    QudsUnitType chosen;
+    if (matches.length == 1) {
+      chosen = matches.single;
+    } else if (_expectedUnitName != null) {
+      final exact =
+          matches.where((u) => u.name == _expectedUnitName).firstOrNull;
+      if (exact == null) {
+        throw QudsRuntimeException('Ambiguous unit suffix `$suffix`.', span);
+      }
+      chosen = exact;
+    } else {
+      throw QudsRuntimeException(
+        'Ambiguous unit suffix `$suffix`: matches ${matches.map((u) => u.name).join(' and ')}.',
+        span,
+      );
+    }
+    return _constructUnitLiteral(chosen, numberText, suffix, isFloat, span);
+  }
+
+  QudsUnitValue _constructUnitLiteral(
+    QudsUnitType unit,
+    String numberText,
+    String suffix,
+    bool isFloat,
+    SourceSpan span,
+  ) {
+    if (unit.isInt && isFloat) {
+      throw QudsRuntimeException(
+        'Unit `${unit.name}` wraps int and cannot use fractional literal `$numberText$suffix`.',
+        span,
+      );
+    }
+    final num amount =
+        unit.isInt ? int.parse(numberText) : double.parse(numberText);
+    return unit.fromScale(suffix, amount, span);
   }
 
   Future<void> _tryCloseResource(Object? resource, SourceSpan span) async {

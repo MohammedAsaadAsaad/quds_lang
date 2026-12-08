@@ -294,6 +294,7 @@ abstract class _AnalyzerBase {
   void _checkMember(ClassDeclaration type, String name, Node node);
   void _touch(Symbol symbol);
   void validateType(String type, Node node, {bool allowVoid = true});
+  void registerUnit(UnitDeclaration node);
   _Scope _libraryScope(String home);
   Symbol? _typeSymbol(String name);
   String _libraryType(String type, String home,

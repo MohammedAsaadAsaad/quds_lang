@@ -7,6 +7,7 @@ enum TokenKind {
   dollar,
   number,
   duration,
+  unitLiteral,
   string,
   colon,
   comma,
@@ -446,6 +447,16 @@ class _Scanner {
               advance();
             }
             emit(TokenKind.duration, start, sl, sc);
+            continue;
+          }
+          if (identifierStart.hasMatch(rune)) {
+            while (!end && identifierPart.hasMatch(rune)) {
+              final width = rune.length;
+              for (var n = 0; n < width; n++) {
+                advance();
+              }
+            }
+            emit(TokenKind.unitLiteral, start, sl, sc);
             continue;
           }
         }

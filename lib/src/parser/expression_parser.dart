@@ -343,6 +343,7 @@ mixin _ExpressionParserMixin on _ParserBase {
       at(TokenKind.dollar) ||
       at(TokenKind.number) ||
       at(TokenKind.duration) ||
+      at(TokenKind.unitLiteral) ||
       at(TokenKind.string) ||
       at(TokenKind.leftBracket) ||
       at(TokenKind.leftParen) ||
@@ -356,6 +357,22 @@ mixin _ExpressionParserMixin on _ParserBase {
     if (token.kind == TokenKind.dollar) return Identifier(r'$', token.span);
     if (token.kind == TokenKind.duration) {
       return _parseDurationLiteral(token);
+    }
+    if (token.kind == TokenKind.unitLiteral) {
+      final raw = token.lexeme;
+      final match =
+          RegExp(r'^([0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(.+)$')
+              .firstMatch(raw);
+      if (match == null) {
+        throw CompilerException(
+            'E006', 'Invalid unit literal: $raw', token.span);
+      }
+      final numPart = match.group(1)!.replaceAll('_', '');
+      final suffix = match.group(2)!;
+      final isFloat = numPart.contains('.') ||
+          numPart.contains('e') ||
+          numPart.contains('E');
+      return UnitLiteral(numPart, suffix, raw, isFloat, token.span);
     }
     if (token.kind == TokenKind.number) {
       final lexeme = token.lexeme.replaceAll('_', '');

@@ -11,7 +11,8 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
           null => 'Null',
           _ => throw StateError('Unknown literal'),
         },
-      DurationLiteral() => 'Duration',
+      DurationLiteral() => _resolveDurationOrUnit(node),
+      UnitLiteral() => _resolveUnitLiteral(node),
       Identifier() => identifier(node),
       UnaryExpression() => unary(node),
       BinaryExpression() => binary(node),
@@ -807,6 +808,10 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
             'A nullable value is used where a non-null value is required',
             node);
       }
+      if ((node.operator == '-' || node.operator == '+') &&
+          model.units.containsKey(type)) {
+        return type;
+      }
       final resolved = _resolveUnaryOp(node.operator, type);
       if (resolved != null) {
         final (resultType, leafOp, levelElementTypes, leafDynamic) = resolved;
@@ -1172,5 +1177,92 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
       return externalCall(node, found);
     }
     fail('${callee.name} is not callable', callee);
+  }
+
+  String _resolveDurationOrUnit(DurationLiteral node) {
+    final match =
+        RegExp(r'^([0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(.+)$')
+            .firstMatch(node.raw);
+    if (match == null) return 'Duration';
+    final numPart = match.group(1)!.replaceAll('_', '');
+    final suffix = match.group(2)!;
+    final isFloat =
+        numPart.contains('.') || numPart.contains('e') || numPart.contains('E');
+    return _resolveSuffixedLiteral(
+      node,
+      numPart,
+      suffix,
+      isFloat,
+      isBuiltinDuration: true,
+    );
+  }
+
+  String _resolveUnitLiteral(UnitLiteral node) => _resolveSuffixedLiteral(
+        node,
+        node.numberText,
+        node.suffix,
+        node.isFloat,
+        isBuiltinDuration: false,
+      );
+
+  String _resolveSuffixedLiteral(
+    Expression node,
+    String numberText,
+    String suffix,
+    bool isFloat, {
+    required bool isBuiltinDuration,
+  }) {
+    final matchingUnits = <UnitInfo>[
+      for (final unit in model.units.values)
+        if (unit.factors.containsKey(suffix)) unit,
+    ];
+    final candidates = <String>[
+      for (final u in matchingUnits) u.name,
+      if (isBuiltinDuration) 'Duration',
+    ];
+    if (candidates.isEmpty) {
+      error('E300', 'Unknown unit suffix "$suffix"', node);
+    }
+    String chosen;
+    if (candidates.length == 1) {
+      chosen = candidates.single;
+    } else {
+      String? resolvedByExpected;
+      if (_expected != null) {
+        final expBare = unwrap(stripReadonlyType(_resolveType(_expected!)));
+        if (candidates.contains(expBare)) {
+          resolvedByExpected = expBare;
+        }
+      }
+      if (resolvedByExpected == null) {
+        final hint = matchingUnits.isNotEmpty
+            ? '${matchingUnits.first.name}.$suffix($numberText)'
+            : 'Duration';
+        error(
+          'E300',
+          'Ambiguous unit suffix "$suffix": matches ${candidates.join(' and ')}. Add a type annotation or use $hint',
+          node,
+        );
+      }
+      chosen = resolvedByExpected;
+    }
+    if (chosen == 'Duration') {
+      return 'Duration';
+    }
+    final unit = model.units[chosen]!;
+    if (unit.isInt && isFloat) {
+      error(
+        'E300',
+        'Unit ${unit.name} wraps int and cannot use fractional literal $numberText$suffix',
+        node,
+      );
+    }
+    final factor = unit.factors[suffix]!;
+    final num baseValue = unit.isInt
+        ? int.parse(numberText) * (factor as int)
+        : double.parse(numberText) * factor.toDouble();
+    model.resolvedUnitLiterals[node] =
+        (unit: unit, scale: suffix, baseValue: baseValue);
+    return unit.name;
   }
 }

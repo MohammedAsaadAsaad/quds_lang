@@ -933,6 +933,24 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
           ? nullableType(shown)
           : shown;
     }
+    final unitInfo = model.units[base];
+    if (unitInfo != null) {
+      if (node.name == 'value') {
+        final valType = node.nullAware || isNullableType(type)
+            ? nullableType(unitInfo.underlyingType)
+            : unitInfo.underlyingType;
+        model.references[node] = Symbol('value', 'value', valType);
+        return _readonlyView(raw, valType);
+      }
+      if (node.name == 'toString') {
+        const fnType = '() -> String';
+        model.references[node] = Symbol('toString', 'toString', fnType);
+        return node.nullAware || isNullableType(type)
+            ? nullableType(fnType)
+            : fnType;
+      }
+      error('E300', 'No member ${node.name} on unit $base', node);
+    }
     if (node.name == 'length' &&
         (base == 'String' ||
             base.startsWith('List<') ||
@@ -2939,8 +2957,32 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
     if (clearExpected) _expected = null;
     final String left, right;
     try {
+      // If left is an ambiguous duration/unit literal and right is an
+      // unambiguous unit literal (e.g. `400m + 2.5km`), peek right's unit.
+      if (_expected == null &&
+          (node.left is DurationLiteral || node.left is UnitLiteral) &&
+          node.right is UnitLiteral) {
+        final rSuffix = (node.right as UnitLiteral).suffix;
+        final matches = [
+          for (final u in model.units.values)
+            if (u.factors.containsKey(rSuffix)) u.name,
+        ];
+        if (matches.length == 1) {
+          _expected = matches.single;
+        }
+      }
       left = expression(node.left);
-      right = expression(node.right);
+      final afterLeftExpected = _expected;
+      final leftBare = unwrap(stripReadonlyType(left));
+      if (model.units.containsKey(leftBare) &&
+          (node.right is UnitLiteral || node.right is DurationLiteral)) {
+        _expected = leftBare;
+      }
+      try {
+        right = expression(node.right);
+      } finally {
+        _expected = afterLeftExpected;
+      }
     } finally {
       _expected = savedExpected;
     }
@@ -3050,6 +3092,72 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
           (right == 'bool' || right == 'dynamic')) {
         return 'bool';
       }
+    }
+    // Compile-time unit arithmetic and comparisons.
+    final leftUnit = !isNullableType(left) ? model.units[left] : null;
+    final rightUnit = !isNullableType(right) ? model.units[right] : null;
+    if (leftUnit != null || rightUnit != null) {
+      if (op == '==' || op == '!=') {
+        if (leftUnit != null &&
+            rightUnit != null &&
+            leftUnit.name != rightUnit.name) {
+          error(
+            'E300',
+            'Cannot compare different units ${leftUnit.name} and ${rightUnit.name}',
+            node,
+          );
+        }
+        return 'bool';
+      }
+      if (leftUnit != null && rightUnit != null) {
+        if (leftUnit.name != rightUnit.name) {
+          error(
+            'E300',
+            'Cannot combine incompatible units ${leftUnit.name} and ${rightUnit.name} with $op',
+            node,
+          );
+        }
+        if (op == '+' || op == '-') return leftUnit.name;
+        if ({'<', '<=', '>', '>='}.contains(op)) return 'bool';
+        if (op == '/') {
+          model.unitRatioOps.add(node);
+          return 'double';
+        }
+        error('E300', 'Operator $op is not defined for unit ${leftUnit.name}',
+            node);
+      }
+      if (leftUnit != null && _numericOperand(right)) {
+        if (op == '*') {
+          if (leftUnit.isInt && right != 'int') {
+            error(
+              'E300',
+              'Unit ${leftUnit.name} wraps int and can only be scaled by int, got $right',
+              node,
+            );
+          }
+          return leftUnit.name;
+        }
+        if (op == '/' && !leftUnit.isInt) return leftUnit.name;
+        if (op == '~/' && leftUnit.isInt && right == 'int') {
+          return leftUnit.name;
+        }
+        error(
+            'E300',
+            'Operator $op is not defined for ${leftUnit.name} and $right',
+            node);
+      }
+      if (rightUnit != null && _numericOperand(left) && op == '*') {
+        if (rightUnit.isInt && left != 'int') {
+          error(
+            'E300',
+            'Unit ${rightUnit.name} wraps int and can only be scaled by int, got $left',
+            node,
+          );
+        }
+        model.unitScalarMulSwapped.add(node);
+        return rightUnit.name;
+      }
+      error('E300', 'Operator $op is not defined for $left and $right', node);
     }
     if (!isNullableType(left) && op != '??') {
       final owner = _typeSymbol(_genericHead(unwrap(left)))?.classDeclaration;

@@ -200,6 +200,7 @@ _WhileLoopMeta _analyzeWhileLoop(WhileStatement stmt) {
         hasClosures = true;
       case Literal():
       case DurationLiteral():
+      case UnitLiteral():
         break;
       default:
         // Unknown/complex expression (e.g. match, try, await, collection-for)

@@ -1081,6 +1081,7 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
       return;
     }
     if (_typeNames.contains(type) ||
+        model.units.containsKey(nonNullableType(type)) ||
         type == 'dynamic' ||
         type == 'Never' ||
         type == 'Invocation') {

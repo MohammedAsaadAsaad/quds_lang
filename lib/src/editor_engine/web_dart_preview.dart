@@ -83,6 +83,7 @@ class _WebDartPreviewEmitter {
       } else if (stmt is FunctionDeclaration ||
           stmt is ClassDeclaration ||
           stmt is AliasDeclaration ||
+          stmt is UnitDeclaration ||
           stmt is ExtensionDeclaration) {
         decls.add(stmt);
       } else {
@@ -173,6 +174,8 @@ class _WebDartPreviewEmitter {
       case AliasDeclaration():
         _out.writeln(
             '${_pad}typedef ${stmt.name} = ${_dartType(stmt.target)};');
+      case UnitDeclaration():
+        _emitUnitPreview(stmt);
       case Binding():
         _emitBinding(stmt);
       case ReturnStatement():
@@ -628,6 +631,7 @@ class _WebDartPreviewEmitter {
           (i) =>
               '${_expr(operands[i])} ${operators[i]} ${_expr(operands[i + 1])}',
         ).join(' && '),
+      UnitLiteral(:final raw) => raw,
       _ => e.runtimeType.toString(),
     };
   }
@@ -771,5 +775,18 @@ class _WebDartPreviewEmitter {
     }
 
     return build(receiverExpr, entries);
+  }
+
+  void _emitUnitPreview(UnitDeclaration unit) {
+    final rep = _dartType(unit.underlyingType);
+    _out.writeln('${_pad}extension type const ${unit.name}($rep value) {');
+    _indent++;
+    for (final s in unit.scales) {
+      final f = _expr(s.factorExpr);
+      _out.writeln(
+          '${_pad}factory ${unit.name}.${s.name}(${unit.underlyingType == 'int' ? 'int' : 'num'} v) => ${unit.name}(${unit.underlyingType == 'int' ? 'v * ($f)' : 'v.toDouble() * ($f)'});');
+    }
+    _indent--;
+    _out.writeln('$_pad}');
   }
 }

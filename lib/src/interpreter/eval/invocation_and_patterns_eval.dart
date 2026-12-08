@@ -84,7 +84,18 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
         val = await _evalDotShorthand(
             stmt.value as DotShorthand, stmt.type, env, stmt.span);
       } else {
-        val = await _evalExpr(stmt.value, env);
+        final savedExpected = _expectedUnitName;
+        if (stmt.type != null) {
+          final base = _baseTypeName(stmt.type!);
+          if (base == 'Duration' || _units.containsKey(base)) {
+            _expectedUnitName = base;
+          }
+        }
+        try {
+          val = await _evalExpr(stmt.value, env);
+        } finally {
+          _expectedUnitName = savedExpected;
+        }
       }
       env.bind(
         stmt.name,
@@ -789,6 +800,7 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
           }
         }
         if (value is QudsInstance) return value.qudsClass.isSubtypeOf(base);
+        if (value is QudsUnitValue) return value.unitType.name == base;
         return value.runtimeType.toString() == base;
     }
   }

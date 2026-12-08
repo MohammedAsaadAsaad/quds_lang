@@ -1332,6 +1332,7 @@ class QudsLiveStaticAnalyzer {
         }
       case Literal():
       case DurationLiteral():
+      case UnitLiteral():
       case ThisExpression():
       case NameofExpression():
       case SymbolExpression():
@@ -1929,6 +1930,7 @@ class QudsLiveStaticAnalyzer {
         case PartDirective():
         case SectionDeclaration():
         case AliasDeclaration():
+        case UnitDeclaration():
         case AnnotationDeclaration():
           break;
       }

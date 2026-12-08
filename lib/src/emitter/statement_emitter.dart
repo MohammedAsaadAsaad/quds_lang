@@ -678,6 +678,7 @@ mixin _StatementEmitter on _DartEmitterBase {
       case ConfigDeclaration():
         break;
       case AliasDeclaration():
+      case UnitDeclaration():
       case ClassDeclaration():
       case ExtensionDeclaration():
       case ImportDeclaration():

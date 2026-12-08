@@ -118,7 +118,8 @@ mixin _ExpressionEmitter on _DartEmitterBase {
           Literal() => node.value is String
               ? quote(node.value as String)
               : '${node.value}',
-          DurationLiteral() => formatDartDuration(node.microseconds),
+          DurationLiteral() => _emitDurationOrUnit(node),
+          UnitLiteral() => _emitUnitLiteral(node),
           Identifier() => _identifier(node),
           UnaryExpression() => _unary(node,
               constantContext: constantContext, childOpaque: childOpaque),
@@ -276,7 +277,9 @@ mixin _ExpressionEmitter on _DartEmitterBase {
         '(!${expression(node.operand, constantContext: constantContext, opaqueBool: childOpaque)})',
       '+' => expression(node.operand, constantContext: constantContext),
       '!' => '(${expression(node.operand, constantContext: constantContext)}!)',
-      '-' when node.operand is DurationLiteral =>
+      '-'
+          when node.operand is DurationLiteral &&
+              !model.resolvedUnitLiterals.containsKey(node.operand) =>
         formatDartDuration(-(node.operand as DurationLiteral).microseconds),
       _ =>
         '(${node.operator}${expression(node.operand, constantContext: constantContext)})',
@@ -285,6 +288,16 @@ mixin _ExpressionEmitter on _DartEmitterBase {
 
   String _binary(BinaryExpression node,
       {required bool constantContext, required bool childOpaque}) {
+    if (model.unitRatioOps.contains(node)) {
+      final l = expression(node.left, constantContext: constantContext);
+      final r = expression(node.right, constantContext: constantContext);
+      return '(($l).value / ($r).value)';
+    }
+    if (model.unitScalarMulSwapped.contains(node)) {
+      final l = expression(node.left, constantContext: constantContext);
+      final r = expression(node.right, constantContext: constantContext);
+      return '(($r) * ($l))';
+    }
     final leftType = model.types[node.left];
     final rightType = model.types[node.right];
     final customOp = model.operatorCalls[node];
@@ -1807,6 +1820,17 @@ mixin _ExpressionEmitter on _DartEmitterBase {
       model.implicitConversions[value]?.resultType ?? model.types[value]!);
 
   String call(CallExpression node, {bool constantContext = false}) {
+    final unitCall = model.unitCalls[node];
+    if (unitCall != null) {
+      final arg = expression(node.arguments.single.value,
+          constantContext: constantContext);
+      if (unitCall.scale != null) {
+        return '${unitCall.unit.name}.${unitCall.scale}($arg)';
+      }
+      return unitCall.unit.isInt
+          ? '${unitCall.unit.name}($arg)'
+          : '${unitCall.unit.name}(($arg).toDouble())';
+    }
     final source = node.callee is TypeApplication
         ? (node.callee as TypeApplication).callee
         : node.callee;
@@ -2958,7 +2982,51 @@ mixin _ExpressionEmitter on _DartEmitterBase {
     return '$target$types';
   }
 
+  String _emitDurationOrUnit(DurationLiteral node) {
+    final resolved = model.resolvedUnitLiterals[node];
+    if (resolved != null) {
+      return _emitResolvedUnit(resolved.unit, resolved.baseValue);
+    }
+    return formatDartDuration(node.microseconds);
+  }
+
+  String _emitUnitLiteral(UnitLiteral node) {
+    final resolved = model.resolvedUnitLiterals[node]!;
+    return _emitResolvedUnit(resolved.unit, resolved.baseValue);
+  }
+
+  String _emitResolvedUnit(UnitInfo unit, num baseValue) {
+    final val = unit.isInt ? '${baseValue as int}' : '${baseValue.toDouble()}';
+    return 'const ${unit.name}($val)';
+  }
+
   String _convert(ConversionExpression node) {
+    final unitConv = model.unitConversions[node];
+    if (unitConv != null) {
+      final operand = expression(node.operand);
+      final sourceType = model.types[node.operand]!;
+      final sourceNullable = isNullableType(stripReadonlyType(sourceType));
+      final target = nonNullableType(stripReadonlyType(node.type));
+      if (unitConv.toUnderlying) {
+        final toDoubleSuffix =
+            unitConv.unit.isInt && target == 'double' ? '.toDouble()' : '';
+        if (sourceNullable) {
+          if (node.safe || isNullableType(node.type)) {
+            return '($operand)?.value$toDoubleSuffix';
+          }
+          _requireReadonlyRuntime();
+          final tmp = '_qu${_temps++}';
+          return '(() { final $tmp = $operand; if ($tmp == null) throw $_readonlyRuntime.ConversionError(\'null to ${node.type}\'); return $tmp.value$toDoubleSuffix; })()';
+        }
+        return '($operand).value$toDoubleSuffix';
+      }
+      final factor = unitConv.unit.factors[unitConv.scale!]!.toDouble();
+      if (sourceNullable) {
+        final tmp = '_qu${_temps++}';
+        return '(() { final $tmp = $operand; return $tmp == null ? null : $tmp.value / $factor; })()';
+      }
+      return '(($operand).value / $factor)';
+    }
     final custom = model.explicitConversions[node];
     if (custom != null) {
       final target = _conversionTarget(custom);

@@ -693,6 +693,41 @@ mixin _TypePatternParserMixin on _ParserBase {
         documentation: documentation, visibility: visibility);
   }
 
+  @override
+  Statement unitDeclaration(SourceSpan span, {String visibility = ''}) {
+    final documentation = current.documentation;
+    take(); // 'unit'
+    final unitName = name();
+    var underlyingType = 'double';
+    if (word('wraps')) {
+      take();
+      underlyingType = typeName();
+    }
+    expect(TokenKind.colon, ':');
+    endLine();
+    expect(TokenKind.indent, 'indented block');
+    final scales = <UnitScale>[];
+    while (!at(TokenKind.dedent) && !at(TokenKind.eof)) {
+      final scaleToken = name();
+      if (!match(TokenKind.equals) && !match(TokenKind.colon)) {
+        fail('Expected = or : after unit scale ${scaleToken.lexeme}');
+      }
+      final factorExpr = expression(bare: true);
+      endLine();
+      scales.add(
+          UnitScale(scaleToken.lexeme, factorExpr, extent(scaleToken.span)));
+    }
+    expect(TokenKind.dedent, 'end of unit declaration');
+    return UnitDeclaration(
+      unitName.lexeme,
+      underlyingType,
+      scales,
+      extent(span),
+      documentation: documentation,
+      visibility: visibility,
+    );
+  }
+
   List<TypeParameter> extensionParameters(String target, SourceSpan span) {
     const known = {
       'int',

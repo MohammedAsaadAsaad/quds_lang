@@ -167,6 +167,10 @@ abstract class _QudsEvaluatorBase {
 
   Stopwatch? _stopwatch;
 
+  final Map<String, QudsUnitType> _units = {};
+
+  String? _expectedUnitName;
+
   SourceSpan _activeNativeSpan = const SourceSpan(1, 1, 1);
 
   late final void Function(Object output) _emitOutputBound =
@@ -289,6 +293,8 @@ abstract class _QudsEvaluatorBase {
   );
 
   Future<void> _execBinding(Binding stmt, QudsEnvironment env);
+
+  void _registerUnit(UnitDeclaration stmt, QudsEnvironment env);
 
   Future<Object?> _execWhile(
     WhileStatement stmt,

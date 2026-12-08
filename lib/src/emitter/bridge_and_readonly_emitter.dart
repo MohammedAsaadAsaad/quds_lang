@@ -65,6 +65,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
     for (final node in topLevel) {
       if (node is AnnotationDeclaration) _emitAnnotation(node);
       if (node is ClassDeclaration) emitClass(node);
+      if (node is UnitDeclaration) _emitUnit(node);
       if (node is ExtensionDeclaration) emitExtension(node);
     }
     for (final owner in topLevel.whereType<ClassDeclaration>()) {
@@ -83,6 +84,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
         emitFunction(node);
       } else if (node is! ImportDeclaration &&
           node is! ClassDeclaration &&
+          node is! UnitDeclaration &&
           node is! ExtensionDeclaration &&
           node is! AliasDeclaration &&
           node is! AnnotationDeclaration &&
@@ -104,6 +106,43 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
         yield node;
       }
     }
+  }
+
+  void _emitUnit(UnitDeclaration node) {
+    final info = model.units[node.name];
+    if (info == null) return;
+    final name = info.name;
+    final rep = info.underlyingType;
+    _out.writeln();
+    _nextOutputLine++;
+    line('extension type const $name($rep value) {');
+    _depth++;
+    for (final entry in info.factors.entries) {
+      final scale = entry.key;
+      final factor = entry.value;
+      if (info.isInt) {
+        line('factory $name.$scale(int v) => $name(v * ${factor as int});');
+      } else {
+        line(
+            'factory $name.$scale(num v) => $name(v.toDouble() * ${factor.toDouble()});');
+      }
+    }
+    line('$name operator +($name other) => $name(value + other.value);');
+    line('$name operator -($name other) => $name(value - other.value);');
+    line('$name operator -() => $name(-value);');
+    if (info.isInt) {
+      line('$name operator *(int factor) => $name(value * factor);');
+      line('$name operator ~/(int factor) => $name(value ~/ factor);');
+    } else {
+      line('$name operator *(num factor) => $name(value * factor.toDouble());');
+      line('$name operator /(num factor) => $name(value / factor.toDouble());');
+    }
+    line('bool operator <($name other) => value < other.value;');
+    line('bool operator <=($name other) => value <= other.value;');
+    line('bool operator >($name other) => value > other.value;');
+    line('bool operator >=($name other) => value >= other.value;');
+    _depth--;
+    line('}');
   }
 
   void _emitConfigs(List<ConfigDeclaration> items) {

@@ -230,6 +230,8 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
           registerConfig(statement);
         case AliasDeclaration():
           break;
+        case UnitDeclaration():
+          registerUnit(statement);
         case ImportDeclaration():
           registerImport(statement);
         case PartDirective():
@@ -2693,6 +2695,148 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
         continue;
       }
       if (symbol != null) space[name] = symbol;
+    }
+  }
+
+  void registerUnit(UnitDeclaration node) {
+    if (node.underlyingType != 'double' && node.underlyingType != 'int') {
+      error(
+        'E300',
+        'unit ${node.name} may only wrap int or double, got ${node.underlyingType}',
+        node,
+      );
+    }
+    if (node.scales.isEmpty) {
+      error('E300', 'unit ${node.name} must declare at least one scale', node);
+    }
+    final isInt = node.underlyingType == 'int';
+    final factors = <String, num>{};
+    String? baseScaleName;
+    for (final scale in node.scales) {
+      if (factors.containsKey(scale.name)) {
+        error(
+          'E300',
+          'Duplicate scale "${scale.name}" in unit ${node.name}',
+          scale.factorExpr,
+        );
+      }
+      final raw = _evalUnitFactor(scale.factorExpr, factors, isInt, node.name);
+      if (!raw.isFinite || raw <= 0) {
+        error(
+          'E300',
+          'Unit scale "${scale.name}" factor must be positive and finite',
+          scale.factorExpr,
+        );
+      }
+      final num factor;
+      if (isInt) {
+        if (raw is! int) {
+          error(
+            'E300',
+            'Unit ${node.name} wraps int; scale "${scale.name}" factor must be an integer',
+            scale.factorExpr,
+          );
+        }
+        factor = raw;
+        if (factor == 1) baseScaleName ??= scale.name;
+      } else {
+        factor = raw.toDouble();
+        if (factor == 1.0) baseScaleName ??= scale.name;
+      }
+      factors[scale.name] = factor;
+    }
+    if (baseScaleName == null) {
+      error(
+        'E300',
+        'Unit ${node.name} must declare a base scale with factor 1',
+        node,
+      );
+    }
+    final info = UnitInfo(
+      declaration: node,
+      name: node.name,
+      underlyingType: node.underlyingType,
+      baseScaleName: baseScaleName,
+      factors: factors,
+    );
+    model.units[node.name] = info;
+    final sym = Symbol(node.name, node.name, node.name,
+        documentation: node.documentation);
+    _global.symbols[node.name] = sym;
+    model.declarations[node] = sym;
+  }
+
+  num _evalUnitFactor(
+      Expression expr, Map<String, num> env, bool isInt, String unitName) {
+    switch (expr) {
+      case Literal(:final value):
+        if (value is int) return value;
+        if (value is double) {
+          if (isInt) {
+            error(
+              'E300',
+              'Unit $unitName wraps int; floating-point factor $value is not allowed',
+              expr,
+            );
+          }
+          return value;
+        }
+        error('E300', 'Unit scale factor must be a numeric constant', expr);
+      case Identifier(:final name):
+        final found = env[name];
+        if (found == null) {
+          error(
+            'E300',
+            'Unknown unit scale "$name" in factor expression (must be declared earlier in unit $unitName)',
+            expr,
+          );
+        }
+        return found;
+      case UnaryExpression(:final operator, :final operand):
+        final v = _evalUnitFactor(operand, env, isInt, unitName);
+        if (operator == '+') return v;
+        if (operator == '-') return -v;
+        error('E300', 'Unsupported operator $operator in unit factor', expr);
+      case BinaryExpression(:final left, :final operator, :final right):
+        final l = _evalUnitFactor(left, env, isInt, unitName);
+        final r = _evalUnitFactor(right, env, isInt, unitName);
+        if (operator == '*') {
+          return (isInt && l is int && r is int)
+              ? l * r
+              : l.toDouble() * r.toDouble();
+        }
+        if (operator == '/') {
+          if (r == 0) error('E300', 'Division by zero in unit factor', expr);
+          if (isInt) {
+            error(
+              'E300',
+              'Use integer ~/ division or integer factors in unit $unitName wrapping int',
+              expr,
+            );
+          }
+          return l.toDouble() / r.toDouble();
+        }
+        if (operator == '~/') {
+          if (r == 0) error('E300', 'Division by zero in unit factor', expr);
+          return l ~/ r;
+        }
+        if (operator == '+') {
+          return (isInt && l is int && r is int)
+              ? l + r
+              : l.toDouble() + r.toDouble();
+        }
+        if (operator == '-') {
+          return (isInt && l is int && r is int)
+              ? l - r
+              : l.toDouble() - r.toDouble();
+        }
+        error('E300', 'Unsupported operator $operator in unit factor', expr);
+      default:
+        error(
+          'E300',
+          'Unit scale factor must be a compile-time numeric expression',
+          expr,
+        );
     }
   }
 }

@@ -129,6 +129,14 @@ class SemanticModel {
   final explicitConversions = <ConversionExpression, ConversionPlan>{};
   final wrappedConversions = <ConversionExpression,
       ({ClassDeclaration declaration, bool toWrapped})>{};
+  final units = <String, UnitInfo>{};
+  final resolvedUnitLiterals =
+      <Expression, ({UnitInfo unit, String scale, num baseValue})>{};
+  final unitCalls = <CallExpression, ({UnitInfo unit, String? scale})>{};
+  final unitConversions = <ConversionExpression,
+      ({UnitInfo unit, String? scale, bool toUnderlying})>{};
+  final unitRatioOps = <Node>{};
+  final unitScalarMulSwapped = <Node>{};
   final references = <Node, Symbol>{};
   final declarations = <Node, Symbol>{};
   final assignments = <Binding>{};
@@ -775,4 +783,24 @@ class WithUpdateNode {
   final Map<String, Expression> directValues;
   final Map<String, WithUpdateNode> nested;
   final bool useCopyWith;
+}
+
+/// Static metadata for a compile-time `unit` family declaration.
+class UnitInfo {
+  /// Creates a [UnitInfo].
+  const UnitInfo({
+    required this.declaration,
+    required this.name,
+    required this.underlyingType,
+    required this.baseScaleName,
+    required this.factors,
+  });
+
+  final UnitDeclaration declaration;
+  final String name;
+  final String underlyingType; // 'double' or 'int'
+  final String baseScaleName;
+  final Map<String, num> factors;
+
+  bool get isInt => underlyingType == 'int';
 }

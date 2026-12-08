@@ -309,6 +309,10 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
       case AnnotationDeclaration():
         return null;
 
+      case UnitDeclaration():
+        _registerUnit(stmt, env);
+        return null;
+
       case ExtensionDeclaration():
         registerExtension(stmt, env);
         return null;
@@ -1270,5 +1274,66 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
       if (r is Future<Object?>) await r;
     }
     return null;
+  }
+
+  void _registerUnit(UnitDeclaration stmt, QudsEnvironment env) {
+    final isInt = stmt.underlyingType == 'int';
+    final factors = <String, num>{};
+    String? baseScaleName;
+
+    num evalFactor(Expression expr) {
+      switch (expr) {
+        case Literal(:final value):
+          if (value is num) return value;
+          throw QudsRuntimeException(
+              'Unit scale factor must be numeric.', expr.span);
+        case Identifier(:final name):
+          final found = factors[name];
+          if (found == null) {
+            throw QudsRuntimeException(
+                'Unknown unit scale `$name` in factor.', expr.span);
+          }
+          return found;
+        case UnaryExpression(:final operator, :final operand):
+          final v = evalFactor(operand);
+          return operator == '-' ? -v : v;
+        case BinaryExpression(:final left, :final operator, :final right):
+          final l = evalFactor(left);
+          final r = evalFactor(right);
+          return switch (operator) {
+            '*' => (isInt && l is int && r is int)
+                ? l * r
+                : l.toDouble() * r.toDouble(),
+            '/' => l.toDouble() / r.toDouble(),
+            '~/' => l ~/ r,
+            '+' => (isInt && l is int && r is int)
+                ? l + r
+                : l.toDouble() + r.toDouble(),
+            '-' => (isInt && l is int && r is int)
+                ? l - r
+                : l.toDouble() - r.toDouble(),
+            _ => throw QudsRuntimeException(
+                'Unsupported operator `$operator` in unit factor.', expr.span),
+          };
+        default:
+          throw QudsRuntimeException(
+              'Unit scale factor must be a constant expression.', expr.span);
+      }
+    }
+
+    for (final scale in stmt.scales) {
+      final raw = evalFactor(scale.factorExpr);
+      final num factor = isInt ? raw.toInt() : raw.toDouble();
+      factors[scale.name] = factor;
+      if (factor == 1) baseScaleName ??= scale.name;
+    }
+    final unitType = QudsUnitType(
+      name: stmt.name,
+      underlyingType: stmt.underlyingType,
+      baseScaleName: baseScaleName ?? stmt.scales.first.name,
+      factors: factors,
+    );
+    _units[stmt.name] = unitType;
+    env.define(stmt.name, unitType);
   }
 }

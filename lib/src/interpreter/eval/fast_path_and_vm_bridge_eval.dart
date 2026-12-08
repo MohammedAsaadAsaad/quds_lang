@@ -95,10 +95,14 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
       case AliasDeclaration():
       case PartDirective():
         return null;
+      case UnitDeclaration():
+        _registerUnit(stmt, env);
+        return null;
       case ExpressionStatement(:final expression):
         return _evalExprFast(expression, env);
       case Binding():
         if (stmt.value is DotShorthand ||
+            (stmt.type != null && _units.isNotEmpty) ||
             stmt.mode == BindingMode.computed ||
             _computedCells.isNotEmpty ||
             _watchers.isNotEmpty) {
@@ -832,7 +836,10 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
       case Literal(:final value):
         return value;
       case DurationLiteral(:final microseconds):
+        if (_units.isNotEmpty) return _evalExpr(expr, env);
         return Duration(microseconds: microseconds);
+      case UnitLiteral():
+        return _evalExpr(expr, env);
       case Identifier(:final name):
         if (name == 'missing') return QudsMissing.instance;
         final slot = env.resolveSlot(name);
@@ -899,6 +906,13 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
           }
           if (l != null && l is! QudsMissing) return l;
           return _evalExprFast(right, env);
+        }
+        if (_units.isNotEmpty &&
+            (left is DurationLiteral ||
+                left is UnitLiteral ||
+                right is DurationLiteral ||
+                right is UnitLiteral)) {
+          return _evalExpr(expr, env);
         }
         final l = _evalExprFast(left, env);
         if (l is Future<Object?>) {
@@ -1144,6 +1158,9 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
     Object? right,
     SourceSpan span,
   ) {
+    if (left is QudsUnitValue || right is QudsUnitValue) {
+      return _applyBinaryOp(left, op, right, span);
+    }
     if (left is QudsInstance ||
         (_extensionOperators.isNotEmpty &&
             ((left is! num && left is! bool) ||

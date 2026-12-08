@@ -187,6 +187,11 @@ mixin _StatementParserMixin on _ParserBase {
     if (word('type') && peek().kind == TokenKind.identifier) {
       return typeForm(span, visibility: topVisibility);
     }
+    if (word('unit') &&
+        peek().kind == TokenKind.identifier &&
+        (peek(2).kind == TokenKind.colon || peek(2).lexeme == 'wraps')) {
+      return unitDeclaration(span, visibility: topVisibility);
+    }
     if (word('enum')) {
       return enumDeclaration(span, notes, visibility: topVisibility);
     }
@@ -1757,6 +1762,7 @@ mixin _StatementParserMixin on _ParserBase {
     };
     final okStart = current.kind == TokenKind.number ||
         current.kind == TokenKind.duration ||
+        current.kind == TokenKind.unitLiteral ||
         current.kind == TokenKind.string ||
         current.kind == TokenKind.dollar ||
         (current.kind == TokenKind.identifier &&

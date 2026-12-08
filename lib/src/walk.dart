@@ -66,6 +66,10 @@ void walkAst(Node node, void Function(Node node) visit,
       case SectionDeclaration():
       case TypeParameter():
         break;
+      case UnitDeclaration(:final scales):
+        for (final s in scales) {
+          walkAst(s.factorExpr, visit);
+        }
       case UnaryExpression(:final operand):
         walkAst(operand, visit);
       case BinaryExpression(:final left, :final right):
@@ -362,6 +366,7 @@ void walkAst(Node node, void Function(Node node) visit,
         walkAst(condition, visit);
         _nodes(elseBody, visit);
       case DurationLiteral():
+      case UnitLiteral():
         break;
       case RetryExpression(
           :final attempts,

@@ -949,6 +949,49 @@ class AliasDeclaration extends Statement {
   final String visibility;
 }
 
+/// One scale factor entry inside a `unit` declaration (e.g. `km = 1000.0`).
+class UnitScale {
+  /// Creates a [UnitScale].
+  const UnitScale(this.name, this.factorExpr, this.span);
+
+  /// Scale identifier / suffix name (e.g. `m`, `km`, `KB`).
+  final String name;
+
+  /// Constant factor expression relative to the base scale (`1`).
+  final Expression factorExpr;
+
+  /// Source span of this scale entry.
+  final SourceSpan span;
+}
+
+/// AST node representing a compile-time `unit` declaration.
+class UnitDeclaration extends Statement {
+  /// Creates a [UnitDeclaration].
+  const UnitDeclaration(
+    this.name,
+    this.underlyingType,
+    this.scales,
+    super.span, {
+    this.documentation,
+    this.visibility = '',
+  });
+
+  /// The nominal unit family name (e.g. `Distance`, `DataSize`).
+  final String name;
+
+  /// Underlying representation type (`double` by default, or `int` via `wraps int`).
+  final String underlyingType;
+
+  /// Scale entries declared in this unit family.
+  final List<UnitScale> scales;
+
+  /// `#` or `///` lines immediately above this declaration.
+  final String? documentation;
+
+  /// Empty or `internal`.
+  final String visibility;
+}
+
 /// AST node representing a require statement.
 class RequireStatement extends Statement {
   /// Creates a [RequireStatement] AST node.
@@ -1633,6 +1676,30 @@ class DurationLiteral extends Expression {
 
   /// The raw of this node.
   final String raw;
+}
+
+/// AST node representing a numeric literal with a unit suffix (e.g. `2.5km`, `4KB`).
+class UnitLiteral extends Expression {
+  /// Creates a [UnitLiteral].
+  const UnitLiteral(
+    this.numberText,
+    this.suffix,
+    this.raw,
+    this.isFloat,
+    super.span,
+  );
+
+  /// Numeric portion with underscores stripped (e.g. `2.5`, `4`).
+  final String numberText;
+
+  /// Unit suffix identifier (e.g. `km`, `KB`).
+  final String suffix;
+
+  /// Original raw token text (e.g. `2.5km`).
+  final String raw;
+
+  /// Whether the numeric portion contains a fractional part or exponent.
+  final bool isFloat;
 }
 
 /// AST node representing a retry expression.

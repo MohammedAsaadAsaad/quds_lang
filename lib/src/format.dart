@@ -489,6 +489,7 @@ bool _isValueEnding(Token token, Set<Token> genericAngles) {
     case TokenKind.dollar:
     case TokenKind.number:
     case TokenKind.duration:
+    case TokenKind.unitLiteral:
     case TokenKind.string:
     case TokenKind.rightParen:
     case TokenKind.rightBracket:

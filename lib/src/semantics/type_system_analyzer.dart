@@ -116,6 +116,31 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
     final target = isNullableType(node.type)
         ? node.type.substring(0, node.type.length - 1)
         : node.type;
+    final sourceUnit = model.units[source];
+    if (sourceUnit != null) {
+      String? scaleName;
+      if (sourceUnit.factors.containsKey(target)) {
+        scaleName = target;
+      } else if (target.startsWith('${sourceUnit.name}.')) {
+        final candidate = target.substring(sourceUnit.name.length + 1);
+        if (sourceUnit.factors.containsKey(candidate)) {
+          scaleName = candidate;
+        }
+      }
+      if (scaleName != null) {
+        model.unitConversions[node] =
+            (unit: sourceUnit, scale: scaleName, toUnderlying: false);
+        return (node.safe || isNullableType(node.type) || isNullableType(raw))
+            ? 'double?'
+            : 'double';
+      }
+      if (target == sourceUnit.underlyingType ||
+          (sourceUnit.isInt && target == 'double')) {
+        model.unitConversions[node] =
+            (unit: sourceUnit, scale: null, toUnderlying: true);
+        return node.safe ? nullableType(node.type) : node.type;
+      }
+    }
     validateType(target, node, allowVoid: false);
     if (source != target) {
       final plan = _customConversion(raw, node.type, node, implicitOnly: false);

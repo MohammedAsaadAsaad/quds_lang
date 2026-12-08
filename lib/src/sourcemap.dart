@@ -500,6 +500,7 @@ List<Map<String, Object>> _qudsLocals(
       case PartDirective():
       case SectionDeclaration():
       case AliasDeclaration():
+      case UnitDeclaration():
       case AnnotationDeclaration():
         break;
     }

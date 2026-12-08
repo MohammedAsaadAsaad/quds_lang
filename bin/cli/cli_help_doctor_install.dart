@@ -122,6 +122,9 @@ String? _helpText(String? topic) {
     'benchmark':
         'quds benchmark <input.quds> [--baseline <microseconds>] [--measure] [--warmup <count>] [--repeat <count>]\n'
             '    Check debug/release output; --measure separates Quds compilation, Dart AOT compilation and AOT process execution including startup.\n',
+    'profile':
+        'quds profile <input.quds> [--format=text|json|folded|html] [--flamegraph=<out.html>] [-o <file>] [--runs=N] [--top=N]\n'
+            '    Profiles CPU call trees, hot .quds lines, and memory RSS/heap, emitting JSON, Speedscope folded stacks, or interactive HTML flamegraphs.\n',
     'analyze':
         'quds analyze [--fatal-infos] [--[no-]fatal-warnings] [file.quds|dir ...]\n'
             '    Compile and run dart analyze on Quds file(s) or directory (defaults to the current directory).\n',
@@ -216,7 +219,10 @@ String? _helpText(String? topic) {
   }
 
   const sections = <(String, List<String>)>[
-    ('Build & Run', ['run', 'build', 'compile', 'test', 'benchmark']),
+    (
+      'Build & Run',
+      ['run', 'build', 'compile', 'test', 'benchmark', 'profile']
+    ),
     ('Web Engine (shorthand: qweb)', ['web']),
     ('Code Quality & Docs', ['analyze', 'format', 'fix', 'doc']),
     (

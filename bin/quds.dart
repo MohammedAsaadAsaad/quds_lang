@@ -25,6 +25,7 @@ import 'package:quds/src/linter.dart';
 import 'package:quds/src/linter_fixer.dart';
 import 'package:quds/src/package_lockfile.dart';
 import 'package:quds/src/parallel_package_builder.dart';
+import 'package:quds/src/profile_report.dart';
 import 'package:quds/src/rich_diagnostic_formatter.dart';
 import 'package:quds/src/security_auditor.dart';
 import 'package:quds/src/toolchain.dart';
@@ -36,6 +37,7 @@ part 'cli/create_flutter_pub_command.dart';
 part 'cli/doc_migrate_lsp_debug_command.dart';
 part 'cli/web_and_craft_command.dart';
 part 'cli/qbc_push_and_app_command.dart';
+part 'cli/profile_command.dart';
 
 Future<void> main(List<String> rawArguments) async {
   final parsed = extractGlobalCliFlags(rawArguments);
@@ -66,6 +68,7 @@ Future<void> main(List<String> rawArguments) async {
     'doc',
     'migrate',
     'benchmark',
+    'profile',
     'doctor',
     'install',
     'update',
@@ -152,6 +155,8 @@ Future<void> main(List<String> rawArguments) async {
       await _migrate(arguments);
     case 'benchmark':
       await _benchmark(arguments);
+    case 'profile':
+      await _profile(arguments);
     case 'help':
     case '--help':
     case '-h':

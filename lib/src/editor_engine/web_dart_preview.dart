@@ -187,10 +187,19 @@ class _WebDartPreviewEmitter {
         _emitIf(stmt);
       case ForStatement():
         final awaitKw = stmt.awaiting ? 'await ' : '';
-        _out.writeln(
-          '${_pad}${awaitKw}for (final ${stmt.name} in ${_expr(stmt.iterable)}) {',
-        );
-        _indent++;
+        if (stmt.index != null) {
+          _out.writeln(
+            '${_pad}${awaitKw}for (final _entry in ${_expr(stmt.iterable)}.entries) {',
+          );
+          _indent++;
+          _out.writeln('${_pad}final ${stmt.index} = _entry.key;');
+          _out.writeln('${_pad}final ${stmt.name} = _entry.value;');
+        } else {
+          _out.writeln(
+            '${_pad}${awaitKw}for (final ${stmt.name} in ${_expr(stmt.iterable)}) {',
+          );
+          _indent++;
+        }
         for (final s in stmt.body) {
           _emitStatement(s);
         }
@@ -355,14 +364,18 @@ class _WebDartPreviewEmitter {
     final pos = <String>[];
     final named = <String>[];
     for (final p in params) {
-      final t = p.type == '<infer>' ? '' : '${_dartType(p.type)} ';
-      if (p.isNamed) {
+      final baseType = p.type == '<infer>' ? 'dynamic' : _dartType(p.type);
+      final t = p.variadic
+          ? 'List<$baseType> '
+          : (p.type == '<infer>' ? '' : '$baseType ');
+      if (p.isNamed && !p.variadic) {
         final req = p.kind == ParameterKind.requiredNamed ? 'required ' : '';
         final def =
             p.defaultValue == null ? '' : ' = ${_expr(p.defaultValue!)}';
         named.add('$req$t${p.name}$def');
       } else {
-        pos.add('$t${p.name}');
+        final def = p.variadic ? ' = const []' : '';
+        pos.add('$t${p.name}$def');
       }
     }
     if (named.isEmpty) return pos.join(', ');
@@ -431,23 +444,107 @@ class _WebDartPreviewEmitter {
       _out.writeln('$_pad$fin${_dartType(f.type)} ${f.name}$init;');
     }
     if (cls.fields.isNotEmpty && cls.constructors.isEmpty) {
-      final ctorArgs = cls.fields.map((f) {
+      _out.writeln();
+      _out.writeln('${_pad}const ${cls.name}({');
+      _indent++;
+      for (final f in cls.fields) {
         final req = f.initializer == null ? 'required ' : '';
         final def = f.initializer == null ? '' : ' = ${_expr(f.initializer!)}';
-        return '${req}this.${f.name}$def';
-      }).join(', ');
-      _out.writeln('${_pad}const ${cls.name}({$ctorArgs});');
+        _out.writeln('$_pad${req}this.${f.name}$def,');
+      }
+      _indent--;
+      _out.writeln('$_pad});');
     }
-    if (cls.kind == 'value' || hasAnnotation(cls.annotations, 'Json')) {
-      _out.writeln(
-        '$_pad// Quds automatically synthesizes ==, hashCode, toString, copyWith${hasAnnotation(cls.annotations, 'Json') ? ', toJson & fromJson' : ''}',
-      );
+    if (cls.kind == 'value' && cls.fields.isNotEmpty) {
+      _emitValueClassBoilerplate(cls);
+    }
+    if (hasAnnotation(cls.annotations, 'Json') && cls.fields.isNotEmpty) {
+      _emitJsonBoilerplate(cls);
     }
     for (final m in cls.methods) {
+      _out.writeln();
       _emitFunction(m);
     }
     _indent--;
     _out.writeln('$_pad}');
+  }
+
+  void _emitValueClassBoilerplate(ClassDeclaration cls) {
+    final fields = cls.fields;
+    // copyWith
+    _out.writeln();
+    _out.writeln('$_pad${cls.name} copyWith({');
+    _indent++;
+    for (final f in fields) {
+      final t = _dartType(f.type);
+      final nullable = t.endsWith('?') ? t : '$t?';
+      _out.writeln('$_pad$nullable ${f.name},');
+    }
+    _indent--;
+    _out.writeln('$_pad}) {');
+    _indent++;
+    _out.writeln('${_pad}return ${cls.name}(');
+    _indent++;
+    for (final f in fields) {
+      _out.writeln('$_pad${f.name}: ${f.name} ?? this.${f.name},');
+    }
+    _indent--;
+    _out.writeln('$_pad);');
+    _indent--;
+    _out.writeln('$_pad}');
+
+    // operator ==
+    _out.writeln();
+    _out.writeln('$_pad@override');
+    _out.writeln('${_pad}bool operator ==(Object other) =>');
+    _indent++;
+    _out.writeln('${_pad}identical(this, other) ||');
+    _out.writeln('${_pad}other is ${cls.name} &&');
+    for (var i = 0; i < fields.length; i++) {
+      final f = fields[i];
+      final sep = i == fields.length - 1 ? ';' : ' &&';
+      _out.writeln('$_pad${f.name} == other.${f.name}$sep');
+    }
+    _indent--;
+
+    // hashCode
+    _out.writeln();
+    _out.writeln('$_pad@override');
+    final hashArgs = fields.map((f) => f.name).join(', ');
+    if (fields.length == 1) {
+      _out.writeln('${_pad}int get hashCode => $hashArgs.hashCode;');
+    } else {
+      _out.writeln('${_pad}int get hashCode => Object.hash($hashArgs);');
+    }
+
+    // toString
+    _out.writeln();
+    _out.writeln('$_pad@override');
+    final parts = fields.map((f) => '${f.name}: \$${f.name}').join(', ');
+    _out.writeln("${_pad}String toString() => '${cls.name}($parts)';");
+  }
+
+  void _emitJsonBoilerplate(ClassDeclaration cls) {
+    _out.writeln();
+    _out.writeln('${_pad}Map<String, dynamic> toJson() => {');
+    _indent++;
+    for (final f in cls.fields) {
+      _out.writeln("$_pad'${f.name}': ${f.name},");
+    }
+    _indent--;
+    _out.writeln('$_pad};');
+
+    _out.writeln();
+    _out.writeln(
+      '${_pad}factory ${cls.name}.fromJson(Map<String, dynamic> json) => ${cls.name}(',
+    );
+    _indent++;
+    for (final f in cls.fields) {
+      _out.writeln(
+          "$_pad${f.name}: json['${f.name}'] as ${_dartType(f.type)},");
+    }
+    _indent--;
+    _out.writeln('$_pad);');
   }
 
   String _expr(Expression e) {
@@ -490,11 +587,11 @@ class _WebDartPreviewEmitter {
       ) =>
         _emitLambda(parameters, expressionBody, body, isAsync),
       MatchExpression(:final value, :final arms) =>
-        'switch (${_expr(value)}) { ${arms.map((a) => '${_pattern(a.pattern)} => ${_expr(a.result)}').join(', ')} }',
+        'switch (${_expr(value)}) {\n${arms.map((a) => '$_pad  ${_pattern(a.pattern)} => ${_expr(a.result)},').join('\n')}\n$_pad}',
       WithExpression(:final receiver, :final fields, :final values) =>
         '${_expr(receiver)}.copyWith(${List.generate(fields.length, (i) => '${fields[i]}: ${_expr(values[i])}').join(', ')})',
       ConversionExpression(:final operand, :final type, :final safe) =>
-        '${safe ? 'tryConvert' : 'convert'}<${_dartType(type)}>(${_expr(operand)})',
+        _emitConversion(operand, type, safe),
       TypeTestExpression(:final operand, :final operator, :final type) =>
         '${_expr(operand)} $operator ${_dartType(type)}',
       RangeExpression(:final start, :final end, :final inclusive) =>
@@ -508,6 +605,25 @@ class _WebDartPreviewEmitter {
         ).join(' && '),
       _ => e.runtimeType.toString(),
     };
+  }
+
+  String _emitConversion(Expression operand, String type, bool safe) {
+    final target = _dartType(type);
+    final inner = _expr(operand);
+    if (target == 'double') {
+      return safe
+          ? 'double.tryParse($inner.toString())'
+          : 'double.parse($inner.toString())';
+    }
+    if (target == 'int') {
+      return safe
+          ? 'int.tryParse($inner.toString())'
+          : 'int.parse($inner.toString())';
+    }
+    if (target == 'String') {
+      return '$inner.toString()';
+    }
+    return '${safe ? 'tryConvert' : 'convert'}<$target>($inner)';
   }
 
   String _collectionEl(Expression el) {
@@ -555,6 +671,8 @@ class _WebDartPreviewEmitter {
       WildcardPattern() => '_',
       BindingPattern(:final name) => name,
       LiteralPattern(:final literal) => _expr(literal),
+      RelationalPattern(:final operator, :final value) =>
+        '$operator ${_expr(value)}',
       TypedPattern(:final type, :final name) =>
         name == null ? _dartType(type) : '${_dartType(type)} $name',
       ConstructorPattern(:final typeName, :final fields, :final names) =>

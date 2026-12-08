@@ -1380,7 +1380,7 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
       };
     }
 
-    // Optional<T>
+    // Optional<T> and `missing` (Optional<Never>)
     if (receiver is QudsOptional) {
       return switch (name) {
         'isPresent' => receiver.isPresent,
@@ -1389,6 +1389,17 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
         'valueOrNull' => receiver.valueOrNull,
         'orElse' => QudsNativeFunction(
             'orElse', (p, n, c) => receiver.orElse(p.isNotEmpty ? p[0] : null)),
+        _ => _noMember,
+      };
+    }
+    if (receiver is QudsMissing) {
+      return switch (name) {
+        'isPresent' => false,
+        'isMissing' => true,
+        'value' => null,
+        'valueOrNull' => null,
+        'orElse' =>
+          QudsNativeFunction('orElse', (p, n, c) => p.isNotEmpty ? p[0] : null),
         _ => _noMember,
       };
     }

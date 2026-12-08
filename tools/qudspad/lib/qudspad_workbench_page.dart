@@ -753,6 +753,7 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
                 muted,
                 border,
                 copyLabel: _t('نسخ Dart', 'Copy Dart'),
+                showConcisenessStats: true,
               ),
               _buildCodePreviewTab(
                 _bytecodeText,
@@ -879,23 +880,80 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
     );
   }
 
+  int _countCodeLines(String source, {required bool isDart}) {
+    var count = 0;
+    for (final raw in source.split('\n')) {
+      final t = raw.trim();
+      if (t.isEmpty) continue;
+      if (isDart ? t.startsWith('//') : t.startsWith('#')) continue;
+      count++;
+    }
+    return count;
+  }
+
   Widget _buildCodePreviewTab(
     String code,
     Color fg,
     Color muted,
     Color border, {
     required String copyLabel,
+    bool showConcisenessStats = false,
   }) {
     final bg = _isDark ? const Color(0xFF070D19) : const Color(0xFFFAFAFC);
+    final qudsLines = showConcisenessStats
+        ? _countCodeLines(_controller.text, isDart: false)
+        : 0;
+    final dartLines =
+        showConcisenessStats ? _countCodeLines(code, isDart: true) : 0;
+    final savedPct = (dartLines > 0 && dartLines > qudsLines)
+        ? ((1 - (qudsLines / dartLines)) * 100).round()
+        : 0;
+
     return Container(
       color: bg,
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Spacer(),
+              if (showConcisenessStats && dartLines > 0)
+                Container(
+                  key: const Key('qudspad_conciseness_badge'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Text(
+                    savedPct > 0
+                        ? _t(
+                            'قدس: $qudsLines سطراً  ←  دارت: $dartLines سطراً  (أقصر بـ $savedPct%)',
+                            'Quds: $qudsLines lines  →  Dart: $dartLines lines  (-$savedPct% shorter)',
+                          )
+                        : _t(
+                            'قدس: $qudsLines سطراً  ·  دارت: $dartLines سطراً',
+                            'Quds: $qudsLines lines  ·  Dart: $dartLines lines',
+                          ),
+                    style: const TextStyle(
+                      color: Color(0xFF10B981),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                )
+              else
+                const SizedBox.shrink(),
               OutlinedButton.icon(
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: code));

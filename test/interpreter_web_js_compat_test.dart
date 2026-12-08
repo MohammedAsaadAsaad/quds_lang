@@ -51,10 +51,22 @@ print("fib(12)={fib(12)} sum={sum}")
 \'\'\');
   if (!r2.succeeded) throw StateError('Bytecode fib failed: \${r2.error}');
 
+  final s3 = QudsSession(policy: QudsExecutionPolicy.scientific());
+  final r3 = await s3.run(\'\'\'
+updateProfile(name: Optional<String> = missing, bio: Optional<String?> = missing) -> String:
+  n = if name.isPresent: name.value else: "(unchanged)"
+  b = if bio.isPresent: (bio.value ?? "(cleared)") else: "(unchanged)"
+  return "{n}:{b}"
+print(updateProfile())
+print(updateProfile(bio: present(null)))
+print(updateProfile(name: present("Omar")))
+\'\'\');
+  if (!r3.succeeded) throw StateError('Optional test failed: \${r3.error}');
+
   final preview = previewQudsAsDart('main() -> void:\\n  print("ok")\\n');
   if (preview.errors.isNotEmpty) throw StateError('Preview failed');
 
-  print('\${r1.printedLines.join("|")}::\${r2.printedLines.join("|")}');
+  print('\${r1.printedLines.join("|")}::\${r2.printedLines.join("|")}::\${r3.printedLines.join("|")}');
 }
 ''');
 
@@ -71,7 +83,9 @@ print("fib(12)={fib(12)} sum={sum}")
       expect(runRes.exitCode, 0, reason: '${runRes.stderr}');
       expect(
         '${runRes.stdout}'.trim(),
-        equals('Hello, World!|Total=30::fib(12)=144 sum=5050'),
+        equals(
+          'Hello, World!|Total=30::fib(12)=144 sum=5050::(unchanged):(unchanged)|(unchanged):(cleared)|Omar:(unchanged)',
+        ),
       );
     } finally {
       if (driver.existsSync()) driver.deleteSync();

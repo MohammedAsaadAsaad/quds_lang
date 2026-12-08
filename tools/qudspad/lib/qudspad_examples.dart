@@ -49,31 +49,139 @@ main() -> void:
   ),
   QudsPadExample(
     id: 'value_class_pattern',
-    titleEn: 'Value Class & Pattern Match',
-    titleAr: 'فئة القيم ومطابقة الأنماط',
-    subtitleEn: 'Immutable value classes, copy-with & exhaustive match',
-    subtitleAr: 'value class ونسخ الحقول مع match الشاملة',
-    category: 'Language',
-    source: '''# Value classes + with-copy + pattern matching in Quds
-value class Book:
-  title: String
-  pages: int
-  rating: double = 4.5
+    titleEn: 'Value Class, @Json & with (-80% vs Dart)',
+    titleAr: 'فئة القيم و @Json والنسخ (أقصر 80%)',
+    subtitleEn: 'Auto copyWith, ==, hashCode, toString, toJson & match',
+    subtitleAr: 'توليد تلقائي لـ copyWith و == و toJson مع match',
+    category: 'Quds vs Dart',
+    source: '''# Open "Generated Dart" tab to compare Quds vs Dart!
+@Json
+value class Invoice:
+  id: String
+  customer: String
+  amount: double
+  paid: bool = false
 
-describe(score: double) -> String:
-  return match score:
-    >= 4.8: "Masterpiece"
-    >= 4.0: "Recommended"
-    _: "Worth a read"
+statusLabel(inv: Invoice) -> String:
+  return match inv.amount:
+    >= 500.0: "Enterprise"
+    >= 100.0: "Standard"
+    _: "Starter"
 
 main() -> void:
-  b1 = Book(title: "Quds in Action", pages: 240)
-  b2 = with b1:
-    pages: 310
-    rating: 4.9
+  inv1 = Invoice(id: "INV-101", customer: "Ahmed", amount: 250.0)
+  inv2 = with inv1:
+    paid: true
+    amount: 540.0
 
-  print("Original: {b1.title} ({b1.pages}p) -> {describe(b1.rating)}")
-  print("Updated : {b2.title} ({b2.pages}p) -> {describe(b2.rating)}")
+  print("Original: {inv1.customer} -> \${inv1.amount} ({statusLabel(inv1)})")
+  print("Updated : {inv2.customer} -> \${inv2.amount} ({statusLabel(inv2)})")
+  print("Same?   : {inv1 == inv2}")
+''',
+  ),
+  QudsPadExample(
+    id: 'pipeline_match_map',
+    titleEn: 'Pipeline |>, to? & for (k, v) (-55% vs Dart)',
+    titleAr: 'الأنابيب |> والتحويل الآمن to? (أقصر 55%)',
+    subtitleEn: 'Safe conversion, pipe operator, match & map destructuring',
+    subtitleAr: 'تحويل آمن وتمرير بالأنابيب وتفكيك الخرائط',
+    category: 'Quds vs Dart',
+    source: '''# Pipeline |> + Safe Convert to? + Match + Pair Destructuring
+clampScore(v: double, lo: double, hi: double) -> double = if v < lo: lo else: if v > hi: hi else: v
+
+grade(score: double) -> String:
+  return match score:
+    >= 90.0: "A (Excellent)"
+    >= 80.0: "B (Very Good)"
+    >= 70.0: "C (Good)"
+    _: "F (Retry)"
+
+main() -> void:
+  raw = map:
+    "Ali": "94.5"
+    "Sara": "not-a-number"
+    "Omar": "112"
+    "Mona": "83.0"
+
+  for (name, text) in raw:
+    parsed = text to? double
+    score = (parsed ?? 0.0) |> clampScore(0.0, 100.0)
+    print("{name}: {score} -> {score |> grade}")
+''',
+  ),
+  QudsPadExample(
+    id: 'optional_patch_api',
+    titleEn: 'Optional<T> PATCH API (-68% vs Dart)',
+    titleAr: 'تحديثات PATCH بـ Optional<T> (أقصر 68%)',
+    subtitleEn: 'Distinguish omitted fields from explicit null safely',
+    subtitleAr: 'التمييز الآمن بين حقل لم يُمرّر وحقل مُسح بـ null',
+    category: 'Quds vs Dart',
+    source:
+        '''# In Dart you need an untyped Object? sentinel; Quds has Optional<T> built-in!
+updateProfile(name: Optional<String> = missing, bio: Optional<String?> = missing) -> String:
+  n = if name.isPresent: name.value else: "(unchanged)"
+  b = if bio.isPresent: (bio.value ?? "(cleared)") else: "(unchanged)"
+  return "name={n} | bio={b}"
+
+main() -> void:
+  print("1) Omitted all : {updateProfile()}")
+  print("2) Clear bio   : {updateProfile(bio: present(null))}")
+  print("3) Rename only : {updateProfile(name: present('Omar'))}")
+  print("4) Update both : {updateProfile(name: present('Lina'), bio: present('Quds Dev'))}")
+''',
+  ),
+  QudsPadExample(
+    id: 'sealed_shapes_match',
+    titleEn: 'Sealed Types & Pattern Match (-65% vs Dart)',
+    titleAr: 'الأنواع المغلقة ومطابقة الأنماط (أقصر 65%)',
+    subtitleEn: 'Algebraic data types in 4 lines vs 40+ lines of Dart classes',
+    subtitleAr: 'تعريف عائلة أنواع كاملة في 4 أسطر فقط',
+    category: 'Quds vs Dart',
+    source: '''# Algebraic data types (sealed type) + exhaustive match
+sealed type Shape:
+  Circle(radius: double)
+  Rect(width: double, height: double)
+  Square(side: double)
+
+area(s: Shape) -> double:
+  return match s:
+    Circle(radius: r): 3.14159 * r * r
+    Rect(width: w, height: h): w * h
+    Square(side: a): a * a
+
+main() -> void:
+  shapes = [Circle(radius: 3.0), Rect(width: 4.0, height: 6.0), Square(side: 5.0)]
+  var total = 0.0
+  for s in shapes:
+    a = area(s)
+    total += a
+    print("Area = {a.toStringAsFixed(2)}")
+  print("Total area = {total.toStringAsFixed(2)}")
+''',
+  ),
+  QudsPadExample(
+    id: 'variadics_overloads',
+    titleEn: 'Variadics ..., Defaults & Ranges (-55% vs Dart)',
+    titleAr: 'المعاملات المتغيرة ... والمدى (أقصر 55%)',
+    subtitleEn: 'Typed variadics, computed defaults & concise comprehensions',
+    subtitleAr: 'معاملات متغيرة النوع وقيم افتراضية محسوبة ومولدات قوائم',
+    category: 'Quds vs Dart',
+    source:
+        '''# Variadic parameters (...extras), computed defaults & range comprehensions
+sumWithBonus(base: int, bonus: int = base * 2, ...extras: int) -> int:
+  var total = base + bonus
+  for x in extras:
+    total += x
+  return total
+
+main() -> void:
+  print("Default bonus : {sumWithBonus(10)}")
+  print("With extras   : {sumWithBonus(10, 5, 1, 2, 3, 4)}")
+
+  squares = [for n in 1..8: n * n]
+  evens = [for n in squares: if n % 2 == 0: n]
+  print("Squares 1..8  : {squares}")
+  print("Even squares  : {evens}")
 ''',
   ),
   QudsPadExample(

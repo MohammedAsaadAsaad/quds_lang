@@ -154,6 +154,16 @@ void main() {
     await tester.tap(find.byKey(const Key('qudspad_tab_dart')));
     await tester.pumpAndSettle();
     expect(find.textContaining('String greet(String name)'), findsOneWidget);
+    expect(find.byKey(const Key('qudspad_conciseness_badge')), findsOneWidget);
+
+    // Value Class example generates full copyWith / == / hashCode / toJson preview
+    final invoiceEx = qudsPadExamples.firstWhere(
+      (e) => e.id == 'value_class_pattern',
+    );
+    final invoiceDart = previewQudsAsDart(invoiceEx.source);
+    expect(invoiceDart.dartCode, contains('Invoice copyWith('));
+    expect(invoiceDart.dartCode, contains('bool operator ==(Object other)'));
+    expect(invoiceDart.dartCode, contains('Map<String, dynamic> toJson()'));
 
     // Switch to Arabic & Light theme cleanly
     await tester.tap(find.byKey(const Key('qudspad_lang_btn')));

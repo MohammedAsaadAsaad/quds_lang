@@ -1807,6 +1807,15 @@ class QudsFnBytecodeCompiler {
             _emit(QudsFnOp.listAdd, dst, recvReg, argReg, expr.span);
             return dst;
           }
+          if (!callee.nullAware) {
+            final fused = _tryCompileFusedListHigherOrder(
+              callee.name,
+              recvReg,
+              arguments,
+              expr.span,
+            );
+            if (fused != null) return fused;
+          }
           final argc = arguments.length;
           if (argc == 0) {
             final dst = _allocReg();
@@ -1882,6 +1891,175 @@ class QudsFnBytecodeCompiler {
       default:
         throw const _UnsupportedFnBytecode();
     }
+  }
+
+  bool _isSimplePositionalParam(Parameter p) =>
+      !p.variadic &&
+      p.defaultValue == null &&
+      !p.isNamed &&
+      !p.type.startsWith('Optional');
+
+  /// Compiles `list.map(x -> e)`, `list.where(x -> p)`, `list.fold(init, (a, x) -> e)`,
+  /// `list.any(x -> p)`, and `list.every(x -> p)` into zero-allocation inline
+  /// register loops guarded by a runtime `is List` check (falling back to
+  /// normal member dispatch for non-List receivers like Streams/Sets/custom classes).
+  int? _tryCompileFusedListHigherOrder(
+    String methodName,
+    int recvReg,
+    List<Argument> arguments,
+    SourceSpan span,
+  ) {
+    final isFold = methodName == 'fold';
+    final isUnary = methodName == 'map' ||
+        methodName == 'where' ||
+        methodName == 'any' ||
+        methodName == 'every';
+    if (!isFold && !isUnary) return null;
+
+    if (isUnary && arguments.length != 1) return null;
+    if (isFold && arguments.length != 2) return null;
+
+    final rawLambda = isFold ? arguments[1].value : arguments[0].value;
+    if (rawLambda is! Lambda ||
+        rawLambda.isAsync ||
+        rawLambda.expressionBody == null) {
+      return null;
+    }
+    final expectedParams = isFold ? 2 : 1;
+    if (rawLambda.parameters.length != expectedParams) return null;
+    for (final p in rawLambda.parameters) {
+      if (!_isSimplePositionalParam(p)) return null;
+    }
+
+    // Evaluate `init` once left-to-right BEFORE the List runtime guard.
+    final initReg = isFold ? _compileExpr(arguments[0].value) : -1;
+
+    final dst = _allocReg();
+    final isListReg = _allocReg();
+    final typeSpec = _addConst(const _FnTypeTestSpec('is', 'List'));
+    _emit(QudsFnOp.typeTest, isListReg, recvReg, typeSpec, span);
+    final jFallback = _emit(QudsFnOp.jumpIfFalse, isListReg, 0, 0, span);
+
+    // --- Fast inlined register bytecode loop (receiver is List) ---
+    final lenReg = _allocReg();
+    final idxReg = _allocReg();
+    final oneReg = _allocReg();
+    final elemReg = _allocReg();
+    final cmpReg = _allocReg();
+    final discardReg = _allocReg();
+
+    _emit(QudsFnOp.getLength, lenReg, recvReg, 0, span);
+    _emit(QudsFnOp.loadConst, idxReg, _addConst(0), 0, span);
+    _emit(QudsFnOp.loadConst, oneReg, _addConst(1), 0, span);
+
+    if (methodName == 'map' || methodName == 'where') {
+      _emit(QudsFnOp.makeList, dst, 0, 0, span);
+    } else if (isFold) {
+      if (dst != initReg) {
+        _emit(QudsFnOp.move, dst, initReg, 0, span);
+      }
+    } else if (methodName == 'any') {
+      _emit(QudsFnOp.loadConst, dst, _addConst(false), 0, span);
+    } else if (methodName == 'every') {
+      _emit(QudsFnOp.loadConst, dst, _addConst(true), 0, span);
+    }
+
+    final loopStart = _code.length;
+    _emit(QudsFnOp.lt, cmpReg, idxReg, lenReg, span);
+    final jDone = _emit(QudsFnOp.jumpIfFalse, cmpReg, 0, 0, span);
+    _emit(QudsFnOp.getIndex, elemReg, recvReg, idxReg, span);
+
+    final savedBodyReg = _nextReg;
+    final innerScope = <String, (int, bool, bool)>{};
+    if (isFold) {
+      final pAcc = rawLambda.parameters[0];
+      final pElem = rawLambda.parameters[1];
+      if (_capturedNames.contains(pAcc.name)) {
+        final boxAcc = _allocReg();
+        _emit(QudsFnOp.move, boxAcc, dst, 0, span);
+        _emit(QudsFnOp.boxLocal, boxAcc, _addConst(pAcc.name), 0, span);
+        innerScope[pAcc.name] = (boxAcc, false, true);
+      } else {
+        innerScope[pAcc.name] = (dst, false, false);
+      }
+      if (_capturedNames.contains(pElem.name)) {
+        final boxElem = _allocReg();
+        _emit(QudsFnOp.move, boxElem, elemReg, 0, span);
+        _emit(QudsFnOp.boxLocal, boxElem, _addConst(pElem.name), 0, span);
+        innerScope[pElem.name] = (boxElem, false, true);
+      } else {
+        innerScope[pElem.name] = (elemReg, false, false);
+      }
+    } else {
+      final pElem = rawLambda.parameters[0];
+      if (_capturedNames.contains(pElem.name)) {
+        final boxElem = _allocReg();
+        _emit(QudsFnOp.move, boxElem, elemReg, 0, span);
+        _emit(QudsFnOp.boxLocal, boxElem, _addConst(pElem.name), 0, span);
+        innerScope[pElem.name] = (boxElem, false, true);
+      } else {
+        innerScope[pElem.name] = (elemReg, false, false);
+      }
+    }
+
+    _scopes.add(innerScope);
+    final valReg = _compileExpr(rawLambda.expressionBody!);
+    _scopes.removeLast();
+
+    int? jShortCircuit;
+    if (methodName == 'map') {
+      _emit(QudsFnOp.listAdd, discardReg, dst, valReg, span);
+    } else if (methodName == 'where') {
+      final jSkip = _emit(QudsFnOp.jumpIfFalse, valReg, 0, 0, span);
+      _emit(QudsFnOp.listAdd, discardReg, dst, elemReg, span);
+      _patchJump(jSkip, _code.length);
+    } else if (isFold) {
+      if (valReg != dst) {
+        _emit(QudsFnOp.move, dst, valReg, 0, span);
+      }
+    } else if (methodName == 'any') {
+      final jCont = _emit(QudsFnOp.jumpIfFalse, valReg, 0, 0, span);
+      _emit(QudsFnOp.loadConst, dst, _addConst(true), 0, span);
+      jShortCircuit = _emit(QudsFnOp.jump, 0, 0, 0, span);
+      _patchJump(jCont, _code.length);
+    } else if (methodName == 'every') {
+      final jCont = _emit(QudsFnOp.jumpIfTrue, valReg, 0, 0, span);
+      _emit(QudsFnOp.loadConst, dst, _addConst(false), 0, span);
+      jShortCircuit = _emit(QudsFnOp.jump, 0, 0, 0, span);
+      _patchJump(jCont, _code.length);
+    }
+
+    _nextReg = savedBodyReg;
+    _emit(QudsFnOp.add, idxReg, idxReg, oneReg, span);
+    final bodyOps = ((_code.length - loopStart) >> 2).clamp(1, 10000);
+    _emit(QudsFnOp.jumpBack, 0, loopStart, bodyOps, span);
+
+    final afterFast = _code.length;
+    _patchJump(jDone, afterFast);
+    if (jShortCircuit != null) _patchJump(jShortCircuit, afterFast);
+    final jEnd = _emit(QudsFnOp.jump, 0, 0, 0, span);
+
+    // --- Fallback path (non-List receiver: Set, Stream, custom class, etc.) ---
+    _patchJump(jFallback, _code.length);
+    if (isUnary) {
+      final fnReg = _compileExpr(rawLambda);
+      final spec = _addConst(_FnMemberCallSpec(methodName, false, fnReg, 1));
+      _emit(QudsFnOp.callMember1, dst, recvReg, spec, span);
+    } else {
+      final start = _allocContiguous(2);
+      if (initReg != start) {
+        _emit(QudsFnOp.move, start, initReg, 0, span);
+      }
+      final fnReg = _compileExpr(rawLambda);
+      if (fnReg != start + 1) {
+        _emit(QudsFnOp.move, start + 1, fnReg, 0, span);
+      }
+      final spec = _addConst(_FnMemberCallSpec(methodName, false, start, 2));
+      _emit(QudsFnOp.callMemberN, dst, recvReg, spec, span);
+    }
+
+    _patchJump(jEnd, _code.length);
+    return dst;
   }
 }
 

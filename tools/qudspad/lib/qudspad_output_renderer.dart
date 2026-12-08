@@ -7,6 +7,7 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
 
@@ -472,18 +473,80 @@ class _TextOutputCard extends StatelessWidget {
   }
 }
 
-class _Plot2DCard extends StatelessWidget {
+/// Scale/pan recognizer that immediately wins the gesture arena inside
+/// scrollable preview panes so 1-finger drag and 2-finger pinch on 2D/3D
+/// canvases are never hijacked by parent ListView vertical scrolling on mobile.
+class _EagerScaleGestureRecognizer extends ScaleGestureRecognizer {
+  @override
+  void rejectGesture(int pointer) {
+    acceptGesture(pointer);
+  }
+}
+
+Widget _viewportIconButton({
+  required Key key,
+  required IconData icon,
+  required String tooltip,
+  required Color color,
+  required VoidCallback onTap,
+}) {
+  return Tooltip(
+    message: tooltip,
+    child: InkWell(
+      key: key,
+      borderRadius: BorderRadius.circular(5),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Icon(icon, size: 15, color: color),
+      ),
+    ),
+  );
+}
+
+class _Plot2DCard extends StatefulWidget {
   const _Plot2DCard({required this.output, required this.isDark});
 
   final QudsPlot2DOutput output;
   final bool isDark;
 
   @override
+  State<_Plot2DCard> createState() => _Plot2DCardState();
+}
+
+class _Plot2DCardState extends State<_Plot2DCard> {
+  double _zoom = 1.0;
+  double _zoomAtScaleStart = 1.0;
+  // Normalized pan offset in fractions of base data span.
+  double _panX = 0.0;
+  double _panY = 0.0;
+  double _lastPlotWidth = 300.0;
+  double _lastPlotHeight = 200.0;
+
+  void _zoomBy(double factor) {
+    setState(() {
+      _zoom = (_zoom * factor).clamp(0.4, 12.0);
+    });
+  }
+
+  void _resetView() {
+    setState(() {
+      _zoom = 1.0;
+      _panX = 0.0;
+      _panY = 0.0;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final bg = isDark ? const Color(0xFF0B1324) : const Color(0xFFFFFFFF);
-    final border = isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
-    final fg = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
-    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final bg =
+        widget.isDark ? const Color(0xFF0B1324) : const Color(0xFFFFFFFF);
+    final border =
+        widget.isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
+    final fg =
+        widget.isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+    final muted =
+        widget.isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -495,35 +558,139 @@ class _Plot2DCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (output.title != null)
-            Text(
-              output.title!,
-              style: TextStyle(
-                color: fg,
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (widget.output.title != null)
+                      Text(
+                        widget.output.title!,
+                        style: TextStyle(
+                          color: fg,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    if (widget.output.subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        widget.output.subtitle!,
+                        style: TextStyle(color: muted, fontSize: 11.5),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ),
-          if (output.subtitle != null) ...[
-            const SizedBox(height: 2),
-            Text(output.subtitle!,
-                style: TextStyle(color: muted, fontSize: 11.5)),
-          ],
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 240,
-            width: double.infinity,
-            child: CustomPaint(
-              painter: _Plot2DPainter(output: output, isDark: isDark),
-            ),
+              Text(
+                '${(_zoom * 100).round()}%',
+                style: TextStyle(
+                  fontFamily: 'JetBrains Mono',
+                  color: muted,
+                  fontSize: 10.5,
+                ),
+              ),
+              const SizedBox(width: 4),
+              _viewportIconButton(
+                key: const Key('qudspad_2d_zoom_out'),
+                icon: Icons.zoom_out_rounded,
+                tooltip: 'Zoom Out',
+                color: muted,
+                onTap: () => _zoomBy(0.8),
+              ),
+              _viewportIconButton(
+                key: const Key('qudspad_2d_zoom_in'),
+                icon: Icons.zoom_in_rounded,
+                tooltip: 'Zoom In',
+                color: muted,
+                onTap: () => _zoomBy(1.25),
+              ),
+              _viewportIconButton(
+                key: const Key('qudspad_2d_reset'),
+                icon: Icons.refresh_rounded,
+                tooltip: 'Reset View',
+                color: muted,
+                onTap: _resetView,
+              ),
+            ],
           ),
-          if (output.showLegend && output.series.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              _lastPlotWidth = math.max(60.0, constraints.maxWidth - 58.0);
+              _lastPlotHeight = 240.0 - 38.0;
+              return Listener(
+                onPointerSignal: (event) {
+                  if (event is PointerScrollEvent) {
+                    final factor = event.scrollDelta.dy < 0 ? 1.15 : 0.87;
+                    _zoomBy(factor);
+                  }
+                },
+                child: RawGestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  gestures: <Type, GestureRecognizerFactory>{
+                    _EagerScaleGestureRecognizer:
+                        GestureRecognizerFactoryWithHandlers<
+                            _EagerScaleGestureRecognizer>(
+                      () => _EagerScaleGestureRecognizer(),
+                      (instance) {
+                        instance
+                          ..onStart = (_) {
+                            _zoomAtScaleStart = _zoom;
+                          }
+                          ..onUpdate = (details) {
+                            setState(() {
+                              if (details.pointerCount >= 2 ||
+                                  (details.scale - 1.0).abs() > 0.005) {
+                                _zoom = (_zoomAtScaleStart * details.scale)
+                                    .clamp(0.4, 12.0);
+                              }
+                              _panX -= details.focalPointDelta.dx /
+                                  (_lastPlotWidth * _zoom);
+                              _panY += details.focalPointDelta.dy /
+                                  (_lastPlotHeight * _zoom);
+                            });
+                          };
+                      },
+                    ),
+                    DoubleTapGestureRecognizer:
+                        GestureRecognizerFactoryWithHandlers<
+                            DoubleTapGestureRecognizer>(
+                      () => DoubleTapGestureRecognizer(),
+                      (instance) {
+                        instance.onDoubleTap = _resetView;
+                      },
+                    ),
+                  },
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    child: SizedBox(
+                      key: const Key('qudspad_2d_viewport'),
+                      height: 240,
+                      width: double.infinity,
+                      child: CustomPaint(
+                        painter: _Plot2DPainter(
+                          output: widget.output,
+                          isDark: widget.isDark,
+                          zoom: _zoom,
+                          panX: _panX,
+                          panY: _panY,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+          if (widget.output.showLegend && widget.output.series.isNotEmpty) ...[
             const SizedBox(height: 8),
             Wrap(
               spacing: 14,
               runSpacing: 6,
               children: [
-                for (final s in output.series)
+                for (final s in widget.output.series)
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -553,10 +720,19 @@ class _Plot2DCard extends StatelessWidget {
 }
 
 class _Plot2DPainter extends CustomPainter {
-  _Plot2DPainter({required this.output, required this.isDark});
+  _Plot2DPainter({
+    required this.output,
+    required this.isDark,
+    this.zoom = 1.0,
+    this.panX = 0.0,
+    this.panY = 0.0,
+  });
 
   final QudsPlot2DOutput output;
   final bool isDark;
+  final double zoom;
+  final double panX;
+  final double panY;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -571,33 +747,44 @@ class _Plot2DPainter extends CustomPainter {
       math.max(10, size.height - padT - padB),
     );
 
-    var minX = double.infinity;
-    var maxX = double.negativeInfinity;
-    var minY = double.infinity;
-    var maxY = double.negativeInfinity;
+    var baseMinX = double.infinity;
+    var baseMaxX = double.negativeInfinity;
+    var baseMinY = double.infinity;
+    var baseMaxY = double.negativeInfinity;
 
     for (final s in output.series) {
       for (var i = 0; i < s.ys.length; i++) {
         final x = i < s.xs.length ? s.xs[i] : i.toDouble();
         final y = s.ys[i];
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
+        if (x < baseMinX) baseMinX = x;
+        if (x > baseMaxX) baseMaxX = x;
+        if (y < baseMinY) baseMinY = y;
+        if (y > baseMaxY) baseMaxY = y;
       }
     }
-    if (!minX.isFinite || !minY.isFinite) return;
-    if ((maxX - minX).abs() < 1e-9) {
-      minX -= 1;
-      maxX += 1;
+    if (!baseMinX.isFinite || !baseMinY.isFinite) return;
+    if ((baseMaxX - baseMinX).abs() < 1e-9) {
+      baseMinX -= 1;
+      baseMaxX += 1;
     }
-    if ((maxY - minY).abs() < 1e-9) {
-      minY -= 1;
-      maxY += 1;
+    if ((baseMaxY - baseMinY).abs() < 1e-9) {
+      baseMinY -= 1;
+      baseMaxY += 1;
     }
-    final yPad = (maxY - minY) * 0.1;
-    minY -= yPad;
-    maxY += yPad;
+    final yPad = (baseMaxY - baseMinY) * 0.1;
+    baseMinY -= yPad;
+    baseMaxY += yPad;
+
+    final baseSpanX = baseMaxX - baseMinX;
+    final baseSpanY = baseMaxY - baseMinY;
+    final cx = (baseMinX + baseMaxX) * 0.5 + panX * baseSpanX;
+    final cy = (baseMinY + baseMaxY) * 0.5 + panY * baseSpanY;
+    final halfX = (baseSpanX * 0.5) / zoom;
+    final halfY = (baseSpanY * 0.5) / zoom;
+    final minX = cx - halfX;
+    final maxX = cx + halfX;
+    final minY = cy - halfY;
+    final maxY = cy + halfY;
 
     double mapX(double x) =>
         rect.left + ((x - minX) / (maxX - minX)) * rect.width;
@@ -619,7 +806,7 @@ class _Plot2DPainter extends CustomPainter {
         canvas,
         val.toStringAsFixed(1),
         Offset(4, y - 6),
-        isDark ? const Color(0xFF64748B) : const Color(0xFF64748B),
+        const Color(0xFF64748B),
       );
     }
     for (var i = 0; i <= 4; i++) {
@@ -630,11 +817,14 @@ class _Plot2DPainter extends CustomPainter {
         canvas,
         val.toStringAsFixed(1),
         Offset(x - 10, rect.bottom + 6),
-        isDark ? const Color(0xFF64748B) : const Color(0xFF64748B),
+        const Color(0xFF64748B),
       );
     }
     canvas.drawLine(rect.bottomLeft, rect.bottomRight, axisPaint);
     canvas.drawLine(rect.topLeft, rect.bottomLeft, axisPaint);
+
+    canvas.save();
+    canvas.clipRect(rect);
 
     if (minY < 0 && maxY > 0) {
       final zeroY = mapY(0);
@@ -654,12 +844,12 @@ class _Plot2DPainter extends CustomPainter {
         final bw = math.max(8.0, rect.width / (s.ys.length * 1.8));
         final paint = Paint()..color = color;
         for (var i = 0; i < s.ys.length; i++) {
-          final cx = mapX(i < s.xs.length ? s.xs[i] : i.toDouble());
+          final px = mapX(i < s.xs.length ? s.xs[i] : i.toDouble());
           final topY = mapY(s.ys[i]);
           final baseY = mapY(math.max(0.0, minY));
           canvas.drawRRect(
             RRect.fromRectAndRadius(
-              Rect.fromLTRB(cx - bw / 2, topY, cx + bw / 2, baseY),
+              Rect.fromLTRB(px - bw / 2, topY, px + bw / 2, baseY),
               const Radius.circular(4),
             ),
             paint,
@@ -687,6 +877,8 @@ class _Plot2DPainter extends CustomPainter {
         );
       }
     }
+
+    canvas.restore();
   }
 
   void _drawLabel(Canvas canvas, String text, Offset pos, Color color) {
@@ -721,6 +913,22 @@ class _Scene3DCard extends StatefulWidget {
 class _Scene3DCardState extends State<_Scene3DCard> {
   double _yawDelta = 0.0;
   double _pitchDelta = 0.0;
+  double _zoom = 1.0;
+  double _zoomAtScaleStart = 1.0;
+
+  void _zoomBy(double factor) {
+    setState(() {
+      _zoom = (_zoom * factor).clamp(0.35, 3.5);
+    });
+  }
+
+  void _resetCamera() {
+    setState(() {
+      _yawDelta = 0.0;
+      _pitchDelta = 0.0;
+      _zoom = 1.0;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -736,7 +944,7 @@ class _Scene3DCardState extends State<_Scene3DCard> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             color: const Color(0xFF0B1324),
             child: Row(
               children: [
@@ -749,6 +957,7 @@ class _Scene3DCardState extends State<_Scene3DCard> {
                 Expanded(
                   child: Text(
                     widget.scene.title ?? 'Quds 3D Viewport',
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: Color(0xFFF8FAFC),
                       fontSize: 13,
@@ -756,28 +965,95 @@ class _Scene3DCardState extends State<_Scene3DCard> {
                     ),
                   ),
                 ),
-                const Text(
-                  'Drag to orbit',
-                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                Text(
+                  '${(_zoom * 100).round()}%',
+                  style: const TextStyle(
+                    fontFamily: 'JetBrains Mono',
+                    color: Color(0xFF94A3B8),
+                    fontSize: 10.5,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                _viewportIconButton(
+                  key: const Key('qudspad_3d_zoom_out'),
+                  icon: Icons.zoom_out_rounded,
+                  tooltip: 'Zoom Out',
+                  color: const Color(0xFF94A3B8),
+                  onTap: () => _zoomBy(0.82),
+                ),
+                _viewportIconButton(
+                  key: const Key('qudspad_3d_zoom_in'),
+                  icon: Icons.zoom_in_rounded,
+                  tooltip: 'Zoom In',
+                  color: const Color(0xFF94A3B8),
+                  onTap: () => _zoomBy(1.22),
+                ),
+                _viewportIconButton(
+                  key: const Key('qudspad_3d_reset'),
+                  icon: Icons.refresh_rounded,
+                  tooltip: 'Reset Orbit',
+                  color: const Color(0xFF94A3B8),
+                  onTap: _resetCamera,
                 ),
               ],
             ),
           ),
-          GestureDetector(
-            onPanUpdate: (d) {
-              setState(() {
-                _yawDelta += d.delta.dx * 0.012;
-                _pitchDelta =
-                    (_pitchDelta + d.delta.dy * 0.008).clamp(-0.6, 0.8);
-              });
+          Listener(
+            onPointerSignal: (event) {
+              if (event is PointerScrollEvent) {
+                final factor = event.scrollDelta.dy < 0 ? 1.12 : 0.89;
+                _zoomBy(factor);
+              }
             },
-            child: SizedBox(
-              height: 270,
-              child: CustomPaint(
-                painter: _Scene3DPainter(
-                  scene: widget.scene,
-                  yawDelta: _yawDelta,
-                  pitchDelta: _pitchDelta,
+            child: RawGestureDetector(
+              behavior: HitTestBehavior.opaque,
+              gestures: <Type, GestureRecognizerFactory>{
+                _EagerScaleGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<
+                        _EagerScaleGestureRecognizer>(
+                  () => _EagerScaleGestureRecognizer(),
+                  (instance) {
+                    instance
+                      ..onStart = (_) {
+                        _zoomAtScaleStart = _zoom;
+                      }
+                      ..onUpdate = (details) {
+                        setState(() {
+                          if (details.pointerCount >= 2 ||
+                              (details.scale - 1.0).abs() > 0.005) {
+                            _zoom = (_zoomAtScaleStart * details.scale)
+                                .clamp(0.35, 3.5);
+                          }
+                          _yawDelta -= details.focalPointDelta.dx * 0.011;
+                          _pitchDelta =
+                              (_pitchDelta + details.focalPointDelta.dy * 0.008)
+                                  .clamp(-0.95, 1.05);
+                        });
+                      };
+                  },
+                ),
+                DoubleTapGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<
+                        DoubleTapGestureRecognizer>(
+                  () => DoubleTapGestureRecognizer(),
+                  (instance) {
+                    instance.onDoubleTap = _resetCamera;
+                  },
+                ),
+              },
+              child: MouseRegion(
+                cursor: SystemMouseCursors.grab,
+                child: SizedBox(
+                  key: const Key('qudspad_3d_viewport'),
+                  height: 270,
+                  child: CustomPaint(
+                    painter: _Scene3DPainter(
+                      scene: widget.scene,
+                      yawDelta: _yawDelta,
+                      pitchDelta: _pitchDelta,
+                      zoom: _zoom,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -816,11 +1092,13 @@ class _Scene3DPainter extends CustomPainter {
     required this.scene,
     required this.yawDelta,
     required this.pitchDelta,
+    this.zoom = 1.0,
   });
 
   final QudsGame3DSceneOutput scene;
   final double yawDelta;
   final double pitchDelta;
+  final double zoom;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -844,15 +1122,20 @@ class _Scene3DPainter extends CustomPainter {
 
     final cam = scene.camera;
     final target = _Vec3(cam.tx, cam.ty, cam.tz);
-    var offset = _Vec3(cam.x - cam.tx, cam.y - cam.ty, cam.z - cam.tz);
-    final cosY = math.cos(yawDelta);
-    final sinY = math.sin(yawDelta);
-    offset = _Vec3(
-      offset.x * cosY - offset.z * sinY,
-      offset.y + pitchDelta * 3.5,
-      offset.x * sinY + offset.z * cosY,
-    );
-    final eye = target + offset;
+    final baseOffset = _Vec3(cam.x - cam.tx, cam.y - cam.ty, cam.z - cam.tz);
+    final baseDist = math.max(1.0, baseOffset.len);
+    final baseAzimuth = math.atan2(baseOffset.z, baseOffset.x);
+    final baseElevation =
+        math.asin((baseOffset.y / baseDist).clamp(-0.98, 0.98));
+    final az = baseAzimuth + yawDelta;
+    final el = (baseElevation + pitchDelta).clamp(0.06, math.pi * 0.47);
+    final dist = (baseDist / zoom).clamp(2.2, 48.0);
+    final eye = target +
+        _Vec3(
+          dist * math.cos(el) * math.cos(az),
+          dist * math.sin(el),
+          dist * math.cos(el) * math.sin(az),
+        );
     final forward = (target - eye).norm;
     final right = forward.cross(const _Vec3(0, 1, 0)).norm;
     final up = right.cross(forward).norm;

@@ -112,15 +112,16 @@ class _QudsPadWorkbenchPageState extends State<QudsPadWorkbenchPage>
 
     final sw = Stopwatch()..start();
     try {
+      final sharedInteractive = <String, QudsInteractiveInput>{};
       final session = QudsSession(
         policy: QudsExecutionPolicy.scientific(),
         hostModules: [
-          buildQudsVizModule(),
+          buildQudsVizModule(sharedInteractiveRegistry: sharedInteractive),
           buildQudsDecoratorsModule(),
           buildQudsPhysicsModule(),
-          buildQudsEngine3DModule(),
+          buildQudsEngine3DModule(sharedInteractiveRegistry: sharedInteractive),
           buildQudsDataModule(),
-          buildQudsPenModule(),
+          buildQudsPenModule(sharedInteractiveRegistry: sharedInteractive),
           buildQudsUiModule(),
         ],
       );

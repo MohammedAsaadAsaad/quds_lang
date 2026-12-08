@@ -6,6 +6,7 @@ import 'package:qudspad/main.dart';
 import 'package:qudspad/qudspad_code_editor.dart';
 import 'package:qudspad/qudspad_examples.dart';
 import 'package:qudspad/qudspad_share_codec.dart';
+import 'package:qudspad/qudspad_workbench_page.dart';
 
 void main() {
   test(
@@ -172,6 +173,68 @@ void main() {
 
     await tester.tap(find.byKey(const Key('qudspad_theme_btn')));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('3D and 2D viewports respond to drag, zoom, reset, and sliders',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    // 1. 3D Scene viewport: shared viz slider + drag orbit + zoom in/reset
+    final scene3d = qudsPadExamples.firstWhere((e) => e.id == 'scene_3d');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QudsPadWorkbenchPage(initialSource: scene3d.source),
+      ),
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+
+    expect(find.text('Camera Orbit (rad)'), findsOneWidget);
+    expect(find.byKey(const Key('qudspad_3d_viewport')), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
+
+    await tester.drag(
+      find.byKey(const Key('qudspad_3d_viewport')),
+      const Offset(90, -40),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('qudspad_3d_zoom_in')));
+    await tester.pumpAndSettle();
+    expect(find.text('122%'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('qudspad_3d_reset')));
+    await tester.pumpAndSettle();
+    expect(find.text('100%'), findsOneWidget);
+
+    // 2. 2D Chart viewport: drag pan + zoom in/reset
+    final vizChart = qudsPadExamples.firstWhere((e) => e.id == 'viz_chart');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QudsPadWorkbenchPage(
+          key: const ValueKey('2d'),
+          initialSource: vizChart.source,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+
+    expect(find.byKey(const Key('qudspad_2d_viewport')), findsOneWidget);
+    await tester.drag(
+      find.byKey(const Key('qudspad_2d_viewport')),
+      const Offset(70, 35),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('qudspad_2d_zoom_in')));
+    await tester.pumpAndSettle();
+    expect(find.text('125%'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('qudspad_2d_reset')));
+    await tester.pumpAndSettle();
+    expect(find.text('100%'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

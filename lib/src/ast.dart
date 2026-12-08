@@ -972,11 +972,14 @@ class UnitDeclaration extends Statement {
     this.underlyingType,
     this.scales,
     super.span, {
+    this.formulaLeft,
+    this.formulaOp,
+    this.formulaRight,
     this.documentation,
     this.visibility = '',
   });
 
-  /// The nominal unit family name (e.g. `Distance`, `DataSize`).
+  /// The nominal unit family name (e.g. `Distance`, `DataSize`, `Speed`).
   final String name;
 
   /// Underlying representation type (`double` by default, or `int` via `wraps int`).
@@ -984,6 +987,15 @@ class UnitDeclaration extends Statement {
 
   /// Scale entries declared in this unit family.
   final List<UnitScale> scales;
+
+  /// Optional left operand unit name for a compound unit (e.g. `Distance`).
+  final String? formulaLeft;
+
+  /// Optional operator (`/` or `*`) for a compound unit.
+  final String? formulaOp;
+
+  /// Optional right operand unit name for a compound unit (e.g. `Duration`).
+  final String? formulaRight;
 
   /// `#` or `///` lines immediately above this declaration.
   final String? documentation;

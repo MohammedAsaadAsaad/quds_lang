@@ -2781,12 +2781,97 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
       underlyingType: node.underlyingType,
       baseScaleName: baseScaleName,
       factors: factors,
+      formulaLeft: node.formulaLeft,
+      formulaOp: node.formulaOp,
+      formulaRight: node.formulaRight,
     );
     model.units[node.name] = info;
     final sym = Symbol(node.name, node.name, node.name,
         documentation: node.documentation);
     _global.symbols[node.name] = sym;
     model.declarations[node] = sym;
+
+    if (node.formulaLeft != null &&
+        node.formulaOp != null &&
+        node.formulaRight != null) {
+      final leftName = node.formulaLeft!;
+      final op = node.formulaOp!;
+      final rightName = node.formulaRight!;
+      final leftValid =
+          leftName == 'Duration' || model.units.containsKey(leftName);
+      final rightValid =
+          rightName == 'Duration' || model.units.containsKey(rightName);
+      if (!leftValid) {
+        error(
+          'E300',
+          'Unknown unit "$leftName" in compound unit ${node.name} = $leftName $op $rightName',
+          node,
+        );
+      }
+      if (!rightValid) {
+        error(
+          'E300',
+          'Unknown unit "$rightName" in compound unit ${node.name} = $leftName $op $rightName',
+          node,
+        );
+      }
+      if (op == '/' && leftName == rightName) {
+        error(
+          'E300',
+          '$leftName / $rightName is already a dimensionless ratio (double)',
+          node,
+        );
+      }
+      if (isInt) {
+        if (op == '/') {
+          error(
+            'E300',
+            'Division compound unit ${node.name} = $leftName / $rightName must wrap double',
+            node,
+          );
+        }
+        final leftIsInt =
+            leftName != 'Duration' && (model.units[leftName]?.isInt ?? false);
+        final rightIsInt =
+            rightName != 'Duration' && (model.units[rightName]?.isInt ?? false);
+        if (!leftIsInt || !rightIsInt) {
+          error(
+            'E300',
+            'Compound unit ${node.name} wraps int and requires int-backed operand units',
+            node,
+          );
+        }
+      }
+
+      void addRule(String l, String o, String r, String result) {
+        final existing = model.compoundUnitRules[(l, o, r)];
+        if (existing != null && existing != result) {
+          error(
+            'E300',
+            'Compound unit rule $l $o $r is already defined as $existing (conflicts with ${node.name})',
+            node,
+          );
+        }
+        model.compoundUnitRules[(l, o, r)] = result;
+      }
+
+      if (op == '/') {
+        addRule(leftName, '/', rightName, node.name);
+        addRule(node.name, '*', rightName, leftName);
+        addRule(rightName, '*', node.name, leftName);
+        addRule(leftName, '/', node.name, rightName);
+      } else {
+        addRule(leftName, '*', rightName, node.name);
+        if (leftName != rightName) {
+          addRule(rightName, '*', leftName, node.name);
+        }
+        final divOp = isInt ? '~/' : '/';
+        addRule(node.name, divOp, leftName, rightName);
+        if (leftName != rightName) {
+          addRule(node.name, divOp, rightName, leftName);
+        }
+      }
+    }
   }
 
   num _evalUnitFactor(

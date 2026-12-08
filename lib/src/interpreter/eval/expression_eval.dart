@@ -1195,23 +1195,139 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
       return l ?? await _evalExpr(rightExpr, env);
     }
 
+    String? literalSuffixOf(Expression e) {
+      if (e is UnitLiteral) return e.suffix;
+      if (e is DurationLiteral) {
+        final m =
+            RegExp(r'^[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?(.+)$')
+                .firstMatch(e.raw);
+        return m?.group(1);
+      }
+      return null;
+    }
+
+    bool literalCanBeType(Expression e, String typeName) {
+      if (typeName == 'Duration') return e is DurationLiteral;
+      final unit = _units[typeName];
+      if (unit == null) return false;
+      final suffix = literalSuffixOf(e);
+      return suffix != null && unit.factors.containsKey(suffix);
+    }
+
     final savedExpected = _expectedUnitName;
     if (_expectedUnitName == null &&
-        (leftExpr is DurationLiteral || leftExpr is UnitLiteral) &&
-        rightExpr is UnitLiteral) {
-      final matches = [
-        for (final u in _units.values)
-          if (u.factors.containsKey(rightExpr.suffix)) u.name,
-      ];
-      if (matches.length == 1) _expectedUnitName = matches.single;
+        (leftExpr is DurationLiteral || leftExpr is UnitLiteral)) {
+      if (rightExpr is UnitLiteral) {
+        final matches = [
+          for (final u in _units.values)
+            if (u.factors.containsKey(rightExpr.suffix)) u.name,
+        ];
+        if (matches.length == 1) {
+          final rUnit = matches.single;
+          if (op == '*' || op == '/' || op == '~/') {
+            final compoundLefts = <String>{};
+            for (final entry in _compoundUnitRules.entries) {
+              final (lType, opKey, rType) = entry.key;
+              if (opKey == op &&
+                  rType == rUnit &&
+                  literalCanBeType(leftExpr, lType)) {
+                compoundLefts.add(lType);
+              }
+            }
+            if (op == '/' && literalCanBeType(leftExpr, rUnit)) {
+              compoundLefts.add(rUnit);
+            }
+            if (compoundLefts.length == 1) {
+              _expectedUnitName = compoundLefts.single;
+            }
+          } else {
+            _expectedUnitName = rUnit;
+          }
+        }
+      } else if (rightExpr is DurationLiteral && (op == '/' || op == '*')) {
+        final compoundLefts = <String>{};
+        for (final entry in _compoundUnitRules.entries) {
+          final (lType, opKey, rType) = entry.key;
+          if (opKey == op &&
+              literalCanBeType(leftExpr, lType) &&
+              literalCanBeType(rightExpr, rType)) {
+            compoundLefts.add(lType);
+          }
+        }
+        if (compoundLefts.length == 1) {
+          _expectedUnitName = compoundLefts.single;
+        }
+      } else if (rightExpr is Identifier) {
+        final rVal = env.resolveSlot(rightExpr.name)?.value;
+        final rTypeName = rVal is QudsUnitValue
+            ? rVal.unitType.name
+            : (rVal is Duration ? 'Duration' : null);
+        if (rTypeName != null) {
+          if (op == '*' || op == '/' || op == '~/') {
+            final compoundLefts = <String>{};
+            for (final entry in _compoundUnitRules.entries) {
+              final (lType, opKey, rType) = entry.key;
+              if (opKey == op &&
+                  rType == rTypeName &&
+                  literalCanBeType(leftExpr, lType)) {
+                compoundLefts.add(lType);
+              }
+            }
+            if (op == '/' &&
+                _units.containsKey(rTypeName) &&
+                literalCanBeType(leftExpr, rTypeName)) {
+              compoundLefts.add(rTypeName);
+            }
+            if (compoundLefts.length == 1) {
+              _expectedUnitName = compoundLefts.single;
+            }
+          } else if (_units.containsKey(rTypeName) &&
+              literalCanBeType(leftExpr, rTypeName)) {
+            _expectedUnitName = rTypeName;
+          }
+        }
+      }
     }
     final Object? left;
     final Object? right;
     try {
       left = await _evalExpr(leftExpr, env);
-      if (left is QudsUnitValue &&
+      final leftTypeName = left is QudsUnitValue
+          ? left.unitType.name
+          : (left is Duration ? 'Duration' : null);
+      if (leftTypeName != null &&
           (rightExpr is DurationLiteral || rightExpr is UnitLiteral)) {
-        _expectedUnitName = left.unitType.name;
+        if (op == '*' || op == '/' || op == '~/') {
+          final candidates = <String>{};
+          for (final entry in _compoundUnitRules.entries) {
+            final (lType, opKey, rType) = entry.key;
+            if (lType == leftTypeName &&
+                opKey == op &&
+                literalCanBeType(rightExpr, rType)) {
+              if (savedExpected == null || entry.value == savedExpected) {
+                candidates.add(rType);
+              }
+            }
+          }
+          if (op == '/' &&
+              left is QudsUnitValue &&
+              literalCanBeType(rightExpr, leftTypeName)) {
+            if (savedExpected == null || savedExpected == 'double') {
+              candidates.add(leftTypeName);
+            }
+          }
+          if (candidates.length == 1) {
+            _expectedUnitName = candidates.single;
+          } else if (left is QudsUnitValue && op != '*' && candidates.isEmpty) {
+            _expectedUnitName = leftTypeName;
+          } else {
+            _expectedUnitName = savedExpected;
+          }
+        } else if (left is QudsUnitValue) {
+          _expectedUnitName = leftTypeName;
+        } else {
+          _expectedUnitName = savedExpected;
+        }
       } else {
         _expectedUnitName = savedExpected;
       }
@@ -1228,6 +1344,37 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
     Object? right,
     SourceSpan span,
   ) async {
+    // Compound compile-time unit algebra (including Duration <-> unit).
+    if ((left is QudsUnitValue || left is Duration) &&
+        (right is QudsUnitValue || right is Duration) &&
+        (left is QudsUnitValue || right is QudsUnitValue)) {
+      final lName = left is QudsUnitValue ? left.unitType.name : 'Duration';
+      final rName = right is QudsUnitValue ? right.unitType.name : 'Duration';
+      final compoundTarget = _compoundUnitRules[(lName, op, rName)];
+      if (compoundTarget != null) {
+        final num lVal = left is QudsUnitValue
+            ? left.value
+            : (left as Duration).inMicroseconds / 1000000.0;
+        final num rVal = right is QudsUnitValue
+            ? right.value
+            : (right as Duration).inMicroseconds / 1000000.0;
+        final num raw = switch (op) {
+          '*' => (lVal is int &&
+                  rVal is int &&
+                  _units[compoundTarget]?.isInt == true)
+              ? lVal * rVal
+              : lVal.toDouble() * rVal.toDouble(),
+          '/' => lVal.toDouble() / rVal.toDouble(),
+          '~/' => lVal ~/ rVal,
+          _ => throw QudsRuntimeException(
+              'Unsupported compound unit operator `$op`.', span),
+        };
+        if (compoundTarget == 'Duration') {
+          return Duration(microseconds: (raw.toDouble() * 1000000.0).round());
+        }
+        return _units[compoundTarget]!.wrapBase(raw);
+      }
+    }
     // Unit arithmetic and comparisons.
     if (left is QudsUnitValue || right is QudsUnitValue) {
       if (op == '==') return qudsEquals(left, right);

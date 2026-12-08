@@ -189,7 +189,9 @@ mixin _StatementParserMixin on _ParserBase {
     }
     if (word('unit') &&
         peek().kind == TokenKind.identifier &&
-        (peek(2).kind == TokenKind.colon || peek(2).lexeme == 'wraps')) {
+        (peek(2).kind == TokenKind.colon ||
+            peek(2).lexeme == 'wraps' ||
+            peek(2).kind == TokenKind.equals)) {
       return unitDeclaration(span, visibility: topVisibility);
     }
     if (word('enum')) {

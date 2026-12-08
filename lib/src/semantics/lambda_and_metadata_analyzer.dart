@@ -2956,27 +2956,143 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
     final savedExpected = _expected;
     if (clearExpected) _expected = null;
     final String left, right;
+    String? literalSuffixOf(Expression e) {
+      if (e is UnitLiteral) return e.suffix;
+      if (e is DurationLiteral) {
+        final m =
+            RegExp(r'^[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?(.+)$')
+                .firstMatch(e.raw);
+        return m?.group(1);
+      }
+      return null;
+    }
+
+    bool literalCanBeType(Expression e, String typeName) {
+      if (typeName == 'Duration') return e is DurationLiteral;
+      final unit = model.units[typeName];
+      if (unit == null) return false;
+      final suffix = literalSuffixOf(e);
+      return suffix != null && unit.factors.containsKey(suffix);
+    }
+
     try {
-      // If left is an ambiguous duration/unit literal and right is an
-      // unambiguous unit literal (e.g. `400m + 2.5km`), peek right's unit.
+      // Target-type ambiguous left literal from right literal / compound rules.
       if (_expected == null &&
-          (node.left is DurationLiteral || node.left is UnitLiteral) &&
-          node.right is UnitLiteral) {
-        final rSuffix = (node.right as UnitLiteral).suffix;
-        final matches = [
-          for (final u in model.units.values)
-            if (u.factors.containsKey(rSuffix)) u.name,
-        ];
-        if (matches.length == 1) {
-          _expected = matches.single;
+          (node.left is DurationLiteral || node.left is UnitLiteral)) {
+        if (node.right is UnitLiteral) {
+          final rSuffix = (node.right as UnitLiteral).suffix;
+          final rMatches = [
+            for (final u in model.units.values)
+              if (u.factors.containsKey(rSuffix)) u.name,
+          ];
+          if (rMatches.length == 1) {
+            final rUnit = rMatches.single;
+            if (node.operator == '*' ||
+                node.operator == '/' ||
+                node.operator == '~/') {
+              final compoundLefts = <String>{};
+              for (final entry in model.compoundUnitRules.entries) {
+                final (lType, opKey, rType) = entry.key;
+                if (opKey == node.operator &&
+                    rType == rUnit &&
+                    literalCanBeType(node.left, lType)) {
+                  compoundLefts.add(lType);
+                }
+              }
+              if (node.operator == '/' && literalCanBeType(node.left, rUnit)) {
+                compoundLefts.add(rUnit);
+              }
+              if (compoundLefts.length == 1) {
+                _expected = compoundLefts.single;
+              }
+            } else {
+              _expected = rUnit;
+            }
+          }
+        } else if (node.right is DurationLiteral &&
+            (node.operator == '/' || node.operator == '*')) {
+          final compoundLefts = <String>{};
+          for (final entry in model.compoundUnitRules.entries) {
+            final (lType, opKey, rType) = entry.key;
+            if (opKey == node.operator &&
+                literalCanBeType(node.left, lType) &&
+                literalCanBeType(node.right, rType)) {
+              compoundLefts.add(lType);
+            }
+          }
+          if (compoundLefts.length == 1) {
+            _expected = compoundLefts.single;
+          }
+        } else if (node.right is Identifier) {
+          final rSym = _scope.lookup((node.right as Identifier).name);
+          if (rSym != null) {
+            final rTypeName =
+                unwrap(stripReadonlyType(_resolveType(rSym.type)));
+            if (node.operator == '*' ||
+                node.operator == '/' ||
+                node.operator == '~/') {
+              final compoundLefts = <String>{};
+              for (final entry in model.compoundUnitRules.entries) {
+                final (lType, opKey, rType) = entry.key;
+                if (opKey == node.operator &&
+                    rType == rTypeName &&
+                    literalCanBeType(node.left, lType)) {
+                  compoundLefts.add(lType);
+                }
+              }
+              if (node.operator == '/' &&
+                  model.units.containsKey(rTypeName) &&
+                  literalCanBeType(node.left, rTypeName)) {
+                compoundLefts.add(rTypeName);
+              }
+              if (compoundLefts.length == 1) {
+                _expected = compoundLefts.single;
+              }
+            } else if (model.units.containsKey(rTypeName) &&
+                literalCanBeType(node.left, rTypeName)) {
+              _expected = rTypeName;
+            }
+          }
         }
       }
       left = expression(node.left);
       final afterLeftExpected = _expected;
       final leftBare = unwrap(stripReadonlyType(left));
-      if (model.units.containsKey(leftBare) &&
-          (node.right is UnitLiteral || node.right is DurationLiteral)) {
-        _expected = leftBare;
+      if (node.right is UnitLiteral || node.right is DurationLiteral) {
+        if (node.operator == '*' ||
+            node.operator == '/' ||
+            node.operator == '~/') {
+          final candidates = <String>{};
+          final outerTarget = savedExpected == null
+              ? null
+              : unwrap(stripReadonlyType(savedExpected));
+          for (final entry in model.compoundUnitRules.entries) {
+            final (lType, opKey, rType) = entry.key;
+            if (lType == leftBare &&
+                opKey == node.operator &&
+                literalCanBeType(node.right, rType)) {
+              if (outerTarget == null || entry.value == outerTarget) {
+                candidates.add(rType);
+              }
+            }
+          }
+          if (node.operator == '/' &&
+              model.units.containsKey(leftBare) &&
+              literalCanBeType(node.right, leftBare)) {
+            if (outerTarget == null || outerTarget == 'double') {
+              candidates.add(leftBare);
+            }
+          }
+          if (candidates.length == 1) {
+            _expected = candidates.single;
+          } else if (model.units.containsKey(leftBare) &&
+              node.operator != '*' &&
+              candidates.isEmpty) {
+            _expected = leftBare;
+          }
+        } else if (model.units.containsKey(leftBare)) {
+          _expected = leftBare;
+        }
       }
       try {
         right = expression(node.right);
@@ -3091,6 +3207,22 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       if ((left == 'bool' || left == 'dynamic') &&
           (right == 'bool' || right == 'dynamic')) {
         return 'bool';
+      }
+    }
+    // Compound compile-time unit dimensional algebra (e.g. Distance / Duration -> Speed).
+    if (!isNullableType(left) && !isNullableType(right)) {
+      final compoundResult = model.compoundUnitRules[(left, op, right)];
+      if (compoundResult != null) {
+        final resultIsInt = compoundResult != 'Duration' &&
+            (model.units[compoundResult]?.isInt ?? false);
+        model.unitCompoundOps[node] = (
+          op: op,
+          leftType: left,
+          rightType: right,
+          resultType: compoundResult,
+          resultIsInt: resultIsInt,
+        );
+        return compoundResult;
       }
     }
     // Compile-time unit arithmetic and comparisons.

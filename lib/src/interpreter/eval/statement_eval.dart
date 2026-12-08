@@ -1335,5 +1335,25 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
     );
     _units[stmt.name] = unitType;
     env.define(stmt.name, unitType);
+
+    if (stmt.formulaLeft != null &&
+        stmt.formulaOp != null &&
+        stmt.formulaRight != null) {
+      final l = stmt.formulaLeft!;
+      final op = stmt.formulaOp!;
+      final r = stmt.formulaRight!;
+      if (op == '/') {
+        _compoundUnitRules[(l, '/', r)] = stmt.name;
+        _compoundUnitRules[(stmt.name, '*', r)] = l;
+        _compoundUnitRules[(r, '*', stmt.name)] = l;
+        _compoundUnitRules[(l, '/', stmt.name)] = r;
+      } else {
+        _compoundUnitRules[(l, '*', r)] = stmt.name;
+        if (l != r) _compoundUnitRules[(r, '*', l)] = stmt.name;
+        final divOp = isInt ? '~/' : '/';
+        _compoundUnitRules[(stmt.name, divOp, l)] = r;
+        if (l != r) _compoundUnitRules[(stmt.name, divOp, r)] = l;
+      }
+    }
   }
 }

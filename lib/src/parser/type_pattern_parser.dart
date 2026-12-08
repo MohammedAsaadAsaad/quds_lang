@@ -717,6 +717,24 @@ mixin _TypePatternParserMixin on _ParserBase {
       take();
       underlyingType = typeName();
     }
+    String? formulaLeft;
+    String? formulaOp;
+    String? formulaRight;
+    if (match(TokenKind.equals)) {
+      formulaLeft = name().lexeme;
+      if (match(TokenKind.slash)) {
+        formulaOp = '/';
+      } else if (match(TokenKind.star)) {
+        formulaOp = '*';
+      } else {
+        fail('Expected / or * in compound unit formula for ${unitName.lexeme}');
+      }
+      formulaRight = name().lexeme;
+      if (word('wraps')) {
+        take();
+        underlyingType = typeName();
+      }
+    }
     expect(TokenKind.colon, ':');
     endLine();
     expect(TokenKind.indent, 'indented block');
@@ -737,6 +755,9 @@ mixin _TypePatternParserMixin on _ParserBase {
       underlyingType,
       scales,
       extent(span),
+      formulaLeft: formulaLeft,
+      formulaOp: formulaOp,
+      formulaRight: formulaRight,
       documentation: documentation,
       visibility: visibility,
     );

@@ -169,6 +169,8 @@ abstract class _QudsEvaluatorBase {
 
   final Map<String, QudsUnitType> _units = {};
 
+  final Map<(String, String, String), String> _compoundUnitRules = {};
+
   String? _expectedUnitName;
 
   SourceSpan _activeNativeSpan = const SourceSpan(1, 1, 1);

@@ -130,6 +130,7 @@ class SemanticModel {
   final wrappedConversions = <ConversionExpression,
       ({ClassDeclaration declaration, bool toWrapped})>{};
   final units = <String, UnitInfo>{};
+  final compoundUnitRules = <(String, String, String), String>{};
   final resolvedUnitLiterals =
       <Expression, ({UnitInfo unit, String scale, num baseValue})>{};
   final unitCalls = <CallExpression, ({UnitInfo unit, String? scale})>{};
@@ -137,6 +138,14 @@ class SemanticModel {
       ({UnitInfo unit, String? scale, bool toUnderlying})>{};
   final unitRatioOps = <Node>{};
   final unitScalarMulSwapped = <Node>{};
+  final unitCompoundOps = <Node,
+      ({
+    String op,
+    String leftType,
+    String rightType,
+    String resultType,
+    bool resultIsInt,
+  })>{};
   final references = <Node, Symbol>{};
   final declarations = <Node, Symbol>{};
   final assignments = <Binding>{};
@@ -794,6 +803,9 @@ class UnitInfo {
     required this.underlyingType,
     required this.baseScaleName,
     required this.factors,
+    this.formulaLeft,
+    this.formulaOp,
+    this.formulaRight,
   });
 
   final UnitDeclaration declaration;
@@ -801,6 +813,9 @@ class UnitInfo {
   final String underlyingType; // 'double' or 'int'
   final String baseScaleName;
   final Map<String, num> factors;
+  final String? formulaLeft;
+  final String? formulaOp;
+  final String? formulaRight;
 
   bool get isInt => underlyingType == 'int';
 }

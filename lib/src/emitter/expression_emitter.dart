@@ -288,6 +288,25 @@ mixin _ExpressionEmitter on _DartEmitterBase {
 
   String _binary(BinaryExpression node,
       {required bool constantContext, required bool childOpaque}) {
+    final compound = model.unitCompoundOps[node];
+    if (compound != null) {
+      final l = expression(node.left, constantContext: constantContext);
+      final r = expression(node.right, constantContext: constantContext);
+      final lVal = compound.leftType == 'Duration'
+          ? '(($l).inMicroseconds / 1000000.0)'
+          : '(($l).value)';
+      final rVal = compound.rightType == 'Duration'
+          ? '(($r).inMicroseconds / 1000000.0)'
+          : '(($r).value)';
+      final raw = '($lVal ${compound.op} $rVal)';
+      if (compound.resultType == 'Duration') {
+        return 'Duration(microseconds: (($raw) * 1000000.0).round())';
+      }
+      if (compound.resultIsInt) {
+        return '${compound.resultType}($raw)';
+      }
+      return '${compound.resultType}(($raw).toDouble())';
+    }
     if (model.unitRatioOps.contains(node)) {
       final l = expression(node.left, constantContext: constantContext);
       final r = expression(node.right, constantContext: constantContext);

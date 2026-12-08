@@ -1,0 +1,60 @@
+unit Distance:
+  m = 1
+  km = 1000 * m
+  cm = 0.01 * m
+
+unit Speed = Distance / Duration:
+  mps = 1
+  kph = mps / 3.6
+
+unit Area = Distance * Distance:
+  sqm = 1
+  sqkm = 1000000 * sqm
+
+unit Pixel wraps int:
+  px = 1
+
+unit PixelArea wraps int = Pixel * Pixel:
+  px2 = 1
+
+travel(s: Speed, t: Duration) -> Distance = s * t
+
+eta(d: Distance, s: Speed) -> Duration = d / s
+
+test "Distance / Duration yields Speed and converts cleanly":
+  s = 120km / 2h
+  expect((s to kph).round(), equals(60))
+  s2 = 400m / 10s
+  expect(s2 to mps, equals(40.0))
+
+test "Speed * Duration and Duration * Speed yield Distance":
+  s = 120km / 2h
+  d1 = s * 30m
+  d2 = 30m * s
+  d3 = travel(s, 30m)
+  expect((d1 to km).round(), equals(30))
+  expect((d2 to km).round(), equals(30))
+  expect((d3 to km).round(), equals(30))
+
+test "Distance / Speed yields Duration":
+  s = 120km / 2h
+  t = eta(180km, s)
+  expect(t.inHours, equals(3))
+
+test "Area = Distance * Distance supports multiply and inverse divide":
+  a = 5m * 4m
+  expect(a to sqm, equals(20.0))
+  side = a / 4m
+  expect(side to m, equals(5.0))
+  big = 2km * 3km
+  expect(big to sqkm, equals(6.0))
+
+test "int-backed compound unit PixelArea supports exact * and ~/":
+  area = 10px * 20px
+  expect(area to px2, equals(200))
+  width = area ~/ 10px
+  expect(width to px, equals(20))
+
+test "same-unit ratio works alongside compound units via target type":
+  ratio: double = 1km / 250m
+  expect(ratio, equals(4.0))

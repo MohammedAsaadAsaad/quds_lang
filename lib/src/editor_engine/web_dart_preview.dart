@@ -791,6 +791,12 @@ class _WebDartPreviewEmitter {
 
   void _emitUnitPreview(UnitDeclaration unit) {
     final rep = _dartType(unit.underlyingType);
+    if (unit.formulaLeft != null &&
+        unit.formulaOp != null &&
+        unit.formulaRight != null) {
+      _out.writeln(
+          '$_pad// Derived unit: ${unit.formulaLeft} ${unit.formulaOp} ${unit.formulaRight}');
+    }
     _out.writeln('${_pad}extension type const ${unit.name}($rep value) {');
     _indent++;
     for (final s in unit.scales) {

@@ -613,14 +613,29 @@ class DartConversionResult {
     this.qudsSource,
     this.issues = const [],
     this.notes = const [],
+    this.dartLineCount = 0,
   });
 
   final String? qudsSource;
   final List<String> issues;
   final List<String> notes;
+  final int dartLineCount;
+
+  int get qudsLineCount => qudsSource == null
+      ? 0
+      : qudsSource!.split('\n').where((l) => l.trim().isNotEmpty).length;
+
+  int get savedLines =>
+      dartLineCount > qudsLineCount ? dartLineCount - qudsLineCount : 0;
+
+  int get savedPercent =>
+      dartLineCount <= 0 ? 0 : ((savedLines * 100) / dartLineCount).round();
 }
 
-/// Converts a single Dart compilation unit to valid Quds 1.2 source using
+int _countNonEmptyLines(String text) =>
+    text.split('\n').where((l) => l.trim().isNotEmpty).length;
+
+/// Converts a single Dart compilation unit to valid Quds 1.4 source using
 /// `package:analyzer`'s Dart AST and validates the output with Quds's parser
 /// (and optionally Quds's full semantic compiler when [verifySemantics] is true).
 DartConversionResult convertDartToQuds(
@@ -634,6 +649,7 @@ DartConversionResult convertDartToQuds(
   bool autoRenameKeywords = false,
   bool validateParse = true,
 }) {
+  final dartLines = _countNonEmptyLines(dartSource);
   final parsed = dart.parseString(
     content: dartSource,
     featureSet: FeatureSet.latestLanguageVersion(),
@@ -641,6 +657,7 @@ DartConversionResult convertDartToQuds(
   );
   if (parsed.errors.isNotEmpty) {
     return DartConversionResult(
+      dartLineCount: dartLines,
       issues: [
         for (final err in parsed.errors)
           'Line ${parsed.lineInfo.getLocation(err.offset).lineNumber}: Dart syntax error — ${err.message}',
@@ -671,7 +688,11 @@ DartConversionResult convertDartToQuds(
         packageConfigFrom: packageConfigFrom,
       );
     }
-    return DartConversionResult(qudsSource: quds, notes: emitter.notes);
+    return DartConversionResult(
+      qudsSource: quds,
+      notes: emitter.notes,
+      dartLineCount: dartLines,
+    );
   } on _UnsupportedDart catch (error) {
     return DartConversionResult(
         issues: ['Line ${error.line}: ${error.reason}']);
@@ -1161,8 +1182,10 @@ class _DartToQudsEmitter {
     // and fold its field initializers directly into Quds field declarations!
     final absorbedFieldMeta = <String, _FieldCtorMeta>{};
     d.ConstructorDeclaration? absorbedCtor;
-    final constructors =
-        body.members.whereType<d.ConstructorDeclaration>().toList();
+    final constructors = body.members
+        .whereType<d.ConstructorDeclaration>()
+        .where((c) => c.factoryKeyword == null)
+        .toList();
     if (constructors.length == 1) {
       final ctor = constructors.single;
       if (ctor.name == null &&
@@ -1181,10 +1204,77 @@ class _DartToQudsEmitter {
       }
     }
 
-    final remaining = [
+    var remaining = [
       for (final m in body.members)
         if (!identical(m, absorbedCtor)) m,
     ];
+
+    // Quds 1.4 ergonomics: collapse immutable Dart data classes with
+    // copyWith / operator == / hashCode (and optional toJson + fromJson)
+    // into concise `@Json` + `value class`.
+    var collapsedToValueClass = false;
+    var collapsedJson = false;
+    if (modifiers.isEmpty &&
+        node.extendsClause == null &&
+        node.withClause == null &&
+        node.implementsClause == null &&
+        absorbedCtor != null) {
+      final instanceFields = remaining
+          .whereType<d.FieldDeclaration>()
+          .where((f) => !f.isStatic)
+          .toList();
+      final allFinal = instanceFields.isNotEmpty &&
+          instanceFields.every((f) => f.fields.isFinal);
+      final otherCtors =
+          remaining.whereType<d.ConstructorDeclaration>().toList();
+      final fromJsonCtors = otherCtors
+          .where(
+              (c) => c.factoryKeyword != null && c.name?.lexeme == 'fromJson')
+          .toList();
+      final nonFromJsonCtors =
+          otherCtors.where((c) => !fromJsonCtors.contains(c)).toList();
+
+      if (allFinal && nonFromJsonCtors.isEmpty) {
+        final methods = remaining.whereType<d.MethodDeclaration>().toList();
+        final hasCopyWith = methods.any((m) => m.name.lexeme == 'copyWith');
+        final hasEquals =
+            methods.any((m) => m.isOperator && m.name.lexeme == '==');
+        final hasHash =
+            methods.any((m) => m.isGetter && m.name.lexeme == 'hashCode');
+        final hasToJson = methods.any((m) => m.name.lexeme == 'toJson');
+        final hasFromJson = fromJsonCtors.isNotEmpty;
+        final boilerplateCount =
+            (hasCopyWith ? 1 : 0) + (hasEquals ? 1 : 0) + (hasHash ? 1 : 0);
+
+        if (boilerplateCount >= 2 || (hasToJson && hasFromJson)) {
+          collapsedToValueClass = true;
+          collapsedJson = hasToJson && hasFromJson;
+          final strippedNames = <String>{
+            'copyWith',
+            '==',
+            'hashCode',
+            if (collapsedJson) 'toJson',
+          };
+          remaining = [
+            for (final m in remaining)
+              if (m is d.MethodDeclaration &&
+                  strippedNames.contains(m.name.lexeme))
+                // Strip synthesized value-class boilerplate
+                ...const <d.ClassMember>[]
+              else if (collapsedJson &&
+                  m is d.ConstructorDeclaration &&
+                  fromJsonCtors.contains(m))
+                ...const <d.ClassMember>[]
+              else
+                m,
+          ];
+          notes.add(
+            'Collapsed ${node.namePart.typeName.lexeme} boilerplate into ${collapsedJson ? '@Json ' : ''}value class.',
+          );
+        }
+      }
+    }
+
     final hasExplicitConstructor =
         remaining.any((m) => m is d.ConstructorDeclaration);
     final rendered = _classMembers(
@@ -1193,6 +1283,17 @@ class _DartToQudsEmitter {
       1,
       hasExplicitConstructor: hasExplicitConstructor,
     );
+    if (collapsedToValueClass) {
+      final headerBuf = StringBuffer();
+      if (collapsedJson) headerBuf.writeln('@Json');
+      headerBuf.writeln('value class ${node.namePart.typeName.lexeme}$tp:');
+      if (rendered.isEmpty) {
+        headerBuf.write('  init()');
+      } else {
+        headerBuf.write(rendered.join('\n\n'));
+      }
+      return headerBuf.toString();
+    }
     if (rendered.isEmpty) {
       buf.write('  init()');
     } else {

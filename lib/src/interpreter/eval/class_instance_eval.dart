@@ -566,6 +566,10 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
       }
     }
 
+    if (decl.interfaceDelegates.isNotEmpty) {
+      _installInterfaceDelegates(klass, env);
+    }
+
     if (decl.kind == 'enum') {
       for (var i = 0; i < decl.cases.length; i++) {
         final c = decl.cases[i];
@@ -612,6 +616,110 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
           env.define(decl.name, decorated);
         }
       }
+    }
+  }
+
+  void _installInterfaceDelegates(QudsClass klass, QudsEnvironment env) {
+    final decl = klass.declaration;
+    final allFields = _collectAllInstanceFields(klass);
+    bool hasFieldOrProp(String name) =>
+        allFields.any((f) => f.name == name) ||
+        klass.lookupProperty(name) != null;
+
+    for (final entry in decl.interfaceDelegates.entries) {
+      final ifaceVal = env.resolveSlot(_baseTypeName(entry.key))?.value;
+      if (ifaceVal is! QudsClass) continue;
+      final fieldName = entry.value;
+      final visited = <String>{};
+
+      void delegateFace(QudsClass face) {
+        if (!visited.add(face.name)) return;
+        final span = decl.span;
+        // 1. Abstract interface fields -> forwarding getter properties
+        for (final f in face.declaration.fields) {
+          if (hasFieldOrProp(f.name)) continue;
+          klass.properties[f.name] = PropertyDeclaration(
+            f.name,
+            f.type,
+            MemberAccess(Identifier(fieldName, span), f.name, false, span),
+            null,
+            null,
+            null,
+            span,
+          );
+        }
+        // 2. Interface properties (getter and/or setter)
+        for (final p in face.declaration.properties) {
+          if (hasFieldOrProp(p.name)) continue;
+          final hasGetter = p.getter != null || p.getterBody != null;
+          final hasSetter = p.setterBody != null;
+          klass.properties[p.name] = PropertyDeclaration(
+            p.name,
+            p.type,
+            hasGetter
+                ? MemberAccess(Identifier(fieldName, span), p.name, false, span)
+                : null,
+            null,
+            hasSetter ? 'value' : null,
+            hasSetter
+                ? [
+                    MemberAssignment(
+                      Identifier(fieldName, span),
+                      p.name,
+                      '=',
+                      Identifier('value', span),
+                      span,
+                    ),
+                  ]
+                : null,
+            span,
+          );
+        }
+        // 3. Interface methods
+        for (final m in face.declaration.methods) {
+          if (m.isStatic) continue;
+          if (klass.lookupMethod(m.name) != null) continue;
+          final callArgs = <Argument>[
+            for (final p in m.parameters)
+              if (p.kind == ParameterKind.requiredNamed ||
+                  p.kind == ParameterKind.optionalNamed)
+                Argument(p.name, Identifier(p.name, span), span)
+              else if (p.variadic)
+                Argument(null,
+                    SpreadElement(Identifier(p.name, span), false, span), span)
+              else
+                Argument(null, Identifier(p.name, span), span),
+          ];
+          final Expression callExpr = CallExpression(
+            MemberAccess(Identifier(fieldName, span), m.name, false, span),
+            callArgs,
+            span,
+          );
+          final Expression forwarded =
+              m.isAsync ? AwaitExpression(callExpr, span) : callExpr;
+          final isVoid = m.returnType == null ||
+              m.returnType == 'void' ||
+              (m.isAsync && m.returnType == 'Future<void>');
+          klass.methods[m.name] = QudsUserFunction(
+            name: m.name,
+            parameters: m.parameters,
+            body: isVoid ? [ExpressionStatement(forwarded, span)] : null,
+            expressionBody: isVoid ? null : forwarded,
+            isAsync: m.isAsync,
+            generator: m.generator,
+            returnType: m.returnType ?? '',
+            closure: env,
+            span: span,
+            definingClass: klass,
+          );
+        }
+        // 4. Transitive super-interfaces
+        if (face.superclass != null && face.superclass!.kind == 'interface') {
+          delegateFace(face.superclass!);
+        }
+      }
+
+      delegateFace(ifaceVal);
     }
   }
 

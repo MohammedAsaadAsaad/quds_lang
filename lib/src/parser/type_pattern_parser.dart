@@ -436,6 +436,40 @@ mixin _TypePatternParserMixin on _ParserBase {
     final typeParameters = kind == 'augment'
         ? extensionParameters(typeNameToken.lexeme, span)
         : typeParameterList();
+    final fields = <FieldDeclaration>[];
+    if (kind != 'interface' &&
+        kind != 'sealedType' &&
+        kind != 'augment' &&
+        match(TokenKind.leftParen)) {
+      if (!at(TokenKind.rightParen)) {
+        do {
+          if (at(TokenKind.rightParen)) break;
+          var fieldVisibility = '';
+          if (word('private') || word('protected')) {
+            fieldVisibility = take().lexeme;
+          }
+          final mutable = word('var');
+          if (mutable) take();
+          final fieldName = name();
+          expect(TokenKind.colon, ':');
+          final fieldType = typeName();
+          Expression? initializer;
+          if (match(TokenKind.equals)) {
+            initializer = expression(bare: true);
+          }
+          fields.add(FieldDeclaration(
+            fieldName.lexeme,
+            fieldType,
+            mutable,
+            initializer == null,
+            initializer,
+            fieldName.span,
+            visibility: fieldVisibility,
+          ));
+        } while (match(TokenKind.comma));
+      }
+      expect(TokenKind.rightParen, ')');
+    }
     String? superclass;
     final mixins = <String>[];
     final interfaces = <String>[];
@@ -461,10 +495,31 @@ mixin _TypePatternParserMixin on _ParserBase {
         }
       } while (match(TokenKind.comma));
     }
+    if (!at(TokenKind.colon) &&
+        (fields.isNotEmpty || interfaceDelegates.isNotEmpty)) {
+      endLine();
+      return ClassDeclaration(
+        typeNameToken.lexeme,
+        kind,
+        fields,
+        <FunctionDeclaration>[],
+        const [],
+        notes,
+        extent(span),
+        superclass: superclass,
+        mixins: mixins,
+        interfaces: interfaces,
+        interfaceDelegates: interfaceDelegates,
+        modifiers: modifiers,
+        properties: <PropertyDeclaration>[],
+        typeParameters: typeParameters,
+        documentation: documentation,
+        visibility: visibility,
+      );
+    }
     expect(TokenKind.colon, ':');
     endLine();
     expect(TokenKind.indent, 'indented block');
-    final fields = <FieldDeclaration>[];
     final methods = <FunctionDeclaration>[];
     final cases = <ClassCase>[];
     final constructors = <ConstructorDeclaration>[];

@@ -1155,9 +1155,17 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
             else
               Argument(null, Identifier(p.name, cls.span), cls.span),
         ];
+        final Expression memberTarget = MemberAccess(
+            Identifier(fieldName, cls.span), m.name, false, cls.span);
+        final Expression callCallee = m.typeParameters.isEmpty
+            ? memberTarget
+            : TypeApplication(
+                memberTarget,
+                [for (final tp in m.typeParameters) tp.name],
+                cls.span,
+              );
         final Expression callExpr = CallExpression(
-          MemberAccess(
-              Identifier(fieldName, cls.span), m.name, false, cls.span),
+          callCallee,
           callArgs,
           cls.span,
         );

@@ -133,6 +133,7 @@ Program expandMacros(Program program) {
           superclass: statement.superclass,
           mixins: statement.mixins,
           interfaces: statement.interfaces,
+          interfaceDelegates: statement.interfaceDelegates,
           onType: statement.onType,
           modifiers: statement.modifiers,
           requirements: statement.requirements,

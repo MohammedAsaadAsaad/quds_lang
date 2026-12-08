@@ -1,0 +1,120 @@
+interface BaseRepo:
+  name: String
+  count() -> int = 0
+
+interface UserRepo extends BaseRepo:
+  findById(id: int) -> String? = null
+  save(id: int, value: String) -> void:
+    return
+  property label: String:
+    get = ""
+    set(v):
+      return
+
+class MemoryRepo implements UserRepo:
+  name: String
+  var _label: String = "mem"
+  items: Map<int, String>
+
+  property label: String:
+    get = _label
+    set(v):
+      _label = v
+
+  count() -> int = items.length
+
+  findById(id: int) -> String? = items[id]
+
+  save(id: int, value: String) -> void:
+    items[id] = value
+
+class CachedRepo(inner: UserRepo, cache: Map<int, String>) implements UserRepo by inner:
+  findById(id: int) -> String?:
+    cached = cache[id]
+    if cached != null:
+      return cached
+    return inner.findById(id)
+
+class ProxyRepo(inner: UserRepo) implements UserRepo by inner
+
+interface Reader:
+  read() -> String = ""
+
+interface Writer:
+  write(text: String) -> String = ""
+
+class TextReader(data: String) implements Reader:
+  read() -> String = data
+
+class PrefixWriter(prefix: String) implements Writer:
+  write(text: String) -> String = "{prefix}:{text}"
+
+class ReadWriteProxy(reader: Reader, writer: Writer) implements Reader by reader, Writer by writer
+
+interface Box<T>:
+  get() -> T:
+    throw "abstract"
+  transform<R>(fn: (T) -> R) -> R:
+    throw "abstract"
+
+class SimpleBox<T>(item: T) implements Box<T>:
+  get() -> T = item
+  transform<R>(fn: (T) -> R) -> R = fn(item)
+
+class DelegatedBox<T>(inner: Box<T>) implements Box<T> by inner
+
+value class Point(x: int, y: int)
+
+value class SafeRange(start: int, end: int):
+  where start <= end
+
+test "primary constructor shorthand with implements by delegates and overrides cleanly":
+  seed: Map<int, String> = map:
+    1: "Ahmad"
+  cacheMap: Map<int, String> = map:
+    99: "Cached"
+  mem = MemoryRepo(name: "primary", items: seed)
+  cached = CachedRepo(mem, cacheMap)
+  expect(cached.name, equals("primary"))
+  expect(cached.findById(99), equals("Cached"))
+  expect(cached.findById(1), equals("Ahmad"))
+  cached.save(2, "Layla")
+  expect(cached.count(), equals(2))
+  expect(cached.findById(2), equals("Layla"))
+  cached.label = "updated"
+  expect(cached.label, equals("updated"))
+  expect(mem.label, equals("updated"))
+
+test "bodyless proxy and multi-interface delegation work with primary constructors":
+  seed: Map<int, String> = map:
+    1: "Ahmad"
+  mem = MemoryRepo(name: "vault", items: seed)
+  proxy = ProxyRepo(mem)
+  expect(proxy.name, equals("vault"))
+  expect(proxy.findById(1), equals("Ahmad"))
+
+  rw = ReadWriteProxy(TextReader("hello"), PrefixWriter("LOG"))
+  expect(rw.read(), equals("hello"))
+  expect(rw.write("ok"), equals("LOG:ok"))
+
+test "generic interface and generic method delegation preserve type arguments":
+  box = DelegatedBox<int>(SimpleBox<int>(21))
+  expect(box.get(), equals(21))
+  doubled = box.transform<int>((n) -> n * 2)
+  expect(doubled, equals(42))
+
+test "primary constructor shorthand works on value class and with where invariants":
+  p = Point(3, 4)
+  p2 = p with:
+    x = 10
+  expect(p2.x + p2.y, equals(14))
+
+  r = SafeRange(1, 5)
+  expect(r.end - r.start, equals(4))
+  var threw = false
+  try:
+    bad = SafeRange(9, 2)
+    print bad
+  catch err: ArgumentError:
+    threw = true
+  expect(threw, equals(true))

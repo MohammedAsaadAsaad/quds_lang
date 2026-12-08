@@ -462,8 +462,14 @@ class _WebDartPreviewEmitter {
             ? 'mixin'
             : 'class';
     final ext = cls.superclass == null ? '' : ' extends ${cls.superclass}';
-    _out.writeln('$_pad$prefix ${cls.name}$ext {');
+    final impl = cls.interfaces.isEmpty
+        ? ''
+        : ' implements ${cls.interfaces.join(', ')}';
+    _out.writeln('$_pad$prefix ${cls.name}$ext$impl {');
     _indent++;
+    for (final entry in cls.interfaceDelegates.entries) {
+      _out.writeln('$_pad// Delegates ${entry.key} to ${entry.value}');
+    }
     for (final f in cls.fields) {
       final fin = f.mutable ? '' : 'final ';
       final init = f.initializer == null ? '' : ' = ${_expr(f.initializer!)}';

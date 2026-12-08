@@ -1,0 +1,84 @@
+test "for-in isLast prev next":
+  items = [10, 20, 30]
+  var out = ""
+  var diffs: List<int> = []
+  var nexts: List<int> = []
+  for x in items:
+    out += "{x}"
+    if not $.isLast:
+      out += ", "
+    if let p = $.prev:
+      diffs.add(x - p)
+    if let n = $.next:
+      nexts.add(n)
+  expect(out, equals("10, 20, 30"))
+  expect(diffs, equals([10, 10]))
+  expect(nexts, equals([20, 30]))
+
+test "single item is both isFirst and isLast with null prev and next":
+  var seen = 0
+  for x in ["only"]:
+    seen += 1
+    expect($.isFirst, equals(true))
+    expect($.isLast, equals(true))
+    expect($.prev, equals(null))
+    expect($.next, equals(null))
+    expect($.item, equals("only"))
+  expect(seen, equals(1))
+
+test "string and range and repeat count loop context":
+  var chars: List<String> = []
+  for ch in "abc":
+    p = $.prev ?? "_"
+    n = $.next ?? "_"
+    chars.add("{p}:{ch}:{n}:{$.isLast}")
+  expect(chars, equals(["_:a:b:false", "a:b:c:false", "b:c:_:true"]))
+
+  var steps: List<String> = []
+  repeat 3:
+    steps.add("{$.iteration}:{$.isLast}")
+  expect(steps, equals(["1:false", "2:false", "3:true"]))
+
+test "comprehensions with isLast prev next":
+  nums = [2, 5, 9]
+  tagged = [for n in nums: "{$.prev ?? 0}->{n}{if $.isLast: '!' else: ''}"]
+  expect(tagged, equals(["0->2", "2->5", "5->9!"]))
+
+  labels = map:
+    for w in ["a", "b"]:
+      w: "{$.isFirst}:{$.isLast}:{$.next ?? '-'}"
+  expect(labels["a"], equals("true:false:b"))
+  expect(labels["b"], equals("false:true:-"))
+
+test "map pair loop prev next isLast":
+  m = map:
+    "a": 1
+    "b": 2
+    "c": 3
+  var log: List<String> = []
+  for k, v in m:
+    log.add("{k}:{$.prev ?? 0}:{v}:{$.next ?? 0}:{$.isLast}")
+  expect(log, equals(["a:0:1:2:false", "b:1:2:3:false", "c:2:3:0:true"]))
+
+test "retry supports isLast":
+  var seenLast = false
+  out = retry 3:
+    if not $.isLast:
+      throw "try again"
+    seenLast = $.isLast
+    result "done"
+  expect(seenLast, equals(true))
+  expect(out, equals("done"))
+
+test "iterable evaluated exactly once with snapshot":
+  var calls = 0
+  makeList() -> List<int>:
+    calls += 1
+    return [1, 2, 3]
+  var total = 0
+  for x in makeList():
+    total += x + ($.prev ?? 0) + ($.next ?? 0)
+    if $.isLast:
+      total += 100
+  expect(calls, equals(1))
+  expect(total, equals(114))

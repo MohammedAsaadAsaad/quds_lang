@@ -14,4 +14,13 @@ const loopContextDocs = <String, String>{
   'isFirst': 'True only on the first entry of the nearest enclosing loop body. '
       'Reading it does not prefetch an item or inspect the collection length.\n\n'
       '```quds\nfor item in [10, 20]:\n  print \$.isFirst\n```',
+  'isLast': 'True only on the last entry of a bounded enclosing loop body '
+      '(for-in, repeat count, comprehension, or retry).\n\n'
+      '```quds\nfor item in [10, 20]:\n  print \$.isLast\n```',
+  'prev': 'The previous item in the enclosing for-in or comprehension loop, '
+      'or null on the first iteration. Static type is T?.\n\n'
+      '```quds\nfor item in [10, 20, 30]:\n  print \$.prev\n```',
+  'next': 'The next item in the enclosing for-in or comprehension loop, '
+      'or null on the last iteration. Static type is T?.\n\n'
+      '```quds\nfor item in [10, 20, 30]:\n  print \$.next\n```',
 };

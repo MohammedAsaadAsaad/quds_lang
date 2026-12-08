@@ -431,9 +431,28 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
       case MapExpression(:final keys, :final values):
         final out = <Object?, Object?>{};
         for (var i = 0; i < keys.length; i++) {
-          final k = await _evalExpr(keys[i], env);
-          final v = await _evalExpr(values[i], env);
-          out[k] = v;
+          final keyExpr = keys[i];
+          if (keyExpr is SpreadElement) {
+            final spreadVal = await _evalExpr(keyExpr.operand, env);
+            if (spreadVal == null) {
+              if (!keyExpr.nullAware) {
+                throw QudsRuntimeException(
+                    'Cannot spread `null` into map.', keyExpr.span);
+              }
+            } else if (spreadVal is Map) {
+              out.addAll(spreadVal);
+            } else {
+              throw QudsRuntimeException(
+                  'Expected Map in map spread.', keyExpr.span);
+            }
+          } else if (keyExpr is MapComprehension) {
+            final sub = await _evalExpr(keyExpr, env);
+            if (sub is Map) out.addAll(sub);
+          } else {
+            final k = await _evalExpr(keyExpr, env);
+            final v = await _evalExpr(values[i], env);
+            out[k] = v;
+          }
           _checkCollectionSize(out.length, expr.span);
         }
         return out;
@@ -448,12 +467,32 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         final out = <Object?, Object?>{};
         if (iterable != null && name != null) {
           final seq = await _evalExpr(iterable, env);
-          if (seq is! Iterable) {
+          final List<Object?> material;
+          if (seq is String) {
+            material = seq.split('');
+          } else if (seq is Iterable) {
+            material = seq.toList();
+          } else {
             throw QudsRuntimeException(
                 'Expected iterable in map comprehension.', expr.span);
           }
-          for (final item in seq) {
-            final child = env.child()..define(name, item);
+          for (var i = 0; i < material.length; i++) {
+            final item = material[i];
+            final child = env.child()
+              ..define(name, item)
+              ..define(
+                r'$',
+                QudsLoopContext(
+                  index: i,
+                  count: material.length,
+                  first: i == 0,
+                  last: i == material.length - 1,
+                  item: item,
+                  hasItem: true,
+                  prev: i > 0 ? material[i - 1] : null,
+                  next: i + 1 < material.length ? material[i + 1] : null,
+                ),
+              );
             if (condition != null &&
                 !_expectBool(
                     await _evalExpr(condition, child), condition.span)) {
@@ -772,10 +811,20 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         final delayDur = delay == null ? null : await _evalExpr(delay, env);
         Object? lastErr;
         for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+          final attemptEnv = env.child()
+            ..define(
+              r'$',
+              QudsLoopContext(
+                index: attempt - 1,
+                count: maxAttempts,
+                first: attempt == 1,
+                last: attempt == maxAttempts,
+              ),
+            );
           try {
-            if (bodyExpr != null) return await _evalExpr(bodyExpr, env);
+            if (bodyExpr != null) return await _evalExpr(bodyExpr, attemptEnv);
             if (bodyStmts != null) {
-              return await executeBlock(bodyStmts, env.child(),
+              return await executeBlock(bodyStmts, attemptEnv,
                   returnLastExpression: true);
             }
             return null;
@@ -784,7 +833,8 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
           } catch (err) {
             lastErr = err is QudsThrownValue ? err.value : err;
             if (whenCondition != null && whenErrorName != null) {
-              final condEnv = env.child()..define(whenErrorName, lastErr);
+              final condEnv = attemptEnv.child()
+                ..define(whenErrorName, lastErr);
               if (!_expectBool(await _evalExpr(whenCondition, condEnv),
                   whenCondition.span)) {
                 rethrow;
@@ -868,28 +918,60 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
     }
     if (element is CollectionFor) {
       final seq = await _evalExpr(element.iterable, env);
-      if (seq is! Iterable) {
+      final List<Object?> material;
+      if (seq is String) {
+        material = seq.split('');
+      } else if (seq is Iterable) {
+        material = seq.toList();
+      } else {
         throw QudsRuntimeException(
             'Expected Iterable in collection-for.', element.iterable.span);
       }
-      var i = 0;
-      for (final item in seq) {
+      Object? extractItem(Object? raw) {
+        if (element.index != null &&
+            raw is QudsRecord &&
+            raw.positional.length >= 2) {
+          return raw.positional[1];
+        }
+        return raw;
+      }
+
+      for (var i = 0; i < material.length; i++) {
         await _tick(element.span);
+        final raw = material[i];
         final child = env.child();
         if (element.index != null) {
-          child.define(element.index!, i);
+          if (raw is QudsRecord && raw.positional.length >= 2) {
+            child.define(element.index!, raw.positional[0]);
+            child.define(element.name, raw.positional[1]);
+          } else {
+            child.define(element.index!, i);
+            child.define(element.name, raw);
+          }
+        } else {
+          child.define(element.name, raw);
         }
-        child.define(element.name, item);
+        child.define(
+          r'$',
+          QudsLoopContext(
+            index: i,
+            count: material.length,
+            first: i == 0,
+            last: i == material.length - 1,
+            item: extractItem(raw),
+            hasItem: true,
+            prev: i > 0 ? extractItem(material[i - 1]) : null,
+            next: i + 1 < material.length ? extractItem(material[i + 1]) : null,
+          ),
+        );
         if (element.filter != null &&
             !_expectBool(await _evalExpr(element.filter!, child),
                 element.filter!.span)) {
-          i++;
           continue;
         }
         for (final b in element.body) {
           await _collectElement(b, out, child);
         }
-        i++;
       }
       return;
     }

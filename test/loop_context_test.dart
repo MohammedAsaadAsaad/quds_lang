@@ -36,16 +36,19 @@ void main() {
     ('main():\n  for item in [1]:\n    print r"{\$.|}"\n', {}),
     (
       'main():\n  for item in [1]:\n    print "{\$.|"',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main():\n  for item in [1]:\n    print "{\$.|',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
-    ('main():\n  repeat 3:\n    \$.|', {'index', 'iteration', 'isFirst'}),
+    (
+      'main():\n  repeat 3:\n    \$.|',
+      {'index', 'iteration', 'isFirst', 'isLast'}
+    ),
     (
       'main():\n  for عنصر in [1]:\n    print \$.|\n',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main():\n  repeat:\n    print 0\n  while \$.|\n',
@@ -53,7 +56,7 @@ void main() {
     ),
     (
       'main():\n  for item in [1]:\n    print \$.|\n',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main():\n  while true:\n    print \$.|\n    break\n',
@@ -61,7 +64,7 @@ void main() {
     ),
     (
       'main():\n  for item in [1]:\n    repeat \$.|:\n      print 0\n',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main():\n  for item in [1]:\n    while true:\n      print \$.|\n      break\n',
@@ -69,30 +72,36 @@ void main() {
     ),
     (
       'main():\n  values = [\$.| for item in [1]]\n  print values\n',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     ('main():\n  print \$.|\n', {}),
     ('main():\n  for item in [1]:\n    print "\$.|"\n', {}),
     ('main():\n  for item in [1]:\n    print \$.iter|\n', {'iteration'}),
-    ('main():\n  retry 5:\n    \$.|', {'index', 'iteration', 'isFirst'}),
-    ('main():\n  retry 5: \$.|', {'index', 'iteration', 'isFirst'}),
+    (
+      'main():\n  retry 5:\n    \$.|',
+      {'index', 'iteration', 'isFirst', 'isLast'}
+    ),
+    ('main():\n  retry 5: \$.|', {'index', 'iteration', 'isFirst', 'isLast'}),
     (
       'main():\n  retry 5, when e is StateError and \$.|:\n    print 0\n',
-      {'index', 'iteration', 'isFirst'}
+      {'index', 'iteration', 'isFirst', 'isLast'}
     ),
-    ('main():\n  retry 5, when \$.|', {'index', 'iteration', 'isFirst'}),
+    (
+      'main():\n  retry 5, when \$.|',
+      {'index', 'iteration', 'isFirst', 'isLast'}
+    ),
     (
       'main():\n  retry 5, when (e) -> e is StateError and \$.|',
-      {'index', 'iteration', 'isFirst'}
+      {'index', 'iteration', 'isFirst', 'isLast'}
     ),
     (
       'main():\n  for item in [1]:\n    retry \$.|:\n      print 0\n',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     ('main():\n  retry \$.|:\n    print 0\n', {}),
     (
       'main():\n  for idx, item in [1, 2]:\n    print \$.|\n',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main() async:\n  await for item in stream():\n    print \$.|\n',
@@ -117,7 +126,7 @@ void main() {
     ),
     (
       'main():\n  x = for item in [1, 2]:\n    break \$.|\n',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main():\n  x = while true:\n    break \$.|\n',
@@ -125,7 +134,7 @@ void main() {
     ),
     (
       'main():\n  x = repeat 3:\n    break \$.|\n',
-      {'index', 'iteration', 'isFirst'}
+      {'index', 'iteration', 'isFirst', 'isLast'}
     ),
     (
       'main():\n  x = repeat:\n    break \$.|',
@@ -133,39 +142,39 @@ void main() {
     ),
     (
       'main():\n  values = [item for item in [1, 2] if \$.|',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main():\n  unique = set:\n    for item in [1, 2]:\n      \$.|\n',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main():\n  unique = set:\n    \$.| for item in [1, 2]\n',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main():\n  mapped = map:\n    for entry in [5, 7]:\n      entry: \$.|\n',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main():\n  mapped = map:\n    for entry in [5, 7]:\n      \$.|: entry\n',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main():\n  mapped = map:\n    for entry in [5, 7]:\n      \$.|',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main():\n  repeat 10: stdout.write((\' \' * (10 - \$.|',
-      {'index', 'iteration', 'isFirst'}
+      {'index', 'iteration', 'isFirst', 'isLast'}
     ),
     (
       'main():\n  for item in [1, 2]:\n    print(\$.|',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main():\n  for item in [1, 2]:\n    xs = [\$.|',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     (
       'main():\n  while cond:\n    print("row {\$.|',
@@ -173,12 +182,12 @@ void main() {
     ),
     (
       'main():\n  for item in [1, 2]:\n    print(\$.|)\n  broken(\n',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
     ('main():\n  repeat 0:\n    print 0\n  else:\n    print \$.|\n', {}),
     (
       'main():\n  for item in [1]:\n    repeat 0:\n      print 0\n    else:\n      print \$.|\n',
-      {'index', 'iteration', 'item', 'isFirst'}
+      {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
     ),
   ]) {
     test('context completion is syntax-only: ${sample.$1}', () {
@@ -226,7 +235,7 @@ void main() {
     });
     final result = answer.response!['result'] as Map;
     expect((result['items'] as List).map((item) => item['label']).toSet(),
-        {'index', 'iteration', 'item', 'isFirst'});
+        {'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'});
   });
   test('loop context hover explains purpose and static type in English', () {
     const source = 'main():\n  for item in [10]:\n    print \$.index\n';

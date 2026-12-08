@@ -165,17 +165,29 @@ List<Map<String, Object?>> completeAt({
       final hasItem = owner is ForStatement ||
           owner is CollectionFor ||
           owner is MapComprehension;
+      final isAwaitFor = owner is ForStatement && owner.awaiting;
+      final hasBoundedCount = (owner is ForStatement && !owner.awaiting) ||
+          (owner is RepeatStatement && owner.count != null) ||
+          owner is CollectionFor ||
+          (owner is MapComprehension && owner.iterable != null) ||
+          owner is RetryExpression;
+      final hasPrevNext = hasItem && !isAwaitFor;
       return [
         for (final entry in loopContextDocs.entries)
-          if ((entry.key != 'item' || hasItem) && entry.key.startsWith(prefix))
+          if ((entry.key != 'item' || hasItem) &&
+              (entry.key != 'isLast' || hasBoundedCount) &&
+              ((entry.key != 'prev' && entry.key != 'next') || hasPrevNext) &&
+              entry.key.startsWith(prefix))
             {
               'label': entry.key,
               'kind': 10,
-              'detail': entry.key == 'item'
-                  ? 'current loop item'
-                  : entry.key == 'isFirst'
-                      ? 'bool'
-                      : 'int',
+              'detail': switch (entry.key) {
+                'item' => 'current loop item',
+                'prev' => 'previous loop item (T?)',
+                'next' => 'next loop item (T?)',
+                'isFirst' || 'isLast' => 'bool',
+                _ => 'int',
+              },
               'documentation': {'kind': 'markdown', 'value': entry.value},
               'textEdit': {'range': range, 'newText': entry.key},
             }

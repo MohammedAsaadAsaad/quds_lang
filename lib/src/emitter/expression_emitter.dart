@@ -931,6 +931,25 @@ mixin _ExpressionEmitter on _DartEmitterBase {
     final context = model.loopContextMembers[node];
     if (context != null) {
       final name = context.$1.dartName;
+      if (context.$2 == 'isLast') {
+        final owner = model.loopContextOwners[node]!;
+        final snap = model.loopContextSnapshots[owner];
+        if (snap != null) {
+          return '($name == ${snap.dartName}.length - 1)';
+        }
+        final total = model.loopContextTotals[owner]!;
+        return '($name == ${total.dartName} - 1)';
+      }
+      if (context.$2 == 'prev') {
+        final owner = model.loopContextOwners[node]!;
+        final snap = model.loopContextSnapshots[owner]!;
+        return '($name > 0 ? ${snap.dartName}[$name - 1] : null)';
+      }
+      if (context.$2 == 'next') {
+        final owner = model.loopContextOwners[node]!;
+        final snap = model.loopContextSnapshots[owner]!;
+        return '($name + 1 < ${snap.dartName}.length ? ${snap.dartName}[$name + 1] : null)';
+      }
       return switch (context.$2) {
         'iteration' => '($name + 1)',
         'isFirst' => '($name == 0)',
@@ -1274,10 +1293,16 @@ mixin _ExpressionEmitter on _DartEmitterBase {
       if (key.name != null) {
         final symbol = model.declarations[key]!;
         final contextIndex = model.loopContextIndexes[key];
+        final snapshot = model.loopContextSnapshots[key];
         if (contextIndex != null) {
           var iterable = expression(key.iterable!);
           if (_bareType(model.types[key.iterable!]) == 'String') {
             iterable = '($iterable).split(\'\')';
+          }
+          if (snapshot != null) {
+            return '...(() { final List<${_dartType(symbol.type)}> ${snapshot.dartName} = ($iterable).toList(); '
+                'return <$keyType, $valueType>{ for (final (${contextIndex.dartName}, ${symbol.dartName}) in (${snapshot.dartName}).indexed) '
+                '...<$keyType, $valueType>{${_mapEntries(key.thenMap, keyType, valueType)}} }; })()';
           }
           return 'for (final (${contextIndex.dartName}, ${symbol.dartName}) in ($iterable).indexed) '
               '...<$keyType, $valueType>{${_mapEntries(key.thenMap, keyType, valueType)}}';
@@ -2788,6 +2813,10 @@ mixin _ExpressionEmitter on _DartEmitterBase {
             (node.bodyStmts != null && _containsPropagate(node.bodyStmts!));
     final buf = StringBuffer();
     buf.writeln('final $attemptsVar = $attemptsExpr;');
+    final totalSym = model.loopContextTotals[node];
+    if (totalSym != null) {
+      buf.writeln('final int ${totalSym.dartName} = $attemptsVar;');
+    }
     if (delayVar != null) {
       final keyword = backoffVar != null ? 'var' : 'final';
       buf.writeln('$keyword $delayVar = $delayExpr;');
@@ -3062,6 +3091,7 @@ mixin _ExpressionEmitter on _DartEmitterBase {
       final symbol = model.declarations[element]!;
       final indexSymbol = model.loopIndexes[element];
       final contextIndex = model.loopContextIndexes[element];
+      final snapshot = model.loopContextSnapshots[element];
       var iterable = expression(element.iterable);
       if (_bareType(model.types[element.iterable]) == 'String') {
         iterable = '($iterable).split(\'\')';
@@ -3080,6 +3110,16 @@ mixin _ExpressionEmitter on _DartEmitterBase {
           final filter = element.filter == null
               ? ''
               : ' if (${expression(element.filter!, opaqueBool: true)})';
+          if (snapshot != null) {
+            if (paired) {
+              final pairsVar = '_qps${_temps++}';
+              return '...(() { final $pairsVar = ($iterable).toList(); '
+                  'final List<${_dartType(symbol.type)}> ${snapshot.dartName} = [for (final _qItem in $pairsVar) _qItem.\$2]; '
+                  'return <$type>[ for (final (${contextIndex.dartName}, $binding) in $pairsVar.indexed)$filter ...<$type>[${_pieces(element.body, type)}] ]; })()';
+            }
+            return '...(() { final List<${_dartType(symbol.type)}> ${snapshot.dartName} = ($iterable).toList(); '
+                'return <$type>[ for (final (${contextIndex.dartName}, $binding) in (${snapshot.dartName}).indexed)$filter ...<$type>[${_pieces(element.body, type)}] ]; })()';
+          }
           return 'for (final (${contextIndex.dartName}, $binding) in ($iterable).indexed)$filter ...<$type>[${_pieces(element.body, type)}]';
         } finally {
           _names = savedNames;

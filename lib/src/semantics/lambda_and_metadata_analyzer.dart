@@ -762,33 +762,84 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
     if (context == null) {
       error('E300', 'Loop context requires an enclosing loop body', node);
     }
-    if (!{'index', 'iteration', 'item', 'isFirst'}.contains(node.name)) {
+    if (!{'index', 'iteration', 'item', 'isFirst', 'isLast', 'prev', 'next'}
+        .contains(node.name)) {
       error('E300', 'Unknown loop context property: ${node.name}', node);
     }
+    final owner = context.$1;
     final Symbol symbol;
+    final String resultType;
     if (node.name == 'item') {
       if (context.$2 == null) {
         error('E300', 'This loop has no item; item requires for-in', node);
       }
       symbol = context.$2!;
+      resultType = symbol.type;
+    } else if (node.name == 'prev' || node.name == 'next') {
+      if (context.$2 == null) {
+        error('E300', 'This loop has no item; ${node.name} requires for-in',
+            node);
+      }
+      if (owner is ForStatement && owner.awaiting) {
+        error(
+            'E300',
+            'Loop context \$.${node.name} is not supported in await for loops',
+            node);
+      }
+      symbol = model.loopContextIndexes
+          .putIfAbsent(owner, () => create(r'$loopIndex', 'int'));
+      model.loopContextBodyIndexes.add(owner);
+      model.loopContextSnapshots.putIfAbsent(
+          owner, () => create(r'$loopItems', 'List<${context.$2!.type}>'));
+      model.loopContextOwners[node] = owner;
+      final base = context.$2!.type;
+      resultType = isNullableType(base) ? base : '$base?';
+    } else if (node.name == 'isLast') {
+      if (owner is ForStatement && owner.awaiting) {
+        error('E300',
+            'Loop context \$.isLast is not supported in await for loops', node);
+      }
+      final boundedIterable = owner is ForStatement ||
+          owner is CollectionFor ||
+          (owner is MapComprehension && owner.iterable != null);
+      final boundedCount = (owner is RepeatStatement && owner.count != null) ||
+          owner is RetryExpression;
+      if (!boundedIterable && !boundedCount) {
+        error(
+          'E300',
+          'Loop context \$.isLast requires a bounded loop (for-in, repeat count, comprehension, or retry)',
+          node,
+        );
+      }
+      symbol = model.loopContextIndexes
+          .putIfAbsent(owner, () => create(r'$loopIndex', 'int'));
+      model.loopContextBodyIndexes.add(owner);
+      if (boundedIterable) {
+        final elemType = context.$2?.type ?? 'dynamic';
+        model.loopContextSnapshots
+            .putIfAbsent(owner, () => create(r'$loopItems', 'List<$elemType>'));
+      } else {
+        model.loopContextTotals
+            .putIfAbsent(owner, () => create(r'$loopTotal', 'int'));
+      }
+      model.loopContextOwners[node] = owner;
+      resultType = 'bool';
     } else {
       symbol = model.loopContextIndexes
-          .putIfAbsent(context.$1, () => create(r'$loopIndex', 'int'));
-    }
-    final owner = context.$1;
-    if (node.name != 'item' &&
-        !(owner is RepeatStatement &&
-            owner.condition != null &&
-            node.span.offset >= owner.condition!.span.offset &&
-            node.span.offset <
-                owner.condition!.span.offset + owner.condition!.span.length)) {
-      model.loopContextBodyIndexes.add(owner);
+          .putIfAbsent(owner, () => create(r'$loopIndex', 'int'));
+      if (!(owner is RepeatStatement &&
+          owner.condition != null &&
+          node.span.offset >= owner.condition!.span.offset &&
+          node.span.offset <
+              owner.condition!.span.offset + owner.condition!.span.length)) {
+        model.loopContextBodyIndexes.add(owner);
+      }
+      resultType = node.name == 'isFirst' ? 'bool' : symbol.type;
     }
     model.loopContextMembers[node] = (symbol, node.name);
     // A contextual property is always read-only, even when its item is mutable.
-    model.references[node] = Symbol(node.name, symbol.dartName,
-        node.name == 'isFirst' ? 'bool' : symbol.type);
-    return node.name == 'isFirst' ? 'bool' : symbol.type;
+    model.references[node] = Symbol(node.name, symbol.dartName, resultType);
+    return resultType;
   }
 
   String member(MemberAccess node) {

@@ -656,6 +656,7 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
       } else {
         iterEnv.define(stmt.name, item);
       }
+      final ctxItem = _loopContextItem(stmt, item);
       iterEnv.define(
         r'$',
         QudsLoopContext(
@@ -663,10 +664,12 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
           count: material.length,
           first: i == 0,
           last: i == material.length - 1,
-          item: item,
+          item: ctxItem,
           hasItem: true,
-          prev: i > 0 ? material[i - 1] : null,
-          next: i + 1 < material.length ? material[i + 1] : null,
+          prev: i > 0 ? _loopContextItem(stmt, material[i - 1]) : null,
+          next: i + 1 < material.length
+              ? _loopContextItem(stmt, material[i + 1])
+              : null,
         ),
       );
       try {
@@ -1156,6 +1159,18 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
     return material;
   }
 
+  Object? _loopContextItem(ForStatement stmt, Object? raw) {
+    if (stmt.index != null) {
+      if (raw is QudsRecord && raw.positional.length >= 2) {
+        return raw.positional[1];
+      }
+      if (raw is MapEntry) {
+        return raw.value;
+      }
+    }
+    return raw;
+  }
+
   QudsEnvironment _buildForIterEnv(
     ForStatement stmt,
     QudsEnvironment env,
@@ -1178,6 +1193,7 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
     } else {
       iterEnv.define(stmt.name, item);
     }
+    final ctxItem = _loopContextItem(stmt, item);
     iterEnv.define(
       r'$',
       QudsLoopContext(
@@ -1185,10 +1201,12 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
         count: material.length,
         first: i == 0,
         last: i == material.length - 1,
-        item: item,
+        item: ctxItem,
         hasItem: true,
-        prev: i > 0 ? material[i - 1] : null,
-        next: i + 1 < material.length ? material[i + 1] : null,
+        prev: i > 0 ? _loopContextItem(stmt, material[i - 1]) : null,
+        next: i + 1 < material.length
+            ? _loopContextItem(stmt, material[i + 1])
+            : null,
       ),
     );
     return iterEnv;

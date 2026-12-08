@@ -156,9 +156,13 @@ mixin _StatementEmitter on _DartEmitterBase {
         if (node.count != null) {
           final count = '_qn${_temps++}';
           final index = '_qi${_temps++}';
+          final totalSym = model.loopContextTotals[node];
           line('{');
           _depth++;
           line('final $count = ${expression(node.count!)};');
+          if (totalSym != null) {
+            line('final int ${totalSym.dartName} = $count;');
+          }
           line(
               'if ($count < 0) throw RangeError.range($count, 0, null, "count");');
           line('for (var $index = 0; $index < $count; $index = $index + 1) {');
@@ -259,16 +263,35 @@ mixin _StatementEmitter on _DartEmitterBase {
         _beginLoop(node.elseBody);
         final symbol = model.declarations[node]!;
         final indexSymbol = model.loopIndexes[node];
+        final snapshot = model.loopContextSnapshots[node];
         var iterable = _iterated(node);
         if (_bareType(model.types[node.iterable]) == 'String') {
           iterable = '($iterable).split(\'\')';
         }
-        final header =
-            '${node.awaiting ? 'await ' : ''}for (final ${_dartType(symbol.type)} ${symbol.dartName} in $iterable) {';
         if (model.loopPairs.contains(node) && indexSymbol != null) {
           final iterType = _bareType(model.types[node.iterable]);
           if (iterType == 'Map' || iterType.startsWith('Map<')) {
             final entry = '_qe${_temps++}';
+            if (snapshot != null) {
+              final entriesVar = '_qm${_temps++}';
+              line('{');
+              _depth++;
+              line('final $entriesVar = ($iterable).entries.toList();');
+              line(
+                  'final List<${_dartType(symbol.type)}> ${snapshot.dartName} = [for (final _qItem in $entriesVar) _qItem.value];');
+              line(
+                  '${node.awaiting ? 'await ' : ''}for (final $entry in $entriesVar) {');
+              _depth++;
+              line('final ${indexSymbol.dartName} = $entry.key;');
+              line('final ${symbol.dartName} = $entry.value;');
+              _iterationStatements(node, node.body);
+              _depth--;
+              line('}');
+              _depth--;
+              line('}');
+              _endLoop(node.elseBody);
+              break;
+            }
             line(
                 '${node.awaiting ? 'await ' : ''}for (final $entry in ($iterable).entries) {');
             _depth++;
@@ -282,6 +305,26 @@ mixin _StatementEmitter on _DartEmitterBase {
           }
           final record = '_qp${_temps++}';
           final element = '(${indexSymbol.type}, ${symbol.type})';
+          if (snapshot != null) {
+            final pairsVar = '_qps${_temps++}';
+            line('{');
+            _depth++;
+            line('final $pairsVar = ($iterable).toList();');
+            line(
+                'final List<${_dartType(symbol.type)}> ${snapshot.dartName} = [for (final _qItem in $pairsVar) _qItem.\$2];');
+            line(
+                '${node.awaiting ? 'await ' : ''}for (final ${_dartType(element)} $record in $pairsVar) {');
+            _depth++;
+            line('final ${indexSymbol.dartName} = $record.\$1;');
+            line('final ${symbol.dartName} = $record.\$2;');
+            _iterationStatements(node, node.body);
+            _depth--;
+            line('}');
+            _depth--;
+            line('}');
+            _endLoop(node.elseBody);
+            break;
+          }
           line(
               '${node.awaiting ? 'await ' : ''}for (final ${_dartType(element)} $record in $iterable) {');
           _depth++;
@@ -293,6 +336,37 @@ mixin _StatementEmitter on _DartEmitterBase {
           _endLoop(node.elseBody);
           break;
         }
+        if (snapshot != null) {
+          line('{');
+          _depth++;
+          line(
+              'final List<${_dartType(symbol.type)}> ${snapshot.dartName} = ($iterable).toList();');
+          final snapHeader =
+              '${node.awaiting ? 'await ' : ''}for (final ${_dartType(symbol.type)} ${symbol.dartName} in ${snapshot.dartName}) {';
+          if (indexSymbol == null) {
+            line(snapHeader);
+            _depth++;
+            _iterationStatements(node, node.body);
+            _depth--;
+            line('}');
+          } else {
+            final counter = '_qi${_temps++}';
+            line('var $counter = 0;');
+            line(snapHeader);
+            _depth++;
+            line('final ${indexSymbol.dartName} = $counter;');
+            line('$counter = $counter + 1;');
+            _iterationStatements(node, node.body);
+            _depth--;
+            line('}');
+          }
+          _depth--;
+          line('}');
+          _endLoop(node.elseBody);
+          break;
+        }
+        final header =
+            '${node.awaiting ? 'await ' : ''}for (final ${_dartType(symbol.type)} ${symbol.dartName} in $iterable) {';
         if (indexSymbol == null) {
           line(header);
           _depth++;

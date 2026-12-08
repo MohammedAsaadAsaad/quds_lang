@@ -214,6 +214,9 @@ class SemanticModel {
   final loopContextIndexes = <Node, Symbol>{};
   final loopContextBodyIndexes = <Node>{};
   final loopContextMembers = <MemberAccess, (Symbol, String)>{};
+  final loopContextSnapshots = <Node, Symbol>{};
+  final loopContextTotals = <Node, Symbol>{};
+  final loopContextOwners = <MemberAccess, Node>{};
 
   /// `for a, b in` walks a pair instead of an index.
   final loopPairs = <Node>{};

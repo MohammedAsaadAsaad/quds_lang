@@ -997,6 +997,11 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
         _checkCollectionSize(out.length, expr.span);
         return out;
       case MapExpression(:final keys, :final values):
+        for (final keyExpr in keys) {
+          if (keyExpr is MapComprehension || keyExpr is SpreadElement) {
+            return _evalExpr(expr, env);
+          }
+        }
         final out = <Object?, Object?>{};
         for (var i = 0; i < keys.length; i++) {
           final k = _evalExprFast(keys[i], env);

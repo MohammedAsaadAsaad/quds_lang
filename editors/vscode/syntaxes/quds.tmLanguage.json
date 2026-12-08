@@ -149,33 +149,53 @@
             },
             {
               "name": "entity.name.namespace.quds",
-              "match": "(?:dart:|package:|generated:)[\\w./\\\\^-]+|\\^+(?:\\.[A-Za-z_]\\w*)+|(?:[A-Za-z_]\\w*\\.)+[A-Za-z_]\\w*"
+              "match": "(?:quds:|dart:|package:|generated:)[\\w.:/\\\\^-]+|\\^+(?:\\.[A-Za-z_]\\w*)+|(?:[A-Za-z_]\\w*\\.)+[A-Za-z_]\\w*"
             }
           ]
+        }
+      ]
+    },
+    "annotation": {
+      "patterns": [
+        {
+          "name": "entity.name.tag.decorator.quds",
+          "match": "@[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*"
         }
       ]
     },
     "keyword": {
       "patterns": [
         {
+          "name": "entity.name.tag.decorator.quds",
+          "match": "@[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*"
+        },
+        {
           "name": "constant.language.quds",
-          "match": "\\b(?:true|false|null)\\b"
+          "match": "\\b(?:true|false|null|missing)\\b"
+        },
+        {
+          "name": "support.function.quds",
+          "match": "\\b(?:present|print)\\b"
         },
         {
           "name": "keyword.control.quds",
-          "match": "\\b(?:if|else|for|in|while|break|continue|return|match|switch|await|async|yield|throw|rethrow|try|catch|finally)\\b"
+          "match": "\\b(?:if|elif|else|for|in|while|break|continue|return|match|switch|await|async|yield|throw|rethrow|try|catch|finally|guard|pass)\\b"
         },
         {
           "name": "keyword.operator.word.quds",
-          "match": "\\b(?:and|or|not|is|as|to|with)\\b"
+          "match": "\\bto\\?|\\b(?:and|or|not|is|as|to|with)\\b"
         },
         {
           "name": "keyword.other.quds",
           "match": "\\b(?:var|const|shadow|label|class|sealed|use|export|part|type|annotation|config|do|result|repeat|when|task|group|spawn|defer|using|late|enum|mixin|interface|extend|augment|implicit|explicit|cast|abstract|base|final|value|singleton|property|operator|private|protected|init|factory|static|readonly|capture|state|computed|watch|require|check|assert)\\b"
         },
         {
+          "name": "support.type.quds",
+          "match": "\\b(?:Optional|Result|Future|Stream|Iterable|List|Map|Set|String|Pattern|RegExp|Object|Never|dynamic|void|bool|int|double|num)\\b"
+        },
+        {
           "name": "keyword.operator.quds",
-          "match": "->|\\.\\.<|\\.\\.|\\?\\?=?|\\?\\.|\\|>|~/|<<|>>>|>>|==|!=|<=|>=|\\+=|-=|\\*=|/=|\\.\\.\\.\\?"
+          "match": "->|\\.\\.\\.\\?|\\.\\.\\.|\\.\\.<|\\.\\.|\\?\\?=?|\\?\\.|\\|>|~/|<<|>>>|>>|==|!=|<=|>=|\\+=|-=|\\*=|/="
         }
       ]
     },

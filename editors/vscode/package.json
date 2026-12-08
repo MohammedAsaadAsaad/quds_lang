@@ -1,8 +1,8 @@
 {
   "name": "quds",
   "displayName": "Quds",
-  "description": "Syntax highlighting, formatting, LSP intelligence, Quds Web (.qhtml) support, and live debugging for Quds (.quds / .qhtml) files.",
-  "version": "0.1.3",
+  "description": "Syntax highlighting (Quds 1.4), formatting, LSP intelligence, lint --fix, security audit, CPU/memory profiling, Quds Web (.qhtml), and live debugging.",
+  "version": "0.2.0",
   "publisher": "quds-lang",
   "license": "MIT",
   "icon": "icons/quds.png",
@@ -139,7 +139,18 @@
       },
       {
         "command": "quds.profile",
-        "title": "Quds: Profile"
+        "title": "Quds: Profile (CPU/Memory Flamegraph)",
+        "icon": "$(flame)"
+      },
+      {
+        "command": "quds.lintFix",
+        "title": "Quds: Lint & Auto-Fix",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "quds.audit",
+        "title": "Quds: Security & Capability Audit",
+        "icon": "$(shield)"
       },
       {
         "command": "quds.showDart",
@@ -242,6 +253,21 @@
           "command": "quds.showDart",
           "when": "editorLangId == quds",
           "group": "navigation"
+        },
+        {
+          "command": "quds.lintFix",
+          "when": "editorLangId == quds",
+          "group": "quds@1"
+        },
+        {
+          "command": "quds.audit",
+          "when": "editorLangId == quds",
+          "group": "quds@2"
+        },
+        {
+          "command": "quds.profile",
+          "when": "editorLangId == quds",
+          "group": "quds@3"
         },
         {
           "command": "quds.webServe",

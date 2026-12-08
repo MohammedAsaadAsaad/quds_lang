@@ -251,7 +251,13 @@ function activate(context) {
     vscode.commands.registerCommand('quds.webStop', (uri) => runWebCommand('stop', uri)),
     vscode.commands.registerCommand('quds.webStatus', (uri) => runWebCommand('ps', uri)),
     vscode.commands.registerCommand('quds.profile', (uri) =>
-      runTool('benchmark', uri),
+      runTool('profile', uri),
+    ),
+    vscode.commands.registerCommand('quds.lintFix', (uri) =>
+      runTool('lint', uri, ['--fix']),
+    ),
+    vscode.commands.registerCommand('quds.audit', (uri) =>
+      runTool('audit', uri),
     ),
     vscode.workspace.onDidOpenTextDocument((document) => client.open(document)),
     vscode.workspace.onDidChangeTextDocument((event) =>
@@ -743,14 +749,15 @@ function compileCli(root, dart) {
   return binary;
 }
 
-function launchSpec(file, verb) {
+function launchSpec(file, verb, extraArgs = []) {
   const dart = resolveDart();
   const root = packageRoot(path.dirname(file));
+  const tailArgs = [...extraArgs, file];
   if (root && dart) {
     let binary = freshCli(root);
     if (!binary && verb === 'debug') binary = compileCli(root, dart);
     if (binary) {
-      return { command: [binary, verb, file], cwd: root, env: toolEnv(dart) };
+      return { command: [binary, verb, ...tailArgs], cwd: root, env: toolEnv(dart) };
     }
     if (verb !== 'debug' && process.platform !== 'win32') {
       const target = cliBinary(root);
@@ -765,19 +772,19 @@ function launchSpec(file, verb) {
         'exec',
         quote(target),
         quote(verb),
-        quote(file),
+        ...tailArgs.map(quote),
       ].join(' ');
       return { command: ['bash', '-lc', script], cwd: root, env: toolEnv(dart) };
     }
     return {
-      command: [dart, 'run', path.join(root, 'bin', 'quds.dart'), verb, file],
+      command: [dart, 'run', path.join(root, 'bin', 'quds.dart'), verb, ...tailArgs],
       cwd: root,
       env: toolEnv(dart),
     };
   }
   const quds = resolveQuds();
   if (quds && dart) {
-    return { command: [quds, verb, file], cwd: path.dirname(file), env: toolEnv(dart) };
+    return { command: [quds, verb, ...tailArgs], cwd: path.dirname(file), env: toolEnv(dart) };
   }
   return null;
 }
@@ -801,12 +808,12 @@ function execSpec(spec) {
   });
 }
 
-async function runTool(verb, uriArgument) {
+async function runTool(verb, uriArgument, extraArgs = []) {
   const uri = targetUri(uriArgument);
   if (!uri || uri.scheme !== 'file') return;
   const document = await vscode.workspace.openTextDocument(uri);
   if (document.isDirty) await document.save();
-  const spec = launchSpec(uri.fsPath, verb);
+  const spec = launchSpec(uri.fsPath, verb, extraArgs);
   if (!spec) {
     vscode.window.showErrorMessage('Quds could not find dart or the quds command.');
     return;

@@ -396,7 +396,7 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
 
       case ConversionExpression(:final operand, :final type, :final safe):
         final v = await _evalExpr(operand, env);
-        return _applyConversion(v, type, safe, expr.span);
+        return _applyConversion(v, type, safe, expr.span, env: env);
 
       case ListExpression(:final elements, :final nullAware):
         if (elements.isEmpty) return QudsTypedFloatList.empty();
@@ -1488,7 +1488,8 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
   }
 
   FutureOr<Object?> _applyConversion(
-      Object? value, String targetType, bool safe, SourceSpan span) {
+      Object? value, String targetType, bool safe, SourceSpan span,
+      {QudsEnvironment? env}) {
     final nullable = targetType.endsWith('?');
     final base = _baseTypeName(targetType);
 
@@ -1508,6 +1509,40 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
             _matchesType(value, conv.parameters.first.type)) {
           return _invokeCustomConversion(conv, value, safe, span);
         }
+      }
+    }
+
+    // Unwrap an extensionType instance (`port to int` / `port to? int`).
+    if (value is QudsInstance &&
+        value.qudsClass.declaration.kind == 'extensionType' &&
+        value.qudsClass.declaration.fields.length == 1) {
+      final repType = value.qudsClass.declaration.fields.single.type;
+      if (_baseTypeName(repType) == base) {
+        return value.fields['value'];
+      }
+    }
+
+    // Wrap into an extensionType (`8080 to Port` / `8080 to? Port`).
+    final lookupEnv = env ?? globalEnv;
+    Object? targetObj = lookupEnv.resolveSlot(base)?.value;
+    if (targetObj == null && base.contains('.')) {
+      final parts = base.split('.');
+      Object? cur = lookupEnv.resolveSlot(parts.first)?.value;
+      for (var i = 1; i < parts.length && cur != null; i++) {
+        if (cur is QudsNamespace) {
+          cur = cur.members[parts[i]];
+        } else {
+          cur = null;
+        }
+      }
+      targetObj = cur;
+    }
+    if (targetObj is QudsClass &&
+        targetObj.declaration.kind == 'extensionType' &&
+        targetObj.declaration.fields.length == 1) {
+      final repType = targetObj.declaration.fields.single.type;
+      if (_matchesType(value, repType, env: lookupEnv)) {
+        return _wrapExtensionType(targetObj, value, targetType, safe, span);
       }
     }
 
@@ -1595,6 +1630,27 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
     } catch (_) {
       if (safe) return null;
       rethrow;
+    }
+  }
+
+  Future<Object?> _wrapExtensionType(
+    QudsClass klass,
+    Object? value,
+    String targetType,
+    bool safe,
+    SourceSpan span,
+  ) async {
+    try {
+      return await _instantiateClass(klass, [value], const {}, span);
+    } on QudsPolicyViolationException {
+      rethrow;
+    } on QudsThrownValue {
+      if (safe) return null;
+      throw QudsThrownValue(
+        QudsConversionError('Cannot convert `$value` to `$targetType`.'),
+        span,
+        stackFrames,
+      );
     }
   }
 

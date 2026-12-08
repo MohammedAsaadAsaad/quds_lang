@@ -2967,6 +2967,54 @@ mixin _ExpressionEmitter on _DartEmitterBase {
       _requireReadonlyRuntime();
       return '$_readonlyRuntime.safeConvert($operand, $target)';
     }
+    final wrapped = model.wrappedConversions[node];
+    if (wrapped != null) {
+      final operand = expression(node.operand);
+      final sourceType = model.types[node.operand]!;
+      final sourceNullable = isNullableType(stripReadonlyType(sourceType));
+      final targetNullable = isNullableType(node.type);
+      if (wrapped.toWrapped) {
+        final decl = wrapped.declaration;
+        final typeDart = _dartType(nonNullableType(node.type));
+        final hasReq = decl.requirements.isNotEmpty;
+        final tmp = '_qw${_temps++}';
+        if (node.safe) {
+          if (sourceNullable) {
+            return hasReq
+                ? '(() { final $tmp = $operand; return $tmp == null ? null : $typeDart.\$qudsTryWrap($tmp); })()'
+                : '(() { final $tmp = $operand; return $tmp == null ? null : $typeDart($tmp); })()';
+          }
+          return hasReq
+              ? '$typeDart.\$qudsTryWrap($operand)'
+              : '$typeDart($operand)';
+        }
+        _requireReadonlyRuntime();
+        final out = '_qr${_temps++}';
+        if (sourceNullable) {
+          if (targetNullable) {
+            return hasReq
+                ? '(() { final $tmp = $operand; if ($tmp == null) return null; final $out = $typeDart.\$qudsTryWrap($tmp); if ($out == null) throw $_readonlyRuntime.ConversionError(\'\$$tmp to ${decl.name}\'); return $out; })()'
+                : '(() { final $tmp = $operand; return $tmp == null ? null : $typeDart($tmp); })()';
+          }
+          return hasReq
+              ? '(() { final $tmp = $operand; if ($tmp == null) throw $_readonlyRuntime.ConversionError(\'null to ${decl.name}\'); final $out = $typeDart.\$qudsTryWrap($tmp); if ($out == null) throw $_readonlyRuntime.ConversionError(\'\$$tmp to ${decl.name}\'); return $out; })()'
+              : '(() { final $tmp = $operand; if ($tmp == null) throw $_readonlyRuntime.ConversionError(\'null to ${decl.name}\'); return $typeDart($tmp); })()';
+        }
+        return hasReq
+            ? '(() { final $tmp = $operand; final $out = $typeDart.\$qudsTryWrap($tmp); if ($out == null) throw $_readonlyRuntime.ConversionError(\'\$$tmp to ${decl.name}\'); return $out; })()'
+            : '$typeDart($operand)';
+      } else {
+        if (sourceNullable) {
+          if (node.safe || targetNullable) {
+            return '($operand)?.value';
+          }
+          _requireReadonlyRuntime();
+          final tmp = '_qw${_temps++}';
+          return '(() { final $tmp = $operand; if ($tmp == null) throw $_readonlyRuntime.ConversionError(\'null to ${node.type}\'); return $tmp.value; })()';
+        }
+        return '($operand).value';
+      }
+    }
     final sourceType = model.types[node.operand]!;
     final bareSource = nonNullableType(stripReadonlyType(sourceType));
     final bareTarget = nonNullableType(stripReadonlyType(node.type));

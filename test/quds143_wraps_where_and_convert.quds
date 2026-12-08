@@ -1,0 +1,55 @@
+type Port wraps int where 1 <= value <= 65535
+
+type Email wraps String where value.contains("@") and value.length >= 3:
+  domain() -> String = value.split("@")[1]
+
+type Tag wraps String
+
+test "single-line wraps where constructs valid values and supports to?":
+  p = Port(8080)
+  expect(p.value, equals(8080))
+
+  ok = 443 to? Port
+  expect(ok != null, equals(true))
+  if let valid = ok:
+    expect(valid.value, equals(443))
+    raw = valid to int
+    expect(raw, equals(443))
+
+  tooLow = 0 to? Port
+  tooHigh = 70000 to? Port
+  expect(tooLow, equals(null))
+  expect(tooHigh, equals(null))
+
+test "wraps where with methods block and nullable inputs":
+  e = "dev@quds.dev" to? Email
+  expect(e != null, equals(true))
+  if let mail = e:
+    expect(mail.domain(), equals("quds.dev"))
+    expect(mail to String, equals("dev@quds.dev"))
+
+  badMail = "not-an-email" to? Email
+  expect(badMail, equals(null))
+
+  maybeInt: int? = null
+  expect(maybeInt to? Port, equals(null))
+
+  maybePort: Port? = 80 to? Port
+  expect(maybePort to? int, equals(80))
+
+test "explicit to throws ConversionError when where invariant fails":
+  var caught = false
+  try:
+    bad = 99999 to Port
+    print bad
+  catch err: ConversionError:
+    caught = true
+  expect(caught, equals(true))
+
+test "unconstrained wrapped type supports to and to?":
+  t = "v1" to Tag
+  expect(t.value, equals("v1"))
+  t2 = "v2" to? Tag
+  expect(t2 != null, equals(true))
+  if let unwrapped = t2:
+    expect(unwrapped to String, equals("v2"))

@@ -127,6 +127,8 @@ class SemanticModel {
   bool testing = false;
   final implicitConversions = <Expression, ConversionPlan>{};
   final explicitConversions = <ConversionExpression, ConversionPlan>{};
+  final wrappedConversions = <ConversionExpression,
+      ({ClassDeclaration declaration, bool toWrapped})>{};
   final references = <Node, Symbol>{};
   final declarations = <Node, Symbol>{};
   final assignments = <Binding>{};

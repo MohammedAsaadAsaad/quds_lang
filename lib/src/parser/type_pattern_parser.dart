@@ -648,6 +648,10 @@ mixin _TypePatternParserMixin on _ParserBase {
       final target = typeName();
       final methods = <FunctionDeclaration>[];
       final requirements = <Expression>[];
+      if (word('where')) {
+        take();
+        requirements.add(expression(bare: true));
+      }
       if (at(TokenKind.colon)) {
         take();
         endLine();

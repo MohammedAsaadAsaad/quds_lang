@@ -121,8 +121,32 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
       final plan = _customConversion(raw, node.type, node, implicitOnly: false);
       if (plan != null) {
         model.explicitConversions[node] = plan;
-      } else if (!_convertible(source, target)) {
-        error('E300', 'Cannot convert $source to $target', node);
+      } else {
+        final targetDecl = _typeSymbol(_genericHead(target))?.classDeclaration;
+        final sourceDecl = _typeSymbol(_genericHead(source))?.classDeclaration;
+        if (targetDecl != null &&
+            targetDecl.kind == 'extensionType' &&
+            targetDecl.fields.length == 1) {
+          final repType = _resolveType(targetDecl.fields.single.type);
+          if (source == repType || compatible(source, repType)) {
+            model.wrappedConversions[node] =
+                (declaration: targetDecl, toWrapped: true);
+          } else {
+            error('E300', 'Cannot convert $source to $target', node);
+          }
+        } else if (sourceDecl != null &&
+            sourceDecl.kind == 'extensionType' &&
+            sourceDecl.fields.length == 1) {
+          final repType = _resolveType(sourceDecl.fields.single.type);
+          if (target == repType || compatible(repType, target)) {
+            model.wrappedConversions[node] =
+                (declaration: sourceDecl, toWrapped: false);
+          } else {
+            error('E300', 'Cannot convert $source to $target', node);
+          }
+        } else if (!_convertible(source, target)) {
+          error('E300', 'Cannot convert $source to $target', node);
+        }
       }
     }
     final result = node.safe ? nullableType(node.type) : node.type;

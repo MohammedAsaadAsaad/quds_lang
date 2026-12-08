@@ -165,8 +165,13 @@ mixin _DeclarationEmitter on _DartEmitterBase {
             .map((item) =>
                 'if (!(${expression(item)})) throw ArgumentError(\'require failed\');')
             .join(' ');
+        final tryChecks = node.requirements
+            .map((item) => 'if (!(${expression(item)})) return null;')
+            .join(' ');
         line(
             '  factory ${node.name}($wrapped value) { $checks return ${node.name}._(value); }');
+        line(
+            '  static ${node.name}? \$qudsTryWrap($wrapped value) { $tryChecks return ${node.name}._(value); }');
       }
       _depth++;
       for (final method in node.methods) {

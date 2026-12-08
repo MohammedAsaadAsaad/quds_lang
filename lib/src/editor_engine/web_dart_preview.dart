@@ -430,6 +430,29 @@ class _WebDartPreviewEmitter {
       return;
     }
 
+    if (cls.kind == 'extensionType' && cls.fields.length == 1) {
+      final f = cls.fields.single;
+      final rep = _dartType(f.type);
+      if (cls.requirements.isEmpty) {
+        _out.writeln('${_pad}extension type const ${cls.name}($rep value) {}');
+      } else {
+        _out.writeln('${_pad}extension type const ${cls.name}._($rep value) {');
+        final checks = cls.requirements
+            .map((r) =>
+                'if (!(${_expr(r)})) throw ArgumentError(\'require failed\');')
+            .join(' ');
+        final tryChecks = cls.requirements
+            .map((r) => 'if (!(${_expr(r)})) return null;')
+            .join(' ');
+        _out.writeln(
+            '$_pad  factory ${cls.name}($rep value) { $checks return ${cls.name}._(value); }');
+        _out.writeln(
+            '$_pad  static ${cls.name}? tryWrap($rep value) { $tryChecks return ${cls.name}._(value); }');
+        _out.writeln('$_pad}');
+      }
+      return;
+    }
+
     final prefix = cls.kind == 'sealed'
         ? 'sealed class'
         : cls.kind == 'mixin'

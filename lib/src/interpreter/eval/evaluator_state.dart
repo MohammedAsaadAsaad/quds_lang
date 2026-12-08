@@ -493,7 +493,8 @@ abstract class _QudsEvaluatorBase {
   });
 
   FutureOr<Object?> _applyConversion(
-      Object? value, String targetType, bool safe, SourceSpan span);
+      Object? value, String targetType, bool safe, SourceSpan span,
+      {QudsEnvironment? env});
 
   bool _matchesType(Object? value, String type, {QudsEnvironment? env});
 

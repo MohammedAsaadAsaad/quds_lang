@@ -1085,9 +1085,10 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
       case ConversionExpression(:final operand, :final type, :final safe):
         final v = _evalExprFast(operand, env);
         if (v is Future<Object?>) {
-          return v.then((val) => _applyConversion(val, type, safe, expr.span));
+          return v.then(
+              (val) => _applyConversion(val, type, safe, expr.span, env: env));
         }
-        return _applyConversion(v, type, safe, expr.span);
+        return _applyConversion(v, type, safe, expr.span, env: env);
       case CallExpression(:final callee, :final arguments):
         return _evalCallFast(callee, arguments, env, expr.span);
       default:

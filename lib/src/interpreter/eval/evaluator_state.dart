@@ -430,6 +430,10 @@ abstract class _QudsEvaluatorBase {
     ConstructorDeclaration? ctor,
   });
 
+  bool _hasClassInvariants(QudsClass klass);
+
+  Future<void> _checkClassInvariants(QudsInstance instance, SourceSpan span);
+
   List<FieldDeclaration> _collectAllInstanceFields(QudsClass klass);
 
   FieldDeclaration? _findFieldDecl(QudsClass klass, String name);

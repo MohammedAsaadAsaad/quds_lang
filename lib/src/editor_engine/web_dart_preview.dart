@@ -471,7 +471,8 @@ class _WebDartPreviewEmitter {
     }
     if (cls.fields.isNotEmpty && cls.constructors.isEmpty) {
       _out.writeln();
-      _out.writeln('${_pad}const ${cls.name}({');
+      final ctorPrefix = cls.requirements.isEmpty ? 'const ' : '';
+      _out.writeln('$_pad$ctorPrefix${cls.name}({');
       _indent++;
       for (final f in cls.fields) {
         final req = f.initializer == null ? 'required ' : '';
@@ -479,7 +480,18 @@ class _WebDartPreviewEmitter {
         _out.writeln('$_pad${req}this.${f.name}$def,');
       }
       _indent--;
-      _out.writeln('$_pad});');
+      if (cls.requirements.isEmpty) {
+        _out.writeln('$_pad});');
+      } else {
+        _out.writeln('$_pad}) {');
+        _indent++;
+        for (final req in cls.requirements) {
+          _out.writeln(
+              '${_pad}if (!(${_expr(req)})) throw ArgumentError(\'Invariant failed for ${cls.name}\');');
+        }
+        _indent--;
+        _out.writeln('$_pad}');
+      }
     }
     if (cls.kind == 'value' && cls.fields.isNotEmpty) {
       _emitValueClassBoilerplate(cls);

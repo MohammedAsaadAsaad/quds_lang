@@ -1,0 +1,166 @@
+value class DateRange:
+  start: int
+  end: int
+  where start <= end
+
+  length() -> int = end - start
+
+value class Booking:
+  title: String
+  range: DateRange
+  where title.isNotEmpty
+
+value class Discount:
+  price: double
+  percent: double
+  where price >= 0.0
+  where 0.0 <= percent <= 100.0
+
+  finalPrice() -> double = price * (1.0 - percent / 100.0)
+
+class BoundedBox:
+  width: int
+  height: int
+  where isPositive()
+
+  isPositive() -> bool = width > 0 and height > 0
+
+class ExplicitAccount:
+  balance: int
+  where balance >= 0
+
+  init(initial: int):
+    balance = initial
+
+class PositiveBase:
+  x: int
+  where x > 0
+
+class OrderedChild extends PositiveBase:
+  y: int
+  where y > x
+
+test "value class where invariant accepts valid construction and rejects invalid":
+  r = DateRange(1, 10)
+  expect(r.length(), equals(9))
+  var threw = false
+  try:
+    bad = DateRange(10, 5)
+    print bad
+  catch err: ArgumentError:
+    threw = true
+  expect(threw, equals(true))
+
+test "with: and copyWith enforce invariants and handle sibling updates atomically":
+  r = DateRange(1, 5)
+  moved = r with:
+    start = 10
+    end = 25
+  expect(moved.start, equals(10))
+  expect(moved.end, equals(25))
+  expect(r.start, equals(1))
+  expect(r.end, equals(5))
+
+  var threwWith = false
+  try:
+    bad = r with:
+      end = 0
+    print bad
+  catch err: ArgumentError:
+    threwWith = true
+  expect(threwWith, equals(true))
+
+  var threwCopy = false
+  try:
+    bad2 = r.copyWith(start: 99)
+    print bad2
+  catch err: ArgumentError:
+    threwCopy = true
+  expect(threwCopy, equals(true))
+
+test "deep with: validates nested and outer invariants without mutating original":
+  b = Booking("Summit", DateRange(1, 5))
+  ok = b with:
+    range.start = 10
+    range.end = 20
+  expect(ok.range.start, equals(10))
+  expect(ok.range.end, equals(20))
+  expect(b.range.start, equals(1))
+  expect(b.range.end, equals(5))
+
+  var threwNested = false
+  try:
+    bad = b with:
+      range.end = 0
+    print bad
+  catch err: ArgumentError:
+    threwNested = true
+  expect(threwNested, equals(true))
+
+  var threwOuter = false
+  try:
+    bad2 = b with:
+      title = ""
+    print bad2
+  catch err: ArgumentError:
+    threwOuter = true
+  expect(threwOuter, equals(true))
+
+test "multiple where clauses and chained comparisons work":
+  d = Discount(200.0, 25.0)
+  expect(d.finalPrice(), equals(150.0))
+
+  var threwPrice = false
+  try:
+    bad = Discount(-1.0, 10.0)
+    print bad
+  catch err: ArgumentError:
+    threwPrice = true
+  expect(threwPrice, equals(true))
+
+  var threwPct = false
+  try:
+    bad = Discount(100.0, 150.0)
+    print bad
+  catch err: ArgumentError:
+    threwPct = true
+  expect(threwPct, equals(true))
+
+test "regular class with method in where, explicit init, and inheritance":
+  box = BoundedBox(3, 4)
+  expect(box.width * box.height, equals(12))
+  var threwBox = false
+  try:
+    bad = BoundedBox(0, 4)
+    print bad
+  catch err: ArgumentError:
+    threwBox = true
+  expect(threwBox, equals(true))
+
+  acc = ExplicitAccount(50)
+  expect(acc.balance, equals(50))
+  var threwAcc = false
+  try:
+    bad = ExplicitAccount(-5)
+    print bad
+  catch err: ArgumentError:
+    threwAcc = true
+  expect(threwAcc, equals(true))
+
+  child = OrderedChild(x: 2, y: 5)
+  expect(child.x + child.y, equals(7))
+  var threwParent = false
+  try:
+    bad = OrderedChild(x: 0, y: 5)
+    print bad
+  catch err: ArgumentError:
+    threwParent = true
+  expect(threwParent, equals(true))
+
+  var threwChild = false
+  try:
+    bad = OrderedChild(x: 5, y: 2)
+    print bad
+  catch err: ArgumentError:
+    threwChild = true
+  expect(threwChild, equals(true))

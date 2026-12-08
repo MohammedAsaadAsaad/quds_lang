@@ -751,13 +751,34 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
               '`with` requires a class instance, got `${qudsTypeName(target)}`.',
               expr.span);
         }
-        var current = QudsInstance(
+        final current = QudsInstance(
             target.qudsClass, Map<String, Object?>.from(target.fields));
+        final clonedByPath = <String, QudsInstance>{};
         for (var i = 0; i < fields.length; i++) {
           final val = await _evalExpr(values[i], env);
           final segments = fields[i].split('.');
-          current =
-              _applyDeepWithPath(current, segments, 0, val, values[i].span);
+          _applyDeepWithPath(
+            current,
+            segments,
+            0,
+            val,
+            values[i].span,
+            clonedByPath,
+            '',
+          );
+        }
+        if (clonedByPath.isNotEmpty) {
+          final nestedEntries = clonedByPath.entries.toList()
+            ..sort((a, b) =>
+                b.key.split('.').length.compareTo(a.key.split('.').length));
+          for (final entry in nestedEntries) {
+            if (_hasClassInvariants(entry.value.qudsClass)) {
+              await _checkClassInvariants(entry.value, expr.span);
+            }
+          }
+        }
+        if (_hasClassInvariants(current.qudsClass)) {
+          await _checkClassInvariants(current, expr.span);
         }
         return current;
 
@@ -1755,29 +1776,44 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
     }
   }
 
-  QudsInstance _applyDeepWithPath(
+  void _applyDeepWithPath(
     QudsInstance target,
     List<String> segments,
     int depth,
     Object? value,
     SourceSpan span,
+    Map<String, QudsInstance> clonedByPath,
+    String prefix,
   ) {
     final key = segments[depth];
-    final nextFields = Map<String, Object?>.from(target.fields);
     if (depth == segments.length - 1) {
-      nextFields[key] = value;
-      return QudsInstance(target.qudsClass, nextFields);
+      target.fields[key] = value;
+      return;
     }
-    final nested = nextFields[key];
-    if (nested is! QudsInstance) {
-      throw QudsRuntimeException(
-        'Deep `with` field `$key` is `${qudsTypeName(nested)}`, expected a class instance.',
-        span,
-      );
+    final nextPrefix = prefix.isEmpty ? key : '$prefix.$key';
+    var nextInst = clonedByPath[nextPrefix];
+    if (nextInst == null) {
+      final nested = target.fields[key];
+      if (nested is! QudsInstance) {
+        throw QudsRuntimeException(
+          'Deep `with` field `$key` is `${qudsTypeName(nested)}`, expected a class instance.',
+          span,
+        );
+      }
+      nextInst = QudsInstance(
+          nested.qudsClass, Map<String, Object?>.from(nested.fields));
+      clonedByPath[nextPrefix] = nextInst;
+      target.fields[key] = nextInst;
     }
-    nextFields[key] =
-        _applyDeepWithPath(nested, segments, depth + 1, value, span);
-    return QudsInstance(target.qudsClass, nextFields);
+    _applyDeepWithPath(
+      nextInst,
+      segments,
+      depth + 1,
+      value,
+      span,
+      clonedByPath,
+      nextPrefix,
+    );
   }
 
   Object _evalDurationOrUnit(int microseconds, String raw, SourceSpan span) {

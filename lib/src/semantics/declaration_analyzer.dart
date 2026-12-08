@@ -1682,20 +1682,43 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
     if (type.requirements.isEmpty) return;
     final saved = _scope;
     final savedThis = _thisType;
-    _scope = _Scope(_global);
+    final savedTypes = {..._typeNames};
+    final savedBounds = {..._typeBounds};
+    final home = model.libraryOf[type] ?? '';
+    final savedMethodLibrary = _methodLibrary;
+    _methodLibrary = home.isEmpty ? library : home;
+    _scope = _Scope(
+        home.isNotEmpty && home != library ? _libraryScope(home) : _global);
     _thisType = type.name;
-    for (final field in type.fields) {
-      _scope.symbols[field.name] =
-          Symbol(field.name, field.name, _resolveType(field.type));
-    }
-    for (final requirement in type.requirements) {
-      final condition = expression(requirement);
-      if (condition != 'bool') {
-        fail('require condition must be bool', requirement);
+    _typeNames.addAll(type.typeParameters.map((item) => item.name));
+    for (final parameter in type.typeParameters) {
+      if (parameter.bound != null) {
+        _typeBounds[parameter.name] = parameter.bound!;
       }
     }
-    _thisType = savedThis;
-    _scope = saved;
+    try {
+      _installFields(type);
+      for (final requirement in type.requirements) {
+        final condition = expression(requirement);
+        if (condition != 'bool') {
+          fail(
+              type.kind == 'extensionType'
+                  ? 'require condition must be bool'
+                  : 'where invariant condition must be bool',
+              requirement);
+        }
+      }
+    } finally {
+      _methodLibrary = savedMethodLibrary;
+      _typeNames
+        ..clear()
+        ..addAll(savedTypes);
+      _typeBounds
+        ..clear()
+        ..addAll(savedBounds);
+      _thisType = savedThis;
+      _scope = saved;
+    }
   }
 
   void analyzeMethod(ClassDeclaration type, FunctionDeclaration method) {

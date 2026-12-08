@@ -314,9 +314,17 @@ mixin _DeclarationEmitter on _DartEmitterBase {
       ];
       final tail = initializers.isEmpty ? '' : ' : ${initializers.join(', ')}';
       final list = params.join(', ');
-      line(list.isEmpty
-          ? '${node.name}()$tail;'
-          : '${node.name}({$list})$tail;');
+      final sig =
+          list.isEmpty ? '${node.name}()$tail' : '${node.name}({$list})$tail';
+      if (node.requirements.isEmpty) {
+        line('$sig;');
+      } else {
+        line('$sig {');
+        _depth++;
+        _emitInvariantLines(node, node.requirements);
+        _depth--;
+        line('}');
+      }
     } else {
       for (final constructor in node.constructors) {
         _emitConstructor(node, constructor);
@@ -872,7 +880,17 @@ mixin _DeclarationEmitter on _DartEmitterBase {
     }
     final tail = initializers.isEmpty ? '' : ' : ${initializers.join(', ')}';
     final list = names.join(', ');
-    line(list.isEmpty ? '${node.name}()$tail;' : '${node.name}({$list})$tail;');
+    final sig =
+        list.isEmpty ? '${node.name}()$tail' : '${node.name}({$list})$tail';
+    if (node.requirements.isEmpty) {
+      line('$sig;');
+    } else {
+      line('$sig {');
+      _depth++;
+      _emitInvariantLines(node, node.requirements);
+      _depth--;
+      line('}');
+    }
     if (foreign) {
       _emitSynthesizedParentBridge(node, parent, owner, substitution);
     }
@@ -1171,6 +1189,9 @@ mixin _DeclarationEmitter on _DartEmitterBase {
         check.message == null
             ? 'assert(${expression(check.condition, constantContext: isConst)})'
             : 'assert(${expression(check.condition, constantContext: isConst)}, ${expression(check.message!, constantContext: isConst)})',
+      if (isConst && !constructor.factory)
+        for (final req in type.requirements)
+          'assert(${expression(req, constantContext: true)}, \'Invariant failed for ${type.name}\')',
       if (superInit != null) superInit,
     ];
     final tail = inits.isEmpty ? '' : ' : ${inits.join(', ')}';
@@ -1179,11 +1200,21 @@ mixin _DeclarationEmitter on _DartEmitterBase {
     final name = constructor.name == null
         ? type.name
         : '${type.name}.${constructor.name}';
+    final emitRuntimeInvariants =
+        !isConst && !constructor.factory && type.requirements.isNotEmpty;
     final allLifted = constructor.body != null &&
         constructor.body!.length == lifted.length + liftedAsserts.length;
     if ((constructor.body == null || (isConst && allLifted)) &&
         constructor.expressionBody == null) {
-      line('$prefix$name($params)$tail;');
+      if (!emitRuntimeInvariants) {
+        line('$prefix$name($params)$tail;');
+        return;
+      }
+      line('$prefix$name($params)$tail {');
+      _depth++;
+      _emitInvariantLines(type, type.requirements);
+      _depth--;
+      line('}');
       return;
     }
     if (constructor.expressionBody case final value?) {
@@ -1202,6 +1233,9 @@ mixin _DeclarationEmitter on _DartEmitterBase {
     _skipBindings = {...lifted};
     statements(constructor.body!);
     _skipBindings = saved;
+    if (emitRuntimeInvariants) {
+      _emitInvariantLines(type, type.requirements);
+    }
     _depth--;
     line('}');
   }
@@ -1451,6 +1485,29 @@ mixin _DeclarationEmitter on _DartEmitterBase {
     line('@${note.name}($args)');
   }
 
+  List<Expression> _allRequirements(ClassDeclaration node) {
+    final result = <Expression>[];
+    final seen = <ClassDeclaration>{};
+    void collect(ClassDeclaration cur) {
+      if (!seen.add(cur)) return;
+      if (cur.superclass != null) {
+        final parent = _classes[_genericHead(cur.superclass!)];
+        if (parent != null) collect(parent);
+      }
+      result.addAll(cur.requirements);
+    }
+
+    collect(node);
+    return result;
+  }
+
+  void _emitInvariantLines(ClassDeclaration node, List<Expression> reqs) {
+    for (final req in reqs) {
+      line(
+          'if (!(${expression(req)})) throw ArgumentError(\'Invariant failed for ${node.name}\');');
+    }
+  }
+
   void _emitCopyWith(ClassDeclaration node, List<FieldDeclaration> fields,
       {bool readonlyResult = false}) {
     _useOptional = true;
@@ -1464,7 +1521,18 @@ mixin _DeclarationEmitter on _DartEmitterBase {
     final tail = private.isEmpty
         ? ''
         : ' : ${private.map((field) => '${_fieldDart(field)} = ${field.name}').join(', ')}';
-    if (!readonlyResult) line('${node.name}._qudsCopy({$params})$tail;');
+    if (!readonlyResult) {
+      final allReqs = _allRequirements(node);
+      if (allReqs.isEmpty) {
+        line('${node.name}._qudsCopy({$params})$tail;');
+      } else {
+        line('${node.name}._qudsCopy({$params})$tail {');
+        _depth++;
+        _emitInvariantLines(node, allReqs);
+        _depth--;
+        line('}');
+      }
+    }
     final copy =
         fields.map((field) => 'Object? ${field.name} = missing').join(', ');
     final type = _readonlyInstanceType(node);

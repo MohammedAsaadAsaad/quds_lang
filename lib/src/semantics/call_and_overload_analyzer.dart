@@ -524,8 +524,21 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
       }
       return _functionValueCall(node, type);
     }
-    final symbol = _scope.lookup(callee.name);
-    if (symbol == null && _thisType != null) {
+    Symbol? localSymbol;
+    for (_Scope? cur = _scope;
+        cur != null &&
+            !identical(cur, _global) &&
+            !identical(cur, _core) &&
+            !identical(cur.parent, _core);
+        cur = cur.parent) {
+      final hit = cur.symbols[callee.name];
+      if (hit != null) {
+        localSymbol = hit;
+        break;
+      }
+    }
+    final symbol = localSymbol ?? _scope.lookup(callee.name);
+    if (localSymbol == null && _thisType != null) {
       final declaration = _global.symbols[_thisType!]?.classDeclaration;
       final candidates = declaration == null
           ? const <FunctionDeclaration>[]
@@ -537,7 +550,7 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
               substitutionFor: (item) =>
                   _methodClassSubstitution(_thisType!, item, declaration!))
           : (candidates.isEmpty ? null : candidates.single);
-      final extensions = method == null
+      final extensions = method == null && symbol == null
           ? _extensions(_thisType!, callee.name)
           : <FunctionDeclaration>[];
       final resolved =
@@ -556,35 +569,38 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
         model.references[callee] = model.declarations[resolved]!;
         return applyArguments(node, resolved.parameters, resolved);
       }
-      final fieldType = memberType(_thisType!, callee.name);
-      if (fieldType != null) {
-        final resolvedField = _resolveType(unwrap(fieldType));
-        if (functionTypeParts(nonNullableType(resolvedField)) != null ||
-            genericFunctionTypeParts(nonNullableType(resolvedField)) != null) {
-          if (isNullableType(resolvedField)) {
-            error(
-              'E308',
-              'A nullable value is used where a non-null value is required',
-              callee,
+      if (symbol == null) {
+        final fieldType = memberType(_thisType!, callee.name);
+        if (fieldType != null) {
+          final resolvedField = _resolveType(unwrap(fieldType));
+          if (functionTypeParts(nonNullableType(resolvedField)) != null ||
+              genericFunctionTypeParts(nonNullableType(resolvedField)) !=
+                  null) {
+            if (isNullableType(resolvedField)) {
+              error(
+                'E308',
+                'A nullable value is used where a non-null value is required',
+                callee,
+              );
+            }
+            model.implicitThis.add(callee);
+            model.references[callee] = Symbol(
+              callee.name,
+              _dartMember(_thisType!, callee.name),
+              fieldType,
             );
+            return _functionValueCall(node, nonNullableType(resolvedField));
           }
-          model.implicitThis.add(callee);
-          model.references[callee] = Symbol(
-            callee.name,
-            _dartMember(_thisType!, callee.name),
-            fieldType,
-          );
-          return _functionValueCall(node, nonNullableType(resolvedField));
-        }
-        final invoked = _callOnType(resolvedField);
-        if (invoked != null) {
-          model.implicitThis.add(callee);
-          model.references[callee] = Symbol(
-            callee.name,
-            _dartMember(_thisType!, callee.name),
-            fieldType,
-          );
-          return _applyCallMethod(node, resolvedField, invoked);
+          final invoked = _callOnType(resolvedField);
+          if (invoked != null) {
+            model.implicitThis.add(callee);
+            model.references[callee] = Symbol(
+              callee.name,
+              _dartMember(_thisType!, callee.name),
+              fieldType,
+            );
+            return _applyCallMethod(node, resolvedField, invoked);
+          }
         }
       }
     }
@@ -1500,13 +1516,31 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
         ? type.name
         : '${type.name}<${type.typeParameters.map((parameter) => substitution[parameter.name]!).join(', ')}>';
     if (constructor != null) {
-      _rememberConstCall(node, constructor, instantiated, returned);
+      _rememberConstCall(node, type, constructor, instantiated, returned);
     }
     return returned;
   }
 
+  List<Expression> _allRequirementsOf(ClassDeclaration type) {
+    final result = <Expression>[];
+    final seen = <ClassDeclaration>{};
+    void collect(ClassDeclaration cur) {
+      if (!seen.add(cur)) return;
+      if (cur.superclass != null) {
+        final parent =
+            _typeSymbol(_genericHead(cur.superclass!))?.classDeclaration;
+        if (parent != null) collect(parent);
+      }
+      result.addAll(cur.requirements);
+    }
+
+    collect(type);
+    return result;
+  }
+
   void _rememberConstCall(
       CallExpression node,
+      ClassDeclaration cls,
       ConstructorDeclaration constructor,
       List<Parameter> parameters,
       String type) {
@@ -1531,6 +1565,7 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
               variadic: parameter.variadic,
               initializing: parameter.initializing)
       ],
+      requirements: _allRequirementsOf(cls),
     );
   }
 

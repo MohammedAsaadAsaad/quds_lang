@@ -845,22 +845,47 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
       }
     }
 
-    // Check class `require` invariants.
-    if (klass.declaration.requirements.isNotEmpty) {
-      final reqEnv = klass.definingEnv.child()..define('this', instance);
+    // Check class and superclass `where`/`require` invariants.
+    if (_hasClassInvariants(klass)) {
+      await _checkClassInvariants(instance, span);
+    }
+
+    return instance;
+  }
+
+  @override
+  bool _hasClassInvariants(QudsClass klass) {
+    QudsClass? cur = klass;
+    while (cur != null) {
+      if (cur.declaration.requirements.isNotEmpty) return true;
+      cur = cur.superclass;
+    }
+    return false;
+  }
+
+  @override
+  Future<void> _checkClassInvariants(
+      QudsInstance instance, SourceSpan span) async {
+    final chain = <QudsClass>[];
+    QudsClass? cur = instance.qudsClass;
+    while (cur != null) {
+      if (cur.declaration.requirements.isNotEmpty) chain.add(cur);
+      cur = cur.superclass;
+    }
+    if (chain.isEmpty) return;
+    for (final cls in chain.reversed) {
+      final reqEnv = cls.definingEnv.child()..define('this', instance);
       _exposeInstanceFields(instance, reqEnv);
-      for (final req in klass.declaration.requirements) {
+      for (final req in cls.declaration.requirements) {
         if (!_expectBool(await _evalExpr(req, reqEnv), req.span)) {
           throw QudsThrownValue(
-            ArgumentError('Invariant failed for `${klass.name}`.'),
+            ArgumentError('Invariant failed for `${cls.name}`.'),
             req.span,
             stackFrames,
           );
         }
       }
     }
-
-    return instance;
   }
 
   List<FieldDeclaration> _collectAllInstanceFields(QudsClass klass) {
@@ -1175,11 +1200,16 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
       }
 
       if (name == 'copyWith' && receiver.qudsClass.isValueClass) {
+        final hasInvariants = _hasClassInvariants(receiver.qudsClass);
         return QudsNativeFunction(
           'copyWith',
-          (pos, named, ctx) =>
-              QudsInstance(receiver.qudsClass, {...receiver.fields, ...named}),
-          isSync: true,
+          (pos, named, ctx) {
+            final copied = QudsInstance(
+                receiver.qudsClass, {...receiver.fields, ...named});
+            if (!hasInvariants) return copied;
+            return _checkClassInvariants(copied, span).then((_) => copied);
+          },
+          isSync: !hasInvariants,
         );
       }
     }

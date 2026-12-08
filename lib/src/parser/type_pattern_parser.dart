@@ -469,6 +469,7 @@ mixin _TypePatternParserMixin on _ParserBase {
     final cases = <ClassCase>[];
     final constructors = <ConstructorDeclaration>[];
     final properties = <PropertyDeclaration>[];
+    final requirements = <Expression>[];
     while (!at(TokenKind.dedent) && !at(TokenKind.eof)) {
       if (kind == 'sealedType' && !functionAhead()) {
         final caseToken = name();
@@ -492,6 +493,18 @@ mixin _TypePatternParserMixin on _ParserBase {
           endLine();
           cases.add(ClassCase(caseToken.lexeme, const [], caseToken.span));
         }
+        continue;
+      }
+      if (word('where') && !functionAhead() && peek().kind != TokenKind.colon) {
+        if (kind == 'interface' ||
+            kind == 'mixin' ||
+            kind == 'sealedType' ||
+            kind == 'enum') {
+          fail('where invariants are only supported on class and value class');
+        }
+        take();
+        requirements.add(expression(bare: true));
+        endLine();
         continue;
       }
       if ((word('implicit') || word('explicit')) && peek().lexeme == 'cast') {
@@ -634,6 +647,7 @@ mixin _TypePatternParserMixin on _ParserBase {
         modifiers: modifiers,
         constructors: constructors,
         properties: properties,
+        requirements: requirements,
         typeParameters: typeParameters,
         documentation: documentation,
         visibility: visibility);

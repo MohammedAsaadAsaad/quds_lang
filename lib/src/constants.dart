@@ -519,14 +519,17 @@ class ConstantEvaluator {
     if (info.requirements.isNotEmpty) {
       final savedBound = _bound;
       final savedEphemeral = _ephemeral;
-      _bound = {'value': values.first!};
+      _bound = {
+        for (var i = 0; i < info.parameters.length; i++)
+          info.parameters[i].name: values[i]!,
+      };
       _ephemeral = true;
       try {
         for (final requirement in info.requirements) {
           final result = evaluate(requirement);
           if (result is! ConstBool || !result.value) {
             fail(
-                'A wrapped value fails require and is not a compile-time constant',
+                'Value fails where/require invariant and is not a compile-time constant',
                 node);
           }
         }

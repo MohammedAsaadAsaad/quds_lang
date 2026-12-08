@@ -23,6 +23,8 @@ abstract class _ParserBase {
 
   final Set<Lambda> _inlineStatementLambdas = Set<Lambda>.identity();
 
+  int _pipeTemps = 0;
+
   int index = 0;
 
   bool _endsWithBlock(Expression value);

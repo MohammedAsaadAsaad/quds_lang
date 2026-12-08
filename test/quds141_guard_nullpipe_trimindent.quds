@@ -1,0 +1,101 @@
+sealed type MaybeNum:
+  JustNum(value: int)
+  NoNum
+
+_lookup(x: int) -> MaybeNum:
+  if x > 0:
+    return JustNum(value: x * 10)
+  return NoNum()
+
+_extractMaybe(x: int) -> int:
+  guard _lookup(x) is JustNum(v) else:
+    return -1
+  return v + 5
+
+_extractListHead(items: List<int>) -> String:
+  guard items is [first, second, ...rest] else:
+    return "short"
+  return "{first}+{second}+{rest.length}"
+
+_extractTyped(raw: Object) -> String:
+  guard raw is String s else: return "not-string"
+  return s.toUpperCase()
+
+_plainTypeGuard(raw: Object) -> int:
+  guard raw is String else: return -1
+  return raw.length
+
+_loadResult(ok: bool) -> Result<int, String>:
+  if ok:
+    return Ok(42)
+  return Error("boom")
+
+_unwrapResult(ok: bool) -> int:
+  guard _loadResult(ok) is Ok(val) else:
+    return 0
+  return val * 2
+
+_trimText(s: String) -> String = s.trim()
+
+_parsePositive(s: String) -> int?:
+  n = s to? int
+  if n == null or n <= 0:
+    return null
+  return n
+
+_doubleVal(n: int) -> int = n * 2
+
+_wrap(prefix: String, val: String, suffix: String) -> String = "{prefix}{val}{suffix}"
+
+test "guard value is Pattern else supports Ok, sealed cases, list patterns, typed bindings, and plain type guards":
+  expect(_extractMaybe(3), equals(35))
+  expect(_extractMaybe(0), equals(-1))
+  expect(_extractListHead([10, 20, 30, 40]), equals("10+20+2"))
+  expect(_extractListHead([10]), equals("short"))
+  expect(_extractTyped("quds"), equals("QUDS"))
+  expect(_extractTyped(99), equals("not-string"))
+  expect(_plainTypeGuard("hello"), equals(5))
+  expect(_plainTypeGuard(123), equals(-1))
+  expect(_unwrapResult(true), equals(84))
+  expect(_unwrapResult(false), equals(0))
+
+test "null-safe pipeline |?> evaluates LHS once, short-circuits on null, and supports holes":
+  var lhsHits = 0
+  var rhsHits = 0
+
+  nextRaw(v: String?) -> String?:
+    lhsHits += 1
+    return v
+
+  markStep(s: String) -> String:
+    rhsHits += 1
+    return s.toUpperCase()
+
+  ok = nextRaw("  21  ") |?> _trimText |?> _parsePositive |?> _doubleVal
+  expect(ok, equals(42))
+  expect(lhsHits, equals(1))
+
+  shortNull = nextRaw(null) |?> markStep
+  expect(shortNull, equals(null))
+  expect(lhsHits, equals(2))
+  expect(rhsHits, equals(0))
+
+  midNull = nextRaw("  -5  ") |?> _trimText |?> _parsePositive |?> _doubleVal
+  expect(midNull, equals(null))
+
+  holed = nextRaw("quds") |?> _wrap("[", _, "]")
+  expect(holed, equals("[quds]"))
+
+  fallback = (nextRaw(null) |?> _trimText) ?? "N/A"
+  expect(fallback, equals("N/A"))
+
+test "String.trimIndent removes common indentation and outer blank lines":
+  block = """
+      Hello Quds
+        Indented child
+
+      Footer
+  """.trimIndent()
+  expect(block, equals("Hello Quds\n  Indented child\n\nFooter"))
+  expect("   single".trimIndent(), equals("single"))
+  expect("   \n   ".trimIndent(), equals(""))

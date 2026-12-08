@@ -266,6 +266,11 @@ mixin _ExpressionParserMixin on _ParserBase {
             left, right, operator.kind == TokenKind.dotDot, extent(left.span));
       } else if (operator.kind == TokenKind.pipeGreater) {
         left = pipeline(left, right);
+      } else if (operator.kind == TokenKind.pipeQuestionGreater) {
+        final tempName = '__qpipe_${_pipeTemps++}';
+        final piped = pipeline(Identifier(tempName, left.span), right);
+        left = NullSafePipeExpression(
+            left, tempName, piped as CallExpression, extent(left.span));
       } else {
         left =
             BinaryExpression(left, operator.lexeme, right, extent(left.span));

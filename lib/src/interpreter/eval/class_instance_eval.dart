@@ -1421,6 +1421,27 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
           QudsNativeFunction('trimLeft', (p, n, c) => receiver.trimLeft()),
         'trimRight' =>
           QudsNativeFunction('trimRight', (p, n, c) => receiver.trimRight()),
+        'trimIndent' => QudsNativeFunction('trimIndent', (p, n, c) {
+            final lines = receiver.replaceAll('\r\n', '\n').split('\n');
+            if (lines.isNotEmpty && lines.first.trim().isEmpty) {
+              lines.removeAt(0);
+            }
+            if (lines.isNotEmpty && lines.last.trim().isEmpty) {
+              lines.removeLast();
+            }
+            int? minIndent;
+            for (final line in lines) {
+              if (line.trim().isEmpty) continue;
+              final lead = line.length - line.trimLeft().length;
+              if (minIndent == null || lead < minIndent) minIndent = lead;
+            }
+            final cut = minIndent ?? 0;
+            return lines
+                .map((l) => l.trim().isEmpty
+                    ? ''
+                    : (l.length >= cut ? l.substring(cut) : l.trimLeft()))
+                .join('\n');
+          }),
         'split' => QudsNativeFunction('split', (p, n, c) {
             final sep = p[0];
             if (sep is core.Pattern) return receiver.split(sep);

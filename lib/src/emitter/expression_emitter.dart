@@ -147,6 +147,8 @@ mixin _ExpressionEmitter on _DartEmitterBase {
           CaptureExpression() => _capture(node),
           ConversionExpression() => _convert(node),
           WithExpression() => _with(node),
+          NullSafePipeExpression() =>
+            _nullSafePipe(node, constantContext: constantContext),
           DotShorthand() => _dot(node),
           AssignExpression() =>
             '${_cell(model.references[node]!)} ${node.operator} ${expression(node.value, constantContext: constantContext)}',
@@ -1499,6 +1501,14 @@ mixin _ExpressionEmitter on _DartEmitterBase {
                 constantContext: constantContext)
             : '" "';
         return '(() { final $text = $recv; final $width = ${arg(0)}; final $fill = $fillCode; if ($width < 0) throw RangeError.range($width, 0, null, "width"); return $text.$method($width, $fill); })()';
+      case '_qtrimIndent':
+        final raw = '_qt${_temps++}';
+        final lines = '_ql${_temps++}';
+        final min = '_qm${_temps++}';
+        final cur = '_qc${_temps++}';
+        final lead = '_qk${_temps++}';
+        final cut = '_qn${_temps++}';
+        return '(() { final $raw = $recv; final $lines = $raw.replaceAll("\\r\\n", "\\n").split("\\n"); if ($lines.isNotEmpty && $lines.first.trim().isEmpty) $lines.removeAt(0); if ($lines.isNotEmpty && $lines.last.trim().isEmpty) $lines.removeLast(); int? $min; for (final $cur in $lines) { if ($cur.trim().isEmpty) continue; final $lead = $cur.length - $cur.trimLeft().length; if ($min == null || $lead < $min) $min = $lead; } final $cut = $min ?? 0; return $lines.map(($cur) => $cur.trim().isEmpty ? "" : ($cur.length >= $cut ? $cur.substring($cut) : $cur.trimLeft())).join("\\n"); })()';
       case '_qfixed':
         final value = '_qv${_temps++}';
         final digits = '_qd${_temps++}';
@@ -2968,6 +2978,26 @@ mixin _ExpressionEmitter on _DartEmitterBase {
       return '(() { final $receiver = $value; return $bare($arguments); })()';
     }
     return '(() { final $receiver = $value; if ($receiver != null) return $bare($arguments); return $receiver; })()';
+  }
+
+  String _nullSafePipe(NullSafePipeExpression node,
+      {bool constantContext = false}) {
+    final bound = model.declarations[node]!;
+    final name = bound.dartName;
+    final leftCode = expression(node.left, constantContext: constantContext);
+    final callCode = call(node.call, constantContext: constantContext);
+    var hasAwait = false;
+    walkAst(node.call, (child) {
+      if (child is AwaitExpression ||
+          child is AwaitAllExpression ||
+          child is AwaitIsolateExpression) {
+        hasAwait = true;
+      }
+    });
+    if (hasAwait) {
+      return '(await (() async { final $name = $leftCode; if ($name == null) return null; return $callCode; })())';
+    }
+    return '(() { final $name = $leftCode; if ($name == null) return null; return $callCode; })()';
   }
 
   String _dot(DotShorthand node) {

@@ -2121,6 +2121,7 @@ const _methods = {
     'dropLast': ([('count', 'int')], 'String'),
     'padStart': ([('width', 'int'), ('fill', 'String')], 'String'),
     'padEnd': ([('width', 'int'), ('fill', 'String')], 'String'),
+    'trimIndent': (<(String, String)>[], 'String'),
   },
   'int': {
     'clamp': ([('lower', 'int'), ('upper', 'int')], 'int'),

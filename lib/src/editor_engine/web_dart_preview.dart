@@ -590,6 +590,8 @@ class _WebDartPreviewEmitter {
         'switch (${_expr(value)}) {\n${arms.map((a) => '$_pad  ${_pattern(a.pattern)} => ${_expr(a.result)},').join('\n')}\n$_pad}',
       WithExpression(:final receiver, :final fields, :final values) =>
         '${_expr(receiver)}.copyWith(${List.generate(fields.length, (i) => '${fields[i]}: ${_expr(values[i])}').join(', ')})',
+      NullSafePipeExpression(:final left, :final tempName, :final call) =>
+        '(() { final $tempName = ${_expr(left)}; return $tempName == null ? null : ${_expr(call)}; })()',
       ConversionExpression(:final operand, :final type, :final safe) =>
         _emitConversion(operand, type, safe),
       TypeTestExpression(:final operand, :final operator, :final type) =>

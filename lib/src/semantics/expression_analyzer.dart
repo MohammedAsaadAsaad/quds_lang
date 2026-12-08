@@ -37,6 +37,7 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
       CaptureExpression() => captureExpression(node),
       ConversionExpression() => conversion(node),
       WithExpression() => withExpression(node),
+      NullSafePipeExpression() => nullSafePipe(node),
       DotShorthand() => dotShorthand(node),
       AssignExpression() => assignExpression(node),
       NullAwareElement() => elementTypeOf(node.value, true),

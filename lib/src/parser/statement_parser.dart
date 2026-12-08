@@ -1092,7 +1092,32 @@ mixin _StatementParserMixin on _ParserBase {
           extent(span),
           elseBody: elseBody);
     }
-    final condition = expression(bare: true);
+    final savedStart = index;
+    var condition = expression(typeTest: false);
+    if (word('is')) {
+      take();
+      try {
+        final pattern = patternLiteral();
+        final isPlainTypeOnly = pattern is TypedPattern && pattern.name == null;
+        if (!isPlainTypeOnly && word('else')) {
+          take();
+          final elseBody = suite();
+          return DestructureStatement(
+            pattern,
+            condition,
+            extent(span),
+            elseBody: elseBody,
+          );
+        }
+      } on CompilerException {
+        // Fall back to standard boolean expression guard.
+      }
+      index = savedStart;
+      condition = expression(bare: true);
+    } else if (word('as')) {
+      index = savedStart;
+      condition = expression(bare: true);
+    }
     if (!word('else')) fail('guard requires else:');
     take();
     final elseBody = suite();
@@ -1614,7 +1639,10 @@ mixin _StatementParserMixin on _ParserBase {
   }
 
   int precedence(Token token, {bool range = true}) {
-    if (token.kind == TokenKind.pipeGreater) return -1;
+    if (token.kind == TokenKind.pipeGreater ||
+        token.kind == TokenKind.pipeQuestionGreater) {
+      return -1;
+    }
     if (token.kind == TokenKind.questionQuestion) return 0;
     if (token.kind == TokenKind.dotDot || token.kind == TokenKind.dotDotLess) {
       return range ? 5 : -2;

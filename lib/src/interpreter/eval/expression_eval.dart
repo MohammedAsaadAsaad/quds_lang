@@ -715,6 +715,12 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         }
         return QudsInstance(target.qudsClass, updatedFields);
 
+      case NullSafePipeExpression(:final left, :final tempName, :final call):
+        final leftVal = await _evalExpr(left, env);
+        if (leftVal == null) return null;
+        final childEnv = env.child()..define(tempName, leftVal, mutable: false);
+        return await _evalExpr(call, childEnv);
+
       case NameofExpression(:final text):
         return text;
 

@@ -1348,6 +1348,21 @@ class WithExpression extends Expression {
   final bool nullAware;
 }
 
+/// AST node representing a null-safe pipeline expression `left |?> right`.
+class NullSafePipeExpression extends Expression {
+  /// Creates a [NullSafePipeExpression] AST node.
+  const NullSafePipeExpression(this.left, this.tempName, this.call, super.span);
+
+  /// The left-hand operand evaluated once and checked for null.
+  final Expression left;
+
+  /// Synthetic local variable bound to the non-null left value inside [call].
+  final String tempName;
+
+  /// The desugared pipeline call referencing [tempName].
+  final CallExpression call;
+}
+
 /// AST node representing a dot shorthand.
 class DotShorthand extends Expression {
   /// Creates a [DotShorthand] AST node.

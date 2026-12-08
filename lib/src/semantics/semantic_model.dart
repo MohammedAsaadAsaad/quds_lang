@@ -531,6 +531,7 @@ const _stringMembers = [
   'dropLast',
   'padStart',
   'padEnd',
+  'trimIndent',
 ];
 
 const _iterableMembers = [

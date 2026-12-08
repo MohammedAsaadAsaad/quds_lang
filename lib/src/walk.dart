@@ -284,6 +284,9 @@ void walkAst(Node node, void Function(Node node) visit,
       case WithExpression(:final receiver, :final values):
         walkAst(receiver, visit);
         _nodes(values, visit);
+      case NullSafePipeExpression(:final left, :final call):
+        walkAst(left, visit);
+        walkAst(call, visit);
       case DotShorthand(:final arguments):
         _nodes(arguments, visit);
       case AssignExpression(:final value):

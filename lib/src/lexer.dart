@@ -43,6 +43,7 @@ enum TokenKind {
   bang,
   pipe,
   pipeGreater,
+  pipeQuestionGreater,
   amp,
   caret,
   tilde,
@@ -487,6 +488,13 @@ class _Scanner {
         advance();
         advance();
         emit(TokenKind.questionQuestionEquals, start, sl, sc);
+        continue;
+      }
+      if (triple == '|?>') {
+        advance();
+        advance();
+        advance();
+        emit(TokenKind.pipeQuestionGreater, start, sl, sc);
         continue;
       }
       const pairs = {

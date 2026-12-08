@@ -164,6 +164,29 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
     return type;
   }
 
+  @override
+  String nullSafePipe(NullSafePipeExpression node) {
+    final leftType = expression(node.left);
+    final innerType = leftType == 'Null' ? 'dynamic' : unwrap(leftType);
+    final saved = _scope;
+    _scope = _Scope(saved);
+    final bound = create(node.tempName, innerType);
+    _scope.symbols[node.tempName] = bound;
+    model.declarations[node] = bound;
+    String resultType;
+    try {
+      resultType = expression(node.call);
+    } finally {
+      _scope = saved;
+    }
+    if (resultType == 'dynamic' ||
+        resultType == 'void' ||
+        resultType == 'Null') {
+      return resultType;
+    }
+    return isNullableType(resultType) ? resultType : '$resultType?';
+  }
+
   String dotShorthand(DotShorthand node) {
     final expected = _expected;
     if (expected == null) {

@@ -2705,6 +2705,12 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
         ];
         return _bindCollection(name, '_q$name', parameters, 'String', node,
             '$name(width: int, fill: String) -> String');
+      case 'trimIndent':
+        if (node.arguments.isNotEmpty) {
+          fail('trimIndent takes no arguments', node);
+        }
+        return _bindCollection(name, '_qtrimIndent', const [], 'String', node,
+            'trimIndent() -> String');
       default:
         return null;
     }

@@ -77,6 +77,8 @@ const _collectionDocs = {
       'The text with fill on the left until it is width characters. The fill defaults to a space.',
   'padEnd':
       'The text with fill on the right until it is width characters. The fill defaults to a space.',
+  'trimIndent':
+      'Removes the common minimal leading indentation of non-blank lines and trims blank leading/trailing lines.',
   'zip':
       'Pairs each element with the element at the same position. Stops at the shorter collection.',
   'lines':
@@ -538,6 +540,7 @@ abstract class _AnalyzerBase {
   bool _acceptExpected(Expression value, String actual, String expected);
   String conversion(ConversionExpression node);
   String withExpression(WithExpression node);
+  String nullSafePipe(NullSafePipeExpression node);
   String dotShorthand(DotShorthand node);
   String assignExpression(AssignExpression node);
   String collectionIfType(CollectionIf node);

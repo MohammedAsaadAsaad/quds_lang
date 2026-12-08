@@ -1194,6 +1194,10 @@ class QudsLiveStaticAnalyzer {
         for (final v in values) {
           _walkExpr(v, scope);
         }
+      case NullSafePipeExpression(:final left, :final tempName, :final call):
+        _walkExpr(left, scope);
+        final pipeScope = scope.child(extraNames: [tempName]);
+        _walkExpr(call, pipeScope);
       case DotShorthand(:final arguments):
         if (arguments != null) {
           for (final a in arguments) {

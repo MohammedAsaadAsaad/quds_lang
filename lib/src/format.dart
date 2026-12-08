@@ -222,6 +222,7 @@ const _binaryOperatorKinds = {
   TokenKind.questionQuestionEquals,
   TokenKind.pipe,
   TokenKind.pipeGreater,
+  TokenKind.pipeQuestionGreater,
   TokenKind.amp,
   TokenKind.caret,
   TokenKind.shiftLeft,

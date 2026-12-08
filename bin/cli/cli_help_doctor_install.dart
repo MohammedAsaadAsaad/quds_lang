@@ -627,6 +627,8 @@ Future<void> _update(List<String> arguments) async {
   var checkOnly = false;
   var refreshEditors = true;
   var includePrerelease = false;
+  var forceAot = false;
+  var disableAot = false;
   for (final arg in arguments.skip(1)) {
     switch (arg) {
       case '--check':
@@ -636,22 +638,78 @@ Future<void> _update(List<String> arguments) async {
       case '--pre':
       case '--prerelease':
         includePrerelease = true;
+      case '--aot':
+        forceAot = true;
+      case '--no-aot':
+        disableAot = true;
       default:
-        stderr.writeln('Usage: quds update [--check] [--no-editors] [--pre]');
+        stderr.writeln(
+          'Usage: quds update [--check] [--aot|--no-aot] [--no-editors] [--pre]',
+        );
         exitCode = 64;
         return;
     }
   }
   final root = await _compilerRoot();
+  final currentVersion = root != null
+      ? _pubspecVersion(root)
+      : const String.fromEnvironment('quds.version', defaultValue: '0.2.0');
+  final effectiveVersion = currentVersion.isEmpty ? '0.0.0' : currentVersion;
+  final installedAotFile = nativeCliInstallFile();
+  final wantsAotUpdate = !disableAot &&
+      (forceAot ||
+          isRunningCompiledAotBinary() ||
+          (installedAotFile != null && installedAotFile.existsSync()));
+
+  if (wantsAotUpdate && !checkOnly) {
+    final ui = CliUi.current;
+    final info = await ui.spin(
+      'Checking pub.dev for latest Quds release',
+      () => checkForQudsUpdate(
+        currentVersion: effectiveVersion,
+        useCache: false,
+        allowNetwork: true,
+        includePrerelease: includePrerelease,
+        timeout: const Duration(seconds: 15),
+      ),
+    );
+    final targetVersion = info?.latestVersion ?? effectiveVersion;
+    if (info != null && !info.hasUpdate && !forceAot) {
+      ui.clearProgress();
+      stdout.writeln(ui.formatStatusLine(
+        '[ok] Native AOT Quds CLI is already up to date ($effectiveVersion).',
+      ));
+      return;
+    }
+    final aotRes = await ui.spin(
+      'Downloading Native AOT CLI ($targetVersion)',
+      () => updateNativeAotCliBinary(targetVersion: targetVersion),
+    );
+    ui.clearProgress();
+    if (aotRes.success) {
+      final verifiedTag = aotRes.verifiedChecksum ? ' (SHA-256 verified)' : '';
+      stdout.writeln(ui.formatStatusLine(
+        '[ok] Updated Native AOT CLI -> ${aotRes.installedPath}$verifiedTag.',
+      ));
+      return;
+    }
+    stderr.writeln(
+      'Native AOT binary download unavailable (${aotRes.error}); falling back to pub/source update.',
+    );
+    if (root == null) {
+      exitCode = 1;
+      return;
+    }
+  }
+
   if (root == null) {
     stderr.writeln('The quds package root was not found.');
     exitCode = 1;
     return;
   }
-  final currentVersion = _pubspecVersion(root);
   if (isHostedPubCachePackage(root) || checkOnly) {
     exitCode = await updateHostedQudsPackage(
-      currentVersion: currentVersion.isEmpty ? '0.0.0' : currentVersion,
+      currentVersion: effectiveVersion,
       dartExecutable: _dartExecutable(),
       checkOnly: checkOnly,
       includePrerelease: includePrerelease,

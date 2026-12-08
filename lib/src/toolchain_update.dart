@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 import 'cli_ui.dart';
 import 'toolchain.dart';
@@ -451,5 +454,275 @@ Future<bool> updateCompilerCheckout(Directory root,
   } on Object catch (error) {
     output('Quds update failed: $error');
     return false;
+  }
+}
+
+/// Default GitHub Releases base URL for precompiled Native AOT `quds` CLI binaries.
+const qudsGitHubReleasesBaseUrl =
+    'https://github.com/MohammedAsaadAsaad/quds_lang/releases/download';
+
+/// Result of downloading and installing a precompiled Native AOT `quds` CLI binary.
+class QudsNativeCliUpdateResult {
+  const QudsNativeCliUpdateResult({
+    required this.success,
+    required this.version,
+    required this.assetName,
+    this.installedPath,
+    this.sha256Hex,
+    this.verifiedChecksum = false,
+    this.error,
+  });
+
+  final bool success;
+  final String version;
+  final String assetName;
+  final String? installedPath;
+  final String? sha256Hex;
+  final bool verifiedChecksum;
+  final String? error;
+}
+
+/// Returns the GitHub Release asset name for the Native AOT `quds` CLI on [os].
+String nativeCliAssetNameForOs({String? os}) {
+  final targetOs = (os ?? Platform.operatingSystem).toLowerCase();
+  return switch (targetOs) {
+    'windows' => 'Quds-CLI-Windows-x64.exe',
+    'macos' => 'Quds-CLI-macOS',
+    _ => 'Quds-CLI-Linux-x64',
+  };
+}
+
+/// Returns the standard Native AOT `quds` CLI installation path for [os].
+File? nativeCliInstallFile({
+  Map<String, String>? environment,
+  String? os,
+}) {
+  final env = environment ?? Platform.environment;
+  final targetOs = (os ?? Platform.operatingSystem).toLowerCase();
+  final sep = targetOs == 'windows' ? r'\' : '/';
+  if (targetOs == 'windows') {
+    final local = env['LOCALAPPDATA'];
+    if (local != null && local.isNotEmpty) {
+      return File('$local${sep}Quds${sep}bin${sep}quds.exe');
+    }
+    final home = env['USERPROFILE'] ?? env['HOME'];
+    if (home == null || home.isEmpty) return null;
+    return File('$home$sep.quds${sep}bin${sep}quds.exe');
+  }
+  final home = env['HOME'] ?? env['USERPROFILE'];
+  if (home == null || home.isEmpty) return null;
+  return File('$home$sep.quds${sep}bin${sep}quds');
+}
+
+/// Returns `true` when the current process is a precompiled Native AOT `quds`
+/// executable rather than `dart run` / `pub global`.
+bool isRunningCompiledAotBinary({String? resolvedExecutable}) {
+  final exe = (resolvedExecutable ?? Platform.resolvedExecutable)
+      .split(RegExp(r'[/\\]'))
+      .last
+      .toLowerCase();
+  return exe != 'dart' && exe != 'dart.exe' && exe.contains('quds');
+}
+
+/// Extracts an expected lowercase 64-hex SHA-256 digest for [assetName] from a
+/// `.sha256` or `SHA256SUMS.txt` file body, or `null` if not found.
+String? parseSha256ChecksumText(String content, {String? assetName}) {
+  final lines = content
+      .split(RegExp(r'\r?\n'))
+      .map((l) => l.trim())
+      .where((l) => l.isNotEmpty && !l.startsWith('#'))
+      .toList();
+  final hexPattern = RegExp(r'^([0-9a-fA-F]{64})(?:\s+\*?(.+))?$');
+  String? singleHex;
+  for (final line in lines) {
+    final m = hexPattern.firstMatch(line);
+    if (m == null) continue;
+    final digest = m.group(1)!.toLowerCase();
+    final name = m.group(2)?.trim();
+    if (name == null || name.isEmpty) {
+      singleHex ??= digest;
+      continue;
+    }
+    if (assetName != null &&
+        (name == assetName ||
+            name.endsWith('/$assetName') ||
+            name.endsWith('\\$assetName'))) {
+      return digest;
+    }
+  }
+  return lines.length == 1 ? singleHex : null;
+}
+
+/// Downloads the precompiled Native AOT `quds` CLI for [targetVersion] from
+/// GitHub Releases (preserving ~25ms CLI startup), verifies its SHA-256 digest
+/// when available (or required via [requireChecksum]), and atomically replaces
+/// the installed binary.
+Future<QudsNativeCliUpdateResult> updateNativeAotCliBinary({
+  required String targetVersion,
+  String? os,
+  File? targetFileOverride,
+  String? downloadUrlOverride,
+  String? checksumUrlOverride,
+  String? expectedSha256,
+  bool requireChecksum = false,
+  Duration timeout = const Duration(seconds: 45),
+  Map<String, String>? environment,
+}) async {
+  final env = environment ?? Platform.environment;
+  final targetOs = (os ?? Platform.operatingSystem).toLowerCase();
+  final assetName = nativeCliAssetNameForOs(os: targetOs);
+  final cleanVersion = targetVersion.trim().replaceFirst(RegExp(r'^v'), '');
+  final targetFile = targetFileOverride ??
+      nativeCliInstallFile(environment: env, os: targetOs);
+  if (targetFile == null) {
+    return QudsNativeCliUpdateResult(
+      success: false,
+      version: cleanVersion,
+      assetName: assetName,
+      error: 'Could not determine Native AOT CLI install path (HOME not set).',
+    );
+  }
+
+  final releaseBase =
+      (env['QUDS_AOT_RELEASE_BASE_URL'] ?? qudsGitHubReleasesBaseUrl)
+          .replaceAll(RegExp(r'/+$'), '');
+  final binaryUrl =
+      downloadUrlOverride ?? '$releaseBase/v$cleanVersion/$assetName';
+  final checksumUrl = checksumUrlOverride ?? '$binaryUrl.sha256';
+
+  final binaryUri = Uri.tryParse(binaryUrl);
+  if (binaryUri == null) {
+    return QudsNativeCliUpdateResult(
+      success: false,
+      version: cleanVersion,
+      assetName: assetName,
+      error: 'Invalid Native AOT CLI download URL: $binaryUrl',
+    );
+  }
+
+  final bytes = await _downloadBytes(binaryUri, timeout: timeout);
+  if (bytes == null || bytes.isEmpty) {
+    return QudsNativeCliUpdateResult(
+      success: false,
+      version: cleanVersion,
+      assetName: assetName,
+      error:
+          'Failed to download Native AOT CLI asset `$assetName` from $binaryUrl.',
+    );
+  }
+
+  final actualHash = sha256.convert(bytes).toString().toLowerCase();
+  var expectedHash = expectedSha256?.trim().toLowerCase();
+  if (expectedHash == null || expectedHash.isEmpty) {
+    final cUri = Uri.tryParse(checksumUrl);
+    if (cUri != null) {
+      final sumBytes = await _downloadBytes(
+        cUri,
+        timeout: const Duration(seconds: 10),
+      );
+      if (sumBytes != null) {
+        expectedHash = parseSha256ChecksumText(
+          utf8.decode(sumBytes, allowMalformed: true),
+          assetName: assetName,
+        );
+      }
+    }
+  }
+
+  var verified = false;
+  if (expectedHash != null && expectedHash.isNotEmpty) {
+    if (actualHash != expectedHash) {
+      return QudsNativeCliUpdateResult(
+        success: false,
+        version: cleanVersion,
+        assetName: assetName,
+        sha256Hex: actualHash,
+        verifiedChecksum: false,
+        error:
+            'SHA-256 verification failed for `$assetName`: expected $expectedHash, got $actualHash.',
+      );
+    }
+    verified = true;
+  } else if (requireChecksum) {
+    return QudsNativeCliUpdateResult(
+      success: false,
+      version: cleanVersion,
+      assetName: assetName,
+      sha256Hex: actualHash,
+      verifiedChecksum: false,
+      error: 'SHA-256 checksum required but unavailable at $checksumUrl.',
+    );
+  }
+
+  final tmpFile = File('${targetFile.path}.download.tmp');
+  try {
+    targetFile.parent.createSync(recursive: true);
+    await tmpFile.writeAsBytes(bytes, flush: true);
+
+    if (targetOs == 'windows' && targetFile.existsSync()) {
+      final backup = File('${targetFile.path}.old');
+      if (backup.existsSync()) {
+        try {
+          backup.deleteSync();
+        } catch (_) {}
+      }
+      targetFile.renameSync(backup.path);
+    }
+
+    if (targetFile.existsSync()) {
+      targetFile.deleteSync();
+    }
+    tmpFile.renameSync(targetFile.path);
+
+    if (targetOs != 'windows') {
+      await Process.run('chmod', ['+x', targetFile.path]);
+    }
+
+    return QudsNativeCliUpdateResult(
+      success: true,
+      version: cleanVersion,
+      assetName: assetName,
+      installedPath: targetFile.path,
+      sha256Hex: actualHash,
+      verifiedChecksum: verified,
+    );
+  } on Object catch (err) {
+    if (tmpFile.existsSync()) {
+      try {
+        tmpFile.deleteSync();
+      } catch (_) {}
+    }
+    return QudsNativeCliUpdateResult(
+      success: false,
+      version: cleanVersion,
+      assetName: assetName,
+      sha256Hex: actualHash,
+      verifiedChecksum: verified,
+      error: 'Failed to install Native AOT CLI to ${targetFile.path}: $err',
+    );
+  }
+}
+
+Future<List<int>?> _downloadBytes(
+  Uri uri, {
+  required Duration timeout,
+}) async {
+  final client = HttpClient()..connectionTimeout = timeout;
+  try {
+    final request = await client.getUrl(uri).timeout(timeout);
+    request.followRedirects = true;
+    request.maxRedirects = 5;
+    request.headers.set(HttpHeaders.userAgentHeader, 'quds-cli-updater');
+    final response = await request.close().timeout(timeout);
+    if (response.statusCode != HttpStatus.ok) return null;
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in response.timeout(timeout)) {
+      builder.add(chunk);
+    }
+    return builder.takeBytes();
+  } on Object {
+    return null;
+  } finally {
+    client.close(force: true);
   }
 }

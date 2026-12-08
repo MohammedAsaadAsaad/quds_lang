@@ -88,6 +88,50 @@ QudsLintFixResult autoFixLintIssues(
         line: d.line,
         description: 'Removed unreachable statement.',
       ));
+    } else if (d.rule == 'prefer_value_class') {
+      final fixed = currentLine.replaceFirstMapped(
+        RegExp(r'^(\s*)class(\s+\w+)'),
+        (m) => '${m.group(1)}value class${m.group(2)}',
+      );
+      if (fixed != currentLine) {
+        lines[idx] = fixed;
+        applied.add(QudsLintAutoFix(
+          rule: d.rule,
+          line: d.line,
+          description: 'Converted immutable data class to `value class`.',
+        ));
+      }
+    } else if (d.rule == 'prefer_if_let') {
+      final m = RegExp(
+        r'^(\s*)if\s+([A-Za-z_]\w*)\.([A-Za-z_]\w*)\s*!=\s*null\s*:(.*)$',
+      ).firstMatch(currentLine);
+      if (m != null) {
+        final indent = m.group(1)!;
+        final obj = m.group(2)!;
+        final prop = m.group(3)!;
+        final tail = m.group(4)!;
+        final exprRe = RegExp(
+          '(?<![A-Za-z0-9_\\.])${RegExp.escape(obj)}\\.${RegExp.escape(prop)}(?![A-Za-z0-9_])',
+        );
+        if (tail.trim().isNotEmpty) {
+          lines[idx] =
+              '${indent}if let $prop = $obj.$prop:${tail.replaceAll(exprRe, prop)}';
+        } else {
+          lines[idx] = '${indent}if let $prop = $obj.$prop:';
+          for (var j = idx + 1; j < lines.length; j++) {
+            final bodyLine = lines[j];
+            if (bodyLine.trim().isEmpty) continue;
+            final bodyIndent = bodyLine.length - bodyLine.trimLeft().length;
+            if (bodyIndent <= indent.length) break;
+            lines[j] = bodyLine.replaceAll(exprRe, prop);
+          }
+        }
+        applied.add(QudsLintAutoFix(
+          rule: d.rule,
+          line: d.line,
+          description: 'Rewrote null check to `if let $prop = $obj.$prop:`.',
+        ));
+      }
     }
   }
 

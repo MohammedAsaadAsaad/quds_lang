@@ -41,6 +41,8 @@ class QudsLintConfig {
     'unused_local',
     'unused_import',
     'prefer_immutable',
+    'prefer_if_let',
+    'prefer_value_class',
     'unreachable_code',
     'avoid_empty_catch',
     'max_line_length',
@@ -284,10 +286,62 @@ List<QudsLintDiagnostic> lintQudsSource(
         case FunctionDeclaration(:final body):
           if (body != null) inspectBlock(body, isTopLevel: false);
         case ClassDeclaration(:final methods):
+          if (config.isEnabled('prefer_value_class') &&
+              s.kind == 'class' &&
+              s.superclass == null &&
+              s.mixins.isEmpty &&
+              s.interfaces.isEmpty &&
+              s.modifiers.isEmpty &&
+              s.constructors.isEmpty &&
+              s.methods.isEmpty &&
+              s.fields.isNotEmpty &&
+              s.fields.every((f) => !f.mutable && !f.isStatic)) {
+            diagnostics.add(
+              QudsLintDiagnostic(
+                rule: 'prefer_value_class',
+                message:
+                    'Class `${s.name}` has only immutable fields; prefer `value class ${s.name}` for automatic equality, copyWith, and toString.',
+                file: file,
+                line: s.span.line,
+                column: s.span.column,
+                severity: QudsLintSeverity.info,
+              ),
+            );
+          }
           for (final m in methods) {
             if (m.body != null) inspectBlock(m.body!, isTopLevel: false);
           }
-        case IfStatement(:final thenBody, :final elseBody):
+        case IfStatement(:final condition, :final thenBody, :final elseBody):
+          if (config.isEnabled('prefer_if_let') &&
+              condition is BinaryExpression &&
+              condition.operator == '!=') {
+            MemberAccess? target;
+            if (condition.left is MemberAccess &&
+                condition.right is Literal &&
+                (condition.right as Literal).value == null) {
+              target = condition.left as MemberAccess;
+            } else if (condition.right is MemberAccess &&
+                condition.left is Literal &&
+                (condition.left as Literal).value == null) {
+              target = condition.right as MemberAccess;
+            }
+            if (target != null &&
+                target.object is Identifier &&
+                !declared.containsKey(target.name) &&
+                !target.nullAware) {
+              diagnostics.add(
+                QudsLintDiagnostic(
+                  rule: 'prefer_if_let',
+                  message:
+                      'Prefer `if let ${target.name} = ${(target.object as Identifier).name}.${target.name}:` over manual null check.',
+                  file: file,
+                  line: s.span.line,
+                  column: s.span.column,
+                  severity: QudsLintSeverity.info,
+                ),
+              );
+            }
+          }
           inspectBlock(thenBody, isTopLevel: false);
           if (elseBody.isNotEmpty) inspectBlock(elseBody, isTopLevel: false);
         case ForStatement(:final body, :final elseBody):

@@ -2819,7 +2819,12 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
     _doDepth--;
     final type = _doType;
     _doType = saved;
-    if (type == null) error('E109', 'do must finish with result', node);
+    if (type == null) {
+      if (node.body.isNotEmpty && node.body.last is ThrowStatement) {
+        return 'Never';
+      }
+      error('E109', 'do must finish with result', node);
+    }
     return type;
   }
 

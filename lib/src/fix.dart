@@ -193,9 +193,69 @@ bool _compilesCleanly(String source, String file, String? packageConfigFrom,
         ),
       );
 
+    case 'E314':
+      return _insertMissingMatchArms(source, error);
+
     default:
       return null;
   }
+}
+
+(String, AppliedFix)? _insertMissingMatchArms(
+    String source, CompilerException error) {
+  final m = RegExp(r'missing:\s*(.+)$').firstMatch(error.message);
+  if (m == null) return null;
+  final missingCases = m
+      .group(1)!
+      .split(',')
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toList();
+  if (missingCases.isEmpty) return null;
+
+  final lines = source.split('\n');
+  final startIdx = error.span.line - 1;
+  if (startIdx < 0 || startIdx >= lines.length) return null;
+
+  // Locate the indented arm block following `match ...:`
+  final headerLine = lines[startIdx];
+  final headerIndent = headerLine.length - headerLine.trimLeft().length;
+  var armIndent = headerIndent + 2;
+  var insertAfter = startIdx;
+  var sawArm = false;
+
+  for (var i = startIdx + 1; i < lines.length; i++) {
+    final raw = lines[i];
+    if (raw.trim().isEmpty) continue;
+    final ind = raw.length - raw.trimLeft().length;
+    if (ind <= headerIndent) break;
+    if (!sawArm) {
+      armIndent = ind;
+      sawArm = true;
+    }
+    insertAfter = i;
+  }
+
+  final pad = ' ' * armIndent;
+  final added = <String>[];
+  for (final c in missingCases) {
+    added.add('$pad$c: do:');
+    added.add('$pad  throw StateError("Unhandled case: $c")');
+  }
+
+  final updatedLines = <String>[
+    ...lines.sublist(0, insertAfter + 1),
+    ...added,
+    ...lines.sublist(insertAfter + 1),
+  ];
+  return (
+    updatedLines.join('\n'),
+    AppliedFix(
+      line: error.span.line,
+      code: 'E314',
+      description: 'Added missing match arms: ${missingCases.join(', ')}',
+    ),
+  );
 }
 
 Binding? _findPrecedingBinding(String source, String name, int beforeLine) {

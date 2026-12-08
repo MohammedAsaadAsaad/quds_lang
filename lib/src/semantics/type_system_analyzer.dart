@@ -459,6 +459,14 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
 
   Set<String>? _matchUniverse(String matched) {
     final resolved = _resolveType(matched);
+    if (resolved == 'bool') return {'true', 'false'};
+    if (isNullableType(resolved)) {
+      final inner = _matchUniverse(unwrap(resolved));
+      if (inner != null && inner.isNotEmpty) {
+        return {...inner, 'null'};
+      }
+      return null;
+    }
     final unionParts = splitTopLevelTypeOp(resolved, ' | ');
     if (unionParts.length > 1) {
       return unionParts.map((part) => part.trim()).toSet();
@@ -520,10 +528,13 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
       }
     }
     if (!covered.containsAll(universe)) {
+      final missing = universe.difference(covered).toList()..sort();
+      final detail = missing.isEmpty ? '' : '; missing: ${missing.join(', ')}';
       if (expression) {
-        error('E314', 'match expression does not cover every case', node);
+        error(
+            'E314', 'match expression does not cover every case$detail', node);
       }
-      warn('W001', 'match does not cover every case', node);
+      warn('W001', 'match does not cover every case$detail', node);
     }
   }
 
@@ -714,6 +725,8 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
     left = _resolveType(left);
     right = _resolveType(right);
     if (left == 'dynamic' || right == 'dynamic') return 'dynamic';
+    if (left == 'Never') return right;
+    if (right == 'Never') return left;
     if (left == 'Null') return nullableType(right);
     if (right == 'Null') return nullableType(left);
     if (left == right) return left;
@@ -787,13 +800,23 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
       LiteralPattern(:final literal) =>
         literal is MemberAccess && model.references[literal]?.classCase != null
             ? {literal.name}
-            : <String>{},
+            : literal is Literal && literal.value is bool
+                ? {literal.value == true ? 'true' : 'false'}
+                : literal is Literal && literal.value == null
+                    ? {'null'}
+                    : <String>{},
+      NullCheckPattern(:final inner) => () {
+          final innerCov = _covered(inner, universe);
+          if (innerCov == null) {
+            return universe.where((c) => c != 'null').toSet();
+          }
+          return innerCov.where((c) => c != 'null').toSet();
+        }(),
       ListPattern() ||
       MapPattern() ||
       RestPattern() ||
       RelationalPattern() ||
       CastPattern() ||
-      NullCheckPattern() ||
       NullAssertPattern() =>
         <String>{},
       OrPattern() => _unionCovered(pattern.left, pattern.right, universe),

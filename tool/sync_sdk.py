@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import sys
 
-supported = ('core', 'ext', 'math', 'text', 'collection', 'async', 'json')
+supported = ('core', 'ext', 'math', 'text', 'collection', 'async', 'json', 'isolate')
 args = sys.argv[1:]
 check_only = False
 if '--check' in args:

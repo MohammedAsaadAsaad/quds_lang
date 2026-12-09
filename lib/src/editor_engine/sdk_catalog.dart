@@ -39,6 +39,7 @@ class QudsSdkCatalog {
         'collection',
         'async',
         'json',
+        'isolate',
         'viz',
         'data',
       ];

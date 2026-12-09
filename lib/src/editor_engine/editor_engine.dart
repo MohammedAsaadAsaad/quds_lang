@@ -1872,6 +1872,7 @@ class QudsEditorEngine {
       'collection',
       'async',
       'json',
+      'isolate',
       'core',
     ]) {
       final exports = _sdkExportNames(libName);

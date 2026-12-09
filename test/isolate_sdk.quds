@@ -1,0 +1,92 @@
+use quds:isolate
+use dart:isolate show TransferableTypedData
+use dart:typed_data show Uint8List
+
+value class OrderJob:
+  id: int required
+  items: List<int> required
+
+value class OrderTotal:
+  id: int required
+  total: int required
+
+computeSquare(n: int) -> int = n * n
+
+computeOrder(job: OrderJob) -> OrderTotal:
+  var sum = 0
+  for price in job.items:
+    sum += price
+  return OrderTotal(id: job.id, total: sum)
+
+asyncDouble(n: int) async -> int:
+  await Future.delayed(Duration(milliseconds: 5))
+  return n * 2
+
+maybeFail(n: int) -> int:
+  if n == 0:
+    throw ArgumentError("zero not allowed")
+  return 100 ~/ n
+
+checksumPacked(packet: TransferableTypedData) -> int:
+  bytes = unpackBytes(packet)
+  var acc = 0
+  for b in bytes:
+    acc += b
+  return acc
+
+test "IsolateWorker handles repeated requests, value classes, trySend, and using disposal" async:
+  worker = await IsolateWorker.spawn<int, int>(computeSquare)
+  using w = worker:
+    check not w.isClosed()
+    r1 = await w.send(5)
+    r2 = await w.send(12)
+    check r1 == 25
+    check r2 == 144
+    batch = await w.sendAll([2, 3, 4])
+    check batch.join(",") == "4,9,16"
+  check worker.isClosed()
+
+  using orderWorker = await IsolateWorker.spawn<OrderJob, OrderTotal>(computeOrder):
+    out = await orderWorker.send(OrderJob(id: 9, items: [10, 25, 15]))
+    check out.id == 9
+    check out.total == 50
+
+  using asyncWorker = await IsolateWorker.spawnAsync<int, int>(asyncDouble):
+    check await asyncWorker.send(21) == 42
+
+  using errWorker = await IsolateWorker.spawn<int, int>(maybeFail):
+    okRes = await errWorker.trySend(4)
+    badRes = await errWorker.trySend(0)
+    check okRes == Ok(25)
+    check badRes is Error
+
+test "IsolatePool distributes work across multiple workers with mapAll and mapAllSettled" async:
+  pool = await IsolatePool.create<int, int>(3, computeSquare)
+  using p = pool:
+    check p.size() == 3
+    check not p.isClosed()
+    single = await p.submit(7)
+    check single == 49
+    results = await p.mapAll([1, 2, 3, 4, 5, 6])
+    check results.join(",") == "1,4,9,16,25,36"
+  check pool.isClosed()
+
+  using asyncPool = await IsolatePool.createAsync<int, int>(2, asyncDouble):
+    doubled = await asyncPool.mapAll([3, 6, 9])
+    check doubled.join(",") == "6,12,18"
+
+  using safePool = await IsolatePool.create<int, int>(2, maybeFail):
+    outcomes = await safePool.mapAllSettled([2, 0, 5, 0, 10])
+    check outcomes.length == 5
+    check outcomes[0] == Ok(50)
+    check outcomes[1] is Error
+    check outcomes[2] == Ok(20)
+    check outcomes[3] is Error
+    check outcomes[4] == Ok(10)
+
+test "packBytes and unpackBytes transfer binary buffers via TransferableTypedData" async:
+  using binWorker = await IsolateWorker.spawn<TransferableTypedData, int>(checksumPacked):
+    raw = Uint8List.fromList([10, 20, 30, 40])
+    packet = packBytes(raw)
+    total = await binWorker.send(packet)
+    check total == 100

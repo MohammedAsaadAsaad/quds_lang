@@ -1,0 +1,311 @@
+# Persistent background isolate workers, load-balanced isolate pools, and
+# zero-copy binary transfer helpers for Quds VM / Native AOT (`quds:isolate`).
+
+use dart:async show Completer, StreamSubscription
+use dart:isolate show Isolate, ReceivePort, SendPort, TransferableTypedData
+use dart:typed_data show TypedData, Uint8List
+
+# Error raised when a task running inside an [IsolateWorker] or [IsolatePool] fails.
+value class IsolateWorkerError:
+  message: String required
+
+  toString() -> String = "IsolateWorkerError: {message}"
+
+# Wraps a [Uint8List] in [TransferableTypedData] for zero-copy transfer across isolates.
+# Example:
+#   packet = packBytes(rawBytes)
+packBytes(bytes: Uint8List) -> TransferableTypedData:
+  chunks: List<TypedData> = [bytes]
+  return TransferableTypedData.fromList(chunks)
+
+# Materializes a [TransferableTypedData] packet into a [Uint8List] in the receiving isolate.
+# Example:
+#   raw = unpackBytes(packet)
+unpackBytes(packed: TransferableTypedData) -> Uint8List:
+  return packed.materialize().asUint8List()
+
+class _SyncWorkerInit<Req, Res>:
+  replyPort: SendPort required
+  handler: (Req) -> Res required
+
+class _AsyncWorkerInit<Req, Res>:
+  replyPort: SendPort required
+  handler: (Req) -> Future<Res> required
+
+_syncWorkerEntry<Req, Res>(init: _SyncWorkerInit<Req, Res>) -> void:
+  replyPort = init.replyPort
+  handler = init.handler
+  inbox = ReceivePort()
+  replyPort.send(inbox.sendPort)
+  onMsg(msg: Object?):
+    if msg == null:
+      inbox.close()
+      return
+    if msg is List<Object?>:
+      id = msg[0]
+      payload = msg[1] as Req
+      try:
+        out = handler(payload)
+        reply: List<Object?> = [id, true, out]
+        replyPort.send(reply)
+      catch e:
+        errReply: List<Object?> = [id, false, "{e}"]
+        replyPort.send(errReply)
+  inbox.listen(onMsg)
+
+_asyncWorkerEntry<Req, Res>(init: _AsyncWorkerInit<Req, Res>) -> void:
+  replyPort = init.replyPort
+  handler = init.handler
+  inbox = ReceivePort()
+  replyPort.send(inbox.sendPort)
+  onMsg(msg: Object?) async:
+    if msg == null:
+      inbox.close()
+      return
+    if msg is List<Object?>:
+      id = msg[0]
+      payload = msg[1] as Req
+      try:
+        out = await handler(payload)
+        reply: List<Object?> = [id, true, out]
+        replyPort.send(reply)
+      catch e:
+        errReply: List<Object?> = [id, false, "{e}"]
+        replyPort.send(errReply)
+  inbox.listen(onMsg)
+
+class _IsolateBox<T>:
+  value: T required
+
+# A persistent background Dart Isolate that handles repeated typed requests of
+# type [Req] and returns typed responses of type [Res] without paying isolate
+# startup overhead on every call.
+# Implements [dispose] so `using w = await IsolateWorker.spawn(...)` closes cleanly.
+# Example:
+#   using w = await IsolateWorker.spawn<int, int>(square)
+#   print await w.send(9)
+class IsolateWorker<Req, Res>:
+  private iso: Isolate required
+  private mainPort: ReceivePort required
+  private workerPort: SendPort required
+  private sub: StreamSubscription<dynamic> required
+  private pending: Map<int, Completer<_IsolateBox<Res>>> required
+  private var nextId: int = 1
+  private var closed: bool = false
+
+  init _make(this.iso, this.mainPort, this.workerPort, this.sub, this.pending):
+    assert true
+
+  # Spawns a persistent worker isolate running top-level or static synchronous [handler].
+  static spawn<Req, Res>(handler: (Req) -> Res) async -> IsolateWorker<Req, Res>:
+    mainPort = ReceivePort()
+    ready = Completer<SendPort>()
+    pending: Map<int, Completer<_IsolateBox<Res>>> = map:
+    onReply(msg: Object?):
+      if msg is SendPort:
+        if not ready.isCompleted:
+          ready.complete(msg)
+        return
+      if msg is List<Object?>:
+        if msg.length >= 3:
+          id = msg[0] as int
+          ok = msg[1] as bool
+          val = msg[2]
+          waiter = pending.remove(id)
+          if waiter != null and not waiter.isCompleted:
+            if ok:
+              waiter.complete(_IsolateBox<Res>(value: val as Res))
+            else:
+              waiter.completeError(IsolateWorkerError(message: "{val}"))
+    sub = mainPort.listen(onReply)
+    initMsg = _SyncWorkerInit<Req, Res>(replyPort: mainPort.sendPort, handler: handler)
+    iso = await Isolate.spawn(_syncWorkerEntry<Req, Res>, initMsg)
+    workerPort = await ready.future
+    return IsolateWorker<Req, Res>._make(iso, mainPort, workerPort, sub, pending)
+
+  # Spawns a persistent worker isolate running top-level or static asynchronous [handler].
+  static spawnAsync<Req, Res>(handler: (Req) -> Future<Res>) async -> IsolateWorker<Req, Res>:
+    mainPort = ReceivePort()
+    ready = Completer<SendPort>()
+    pending: Map<int, Completer<_IsolateBox<Res>>> = map:
+    onReply(msg: Object?):
+      if msg is SendPort:
+        if not ready.isCompleted:
+          ready.complete(msg)
+        return
+      if msg is List<Object?>:
+        if msg.length >= 3:
+          id = msg[0] as int
+          ok = msg[1] as bool
+          val = msg[2]
+          waiter = pending.remove(id)
+          if waiter != null and not waiter.isCompleted:
+            if ok:
+              waiter.complete(_IsolateBox<Res>(value: val as Res))
+            else:
+              waiter.completeError(IsolateWorkerError(message: "{val}"))
+    sub = mainPort.listen(onReply)
+    initMsg = _AsyncWorkerInit<Req, Res>(replyPort: mainPort.sendPort, handler: handler)
+    iso = await Isolate.spawn(_asyncWorkerEntry<Req, Res>, initMsg)
+    workerPort = await ready.future
+    return IsolateWorker<Req, Res>._make(iso, mainPort, workerPort, sub, pending)
+
+  # True after [close] or [dispose] has been called.
+  isClosed() -> bool = closed
+
+  # Number of requests currently in flight on this worker.
+  pendingCount() -> int = pending.length
+
+  # Sends [request] to the background isolate and awaits its typed response.
+  send(request: Req) async -> Res:
+    if closed:
+      throw StateError("Cannot send to a closed IsolateWorker")
+    id = nextId
+    nextId += 1
+    done = Completer<_IsolateBox<Res>>()
+    pending[id] = done
+    envelope: List<Object?> = [id, request]
+    workerPort.send(envelope)
+    box = await done.future
+    return box.value
+
+  # Sends [request] and wraps the outcome in [Result] without throwing.
+  trySend(request: Req) async -> Result<Res, Object>:
+    try:
+      return Ok(await send(request))
+    catch e:
+      return Error(e)
+
+  # Sends all [requests] through this worker and returns responses in order.
+  sendAll(requests: List<Req>) async -> List<Res>:
+    if requests.isEmpty:
+      empty: List<Res> = []
+      return empty
+    futures: List<Future<Res>> = []
+    for req in requests:
+      futures.add(send(req))
+    return await Future.wait(futures)
+
+  # Gracefully shuts down the background isolate and fails any in-flight requests.
+  close() -> void:
+    if closed:
+      return
+    closed = true
+    workerPort.send(null)
+    sub.cancel()
+    mainPort.close()
+    for waiter in pending.values:
+      if not waiter.isCompleted:
+        waiter.completeError(StateError("IsolateWorker closed"))
+    pending.clear()
+    iso.kill(priority: Isolate.beforeNextEvent)
+
+  # Closes the worker when exited via `using`.
+  dispose() -> void:
+    close()
+
+# A fixed-size pool of persistent [IsolateWorker]s that distributes requests
+# across multiple CPU cores using least-loaded scheduling.
+# Implements [dispose] so `using pool = await IsolatePool.create(...)` closes cleanly.
+# Example:
+#   using pool = await IsolatePool.create<int, int>(4, square)
+#   results = await pool.mapAll([1, 2, 3, 4])
+class IsolatePool<Req, Res>:
+  private workers: List<IsolateWorker<Req, Res>> required
+  private var closed: bool = false
+
+  init _make(this.workers):
+    assert true
+
+  # Creates a pool of [size] persistent isolates running synchronous [handler].
+  static create<Req, Res>(size: int, handler: (Req) -> Res) async -> IsolatePool<Req, Res>:
+    if size < 1:
+      throw ArgumentError("IsolatePool size must be at least 1")
+    spawns: List<Future<IsolateWorker<Req, Res>>> = []
+    var i = 0
+    while i < size:
+      spawns.add(IsolateWorker.spawn<Req, Res>(handler))
+      i += 1
+    workers = await Future.wait(spawns)
+    return IsolatePool<Req, Res>._make(workers)
+
+  # Creates a pool of [size] persistent isolates running asynchronous [handler].
+  static createAsync<Req, Res>(size: int, handler: (Req) -> Future<Res>) async -> IsolatePool<Req, Res>:
+    if size < 1:
+      throw ArgumentError("IsolatePool size must be at least 1")
+    spawns: List<Future<IsolateWorker<Req, Res>>> = []
+    var i = 0
+    while i < size:
+      spawns.add(IsolateWorker.spawnAsync<Req, Res>(handler))
+      i += 1
+    workers = await Future.wait(spawns)
+    return IsolatePool<Req, Res>._make(workers)
+
+  # Number of background worker isolates in this pool.
+  size() -> int = workers.length
+
+  # True after [close] or [dispose] has been called.
+  isClosed() -> bool = closed
+
+  private _pickWorker() -> IsolateWorker<Req, Res>:
+    var chosen = workers[0]
+    var bestLoad = chosen.pendingCount()
+    var i = 1
+    while i < workers.length:
+      candidate = workers[i]
+      load = candidate.pendingCount()
+      if load < bestLoad:
+        chosen = candidate
+        bestLoad = load
+      i += 1
+    return chosen
+
+  # Submits [request] to the least-loaded worker isolate and awaits its response.
+  submit(request: Req) async -> Res:
+    if closed:
+      throw StateError("Cannot submit to a closed IsolatePool")
+    return await _pickWorker().send(request)
+
+  # Submits [request] and returns [Result] without throwing on worker errors.
+  trySubmit(request: Req) async -> Result<Res, Object>:
+    try:
+      return Ok(await submit(request))
+    catch e:
+      return Error(e)
+
+  # Distributes all [requests] across the pool in parallel, preserving input order.
+  mapAll(requests: List<Req>) async -> List<Res>:
+    if closed:
+      throw StateError("Cannot submit to a closed IsolatePool")
+    if requests.isEmpty:
+      empty: List<Res> = []
+      return empty
+    futures: List<Future<Res>> = []
+    for req in requests:
+      futures.add(submit(req))
+    return await Future.wait(futures)
+
+  # Distributes all [requests] across the pool, returning [Result] for every item
+  # so individual worker errors never abort the rest of the batch.
+  mapAllSettled(requests: List<Req>) async -> List<Result<Res, Object>>:
+    if closed:
+      throw StateError("Cannot submit to a closed IsolatePool")
+    if requests.isEmpty:
+      empty: List<Result<Res, Object>> = []
+      return empty
+    futures: List<Future<Result<Res, Object>>> = []
+    for req in requests:
+      futures.add(trySubmit(req))
+    return await Future.wait(futures)
+
+  # Closes all worker isolates in the pool.
+  close() -> void:
+    if closed:
+      return
+    closed = true
+    for w in workers:
+      w.close()
+
+  # Closes the pool when exited via `using`.
+  dispose() -> void:
+    close()

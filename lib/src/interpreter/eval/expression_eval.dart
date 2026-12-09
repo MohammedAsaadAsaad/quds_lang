@@ -738,13 +738,18 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         for (final arm in arms) {
           try {
             final v = await _evalExpr(arm, env);
+            final Future<Object?> f;
             if (v is QudsFuture) {
-              futures.add(v.future);
+              f = v.future;
             } else {
-              futures.add(v is Future ? v : Future<Object?>.value(v));
+              f = v is Future ? v : Future<Object?>.value(v);
             }
+            f.ignore();
+            futures.add(f);
           } catch (err, st) {
-            futures.add(Future<Object?>.error(err, st));
+            final f = Future<Object?>.error(err, st);
+            f.ignore();
+            futures.add(f);
           }
         }
         return await Future.any<Object?>(futures);

@@ -292,7 +292,14 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
           error('E300', 'No field $head on $ownerType', valueExpr);
         }
         if (segments.length == 1) {
-          final valType = expression(valueExpr);
+          final savedWithExpected = _expected;
+          _expected = field.type;
+          final String valType;
+          try {
+            valType = expression(valueExpr);
+          } finally {
+            _expected = savedWithExpected;
+          }
           if (!_acceptExpected(valueExpr, valType, field.type)) {
             error('E300', 'Cannot set $head from $valType', valueExpr);
           }

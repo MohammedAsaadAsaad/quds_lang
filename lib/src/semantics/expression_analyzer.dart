@@ -71,7 +71,10 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
     if (_expected != null) {
       final litVal = extractConstLiteralValue(node);
       if (litVal != null) {
-        final expBase = unwrap(stripReadonlyType(_resolveType(_expected!)));
+        var expBase = unwrap(stripReadonlyType(_resolveType(_expected!)));
+        if (expBase.startsWith('Optional<') && expBase.endsWith('>')) {
+          expBase = unwrap(expBase.substring(9, expBase.length - 1));
+        }
         final litUnion = model.literalUnions[expBase];
         if (litUnion != null) {
           final valBase = litVal is String ? 'String' : 'int';

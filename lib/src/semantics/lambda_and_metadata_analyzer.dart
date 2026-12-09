@@ -422,13 +422,17 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         : collection;
     if (isNullableType(type)) return false;
     type = unwrap(type);
-    if (type == 'String') return element == 'String';
+    if (type == 'String') return compatible(element, 'String');
+    bool matchesMember(String target) =>
+        compatible(element, target) ||
+        (model.literalUnions.containsKey(unwrap(target)) &&
+            compatible(target, element));
     if (type.startsWith('Map<') && type.endsWith('>')) {
       final parts = _splitTypes(type.substring(4, type.length - 1));
-      return parts.length == 2 && compatible(element, parts[0]);
+      return parts.length == 2 && matchesMember(parts[0]);
     }
     final inner = _sequenceElement(type);
-    return inner != null && compatible(element, inner);
+    return inner != null && matchesMember(inner);
   }
 
   /// The two positional fields of a record, when [type] is one.
@@ -2381,7 +2385,17 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
           'A nullable value is used where a non-null value is required', node);
     }
     final type = unwrap(raw.startsWith('readonly ') ? raw.substring(9) : raw);
-    final indexType = expression(node.index);
+    final savedIdxExp = _expected;
+    if (type.startsWith('Map<') && type.endsWith('>')) {
+      final parts = _splitTypes(type.substring(4, type.length - 1));
+      if (parts.length == 2) _expected = parts[0];
+    }
+    final String indexType;
+    try {
+      indexType = expression(node.index);
+    } finally {
+      _expected = savedIdxExp;
+    }
     final bij = model.bijections[type];
     if (bij != null) {
       if (bij.leftType == bij.rightType) {
@@ -2703,11 +2717,40 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
   }
 
   String record(RecordExpression node) {
+    final bareExpected = _expected == null
+        ? null
+        : unwrap(stripReadonlyType(_resolveType(_expected!)));
+    final expectedPos = <String>[];
+    final expectedNamed = <String, String>{};
+    if (bareExpected != null &&
+        bareExpected.startsWith('(') &&
+        bareExpected.endsWith(')') &&
+        functionTypeParts(bareExpected) == null) {
+      for (final field in splitRecordTypeFields(bareExpected)) {
+        if (field.$1 != null) {
+          expectedNamed[field.$1!] = field.$2;
+        } else {
+          expectedPos.add(field.$2);
+        }
+      }
+    }
     final positional = <String>[];
     final named = <String>[];
+    var posIdx = 0;
     for (var i = 0; i < node.fields.length; i++) {
-      final t = expression(node.fields[i]);
       final fieldName = i < node.names.length ? node.names[i] : null;
+      final wanted = fieldName != null
+          ? expectedNamed[fieldName]
+          : (posIdx < expectedPos.length ? expectedPos[posIdx] : null);
+      if (fieldName == null) posIdx++;
+      final saved = _expected;
+      _expected = wanted;
+      final String t;
+      try {
+        t = expression(node.fields[i]);
+      } finally {
+        _expected = saved;
+      }
       if (fieldName != null) {
         named.add('$t $fieldName');
       } else {
@@ -3128,7 +3171,12 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
 
     try {
       // Target-type ambiguous left literal from right literal / compound rules.
-      if (_expected == null &&
+      final outerExp = _expected == null
+          ? null
+          : unwrap(stripReadonlyType(_resolveType(_expected!)));
+      final expectedAcceptsLeft =
+          outerExp != null && literalCanBeType(node.left, outerExp);
+      if (!expectedAcceptsLeft &&
           (node.left is DurationLiteral || node.left is UnitLiteral)) {
         if (node.right is UnitLiteral) {
           final rSuffix = (node.right as UnitLiteral).suffix;
@@ -3146,11 +3194,14 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
                 final (lType, opKey, rType) = entry.key;
                 if (opKey == node.operator &&
                     rType == rUnit &&
-                    literalCanBeType(node.left, lType)) {
+                    literalCanBeType(node.left, lType) &&
+                    (outerExp == null || entry.value == outerExp)) {
                   compoundLefts.add(lType);
                 }
               }
-              if (node.operator == '/' && literalCanBeType(node.left, rUnit)) {
+              if (node.operator == '/' &&
+                  literalCanBeType(node.left, rUnit) &&
+                  (outerExp == null || outerExp == 'double')) {
                 compoundLefts.add(rUnit);
               }
               if (compoundLefts.length == 1) {
@@ -3167,7 +3218,8 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
             final (lType, opKey, rType) = entry.key;
             if (opKey == node.operator &&
                 literalCanBeType(node.left, lType) &&
-                literalCanBeType(node.right, rType)) {
+                literalCanBeType(node.right, rType) &&
+                (outerExp == null || entry.value == outerExp)) {
               compoundLefts.add(lType);
             }
           }
@@ -3187,13 +3239,15 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
                 final (lType, opKey, rType) = entry.key;
                 if (opKey == node.operator &&
                     rType == rTypeName &&
-                    literalCanBeType(node.left, lType)) {
+                    literalCanBeType(node.left, lType) &&
+                    (outerExp == null || entry.value == outerExp)) {
                   compoundLefts.add(lType);
                 }
               }
               if (node.operator == '/' &&
                   model.units.containsKey(rTypeName) &&
-                  literalCanBeType(node.left, rTypeName)) {
+                  literalCanBeType(node.left, rTypeName) &&
+                  (outerExp == null || outerExp == 'double')) {
                 compoundLefts.add(rTypeName);
               }
               if (compoundLefts.length == 1) {
@@ -3244,6 +3298,9 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         } else if (model.units.containsKey(leftBare)) {
           _expected = leftBare;
         }
+      } else if (node.operator == '??' &&
+          model.literalUnions.containsKey(leftBare)) {
+        _expected = leftBare;
       }
       try {
         right = expression(node.right);

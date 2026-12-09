@@ -1,0 +1,152 @@
+# Comprehensive cross-feature integration & edge-case suite
+
+type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
+type RetryStatus = 429 | 502 | 503
+
+flags Permission:
+  read = 1 << 0
+  write = 1 << 1
+  delete = 1 << 2
+  admin = read | write | delete
+
+flags WideFlags:
+  f0 = 1 << 0
+  f40 = 1 << 40
+
+bijection StatusCode(code <-> label):
+  200 <-> "OK"
+  404 <-> "Not Found"
+  503 <-> "Service Unavailable"
+
+unit Distance:
+  m = 1.0
+  km = 1000.0
+
+unit Speed = Distance / Duration:
+  mps = 1.0
+  kph = 1.0 / 3.6
+
+value class ApiRoute(method: HttpMethod, perms: Permission = Permission.read, retry: RetryStatus = 503):
+  where method != "DELETE" or (Permission.delete in perms)
+
+describeOptional(m: Optional<HttpMethod> = missing) -> String:
+  if not m.isPresent:
+    return "omitted"
+  return "got:{m.value}"
+
+fastOk() async -> String:
+  await Future.delayed(Duration(milliseconds: 10))
+  return "fast-winner"
+
+slowBoom() async -> String:
+  await Future.delayed(Duration(milliseconds: 60))
+  throw StateError("late failure")
+
+fastBoom() async -> String:
+  await Future.delayed(Duration(milliseconds: 10))
+  throw StateError("early failure")
+
+slowOk() async -> String:
+  await Future.delayed(Duration(milliseconds: 80))
+  return "too-late"
+
+test "value class invariants, copyWith, with, flags, literal unions, units, and bijection":
+  r1 = ApiRoute("GET")
+  expect(r1.method, "GET")
+  expect(r1.perms, Permission.read)
+  expect(r1.retry, 503)
+
+  r2 = r1.copyWith(method: "POST", perms: Permission.read | Permission.write)
+  expect(r2.method, "POST")
+  expect(Permission.write in r2.perms, true)
+
+  r3 = r2 with:
+    method = "PUT"
+    retry = 429
+  expect(r3.method, "PUT")
+  expect(r3.retry, 429)
+
+  # Invariant must reject DELETE without Permission.delete
+  var failedInv = false
+  try:
+    _ = ApiRoute("DELETE", perms: Permission.read)
+  catch e:
+    failedInv = true
+  expect(failedInv, true)
+
+  # Valid DELETE with Permission.delete passes invariant
+  rDel = ApiRoute("DELETE", perms: Permission.admin)
+  expect(rDel.method, "DELETE")
+
+  # Bijection + Literal Union + compound unit interoperability
+  expect(StatusCode[r1.retry], "Service Unavailable")
+  expect(StatusCode["OK"], 200)
+  v: Speed = 100m / 2s
+  expect(v to mps, 50.0)
+
+test "literal unions with Optional, records, maps, sets, and null-coalescing":
+  expect(describeOptional(), "omitted")
+  expect(describeOptional(m: present("POST")), "got:POST")
+
+  pair: (HttpMethod, RetryStatus) = ("PUT", 502)
+  expect(pair.$1, "PUT")
+  expect(pair.$2, 502)
+
+  weights: Map<HttpMethod, int> = map:
+    "GET": 1
+    "DELETE": 10
+  weights["POST"] = 5
+  expect(weights["GET"], 1)
+  expect(weights["POST"], 5)
+  expect(weights["DELETE"], 10)
+
+  safeSet: Set<HttpMethod> = set:
+    "GET"
+    "PUT"
+  expect("GET" in safeSet, true)
+
+  maybeMethod: HttpMethod? = null
+  resolved = maybeMethod ?? "GET"
+  expect(resolved, "GET")
+  expect(resolved.toLowerCase(), "get")
+
+test "flags compound -=, nullable ??, ?. members, collections, and BigInt":
+  var p = Permission.admin
+  p -= Permission.write
+  expect(Permission.write in p, false)
+  expect(Permission.read in p, true)
+  expect(Permission.delete in p, true)
+
+  optP: Permission? = null
+  fallbackP = optP ?? Permission.read
+  expect(fallbackP, Permission.read)
+  expect(optP?.bits, null)
+  expect(p?.bits, 5)
+
+  wf = WideFlags.f0 | WideFlags.f40
+  expect(WideFlags.f40 in wf, true)
+  expect(wf.names.join(","), "f0,f40")
+
+test "await race handles late failure on losing branch and catches early failure" async:
+  winner = await race:
+    fastOk()
+    slowBoom()
+  expect(winner, "fast-winner")
+
+  var caughtEarly = false
+  try:
+    _ = await race:
+      fastBoom()
+      slowOk()
+  catch e:
+    caughtEarly = true
+  expect(caughtEarly, true)
+
+test "contextual keywords flags, bijection, race, unit remain valid identifiers":
+  flags = 10
+  bijection = "ok"
+  var race = 3
+  unit = 7
+  race += flags + unit
+  expect(race, 20)
+  expect(bijection, "ok")

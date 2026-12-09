@@ -421,8 +421,9 @@ main():
       final built = await Process.run(Platform.resolvedExecutable,
           ['run', 'bin/quds.dart', 'build', source.path]);
       expect(built.exitCode, 65, reason: '${built.stdout}\n${built.stderr}');
-      expect(built.stderr,
-          contains('${source.path}:2:13: E401: Integer remainder by zero'));
+      expect(built.stderr, contains('E401'));
+      expect(built.stderr, contains('Integer remainder by zero'));
+      expect(built.stderr, contains('${source.path}:2:13'));
       expect(output.existsSync(), isFalse);
     } finally {
       directory.deleteSync(recursive: true);

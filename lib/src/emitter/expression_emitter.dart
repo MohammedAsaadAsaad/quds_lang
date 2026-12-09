@@ -1000,7 +1000,7 @@ mixin _ExpressionEmitter on _DartEmitterBase {
     if (node.object is Identifier &&
         model.literalUnions.containsKey((node.object as Identifier).name) &&
         node.name == 'values') {
-      return '_\$qudsLitUnionValues_${(node.object as Identifier).name}';
+      return '\$qudsLitUnionValues_${(node.object as Identifier).name}';
     }
     if (model.staticValueOwners[node] case final owner?) {
       return '${_dartType(owner)}.$dart';
@@ -3118,7 +3118,7 @@ mixin _ExpressionEmitter on _DartEmitterBase {
         }
         return operand;
       }
-      final setName = '_\$qudsLitUnionSet_$unionName';
+      final setName = '\$qudsLitUnionSet_$unionName';
       final tmp = '_ql${_temps++}';
       if (node.safe || isNullableType(node.type)) {
         return '(() { final $tmp = $operand; return $tmp != null && $setName.contains($tmp) ? ($tmp as $unionName) : null; })()';

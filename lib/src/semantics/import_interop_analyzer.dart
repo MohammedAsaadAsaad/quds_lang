@@ -526,6 +526,14 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
           names.add(statement.name);
         case AliasDeclaration() when !statement.name.startsWith('_'):
           names.add(statement.name);
+        case UnitDeclaration() when !statement.name.startsWith('_'):
+          names.add(statement.name);
+        case BijectionDeclaration() when !statement.name.startsWith('_'):
+          names.add(statement.name);
+        case FlagsDeclaration() when !statement.name.startsWith('_'):
+          names.add(statement.name);
+        case LiteralUnionDeclaration() when !statement.name.startsWith('_'):
+          names.add(statement.name);
         case ExtensionDeclaration()
             when statement.name != null && !statement.name!.startsWith('_'):
           names.add(statement.name!);
@@ -568,6 +576,22 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
                 !statement.name.startsWith('_'):
           names.add(statement.name);
         case AliasDeclaration()
+            when statement.visibility == 'internal' &&
+                !statement.name.startsWith('_'):
+          names.add(statement.name);
+        case UnitDeclaration()
+            when statement.visibility == 'internal' &&
+                !statement.name.startsWith('_'):
+          names.add(statement.name);
+        case BijectionDeclaration()
+            when statement.visibility == 'internal' &&
+                !statement.name.startsWith('_'):
+          names.add(statement.name);
+        case FlagsDeclaration()
+            when statement.visibility == 'internal' &&
+                !statement.name.startsWith('_'):
+          names.add(statement.name);
+        case LiteralUnionDeclaration()
             when statement.visibility == 'internal' &&
                 !statement.name.startsWith('_'):
           names.add(statement.name);
@@ -664,6 +688,46 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
             break;
           }
           _importAlias(statement, home: home, qualify: qualify);
+        case UnitDeclaration()
+            when _importable(statement.name, home) &&
+                _keeps(statement.name, filter):
+          if (statement.visibility == 'internal' && !inSamePackage) {
+            _recordBlockedInternal(statement.name, qualify);
+            break;
+          }
+          if (!model.units.containsKey(statement.name)) {
+            registerUnit(statement);
+          }
+        case BijectionDeclaration()
+            when _importable(statement.name, home) &&
+                _keeps(statement.name, filter):
+          if (statement.visibility == 'internal' && !inSamePackage) {
+            _recordBlockedInternal(statement.name, qualify);
+            break;
+          }
+          if (!model.bijections.containsKey(statement.name)) {
+            registerBijection(statement);
+          }
+        case FlagsDeclaration()
+            when _importable(statement.name, home) &&
+                _keeps(statement.name, filter):
+          if (statement.visibility == 'internal' && !inSamePackage) {
+            _recordBlockedInternal(statement.name, qualify);
+            break;
+          }
+          if (!model.flags.containsKey(statement.name)) {
+            registerFlags(statement);
+          }
+        case LiteralUnionDeclaration()
+            when _importable(statement.name, home) &&
+                _keeps(statement.name, filter):
+          if (statement.visibility == 'internal' && !inSamePackage) {
+            _recordBlockedInternal(statement.name, qualify);
+            break;
+          }
+          if (!model.literalUnions.containsKey(statement.name)) {
+            registerLiteralUnion(statement);
+          }
         case ExtensionDeclaration()
             when statement.name != null &&
                 _importable(statement.name!, home) &&

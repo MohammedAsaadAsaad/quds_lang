@@ -1502,9 +1502,15 @@ mixin _DeclarationEmitter on _DartEmitterBase {
   }
 
   void _emitInvariantLines(ClassDeclaration node, List<Expression> reqs) {
-    for (final req in reqs) {
-      line(
-          'if (!(${expression(req)})) throw ArgumentError(\'Invariant failed for ${node.name}\');');
+    final savedReceiver = _defaultReceiver;
+    _defaultReceiver = 'this';
+    try {
+      for (final req in reqs) {
+        line(
+            'if (!(${expression(req)})) throw ArgumentError(\'Invariant failed for ${node.name}\');');
+      }
+    } finally {
+      _defaultReceiver = savedReceiver;
     }
   }
 

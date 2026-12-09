@@ -126,8 +126,8 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
     final base = info.baseType;
     final items = info.values.map(_dartBijectionLiteral).join(', ');
     line('typedef $name = $base;');
-    line('const List<$name> _\$qudsLitUnionValues_$name = <$name>[$items];');
-    line('const Set<$base> _\$qudsLitUnionSet_$name = <$base>{$items};');
+    line('const List<$name> \$qudsLitUnionValues_$name = <$name>[$items];');
+    line('const Set<$base> \$qudsLitUnionSet_$name = <$base>{$items};');
   }
 
   void _emitFlags(FlagsDeclaration node) {
@@ -425,6 +425,11 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
         for (final function
             in model.providerUnionImports[node] ?? <FunctionDeclaration>{})
           if (names.contains(function.name)) providerUnionBridgeName(function),
+        for (final litName in model.literalUnions.keys)
+          if (names.contains(litName)) ...[
+            '\$qudsLitUnionValues_$litName',
+            '\$qudsLitUnionSet_$litName',
+          ],
       ];
 
   /// Bridge names for SDK functions this import actually calls or stores.
@@ -1611,7 +1616,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
     }
     final litUnion = model.literalUnionTypeTests[node];
     if (litUnion != null) {
-      final setName = '_\$qudsLitUnionSet_${litUnion.name}';
+      final setName = '\$qudsLitUnionSet_${litUnion.name}';
       final nullable = isNullableType(node.type);
       if (node.operator == 'is') {
         if (nullable) {

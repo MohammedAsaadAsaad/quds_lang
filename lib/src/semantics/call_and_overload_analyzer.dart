@@ -281,7 +281,14 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
                 (argument.value as Identifier).name == 'missing') {
               continue;
             }
-            final value = expression(argument.value);
+            final savedCopyExpected = _expected;
+            _expected = fields.first.type;
+            final String value;
+            try {
+              value = expression(argument.value);
+            } finally {
+              _expected = savedCopyExpected;
+            }
             if (!compatible(value, fields.first.type)) {
               fail(
                   'Argument type $value is incompatible with ${fields.first.type}',
@@ -1189,7 +1196,19 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
       if (node.arguments.length != 1) {
         fail('present expects one argument', node);
       }
-      final type = expression(node.arguments.single.value);
+      final savedPresentExp = _expected;
+      if (savedPresentExp != null) {
+        final bare = unwrap(stripReadonlyType(_resolveType(savedPresentExp)));
+        if (bare.startsWith('Optional<') && bare.endsWith('>')) {
+          _expected = bare.substring(9, bare.length - 1);
+        }
+      }
+      final String type;
+      try {
+        type = expression(node.arguments.single.value);
+      } finally {
+        _expected = savedPresentExp;
+      }
       model.argumentOrder[node] = [0];
       return 'Optional<$type>';
     }

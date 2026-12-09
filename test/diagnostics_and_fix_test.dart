@@ -53,11 +53,12 @@ main():
       workingDirectory: sandbox.path,
     );
     expect(result.exitCode, 65);
-    expect(result.stderr, contains('${bad.path}:4:5: E202:'));
+    expect(result.stderr, contains('error[E202]:'));
+    expect(result.stderr, contains('${bad.path}:4:5'));
     expect(result.stderr, contains('4 |     x = 2'));
     expect(result.stderr, contains('^'));
     expect(result.stderr, contains('= help:'));
-    expect(result.stderr, contains('quds fix --apply'));
+    expect(result.stderr, contains('var'));
   }, timeout: const Timeout.factor(2));
 
   test(

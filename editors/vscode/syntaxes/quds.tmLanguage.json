@@ -65,6 +65,26 @@
     "string": {
       "patterns": [
         {
+          "name": "string.regexp.quds",
+          "begin": "\\bregex\"\"\"",
+          "end": "\"\"\"[imsu]*"
+        },
+        {
+          "name": "string.regexp.quds",
+          "begin": "\\bregex\"",
+          "end": "\"[imsu]*"
+        },
+        {
+          "name": "string.regexp.quds",
+          "begin": "\\bregex'''",
+          "end": "'''[imsu]*"
+        },
+        {
+          "name": "string.regexp.quds",
+          "begin": "\\bregex'",
+          "end": "'[imsu]*"
+        },
+        {
           "name": "string.quoted.triple.double.raw.quds",
           "begin": "\\br\"\"\"",
           "end": "\"\"\""
@@ -179,7 +199,7 @@
         },
         {
           "name": "keyword.control.quds",
-          "match": "\\b(?:if|elif|else|for|in|while|break|continue|return|match|switch|await|async|yield|throw|rethrow|try|catch|finally|guard|pass)\\b"
+          "match": "\\b(?:if|elif|else|for|in|while|break|continue|return|match|switch|await|async|yield|throw|rethrow|try|catch|finally|guard|pass|race|settled|isolate)\\b"
         },
         {
           "name": "keyword.operator.word.quds",
@@ -187,15 +207,15 @@
         },
         {
           "name": "keyword.other.quds",
-          "match": "\\b(?:var|const|shadow|label|class|sealed|use|export|part|type|annotation|config|do|result|repeat|when|task|group|spawn|defer|using|late|enum|mixin|interface|extend|augment|implicit|explicit|cast|abstract|base|final|value|singleton|property|operator|private|protected|init|factory|static|readonly|capture|state|computed|watch|require|check|assert)\\b"
+          "match": "\\b(?:var|const|shadow|label|class|sealed|use|export|part|type|unit|bijection|flags|annotation|config|do|result|repeat|when|task|group|spawn|defer|using|late|enum|mixin|interface|extend|augment|implicit|explicit|cast|abstract|base|final|value|singleton|property|operator|private|protected|internal|init|factory|static|readonly|capture|state|computed|watch|require|check|assert)\\b"
         },
         {
           "name": "support.type.quds",
-          "match": "\\b(?:Optional|Result|Future|Stream|Iterable|List|Map|Set|String|Pattern|RegExp|Object|Never|dynamic|void|bool|int|double|num)\\b"
+          "match": "\\b(?:Optional|Result|QudsRegex|Future|Stream|Iterable|List|Map|Set|String|Pattern|RegExp|Object|Never|dynamic|void|bool|int|double|num)\\b"
         },
         {
           "name": "keyword.operator.quds",
-          "match": "->|\\.\\.\\.\\?|\\.\\.\\.|\\.\\.<|\\.\\.|\\?\\?=?|\\?\\.|\\|>|~/|<<|>>>|>>|==|!=|<=|>=|\\+=|-=|\\*=|/="
+          "match": "<->|->|\\.\\.\\.\\?|\\.\\.\\.|\\.\\.<|\\.\\.|\\?\\?=?|\\?\\.|\\|>|~/|<<|>>>|>>|==|!=|<=|>=|\\+=|-=|\\*=|/="
         }
       ]
     },

@@ -34,6 +34,8 @@ const _controlKeywords = <String>{
   'using',
   'await',
   'all',
+  'race',
+  'settled',
   'isolate',
   'retry',
   'timeout',
@@ -80,6 +82,9 @@ const _declarationKeywords = <String>{
   'extend',
   'on',
   'type',
+  'unit',
+  'bijection',
+  'flags',
   'use',
   'export',
   'part',
@@ -136,6 +141,7 @@ const _builtinTypes = <String>{
   'DateTime',
   'BigInt',
   'RegExp',
+  'QudsRegex',
   'Result',
   'Optional',
   'Array',
@@ -326,6 +332,66 @@ List<QudsHighlightSpan> highlightQudsSource(String source) {
       i++;
       col++;
       add(start, i, startLine, startCol, QudsTokenCategory.builtin);
+      continue;
+    }
+
+    // Regex literals (`regex"..."flags`, `regex'...'flags`, triple-quoted)
+    final isRegexPrefix = ch == 114 &&
+        i + 5 < n &&
+        source.startsWith('regex', i) &&
+        (source.codeUnitAt(i + 5) == 34 || source.codeUnitAt(i + 5) == 39);
+    if (isRegexPrefix) {
+      i += 5;
+      col += 5;
+      final quote = source.codeUnitAt(i);
+      final isTriple = i + 2 < n &&
+          source.codeUnitAt(i + 1) == quote &&
+          source.codeUnitAt(i + 2) == quote;
+      final openLen = isTriple ? 3 : 1;
+      i += openLen;
+      col += openLen;
+      var closed = false;
+      while (i < n) {
+        final c = source.codeUnitAt(i);
+        if (c == 10) {
+          if (!isTriple) break;
+          i++;
+          line++;
+          col = 1;
+          continue;
+        }
+        if (isTriple) {
+          if (c == quote &&
+              i + 2 < n &&
+              source.codeUnitAt(i + 1) == quote &&
+              source.codeUnitAt(i + 2) == quote) {
+            i += 3;
+            col += 3;
+            closed = true;
+            break;
+          }
+        } else if (c == quote) {
+          i++;
+          col++;
+          closed = true;
+          break;
+        }
+        i++;
+        col++;
+      }
+      if (closed) {
+        while (i < n && isIdentPart(source.codeUnitAt(i))) {
+          i++;
+          col++;
+        }
+      }
+      add(
+        start,
+        i,
+        startLine,
+        startCol,
+        closed ? QudsTokenCategory.string : QudsTokenCategory.error,
+      );
       continue;
     }
 

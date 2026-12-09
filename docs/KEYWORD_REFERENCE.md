@@ -796,12 +796,13 @@ load() async:
 
 ## `isolate`
 
-In `await isolate:`, runs a top-level or static call in a new isolate. Arguments must be sendable; local captures are rejected.
+In `await isolate:`, runs a top-level or static call in a new isolate. Sendable local arguments and return values are verified statically at compile time; non-sendable values (closures, `Completer`, `Channel`, `Stream`, `Socket`, or classes holding them) are rejected with `E805`.
 
 ```quds
 load() async:
+  n = 42
   value = await isolate:
-    compute(42)
+    compute(n)
 ```
 
 ## `task`
@@ -1136,4 +1137,67 @@ Selects a constructor in a contextual dot shorthand. The expected type must dete
 ```quds
 point: Point = .new(1, 2)
 ```
+
+## `race`
+
+In `await race:`, runs concurrent asynchronous arms and returns the first outcome to settle.
+
+```quds
+fastest() async -> String:
+  return await race:
+    fetchPrimary()
+    fetchMirror()
+```
+
+## `settled`
+
+In `await settled:`, runs concurrent asynchronous arms and returns a tuple of `Result<T, Object>` values in source order without failing the whole batch when individual arms throw.
+
+```quds
+loadAll() async:
+  (user, stats) = await settled:
+    fetchUser()
+    fetchStats()
+```
+
+## `bijection`
+
+Declares a compile-time verified 1-to-1 reversible mapping whose keys and values are guaranteed unique, with `.forward`, `.backward`, `.lefts`, `.rights`, `.length`, and optional named accessors.
+
+```quds
+bijection Status(code: int <-> label: String):
+  200 <-> "OK"
+  404 <-> "Not Found"
+```
+
+## `flags`
+
+Declares a type-safe bitmask type supporting `|`, `&`, `~`, `^`, `in`, `.bits`, `.names`, and `Name.fromNames(...)`, backed by `int` up to 31 bits and automatically upgraded to `BigInt` beyond 31 bits.
+
+```quds
+flags Permission:
+  read
+  write
+  admin
+```
+
+## `unit`
+
+Declares a type-safe physical or domain unit with scale factors and compound unit arithmetic.
+
+```quds
+unit Distance:
+  m = 1.0
+  km = 1000.0
+```
+
+## `regex`
+
+Prefixes a compile-time validated typed regular expression literal (`regex"..."flags`) whose named capture groups produce Dart 3 typed Records via `.parse()` and `.parseAll()`.
+
+```quds
+dateRx = regex"^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$"
+d = dateRx.parse("2026-12-09")
+```
+
 

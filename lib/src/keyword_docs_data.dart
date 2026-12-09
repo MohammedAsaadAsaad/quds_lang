@@ -164,7 +164,7 @@ const keywordDocumentation = <String, String>{
   "all":
       "### all\n\nIn `await all:`, starts child expressions together and returns results as a record in source order. Failure requests cooperative cancellation.\n\n```quds\nload() async:\n  values = await all:\n    fetchFirst()\n    fetchSecond()\n```",
   "isolate":
-      "### isolate\n\nIn `await isolate:`, runs a top-level or static call in a new isolate. Arguments must be sendable; local captures are rejected.\n\n```quds\nload() async:\n  value = await isolate:\n    compute(42)\n```",
+      "### isolate\n\nIn `await isolate:`, runs a top-level or static call in a new isolate. Sendable local arguments and return values are verified statically at compile time; non-sendable values (closures, `Completer`, `Channel`, `Stream`, `Socket`, or classes holding them) are rejected with `E805`.\n\n```quds\nload() async:\n  n = 42\n  value = await isolate:\n    compute(n)\n```",
   "task":
       "### task\n\nStarts a structured `task group:` that waits for spawned children. Child failures cancel remaining work and produce TaskFailed.\n\n```quds\nrun() async:\n  task group:\n    spawn fetch()\n```",
   "group":
@@ -237,4 +237,16 @@ const keywordDocumentation = <String, String>{
       "### nameof\n\nProduces a source-level name rather than evaluating an arbitrary expression. Use it with a supported name reference.\n\n```quds\nname = nameof count\n```",
   "new":
       "### new\n\nSelects a constructor in a contextual dot shorthand. The expected type must determine a unique constructor.\n\n```quds\npoint: Point = .new(1, 2)\n```",
+  "race":
+      "### race\n\nIn `await race:`, runs concurrent asynchronous arms and returns the first outcome to settle.\n\n```quds\nfastest() async -> String:\n  return await race:\n    fetchPrimary()\n    fetchMirror()\n```",
+  "settled":
+      "### settled\n\nIn `await settled:`, runs concurrent asynchronous arms and returns a tuple of `Result<T, Object>` values in source order without failing the whole batch when individual arms throw.\n\n```quds\nloadAll() async:\n  (user, stats) = await settled:\n    fetchUser()\n    fetchStats()\n```",
+  "bijection":
+      "### bijection\n\nDeclares a compile-time verified 1-to-1 reversible mapping whose keys and values are guaranteed unique, with `.forward`, `.backward`, `.lefts`, `.rights`, `.length`, and optional named accessors.\n\n```quds\nbijection Status(code: int <-> label: String):\n  200 <-> \"OK\"\n  404 <-> \"Not Found\"\n```",
+  "flags":
+      "### flags\n\nDeclares a type-safe bitmask type supporting `|`, `&`, `~`, `^`, `in`, `.bits`, `.names`, and `Name.fromNames(...)`, backed by `int` up to 31 bits and automatically upgraded to `BigInt` beyond 31 bits.\n\n```quds\nflags Permission:\n  read\n  write\n  admin\n```",
+  "unit":
+      "### unit\n\nDeclares a type-safe physical or domain unit with scale factors and compound unit arithmetic.\n\n```quds\nunit Distance:\n  m = 1.0\n  km = 1000.0\n```",
+  "regex":
+      "### regex\n\nPrefixes a compile-time validated typed regular expression literal (`regex\"...\"flags`) whose named capture groups produce Dart 3 typed Records via `.parse()` and `.parseAll()`.\n\n```quds\ndateRx = regex\"^(?<year>\\d{4})-(?<month>\\d{2})-(?<day>\\d{2})\$\"\nd = dateRx.parse(\"2026-12-09\")\n```",
 };

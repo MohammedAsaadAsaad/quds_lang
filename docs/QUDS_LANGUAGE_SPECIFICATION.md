@@ -2975,3 +2975,15 @@ identifier in declaration position; existing bindings or parameters named
 - Decorated class fields lower to a private backing field `_$<name>` with getter,
   setter, and constructor initializer invoking the composed decorators.
 
+---
+
+## Language Additions (QUDS-150 – QUDS-156)
+
+- **QUDS-150 — Compile-time Bijections (`bijection Name(l: L <-> r: R):`):** Declares a statically checked 1-to-1 reversible mapping whose keys and values are verified unique at compile time. Exposes `.forward`, `.backward`, `.lefts`, `.rights`, `.length`, `.containsLeft`, `.containsRight`, and optional named lookup accessors.
+- **QUDS-151 — Type-safe Bitflags (`flags Name:`):** Declares a compact bitmask type with auto-assigned or explicit bit positions, composite masks, `|`, `&`, `~`, `^`, `in`, `.bits`, `.names`, `.isEmpty`, `.isNotEmpty`, and `Name.fromNames(...)`. Uses native `int` up to 31 base bits and automatically upgrades to `BigInt` above 31 bits.
+- **QUDS-152 — Literal Union Types (`type HttpMethod = "GET" | "POST"`):** Restricts a `String` or `int` domain to an explicit finite set of literals with exhaustive `match`, `is`/`is!`, strict `to` and safe `to?` conversions, and `.values`.
+- **QUDS-153 — Structured Concurrency `await race:` and `await settled:`:** `await race:` awaits concurrent arms and returns the first to settle; `await settled:` awaits all arms concurrently and returns a tuple of `Result<T, Object>` values in source order without failing the whole batch on individual errors.
+- **QUDS-155 — Compile-time Validated Typed Regex (`regex"..."flags`):** Validates regular expression syntax and flags (`i`, `m`, `s`, `u`) at compile time, caches compiled `QudsRegex<T>` instances at top level, and infers Dart 3 typed Record return shapes from named capture groups `(?<name>...)` (marking optional or alternation-branched child groups nullable).
+- **QUDS-156 — Sendable Inter-Isolate Data Passing (`await isolate:`):** Extends QUDS-030 so top-level and static calls inside `await isolate:` accept sendable local arguments (primitives, typed buffers, `SendPort`, collections, records, `value class`, `unit`, `flags`, `LiteralUnion`, `Result`, and sendable user classes) verified statically at compile time (`E805` for closures, `Completer`, `Channel`, `Stream`, native handles, or classes holding them), lowered to top-level `Isolate.run` trampolines that never capture `this`.
+
+

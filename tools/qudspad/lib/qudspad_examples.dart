@@ -342,4 +342,38 @@ s.render()
 print("3D scene rendered! Drag the Camera Orbit slider to rotate.")
 ''',
   ),
+  QudsPadExample(
+    id: 'typed_regex_flags_bijection',
+    titleEn: 'Typed Regex, Flags & Bijection',
+    titleAr: 'التعبيرات النمطية الموثّقة والأعلام والتقابل',
+    subtitleEn: 'Compile-time regex"...", bitflags, literal unions & 1-to-1 maps',
+    subtitleAr: 'تحقق وقت الترجمة مع regex"..." وflags وbijection والاتحادات الحرفية',
+    category: 'Language',
+    source: r'''
+# Modern Quds: Typed Regex, Flags, Literal Unions & Bijection
+
+flags Permission:
+  read
+  write
+  admin
+
+type HttpMethod = "GET" | "POST" | "DELETE"
+
+bijection StatusCode(code: int <-> label: String):
+  200 <-> "OK"
+  404 <-> "Not Found"
+  500 <-> "Server Error"
+
+dateRx = regex"^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$"
+parsed = dateRx.parse("2026-12-09")
+if parsed != null:
+  print("Parsed date: {parsed.year}/{parsed.month}/{parsed.day}")
+
+perms = Permission.read | Permission.write
+print("Has write: {Permission.write in perms}, names: {perms.names}")
+
+method: HttpMethod = "POST"
+print("HTTP {method} -> {StatusCode.toLabel(200)} (code={StatusCode.toCode('Not Found')})")
+''',
+  ),
 ];

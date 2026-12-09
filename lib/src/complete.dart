@@ -1240,7 +1240,12 @@ void _members(
   }
   final onType = symbol != null &&
       (symbol.nativeTop?.isType == true ||
-          symbol.classDeclaration != null && symbol.classCase == null);
+          symbol.classDeclaration != null && symbol.classCase == null ||
+          (name != null &&
+              symbol.dartName == name &&
+              (compilation.semantics.flags.containsKey(name) ||
+                  compilation.semantics.literalUnions.containsKey(name) ||
+                  compilation.semantics.units.containsKey(name))));
   final type = onType
       ? symbol.classDeclaration?.name ?? symbol.type
       : symbol?.type ?? _expressionType(compilation, source, dot);
@@ -1287,6 +1292,66 @@ String? _memberType(Compilation compilation, String type, String name) {
   if (bare.startsWith('Event<') && bare.endsWith('>') && name == 'add') {
     final payload = bare.substring(6, bare.length - 1);
     return '($payload) -> void';
+  }
+  if (bare.startsWith('QudsRegex<') && bare.endsWith('>')) {
+    final inner = bare.substring(10, bare.length - 1).trim();
+    switch (name) {
+      case 'pattern':
+        return 'String';
+      case 'raw':
+        return 'RegExp';
+      case 'matches' || 'exactMatch':
+        return '(String) -> bool';
+      case 'parse':
+        return '(String) -> ${inner.endsWith('?') ? inner : '$inner?'}';
+      case 'parseAll':
+        return '(String) -> List<$inner>';
+      case 'replaceAll' || 'replaceFirst':
+        return '(String, String) -> String';
+      case 'split':
+        return '(String) -> List<String>';
+    }
+  }
+  if (bare.startsWith('(') && bare.endsWith(')')) {
+    var pos = 0;
+    for (final (fieldName, fieldType) in splitRecordTypeFields(bare)) {
+      if (fieldName != null) {
+        if (fieldName == name) return fieldType;
+      } else {
+        pos++;
+        if (name == '\$$pos') return fieldType;
+      }
+    }
+  }
+  final bij = compilation.semantics.bijections[bare];
+  if (bij != null) {
+    if (name == 'forward') return 'Map<${bij.leftType}, ${bij.rightType}>';
+    if (name == 'backward') return 'Map<${bij.rightType}, ${bij.leftType}>';
+    if (name == 'lefts') return 'List<${bij.leftType}>';
+    if (name == 'rights') return 'List<${bij.rightType}>';
+    if (name == 'length') return 'int';
+    if (name == 'containsLeft') return '(${bij.leftType}) -> bool';
+    if (name == 'containsRight') return '(${bij.rightType}) -> bool';
+    if (bij.toRightAccessor == name) {
+      return '(${bij.leftType}) -> ${bij.rightType}?';
+    }
+    if (bij.toLeftAccessor == name) {
+      return '(${bij.rightType}) -> ${bij.leftType}?';
+    }
+  }
+  final flagsInfo = compilation.semantics.flags[bare];
+  if (flagsInfo != null) {
+    if (flagsInfo.members.containsKey(name)) return flagsInfo.name;
+    if (name == 'fromNames') return '(List<String>) -> ${flagsInfo.name}';
+    if (name == 'bits') return flagsInfo.bitsType;
+    if (name == 'isEmpty' || name == 'isNotEmpty') return 'bool';
+    if (name == 'names') return 'List<String>';
+    if (name == 'contains') return '(${flagsInfo.name}) -> bool';
+  }
+  final litUnion = compilation.semantics.literalUnions[bare];
+  if (litUnion != null) {
+    if (name == 'values') return 'List<${litUnion.name}>';
+    bare = litUnion.baseType;
   }
   final declaration = readonlyClassFor(compilation.semantics, bare);
   if (declaration != null) {
@@ -1595,6 +1660,101 @@ void _typeMembers(
   if (!onType && bare.startsWith('Event<') && bare.endsWith('>')) {
     final payload = bare.substring(6, bare.length - 1);
     add(_plain('add', 2, '($payload) -> void', range, sort: '1'));
+    return;
+  }
+  if (!onType && bare.startsWith('QudsRegex<') && bare.endsWith('>')) {
+    final inner = bare.substring(10, bare.length - 1).trim();
+    final nullableInner = inner.endsWith('?') ? inner : '$inner?';
+    add(_plain('pattern', 10, 'String', range, sort: '0'));
+    add(_plain('raw', 10, 'RegExp', range, sort: '0'));
+    add(_plain('matches', 2, '(String) -> bool', range, sort: '1'));
+    add(_plain('exactMatch', 2, '(String) -> bool', range, sort: '1'));
+    add(_plain('parse', 2, '(String) -> $nullableInner', range, sort: '1'));
+    add(_plain('parseAll', 2, '(String) -> List<$inner>', range, sort: '1'));
+    add(_plain('replaceAll', 2, '(String, String) -> String', range,
+        sort: '1'));
+    add(_plain('replaceFirst', 2, '(String, String) -> String', range,
+        sort: '1'));
+    add(_plain('split', 2, '(String) -> List<String>', range, sort: '1'));
+    return;
+  }
+  if (!onType && bare.startsWith('(') && bare.endsWith(')')) {
+    var pos = 0;
+    for (final (fieldName, fieldType) in splitRecordTypeFields(bare)) {
+      if (fieldName != null) {
+        add(_plain(fieldName, 5, fieldType, range, sort: '0'));
+      } else {
+        pos++;
+        add(_plain('\$$pos', 5, fieldType, range, sort: '0'));
+      }
+    }
+    return;
+  }
+  final bij = compilation.semantics.bijections[bare];
+  if (bij != null) {
+    add(_plain('forward', 10, 'Map<${bij.leftType}, ${bij.rightType}>', range,
+        sort: '0'));
+    add(_plain('backward', 10, 'Map<${bij.rightType}, ${bij.leftType}>', range,
+        sort: '0'));
+    add(_plain('lefts', 10, 'List<${bij.leftType}>', range, sort: '0'));
+    add(_plain('rights', 10, 'List<${bij.rightType}>', range, sort: '0'));
+    add(_plain('length', 10, 'int', range, sort: '0'));
+    add(_plain('containsLeft', 2, '(${bij.leftType}) -> bool', range,
+        sort: '1'));
+    add(_plain('containsRight', 2, '(${bij.rightType}) -> bool', range,
+        sort: '1'));
+    if (bij.toRightAccessor != null) {
+      add(_plain(bij.toRightAccessor!, 2,
+          '(${bij.leftType}) -> ${bij.rightType}?', range,
+          sort: '0'));
+    }
+    if (bij.toLeftAccessor != null) {
+      add(_plain(bij.toLeftAccessor!, 2,
+          '(${bij.rightType}) -> ${bij.leftType}?', range,
+          sort: '0'));
+    }
+    return;
+  }
+  final flagsInfo = compilation.semantics.flags[bare];
+  if (flagsInfo != null) {
+    if (onType) {
+      for (final member in flagsInfo.members.keys) {
+        add(_plain(member, 20, flagsInfo.name, range, sort: '0'));
+      }
+      add(_plain('fromNames', 2, '(List<String>) -> ${flagsInfo.name}', range,
+          sort: '1'));
+    } else {
+      add(_plain('bits', 10, flagsInfo.bitsType, range, sort: '0'));
+      add(_plain('isEmpty', 10, 'bool', range, sort: '0'));
+      add(_plain('isNotEmpty', 10, 'bool', range, sort: '0'));
+      add(_plain('names', 10, 'List<String>', range, sort: '0'));
+      add(_plain('contains', 2, '(${flagsInfo.name}) -> bool', range,
+          sort: '1'));
+    }
+    return;
+  }
+  final litUnion = compilation.semantics.literalUnions[bare];
+  if (litUnion != null) {
+    if (onType) {
+      add(_plain('values', 5, 'List<${litUnion.name}>', range, sort: '0'));
+      return;
+    }
+    bare = litUnion.baseType;
+  }
+  final unitInfo = compilation.semantics.units[bare];
+  if (unitInfo != null) {
+    if (onType) {
+      for (final scale in unitInfo.factors.keys) {
+        add(_plain(
+            scale, 2, '(${unitInfo.underlyingType}) -> ${unitInfo.name}', range,
+            sort: '0'));
+      }
+    } else {
+      add(_plain('value', 10, unitInfo.underlyingType, range, sort: '0'));
+      for (final scale in unitInfo.factors.keys) {
+        add(_plain('in$scale', 10, 'double', range, sort: '1'));
+      }
+    }
     return;
   }
   final declaration = known ?? readonlyClassFor(compilation.semantics, bare);

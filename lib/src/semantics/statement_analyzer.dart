@@ -1013,6 +1013,7 @@ mixin _StatementAnalyzer on _AnalyzerBase {
         fail('A section header belongs at the top level', node);
       case AliasDeclaration():
       case UnitDeclaration():
+      case BijectionDeclaration():
       case ExtensionDeclaration():
       case ClassDeclaration():
       case ImportDeclaration():

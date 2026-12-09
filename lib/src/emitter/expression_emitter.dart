@@ -1449,6 +1449,10 @@ mixin _ExpressionEmitter on _DartEmitterBase {
   String _index(IndexExpression node, {bool constantContext = false}) {
     final object = expression(node.object, constantContext: constantContext);
     final index = expression(node.index, constantContext: constantContext);
+    final bijForward = model.bijectionIndexForward[node];
+    if (bijForward != null) {
+      return '$object.${bijForward ? 'forward' : 'backward'}[$index]';
+    }
     final customOp = model.operatorCalls[node];
     final customSym = customOp == null ? null : model.declarations[customOp];
     if (customOp != null &&

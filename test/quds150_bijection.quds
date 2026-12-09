@@ -1,0 +1,42 @@
+bijection HttpStatus:
+  200 <-> "OK"
+  404 <-> "Not Found"
+  500 <-> "Server Error"
+
+bijection Lang(code <-> name):
+  "ar" <-> "العربية"
+  "en" <-> "English"
+  "fr" <-> "Français"
+
+bijection Shift:
+  "A" <-> "B"
+  "B" <-> "C"
+
+test "distinct-type bijection supports direct bidirectional [] indexing and metadata":
+  expect(HttpStatus[200], equals("OK"))
+  expect(HttpStatus[404], equals("Not Found"))
+  expect(HttpStatus[999], equals(null))
+  expect(HttpStatus["Server Error"], equals(500))
+  expect(HttpStatus["Unknown"], equals(null))
+  expect(HttpStatus.length, equals(3))
+  expect(HttpStatus.containsLeft(200), equals(true))
+  expect(HttpStatus.containsLeft(201), equals(false))
+  expect(HttpStatus.containsRight("OK"), equals(true))
+  expect(HttpStatus.lefts, equals([200, 404, 500]))
+  expect(HttpStatus.rights, equals(["OK", "Not Found", "Server Error"]))
+
+test "named bijection generates typed toRight / toLeft accessors for same-type sides":
+  expect(Lang.toName("ar"), equals("العربية"))
+  expect(Lang.toName("en"), equals("English"))
+  expect(Lang.toName("de"), equals(null))
+  expect(Lang.toCode("English"), equals("en"))
+  expect(Lang.toCode("العربية"), equals("ar"))
+  expect(Lang.toCode("Deutsch"), equals(null))
+  expect(Lang.forward["fr"], equals("Français"))
+  expect(Lang.backward["Français"], equals("fr"))
+
+test "overlapping same-type bijection uses explicit forward and backward unambiguously":
+  expect(Shift.forward["B"], equals("C"))
+  expect(Shift.backward["B"], equals("A"))
+  expect(Shift.forward["A"], equals("B"))
+  expect(Shift.backward["C"], equals("B"))

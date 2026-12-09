@@ -1641,6 +1641,9 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
             fn.bind(container as QudsInstance), [index], const {}, span);
       }
     }
+    if (container is QudsBijection) {
+      return container.lookupDirect(index, span);
+    }
     if (container is List) {
       final idx = _expectInt(index, span);
       final resolved = idx < 0 ? container.length + idx : idx;

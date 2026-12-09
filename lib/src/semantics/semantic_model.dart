@@ -146,6 +146,8 @@ class SemanticModel {
     String resultType,
     bool resultIsInt,
   })>{};
+  final bijections = <String, BijectionInfo>{};
+  final bijectionIndexForward = <IndexExpression, bool>{};
   final references = <Node, Symbol>{};
   final declarations = <Node, Symbol>{};
   final assignments = <Binding>{};
@@ -818,4 +820,30 @@ class UnitInfo {
   final String? formulaRight;
 
   bool get isInt => underlyingType == 'int';
+}
+
+/// Static metadata for a compile-time 1-to-1 `bijection` declaration.
+class BijectionInfo {
+  /// Creates a [BijectionInfo].
+  const BijectionInfo({
+    required this.declaration,
+    required this.name,
+    required this.leftType,
+    required this.rightType,
+    required this.entries,
+    this.leftName,
+    this.rightName,
+    this.toRightAccessor,
+    this.toLeftAccessor,
+  });
+
+  final BijectionDeclaration declaration;
+  final String name;
+  final String leftType;
+  final String rightType;
+  final String? leftName;
+  final String? rightName;
+  final String? toRightAccessor;
+  final String? toLeftAccessor;
+  final List<(Object, Object)> entries;
 }

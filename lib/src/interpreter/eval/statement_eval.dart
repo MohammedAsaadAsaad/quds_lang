@@ -312,6 +312,9 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
       case UnitDeclaration():
         _registerUnit(stmt, env);
         return null;
+      case BijectionDeclaration():
+        _registerBijection(stmt, env);
+        return null;
 
       case ExtensionDeclaration():
         registerExtension(stmt, env);
@@ -1355,5 +1358,77 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
         if (l != r) _compoundUnitRules[(stmt.name, divOp, r)] = l;
       }
     }
+  }
+
+  @override
+  void _registerBijection(BijectionDeclaration stmt, QudsEnvironment env) {
+    (Object, String) evalConst(Expression expr) {
+      switch (expr) {
+        case Literal(:final value):
+          if (value is int) return (value, 'int');
+          if (value is double) return (value, 'double');
+          if (value is String) return (value, 'String');
+          if (value is bool) return (value, 'bool');
+          throw QudsRuntimeException(
+              'Bijection `${stmt.name}` entries must be constant literals.',
+              expr.span);
+        case UnaryExpression(:final operator, :final operand):
+          final (v, t) = evalConst(operand);
+          if (operator == '-' && v is int) return (-v, 'int');
+          if (operator == '-' && v is double) return (-v, 'double');
+          if (operator == '+' && v is num) return (v, t);
+          throw QudsRuntimeException(
+              'Unsupported operator `$operator` in bijection `${stmt.name}`.',
+              expr.span);
+        default:
+          throw QudsRuntimeException(
+              'Bijection `${stmt.name}` entries must be compile-time constants.',
+              expr.span);
+      }
+    }
+
+    String cap(String s) =>
+        s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
+    final forward = <Object?, Object?>{};
+    final backward = <Object?, Object?>{};
+    final lefts = <Object?>[];
+    final rights = <Object?>[];
+    String? leftType = stmt.leftTypeHint;
+    String? rightType = stmt.rightTypeHint;
+    for (final entry in stmt.entries) {
+      final (lv, lt) = evalConst(entry.left);
+      final (rv, rt) = evalConst(entry.right);
+      leftType ??= lt;
+      rightType ??= rt;
+      if (forward.containsKey(lv)) {
+        throw QudsRuntimeException(
+          'Duplicate left value `$lv` in bijection `${stmt.name}` (must be 1-to-1).',
+          entry.left.span,
+        );
+      }
+      if (backward.containsKey(rv)) {
+        throw QudsRuntimeException(
+          'Duplicate right value `$rv` in bijection `${stmt.name}` (must be 1-to-1).',
+          entry.right.span,
+        );
+      }
+      forward[lv] = rv;
+      backward[rv] = lv;
+      lefts.add(lv);
+      rights.add(rv);
+    }
+    final bij = QudsBijection(
+      name: stmt.name,
+      leftType: leftType ?? 'Object',
+      rightType: rightType ?? 'Object',
+      forward: forward,
+      backward: backward,
+      lefts: lefts,
+      rights: rights,
+      toRightAccessor:
+          stmt.rightName == null ? null : 'to${cap(stmt.rightName!)}',
+      toLeftAccessor: stmt.leftName == null ? null : 'to${cap(stmt.leftName!)}',
+    );
+    env.define(stmt.name, bij);
   }
 }

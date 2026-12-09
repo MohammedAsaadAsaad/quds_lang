@@ -1932,6 +1932,7 @@ class QudsLiveStaticAnalyzer {
         case SectionDeclaration():
         case AliasDeclaration():
         case UnitDeclaration():
+        case BijectionDeclaration():
         case AnnotationDeclaration():
           break;
       }

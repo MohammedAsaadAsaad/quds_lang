@@ -985,6 +985,105 @@ class QudsUnitValue implements QudsMemberObject {
   String toString() => '$value';
 }
 
+/// Runtime value of a compile-time 1-to-1 `bijection` declaration.
+class QudsBijection implements QudsMemberObject {
+  QudsBijection({
+    required this.name,
+    required this.leftType,
+    required this.rightType,
+    required this.forward,
+    required this.backward,
+    required this.lefts,
+    required this.rights,
+    this.toRightAccessor,
+    this.toLeftAccessor,
+  });
+
+  final String name;
+  final String leftType;
+  final String rightType;
+  final Map<Object?, Object?> forward;
+  final Map<Object?, Object?> backward;
+  final List<Object?> lefts;
+  final List<Object?> rights;
+  final String? toRightAccessor;
+  final String? toLeftAccessor;
+
+  @override
+  String get qudsTypeName => name;
+
+  bool _matchesSide(Object? value, String sideType) => switch (sideType) {
+        'int' => value is int,
+        'double' => value is double,
+        'num' => value is num,
+        'String' => value is String,
+        'bool' => value is bool,
+        _ => true,
+      };
+
+  Object? lookupDirect(Object? key, SourceSpan span) {
+    if (leftType == rightType) {
+      throw QudsRuntimeException(
+        'Ambiguous bijection lookup on `$name` (both sides are `$leftType`); use `$name.forward[...]` or `$name.backward[...]`.',
+        span,
+      );
+    }
+    final isLeft = _matchesSide(key, leftType);
+    final isRight = _matchesSide(key, rightType);
+    if (isLeft && !isRight) return forward[key];
+    if (isRight && !isLeft) return backward[key];
+    throw QudsRuntimeException(
+      'Bijection `$name` expects `$leftType` or `$rightType`, got `${key.runtimeType}`.',
+      span,
+    );
+  }
+
+  @override
+  Object? resolveMember(String memberName, SourceSpan span) {
+    switch (memberName) {
+      case 'forward':
+        return Map<Object?, Object?>.unmodifiable(forward);
+      case 'backward':
+        return Map<Object?, Object?>.unmodifiable(backward);
+      case 'lefts':
+        return List<Object?>.unmodifiable(lefts);
+      case 'rights':
+        return List<Object?>.unmodifiable(rights);
+      case 'length':
+        return forward.length;
+      case 'containsLeft':
+        return QudsNativeFunction(
+          '$name.containsLeft',
+          (pos, named, ctx) => pos.isNotEmpty && forward.containsKey(pos.first),
+          isSync: true,
+        );
+      case 'containsRight':
+        return QudsNativeFunction(
+          '$name.containsRight',
+          (pos, named, ctx) =>
+              pos.isNotEmpty && backward.containsKey(pos.first),
+          isSync: true,
+        );
+    }
+    if (toRightAccessor != null && memberName == toRightAccessor) {
+      return QudsNativeFunction(
+        '$name.$memberName',
+        (pos, named, ctx) => pos.isEmpty ? null : forward[pos.first],
+        isSync: true,
+      );
+    }
+    if (toLeftAccessor != null && memberName == toLeftAccessor) {
+      return QudsNativeFunction(
+        '$name.$memberName',
+        (pos, named, ctx) => pos.isEmpty ? null : backward[pos.first],
+        isSync: true,
+      );
+    }
+    throw QudsRuntimeException(
+        'Bijection `$name` has no member `$memberName`.', span);
+  }
+}
+
 /// Interface for runtime objects that expose a custom Quds type name.
 abstract interface class QudsNamedType {
   String get qudsTypeName;

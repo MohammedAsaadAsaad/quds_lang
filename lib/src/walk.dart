@@ -70,6 +70,11 @@ void walkAst(Node node, void Function(Node node) visit,
         for (final s in scales) {
           walkAst(s.factorExpr, visit);
         }
+      case BijectionDeclaration(:final entries):
+        for (final entry in entries) {
+          walkAst(entry.left, visit);
+          walkAst(entry.right, visit);
+        }
       case UnaryExpression(:final operand):
         walkAst(operand, visit);
       case BinaryExpression(:final left, :final right):

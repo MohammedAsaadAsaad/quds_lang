@@ -98,6 +98,9 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
       case UnitDeclaration():
         _registerUnit(stmt, env);
         return null;
+      case BijectionDeclaration():
+        _registerBijection(stmt, env);
+        return null;
       case ExpressionStatement(:final expression):
         return _evalExprFast(expression, env);
       case Binding():

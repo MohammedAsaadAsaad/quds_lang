@@ -195,6 +195,12 @@ mixin _StatementParserMixin on _ParserBase {
             peek(2).kind == TokenKind.equals)) {
       return unitDeclaration(span, visibility: topVisibility);
     }
+    if (word('bijection') &&
+        peek().kind == TokenKind.identifier &&
+        (peek(2).kind == TokenKind.colon ||
+            peek(2).kind == TokenKind.leftParen)) {
+      return bijectionDeclaration(span, visibility: topVisibility);
+    }
     if (word('enum')) {
       return enumDeclaration(span, notes, visibility: topVisibility);
     }

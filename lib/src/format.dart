@@ -218,6 +218,7 @@ const _binaryOperatorKinds = {
   TokenKind.greater,
   TokenKind.greaterEqual,
   TokenKind.arrow,
+  TokenKind.doubleArrow,
   TokenKind.questionQuestion,
   TokenKind.questionQuestionEquals,
   TokenKind.pipe,

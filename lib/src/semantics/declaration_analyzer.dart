@@ -232,6 +232,8 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
           break;
         case UnitDeclaration():
           registerUnit(statement);
+        case BijectionDeclaration():
+          registerBijection(statement);
         case ImportDeclaration():
           registerImport(statement);
         case PartDirective():
@@ -2951,6 +2953,131 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
         error(
           'E300',
           'Unit scale factor must be a compile-time numeric expression',
+          expr,
+        );
+    }
+  }
+
+  static String _capitalizeIdent(String s) =>
+      s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
+
+  void registerBijection(BijectionDeclaration node) {
+    if (node.entries.isEmpty) {
+      error('E300', 'bijection ${node.name} must declare at least one entry',
+          node);
+    }
+    if (node.leftName != null &&
+        node.rightName != null &&
+        node.leftName == node.rightName) {
+      error(
+        'E300',
+        'Bijection ${node.name} side names must be distinct (got "${node.leftName}" on both sides)',
+        node,
+      );
+    }
+    String? leftType = node.leftTypeHint;
+    String? rightType = node.rightTypeHint;
+    if (leftType != null) validateType(leftType, node, allowVoid: false);
+    if (rightType != null) validateType(rightType, node, allowVoid: false);
+
+    final seenLeft = <Object>{};
+    final seenRight = <Object>{};
+    final resolvedEntries = <(Object, Object)>[];
+    for (final entry in node.entries) {
+      final (lVal, lType) = _evalBijectionConst(entry.left, node.name);
+      final (rVal, rType) = _evalBijectionConst(entry.right, node.name);
+      if (leftType == null) {
+        leftType = lType;
+      } else if (leftType != lType) {
+        if ((leftType == 'int' && lType == 'double') ||
+            (leftType == 'double' && lType == 'int')) {
+          leftType = 'num';
+        } else {
+          error(
+            'E300',
+            'Bijection ${node.name} left value has type $lType, expected $leftType',
+            entry.left,
+          );
+        }
+      }
+      if (rightType == null) {
+        rightType = rType;
+      } else if (rightType != rType) {
+        if ((rightType == 'int' && rType == 'double') ||
+            (rightType == 'double' && rType == 'int')) {
+          rightType = 'num';
+        } else {
+          error(
+            'E300',
+            'Bijection ${node.name} right value has type $rType, expected $rightType',
+            entry.right,
+          );
+        }
+      }
+      if (!seenLeft.add(lVal)) {
+        error(
+          'E300',
+          'Duplicate left value "$lVal" in bijection ${node.name} (bijection must be 1-to-1)',
+          entry.left,
+        );
+      }
+      if (!seenRight.add(rVal)) {
+        error(
+          'E300',
+          'Duplicate right value "$rVal" in bijection ${node.name} (bijection must be 1-to-1)',
+          entry.right,
+        );
+      }
+      resolvedEntries.add((lVal, rVal));
+    }
+    final info = BijectionInfo(
+      declaration: node,
+      name: node.name,
+      leftType: leftType!,
+      rightType: rightType!,
+      leftName: node.leftName,
+      rightName: node.rightName,
+      toRightAccessor: node.rightName == null
+          ? null
+          : 'to${_capitalizeIdent(node.rightName!)}',
+      toLeftAccessor: node.leftName == null
+          ? null
+          : 'to${_capitalizeIdent(node.leftName!)}',
+      entries: resolvedEntries,
+    );
+    model.bijections[node.name] = info;
+    final sym = Symbol(node.name, node.name, node.name,
+        documentation: node.documentation);
+    _global.symbols[node.name] = sym;
+    model.declarations[node] = sym;
+  }
+
+  (Object, String) _evalBijectionConst(Expression expr, String bijName) {
+    switch (expr) {
+      case Literal(:final value):
+        if (value is int) return (value, 'int');
+        if (value is double) return (value, 'double');
+        if (value is String) return (value, 'String');
+        if (value is bool) return (value, 'bool');
+        error(
+          'E300',
+          'Bijection $bijName entries must be non-null constant literals (int, double, String, bool)',
+          expr,
+        );
+      case UnaryExpression(:final operator, :final operand):
+        final (v, t) = _evalBijectionConst(operand, bijName);
+        if (operator == '-' && v is int) return (-v, 'int');
+        if (operator == '-' && v is double) return (-v, 'double');
+        if (operator == '+' && v is num) return (v, t);
+        error(
+          'E300',
+          'Unsupported unary operator $operator in bijection $bijName entry',
+          expr,
+        );
+      default:
+        error(
+          'E300',
+          'Bijection $bijName entries must be compile-time constant literals',
           expr,
         );
     }

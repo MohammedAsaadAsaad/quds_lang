@@ -55,6 +55,7 @@ enum TokenKind {
   at,
   toQuestion,
   withQuestion,
+  doubleArrow,
   newline,
   indent,
   dedent,
@@ -506,6 +507,13 @@ class _Scanner {
         advance();
         advance();
         emit(TokenKind.pipeQuestionGreater, start, sl, sc);
+        continue;
+      }
+      if (triple == '<->') {
+        advance();
+        advance();
+        advance();
+        emit(TokenKind.doubleArrow, start, sl, sc);
         continue;
       }
       const pairs = {

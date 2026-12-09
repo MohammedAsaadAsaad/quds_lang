@@ -66,6 +66,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
       if (node is AnnotationDeclaration) _emitAnnotation(node);
       if (node is ClassDeclaration) emitClass(node);
       if (node is UnitDeclaration) _emitUnit(node);
+      if (node is BijectionDeclaration) _emitBijection(node);
       if (node is ExtensionDeclaration) emitExtension(node);
     }
     for (final owner in topLevel.whereType<ClassDeclaration>()) {
@@ -85,6 +86,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
       } else if (node is! ImportDeclaration &&
           node is! ClassDeclaration &&
           node is! UnitDeclaration &&
+          node is! BijectionDeclaration &&
           node is! ExtensionDeclaration &&
           node is! AliasDeclaration &&
           node is! AnnotationDeclaration &&
@@ -106,6 +108,53 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
         yield node;
       }
     }
+  }
+
+  String _dartBijectionLiteral(Object value) {
+    if (value is String) return "'${_quote(value)}'";
+    return '$value';
+  }
+
+  void _emitBijection(BijectionDeclaration node) {
+    final info = model.bijections[node.name];
+    if (info == null) return;
+    final name = info.name;
+    final lt = _dartType(info.leftType);
+    final rt = _dartType(info.rightType);
+    _out.writeln();
+    _nextOutputLine++;
+    line('abstract final class $name {');
+    _depth++;
+    final fwdEntries = info.entries
+        .map((e) =>
+            '${_dartBijectionLiteral(e.$1)}: ${_dartBijectionLiteral(e.$2)}')
+        .join(', ');
+    final bwdEntries = info.entries
+        .map((e) =>
+            '${_dartBijectionLiteral(e.$2)}: ${_dartBijectionLiteral(e.$1)}')
+        .join(', ');
+    final leftItems =
+        info.entries.map((e) => _dartBijectionLiteral(e.$1)).join(', ');
+    final rightItems =
+        info.entries.map((e) => _dartBijectionLiteral(e.$2)).join(', ');
+    line('static const Map<$lt, $rt> forward = <$lt, $rt>{$fwdEntries};');
+    line('static const Map<$rt, $lt> backward = <$rt, $lt>{$bwdEntries};');
+    line('static const List<$lt> lefts = <$lt>[$leftItems];');
+    line('static const List<$rt> rights = <$rt>[$rightItems];');
+    line('static const int length = ${info.entries.length};');
+    line('static bool containsLeft($lt value) => forward.containsKey(value);');
+    line(
+        'static bool containsRight($rt value) => backward.containsKey(value);');
+    if (info.toRightAccessor != null) {
+      final p = info.leftName ?? 'value';
+      line('static $rt? ${info.toRightAccessor}($lt $p) => forward[$p];');
+    }
+    if (info.toLeftAccessor != null) {
+      final p = info.rightName ?? 'value';
+      line('static $lt? ${info.toLeftAccessor}($rt $p) => backward[$p];');
+    }
+    _depth--;
+    line('}');
   }
 
   void _emitUnit(UnitDeclaration node) {

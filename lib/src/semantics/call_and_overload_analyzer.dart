@@ -61,6 +61,51 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
         model.references[callee] = Symbol(callee.name, callee.name, unit.name);
         return unit.name;
       }
+      final bij = model.bijections[unitName];
+      if (bij != null) {
+        final sym = _scope.lookup(unitName);
+        if (sym != null) model.references[callee.object] = sym;
+        model.types[callee.object] = bij.name;
+        String? expectedArg;
+        String? returnType;
+        if (callee.name == 'containsLeft') {
+          expectedArg = bij.leftType;
+          returnType = 'bool';
+        } else if (callee.name == 'containsRight') {
+          expectedArg = bij.rightType;
+          returnType = 'bool';
+        } else if (bij.toRightAccessor != null &&
+            callee.name == bij.toRightAccessor) {
+          expectedArg = bij.leftType;
+          returnType = nullableType(bij.rightType);
+        } else if (bij.toLeftAccessor != null &&
+            callee.name == bij.toLeftAccessor) {
+          expectedArg = bij.rightType;
+          returnType = nullableType(bij.leftType);
+        }
+        if (expectedArg == null || returnType == null) {
+          error(
+              'E300',
+              'Unknown method "${callee.name}" on bijection ${bij.name}',
+              callee);
+        }
+        if (node.arguments.length != 1 || node.arguments.single.name != null) {
+          error(
+              'E300',
+              '${bij.name}.${callee.name}(...) expects a single positional $expectedArg argument',
+              node);
+        }
+        final argType = expression(node.arguments.single.value);
+        if (!compatible(argType, expectedArg)) {
+          error(
+              'E300',
+              '${bij.name}.${callee.name}(...) expects $expectedArg, got $argType',
+              node.arguments.single.value);
+        }
+        model.references[callee] =
+            Symbol(callee.name, callee.name, '($expectedArg) -> $returnType');
+        return returnType;
+      }
       final owner = _scope.lookup(unitName);
       if (owner?.namespace != null) {
         return _callPrefixed(node, callee, owner!);

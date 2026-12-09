@@ -1004,6 +1004,61 @@ class UnitDeclaration extends Statement {
   final String visibility;
 }
 
+/// A single bidirectional pair (`left <-> right`) in a `bijection` declaration.
+class BijectionEntry {
+  /// Creates a [BijectionEntry].
+  const BijectionEntry(this.left, this.right, this.span);
+
+  /// Left-hand constant expression.
+  final Expression left;
+
+  /// Right-hand constant expression.
+  final Expression right;
+
+  /// Source span of this entry.
+  final SourceSpan span;
+}
+
+/// AST node representing a compile-time 1-to-1 `bijection` declaration.
+class BijectionDeclaration extends Statement {
+  /// Creates a [BijectionDeclaration].
+  const BijectionDeclaration(
+    this.name,
+    this.entries,
+    super.span, {
+    this.leftName,
+    this.rightName,
+    this.leftTypeHint,
+    this.rightTypeHint,
+    this.documentation,
+    this.visibility = '',
+  });
+
+  /// The bijection name (e.g. `HttpStatus`, `Lang`).
+  final String name;
+
+  /// Optional left side identifier name (e.g. `code`).
+  final String? leftName;
+
+  /// Optional right side identifier name (e.g. `name`).
+  final String? rightName;
+
+  /// Optional explicit left type annotation.
+  final String? leftTypeHint;
+
+  /// Optional explicit right type annotation.
+  final String? rightTypeHint;
+
+  /// Bidirectional entries (`left <-> right`).
+  final List<BijectionEntry> entries;
+
+  /// `#` or `///` lines immediately above this declaration.
+  final String? documentation;
+
+  /// Empty or `internal`.
+  final String visibility;
+}
+
 /// AST node representing a require statement.
 class RequireStatement extends Statement {
   /// Creates a [RequireStatement] AST node.

@@ -84,6 +84,7 @@ class _WebDartPreviewEmitter {
           stmt is ClassDeclaration ||
           stmt is AliasDeclaration ||
           stmt is UnitDeclaration ||
+          stmt is BijectionDeclaration ||
           stmt is ExtensionDeclaration) {
         decls.add(stmt);
       } else {
@@ -176,6 +177,8 @@ class _WebDartPreviewEmitter {
             '${_pad}typedef ${stmt.name} = ${_dartType(stmt.target)};');
       case UnitDeclaration():
         _emitUnitPreview(stmt);
+      case BijectionDeclaration():
+        _emitBijectionPreview(stmt);
       case Binding():
         _emitBinding(stmt);
       case ReturnStatement():
@@ -813,6 +816,33 @@ class _WebDartPreviewEmitter {
       final f = _expr(s.factorExpr);
       _out.writeln(
           '${_pad}factory ${unit.name}.${s.name}(${unit.underlyingType == 'int' ? 'int' : 'num'} v) => ${unit.name}(${unit.underlyingType == 'int' ? 'v * ($f)' : 'v.toDouble() * ($f)'});');
+    }
+    _indent--;
+    _out.writeln('$_pad}');
+  }
+
+  void _emitBijectionPreview(BijectionDeclaration bij) {
+    String cap(String s) =>
+        s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
+    _out.writeln('${_pad}abstract final class ${bij.name} {');
+    _indent++;
+    final fwd = bij.entries
+        .map((e) => '${_expr(e.left)}: ${_expr(e.right)}')
+        .join(', ');
+    final bwd = bij.entries
+        .map((e) => '${_expr(e.right)}: ${_expr(e.left)}')
+        .join(', ');
+    _out.writeln('${_pad}static const forward = {$fwd};');
+    _out.writeln('${_pad}static const backward = {$bwd};');
+    if (bij.rightName != null) {
+      final p = bij.leftName ?? 'key';
+      _out.writeln(
+          '${_pad}static Object? to${cap(bij.rightName!)}(Object $p) => forward[$p];');
+    }
+    if (bij.leftName != null) {
+      final p = bij.rightName ?? 'value';
+      _out.writeln(
+          '${_pad}static Object? to${cap(bij.leftName!)}(Object $p) => backward[$p];');
     }
     _indent--;
     _out.writeln('$_pad}');

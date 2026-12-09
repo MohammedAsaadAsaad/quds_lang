@@ -951,6 +951,56 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       }
       error('E300', 'No member ${node.name} on unit $base', node);
     }
+    final bijInfo = model.bijections[base];
+    if (bijInfo != null) {
+      if (node.name == 'forward') {
+        final t = 'Map<${bijInfo.leftType}, ${bijInfo.rightType}>';
+        model.references[node] = Symbol('forward', 'forward', t);
+        return t;
+      }
+      if (node.name == 'backward') {
+        final t = 'Map<${bijInfo.rightType}, ${bijInfo.leftType}>';
+        model.references[node] = Symbol('backward', 'backward', t);
+        return t;
+      }
+      if (node.name == 'lefts') {
+        final t = 'List<${bijInfo.leftType}>';
+        model.references[node] = Symbol('lefts', 'lefts', t);
+        return t;
+      }
+      if (node.name == 'rights') {
+        final t = 'List<${bijInfo.rightType}>';
+        model.references[node] = Symbol('rights', 'rights', t);
+        return t;
+      }
+      if (node.name == 'length') {
+        model.references[node] = Symbol('length', 'length', 'int');
+        return 'int';
+      }
+      if (node.name == 'containsLeft') {
+        final t = '(${bijInfo.leftType}) -> bool';
+        model.references[node] = Symbol('containsLeft', 'containsLeft', t);
+        return t;
+      }
+      if (node.name == 'containsRight') {
+        final t = '(${bijInfo.rightType}) -> bool';
+        model.references[node] = Symbol('containsRight', 'containsRight', t);
+        return t;
+      }
+      if (bijInfo.toRightAccessor != null &&
+          node.name == bijInfo.toRightAccessor) {
+        final t = '(${bijInfo.leftType}) -> ${nullableType(bijInfo.rightType)}';
+        model.references[node] = Symbol(node.name, node.name, t);
+        return t;
+      }
+      if (bijInfo.toLeftAccessor != null &&
+          node.name == bijInfo.toLeftAccessor) {
+        final t = '(${bijInfo.rightType}) -> ${nullableType(bijInfo.leftType)}';
+        model.references[node] = Symbol(node.name, node.name, t);
+        return t;
+      }
+      error('E300', 'No member ${node.name} on bijection $base', node);
+    }
     if (node.name == 'length' &&
         (base == 'String' ||
             base.startsWith('List<') ||
@@ -2271,6 +2321,41 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
     }
     final type = unwrap(raw.startsWith('readonly ') ? raw.substring(9) : raw);
     final indexType = expression(node.index);
+    final bij = model.bijections[type];
+    if (bij != null) {
+      if (bij.leftType == bij.rightType) {
+        final hint = bij.toRightAccessor != null && bij.toLeftAccessor != null
+            ? '${bij.name}.${bij.toRightAccessor}(...) / ${bij.name}.${bij.toLeftAccessor}(...) or ${bij.name}.forward[...] / ${bij.name}.backward[...]'
+            : '${bij.name}.forward[...] or ${bij.name}.backward[...]';
+        error(
+          'E300',
+          'Ambiguous bijection lookup on ${bij.name} (both sides are ${bij.leftType}); use $hint',
+          node,
+        );
+      }
+      final matchesLeft = compatible(indexType, bij.leftType);
+      final matchesRight = compatible(indexType, bij.rightType);
+      if (matchesLeft && !matchesRight) {
+        model.bijectionIndexForward[node] = true;
+        return nullableType(bij.rightType);
+      }
+      if (matchesRight && !matchesLeft) {
+        model.bijectionIndexForward[node] = false;
+        return nullableType(bij.leftType);
+      }
+      if (matchesLeft && matchesRight) {
+        error(
+          'E300',
+          'Ambiguous bijection lookup on ${bij.name} for argument of type $indexType; use ${bij.name}.forward[...] or ${bij.name}.backward[...]',
+          node,
+        );
+      }
+      error(
+        'E300',
+        'Bijection ${bij.name} expects ${bij.leftType} or ${bij.rightType}, got $indexType',
+        node.index,
+      );
+    }
     final owner = _typeSymbol(_genericHead(type))?.classDeclaration;
     if (owner != null) {
       final classOp = _selectClassOperator(owner, type, '[]', [indexType]);

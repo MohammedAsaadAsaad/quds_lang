@@ -297,6 +297,7 @@ abstract class _QudsEvaluatorBase {
   Future<void> _execBinding(Binding stmt, QudsEnvironment env);
 
   void _registerUnit(UnitDeclaration stmt, QudsEnvironment env);
+  void _registerBijection(BijectionDeclaration stmt, QudsEnvironment env);
 
   Future<Object?> _execWhile(
     WhileStatement stmt,

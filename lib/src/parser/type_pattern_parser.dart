@@ -818,6 +818,53 @@ mixin _TypePatternParserMixin on _ParserBase {
     );
   }
 
+  @override
+  Statement bijectionDeclaration(SourceSpan span, {String visibility = ''}) {
+    final documentation = current.documentation;
+    take(); // 'bijection'
+    final bijName = name();
+    String? leftName;
+    String? rightName;
+    String? leftTypeHint;
+    String? rightTypeHint;
+    if (match(TokenKind.leftParen)) {
+      leftName = name().lexeme;
+      if (match(TokenKind.colon)) {
+        leftTypeHint = typeName();
+      }
+      expect(TokenKind.doubleArrow, '<->');
+      rightName = name().lexeme;
+      if (match(TokenKind.colon)) {
+        rightTypeHint = typeName();
+      }
+      expect(TokenKind.rightParen, ')');
+    }
+    expect(TokenKind.colon, ':');
+    endLine();
+    expect(TokenKind.indent, 'indented block');
+    final entries = <BijectionEntry>[];
+    while (!at(TokenKind.dedent) && !at(TokenKind.eof)) {
+      final entryStart = current.span;
+      final leftExpr = expression(bare: true);
+      expect(TokenKind.doubleArrow, '<->');
+      final rightExpr = expression(bare: true);
+      endLine();
+      entries.add(BijectionEntry(leftExpr, rightExpr, extent(entryStart)));
+    }
+    expect(TokenKind.dedent, 'end of bijection declaration');
+    return BijectionDeclaration(
+      bijName.lexeme,
+      entries,
+      extent(span),
+      leftName: leftName,
+      rightName: rightName,
+      leftTypeHint: leftTypeHint,
+      rightTypeHint: rightTypeHint,
+      documentation: documentation,
+      visibility: visibility,
+    );
+  }
+
   List<TypeParameter> extensionParameters(String target, SourceSpan span) {
     const known = {
       'int',

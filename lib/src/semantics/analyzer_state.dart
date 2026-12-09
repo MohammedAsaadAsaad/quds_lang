@@ -330,6 +330,7 @@ abstract class _AnalyzerBase {
   String typeApplication(TypeApplication node);
   String awaitAll(AwaitAllExpression node);
   String awaitRace(AwaitRaceExpression node);
+  String awaitSettled(AwaitSettledExpression node);
   String awaitIsolate(AwaitIsolateExpression node);
   void _rejectSealedOutside(ClassDeclaration type, ClassDeclaration other);
   void _installChecks();

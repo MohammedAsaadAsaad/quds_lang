@@ -754,6 +754,42 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         }
         return await Future.any<Object?>(futures);
 
+      case AwaitSettledExpression(:final arms):
+        if (!allowAsync) {
+          throw QudsPolicyViolationException(
+            QudsPolicyViolationKind.featureDisabled,
+            '`await settled` is disabled by the active execution policy.',
+            expr.span,
+            stackFrames: stackFrames,
+          );
+        }
+        final futures = <Future<QudsResult>>[];
+        for (final arm in arms) {
+          Future<QudsResult> settled;
+          try {
+            final v = await _evalExpr(arm, env);
+            final Future<Object?> rawFuture;
+            if (v is QudsFuture) {
+              rawFuture = v.future;
+            } else {
+              rawFuture = v is Future ? v : Future<Object?>.value(v);
+            }
+            settled = rawFuture.then<QudsResult>(
+              (val) => QudsResult.ok(val),
+              onError: (Object err) => QudsResult.error(
+                err is QudsThrownValue ? err.value : err,
+              ),
+            );
+          } catch (err) {
+            settled = Future<QudsResult>.value(
+              QudsResult.error(err is QudsThrownValue ? err.value : err),
+            );
+          }
+          futures.add(settled);
+        }
+        final results = await Future.wait<QudsResult>(futures);
+        return QudsRecord(results, const {});
+
       case AwaitIsolateExpression(:final call):
         if (!allowAsync) {
           throw QudsPolicyViolationException(

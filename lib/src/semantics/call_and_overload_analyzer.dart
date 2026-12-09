@@ -3020,6 +3020,7 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
         if (n is AwaitExpression ||
             n is AwaitAllExpression ||
             n is AwaitRaceExpression ||
+            n is AwaitSettledExpression ||
             n is AwaitIsolateExpression ||
             n is TimeoutExpression ||
             n is LockStatement ||

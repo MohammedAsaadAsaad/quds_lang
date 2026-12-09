@@ -1540,6 +1540,7 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         AwaitExpression() ||
         AwaitAllExpression() ||
         AwaitRaceExpression() ||
+        AwaitSettledExpression() ||
         AwaitIsolateExpression() ||
         TimeoutExpression() =>
           true,

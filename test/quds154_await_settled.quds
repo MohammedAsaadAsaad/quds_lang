@@ -1,0 +1,61 @@
+# Parallel async settled expression (`await settled:`) conformance suite
+
+okString(s: String, ms: int) async -> String:
+  await Future.delayed(Duration(milliseconds: ms))
+  return s
+
+okInt(n: int, ms: int) async -> int:
+  await Future.delayed(Duration(milliseconds: ms))
+  return n
+
+failAsync(msg: String, ms: int) async -> String:
+  await Future.delayed(Duration(milliseconds: ms))
+  throw StateError(msg)
+
+failSync() async -> int:
+  throw ArgumentError("sync boom")
+
+test "await settled returns heterogeneous Result tuple without failing the batch" async:
+  (userRes, countRes, recRes) = await settled:
+    okString("alice", 20)
+    okInt(42, 10)
+    failAsync("recs down", 15)
+
+  userName = match userRes:
+    Ok(v): v
+    Error(_): "fallback"
+  orderCount = match countRes:
+    Ok(n): n
+    Error(_): -1
+  recErr = match recRes:
+    Ok(_): "none"
+    Error(e): "{e}"
+
+  expect(userName, "alice")
+  expect(orderCount, 42)
+  expect(recErr.contains("recs down"), true)
+
+test "await settled handles all-ok, all-error, and single-arm batches" async:
+  (a, b) = await settled:
+    failSync()
+    failAsync("timeout", 5)
+
+  aIsErr = match a:
+    Ok(_): false
+    Error(_): true
+  bIsErr = match b:
+    Ok(_): false
+    Error(_): true
+  expect(aIsErr, true)
+  expect(bIsErr, true)
+
+  res = await settled:
+    okInt(99, 5)
+  val = match res.$1:
+    Ok(n): n
+    Error(_): 0
+  expect(val, 99)
+
+test "settled remains a valid contextual identifier":
+  settled = 123
+  expect(settled, 123)

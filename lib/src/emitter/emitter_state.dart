@@ -169,6 +169,7 @@ abstract class _DartEmitterBase {
   String _constructed(CallExpression node, String ctor);
   String _awaitAll(AwaitAllExpression node);
   String _awaitRace(AwaitRaceExpression node);
+  String _awaitSettled(AwaitSettledExpression node);
   String _awaitIsolate(AwaitIsolateExpression node);
   String _symbol(String text);
   // ignore: unused_element_parameter

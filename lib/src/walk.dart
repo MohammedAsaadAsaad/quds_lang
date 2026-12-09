@@ -440,6 +440,8 @@ void walkAst(Node node, void Function(Node node) visit,
         _nodes(arms, visit);
       case AwaitRaceExpression(:final arms):
         _nodes(arms, visit);
+      case AwaitSettledExpression(:final arms):
+        _nodes(arms, visit);
       case AwaitIsolateExpression(:final call):
         walkAst(call, visit);
       case TaskGroupStatement(:final children):

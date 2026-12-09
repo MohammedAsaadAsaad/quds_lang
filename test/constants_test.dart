@@ -836,6 +836,10 @@ List<BinaryExpression> operators(Expression node, String op) {
         for (final element in body) {
           walk(element);
         }
+      case AwaitSettledExpression(:final arms):
+        for (final arm in arms) {
+          walk(arm);
+        }
     }
   }
 

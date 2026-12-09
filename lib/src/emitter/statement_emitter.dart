@@ -732,6 +732,24 @@ mixin _StatementEmitter on _DartEmitterBase {
     return '(await Future.any<$resultType>(<Future<$resultType>>[$arms]))';
   }
 
+  String _awaitSettled(AwaitSettledExpression node) {
+    _useResult = true;
+    final armTypes = [
+      for (final arm in node.arms)
+        _dartType(_awaitedType(model.types[arm] ?? 'Object?'))
+    ];
+    final futures = [
+      for (var i = 0; i < node.arms.length; i++)
+        '(() async { try { return Ok<${armTypes[i]}, Object>(await ${expression(node.arms[i])}); } catch (_qe) { return Error<${armTypes[i]}, Object>(_qe); } })()',
+    ].join(', ');
+    final fields = [
+      for (var i = 0; i < node.arms.length; i++)
+        '_values[$i] as Result<${armTypes[i]}, Object>'
+    ].join(', ');
+    final record = node.arms.length == 1 ? '($fields,)' : '($fields)';
+    return '(await (() async { final _values = await Future.wait<Object?>(<Future<Object?>>[$futures]); return $record; })())';
+  }
+
   /// A child that throws before returning is cancelled, and later children are
   /// not entered. An async child still starts immediately.
   String _taskStep(Node node) {

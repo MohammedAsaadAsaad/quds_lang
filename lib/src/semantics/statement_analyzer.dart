@@ -1116,6 +1116,18 @@ mixin _StatementAnalyzer on _AnalyzerBase {
     return result;
   }
 
+  String awaitSettled(AwaitSettledExpression node) {
+    if (_function == null || !_function!.isAsync) {
+      error('E803', 'await is only valid inside async', node);
+    }
+    if (node.arms.isEmpty) fail('await settled needs a child', node);
+    final types = [
+      for (final arm in node.arms)
+        'Result<${_awaitedType(expression(arm))}, Object>'
+    ];
+    return '(${types.join(', ')})';
+  }
+
   String awaitIsolate(AwaitIsolateExpression node) {
     if (_function == null || !_function!.isAsync) {
       error('E803', 'await is only valid inside async', node);

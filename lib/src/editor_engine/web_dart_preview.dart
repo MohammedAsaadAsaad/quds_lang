@@ -187,6 +187,9 @@ class _WebDartPreviewEmitter {
         _emitLiteralUnionPreview(stmt);
       case Binding():
         _emitBinding(stmt);
+      case DestructureStatement(:final pattern, :final value, :final mutable):
+        final kw = mutable ? 'var' : 'final';
+        _out.writeln('$_pad$kw ${_pattern(pattern)} = ${_expr(value)};');
       case ReturnStatement():
         if (stmt.value == null) {
           _out.writeln('${_pad}return;');
@@ -634,6 +637,8 @@ class _WebDartPreviewEmitter {
         'await Future.wait([${arms.map(_expr).join(', ')}])',
       AwaitRaceExpression(:final arms) =>
         'await Future.any([${arms.map(_expr).join(', ')}])',
+      AwaitSettledExpression(:final arms) =>
+        'await Future.wait([${arms.map((a) => '(() async { try { return Ok(await ${_expr(a)}); } catch (e) { return Error(e); } })()').join(', ')}])',
       IfExpression(:final condition, :final thenValue, :final elseValue) =>
         '(${_expr(condition)} ? ${_expr(thenValue)} : ${_expr(elseValue)})',
       Lambda(

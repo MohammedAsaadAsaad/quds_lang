@@ -63,6 +63,7 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
       TypeApplication() => typeApplication(node),
       AwaitAllExpression() => awaitAll(node),
       AwaitRaceExpression() => awaitRace(node),
+      AwaitSettledExpression() => awaitSettled(node),
       AwaitIsolateExpression() => awaitIsolate(node),
       SymbolExpression() => 'Symbol',
       NameofExpression() => _nameof(node),

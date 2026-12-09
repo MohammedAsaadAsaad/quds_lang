@@ -1181,6 +1181,7 @@ class QudsLiveStaticAnalyzer {
         if (end != null) _walkExpr(end, scope);
       case AwaitAllExpression(:final arms):
       case AwaitRaceExpression(:final arms):
+      case AwaitSettledExpression(:final arms):
         for (final a in arms) {
           _walkExpr(a, scope);
         }

@@ -169,6 +169,7 @@ mixin _ExpressionEmitter on _DartEmitterBase {
           TypeApplication() => _functionInstantiation(node),
           AwaitAllExpression() => _awaitAll(node),
           AwaitRaceExpression() => _awaitRace(node),
+          AwaitSettledExpression() => _awaitSettled(node),
           AwaitIsolateExpression() => _awaitIsolate(node),
           SymbolExpression() => _symbol(node.text),
           NameofExpression() => "'${_quote(node.text)}'",
@@ -3264,6 +3265,7 @@ mixin _ExpressionEmitter on _DartEmitterBase {
       if (child is AwaitExpression ||
           child is AwaitAllExpression ||
           child is AwaitRaceExpression ||
+          child is AwaitSettledExpression ||
           child is AwaitIsolateExpression) {
         hasAwait = true;
       }

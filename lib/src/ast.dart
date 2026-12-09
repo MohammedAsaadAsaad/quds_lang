@@ -2073,6 +2073,15 @@ class AwaitRaceExpression extends Expression {
   final List<Expression> arms;
 }
 
+/// AST node representing an `await settled:` expression.
+class AwaitSettledExpression extends Expression {
+  /// Creates an [AwaitSettledExpression] AST node.
+  const AwaitSettledExpression(this.arms, super.span);
+
+  /// The concurrent arms settled into `Result<T, Object>` values.
+  final List<Expression> arms;
+}
+
 /// AST node representing a await isolate expression.
 class AwaitIsolateExpression extends Expression {
   /// Creates a [AwaitIsolateExpression] AST node.

@@ -1,7 +1,7 @@
 name: quds_ide
 description: Quds IDE v2.0 — Complete standalone development environment for Quds 1.2 with multi-template project creation (Apps, 2D/3D Games, Web/API), pub.dev .qapp dependency manager, live quds:ui (ui.canvas/ui.viewport3d) & embedded QudsHttpServer preview, integrated Quds Web Control plane, and signed .qapp/.qpkg packaging (100% written in Quds).
 publish_to: none
-version: 3.5.0+20
+version: 3.6.0+21
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

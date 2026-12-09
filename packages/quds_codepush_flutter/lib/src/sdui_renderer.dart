@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -160,6 +161,8 @@ class QudsSduiRenderer {
         return _buildSlider(context, node);
       case 'tabs':
         return _buildTabs(context, node);
+      case 'segmentedTabs':
+        return _buildSegmentedTabs(context, node);
       case 'dialog':
         return _buildDialog(context, node);
       case 'transition':
@@ -207,8 +210,10 @@ class QudsSduiRenderer {
       final seed = _parseColor(node['accentColor']) ??
           (isLight ? const Color(0xFF2563EB) : const Color(0xFF14B8A6));
       final base = Theme.of(context);
-      final cardBg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF111827);
-      final cardBorder = isLight ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B);
+      final cardBg =
+          isLight ? const Color(0xFFFFFFFF) : const Color(0xFF111827);
+      final cardBorder =
+          isLight ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B);
       final cs = ColorScheme.fromSeed(
         seedColor: seed,
         brightness: isLight ? Brightness.light : Brightness.dark,
@@ -237,7 +242,8 @@ class QudsSduiRenderer {
           ),
           inputDecorationTheme: InputDecorationTheme(
             filled: true,
-            fillColor: isLight ? const Color(0xFFFFFFFF) : const Color(0xFF0F172A),
+            fillColor:
+                isLight ? const Color(0xFFFFFFFF) : const Color(0xFF0F172A),
             contentPadding:
                 const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             border: OutlineInputBorder(
@@ -352,8 +358,9 @@ class QudsSduiRenderer {
 
   Widget _buildTransition(BuildContext context, Map<Object?, Object?> node) {
     final routeKey = '${node['routeKey'] ?? 'default'}';
-    final kind = '${node['transitionType'] ?? 'fadeThrough'}'.toLowerCase();
-    final durationMs = (_asInt(node['durationMs']) ?? 260).clamp(40, 2000);
+    final kind = '${node['transitionType'] ?? node['preset'] ?? 'fadeThrough'}'
+        .toLowerCase();
+    final durationMs = (_asInt(node['durationMs']) ?? 360).clamp(40, 2400);
     final curve = _resolveCurve('${node['curve'] ?? 'easeOutCubic'}');
     final child = KeyedSubtree(
       key: ValueKey<String>('quds_route_$routeKey'),
@@ -370,7 +377,7 @@ class QudsSduiRenderer {
 
     return AnimatedSwitcher(
       duration: Duration(milliseconds: durationMs),
-      reverseDuration: Duration(milliseconds: (durationMs * 0.75).round()),
+      reverseDuration: Duration(milliseconds: (durationMs * 0.72).round()),
       switchInCurve: curve,
       switchOutCurve: Curves.easeInCubic,
       layoutBuilder: (currentChild, previousChildren) => Stack(
@@ -380,92 +387,236 @@ class QudsSduiRenderer {
           if (currentChild != null) currentChild,
         ],
       ),
-      transitionBuilder: (childWidget, anim) {
-        if (kind == 'custom' ||
-            customDx != null ||
-            customDy != null ||
-            customScale != null ||
-            customOpacity != null ||
-            customRot != null) {
-          Widget w = childWidget;
-          if (customRot != null && customRot != 0) {
-            w = RotationTransition(
-              turns: Tween<double>(begin: customRot, end: 0.0).animate(anim),
-              child: w,
-            );
-          }
-          if (customScale != null && customScale != 1.0) {
-            w = ScaleTransition(
-              scale: Tween<double>(begin: customScale, end: 1.0).animate(anim),
-              child: w,
-            );
-          }
-          if ((customDx != null && customDx != 0) ||
-              (customDy != null && customDy != 0)) {
-            w = SlideTransition(
-              position: Tween<Offset>(
-                begin: Offset((customDx ?? 0.0) * dirSign, customDy ?? 0.0),
-                end: Offset.zero,
-              ).animate(anim),
-              child: w,
-            );
-          }
-          return FadeTransition(
-            opacity: Tween<double>(begin: customOpacity ?? 0.0, end: 1.0)
-                .animate(anim),
-            child: w,
-          );
-        }
-
-        switch (kind) {
-          case 'fade':
-            return FadeTransition(opacity: anim, child: childWidget);
-          case 'slide':
-          case 'slidehorizontal':
-            return SlideTransition(
-              position: Tween<Offset>(
-                begin: Offset(0.14 * dirSign, 0.0),
-                end: Offset.zero,
-              ).animate(anim),
-              child: FadeTransition(opacity: anim, child: childWidget),
-            );
-          case 'slideup':
-            return SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0.0, 0.12),
-                end: Offset.zero,
-              ).animate(anim),
-              child: FadeTransition(opacity: anim, child: childWidget),
-            );
-          case 'scale':
-          case 'zoom':
-            return ScaleTransition(
-              scale: Tween<double>(begin: 0.92, end: 1.0).animate(anim),
-              child: FadeTransition(opacity: anim, child: childWidget),
-            );
-          case 'rotation':
-            return RotationTransition(
-              turns: Tween<double>(begin: -0.02, end: 0.0).animate(anim),
-              child: FadeTransition(opacity: anim, child: childWidget),
-            );
-          case 'sharedaxis':
-            return SlideTransition(
-              position: Tween<Offset>(
-                begin: Offset(0.08 * dirSign, 0.0),
-                end: Offset.zero,
-              ).animate(anim),
-              child: FadeTransition(opacity: anim, child: childWidget),
-            );
-          case 'fadethrough':
-          default:
-            return ScaleTransition(
-              scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
-              child: FadeTransition(opacity: anim, child: childWidget),
-            );
-        }
-      },
+      transitionBuilder: (childWidget, anim) => _buildCinematicTransition(
+        childWidget,
+        anim,
+        kind: kind,
+        dirSign: dirSign,
+        customDx: customDx,
+        customDy: customDy,
+        customScale: customScale,
+        customOpacity: customOpacity,
+        customRot: customRot,
+      ),
       child: child,
     );
+  }
+
+  static Widget _buildCinematicTransition(
+    Widget childWidget,
+    Animation<double> anim, {
+    required String kind,
+    required double dirSign,
+    double? customDx,
+    double? customDy,
+    double? customScale,
+    double? customOpacity,
+    double? customRot,
+  }) {
+    if (kind == 'custom' ||
+        customDx != null ||
+        customDy != null ||
+        customScale != null ||
+        customOpacity != null ||
+        customRot != null) {
+      Widget w = childWidget;
+      if (customRot != null && customRot != 0) {
+        w = RotationTransition(
+          turns: Tween<double>(begin: customRot, end: 0.0).animate(anim),
+          child: w,
+        );
+      }
+      if (customScale != null && customScale != 1.0) {
+        w = ScaleTransition(
+          scale: Tween<double>(begin: customScale, end: 1.0).animate(anim),
+          child: w,
+        );
+      }
+      if ((customDx != null && customDx != 0) ||
+          (customDy != null && customDy != 0)) {
+        w = SlideTransition(
+          position: Tween<Offset>(
+            begin: Offset((customDx ?? 0.0) * dirSign, customDy ?? 0.0),
+            end: Offset.zero,
+          ).animate(anim),
+          child: w,
+        );
+      }
+      return FadeTransition(
+        opacity:
+            Tween<double>(begin: customOpacity ?? 0.0, end: 1.0).animate(anim),
+        child: w,
+      );
+    }
+
+    switch (kind) {
+      case 'fade':
+        return FadeTransition(opacity: anim, child: childWidget);
+      case 'slideleft':
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: Offset(0.22 * dirSign, 0.0),
+            end: Offset.zero,
+          ).animate(anim),
+          child: FadeTransition(opacity: anim, child: childWidget),
+        );
+      case 'slideright':
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: Offset(-0.22 * dirSign, 0.0),
+            end: Offset.zero,
+          ).animate(anim),
+          child: FadeTransition(opacity: anim, child: childWidget),
+        );
+      case 'slide':
+      case 'slidehorizontal':
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: Offset(0.16 * dirSign, 0.0),
+            end: Offset.zero,
+          ).animate(anim),
+          child: FadeTransition(opacity: anim, child: childWidget),
+        );
+      case 'slideup':
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0.0, 0.14),
+            end: Offset.zero,
+          ).animate(anim),
+          child: FadeTransition(opacity: anim, child: childWidget),
+        );
+      case 'scale':
+      case 'zoom':
+        return ScaleTransition(
+          scale: Tween<double>(begin: 0.90, end: 1.0).animate(anim),
+          child: FadeTransition(opacity: anim, child: childWidget),
+        );
+      case 'rotation':
+        return RotationTransition(
+          turns: Tween<double>(begin: -0.025, end: 0.0).animate(anim),
+          child: FadeTransition(opacity: anim, child: childWidget),
+        );
+      case 'curtain':
+        return AnimatedBuilder(
+          animation: anim,
+          child: childWidget,
+          builder: (ctx, child) {
+            final t = anim.value.clamp(0.0, 1.0);
+            if (anim.status == AnimationStatus.reverse) {
+              return Opacity(opacity: (t * 0.85).clamp(0.0, 1.0), child: child);
+            }
+            return ClipPath(
+              clipper: _CurtainRevealClipper(t),
+              child: Transform.scale(
+                scale: 0.95 + 0.05 * t,
+                child: child,
+              ),
+            );
+          },
+        );
+      case 'dissolve':
+      case 'wallmelt':
+      case 'melt':
+        return AnimatedBuilder(
+          animation: anim,
+          child: childWidget,
+          builder: (ctx, child) {
+            final t = anim.value.clamp(0.0, 1.0);
+            if (anim.status == AnimationStatus.reverse) {
+              return Opacity(opacity: (t * 0.80).clamp(0.0, 1.0), child: child);
+            }
+            return ClipPath(
+              clipper: _WallDissolveClipper(t),
+              child: Opacity(
+                opacity: (0.25 + 0.75 * t).clamp(0.0, 1.0),
+                child: child,
+              ),
+            );
+          },
+        );
+      case 'blinds':
+        return AnimatedBuilder(
+          animation: anim,
+          child: childWidget,
+          builder: (ctx, child) {
+            final t = anim.value.clamp(0.0, 1.0);
+            if (anim.status == AnimationStatus.reverse) {
+              return Opacity(opacity: (t * 0.80).clamp(0.0, 1.0), child: child);
+            }
+            return ClipPath(
+              clipper: _VenetianBlindsClipper(t, slats: 7),
+              child: child,
+            );
+          },
+        );
+      case 'iris':
+      case 'circle':
+        return AnimatedBuilder(
+          animation: anim,
+          child: childWidget,
+          builder: (ctx, child) {
+            final t = anim.value.clamp(0.0, 1.0);
+            if (anim.status == AnimationStatus.reverse) {
+              return Opacity(opacity: (t * 0.80).clamp(0.0, 1.0), child: child);
+            }
+            return ClipPath(
+              clipper: _CircularIrisClipper(t),
+              child: child,
+            );
+          },
+        );
+      case 'flip3d':
+      case 'flip':
+        return AnimatedBuilder(
+          animation: anim,
+          child: childWidget,
+          builder: (ctx, child) {
+            final t = anim.value.clamp(0.0, 1.0);
+            final angle = (1.0 - t) * (math.pi * 0.48) * dirSign;
+            final mat = Matrix4.identity()
+              ..setEntry(3, 2, 0.0014)
+              ..rotateY(angle);
+            return Opacity(
+              opacity: (t * 1.15).clamp(0.0, 1.0),
+              child: Transform(
+                alignment: Alignment.center,
+                transform: mat,
+                child: child,
+              ),
+            );
+          },
+        );
+      case 'wave':
+      case 'ripple':
+        return AnimatedBuilder(
+          animation: anim,
+          child: childWidget,
+          builder: (ctx, child) {
+            final t = anim.value.clamp(0.0, 1.0);
+            if (anim.status == AnimationStatus.reverse) {
+              return Opacity(opacity: (t * 0.80).clamp(0.0, 1.0), child: child);
+            }
+            return ClipPath(
+              clipper: _WaveRevealClipper(t),
+              child: child,
+            );
+          },
+        );
+      case 'sharedaxis':
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: Offset(0.08 * dirSign, 0.0),
+            end: Offset.zero,
+          ).animate(anim),
+          child: FadeTransition(opacity: anim, child: childWidget),
+        );
+      case 'fadethrough':
+      default:
+        return ScaleTransition(
+          scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
+          child: FadeTransition(opacity: anim, child: childWidget),
+        );
+    }
   }
 
   static Curve _resolveCurve(String raw) => switch (raw.toLowerCase()) {
@@ -1182,8 +1333,7 @@ class QudsSduiRenderer {
         width: width,
         height: height,
         fit: fit,
-        errorBuilder: (_, __, ___) =>
-            const Icon(Icons.broken_image_outlined),
+        errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
       );
     } else if (url.startsWith('data:image/') && url.contains(';base64,')) {
       final commaIdx = url.indexOf(';base64,') + 8;
@@ -1196,8 +1346,7 @@ class QudsSduiRenderer {
           fit: fit,
           gaplessPlayback: true,
           filterQuality: FilterQuality.medium,
-          errorBuilder: (_, __, ___) =>
-              const Icon(Icons.broken_image_outlined),
+          errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
         );
       } catch (_) {
         img = const Icon(Icons.broken_image_outlined);
@@ -1208,8 +1357,7 @@ class QudsSduiRenderer {
         width: width,
         height: height,
         fit: fit,
-        errorBuilder: (_, __, ___) =>
-            const Icon(Icons.broken_image_outlined),
+        errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
       );
     }
     final radius = _asDouble(node['radius']);
@@ -1440,6 +1588,72 @@ class QudsSduiRenderer {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildSegmentedTabs(
+    BuildContext context,
+    Map<Object?, Object?> node,
+  ) {
+    final keyStr = node['key'] as String?;
+    final rawTabs = node['tabs'];
+    if (rawTabs is! List || rawTabs.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final items = <_SegmentedTabItem>[];
+    for (final raw in rawTabs) {
+      if (raw is Map<Object?, Object?>) {
+        final label = '${raw['title'] ?? raw['label'] ?? raw['text'] ?? ''}';
+        final iconName = raw['icon'] as String?;
+        items.add(
+          _SegmentedTabItem(
+            label: label,
+            icon: iconName != null && iconName.isNotEmpty
+                ? _resolveIcon(iconName)
+                : null,
+          ),
+        );
+      } else {
+        items.add(_SegmentedTabItem(label: '$raw'));
+      }
+    }
+    final activeIndex =
+        (_asInt(node['activeIndex']) ?? 0).clamp(0, items.length - 1);
+    final onChanged = node['onChanged'] as String?;
+    final payload = _asStringMap(node['payload']);
+    final accentColor = _parseColor(node['accentColor']) ??
+        Theme.of(context).colorScheme.primary;
+    final bgColor = _parseColor(node['bg']);
+    final pillBgColor = _parseColor(node['pillBg']);
+    final swipeable = node['swipeable'] != false;
+    final draggable = node['draggable'] != false;
+    final transitionType =
+        '${node['transitionType'] ?? node['preset'] ?? 'slide'}';
+    final curve = _resolveCurve('${node['curve'] ?? 'easeOutCubic'}');
+    final durationMs = (_asInt(node['durationMs']) ?? 340).clamp(80, 2000);
+    final gap = _asDouble(node['gap']) ?? 12.0;
+    final bodyWidget =
+        node['body'] != null ? _renderChild(context, node['body']) : null;
+
+    return _QudsSwipeableSegmentedTabs(
+      key: keyStr != null ? ValueKey('seg_tabs_$keyStr') : null,
+      items: items,
+      activeIndex: activeIndex,
+      accentColor: accentColor,
+      bgColor: bgColor,
+      pillBgColor: pillBgColor,
+      swipeable: swipeable,
+      draggable: draggable,
+      transitionType: transitionType,
+      curve: curve,
+      durationMs: durationMs,
+      gap: gap,
+      body: bodyWidget,
+      onSelect: (idx) {
+        if (onChanged != null && onChanged.isNotEmpty) {
+          onAction(onChanged, {...payload, 'index': idx});
+        }
+      },
     );
   }
 
@@ -1739,4 +1953,478 @@ class QudsSduiRenderer {
         'texture' || 'palette' => Icons.palette_rounded,
         _ => Icons.circle_outlined,
       };
+}
+
+class _SegmentedTabItem {
+  const _SegmentedTabItem({required this.label, this.icon});
+  final String label;
+  final IconData? icon;
+}
+
+class _QudsSwipeableSegmentedTabs extends StatefulWidget {
+  const _QudsSwipeableSegmentedTabs({
+    super.key,
+    required this.items,
+    required this.activeIndex,
+    required this.accentColor,
+    this.bgColor,
+    this.pillBgColor,
+    required this.swipeable,
+    required this.draggable,
+    required this.transitionType,
+    required this.curve,
+    required this.durationMs,
+    required this.gap,
+    required this.body,
+    required this.onSelect,
+  });
+
+  final List<_SegmentedTabItem> items;
+  final int activeIndex;
+  final Color accentColor;
+  final Color? bgColor;
+  final Color? pillBgColor;
+  final bool swipeable;
+  final bool draggable;
+  final String transitionType;
+  final Curve curve;
+  final int durationMs;
+  final double gap;
+  final Widget? body;
+  final ValueChanged<int> onSelect;
+
+  @override
+  State<_QudsSwipeableSegmentedTabs> createState() =>
+      _QudsSwipeableSegmentedTabsState();
+}
+
+class _QudsSwipeableSegmentedTabsState
+    extends State<_QudsSwipeableSegmentedTabs> {
+  bool _isDraggingPill = false;
+  double _dragSlot = 0.0;
+  int _lastIndex = 0;
+  int _moveDir = 1;
+  double _bodySwipeAccum = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastIndex = widget.activeIndex;
+  }
+
+  @override
+  void didUpdateWidget(covariant _QudsSwipeableSegmentedTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.activeIndex != oldWidget.activeIndex) {
+      _moveDir = widget.activeIndex >= oldWidget.activeIndex ? 1 : -1;
+      _lastIndex = widget.activeIndex;
+    }
+  }
+
+  int _slotToIndex(int slot, int count, bool isRtl) =>
+      (isRtl ? (count - 1 - slot) : slot).clamp(0, count - 1);
+
+  int _indexToSlot(int idx, int count, bool isRtl) =>
+      (isRtl ? (count - 1 - idx) : idx).clamp(0, count - 1);
+
+  void _selectIndex(int nextIdx) {
+    final clamped = nextIdx.clamp(0, widget.items.length - 1);
+    if (clamped == widget.activeIndex) return;
+    setState(() {
+      _moveDir = clamped >= _lastIndex ? 1 : -1;
+      _lastIndex = clamped;
+    });
+    widget.onSelect(clamped);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final count = widget.items.length;
+    if (count == 0) return const SizedBox.shrink();
+
+    final barBg = widget.bgColor ??
+        (isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0));
+    final pillBg = widget.pillBgColor ??
+        (isDark ? const Color(0xFF0F172A) : const Color(0xFFFFFFFF));
+    final activeSlot = _indexToSlot(widget.activeIndex, count, isRtl);
+    final currentSlot = _isDraggingPill ? _dragSlot : activeSlot.toDouble();
+    final highlightedIndex =
+        _slotToIndex(currentSlot.round().clamp(0, count - 1), count, isRtl);
+
+    final tabBar = LayoutBuilder(
+      builder: (ctx, constraints) {
+        final totalW =
+            constraints.maxWidth.isFinite ? constraints.maxWidth : 320.0;
+        const pad = 4.0;
+        final innerW = math.max(1.0, totalW - pad * 2);
+        final tabW = innerW / count;
+        final pillLeft = pad + currentSlot.clamp(0.0, count - 1.0) * tabW;
+
+        Widget barContent = Container(
+          height: 48,
+          decoration: BoxDecoration(
+            color: barBg,
+            borderRadius: BorderRadius.circular(15),
+          ),
+          child: Stack(
+            children: [
+              AnimatedPositioned(
+                duration: _isDraggingPill
+                    ? Duration.zero
+                    : const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                left: pillLeft,
+                top: pad,
+                bottom: pad,
+                width: tabW,
+                child: AnimatedScale(
+                  duration: const Duration(milliseconds: 140),
+                  scale: _isDraggingPill ? 1.03 : 1.0,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: pillBg,
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(
+                        color: widget.accentColor.withValues(
+                          alpha: _isDraggingPill ? 0.55 : 0.22,
+                        ),
+                        width: _isDraggingPill ? 1.4 : 1.0,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: _isDraggingPill ? 0.16 : 0.08,
+                          ),
+                          blurRadius: _isDraggingPill ? 12 : 6,
+                          offset: Offset(0, _isDraggingPill ? 3 : 2),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Positioned.fill(
+                child: Padding(
+                  padding: const EdgeInsets.all(pad),
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < count; i++)
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(11),
+                            onTap: () => _selectIndex(i),
+                            child: Center(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (widget.items[i].icon != null) ...[
+                                    Icon(
+                                      widget.items[i].icon,
+                                      size: 16,
+                                      color: highlightedIndex == i
+                                          ? widget.accentColor
+                                          : (isDark
+                                              ? const Color(0xFF94A3B8)
+                                              : const Color(0xFF64748B)),
+                                    ),
+                                    const SizedBox(width: 5),
+                                  ],
+                                  Flexible(
+                                    child: Text(
+                                      widget.items[i].label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: highlightedIndex == i
+                                            ? FontWeight.w800
+                                            : FontWeight.w600,
+                                        color: highlightedIndex == i
+                                            ? widget.accentColor
+                                            : (isDark
+                                                ? const Color(0xFFCBD5E1)
+                                                : const Color(0xFF475569)),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+
+        if (widget.draggable) {
+          barContent = GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onHorizontalDragStart: (details) {
+              final localX =
+                  (details.localPosition.dx - pad).clamp(0.0, innerW);
+              final tappedSlot = (localX / tabW).floor().clamp(0, count - 1);
+              setState(() {
+                _isDraggingPill = true;
+                _dragSlot = tappedSlot.toDouble();
+              });
+            },
+            onHorizontalDragUpdate: (details) {
+              if (!_isDraggingPill) return;
+              setState(() {
+                _dragSlot = (_dragSlot + details.delta.dx / tabW)
+                    .clamp(0.0, count - 1.0);
+              });
+            },
+            onHorizontalDragEnd: (details) {
+              if (!_isDraggingPill) return;
+              final vx = details.primaryVelocity ?? 0.0;
+              var targetSlot = _dragSlot.round();
+              if (vx.abs() > 260) {
+                targetSlot = (vx > 0 ? _dragSlot.ceil() : _dragSlot.floor());
+              }
+              targetSlot = targetSlot.clamp(0, count - 1);
+              final targetIndex = _slotToIndex(targetSlot, count, isRtl);
+              setState(() => _isDraggingPill = false);
+              _selectIndex(targetIndex);
+            },
+            onHorizontalDragCancel: () {
+              if (_isDraggingPill) {
+                setState(() => _isDraggingPill = false);
+              }
+            },
+            child: barContent,
+          );
+        }
+
+        return barContent;
+      },
+    );
+
+    if (widget.body == null) return tabBar;
+
+    final dirSign = isRtl ? -1.0 : 1.0;
+    final rawKind = widget.transitionType.toLowerCase();
+    final effectiveKind = (rawKind == 'slide' || rawKind == 'slidehorizontal')
+        ? (_moveDir >= 0 ? 'slideleft' : 'slideright')
+        : rawKind;
+
+    Widget bodySection = AnimatedSwitcher(
+      duration: Duration(milliseconds: widget.durationMs),
+      reverseDuration:
+          Duration(milliseconds: (widget.durationMs * 0.72).round()),
+      switchInCurve: widget.curve,
+      switchOutCurve: Curves.easeInCubic,
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        fit: StackFit.passthrough,
+        children: [
+          ...previousChildren,
+          if (currentChild != null) currentChild,
+        ],
+      ),
+      transitionBuilder: (childWidget, anim) =>
+          QudsSduiRenderer._buildCinematicTransition(
+        childWidget,
+        anim,
+        kind: effectiveKind,
+        dirSign: dirSign,
+      ),
+      child: KeyedSubtree(
+        key: ValueKey<String>(
+          'quds_seg_body_${widget.activeIndex}_$effectiveKind',
+        ),
+        child: widget.body!,
+      ),
+    );
+
+    if (widget.swipeable) {
+      bodySection = GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragStart: (_) => _bodySwipeAccum = 0.0,
+        onHorizontalDragUpdate: (details) {
+          _bodySwipeAccum += details.delta.dx;
+        },
+        onHorizontalDragEnd: (details) {
+          final vx = details.primaryVelocity ?? 0.0;
+          final dx = _bodySwipeAccum;
+          _bodySwipeAccum = 0.0;
+          if (vx.abs() < 180 && dx.abs() < 48) return;
+          final swipeRight = vx.abs() >= 180 ? vx > 0 : dx > 0;
+          // In RTL, swiping right goes to next tab (+1); in LTR, swiping left goes to next tab (+1).
+          final delta = isRtl ? (swipeRight ? 1 : -1) : (swipeRight ? -1 : 1);
+          final nextIdx = (widget.activeIndex + delta).clamp(0, count - 1);
+          _selectIndex(nextIdx);
+        },
+        child: bodySection,
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        tabBar,
+        SizedBox(height: widget.gap),
+        bodySection,
+      ],
+    );
+  }
+}
+
+/// Symmetrical center-outward opening theatrical curtain reveal.
+class _CurtainRevealClipper extends CustomClipper<Path> {
+  const _CurtainRevealClipper(this.progress);
+  final double progress;
+
+  @override
+  Path getClip(Size size) {
+    final p = progress.clamp(0.0, 1.0);
+    final halfW = (size.width * 0.5) * p;
+    final cx = size.width * 0.5;
+    final path = Path()
+      ..addRect(Rect.fromLTRB(cx - halfW, 0, cx + halfW, size.height));
+    return path;
+  }
+
+  @override
+  bool shouldReclip(covariant _CurtainRevealClipper oldClipper) =>
+      (oldClipper.progress - progress).abs() > 1e-4;
+}
+
+/// 8x8 dissolving wall / melting tiles reveal clipper.
+class _WallDissolveClipper extends CustomClipper<Path> {
+  const _WallDissolveClipper(this.progress);
+  final double progress;
+
+  @override
+  Path getClip(Size size) {
+    final p = progress.clamp(0.0, 1.0);
+    final path = Path();
+    if (p >= 0.995) {
+      path.addRect(Offset.zero & size);
+      return path;
+    }
+    const cols = 8;
+    const rows = 8;
+    final cw = size.width / cols;
+    final ch = size.height / rows;
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        // Organic diagonal + pseudo-random jitter delay so wall melts smoothly
+        final diag = (r / (rows - 1) + c / (cols - 1)) * 0.5;
+        final hash = (((r * 37 + c * 17) % 11) / 11.0) * 0.28;
+        final start = (diag * 0.45 + hash).clamp(0.0, 0.72);
+        final local = ((p - start) / (1.0 - start)).clamp(0.0, 1.0);
+        if (local <= 0.01) continue;
+        final scale = local;
+        final w = (cw + 0.8) * scale;
+        final h = (ch + 0.8) * scale;
+        final cx = (c + 0.5) * cw;
+        final cy = (r + 0.5) * ch;
+        final radius = (1.0 - scale) * math.min(cw, ch) * 0.35;
+        final rect =
+            Rect.fromCenter(center: Offset(cx, cy), width: w, height: h);
+        if (radius > 0.5) {
+          path.addRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
+        } else {
+          path.addRect(rect);
+        }
+      }
+    }
+    return path;
+  }
+
+  @override
+  bool shouldReclip(covariant _WallDissolveClipper oldClipper) =>
+      (oldClipper.progress - progress).abs() > 1e-4;
+}
+
+/// Horizontal Venetian blinds reveal clipper.
+class _VenetianBlindsClipper extends CustomClipper<Path> {
+  const _VenetianBlindsClipper(this.progress, {this.slats = 7});
+  final double progress;
+  final int slats;
+
+  @override
+  Path getClip(Size size) {
+    final p = progress.clamp(0.0, 1.0);
+    final path = Path();
+    if (p >= 0.995) {
+      path.addRect(Offset.zero & size);
+      return path;
+    }
+    final slatH = size.height / slats;
+    for (var i = 0; i < slats; i++) {
+      final delay = (i / slats) * 0.22;
+      final local = ((p - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+      if (local <= 0.005) continue;
+      final h = (slatH + 0.8) * local;
+      final top = i * slatH + (slatH - h) * 0.5;
+      path.addRect(Rect.fromLTWH(0, top, size.width, h));
+    }
+    return path;
+  }
+
+  @override
+  bool shouldReclip(covariant _VenetianBlindsClipper oldClipper) =>
+      (oldClipper.progress - progress).abs() > 1e-4;
+}
+
+/// Circular expanding iris wipe from center.
+class _CircularIrisClipper extends CustomClipper<Path> {
+  const _CircularIrisClipper(this.progress);
+  final double progress;
+
+  @override
+  Path getClip(Size size) {
+    final p = progress.clamp(0.0, 1.0);
+    final center = Offset(size.width * 0.5, size.height * 0.5);
+    final maxR =
+        math.sqrt(size.width * size.width + size.height * size.height) * 0.55;
+    return Path()..addOval(Rect.fromCircle(center: center, radius: maxR * p));
+  }
+
+  @override
+  bool shouldReclip(covariant _CircularIrisClipper oldClipper) =>
+      (oldClipper.progress - progress).abs() > 1e-4;
+}
+
+/// Liquid sine-wave curtain sweeping smoothly from top to bottom.
+class _WaveRevealClipper extends CustomClipper<Path> {
+  const _WaveRevealClipper(this.progress);
+  final double progress;
+
+  @override
+  Path getClip(Size size) {
+    final p = progress.clamp(0.0, 1.0);
+    final path = Path();
+    if (p >= 0.995) {
+      path.addRect(Offset.zero & size);
+      return path;
+    }
+    final amp = math.sin(p * math.pi) * 26.0;
+    final baseY = (size.height + amp * 2) * p - amp;
+    path.moveTo(0, 0);
+    path.lineTo(size.width, 0);
+    const steps = 24;
+    for (var i = steps; i >= 0; i--) {
+      final frac = i / steps;
+      final x = size.width * frac;
+      final wave = math.sin(frac * math.pi * 2.5 + p * math.pi * 2.0) * amp;
+      path.lineTo(x, (baseY + wave).clamp(0.0, size.height));
+    }
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldReclip(covariant _WaveRevealClipper oldClipper) =>
+      (oldClipper.progress - progress).abs() > 1e-4;
 }

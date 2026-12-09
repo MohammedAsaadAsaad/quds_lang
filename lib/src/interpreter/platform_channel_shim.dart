@@ -257,11 +257,14 @@ toggle(enable: bool) async -> Map:
       shimSource: '''
 use quds:channels as ch
 
-show(id: int, title: String, body: String) async -> Map:
+show(id: int, title: String, body: String, action: String = "", payload: Map = Map(), actions: List = []) async -> Map:
   args = Map()
   args["id"] = id
   args["title"] = title
   args["body"] = body
+  args["action"] = action
+  args["payload"] = payload
+  args["actions"] = actions
   return await ch.invoke("dexterous.com/flutter/local_notifications", "show", args)
 ''',
     ),
@@ -577,6 +580,9 @@ QudsHostModule buildQudsChannelsModule({
         'id': args['id'] ?? 0,
         'title': '${args['title'] ?? ''}',
         'body': '${args['body'] ?? ''}',
+        if (args['action'] != null) 'action': '${args['action']}',
+        if (args['payload'] is Map) 'payload': args['payload'],
+        if (args['actions'] is List) 'actions': args['actions'],
       });
     }
 
@@ -595,18 +601,27 @@ QudsHostModule buildQudsChannelsModule({
     // 9. permission_handler -> Host check_os_permission / requestPermission
     if (ch == 'flutter.baseflow.com/permissions/methods') {
       final cap = '${args['capability'] ?? ''}'.trim().toLowerCase();
+      final os = await callCap('', 'check_os_permission', {'capability': cap});
+      final osGranted = os['osGranted'] != false;
+      final pkgGranted = cap.isNotEmpty && !denied.contains(cap);
       if (m == 'requestPermission') {
         final reason = '${args['reason'] ?? ''}'.trim();
-        final already = cap.isNotEmpty && !denied.contains(cap);
-        if (!already && cap.isNotEmpty) {
+        final fullyGranted = pkgGranted && osGranted;
+        if (!fullyGranted && cap.isNotEmpty) {
           onRequestPermission?.call(cap, reason);
         }
-        return {'ok': true, 'granted': already, 'requested': !already};
+        return {
+          'ok': true,
+          'granted': fullyGranted,
+          'hostGranted': pkgGranted,
+          'osGranted': osGranted,
+          'requested': !fullyGranted,
+        };
       }
-      final os = await callCap('', 'check_os_permission', {'capability': cap});
       return {
         ...os,
-        'hostGranted': cap.isNotEmpty && !denied.contains(cap),
+        'hostGranted': pkgGranted,
+        'granted': pkgGranted && osGranted,
       };
     }
 

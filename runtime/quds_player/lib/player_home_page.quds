@@ -74,18 +74,50 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
   initState() -> void:
     super.initState()
     installQudsPlayerCapabilityDelegate()
+    setHomeNotificationHandler(_onHomeNotificationAction)
     _bindIncomingChannel()
     _svcSub = QappServiceRegistry.onChanged.listen((_: void) -> _onServiceRegistryChanged())
-    _reloadApps()
-    _checkLaunchIntent()
+    _bootHomeData()
+
+  _bootHomeData() async -> Future<void>:
+    await _reloadApps()
+    await _checkLaunchIntent()
+    await consumePendingHostNotificationAction()
 
   dispose() -> void:
+    setHomeNotificationHandler(null)
     sub = _svcSub
     if sub != null:
       sub.cancel()
     _svcSub = null
     searchCtrl.dispose()
     super.dispose()
+
+  _onHomeNotificationAction(pkgId: String, qappPath: String, act: String, payload: Map<String, Object?>) -> void:
+    if not mounted:
+      return
+    Future<void>.microtask(() -> _openPackageForNotificationAction(pkgId, qappPath, act, payload))
+
+  _openPackageForNotificationAction(pkgId: String, qappPath: String, act: String, payload: Map<String, Object?>) async -> Future<void>:
+    if not mounted:
+      return
+    var target: InstalledQappRecord? = null
+    for a in apps:
+      if pkgId.isNotEmpty and a.info.manifest.id == pkgId:
+        target = a
+        break
+    if target == null and qappPath.isNotEmpty:
+      for a in apps:
+        if a.filePath == qappPath:
+          target = a
+          break
+    if target == null and qappPath.isNotEmpty:
+      try:
+        target = await loadQappRecordFromPath(qappPath)
+      catch e:
+        target = null
+    if target != null and mounted:
+      await _launchQappInstance(target!, null, initialAction: act, initialActionPayload: payload)
 
   _onServiceRegistryChanged() -> void:
     if mounted:
@@ -117,6 +149,10 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
 
   _reloadApps() async -> Future<void>:
     loaded = await loadInstalledQapps()
+    for rec in loaded:
+      rm = rec.info.manifest
+      accentVal = _parseAccent(rm.accentColor).toARGB32()
+      registerPackageNotificationMeta(rm.id, rm.displayName(isArabic: widget.isArabic), rec.filePath, rec.iconPng, accentVal)
     if mounted:
       upd = () -> :
         apps = loaded
@@ -520,7 +556,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
   _launchQapp(rec: InstalledQappRecord) async -> Future<void>:
     await _launchQappInstance(rec, null)
 
-  _launchQappInstance(rec: InstalledQappRecord, inst: QudsAppInstance?) async -> Future<void>:
+  _launchQappInstance(rec: InstalledQappRecord, inst: QudsAppInstance?, initialAction: String = "", initialActionPayload: Map<String, Object?>? = null) async -> Future<void>:
     if not rec.compatibility.compatible:
       _showSnack(rec.compatibility.userMessage(isArabic: widget.isArabic))
       return
@@ -532,7 +568,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     widget.settings.recordLaunched(appId)
     widget.onSettingsChanged()
     deniedCaps = widget.settings.deniedSetFor(appId)
-    if inst == null:
+    if inst == null and initialAction.isEmpty:
       launchedWindow = await launchQappInSeparateDesktopWindow(rec.filePath, appId: appId)
       if launchedWindow:
         if mounted:
@@ -548,6 +584,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       resolvedEnv = if inst != null: inst.env else: m.defaultEnv
       resolvedWorkDir = if inst != null: workDirPathForInstance(rec.workDirPath, inst.instanceId) else: rec.workDirPath
       accent = _parseAccent(m.accentColor)
+      registerPackageNotificationMeta(appId, resolvedInstName, rec.filePath, rec.iconPng, accent.toARGB32())
       entrySrc = ws.readFile(ws.entryPoint) ?? ""
       isDeclarativeUi = entrySrc.contains("quds:ui") and entrySrc.contains("render(")
       if isDeclarativeUi:
@@ -564,6 +601,9 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
             instanceName: resolvedInstName
             env: resolvedEnv
             deniedCapabilities: deniedCaps
+            iconPng: rec.iconPng
+            initialAction: initialAction
+            initialActionPayload: initialActionPayload
             onPermissionDecision: onPermDec
         await Navigator.of(context).push(MaterialPageRoute<void>(builder: uiBuilder))
       else:

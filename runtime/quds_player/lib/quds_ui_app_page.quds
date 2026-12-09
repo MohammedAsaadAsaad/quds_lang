@@ -1,5 +1,6 @@
 # مشغّل تطبيقات قدس المعزول (Isolate Sandbox + النسخ المتعددة + حوار الصلاحيات الموثوق من المشغّل) — 100% بلغة قدس (Quds 1.2)
 use dart:io
+use dart:typed_data
 use package:flutter/material.dart
 use package:quds/interpreter.dart
 use package:quds/interpreter_isolate.dart
@@ -17,6 +18,9 @@ class QudsUiAppPage extends StatefulWidget:
   instanceName: String = ""
   env: Map<String, String>? = null
   deniedCapabilities: Set<String>? = null
+  iconPng: Uint8List? = null
+  initialAction: String = ""
+  initialActionPayload: Map<String, Object?>? = null
   onPermissionDecision: ((String, bool) -> Future<Set<String>>)? = null
 
   createState() -> State<QudsUiAppPage> = _QudsUiAppPageState()
@@ -31,6 +35,8 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
   var permDialogOpen: bool = false
   var lastWidth: double = 0.0
   var lastHeight: double = 0.0
+  var currentDeniedCaps: Set<String> = Set<String>()
+  var _initialActionDispatched: bool = false
 
   t(ar: String, en: String) -> String:
     if widget.isArabic:
@@ -39,17 +45,27 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
 
   initState() -> void:
     super.initState()
+    if widget.deniedCapabilities != null:
+      currentDeniedCaps = Set<String>.from(widget.deniedCapabilities!)
     appState["ar"] = widget.isArabic
     appState["_platform"] = Platform.operatingSystem
     appState["_workDir"] = widget.workDirPath
+    if widget.packageId.isNotEmpty:
+      setActiveNotificationTarget(widget.packageId, _onNotificationAction)
     _bootIsolated()
 
   dispose() -> void:
+    setActiveNotificationTarget("", null)
     r = runner
     runner = null
     if r != null:
       r.terminate(reason: "exit", state: appState)
     super.dispose()
+
+  _onNotificationAction(act: String, payload: Map<String, Object?>) -> void:
+    if not mounted or act.isEmpty:
+      return
+    Future<void>.microtask(() -> _handleAction(act, payload))
 
   _onRunnerTerminated(reason: String) -> void:
     if reason == "update" or reason == "uninstall":
@@ -79,11 +95,30 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
       permDialogOpen = false
       return
     spec = QudsCapabilityCatalog.byId(ev.capability)
+    osInfo = await checkHostOsPermission(ev.capability)
+    if not mounted:
+      permDialogOpen = false
+      return
+    needsOs = osInfo["requiresOsPermission"] == true and osInfo["osGranted"] != true
+    pkgAlreadyAllowed = not currentDeniedCaps.contains(ev.capability)
+    if pkgAlreadyAllowed and needsOs:
+      osOkDirect = await requestHostOsPermission(ev.capability)
+      permDialogOpen = false
+      if mounted:
+        if osOkDirect:
+          await _renderTree()
+        else:
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(t("لم يمنح نظام التشغيل هذه الصلاحية لمشغّل قدس.", "Android OS did not grant this permission to Quds Player.")))
+          )
+      return
+
     capTitle = _capabilityTitle(ev.capability)
     capIcon = _capabilityIcon(ev.capability)
     reasonText = ev.reason.trim()
     instLabel = if widget.instanceName.isNotEmpty: widget.instanceName else: widget.title
     pkgId = if widget.packageId.isNotEmpty: widget.packageId else: ev.packageId
+    pkgIconBytes = widget.iconPng
     dlgBuilder = (ctx: BuildContext) -> :
       return Directionality:
         textDirection: if widget.isArabic: TextDirection.rtl else: TextDirection.ltr
@@ -94,11 +129,16 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
           titlePadding: EdgeInsets.fromLTRB(20.0, 18.0, 20.0, 8.0)
           title: Row:
             children:
-              Container:
-                width: 40.0
-                height: 40.0
-                decoration: BoxDecoration(color: Color(0xFFE0F2FE), borderRadius: BorderRadius.circular(12.0))
-                child: Icon(Icons.verified_user_rounded, color: Color(0xFF0284C7), size: 22.0)
+              if pkgIconBytes != null and pkgIconBytes.isNotEmpty:
+                ClipRRect:
+                  borderRadius: BorderRadius.circular(12.0)
+                  child: Image.memory(pkgIconBytes, width: 42.0, height: 42.0, fit: BoxFit.cover)
+              else:
+                Container:
+                  width: 40.0
+                  height: 40.0
+                  decoration: BoxDecoration(color: Color(0xFFE0F2FE), borderRadius: BorderRadius.circular(12.0))
+                  child: Icon(Icons.verified_user_rounded, color: Color(0xFF0284C7), size: 22.0)
               SizedBox(width: 10.0)
               Expanded:
                 child: Column:
@@ -133,6 +173,18 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
                         children:
                           Text(t("الصلاحية المطلوبة:", "Requested Capability:"), style: TextStyle(color: Color(0xFF0369A1), fontSize: 10.5, fontWeight: FontWeight.w700))
                           Text(capTitle, style: TextStyle(color: Color(0xFF0F172A), fontSize: 12.6, fontWeight: FontWeight.w800))
+              if needsOs:
+                Padding:
+                  padding: EdgeInsets.only(top: 10.0)
+                  child: Container:
+                    padding: EdgeInsets.all(10.0)
+                    decoration: BoxDecoration(color: Color(0xFFFFFBEB), borderRadius: BorderRadius.circular(12.0), border: Border.all(color: Color(0xFFFDE68A)))
+                    child: Row:
+                      children:
+                        Icon(Icons.android_rounded, color: Color(0xFFD97706), size: 19.0)
+                        SizedBox(width: 8.0)
+                        Expanded:
+                          child: Text(t("هذه الصلاحية غير مفعّلة للمشغّل بعد؛ سيطلبها مشغّل قدس من أندرويد أولاً لتمريرها للحزمة.", "Quds Player doesn't have this OS permission yet; it will request it from Android first to forward it."), style: TextStyle(color: Color(0xFF92400E), fontSize: 11.2, height: 1.38, fontWeight: FontWeight.w600))
               if reasonText.isNotEmpty:
                 Padding:
                   padding: EdgeInsets.only(top: 10.0)
@@ -155,20 +207,27 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
               onPressed: () -> Navigator.of(ctx).pop(true)
               style: FilledButton.styleFrom(backgroundColor: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF))
               icon: Icon(Icons.check_circle_outline_rounded, size: 17.0)
-              label: Text(t("سماح وتفعيل", "Allow & Enable"), style: TextStyle(fontWeight: FontWeight.w800))
+              label: Text(if needsOs: t("طلب من النظام وتفعيل", "Request OS & Enable") else: t("سماح وتفعيل", "Allow & Enable"), style: TextStyle(fontWeight: FontWeight.w800))
     approved = await showDialog<bool>(context: context, barrierDismissible: false, builder: dlgBuilder)
     permDialogOpen = false
     if not mounted:
       return
-    if approved == true and spec != null and spec.requiresOsPermission:
-      await requestHostOsPermission(ev.capability)
+    var osOk = true
+    if approved == true and (needsOs or (spec != null and spec.requiresOsPermission)):
+      osOk = await requestHostOsPermission(ev.capability)
+    finalGranted = approved == true and osOk
     decisionCb = widget.onPermissionDecision
     if decisionCb != null:
-      nextDenied = await decisionCb(ev.capability, approved == true)
+      nextDenied = await decisionCb(ev.capability, finalGranted)
+      currentDeniedCaps = Set<String>.from(nextDenied)
       r = runner
       if r != null and r.isAlive:
         r.updateDeniedCapabilities(nextDenied)
         await _renderTree()
+    if approved == true and not osOk and mounted:
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(t("تعذّر تفعيل الصلاحية لأن نظام التشغيل رفض الطلب لمشغّل قدس.", "Could not enable capability because Android OS denied the request.")))
+      )
 
   _onHostLifecycle(stateName: String) async -> Future<void>:
     r = runner
@@ -214,7 +273,7 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
         errorText = null
       setState(updStart)
     try:
-      denied = widget.deniedCapabilities ?? Set<String>()
+      denied = Set<String>.from(currentDeniedCaps)
       envMap = widget.env ?? Map<String, String>()
       instId = if widget.instanceId.isNotEmpty: widget.instanceId else: (if widget.packageId.isNotEmpty: widget.packageId else: widget.workspace.name)
       instName = if widget.instanceName.isNotEmpty: widget.instanceName else: widget.title
@@ -225,6 +284,9 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
       runner = spawned
       appState = spawned.lastKnownState
       await _renderTree()
+      if not _initialActionDispatched and widget.initialAction.isNotEmpty:
+        _initialActionDispatched = true
+        await _handleAction(widget.initialAction, widget.initialActionPayload ?? Map<String, Object?>())
     catch e:
       if mounted:
         updFail = () -> :

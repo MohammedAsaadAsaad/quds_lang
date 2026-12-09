@@ -5,13 +5,21 @@ import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.Icon
 import android.hardware.Sensor
 import android.hardware.SensorManager
@@ -38,6 +46,7 @@ class MainActivity : FlutterActivity() {
     private val osPermRequestCode = 9420
     private var pendingQappPath: String? = null
     private var pendingOpenServicesManager: Boolean = false
+    private var pendingNotificationAction: Map<String, Any?>? = null
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingMultiPickResult: MethodChannel.Result? = null
     private var pendingOsPermResult: MethodChannel.Result? = null
@@ -55,6 +64,29 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent, notifyFlutter = true)
+    }
+
+    private fun decodeRoundedPackageIcon(pngBytes: ByteArray?): Bitmap? {
+        if (pngBytes == null || pngBytes.isEmpty()) return null
+        return try {
+            val raw = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size) ?: return null
+            val targetSize = 144
+            val scaled = Bitmap.createScaledBitmap(raw, targetSize, targetSize, true)
+            val out = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val rect = Rect(0, 0, targetSize, targetSize)
+            val rectF = RectF(rect)
+            val radius = targetSize * 0.24f
+            canvas.drawRoundRect(rectF, radius, radius, paint)
+            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            canvas.drawBitmap(scaled, rect, rect, paint)
+            if (scaled != raw) scaled.recycle()
+            raw.recycle()
+            out
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun copyUriToInbox(dataUri: Uri, prefix: String): String? {
@@ -91,6 +123,35 @@ class MainActivity : FlutterActivity() {
 
     private fun handleIncomingIntent(intent: Intent?, notifyFlutter: Boolean) {
         if (intent == null) return
+        if (intent.hasExtra("notif_pkg_id") || intent.hasExtra("notif_action")) {
+            val cancelId = intent.getIntExtra("notif_cancel_id", -1)
+            if (cancelId > 0) {
+                try {
+                    getSystemService(NotificationManager::class.java)?.cancel(cancelId)
+                } catch (_: Exception) {}
+            }
+            val pkgId = intent.getStringExtra("notif_pkg_id") ?: ""
+            val qappPath = intent.getStringExtra("notif_qapp_path") ?: ""
+            val action = intent.getStringExtra("notif_action") ?: "_notification_tap"
+            val payload = intent.getStringExtra("notif_payload") ?: "{}"
+            intent.removeExtra("notif_pkg_id")
+            intent.removeExtra("notif_qapp_path")
+            intent.removeExtra("notif_action")
+            intent.removeExtra("notif_payload")
+            intent.removeExtra("notif_cancel_id")
+            val event = mapOf(
+                "packageId" to pkgId,
+                "qappPath" to qappPath,
+                "action" to action,
+                "payload" to payload
+            )
+            if (notifyFlutter && capabilitiesChannel != null) {
+                capabilitiesChannel?.invokeMethod("onNotificationAction", event)
+            } else {
+                pendingNotificationAction = event
+            }
+            return
+        }
         if (intent.getBooleanExtra("open_services_manager", false)) {
             if (notifyFlutter && systemServiceChannel != null) {
                 systemServiceChannel?.invokeMethod("onOpenServicesManager", null)
@@ -343,8 +404,17 @@ class MainActivity : FlutterActivity() {
                     val id = call.argument<Int>("id") ?: 7501
                     val title = call.argument<String>("title") ?: "Quds App"
                     val body = call.argument<String>("body") ?: ""
+                    val packageId = call.argument<String>("packageId") ?: ""
+                    val appName = call.argument<String>("appName") ?: ""
+                    val qappPath = call.argument<String>("qappPath") ?: ""
+                    val iconPng = call.argument<ByteArray>("iconPng")
+                    val accentColor = call.argument<Number>("accentColor")?.toInt()
+                    val tapAction = call.argument<String>("tapAction") ?: ""
+                    val tapPayload = call.argument<String>("tapPayload") ?: "{}"
+                    @Suppress("UNCHECKED_CAST")
+                    val rawActions = call.argument<List<Map<String, Any?>>>("actions") ?: emptyList()
                     try {
-                        val chId = "quds_qapp_notifications"
+                        val chId = "quds_qapp_notifications_v2"
                         val nm = getSystemService(NotificationManager::class.java)
                         if (nm != null) {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -352,9 +422,11 @@ class MainActivity : FlutterActivity() {
                             ) {
                                 val ch = NotificationChannel(
                                     chId,
-                                    "Quds .qapp Notifications",
-                                    NotificationManager.IMPORTANCE_DEFAULT
-                                )
+                                    "Quds .qapp Interactive Notifications",
+                                    NotificationManager.IMPORTANCE_HIGH
+                                ).apply {
+                                    description = "Notifications and quick actions from installed Quds packages"
+                                }
                                 nm.createNotificationChannel(ch)
                             }
                             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -363,20 +435,103 @@ class MainActivity : FlutterActivity() {
                                 @Suppress("DEPRECATION")
                                 Notification.Builder(this)
                             }
-                            val n = builder
+                            builder
                                 .setSmallIcon(R.mipmap.ic_launcher)
                                 .setContentTitle(title)
                                 .setContentText(body)
                                 .setAutoCancel(true)
-                                .build()
-                            nm.notify(id, n)
-                            result.success(mapOf("ok" to true, "id" to id, "delivered" to true))
+                                .setShowWhen(true)
+                            if (appName.isNotBlank()) {
+                                builder.setSubText(appName)
+                            }
+                            if (accentColor != null) {
+                                builder.setColor(accentColor)
+                            }
+                            val roundedIcon = decodeRoundedPackageIcon(iconPng)
+                            if (roundedIcon != null) {
+                                builder.setLargeIcon(roundedIcon)
+                            }
+                            val style = Notification.BigTextStyle().bigText(body)
+                            if (appName.isNotBlank()) {
+                                style.setSummaryText(appName)
+                            }
+                            builder.setStyle(style)
+
+                            val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                            } else {
+                                PendingIntent.FLAG_UPDATE_CURRENT
+                            }
+
+                            val bodyIntent = Intent(this, MainActivity::class.java).apply {
+                                action = "dev.quds.quds_player.NOTIF_TAP_$id"
+                                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                putExtra("notif_pkg_id", packageId)
+                                putExtra("notif_qapp_path", qappPath)
+                                putExtra("notif_action", if (tapAction.isNotBlank()) tapAction else "_notification_tap")
+                                putExtra("notif_payload", tapPayload)
+                                putExtra("notif_cancel_id", id)
+                            }
+                            val bodyPi = PendingIntent.getActivity(
+                                this,
+                                (id * 37) and 0x7FFFFFFF,
+                                bodyIntent,
+                                piFlags
+                            )
+                            builder.setContentIntent(bodyPi)
+
+                            var addedActions = 0
+                            for ((idx, act) in rawActions.take(3).withIndex()) {
+                                val actId = (act["id"] ?: act["action"] ?: "").toString().trim()
+                                val actLabel = (act["label"] ?: act["title"] ?: actId).toString().trim()
+                                val actPayload = (act["payload"] ?: "{}").toString()
+                                if (actId.isEmpty() || actLabel.isEmpty()) continue
+                                val actIntent = Intent(this, MainActivity::class.java).apply {
+                                    action = "dev.quds.quds_player.NOTIF_ACT_${id}_$idx"
+                                    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                    putExtra("notif_pkg_id", packageId)
+                                    putExtra("notif_qapp_path", qappPath)
+                                    putExtra("notif_action", actId)
+                                    putExtra("notif_payload", actPayload)
+                                    putExtra("notif_cancel_id", id)
+                                }
+                                val actPi = PendingIntent.getActivity(
+                                    this,
+                                    (id * 37 + idx + 1) and 0x7FFFFFFF,
+                                    actIntent,
+                                    piFlags
+                                )
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                    val notifAction = Notification.Action.Builder(null, actLabel, actPi).build()
+                                    builder.addAction(notifAction)
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    builder.addAction(0, actLabel, actPi)
+                                }
+                                addedActions++
+                            }
+
+                            nm.notify(id, builder.build())
+                            result.success(
+                                mapOf(
+                                    "ok" to true,
+                                    "id" to id,
+                                    "delivered" to true,
+                                    "hasPackageIcon" to (roundedIcon != null),
+                                    "actionCount" to addedActions
+                                )
+                            )
                         } else {
                             result.success(mapOf("ok" to false, "error" to "NotificationManager unavailable"))
                         }
                     } catch (e: Exception) {
                         result.success(mapOf("ok" to false, "error" to (e.message ?: "Notify error")))
                     }
+                }
+                "consumePendingNotificationAction" -> {
+                    val pending = pendingNotificationAction
+                    pendingNotificationAction = null
+                    result.success(pending)
                 }
                 "setWakeLock" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: false

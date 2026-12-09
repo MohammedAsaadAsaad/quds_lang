@@ -257,14 +257,20 @@ QudsHostModule buildQudsRuntimeModule({
       final title = pos.isNotEmpty ? '${pos[0]}' : '${named['title'] ?? ''}';
       final body = pos.length > 1 ? '${pos[1]}' : '${named['body'] ?? ''}';
       final id = pos.length > 2 ? pos[2] : named['id'];
+      final action = named['action'];
+      final payload = named['payload'];
+      final actions = named['actions'];
       return callHost('notifications', 'notify', {
         'title': title,
         'body': body,
         if (id is int) 'id': id,
+        if (action is String && action.isNotEmpty) 'action': action,
+        if (payload is Map) 'payload': toStrMap(payload),
+        if (actions is List) 'actions': actions,
       });
     },
     signature:
-        'notify(title: String, body: String, id: int = 0) -> Future<Map>',
+        'notify(title: String, body: String, id: int = 0, action: String = "", payload: Map = {}, actions: List = []) -> Future<Map>',
   );
   b.function(
     'clipboardRead',

@@ -1,11 +1,90 @@
 # مركز الصلاحيات الموحّد وجسر قدرات النظام (28 صلاحية عبر Android و Desktop) — 100% بلغة قدس (Quds 1.2)
+use dart:convert
 use dart:io
+use dart:typed_data
 use package:flutter/material.dart
 use package:flutter/services.dart
 use package:quds/interpreter.dart
 use package:quds/interpreter_isolate.dart
 use player_settings_store
 use qapp_library_store
+
+class PackageNotifMeta:
+  appName: String required
+  qappPath: String required
+  iconPng: Uint8List? = null
+  accentColor: int? = null
+
+class _HostNotifHub:
+  static metaMap: Map<String, PackageNotifMeta> = Map<String, PackageNotifMeta>()
+  static var activePkgId: String = ""
+  static var activeHandler: ((String, Map<String, Object?>) -> void)? = null
+  static var homeHandler: ((String, String, String, Map<String, Object?>) -> void)? = null
+
+registerPackageNotificationMeta(pkgId: String, appName: String, qappPath: String, iconPng: Uint8List?, accentColor: int?) -> void:
+  if pkgId.isEmpty:
+    return
+  _HostNotifHub.metaMap[pkgId] = PackageNotifMeta(appName: appName, qappPath: qappPath, iconPng: iconPng, accentColor: accentColor)
+
+setActiveNotificationTarget(pkgId: String, handler: ((String, Map<String, Object?>) -> void)?) -> void:
+  _HostNotifHub.activePkgId = pkgId
+  _HostNotifHub.activeHandler = handler
+
+setHomeNotificationHandler(handler: ((String, String, String, Map<String, Object?>) -> void)?) -> void:
+  _HostNotifHub.homeHandler = handler
+
+_parseNotifPayloadJson(raw: Object?) -> Map<String, Object?>:
+  out = Map<String, Object?>()
+  if raw is Map:
+    rm = raw as Map<dynamic, dynamic>
+    for e in rm.entries:
+      out["{e.key}"] = e.value
+    return out
+  if raw is String:
+    trimmed = raw.trim()
+    if trimmed.isNotEmpty:
+      try:
+        decoded = jsonDecode(trimmed)
+        if decoded is Map:
+          dm = decoded as Map<dynamic, dynamic>
+          for e in dm.entries:
+            out["{e.key}"] = e.value
+      catch e:
+        out["raw"] = trimmed
+  return out
+
+_dispatchIncomingNotificationEvent(evMap: Map<dynamic, dynamic>) -> void:
+  pkgId = "{evMap["packageId"] ?? ""}".trim()
+  qappPath = "{evMap["qappPath"] ?? ""}".trim()
+  act = "{evMap["action"] ?? "_notification_tap"}".trim()
+  payload = _parseNotifPayloadJson(evMap["payload"])
+  if act.isEmpty:
+    return
+  activeCb = _HostNotifHub.activeHandler
+  if activeCb != null and (pkgId.isEmpty or pkgId == _HostNotifHub.activePkgId):
+    activeCb(act, payload)
+    return
+  homeCb = _HostNotifHub.homeHandler
+  if homeCb != null:
+    homeCb(pkgId, qappPath, act, payload)
+
+_onCapabilitiesChannelCall(call: MethodCall) async -> Future<dynamic>:
+  if call.method == "onNotificationAction":
+    arg = call.arguments
+    if arg is Map:
+      _dispatchIncomingNotificationEvent(arg as Map<dynamic, dynamic>)
+  return null
+
+consumePendingHostNotificationAction() async -> Future<void>:
+  if not Platform.isAndroid or Platform.environment.containsKey("FLUTTER_TEST"):
+    return
+  try:
+    ch = MethodChannel("quds.runtime/capabilities")
+    res = await ch.invokeMethod<dynamic>("consumePendingNotificationAction")
+    if res is Map:
+      _dispatchIncomingNotificationEvent(res as Map<dynamic, dynamic>)
+  catch e:
+    return
 
 _ct(isArabic: bool, ar: String, en: String) -> String:
   if isArabic:
@@ -72,16 +151,57 @@ capabilityRiskColor(risk: QudsCapabilityRisk) -> Color:
     return Color(0xFFD97706)
   return Color(0xFFE11D48)
 
-_androidNotify(pkgId: String, instId: String, notifId: int, title: String, body: String) async -> Future<Map<String, Object?>>:
+_androidNotifyRich(
+  pkgId: String,
+  instId: String,
+  notifId: int,
+  title: String,
+  body: String,
+  tapAction: String,
+  tapPayload: Map<String, Object?>,
+  actions: List<Map<String, Object?>>
+) async -> Future<Map<String, Object?>>:
   out = Map<String, Object?>()
   if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
     try:
+      osCheck = await checkHostOsPermission("notifications")
+      if osCheck["requiresOsPermission"] == true and osCheck["osGranted"] != true:
+        osOk = await requestHostOsPermission("notifications")
+        if not osOk:
+          out["ok"] = false
+          out["osGranted"] = false
+          out["error"] = "Android POST_NOTIFICATIONS permission was not granted"
+          return out
       ch = MethodChannel("quds.runtime/capabilities")
       args = Map<String, Object?>()
       args["id"] = notifId
       args["title"] = title
       args["body"] = body
       args["packageId"] = pkgId
+      meta = _HostNotifHub.metaMap[pkgId]
+      if meta != null:
+        args["appName"] = meta.appName
+        args["qappPath"] = meta.qappPath
+        if meta.iconPng != null:
+          args["iconPng"] = meta.iconPng
+        if meta.accentColor != null:
+          args["accentColor"] = meta.accentColor
+      if tapAction.isNotEmpty:
+        args["tapAction"] = tapAction
+      args["tapPayload"] = jsonEncode(tapPayload)
+      wireActions = List<Map<String, Object?>>.empty(growable: true)
+      emptyJson = jsonEncode(Map<String, Object?>())
+      for a in actions:
+        wa = Map<String, Object?>()
+        wa["id"] = "{a["id"] ?? ""}"
+        wa["label"] = "{a["label"] ?? a["title"] ?? a["id"] ?? ""}"
+        rawP = a["payload"]
+        if rawP is Map:
+          wa["payload"] = jsonEncode(rawP)
+        else:
+          wa["payload"] = emptyJson
+        wireActions.add(wa)
+      args["actions"] = wireActions
       res = await ch.invokeMethod<dynamic>("showNotification", args)
       if res is Map:
         rm = res as Map<dynamic, dynamic>
@@ -95,7 +215,12 @@ _androidNotify(pkgId: String, instId: String, notifId: int, title: String, body:
   out["ok"] = true
   out["id"] = notifId
   out["delivered"] = true
+  out["actionCount"] = actions.length
   return out
+
+_androidNotify(pkgId: String, instId: String, notifId: int, title: String, body: String) async -> Future<Map<String, Object?>>:
+  emptyActs = List<Map<String, Object?>>.empty(growable: true)
+  return await _androidNotifyRich(pkgId, instId, notifId, title, body, "", Map<String, Object?>(), emptyActs)
 
 _hostClipboardRead() async -> Future<String?>:
   if Platform.environment.containsKey("FLUTTER_TEST"):
@@ -206,9 +331,13 @@ _hostHardwareStatus(cap: String) async -> Future<Map<String, Object?>>:
   return out
 
 installQudsPlayerCapabilityDelegate() -> void:
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    ch = MethodChannel("quds.runtime/capabilities")
+    ch.setMethodCallHandler(_onCapabilitiesChannelCall)
   QappHostCapabilityBridge.setPlatformDelegate(
     QappPlatformCapabilityDelegate(
       onNotify: _androidNotify,
+      onNotifyRich: _androidNotifyRich,
       onClipboardRead: _hostClipboardRead,
       onClipboardWrite: _hostClipboardWrite,
       onSetWakeLock: _hostSetWakeLock,

@@ -25,6 +25,7 @@ import 'qapp_service_runner.dart';
 class QappPlatformCapabilityDelegate {
   const QappPlatformCapabilityDelegate({
     this.onNotify,
+    this.onNotifyRich,
     this.onClipboardRead,
     this.onClipboardWrite,
     this.onSetWakeLock,
@@ -43,6 +44,17 @@ class QappPlatformCapabilityDelegate {
     String title,
     String body,
   )? onNotify;
+
+  final Future<Map<String, Object?>> Function(
+    String packageId,
+    String instanceId,
+    int notificationId,
+    String title,
+    String body,
+    String tapAction,
+    Map<String, Object?> tapPayload,
+    List<Map<String, Object?>> actions,
+  )? onNotifyRich;
 
   final Future<String?> Function()? onClipboardRead;
   final Future<bool> Function(String text)? onClipboardWrite;
@@ -230,12 +242,32 @@ class QappHostCapabilityBridge {
           final notifId = (payload['id'] is int)
               ? payload['id'] as int
               : (DateTime.now().millisecondsSinceEpoch % 100000);
+          final tapAction = '${payload['action'] ?? ''}'.trim();
+          final tapPayload = payload['payload'] is Map
+              ? <String, Object?>{
+                  for (final e in (payload['payload'] as Map).entries)
+                    '${e.key}': e.value,
+                }
+              : <String, Object?>{};
+          final richActions = <Map<String, Object?>>[];
+          final rawActions = payload['actions'];
+          if (rawActions is List) {
+            for (final item in rawActions) {
+              if (item is Map) {
+                richActions.add({
+                  for (final e in item.entries) '${e.key}': e.value,
+                });
+              }
+            }
+          }
           final entry = <String, Object?>{
             'id': notifId,
             'packageId': packageId,
             'instanceId': instanceId,
             'title': title,
             'body': body,
+            if (tapAction.isNotEmpty) 'action': tapAction,
+            if (richActions.isNotEmpty) 'actions': richActions,
             'ts': DateTime.now().toIso8601String(),
           };
           _notificationHistory.add(entry);
@@ -248,6 +280,18 @@ class QappHostCapabilityBridge {
             message: 'Notification #$notifId: $title — $body',
             workDirPath: workDirPath,
           );
+          if (_delegate.onNotifyRich != null) {
+            return await _delegate.onNotifyRich!(
+              packageId,
+              instanceId,
+              notifId,
+              title,
+              body,
+              tapAction,
+              tapPayload,
+              richActions,
+            );
+          }
           if (_delegate.onNotify != null) {
             return await _delegate.onNotify!(
               packageId,

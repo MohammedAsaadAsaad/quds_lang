@@ -257,6 +257,11 @@ class _QudsInteractiveCanvasWidgetState
         (_toDouble(widget.node['height']) ?? 340.0).clamp(160.0, 900.0);
     final interactive = widget.node['interactive'] != false;
     final showControls = widget.node['showControls'] != false;
+    final showBounds = widget.node['showBounds'] is bool
+        ? widget.node['showBounds'] == true
+        : showControls;
+    final lockAspect =
+        widget.node['lockAspect'] == true || widget.node['square'] == true;
     final allowTrace = widget.node['allowTrace'] != false;
     final showGrid = widget.node['showGrid'] != false;
     final showAxes = widget.node['showAxes'] != false;
@@ -273,23 +278,12 @@ class _QudsInteractiveCanvasWidgetState
         ? widget.node['legend'] as List
         : const <Object?>[];
 
-    return Container(
-      height: height,
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: borderColor, width: 1.2),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.06),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(17),
-        child: LayoutBuilder(
+    final spanX = (_xMax - _xMin).abs();
+    final spanY = (_yMax - _yMin).abs();
+    final lockedRatio =
+        (spanX > 1e-6 && spanY > 1e-6) ? (spanX / spanY).clamp(0.25, 4.0) : 1.0;
+
+    Widget buildInnerViewport() => LayoutBuilder(
           builder: (ctx, constraints) {
             _lastSize = Size(
               math.max(1.0, constraints.maxWidth),
@@ -459,37 +453,67 @@ class _QudsInteractiveCanvasWidgetState
                       ],
                     ),
                   ),
-                Positioned(
-                  bottom: 8,
-                  left: 10,
-                  child: IgnorePointer(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: (isDark ? Colors.black : Colors.white)
-                            .withValues(alpha: 0.78),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        'X:[${_formatTick(_xMin)}, ${_formatTick(_xMax)}]  Y:[${_formatTick(_yMin)}, ${_formatTick(_yMax)}]',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: isDark
-                              ? const Color(0xFF94A3B8)
-                              : const Color(0xFF475569),
+                if (showBounds)
+                  Positioned(
+                    bottom: 8,
+                    left: 10,
+                    child: IgnorePointer(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: (isDark ? Colors.black : Colors.white)
+                              .withValues(alpha: 0.78),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          'X:[${_formatTick(_xMin)}, ${_formatTick(_xMax)}]  Y:[${_formatTick(_yMin)}, ${_formatTick(_yMax)}]',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: isDark
+                                ? const Color(0xFF94A3B8)
+                                : const Color(0xFF475569),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
               ],
             );
           },
-        ),
+        );
+
+    final showFrame = widget.node['border'] != false && !lockAspect;
+
+    return Container(
+      height: height,
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(18),
+        border: showFrame ? Border.all(color: borderColor, width: 1.2) : null,
+        boxShadow: showFrame
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.06),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ]
+            : null,
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(17),
+        child: lockAspect
+            ? Center(
+                child: AspectRatio(
+                  aspectRatio: lockedRatio,
+                  child: buildInnerViewport(),
+                ),
+              )
+            : buildInnerViewport(),
       ),
     );
   }
@@ -635,8 +659,9 @@ class _Quds2DCanvasPainter extends CustomPainter {
       final kind = '${raw['kind'] ?? raw['type'] ?? 'polyline'}';
       final color = _parseHexColor(raw['color']) ?? const Color(0xFF2563EB);
       final fill = _parseHexColor(raw['fill']);
-      final strokeWidth =
-          (_toDouble(raw['strokeWidth']) ?? 2.2).clamp(0.5, 16.0);
+      final rawStrokeWidth = _toDouble(raw['strokeWidth']);
+      final strokeWidth = (rawStrokeWidth ?? 2.2).clamp(0.0, 16.0);
+      final drawStroke = rawStrokeWidth == null || rawStrokeWidth > 0.01;
 
       switch (kind) {
         case 'polyline':
@@ -850,7 +875,9 @@ class _Quds2DCanvasPainter extends CustomPainter {
                     ..isAntiAlias = true,
                 );
               }
-              canvas.drawRRect(rr, strokeP);
+              if (drawStroke) {
+                canvas.drawRRect(rr, strokeP);
+              }
             } else {
               if (fill != null) {
                 canvas.drawRect(
@@ -860,7 +887,9 @@ class _Quds2DCanvasPainter extends CustomPainter {
                     ..isAntiAlias = true,
                 );
               }
-              canvas.drawRect(r, strokeP);
+              if (drawStroke) {
+                canvas.drawRect(r, strokeP);
+              }
             }
           }
 
@@ -871,7 +900,7 @@ class _Quds2DCanvasPainter extends CustomPainter {
             final pixelR = _toDouble(raw['pixelRadius']);
             final worldR = _toDouble(raw['radius'] ?? raw['r']) ?? 0.2;
             final radiusPx =
-                pixelR ?? (worldR / spanX * size.width).clamp(2.0, 240.0);
+                pixelR ?? (worldR / spanX * size.width).clamp(1.2, 240.0);
             final center = Offset(_toPxX(cx, size), _toPxY(cy, size));
             if (fill != null) {
               canvas.drawCircle(
@@ -882,15 +911,17 @@ class _Quds2DCanvasPainter extends CustomPainter {
                   ..isAntiAlias = true,
               );
             }
-            canvas.drawCircle(
-              center,
-              radiusPx,
-              Paint()
-                ..color = color
-                ..strokeWidth = strokeWidth
-                ..style = PaintingStyle.stroke
-                ..isAntiAlias = true,
-            );
+            if (drawStroke) {
+              canvas.drawCircle(
+                center,
+                radiusPx,
+                Paint()
+                  ..color = color
+                  ..strokeWidth = strokeWidth
+                  ..style = PaintingStyle.stroke
+                  ..isAntiAlias = true,
+              );
+            }
           }
 
         case 'ellipse':
@@ -1213,9 +1244,8 @@ class _QudsInteractiveViewport3DWidgetState
 
     // Evict stale textures if cache grows past 16 entries.
     if (_decodedTextures.length > 16) {
-      final stale = _decodedTextures.keys
-          .where((k) => !activeKeys.contains(k))
-          .toList();
+      final stale =
+          _decodedTextures.keys.where((k) => !activeKeys.contains(k)).toList();
       for (final k in stale) {
         _decodedTextures.remove(k)?.dispose();
       }
@@ -1291,10 +1321,10 @@ class _QudsInteractiveViewport3DWidgetState
     final showAxes = widget.node['showAxes'] != false;
     final showBox = widget.node['showBox'] != false;
     final smoothShading = widget.node['smooth'] != false;
-    final defaultTextureKey =
-        widget.node['texture'] is String && (widget.node['texture'] as String).isNotEmpty
-            ? widget.node['texture'] as String
-            : null;
+    final defaultTextureKey = widget.node['texture'] is String &&
+            (widget.node['texture'] as String).isNotEmpty
+        ? widget.node['texture'] as String
+        : null;
 
     final bgColor = _parseHexColor(widget.node['bg']) ??
         (isDark ? const Color(0xFF0C1322) : const Color(0xFFF8FAFC));
@@ -1773,10 +1803,10 @@ class _Quds3DViewportPainter extends CustomPainter {
         }
         grid.add(row);
       }
-      final gridTex = raw['texture'] is String &&
-              (raw['texture'] as String).isNotEmpty
-          ? raw['texture'] as String
-          : defaultTextureKey;
+      final gridTex =
+          raw['texture'] is String && (raw['texture'] as String).isNotEmpty
+              ? raw['texture'] as String
+              : defaultTextureKey;
       parsedGrids.add((
         grid,
         _parseHexColor(raw['color']) ?? const Color(0xFF2563EB),
@@ -1813,10 +1843,10 @@ class _Quds3DViewportPainter extends CustomPainter {
       final opacity = (_toDouble(raw['opacity']) ?? 1.0).clamp(0.1, 1.0);
       final wireCol = _parseHexColor(raw['wireColor']);
       final useSmooth = raw['smooth'] != false && smoothShading;
-      final modelTex = raw['texture'] is String &&
-              (raw['texture'] as String).isNotEmpty
-          ? raw['texture'] as String
-          : defaultTextureKey;
+      final modelTex =
+          raw['texture'] is String && (raw['texture'] as String).isNotEmpty
+              ? raw['texture'] as String
+              : defaultTextureKey;
 
       final vCount = model.vertexCount;
       final xformedVerts = List<_Vec3>.generate(vCount, (i) {
@@ -2317,8 +2347,7 @@ class _Quds3DViewportPainter extends CustomPainter {
       int start = 0;
       while (start < tris.length) {
         final batchKey = tris[start].textureKey;
-        final batchImg =
-            batchKey != null ? decodedTextures[batchKey] : null;
+        final batchImg = batchKey != null ? decodedTextures[batchKey] : null;
         int end = start + 1;
         while (end < tris.length && tris[end].textureKey == batchKey) {
           end++;

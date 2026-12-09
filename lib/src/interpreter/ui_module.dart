@@ -696,6 +696,30 @@ QudsHostModule buildQudsUiModule({
         'Animated screen/content transition (`fade`, `slide`, `slideUp`, `scale`, `fadeThrough`, `sharedAxis`, `rotation`, or `custom` with developer-defined offsets/scale/opacity/rotation/curve/durationMs).',
   );
 
+  b.function(
+    'segmentedTabs',
+    (pos, named, _) => node('segmentedTabs', {
+      'key': named['key'],
+      'tabs': named['tabs'] ?? firstPos(pos) ?? const <Object?>[],
+      'activeIndex': named['activeIndex'] ?? named['index'] ?? 0,
+      'onChanged': named['onChanged'] ?? named['onTap'],
+      'payload': named['payload'],
+      'accentColor': named['accentColor'] ?? named['accent'],
+      'bg': named['bg'],
+      'pillBg': named['pillBg'],
+      'swipeable': named['swipeable'] ?? true,
+      'draggable': named['draggable'] ?? true,
+      'transitionType':
+          '${named['transitionType'] ?? named['preset'] ?? 'slide'}',
+      'curve': '${named['curve'] ?? 'easeOutCubic'}',
+      'durationMs': named['durationMs'] ?? 320,
+      'body': named['body'] ?? named['child'],
+      'gap': named['gap'] ?? 12,
+    }),
+    documentation:
+        'Interactive swipeable & draggable segmented pill tabs with sliding indicator and custom content transition (`slide`, `curtain`, `dissolve`, `blinds`, `iris`, `flip3d`, `wave`, etc.).',
+  );
+
   // --- General-Purpose Interactive 2D Vector Canvas & 3D Mesh Viewport ---
   b.function(
     'canvas',
@@ -711,6 +735,8 @@ QudsHostModule buildQudsUiModule({
       'showAxes': named['showAxes'] ?? true,
       'interactive': named['interactive'] ?? true,
       'showControls': named['showControls'] ?? true,
+      'showBounds': named['showBounds'],
+      'lockAspect': named['lockAspect'] ?? named['square'] ?? false,
       'allowTrace': named['allowTrace'] ?? true,
       'shapes': named['shapes'] ?? firstPos(pos) ?? const <Object?>[],
       'legend': named['legend'],
@@ -719,7 +745,7 @@ QudsHostModule buildQudsUiModule({
       'payload': named['payload'],
     }),
     documentation:
-        'General-purpose interactive 2D world-coordinate vector canvas with pan, pinch/wheel zoom, optional grid/axes, trace cursor, and generic geometric primitives.',
+        'General-purpose interactive 2D world-coordinate vector canvas with pan, pinch/wheel zoom, optional grid/axes, uniform aspect lock, trace cursor, and generic geometric primitives.',
   );
 
   b.function(

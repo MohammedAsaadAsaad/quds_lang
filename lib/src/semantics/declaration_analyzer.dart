@@ -2615,6 +2615,14 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
         case ExtensionDeclaration()
             when statement.name != null && !statement.name!.startsWith('_'):
           dartNames.add(statement.name!);
+        case UnitDeclaration() when !statement.name.startsWith('_'):
+          dartNames.add(statement.name);
+        case BijectionDeclaration() when !statement.name.startsWith('_'):
+          dartNames.add(statement.name);
+        case FlagsDeclaration() when !statement.name.startsWith('_'):
+          dartNames.add(statement.name);
+        case LiteralUnionDeclaration() when !statement.name.startsWith('_'):
+          dartNames.add(statement.name);
         case AliasDeclaration() when !statement.name.startsWith('_'):
           aliases.add(statement.name);
         case ImportDeclaration() when statement.export:
@@ -2639,6 +2647,14 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
         case ExtensionDeclaration()
             when statement.name != null && !statement.name!.startsWith('_'):
           names.add(statement.name!);
+        case UnitDeclaration() when !statement.name.startsWith('_'):
+          names.add(statement.name);
+        case BijectionDeclaration() when !statement.name.startsWith('_'):
+          names.add(statement.name);
+        case FlagsDeclaration() when !statement.name.startsWith('_'):
+          names.add(statement.name);
+        case LiteralUnionDeclaration() when !statement.name.startsWith('_'):
+          names.add(statement.name);
         case ImportDeclaration() when statement.export:
           names.addAll(_exportedDartNames(statement));
         default:

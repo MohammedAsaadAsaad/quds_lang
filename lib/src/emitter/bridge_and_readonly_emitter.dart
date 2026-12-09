@@ -464,7 +464,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
           final used = model.usedSdkNames[node.uri] ?? const <String>{};
           final bridges =
               _sdkBridgeNames(node, sectioned ? used : node.show.toSet());
-          final show = sectioned
+          final baseShow = sectioned
               ? [
                   for (final name in names)
                     if (used.contains(name)) name,
@@ -475,6 +475,14 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
                     if (names.contains(name)) name,
                   ...bridges,
                 ];
+          final show = [
+            ...baseShow,
+            for (final name in baseShow)
+              if (model.literalUnions.containsKey(name)) ...[
+                '\$qudsLitUnionValues_$name',
+                '\$qudsLitUnionSet_$name',
+              ],
+          ];
           final hide = sectioned
               ? const <String>[]
               : [

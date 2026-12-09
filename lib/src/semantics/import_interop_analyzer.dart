@@ -698,6 +698,7 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
           if (!model.units.containsKey(statement.name)) {
             registerUnit(statement);
           }
+          _specialTypeLibrary[statement.name] = home;
         case BijectionDeclaration()
             when _importable(statement.name, home) &&
                 _keeps(statement.name, filter):
@@ -708,6 +709,7 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
           if (!model.bijections.containsKey(statement.name)) {
             registerBijection(statement);
           }
+          _specialTypeLibrary[statement.name] = home;
         case FlagsDeclaration()
             when _importable(statement.name, home) &&
                 _keeps(statement.name, filter):
@@ -718,6 +720,7 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
           if (!model.flags.containsKey(statement.name)) {
             registerFlags(statement);
           }
+          _specialTypeLibrary[statement.name] = home;
         case LiteralUnionDeclaration()
             when _importable(statement.name, home) &&
                 _keeps(statement.name, filter):
@@ -728,6 +731,7 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
           if (!model.literalUnions.containsKey(statement.name)) {
             registerLiteralUnion(statement);
           }
+          _specialTypeLibrary[statement.name] = home;
         case ExtensionDeclaration()
             when statement.name != null &&
                 _importable(statement.name!, home) &&
@@ -1144,10 +1148,18 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
       validateType(type.substring(9), node, allowVoid: false);
       return;
     }
+    final bareSpecial = nonNullableType(type);
+    if (model.units.containsKey(bareSpecial) ||
+        model.flags.containsKey(bareSpecial) ||
+        model.literalUnions.containsKey(bareSpecial)) {
+      final home = _specialTypeLibrary[bareSpecial];
+      if (home != null && home.startsWith('quds:') && !_suppressSdkUse) {
+        model.usedSdk.add(home);
+        (model.usedSdkNames[home] ??= <String>{}).add(bareSpecial);
+      }
+      return;
+    }
     if (_typeNames.contains(type) ||
-        model.units.containsKey(nonNullableType(type)) ||
-        model.flags.containsKey(nonNullableType(type)) ||
-        model.literalUnions.containsKey(nonNullableType(type)) ||
         type == 'dynamic' ||
         type == 'Never' ||
         type == 'Invocation') {
@@ -1510,7 +1522,13 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
     }
     final saved = _scope;
     final savedAliasShadows = {...model.activeAliasShadows};
+    final savedPendingClasses = {..._pendingClasses};
     model.activeAliasShadows.addAll(scope.symbols.keys);
+    for (final declaration
+        in program.statements.whereType<ClassDeclaration>()) {
+      final key = names[declaration.name];
+      if (key != null) _pendingClasses.add(key);
+    }
     _scope = scope;
     try {
       for (final directive
@@ -1556,6 +1574,9 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
       }
     } finally {
       _scope = saved;
+      _pendingClasses
+        ..clear()
+        ..addAll(savedPendingClasses);
       model.activeAliasShadows
         ..clear()
         ..addAll(savedAliasShadows);

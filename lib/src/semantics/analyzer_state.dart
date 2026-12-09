@@ -167,6 +167,7 @@ abstract class _AnalyzerBase {
   final _typedConstructorDefaults = <ConstructorDeclaration>{};
   final _typeNames = <String>{};
   final _pendingClasses = <String>{};
+  final _specialTypeLibrary = <String, String>{};
   final _typeBounds = <String, String>{};
   final _checkingBounds = <(String, String)>{};
   final _methodOwners = <FunctionDeclaration, ClassDeclaration>{};

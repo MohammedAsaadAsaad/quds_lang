@@ -3159,7 +3159,25 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       final inner = _readonlyView(receiver, unwrap(memberType));
       return inner == unwrap(memberType) ? memberType : '$inner?';
     }
-    const plain = {'int', 'double', 'num', 'bool', 'String', 'void', 'Null'};
+    const plain = {
+      'int',
+      'double',
+      'num',
+      'bool',
+      'String',
+      'void',
+      'Null',
+      'Never',
+      'BigInt',
+      'DateTime',
+      'Duration',
+      'Uri',
+      'RegExp',
+      'Type',
+      'Symbol',
+      'StackTrace',
+      'Runes',
+    };
     if (plain.contains(memberType) || memberType.contains('->')) {
       return memberType;
     }

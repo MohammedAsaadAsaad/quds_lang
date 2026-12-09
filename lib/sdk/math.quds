@@ -9103,7 +9103,11 @@ _bigFractionAdd(left: BigFraction, right: BigFraction, subtract: bool) -> BigFra
 
 :: exact::decimal
 
-# A base-10 fixed scale stored as a signed BigInt. No conversion through double.
+# Named rounding modes accepted by Decimal and RadixNumber operations.
+type DecimalRounding = "halfEven" | "halfAway" | "floor" | "ceiling" | "towardZero"
+
+# A base-10 fixed-scale exact number stored as digits * 10^(-scale).
+# Never converts through binary double unless toDouble() is called explicitly.
 # [rounding] is one of halfEven, halfAway, floor, ceiling, towardZero.
 # Scale is the number of digits after the decimal point, from 0 through 100.
 value class Decimal:
@@ -9114,44 +9118,154 @@ value class Decimal:
 
   operator +() -> Decimal = this
 
+  operator +(other: Decimal) -> Decimal = decimalAdd(this, other)
+
+  operator -(other: Decimal) -> Decimal = decimalSubtract(this, other)
+
+  operator *(other: Decimal) -> Decimal = decimalMultiply(this, other)
+
+  compareTo(other: Decimal) -> int:
+    _decimalPair(this, other)
+    if scale == other.scale: return (digits - other.digits).sign
+    if scale < other.scale:
+      return (digits * _decimalTen(other.scale - scale) - other.digits).sign
+    return (digits - other.digits * _decimalTen(scale - other.scale)).sign
+
+  operator <(other: Decimal) -> bool = compareTo(other) < 0
+
+  operator <=(other: Decimal) -> bool = compareTo(other) <= 0
+
+  operator >(other: Decimal) -> bool = compareTo(other) > 0
+
+  operator >=(other: Decimal) -> bool = compareTo(other) >= 0
+
+  # Mathematical value equality (ignores trailing fractional zeros, e.g. 1.50 vs 1.5).
+  equalValue(other: Decimal) -> bool = compareTo(other) == 0
+
+  abs() -> Decimal:
+    if digits < BigInt.zero: return Decimal(digits: -digits, scale: scale)
+    return this
+
+  isZero() -> bool = digits == BigInt.zero
+
+  isNegative() -> bool = digits < BigInt.zero
+
+  isPositive() -> bool = digits > BigInt.zero
+
+  sign() -> int = digits.sign
+
+  # Strips trailing base-10 fractional zeros down to scale 0.
+  normalized() -> Decimal:
+    _decimalScale(scale)
+    if digits == BigInt.zero: return Decimal(digits: BigInt.zero, scale: 0)
+    var d = digits
+    var s = scale
+    ten = BigInt.from(10)
+    while s > 0 and d % ten == BigInt.zero:
+      d = d ~/ ten
+      s -= 1
+    return Decimal(digits: d, scale: s)
+
+  divide(other: Decimal, places: int = 10, rounding: String = "halfEven") -> Decimal:
+    return decimalDivide(this, other, places, rounding)
+
+  round(places: int = 0, rounding: String = "halfEven") -> Decimal:
+    _decimalScale(scale)
+    _decimalScale(places)
+    _decimalMode(rounding)
+    if places == scale: return this
+    if places > scale:
+      return Decimal(digits: digits * _decimalTen(places - scale), scale: places)
+    rounded = _decimalRound(digits, _decimalTen(scale - places), rounding)
+    return Decimal(digits: rounded, scale: places)
+
+  floor() -> Decimal = round(places: 0, rounding: "floor")
+
+  ceil() -> Decimal = round(places: 0, rounding: "ceiling")
+
+  truncate() -> Decimal = round(places: 0, rounding: "towardZero")
+
+  # Exact non-negative integer power. The resulting scale (scale * exponent) must be <= 100.
+  pow(exponent: int) -> Decimal:
+    _decimalScale(scale)
+    if exponent < 0: throw "decimal pow needs a nonnegative integer exponent"
+    if exponent == 0: return Decimal(digits: BigInt.one, scale: 0)
+    _decimalScale(scale * exponent)
+    var acc = Decimal(digits: BigInt.one, scale: 0)
+    var factor = this
+    var remaining = exponent
+    while remaining > 0:
+      if remaining % 2 == 1:
+        acc = decimalMultiply(acc, factor)
+      remaining = remaining ~/ 2
+      if remaining > 0:
+        factor = decimalMultiply(factor, factor)
+    return acc
+
+  toFixed(fractionDigits: int, rounding: String = "halfEven") -> String:
+    return round(places: fractionDigits, rounding: rounding).toString()
+
+  toInt() -> int = truncate().digits.toInt()
+
+  toDouble() -> double = toString() to double
+
+  toFraction() -> BigFraction:
+    _decimalScale(scale)
+    return bigFraction(digits, _decimalTen(scale))
+
+  # Converts this exact decimal into an exact arbitrary-base RadixNumber (base 2..36).
+  toRadix(base: int, places: int = 10, rounding: String = "halfEven") -> RadixNumber:
+    return RadixNumber.fromDecimal(this, base: base, scale: places, rounding: rounding)
+
+  toString() -> String:
+    _decimalScale(scale)
+    return _formatScaledDigits(digits, scale, 10)
+
+  # Parses decimal text, automatically inferring scale from the fractional digits.
+  static parse(text: String) -> Decimal:
+    parsed = _parseRadixParts(text, 10)
+    _decimalScale(parsed.scale)
+    return Decimal(digits: parsed.digits, scale: parsed.scale)
+
+  static tryParse(text: String) -> Decimal?:
+    try:
+      return Decimal.parse(text)
+    catch _err:
+      return null
+
+  static fromInt(value: int, scale: int = 0) -> Decimal:
+    _decimalScale(scale)
+    return Decimal(digits: BigInt.from(value) * _decimalTen(scale), scale: scale)
+
+  static fromFraction(ratio: BigFraction, scale: int = 10, rounding: String = "halfEven") -> Decimal:
+    _checkBigFraction(ratio)
+    _decimalScale(scale)
+    _decimalMode(rounding)
+    var numerator = ratio.numerator * _decimalTen(scale)
+    var denominator = ratio.denominator
+    if denominator < BigInt.zero:
+      numerator = BigInt.zero - numerator
+      denominator = BigInt.zero - denominator
+    return Decimal(digits: _decimalRound(numerator, denominator, rounding), scale: scale)
+
+  static zero(scale: int = 0) -> Decimal:
+    _decimalScale(scale)
+    return Decimal(digits: BigInt.zero, scale: scale)
+
+  static one(scale: int = 0) -> Decimal = Decimal.fromInt(1, scale: scale)
+
 # Parse decimal text at [scale], rounding extra digits by the named mode.
 # Example:
 #   print decimal("1.50", 2, "halfEven").digits
 decimal(text: String, scale: int, rounding: String) -> Decimal:
   _decimalScale(scale)
   _decimalMode(rounding)
-  if text.isEmpty: throw "decimal text is not a number"
-  var index = 0
-  var negative = false
-  if text[0] == "+": index = 1
+  parsed = _parseRadixParts(text, 10)
+  var digits = parsed.digits
+  if parsed.scale > scale:
+    digits = _decimalRound(digits, _decimalTen(parsed.scale - scale), rounding)
   else:
-    if text[0] == "-":
-      negative = true
-      index = 1
-  if index >= text.length: throw "decimal text is not a number"
-  var whole = BigInt.zero
-  var fracPart = BigInt.zero
-  var fractionDigits = 0
-  var sawDigit = false
-  var sawDot = false
-  while index < text.length:
-    ch = text[index]
-    if ch == ".":
-      if sawDot: throw "decimal text is not a number"
-      sawDot = true
-    else:
-      fractionDigits = _decimalAbsorb(ch, sawDot, fractionDigits)
-      if sawDot: fracPart = fracPart * BigInt.from(10) + BigInt.from(_decimalValue(ch))
-      else: whole = whole * BigInt.from(10) + BigInt.from(_decimalValue(ch))
-      sawDigit = true
-    index += 1
-  if not sawDigit: throw "decimal text is not a number"
-  var digits = whole * _decimalTen(fractionDigits) + fracPart
-  if fractionDigits > scale:
-    digits = _decimalRound(digits, _decimalTen(fractionDigits - scale), rounding)
-  else:
-    digits = digits * _decimalTen(scale - fractionDigits)
-  if negative: digits = BigInt.zero - digits
+    digits = digits * _decimalTen(scale - parsed.scale)
   return Decimal(digits: digits, scale: scale)
 
 # Exact sum. The result scale is the larger input scale.
@@ -9187,42 +9301,398 @@ decimalDivide(left: Decimal, right: Decimal, scale: int, rounding: String) -> De
   if denominator < BigInt.zero:
     numerator = BigInt.zero - numerator
     denominator = BigInt.zero - denominator
-  else: numerator = numerator * _decimalTen(0)
   digits = _decimalRound(numerator, denominator * _decimalTen(left.scale), rounding)
   return Decimal(digits: digits, scale: scale)
 
+# An exact positional fractional number in any base b in [2..36], stored as
+# digits * base^(-scale). For example, (12.34)_5 is stored as
+# RadixNumber(digits: 194, scale: 2, base: 5) = 194 * 5^(-2) = 7.76_10.
+value class RadixNumber:
+  digits: BigInt required
+  scale: int required
+  base: int required
+
+  operator -() -> RadixNumber = RadixNumber(digits: -digits, scale: scale, base: base)
+
+  operator +() -> RadixNumber = this
+
+  operator +(other: RadixNumber) -> RadixNumber = radixAdd(this, other)
+
+  operator -(other: RadixNumber) -> RadixNumber = radixSubtract(this, other)
+
+  operator *(other: RadixNumber) -> RadixNumber = radixMultiply(this, other)
+
+  # Compares exact mathematical value (works across same or different bases).
+  compareTo(other: RadixNumber) -> int:
+    _radixCheck(this)
+    _radixCheck(other)
+    if base == other.base:
+      if scale == other.scale: return (digits - other.digits).sign
+      if scale < other.scale:
+        return (digits * _radixPow(base, other.scale - scale) - other.digits).sign
+      return (digits - other.digits * _radixPow(base, scale - other.scale)).sign
+    return toFraction().compareTo(other.toFraction())
+
+  operator <(other: RadixNumber) -> bool = compareTo(other) < 0
+
+  operator <=(other: RadixNumber) -> bool = compareTo(other) <= 0
+
+  operator >(other: RadixNumber) -> bool = compareTo(other) > 0
+
+  operator >=(other: RadixNumber) -> bool = compareTo(other) >= 0
+
+  # Mathematical value equality across trailing zeros and even across different bases.
+  equalValue(other: RadixNumber) -> bool = compareTo(other) == 0
+
+  abs() -> RadixNumber:
+    if digits < BigInt.zero: return RadixNumber(digits: -digits, scale: scale, base: base)
+    return this
+
+  isZero() -> bool = digits == BigInt.zero
+
+  isNegative() -> bool = digits < BigInt.zero
+
+  isPositive() -> bool = digits > BigInt.zero
+
+  sign() -> int = digits.sign
+
+  # Strips trailing fractional zeros in this number's base down to scale 0.
+  normalized() -> RadixNumber:
+    _radixCheck(this)
+    if digits == BigInt.zero: return RadixNumber(digits: BigInt.zero, scale: 0, base: base)
+    var d = digits
+    var s = scale
+    radix = BigInt.from(base)
+    while s > 0 and d % radix == BigInt.zero:
+      d = d ~/ radix
+      s -= 1
+    return RadixNumber(digits: d, scale: s, base: base)
+
+  divide(other: RadixNumber, places: int = 10, rounding: String = "halfEven") -> RadixNumber:
+    return radixDivide(this, other, scale: places, rounding: rounding)
+
+  round(places: int = 0, rounding: String = "halfEven") -> RadixNumber:
+    _radixCheck(this)
+    _decimalScale(places)
+    _decimalMode(rounding)
+    if places == scale: return this
+    if places > scale:
+      return RadixNumber(digits: digits * _radixPow(base, places - scale), scale: places, base: base)
+    rounded = _decimalRound(digits, _radixPow(base, scale - places), rounding)
+    return RadixNumber(digits: rounded, scale: places, base: base)
+
+  floor() -> RadixNumber = round(places: 0, rounding: "floor")
+
+  ceil() -> RadixNumber = round(places: 0, rounding: "ceiling")
+
+  truncate() -> RadixNumber = round(places: 0, rounding: "towardZero")
+
+  # Exact non-negative integer power in the same base.
+  pow(exponent: int) -> RadixNumber:
+    _radixCheck(this)
+    if exponent < 0: throw "radix pow needs a nonnegative integer exponent"
+    if exponent == 0: return RadixNumber(digits: BigInt.one, scale: 0, base: base)
+    _decimalScale(scale * exponent)
+    var acc = RadixNumber(digits: BigInt.one, scale: 0, base: base)
+    var factor = this
+    var remaining = exponent
+    while remaining > 0:
+      if remaining % 2 == 1:
+        acc = radixMultiply(acc, factor)
+      remaining = remaining ~/ 2
+      if remaining > 0:
+        factor = radixMultiply(factor, factor)
+    return acc
+
+  # Converts directly to [targetBase] (2..36) at [places] fractional digits without binary float.
+  toBase(targetBase: int, places: int = 10, rounding: String = "halfEven") -> RadixNumber:
+    _radixCheck(this)
+    _radixBase(targetBase)
+    _decimalScale(places)
+    _decimalMode(rounding)
+    if targetBase == base: return round(places: places, rounding: rounding)
+    numerator = digits * _radixPow(targetBase, places)
+    denominator = _radixPow(base, scale)
+    converted = _decimalRound(numerator, denominator, rounding)
+    return RadixNumber(digits: converted, scale: places, base: targetBase)
+
+  toFraction() -> BigFraction:
+    _radixCheck(this)
+    return bigFraction(digits, _radixPow(base, scale))
+
+  toDecimal(places: int = 10, rounding: String = "halfEven") -> Decimal:
+    _radixCheck(this)
+    _decimalScale(places)
+    _decimalMode(rounding)
+    numerator = digits * _decimalTen(places)
+    denominator = _radixPow(base, scale)
+    return Decimal(digits: _decimalRound(numerator, denominator, rounding), scale: places)
+
+  toInt() -> int = truncate().digits.toInt()
+
+  toDouble() -> double = toDecimal(places: 17, rounding: "halfEven").toDouble()
+
+  toString() -> String:
+    _radixBase(base)
+    _decimalScale(scale)
+    return _formatScaledDigits(digits, scale, base)
+
+  # Formats with explicit base subscript, e.g. "12.34_5" or "FF.8_16".
+  toNotation() -> String = "{toString()}_{base}"
+
+  static parse(text: String, base: int) -> RadixNumber:
+    return radixNumber(text, base)
+
+  static tryParse(text: String, base: int) -> RadixNumber?:
+    try:
+      return RadixNumber.parse(text, base)
+    catch _err:
+      return null
+
+  # Parses subscript notation such as "12.34_5", "-A.8_16", or "101.01_2".
+  static parseNotation(notation: String) -> RadixNumber:
+    sep = notation.lastIndexOf("_")
+    if sep <= 0 or sep >= notation.length - 1:
+      throw "radix notation must have the form digits_base, e.g. 12.34_5"
+    body = notation.substring(0, sep)
+    baseText = notation.substring(sep + 1)
+    parsedBase = int.tryParse(baseText)
+    if parsedBase == null:
+      throw "radix notation base must be an integer from 2 through 36"
+    return radixNumber(body, parsedBase)
+
+  static tryParseNotation(notation: String) -> RadixNumber?:
+    try:
+      return RadixNumber.parseNotation(notation)
+    catch _err:
+      return null
+
+  static fromInt(value: int, base: int, scale: int = 0) -> RadixNumber:
+    _radixBase(base)
+    _decimalScale(scale)
+    return RadixNumber(digits: BigInt.from(value) * _radixPow(base, scale), scale: scale, base: base)
+
+  static fromFraction(ratio: BigFraction, base: int, scale: int = 10, rounding: String = "halfEven") -> RadixNumber:
+    _checkBigFraction(ratio)
+    _radixBase(base)
+    _decimalScale(scale)
+    _decimalMode(rounding)
+    var numerator = ratio.numerator * _radixPow(base, scale)
+    var denominator = ratio.denominator
+    if denominator < BigInt.zero:
+      numerator = BigInt.zero - numerator
+      denominator = BigInt.zero - denominator
+    return RadixNumber(digits: _decimalRound(numerator, denominator, rounding), scale: scale, base: base)
+
+  static fromDecimal(value: Decimal, base: int, scale: int = 10, rounding: String = "halfEven") -> RadixNumber:
+    _decimalScale(value.scale)
+    _radixBase(base)
+    _decimalScale(scale)
+    _decimalMode(rounding)
+    numerator = value.digits * _radixPow(base, scale)
+    denominator = _decimalTen(value.scale)
+    return RadixNumber(digits: _decimalRound(numerator, denominator, rounding), scale: scale, base: base)
+
+  static zero(base: int, scale: int = 0) -> RadixNumber:
+    _radixBase(base)
+    _decimalScale(scale)
+    return RadixNumber(digits: BigInt.zero, scale: scale, base: base)
+
+  static one(base: int, scale: int = 0) -> RadixNumber = RadixNumber.fromInt(1, base: base, scale: scale)
+
+# Parse positional fractional text in [base] (2..36). When [scale] is omitted,
+# the scale is inferred from the fractional digits in [text].
+# Example:
+#   a = radixNumber("12.34", 5)
+#   b = radixNumber("3.21", 5)
+#   print (a + b).toNotation()   # 21.10_5
+radixNumber(text: String, base: int, scale: int? = null, rounding: String = "halfEven") -> RadixNumber:
+  _radixBase(base)
+  _decimalMode(rounding)
+  parsed = _parseRadixParts(text, base)
+  var targetScale = parsed.scale
+  if scale != null: targetScale = scale
+  _decimalScale(targetScale)
+  var digits = parsed.digits
+  if parsed.scale > targetScale:
+    digits = _decimalRound(digits, _radixPow(base, parsed.scale - targetScale), rounding)
+  else:
+    digits = digits * _radixPow(base, targetScale - parsed.scale)
+  return RadixNumber(digits: digits, scale: targetScale, base: base)
+
+# Exact sum in the same base. The result scale is the larger input scale.
+radixAdd(left: RadixNumber, right: RadixNumber) -> RadixNumber:
+  _radixSameBase(left, right)
+  var scale = left.scale
+  var a = left.digits
+  var b = right.digits
+  if right.scale > scale:
+    a = a * _radixPow(left.base, right.scale - scale)
+    scale = right.scale
+  else:
+    b = b * _radixPow(left.base, scale - right.scale)
+  return RadixNumber(digits: a + b, scale: scale, base: left.base)
+
+radixSubtract(left: RadixNumber, right: RadixNumber) -> RadixNumber:
+  _radixSameBase(left, right)
+  return radixAdd(left, RadixNumber(digits: BigInt.zero - right.digits, scale: right.scale, base: right.base))
+
+# Exact product in the same base. Scales add and must stay within 100.
+radixMultiply(left: RadixNumber, right: RadixNumber) -> RadixNumber:
+  _radixSameBase(left, right)
+  scale = left.scale + right.scale
+  _decimalScale(scale)
+  return RadixNumber(digits: left.digits * right.digits, scale: scale, base: left.base)
+
+# Quotient in the same base stored at [scale] after named rounding.
+radixDivide(left: RadixNumber, right: RadixNumber, scale: int = 10, rounding: String = "halfEven") -> RadixNumber:
+  _radixSameBase(left, right)
+  _decimalScale(scale)
+  _decimalMode(rounding)
+  if right.digits == BigInt.zero: throw "division by zero"
+  var numerator = left.digits * _radixPow(left.base, scale + right.scale)
+  var denominator = right.digits
+  if denominator < BigInt.zero:
+    numerator = BigInt.zero - numerator
+    denominator = BigInt.zero - denominator
+  digits = _decimalRound(numerator, denominator * _radixPow(left.base, left.scale), rounding)
+  return RadixNumber(digits: digits, scale: scale, base: left.base)
+
+value class _ParsedRadix:
+  digits: BigInt required
+  scale: int required
+
 _decimalScale(scale: int):
   if scale < 0 or scale > 100: throw "decimal scale is outside 0 through 100"
+
+_radixBase(base: int):
+  if base < 2 or base > 36: throw "radix base must be from 2 through 36"
+
+_radixCheck(value: RadixNumber):
+  _radixBase(value.base)
+  _decimalScale(value.scale)
+
+_radixSameBase(left: RadixNumber, right: RadixNumber):
+  _radixCheck(left)
+  _radixCheck(right)
+  if left.base != right.base:
+    throw "radix operands must have the same base; convert with toBase first"
 
 _decimalMode(rounding: String):
   if rounding == "halfEven" or rounding == "halfAway" or rounding == "floor" or rounding == "ceiling" or rounding == "towardZero": return
   throw "decimal rounding must be named"
 
-_decimalTen(scale: int) -> BigInt:
+_decimalTen(scale: int) -> BigInt = _radixPow(10, scale)
+
+_radixPow(base: int, scale: int) -> BigInt:
   var power = BigInt.one
-  var index = 0
-  while index < scale:
-    power = power * BigInt.from(10)
-    index += 1
+  var factor = BigInt.from(base)
+  var remaining = scale
+  while remaining > 0:
+    if remaining % 2 == 1:
+      power = power * factor
+    remaining = remaining ~/ 2
+    if remaining > 0:
+      factor = factor * factor
   return power
 
-_decimalValue(ch: String) -> int:
-  if ch == "0": return 0
-  if ch == "1": return 1
-  if ch == "2": return 2
-  if ch == "3": return 3
-  if ch == "4": return 4
-  if ch == "5": return 5
-  if ch == "6": return 6
-  if ch == "7": return 7
-  if ch == "8": return 8
-  if ch == "9": return 9
-  throw "decimal text is not a number"
+_radixDigitValue(ch: String, base: int) -> int:
+  code = ch.codeUnitAt(0)
+  var value = -1
+  if code >= 48 and code <= 57:
+    value = code - 48
+  else:
+    if code >= 65 and code <= 90:
+      value = code - 55
+    else:
+      if code >= 97 and code <= 122:
+        value = code - 87
+  if value < 0 or value >= base:
+    if base == 10: throw "decimal text is not a number"
+    throw "radix text is not a valid base-{base} number"
+  return value
 
-_decimalAbsorb(ch: String, sawDot: bool, digits: int) -> int:
-  _decimalValue(ch)
-  if sawDot: return digits + 1
-  return digits
+_parseRadixParts(text: String, base: int) -> _ParsedRadix:
+  if text.isEmpty:
+    if base == 10: throw "decimal text is not a number"
+    throw "radix text is not a valid base-{base} number"
+  var index = 0
+  var negative = false
+  if text[0] == "+": index = 1
+  else:
+    if text[0] == "-":
+      negative = true
+      index = 1
+  if index >= text.length:
+    if base == 10: throw "decimal text is not a number"
+    throw "radix text is not a valid base-{base} number"
+  radix = BigInt.from(base)
+  var whole = BigInt.zero
+  var fracPart = BigInt.zero
+  var fractionDigits = 0
+  var sawDigit = false
+  var sawDot = false
+  while index < text.length:
+    ch = text[index]
+    if ch == ".":
+      if sawDot:
+        if base == 10: throw "decimal text is not a number"
+        throw "radix text is not a valid base-{base} number"
+      sawDot = true
+    else:
+      digit = _radixDigitValue(ch, base)
+      if sawDot:
+        fractionDigits += 1
+        fracPart = fracPart * radix + BigInt.from(digit)
+      else:
+        whole = whole * radix + BigInt.from(digit)
+      sawDigit = true
+    index += 1
+  if not sawDigit:
+    if base == 10: throw "decimal text is not a number"
+    throw "radix text is not a valid base-{base} number"
+  var digits = whole * _radixPow(base, fractionDigits) + fracPart
+  if negative: digits = BigInt.zero - digits
+  return _ParsedRadix(digits: digits, scale: fractionDigits)
+
+_bigIntToRadix(value: BigInt, base: int) -> String:
+  if value == BigInt.zero: return "0"
+  alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  radix = BigInt.from(base)
+  var current = value
+  reversed: List<String> = []
+  while current > BigInt.zero:
+    rem = (current % radix).toInt()
+    reversed.add(alphabet[rem])
+    current = current ~/ radix
+  buffer = StringBuffer()
+  var idx = reversed.length - 1
+  while idx >= 0:
+    buffer.write(reversed[idx])
+    idx -= 1
+  return buffer.toString()
+
+_repeatZero(count: int) -> String:
+  buffer = StringBuffer()
+  var i = 0
+  while i < count:
+    buffer.write("0")
+    i += 1
+  return buffer.toString()
+
+_formatScaledDigits(digits: BigInt, scale: int, base: int) -> String:
+  neg = digits < BigInt.zero
+  absDigits = if neg: BigInt.zero - digits else: digits
+  raw = _bigIntToRadix(absDigits, base)
+  prefix = if neg: "-" else: ""
+  if scale == 0: return "{prefix}{raw}"
+  if raw.length <= scale:
+    zeros = _repeatZero(scale - raw.length)
+    return "{prefix}0.{zeros}{raw}"
+  split = raw.length - scale
+  whole = raw.substring(0, split)
+  frac = raw.substring(split)
+  return "{prefix}{whole}.{frac}"
 
 _decimalPair(left: Decimal, right: Decimal):
   _decimalScale(left.scale)

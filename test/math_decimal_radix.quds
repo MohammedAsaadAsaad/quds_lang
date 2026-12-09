@@ -1,0 +1,177 @@
+use quds:math::exact
+use quds:math::exact::decimal
+
+test "Decimal exact arithmetic, operators, comparisons, and rounding":
+  a = Decimal.parse("0.1")
+  b = Decimal.parse("0.2")
+  c = Decimal.parse("0.3")
+  sum = a + b
+  check sum.toString() == "0.3"
+  check sum == c
+  check sum.equalValue(Decimal.parse("0.300"))
+  check not (sum == Decimal.parse("0.300"))
+  check Decimal.parse("0.300").normalized() == c
+
+  price = Decimal.parse("19.99")
+  qty = Decimal.fromInt(3)
+  subtotal = price * qty
+  check subtotal.toString() == "59.97"
+  check (subtotal - Decimal.parse("9.97")).normalized().toString() == "50"
+  check (-price).toString() == "-19.99"
+  check (+price) == price
+  check (-price).abs() == price
+
+  check a < b
+  check a <= b
+  check b > a
+  check b >= a
+  check a.compareTo(b) == -1
+  check b.compareTo(a) == 1
+  check Decimal.parse("1.50").compareTo(Decimal.parse("1.5")) == 0
+
+  check Decimal.zero().isZero()
+  check Decimal.zero(scale: 2).toString() == "0.00"
+  check Decimal.one(scale: 2).toString() == "1.00"
+  check (-a).isNegative()
+  check a.isPositive()
+  check (-a).sign() == -1
+  check Decimal.zero().sign() == 0
+  check a.sign() == 1
+
+  mode: DecimalRounding = "halfEven"
+  third = Decimal.one().divide(Decimal.fromInt(3), places: 6, rounding: mode)
+  check third.toString() == "0.333333"
+  check Decimal.parse("2.5").round(places: 0, rounding: "halfEven").toString() == "2"
+  check Decimal.parse("2.5").round(places: 0, rounding: "halfAway").toString() == "3"
+  check Decimal.parse("-1.2").floor().toString() == "-2"
+  check Decimal.parse("-1.2").ceil().toString() == "-1"
+  check Decimal.parse("-1.9").truncate().toString() == "-1"
+  check Decimal.parse("1.9").toInt() == 1
+  check Decimal.parse("-1.9").toInt() == -1
+  check decimal("-1.2", 0, "floor").toString() == "-2"
+  check decimal("-1.2", 0, "ceiling").toString() == "-1"
+
+  check Decimal.parse("1.1").pow(3).toString() == "1.331"
+  check Decimal.parse("9.9").pow(0).toString() == "1"
+  check Decimal.parse("12.345").toFixed(2, rounding: "halfAway") == "12.35"
+  check Decimal.parse("12.345").toFixed(2, rounding: "halfEven") == "12.34"
+  check Decimal.parse("7.76").toDouble() == 7.76
+
+  frac = Decimal.parse("0.75").toFraction()
+  check frac == bigFraction(BigInt.from(3), BigInt.from(4))
+  back = Decimal.fromFraction(frac, scale: 2)
+  check back.toString() == "0.75"
+
+  check Decimal.tryParse("42.50") != null
+  check Decimal.tryParse("not-a-number") == null
+
+  # Legacy top-level functions remain fully operational.
+  check decimalAdd(a, b).toString() == "0.3"
+  check decimalSubtract(c, b).toString() == "0.1"
+  check decimalMultiply(Decimal.parse("1.5"), Decimal.parse("2.0")).toString() == "3.00"
+  check decimalDivide(Decimal.one(), Decimal.fromInt(4), 2, "halfEven").toString() == "0.25"
+
+test "RadixNumber base-5 fractional arithmetic, rounding, and conversions":
+  a = RadixNumber.parse("12.34", base: 5)
+  b = RadixNumber.parseNotation("3.21_5")
+
+  check a.digits == BigInt.from(194)
+  check a.scale == 2
+  check a.base == 5
+  check a.toString() == "12.34"
+  check a.toNotation() == "12.34_5"
+  check a.toInt() == 7
+  check a.toDecimal(places: 2).toString() == "7.76"
+  check a.toDouble() == 7.76
+  check a.toFraction() == bigFraction(BigInt.from(194), BigInt.from(25))
+
+  sum = a + b
+  check sum.toString() == "21.10"
+  check sum.toNotation() == "21.10_5"
+  check sum.normalized().toString() == "21.1"
+  check sum.toDecimal(places: 2).toString() == "11.20"
+
+  diff = a - b
+  check diff.toString() == "4.13"
+  check diff.toDecimal(places: 2).toString() == "4.32"
+
+  x = radixNumber("1.2", 5)
+  y = radixNumber("2.3", 5)
+  prod = x * y
+  check prod.toString() == "3.31"
+  check prod.toDecimal(places: 2).toString() == "3.64"
+
+  halfEven = RadixNumber.one(base: 5).divide(RadixNumber.fromInt(2, base: 5), places: 3, rounding: "halfEven")
+  halfAway = RadixNumber.one(base: 5).divide(RadixNumber.fromInt(2, base: 5), places: 3, rounding: "halfAway")
+  check halfEven.toString() == "0.222"
+  check halfAway.toString() == "0.223"
+
+  check (-x).toString() == "-1.2"
+  check (+x) == x
+  check (-x).abs() == x
+  check (-x).isNegative()
+  check x.isPositive()
+  check (-x).sign() == -1
+  check RadixNumber.zero(base: 5).isZero()
+  check RadixNumber.zero(base: 5).sign() == 0
+
+  neg = RadixNumber.parse("-1.2", base: 5)
+  check neg.floor().toString() == "-2"
+  check neg.ceil().toString() == "-1"
+  check neg.truncate().toString() == "-1"
+  check x.pow(2).toString() == "1.44"
+  check x.pow(0).toString() == "1"
+
+  # Top-level radix functions
+  check radixAdd(a, b).toString() == "21.10"
+  check radixSubtract(a, b).toString() == "4.13"
+  check radixMultiply(x, y).toString() == "3.31"
+  check radixDivide(RadixNumber.one(base: 5), RadixNumber.fromInt(2, base: 5), scale: 3, rounding: "halfEven").toString() == "0.222"
+
+  # Decimal -> base 5 round trip
+  roundTrip = Decimal.parse("7.76").toRadix(5, places: 2)
+  check roundTrip.toNotation() == "12.34_5"
+  fromDec = RadixNumber.fromDecimal(Decimal.parse("7.76"), base: 5, scale: 2)
+  check fromDec == roundTrip
+
+test "RadixNumber cross-base conversions, base-3 exact 1/3, hex/binary, and error guards":
+  # Base 3 represents 1/3 with zero error!
+  third = RadixNumber.parse("0.1", base: 3)
+  check third.toFraction() == bigFraction(BigInt.one, BigInt.from(3))
+  whole = third + third + third
+  check whole.toString() == "1.0"
+  check whole.normalized().toString() == "1"
+  fromFrac = RadixNumber.fromFraction(bigFraction(BigInt.one, BigInt.from(3)), base: 3, scale: 1)
+  check fromFrac == third
+
+  # Hexadecimal & Binary exact fractions
+  hexVal = RadixNumber.parseNotation("a.8_16")
+  check hexVal.toString() == "A.8"
+  binVal = hexVal.toBase(2, places: 1)
+  check binVal.toNotation() == "1010.1_2"
+  check hexVal.equalValue(binVal)
+  check hexVal.compareTo(binVal) == 0
+
+  b5 = RadixNumber.parse("12.34", base: 5)
+  b10 = RadixNumber.parse("7.76", base: 10)
+  check b5.equalValue(b10)
+  check b5.toBase(10, places: 2).toString() == "7.76"
+  check b10.toBase(5, places: 2).toString() == "12.34"
+  check b5 < RadixNumber.parse("8", base: 10)
+  check b5 <= b10
+  check RadixNumber.parse("8", base: 10) > b5
+  check b10 >= b5
+
+  # Safe tryParse / tryParseNotation reject out-of-range digits (e.g. '5' in base 5)
+  check RadixNumber.tryParse("12.5", base: 5) == null
+  check RadixNumber.tryParse("12.34", base: 5) != null
+  check RadixNumber.tryParseNotation("bad") == null
+  check RadixNumber.tryParseNotation("12.34_5") != null
+
+  # Mismatched bases reject +, -, *, divide cleanly
+  var mismatchCaught = false
+  try:
+    _unused = b5 + b10
+  catch _err:
+    mismatchCaught = true
+  check mismatchCaught

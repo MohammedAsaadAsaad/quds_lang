@@ -1936,12 +1936,21 @@ class TypeApplication extends Expression {
   final List<String> arguments;
 }
 
-/// AST node representing a await all expression.
+/// AST node representing an `await all:` expression.
 class AwaitAllExpression extends Expression {
   /// Creates a [AwaitAllExpression] AST node.
   const AwaitAllExpression(this.arms, super.span);
 
   /// The arms of this node.
+  final List<Expression> arms;
+}
+
+/// AST node representing an `await race:` expression.
+class AwaitRaceExpression extends Expression {
+  /// Creates an [AwaitRaceExpression] AST node.
+  const AwaitRaceExpression(this.arms, super.span);
+
+  /// The racing arms of this node.
   final List<Expression> arms;
 }
 

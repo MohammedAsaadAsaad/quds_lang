@@ -16,6 +16,7 @@ mixin _StatementParserMixin on _ParserBase {
       value is WithExpression ||
       value is MatchExpression ||
       value is AwaitAllExpression ||
+      value is AwaitRaceExpression ||
       value is AwaitIsolateExpression ||
       value is LoopExpression ||
       (value is WhereExpression && value.block) ||
@@ -532,6 +533,7 @@ mixin _StatementParserMixin on _ParserBase {
         value is WithExpression ||
         value is MatchExpression ||
         value is AwaitAllExpression ||
+        value is AwaitRaceExpression ||
         value is AwaitIsolateExpression ||
         value is LoopExpression ||
         value is WhereExpression && value.block ||
@@ -568,6 +570,7 @@ mixin _StatementParserMixin on _ParserBase {
         value is WithExpression ||
         value is MatchExpression ||
         value is AwaitAllExpression ||
+        value is AwaitRaceExpression ||
         value is AwaitIsolateExpression ||
         _ownsLine(value)) {
       return value;

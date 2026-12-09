@@ -725,6 +725,30 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         final results = await Future.wait(futures);
         return QudsRecord(results, const {});
 
+      case AwaitRaceExpression(:final arms):
+        if (!allowAsync) {
+          throw QudsPolicyViolationException(
+            QudsPolicyViolationKind.featureDisabled,
+            '`await race` is disabled by the active execution policy.',
+            expr.span,
+            stackFrames: stackFrames,
+          );
+        }
+        final futures = <Future<Object?>>[];
+        for (final arm in arms) {
+          try {
+            final v = await _evalExpr(arm, env);
+            if (v is QudsFuture) {
+              futures.add(v.future);
+            } else {
+              futures.add(v is Future ? v : Future<Object?>.value(v));
+            }
+          } catch (err, st) {
+            futures.add(Future<Object?>.error(err, st));
+          }
+        }
+        return await Future.any<Object?>(futures);
+
       case AwaitIsolateExpression(:final call):
         if (!allowAsync) {
           throw QudsPolicyViolationException(

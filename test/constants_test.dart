@@ -783,6 +783,7 @@ List<BinaryExpression> operators(Expression node, String op) {
       case TypeApplication(:final callee):
         walk(callee);
       case AwaitAllExpression(:final arms):
+      case AwaitRaceExpression(:final arms):
         for (final arm in arms) {
           walk(arm);
         }

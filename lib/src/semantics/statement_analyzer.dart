@@ -1100,6 +1100,19 @@ mixin _StatementAnalyzer on _AnalyzerBase {
     return '(${types.join(', ')})';
   }
 
+  String awaitRace(AwaitRaceExpression node) {
+    if (_function == null || !_function!.isAsync) {
+      error('E803', 'await is only valid inside async', node);
+    }
+    if (node.arms.isEmpty) fail('await race needs a child', node);
+    final types = [for (final arm in node.arms) _awaitedType(expression(arm))];
+    var result = types.first;
+    for (var i = 1; i < types.length; i++) {
+      result = joinTypes(result, types[i], node);
+    }
+    return result;
+  }
+
   String awaitIsolate(AwaitIsolateExpression node) {
     if (_function == null || !_function!.isAsync) {
       error('E803', 'await is only valid inside async', node);

@@ -710,6 +710,15 @@ mixin _StatementEmitter on _DartEmitterBase {
     return '(await (() async { final _values = await _qAwaitAll(<Future<Object?> Function(_QudsCancel)>[$calls]); return $record; })())';
   }
 
+  String _awaitRace(AwaitRaceExpression node) {
+    final resultType = _dartType(model.types[node] ?? 'Object?');
+    final arms = [
+      for (final arm in node.arms)
+        'Future<$resultType>.sync(() => ${expression(arm)})',
+    ].join(', ');
+    return '(await Future.any<$resultType>(<Future<$resultType>>[$arms]))';
+  }
+
   /// A child that throws before returning is cancelled, and later children are
   /// not entered. An async child still starts immediately.
   String _taskStep(Node node) {

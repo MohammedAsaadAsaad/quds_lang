@@ -621,6 +621,10 @@ class _WebDartPreviewEmitter {
         '{${List.generate(keys.length, (i) => '${_expr(keys[i])}: ${_expr(values[i])}').join(', ')}}',
       InterpolatedString(:final parts) => _emitInterpolation(parts),
       AwaitExpression(:final operand) => 'await ${_expr(operand)}',
+      AwaitAllExpression(:final arms) =>
+        'await Future.wait([${arms.map(_expr).join(', ')}])',
+      AwaitRaceExpression(:final arms) =>
+        'await Future.any([${arms.map(_expr).join(', ')}])',
       IfExpression(:final condition, :final thenValue, :final elseValue) =>
         '(${_expr(condition)} ? ${_expr(thenValue)} : ${_expr(elseValue)})',
       Lambda(

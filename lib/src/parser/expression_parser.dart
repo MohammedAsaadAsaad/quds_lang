@@ -416,6 +416,19 @@ mixin _ExpressionParserMixin on _ParserBase {
         expect(TokenKind.dedent, 'end of await all');
         return AwaitAllExpression(arms, extent(token.span));
       }
+      if (word('race') && peek().kind == TokenKind.colon) {
+        take();
+        take();
+        endLine();
+        expect(TokenKind.indent, 'await race');
+        final arms = <Expression>[];
+        while (!at(TokenKind.dedent) && !at(TokenKind.eof)) {
+          arms.add(expression(bare: true));
+          endLine();
+        }
+        expect(TokenKind.dedent, 'end of await race');
+        return AwaitRaceExpression(arms, extent(token.span));
+      }
       if (word('isolate') && peek().kind == TokenKind.colon) {
         take();
         take();

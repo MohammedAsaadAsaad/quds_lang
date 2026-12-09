@@ -427,6 +427,8 @@ void walkAst(Node node, void Function(Node node) visit,
         walkAst(callee, visit);
       case AwaitAllExpression(:final arms):
         _nodes(arms, visit);
+      case AwaitRaceExpression(:final arms):
+        _nodes(arms, visit);
       case AwaitIsolateExpression(:final call):
         walkAst(call, visit);
       case TaskGroupStatement(:final children):

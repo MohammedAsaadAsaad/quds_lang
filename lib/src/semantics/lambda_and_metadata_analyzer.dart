@@ -1424,6 +1424,7 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
   bool _containsAwait(Expression node) => switch (node) {
         AwaitExpression() ||
         AwaitAllExpression() ||
+        AwaitRaceExpression() ||
         AwaitIsolateExpression() ||
         TimeoutExpression() =>
           true,

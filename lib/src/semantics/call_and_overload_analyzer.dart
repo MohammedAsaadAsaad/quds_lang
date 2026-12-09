@@ -2924,6 +2924,7 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
       walkAst(s, (n) {
         if (n is AwaitExpression ||
             n is AwaitAllExpression ||
+            n is AwaitRaceExpression ||
             n is AwaitIsolateExpression ||
             n is TimeoutExpression ||
             n is LockStatement ||

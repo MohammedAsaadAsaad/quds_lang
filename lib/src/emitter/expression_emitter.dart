@@ -168,6 +168,7 @@ mixin _ExpressionEmitter on _DartEmitterBase {
           CollectionFor() => _piece(node, 'Object', false),
           TypeApplication() => _functionInstantiation(node),
           AwaitAllExpression() => _awaitAll(node),
+          AwaitRaceExpression() => _awaitRace(node),
           AwaitIsolateExpression() => _awaitIsolate(node),
           SymbolExpression() => _symbol(node.text),
           NameofExpression() => "'${_quote(node.text)}'",
@@ -3183,6 +3184,7 @@ mixin _ExpressionEmitter on _DartEmitterBase {
     walkAst(node.call, (child) {
       if (child is AwaitExpression ||
           child is AwaitAllExpression ||
+          child is AwaitRaceExpression ||
           child is AwaitIsolateExpression) {
         hasAwait = true;
       }

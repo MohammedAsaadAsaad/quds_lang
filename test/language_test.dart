@@ -2415,10 +2415,10 @@ main():
 ''': 'E306',
       '''
 main() async:
-  n = 4
+  fn = (x: int) -> x + 1
   print await isolate:
-    doubleIt(n)
-doubleIt(n: int) -> int = n
+    runFn(fn)
+runFn(f: (int) -> int) -> int = f(4)
 ''': 'E805',
       '''
 config secret token: String = "hidden"
@@ -3176,11 +3176,12 @@ main():
 ''', file: '${directory.path}/implemented.quds'),
         throwsA(predicate((error) => '$error'.contains('E703'))));
     expect(() => compile('''
+use dart:async show Completer
 main() async:
-  items = [1, 2]
+  c = Completer<int>()
   print await isolate:
-    total(items)
-total(values: List<int>) -> int = values.length
+    hold(c)
+hold(x: Completer<int>) -> int = 1
 ''', file: '${directory.path}/capture.quds'),
         throwsA(predicate((error) => '$error'.contains('E805'))));
     expect(() => compile('main():\n  +\n  print 1\n  +\n'),

@@ -769,7 +769,53 @@ mixin _StatementEmitter on _DartEmitterBase {
 
   String _awaitIsolate(AwaitIsolateExpression node) {
     _useIsolate = true;
-    return '(await Isolate.run(() => ${expression(node.call)}))';
+    final call = node.call;
+    if (call is! CallExpression) {
+      return '(await Isolate.run(() => ${expression(call)}))';
+    }
+    final retType = model.types[node] ?? 'dynamic';
+    final dartRet = retType == 'void' ? 'void' : _dartType(retType);
+    final fnName = '_qIso${_isolateCount++}';
+    final typeParams =
+        _openGenerics.isEmpty ? '' : '<${_openGenerics.join(', ')}>';
+    final params = <String>[];
+    final argExprs = <String>[];
+    final overrides = <Expression, String>{};
+    var argIdx = 0;
+    for (final arg in call.arguments) {
+      final rawExpr = arg.value;
+      if (rawExpr is Identifier && rawExpr.name == 'missing') continue;
+      final targetExpr = rawExpr is SpreadElement ? rawExpr.operand : rawExpr;
+      final pName = '_qia${argIdx++}';
+      final String argType;
+      if (model.wrapAs[targetExpr] case final wrapped?) {
+        argType = wrapped;
+      } else if (model.implicitConversions[targetExpr]?.resultType
+          case final conv?) {
+        argType = conv;
+      } else {
+        argType = model.types[targetExpr] ?? 'Object?';
+      }
+      final dartArgType = argType == 'Never' ? 'Object?' : _dartType(argType);
+      params.add('$dartArgType $pName');
+      argExprs.add(expression(targetExpr));
+      overrides[targetExpr] = pName;
+    }
+    final savedOverrides = Map<Expression, String>.from(_isolateArgOverrides);
+    _isolateArgOverrides.addAll(overrides);
+    final String bodyCall;
+    try {
+      bodyCall = expression(call);
+    } finally {
+      _isolateArgOverrides
+        ..clear()
+        ..addAll(savedOverrides);
+    }
+    _isolateDecls.add(
+      'Future<$dartRet> $fnName$typeParams(${params.join(', ')}) => '
+      'Isolate.run(() => $bodyCall);',
+    );
+    return '(await $fnName$typeParams(${argExprs.join(', ')}))';
   }
 
   String _symbol(String text) {

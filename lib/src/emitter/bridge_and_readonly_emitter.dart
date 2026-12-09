@@ -1074,7 +1074,12 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
           '}');
     }
     if (_useIsolate) {
-      prelude.writeln("import 'dart:isolate';");
+      if (!_isPart) {
+        prelude.writeln("import 'dart:isolate';");
+      }
+      for (final decl in _isolateDecls) {
+        helpers.writeln(decl);
+      }
     }
     if (_useAwaitAll) {
       prelude

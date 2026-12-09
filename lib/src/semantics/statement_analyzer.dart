@@ -1140,6 +1140,13 @@ mixin _StatementAnalyzer on _AnalyzerBase {
     final callee = call.callee;
     final topLevel =
         callee is Identifier && _global.symbols[callee.name]?.function != null;
+    final prefixedTopLevel = callee is MemberAccess &&
+        callee.object is Identifier &&
+        _scope
+                .lookup((callee.object as Identifier).name)
+                ?.namespace?[callee.name]
+                ?.function !=
+            null;
     final staticMember = callee is MemberAccess &&
         _isTypeReference(callee.object) &&
         () {
@@ -1147,57 +1154,210 @@ mixin _StatementAnalyzer on _AnalyzerBase {
           final method = owner == null ? null : _method(owner, callee.name);
           return method != null && method.isStatic;
         }();
-    if (!topLevel && !staticMember) {
+    if (!topLevel && !prefixedTopLevel && !staticMember) {
       error('E805', 'await isolate needs a top-level or static call', node);
     }
-    if (_capturesLocal(call)) {
-      error('E805', 'An isolate call captures a local', node);
+    for (final arg in call.arguments) {
+      final rawExpr = arg.value;
+      if (rawExpr is Identifier && rawExpr.name == 'missing') continue;
+      final targetExpr = rawExpr is SpreadElement ? rawExpr.operand : rawExpr;
+      final argType = model.types[targetExpr];
+      if (argType != null) {
+        final reason = _nonSendableIsolateType(argType);
+        if (reason != null) {
+          error(
+            'E805',
+            'Isolate argument of type $argType is not sendable across isolates ($reason)',
+            arg,
+          );
+        }
+      }
     }
-    return type.startsWith('Future<') && type.endsWith('>')
+    final resultType = type.startsWith('Future<') && type.endsWith('>')
         ? type.substring(7, type.length - 1)
         : type;
+    if (resultType != 'void') {
+      final reason = _nonSendableIsolateType(resultType);
+      if (reason != null) {
+        error(
+          'E805',
+          'Isolate return type $resultType is not sendable across isolates ($reason)',
+          node,
+        );
+      }
+    }
+    return resultType;
   }
 
-  bool _capturesLocal(Expression node) {
-    switch (node) {
-      case Identifier():
-        final symbol = _scope.lookup(node.name);
-        return symbol != null &&
-            !_global.symbols.containsKey(node.name) &&
-            symbol.function == null &&
-            symbol.classDeclaration == null;
-      case CallExpression():
-        return _capturesLocal(node.callee) ||
-            node.arguments.any((argument) => _capturesLocal(argument.value));
-      case MemberAccess():
-        return _capturesLocal(node.object);
-      case Literal():
-        return false;
-      case ListExpression():
-        return node.elements.any(_capturesLocal);
-      case SetExpression():
-        return node.elements.any(_capturesLocal);
-      case MapExpression():
-        return node.keys.any(_capturesLocal) || node.values.any(_capturesLocal);
-      case RecordExpression():
-        return node.fields.any(_capturesLocal);
-      case UnaryExpression():
-        return _capturesLocal(node.operand);
-      case BinaryExpression():
-        return _capturesLocal(node.left) || _capturesLocal(node.right);
-      case SliceExpression():
-        return _capturesLocal(node.object) ||
-            (node.start != null && _capturesLocal(node.start!)) ||
-            (node.end != null && _capturesLocal(node.end!));
-      case ChainComparison():
-        return node.operands.any(_capturesLocal);
-      case InterpolatedString():
-        return node.parts.any(_capturesLocal);
-      case ShownExpression():
-        return _capturesLocal(node.value);
-      default:
-        return true;
+  static const _alwaysSendableTypes = {
+    'int',
+    'double',
+    'num',
+    'bool',
+    'String',
+    'Null',
+    'BigInt',
+    'Duration',
+    'DateTime',
+    'Uri',
+    'RegExp',
+    'Symbol',
+    'Type',
+    'void',
+    'Never',
+    'Object',
+    'dynamic',
+    'ConversionError',
+    'SendPort',
+    'TransferableTypedData',
+    'Capability',
+    'Uint8List',
+    'Int8List',
+    'Uint16List',
+    'Int16List',
+    'Uint32List',
+    'Int32List',
+    'Uint64List',
+    'Int64List',
+    'Float32List',
+    'Float64List',
+    'Uint8ClampedList',
+    'Int32x4List',
+    'Float32x4List',
+    'Float64x2List',
+    'ByteData',
+    'ByteBuffer',
+  };
+
+  static const _nonSendableHeads = {
+    'Function',
+    'Completer',
+    'Future',
+    'Stream',
+    'StreamController',
+    'StreamSubscription',
+    'StreamSink',
+    'EventSink',
+    'Timer',
+    'ReceivePort',
+    'RawReceivePort',
+    'Isolate',
+    'Socket',
+    'RawSocket',
+    'ServerSocket',
+    'RawServerSocket',
+    'HttpServer',
+    'HttpClient',
+    'IOSink',
+    'RandomAccessFile',
+    'Process',
+    'Stdin',
+    'Stdout',
+    'Channel',
+    'BroadcastChannel',
+    'Semaphore',
+    'AsyncGate',
+    'CancellationSource',
+    'CancellationToken',
+    'Debouncer',
+    'Throttler',
+  };
+
+  /// Returns null when [rawType] is statically sendable across Dart isolates,
+  /// or a human-readable diagnostic reason otherwise.
+  String? _nonSendableIsolateType(String rawType,
+      [Set<String> visited = const {}]) {
+    var t = _resolveType(rawType).trim();
+    if (t.startsWith('readonly ')) t = t.substring(9).trim();
+    if (isNullableType(t)) t = nonNullableType(t).trim();
+    if (t.isEmpty || visited.contains(t)) return null;
+    if (_alwaysSendableTypes.contains(t)) return null;
+    if (model.units.containsKey(t) ||
+        model.flags.containsKey(t) ||
+        model.literalUnions.containsKey(t) ||
+        model.enumNames.contains(t)) {
+      return null;
     }
+    if (functionTypeParts(t) != null || genericFunctionTypeParts(t) != null) {
+      return 'function/closure values cannot be sent safely across isolates';
+    }
+    if (t.contains(' | ')) {
+      final parts = splitTopLevelTypeOp(t, ' | ');
+      if (parts.length > 1) {
+        final nextVisited = {...visited, t};
+        for (final part in parts) {
+          final reason = _nonSendableIsolateType(part, nextVisited);
+          if (reason != null) return reason;
+        }
+        return null;
+      }
+    }
+    if (t.contains(' & ')) {
+      final parts = splitTopLevelTypeOp(t, ' & ');
+      if (parts.length > 1) {
+        final nextVisited = {...visited, t};
+        for (final part in parts) {
+          final reason = _nonSendableIsolateType(part, nextVisited);
+          if (reason != null) return reason;
+        }
+        return null;
+      }
+    }
+    if (t.startsWith('(') && t.endsWith(')')) {
+      final nextVisited = {...visited, t};
+      for (final (_, fieldType) in splitRecordTypeFields(t)) {
+        final reason = _nonSendableIsolateType(fieldType, nextVisited);
+        if (reason != null) return reason;
+      }
+      return null;
+    }
+    final head = _genericHead(t);
+    if (_nonSendableHeads.contains(head)) {
+      return '$head holds isolate-local state or native handles';
+    }
+    if (const {
+          'List',
+          'Set',
+          'Iterable',
+          'Optional',
+          'Map',
+          'Result',
+          'QudsRegex'
+        }.contains(head) &&
+        t.endsWith('>')) {
+      final nextVisited = {...visited, t};
+      final args = splitTypeList(t.substring(head.length + 1, t.length - 1));
+      for (final arg in args) {
+        final reason = _nonSendableIsolateType(arg, nextVisited);
+        if (reason != null) return reason;
+      }
+      return null;
+    }
+    if (_typeBounds.containsKey(t)) {
+      final bound = _typeBounds[t]!;
+      return _nonSendableIsolateType(bound, {...visited, t});
+    }
+    final cls = _typeSymbol(head)?.classDeclaration;
+    if (cls != null) {
+      final nextVisited = {...visited, t};
+      final sub = _genericSubstitution(t, cls);
+      if (cls.superclass != null) {
+        final sup = _substitute(cls.superclass!, sub);
+        final reason = _nonSendableIsolateType(sup, nextVisited);
+        if (reason != null) return reason;
+      }
+      for (final field in cls.fields) {
+        if (field.isStatic) continue;
+        final fType =
+            _substitute(model.declarations[field]?.type ?? field.type, sub);
+        final reason = _nonSendableIsolateType(fType, nextVisited);
+        if (reason != null) {
+          return 'class $head has non-sendable field ${field.name}: $fType ($reason)';
+        }
+      }
+      return null;
+    }
+    return null;
   }
 
   void _rejectSealedOutside(ClassDeclaration type, ClassDeclaration other) {

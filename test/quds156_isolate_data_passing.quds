@@ -1,0 +1,203 @@
+# QUDS-156: Passing Sendable Data Between Isolates (`await isolate:`)
+
+use dart:async show Completer, StreamSubscription
+use dart:isolate show ReceivePort, SendPort
+use dart:typed_data show Uint8List
+
+value class JobPayload:
+  id: int required
+  label: String required
+  numbers: List<int> required
+
+value class JobSummary:
+  id: int required
+  label: String required
+  total: int required
+  maxVal: int required
+
+type Priority = "low" | "normal" | "high"
+
+flags JobFlags:
+  compress
+  checksum
+  verbose
+
+unit DataSize:
+  B = 1.0
+  KB = 1024.0
+
+processJob(job: JobPayload, priority: Priority, opts: JobFlags, limit: DataSize) -> Result<JobSummary, String>:
+  if job.numbers.isEmpty:
+    return Error("empty numbers")
+  var total = 0
+  var best = job.numbers[0]
+  for n in job.numbers:
+    total += n
+    if n > best:
+      best = n
+  if JobFlags.compress in opts:
+    total = total * 2
+  bytesInt = limit.value.round()
+  tag = "{job.label}:{priority}:{bytesInt}"
+  return Ok(JobSummary(id: job.id, label: tag, total: total, maxVal: best))
+
+transformRecord(input: (name: String, scores: List<int>), bonus: int = 0) -> (name: String, sum: int, count: int):
+  var s = bonus
+  for v in input.scores:
+    s += v
+  return (name: input.name.toUpperCase(), sum: s, count: input.scores.length)
+
+sumChunk(nums: List<int>, scale: int) -> int:
+  var acc = 0
+  for n in nums:
+    acc += n * scale
+  return acc
+
+mutateAndReturn(items: List<int>) -> List<int>:
+  items.add(999)
+  return items
+
+xorBytes(data: Uint8List, key: int) -> Uint8List:
+  out = Uint8List(data.length)
+  var i = 0
+  while i < data.length:
+    out[i] = data[i] ^ key
+    i += 1
+  return out
+
+streamProgress(steps: int, port: SendPort) -> int:
+  var total = 0
+  for i in 1..steps:
+    total += i
+    if i % 25 == 0:
+      port.send(i)
+  return total
+
+asyncWorker(seed: int, factor: int) async -> int:
+  await Future.delayed(Duration(milliseconds: 5))
+  return seed * factor
+
+failingWorker(msg: String) -> int:
+  throw StateError(msg)
+
+runChunkIso(nums: List<int>, scale: int) async -> int:
+  return await isolate:
+    sumChunk(nums, scale)
+
+runAsyncIso(seed: int, factor: int) async -> int:
+  return await isolate:
+    asyncWorker(seed, factor)
+
+runFailIso(msg: String) async -> int:
+  return await isolate:
+    failingWorker(msg)
+
+class StaticMath:
+  static weightedSum(values: List<int>, weights: Map<String, int>, key: String) -> int:
+    w = weights[key] ?? 1
+    var s = 0
+    for v in values:
+      s += v * w
+    return s
+
+# A class holding a NON-sendable field (`Completer`) can still invoke `await isolate:`
+# by passing only sendable fields — verifying the generated trampoline never captures `this`.
+class ServiceWithHandle:
+  private gate: Completer<bool> = Completer<bool>()
+  data: List<int> required
+  factor: int required
+
+  computeOffThread() async -> int:
+    return await isolate:
+      sumChunk(data, factor)
+
+  finish() -> void:
+    if not gate.isCompleted:
+      gate.complete(true)
+
+test "passing local primitives, records, lists, and defaults across isolates" async:
+  rec = (name: "quds", scores: [10, 20, 30])
+  extra = 5
+  res = await isolate:
+    transformRecord(rec, bonus: extra)
+  check res.name == "QUDS"
+  check res.sum == 65
+  check res.count == 3
+
+test "passing value classes, literal unions, flags, units, and Result across isolates" async:
+  payload = JobPayload(id: 7, label: "batch", numbers: [3, 9, 4])
+  prio: Priority = "high"
+  opts = JobFlags.compress | JobFlags.checksum
+  lim = 2KB
+  outcome = await isolate:
+    processJob(payload, prio, opts, lim)
+  match outcome:
+    Ok(summary):
+      check summary.id == 7
+      check summary.label == "batch:high:2048"
+      check summary.total == 32
+      check summary.maxVal == 9
+    Error(_):
+      check false
+
+test "isolate memory isolation preserves caller list without shared mutation" async:
+  original: List<int> = [1, 2, 3]
+  returned = await isolate:
+    mutateAndReturn(original)
+  check original.length == 3
+  check returned.length == 4
+  check returned[3] == 999
+
+test "static method with local Map and class with non-sendable field do not capture this" async:
+  weights: Map<String, int> = map:
+    "x": 3
+  vals = [2, 4, 6]
+  wSum = await isolate:
+    StaticMath.weightedSum(vals, weights, "x")
+  check wSum == 36
+
+  svc = ServiceWithHandle(data: [1, 2, 3, 4], factor: 10)
+  offThread = await svc.computeOffThread()
+  svc.finish()
+  check offThread == 100
+
+test "parallel fan-out with await all and await settled across multiple isolates" async:
+  a = [1, 2, 3]
+  b = [4, 5, 6]
+  (r1, r2) = await all:
+    runChunkIso(a, 2)
+    runAsyncIso(10, 4)
+  check r1 == 12
+  check r2 == 40
+
+  errMsg = "worker-crash"
+  (s1, s2) = await settled:
+    runChunkIso(b, 1)
+    runFailIso(errMsg)
+  check s1 == Ok(15)
+  check s2 is Error
+
+test "binary Uint8List transfer and SendPort live progress streaming between isolates" async:
+  raw = Uint8List.fromList([10, 20, 30, 40])
+  key = 0x55
+  enc = await isolate:
+    xorBytes(raw, key)
+  dec = await isolate:
+    xorBytes(enc, key)
+  check dec.length == 4
+  check dec[0] == 10 and dec[1] == 20 and dec[2] == 30 and dec[3] == 40
+
+  port = ReceivePort()
+  ticks: List<int> = []
+  onTick(msg: Object?):
+    if msg is int:
+      ticks.add(msg)
+  sub = port.listen(onTick)
+  steps = 100
+  total = await isolate:
+    streamProgress(steps, port.sendPort)
+  await Future.delayed(Duration(milliseconds: 20))
+  await sub.cancel()
+  port.close()
+  check total == 5050
+  check ticks.join(",") == "25,50,75,100"

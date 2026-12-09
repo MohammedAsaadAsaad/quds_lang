@@ -639,6 +639,8 @@ class _WebDartPreviewEmitter {
         'await Future.any([${arms.map(_expr).join(', ')}])',
       AwaitSettledExpression(:final arms) =>
         'await Future.wait([${arms.map((a) => '(() async { try { return Ok(await ${_expr(a)}); } catch (e) { return Error(e); } })()').join(', ')}])',
+      AwaitIsolateExpression(:final call) =>
+        'await Isolate.run(() => ${_expr(call)})',
       IfExpression(:final condition, :final thenValue, :final elseValue) =>
         '(${_expr(condition)} ? ${_expr(thenValue)} : ${_expr(elseValue)})',
       Lambda(

@@ -4,6 +4,7 @@ mixin _ExpressionEmitter on _DartEmitterBase {
   String expression(Expression node,
       {bool constantContext = false, bool opaqueBool = false}) {
     if (_callReceiverNames[node] case final receiver?) return receiver;
+    if (_isolateArgOverrides[node] case final isoArg?) return isoArg;
     if (identical(node, _replace) && _replaceWith != null) {
       final replacement = _replaceWith!;
       _replace = null;

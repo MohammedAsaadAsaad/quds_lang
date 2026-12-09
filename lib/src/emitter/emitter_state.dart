@@ -82,6 +82,9 @@ abstract class _DartEmitterBase {
   var _useBatch = false;
   String? _watchList;
   var _useIsolate = false;
+  final _isolateDecls = <String>[];
+  var _isolateCount = 0;
+  final _isolateArgOverrides = <Expression, String>{};
   var _useTask = false;
   var _useAwaitAll = false;
   var _useProtected = false;

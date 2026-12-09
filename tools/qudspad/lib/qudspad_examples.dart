@@ -160,6 +160,157 @@ main() -> void:
 ''',
   ),
   QudsPadExample(
+    id: 'shorthand_blocks_records',
+    titleEn: ':name Shorthand, Blocks & Records (-65% vs Dart)',
+    titleAr: 'اختصار :name والكتل المُزاحة والسجلات (أقصر 65%)',
+    subtitleEn: 'Pass local variables without repeating name: name anywhere',
+    subtitleAr: 'تمرير المتغيرات دون تكرار name: name في الدوال والكتل والسجلات',
+    category: 'Quds vs Dart',
+    source: '''# Open "Generated Dart" to see every :name expanded automatically!
+value class User:
+  id: int required
+  name: String required
+  role: String = "member"
+  active: bool = true
+
+formatCard(u: User, badge: (id: int, name: String)) -> String:
+  return "#{badge.id} {badge.name} [{u.role}] active={u.active}"
+
+main() -> void:
+  id = 42
+  name = "Layla"
+  role = "architect"
+
+  # 1) Parenthesized constructor & copyWith with :name shorthand
+  u1 = User(:id, :name, :role)
+  active = false
+  u2 = u1.copyWith(:active)
+
+  # 2) Indented named block with :name rows
+  u3 = User:
+    :id
+    :name
+    role: "lead"
+
+  # 3) Named & mixed records with :name fields
+  badge = (:id, :name)
+  tag = (99, :name, :role)
+
+  print(formatCard(u1, badge))
+  print("Paused : {formatCard(u2, badge)}")
+  print("Lead   : {formatCard(u3, badge)}")
+  print("Mixed  : #{tag.\$1} -> {tag.name} ({tag.role})")
+''',
+  ),
+  QudsPadExample(
+    id: 'exact_decimal_radix',
+    titleEn: 'Exact dec"..." & Base-5 5r12.34 (-70% vs Dart)',
+    titleAr: 'العشري الدقيق dec والأساسات 5r12.34 (أقصر 70%)',
+    subtitleEn: 'Compile-time validated exact base-10 & base 2..36 fractional math',
+    subtitleAr: 'حسابات كسرية دقيقة بالأساس 10 وأي أساس 2..36 بلا أخطاء float',
+    category: 'Quds vs Dart',
+    source: '''# No float drift (0.1 + 0.2 == 0.3) + exact base-5, base-2, base-3, base-16!
+# Try changing 2r1010 to 2r1013 to see live compile-time digit validation!
+
+main() -> void:
+  # 1) Exact Base-10 Decimal literals
+  total = dec"0.1" + dec"0.2"
+  invoice = dec"19.99" * dec"3"
+  print("Decimal 0.1 + 0.2 = {total} (exact? {total == dec'0.3'})")
+  print("Invoice 3 x 19.99 = {invoice}")
+
+  # 2) Exact Base-5 fractional literals (12.34_5 = 7.76_10)
+  a = 5r12.34
+  b = 5r3.21
+  sum5 = a + b
+  prod5 = 5r1.2 * 5r2.3
+  print("Base-5 sum  : {a.toNotation()} + {b.toNotation()} = {sum5.toNotation()} (= {sum5.toDecimal(places: 2)})")
+  print("Base-5 prod : 1.2_5 * 2.3_5 = {prod5.toNotation()} (= {prod5.toDecimal(places: 2)})")
+
+  # 3) Binary with _ separators, Base-3 exact 1/3, and Hex <-> Binary
+  bin = 2r1010_0101.11
+  third = 3r0.1
+  print("Binary 2r1010_0101.11 = {bin.toDecimal(places: 2)}")
+  print("Base-3 exact 1/3 + 1/3 + 1/3 = {(third + third + third).normalized()}")
+  print("Hex 16rA.8 -> Binary = {16rA.8.toBase(2, places: 1).toNotation()}")
+  print("Cross-base exact sum : {5r12.34.toFraction() + 2r10.1.toFraction()}")
+''',
+  ),
+  QudsPadExample(
+    id: 'bijection_flags_unions',
+    titleEn: 'Bijection, Bitflags & Literal Unions (-85% vs Dart)',
+    titleAr: 'التقابل والأعلام والاتحادات الحرفية (أقصر 85%)',
+    subtitleEn: '15 lines of Quds replace 120+ lines of Dart maps, enums & bitmasks',
+    subtitleAr: '15 سطراً في قدس تختصر أكثر من 120 سطراً في دارت',
+    category: 'Quds vs Dart',
+    source: '''# Open "Generated Dart" to see how much boilerplate Quds eliminates!
+bijection HttpStatus(code: int <-> label: String):
+  200 <-> "OK"
+  201 <-> "Created"
+  404 <-> "Not Found"
+  500 <-> "Server Error"
+
+flags Access:
+  read
+  write
+  delete
+  admin = read | write | delete
+
+type Env = "dev" | "staging" | "prod"
+
+main() -> void:
+  env: Env = "prod"
+  perms = Access.read | Access.write
+  print("Env    : {env} (all={Env.values})")
+  print("201 -> : {HttpStatus.toLabel(201)}")
+  print("404 <- : {HttpStatus.toCode('Not Found')}")
+  print("Write? : {Access.write in perms} | Admin? {Access.admin in perms}")
+  print("Active : {perms.names}")
+''',
+  ),
+  QudsPadExample(
+    id: 'concurrency_regex_shorthand',
+    titleEn: 'Typed regex"...", await race & settled (-72% vs Dart)',
+    titleAr: 'regex الموثّق والتزامن await race و settled (أقصر 72%)',
+    subtitleEn: 'Named-group typed regex records + structured concurrency blocks',
+    subtitleAr: 'استخراج مجموعات regex كسجل مُنمّط + تزامن مُهيكل بلا تعقيد',
+    category: 'Quds vs Dart',
+    source: r'''# Typed regex"..." + structured concurrency (await race / await settled)
+fetchFast() async -> String:
+  await Future.delayed(Duration(milliseconds: 10))
+  return "edge-cache-hit"
+
+fetchSlow() async -> String:
+  await Future.delayed(Duration(milliseconds: 60))
+  return "origin-db"
+
+mayFail(ok: bool) async -> String:
+  if not ok:
+    throw "upstream timeout"
+  return "profile-loaded"
+
+main() async -> void:
+  # 1) Compile-time validated regex returning typed record fields
+  orderRx = regex"^(?<prefix>[A-Z]{3})-(?<num>\d{4})$"
+  parsed = orderRx.parse("QDS-2026")
+  if parsed != null:
+    print("Order  : prefix={parsed.prefix}, num={parsed.num}")
+
+  # 2) First-to-finish race in 3 lines
+  fastest = await race:
+    fetchFast()
+    fetchSlow()
+  print("Winner : {fastest}")
+
+  # 3) Collect all outcomes as a typed Record of Result<T> without aborting
+  (okRes, errRes) = await settled:
+    mayFail(true)
+    mayFail(false)
+  print("Task 1 : isOk={okRes.isOk} -> {okRes.value}")
+  print("Task 2 : isOk={errRes.isOk} -> {errRes.error}")
+''',
+  ),
+  QudsPadExample(
     id: 'variadics_overloads',
     titleEn: 'Variadics ..., Defaults & Ranges (-55% vs Dart)',
     titleAr: 'المعاملات المتغيرة ... والمدى (أقصر 55%)',

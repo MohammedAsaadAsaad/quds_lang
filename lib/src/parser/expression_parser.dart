@@ -359,6 +359,8 @@ mixin _ExpressionParserMixin on _ParserBase {
       at(TokenKind.number) ||
       at(TokenKind.duration) ||
       at(TokenKind.unitLiteral) ||
+      at(TokenKind.radixLiteral) ||
+      at(TokenKind.decimalLiteral) ||
       at(TokenKind.regex) ||
       at(TokenKind.string) ||
       at(TokenKind.leftBracket) ||
@@ -373,6 +375,12 @@ mixin _ExpressionParserMixin on _ParserBase {
     if (token.kind == TokenKind.dollar) return Identifier(r'$', token.span);
     if (token.kind == TokenKind.duration) {
       return _parseDurationLiteral(token);
+    }
+    if (token.kind == TokenKind.radixLiteral) {
+      return RadixLiteral(token.lexeme, token.span);
+    }
+    if (token.kind == TokenKind.decimalLiteral) {
+      return DecimalLiteral(token.lexeme, token.span);
     }
     if (token.kind == TokenKind.regex) {
       return _parseRegexLiteral(token);

@@ -10,6 +10,7 @@ import '../ast.dart';
 import '../interpreter/universal_vm.dart';
 import '../lexer.dart';
 import '../parser.dart';
+import '../radix_literals.dart';
 
 /// Compiles [source] into Quds Universal Register Bytecode and returns its
 /// human-readable disassembly (pure Dart, zero `dart:io`).
@@ -670,10 +671,30 @@ class _WebDartPreviewEmitter {
               '${_expr(operands[i])} ${operators[i]} ${_expr(operands[i + 1])}',
         ).join(' && '),
       UnitLiteral(:final raw) => raw,
+      RadixLiteral(:final raw) => _previewRadix(raw),
+      DecimalLiteral(:final raw) => _previewDecimal(raw),
       RegexLiteral(:final pattern, :final flags) =>
         _previewRegex(pattern, flags),
       _ => e.runtimeType.toString(),
     };
+  }
+
+  String _previewRadix(String raw) {
+    try {
+      final info = parseRadixLiteralText(raw);
+      return 'RadixNumber(digits: BigInt.from(${info.digits}), scale: ${info.scale}, base: ${info.base})';
+    } on FormatException {
+      return '/* invalid radix literal: $raw */';
+    }
+  }
+
+  String _previewDecimal(String raw) {
+    try {
+      final info = parseDecimalLiteralText(raw);
+      return 'Decimal(digits: BigInt.from(${info.digits}), scale: ${info.scale})';
+    } on FormatException {
+      return '/* invalid decimal literal: $raw */';
+    }
   }
 
   String _previewRegex(String pattern, String flags) {

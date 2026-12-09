@@ -20,6 +20,7 @@
 library;
 
 import '../ast.dart';
+import '../radix_literals.dart';
 import '../source.dart';
 import 'models.dart';
 
@@ -1332,6 +1333,44 @@ class QudsLiveStaticAnalyzer {
         if (fallbackStmts != null) {
           _walkBlock(fallbackStmts, scope.child(), isTopLevel: false);
         }
+      case RadixLiteral(:final raw):
+        try {
+          parseRadixLiteralText(raw);
+        } on FormatException catch (e) {
+          final start = _offsetAt(expr.span.line, expr.span.column);
+          final end = (start + raw.length).clamp(start, source.length);
+          if (_emittedKeys.add('E006:radix:$start')) {
+            diagnostics.add(QudsEditorDiagnostic(
+              code: 'E006',
+              message: e.message,
+              severity: QudsDiagnosticSeverity.error,
+              line: expr.span.line,
+              column: expr.span.column,
+              startOffset: start,
+              endOffset: end,
+            ));
+          }
+        }
+        return;
+      case DecimalLiteral(:final raw):
+        try {
+          parseDecimalLiteralText(raw);
+        } on FormatException catch (e) {
+          final start = _offsetAt(expr.span.line, expr.span.column);
+          final end = (start + raw.length).clamp(start, source.length);
+          if (_emittedKeys.add('E006:dec:$start')) {
+            diagnostics.add(QudsEditorDiagnostic(
+              code: 'E006',
+              message: e.message,
+              severity: QudsDiagnosticSeverity.error,
+              line: expr.span.line,
+              column: expr.span.column,
+              startOffset: start,
+              endOffset: end,
+            ));
+          }
+        }
+        return;
       case Literal():
       case DurationLiteral():
       case UnitLiteral():

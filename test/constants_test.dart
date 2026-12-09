@@ -719,6 +719,8 @@ List<BinaryExpression> operators(Expression node, String op) {
       case Literal() ||
             DurationLiteral() ||
             UnitLiteral() ||
+            RadixLiteral() ||
+            DecimalLiteral() ||
             RegexLiteral() ||
             Identifier():
         break;

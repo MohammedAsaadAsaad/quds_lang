@@ -11,6 +11,7 @@ import 'dart:core' as core show Pattern;
 import 'dart:math' as math;
 
 import '../ast.dart';
+import '../radix_literals.dart';
 import '../regex_groups.dart';
 import '../source.dart';
 import 'bytecode_vm.dart';
@@ -202,6 +203,8 @@ _WhileLoopMeta _analyzeWhileLoop(WhileStatement stmt) {
       case Literal():
       case DurationLiteral():
       case UnitLiteral():
+      case RadixLiteral():
+      case DecimalLiteral():
       case RegexLiteral():
         break;
       default:

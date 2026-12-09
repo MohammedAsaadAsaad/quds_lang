@@ -313,6 +313,7 @@ abstract class _AnalyzerBase {
   }
 
   _Scope _libraryScope(String home);
+  void _importClass(ClassDeclaration statement, {required String home});
   Symbol? _typeSymbol(String name);
   String _libraryType(String type, String home,
       {Set<String> shadows = const {}});

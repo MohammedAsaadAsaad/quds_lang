@@ -3384,6 +3384,19 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
     } finally {
       _expected = savedExpected;
     }
+    if (const {'+', '-', '*'}.contains(node.operator) &&
+        unwrap(stripReadonlyType(left)) == 'RadixNumber' &&
+        unwrap(stripReadonlyType(right)) == 'RadixNumber') {
+      final leftBase = _knownRadixBase(node.left);
+      final rightBase = _knownRadixBase(node.right);
+      if (leftBase != null && rightBase != null && leftBase != rightBase) {
+        error(
+          'E300',
+          "Cannot apply '${node.operator}' to base-$leftBase and base-$rightBase radix numbers; convert explicitly with .toBase(...) or .toFraction()",
+          node,
+        );
+      }
+    }
     try {
       return binaryType(left, node.operator, right, node);
     } on CompilerException catch (failure) {
@@ -3698,5 +3711,20 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       return 'dynamic';
     }
     error('E300', 'Operator $op is not defined for $left and $right', node);
+  }
+
+  int? _knownRadixBase(Expression expr) {
+    if (expr is RadixLiteral) return model.radixLiterals[expr]?.base;
+    if (expr is UnaryExpression &&
+        (expr.operator == '-' || expr.operator == '+')) {
+      return _knownRadixBase(expr.operand);
+    }
+    if (expr is BinaryExpression &&
+        const {'+', '-', '*'}.contains(expr.operator)) {
+      final l = _knownRadixBase(expr.left);
+      final r = _knownRadixBase(expr.right);
+      if (l != null && l == r) return l;
+    }
+    return null;
   }
 }

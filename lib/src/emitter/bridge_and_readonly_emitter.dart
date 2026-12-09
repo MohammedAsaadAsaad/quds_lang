@@ -55,6 +55,11 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
     }
     final topLevel = _topLevel(program.statements).toList();
     _directives(program.statements);
+    if (model.autoImportedExactMath.isNotEmpty) {
+      final shown = model.autoImportedExactMath.toList()..sort();
+      _imports
+          .add("import '${sdkDartFileName('math')}' show ${shown.join(', ')};");
+    }
     _classes = {
       ...model.classes,
       for (final node in topLevel)

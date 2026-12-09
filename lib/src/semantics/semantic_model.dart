@@ -164,6 +164,9 @@ class SemanticModel {
   final operatorCalls = <Node, FunctionDeclaration>{};
   final unaryListPlans = <UnaryExpression, UnaryListPlan>{};
   final regexLiterals = <RegexLiteral, ParsedRegexInfo>{};
+  final radixLiterals = <RadixLiteral, ParsedRadixLiteral>{};
+  final decimalLiterals = <DecimalLiteral, ParsedDecimalLiteral>{};
+  final autoImportedExactMath = <String>{};
 
   /// Stable field views specialized in each declaring class’s formal parameters.
   final classFields = <ClassDeclaration, List<FieldDeclaration>>{};

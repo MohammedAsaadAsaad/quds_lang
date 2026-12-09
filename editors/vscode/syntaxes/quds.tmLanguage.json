@@ -211,7 +211,7 @@
         },
         {
           "name": "support.type.quds",
-          "match": "\\b(?:Optional|Result|QudsRegex|Future|Stream|Iterable|List|Map|Set|String|Pattern|RegExp|Object|Never|dynamic|void|bool|int|double|num)\\b"
+          "match": "\\b(?:Optional|Result|QudsRegex|Decimal|RadixNumber|BigFraction|BigInt|IsolateWorker|IsolatePool|Future|Stream|Iterable|List|Map|Set|String|Pattern|RegExp|Object|Never|dynamic|void|bool|int|double|num)\\b"
         },
         {
           "name": "keyword.operator.quds",
@@ -222,12 +222,20 @@
     "number": {
       "patterns": [
         {
+          "name": "constant.numeric.decimal.quds",
+          "match": "\\bdec(?:\"[^\"]*\"|'[^']*')"
+        },
+        {
+          "name": "constant.numeric.radix.quds",
+          "match": "\\b\\d+r[0-9A-Z][0-9a-zA-Z_]*(?:\\.[0-9A-Z][0-9a-zA-Z_]*)?\\b"
+        },
+        {
           "name": "constant.numeric.hex.quds",
           "match": "\\b0[xX][0-9a-fA-F_]+\\b"
         },
         {
           "name": "constant.numeric.quds",
-          "match": "\\b\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?\\b"
+          "match": "\\b\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?(?:us|ms|[smhd]|[A-Za-z][A-Za-z0-9_]*)?\\b"
         }
       ]
     },

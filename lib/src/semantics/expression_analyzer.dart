@@ -13,6 +13,8 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
         },
       DurationLiteral() => _resolveDurationOrUnit(node),
       UnitLiteral() => _resolveUnitLiteral(node),
+      RadixLiteral() => _resolveRadixLiteral(node),
+      DecimalLiteral() => _resolveDecimalLiteral(node),
       RegexLiteral() => _resolveRegexLiteral(node),
       Identifier() => identifier(node),
       UnaryExpression() => () {
@@ -1310,5 +1312,50 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
     } on FormatException catch (e) {
       error('E300', 'Invalid regex literal: ${e.message}', node);
     }
+  }
+
+  String _resolveRadixLiteral(RadixLiteral node) {
+    try {
+      final info = parseRadixLiteralText(node.raw);
+      model.radixLiterals[node] = info;
+      _ensureExactMathType('RadixNumber', node);
+      return 'RadixNumber';
+    } on FormatException catch (e) {
+      error('E006', e.message, node);
+    }
+  }
+
+  String _resolveDecimalLiteral(DecimalLiteral node) {
+    try {
+      final info = parseDecimalLiteralText(node.raw);
+      model.decimalLiterals[node] = info;
+      _ensureExactMathType('Decimal', node);
+      return 'Decimal';
+    } on FormatException catch (e) {
+      error('E006', e.message, node);
+    }
+  }
+
+  void _ensureExactMathType(String typeName, Node node) {
+    final existing = _global.symbols[typeName];
+    if (existing != null) {
+      _touch(existing);
+      return;
+    }
+    const home = 'quds:math::exact::decimal';
+    final mathProgram = _libraries[home] ?? _libraries['quds:math'];
+    if (mathProgram == null) {
+      fail('Exact numeric literals require quds:math::exact::decimal', node);
+    }
+    for (final stmt in mathProgram.statements) {
+      if (stmt is ClassDeclaration && stmt.name == typeName) {
+        _importClass(stmt, home: home);
+        model.autoImportedExactMath.add(typeName);
+        final sym = _global.symbols[typeName];
+        if (sym != null) _touch(sym);
+        return;
+      }
+    }
+    fail('Could not locate $typeName in quds:math::exact::decimal', node);
   }
 }

@@ -12,6 +12,7 @@ import 'sdk.dart';
 import 'readonly_runtime_source.dart';
 import 'semantics.dart';
 import 'sourcemap.dart';
+import 'walk.dart';
 
 /// One `.quds` file emitted by `@GenerateModel`.
 class GeneratedModel {
@@ -476,6 +477,35 @@ void _loadSdkImports(
     libraries[statement.uri] = loaded;
     _loadSdkImports(loaded, libraries, selector);
   }
+  if (_usesExactNumericLiterals(program) &&
+      !libraries.containsKey('quds:math::exact::decimal')) {
+    const uri = 'quds:math::exact::decimal';
+    const target = 'quds:math';
+    final cached = libraries[target];
+    if (cached != null) {
+      libraries[uri] = cached;
+    } else {
+      final source = readSdk('math');
+      if (source != null) {
+        final path = sdkPath('math') ?? target;
+        final parsed = Parser(Lexer().tokenize(source, file: path)).parse();
+        final loaded = expandMacros(parsed);
+        libraries[target] = loaded;
+        libraries[uri] = loaded;
+        _loadSdkImports(loaded, libraries, selector);
+      }
+    }
+  }
+}
+
+bool _usesExactNumericLiterals(Program program) {
+  var found = false;
+  walkAst(program, (node) {
+    if (node is RadixLiteral || node is DecimalLiteral) {
+      found = true;
+    }
+  });
+  return found;
 }
 
 /// Parse and analyze [source]. Every recorded parse error is returned. A

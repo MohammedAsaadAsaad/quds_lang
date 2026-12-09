@@ -1846,6 +1846,26 @@ class RegexLiteral extends Expression {
   final String flags;
 }
 
+/// AST node representing a compile-time validated arbitrary-base radix literal
+/// (e.g. `5r12.34`, `16rFF.8`, `2r1010_0101.11`, `3r0.1`).
+class RadixLiteral extends Expression {
+  /// Creates a [RadixLiteral] AST node.
+  const RadixLiteral(this.raw, super.span);
+
+  /// Original literal lexeme (e.g. `5r12.34`).
+  final String raw;
+}
+
+/// AST node representing a compile-time validated exact base-10 decimal literal
+/// (e.g. `dec"19.99"`, `dec"-0.05"`).
+class DecimalLiteral extends Expression {
+  /// Creates a [DecimalLiteral] AST node.
+  const DecimalLiteral(this.raw, super.span);
+
+  /// Original literal lexeme (e.g. `dec"19.99"`).
+  final String raw;
+}
+
 /// AST node representing a retry expression.
 class RetryExpression extends Expression {
   /// Creates a [RetryExpression] AST node.

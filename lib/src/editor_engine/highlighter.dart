@@ -6,6 +6,7 @@
 /// Zero `dart:io` imports.
 library;
 
+import '../radix_literals.dart';
 import 'models.dart';
 
 const _controlKeywords = <String>{
@@ -395,6 +396,48 @@ List<QudsHighlightSpan> highlightQudsSource(String source) {
       continue;
     }
 
+    // Exact decimal literals (`dec"19.99"`, `dec'-0.05'`)
+    final isDecPrefix = ch == 100 &&
+        i + 3 < n &&
+        source.startsWith('dec', i) &&
+        (source.codeUnitAt(i + 3) == 34 || source.codeUnitAt(i + 3) == 39);
+    if (isDecPrefix) {
+      i += 3;
+      col += 3;
+      final quote = source.codeUnitAt(i);
+      i++;
+      col++;
+      var closed = false;
+      while (i < n) {
+        final c = source.codeUnitAt(i);
+        if (c == 10) break;
+        if (c == quote) {
+          i++;
+          col++;
+          closed = true;
+          break;
+        }
+        i++;
+        col++;
+      }
+      var valid = closed;
+      if (valid) {
+        try {
+          parseDecimalLiteralText(source.substring(start, i));
+        } on FormatException {
+          valid = false;
+        }
+      }
+      add(
+        start,
+        i,
+        startLine,
+        startCol,
+        valid ? QudsTokenCategory.number : QudsTokenCategory.error,
+      );
+      continue;
+    }
+
     // String literals (single/double/triple + raw `r"..."`) with `{...}` interpolation spans
     final isRawPrefix = (ch == 114) &&
         i + 1 < n &&
@@ -519,10 +562,58 @@ List<QudsHighlightSpan> highlightQudsSource(String source) {
         add(start, i, startLine, startCol, QudsTokenCategory.number);
         continue;
       }
+      final intStart = i;
       while (i < n &&
           (isDigit(source.codeUnitAt(i)) || source.codeUnitAt(i) == 95)) {
         i++;
         col++;
+      }
+      final intRaw = source.substring(intStart, i);
+      if (!intRaw.contains('_') &&
+          i + 1 < n &&
+          source.codeUnitAt(i) == 114 &&
+          (isDigit(source.codeUnitAt(i + 1)) ||
+              (source.codeUnitAt(i + 1) >= 65 &&
+                  source.codeUnitAt(i + 1) <= 90))) {
+        i++;
+        col++;
+        final baseVal = int.tryParse(intRaw) ?? 0;
+        bool isRadixBodyChar(int c) =>
+            isDigit(c) ||
+            (c >= 65 && c <= 90) ||
+            (c >= 97 && c <= 122) ||
+            c == 95;
+        while (i < n && isRadixBodyChar(source.codeUnitAt(i))) {
+          i++;
+          col++;
+        }
+        if (i + 1 < n &&
+            source.codeUnitAt(i) == 46 &&
+            (isDigit(source.codeUnitAt(i + 1)) ||
+                (baseVal > 10 &&
+                    source.codeUnitAt(i + 1) >= 65 &&
+                    source.codeUnitAt(i + 1) <= 90))) {
+          i++;
+          col++;
+          while (i < n && isRadixBodyChar(source.codeUnitAt(i))) {
+            i++;
+            col++;
+          }
+        }
+        var valid = true;
+        try {
+          parseRadixLiteralText(source.substring(start, i));
+        } on FormatException {
+          valid = false;
+        }
+        add(
+          start,
+          i,
+          startLine,
+          startCol,
+          valid ? QudsTokenCategory.number : QudsTokenCategory.error,
+        );
+        continue;
       }
       if (i + 1 < n &&
           source.codeUnitAt(i) == 46 &&
@@ -549,7 +640,7 @@ List<QudsHighlightSpan> highlightQudsSource(String source) {
           col++;
         }
       }
-      // Optional duration suffix (`us`, `ms`, `s`, `m`, `h`, `d`)
+      // Optional duration or unit suffix (`us`, `ms`, `s`, `m`, `h`, `d`, `km`, `KB`, ...)
       final suffixStart = i;
       while (i < n &&
           ((source.codeUnitAt(i) >= 97 && source.codeUnitAt(i) <= 122) ||
@@ -558,16 +649,7 @@ List<QudsHighlightSpan> highlightQudsSource(String source) {
         col++;
       }
       if (i > suffixStart) {
-        final suffix = source.substring(suffixStart, i);
-        final isDuration =
-            const {'us', 'ms', 's', 'm', 'h', 'd'}.contains(suffix);
-        add(
-          start,
-          i,
-          startLine,
-          startCol,
-          isDuration ? QudsTokenCategory.duration : QudsTokenCategory.error,
-        );
+        add(start, i, startLine, startCol, QudsTokenCategory.duration);
       } else {
         add(start, i, startLine, startCol, QudsTokenCategory.number);
       }

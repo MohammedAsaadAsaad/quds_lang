@@ -121,6 +121,8 @@ mixin _ExpressionEmitter on _DartEmitterBase {
               : '${node.value}',
           DurationLiteral() => _emitDurationOrUnit(node),
           UnitLiteral() => _emitUnitLiteral(node),
+          RadixLiteral() => _emitRadixLiteral(node),
+          DecimalLiteral() => _emitDecimalLiteral(node),
           RegexLiteral() => _emitRegexLiteral(node),
           Identifier() => _identifier(node),
           UnaryExpression() => _unary(node,
@@ -3473,5 +3475,25 @@ mixin _ExpressionEmitter on _DartEmitterBase {
     _regexDecls.add(
         'final $varName = QudsRegex<$matchDartType>($regExpr, $extractExpr);');
     return varName;
+  }
+
+  String _emitBigIntLiteral(BigInt value) {
+    if (value == BigInt.zero) return 'BigInt.zero';
+    if (value == BigInt.one) return 'BigInt.one';
+    if (value >= BigInt.from(-9007199254740991) &&
+        value <= BigInt.from(9007199254740991)) {
+      return 'BigInt.from($value)';
+    }
+    return "BigInt.parse('$value')";
+  }
+
+  String _emitRadixLiteral(RadixLiteral node) {
+    final info = model.radixLiterals[node]!;
+    return 'RadixNumber(digits: ${_emitBigIntLiteral(info.digits)}, scale: ${info.scale}, base: ${info.base})';
+  }
+
+  String _emitDecimalLiteral(DecimalLiteral node) {
+    final info = model.decimalLiterals[node]!;
+    return 'Decimal(digits: ${_emitBigIntLiteral(info.digits)}, scale: ${info.scale})';
   }
 }

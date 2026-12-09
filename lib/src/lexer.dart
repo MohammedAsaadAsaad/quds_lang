@@ -8,6 +8,8 @@ enum TokenKind {
   number,
   duration,
   unitLiteral,
+  radixLiteral,
+  decimalLiteral,
   string,
   regex,
   colon,
@@ -371,6 +373,17 @@ class _Scanner {
         emit(TokenKind.regex, start, sl, sc);
         continue;
       }
+      if (ch == 'd' &&
+          i + 3 < source.length &&
+          source.startsWith('dec', i) &&
+          (source[i + 3] == '"' || source[i + 3] == "'")) {
+        advance();
+        advance();
+        advance();
+        scanString(raw: true);
+        emit(TokenKind.decimalLiteral, start, sl, sc);
+        continue;
+      }
       if (ch == 'r' &&
           i + 1 < source.length &&
           (source[i + 1] == '"' || source[i + 1] == "'")) {
@@ -423,8 +436,42 @@ class _Scanner {
           emit(TokenKind.number, start, sl, sc);
           continue;
         }
+        final intStart = i;
         while (!end && (RegExp(r'[0-9]').hasMatch(ch) || ch == '_')) {
           advance();
+        }
+        final intRaw = source.substring(intStart, i);
+        if (!intRaw.contains('_') &&
+            !end &&
+            ch == 'r' &&
+            i + 1 < source.length &&
+            RegExp(r'[0-9A-Z]').hasMatch(source[i + 1])) {
+          advance();
+          final baseVal = int.tryParse(intRaw) ?? 0;
+          while (!end && RegExp(r'[0-9a-zA-Z_]').hasMatch(ch)) {
+            advance();
+          }
+          if (!end &&
+              ch == '.' &&
+              i + 1 < source.length &&
+              (RegExp(r'[0-9]').hasMatch(source[i + 1]) ||
+                  (baseVal > 10 && RegExp(r'[A-Z]').hasMatch(source[i + 1])))) {
+            advance();
+            while (!end && RegExp(r'[0-9a-zA-Z_]').hasMatch(ch)) {
+              advance();
+            }
+            if (!end &&
+                ch == '.' &&
+                i + 1 < source.length &&
+                RegExp(r'[0-9]').hasMatch(source[i + 1])) {
+              advance();
+              while (!end && RegExp(r'[0-9a-zA-Z_]').hasMatch(ch)) {
+                advance();
+              }
+            }
+          }
+          emit(TokenKind.radixLiteral, start, sl, sc);
+          continue;
         }
         if (ch == '.' &&
             i + 1 < source.length &&

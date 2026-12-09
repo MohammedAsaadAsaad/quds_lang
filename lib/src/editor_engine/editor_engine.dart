@@ -2134,6 +2134,14 @@ class QudsEditorEngine {
         'quds:async',
         'Timeouts, cancellation, concurrency, channels, debouncer, and throttler'
       ),
+      (
+        'quds:isolate',
+        'Persistent IsolateWorker, IsolatePool, and zero-copy binary TransferableTypedData helpers'
+      ),
+      (
+        'quds:math::exact::decimal',
+        'Exact arbitrary-precision Decimal and arbitrary-base RadixNumber (base 2..36)'
+      ),
       ('quds:ext', 'Standard extension methods'),
       ('dart:math', 'Dart standard mathematics library'),
       ('dart:convert', 'Dart JSON/UTF-8/Base64 encoders and decoders'),

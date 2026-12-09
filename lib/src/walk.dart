@@ -378,6 +378,8 @@ void walkAst(Node node, void Function(Node node) visit,
         _nodes(elseBody, visit);
       case DurationLiteral():
       case UnitLiteral():
+      case RadixLiteral():
+      case DecimalLiteral():
       case RegexLiteral():
         break;
       case RetryExpression(

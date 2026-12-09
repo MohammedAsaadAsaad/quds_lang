@@ -1,0 +1,45 @@
+# Zero `use` statements needed — radix and dec literals auto-import RadixNumber & Decimal!
+
+unit Angle:
+  rad = 1.0
+  deg = 0.017453292519943295
+
+test "radix literals support base 2, 3, 5, 16, 36 with separators, negatives, and methods":
+  a = 5r12.34
+  b = 5r3.21
+  check (a + b).toNotation() == "21.10_5"
+  check (a - b).toNotation() == "4.13_5"
+  check (5r1.2 * 5r2.3).toNotation() == "3.31_5"
+  check (-5r12.34).toNotation() == "-12.34_5"
+  check (-a).abs() == a
+
+  bin = 2r1010_0101.11
+  check bin.toDecimal(places: 2).toString() == "165.75"
+  check bin.toInt() == 165
+
+  third = 3r0.1
+  check (third + third + third).normalized().toString() == "1"
+
+  hex = 16rA.8
+  check hex.toBase(2, places: 1).toNotation() == "1010.1_2"
+  check 16rFF.toInt() == 255
+  check (-16rFF).abs() == 16rFF
+  check 36rZ.toInt() == 35
+
+  # Cross-base comparisons work cleanly; arithmetic requires explicit conversion.
+  check 5r12.34.equalValue(10r7.76)
+  check 5r12.34 < 2r1000
+  check (5r12.34 + 2r10.1.toBase(5, places: 2)).toDecimal(places: 2).toString() == "10.24"
+  check (5r12.34.toFraction() + 2r10.1.toFraction()).toString() == "513/50"
+
+test "dec literals provide exact base-10 arithmetic without binary float drift":
+  check dec"0.1" + dec"0.2" == dec"0.3"
+  check dec"1_000.50" * dec"2" == dec"2001.00"
+  check dec"-19.99".abs() == dec"19.99"
+  check (-dec"5.25").toString() == "-5.25"
+  check dec"7.76".toRadix(5, places: 2) == 5r12.34
+
+test "unit literals starting with r (3rad, 16rad) remain unaffected":
+  a = 3rad
+  b = 16rad
+  check (a + b).value == 19.0

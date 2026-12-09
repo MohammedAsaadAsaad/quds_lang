@@ -848,6 +848,8 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
         if (_units.isNotEmpty) return _evalExpr(expr, env);
         return Duration(microseconds: microseconds);
       case UnitLiteral():
+      case RadixLiteral():
+      case DecimalLiteral():
         return _evalExpr(expr, env);
       case RegexLiteral(:final pattern, :final flags):
         try {

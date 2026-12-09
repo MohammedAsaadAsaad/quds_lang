@@ -1168,6 +1168,16 @@ class QudsModuleLoader {
         declName = stmt.name;
       } else if (stmt is ClassDeclaration && stmt.visibility != 'internal') {
         declName = stmt.name;
+      } else if (stmt is UnitDeclaration && stmt.visibility != 'internal') {
+        declName = stmt.name;
+      } else if (stmt is BijectionDeclaration &&
+          stmt.visibility != 'internal') {
+        declName = stmt.name;
+      } else if (stmt is FlagsDeclaration && stmt.visibility != 'internal') {
+        declName = stmt.name;
+      } else if (stmt is LiteralUnionDeclaration &&
+          stmt.visibility != 'internal') {
+        declName = stmt.name;
       } else if (stmt is Binding) {
         declName = stmt.name;
       }

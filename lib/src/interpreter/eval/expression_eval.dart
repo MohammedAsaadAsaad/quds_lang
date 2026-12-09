@@ -323,6 +323,12 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
       case UnitLiteral(:final numberText, :final suffix, :final isFloat):
         return _evalUnitLiteral(numberText, suffix, isFloat, expr.span);
 
+      case RadixLiteral(:final raw):
+        return _evalRadixLiteral(raw, expr.span, env);
+
+      case DecimalLiteral(:final raw):
+        return _evalDecimalLiteral(raw, expr.span, env);
+
       case RegexLiteral(:final pattern, :final flags):
         try {
           return QudsRegexValue(analyzeRegexLiteral(pattern, flags));
@@ -2029,6 +2035,61 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
       if (safe) return null;
       rethrow;
     }
+  }
+
+  Future<Object?> _evalRadixLiteral(
+      String raw, SourceSpan span, QudsEnvironment env) async {
+    final ParsedRadixLiteral info;
+    try {
+      info = parseRadixLiteralText(raw);
+    } on FormatException catch (e) {
+      throw QudsRuntimeException(e.message, span, code: 'E006');
+    }
+    final klass = await _ensureExactMathClass('RadixNumber', span, env);
+    return _instantiateClass(
+      klass,
+      const [],
+      {'digits': info.digits, 'scale': info.scale, 'base': info.base},
+      span,
+    );
+  }
+
+  Future<Object?> _evalDecimalLiteral(
+      String raw, SourceSpan span, QudsEnvironment env) async {
+    final ParsedDecimalLiteral info;
+    try {
+      info = parseDecimalLiteralText(raw);
+    } on FormatException catch (e) {
+      throw QudsRuntimeException(e.message, span, code: 'E006');
+    }
+    final klass = await _ensureExactMathClass('Decimal', span, env);
+    return _instantiateClass(
+      klass,
+      const [],
+      {'digits': info.digits, 'scale': info.scale},
+      span,
+    );
+  }
+
+  Future<QudsClass> _ensureExactMathClass(
+      String name, SourceSpan span, QudsEnvironment env) async {
+    final existing =
+        env.resolveSlot(name)?.value ?? globalEnv.resolveSlot(name)?.value;
+    if (existing is QudsClass) return existing;
+    if (onImport != null) {
+      await onImport!(
+        ImportDeclaration('quds:math::exact::decimal', null, span, show: [name]),
+        globalEnv,
+      );
+      final loaded =
+          env.resolveSlot(name)?.value ?? globalEnv.resolveSlot(name)?.value;
+      if (loaded is QudsClass) return loaded;
+    }
+    throw QudsRuntimeException(
+      'Exact literal requires `$name` from `quds:math::exact::decimal`.',
+      span,
+      code: 'E900',
+    );
   }
 
   Future<Object?> _wrapExtensionType(

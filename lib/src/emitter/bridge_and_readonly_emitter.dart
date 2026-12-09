@@ -876,6 +876,16 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
             '}');
       }
     }
+    if (_useRegex) {
+      if (!_isPart) {
+        _imports.add(
+            "// ignore: unnecessary_import\nimport 'quds_readonly.dart' show QudsRegex;");
+        _imports.add("export 'quds_readonly.dart' show QudsRegex;");
+      }
+      for (final decl in _regexDecls) {
+        helpers.writeln(decl);
+      }
+    }
     if (_useConversion) {
       _requireReadonlyRuntime();
       helpers.writeln(
@@ -3043,8 +3053,10 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
     if (type.startsWith('Range<')) return 'Iterable<num>';
     final generic = type.indexOf('<');
     if (generic > 0 && type.endsWith('>')) {
+      final head = type.substring(0, generic);
+      if (head == 'QudsRegex') _useRegex = true;
       final args = splitTypeList(type.substring(generic + 1, type.length - 1));
-      return '${type.substring(0, generic)}<${args.map(_dartType).join(', ')}>';
+      return '$head<${args.map(_dartType).join(', ')}>';
     }
     return type;
   }

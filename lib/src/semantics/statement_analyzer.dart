@@ -2008,6 +2008,7 @@ mixin _StatementAnalyzer on _AnalyzerBase {
           'Stream',
           'Result',
           'Optional',
+          'QudsRegex',
         }.contains(fromHead) &&
         from.endsWith('>') &&
         to.endsWith('>')) {

@@ -764,6 +764,8 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
         return value is DateTime;
       case 'RegExp':
         return value is RegExp;
+      case 'QudsRegex':
+        return value is QudsRegexValue;
       case 'Future':
         return value is Future || value is QudsFuture;
       case 'Function':

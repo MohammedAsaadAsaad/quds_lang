@@ -9,6 +9,7 @@ import 'checks.dart';
 import 'constants.dart';
 import 'dart_api.dart';
 import 'libraries.dart';
+import 'regex_groups.dart';
 import 'sdk.dart';
 import 'source.dart';
 import 'walk.dart';

@@ -120,6 +120,7 @@ mixin _ExpressionEmitter on _DartEmitterBase {
               : '${node.value}',
           DurationLiteral() => _emitDurationOrUnit(node),
           UnitLiteral() => _emitUnitLiteral(node),
+          RegexLiteral() => _emitRegexLiteral(node),
           Identifier() => _identifier(node),
           UnaryExpression() => _unary(node,
               constantContext: constantContext, childOpaque: childOpaque),
@@ -3442,5 +3443,34 @@ mixin _ExpressionEmitter on _DartEmitterBase {
     final cls = '${_dartType(matched)}_${_alt(_dartType(pattern.type))}';
     if (pattern.name == null) return '$cls()';
     return '$cls(value: final ${model.declarations[pattern]!.dartName})';
+  }
+
+  String _emitRegexLiteral(RegexLiteral node) {
+    final info = model.regexLiterals[node]!;
+    _useRegex = true;
+    final varName = '_qRx${_regexCount++}';
+    final pat = quote(info.pattern);
+    final regArgs = <String>[
+      pat,
+      if (info.multiLine) 'multiLine: true',
+      if (!info.caseSensitive) 'caseSensitive: false',
+      if (info.unicode) 'unicode: true',
+      if (info.dotAll) 'dotAll: true',
+    ];
+    final regExpr = 'RegExp(${regArgs.join(', ')})';
+    final String extractExpr;
+    if (info.groups.isEmpty) {
+      extractExpr = '(RegExpMatch _qm) => _qm.group(0)!';
+    } else {
+      final fields = info.groups
+          .map((g) =>
+              "${g.name}: _qm.namedGroup('${g.name}')${g.nullable ? '' : '!'}")
+          .join(', ');
+      extractExpr = '(RegExpMatch _qm) => ($fields)';
+    }
+    final matchDartType = _dartType(info.matchType);
+    _regexDecls.add(
+        'final $varName = QudsRegex<$matchDartType>($regExpr, $extractExpr);');
+    return varName;
   }
 }

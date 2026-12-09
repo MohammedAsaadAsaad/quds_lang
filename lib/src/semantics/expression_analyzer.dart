@@ -13,6 +13,7 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
         },
       DurationLiteral() => _resolveDurationOrUnit(node),
       UnitLiteral() => _resolveUnitLiteral(node),
+      RegexLiteral() => _resolveRegexLiteral(node),
       Identifier() => identifier(node),
       UnaryExpression() => () {
           final savedExp = _expected;
@@ -1299,5 +1300,15 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
     model.resolvedUnitLiterals[node] =
         (unit: unit, scale: suffix, baseValue: baseValue);
     return unit.name;
+  }
+
+  String _resolveRegexLiteral(RegexLiteral node) {
+    try {
+      final info = analyzeRegexLiteral(node.pattern, node.flags);
+      model.regexLiterals[node] = info;
+      return info.qudsType;
+    } on FormatException catch (e) {
+      error('E300', 'Invalid regex literal: ${e.message}', node);
+    }
   }
 }

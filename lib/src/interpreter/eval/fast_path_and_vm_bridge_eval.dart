@@ -849,6 +849,13 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
         return Duration(microseconds: microseconds);
       case UnitLiteral():
         return _evalExpr(expr, env);
+      case RegexLiteral(:final pattern, :final flags):
+        try {
+          return QudsRegexValue(analyzeRegexLiteral(pattern, flags));
+        } on FormatException catch (e) {
+          throw QudsRuntimeException(
+              'Invalid regex literal: ${e.message}', expr.span);
+        }
       case Identifier(:final name):
         if (name == 'missing') return QudsMissing.instance;
         final slot = env.resolveSlot(name);

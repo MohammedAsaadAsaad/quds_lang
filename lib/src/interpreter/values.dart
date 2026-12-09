@@ -7,6 +7,7 @@ library;
 import 'dart:async';
 
 import '../ast.dart';
+import '../regex_groups.dart';
 import '../source.dart';
 import 'environment.dart';
 import 'exceptions.dart';
@@ -1247,6 +1248,132 @@ class QudsLiteralUnion implements QudsMemberObject {
 
   @override
   String toString() => 'type $name';
+}
+
+/// Runtime wrapper for a compile-time validated typed regex literal (`regex"..."`).
+class QudsRegexValue implements QudsMemberObject {
+  QudsRegexValue(this.info) : raw = info.toRegExp();
+
+  final ParsedRegexInfo info;
+  final RegExp raw;
+
+  Object _extract(RegExpMatch m) {
+    if (info.groups.isEmpty) return m.group(0)!;
+    return QudsRecord(
+      const [],
+      {for (final g in info.groups) g.name: m.namedGroup(g.name)},
+    );
+  }
+
+  @override
+  String get qudsTypeName => info.qudsType;
+
+  @override
+  Object? resolveMember(String memberName, SourceSpan span) {
+    switch (memberName) {
+      case 'pattern':
+        return raw.pattern;
+      case 'raw':
+        return raw;
+      case 'matches':
+        return QudsNativeFunction(
+          'QudsRegex.matches',
+          (pos, named, ctx) {
+            if (pos.isEmpty || pos.first is! String) {
+              throw QudsRuntimeException(
+                  'matches() expects a String argument.', ctx.span);
+            }
+            return raw.hasMatch(pos.first as String);
+          },
+          isSync: true,
+        );
+      case 'exactMatch':
+        return QudsNativeFunction(
+          'QudsRegex.exactMatch',
+          (pos, named, ctx) {
+            if (pos.isEmpty || pos.first is! String) {
+              throw QudsRuntimeException(
+                  'exactMatch() expects a String argument.', ctx.span);
+            }
+            final input = pos.first as String;
+            final m = raw.matchAsPrefix(input);
+            return m != null && m.end == input.length;
+          },
+          isSync: true,
+        );
+      case 'parse':
+        return QudsNativeFunction(
+          'QudsRegex.parse',
+          (pos, named, ctx) {
+            if (pos.isEmpty || pos.first is! String) {
+              throw QudsRuntimeException(
+                  'parse() expects a String argument.', ctx.span);
+            }
+            final m = raw.firstMatch(pos.first as String);
+            return m == null ? null : _extract(m);
+          },
+          isSync: true,
+        );
+      case 'parseAll':
+        return QudsNativeFunction(
+          'QudsRegex.parseAll',
+          (pos, named, ctx) {
+            if (pos.isEmpty || pos.first is! String) {
+              throw QudsRuntimeException(
+                  'parseAll() expects a String argument.', ctx.span);
+            }
+            return raw.allMatches(pos.first as String).map(_extract).toList();
+          },
+          isSync: true,
+        );
+      case 'replaceAll':
+        return QudsNativeFunction(
+          'QudsRegex.replaceAll',
+          (pos, named, ctx) {
+            if (pos.length < 2 || pos[0] is! String || pos[1] is! String) {
+              throw QudsRuntimeException(
+                  'replaceAll() expects (String, String).', ctx.span);
+            }
+            return (pos[0] as String).replaceAll(raw, pos[1] as String);
+          },
+          isSync: true,
+        );
+      case 'replaceFirst':
+        return QudsNativeFunction(
+          'QudsRegex.replaceFirst',
+          (pos, named, ctx) {
+            if (pos.length < 2 || pos[0] is! String || pos[1] is! String) {
+              throw QudsRuntimeException(
+                  'replaceFirst() expects (String, String).', ctx.span);
+            }
+            return (pos[0] as String).replaceFirst(raw, pos[1] as String);
+          },
+          isSync: true,
+        );
+      case 'split':
+        return QudsNativeFunction(
+          'QudsRegex.split',
+          (pos, named, ctx) {
+            if (pos.isEmpty || pos.first is! String) {
+              throw QudsRuntimeException(
+                  'split() expects a String argument.', ctx.span);
+            }
+            return (pos.first as String).split(raw);
+          },
+          isSync: true,
+        );
+      case 'toString':
+        return QudsNativeFunction(
+          'QudsRegex.toString',
+          (pos, named, ctx) => toString(),
+          isSync: true,
+        );
+    }
+    throw QudsRuntimeException('QudsRegex has no member `$memberName`.', span);
+  }
+
+  @override
+  String toString() => 'QudsRegex(${raw.pattern})';
 }
 
 /// Interface for runtime objects that expose a custom Quds type name.

@@ -344,6 +344,7 @@ mixin _ExpressionParserMixin on _ParserBase {
       at(TokenKind.number) ||
       at(TokenKind.duration) ||
       at(TokenKind.unitLiteral) ||
+      at(TokenKind.regex) ||
       at(TokenKind.string) ||
       at(TokenKind.leftBracket) ||
       at(TokenKind.leftParen) ||
@@ -357,6 +358,9 @@ mixin _ExpressionParserMixin on _ParserBase {
     if (token.kind == TokenKind.dollar) return Identifier(r'$', token.span);
     if (token.kind == TokenKind.duration) {
       return _parseDurationLiteral(token);
+    }
+    if (token.kind == TokenKind.regex) {
+      return _parseRegexLiteral(token);
     }
     if (token.kind == TokenKind.unitLiteral) {
       final raw = token.lexeme;
@@ -865,5 +869,35 @@ mixin _ExpressionParserMixin on _ParserBase {
     expect(TokenKind.dedent, 'end of block');
     return WithExpression(
         receiver, fields, values, nullAware, extent(startSpan));
+  }
+
+  RegexLiteral _parseRegexLiteral(Token token) {
+    final lexeme = token.lexeme;
+    // Format from lexer: regex"..."flags | regex'...'flags | regex"""..."""flags | regex'''...'''flags
+    if (!lexeme.startsWith('regex') || lexeme.length < 7) {
+      throw CompilerException(
+          'E006', 'Invalid regex literal: $lexeme', token.span);
+    }
+    final rest = lexeme.substring(5);
+    final String quote;
+    if (rest.startsWith('"""')) {
+      quote = '"""';
+    } else if (rest.startsWith("'''")) {
+      quote = "'''";
+    } else if (rest.startsWith('"')) {
+      quote = '"';
+    } else if (rest.startsWith("'")) {
+      quote = "'";
+    } else {
+      throw CompilerException(
+          'E006', 'Invalid regex literal: $lexeme', token.span);
+    }
+    final endQuoteIdx = rest.lastIndexOf(quote);
+    if (endQuoteIdx < quote.length) {
+      throw CompilerException('E006', 'Unterminated regex literal', token.span);
+    }
+    final pattern = rest.substring(quote.length, endQuoteIdx);
+    final flags = rest.substring(endQuoteIdx + quote.length);
+    return RegexLiteral(pattern, flags, token.span);
   }
 }

@@ -9,6 +9,7 @@ enum TokenKind {
   duration,
   unitLiteral,
   string,
+  regex,
   colon,
   comma,
   leftParen,
@@ -353,6 +354,23 @@ class _Scanner {
         continue;
       }
       final start = i, sl = line, sc = column;
+      if (ch == 'r' &&
+          i + 5 < source.length &&
+          source.startsWith('regex', i) &&
+          (source[i + 5] == '"' || source[i + 5] == "'")) {
+        for (var n = 0; n < 5; n++) {
+          advance();
+        }
+        scanString(raw: true);
+        while (!end && identifierPart.hasMatch(rune)) {
+          final width = rune.length;
+          for (var n = 0; n < width; n++) {
+            advance();
+          }
+        }
+        emit(TokenKind.regex, start, sl, sc);
+        continue;
+      }
       if (ch == 'r' &&
           i + 1 < source.length &&
           (source[i + 1] == '"' || source[i + 1] == "'")) {

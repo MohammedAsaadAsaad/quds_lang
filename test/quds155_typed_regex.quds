@@ -1,0 +1,78 @@
+# QUDS-155: Compile-time Validated Typed Regex Literals (regex"...")
+
+parseDate(input: String) -> (year: String, month: String, day: String)?:
+  rx = regex"^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$"
+  return rx.parse(input)
+
+countMatches(rx: QudsRegex<(key: String, val: String)>, text: String) -> int:
+  return rx.parseAll(text).length
+
+test "named capture groups produce strongly typed records":
+  rx = regex"^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$"
+  check rx.matches("2026-12-09")
+  check not rx.matches("invalid")
+  check rx.exactMatch("2026-12-09")
+  d = rx.parse("2026-12-09")
+  check d != null
+  if d != null:
+    check d.year == "2026"
+    check d.month == "12"
+    check d.day == "09"
+  check rx.parse("nope") == null
+
+test "optional and alternation named groups become nullable fields":
+  rx = regex"^(?<host>[a-z]+)(?::(?<port>\d+))?$"
+  withPort = rx.parse("localhost:8080")
+  noPort = rx.parse("localhost")
+  check withPort != null
+  if withPort != null:
+    check withPort.host == "localhost"
+    check withPort.port == "8080"
+  check noPort != null
+  if noPort != null:
+    check noPort.host == "localhost"
+    check noPort.port == null
+
+  alt = regex"^(?:(?<num>\d+)|(?<word>[a-z]+))$"
+  r1 = alt.parse("42")
+  r2 = alt.parse("quds")
+  check r1 != null and r1.num == "42" and r1.word == null
+  check r2 != null and r2.num == null and r2.word == "quds"
+
+test "unnamed regex returns String and supports flags":
+  digits = regex"\d+"
+  check digits.matches("abc 123")
+  check not digits.exactMatch("abc 123")
+  check digits.exactMatch("12345")
+  check digits.parse("id=42, v=7") == "42"
+  check digits.parseAll("a1 b22 c333").join(",") == "1,22,333"
+  check digits.replaceAll("a1 b2", "#") == "a# b#"
+  check digits.replaceFirst("a1 b2", "#") == "a# b2"
+  check digits.split("a1b22c").join(",") == "a,b,c"
+  check digits.pattern == r"\d+"
+  check digits.raw.hasMatch("9")
+
+  ci = regex"^hello$"i
+  check ci.matches("HELLO")
+  check ci.matches("HeLLo")
+
+  ml = regex"^\w+"m
+  check ml.parseAll("one\ntwo\nthree").join(",") == "one,two,three"
+
+  dot = regex"a.b"s
+  check dot.matches("a\nb")
+
+test "passing QudsRegex values and parseAll with named records":
+  kv = regex"(?<key>[a-z]+)=(?<val>\d+)"
+  items = kv.parseAll("x=10 y=20 z=30")
+  check items.length == 3
+  check items[0].key == "x" and items[0].val == "10"
+  check items[2].key == "z" and items[2].val == "30"
+  check countMatches(kv, "a=1 b=2") == 2
+
+  d = parseDate("1999-01-05")
+  check d != null and d.year == "1999" and d.day == "05"
+
+test "regex identifier remains usable as normal variable name":
+  regex = 123
+  check regex + 1 == 124

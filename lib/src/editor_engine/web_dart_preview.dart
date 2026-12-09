@@ -668,8 +668,22 @@ class _WebDartPreviewEmitter {
               '${_expr(operands[i])} ${operators[i]} ${_expr(operands[i + 1])}',
         ).join(' && '),
       UnitLiteral(:final raw) => raw,
+      RegexLiteral(:final pattern, :final flags) =>
+        _previewRegex(pattern, flags),
       _ => e.runtimeType.toString(),
     };
+  }
+
+  String _previewRegex(String pattern, String flags) {
+    final escaped = pattern.replaceAll("'", r"\'");
+    final args = <String>[
+      "r'$escaped'",
+      if (flags.contains('m')) 'multiLine: true',
+      if (flags.contains('i')) 'caseSensitive: false',
+      if (flags.contains('u')) 'unicode: true',
+      if (flags.contains('s')) 'dotAll: true',
+    ];
+    return 'RegExp(${args.join(', ')})';
   }
 
   String _emitConversion(Expression operand, String type, bool safe) {

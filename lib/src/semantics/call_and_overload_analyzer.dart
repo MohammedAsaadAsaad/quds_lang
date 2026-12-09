@@ -352,6 +352,60 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
         model.argumentOrder[node] = [0];
         return 'void';
       }
+      if (objectType.startsWith('QudsRegex<') && objectType.endsWith('>')) {
+        final inner = objectType.substring(10, objectType.length - 1).trim();
+        final nullResult = callee.nullAware || isNullableType(objectTypeRaw);
+        List<String>? paramTypes;
+        String? returnType;
+        switch (callee.name) {
+          case 'matches' || 'exactMatch':
+            paramTypes = const ['String'];
+            returnType = 'bool';
+          case 'parse':
+            paramTypes = const ['String'];
+            returnType = nullableType(inner);
+          case 'parseAll':
+            paramTypes = const ['String'];
+            returnType = 'List<$inner>';
+          case 'replaceAll' || 'replaceFirst':
+            paramTypes = const ['String', 'String'];
+            returnType = 'String';
+          case 'split':
+            paramTypes = const ['String'];
+            returnType = 'List<String>';
+          case 'toString':
+            paramTypes = const [];
+            returnType = 'String';
+        }
+        if (paramTypes == null || returnType == null) {
+          error('E300', 'No method ${callee.name} on $objectType', callee);
+        }
+        if (node.arguments.length != paramTypes.length ||
+            node.arguments.any((a) => a.name != null)) {
+          error(
+              'E300',
+              '$objectType.${callee.name} expects ${paramTypes.length} positional argument(s)',
+              node);
+        }
+        for (var i = 0; i < paramTypes.length; i++) {
+          final argExpr = node.arguments[i].value;
+          final savedExp = _expected;
+          _expected = paramTypes[i];
+          final argType = expression(argExpr);
+          _expected = savedExp;
+          if (!compatible(argType, paramTypes[i])) {
+            error(
+                'E300',
+                'Argument type $argType is incompatible with ${paramTypes[i]}',
+                node.arguments[i]);
+          }
+        }
+        final finalRet = nullResult ? nullableType(returnType) : returnType;
+        model.references[callee] = Symbol(callee.name, callee.name,
+            '(${paramTypes.join(', ')}) -> $returnType');
+        model.argumentOrder[node] = List.generate(paramTypes.length, (i) => i);
+        return _readonlyView(rawObject, finalRet);
+      }
       if (objectType == 'dynamic') {
         if (rawObject.startsWith('readonly ') && callee.name != 'toString') {
           error(

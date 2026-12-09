@@ -41,6 +41,9 @@ abstract class _DartEmitterBase {
   var _defaultOmitted = r'_$qudsDefaultOmitted';
   var _defaultOmittedClass = r'_$QudsDefaultOmitted';
   var _useResult = false;
+  var _useRegex = false;
+  final _regexDecls = <String>[];
+  var _regexCount = 0;
   var _usePropagate = false;
   var _useConversion = false;
   final _emittingConversions = <Expression>{};

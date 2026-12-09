@@ -1833,6 +1833,19 @@ class UnitLiteral extends Expression {
   final bool isFloat;
 }
 
+/// AST node representing a compile-time validated typed regex literal
+/// (e.g. `regex"^(?<year>\d{4})-(?<month>\d{2})$"i`).
+class RegexLiteral extends Expression {
+  /// Creates a [RegexLiteral] AST node.
+  const RegexLiteral(this.pattern, this.flags, super.span);
+
+  /// Raw regex pattern text inside the quotes.
+  final String pattern;
+
+  /// Trailing flag characters (subset of `i`, `m`, `s`, `u`).
+  final String flags;
+}
+
 /// AST node representing a retry expression.
 class RetryExpression extends Expression {
   /// Creates a [RetryExpression] AST node.

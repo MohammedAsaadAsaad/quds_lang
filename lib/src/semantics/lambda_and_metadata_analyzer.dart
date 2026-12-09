@@ -1066,6 +1066,40 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       }
       base = litUnionInfo.baseType;
     }
+    if (base.startsWith('QudsRegex<') && base.endsWith('>')) {
+      final inner = base.substring(10, base.length - 1).trim();
+      final isNull = node.nullAware || isNullableType(type);
+      String? mType;
+      switch (node.name) {
+        case 'pattern':
+          mType = isNull ? 'String?' : 'String';
+        case 'raw':
+          mType = isNull ? 'RegExp?' : 'RegExp';
+        case 'matches' || 'exactMatch':
+          mType = isNull ? '((String) -> bool)?' : '(String) -> bool';
+        case 'parse':
+          final fn = '(String) -> ${nullableType(inner)}';
+          mType = isNull ? '($fn)?' : fn;
+        case 'parseAll':
+          final fn = '(String) -> List<$inner>';
+          mType = isNull ? '($fn)?' : fn;
+        case 'replaceAll' || 'replaceFirst':
+          mType = isNull
+              ? '((String, String) -> String)?'
+              : '(String, String) -> String';
+        case 'split':
+          mType = isNull
+              ? '((String) -> List<String>)?'
+              : '(String) -> List<String>';
+        case 'toString':
+          mType = isNull ? '(() -> String)?' : '() -> String';
+      }
+      if (mType != null) {
+        model.references[node] = Symbol(node.name, node.name, mType);
+        return _readonlyView(raw, mType);
+      }
+      error('E300', 'No member ${node.name} on $base', node);
+    }
     if (node.name == 'length' &&
         (base == 'String' ||
             base.startsWith('List<') ||
@@ -1586,6 +1620,27 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       final inner = type.substring(9, type.length - 1).trim();
       if (name == 'isPresent') return 'bool';
       if (name == 'value') return nullableType(inner);
+    }
+    if (type.startsWith('QudsRegex<') && type.endsWith('>')) {
+      final inner = type.substring(10, type.length - 1).trim();
+      switch (name) {
+        case 'pattern':
+          return 'String';
+        case 'raw':
+          return 'RegExp';
+        case 'matches' || 'exactMatch':
+          return '(String) -> bool';
+        case 'parse':
+          return '(String) -> ${nullableType(inner)}';
+        case 'parseAll':
+          return '(String) -> List<$inner>';
+        case 'replaceAll' || 'replaceFirst':
+          return '(String, String) -> String';
+        case 'split':
+          return '(String) -> List<String>';
+        case 'toString':
+          return '() -> String';
+      }
     }
     final head = _genericHead(type);
     if (visited.contains(head)) return null;

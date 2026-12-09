@@ -1335,6 +1335,7 @@ class QudsLiveStaticAnalyzer {
       case Literal():
       case DurationLiteral():
       case UnitLiteral():
+      case RegexLiteral():
       case ThisExpression():
       case NameofExpression():
       case SymbolExpression():

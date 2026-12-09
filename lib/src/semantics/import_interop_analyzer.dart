@@ -1323,6 +1323,10 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
       validateType(type.substring(6, type.length - 1), node, allowVoid: false);
       return;
     }
+    if (type.startsWith('QudsRegex<') && type.endsWith('>')) {
+      validateType(type.substring(10, type.length - 1), node, allowVoid: false);
+      return;
+    }
     if ((type.startsWith('Iterable<') || type.startsWith('Stream<')) &&
         type.endsWith('>')) {
       validateType(type.substring(type.indexOf('<') + 1, type.length - 1), node,

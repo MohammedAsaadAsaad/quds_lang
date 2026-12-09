@@ -11,6 +11,7 @@ import 'dart:core' as core show Pattern;
 import 'dart:math' as math;
 
 import '../ast.dart';
+import '../regex_groups.dart';
 import '../source.dart';
 import 'bytecode_vm.dart';
 import 'dart_stdlib_bridge.dart';
@@ -201,6 +202,7 @@ _WhileLoopMeta _analyzeWhileLoop(WhileStatement stmt) {
       case Literal():
       case DurationLiteral():
       case UnitLiteral():
+      case RegexLiteral():
         break;
       default:
         // Unknown/complex expression (e.g. match, try, await, collection-for)

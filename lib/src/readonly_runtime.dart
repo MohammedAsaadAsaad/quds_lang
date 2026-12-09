@@ -41,6 +41,40 @@ T? safeConvert<S, T>(S value, T Function(S) conversion) {
   }
 }
 
+/// Shared compile-time validated typed regular expression across generated Quds libraries.
+final class QudsRegex<T> {
+  const QudsRegex(this.raw, this._extract);
+
+  final RegExp raw;
+  final T Function(RegExpMatch) _extract;
+
+  String get pattern => raw.pattern;
+
+  bool matches(String input) => raw.hasMatch(input);
+
+  bool exactMatch(String input) {
+    final m = raw.matchAsPrefix(input);
+    return m != null && m.end == input.length;
+  }
+
+  T? parse(String input) {
+    final m = raw.firstMatch(input);
+    return m == null ? null : _extract(m);
+  }
+
+  List<T> parseAll(String input) => [
+        for (final m in raw.allMatches(input)) _extract(m),
+      ];
+
+  String replaceAll(String input, String replacement) =>
+      input.replaceAll(raw, replacement);
+
+  String replaceFirst(String input, String replacement) =>
+      input.replaceFirst(raw, replacement);
+
+  List<String> split(String input) => input.split(raw);
+}
+
 mixin ReadonlyView {
   bool get $qudsReadonly => true;
   bool $qudsReadonlyMatches(Object? candidate);

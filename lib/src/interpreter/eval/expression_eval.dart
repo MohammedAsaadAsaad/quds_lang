@@ -323,6 +323,14 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
       case UnitLiteral(:final numberText, :final suffix, :final isFloat):
         return _evalUnitLiteral(numberText, suffix, isFloat, expr.span);
 
+      case RegexLiteral(:final pattern, :final flags):
+        try {
+          return QudsRegexValue(analyzeRegexLiteral(pattern, flags));
+        } on FormatException catch (e) {
+          throw QudsRuntimeException(
+              'Invalid regex literal: ${e.message}', expr.span);
+        }
+
       case Identifier(:final name):
         if (name == 'missing') return QudsMissing.instance;
         final slot = env.resolveSlot(name);

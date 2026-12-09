@@ -202,6 +202,11 @@ Future<QappPubBundleResult> bundleQappPubDependencies(
       final name = '${raw['name'] ?? ''}';
       if (name.isEmpty || name == '_quds_qapp_dep_resolver') continue;
       if (shimmedNames.contains(name)) continue;
+      if (name == 'meta') {
+        _emitMetaStub(outFiles);
+        bundledNames.add(name);
+        continue;
+      }
       final rootUriRaw = '${raw['rootUri'] ?? ''}';
       final packageUriRaw = '${raw['packageUri'] ?? 'lib/'}';
       if (rootUriRaw.isEmpty) continue;
@@ -304,6 +309,12 @@ Future<QappPubBundleResult> downloadAndConvertPubPackagesDirect(
       return;
     }
     visited.add(name);
+
+    if (name == 'meta') {
+      _emitMetaStub(outFiles);
+      bundledNames.add(name);
+      return;
+    }
 
     // 1. Host-Shimmed MethodChannel package -> emit immediately (works offline!)
     final shimSpec = QudsChannelShimCatalog.byPackage(name);
@@ -577,4 +588,31 @@ void _writeDepMap(
 String _yamlQuote(String s) {
   final escaped = s.replaceAll("'", "''");
   return "'$escaped'";
+}
+
+void _emitMetaStub(Map<String, String> outFiles) {
+  const metaSrc = '''
+# Lightweight Quds stub for Dart compile-time annotation package `meta`.
+class _MetaAnnotation:
+  reason: String
+  init(this.reason = "")
+
+immutable = _MetaAnnotation("immutable")
+internal = _MetaAnnotation("internal")
+visibleForTesting = _MetaAnnotation("visibleForTesting")
+visibleForOverriding = _MetaAnnotation("visibleForOverriding")
+mustCallSuper = _MetaAnnotation("mustCallSuper")
+nonVirtual = _MetaAnnotation("nonVirtual")
+optionalTypeArgs = _MetaAnnotation("optionalTypeArgs")
+alwaysThrows = _MetaAnnotation("alwaysThrows")
+experimental = _MetaAnnotation("experimental")
+doNotStore = _MetaAnnotation("doNotStore")
+redeclare = _MetaAnnotation("redeclare")
+useResult = _MetaAnnotation("useResult")
+''';
+  outFiles['packages/meta/lib/meta.quds'] = metaSrc;
+  outFiles['packages/meta/lib/meta_meta.quds'] =
+      '# Stub for package:meta/meta_meta.dart\n';
+  outFiles['packages/meta/lib/dart2js.quds'] =
+      '# Stub for package:meta/dart2js.dart\n';
 }

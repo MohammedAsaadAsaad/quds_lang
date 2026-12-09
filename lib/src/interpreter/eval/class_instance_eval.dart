@@ -1031,11 +1031,22 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
     final cls = instance.qudsClass;
     for (final entry in instance.fields.entries) {
       if (!env.containsLocal(entry.key)) {
-        env.define(
-          entry.key,
-          entry.value,
-          mutable: allowImmutableWrite || cls.isFieldMutable(entry.key),
-        );
+        if (cls.lookupFieldHooks(entry.key).isEmpty) {
+          env.attachSlot(
+            entry.key,
+            QudsFieldSlot(
+              fields: instance.fields,
+              name: entry.key,
+              mutable: allowImmutableWrite || cls.isFieldMutable(entry.key),
+            ),
+          );
+        } else {
+          env.define(
+            entry.key,
+            entry.value,
+            mutable: allowImmutableWrite || cls.isFieldMutable(entry.key),
+          );
+        }
       }
     }
     // Only pre-bind instance methods that shadow a binding in an enclosing
@@ -1056,11 +1067,22 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
     final cls = instance.qudsClass;
     for (final entry in instance.fields.entries) {
       if (!env.containsLocal(entry.key)) {
-        env.define(
-          entry.key,
-          entry.value,
-          mutable: allowImmutableWrite || cls.isFieldMutable(entry.key),
-        );
+        if (cls.lookupFieldHooks(entry.key).isEmpty) {
+          env.attachSlot(
+            entry.key,
+            QudsFieldSlot(
+              fields: instance.fields,
+              name: entry.key,
+              mutable: allowImmutableWrite || cls.isFieldMutable(entry.key),
+            ),
+          );
+        } else {
+          env.define(
+            entry.key,
+            entry.value,
+            mutable: allowImmutableWrite || cls.isFieldMutable(entry.key),
+          );
+        }
       }
     }
     for (final m in cls.allHierarchyMethods) {
@@ -1076,7 +1098,9 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
     final fields = instance.fields;
     for (final key in fields.keys) {
       final slot = env.getLocalSlot(key);
-      if (slot != null) {
+      if (slot != null &&
+          slot is! QudsFieldSlot &&
+          instance.qudsClass.lookupFieldHooks(key).isNotEmpty) {
         fields[key] = slot.value;
       }
     }
@@ -1089,10 +1113,11 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
   ) async {
     for (final key in instance.fields.keys.toList()) {
       final slot = env.localSlots[key];
-      if (slot != null) {
+      if (slot != null &&
+          slot is! QudsFieldSlot &&
+          instance.qudsClass.lookupFieldHooks(key).isNotEmpty) {
         final prev = instance.fields[key];
-        if (!qudsEquals(prev, slot.value) &&
-            instance.qudsClass.lookupFieldHooks(key).isNotEmpty) {
+        if (!qudsEquals(prev, slot.value)) {
           final updated = await _applyFieldWriteHooks(
             instance,
             key,
@@ -1103,8 +1128,6 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
           );
           instance.fields[key] = updated;
           slot.value = updated;
-        } else {
-          instance.fields[key] = slot.value;
         }
       }
     }

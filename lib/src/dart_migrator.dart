@@ -734,7 +734,12 @@ class _DartToQudsEmitter {
   /// outer local or parameter binding (`QUDS-090`).
   final List<Set<String>> _scopes = [];
   var _tempCounter = 0;
+  String? _currentClassName;
+  Set<String> _currentStaticMembers = const {};
+  final Set<String> _intraPackagePrefixes = {};
   final List<({int depth, List<String> lines})?> _hoistFrames = [];
+
+  bool _isInScope(String name) => _scopes.any((s) => s.contains(name));
 
   String _freshTemp([String prefix = '_qd']) => '$prefix${_tempCounter++}';
 
@@ -925,10 +930,88 @@ class _DartToQudsEmitter {
     if (directiveLines.isNotEmpty) {
       blocks.add(directiveLines.join('\n'));
     }
-    for (final decl in unit.declarations) {
+    final orderedDecls = _orderTopLevelDeclarations(unit.declarations);
+    for (final decl in orderedDecls) {
       blocks.add(_declaration(decl));
     }
     return '${blocks.join('\n\n')}\n';
+  }
+
+  List<d.CompilationUnitMember> _orderTopLevelDeclarations(
+    List<d.CompilationUnitMember> decls,
+  ) {
+    final varIndices = <int>[];
+    final nameToVarIdx = <String, int>{};
+    final fnBodies = <String, String>{};
+    for (var i = 0; i < decls.length; i++) {
+      final decl = decls[i];
+      if (decl is d.TopLevelVariableDeclaration) {
+        final slot = varIndices.length;
+        varIndices.add(i);
+        for (final v in decl.variables.variables) {
+          nameToVarIdx[v.name.lexeme] = slot;
+        }
+      } else if (decl is d.FunctionDeclaration) {
+        fnBodies[decl.name.lexeme] = decl.functionExpression.toSource();
+      }
+    }
+    if (varIndices.length <= 1) return decls;
+
+    final identRe = RegExp(r'\b[A-Za-z_$][A-Za-z0-9_$]*\b');
+    Set<int> depsOf(int slot) {
+      final decl = decls[varIndices[slot]] as d.TopLevelVariableDeclaration;
+      final initSrc = decl.variables.variables
+          .map((v) => v.initializer?.toSource() ?? '')
+          .join(' ');
+      final seenFns = <String>{};
+      final queue = <String>[initSrc];
+      final out = <int>{};
+      while (queue.isNotEmpty) {
+        final text = queue.removeLast();
+        for (final m in identRe.allMatches(text)) {
+          final id = m.group(0)!;
+          final target = nameToVarIdx[id];
+          if (target != null && target != slot) {
+            out.add(target);
+          }
+          final body = fnBodies[id];
+          if (body != null && seenFns.add(id)) {
+            queue.add(body);
+          }
+        }
+      }
+      return out;
+    }
+
+    final deps = [for (var s = 0; s < varIndices.length; s++) depsOf(s)];
+    final hasForwardDep = [
+      for (var s = 0; s < varIndices.length; s++)
+        deps[s].any((dIdx) => dIdx > s)
+    ].any((b) => b);
+    if (!hasForwardDep) return decls;
+
+    final visited = <int>{};
+    final visiting = <int>{};
+    final orderedSlots = <int>[];
+    void visit(int s) {
+      if (visited.contains(s) || visiting.contains(s)) return;
+      visiting.add(s);
+      for (final dIdx in deps[s]) {
+        visit(dIdx);
+      }
+      visiting.remove(s);
+      visited.add(s);
+      orderedSlots.add(s);
+    }
+
+    for (var s = 0; s < varIndices.length; s++) {
+      visit(s);
+    }
+    final result = List<d.CompilationUnitMember>.from(decls);
+    for (var k = 0; k < varIndices.length; k++) {
+      result[varIndices[k]] = decls[varIndices[orderedSlots[k]]];
+    }
+    return result;
   }
 
   String _leadingComments(d.AstNode node, int depth) {
@@ -964,7 +1047,15 @@ class _DartToQudsEmitter {
       final uri = _rewriteImportUri(rawUri);
       final buf = StringBuffer('use $uri');
       if (node.prefix != null) {
-        buf.write(' as ${node.prefix!.name}');
+        final isIntra = packageName != null &&
+            (!rawUri.contains(':') ||
+                rawUri == 'package:$packageName' ||
+                rawUri.startsWith('package:$packageName/'));
+        if (isIntra) {
+          _intraPackagePrefixes.add(node.prefix!.name);
+        } else {
+          buf.write(' as ${node.prefix!.name}');
+        }
       }
       if (node.deferredKeyword != null) {
         buf.write(' deferred');
@@ -1277,12 +1368,32 @@ class _DartToQudsEmitter {
 
     final hasExplicitConstructor =
         remaining.any((m) => m is d.ConstructorDeclaration);
-    final rendered = _classMembers(
-      remaining,
-      absorbedFieldMeta,
-      1,
-      hasExplicitConstructor: hasExplicitConstructor,
-    );
+    final staticMembers = <String>{};
+    for (final m in body.members) {
+      if (m is d.FieldDeclaration && m.isStatic) {
+        for (final v in m.fields.variables) {
+          staticMembers.add(v.name.lexeme);
+        }
+      } else if (m is d.MethodDeclaration && m.isStatic) {
+        staticMembers.add(m.name.lexeme);
+      }
+    }
+    final prevClass = _currentClassName;
+    final prevStatics = _currentStaticMembers;
+    _currentClassName = node.namePart.typeName.lexeme;
+    _currentStaticMembers = staticMembers;
+    late final List<String> rendered;
+    try {
+      rendered = _classMembers(
+        remaining,
+        absorbedFieldMeta,
+        1,
+        hasExplicitConstructor: hasExplicitConstructor,
+      );
+    } finally {
+      _currentClassName = prevClass;
+      _currentStaticMembers = prevStatics;
+    }
     if (collapsedToValueClass) {
       final headerBuf = StringBuffer();
       if (collapsedJson) headerBuf.writeln('@Json');
@@ -1419,12 +1530,32 @@ class _DartToQudsEmitter {
       } else if (!isFinal || isLate) {
         prefix.write('var ');
       }
-      final typeSuffix = typeText == null ? '' : ': $typeText';
+      String? resolvedType = typeText;
+      if (resolvedType == null && !isConst) {
+        final init = v.initializer;
+        if (init is d.ListLiteral &&
+            init.typeArguments != null &&
+            init.typeArguments!.arguments.length == 1) {
+          resolvedType =
+              'List<${_typeAnnotation(init.typeArguments!.arguments.first)}>';
+        } else if (init is d.SetOrMapLiteral && init.typeArguments != null) {
+          final args = init.typeArguments!.arguments;
+          if (args.length == 1) {
+            resolvedType = 'Set<${_typeAnnotation(args.first)}>';
+          } else if (args.length == 2) {
+            resolvedType =
+                'Map<${_typeAnnotation(args[0])}, ${_typeAnnotation(args[1])}>';
+          }
+        } else if (prefix.isEmpty) {
+          resolvedType = 'dynamic';
+        }
+      }
+      final typeSuffix = resolvedType == null ? '' : ': $resolvedType';
       final iifeBody = _extractIifeBlockBody(v.initializer);
       if (isLate && isFinal && !isStatic && iifeBody != null) {
         final stmts = _statements(iifeBody.block.statements, depth + 1);
         final bodyText = stmts.isEmpty ? '${'  ' * (depth + 1)}return' : stmts;
-        final lazyType = typeText ?? 'dynamic';
+        final lazyType = resolvedType ?? 'dynamic';
         lines.add('$pad$name: $lazyType by lazy:\n$bodyText');
       } else if (v.initializer != null) {
         lines.add(
@@ -1554,9 +1685,9 @@ class _DartToQudsEmitter {
           } finally {
             _hoistFrames.removeLast();
           }
-          if (frame.lines.isNotEmpty) {
+          if (frame.lines.isNotEmpty || exprText.contains('\n')) {
             buf.writeln('${'  ' * (depth + 1)}get:');
-            buf.writeln(frame.lines.join('\n'));
+            if (frame.lines.isNotEmpty) buf.writeln(frame.lines.join('\n'));
             buf.writeln('${'  ' * (depth + 2)}return $exprText');
           } else {
             buf.writeln('${'  ' * (depth + 1)}get = $exprText');
@@ -1700,7 +1831,8 @@ class _DartToQudsEmitter {
       final frame = (depth: depth + 1, lines: <String>[]);
       _hoistFrames.add(frame);
       late final String rendered;
-      final useBlock = _shouldFormatAsBlockCall(expr);
+      final useBlock =
+          _shouldFormatAsBlockCall(expr) || expr is d.SwitchExpression;
       try {
         rendered = _expression(
           expr,
@@ -1714,8 +1846,9 @@ class _DartToQudsEmitter {
         final stmt = isVoid ? '$pad$rendered' : '${pad}return $rendered';
         return '$header:\n${frame.lines.join('\n')}\n$stmt';
       }
-      if (useBlock) {
-        return '$header:\n${pad}return $rendered';
+      if (useBlock || rendered.contains('\n')) {
+        final stmt = isVoid ? '$pad$rendered' : '${pad}return $rendered';
+        return '$header:\n$stmt';
       }
       return '$header = $rendered';
     }
@@ -3068,6 +3201,11 @@ class _DartToQudsEmitter {
       return node.strings.map((s) => _expression(s, depth)).join(' + ');
     }
     if (node is d.SimpleIdentifier) {
+      if (_currentClassName != null &&
+          _currentStaticMembers.contains(node.name) &&
+          !_isInScope(node.name)) {
+        return '$_currentClassName.${_safeIdent(node.name)}';
+      }
       return _safeIdent(node.name);
     }
     if (node is d.IntegerLiteral ||
@@ -3082,7 +3220,16 @@ class _DartToQudsEmitter {
       return '(${_expression(node.expression, depth)})';
     }
     if (node is d.PrefixedIdentifier) {
-      return '${_safeIdent(node.prefix.name)}.${_safeIdent(node.identifier.name)}';
+      final pName = node.prefix.name;
+      if (_intraPackagePrefixes.contains(pName) && !_isInScope(pName)) {
+        return _safeIdent(node.identifier.name);
+      }
+      final prefix = (_currentClassName != null &&
+              _currentStaticMembers.contains(pName) &&
+              !_isInScope(pName))
+          ? '$_currentClassName.${_safeIdent(pName)}'
+          : _safeIdent(pName);
+      return '$prefix.${_safeIdent(node.identifier.name)}';
     }
     if (node is d.PropertyAccess && !node.isCascaded) {
       return '${_expression(node.target!, depth)}${node.operator.lexeme}${_safeIdent(node.propertyName.name)}';
@@ -3099,13 +3246,92 @@ class _DartToQudsEmitter {
       return '$callee(${_inlineArgs(node.argumentList, depth)})';
     }
     if (node is d.MethodInvocation && !node.isCascaded) {
-      final target = node.target == null
-          ? ''
-          : '${_expression(node.target!, depth)}${node.operator?.lexeme ?? '.'}';
+      if (node.target is d.SimpleIdentifier &&
+          (node.target as d.SimpleIdentifier).name == 'RangeError') {
+        final mName = node.methodName.name;
+        final posArgs =
+            node.argumentList.arguments.whereType<d.Expression>().toList();
+        final frame = _hoistFrames.isNotEmpty ? _hoistFrames.last : null;
+        if (mName == 'checkValueInInterval' && posArgs.length >= 3) {
+          final d0 = frame?.depth ?? (depth + 1);
+          final v = _expression(posArgs[0], d0);
+          final lo = _expression(posArgs[1], d0);
+          final hi = _expression(posArgs[2], d0);
+          final tmp = _freshTemp('_qRv');
+          final pad = '  ' * d0;
+          final innerPad = '  ' * (d0 + 1);
+          if (frame != null) {
+            frame.lines.add(
+                '$pad$tmp = $v\n${pad}if $tmp < ($lo) or $tmp > ($hi):\n${innerPad}throw RangeError("Value out of range")');
+            return tmp;
+          }
+          final closePad = '  ' * depth;
+          return '((() -> :\n$pad$tmp = $v\n${pad}if $tmp < ($lo) or $tmp > ($hi):\n${innerPad}throw RangeError("Value out of range")\n${pad}return $tmp\n$closePad)())';
+        }
+        if (mName == 'checkValidIndex' && posArgs.length >= 2) {
+          final d0 = frame?.depth ?? (depth + 1);
+          final idx = _expression(posArgs[0], d0);
+          final list = _expression(posArgs[1], d0);
+          final tmp = _freshTemp('_qRi');
+          final pad = '  ' * d0;
+          final innerPad = '  ' * (d0 + 1);
+          if (frame != null) {
+            frame.lines.add(
+                '$pad$tmp = $idx\n${pad}if $tmp < 0 or $tmp >= ($list).length:\n${innerPad}throw RangeError("Index out of range")');
+            return tmp;
+          }
+          final closePad = '  ' * depth;
+          return '((() -> :\n$pad$tmp = $idx\n${pad}if $tmp < 0 or $tmp >= ($list).length:\n${innerPad}throw RangeError("Index out of range")\n${pad}return $tmp\n$closePad)())';
+        }
+        if (mName == 'checkNotNegative' && posArgs.isNotEmpty) {
+          final d0 = frame?.depth ?? (depth + 1);
+          final v = _expression(posArgs[0], d0);
+          final tmp = _freshTemp('_qRn');
+          final pad = '  ' * d0;
+          final innerPad = '  ' * (d0 + 1);
+          if (frame != null) {
+            frame.lines.add(
+                '$pad$tmp = $v\n${pad}if $tmp < 0:\n${innerPad}throw RangeError("Negative value")');
+            return tmp;
+          }
+          final closePad = '  ' * depth;
+          return '((() -> :\n$pad$tmp = $v\n${pad}if $tmp < 0:\n${innerPad}throw RangeError("Negative value")\n${pad}return $tmp\n$closePad)())';
+        }
+      }
+      if (node.methodName.name == 'convert' &&
+          node.argumentList.arguments.length == 1) {
+        final t = node.target;
+        if (t is d.PrefixedIdentifier &&
+            (t.identifier.name == 'encoder' ||
+                t.identifier.name == 'decoder') &&
+            const {'utf8', 'ascii', 'latin1', 'base64', 'json'}
+                .contains(t.prefix.name)) {
+          final fn = t.identifier.name == 'encoder' ? 'encode' : 'decode';
+          return '${t.prefix.name}.$fn(${_inlineArgs(node.argumentList, depth)})';
+        }
+      }
+      final String target;
+      if (node.target == null) {
+        if (_currentClassName != null &&
+            _currentStaticMembers.contains(node.methodName.name) &&
+            !_isInScope(node.methodName.name)) {
+          target = '$_currentClassName.';
+        } else {
+          target = '';
+        }
+      } else if (node.target is d.SimpleIdentifier &&
+          _intraPackagePrefixes
+              .contains((node.target as d.SimpleIdentifier).name) &&
+          !_isInScope((node.target as d.SimpleIdentifier).name)) {
+        target = '';
+      } else {
+        target =
+            '${_expression(node.target!, depth)}${node.operator?.lexeme ?? '.'}';
+      }
       final ta = node.typeArguments == null
           ? ''
           : '<${node.typeArguments!.arguments.map(_typeAnnotation).join(', ')}>';
-      final callee = '$target${node.methodName.name}$ta';
+      final callee = '$target${_safeIdent(node.methodName.name)}$ta';
       if (allowBlock && _shouldFormatAsBlockCall(node)) {
         return _blockCall(callee, node.argumentList, depth);
       }
@@ -3119,18 +3345,88 @@ class _DartToQudsEmitter {
     }
     if (node is d.AssignmentExpression) {
       final op = node.operator.lexeme;
+      final isExprValue = node.parent is! d.ExpressionStatement &&
+          node.parent is! d.ForParts &&
+          !(node.parent is d.ExpressionFunctionBody &&
+              node.parent!.parent is d.FunctionExpression);
       const qudsCompoundOps = {'=', '+=', '-=', '*=', '/=', '??='};
+
+      if (isExprValue) {
+        final frame = _hoistFrames.isNotEmpty ? _hoistFrames.last : null;
+        final d0 = frame?.depth ?? (depth + 1);
+        final pad = '  ' * d0;
+        final innerPad = '  ' * (d0 + 1);
+        final closePad = '  ' * depth;
+        final lhs = _expression(node.leftHandSide, d0);
+        final rhs = _expression(node.rightHandSide, d0);
+        if (op == '=') {
+          final tmp = _freshTemp('_qAsg');
+          if (frame != null) {
+            frame.lines.add('$pad$tmp = $rhs\n$pad$lhs = $tmp');
+            return tmp;
+          }
+          return '((() -> :\n$pad$tmp = $rhs\n$pad$lhs = $tmp\n${pad}return $tmp\n$closePad)())';
+        }
+        if (op == '??=') {
+          final cur = _freshTemp('_qCur');
+          final val = _freshTemp('_qVal');
+          if (frame != null) {
+            frame.lines.add(
+                '${pad}var $cur = $lhs\n${pad}if $cur == null:\n$innerPad$val = $rhs\n$innerPad$lhs = $val\n$innerPad$cur = $val');
+            return cur;
+          }
+          return '((() -> :\n$pad$cur = $lhs\n${pad}if $cur != null:\n${innerPad}return $cur\n$pad$val = $rhs\n$pad$lhs = $val\n${pad}return $val\n$closePad)())';
+        }
+        if (qudsCompoundOps.contains(op)) {
+          if (frame != null) {
+            frame.lines.add('$pad$lhs $op $rhs');
+            return lhs;
+          }
+          return '((() -> :\n$pad$lhs $op $rhs\n${pad}return $lhs\n$closePad)())';
+        }
+      }
+
       if (qudsCompoundOps.contains(op)) {
         return '${_expression(node.leftHandSide, depth)} $op ${_expression(node.rightHandSide, depth, allowBlock: allowBlock)}';
       }
       // Desugar Dart-only compound ops (`~/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `>>>=`)
-      // ONLY when LHS is a pure identifier (preserving left-to-right, exactly-once evaluation).
-      if (node.leftHandSide is d.SimpleIdentifier && op.endsWith('=')) {
+      // when LHS is side-effect-free (preserving left-to-right, exactly-once evaluation).
+      bool isPureExpr(d.Expression e) {
+        if (e is d.SimpleIdentifier ||
+            e is d.IntegerLiteral ||
+            e is d.StringLiteral ||
+            e is d.BooleanLiteral ||
+            e is d.ThisExpression) {
+          return true;
+        }
+        if (e is d.PrefixedIdentifier) return true;
+        if (e is d.PropertyAccess) {
+          final t = e.target;
+          return t == null || isPureExpr(t);
+        }
+        if (e is d.ParenthesizedExpression) return isPureExpr(e.expression);
+        if (e is d.PrefixExpression) return isPureExpr(e.operand);
+        if (e is d.BinaryExpression) {
+          return isPureExpr(e.leftOperand) && isPureExpr(e.rightOperand);
+        }
+        if (e is d.IndexExpression) {
+          final t = e.target;
+          return (t == null || isPureExpr(t)) && isPureExpr(e.index);
+        }
+        return false;
+      }
+
+      if (isPureExpr(node.leftHandSide) && op.endsWith('=')) {
         final binOp = op.substring(0, op.length - 1);
-        final lhs = (node.leftHandSide as d.SimpleIdentifier).name;
+        final lhs = _expression(node.leftHandSide, depth);
         final rhs = _expression(node.rightHandSide, depth);
         final rhsWrapped =
             node.rightHandSide is d.BinaryExpression ? '($rhs)' : rhs;
+        if (isExprValue) {
+          final bodyPad = '  ' * (depth + 1);
+          final closePad = '  ' * depth;
+          return '((() -> :\n$bodyPad$lhs = $lhs $binOp $rhsWrapped\n${bodyPad}return $lhs\n$closePad)())';
+        }
         return '$lhs = $lhs $binOp $rhsWrapped';
       }
       _fail(node,
@@ -3172,7 +3468,17 @@ class _DartToQudsEmitter {
     if (node is d.PrefixExpression) {
       final op = node.operator.lexeme;
       if (op == '++' || op == '--') {
-        _fail(node, 'prefix $op inside expression requires manual migration');
+        final delta = op == '++' ? '+=' : '-=';
+        final frame = _hoistFrames.isNotEmpty ? _hoistFrames.last : null;
+        final d0 = frame?.depth ?? (depth + 1);
+        final target = _expression(node.operand, d0);
+        final pad = '  ' * d0;
+        if (frame != null) {
+          frame.lines.add('$pad$target $delta 1');
+          return target;
+        }
+        final closePad = '  ' * depth;
+        return '((() -> :\n$pad$target $delta 1\n${pad}return $target\n$closePad)())';
       }
       if (op == '!') return 'not ${_expression(node.operand, depth)}';
       return '$op${_expression(node.operand, depth)}';
@@ -3180,6 +3486,20 @@ class _DartToQudsEmitter {
     if (node is d.PostfixExpression) {
       final op = node.operator.lexeme;
       if (op == '!') return '${_expression(node.operand, depth)}!';
+      if (op == '++' || op == '--') {
+        final delta = op == '++' ? '+=' : '-=';
+        final frame = _hoistFrames.isNotEmpty ? _hoistFrames.last : null;
+        final d0 = frame?.depth ?? (depth + 1);
+        final target = _expression(node.operand, d0);
+        final tmp = _freshTemp('_qPrev');
+        final pad = '  ' * d0;
+        if (frame != null) {
+          frame.lines.add('$pad$tmp = $target\n$pad$target $delta 1');
+          return tmp;
+        }
+        final closePad = '  ' * depth;
+        return '((() -> :\n$pad$tmp = $target\n$pad$target $delta 1\n${pad}return $tmp\n$closePad)())';
+      }
       _fail(node, 'postfix $op inside expression requires manual migration');
     }
     if (node is d.IsExpression) {
@@ -3308,8 +3628,9 @@ class _DartToQudsEmitter {
             }
             final hoisted = _tryHoistBlockLambda(params, asyncMod, body);
             if (hoisted != null) return hoisted;
-            _fail(node,
-                'multiline block lambda inside inline call requires binding to a local variable');
+            final stmts = _statements(body.block.statements, depth + 1);
+            final closePad = '  ' * depth;
+            return '(($params)$asyncMod -> :\n${stmts.isEmpty ? '${'  ' * (depth + 1)}return' : stmts}\n$closePad)';
           }
           final stmts = _statements(body.block.statements, depth + 1);
           return '($params)$asyncMod -> :\n${stmts.isEmpty ? '${'  ' * (depth + 1)}return' : stmts}';
@@ -3318,27 +3639,31 @@ class _DartToQudsEmitter {
       }, initial: _parameterNames(node.parameters));
     }
     if (node is d.SwitchExpression) {
-      if (!allowBlock) {
-        _fail(node,
-            'switch expression inside inline expression requires binding to a local variable');
-      }
+      final innerDepth = allowBlock ? depth : depth + 1;
       final buf =
-          StringBuffer('match ${_expression(node.expression, depth)}:\n');
-      final armPad = '  ' * (depth + 1);
+          StringBuffer('match ${_expression(node.expression, innerDepth)}:\n');
+      final armPad = '  ' * (innerDepth + 1);
       for (final arm in node.cases) {
         final boundNames = <String>[];
-        final pat =
-            _dartPattern(arm.guardedPattern.pattern, depth + 1, boundNames);
+        final pat = _dartPattern(
+            arm.guardedPattern.pattern, innerDepth + 1, boundNames);
         final guard = arm.guardedPattern.whenClause == null
             ? ''
-            : ' when ${_withoutHoisting(() => _expression(arm.guardedPattern.whenClause!.expression, depth + 1))}';
+            : ' when ${_withoutHoisting(() => _expression(arm.guardedPattern.whenClause!.expression, innerDepth + 1))}';
         final armExpr = _withScope(
-          () => _withoutHoisting(() => _expression(arm.expression, depth + 1)),
+          () => _withoutHoisting(
+              () => _expression(arm.expression, innerDepth + 1)),
           initial: boundNames,
         );
         buf.writeln('$armPad$pat$guard: $armExpr');
       }
-      return buf.toString().trimRight();
+      final matchText = buf.toString().trimRight();
+      if (!allowBlock) {
+        final bodyPad = '  ' * (depth + 1);
+        final closePad = '  ' * depth;
+        return '((() -> :\n${bodyPad}return $matchText\n$closePad)())';
+      }
+      return matchText;
     }
     if (node is d.CascadeExpression) {
       final frame = _hoistFrames.isNotEmpty ? _hoistFrames.last : null;
@@ -3351,7 +3676,13 @@ class _DartToQudsEmitter {
             .add(_emitCascadeSections(tmp, node.cascadeSections, frame.depth));
         return tmp;
       }
-      _fail(node, 'Dart cascade (..) requires manual migration to Quds with');
+      final tmp = _freshTemp('_qCas');
+      final bodyPad = '  ' * (depth + 1);
+      final closePad = '  ' * depth;
+      final targetRhs = _expression(node.target, depth + 1);
+      final sections =
+          _emitCascadeSections(tmp, node.cascadeSections, depth + 1);
+      return '((() -> :\n$bodyPad$tmp = $targetRhs\n$sections\n${bodyPad}return $tmp\n$closePad)())';
     }
     _fail(node, 'unsupported expression: ${node.runtimeType}');
   }

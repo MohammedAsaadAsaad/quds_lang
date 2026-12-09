@@ -1,7 +1,7 @@
 name: quds_player
 description: Quds Player (Runtime) — Universal lightweight .qapp executable launcher with embedded OS icons, Ed25519 verification, SemVer/ABI compatibility enforcement, and Android/Desktop home-screen shortcuts (100% written in Quds).
 publish_to: none
-version: 2.2.0+18
+version: 2.2.1+19
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

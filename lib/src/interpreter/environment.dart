@@ -27,6 +27,25 @@ class QudsSlot {
   bool initialized;
 }
 
+/// Live [QudsSlot] backed directly by an object's `instance.fields` map so
+/// nested method calls, recursive calls, and closures never overwrite newer
+/// field mutations with stale frame snapshots.
+class QudsFieldSlot extends QudsSlot {
+  QudsFieldSlot({
+    required this.fields,
+    required super.name,
+    required super.mutable,
+  }) : super(value: null);
+
+  final Map<String, Object?> fields;
+
+  @override
+  Object? get value => fields[name];
+
+  @override
+  set value(Object? v) => fields[name] = v;
+}
+
 /// Lexical scope frame for interpreted Quds execution.
 class QudsEnvironment {
   QudsEnvironment({

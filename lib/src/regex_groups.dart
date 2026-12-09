@@ -58,6 +58,7 @@ class _GroupFrame {
   _GroupFrame({required this.groupStartIndex});
 
   final int groupStartIndex;
+  int? selfGroupIndex;
   bool hasAlternation = false;
 }
 
@@ -125,7 +126,8 @@ ParsedRegexInfo analyzeRegexLiteral(String pattern, String flags) {
     }
     if (ch == '(') {
       final startIdx = names.length;
-      stack.add(_GroupFrame(groupStartIndex: startIdx));
+      final frame = _GroupFrame(groupStartIndex: startIdx);
+      stack.add(frame);
       if (i + 3 < pattern.length &&
           pattern[i + 1] == '?' &&
           pattern[i + 2] == '<' &&
@@ -144,6 +146,7 @@ ParsedRegexInfo analyzeRegexLiteral(String pattern, String flags) {
               'Duplicate regex named group "$groupName"',
             );
           }
+          frame.selfGroupIndex = names.length;
           names.add(groupName);
           nullable.add(false);
           i = close + 1;
@@ -156,7 +159,10 @@ ParsedRegexInfo analyzeRegexLiteral(String pattern, String flags) {
     if (ch == ')') {
       final frame = stack.length > 1 ? stack.removeLast() : stack.last;
       if (frame.hasAlternation) {
-        for (var g = frame.groupStartIndex; g < nullable.length; g++) {
+        final childStart = frame.selfGroupIndex != null
+            ? frame.selfGroupIndex! + 1
+            : frame.groupStartIndex;
+        for (var g = childStart; g < nullable.length; g++) {
           nullable[g] = true;
         }
       }

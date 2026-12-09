@@ -467,6 +467,112 @@ mapConcurrent<T, R>(items: List<T>, concurrency: int, worker: (T) -> Future<R>) 
     futures.add(_runMappedItem<T, R>(sem, item, worker))
   return await Future.wait(futures)
 
+_settleOne<T>(fut: Future<T>) async -> Result<T, Object>:
+  try:
+    return Ok(await fut)
+  catch e:
+    return Error(e)
+
+# Awaits all [tasks] concurrently and returns a [Result] for every task in order,
+# without failing the whole batch if individual futures throw.
+# Example:
+#   outcomes = await settleAll<int>([f1, f2])
+settleAll<T>(tasks: List<Future<T>>) async -> List<Result<T, Object>>:
+  if tasks.isEmpty:
+    empty: List<Result<T, Object>> = []
+    return empty
+  wrapped: List<Future<Result<T, Object>>> = []
+  for fut in tasks:
+    wrapped.add(_settleOne<T>(fut))
+  return await Future.wait(wrapped)
+
+# Awaits two heterogeneous futures concurrently using `await settled:` and returns
+# both outcomes as a pair of [Result] values.
+# Example:
+#   (a, b) = await settleTwo<String, int>(fetchName(), fetchAge())
+settleTwo<A, B>(first: Future<A>, second: Future<B>) async -> (Result<A, Object>, Result<B, Object>):
+  return await settled:
+    first
+    second
+
+# Awaits three heterogeneous futures concurrently using `await settled:` and returns
+# all three outcomes as a tuple of [Result] values.
+# Example:
+#   (a, b, c) = await settleThree<String, int, bool>(f1, f2, f3)
+settleThree<A, B, C>(first: Future<A>, second: Future<B>, third: Future<C>) async -> (Result<A, Object>, Result<B, Object>, Result<C, Object>):
+  return await settled:
+    first
+    second
+    third
+
+# Races two futures using `await race:` and returns whichever settles first.
+# Example:
+#   fastest = await raceTwo<String>(primary(), mirror())
+raceTwo<T>(first: Future<T>, second: Future<T>) async -> T:
+  return await race:
+    first
+    second
+
+class _AsyncCounter:
+  var count: int = 0
+
+# Returns [Ok] with the first future in [tasks] that succeeds, or [Error] containing
+# all collected failure objects if every task fails.
+# Throws [ArgumentError] when [tasks] is empty.
+# Example:
+#   res = await firstSuccess<String>([mirrorA(), mirrorB()])
+firstSuccess<T>(tasks: List<Future<T>>) async -> Result<T, List<Object>>:
+  if tasks.isEmpty:
+    throw ArgumentError("firstSuccess requires at least one task")
+  done = Completer<Result<T, List<Object>>>()
+  errors: List<Object?> = List<Object?>.filled(tasks.length, null)
+  remaining = _AsyncCounter(count: tasks.length)
+  var index = 0
+  for fut in tasks:
+    _watchFirstSuccess<T>(fut, index, errors, remaining, done)
+    index += 1
+  return await done.future
+
+_watchFirstSuccess<T>(fut: Future<T>, index: int, errors: List<Object?>, remaining: _AsyncCounter, done: Completer<Result<T, List<Object>>>) async -> void:
+  try:
+    value = await fut
+    if not done.isCompleted:
+      okRes: Result<T, List<Object>> = Ok(value)
+      done.complete(okRes)
+  catch e:
+    errors[index] = e
+    remaining.count -= 1
+    if remaining.count == 0 and not done.isCompleted:
+      collected: List<Object> = []
+      for err in errors:
+        if err != null:
+          collected.add(err)
+      errRes: Result<T, List<Object>> = Error(collected)
+      done.complete(errRes)
+
+_runMappedSettledItem<T, R>(sem: Semaphore, item: T, worker: (T) -> Future<R>) async -> Result<R, Object>:
+  lock sem
+  try:
+    return Ok(await worker(item))
+  catch e:
+    return Error(e)
+
+# Runs [worker] over [items] with at most [concurrency] active invocations, wrapping
+# each outcome in [Result] so individual errors never abort the remaining items.
+# Example:
+#   outcomes = await mapConcurrentSettled<int, int>([1, 2, 3], 2, (n) -> fetch(n))
+mapConcurrentSettled<T, R>(items: List<T>, concurrency: int, worker: (T) -> Future<R>) async -> List<Result<R, Object>>:
+  if concurrency < 1:
+    throw ArgumentError("mapConcurrentSettled concurrency must be at least 1")
+  if items.isEmpty:
+    empty: List<Result<R, Object>> = []
+    return empty
+  sem = Semaphore(permits: concurrency)
+  futures: List<Future<Result<R, Object>>> = []
+  for item in items:
+    futures.add(_runMappedSettledItem<T, R>(sem, item, worker))
+  return await Future.wait(futures)
+
 # Retries [task] up to [maxAttempts] times (1-indexed attempt passed to [task]) with optional
 # exponential backoff ([backoffFactor]) and cooperative [CancellationToken].
 # Example:

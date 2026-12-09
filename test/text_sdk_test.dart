@@ -21,6 +21,7 @@ void main() {
     'text_format_compare.quds',
     'text_escape_encoding.quds',
     'text_extensions.quds',
+    'text_structured.quds',
   ];
 
   for (final name in suites) {

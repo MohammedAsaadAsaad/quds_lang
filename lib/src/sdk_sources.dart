@@ -11949,6 +11949,23 @@ class TextPattern:
     catch err:
       throw TextPatternError(pattern, err.toString())
 
+  # Wraps a compile-time validated [QudsRegex] literal as a reusable [TextPattern]
+  # without recompiling the underlying regular expression.
+  # Example:
+  #   p = TextPattern.fromRegex(regex"[0-9]+")
+  #   print p.hasMatch("v2")
+  static fromRegex<T>(compiled: QudsRegex<T>) -> TextPattern:
+    raw = compiled.raw
+    return TextPattern._make(
+      raw.pattern,
+      true,
+      raw.isCaseSensitive,
+      raw.isMultiLine,
+      raw.isDotAll,
+      raw.isUnicode,
+      raw,
+    )
+
   # True when this pattern matches anywhere inside [text].
   # Example:
   #   print TextPattern.literal("ab").hasMatch("xxabyy")
@@ -13797,6 +13814,262 @@ decodeText(bytes: List<int>, encoding: TextEncoding = TextEncoding.utf8, stripBo
   return buffer.toString()
 
 
+:: structured
+
+_isLeapYear(year: int) -> bool:
+  return (year % 4 == 0 and year % 100 != 0) or (year % 400 == 0)
+
+_daysInMonth(year: int, month: int) -> int:
+  if month == 2:
+    if _isLeapYear(year):
+      return 29
+    return 28
+  if month == 4 or month == 6 or month == 9 or month == 11:
+    return 30
+  return 31
+
+_validIpv4Octet(text: String) -> bool:
+  if text.length > 1 and text.startsWith("0"):
+    return false
+  guard let value = text to? int else:
+    return false
+  return value >= 0 and value <= 255
+
+# Parses an ISO-8601 calendar date (`YYYY-MM-DD`) into a strongly typed record.
+# Returns null when the syntax or calendar day is invalid.
+# Example:
+#   d = parseIsoDate("2026-12-09")
+parseIsoDate(input: String) -> (year: String, month: String, day: String)?:
+  rx = regex"^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$"
+  parsed = rx.parse(input)
+  if parsed == null:
+    return null
+  guard let y = parsed.year to? int else:
+    return null
+  guard let m = parsed.month to? int else:
+    return null
+  guard let d = parsed.day to? int else:
+    return null
+  if m < 1 or m > 12 or d < 1 or d > _daysInMonth(y, m):
+    return null
+  return parsed
+
+# True when [input] is a valid ISO-8601 calendar date (`YYYY-MM-DD`).
+isValidIsoDate(input: String) -> bool = parseIsoDate(input) != null
+
+# Parses an ISO-8601 date-time string (`YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]`).
+# Example:
+#   dt = parseIsoDateTime("2026-12-09T14:30:00.250Z")
+parseIsoDateTime(input: String) -> (year: String, month: String, day: String, hour: String, minute: String, second: String, fraction: String?, tz: String?)?:
+  rx = regex"^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})[T ](?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<fraction>\d{1,9}))?(?<tz>Z|[+-]\d{2}:?\d{2})?$"
+  parsed = rx.parse(input)
+  if parsed == null:
+    return null
+  guard let y = parsed.year to? int else:
+    return null
+  guard let m = parsed.month to? int else:
+    return null
+  guard let d = parsed.day to? int else:
+    return null
+  guard let hh = parsed.hour to? int else:
+    return null
+  guard let mm = parsed.minute to? int else:
+    return null
+  guard let ss = parsed.second to? int else:
+    return null
+  if m < 1 or m > 12 or d < 1 or d > _daysInMonth(y, m):
+    return null
+  if hh < 0 or hh > 23 or mm < 0 or mm > 59 or ss < 0 or ss > 59:
+    return null
+  return parsed
+
+# Parses an email address into `(local, domain)` using a compile-time validated regex.
+# Example:
+#   e = parseEmail("dev@quds.org")
+parseEmail(input: String) -> (local: String, domain: String)?:
+  rx = regex"^(?<local>[A-Za-z0-9._%+\-]+)@(?<domain>[A-Za-z0-9.\-]+\.[A-Za-z]{2,})$"
+  return rx.parse(input)
+
+# True when [input] matches standard email address format.
+isValidEmail(input: String) -> bool = parseEmail(input) != null
+
+# Parses an HTTP/HTTPS/FTP or generic URI (`scheme://host[:port][/path][?query][#fragment]`).
+# Example:
+#   u = parseUrl("https://quds.dev:8443/docs?v=2#regex")
+parseUrl(input: String) -> (scheme: String, host: String, port: String?, path: String?, query: String?, fragment: String?)?:
+  rx = regex"^(?<scheme>[A-Za-z][A-Za-z0-9+.\-]*)://(?<host>[^/?#:\s]+)(?::(?<port>\d+))?(?<path>/[^?#\s]*)?(?:\?(?<query>[^#\s]*))?(?:#(?<fragment>[^\s]*))?$"
+  return rx.parse(input)
+
+# True when [input] is a valid URL with scheme and host.
+isValidUrl(input: String) -> bool = parseUrl(input) != null
+
+# Parses a Semantic Versioning 2.0 string (`[v]major.minor.patch[-prerelease][+build]`).
+# Example:
+#   v = parseSemver("v1.4.2-beta.1+build.9")
+parseSemver(input: String) -> (major: String, minor: String, patch: String, prerelease: String?, build: String?)?:
+  rx = regex"^v?(?<major>0|[1-9]\d*)\.(?<minor>0|[1-9]\d*)\.(?<patch>0|[1-9]\d*)(?:-(?<prerelease>[0-9A-Za-z.\-]+))?(?:\+(?<build>[0-9A-Za-z.\-]+))?$"
+  return rx.parse(input)
+
+# True when [input] is a valid Semantic Versioning string.
+isValidSemver(input: String) -> bool = parseSemver(input) != null
+
+# Parses a strict IPv4 address (`a.b.c.d`, each octet `0..255` without leading zeros).
+# Example:
+#   ip = parseIpv4("192.168.1.10")
+parseIpv4(input: String) -> (a: String, b: String, c: String, d: String)?:
+  rx = regex"^(?<a>\d{1,3})\.(?<b>\d{1,3})\.(?<c>\d{1,3})\.(?<d>\d{1,3})$"
+  parsed = rx.parse(input)
+  if parsed == null:
+    return null
+  if not (_validIpv4Octet(parsed.a) and _validIpv4Octet(parsed.b) and _validIpv4Octet(parsed.c) and _validIpv4Octet(parsed.d)):
+    return null
+  return parsed
+
+# True when [input] is a valid IPv4 address.
+isValidIpv4(input: String) -> bool = parseIpv4(input) != null
+
+# Parses a hex RGB or RGBA color (`#RRGGBB`, `RRGGBB`, `#RRGGBBAA`, or `RRGGBBAA`).
+# Example:
+#   c = parseHexColor("#1A2B3CFF")
+parseHexColor(input: String) -> (r: String, g: String, b: String, a: String?)?:
+  rx = regex"^#?(?<r>[0-9A-Fa-f]{2})(?<g>[0-9A-Fa-f]{2})(?<b>[0-9A-Fa-f]{2})(?<a>[0-9A-Fa-f]{2})?$"
+  return rx.parse(input)
+
+# True when [input] is a valid 6- or 8-digit hex color string.
+isValidHexColor(input: String) -> bool = parseHexColor(input) != null
+
+# Parses a canonical UUID (`8-4-4-4-12` hex digits).
+# Example:
+#   id = parseUuid("550e8400-e29b-41d4-a716-446655440000")
+parseUuid(input: String) -> (timeLow: String, timeMid: String, timeHi: String, clockSeq: String, node: String)?:
+  rx = regex"^(?<timeLow>[0-9A-Fa-f]{8})-(?<timeMid>[0-9A-Fa-f]{4})-(?<timeHi>[0-9A-Fa-f]{4})-(?<clockSeq>[0-9A-Fa-f]{4})-(?<node>[0-9A-Fa-f]{12})$"
+  return rx.parse(input)
+
+# True when [input] is a canonical UUID string.
+isValidUuid(input: String) -> bool = parseUuid(input) != null
+
+# Extracts all email addresses found inside [text].
+extractEmails(text: String) -> List<(local: String, domain: String)>:
+  rx = regex"(?<local>[A-Za-z0-9._%+\-]+)@(?<domain>[A-Za-z0-9.\-]+\.[A-Za-z]{2,})"
+  return rx.parseAll(text)
+
+# Extracts all HTTP, HTTPS, and FTP URLs found inside [text].
+extractUrls(text: String) -> List<(scheme: String, host: String, port: String?, path: String?, query: String?, fragment: String?)>:
+  rx = regex"(?<scheme>https?|ftp)://(?<host>[^/\s?#:]+)(?::(?<port>\d+))?(?<path>/[^\s?#]*)?(?:\?(?<query>[^\s#]*))?(?:#(?<fragment>[^\s]*))?"i
+  return rx.parseAll(text)
+
+# Extracts `key=value` and `key="quoted value"` pairs from [text].
+extractKeyValues(text: String) -> List<(key: String, value: String)>:
+  rx = regex'(?<key>[A-Za-z_][A-Za-z0-9_.\-]*)\s*=\s*(?:(?<quoted>"[^"]*")|(?<plain>[^\s,;]+))'
+  found = rx.parseAll(text)
+  out: List<(key: String, value: String)> = []
+  for item in found:
+    q = item.quoted
+    if q != null:
+      out.add((key: item.key, value: q.substring(1, q.length - 1)))
+    else:
+      p = item.plain
+      if p != null:
+        out.add((key: item.key, value: p))
+  return out
+
+# Extracts hashtag names (without the leading `#`) from [text].
+extractHashtags(text: String) -> List<String>:
+  rx = regex"#(?<tag>[A-Za-z0-9_]+)"
+  return rx.parseAll(text).map((m) -> m.tag).toList()
+
+# Extracts `@mention` handles (without the leading `@`) from [text].
+extractMentions(text: String) -> List<String>:
+  rx = regex"(?:^|[\s,(])@(?<handle>[A-Za-z0-9_.\-]+)"
+  return rx.parseAll(text).map((m) -> m.handle).toList()
+
+# Extracts all signed integer or decimal numbers found inside [text].
+extractNumbers(text: String) -> List<String>:
+  rx = regex"-?\d+(?:\.\d+)?"
+  return rx.parseAll(text)
+
+# Trims [text] and collapses any internal runs of whitespace into a single ASCII space.
+# Example:
+#   print collapseWhitespace("  hello\t\n  quds  ")
+collapseWhitespace(text: String) -> String:
+  ws = regex"\s+"
+  return ws.replaceAll(text.trim(), " ")
+
+# Converts [text] into a URL-friendly lowercase ASCII slug separated by [separator].
+# Example:
+#   print slugifyText("Hello, Quds Lang 2.0!")
+slugifyText(text: String, separator: String = "-") -> String:
+  nonAlnum = regex"[^a-z0-9]+"
+  cleaned = nonAlnum.replaceAll(text.toLowerCase(), separator)
+  if separator.isEmpty:
+    return cleaned
+  var out = cleaned
+  while out.startsWith(separator):
+    out = out.substring(separator.length)
+  while out.endsWith(separator):
+    out = out.substring(0, out.length - separator.length)
+  return out
+
+# Converts `camelCase` or `PascalCase` identifiers into `snake_case`.
+# Example:
+#   print camelToSnake("parseIsoDate")
+camelToSnake(text: String) -> String:
+  if text.isEmpty:
+    return ""
+  partRx = regex"[A-Z]+(?=[A-Z][a-z]|\d|$)|[A-Z]?[a-z]+|\d+"
+  parts = partRx.parseAll(text)
+  if parts.isEmpty:
+    return text.toLowerCase()
+  return parts.map((p) -> p.toLowerCase()).join("_")
+
+# Converts `snake_case` (or `kebab-case`) identifiers into `camelCase`.
+# Example:
+#   print snakeToCamel("parse_iso_date")
+snakeToCamel(text: String) -> String:
+  sepRx = regex"[_\-\s]+"
+  rawParts = sepRx.split(text.trim())
+  parts: List<String> = []
+  for part in rawParts:
+    if part.isNotEmpty:
+      parts.add(part)
+  if parts.isEmpty:
+    return ""
+  buffer = StringBuffer()
+  buffer.write(parts[0].toLowerCase())
+  var i = 1
+  while i < parts.length:
+    seg = parts[i].toLowerCase()
+    buffer.write(seg[0].toUpperCase())
+    if seg.length > 1:
+      buffer.write(seg.substring(1))
+    i = i + 1
+  return buffer.toString()
+
+# Removes HTML/XML tags from [text], leaving inner text intact.
+# Example:
+#   print stripHtmlTags("<p>Hello <b>Quds</b></p>")
+stripHtmlTags(text: String) -> String:
+  tagRx = regex"<[^>]*>"
+  return tagRx.replaceAll(text, "")
+
+# Masks the middle of [text] using [maskChar], keeping [visibleStart] leading and
+# [visibleEnd] trailing characters visible.
+# Example:
+#   print maskText("4111111111114242", visibleStart: 4, visibleEnd: 4)
+maskText(text: String, visibleStart: int = 0, visibleEnd: int = 4, maskChar: String = "*") -> String:
+  if visibleStart < 0 or visibleEnd < 0:
+    throw ArgumentError("visibleStart and visibleEnd must be non-negative")
+  if text.isEmpty:
+    return ""
+  if visibleStart + visibleEnd >= text.length:
+    return text
+  lead = text.substring(0, visibleStart)
+  tail = if visibleEnd == 0: "" else: text.substring(text.length - visibleEnd)
+  hiddenCount = text.length - visibleStart - visibleEnd
+  fill = if maskChar.isEmpty: "*" else: maskChar
+  return lead + repeatText(fill, hiddenCount) + tail
+
+
 :: extensions
 
 # String convenience methods migrated from quds:ext with their original contracts
@@ -13938,6 +14211,26 @@ extend String TextStringExtensions:
   #   print "some".repeatedWithSeparator(3, "-")
   repeatedWithSeparator(count: int, separator: String) -> String:
     return repeatText(this, count, separator: separator)
+
+  # Trims this string and collapses internal whitespace runs to single spaces.
+  # Example:
+  #   print "  hi   quds ".collapsedWhitespace()
+  collapsedWhitespace() -> String = collapseWhitespace(this)
+
+  # Converts this string to a URL-friendly lowercase ASCII slug.
+  # Example:
+  #   print "Hello Quds!".slugified()
+  slugified(separator: String = "-") -> String = slugifyText(this, separator: separator)
+
+  # True when compile-time typed [pattern] matches anywhere inside this string.
+  # Example:
+  #   print "2026-12-09".matchesRegex(regex"\d{4}-\d{2}-\d{2}")
+  matchesRegex<T>(pattern: QudsRegex<T>) -> bool = pattern.matches(this)
+
+  # Parses this string using compile-time typed [pattern], returning null if no match.
+  # Example:
+  #   d = "2026-12-09".parseRegex(regex"(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})")
+  parseRegex<T>(pattern: QudsRegex<T>) -> T? = pattern.parse(this)
 
 
 :: support
@@ -18941,6 +19234,112 @@ mapConcurrent<T, R>(items: List<T>, concurrency: int, worker: (T) -> Future<R>) 
     futures.add(_runMappedItem<T, R>(sem, item, worker))
   return await Future.wait(futures)
 
+_settleOne<T>(fut: Future<T>) async -> Result<T, Object>:
+  try:
+    return Ok(await fut)
+  catch e:
+    return Error(e)
+
+# Awaits all [tasks] concurrently and returns a [Result] for every task in order,
+# without failing the whole batch if individual futures throw.
+# Example:
+#   outcomes = await settleAll<int>([f1, f2])
+settleAll<T>(tasks: List<Future<T>>) async -> List<Result<T, Object>>:
+  if tasks.isEmpty:
+    empty: List<Result<T, Object>> = []
+    return empty
+  wrapped: List<Future<Result<T, Object>>> = []
+  for fut in tasks:
+    wrapped.add(_settleOne<T>(fut))
+  return await Future.wait(wrapped)
+
+# Awaits two heterogeneous futures concurrently using `await settled:` and returns
+# both outcomes as a pair of [Result] values.
+# Example:
+#   (a, b) = await settleTwo<String, int>(fetchName(), fetchAge())
+settleTwo<A, B>(first: Future<A>, second: Future<B>) async -> (Result<A, Object>, Result<B, Object>):
+  return await settled:
+    first
+    second
+
+# Awaits three heterogeneous futures concurrently using `await settled:` and returns
+# all three outcomes as a tuple of [Result] values.
+# Example:
+#   (a, b, c) = await settleThree<String, int, bool>(f1, f2, f3)
+settleThree<A, B, C>(first: Future<A>, second: Future<B>, third: Future<C>) async -> (Result<A, Object>, Result<B, Object>, Result<C, Object>):
+  return await settled:
+    first
+    second
+    third
+
+# Races two futures using `await race:` and returns whichever settles first.
+# Example:
+#   fastest = await raceTwo<String>(primary(), mirror())
+raceTwo<T>(first: Future<T>, second: Future<T>) async -> T:
+  return await race:
+    first
+    second
+
+class _AsyncCounter:
+  var count: int = 0
+
+# Returns [Ok] with the first future in [tasks] that succeeds, or [Error] containing
+# all collected failure objects if every task fails.
+# Throws [ArgumentError] when [tasks] is empty.
+# Example:
+#   res = await firstSuccess<String>([mirrorA(), mirrorB()])
+firstSuccess<T>(tasks: List<Future<T>>) async -> Result<T, List<Object>>:
+  if tasks.isEmpty:
+    throw ArgumentError("firstSuccess requires at least one task")
+  done = Completer<Result<T, List<Object>>>()
+  errors: List<Object?> = List<Object?>.filled(tasks.length, null)
+  remaining = _AsyncCounter(count: tasks.length)
+  var index = 0
+  for fut in tasks:
+    _watchFirstSuccess<T>(fut, index, errors, remaining, done)
+    index += 1
+  return await done.future
+
+_watchFirstSuccess<T>(fut: Future<T>, index: int, errors: List<Object?>, remaining: _AsyncCounter, done: Completer<Result<T, List<Object>>>) async -> void:
+  try:
+    value = await fut
+    if not done.isCompleted:
+      okRes: Result<T, List<Object>> = Ok(value)
+      done.complete(okRes)
+  catch e:
+    errors[index] = e
+    remaining.count -= 1
+    if remaining.count == 0 and not done.isCompleted:
+      collected: List<Object> = []
+      for err in errors:
+        if err != null:
+          collected.add(err)
+      errRes: Result<T, List<Object>> = Error(collected)
+      done.complete(errRes)
+
+_runMappedSettledItem<T, R>(sem: Semaphore, item: T, worker: (T) -> Future<R>) async -> Result<R, Object>:
+  lock sem
+  try:
+    return Ok(await worker(item))
+  catch e:
+    return Error(e)
+
+# Runs [worker] over [items] with at most [concurrency] active invocations, wrapping
+# each outcome in [Result] so individual errors never abort the remaining items.
+# Example:
+#   outcomes = await mapConcurrentSettled<int, int>([1, 2, 3], 2, (n) -> fetch(n))
+mapConcurrentSettled<T, R>(items: List<T>, concurrency: int, worker: (T) -> Future<R>) async -> List<Result<R, Object>>:
+  if concurrency < 1:
+    throw ArgumentError("mapConcurrentSettled concurrency must be at least 1")
+  if items.isEmpty:
+    empty: List<Result<R, Object>> = []
+    return empty
+  sem = Semaphore(permits: concurrency)
+  futures: List<Future<Result<R, Object>>> = []
+  for item in items:
+    futures.add(_runMappedSettledItem<T, R>(sem, item, worker))
+  return await Future.wait(futures)
+
 # Retries [task] up to [maxAttempts] times (1-indexed attempt passed to [task]) with optional
 # exponential backoff ([backoffFactor]) and cooperative [CancellationToken].
 # Example:
@@ -19253,29 +19652,71 @@ tryEncodeJson(value: Object?, pretty: bool = false, indent: String = "  ") -> Re
   catch e:
     return Error(JsonError(message: "{e}"))
 
-# Walks a dot-separated [path] (including integer list indices like `"items.0.id"`)
-# through decoded JSON maps and lists, returning null if any segment is missing.
+# Walks a path (supporting dot segments like `"items.0.id"` and bracket indices
+# like `"items[0].id"` or `"matrix[1][2]"`) through decoded JSON maps and lists,
+# returning null if any segment is missing.
 jsonPath(root: Object?, path: String) -> Object?:
   if path.isEmpty:
     return root
   var current: Object? = root
-  for segment in path.split("."):
+  tokenRx = regex"(?<key>[^.\[\]]+)|\[(?<idx>\d+)\]"
+  tokens = tokenRx.parseAll(path)
+  if tokens.isEmpty:
+    return null
+  for tok in tokens:
     if current == null:
       return null
-    if (current is Map<Object?, Object?>):
-      if not current.containsKey(segment):
+    bracketIdx = tok.idx
+    if bracketIdx != null:
+      if current is List<Object?>:
+        items = current
+        guard let idx = bracketIdx to? int else:
+          return null
+        if idx < 0 or idx >= items.length:
+          return null
+        current = items[idx]
+      else:
         return null
-      current = current[segment]
-    else if (current is List<Object?>):
-      items = current
-      guard let idx = segment to? int else:
-        return null
-      if idx < 0 or idx >= items.length:
-        return null
-      current = items[idx]
     else:
-      return null
+      segment = tok.key
+      if segment == null:
+        return null
+      if current is Map<Object?, Object?>:
+        if not current.containsKey(segment):
+          return null
+        current = current[segment]
+      else if current is List<Object?>:
+        items = current
+        guard let idx = segment to? int else:
+          return null
+        if idx < 0 or idx >= items.length:
+          return null
+        current = items[idx]
+      else:
+        return null
   return current
+
+# Extracts a required string field [key] from [data] and parses it with [pattern].
+# Example:
+#   date = jsonRequireMatch(obj, "date", regex"^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$")
+jsonRequireMatch<T>(data: Map<String, Object?>, key: String, pattern: QudsRegex<T>) -> Result<T, JsonError>:
+  raw = jsonRequireString(data, key)?
+  parsed = pattern.parse(raw)
+  if parsed == null:
+    return Error(JsonError(message: "Value does not match pattern {pattern.pattern}", path: key))
+  return Ok(parsed)
+
+# Extracts an optional string field [key] from [data] and parses it with [pattern] when present.
+# Example:
+#   maybeDate = jsonOptionalMatch(obj, "date", regex"^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$")
+jsonOptionalMatch<T>(data: Map<String, Object?>, key: String, pattern: QudsRegex<T>) -> Result<T?, JsonError>:
+  raw = jsonOptionalString(data, key)?
+  if raw == null:
+    return Ok(null)
+  parsed = pattern.parse(raw)
+  if parsed == null:
+    return Error(JsonError(message: "Value does not match pattern {pattern.pattern}", path: key))
+  return Ok(parsed)
 
 # Walks [path] through [root] and verifies the resolved value is a [String].
 jsonPathString(root: Object?, path: String) -> Result<String, JsonError>:

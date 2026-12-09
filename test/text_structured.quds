@@ -1,0 +1,132 @@
+use quds:text
+
+test "TextPattern.fromRegex bridges compile-time typed regex into search and replace":
+  rx = regex"(?<tag>[a-z]+):(?<id>\d+)"i
+  pat = TextPattern.fromRegex(rx)
+  expect(pat.hasMatch("ID=Item:42"), true)
+  found = findText("ID=Item:42 end", pat)
+  expect(found != null, true)
+  if found != null:
+    expect(found.value == "Item:42", true)
+  replaced = replaceAllText("a:1 b:2", pat, "#")
+  expect(replaced == "# #", true)
+
+test "structured date and datetime parsers validate calendar bounds":
+  d = parseIsoDate("2024-02-29")
+  expect(d != null, true)
+  if d != null:
+    expect(d.year == "2024", true)
+    expect(d.month == "02", true)
+    expect(d.day == "29", true)
+  expect(isValidIsoDate("2026-12-09"), true)
+  expect(isValidIsoDate("2025-02-29"), false)
+  expect(isValidIsoDate("2026-13-01"), false)
+  expect(isValidIsoDate("2026-04-31"), false)
+
+  dt = parseIsoDateTime("2026-12-09T14:30:05.125Z")
+  expect(dt != null, true)
+  if dt != null:
+    expect(dt.hour == "14", true)
+    expect(dt.minute == "30", true)
+    expect(dt.second == "05", true)
+    expect(dt.fraction == "125", true)
+    expect(dt.tz == "Z", true)
+  expect(parseIsoDateTime("2026-12-09T25:00:00Z") == null, true)
+
+test "structured email, url, semver, ipv4, hex color, and uuid parsers":
+  em = parseEmail("dev.team+1@quds.org")
+  expect(em != null, true)
+  if em != null:
+    expect(em.local == "dev.team+1", true)
+    expect(em.domain == "quds.org", true)
+  expect(isValidEmail("dev@quds.org"), true)
+  expect(isValidEmail("not-an-email"), false)
+
+  u = parseUrl("https://quds.dev:8443/docs/regex?v=2#top")
+  expect(u != null, true)
+  if u != null:
+    expect(u.scheme == "https", true)
+    expect(u.host == "quds.dev", true)
+    expect(u.port == "8443", true)
+    expect(u.path == "/docs/regex", true)
+    expect(u.query == "v=2", true)
+    expect(u.fragment == "top", true)
+  expect(isValidUrl("https://quds.dev"), true)
+  expect(isValidUrl("not a url"), false)
+
+  sv = parseSemver("v2.10.3-rc.1+sha.abc")
+  expect(sv != null, true)
+  if sv != null:
+    expect(sv.major == "2", true)
+    expect(sv.minor == "10", true)
+    expect(sv.patch == "3", true)
+    expect(sv.prerelease == "rc.1", true)
+    expect(sv.build == "sha.abc", true)
+  expect(isValidSemver("1.0.0"), true)
+  expect(isValidSemver("01.0.0"), false)
+
+  ip = parseIpv4("192.168.0.255")
+  expect(ip != null, true)
+  if ip != null:
+    expect(ip.a == "192" and ip.d == "255", true)
+  expect(isValidIpv4("10.0.0.1"), true)
+  expect(isValidIpv4("256.0.0.1"), false)
+  expect(isValidIpv4("01.2.3.4"), false)
+
+  col = parseHexColor("#1A2B3CFF")
+  expect(col != null, true)
+  if col != null:
+    expect(col.r == "1A" and col.g == "2B" and col.b == "3C" and col.a == "FF", true)
+  col6 = parseHexColor("00ff88")
+  expect(col6 != null and col6.a == null, true)
+  expect(isValidHexColor("#FFF"), false)
+
+  id = parseUuid("550e8400-e29b-41d4-a716-446655440000")
+  expect(id != null, true)
+  if id != null:
+    expect(id.timeLow == "550e8400" and id.node == "446655440000", true)
+  expect(isValidUuid("550e8400-e29b-41d4-a716-446655440000"), true)
+  expect(isValidUuid("invalid-uuid"), false)
+
+test "structured extractors pull emails, urls, key-values, tags, mentions, and numbers":
+  emails = extractEmails("Contact a@one.io or b@two.dev.")
+  expect(emails.length == 2, true)
+  expect(emails[0].local == "a" and emails[1].domain == "two.dev", true)
+
+  urls = extractUrls("Visit https://quds.dev/a and http://example.org:8080/b")
+  expect(urls.length == 2, true)
+  expect(urls[0].host == "quds.dev" and urls[1].port == "8080", true)
+
+  kvs = extractKeyValues('env=prod, title="Quds Lang", retries=3')
+  expect(kvs.length == 3, true)
+  expect(kvs[0].key == "env" and kvs[0].value == "prod", true)
+  expect(kvs[1].key == "title" and kvs[1].value == "Quds Lang", true)
+  expect(kvs[2].key == "retries" and kvs[2].value == "3", true)
+
+  tags = extractHashtags("Love #quds and #dart3!")
+  expect(tags.join(",") == "quds,dart3", true)
+
+  mentions = extractMentions("Hi @ali, cc (@sara) not email@dom.com")
+  expect(mentions.join(",") == "ali,sara", true)
+
+  nums = extractNumbers("temp=-4.5C, count=42, pi=3.14")
+  expect(nums.join(",") == "-4.5,42,3.14", true)
+
+test "normalization utilities and TextStringExtensions regex helpers":
+  expect(collapseWhitespace("  hello\t\n  quds   lang  ") == "hello quds lang", true)
+  expect(slugifyText("Hello, Quds Lang 2.0!") == "hello-quds-lang-2-0", true)
+  expect(slugifyText("A / B", separator: "_") == "a_b", true)
+  expect(camelToSnake("parseIsoDate") == "parse_iso_date", true)
+  expect(camelToSnake("HTTPServerURL") == "http_server_url", true)
+  expect(snakeToCamel("parse_iso_date") == "parseIsoDate", true)
+  expect(snakeToCamel("kebab-case-name") == "kebabCaseName", true)
+  expect(stripHtmlTags("<p>Hello <b>Quds</b>!</p>") == "Hello Quds!", true)
+  expect(maskText("4111111111114242", visibleStart: 4, visibleEnd: 4) == "4111********4242", true)
+  expect(maskText("secret", visibleEnd: 2, maskChar: "#") == "####et", true)
+
+  expect("  a   b  ".collapsedWhitespace() == "a b", true)
+  expect("Quds Lang!".slugified() == "quds-lang", true)
+  dateRx = regex"^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$"
+  expect("2026-12-09".matchesRegex(dateRx), true)
+  parsed = "2026-12-09".parseRegex(dateRx)
+  expect(parsed != null and parsed.year == "2026", true)

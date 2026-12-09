@@ -39,6 +39,15 @@ test "optional and alternation named groups become nullable fields":
   check r1 != null and r1.num == "42" and r1.word == null
   check r2 != null and r2.num == null and r2.word == "quds"
 
+  # Alternation inside a named group keeps the group itself non-nullable:
+  verRx = regex"^(?<major>0|[1-9]\d*)\.(?<minor>0|[1-9]\d*)$"
+  v = verRx.parse("1.20")
+  check v != null
+  if v != null:
+    majorStr: String = v.major
+    minorStr: String = v.minor
+    check majorStr == "1" and minorStr == "20"
+
 test "unnamed regex returns String and supports flags":
   digits = regex"\d+"
   check digits.matches("abc 123")

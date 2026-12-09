@@ -282,3 +282,36 @@ test "jsonMerge (deep & shallow) is immutable and jsonEquals handles key order a
           expect(false, isTrue)
     Error(_):
       expect(false, isTrue)
+
+test "jsonPath bracket indexing and jsonRequireMatch / jsonOptionalMatch work with typed regex":
+  docRes = parseJsonObject(r'{"items":[{"name":"alpha"},{"name":"beta"}],"matrix":[[1,2],[3,4]],"date":"2026-12-09","badDate":"nope"}')
+  match docRes:
+    Ok(doc):
+      expect(jsonPathString(doc, "items[0].name"), equals(Ok("alpha")))
+      expect(jsonPathString(doc, "items[1].name"), equals(Ok("beta")))
+      expect(jsonPathInt(doc, "matrix[1][0]"), equals(Ok(3)))
+      expect(jsonPath(doc, "items[9].name"), equals(null))
+
+      dateRx = regex"^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$"
+      match jsonRequireMatch(doc, "date", dateRx):
+        Ok(d):
+          expect(d.year, equals("2026"))
+          expect(d.month, equals("12"))
+          expect(d.day, equals("09"))
+        Error(_):
+          expect(false, isTrue)
+
+      match jsonRequireMatch(doc, "badDate", dateRx):
+        Ok(_):
+          expect(false, isTrue)
+        Error(err):
+          expect(err.path, equals("badDate"))
+
+      match jsonOptionalMatch(doc, "missingDate", dateRx):
+        Ok(v):
+          expect(v, equals(null))
+        Error(_):
+          expect(false, isTrue)
+    Error(_):
+      expect(false, isTrue)
+

@@ -306,3 +306,80 @@ test "AsyncGate, BroadcastChannel, Debouncer, and Throttler coordinate events cl
   th.reset()
   expect(th.tryRun(() -> throttled.add(4)), isTrue)
   expect(throttled, equals([1, 3, 4]))
+
+_failAfter<T>(delay: Duration, msg: String) async -> T:
+  await sleep(delay)
+  throw StateError(msg)
+
+_settledWorker(tracker: _ConcurrencyTracker, n: int) async -> int:
+  tracker.active += 1
+  if tracker.active > tracker.peak:
+    tracker.peak = tracker.active
+  await sleep(10ms)
+  tracker.active -= 1
+  if n == 3:
+    throw StateError("bad-3")
+  return n * 10
+
+test "settleAll, settleTwo, settleThree, raceTwo, firstSuccess, and mapConcurrentSettled handle mixed outcomes" async:
+  outcomes = await settleAll<int>([
+    _delayedValue<int>(10ms, 1),
+    _failAfter<int>(5ms, "boom"),
+    _delayedValue<int>(8ms, 3),
+  ])
+  expect(outcomes.length, equals(3))
+  expect(outcomes[0], equals(Ok(1)))
+  expect(outcomes[1] is Error, isTrue)
+  expect(outcomes[2], equals(Ok(3)))
+
+  (a, b) = await settleTwo<String, int>(
+    _delayedValue<String>(8ms, "quds"),
+    _failAfter<int>(5ms, "no-int"),
+  )
+  expect(a, equals(Ok("quds")))
+  expect(b is Error, isTrue)
+
+  (x, y, z) = await settleThree<int, String, bool>(
+    _delayedValue<int>(5ms, 7),
+    _failAfter<String>(6ms, "err-str"),
+    _delayedValue<bool>(4ms, true),
+  )
+  expect(x, equals(Ok(7)))
+  expect(y is Error, isTrue)
+  expect(z, equals(Ok(true)))
+
+  fast = await raceTwo<String>(
+    _delayedValue<String>(60ms, "slow"),
+    _delayedValue<String>(5ms, "fast"),
+  )
+  expect(fast, equals("fast"))
+
+  firstOk = await firstSuccess<String>([
+    _failAfter<String>(5ms, "fail-1"),
+    _delayedValue<String>(15ms, "winner"),
+    _delayedValue<String>(50ms, "late"),
+  ])
+  expect(firstOk, equals(Ok("winner")))
+
+  allBad = await firstSuccess<int>([
+    _failAfter<int>(5ms, "e1"),
+    _failAfter<int>(8ms, "e2"),
+  ])
+  var errCount = 0
+  match allBad:
+    Ok(_):
+      errCount = -1
+    Error(errs):
+      errCount = errs.length
+  expect(errCount, equals(2))
+
+  tracker = _ConcurrencyTracker()
+  settled = await mapConcurrentSettled<int, int>([1, 2, 3, 4], 2, (n) -> _settledWorker(tracker, n))
+  expect(settled.length, equals(4))
+  expect(settled[0], equals(Ok(10)))
+  expect(settled[1], equals(Ok(20)))
+  expect(settled[2] is Error, isTrue)
+  expect(settled[3], equals(Ok(40)))
+  expect(tracker.peak, equals(2))
+  expect(tracker.active, equals(0))
+

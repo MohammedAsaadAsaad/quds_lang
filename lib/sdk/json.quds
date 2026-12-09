@@ -89,29 +89,71 @@ tryEncodeJson(value: Object?, pretty: bool = false, indent: String = "  ") -> Re
   catch e:
     return Error(JsonError(message: "{e}"))
 
-# Walks a dot-separated [path] (including integer list indices like `"items.0.id"`)
-# through decoded JSON maps and lists, returning null if any segment is missing.
+# Walks a path (supporting dot segments like `"items.0.id"` and bracket indices
+# like `"items[0].id"` or `"matrix[1][2]"`) through decoded JSON maps and lists,
+# returning null if any segment is missing.
 jsonPath(root: Object?, path: String) -> Object?:
   if path.isEmpty:
     return root
   var current: Object? = root
-  for segment in path.split("."):
+  tokenRx = regex"(?<key>[^.\[\]]+)|\[(?<idx>\d+)\]"
+  tokens = tokenRx.parseAll(path)
+  if tokens.isEmpty:
+    return null
+  for tok in tokens:
     if current == null:
       return null
-    if (current is Map<Object?, Object?>):
-      if not current.containsKey(segment):
+    bracketIdx = tok.idx
+    if bracketIdx != null:
+      if current is List<Object?>:
+        items = current
+        guard let idx = bracketIdx to? int else:
+          return null
+        if idx < 0 or idx >= items.length:
+          return null
+        current = items[idx]
+      else:
         return null
-      current = current[segment]
-    else if (current is List<Object?>):
-      items = current
-      guard let idx = segment to? int else:
-        return null
-      if idx < 0 or idx >= items.length:
-        return null
-      current = items[idx]
     else:
-      return null
+      segment = tok.key
+      if segment == null:
+        return null
+      if current is Map<Object?, Object?>:
+        if not current.containsKey(segment):
+          return null
+        current = current[segment]
+      else if current is List<Object?>:
+        items = current
+        guard let idx = segment to? int else:
+          return null
+        if idx < 0 or idx >= items.length:
+          return null
+        current = items[idx]
+      else:
+        return null
   return current
+
+# Extracts a required string field [key] from [data] and parses it with [pattern].
+# Example:
+#   date = jsonRequireMatch(obj, "date", regex"^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$")
+jsonRequireMatch<T>(data: Map<String, Object?>, key: String, pattern: QudsRegex<T>) -> Result<T, JsonError>:
+  raw = jsonRequireString(data, key)?
+  parsed = pattern.parse(raw)
+  if parsed == null:
+    return Error(JsonError(message: "Value does not match pattern {pattern.pattern}", path: key))
+  return Ok(parsed)
+
+# Extracts an optional string field [key] from [data] and parses it with [pattern] when present.
+# Example:
+#   maybeDate = jsonOptionalMatch(obj, "date", regex"^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$")
+jsonOptionalMatch<T>(data: Map<String, Object?>, key: String, pattern: QudsRegex<T>) -> Result<T?, JsonError>:
+  raw = jsonOptionalString(data, key)?
+  if raw == null:
+    return Ok(null)
+  parsed = pattern.parse(raw)
+  if parsed == null:
+    return Error(JsonError(message: "Value does not match pattern {pattern.pattern}", path: key))
+  return Ok(parsed)
 
 # Walks [path] through [root] and verifies the resolved value is a [String].
 jsonPathString(root: Object?, path: String) -> Result<String, JsonError>:

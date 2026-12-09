@@ -865,6 +865,35 @@ mixin _TypePatternParserMixin on _ParserBase {
     );
   }
 
+  @override
+  Statement flagsDeclaration(SourceSpan span, {String visibility = ''}) {
+    final documentation = current.documentation;
+    take(); // 'flags'
+    final flagsName = name();
+    expect(TokenKind.colon, ':');
+    endLine();
+    expect(TokenKind.indent, 'indented block');
+    final entries = <FlagEntry>[];
+    while (!at(TokenKind.dedent) && !at(TokenKind.eof)) {
+      final entryToken = name();
+      Expression? valueExpr;
+      if (match(TokenKind.equals)) {
+        valueExpr = expression(bare: true);
+      }
+      endLine();
+      entries.add(
+          FlagEntry(entryToken.lexeme, valueExpr, extent(entryToken.span)));
+    }
+    expect(TokenKind.dedent, 'end of flags declaration');
+    return FlagsDeclaration(
+      flagsName.lexeme,
+      entries,
+      extent(span),
+      documentation: documentation,
+      visibility: visibility,
+    );
+  }
+
   List<TypeParameter> extensionParameters(String target, SourceSpan span) {
     const known = {
       'int',

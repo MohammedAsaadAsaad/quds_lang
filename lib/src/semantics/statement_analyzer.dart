@@ -1014,6 +1014,7 @@ mixin _StatementAnalyzer on _AnalyzerBase {
       case AliasDeclaration():
       case UnitDeclaration():
       case BijectionDeclaration():
+      case FlagsDeclaration():
       case ExtensionDeclaration():
       case ClassDeclaration():
       case ImportDeclaration():

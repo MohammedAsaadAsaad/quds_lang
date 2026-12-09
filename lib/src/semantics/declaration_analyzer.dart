@@ -234,6 +234,8 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
           registerUnit(statement);
         case BijectionDeclaration():
           registerBijection(statement);
+        case FlagsDeclaration():
+          registerFlags(statement);
         case ImportDeclaration():
           registerImport(statement);
         case PartDirective():
@@ -3078,6 +3080,171 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
         error(
           'E300',
           'Bijection $bijName entries must be compile-time constant literals',
+          expr,
+        );
+    }
+  }
+
+  static bool _isSingleBit(BigInt v) =>
+      v > BigInt.zero && (v & (v - BigInt.one)) == BigInt.zero;
+
+  static int _bitIndex(BigInt singleBit) => singleBit.bitLength - 1;
+
+  void registerFlags(FlagsDeclaration node) {
+    if (node.entries.isEmpty) {
+      error('E300', 'flags ${node.name} must declare at least one entry', node);
+    }
+    const reserved = {
+      'none',
+      'all',
+      'bits',
+      'names',
+      'isEmpty',
+      'isNotEmpty',
+      'contains',
+      'fromNames',
+      'toString',
+    };
+    final members = <String, BigInt>{};
+    final baseFlags = <(String, BigInt)>[];
+    final usedBits = <int, String>{};
+
+    // First pass: register any explicitly pinned single-bit flags to know which bits are occupied?
+    // Wait: entries may reference earlier entries in declaration order (e.g., `admin = read | write`),
+    // while bare flags pick the lowest free bit not yet used by earlier entries!
+    // To avoid collisions when an explicit bit comes AFTER bare flags (e.g. `read`, then `x = 1 << 0`),
+    // we pre-collect explicitly pinned single-bit indices? Even cleaner:
+    // Evaluate in declaration order, and if an explicit entry uses a bit already taken by an earlier flag,
+    // emit a clear `Duplicate flag bit` E300 error!
+    var nextAutoBit = 0;
+    for (final entry in node.entries) {
+      if (reserved.contains(entry.name)) {
+        error(
+          'E300',
+          'Flag name "${entry.name}" is reserved in flags ${node.name}',
+          node,
+        );
+      }
+      if (members.containsKey(entry.name)) {
+        error(
+          'E300',
+          'Duplicate flag "${entry.name}" in flags ${node.name}',
+          node,
+        );
+      }
+      if (entry.valueExpr == null) {
+        while (usedBits.containsKey(nextAutoBit)) {
+          nextAutoBit++;
+        }
+        final mask = BigInt.one << nextAutoBit;
+        usedBits[nextAutoBit] = entry.name;
+        members[entry.name] = mask;
+        baseFlags.add((entry.name, mask));
+        nextAutoBit++;
+      } else {
+        final (mask, referencesFlag) =
+            _evalFlagExpr(entry.valueExpr!, members, node.name);
+        if (mask.isNegative) {
+          error(
+            'E300',
+            'Flag "${entry.name}" value must be non-negative in flags ${node.name}',
+            entry.valueExpr!,
+          );
+        }
+        members[entry.name] = mask;
+        if (!referencesFlag && _isSingleBit(mask)) {
+          final bit = _bitIndex(mask);
+          final existing = usedBits[bit];
+          if (existing != null) {
+            error(
+              'E300',
+              'Duplicate flag bit $bit in flags ${node.name} (already used by "$existing")',
+              entry.valueExpr!,
+            );
+          }
+          usedBits[bit] = entry.name;
+          baseFlags.add((entry.name, mask));
+        }
+      }
+    }
+    var allMask = BigInt.zero;
+    for (final (_, mask) in baseFlags) {
+      allMask |= mask;
+    }
+    for (final mask in members.values) {
+      allMask |= mask;
+    }
+    final usesBigInt = allMask.bitLength > 31;
+    final fullMembers = <String, BigInt>{
+      'none': BigInt.zero,
+      ...members,
+      'all': allMask,
+    };
+    final info = FlagsInfo(
+      declaration: node,
+      name: node.name,
+      usesBigInt: usesBigInt,
+      baseFlags: baseFlags,
+      members: fullMembers,
+      allMask: allMask,
+    );
+    model.flags[node.name] = info;
+    final sym = Symbol(node.name, node.name, node.name,
+        documentation: node.documentation);
+    _global.symbols[node.name] = sym;
+    model.declarations[node] = sym;
+  }
+
+  (BigInt, bool) _evalFlagExpr(
+      Expression expr, Map<String, BigInt> env, String flagsName) {
+    switch (expr) {
+      case Literal(:final value):
+        if (value is int) return (BigInt.from(value), false);
+        error('E300',
+            'Flag value in $flagsName must be an integer bit expression', expr);
+      case Identifier(:final name):
+        final found = env[name];
+        if (found == null) {
+          error(
+            'E300',
+            'Unknown flag "$name" in flags $flagsName (must be declared earlier)',
+            expr,
+          );
+        }
+        return (found, true);
+      case BinaryExpression(:final left, :final operator, :final right):
+        final (l, lRef) = _evalFlagExpr(left, env, flagsName);
+        final (r, rRef) = _evalFlagExpr(right, env, flagsName);
+        final ref = lRef || rRef;
+        switch (operator) {
+          case '<<':
+            if (r.isNegative || r > BigInt.from(1024)) {
+              error(
+                'E300',
+                'Bit shift amount $r out of range (0..1024) in flags $flagsName',
+                right,
+              );
+            }
+            return (l << r.toInt(), ref);
+          case '|':
+            return (l | r, ref);
+          case '&':
+            return (l & r, ref);
+          case '^':
+            return (l ^ r, ref);
+          case '-':
+            return (l & ~r, ref);
+          default:
+            error(
+              'E300',
+              'Unsupported operator $operator in flags $flagsName expression',
+              expr,
+            );
+        }
+      default:
+        error(
+          'E300',
+          'Flag value in $flagsName must be a compile-time bit expression',
           expr,
         );
     }

@@ -1084,6 +1084,143 @@ class QudsBijection implements QudsMemberObject {
   }
 }
 
+/// Runtime type object for a `flags` bitflag declaration.
+class QudsFlagsType implements QudsMemberObject {
+  QudsFlagsType({
+    required this.name,
+    required this.usesBigInt,
+    required this.baseFlags,
+    required this.members,
+    required this.allMask,
+  });
+
+  final String name;
+  final bool usesBigInt;
+  final List<(String, BigInt)> baseFlags;
+  final Map<String, BigInt> members;
+  final BigInt allMask;
+
+  @override
+  String get qudsTypeName => 'Flags<$name>';
+
+  QudsFlagsValue wrap(BigInt mask) => QudsFlagsValue(this, mask);
+
+  QudsFlagsValue? tryFromBits(Object? raw) {
+    final BigInt v;
+    if (usesBigInt) {
+      if (raw is! BigInt) return null;
+      v = raw;
+    } else {
+      if (raw is! int) return null;
+      v = BigInt.from(raw);
+    }
+    if (v.isNegative || (v & ~allMask) != BigInt.zero) return null;
+    return QudsFlagsValue(this, v);
+  }
+
+  @override
+  Object? resolveMember(String memberName, SourceSpan span) {
+    final mask = members[memberName];
+    if (mask != null) return QudsFlagsValue(this, mask);
+    if (memberName == 'fromNames') {
+      return QudsNativeFunction(
+        '$name.fromNames',
+        (pos, named, ctx) {
+          if (pos.length != 1 || pos.first is! List) {
+            throw QudsRuntimeException(
+                '$name.fromNames(names) expects a List<String>.', ctx.span);
+          }
+          var acc = BigInt.zero;
+          for (final item in pos.first as List) {
+            if (item is! String || !members.containsKey(item)) {
+              throw QudsThrownValue(
+                ArgumentError('Unknown flag $item for $name'),
+                ctx.span,
+                const [],
+              );
+            }
+            acc |= members[item]!;
+          }
+          return QudsFlagsValue(this, acc);
+        },
+        isSync: true,
+      );
+    }
+    throw QudsRuntimeException(
+        'Flags `$name` has no member `$memberName`.', span);
+  }
+}
+
+/// Runtime value of a type-safe `flags` bitflag set.
+class QudsFlagsValue implements QudsMemberObject {
+  const QudsFlagsValue(this.flagsType, this.mask);
+
+  final QudsFlagsType flagsType;
+  final BigInt mask;
+
+  Object get bits => flagsType.usesBigInt ? mask : mask.toInt();
+
+  bool containsFlag(QudsFlagsValue other) => (mask & other.mask) == other.mask;
+
+  List<String> get names => [
+        for (final (fname, bit) in flagsType.baseFlags)
+          if ((mask & bit) != BigInt.zero) fname,
+      ];
+
+  @override
+  String get qudsTypeName => flagsType.name;
+
+  @override
+  Object? resolveMember(String memberName, SourceSpan span) {
+    switch (memberName) {
+      case 'bits':
+        return bits;
+      case 'isEmpty':
+        return mask == BigInt.zero;
+      case 'isNotEmpty':
+        return mask != BigInt.zero;
+      case 'names':
+        return names;
+      case 'contains':
+        return QudsNativeFunction(
+          '${flagsType.name}.contains',
+          (pos, named, ctx) {
+            if (pos.length != 1 ||
+                pos.first is! QudsFlagsValue ||
+                (pos.first as QudsFlagsValue).flagsType.name !=
+                    flagsType.name) {
+              throw QudsRuntimeException(
+                  '${flagsType.name}.contains(...) expects ${flagsType.name}.',
+                  ctx.span);
+            }
+            return containsFlag(pos.first as QudsFlagsValue);
+          },
+          isSync: true,
+        );
+      case 'toString':
+        return QudsNativeFunction(
+          'toString',
+          (pos, named, ctx) => toString(),
+          isSync: true,
+        );
+    }
+    throw QudsRuntimeException(
+        'Flags `${flagsType.name}` has no member `$memberName`.', span);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is QudsFlagsValue &&
+      other.flagsType.name == flagsType.name &&
+      other.mask == mask;
+
+  @override
+  int get hashCode => Object.hash(flagsType.name, mask);
+
+  @override
+  String toString() => '$bits';
+}
+
 /// Interface for runtime objects that expose a custom Quds type name.
 abstract interface class QudsNamedType {
   String get qudsTypeName;

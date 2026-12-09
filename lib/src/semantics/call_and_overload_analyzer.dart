@@ -106,6 +106,35 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
             Symbol(callee.name, callee.name, '($expectedArg) -> $returnType');
         return returnType;
       }
+      final flagsInfo = model.flags[unitName];
+      if (flagsInfo != null) {
+        final sym = _scope.lookup(unitName);
+        if (sym != null) model.references[callee.object] = sym;
+        model.types[callee.object] = flagsInfo.name;
+        if (callee.name == 'fromNames') {
+          if (node.arguments.length != 1 ||
+              node.arguments.single.name != null) {
+            error(
+                'E300',
+                '${flagsInfo.name}.fromNames(names) expects a single List<String> argument',
+                node);
+          }
+          final argType = expression(node.arguments.single.value);
+          if (!compatible(argType, 'List<String>')) {
+            error(
+                'E300',
+                '${flagsInfo.name}.fromNames(...) expects List<String>, got $argType',
+                node.arguments.single.value);
+          }
+          model.references[callee] = Symbol(
+              'fromNames', 'fromNames', '(List<String>) -> ${flagsInfo.name}');
+          return flagsInfo.name;
+        }
+        error(
+            'E300',
+            'Unknown static method "${callee.name}" on flags ${flagsInfo.name}',
+            callee);
+      }
       final owner = _scope.lookup(unitName);
       if (owner?.namespace != null) {
         return _callPrefixed(node, callee, owner!);

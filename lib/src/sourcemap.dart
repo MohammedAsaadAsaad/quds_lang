@@ -502,6 +502,7 @@ List<Map<String, Object>> _qudsLocals(
       case AliasDeclaration():
       case UnitDeclaration():
       case BijectionDeclaration():
+      case FlagsDeclaration():
       case AnnotationDeclaration():
         break;
     }

@@ -67,6 +67,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
       if (node is ClassDeclaration) emitClass(node);
       if (node is UnitDeclaration) _emitUnit(node);
       if (node is BijectionDeclaration) _emitBijection(node);
+      if (node is FlagsDeclaration) _emitFlags(node);
       if (node is ExtensionDeclaration) emitExtension(node);
     }
     for (final owner in topLevel.whereType<ClassDeclaration>()) {
@@ -87,6 +88,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
           node is! ClassDeclaration &&
           node is! UnitDeclaration &&
           node is! BijectionDeclaration &&
+          node is! FlagsDeclaration &&
           node is! ExtensionDeclaration &&
           node is! AliasDeclaration &&
           node is! AnnotationDeclaration &&
@@ -113,6 +115,71 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
   String _dartBijectionLiteral(Object value) {
     if (value is String) return "'${_quote(value)}'";
     return '$value';
+  }
+
+  void _emitFlags(FlagsDeclaration node) {
+    final info = model.flags[node.name];
+    if (info == null) return;
+    final name = info.name;
+    final big = info.usesBigInt;
+    final rep = info.bitsType;
+    String bitsLit(BigInt v) {
+      if (!big) return v.toInt().toString();
+      if (v == BigInt.zero) return 'BigInt.zero';
+      return "BigInt.parse('${v.toString()}')";
+    }
+
+    _out.writeln();
+    _nextOutputLine++;
+    line('extension type const $name._($rep bits) {');
+    _depth++;
+    final kw = big ? 'static final' : 'static const';
+    for (final entry in info.members.entries) {
+      line('$kw $name ${entry.key} = $name._(${bitsLit(entry.value)});');
+    }
+    if (!big) {
+      final allInt = info.allMask.toInt();
+      line(
+          'static $name? \$qudsFromBits(int raw) => (raw < 0 || (raw & ~$allInt) != 0) ? null : $name._(raw);');
+    } else {
+      line(
+          'static $name? \$qudsFromBits(BigInt raw) => (raw.isNegative || (raw & ~all.bits) != BigInt.zero) ? null : $name._(raw);');
+    }
+    // fromNames(List<String>)
+    line('static $name fromNames(List<String> items) {');
+    _depth++;
+    line('var acc = ${big ? 'BigInt.zero' : '0'};');
+    line('for (final item in items) {');
+    _depth++;
+    line('switch (item) {');
+    _depth++;
+    for (final entry in info.members.entries) {
+      if (entry.key == 'none') continue;
+      line("case '${_quote(entry.key)}': acc |= ${entry.key}.bits;");
+    }
+    line("default: throw ArgumentError('Unknown flag \$item for $name');");
+    _depth--;
+    line('}');
+    _depth--;
+    line('}');
+    line('return $name._(acc);');
+    _depth--;
+    line('}');
+
+    line('bool get isEmpty => bits == ${big ? 'BigInt.zero' : '0'};');
+    line('bool get isNotEmpty => bits != ${big ? 'BigInt.zero' : '0'};');
+    line('bool contains($name flag) => (bits & flag.bits) == flag.bits;');
+    final nameChecks = [
+      for (final (fname, mask) in info.baseFlags)
+        "if ((bits & ${bitsLit(mask)}) != ${big ? 'BigInt.zero' : '0'}) '${_quote(fname)}'",
+    ].join(', ');
+    line('List<String> get names => <String>[$nameChecks];');
+    line('$name operator |($name other) => $name._(bits | other.bits);');
+    line('$name operator &($name other) => $name._(bits & other.bits);');
+    line('$name operator ^($name other) => $name._(bits ^ other.bits);');
+    line('$name operator -($name other) => $name._(bits & ~other.bits);');
+    _depth--;
+    line('}');
   }
 
   void _emitBijection(BijectionDeclaration node) {

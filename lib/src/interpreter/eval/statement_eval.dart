@@ -315,6 +315,9 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
       case BijectionDeclaration():
         _registerBijection(stmt, env);
         return null;
+      case FlagsDeclaration():
+        _registerFlags(stmt, env);
+        return null;
 
       case ExtensionDeclaration():
         registerExtension(stmt, env);
@@ -1430,5 +1433,90 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
       toLeftAccessor: stmt.leftName == null ? null : 'to${cap(stmt.leftName!)}',
     );
     env.define(stmt.name, bij);
+  }
+
+  @override
+  void _registerFlags(FlagsDeclaration stmt, QudsEnvironment env) {
+    bool isSingleBit(BigInt v) =>
+        v > BigInt.zero && (v & (v - BigInt.one)) == BigInt.zero;
+
+    (BigInt, bool) evalFlag(Expression expr, Map<String, BigInt> map) {
+      switch (expr) {
+        case Literal(:final value):
+          if (value is int) return (BigInt.from(value), false);
+          throw QudsRuntimeException(
+              'Flag value in `${stmt.name}` must be an integer.', expr.span);
+        case Identifier(:final name):
+          final hit = map[name];
+          if (hit == null) {
+            throw QudsRuntimeException(
+                'Unknown flag `$name` in `${stmt.name}`.', expr.span);
+          }
+          return (hit, true);
+        case BinaryExpression(:final left, :final operator, :final right):
+          final (l, lr) = evalFlag(left, map);
+          final (r, rr) = evalFlag(right, map);
+          final ref = lr || rr;
+          return switch (operator) {
+            '<<' => (l << r.toInt(), ref),
+            '|' => (l | r, ref),
+            '&' => (l & r, ref),
+            '^' => (l ^ r, ref),
+            '-' => (l & ~r, ref),
+            _ => throw QudsRuntimeException(
+                'Unsupported operator `$operator` in flags `${stmt.name}`.',
+                expr.span),
+          };
+        default:
+          throw QudsRuntimeException(
+              'Flag value in `${stmt.name}` must be constant.', expr.span);
+      }
+    }
+
+    final members = <String, BigInt>{};
+    final baseFlags = <(String, BigInt)>[];
+    final usedBits = <int>{};
+    var nextAutoBit = 0;
+    for (final entry in stmt.entries) {
+      if (entry.valueExpr == null) {
+        while (usedBits.contains(nextAutoBit)) {
+          nextAutoBit++;
+        }
+        final mask = BigInt.one << nextAutoBit;
+        usedBits.add(nextAutoBit);
+        members[entry.name] = mask;
+        baseFlags.add((entry.name, mask));
+        nextAutoBit++;
+      } else {
+        final (mask, ref) = evalFlag(entry.valueExpr!, members);
+        members[entry.name] = mask;
+        if (!ref && isSingleBit(mask)) {
+          final bit = mask.bitLength - 1;
+          if (!usedBits.add(bit)) {
+            throw QudsRuntimeException(
+              'Duplicate flag bit $bit in flags `${stmt.name}`.',
+              entry.valueExpr!.span,
+            );
+          }
+          baseFlags.add((entry.name, mask));
+        }
+      }
+    }
+    var allMask = BigInt.zero;
+    for (final (_, m) in baseFlags) {
+      allMask |= m;
+    }
+    for (final m in members.values) {
+      allMask |= m;
+    }
+    final usesBigInt = allMask.bitLength > 31;
+    final flagsType = QudsFlagsType(
+      name: stmt.name,
+      usesBigInt: usesBigInt,
+      baseFlags: baseFlags,
+      members: {'none': BigInt.zero, ...members, 'all': allMask},
+      allMask: allMask,
+    );
+    env.define(stmt.name, flagsType);
   }
 }

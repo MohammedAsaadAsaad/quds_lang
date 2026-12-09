@@ -148,6 +148,10 @@ class SemanticModel {
   })>{};
   final bijections = <String, BijectionInfo>{};
   final bijectionIndexForward = <IndexExpression, bool>{};
+  final flags = <String, FlagsInfo>{};
+  final flagMembershipOps = <Node, bool>{}; // true = `in`, false = `not in`
+  final flagConversions =
+      <ConversionExpression, ({FlagsInfo flags, bool toBits})>{};
   final references = <Node, Symbol>{};
   final declarations = <Node, Symbol>{};
   final assignments = <Binding>{};
@@ -846,4 +850,34 @@ class BijectionInfo {
   final String? toRightAccessor;
   final String? toLeftAccessor;
   final List<(Object, Object)> entries;
+}
+
+/// Static metadata for a type-safe `flags` bitflag declaration.
+class FlagsInfo {
+  /// Creates a [FlagsInfo].
+  const FlagsInfo({
+    required this.declaration,
+    required this.name,
+    required this.usesBigInt,
+    required this.baseFlags,
+    required this.members,
+    required this.allMask,
+  });
+
+  final FlagsDeclaration declaration;
+  final String name;
+
+  /// True when any bit index >= 31 (auto-upgraded to BigInt for VM+Web safety).
+  final bool usesBigInt;
+
+  /// Single-bit base flags in declaration order.
+  final List<(String, BigInt)> baseFlags;
+
+  /// All declared flags, composite aliases, plus `none` and `all`.
+  final Map<String, BigInt> members;
+
+  /// Bitwise OR of all base flags.
+  final BigInt allMask;
+
+  String get bitsType => usesBigInt ? 'BigInt' : 'int';
 }

@@ -120,6 +120,7 @@ abstract class _ParserBase {
   Statement typeForm(SourceSpan span, {String visibility = ''});
   Statement unitDeclaration(SourceSpan span, {String visibility = ''});
   Statement bijectionDeclaration(SourceSpan span, {String visibility = ''});
+  Statement flagsDeclaration(SourceSpan span, {String visibility = ''});
 
   ClassDeclaration mixinDeclaration(SourceSpan span, List<Metadata> notes,
       {List<String> modifiers = const [], String visibility = ''});

@@ -201,6 +201,11 @@ mixin _StatementParserMixin on _ParserBase {
             peek(2).kind == TokenKind.leftParen)) {
       return bijectionDeclaration(span, visibility: topVisibility);
     }
+    if (word('flags') &&
+        peek().kind == TokenKind.identifier &&
+        peek(2).kind == TokenKind.colon) {
+      return flagsDeclaration(span, visibility: topVisibility);
+    }
     if (word('enum')) {
       return enumDeclaration(span, notes, visibility: topVisibility);
     }

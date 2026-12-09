@@ -85,6 +85,7 @@ class _WebDartPreviewEmitter {
           stmt is AliasDeclaration ||
           stmt is UnitDeclaration ||
           stmt is BijectionDeclaration ||
+          stmt is FlagsDeclaration ||
           stmt is ExtensionDeclaration) {
         decls.add(stmt);
       } else {
@@ -179,6 +180,8 @@ class _WebDartPreviewEmitter {
         _emitUnitPreview(stmt);
       case BijectionDeclaration():
         _emitBijectionPreview(stmt);
+      case FlagsDeclaration():
+        _emitFlagsPreview(stmt);
       case Binding():
         _emitBinding(stmt);
       case ReturnStatement():
@@ -843,6 +846,25 @@ class _WebDartPreviewEmitter {
       final p = bij.rightName ?? 'value';
       _out.writeln(
           '${_pad}static Object? to${cap(bij.leftName!)}(Object $p) => backward[$p];');
+    }
+    _indent--;
+    _out.writeln('$_pad}');
+  }
+
+  void _emitFlagsPreview(FlagsDeclaration f) {
+    _out.writeln('${_pad}extension type const ${f.name}._(int bits) {');
+    _indent++;
+    _out.writeln('${_pad}static const ${f.name} none = ${f.name}._(0);');
+    var nextBit = 0;
+    for (final e in f.entries) {
+      if (e.valueExpr == null) {
+        _out.writeln(
+            '${_pad}static const ${f.name} ${e.name} = ${f.name}._(1 << $nextBit);');
+        nextBit++;
+      } else {
+        _out.writeln(
+            '${_pad}static const ${f.name} ${e.name} = ${f.name}._(${_expr(e.valueExpr!)});');
+      }
     }
     _indent--;
     _out.writeln('$_pad}');

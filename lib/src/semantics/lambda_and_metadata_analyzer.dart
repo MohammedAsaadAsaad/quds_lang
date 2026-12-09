@@ -1001,6 +1001,52 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       }
       error('E300', 'No member ${node.name} on bijection $base', node);
     }
+    final flagsInfo = model.flags[base];
+    if (flagsInfo != null) {
+      final isStaticRef = node.object is Identifier &&
+          (node.object as Identifier).name == flagsInfo.name;
+      if (isStaticRef && flagsInfo.members.containsKey(node.name)) {
+        model.references[node] = Symbol(node.name, node.name, flagsInfo.name);
+        return flagsInfo.name;
+      }
+      if (isStaticRef && node.name == 'fromNames') {
+        final t = '(List<String>) -> ${flagsInfo.name}';
+        model.references[node] = Symbol('fromNames', 'fromNames', t);
+        return t;
+      }
+      if (!isStaticRef) {
+        if (node.name == 'bits') {
+          final t = node.nullAware || isNullableType(type)
+              ? nullableType(flagsInfo.bitsType)
+              : flagsInfo.bitsType;
+          model.references[node] = Symbol('bits', 'bits', t);
+          return t;
+        }
+        if (node.name == 'isEmpty' || node.name == 'isNotEmpty') {
+          final t = node.nullAware || isNullableType(type) ? 'bool?' : 'bool';
+          model.references[node] = Symbol(node.name, node.name, t);
+          return t;
+        }
+        if (node.name == 'names') {
+          final t = node.nullAware || isNullableType(type)
+              ? 'List<String>?'
+              : 'List<String>';
+          model.references[node] = Symbol('names', 'names', t);
+          return t;
+        }
+        if (node.name == 'contains') {
+          final t = '(${flagsInfo.name}) -> bool';
+          model.references[node] = Symbol('contains', 'contains', t);
+          return node.nullAware || isNullableType(type) ? nullableType(t) : t;
+        }
+        if (node.name == 'toString') {
+          const t = '() -> String';
+          model.references[node] = Symbol('toString', 'toString', t);
+          return node.nullAware || isNullableType(type) ? nullableType(t) : t;
+        }
+      }
+      error('E300', 'No member ${node.name} on flags $base', node);
+    }
     if (node.name == 'length' &&
         (base == 'String' ||
             base.startsWith('List<') ||
@@ -3278,10 +3324,62 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       if (compatible(right, left)) return left;
     }
     if (op == 'in' || op == 'not in') {
+      final leftFlags = !isNullableType(left) ? model.flags[left] : null;
+      final rightFlags = !isNullableType(right) ? model.flags[right] : null;
+      if (leftFlags != null || rightFlags != null) {
+        if (leftFlags == null ||
+            rightFlags == null ||
+            leftFlags.name != rightFlags.name) {
+          error(
+            'E300',
+            'Operator $op requires matching flags types, got $left and $right',
+            node,
+          );
+        }
+        model.flagMembershipOps[node] = op == 'in';
+        return 'bool';
+      }
       if (!_membership(left, right)) {
         fail('Operator $op is incompatible with $left and $right', node);
       }
       return 'bool';
+    }
+    final leftFlagsBase = model.flags[unwrap(left)];
+    final rightFlagsBase = model.flags[unwrap(right)];
+    if (leftFlagsBase != null || rightFlagsBase != null) {
+      if (op == '==' || op == '!=') {
+        if (leftFlagsBase != null &&
+            rightFlagsBase != null &&
+            leftFlagsBase.name != rightFlagsBase.name) {
+          error(
+            'E300',
+            'Cannot compare different flags ${leftFlagsBase.name} and ${rightFlagsBase.name}',
+            node,
+          );
+        }
+        if ((leftFlagsBase != null &&
+                right != 'Null' &&
+                rightFlagsBase == null) ||
+            (rightFlagsBase != null &&
+                left != 'Null' &&
+                leftFlagsBase == null)) {
+          error(
+            'E300',
+            'Cannot compare flags with $left and $right',
+            node,
+          );
+        }
+        return 'bool';
+      }
+      final leftFlags = !isNullableType(left) ? leftFlagsBase : null;
+      final rightFlags = !isNullableType(right) ? rightFlagsBase : null;
+      if (leftFlags != null &&
+          rightFlags != null &&
+          leftFlags.name == rightFlags.name &&
+          const {'|', '&', '^', '-'}.contains(op)) {
+        return leftFlags.name;
+      }
+      error('E300', 'Operator $op is not defined for $left and $right', node);
     }
     if (op == 'and' || op == 'or') {
       if (left == 'bool?' || right == 'bool?') {

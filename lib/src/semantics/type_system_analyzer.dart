@@ -141,6 +141,30 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
         return node.safe ? nullableType(node.type) : node.type;
       }
     }
+    final sourceFlags = model.flags[source];
+    if (sourceFlags != null) {
+      if (target == sourceFlags.bitsType) {
+        model.flagConversions[node] = (flags: sourceFlags, toBits: true);
+        return node.safe || isNullableType(raw) ? nullableType(target) : target;
+      }
+      error(
+        'E300',
+        'Cannot convert flags ${sourceFlags.name} to $target (expected ${sourceFlags.bitsType})',
+        node,
+      );
+    }
+    final targetFlags = model.flags[target];
+    if (targetFlags != null) {
+      if (!compatible(source, targetFlags.bitsType)) {
+        error(
+          'E300',
+          'Cannot convert $source to flags ${targetFlags.name} (expected ${targetFlags.bitsType})',
+          node,
+        );
+      }
+      model.flagConversions[node] = (flags: targetFlags, toBits: false);
+      return node.safe || isNullableType(raw) ? nullableType(target) : target;
+    }
     validateType(target, node, allowVoid: false);
     if (source != target) {
       final plan = _customConversion(raw, node.type, node, implicitOnly: false);

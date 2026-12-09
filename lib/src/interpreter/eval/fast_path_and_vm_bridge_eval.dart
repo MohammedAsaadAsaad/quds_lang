@@ -101,6 +101,9 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
       case BijectionDeclaration():
         _registerBijection(stmt, env);
         return null;
+      case FlagsDeclaration():
+        _registerFlags(stmt, env);
+        return null;
       case ExpressionStatement(:final expression):
         return _evalExprFast(expression, env);
       case Binding():
@@ -2196,7 +2199,7 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
     bool safe,
     SourceSpan span,
   ) =>
-      _applyConversion(v, type, safe, span);
+      _applyConversion(v, type, safe, span, env: globalEnv);
 
   /// Enforces collection size policy.
   void vmCheckCollectionSize(int size, SourceSpan span) =>

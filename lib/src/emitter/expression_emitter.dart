@@ -289,6 +289,12 @@ mixin _ExpressionEmitter on _DartEmitterBase {
 
   String _binary(BinaryExpression node,
       {required bool constantContext, required bool childOpaque}) {
+    final flagIn = model.flagMembershipOps[node];
+    if (flagIn != null) {
+      final l = expression(node.left, constantContext: constantContext);
+      final r = expression(node.right, constantContext: constantContext);
+      return flagIn ? '(($r).contains($l))' : '(!($r).contains($l))';
+    }
     final compound = model.unitCompoundOps[node];
     if (compound != null) {
       final l = expression(node.left, constantContext: constantContext);
@@ -3050,6 +3056,38 @@ mixin _ExpressionEmitter on _DartEmitterBase {
         return '(() { final $tmp = $operand; return $tmp == null ? null : $tmp.value / $factor; })()';
       }
       return '(($operand).value / $factor)';
+    }
+    final flagConv = model.flagConversions[node];
+    if (flagConv != null) {
+      final operand = expression(node.operand);
+      final sourceType = model.types[node.operand]!;
+      final sourceNullable = isNullableType(stripReadonlyType(sourceType));
+      final flagsName = flagConv.flags.name;
+      if (flagConv.toBits) {
+        if (sourceNullable) {
+          if (node.safe || isNullableType(node.type)) {
+            return '($operand)?.bits';
+          }
+          _requireReadonlyRuntime();
+          final tmp = '_qf${_temps++}';
+          return '(() { final $tmp = $operand; if ($tmp == null) throw $_readonlyRuntime.ConversionError(\'null to ${node.type}\'); return $tmp.bits; })()';
+        }
+        return '($operand).bits';
+      }
+      if (node.safe || isNullableType(node.type)) {
+        if (sourceNullable) {
+          final tmp = '_qf${_temps++}';
+          return '(() { final $tmp = $operand; return $tmp == null ? null : $flagsName.\$qudsFromBits($tmp); })()';
+        }
+        return '$flagsName.\$qudsFromBits($operand)';
+      }
+      _requireReadonlyRuntime();
+      final tmp = '_qf${_temps++}';
+      final wrapped = '_qw${_temps++}';
+      if (sourceNullable) {
+        return '(() { final $tmp = $operand; final $wrapped = $tmp == null ? null : $flagsName.\$qudsFromBits($tmp); if ($wrapped == null) throw $_readonlyRuntime.ConversionError(\'\$$tmp to $flagsName\'); return $wrapped; })()';
+      }
+      return '(() { final $tmp = $operand; final $wrapped = $flagsName.\$qudsFromBits($tmp); if ($wrapped == null) throw $_readonlyRuntime.ConversionError(\'\$$tmp to $flagsName\'); return $wrapped; })()';
     }
     final custom = model.explicitConversions[node];
     if (custom != null) {

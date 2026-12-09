@@ -1,0 +1,94 @@
+flags Permission:
+  read
+  write
+  delete
+  export
+  editor = read | write
+  admin = read | write | delete | export
+
+flags StablePerm:
+  read = 1 << 0
+  comment = 1 << 3
+  write = 1 << 1
+  delete = 1 << 2
+  mod = write | comment
+
+flags BigPerms:
+  p0 = 1 << 0
+  p5 = 1 << 5
+  p35 = 1 << 35
+  combo = p0 | p35
+
+test "auto-shifted flags support |, &, ^, -, in, not in, none, all, bits, names, fromNames":
+  var p = Permission.read | Permission.write
+  expect(Permission.read in p, equals(true))
+  expect(Permission.write in p, equals(true))
+  expect(Permission.editor in p, equals(true))
+  expect(Permission.delete in p, equals(false))
+  expect(Permission.delete not in p, equals(true))
+  expect(p.isEmpty, equals(false))
+  expect(p.isNotEmpty, equals(true))
+  expect(p.bits, equals(3))
+  expect(p.names, equals(["read", "write"]))
+
+  p = p | Permission.export
+  p = p - Permission.write
+  expect(p.names, equals(["read", "export"]))
+
+  p = p ^ Permission.delete
+  expect(Permission.delete in p, equals(true))
+
+  both = p & Permission.admin
+  expect(both, equals(p))
+
+  restored = Permission.fromNames(["read", "delete"])
+  expect(restored, equals(Permission.read | Permission.delete))
+  expect(Permission.none.isEmpty, equals(true))
+  expect(Permission.admin, equals(Permission.all))
+
+test "explicit bit pinning preserves bit positions across insertions":
+  expect(StablePerm.read.bits, equals(1))
+  expect(StablePerm.write.bits, equals(2))
+  expect(StablePerm.delete.bits, equals(4))
+  expect(StablePerm.comment.bits, equals(8))
+  expect(StablePerm.mod.bits, equals(10))
+  expect(StablePerm.comment in StablePerm.mod, equals(true))
+  expect(StablePerm.mod.names, equals(["comment", "write"]))
+
+test "flags to int and raw bits to? / to Flags validate masks":
+  p = Permission.read | Permission.delete
+  raw: int = p to int
+  expect(raw, equals(5))
+
+  ok = raw to? Permission
+  expect(ok, equals(p))
+  bad = 999 to? Permission
+  expect(bad, equals(null))
+  neg = (-1) to? Permission
+  expect(neg, equals(null))
+
+  strict = 5 to Permission
+  expect(strict, equals(p))
+
+  var threw = false
+  try:
+    nope = 999 to Permission
+    print nope
+  catch err: ConversionError:
+    threw = true
+  expect(threw, equals(true))
+
+test "flags with bit >= 31 auto-upgrade to BigInt seamlessly":
+  b = BigPerms.p0 | BigPerms.p35
+  expect(b, equals(BigPerms.combo))
+  expect(BigPerms.p35 in b, equals(true))
+  expect(BigPerms.p5 in b, equals(false))
+  expect(b.names, equals(["p0", "p35"]))
+  b2 = b - BigPerms.p0
+  expect(b2, equals(BigPerms.p35))
+  bits: BigInt = b2 to BigInt
+  expect(bits, equals(BigInt.one << 35))
+  roundtrip = bits to? BigPerms
+  expect(roundtrip, equals(BigPerms.p35))
+  invalid = (BigInt.one << 40) to? BigPerms
+  expect(invalid, equals(null))

@@ -1933,6 +1933,7 @@ class QudsLiveStaticAnalyzer {
         case AliasDeclaration():
         case UnitDeclaration():
         case BijectionDeclaration():
+        case FlagsDeclaration():
         case AnnotationDeclaration():
           break;
       }

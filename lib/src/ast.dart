@@ -1059,6 +1059,45 @@ class BijectionDeclaration extends Statement {
   final String visibility;
 }
 
+/// A single entry in a `flags` declaration (either bare auto-shifted or `name = expr`).
+class FlagEntry {
+  /// Creates a [FlagEntry].
+  const FlagEntry(this.name, this.valueExpr, this.span);
+
+  /// Flag member name (e.g. `read`, `admin`).
+  final String name;
+
+  /// Optional explicit bit shift or composite expression (null = auto next free bit).
+  final Expression? valueExpr;
+
+  /// Source span of this entry.
+  final SourceSpan span;
+}
+
+/// AST node representing a type-safe `flags` bitflag declaration.
+class FlagsDeclaration extends Statement {
+  /// Creates a [FlagsDeclaration].
+  const FlagsDeclaration(
+    this.name,
+    this.entries,
+    super.span, {
+    this.documentation,
+    this.visibility = '',
+  });
+
+  /// The flags type name (e.g. `Permission`).
+  final String name;
+
+  /// Declared flag entries.
+  final List<FlagEntry> entries;
+
+  /// `#` or `///` lines immediately above this declaration.
+  final String? documentation;
+
+  /// Empty or `internal`.
+  final String visibility;
+}
+
 /// AST node representing a require statement.
 class RequireStatement extends Statement {
   /// Creates a [RequireStatement] AST node.

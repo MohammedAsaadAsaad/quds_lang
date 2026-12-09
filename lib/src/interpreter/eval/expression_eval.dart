@@ -1368,6 +1368,30 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
     Object? right,
     SourceSpan span,
   ) async {
+    // Type-safe `flags` bitflag operations (`|`, `&`, `^`, `-`, `in`, `not in`, `==`, `!=`).
+    if (left is QudsFlagsValue || right is QudsFlagsValue) {
+      if (op == '==') return qudsEquals(left, right);
+      if (op == '!=') return !qudsEquals(left, right);
+      if (left is QudsFlagsValue &&
+          right is QudsFlagsValue &&
+          left.flagsType.name == right.flagsType.name) {
+        return switch (op) {
+          '|' => left.flagsType.wrap(left.mask | right.mask),
+          '&' => left.flagsType.wrap(left.mask & right.mask),
+          '^' => left.flagsType.wrap(left.mask ^ right.mask),
+          '-' => left.flagsType.wrap(left.mask & ~right.mask),
+          'in' => right.containsFlag(left),
+          'not in' => !right.containsFlag(left),
+          _ => throw QudsRuntimeException(
+              'Operator `$op` is not defined for flags `${left.flagsType.name}`.',
+              span),
+        };
+      }
+      throw QudsRuntimeException(
+        'Operator `$op` is not defined for `${qudsTypeName(left)}` and `${qudsTypeName(right)}`.',
+        span,
+      );
+    }
     // Compound compile-time unit algebra (including Duration <-> unit).
     if ((left is QudsUnitValue || left is Duration) &&
         (right is QudsUnitValue || right is Duration) &&
@@ -1806,6 +1830,26 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
       }
       if (base == unit.underlyingType) return value.value;
       if (unit.isInt && base == 'double') return value.value.toDouble();
+    }
+
+    // Convert a QudsFlagsValue to its underlying bits (`perms to int` / `to BigInt`).
+    if (value is QudsFlagsValue) {
+      if (base == (value.flagsType.usesBigInt ? 'BigInt' : 'int')) {
+        return value.bits;
+      }
+    }
+
+    // Convert raw bits (`int` or `BigInt`) to a `flags` type (`raw to? Permission` / `raw to Permission`).
+    final targetFlagsObj = (env ?? globalEnv).resolveSlot(base)?.value;
+    if (targetFlagsObj is QudsFlagsType) {
+      final wrapped = targetFlagsObj.tryFromBits(value);
+      if (wrapped != null) return wrapped;
+      if (safe || nullable) return null;
+      throw QudsThrownValue(
+        QudsConversionError('Cannot convert `$value` to `$base`.'),
+        span,
+        stackFrames,
+      );
     }
 
     // Unwrap an extensionType instance (`port to int` / `port to? int`).

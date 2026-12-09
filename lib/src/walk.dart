@@ -75,6 +75,10 @@ void walkAst(Node node, void Function(Node node) visit,
           walkAst(entry.left, visit);
           walkAst(entry.right, visit);
         }
+      case FlagsDeclaration(:final entries):
+        for (final entry in entries) {
+          if (entry.valueExpr != null) walkAst(entry.valueExpr!, visit);
+        }
       case UnaryExpression(:final operand):
         walkAst(operand, visit);
       case BinaryExpression(:final left, :final right):

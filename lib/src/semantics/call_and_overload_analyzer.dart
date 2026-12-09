@@ -311,8 +311,10 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
           _mutating.contains(callee.name)) {
         error('E307', 'A readonly reference cannot be mutated', callee);
       }
-      final objectType =
+      final rawObjType =
           nullableExtension ? objectTypeRaw : unwrap(objectTypeRaw);
+      final objectType =
+          model.literalUnions[rawObjType]?.baseType ?? rawObjType;
       if (rawObject.startsWith('readonly ') && _typedStorage(objectType)) {
         final name = callee.name;
         final shape = _nativeShape(objectType)!;

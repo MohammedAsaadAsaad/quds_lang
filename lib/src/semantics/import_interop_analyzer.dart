@@ -1083,6 +1083,7 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
     if (_typeNames.contains(type) ||
         model.units.containsKey(nonNullableType(type)) ||
         model.flags.containsKey(nonNullableType(type)) ||
+        model.literalUnions.containsKey(nonNullableType(type)) ||
         type == 'dynamic' ||
         type == 'Never' ||
         type == 'Invocation') {

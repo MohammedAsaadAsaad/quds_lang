@@ -997,6 +997,11 @@ mixin _ExpressionEmitter on _DartEmitterBase {
     }
 
     final dart = model.references[node]?.dartName ?? node.name;
+    if (node.object is Identifier &&
+        model.literalUnions.containsKey((node.object as Identifier).name) &&
+        node.name == 'values') {
+      return '_\$qudsLitUnionValues_${(node.object as Identifier).name}';
+    }
     if (model.staticValueOwners[node] case final owner?) {
       return '${_dartType(owner)}.$dart';
     }
@@ -1376,8 +1381,17 @@ mixin _ExpressionEmitter on _DartEmitterBase {
       final guard = arm.guard == null ? '' : ' when ${expression(arm.guard!)}';
       return 'case ${_pattern(arm.pattern)}$guard: return ${expression(arm.result)};';
     }).join(' ');
+    final needsDefault = rawMatched != null &&
+        model.literalUnions
+            .containsKey(nonNullableType(stripReadonlyType(rawMatched))) &&
+        node.arms.every((a) =>
+            a.guard != null ||
+            (a.pattern is! WildcardPattern && a.pattern is! BindingPattern));
+    final fallback = needsDefault
+        ? ' default: throw StateError(\'Unreachable literal union value\');'
+        : '';
     _matched = saved;
-    return '(() { switch (${expression(node.value)}) { $arms } })()';
+    return '(() { switch (${expression(node.value)}) { $arms$fallback } })()';
   }
 
   String _runtimeStep(Expression step) {
@@ -3088,6 +3102,29 @@ mixin _ExpressionEmitter on _DartEmitterBase {
         return '(() { final $tmp = $operand; final $wrapped = $tmp == null ? null : $flagsName.\$qudsFromBits($tmp); if ($wrapped == null) throw $_readonlyRuntime.ConversionError(\'\$$tmp to $flagsName\'); return $wrapped; })()';
       }
       return '(() { final $tmp = $operand; final $wrapped = $flagsName.\$qudsFromBits($tmp); if ($wrapped == null) throw $_readonlyRuntime.ConversionError(\'\$$tmp to $flagsName\'); return $wrapped; })()';
+    }
+    final litConv = model.literalUnionConversions[node];
+    if (litConv != null) {
+      final operand = expression(node.operand);
+      final sourceType = model.types[node.operand]!;
+      final sourceNullable = isNullableType(stripReadonlyType(sourceType));
+      final unionName = litConv.union.name;
+      final base = litConv.union.baseType;
+      if (litConv.toBase) {
+        if (sourceNullable && !node.safe && !isNullableType(node.type)) {
+          _requireReadonlyRuntime();
+          final tmp = '_ql${_temps++}';
+          return '(() { final $tmp = $operand; if ($tmp == null) throw $_readonlyRuntime.ConversionError(\'null to $base\'); return $tmp; })()';
+        }
+        return operand;
+      }
+      final setName = '_\$qudsLitUnionSet_$unionName';
+      final tmp = '_ql${_temps++}';
+      if (node.safe || isNullableType(node.type)) {
+        return '(() { final $tmp = $operand; return $tmp != null && $setName.contains($tmp) ? ($tmp as $unionName) : null; })()';
+      }
+      _requireReadonlyRuntime();
+      return '(() { final $tmp = $operand; if ($tmp == null || !$setName.contains($tmp)) throw $_readonlyRuntime.ConversionError(\'\$$tmp to $unionName\'); return $tmp as $unionName; })()';
     }
     final custom = model.explicitConversions[node];
     if (custom != null) {

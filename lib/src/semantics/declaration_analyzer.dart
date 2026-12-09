@@ -236,6 +236,8 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
           registerBijection(statement);
         case FlagsDeclaration():
           registerFlags(statement);
+        case LiteralUnionDeclaration():
+          registerLiteralUnion(statement);
         case ImportDeclaration():
           registerImport(statement);
         case PartDirective():
@@ -3248,5 +3250,63 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
           expr,
         );
     }
+  }
+
+  void registerLiteralUnion(LiteralUnionDeclaration node) {
+    if (_global.symbols.containsKey(node.name) ||
+        model.units.containsKey(node.name) ||
+        model.bijections.containsKey(node.name) ||
+        model.flags.containsKey(node.name) ||
+        model.literalUnions.containsKey(node.name)) {
+      error('E300', 'Duplicate declaration ${node.name}', node);
+    }
+    if (node.values.isEmpty) {
+      error('E300',
+          'Literal union ${node.name} must declare at least one literal', node);
+    }
+    String? baseType;
+    final values = <Object>[];
+    final seen = <Object>{};
+    for (final expr in node.values) {
+      final val = extractConstLiteralValue(expr);
+      if (val == null) {
+        error(
+          'E300',
+          'Literal union ${node.name} only supports String or int literals',
+          expr,
+        );
+      }
+      final kind = val is String ? 'String' : 'int';
+      if (baseType == null) {
+        baseType = kind;
+      } else if (baseType != kind) {
+        error(
+          'E300',
+          'Literal union ${node.name} cannot mix $baseType and $kind literals',
+          expr,
+        );
+      }
+      if (!seen.add(val)) {
+        final shown = val is String ? '"$val"' : '$val';
+        error(
+          'E300',
+          'Duplicate literal value $shown in literal union ${node.name}',
+          expr,
+        );
+      }
+      values.add(val);
+    }
+    final info = LiteralUnionInfo(
+      declaration: node,
+      name: node.name,
+      baseType: baseType!,
+      values: values,
+      valueSet: seen,
+    );
+    model.literalUnions[node.name] = info;
+    final sym = Symbol(node.name, node.name, node.name,
+        documentation: node.documentation);
+    _global.symbols[node.name] = sym;
+    model.declarations[node] = sym;
   }
 }

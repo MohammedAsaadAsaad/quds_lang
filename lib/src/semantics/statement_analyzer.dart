@@ -1015,6 +1015,7 @@ mixin _StatementAnalyzer on _AnalyzerBase {
       case UnitDeclaration():
       case BijectionDeclaration():
       case FlagsDeclaration():
+      case LiteralUnionDeclaration():
       case ExtensionDeclaration():
       case ClassDeclaration():
       case ImportDeclaration():
@@ -1665,7 +1666,33 @@ mixin _StatementAnalyzer on _AnalyzerBase {
         _bindPatternName(pattern.name, type, pattern,
             declare: declare, shadow: pattern.shadow);
       case LiteralPattern():
-        expression(pattern.literal);
+        final litUnion = model.literalUnions[unwrap(type)];
+        final savedExp = _expected;
+        _expected = null;
+        try {
+          expression(pattern.literal);
+        } finally {
+          _expected = savedExp;
+        }
+        if (litUnion != null) {
+          final isNullLit = pattern.literal is Literal &&
+              (pattern.literal as Literal).value == null;
+          if (isNullLit && isNullableType(type)) {
+            break;
+          }
+          final litVal = extractConstLiteralValue(pattern.literal);
+          if (litVal == null || !litUnion.valueSet.contains(litVal)) {
+            final shown = litVal == null
+                ? pattern.literal.runtimeType.toString()
+                : litUnion.formatValue(litVal);
+            error(
+              'E300',
+              'Pattern $shown is not a valid ${litUnion.name} '
+                  '(expected one of: ${litUnion.values.map(litUnion.formatValue).join(', ')})',
+              pattern,
+            );
+          }
+        }
       case ListPattern():
         final bareType = nonNullableType(stripReadonlyType(type));
         final isKnownCollection = bareType.startsWith('List<') ||
@@ -1901,6 +1928,17 @@ mixin _StatementAnalyzer on _AnalyzerBase {
     final toClass = _typeSymbol(to)?.classDeclaration;
     if (fromClass != null && identical(fromClass, toClass)) return true;
     if (from == 'dynamic' && to != 'void') return true;
+    final fromLitUnion = model.literalUnions[from];
+    if (fromLitUnion != null && compatible(fromLitUnion.baseType, to)) {
+      return true;
+    }
+    if (isNullableType(from) && isNullableType(to)) {
+      final fromNullableLit = model.literalUnions[unwrap(from)];
+      if (fromNullableLit != null &&
+          compatible(fromNullableLit.baseType, unwrap(to))) {
+        return true;
+      }
+    }
     if (to == 'Object' &&
         from != 'void' &&
         from != 'Null' &&

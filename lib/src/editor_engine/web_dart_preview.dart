@@ -86,6 +86,7 @@ class _WebDartPreviewEmitter {
           stmt is UnitDeclaration ||
           stmt is BijectionDeclaration ||
           stmt is FlagsDeclaration ||
+          stmt is LiteralUnionDeclaration ||
           stmt is ExtensionDeclaration) {
         decls.add(stmt);
       } else {
@@ -182,6 +183,8 @@ class _WebDartPreviewEmitter {
         _emitBijectionPreview(stmt);
       case FlagsDeclaration():
         _emitFlagsPreview(stmt);
+      case LiteralUnionDeclaration():
+        _emitLiteralUnionPreview(stmt);
       case Binding():
         _emitBinding(stmt);
       case ReturnStatement():
@@ -868,5 +871,12 @@ class _WebDartPreviewEmitter {
     }
     _indent--;
     _out.writeln('$_pad}');
+  }
+
+  void _emitLiteralUnionPreview(LiteralUnionDeclaration u) {
+    final first = u.values.isNotEmpty ? u.values.first : null;
+    final base = first is Literal && first.value is String ? 'String' : 'int';
+    final allowed = u.values.map(_expr).join(' | ');
+    _out.writeln('${_pad}typedef ${u.name} = $base; // Allowed: $allowed');
   }
 }

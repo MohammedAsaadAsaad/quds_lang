@@ -299,6 +299,7 @@ abstract class _QudsEvaluatorBase {
   void _registerUnit(UnitDeclaration stmt, QudsEnvironment env);
   void _registerBijection(BijectionDeclaration stmt, QudsEnvironment env);
   void _registerFlags(FlagsDeclaration stmt, QudsEnvironment env);
+  void _registerLiteralUnion(LiteralUnionDeclaration stmt, QudsEnvironment env);
 
   Future<Object?> _execWhile(
     WhileStatement stmt,

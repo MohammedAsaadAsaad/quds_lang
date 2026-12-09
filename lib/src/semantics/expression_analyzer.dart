@@ -14,7 +14,15 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
       DurationLiteral() => _resolveDurationOrUnit(node),
       UnitLiteral() => _resolveUnitLiteral(node),
       Identifier() => identifier(node),
-      UnaryExpression() => unary(node),
+      UnaryExpression() => () {
+          final savedExp = _expected;
+          _expected = null;
+          try {
+            return unary(node);
+          } finally {
+            _expected = savedExp;
+          }
+        }(),
       BinaryExpression() => binary(node),
       TypeTestExpression() => typeTest(node),
       ListExpression() => list(node),
@@ -59,7 +67,29 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
       SymbolExpression() => 'Symbol',
       NameofExpression() => _nameof(node),
     };
-    final resolved = _resolveType(type);
+    var resolved = _resolveType(type);
+    if (_expected != null) {
+      final litVal = extractConstLiteralValue(node);
+      if (litVal != null) {
+        final expBase = unwrap(stripReadonlyType(_resolveType(_expected!)));
+        final litUnion = model.literalUnions[expBase];
+        if (litUnion != null) {
+          final valBase = litVal is String ? 'String' : 'int';
+          if (valBase == litUnion.baseType) {
+            if (litUnion.valueSet.contains(litVal)) {
+              resolved = litUnion.name;
+            } else {
+              error(
+                'E300',
+                'Value ${litUnion.formatValue(litVal)} is not a valid ${litUnion.name} '
+                    '(expected one of: ${litUnion.values.map(litUnion.formatValue).join(', ')})',
+                node,
+              );
+            }
+          }
+        }
+      }
+    }
     model.types[node] = resolved;
     if (node is CallExpression) _markConsumedCall(node);
     return resolved;

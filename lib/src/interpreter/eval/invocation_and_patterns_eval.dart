@@ -802,6 +802,10 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
         if (value is QudsInstance) return value.qudsClass.isSubtypeOf(base);
         if (value is QudsUnitValue) return value.unitType.name == base;
         if (value is QudsFlagsValue) return value.flagsType.name == base;
+        final resolvedTypeObj = (env ?? globalEnv).resolveSlot(base)?.value;
+        if (resolvedTypeObj is QudsLiteralUnion) {
+          return resolvedTypeObj.valueSet.contains(value);
+        }
         return value.runtimeType.toString() == base;
     }
   }

@@ -923,7 +923,7 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       error('E308',
           'A nullable value is used where a non-null value is required', node);
     }
-    final base = unwrap(type);
+    var base = unwrap(type);
     final eventPayload = _eventPayload(base);
     if (eventPayload != null) {
       if (node.name != 'add') fail('No member ${node.name} on an event', node);
@@ -1046,6 +1046,21 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         }
       }
       error('E300', 'No member ${node.name} on flags $base', node);
+    }
+    final litUnionInfo = model.literalUnions[base];
+    if (litUnionInfo != null) {
+      final isStaticRef = node.object is Identifier &&
+          (node.object as Identifier).name == litUnionInfo.name;
+      if (isStaticRef) {
+        if (node.name == 'values') {
+          final t = 'List<${litUnionInfo.name}>';
+          model.references[node] = Symbol('values', 'values', t);
+          return t;
+        }
+        error('E300', 'No static member ${node.name} on literal union $base',
+            node);
+      }
+      base = litUnionInfo.baseType;
     }
     if (node.name == 'length' &&
         (base == 'String' ||
@@ -3064,6 +3079,10 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
     final value = expression(node.operand);
     if (value == 'void') fail('Void expressions cannot be operands', node);
     validateType(node.type, node, allowVoid: false);
+    final targetLitUnion = model.literalUnions[unwrap(node.type)];
+    if (targetLitUnion != null) {
+      model.literalUnionTypeTests[node] = targetLitUnion;
+    }
     if (node.operator == 'as') return _readonlyView(value, node.type);
     return 'bool';
   }
@@ -3380,6 +3399,18 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         return leftFlags.name;
       }
       error('E300', 'Operator $op is not defined for $left and $right', node);
+    }
+    final leftLitBase = model.literalUnions[unwrap(left)];
+    final rightLitBase = model.literalUnions[unwrap(right)];
+    if (leftLitBase != null) {
+      left = isNullableType(left)
+          ? nullableType(leftLitBase.baseType)
+          : leftLitBase.baseType;
+    }
+    if (rightLitBase != null) {
+      right = isNullableType(right)
+          ? nullableType(rightLitBase.baseType)
+          : rightLitBase.baseType;
     }
     if (op == 'and' || op == 'or') {
       if (left == 'bool?' || right == 'bool?') {

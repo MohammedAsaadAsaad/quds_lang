@@ -1851,6 +1851,15 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         stackFrames,
       );
     }
+    if (targetFlagsObj is QudsLiteralUnion) {
+      if (targetFlagsObj.valueSet.contains(value)) return value;
+      if (safe || nullable) return null;
+      throw QudsThrownValue(
+        QudsConversionError('Cannot convert `$value` to `$base`.'),
+        span,
+        stackFrames,
+      );
+    }
 
     // Unwrap an extensionType instance (`port to int` / `port to? int`).
     if (value is QudsInstance &&

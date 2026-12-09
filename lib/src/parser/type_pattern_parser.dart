@@ -756,6 +756,25 @@ mixin _TypePatternParserMixin on _ParserBase {
           visibility: visibility);
     }
     expect(TokenKind.equals, '=');
+    if (at(TokenKind.string) ||
+        at(TokenKind.number) ||
+        (at(TokenKind.minus) && peek().kind == TokenKind.number)) {
+      final values = <Expression>[];
+      while (true) {
+        if (at(TokenKind.string) ||
+            at(TokenKind.number) ||
+            (at(TokenKind.minus) && peek().kind == TokenKind.number)) {
+          values.add(prefix());
+        } else {
+          fail(
+              'Expected string or integer literal in literal union ${typeNameToken.lexeme}');
+        }
+        if (!match(TokenKind.pipe)) break;
+      }
+      endLine();
+      return LiteralUnionDeclaration(typeNameToken.lexeme, values, extent(span),
+          documentation: documentation, visibility: visibility);
+    }
     final target = typeName();
     endLine();
     return AliasDeclaration(typeNameToken.lexeme, target, extent(span),
@@ -1036,6 +1055,7 @@ mixin _TypePatternParserMixin on _ParserBase {
       return WildcardPattern(span);
     }
     if (at(TokenKind.number) ||
+        (at(TokenKind.minus) && peek().kind == TokenKind.number) ||
         at(TokenKind.string) ||
         word('true') ||
         word('false') ||

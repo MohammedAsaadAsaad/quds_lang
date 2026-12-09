@@ -503,10 +503,20 @@ mixin _StatementEmitter on _DartEmitterBase {
           _depth--;
         }
         _matched = savedMatched;
-        if (model.warnings.any((warning) =>
-            warning.code == 'W001' && identical(warning.span, node.span))) {
+        final warnedNonExhaustive = model.warnings.any((warning) =>
+            warning.code == 'W001' && identical(warning.span, node.span));
+        if (warnedNonExhaustive) {
           line('default:');
           line('  break;');
+        } else if (rawMatched != null &&
+            model.literalUnions
+                .containsKey(nonNullableType(stripReadonlyType(rawMatched))) &&
+            node.arms.every((a) =>
+                a.guard != null ||
+                (a.pattern is! WildcardPattern &&
+                    a.pattern is! BindingPattern))) {
+          line('default:');
+          line('  throw StateError(\'Unreachable literal union value\');');
         }
         _depth--;
         line('}');
@@ -681,6 +691,7 @@ mixin _StatementEmitter on _DartEmitterBase {
       case UnitDeclaration():
       case BijectionDeclaration():
       case FlagsDeclaration():
+      case LiteralUnionDeclaration():
       case ClassDeclaration():
       case ExtensionDeclaration():
       case ImportDeclaration():

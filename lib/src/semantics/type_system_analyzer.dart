@@ -165,6 +165,33 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
       model.flagConversions[node] = (flags: targetFlags, toBits: false);
       return node.safe || isNullableType(raw) ? nullableType(target) : target;
     }
+    final sourceLitUnion = model.literalUnions[source];
+    if (sourceLitUnion != null && target == sourceLitUnion.baseType) {
+      model.literalUnionConversions[node] =
+          (union: sourceLitUnion, toBase: true);
+      return node.safe || isNullableType(node.type)
+          ? nullableType(target)
+          : target;
+    }
+    final targetLitUnion = model.literalUnions[target];
+    if (targetLitUnion != null) {
+      if (source != targetLitUnion.baseType &&
+          source != 'Object' &&
+          source != 'dynamic' &&
+          !compatible(source, targetLitUnion.baseType)) {
+        error(
+          'E300',
+          'Cannot convert $source to literal union ${targetLitUnion.name} '
+              '(expected ${targetLitUnion.baseType})',
+          node,
+        );
+      }
+      model.literalUnionConversions[node] =
+          (union: targetLitUnion, toBase: false);
+      return node.safe || isNullableType(node.type)
+          ? nullableType(targetLitUnion.name)
+          : targetLitUnion.name;
+    }
     validateType(target, node, allowVoid: false);
     if (source != target) {
       final plan = _customConversion(raw, node.type, node, implicitOnly: false);
@@ -624,6 +651,10 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
       }
       return null;
     }
+    final litUnion = model.literalUnions[resolved];
+    if (litUnion != null) {
+      return litUnion.values.map(litUnion.formatValue).toSet();
+    }
     final unionParts = splitTopLevelTypeOp(resolved, ' | ');
     if (unionParts.length > 1) {
       return unionParts.map((part) => part.trim()).toSet();
@@ -954,14 +985,23 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
           : null,
       ConstructorPattern() =>
         pattern.typeName.isEmpty ? null : {pattern.typeName},
-      LiteralPattern(:final literal) =>
-        literal is MemberAccess && model.references[literal]?.classCase != null
-            ? {literal.name}
-            : literal is Literal && literal.value is bool
-                ? {literal.value == true ? 'true' : 'false'}
-                : literal is Literal && literal.value == null
-                    ? {'null'}
-                    : <String>{},
+      LiteralPattern(:final literal) => () {
+          if (literal is MemberAccess &&
+              model.references[literal]?.classCase != null) {
+            return {literal.name};
+          }
+          if (literal is Literal && literal.value is bool) {
+            return {literal.value == true ? 'true' : 'false'};
+          }
+          if (literal is Literal && literal.value == null) {
+            return {'null'};
+          }
+          final constVal = extractConstLiteralValue(literal);
+          if (constVal != null) {
+            return {constVal is String ? '"$constVal"' : '$constVal'};
+          }
+          return <String>{};
+        }(),
       NullCheckPattern(:final inner) => () {
           final innerCov = _covered(inner, universe);
           if (innerCov == null) {

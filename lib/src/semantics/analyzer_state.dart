@@ -297,6 +297,20 @@ abstract class _AnalyzerBase {
   void registerUnit(UnitDeclaration node);
   void registerBijection(BijectionDeclaration node);
   void registerFlags(FlagsDeclaration node);
+  void registerLiteralUnion(LiteralUnionDeclaration node);
+  Object? extractConstLiteralValue(Expression node) {
+    if (node is Literal && (node.value is String || node.value is int)) {
+      return node.value;
+    }
+    if (node is UnaryExpression &&
+        node.operator == '-' &&
+        node.operand is Literal &&
+        (node.operand as Literal).value is int) {
+      return -((node.operand as Literal).value as int);
+    }
+    return null;
+  }
+
   _Scope _libraryScope(String home);
   Symbol? _typeSymbol(String name);
   String _libraryType(String type, String home,

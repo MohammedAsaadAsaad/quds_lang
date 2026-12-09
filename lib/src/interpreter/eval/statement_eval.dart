@@ -318,6 +318,9 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
       case FlagsDeclaration():
         _registerFlags(stmt, env);
         return null;
+      case LiteralUnionDeclaration():
+        _registerLiteralUnion(stmt, env);
+        return null;
 
       case ExtensionDeclaration():
         registerExtension(stmt, env);
@@ -1518,5 +1521,40 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
       allMask: allMask,
     );
     env.define(stmt.name, flagsType);
+  }
+
+  void _registerLiteralUnion(
+      LiteralUnionDeclaration stmt, QudsEnvironment env) {
+    String? baseType;
+    final values = <Object>[];
+    final seen = <Object>{};
+    for (final expr in stmt.values) {
+      Object? val;
+      if (expr is Literal && (expr.value is String || expr.value is int)) {
+        val = expr.value;
+      } else if (expr is UnaryExpression &&
+          expr.operator == '-' &&
+          expr.operand is Literal &&
+          (expr.operand as Literal).value is int) {
+        val = -((expr.operand as Literal).value as int);
+      }
+      if (val == null) {
+        throw QudsRuntimeException(
+          'Literal union `${stmt.name}` only supports String or int literals.',
+          expr.span,
+        );
+      }
+      baseType ??= val is String ? 'String' : 'int';
+      if (seen.add(val)) values.add(val);
+    }
+    env.define(
+      stmt.name,
+      QudsLiteralUnion(
+        name: stmt.name,
+        baseType: baseType ?? 'Object',
+        values: values,
+        valueSet: seen,
+      ),
+    );
   }
 }

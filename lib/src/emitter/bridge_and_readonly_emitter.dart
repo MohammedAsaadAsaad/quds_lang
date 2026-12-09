@@ -68,6 +68,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
       if (node is UnitDeclaration) _emitUnit(node);
       if (node is BijectionDeclaration) _emitBijection(node);
       if (node is FlagsDeclaration) _emitFlags(node);
+      if (node is LiteralUnionDeclaration) _emitLiteralUnion(node);
       if (node is ExtensionDeclaration) emitExtension(node);
     }
     for (final owner in topLevel.whereType<ClassDeclaration>()) {
@@ -89,6 +90,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
           node is! UnitDeclaration &&
           node is! BijectionDeclaration &&
           node is! FlagsDeclaration &&
+          node is! LiteralUnionDeclaration &&
           node is! ExtensionDeclaration &&
           node is! AliasDeclaration &&
           node is! AnnotationDeclaration &&
@@ -115,6 +117,17 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
   String _dartBijectionLiteral(Object value) {
     if (value is String) return "'${_quote(value)}'";
     return '$value';
+  }
+
+  void _emitLiteralUnion(LiteralUnionDeclaration node) {
+    final info = model.literalUnions[node.name];
+    if (info == null) return;
+    final name = info.name;
+    final base = info.baseType;
+    final items = info.values.map(_dartBijectionLiteral).join(', ');
+    line('typedef $name = $base;');
+    line('const List<$name> _\$qudsLitUnionValues_$name = <$name>[$items];');
+    line('const Set<$base> _\$qudsLitUnionSet_$name = <$base>{$items};');
   }
 
   void _emitFlags(FlagsDeclaration node) {
@@ -1595,6 +1608,31 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
     var value = expression(node.operand, constantContext: constantContext);
     if (_isUnionType(model.types[node.operand]!)) {
       value = '($value).value';
+    }
+    final litUnion = model.literalUnionTypeTests[node];
+    if (litUnion != null) {
+      final setName = '_\$qudsLitUnionSet_${litUnion.name}';
+      final nullable = isNullableType(node.type);
+      if (node.operator == 'is') {
+        if (nullable) {
+          final tmp = '_ql${_temps++}';
+          return '(() { final $tmp = $value; return $tmp == null || $setName.contains($tmp); })()';
+        }
+        return '$setName.contains($value)';
+      }
+      if (node.operator == 'is!') {
+        if (nullable) {
+          final tmp = '_ql${_temps++}';
+          return '(() { final $tmp = $value; return $tmp != null && !$setName.contains($tmp); })()';
+        }
+        return '(!$setName.contains($value))';
+      }
+      final tmp = '_ql${_temps++}';
+      final dt = _dartType(node.type);
+      if (nullable) {
+        return '(() { final $tmp = $value; if ($tmp != null && !$setName.contains($tmp)) throw StateError(\'Invalid $dt: \$$tmp\'); return $tmp as $dt; })()';
+      }
+      return '(() { final $tmp = $value; if (!$setName.contains($tmp)) throw StateError(\'Invalid $dt: \$$tmp\'); return $tmp as $dt; })()';
     }
     return '($value ${node.operator} ${_dartType(node.type)})';
   }

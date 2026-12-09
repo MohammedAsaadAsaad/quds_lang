@@ -1,0 +1,128 @@
+# Literal Union Types conformance suite (`type Name = "A" | "B"`, `type Code = 429 | 502 | 503`)
+
+type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
+type RetryStatus = 429 | 502 | 503
+type Sign = -1 | 0 | 1
+
+describeMethod(m: HttpMethod) -> String:
+  return match m:
+    "GET": "read"
+    "POST" | "PUT": "write"
+    "DELETE": "remove"
+
+methodStatement(m: HttpMethod) -> int:
+  match m:
+    "GET":
+      return 1
+    "POST":
+      return 2
+    "PUT":
+      return 3
+    "DELETE":
+      return 4
+
+describeNullable(m: HttpMethod?) -> String:
+  return match m:
+    "GET": "get"
+    "POST": "post"
+    "PUT": "put"
+    "DELETE": "delete"
+    null: "none"
+
+retryDelayMs(code: RetryStatus) -> int:
+  return match code:
+    429: 5000
+    502: 1000
+    503: 2000
+
+signLabel(s: Sign) -> String:
+  return match s:
+    -1: "neg"
+    0: "zero"
+    1: "pos"
+
+pickMethod(readonlyMode: bool) -> HttpMethod:
+  if readonlyMode:
+    return "GET"
+  return "POST"
+
+asPlainString(s: String) -> String:
+  return "plain:{s}"
+
+asPlainInt(n: int) -> int:
+  return n + 1
+
+test "string literal union validates literals, subtyping, and exhaustive match":
+  m: HttpMethod = "GET"
+  expect(m == "GET", true)
+  expect(describeMethod("GET"), "read")
+  expect(describeMethod("POST"), "write")
+  expect(describeMethod("PUT"), "write")
+  expect(describeMethod("DELETE"), "remove")
+  expect(methodStatement("DELETE"), 4)
+  expect(pickMethod(true), "GET")
+  expect(pickMethod(false), "POST")
+
+  # Subtype compatibility with String (methods, properties, functions, interpolation)
+  expect(asPlainString(m), "plain:GET")
+  expect(m.length, 3)
+  expect(m.toLowerCase(), "get")
+  expect(m + " /api", "GET /api")
+
+  # List of literal union & static .values
+  allowed: List<HttpMethod> = ["GET", "DELETE"]
+  expect(allowed.length, 2)
+  expect(HttpMethod.values.length, 4)
+  expect(HttpMethod.values[0], "GET")
+  expect(HttpMethod.values[3], "DELETE")
+
+  # Nullable literal union exhaustive match
+  opt: HttpMethod? = null
+  expect(describeNullable(opt), "none")
+  expect(describeNullable("PUT"), "put")
+
+test "integer and negative literal unions support exhaustive match and int ops":
+  code: RetryStatus = 503
+  expect(retryDelayMs(429), 5000)
+  expect(retryDelayMs(502), 1000)
+  expect(retryDelayMs(code), 2000)
+  expect(asPlainInt(code), 504)
+  expect(code > 500, true)
+  expect(RetryStatus.values.length, 3)
+
+  sNeg: Sign = -1
+  sZero: Sign = 0
+  sPos: Sign = 1
+  expect(signLabel(sNeg), "neg")
+  expect(signLabel(sZero), "zero")
+  expect(signLabel(sPos), "pos")
+
+test "runtime safe and strict conversions plus is checks":
+  rawOk: String = "POST"
+  rawBad: String = "FETCH"
+  parsedOk = rawOk to? HttpMethod
+  parsedBad = rawBad to? HttpMethod
+  expect(parsedOk, "POST")
+  expect(parsedBad, null)
+
+  strictOk = rawOk to HttpMethod
+  expect(describeMethod(strictOk), "write")
+  expect(strictOk to String, "POST")
+
+  var threw = false
+  try:
+    _ = rawBad to HttpMethod
+  catch e:
+    threw = true
+  expect(threw, true)
+
+  expect(rawOk is HttpMethod, true)
+  expect(rawBad is HttpMethod, false)
+  expect(rawBad is! HttpMethod, true)
+
+  rawCode: int = 429
+  rawInvalid: int = 200
+  expect(rawCode to? RetryStatus, 429)
+  expect(rawInvalid to? RetryStatus, null)
+  expect(rawCode is RetryStatus, true)
+  expect(rawInvalid is RetryStatus, false)

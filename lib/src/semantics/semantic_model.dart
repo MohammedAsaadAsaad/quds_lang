@@ -152,6 +152,10 @@ class SemanticModel {
   final flagMembershipOps = <Node, bool>{}; // true = `in`, false = `not in`
   final flagConversions =
       <ConversionExpression, ({FlagsInfo flags, bool toBits})>{};
+  final literalUnions = <String, LiteralUnionInfo>{};
+  final literalUnionConversions =
+      <ConversionExpression, ({LiteralUnionInfo union, bool toBase})>{};
+  final literalUnionTypeTests = <TypeTestExpression, LiteralUnionInfo>{};
   final references = <Node, Symbol>{};
   final declarations = <Node, Symbol>{};
   final assignments = <Binding>{};
@@ -880,4 +884,31 @@ class FlagsInfo {
   final BigInt allMask;
 
   String get bitsType => usesBigInt ? 'BigInt' : 'int';
+}
+
+/// Static metadata for a literal union type (`type HttpMethod = "GET" | "POST"`).
+class LiteralUnionInfo {
+  /// Creates a [LiteralUnionInfo].
+  const LiteralUnionInfo({
+    required this.declaration,
+    required this.name,
+    required this.baseType,
+    required this.values,
+    required this.valueSet,
+  });
+
+  final LiteralUnionDeclaration declaration;
+  final String name;
+
+  /// Underlying Dart/Quds primitive type (`'String'` or `'int'`).
+  final String baseType;
+
+  /// Allowed constant literal values in declaration order.
+  final List<Object> values;
+
+  /// Fast membership set of allowed literal values.
+  final Set<Object> valueSet;
+
+  /// Canonical display representation used in diagnostics and match universes.
+  String formatValue(Object v) => v is String ? '"$v"' : '$v';
 }

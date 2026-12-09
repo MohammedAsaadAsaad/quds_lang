@@ -1221,6 +1221,34 @@ class QudsFlagsValue implements QudsMemberObject {
   String toString() => '$bits';
 }
 
+/// Runtime descriptor for a literal union type (`type HttpMethod = "GET" | "POST"`).
+class QudsLiteralUnion implements QudsMemberObject {
+  QudsLiteralUnion({
+    required this.name,
+    required this.baseType,
+    required this.values,
+    required this.valueSet,
+  });
+
+  final String name;
+  final String baseType;
+  final List<Object> values;
+  final Set<Object> valueSet;
+
+  @override
+  String get qudsTypeName => name;
+
+  @override
+  Object? resolveMember(String memberName, SourceSpan span) {
+    if (memberName == 'values') return List<Object>.unmodifiable(values);
+    throw QudsRuntimeException(
+        'Literal union `$name` has no member `$memberName`.', span);
+  }
+
+  @override
+  String toString() => 'type $name';
+}
+
 /// Interface for runtime objects that expose a custom Quds type name.
 abstract interface class QudsNamedType {
   String get qudsTypeName;

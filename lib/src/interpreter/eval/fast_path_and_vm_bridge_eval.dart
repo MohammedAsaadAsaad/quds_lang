@@ -104,6 +104,9 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
       case FlagsDeclaration():
         _registerFlags(stmt, env);
         return null;
+      case LiteralUnionDeclaration():
+        _registerLiteralUnion(stmt, env);
+        return null;
       case ExpressionStatement(:final expression):
         return _evalExprFast(expression, env);
       case Binding():

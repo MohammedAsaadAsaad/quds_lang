@@ -79,6 +79,8 @@ void walkAst(Node node, void Function(Node node) visit,
         for (final entry in entries) {
           if (entry.valueExpr != null) walkAst(entry.valueExpr!, visit);
         }
+      case LiteralUnionDeclaration(:final values):
+        _nodes(values, visit);
       case UnaryExpression(:final operand):
         walkAst(operand, visit);
       case BinaryExpression(:final left, :final right):

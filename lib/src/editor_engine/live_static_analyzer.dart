@@ -1934,6 +1934,7 @@ class QudsLiveStaticAnalyzer {
         case UnitDeclaration():
         case BijectionDeclaration():
         case FlagsDeclaration():
+        case LiteralUnionDeclaration():
         case AnnotationDeclaration():
           break;
       }

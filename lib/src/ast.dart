@@ -1098,6 +1098,31 @@ class FlagsDeclaration extends Statement {
   final String visibility;
 }
 
+/// AST node representing a literal union type declaration
+/// (e.g. `type HttpMethod = "GET" | "POST"` or `type Code = 200 | 404`).
+class LiteralUnionDeclaration extends Statement {
+  /// Creates a [LiteralUnionDeclaration].
+  const LiteralUnionDeclaration(
+    this.name,
+    this.values,
+    super.span, {
+    this.documentation,
+    this.visibility = '',
+  });
+
+  /// The declared literal union type name.
+  final String name;
+
+  /// Allowed constant literal expressions (string or integer literals).
+  final List<Expression> values;
+
+  /// `#` or `///` lines immediately above this declaration.
+  final String? documentation;
+
+  /// Empty or `internal`.
+  final String visibility;
+}
+
 /// AST node representing a require statement.
 class RequireStatement extends Statement {
   /// Creates a [RequireStatement] AST node.

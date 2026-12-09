@@ -1,0 +1,88 @@
+value class Profile:
+  id: int required
+  name: String required
+  role: String = "member"
+
+class Logger:
+  var entries: List<String> = []
+
+  record(event: String, payload: String = "") -> String:
+    line = "{event}:{payload}"
+    entries.add(line)
+    return line
+
+greet(prefix: String, name: String, excited: bool = false) -> String:
+  tail = if excited: "!" else: "."
+  return "{prefix}, {name}{tail}"
+
+describePair(pair: (id: int, name: String)) -> String = "{pair.id}:{pair.name}"
+
+describeMixed(item: (int, name: String, role: String)) -> String = "{item.$1}-{item.name}-{item.role}"
+
+test "parenthesized calls, constructors, and copyWith accept :name":
+  id = 7
+  name = "Layla"
+  prefix = "Hello"
+  excited = true
+
+  p1 = Profile(:id, :name)
+  check p1.id == 7
+  check p1.name == "Layla"
+  check p1.role == "member"
+
+  p2 = Profile(:id, :name, role: "admin")
+  check p2.role == "admin"
+
+  newName = "Omar"
+  p3 = p2.copyWith(name: newName)
+  check p3.name == "Omar"
+
+  role = "editor"
+  p4 = p1.copyWith(:role)
+  check p4.role == "editor"
+  check p4.id == 7
+
+  check greet(:prefix, :name, :excited) == "Hello, Layla!"
+
+test "indented named blocks accept :name rows mixed with key: value":
+  id = 42
+  name = "Nadia"
+  role = "lead"
+
+  profile = Profile:
+    :id
+    :name
+    :role
+  check profile.id == 42
+  check profile.name == "Nadia"
+  check profile.role == "lead"
+
+  compact = Profile:
+    :id
+    name: "Sami"
+  check compact.id == 42
+  check compact.name == "Sami"
+  check compact.role == "member"
+
+test "named and mixed records accept :name fields":
+  id = 10
+  name = "Quds"
+  role = "core"
+
+  rec = (:id, :name)
+  check describePair(rec) == "10:Quds"
+
+  mixed = (99, :name, :role)
+  check describeMixed(mixed) == "99-Quds-core"
+
+  single = (:id)
+  check single.id == 10
+
+  combo = (:id, name: "Custom")
+  check describePair(combo) == "10:Custom"
+
+test "juxtaposed calls accept :name shorthand":
+  logger = Logger()
+  payload = "ready"
+  logger.record "boot", :payload
+  check logger.entries.join("|") == "boot:ready"

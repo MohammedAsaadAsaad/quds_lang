@@ -607,12 +607,10 @@ bool _needsSpace({
     if (brackets.isNotEmpty && brackets.last == TokenKind.leftBracket) {
       return false;
     }
-    // Shorthand named argument `:name` inside `(...)` (`User(:name, :age)`).
-    if (brackets.isNotEmpty &&
-        brackets.last == TokenKind.leftParen &&
-        (prevPrev == null ||
-            prevPrev.kind == TokenKind.leftParen ||
-            prevPrev.kind == TokenKind.comma)) {
+    // Shorthand named argument `:name` at start of line, after `(`, or after `,`.
+    if (prevPrev == null ||
+        prevPrev.kind == TokenKind.leftParen ||
+        prevPrev.kind == TokenKind.comma) {
       return false;
     }
     return true;

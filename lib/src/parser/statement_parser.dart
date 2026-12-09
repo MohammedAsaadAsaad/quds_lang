@@ -1397,6 +1397,17 @@ mixin _StatementParserMixin on _ParserBase {
     if (_namedArgumentRows()) {
       final arguments = <Argument>[];
       while (!at(TokenKind.dedent) && !at(TokenKind.eof)) {
+        if (at(TokenKind.colon) && peek().kind == TokenKind.identifier) {
+          final colonSpan = take().span;
+          final ident = name();
+          endLine();
+          arguments.add(Argument(
+            ident.lexeme,
+            Identifier(ident.lexeme, ident.span),
+            extent(colonSpan),
+          ));
+          continue;
+        }
         final argument = name();
         expect(TokenKind.colon, ':');
         final Expression value;

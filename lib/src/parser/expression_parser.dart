@@ -129,12 +129,20 @@ mixin _ExpressionParserMixin on _ParserBase {
         rows++;
         final next = i + 1 < tokens.length ? tokens[i + 1] : null;
         final after = i + 2 < tokens.length ? tokens[i + 2] : null;
-        final label = token.kind == TokenKind.identifier &&
-            !blocked.contains(token.lexeme) &&
+        final shorthand = token.kind == TokenKind.colon &&
             next != null &&
-            next.kind == TokenKind.colon &&
-            (!requireInlineValue ||
-                (after != null && after.kind != TokenKind.newline));
+            next.kind == TokenKind.identifier &&
+            !blocked.contains(next.lexeme) &&
+            (after == null ||
+                after.kind == TokenKind.newline ||
+                after.kind == TokenKind.dedent);
+        final label = shorthand ||
+            (token.kind == TokenKind.identifier &&
+                !blocked.contains(token.lexeme) &&
+                next != null &&
+                next.kind == TokenKind.colon &&
+                (!requireInlineValue ||
+                    (after != null && after.kind != TokenKind.newline)));
         if (!label) named = false;
         atRow = false;
       }
@@ -320,9 +328,16 @@ mixin _ExpressionParserMixin on _ParserBase {
       operator == '>=';
 
   /// `log.info "Loaded", data: map:` is a call. `map:` and `set:` stay collections.
+  /// Also supports `:name` shorthand (`log.info "Loaded", :data`).
   Argument _juxtaposedArgument() {
     String? label;
     final span = current.span;
+    if (at(TokenKind.colon) && peek().kind == TokenKind.identifier) {
+      take();
+      final ident = name();
+      return Argument(
+          ident.lexeme, Identifier(ident.lexeme, ident.span), extent(span));
+    }
     if (at(TokenKind.identifier) &&
         peek().kind == TokenKind.colon &&
         current.lexeme != 'map' &&
@@ -598,11 +613,18 @@ mixin _ExpressionParserMixin on _ParserBase {
         take();
         return RecordExpression(const [], extent(token.span));
       }
-      if (at(TokenKind.identifier) && peek().kind == TokenKind.colon) {
+      if ((at(TokenKind.identifier) && peek().kind == TokenKind.colon) ||
+          (at(TokenKind.colon) && peek().kind == TokenKind.identifier)) {
         final fields = <Expression>[];
         final names = <String?>[];
         do {
-          if (at(TokenKind.identifier) && peek().kind == TokenKind.colon) {
+          if (at(TokenKind.colon) && peek().kind == TokenKind.identifier) {
+            take();
+            final ident = name();
+            names.add(ident.lexeme);
+            fields.add(Identifier(ident.lexeme, ident.span));
+          } else if (at(TokenKind.identifier) &&
+              peek().kind == TokenKind.colon) {
             names.add(name().lexeme);
             take();
             fields.add(expression());
@@ -619,7 +641,13 @@ mixin _ExpressionParserMixin on _ParserBase {
         final fields = <Expression>[value];
         final names = <String?>[null];
         while (match(TokenKind.comma) && !at(TokenKind.rightParen)) {
-          if (at(TokenKind.identifier) && peek().kind == TokenKind.colon) {
+          if (at(TokenKind.colon) && peek().kind == TokenKind.identifier) {
+            take();
+            final ident = name();
+            names.add(ident.lexeme);
+            fields.add(Identifier(ident.lexeme, ident.span));
+          } else if (at(TokenKind.identifier) &&
+              peek().kind == TokenKind.colon) {
             names.add(name().lexeme);
             take();
             fields.add(expression());

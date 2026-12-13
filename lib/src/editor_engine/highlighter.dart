@@ -164,9 +164,28 @@ const _builtinFunctions = <String>{
   'nameof',
 };
 
+final Map<String, List<QudsHighlightSpan>> _highlightLruCache = {};
+const int _maxHighlightCacheEntries = 16;
+
 /// Tokenizes [source] into ordered, non-overlapping [QudsHighlightSpan]s
 /// suitable for direct rendering in Flutter or Web code editors.
 List<QudsHighlightSpan> highlightQudsSource(String source) {
+  final cached = _highlightLruCache.remove(source);
+  if (cached != null) {
+    _highlightLruCache[source] = cached;
+    return cached;
+  }
+  final computed = List<QudsHighlightSpan>.unmodifiable(
+    _computeHighlightQudsSource(source),
+  );
+  if (_highlightLruCache.length >= _maxHighlightCacheEntries) {
+    _highlightLruCache.remove(_highlightLruCache.keys.first);
+  }
+  _highlightLruCache[source] = computed;
+  return computed;
+}
+
+List<QudsHighlightSpan> _computeHighlightQudsSource(String source) {
   final spans = <QudsHighlightSpan>[];
   final n = source.length;
   var i = 0;
@@ -555,9 +574,17 @@ List<QudsHighlightSpan> highlightQudsSource(String source) {
           (source.codeUnitAt(i + 1) == 120 || source.codeUnitAt(i + 1) == 88)) {
         i += 2;
         col += 2;
-        while (i < n && RegExp(r'[0-9a-fA-F_]').hasMatch(source[i])) {
-          i++;
-          col++;
+        while (i < n) {
+          final hc = source.codeUnitAt(i);
+          if ((hc >= 48 && hc <= 57) ||
+              (hc >= 65 && hc <= 70) ||
+              (hc >= 97 && hc <= 102) ||
+              hc == 95) {
+            i++;
+            col++;
+          } else {
+            break;
+          }
         }
         add(start, i, startLine, startCol, QudsTokenCategory.number);
         continue;
@@ -717,71 +744,92 @@ List<QudsHighlightSpan> highlightQudsSource(String source) {
       continue;
     }
 
-    // Multi-character operators & punctuation
-    final rest = source.substring(i, i + 3 < n ? i + 3 : n);
-    String? matchedOp;
-    for (final op in const [
-      '>>>',
-      '??=',
-      '..<',
-      '...?',
-      '...',
-      '->',
-      '|>',
-      '==',
-      '!=',
-      '<=',
-      '>=',
-      '+=',
-      '-=',
-      '*=',
-      '/=',
-      '~/',
-      '??',
-      '?.',
-      '..',
-      '<<',
-      '>>',
-      '**',
-    ]) {
-      if (source.startsWith(op, i)) {
-        matchedOp = op;
-        break;
-      }
+    // Fast O(1) punctuation & multi/single-character operator dispatch
+    if (ch == 40 || // '('
+        ch == 41 || // ')'
+        ch == 91 || // '['
+        ch == 93 || // ']'
+        ch == 123 || // '{'
+        ch == 125 || // '}'
+        ch == 58 || // ':'
+        ch == 44) {
+      // ','
+      i++;
+      col++;
+      add(start, i, startLine, startCol, QudsTokenCategory.punctuation);
+      continue;
     }
-    if (matchedOp != null) {
-      i += matchedOp.length;
-      col += matchedOp.length;
+
+    final next1 = i + 1 < n ? source.codeUnitAt(i + 1) : -1;
+    final next2 = i + 2 < n ? source.codeUnitAt(i + 2) : -1;
+    int opLen = 0;
+    if (ch == 46) {
+      // '.' / '..' / '..<' / '...' / '...?'
+      if (next1 == 46) {
+        if (next2 == 46) {
+          opLen = (i + 3 < n && source.codeUnitAt(i + 3) == 63) ? 4 : 3;
+        } else if (next2 == 60) {
+          opLen = 3;
+        } else {
+          opLen = 2;
+        }
+      } else {
+        i++;
+        col++;
+        add(start, i, startLine, startCol, QudsTokenCategory.punctuation);
+        continue;
+      }
+    } else if (ch == 62) {
+      // '>' / '>=' / '>>' / '>>>'
+      if (next1 == 62) {
+        opLen = next2 == 62 ? 3 : 2;
+      } else if (next1 == 61) {
+        opLen = 2;
+      } else {
+        opLen = 1;
+      }
+    } else if (ch == 63) {
+      // '?' / '?.' / '??' / '??='
+      if (next1 == 63) {
+        opLen = next2 == 61 ? 3 : 2;
+      } else if (next1 == 46) {
+        opLen = 2;
+      } else {
+        opLen = 1;
+      }
+    } else if (ch == 45) {
+      // '-' / '->' / '-='
+      opLen = (next1 == 62 || next1 == 61) ? 2 : 1;
+    } else if (ch == 124) {
+      // '|' / '|>'
+      opLen = next1 == 62 ? 2 : 1;
+    } else if (ch == 61 || ch == 33 || ch == 43 || ch == 47) {
+      // '=' '==' / '!' '!=' / '+' '+=' / '/' '/='
+      opLen = next1 == 61 ? 2 : 1;
+    } else if (ch == 60) {
+      // '<' / '<=' / '<<'
+      opLen = (next1 == 61 || next1 == 60) ? 2 : 1;
+    } else if (ch == 42) {
+      // '*' / '*=' / '**'
+      opLen = (next1 == 61 || next1 == 42) ? 2 : 1;
+    } else if (ch == 126) {
+      // '~' / '~/'
+      opLen = next1 == 47 ? 2 : 1;
+    } else if (ch == 37 || ch == 38 || ch == 94) {
+      // '%' '&' '^'
+      opLen = 1;
+    }
+
+    if (opLen > 0) {
+      i += opLen;
+      col += opLen;
       add(start, i, startLine, startCol, QudsTokenCategory.operator);
       continue;
     }
 
-    // Single-character punctuation / operators
-    final single = rest[0];
     i++;
     col++;
-    if (const {'(', ')', '[', ']', '{', '}', ':', ',', '.'}.contains(single)) {
-      add(start, i, startLine, startCol, QudsTokenCategory.punctuation);
-    } else if (const {
-      '+',
-      '-',
-      '*',
-      '/',
-      '%',
-      '=',
-      '<',
-      '>',
-      '!',
-      '?',
-      '&',
-      '|',
-      '^',
-      '~',
-    }.contains(single)) {
-      add(start, i, startLine, startCol, QudsTokenCategory.operator);
-    } else {
-      add(start, i, startLine, startCol, QudsTokenCategory.error);
-    }
+    add(start, i, startLine, startCol, QudsTokenCategory.error);
   }
 
   return spans;

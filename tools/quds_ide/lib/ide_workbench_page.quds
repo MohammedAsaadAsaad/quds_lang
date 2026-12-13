@@ -162,6 +162,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var installingPkgName: String = ""
   var loading: bool = true
   var suppressEdit: bool = false
+  var lastEditedText: String = ""
+  var lastWideLayout: bool = false
+  var webControlMounted: bool = false
+  var cachedDiffBase: String = ""
+  var cachedDiffCur: String = ""
+  var cachedDiffHunks: List<QudsDiffHunk> = []
+  var cachedModLines: Set<int> = Set<int>()
 
   var cursorLine: int = 1
   var cursorColumn: int = 1
@@ -206,14 +213,25 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     postFn = () -> :
       if not mounted:
         return
+      nextLine = editorHandle.cursorLine
+      nextCol = editorHandle.cursorColumn
+      nextSel = editorHandle.selectionLength
+      nextHints = editorHandle.showInlayHints
+      nextWrap = editorHandle.wordWrap
+      nextFont = editorHandle.fontSize
+      nextMinimap = if lastWideLayout: editorHandle.showMinimap else: showMinimapState
+      cursorChanged = nextLine != cursorLine or nextCol != cursorColumn or nextSel != selectionLength
+      prefsChanged = nextHints != showInlayHintsState or nextWrap != wordWrapState or nextFont != fontSizeState or nextMinimap != showMinimapState
+      cursorLine = nextLine
+      cursorColumn = nextCol
+      selectionLength = nextSel
+      if not prefsChanged and (not lastWideLayout or not cursorChanged):
+        return
       setState(() -> :
-        cursorLine = editorHandle.cursorLine
-        cursorColumn = editorHandle.cursorColumn
-        selectionLength = editorHandle.selectionLength
-        showMinimapState = editorHandle.showMinimap
-        showInlayHintsState = editorHandle.showInlayHints
-        wordWrapState = editorHandle.wordWrap
-        fontSizeState = editorHandle.fontSize
+        showMinimapState = nextMinimap
+        showInlayHintsState = nextHints
+        wordWrapState = nextWrap
+        fontSizeState = nextFont
       )
     Future.microtask(postFn)
 
@@ -423,6 +441,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     eng = editorEngine ?? QudsEditorEngine(workspace: workspace)
     newCtrl = QudsSyntaxTextController(text: content, engine: eng, palette: _theme().editorPalette, language: StudioEditorLanguage.fromFileName(relPath))
     newCtrl.addListener(_onTextChanged)
+    lastEditedText = content
+    cachedDiffBase = ""
+    cachedDiffCur = ""
+    cachedDiffHunks = []
+    cachedModLines = Set<int>()
     fileBps = breakpointsByFile[relPath] ?? Set<int>()
     setState(() -> :
       activeFile = relPath
@@ -460,19 +483,40 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       nextIdx = if idx >= openTabs.length: openTabs.length - 1 else: idx
       _openFile(openTabs[nextIdx])
 
+  _refreshCursorIntelligence() -> void:
+    eng = editorEngine
+    ctrl = syntaxCtrl
+    if eng == null or ctrl == null or not mounted:
+      return
+    if ctrl.language != StudioEditorLanguage.quds:
+      return
+    sel = ctrl.selection
+    offset = if sel.isValid and sel.baseOffset >= 0 and sel.baseOffset <= ctrl.text.length: sel.baseOffset else: ctrl.text.length
+    sig = eng.signatureHelpAt(ctrl.text, offset)
+    if sig != signatureHelp:
+      setState(() -> :
+        signatureHelp = sig
+      )
+
   _onTextChanged() -> void:
     if suppressEdit:
       return
     ctrl = syntaxCtrl
     if ctrl == null:
       return
-    unfolded = editorHandle.unfoldText(ctrl.text)
-    workspace.writeFile(activeFile, unfolded)
-    if not dirtyFiles.contains(activeFile):
-      setState(() -> dirtyFiles.add(activeFile))
     deb = debounceTimer
     if deb != null:
       deb.cancel()
+    curText = ctrl.text
+    if curText == lastEditedText:
+      # Cursor/selection-only update: do NOT mark dirty or re-analyze workspace!
+      debounceTimer = Timer(Duration(milliseconds: 180), () -> _refreshCursorIntelligence())
+      return
+    lastEditedText = curText
+    unfolded = editorHandle.unfoldText(curText)
+    workspace.writeFile(activeFile, unfolded)
+    if not dirtyFiles.contains(activeFile):
+      setState(() -> dirtyFiles.add(activeFile))
     debounceTimer = Timer(Duration(milliseconds: 140), () -> _runAnalyzeNow())
 
   _runAnalyzeNow() -> void:
@@ -495,7 +539,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       sig = eng.signatureHelpAt(ctrl.text, offset)
       lenses = extractQudsCodeLenses(srcForAnalyze, workspace: workspace, file: activeFile)
       pHints = computeParameterNameHints(srcForAnalyze, workspace: workspace, file: activeFile)
-      wsRep = analyzeWorkspaceProblems(eng, workspace, includeWarnings: true)
+      preMap: Map<String, QudsEditorAnalysis> = Map<String, QudsEditorAnalysis>()
+      preMap[activeFile] = res
+      wsRep = analyzeWorkspaceProblems(eng, workspace, includeWarnings: true, precomputed: preMap)
       wsTodos = scanWorkspaceTodoItems(workspace)
       if mounted:
         setState(() -> :
@@ -1668,6 +1714,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _setWorkspaceMode(mode: int) -> void:
     setState(() -> :
       workspaceMode = mode
+      if mode == 1:
+        webControlMounted = true
     )
 
   _setSidebarTab(idx: int) -> void:
@@ -3033,7 +3081,6 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     pe = activePauseEvent
     pausedLn = if pe != null and pe.span.file == activeFile: pe.span.line else: null
     activeBookmarks = bookmarksByFile[activeFile] ?? Set<int>()
-    modLines = _computeModifiedLinesForActiveFile()
     emptyGhosts: List<QudsInlineGhostValue> = []
     emptyHeat: List<QudsLineHeatEntry> = []
     emptyCovLines: Set<int> = Set<int>()
@@ -3041,7 +3088,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     emptyDiffHunks: List<QudsDiffHunk> = []
     curEditorText = editorHandle.unfoldText(ctrl.text)
     baseText = workspaceBaseline[activeFile] ?? ""
-    activeDiffHunks = if baseText.isNotEmpty and baseText != curEditorText: computeLineDiffHunks(baseText, curEditorText) else: emptyDiffHunks
+    if baseText != cachedDiffBase or curEditorText != cachedDiffCur:
+      cachedDiffBase = baseText
+      cachedDiffCur = curEditorText
+      cachedDiffHunks = if baseText.isNotEmpty and baseText != curEditorText: computeLineDiffHunks(baseText, curEditorText) else: emptyDiffHunks
+      cachedModLines = _computeModifiedLinesForActiveFile()
+    modLines = cachedModLines
+    activeDiffHunks = cachedDiffHunks
     activeBpCfgs = breakpointConfigsByFile[activeFile] ?? emptyBpCfgs
     covRep = activeCoverageReport
     covValid = covRep != null and covRep.file == activeFile and activeCoverageSource == curEditorText
@@ -4657,11 +4710,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   build(context: BuildContext) -> Widget:
     th = _theme()
     wide = MediaQuery.of(context).size.width >= 760.0
-    depCnt = readProjectDependencies(workspace).length
-    modCnt = computeModifiedFiles(workspaceBaseline, workspace).length
-    bpCnt = _totalBreakpointsCount()
-    testCnt = discoverWorkspaceTests(workspace.files).length
-    todoCnt = scanWorkspaceTodos(workspace.files).length
+    lastWideLayout = wide
     langBadge = if syntaxCtrl != null: syntaxCtrl!.language.badgeLabel else: "QUDS"
     uiDir = if widget.isArabic: TextDirection.rtl else: TextDirection.ltr
 
@@ -4757,35 +4806,41 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         mobBody = _buildConsoleBody(true)
       codeWorkspace = Column(children: [Expanded(child: mobBody), _buildMobileBottomNav()])
 
-    webControlBody = Theme(data: buildQudsControlTheme(fontFamily: "Cairo"), child: QudsControlHome(vault: webVault, apiClient: webApiClient, localPanel: webLocalPanel, isArabic: widget.isArabic, onToggleLang: widget.onToggleLanguage))
-    mainContent = IndexedStack(index: workspaceMode, children: [codeWorkspace, webControlBody])
+    webControlBody: Widget = if webControlMounted or workspaceMode == 1: TickerMode(enabled: workspaceMode == 1, child: Theme(data: buildQudsControlTheme(fontFamily: "Cairo"), child: QudsControlHome(vault: webVault, apiClient: webApiClient, localPanel: webLocalPanel, isArabic: widget.isArabic, onToggleLang: widget.onToggleLanguage))) else: SizedBox.shrink()
+    mainContent = IndexedStack(index: workspaceMode, children: [TickerMode(enabled: workspaceMode == 0, child: codeWorkspace), webControlBody])
 
-    activityBarWidget = Directionality(
-      textDirection: uiDir,
-      child: IdeActivityBar(
-        theme: th,
-        workspaceMode: workspaceMode,
-        sidebarTab: sidebarTab,
-        showSidebar: showSidebar,
-        depCount: depCnt,
-        modifiedCount: modCnt,
-        breakpointCount: bpCnt,
-        testCount: testCnt,
-        todoCount: todoCnt,
-        isArabic: widget.isArabic,
-        onSelectSidebarTab: (idx: int) -> _selectActivityTab(idx),
-        onToggleWebControl: () -> _setWorkspaceMode(if workspaceMode == 0: 1 else: 0),
-        onOpenCommandPalette: () -> _openPalette(">"),
-        onOpenSettings: () -> _openSpecialTab(if specialEditorTab == "settings": "" else: "settings"),
-        onCycleTheme: _cycleTheme,
-        onToggleLanguage: widget.onToggleLanguage
+    var bodyRow: Widget = mainContent
+    if wide:
+      depCnt = readProjectDependencies(workspace).length
+      modCnt = computeModifiedFiles(workspaceBaseline, workspace).length
+      bpCnt = _totalBreakpointsCount()
+      testCnt = discoverWorkspaceTests(workspace.files).length
+      todoCnt = workspaceTodos.length
+      activityBarWidget = Directionality(
+        textDirection: uiDir,
+        child: IdeActivityBar(
+          theme: th,
+          workspaceMode: workspaceMode,
+          sidebarTab: sidebarTab,
+          showSidebar: showSidebar,
+          depCount: depCnt,
+          modifiedCount: modCnt,
+          breakpointCount: bpCnt,
+          testCount: testCnt,
+          todoCount: todoCnt,
+          isArabic: widget.isArabic,
+          onSelectSidebarTab: (idx: int) -> _selectActivityTab(idx),
+          onToggleWebControl: () -> _setWorkspaceMode(if workspaceMode == 0: 1 else: 0),
+          onOpenCommandPalette: () -> _openPalette(">"),
+          onOpenSettings: () -> _openSpecialTab(if specialEditorTab == "settings": "" else: "settings"),
+          onCycleTheme: _cycleTheme,
+          onToggleLanguage: widget.onToggleLanguage
+        )
       )
-    )
-
-    bodyRow: Widget = if wide: Row(
-      textDirection: TextDirection.ltr,
-      children: if sidebarPosition == "left": [activityBarWidget, Expanded(child: mainContent)] else: [Expanded(child: mainContent), activityBarWidget]
-    ) else: mainContent
+      bodyRow = Row(
+        textDirection: TextDirection.ltr,
+        children: if sidebarPosition == "left": [activityBarWidget, Expanded(child: mainContent)] else: [Expanded(child: mainContent), activityBarWidget]
+      )
 
     statusBar: Widget = if wide: IdeStatusBar(
       theme: th,

@@ -23,15 +23,13 @@ class QudsStickyScope {
   final int depth;
 }
 
-/// Computes the nested enclosing scope headers for Sticky Scroll given the
-/// 1-based [topVisibleLine] currently scrolled to the top of the editor.
-List<QudsStickyScope> computeStickyScrollScopes(
-  String source,
-  int topVisibleLine, {
+/// Extracts all candidate enclosing scopes for Sticky Scroll once per [source]
+/// version so scroll listeners can filter in O(scopes) with zero re-parsing.
+List<QudsStickyScope> extractStickyScrollScopes(
+  String source, {
   String file = 'main.quds',
-  int maxScopes = 4,
 }) {
-  if (topVisibleLine <= 1 || source.isEmpty) return const [];
+  if (source.isEmpty) return const [];
   final lines = source.split('\n');
   final prog = tryParseQudsSource(source, file);
   final scopes = <QudsStickyScope>[];
@@ -39,7 +37,7 @@ List<QudsStickyScope> computeStickyScrollScopes(
   void addScope(int startLine, String kind, int depth) {
     if (startLine < 1 || startLine > lines.length) return;
     final endLine = computeBlockEndLine(lines, startLine);
-    if (startLine < topVisibleLine && endLine >= topVisibleLine) {
+    if (endLine > startLine) {
       scopes.add(QudsStickyScope(
         line: startLine,
         endLine: endLine,
@@ -88,11 +86,11 @@ List<QudsStickyScope> computeStickyScrollScopes(
     walkStmts(prog.statements, 0);
   } else {
     // Indentation fallback when file has a transient syntax error mid-typing.
-    for (var ln = 1; ln < topVisibleLine && ln <= lines.length; ln++) {
+    for (var ln = 1; ln <= lines.length; ln++) {
       final t = lines[ln - 1].trim();
       if (!t.endsWith(':')) continue;
       final endLine = computeBlockEndLine(lines, ln);
-      if (endLine < topVisibleLine) continue;
+      if (endLine <= ln) continue;
       final kind = t.startsWith('class ')
           ? 'class'
           : t.startsWith('test ')
@@ -115,6 +113,39 @@ List<QudsStickyScope> computeStickyScrollScopes(
   }
 
   scopes.sort((a, b) => a.line.compareTo(b.line));
-  if (scopes.length <= maxScopes) return scopes;
-  return scopes.sublist(scopes.length - maxScopes);
+  return scopes;
+}
+
+/// Filters pre-extracted [allScopes] for the 1-based [topVisibleLine].
+List<QudsStickyScope> filterStickyScrollScopes(
+  List<QudsStickyScope> allScopes,
+  int topVisibleLine, {
+  int maxScopes = 4,
+}) {
+  if (topVisibleLine <= 1 || allScopes.isEmpty) return const [];
+  final active = <QudsStickyScope>[];
+  for (final s in allScopes) {
+    if (s.line >= topVisibleLine) break;
+    if (s.endLine >= topVisibleLine) {
+      active.add(s);
+    }
+  }
+  if (active.length <= maxScopes) return active;
+  return active.sublist(active.length - maxScopes);
+}
+
+/// Computes the nested enclosing scope headers for Sticky Scroll given the
+/// 1-based [topVisibleLine] currently scrolled to the top of the editor.
+List<QudsStickyScope> computeStickyScrollScopes(
+  String source,
+  int topVisibleLine, {
+  String file = 'main.quds',
+  int maxScopes = 4,
+}) {
+  if (topVisibleLine <= 1 || source.isEmpty) return const [];
+  return filterStickyScrollScopes(
+    extractStickyScrollScopes(source, file: file),
+    topVisibleLine,
+    maxScopes: maxScopes,
+  );
 }

@@ -601,8 +601,10 @@ TextSpan applySpanOverlays(
     return root;
   }
 
-  // Collect colored highlight intervals (later entries take higher priority).
-  final intervals = <(int start, int end, Color? bg, Color? fg)>[];
+  // Collect colored highlight intervals with explicit priority order
+  // (later entries take higher priority, matching original semantics).
+  final intervals = <(int start, int end, Color? bg, Color? fg, int order)>[];
+  var order = 0;
   final foldBadgeBg = isDark
       ? const Color(0xFF38BDF8).withValues(alpha: 0.16)
       : const Color(0xFF0284C7).withValues(alpha: 0.12);
@@ -628,31 +630,54 @@ TextSpan applySpanOverlays(
       : const Color(0xFFF59E0B).withValues(alpha: 0.90);
 
   for (final e in rainbowMap.entries) {
-    intervals.add((e.key, e.key + 1, null, e.value));
+    intervals.add((e.key, e.key + 1, null, e.value, order++));
   }
   for (final fb in foldBadges) {
-    intervals.add((fb.$1, fb.$2, foldBadgeBg, foldBadgeFg));
+    if (fb.$2 > fb.$1) {
+      intervals.add((fb.$1, fb.$2, foldBadgeBg, foldBadgeFg, order++));
+    }
   }
   for (final w in wordOccurrences) {
-    intervals.add((w.$1, w.$2, readWordBg, null));
+    if (w.$2 > w.$1) {
+      intervals.add((w.$1, w.$2, readWordBg, null, order++));
+    }
   }
   for (final wr in writeOccurrences) {
-    intervals.add((wr.$1, wr.$2, writeWordBg, null));
+    if (wr.$2 > wr.$1) {
+      intervals.add((wr.$1, wr.$2, writeWordBg, null, order++));
+    }
   }
   if (matchedBrackets != null) {
-    intervals
-        .add((matchedBrackets.$1, matchedBrackets.$1 + 1, bracketBg, null));
-    intervals
-        .add((matchedBrackets.$2, matchedBrackets.$2 + 1, bracketBg, null));
+    intervals.add(
+        (matchedBrackets.$1, matchedBrackets.$1 + 1, bracketBg, null, order++));
+    intervals.add(
+        (matchedBrackets.$2, matchedBrackets.$2 + 1, bracketBg, null, order++));
   }
   for (final ms in multiSelections) {
-    intervals.add((ms.$1, ms.$2, multiSelBg, null));
+    if (ms.$2 > ms.$1) {
+      intervals.add((ms.$1, ms.$2, multiSelBg, null, order++));
+    }
   }
   for (var i = 0; i < findMatches.length; i++) {
     final m = findMatches[i];
-    intervals.add(
-        (m.$1, m.$2, i == activeFindIndex ? activeMatchBg : matchBg, null));
+    if (m.$2 > m.$1) {
+      intervals.add((
+        m.$1,
+        m.$2,
+        i == activeFindIndex ? activeMatchBg : matchBg,
+        null,
+        order++
+      ));
+    }
   }
+  if (intervals.isEmpty) return root;
+
+  // Sort once by start offset so sweeping across leaves is linear in the number
+  // of leaves and active intervals rather than O(leaves * intervals).
+  intervals.sort((a, b) {
+    final cmp = a.$1.compareTo(b.$1);
+    return cmp != 0 ? cmp : a.$5.compareTo(b.$5);
+  });
 
   // Flatten root TextSpan into leaf (text, style) pairs.
   final leaves = <(String, TextStyle?)>[];
@@ -673,26 +698,56 @@ TextSpan applySpanOverlays(
 
   collect(root, root.style);
 
-  // Split leaves only at overlay boundaries that intersect them.
+  // Split leaves only at overlay boundaries that intersect them (sweep-line).
   final out = <TextSpan>[];
+  final active = <(int start, int end, Color? bg, Color? fg, int order)>[];
+  var nextIv = 0;
   var cursor = 0;
+
   for (final (chunk, style) in leaves) {
     final chunkStart = cursor;
     final chunkEnd = cursor + chunk.length;
     cursor = chunkEnd;
 
-    final cuts = <int>{chunkStart, chunkEnd};
-    var intersects = false;
-    for (final iv in intervals) {
-      if (iv.$1 < chunkEnd && iv.$2 > chunkStart) {
-        intersects = true;
-        cuts.add(iv.$1.clamp(chunkStart, chunkEnd));
-        cuts.add(iv.$2.clamp(chunkStart, chunkEnd));
+    if (active.isNotEmpty) {
+      active.removeWhere((iv) => iv.$2 <= chunkStart);
+    }
+    while (nextIv < intervals.length && intervals[nextIv].$1 < chunkEnd) {
+      final iv = intervals[nextIv++];
+      if (iv.$2 > chunkStart) {
+        active.add(iv);
       }
     }
-    if (!intersects) {
+
+    if (active.isEmpty) {
       out.add(TextSpan(text: chunk, style: style));
       continue;
+    }
+
+    if (active.length > 1) {
+      active.sort((a, b) => a.$5.compareTo(b.$5));
+    }
+
+    // Fast path: single interval covers the entire leaf chunk.
+    if (active.length == 1 &&
+        active[0].$1 <= chunkStart &&
+        active[0].$2 >= chunkEnd) {
+      final iv = active[0];
+      out.add(TextSpan(
+        text: chunk,
+        style: (style ?? const TextStyle()).copyWith(
+          backgroundColor: iv.$3,
+          color: iv.$4 ?? style?.color,
+          fontWeight: iv.$4 != null ? FontWeight.w700 : style?.fontWeight,
+        ),
+      ));
+      continue;
+    }
+
+    final cuts = <int>{chunkStart, chunkEnd};
+    for (final iv in active) {
+      cuts.add(iv.$1.clamp(chunkStart, chunkEnd));
+      cuts.add(iv.$2.clamp(chunkStart, chunkEnd));
     }
 
     final sorted = cuts.toList()..sort();
@@ -702,7 +757,7 @@ TextSpan applySpanOverlays(
       if (segEnd <= segStart) continue;
       Color? bg;
       Color? fg;
-      for (final iv in intervals) {
+      for (final iv in active) {
         if (iv.$1 <= segStart && iv.$2 >= segEnd) {
           if (iv.$3 != null) bg = iv.$3;
           if (iv.$4 != null) fg = iv.$4;
@@ -773,8 +828,11 @@ class QudsEditorGuidesPainter extends CustomPainter {
     required this.indentGuideColor,
     required this.activeIndentGuideColor,
     required this.wordWrap,
+    this.preSplitLines,
     this.lineTops,
     this.lineHeights,
+    this.scrollController,
+    this.viewportHeight,
     this.inlayHints = const {},
     this.inlayHintColor = const Color(0xFF6B7280),
     this.inlayHintBgColor = const Color(0x1F94A3B8),
@@ -784,9 +842,10 @@ class QudsEditorGuidesPainter extends CustomPainter {
     this.inlineHeatEntries = const {},
     this.inlineParamHints = const {},
     this.lineMeasureStyle,
-  });
+  }) : super(repaint: scrollController);
 
   final String text;
+  final List<String>? preSplitLines;
   final int activeLine;
   final int? pausedLine;
   final double rowHeight;
@@ -799,6 +858,8 @@ class QudsEditorGuidesPainter extends CustomPainter {
   final bool wordWrap;
   final List<double>? lineTops;
   final List<double>? lineHeights;
+  final ScrollController? scrollController;
+  final double? viewportHeight;
   final Map<int, String> inlayHints;
   final Color inlayHintColor;
   final Color inlayHintBgColor;
@@ -808,6 +869,14 @@ class QudsEditorGuidesPainter extends CustomPainter {
   final Map<int, QudsLineHeatEntry> inlineHeatEntries;
   final Map<int, QudsParamHint> inlineParamHints;
   final TextStyle? lineMeasureStyle;
+
+  static bool _isPureAscii(String s) {
+    for (var i = 0; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      if (c < 0x20 || c > 0x7E) return false;
+    }
+    return true;
+  }
 
   double _topOf(int zeroBasedLine) {
     final tops = lineTops;
@@ -825,6 +894,25 @@ class QudsEditorGuidesPainter extends CustomPainter {
       return heights[zeroBasedLine];
     }
     return rowHeight;
+  }
+
+  int _firstRowAtOrAfter(double y, int lineCount) {
+    if (lineCount <= 0 || y <= 0) return 0;
+    final tops = lineTops;
+    if (tops == null || tops.length < lineCount || !wordWrap) {
+      return (y / rowHeight).floor().clamp(0, lineCount - 1);
+    }
+    var lo = 0;
+    var hi = lineCount - 1;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (tops[mid] + _heightOf(mid) < y) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
   }
 
   @override
@@ -858,7 +946,9 @@ class QudsEditorGuidesPainter extends CustomPainter {
     }
 
     // 3. Vertical 2-space Indent Guides + trailing Inlay Hints + Ghost Values + Failures + Heat
-    final lines = text.split('\n');
+    final lines = preSplitLines ?? text.split('\n');
+    if (lines.isEmpty) return;
+
     final guidePaint = Paint()
       ..color = indentGuideColor
       ..strokeWidth = 1.0;
@@ -866,17 +956,41 @@ class QudsEditorGuidesPainter extends CustomPainter {
       ..color = activeIndentGuideColor
       ..strokeWidth = 1.0;
 
+    double visTop = 0.0;
+    double visBottom = size.height;
+    final sc = scrollController;
+    final vh = viewportHeight;
+    if (sc != null && vh != null && vh > 0 && vh.isFinite) {
+      final scrollY = sc.hasClients ? sc.offset : 0.0;
+      visTop = math.max(0.0, scrollY - rowHeight * 4);
+      visBottom = math.min(size.height, scrollY + vh + rowHeight * 4);
+    } else {
+      final clip = canvas.getLocalClipBounds();
+      if (clip.isFinite && clip.height > 0 && clip.height < size.height) {
+        visTop = clip.top - rowHeight * 2;
+        visBottom = clip.bottom + rowHeight * 2;
+      }
+    }
+
     final activeIdx =
         (activeLine - 1).clamp(0, math.max(0, lines.length - 1)).toInt();
-    final activeIndent =
-        lines.isEmpty ? 0 : _leadingSpaces(lines[activeIdx]) ~/ 2;
+    final activeIndent = _leadingSpaces(lines[activeIdx]) ~/ 2;
 
-    for (var i = 0; i < lines.length; i++) {
-      final ln = lines[i];
+    final inlayBgPaint = Paint()..color = inlayHintBgColor;
+    final paramBgPaint = Paint()..color = const Color(0x226366F1);
+    final failPillPaint = Paint()..color = const Color(0x3CEF4444);
+    final hotWashPaint = Paint()..color = const Color(0x18EF4444);
+    final failWashPaint = Paint()..color = const Color(0x1CEF4444);
+
+    final startRow = _firstRowAtOrAfter(visTop, lines.length);
+
+    for (var i = startRow; i < lines.length; i++) {
       final yTop = _topOf(i);
+      if (yTop > visBottom) break;
       final rowH = _heightOf(i);
       final yBot = yTop + rowH;
-      if (yTop > size.height) break;
+      if (yBot < visTop) continue;
+      final ln = lines[i];
 
       if (ln.trim().isNotEmpty) {
         final spaces = _leadingSpaces(ln);
@@ -906,12 +1020,12 @@ class QudsEditorGuidesPainter extends CustomPainter {
         if (heat != null && heat.heatLevel == 2) {
           canvas.drawRect(
             Rect.fromLTWH(0, yTop, size.width, rowH),
-            Paint()..color = const Color(0x18EF4444),
+            hotWashPaint,
           );
         } else if (failure != null && failure.isNotEmpty) {
           canvas.drawRect(
             Rect.fromLTWH(0, yTop, size.width, rowH),
-            Paint()..color = const Color(0x1CEF4444),
+            failWashPaint,
           );
         }
 
@@ -921,7 +1035,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
             (failure != null && failure.isNotEmpty) ||
             heat != null) {
           double linePixelWidth;
-          if (lineMeasureStyle != null) {
+          if (lineMeasureStyle != null && !_isPureAscii(ln)) {
             final ltp = TextPainter(
               text: TextSpan(text: ln, style: lineMeasureStyle),
               textDirection: TextDirection.ltr,
@@ -957,7 +1071,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
               ),
               const Radius.circular(3.5),
             );
-            canvas.drawRRect(pillRect, Paint()..color = inlayHintBgColor);
+            canvas.drawRRect(pillRect, inlayBgPaint);
             tp.paint(
               canvas,
               Offset(trailingX, yTop + (rowHeight - tp.height) * 0.5),
@@ -991,10 +1105,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
               ),
               const Radius.circular(3.5),
             );
-            canvas.drawRRect(
-              pRect,
-              Paint()..color = const Color(0x226366F1),
-            );
+            canvas.drawRRect(pRect, paramBgPaint);
             ptp.paint(
               canvas,
               Offset(trailingX, yTop + (rowHeight - ptp.height) * 0.5),
@@ -1031,7 +1142,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
                 ),
                 const Radius.circular(4.0),
               );
-              canvas.drawRRect(pill, Paint()..color = const Color(0x3CEF4444));
+              canvas.drawRRect(pill, failPillPaint);
               ftp.paint(
                 canvas,
                 Offset(failX, yTop + (rowHeight - ftp.height) * 0.5),
@@ -1171,6 +1282,8 @@ class QudsEditorGuidesPainter extends CustomPainter {
       old.charWidth != charWidth ||
       old.activeLineColor != activeLineColor ||
       old.wordWrap != wordWrap ||
+      old.viewportHeight != viewportHeight ||
+      old.scrollController != scrollController ||
       !_doubleListsEqual(old.lineTops, lineTops) ||
       !_doubleListsEqual(old.lineHeights, lineHeights) ||
       old.inlayHints.length != inlayHints.length ||
@@ -1860,6 +1973,25 @@ class QudsEditorHoverCard extends StatelessWidget {
   }
 }
 
+/// Cached line-mapping snapshot for [QudsFoldManager] keyed by `(displayText, version)`.
+class QudsFoldLayoutSnapshot {
+  const QudsFoldLayoutSnapshot({
+    required this.lines,
+    required this.origLineNumbers,
+    required this.hiddenCounts,
+    required this.isFoldedHeader,
+    required this.totalOriginalLines,
+    required this.origToDisplay,
+  });
+
+  final List<String> lines;
+  final List<int> origLineNumbers;
+  final List<int> hiddenCounts;
+  final List<bool> isFoldedHeader;
+  final int totalOriginalLines;
+  final Map<int, int> origToDisplay;
+}
+
 /// Lossless interactive Code Folding manager for indentation/block languages.
 ///
 /// Collapses lines `startLine+1..endLine` directly onto the header line with an
@@ -1870,9 +2002,78 @@ class QudsEditorHoverCard extends StatelessWidget {
 class QudsFoldManager {
   final Map<String, String> _hiddenBlocks = {};
   int _nextId = 1;
+  int _version = 0;
+
+  String? _cachedText;
+  int _cachedVersion = -1;
+  QudsFoldLayoutSnapshot? _cachedSnapshot;
 
   int get foldedCount => _hiddenBlocks.length;
   bool get hasFolds => _hiddenBlocks.isNotEmpty;
+  int get version => _version;
+
+  void _invalidateCache() {
+    _version++;
+    _cachedText = null;
+    _cachedVersion = -1;
+    _cachedSnapshot = null;
+  }
+
+  /// Returns a cached [QudsFoldLayoutSnapshot] for [displayText], avoiding
+  /// repeated `split('\n')` and regex passes across gutter and mapping lookups.
+  QudsFoldLayoutSnapshot snapshotFor(String displayText) {
+    if (_cachedSnapshot != null &&
+        _cachedVersion == _version &&
+        _cachedText == displayText) {
+      return _cachedSnapshot!;
+    }
+    final lines = displayText.split('\n');
+    final n = lines.length;
+    if (_hiddenBlocks.isEmpty) {
+      final origNums = List<int>.generate(n, (i) => i + 1, growable: false);
+      final zeros = List<int>.filled(n, 0, growable: false);
+      final falses = List<bool>.filled(n, false, growable: false);
+      final snap = QudsFoldLayoutSnapshot(
+        lines: lines,
+        origLineNumbers: origNums,
+        hiddenCounts: zeros,
+        isFoldedHeader: falses,
+        totalOriginalLines: math.max(1, n),
+        origToDisplay: const {},
+      );
+      _cachedText = displayText;
+      _cachedVersion = _version;
+      _cachedSnapshot = snap;
+      return snap;
+    }
+    final origNums = List<int>.filled(n, 1, growable: false);
+    final hiddenCounts = List<int>.filled(n, 0, growable: false);
+    final foldedHeaders = List<bool>.filled(n, false, growable: false);
+    final origToDisp = <int, int>{};
+    var curOrig = 1;
+    for (var i = 0; i < n; i++) {
+      final ln = lines[i];
+      origNums[i] = curOrig;
+      origToDisp[curOrig] = i + 1;
+      final hidden = _hiddenLinesAfterDisplayRow(ln);
+      hiddenCounts[i] = hidden;
+      foldedHeaders[i] = inlineMarkerIdOf(ln) != null ||
+          (i + 1 < n && isFoldMarkerLine(lines[i + 1]));
+      curOrig += 1 + hidden;
+    }
+    final snap = QudsFoldLayoutSnapshot(
+      lines: lines,
+      origLineNumbers: origNums,
+      hiddenCounts: hiddenCounts,
+      isFoldedHeader: foldedHeaders,
+      totalOriginalLines: math.max(1, curOrig - 1),
+      origToDisplay: origToDisp,
+    );
+    _cachedText = displayText;
+    _cachedVersion = _version;
+    _cachedSnapshot = snap;
+    return snap;
+  }
 
   /// Inline marker appended to the end of a folded header line.
   static final RegExp inlineSuffixRegex =
@@ -1886,16 +2087,23 @@ class QudsFoldManager {
   static final RegExp badgeHighlightRegex =
       RegExp(r'#\s*▸\s*\.\.\.\s*\(\d+\s+lines?\)\s*\[fold:\d+\]');
 
-  bool isFoldMarkerLine(String line) => markerRegex.hasMatch(line);
+  bool isFoldMarkerLine(String line) =>
+      line.contains('[fold:') && markerRegex.hasMatch(line);
 
-  String? inlineMarkerIdOf(String line) =>
-      inlineSuffixRegex.firstMatch(line)?.group(1);
+  String? inlineMarkerIdOf(String line) => line.contains('[fold:')
+      ? inlineSuffixRegex.firstMatch(line)?.group(1)
+      : null;
 
-  String? markerIdOf(String line) =>
-      inlineMarkerIdOf(line) ?? markerRegex.firstMatch(line)?.group(1);
+  String? markerIdOf(String line) {
+    if (!line.contains('[fold:')) return null;
+    return inlineSuffixRegex.firstMatch(line)?.group(1) ??
+        markerRegex.firstMatch(line)?.group(1);
+  }
 
   void clear() {
+    if (_hiddenBlocks.isEmpty) return;
     _hiddenBlocks.clear();
+    _invalidateCache();
   }
 
   /// Removes stored fold entries that are no longer referenced anywhere in
@@ -1903,8 +2111,10 @@ class QudsFoldManager {
   /// text content directly).
   void pruneUnused(String displayText) {
     if (_hiddenBlocks.isEmpty) return;
+    final beforeLen = _hiddenBlocks.length;
     final reachable = <String>{};
     void collectFrom(String text) {
+      if (!text.contains('[fold:')) return;
       for (final ln in text.split('\n')) {
         final id = markerIdOf(ln);
         if (id != null && _hiddenBlocks.containsKey(id) && reachable.add(id)) {
@@ -1915,6 +2125,9 @@ class QudsFoldManager {
 
     collectFrom(displayText);
     _hiddenBlocks.removeWhere((k, _) => !reachable.contains(k));
+    if (_hiddenBlocks.length != beforeLen) {
+      _invalidateCache();
+    }
   }
 
   /// Returns character offsets `(start, end)` of all visible fold badges in
@@ -1938,7 +2151,7 @@ class QudsFoldManager {
     final lines = block.split('\n');
     var total = 0;
     for (final ln in lines) {
-      if (markerRegex.hasMatch(ln)) {
+      if (isFoldMarkerLine(ln)) {
         final id = markerRegex.firstMatch(ln)?.group(1);
         if (id != null) {
           total += _hiddenOriginalLineCount(id, visited);
@@ -1955,6 +2168,7 @@ class QudsFoldManager {
   }
 
   int _hiddenLinesAfterDisplayRow(String line) {
+    if (!line.contains('[fold:')) return 0;
     final inlineId = inlineMarkerIdOf(line);
     if (inlineId != null && _hiddenBlocks.containsKey(inlineId)) {
       return _hiddenOriginalLineCount(inlineId, <String>{});
@@ -1971,41 +2185,23 @@ class QudsFoldManager {
   /// Number of original source lines collapsed under 1-based [displayLine].
   int hiddenLineCountAtDisplayLine(String displayText, int displayLine) {
     if (_hiddenBlocks.isEmpty) return 0;
-    final lines = displayText.split('\n');
-    if (displayLine < 1 || displayLine > lines.length) return 0;
-    return _hiddenLinesAfterDisplayRow(lines[displayLine - 1]);
+    final snap = snapshotFor(displayText);
+    if (displayLine < 1 || displayLine > snap.hiddenCounts.length) return 0;
+    return snap.hiddenCounts[displayLine - 1];
   }
 
   /// Computes the 1-based original (unfolded) source line number for every
   /// visible row in [displayText].
-  List<int> computeOriginalLineNumbers(String displayText) {
-    final lines = displayText.split('\n');
-    if (_hiddenBlocks.isEmpty) {
-      return List<int>.generate(lines.length, (i) => i + 1, growable: false);
-    }
-    final result = List<int>.filled(lines.length, 1);
-    var curOrig = 1;
-    for (var i = 0; i < lines.length; i++) {
-      result[i] = curOrig;
-      curOrig += 1 + _hiddenLinesAfterDisplayRow(lines[i]);
-    }
-    return result;
-  }
+  List<int> computeOriginalLineNumbers(String displayText) =>
+      snapshotFor(displayText).origLineNumbers;
 
   /// True total number of lines in the unfolded source document.
-  int totalOriginalLines(String displayText) {
-    final lines = displayText.split('\n');
-    if (_hiddenBlocks.isEmpty) return lines.length;
-    var total = 0;
-    for (final ln in lines) {
-      total += 1 + _hiddenLinesAfterDisplayRow(ln);
-    }
-    return math.max(1, total);
-  }
+  int totalOriginalLines(String displayText) =>
+      snapshotFor(displayText).totalOriginalLines;
 
   /// Maps a 1-based visible display line to its 1-based original source line.
   int originalLineForDisplay(String displayText, int displayLine) {
-    final nums = computeOriginalLineNumbers(displayText);
+    final nums = snapshotFor(displayText).origLineNumbers;
     if (nums.isEmpty) return 1;
     final idx = (displayLine - 1).clamp(0, nums.length - 1);
     return nums[idx];
@@ -2014,34 +2210,25 @@ class QudsFoldManager {
   /// Maps a 1-based original source line to its 1-based visible display line,
   /// or returns `null` if [origLine] is currently hidden inside a folded block.
   int? displayLineForOriginal(String displayText, int origLine) {
-    final lines = displayText.split('\n');
+    final snap = snapshotFor(displayText);
     if (_hiddenBlocks.isEmpty) {
-      return (origLine >= 1 && origLine <= lines.length) ? origLine : null;
+      return (origLine >= 1 && origLine <= snap.lines.length) ? origLine : null;
     }
-    var curOrig = 1;
-    for (var i = 0; i < lines.length; i++) {
-      if (curOrig == origLine) return i + 1;
-      final hidden = _hiddenLinesAfterDisplayRow(lines[i]);
-      if (origLine > curOrig && origLine <= curOrig + hidden) {
-        return null;
-      }
-      curOrig += 1 + hidden;
-    }
-    return null;
+    return snap.origToDisplay[origLine];
   }
 
   /// If [origLine] is currently hidden inside a folded block, returns the
   /// 1-based display line of that enclosing folded header; otherwise `null`.
   int? findEnclosingFoldDisplayLine(String displayText, int origLine) {
     if (_hiddenBlocks.isEmpty) return null;
-    final lines = displayText.split('\n');
-    var curOrig = 1;
-    for (var i = 0; i < lines.length; i++) {
-      final hidden = _hiddenLinesAfterDisplayRow(lines[i]);
+    final snap = snapshotFor(displayText);
+    for (var i = 0; i < snap.origLineNumbers.length; i++) {
+      final curOrig = snap.origLineNumbers[i];
+      final hidden = snap.hiddenCounts[i];
       if (hidden > 0 && origLine > curOrig && origLine <= curOrig + hidden) {
         return i + 1;
       }
-      curOrig += 1 + hidden;
+      if (curOrig > origLine) break;
     }
     return null;
   }
@@ -2055,25 +2242,22 @@ class QudsFoldManager {
     int origEnd,
   ) {
     if (origStart < 1 || origEnd <= origStart) return null;
-    final lines = displayText.split('\n');
+    final snap = snapshotFor(displayText);
     if (_hiddenBlocks.isEmpty) {
-      if (origEnd > lines.length) return null;
+      if (origEnd > snap.lines.length) return null;
       return (origStart, origEnd);
     }
     int? dispStart;
     int? dispEnd;
-    var curOrig = 1;
-    for (var i = 0; i < lines.length; i++) {
-      final rowStart = curOrig;
-      final hidden = _hiddenLinesAfterDisplayRow(lines[i]);
-      final rowEnd = curOrig + hidden;
+    for (var i = 0; i < snap.origLineNumbers.length; i++) {
+      final rowStart = snap.origLineNumbers[i];
       if (rowStart == origStart) {
         dispStart = i + 1;
       }
       if (dispStart != null && rowStart <= origEnd) {
         dispEnd = i + 1;
       }
-      curOrig = rowEnd + 1;
+      if (rowStart > origEnd) break;
     }
     if (dispStart == null || dispEnd == null || dispEnd <= dispStart) {
       return null;
@@ -2107,6 +2291,7 @@ class QudsFoldManager {
     lines[startLine - 1] =
         '${lines[startLine - 1]}  # ▸ ... ($origHiddenCount $lineWord) [fold:$id]';
     lines.removeRange(startLine, endLine);
+    _invalidateCache();
     return lines.join('\n');
   }
 
@@ -2120,6 +2305,7 @@ class QudsFoldManager {
         final original = _hiddenBlocks.remove(inlineId)!;
         lines[line - 1] = lines[line - 1].replaceFirst(inlineSuffixRegex, '');
         lines.insertAll(line, original.split('\n'));
+        _invalidateCache();
         return lines.join('\n');
       }
     }
@@ -2129,6 +2315,7 @@ class QudsFoldManager {
         if (id != null && _hiddenBlocks.containsKey(id)) {
           final original = _hiddenBlocks.remove(id)!;
           lines.replaceRange(candidate - 1, candidate, original.split('\n'));
+          _invalidateCache();
           return lines.join('\n');
         }
       }
@@ -2156,7 +2343,9 @@ class QudsFoldManager {
           expandedAny = true;
           break;
         }
-        final legacyId = markerRegex.firstMatch(lines[i])?.group(1);
+        final legacyId = isFoldMarkerLine(lines[i])
+            ? markerRegex.firstMatch(lines[i])?.group(1)
+            : null;
         if (legacyId != null && _hiddenBlocks.containsKey(legacyId)) {
           final raw = clearStore
               ? _hiddenBlocks.remove(legacyId)!
@@ -2169,19 +2358,18 @@ class QudsFoldManager {
       current = lines.join('\n');
       if (!expandedAny) break;
     }
-    if (clearStore) _hiddenBlocks.clear();
+    if (clearStore) {
+      _hiddenBlocks.clear();
+      _invalidateCache();
+    }
     return current;
   }
 
   /// Checks whether 1-based display [line] is currently a folded header.
   bool isHeaderFolded(String text, int line) {
-    final lines = text.split('\n');
-    if (line >= 1 && line <= lines.length) {
-      final inlineId = inlineMarkerIdOf(lines[line - 1]);
-      if (inlineId != null) return true;
-    }
-    if (line >= 1 && line < lines.length) {
-      return isFoldMarkerLine(lines[line]);
+    final snap = snapshotFor(text);
+    if (line >= 1 && line <= snap.isFoldedHeader.length) {
+      return snap.isFoldedHeader[line - 1];
     }
     return false;
   }

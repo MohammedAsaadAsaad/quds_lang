@@ -213,21 +213,28 @@ class _TrackedImport {
 
 class _LexicalScope {
   _LexicalScope({
-    required this.names,
-    required this.userNames,
-    required this.functions,
-    required this.shadowedFns,
-    required this.types,
-    required this.bindings,
+    this.parent,
+    Set<String>? names,
+    Set<String>? userNames,
+    Map<String, List<FunctionDeclaration>>? functions,
+    Map<String, bool>? fnShadow,
+    Map<String, String?>? types,
+    Map<String, _TrackedBinding>? bindings,
     required this.suppressUnknown,
-  });
+  })  : _names = names,
+        _userNames = userNames,
+        _functions = functions,
+        _fnShadow = fnShadow,
+        _types = types,
+        _bindings = bindings;
 
-  final Set<String> names;
-  final Set<String> userNames;
-  final Map<String, List<FunctionDeclaration>> functions;
-  final Set<String> shadowedFns;
-  final Map<String, String> types;
-  final Map<String, _TrackedBinding> bindings;
+  final _LexicalScope? parent;
+  Set<String>? _names;
+  Set<String>? _userNames;
+  Map<String, List<FunctionDeclaration>>? _functions;
+  Map<String, bool>? _fnShadow;
+  Map<String, String?>? _types;
+  Map<String, _TrackedBinding>? _bindings;
   final bool suppressUnknown;
 
   _LexicalScope child({
@@ -236,21 +243,131 @@ class _LexicalScope {
     Iterable<String> extraUserNames = const [],
     bool shadowExtras = false,
   }) {
-    final nextNames = Set<String>.from(names)..addAll(extraNames);
-    final nextUsers = Set<String>.from(userNames)..addAll(extraUserNames);
-    final nextShadow = Set<String>.from(shadowedFns);
-    if (shadowExtras) {
-      nextShadow.addAll(extraNames);
+    Set<String>? nextNames;
+    Map<String, bool>? nextShadow;
+    for (final n in extraNames) {
+      (nextNames ??= <String>{}).add(n);
+      if (shadowExtras) {
+        (nextShadow ??= <String, bool>{})[n] = true;
+      }
+    }
+    Set<String>? nextUsers;
+    for (final n in extraUserNames) {
+      (nextUsers ??= <String>{}).add(n);
     }
     return _LexicalScope(
+      parent: this,
       names: nextNames,
       userNames: nextUsers,
-      functions: functions,
-      shadowedFns: nextShadow,
-      types: Map<String, String>.from(types),
-      bindings: Map<String, _TrackedBinding>.from(bindings),
+      fnShadow: nextShadow,
       suppressUnknown: suppressUnknown ?? this.suppressUnknown,
     );
+  }
+
+  bool hasName(String name) {
+    _LexicalScope? cur = this;
+    while (cur != null) {
+      final s = cur._names;
+      if (s != null && s.contains(name)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  Set<String> collectAllNames() {
+    final out = <String>{};
+    _LexicalScope? cur = this;
+    while (cur != null) {
+      final s = cur._names;
+      if (s != null) out.addAll(s);
+      cur = cur.parent;
+    }
+    return out;
+  }
+
+  Set<String> collectAllUserNames() {
+    final out = <String>{};
+    _LexicalScope? cur = this;
+    while (cur != null) {
+      final s = cur._userNames;
+      if (s != null) out.addAll(s);
+      cur = cur.parent;
+    }
+    return out;
+  }
+
+  bool isFunctionShadowed(String name) {
+    _LexicalScope? cur = this;
+    while (cur != null) {
+      final m = cur._fnShadow;
+      if (m != null && m.containsKey(name)) return m[name]!;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  List<FunctionDeclaration>? lookupFunctions(String name) {
+    _LexicalScope? cur = this;
+    while (cur != null) {
+      final m = cur._functions;
+      if (m != null) {
+        final fns = m[name];
+        if (fns != null) return fns;
+      }
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  String? lookupType(String name) {
+    _LexicalScope? cur = this;
+    while (cur != null) {
+      final m = cur._types;
+      if (m != null && m.containsKey(name)) return m[name];
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  _TrackedBinding? lookupBinding(String name) {
+    _LexicalScope? cur = this;
+    while (cur != null) {
+      final m = cur._bindings;
+      if (m != null) {
+        final b = m[name];
+        if (b != null) return b;
+      }
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  void addName(String name, {bool isUser = false}) {
+    if (name.isEmpty) return;
+    (_names ??= <String>{}).add(name);
+    if (isUser) (_userNames ??= <String>{}).add(name);
+  }
+
+  void setType(String name, String type) {
+    (_types ??= <String, String?>{})[name] = type;
+  }
+
+  void addTypes(Map<String, String> entries) {
+    if (entries.isEmpty) return;
+    (_types ??= <String, String?>{}).addAll(entries);
+  }
+
+  void declareLocalFunction(FunctionDeclaration fn) {
+    (_names ??= <String>{}).add(fn.name);
+    (_userNames ??= <String>{}).add(fn.name);
+    final fns = _functions ??= <String, List<FunctionDeclaration>>{};
+    final list = fns[fn.name];
+    if (list == null) {
+      fns[fn.name] = [fn];
+    } else {
+      list.add(fn);
+    }
+    (_fnShadow ??= <String, bool>{})[fn.name] = false;
   }
 
   void bindLocal(
@@ -259,16 +376,13 @@ class _LexicalScope {
     _TrackedBinding? tracked,
   }) {
     if (name.isEmpty || name == '_') return;
-    names.add(name);
-    userNames.add(name);
-    shadowedFns.add(name);
-    if (type != null && type.isNotEmpty) {
-      types[name] = type;
-    } else {
-      types.remove(name);
-    }
+    (_names ??= <String>{}).add(name);
+    (_userNames ??= <String>{}).add(name);
+    (_fnShadow ??= <String, bool>{})[name] = true;
+    (_types ??= <String, String?>{})[name] =
+        (type != null && type.isNotEmpty) ? type : null;
     if (tracked != null) {
-      bindings[name] = tracked;
+      (_bindings ??= <String, _TrackedBinding>{})[name] = tracked;
     }
   }
 }
@@ -320,7 +434,7 @@ class QudsLiveStaticAnalyzer {
 
     var hasOpaqueScope = false;
     final topLevelFunctions = <String, List<FunctionDeclaration>>{};
-    final rootTypes = <String, String>{};
+    final rootTypes = <String, String?>{};
     var lastImportLine = 0;
 
     for (final stmt in statements) {
@@ -399,9 +513,7 @@ class QudsLiveStaticAnalyzer {
       names: rootNames,
       userNames: userNames,
       functions: topLevelFunctions,
-      shadowedFns: <String>{},
       types: rootTypes,
-      bindings: <String, _TrackedBinding>{},
       suppressUnknown: hasOpaqueScope,
     );
     _walkBlock(statements, rootScope, isTopLevel: true);
@@ -429,7 +541,7 @@ class QudsLiveStaticAnalyzer {
   }
 
   void _markNameUsed(String name, _LexicalScope scope) {
-    final tb = scope.bindings[name];
+    final tb = scope.lookupBinding(name);
     if (tb != null) tb.read = true;
     for (final imp in _trackedImports) {
       if (!imp.used && imp.providedNames.contains(name)) {
@@ -439,7 +551,7 @@ class QudsLiveStaticAnalyzer {
   }
 
   void _markBindingMutated(String name, _LexicalScope scope) {
-    final tb = scope.bindings[name];
+    final tb = scope.lookupBinding(name);
     if (tb != null) tb.mutated = true;
   }
 
@@ -481,8 +593,8 @@ class QudsLiveStaticAnalyzer {
 
     final closest = _findClosest(
       name,
-      scope.names,
-      preferred: scope.userNames,
+      scope.collectAllNames(),
+      preferred: scope.collectAllUserNames(),
     );
     final fixes = <QudsQuickFix>[];
     String? help;
@@ -644,12 +756,12 @@ class QudsLiveStaticAnalyzer {
       case DurationLiteral():
         return 'Duration';
       case Identifier(:final name):
-        return scope.types[name];
+        return scope.lookupType(name);
       case CallExpression(:final callee):
         if (callee is Identifier) {
           final name = callee.name;
           if (_topLevelClasses.containsKey(name)) return name;
-          final fns = scope.functions[name];
+          final fns = scope.lookupFunctions(name);
           if (fns != null && fns.length == 1) {
             final ret = fns.first.returnType;
             if (ret != null && ret.isNotEmpty && ret != '<infer>') {
@@ -930,8 +1042,8 @@ class QudsLiveStaticAnalyzer {
   void _checkCallArityAndTypes(CallExpression call, _LexicalScope scope) {
     if (call.callee is! Identifier) return;
     final fnName = (call.callee as Identifier).name;
-    if (scope.shadowedFns.contains(fnName)) return;
-    final overloads = scope.functions[fnName];
+    if (scope.isFunctionShadowed(fnName)) return;
+    final overloads = scope.lookupFunctions(fnName);
     if (overloads == null || overloads.length != 1) return;
     final fn = overloads.first;
     if (fn.parameters.any((p) => p.variadic)) return;
@@ -1069,19 +1181,19 @@ class QudsLiveStaticAnalyzer {
     switch (expr) {
       case Identifier(:final name, :final span):
         _markNameUsed(name, scope);
-        if (!scope.names.contains(name)) {
+        if (!scope.hasName(name)) {
           _reportUndefined(name, span, scope);
         }
       case AssignExpression(:final name, :final value, :final span):
         _walkExpr(value, scope);
         _markBindingMutated(name, scope);
-        if (!scope.names.contains(name)) {
+        if (!scope.hasName(name)) {
           _reportUndefined(name, span, scope, isMutationTarget: true);
         }
       case CallExpression(:final callee, :final arguments):
         if (callee is Identifier) {
           _markNameUsed(callee.name, scope);
-          if (!scope.names.contains(callee.name)) {
+          if (!scope.hasName(callee.name)) {
             _reportUndefined(
               callee.name,
               callee.span,
@@ -1231,7 +1343,7 @@ class QudsLiveStaticAnalyzer {
       case CaptureExpression(:final names, :final body, :final span):
         for (final n in names) {
           _markNameUsed(n, scope);
-          if (!scope.names.contains(n)) _reportUndefined(n, span, scope);
+          if (!scope.hasName(n)) _reportUndefined(n, span, scope);
         }
         _walkExpr(body, scope);
       case DoExpression(:final body):
@@ -1451,7 +1563,7 @@ class QudsLiveStaticAnalyzer {
       extraUserNames: includeTopLevelBindings ? _topLevelBindings : const [],
     );
     if (includeTopLevelBindings) {
-      fnScope.types.addAll(_topLevelBindingTypes);
+      fnScope.addTypes(_topLevelBindingTypes);
     }
     for (final p in fn.parameters) {
       if (p.defaultValue != null) _walkExpr(p.defaultValue!, fnScope);
@@ -1508,43 +1620,23 @@ class QudsLiveStaticAnalyzer {
     _LexicalScope outerScope, {
     required bool isTopLevel,
   }) {
-    final scope = isTopLevel
-        ? outerScope
-        : _LexicalScope(
-            names: outerScope.names,
-            userNames: outerScope.userNames,
-            functions: {
-              for (final e in outerScope.functions.entries)
-                e.key: List.of(e.value),
-            },
-            shadowedFns: outerScope.shadowedFns,
-            types: outerScope.types,
-            bindings: outerScope.bindings,
-            suppressUnknown: outerScope.suppressUnknown,
-          );
+    final hasLocalFn =
+        !isTopLevel && stmts.any((s) => s is FunctionDeclaration);
+    final scope = hasLocalFn ? outerScope.child() : outerScope;
 
     if (!isTopLevel) {
       for (final s in stmts) {
         if (s is FunctionDeclaration) {
-          scope.names.add(s.name);
-          scope.userNames.add(s.name);
-          final existing = outerScope.functions.containsKey(s.name)
-              ? const <FunctionDeclaration>[]
-              : (scope.functions[s.name] ?? const <FunctionDeclaration>[]);
-          scope.functions[s.name] = [...existing, s];
-          scope.shadowedFns.remove(s.name);
+          scope.declareLocalFunction(s);
         } else if (s is ClassDeclaration) {
-          scope.names.add(s.name);
-          scope.userNames.add(s.name);
+          scope.addName(s.name, isUser: true);
           if (s.kind == 'sealed' || s.kind == 'sealedType') {
             for (final c in s.cases) {
-              scope.names.add(c.name);
-              scope.userNames.add(c.name);
+              scope.addName(c.name, isUser: true);
             }
           }
         } else if (s is AliasDeclaration) {
-          scope.names.add(s.name);
-          scope.userNames.add(s.name);
+          scope.addName(s.name, isUser: true);
         }
       }
     }
@@ -1603,7 +1695,7 @@ class QudsLiveStaticAnalyzer {
           }
           if (operator != '=') {
             _markBindingMutated(name, scope);
-            if (!scope.names.contains(name)) {
+            if (!scope.hasName(name)) {
               _reportUndefined(name, span, scope, isMutationTarget: true);
             }
           } else {
@@ -1612,14 +1704,14 @@ class QudsLiveStaticAnalyzer {
                 mode == BindingMode.lateMutable;
             final isShadow =
                 mode == BindingMode.shadow || mode == BindingMode.shadowMutable;
-            final existing = scope.bindings[name];
+            final existing = scope.lookupBinding(name);
             final inferredType = (type != null && type.isNotEmpty)
                 ? _normalizeType(type)
                 : _inferExprType(value, scope);
             if (existing != null && !wantsMut && !isShadow) {
               // Reassigning an existing mutable binding
               existing.mutated = true;
-              if (inferredType != null) scope.types[name] = inferredType;
+              if (inferredType != null) scope.setType(name, inferredType);
             } else {
               final tracked = _TrackedBinding(
                 name: name,
@@ -1671,7 +1763,7 @@ class QudsLiveStaticAnalyzer {
           if (message != null) _walkExpr(message, scope);
         case RaiseStatement(:final name, :final arguments, :final span):
           _markNameUsed(name, scope);
-          if (!scope.names.contains(name)) {
+          if (!scope.hasName(name)) {
             _reportUndefined(name, span, scope);
           }
           for (final a in arguments) {
@@ -1868,10 +1960,10 @@ class QudsLiveStaticAnalyzer {
             extraUserNames: [..._topLevelBindings, ...members],
             shadowExtras: true,
           );
-          clsScope.types['this'] = stmt.name;
+          clsScope.setType('this', stmt.name);
           for (final f in stmt.fields) {
             if (f.type.isNotEmpty && f.type != '<infer>') {
-              clsScope.types[f.name] = _normalizeType(f.type);
+              clsScope.setType(f.name, _normalizeType(f.type));
             }
           }
           for (final f in stmt.fields) {
@@ -1959,8 +2051,7 @@ class QudsLiveStaticAnalyzer {
         case ConfigDeclaration(:final name, :final value):
           if (value != null) _walkExpr(value, scope);
           final root = name.split('.').first;
-          scope.names.add(root);
-          scope.userNames.add(root);
+          scope.addName(root, isUser: true);
         case BreakStatement(:final value):
           if (value != null) _walkExpr(value, scope);
           terminated = true;

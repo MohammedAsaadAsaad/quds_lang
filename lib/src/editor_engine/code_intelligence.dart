@@ -18,9 +18,9 @@ import '../interpreter/session.dart';
 import '../interpreter/values.dart';
 import '../interpreter/workspace.dart';
 import '../lexer.dart';
-import '../parser.dart';
 import '../walk.dart';
 import 'editor_engine.dart';
+import 'editor_source_utils.dart';
 import 'models.dart';
 
 /// Location of a symbol definition or reference inside a workspace file.
@@ -325,20 +325,67 @@ QudsFixAllResult applyAllSafeQuickFixes(
   return QudsFixAllResult(source: current, appliedFixes: applied);
 }
 
+final Expando<Map<String, (String src, bool warn, QudsEditorAnalysis res)>>
+    _wsAnalysisCache = Expando('quds_ws_analysis_cache');
+
 /// Analyzes every `.quds` file in [workspace] and returns a sorted problem report.
 QudsWorkspaceProblemReport analyzeWorkspaceProblems(
   QudsEditorEngine engine,
   QudsWorkspace workspace, {
   bool includeWarnings = true,
+  Map<String, QudsEditorAnalysis>? precomputed,
 }) {
-  final fileReports = <QudsFileProblems>[];
+  final cache = _wsAnalysisCache[engine] ??=
+      <String, (String src, bool warn, QudsEditorAnalysis res)>{};
   final paths = workspace.listFiles()..sort();
+  final qudsFiles = <(String path, String src)>[];
+  var changedCount = 0;
+  String? singleChangedPath;
+
   for (final path in paths) {
     if (!path.endsWith('.quds') || workspace.isBinaryFile(path)) continue;
     final src = workspace.readFile(path);
     if (src == null) continue;
-    final res =
-        engine.analyze(src, file: path, includeWarnings: includeWarnings);
+    qudsFiles.add((path, src));
+    final prev = cache[path];
+    if (prev == null || prev.$1 != src || prev.$2 != includeWarnings) {
+      changedCount++;
+      singleChangedPath = path;
+    }
+  }
+
+  // Prune deleted files from cache so stale entries never leak.
+  if (cache.length > qudsFiles.length) {
+    final live = {for (final f in qudsFiles) f.$1};
+    cache.removeWhere((k, _) => !live.contains(k));
+  }
+
+  final fileReports = <QudsFileProblems>[];
+  for (final (path, src) in qudsFiles) {
+    final pre = precomputed?[path];
+    final prev = cache[path];
+    // Re-use cached analysis when this file's source & warning flag are unchanged
+    // AND either no other file changed or this file does not import other workspace files.
+    final canReuse = pre == null &&
+        prev != null &&
+        prev.$1 == src &&
+        prev.$2 == includeWarnings &&
+        (changedCount == 0 ||
+            (changedCount == 1 &&
+                singleChangedPath != path &&
+                !src.contains('use "') &&
+                !src.contains("use '")));
+    final res = pre ??
+        (canReuse
+            ? prev.$3
+            : engine.analyze(src,
+                file: path, includeWarnings: includeWarnings));
+    if (!canReuse) {
+      if (cache.length >= 128) {
+        cache.remove(cache.keys.first);
+      }
+      cache[path] = (src, includeWarnings, res);
+    }
     if (res.diagnostics.isNotEmpty) {
       fileReports
           .add(QudsFileProblems(file: path, diagnostics: res.diagnostics));
@@ -454,9 +501,11 @@ List<QudsSymbolLocation> findReferencesInWorkspace({
   final sortedPaths = files.keys.toList()..sort();
   for (final path in sortedPaths) {
     final src = files[path]!;
+    if (!src.contains(symbolName)) continue;
     final lines = src.split('\n');
     try {
-      final tokens = const Lexer().tokenize(src, file: path);
+      final tokens = tryTokenizeQudsSource(src, path);
+      if (tokens == null) continue;
       for (final tok in tokens) {
         if (tok.kind == TokenKind.identifier && tok.lexeme == symbolName) {
           final lineIdx = (tok.span.line - 1).clamp(0, lines.length - 1);
@@ -934,14 +983,8 @@ String _truncateGhost(String raw) {
   return single.length <= 56 ? single : '${single.substring(0, 53)}...';
 }
 
-Program? _tryParse(String source, String file) {
-  try {
-    final tokens = const Lexer().tokenize(source, file: file);
-    return Parser(tokens).parse(partial: true);
-  } catch (_) {
-    return null;
-  }
-}
+Program? _tryParse(String source, String file) =>
+    tryParseQudsSource(source, file, partial: true);
 
 (String, int)? _wordAt(String source, int offset) {
   if (source.isEmpty) return null;
@@ -1526,7 +1569,8 @@ List<QudsSymbolOccurrence> computeReadWriteOccurrences(
   // while interpolated `{target}` reads inside strings are still included!
   final out = <QudsSymbolOccurrence>[];
   try {
-    final tokens = const Lexer().tokenize(source, file: file);
+    final tokens = tryTokenizeQudsSource(source, file);
+    if (tokens == null) return const [];
     final seenWriteOnLine = <int>{};
     for (var i = 0; i < tokens.length; i++) {
       final tok = tokens[i];

@@ -36,6 +36,7 @@ import '../loop_context_docs.dart';
 import '../parser.dart';
 import '../sdk_sources.dart';
 import '../walk.dart';
+import 'editor_source_utils.dart';
 import 'highlighter.dart';
 import 'live_static_analyzer.dart';
 import 'models.dart';
@@ -178,19 +179,22 @@ class QudsEditorEngine {
     Program? program;
     var validSyntax = true;
 
-    try {
-      final tokens = const Lexer().tokenize(source, file: file);
-      final parser = Parser(tokens);
-      program = parser.parse(partial: true);
-      if (parser.errors.isNotEmpty) {
+    final parsed = tryParseQudsSourceDetailed(source, file, partial: true);
+    if (parsed.fatalError != null) {
+      validSyntax = false;
+      diagnostics.add(_fromCompilerException(
+        parsed.fatalError!,
+        source,
+        lineStarts,
+      ));
+    } else {
+      program = parsed.program;
+      if (parsed.parserErrors.isNotEmpty) {
         validSyntax = false;
-        for (final err in parser.errors) {
+        for (final err in parsed.parserErrors) {
           diagnostics.add(_fromCompilerException(err, source, lineStarts));
         }
       }
-    } on CompilerException catch (err) {
-      validSyntax = false;
-      diagnostics.add(_fromCompilerException(err, source, lineStarts));
     }
 
     if (program != null) {
@@ -1737,21 +1741,25 @@ class QudsEditorEngine {
     'TypedData',
   };
 
+  static final Map<String, Set<String>> _sdkExportNamesCache = {};
+
   Set<String> _sdkExportNames(String libName, {String? section}) {
-    final names = <String>{
-      for (final s in QudsSdkCatalog.symbolsOf(libName, section: section))
-        s.name,
-    };
-    if (section == null || section.isEmpty) {
+    final key =
+        (section == null || section.isEmpty) ? libName : '$libName::$section';
+    return _sdkExportNamesCache.putIfAbsent(key, () {
+      final base = QudsSdkCatalog.exportNamesOf(libName, section: section);
+      if (section != null && section.isNotEmpty) return base;
       if (libName == 'math') {
+        final names = Set<String>.from(base);
         final dartMath = resolveDartStdlib('dart:math');
         if (dartMath != null) names.addAll(dartMath.keys);
         names.add('BigInt');
+        return Set<String>.unmodifiable(names);
       } else if (libName == 'core') {
-        names.addAll(_coreSdkReExports);
+        return Set<String>.unmodifiable({...base, ..._coreSdkReExports});
       }
-    }
-    return names;
+      return base;
+    });
   }
 
   Set<String>? _workspaceExportNamesIfValid(
@@ -1761,12 +1769,8 @@ class QudsEditorEngine {
   }) {
     final src = workspace.readFile(wsPath);
     if (src == null) return null;
-    try {
-      final tokens = const Lexer().tokenize(src, file: wsPath);
-      final parser = Parser(tokens);
-      parser.parse(partial: true);
-      if (parser.errors.isNotEmpty) return null;
-    } catch (_) {
+    final parsed = tryParseQudsSourceDetailed(src, wsPath, partial: true);
+    if (parsed.fatalError != null || parsed.parserErrors.isNotEmpty) {
       return null;
     }
     return {
@@ -1807,6 +1811,7 @@ class QudsEditorEngine {
       }
     }
     if (base == null) return null;
+    if (stmt.show.isEmpty && stmt.hide.isEmpty) return base;
     var filtered = Set<String>.from(base);
     if (stmt.show.isNotEmpty) {
       filtered = filtered.intersection(stmt.show.toSet());
@@ -1846,6 +1851,8 @@ class QudsEditorEngine {
 
     final program = Program(statements, statements.first.span);
     final shadowedNames = <String>{};
+    // Track direct CallExpression parents so `math.abs(x)` can offer `x.abs()` QuickFix
+    final callParents = <MemberAccess, CallExpression>{};
     walkAst(program, (node) {
       if (node is Binding && aliases.containsKey(node.name)) {
         shadowedNames.add(node.name);
@@ -1853,19 +1860,16 @@ class QudsEditorEngine {
         for (final p in node.parameters) {
           if (aliases.containsKey(p.name)) shadowedNames.add(p.name);
         }
-      }
-    });
-
-    // Track direct CallExpression parents so `math.abs(x)` can offer `x.abs()` QuickFix
-    final callParents = <MemberAccess, CallExpression>{};
-    walkAst(program, (node) {
-      if (node is CallExpression && node.callee is MemberAccess) {
+      } else if (node is CallExpression && node.callee is MemberAccess) {
         callParents[node.callee as MemberAccess] = node;
       }
     });
 
-    final qudsMathExports =
-        QudsSdkCatalog.symbolsOf('math').map((s) => s.name).toSet();
+    Set<String>? qudsMathExports;
+    bool hasQudsMathExport(String name) {
+      qudsMathExports ??= QudsSdkCatalog.exportNamesOf('math');
+      return qudsMathExports!.contains(name);
+    }
 
     walkAst(program, (node) {
       if (node is MemberAccess && node.object is Identifier) {
@@ -1950,7 +1954,7 @@ class QudsEditorEngine {
         }
 
         // 2. dart:math symbol available in quds:math -> offer switching import
-        if (info.uri == 'dart:math' && qudsMathExports.contains(node.name)) {
+        if (info.uri == 'dart:math' && hasQudsMathExport(node.name)) {
           final impStart = _offsetFromLineStarts(
             lineStarts,
             info.decl.span.line,
@@ -2030,6 +2034,8 @@ class QudsEditorEngine {
             workspace.isBinaryFile(path)) {
           continue;
         }
+        final src = workspace.readFile(path);
+        if (src == null || !src.contains(symbolName)) continue;
         final exports = _workspaceExportNamesIfValid(workspace, path);
         if (exports != null && exports.contains(symbolName)) {
           final modUri = path.endsWith('.quds')

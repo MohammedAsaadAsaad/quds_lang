@@ -30,6 +30,18 @@ class QudsSdkSymbol {
 class QudsSdkCatalog {
   static final Map<String, List<QudsSdkSymbol>> _symbolsByLib = {};
   static final Map<String, List<String>> _sectionsByLib = {};
+  static final Map<String, Set<String>> _exportNamesCache = {};
+  static Map<String, List<String>>? _autoImportIndex;
+
+  static const List<String> autoImportLibraries = [
+    'math',
+    'text',
+    'collection',
+    'async',
+    'json',
+    'isolate',
+    'core',
+  ];
 
   static List<String> get libraryNames => const [
         'core',
@@ -65,6 +77,35 @@ class QudsSdkCatalog {
       for (final s in all)
         if (s.section == section || s.section.startsWith('$section::')) s,
     ];
+  }
+
+  /// Returns a cached set of exported symbol names for [library] (and optional
+  /// [section]), avoiding repeated `Set` allocations during live analysis.
+  static Set<String> exportNamesOf(String library, {String? section}) {
+    final key =
+        (section == null || section.isEmpty) ? library : '$library::$section';
+    return _exportNamesCache.putIfAbsent(
+      key,
+      () => Set<String>.unmodifiable(
+        symbolsOf(library, section: section).map((s) => s.name),
+      ),
+    );
+  }
+
+  /// Returns the embedded `quds:*` SDK libraries exporting [symbolName] in O(1)
+  /// amortized time via a lazily built reverse index.
+  static List<String> librariesExporting(String symbolName) {
+    var index = _autoImportIndex;
+    if (index == null) {
+      index = <String, List<String>>{};
+      for (final lib in autoImportLibraries) {
+        for (final name in exportNamesOf(lib)) {
+          index.putIfAbsent(name, () => <String>[]).add(lib);
+        }
+      }
+      _autoImportIndex = index;
+    }
+    return index[symbolName] ?? const <String>[];
   }
 
   static final _fnHeader = RegExp(

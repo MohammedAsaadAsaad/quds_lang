@@ -75,7 +75,11 @@ export 'src/editor_engine/safe_file_rename.dart'
 export 'src/editor_engine/smart_selection.dart'
     show QudsSelectionRange, computeSmartSelectionChain;
 export 'src/editor_engine/sticky_scroll.dart'
-    show QudsStickyScope, computeStickyScrollScopes;
+    show
+        QudsStickyScope,
+        computeStickyScrollScopes,
+        extractStickyScrollScopes,
+        filterStickyScrollScopes;
 export 'src/editor_engine/watch_evaluator.dart'
     show QudsWatchEvalRow, evaluateWatchExpressionsInScope;
 export 'src/editor_engine/workspace_todo_scanner.dart'

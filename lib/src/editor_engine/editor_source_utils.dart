@@ -6,13 +6,84 @@ import '../ast.dart';
 import '../lexer.dart';
 import '../parser.dart';
 
-Program? tryParseQudsSource(String source, String file) {
-  try {
-    final tokens = const Lexer().tokenize(source, file: file);
-    return Parser(tokens).parse();
-  } catch (_) {
-    return null;
+typedef QudsDetailedParseResult = ({
+  Program? program,
+  List<CompilerException> parserErrors,
+  CompilerException? fatalError,
+});
+
+final Map<String, List<Token>?> _tokenCache = {};
+final Map<(bool, String), QudsDetailedParseResult> _detailedParseCache = {};
+const int _maxAstParseCacheEntries = 24;
+
+List<Token>? tryTokenizeQudsSource(String source, String file) {
+  if (_tokenCache.containsKey(source)) {
+    final hit = _tokenCache.remove(source);
+    _tokenCache[source] = hit;
+    return hit;
   }
+  List<Token>? tokens;
+  try {
+    tokens = const Lexer().tokenize(source, file: file);
+  } catch (_) {
+    tokens = null;
+  }
+  if (_tokenCache.length >= _maxAstParseCacheEntries) {
+    _tokenCache.remove(_tokenCache.keys.first);
+  }
+  _tokenCache[source] = tokens;
+  return tokens;
+}
+
+QudsDetailedParseResult tryParseQudsSourceDetailed(
+  String source,
+  String file, {
+  bool partial = true,
+}) {
+  final key = (partial, source);
+  final existing = _detailedParseCache.remove(key);
+  if (existing != null) {
+    _detailedParseCache[key] = existing;
+    return existing;
+  }
+  Program? parsed;
+  List<CompilerException> parserErrors = const [];
+  CompilerException? fatalError;
+  try {
+    final tokens =
+        _tokenCache[source] ?? const Lexer().tokenize(source, file: file);
+    if (!_tokenCache.containsKey(source)) {
+      if (_tokenCache.length >= _maxAstParseCacheEntries) {
+        _tokenCache.remove(_tokenCache.keys.first);
+      }
+      _tokenCache[source] = tokens;
+    }
+    final parser = Parser(tokens);
+    parsed = parser.parse(partial: partial);
+    if (parser.errors.isNotEmpty) {
+      parserErrors = List<CompilerException>.unmodifiable(parser.errors);
+    }
+  } on CompilerException catch (err) {
+    fatalError = err;
+  }
+  final result = (
+    program: parsed,
+    parserErrors: parserErrors,
+    fatalError: fatalError,
+  );
+  if (_detailedParseCache.length >= _maxAstParseCacheEntries) {
+    _detailedParseCache.remove(_detailedParseCache.keys.first);
+  }
+  _detailedParseCache[key] = result;
+  return result;
+}
+
+Program? tryParseQudsSource(
+  String source,
+  String file, {
+  bool partial = true,
+}) {
+  return tryParseQudsSourceDetailed(source, file, partial: partial).program;
 }
 
 List<int> lineStartOffsets(String source) {

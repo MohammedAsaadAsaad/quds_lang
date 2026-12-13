@@ -82,12 +82,13 @@ class QudsWorkspaceProblemsPanel extends StatelessWidget {
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     const Icon(Icons.bug_report_rounded,
                         size: 16, color: Color(0xFF38BDF8)),
-                    const SizedBox(width: 8),
                     Text(
                       _t('مشاكل المشروع الكامل', 'Workspace Problems'),
                       style: const TextStyle(
@@ -96,14 +97,12 @@ class QudsWorkspaceProblemsPanel extends StatelessWidget {
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    const SizedBox(width: 10),
                     _badgeChip(
                       '${report.totalErrors} ${_t('خطأ', 'err')}',
                       report.totalErrors > 0
                           ? const Color(0xFFEF4444)
                           : const Color(0xFF34D399),
                     ),
-                    const SizedBox(width: 6),
                     _badgeChip(
                       '${report.totalWarnings} ${_t('تحذير', 'warn')}',
                       report.totalWarnings > 0
@@ -113,8 +112,10 @@ class QudsWorkspaceProblemsPanel extends StatelessWidget {
                   ],
                 ),
                 if (activeFile != null)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       FilledButton.tonalIcon(
                         key: const Key('btn_organize_imports'),
@@ -130,7 +131,6 @@ class QudsWorkspaceProblemsPanel extends StatelessWidget {
                           foregroundColor: const Color(0xFF38BDF8),
                         ),
                       ),
-                      const SizedBox(width: 6),
                       FilledButton.icon(
                         key: const Key('btn_fix_all_safe'),
                         onPressed: () => onFixAllInFile(activeFile!),
@@ -246,63 +246,77 @@ class QudsWorkspaceProblemsPanel extends StatelessWidget {
           border: Border(top: BorderSide(color: Color(0xFF1E293B))),
         ),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              isErr ? Icons.error_rounded : Icons.warning_amber_rounded,
-              size: 15,
-              color: col,
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(
+                isErr ? Icons.error_rounded : Icons.warning_amber_rounded,
+                size: 15,
+                color: col,
+              ),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Directionality(
-                textDirection: TextDirection.ltr,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'L${d.line}:${d.column} [${d.code}] ${d.message}',
-                      style: TextStyle(
-                        color: col,
-                        fontSize: 11.5,
-                        fontFamily: 'JetBrainsMono',
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (d.help != null && d.help!.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(
-                          d.help!,
-                          style: const TextStyle(
-                            color: Color(0xFF94A3B8),
-                            fontSize: 11,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'L${d.line}:${d.column} [${d.code}] ${d.message}',
+                          style: TextStyle(
+                            color: col,
+                            fontSize: 11.5,
+                            fontFamily: 'JetBrainsMono',
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
+                        if (d.help != null && d.help!.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              d.help!,
+                              style: const TextStyle(
+                                color: Color(0xFF94A3B8),
+                                fontSize: 11,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (d.quickFixes.isNotEmpty) ...[
+                    const SizedBox(height: 5),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: OutlinedButton.icon(
+                        key: Key('ws_prob_fix_${file}_$index'),
+                        onPressed: () =>
+                            onApplyQuickFix(file, d.quickFixes.first),
+                        icon: const Icon(Icons.bolt_rounded, size: 13),
+                        label: Text(
+                          d.quickFixes.first.title,
+                          style: const TextStyle(fontSize: 10.5),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          foregroundColor: const Color(0xFF38BDF8),
+                          side: const BorderSide(color: Color(0x5538BDF8)),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                        ),
                       ),
+                    ),
                   ],
-                ),
+                ],
               ),
             ),
-            if (d.quickFixes.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                key: Key('ws_prob_fix_${file}_$index'),
-                onPressed: () => onApplyQuickFix(file, d.quickFixes.first),
-                icon: const Icon(Icons.bolt_rounded, size: 13),
-                label: Text(
-                  d.quickFixes.first.title,
-                  style: const TextStyle(fontSize: 10.5),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  foregroundColor: const Color(0xFF38BDF8),
-                  side: const BorderSide(color: Color(0x5538BDF8)),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                ),
-              ),
-            ],
           ],
         ),
       ),

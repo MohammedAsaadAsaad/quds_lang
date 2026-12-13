@@ -679,12 +679,25 @@ TextSpan applySpanOverlays(
     return cmp != 0 ? cmp : a.$5.compareTo(b.$5);
   });
 
-  // Flatten root TextSpan into leaf (text, style) pairs.
+  // Flatten root TextSpan into leaf (text, style) pairs without redundant
+  // TextStyle.merge allocations when child styles already inherit root metrics.
   final leaves = <(String, TextStyle?)>[];
+  final rootStyle = root.style;
   void collect(InlineSpan span, TextStyle? inherited) {
     if (span is TextSpan) {
-      final merged =
-          inherited == null ? span.style : inherited.merge(span.style);
+      final spanStyle = span.style;
+      final TextStyle? merged;
+      if (spanStyle == null || identical(spanStyle, inherited)) {
+        merged = inherited;
+      } else if (inherited == null ||
+          (identical(inherited, rootStyle) &&
+              spanStyle.fontFamily == rootStyle?.fontFamily &&
+              spanStyle.fontSize == rootStyle?.fontSize &&
+              spanStyle.height == rootStyle?.height)) {
+        merged = spanStyle;
+      } else {
+        merged = inherited.merge(spanStyle);
+      }
       if (span.text != null && span.text!.isNotEmpty) {
         leaves.add((span.text!, merged));
       }
@@ -696,10 +709,64 @@ TextSpan applySpanOverlays(
     }
   }
 
-  collect(root, root.style);
+  collect(root, rootStyle);
 
-  // Split leaves only at overlay boundaries that intersect them (sweep-line).
+  bool isAsciiWhitespaceOnly(String s) {
+    for (var i = 0; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      if (c != 0x20 && c != 0x09 && c != 0x0A && c != 0x0D) return false;
+    }
+    return true;
+  }
+
+  bool canAbsorbWhitespace(TextStyle? prev, TextStyle? ws) {
+    if (prev == null || ws == null) return false;
+    if (prev.decoration != null && prev.decoration != TextDecoration.none) {
+      return false;
+    }
+    if (prev.backgroundColor != null || ws.backgroundColor != null) {
+      return false;
+    }
+    if (ws.decoration != null && ws.decoration != TextDecoration.none) {
+      return false;
+    }
+    return prev.fontWeight == ws.fontWeight &&
+        prev.fontStyle == ws.fontStyle &&
+        prev.fontSize == ws.fontSize &&
+        prev.height == ws.height &&
+        prev.fontFamily == ws.fontFamily;
+  }
+
+  // Split leaves only at overlay boundaries that intersect them (sweep-line),
+  // coalescing adjacent equal-style spans (and invisible ASCII whitespace on
+  // matching-metric spans) to slash Skia/HarfBuzz shaping runs.
   final out = <TextSpan>[];
+  StringBuffer? pendingText;
+  TextStyle? pendingStyle;
+
+  void flushPending() {
+    if (pendingText != null && pendingText!.isNotEmpty) {
+      out.add(TextSpan(text: pendingText.toString(), style: pendingStyle));
+      pendingText = null;
+      pendingStyle = null;
+    }
+  }
+
+  void emitSpan(String piece, TextStyle? st) {
+    if (piece.isEmpty) return;
+    if (pendingText != null &&
+        (identical(pendingStyle, st) ||
+            pendingStyle == st ||
+            (isAsciiWhitespaceOnly(piece) &&
+                canAbsorbWhitespace(pendingStyle, st)))) {
+      pendingText!.write(piece);
+      return;
+    }
+    flushPending();
+    pendingText = StringBuffer(piece);
+    pendingStyle = st;
+  }
+
   final active = <(int start, int end, Color? bg, Color? fg, int order)>[];
   var nextIv = 0;
   var cursor = 0;
@@ -720,7 +787,7 @@ TextSpan applySpanOverlays(
     }
 
     if (active.isEmpty) {
-      out.add(TextSpan(text: chunk, style: style));
+      emitSpan(chunk, style);
       continue;
     }
 
@@ -733,14 +800,14 @@ TextSpan applySpanOverlays(
         active[0].$1 <= chunkStart &&
         active[0].$2 >= chunkEnd) {
       final iv = active[0];
-      out.add(TextSpan(
-        text: chunk,
-        style: (style ?? const TextStyle()).copyWith(
+      emitSpan(
+        chunk,
+        (style ?? const TextStyle()).copyWith(
           backgroundColor: iv.$3,
           color: iv.$4 ?? style?.color,
           fontWeight: iv.$4 != null ? FontWeight.w700 : style?.fontWeight,
         ),
-      ));
+      );
       continue;
     }
 
@@ -764,18 +831,19 @@ TextSpan applySpanOverlays(
         }
       }
       final sub = chunk.substring(segStart - chunkStart, segEnd - chunkStart);
-      out.add(TextSpan(
-        text: sub,
-        style: (bg == null && fg == null)
+      emitSpan(
+        sub,
+        (bg == null && fg == null)
             ? style
             : (style ?? const TextStyle()).copyWith(
                 backgroundColor: bg,
                 color: fg ?? style?.color,
                 fontWeight: fg != null ? FontWeight.w700 : style?.fontWeight,
               ),
-      ));
+      );
     }
   }
+  flushPending();
   return TextSpan(style: root.style, children: out);
 }
 
@@ -2008,6 +2076,10 @@ class QudsFoldManager {
   int _cachedVersion = -1;
   QudsFoldLayoutSnapshot? _cachedSnapshot;
 
+  String? _cachedUnfoldInput;
+  int _cachedUnfoldVersion = -1;
+  String? _cachedUnfoldResult;
+
   int get foldedCount => _hiddenBlocks.length;
   bool get hasFolds => _hiddenBlocks.isNotEmpty;
   int get version => _version;
@@ -2017,6 +2089,9 @@ class QudsFoldManager {
     _cachedText = null;
     _cachedVersion = -1;
     _cachedSnapshot = null;
+    _cachedUnfoldInput = null;
+    _cachedUnfoldVersion = -1;
+    _cachedUnfoldResult = null;
   }
 
   /// Returns a cached [QudsFoldLayoutSnapshot] for [displayText], avoiding
@@ -2326,43 +2401,95 @@ class QudsFoldManager {
   /// Restores ALL folded blocks losslessly (even deeply nested folds).
   String unfoldAll(String text, {bool clearStore = false}) {
     if (_hiddenBlocks.isEmpty) return text;
-    var current = text;
+    if (!clearStore &&
+        _cachedUnfoldResult != null &&
+        _cachedUnfoldVersion == _version &&
+        _cachedUnfoldInput == text) {
+      return _cachedUnfoldResult!;
+    }
+    var lines = text.split('\n');
     var guard = 0;
-    while (guard < 256) {
+    while (guard < 64) {
       guard++;
-      final lines = current.split('\n');
       var expandedAny = false;
+      final nextLines = <String>[];
       for (var i = 0; i < lines.length; i++) {
-        final inlineId = inlineMarkerIdOf(lines[i]);
+        final ln = lines[i];
+        if (!ln.contains('[fold:')) {
+          nextLines.add(ln);
+          continue;
+        }
+        final inlineId = inlineMarkerIdOf(ln);
         if (inlineId != null && _hiddenBlocks.containsKey(inlineId)) {
           final raw = clearStore
               ? _hiddenBlocks.remove(inlineId)!
               : _hiddenBlocks[inlineId]!;
-          lines[i] = lines[i].replaceFirst(inlineSuffixRegex, '');
-          lines.insertAll(i + 1, raw.split('\n'));
+          nextLines.add(ln.replaceFirst(inlineSuffixRegex, ''));
+          nextLines.addAll(raw.split('\n'));
           expandedAny = true;
-          break;
+          continue;
         }
-        final legacyId = isFoldMarkerLine(lines[i])
-            ? markerRegex.firstMatch(lines[i])?.group(1)
-            : null;
+        final legacyId =
+            isFoldMarkerLine(ln) ? markerRegex.firstMatch(ln)?.group(1) : null;
         if (legacyId != null && _hiddenBlocks.containsKey(legacyId)) {
           final raw = clearStore
               ? _hiddenBlocks.remove(legacyId)!
               : _hiddenBlocks[legacyId]!;
-          lines.replaceRange(i, i + 1, raw.split('\n'));
+          nextLines.addAll(raw.split('\n'));
           expandedAny = true;
-          break;
+          continue;
         }
+        nextLines.add(ln);
       }
-      current = lines.join('\n');
+      lines = nextLines;
       if (!expandedAny) break;
     }
+    final result = lines.join('\n');
     if (clearStore) {
       _hiddenBlocks.clear();
       _invalidateCache();
+    } else {
+      _cachedUnfoldInput = text;
+      _cachedUnfoldVersion = _version;
+      _cachedUnfoldResult = result;
     }
-    return current;
+    return result;
+  }
+
+  /// If [offset] lies inside an active inline fold badge
+  /// (`  # ▸ ... (N lines) [fold:ID]`), returns its 1-based display line,
+  /// suffix start offset (where the real header code ends), suffix end offset,
+  /// and fold ID. Otherwise returns `null`.
+  ({int line, int suffixStart, int suffixEnd, String id})?
+      findFoldBadgeAtOffset(String text, int offset,
+          {bool includeBoundary = false}) {
+    if (_hiddenBlocks.isEmpty || !text.contains('[fold:')) return null;
+    final safe = offset.clamp(0, text.length);
+    final lineStart = safe == 0 ? 0 : text.lastIndexOf('\n', safe - 1) + 1;
+    final nextNl = text.indexOf('\n', lineStart);
+    final lineEnd = nextNl >= 0 ? nextNl : text.length;
+    final lineText = text.substring(lineStart, lineEnd);
+    if (!lineText.contains('[fold:')) return null;
+    final m = inlineSuffixRegex.firstMatch(lineText);
+    if (m == null) return null;
+    final id = m.group(1);
+    if (id == null || !_hiddenBlocks.containsKey(id)) return null;
+    final suffixStart = lineStart + m.start;
+    final suffixEnd = lineStart + m.end;
+    final hit = includeBoundary
+        ? (safe >= suffixStart && safe <= suffixEnd)
+        : (safe > suffixStart && safe <= suffixEnd);
+    if (!hit) return null;
+    var dispLine = 1;
+    for (var i = 0; i < lineStart; i++) {
+      if (text.codeUnitAt(i) == 0x0A) dispLine++;
+    }
+    return (
+      line: dispLine,
+      suffixStart: suffixStart,
+      suffixEnd: suffixEnd,
+      id: id,
+    );
   }
 
   /// Checks whether 1-based display [line] is currently a folded header.

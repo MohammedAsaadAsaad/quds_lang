@@ -141,4 +141,136 @@ void main() {
     expect(editor.controller.text, contains('x_4 = 4'));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'Mobile code folding: zero idle frame loop, no false dirty/error, survives tab switches, '
+      'nested fold + Quick Fix + bottom foldAll with Word Wrap',
+      (tester) async {
+    tester.view.physicalSize = const Size(824, 1830);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(QudsIdeApp());
+    for (var i = 0; i < 25; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      if (find.byKey(const Key('quds_code_textfield')).evaluate().isNotEmpty) {
+        break;
+      }
+    }
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final editor0 = tester
+        .widget<QudsCodeEditorView>(find.byType(QudsCodeEditorView).first);
+    const src = '''use quds:math as math
+
+_sample3D(freq: double) -> List:
+  var rows: List = []
+  var ix = 0
+  while ix < 13:
+    x = -3.6 + (7.2 * ix) / 12.0
+    var row: List = []
+    var iy = 0
+    while iy < 13:
+      y = -3.6 + (7.2 * iy) / 12.0
+      r = math.sqrt(x * x + y * y)
+      z = math.sin(r * freq) * 1.8
+      row.add([x, y, z])
+      iy += 1
+    rows.add(row)
+    ix += 1
+  return rows
+
+render(st: Map) -> int:
+  var total = 0
+  var k = 0
+  while k < 10:
+    total += k
+    k += 1
+  return total
+''';
+    editor0.controller.text = src;
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 1. Fold `while ix < 13:` (line 6): must collapse 11 lines cleanly,
+    // leave zero scheduled frames, and introduce zero syntax errors.
+    await tester.tap(find.byKey(const Key('fold_toggle_6')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(editor0.controller.foldManager.foldedCount, equals(1));
+    expect(editor0.controller.unfoldedText, equals(src));
+    expect(
+      tester
+          .widget<QudsCodeEditorView>(find.byType(QudsCodeEditorView).first)
+          .analysis
+          .hasErrors,
+      isFalse,
+    );
+    var scheduledAfterFold = 0;
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 33));
+      if (tester.binding.hasScheduledFrame) scheduledAfterFold++;
+    }
+    expect(
+      scheduledAfterFold,
+      equals(0),
+      reason: 'Collapsed editor must not keep scheduling continuous frames.',
+    );
+
+    // 2. Switch across mobile bottom tabs (Files -> Console -> Code) and confirm
+    // the collapsed block survives 100% intact and unfolds losslessly!
+    await tester.tap(find.byKey(const Key('ide_mobile_tab_files')));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.byKey(const Key('ide_mobile_tab_console')));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.byKey(const Key('ide_mobile_tab_code')));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(editor0.controller.foldManager.foldedCount, equals(1));
+    expect(editor0.controller.unfoldedText, equals(src));
+    await tester.tap(find.byKey(const Key('fold_toggle_6')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(editor0.controller.foldManager.foldedCount, equals(0));
+    expect(editor0.controller.text, equals(src));
+
+    // 3. Nested fold (`while iy` line 10, then `while ix` line 6, then `_sample3D` line 3)
+    // and verify Quick Fix while folded cleanly unfolds and fixes without corrupting code.
+    await tester.tap(find.byKey(const Key('fold_toggle_10')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('fold_toggle_6')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('fold_toggle_3')));
+    await tester.pump();
+    expect(editor0.controller.foldManager.foldedCount, equals(3));
+    expect(editor0.controller.unfoldedText, equals(src));
+
+    final qfBtn = find.byKey(const Key('btn_quick_fix'));
+    if (qfBtn.evaluate().isNotEmpty) {
+      await tester.tap(qfBtn);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(editor0.controller.text, isNot(contains('[fold:')));
+      expect(editor0.controller.text, contains('while ix < 13:'));
+      expect(editor0.controller.text, contains('while iy < 13:'));
+    }
+
+    // 4. Fold All with Word Wrap ON must complete cleanly with zero exceptions.
+    editor0.controller.text = src;
+    await tester.pump(const Duration(milliseconds: 200));
+    editor0.editorHandle!.toggleWordWrap();
+    await tester.pump(const Duration(milliseconds: 60));
+    editor0.editorHandle!.foldAll();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(editor0.controller.foldManager.foldedCount, greaterThan(0));
+    expect(editor0.controller.unfoldedText, equals(src));
+
+    editor0.editorHandle!.unfoldAll();
+    await tester.pump();
+    expect(editor0.controller.text, equals(src));
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -427,4 +427,121 @@ print(alpha() + beta())''';
       lessThan(1.5),
     );
   });
+
+  testWidgets(
+      'Fold state survives unmount/remount, pill tap unfolds cleanly, '
+      'editing a folded badge auto-unfolds losslessly, and mobile chevron does not leak to breakpoints',
+      (tester) async {
+    tester.view.physicalSize = const Size(824, 1640);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const source = '''fn compute(n: int) -> int:
+  var total = 0
+  var i = 0
+  while i < n:
+    total += i
+    i += 1
+  return total
+
+print(compute(10))''';
+
+    final engine = QudsEditorEngine();
+    final ctrl = QudsSyntaxTextController(
+      text: source,
+      engine: engine,
+      palette: QudsEditorThemePalette.dark(),
+    );
+    final focusNode = FocusNode();
+    final handle = QudsCodeEditorHandle();
+    final toggledBreakpoints = <int>[];
+    addTearDown(() {
+      ctrl.dispose();
+      focusNode.dispose();
+    });
+
+    final analysis = engine.analyze(source);
+
+    Widget buildView() => MaterialApp(
+          theme: ThemeData.dark(),
+          home: Scaffold(
+            body: QudsCodeEditorView(
+              controller: ctrl,
+              focusNode: focusNode,
+              editorHandle: handle,
+              palette: QudsEditorThemePalette.dark(),
+              analysis: analysis,
+              completions: const [],
+              signatureHelp: null,
+              breakpoints: const {},
+              pausedLine: null,
+              isArabic: true,
+              vscodeStyle: true,
+              showMinimap: false,
+              onToggleBreakpoint: toggledBreakpoints.add,
+              onApplyCompletion: (_) {},
+              onApplyQuickFix: (_) {},
+              onFormat: () {},
+              onToggleComment: () {},
+              onSmartTab: (_) {},
+              onSmartEnter: () {},
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(buildView());
+    await tester.pumpAndSettle();
+
+    // 1. Mobile fold chevron has wide hitbox and never leaks into breakpoint toggle.
+    final foldSize = tester.getSize(find.byKey(const Key('fold_toggle_4')));
+    expect(foldSize.width, greaterThanOrEqualTo(20.0));
+    await tester.tap(find.byKey(const Key('fold_toggle_4')));
+    await tester.pumpAndSettle();
+    expect(toggledBreakpoints, isEmpty);
+    expect(ctrl.foldManager.foldedCount, equals(1));
+    expect(ctrl.unfoldedText, equals(source));
+
+    // 2. Unmount QudsCodeEditorView completely (simulating mobile tab switch) and remount.
+    await tester
+        .pumpWidget(const MaterialApp(home: Scaffold(body: Text('Other Tab'))));
+    await tester.pump();
+    await tester.pumpWidget(buildView());
+    await tester.pumpAndSettle();
+
+    // Fold must still be tracked and cleanly unfoldable after remount!
+    expect(ctrl.foldManager.foldedCount, equals(1));
+    expect(ctrl.unfoldedText, equals(source));
+    expect(find.byKey(const Key('fold_toggle_4')), findsOneWidget);
+
+    // 3. Tapping inside the `# ▸ ... [fold:1]` pill auto-unfolds losslessly.
+    final badgeStart = ctrl.text.indexOf('# ▸');
+    expect(badgeStart, greaterThan(0));
+    ctrl.selection = TextSelection.collapsed(offset: badgeStart + 4);
+    await tester.pump();
+    expect(ctrl.foldManager.foldedCount, equals(0));
+    expect(ctrl.text, equals(source));
+
+    // 4. Fold again and verify QudsSmartEditFormatter auto-unfolds on Backspace/Enter touching badge
+    // instead of deleting hidden lines!
+    await tester.tap(find.byKey(const Key('fold_toggle_4')));
+    await tester.pumpAndSettle();
+    expect(ctrl.foldManager.foldedCount, equals(1));
+    final foldedText = ctrl.text;
+    final formatter =
+        QudsSmartEditFormatter(engine, foldManager: ctrl.foldManager);
+    final lineEnd = foldedText.indexOf('\n', foldedText.indexOf('[fold:'));
+    final afterBackspace = formatter.formatEditUpdate(
+      TextEditingValue(
+        text: foldedText,
+        selection: TextSelection.collapsed(offset: lineEnd),
+      ),
+      TextEditingValue(
+        text: foldedText.replaceRange(lineEnd - 1, lineEnd, ''),
+        selection: TextSelection.collapsed(offset: lineEnd - 1),
+      ),
+    );
+    expect(afterBackspace.text, equals(source));
+    expect(ctrl.foldManager.foldedCount, equals(0));
+  });
 }

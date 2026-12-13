@@ -33,7 +33,12 @@ final RegExp _colorLiteralRe = RegExp(
 /// Extracts inline color literals (`0xFF38BDF8`, `#38BDF8`, `#FF38BDF8`, `#38F`)
 /// with exact offsets, line/column, ARGB value, and original format.
 List<QudsColorLiteralMatch> extractColorLiterals(String source) {
-  if (source.isEmpty) return const [];
+  if (source.isEmpty ||
+      (!source.contains('#') &&
+          !source.contains('0x') &&
+          !source.contains('0X'))) {
+    return const [];
+  }
   final starts = lineStartOffsets(source);
   final out = <QudsColorLiteralMatch>[];
 

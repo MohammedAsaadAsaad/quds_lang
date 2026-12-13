@@ -265,7 +265,14 @@ class QudsSyntaxTextController extends TextEditingController {
   final QudsEditorEngine engine;
   QudsEditorThemePalette palette;
   StudioEditorLanguage language;
-  QudsFoldManager? foldManager;
+
+  /// Lossless code-folding manager owned by the controller so collapsed blocks
+  /// survive widget unmount/remount (e.g. mobile tab switches or Zen Mode).
+  final QudsFoldManager foldManager = QudsFoldManager();
+
+  /// Returns the full unfolded source document (O(1) cached while unchanged).
+  String get unfoldedText => foldManager.unfoldAll(text, clearStore: false);
+
   List<QudsEditorDiagnostic> diagnostics = const [];
   List<(int, int)> findMatches = const [];
   int activeFindIndex = 0;
@@ -313,11 +320,10 @@ class QudsSyntaxTextController extends TextEditingController {
     String source,
     List<int>? lineStarts,
   ) {
-    final fm = foldManager;
-    if (fm == null || !fm.hasFolds) {
+    if (!foldManager.hasFolds) {
       return (d.startOffset, d.endOffset);
     }
-    final dispLine = fm.displayLineForOriginal(source, d.line);
+    final dispLine = foldManager.displayLineForOriginal(source, d.line);
     if (dispLine == null || lineStarts == null) return null;
     final idx = dispLine - 1;
     if (idx < 0 || idx >= lineStarts.length) return null;
@@ -363,7 +369,7 @@ class QudsSyntaxTextController extends TextEditingController {
       baseStyle.letterSpacing,
     );
     final diagSig = _diagnosticsHash(diagnostics);
-    final foldVer = foldManager?.version ?? -1;
+    final foldVer = foldManager.version;
 
     TextSpan baseSpan;
     if (_baseCacheSpan != null &&
@@ -376,9 +382,7 @@ class QudsSyntaxTextController extends TextEditingController {
       baseSpan = _baseCacheSpan!;
     } else {
       List<int>? lineStarts;
-      if (foldManager != null &&
-          foldManager!.hasFolds &&
-          diagnostics.isNotEmpty) {
+      if (foldManager.hasFolds && diagnostics.isNotEmpty) {
         lineStarts = <int>[0];
         for (var i = 0; i < source.length; i++) {
           if (source.codeUnitAt(i) == 0x0A) lineStarts.add(i + 1);
@@ -697,7 +701,59 @@ class QudsSyntaxTextController extends TextEditingController {
     required bool flagLexErrors,
   }) {
     final spans = engine.highlight(source);
+    final hasDiagRanges = errorRanges.isNotEmpty ||
+        warningRanges.isNotEmpty ||
+        fadedRanges.isNotEmpty;
+
+    // Pre-compute one TextStyle per token category instead of calling
+    // baseStyle.copyWith(...) on every single token in the document.
+    final catStyles = List<TextStyle>.generate(
+      QudsTokenCategory.values.length,
+      (idx) {
+        final cat = QudsTokenCategory.values[idx];
+        final tokenColor = !flagLexErrors && cat == QudsTokenCategory.error
+            ? Color(palette.foreground)
+            : Color(palette.colorFor(cat));
+        return baseStyle.copyWith(
+          color: tokenColor,
+          fontWeight: cat == QudsTokenCategory.controlKeyword ||
+                  cat == QudsTokenCategory.declarationKeyword ||
+                  cat == QudsTokenCategory.sectionHeader
+              ? FontWeight.w600
+              : FontWeight.w400,
+          fontStyle: cat == QudsTokenCategory.comment ||
+                  cat == QudsTokenCategory.docComment
+              ? FontStyle.italic
+              : FontStyle.normal,
+        );
+      },
+      growable: false,
+    );
+
     final children = <TextSpan>[];
+    StringBuffer? pendingText;
+    TextStyle? pendingStyle;
+
+    void flush() {
+      if (pendingText != null && pendingText!.isNotEmpty) {
+        children
+            .add(TextSpan(text: pendingText.toString(), style: pendingStyle));
+        pendingText = null;
+        pendingStyle = null;
+      }
+    }
+
+    void emit(String textPiece, TextStyle st) {
+      if (textPiece.isEmpty) return;
+      if (pendingText != null && identical(pendingStyle, st)) {
+        pendingText!.write(textPiece);
+        return;
+      }
+      flush();
+      pendingText = StringBuffer(textPiece);
+      pendingStyle = st;
+    }
+
     var cursor = 0;
 
     TextStyle applyDiagStyle(
@@ -726,74 +782,84 @@ class QudsSyntaxTextController extends TextEditingController {
 
     for (final s in spans) {
       if (s.startOffset > cursor) {
-        children.add(TextSpan(
-          text: source.substring(cursor, s.startOffset),
-          style: baseStyle,
-        ));
+        emit(source.substring(cursor, s.startOffset), baseStyle);
       }
       final start = s.startOffset.clamp(cursor, source.length);
       final end = s.endOffset.clamp(start, source.length);
       if (end > start) {
-        final tokenColor =
-            !flagLexErrors && s.category == QudsTokenCategory.error
-                ? Color(palette.foreground)
-                : Color(palette.colorFor(s.category));
-        final tokenStyle = baseStyle.copyWith(
-          color: tokenColor,
-          fontWeight: s.category == QudsTokenCategory.controlKeyword ||
-                  s.category == QudsTokenCategory.declarationKeyword ||
-                  s.category == QudsTokenCategory.sectionHeader
-              ? FontWeight.w600
-              : FontWeight.w400,
-          fontStyle: s.category == QudsTokenCategory.comment ||
-                  s.category == QudsTokenCategory.docComment
-              ? FontStyle.italic
-              : FontStyle.normal,
-        );
+        final tokenStyle = catStyles[s.category.index];
         final lexErr = flagLexErrors && s.category == QudsTokenCategory.error;
-        final ovErr = [
-          for (final r in errorRanges)
-            if (start < r.$2 && end > r.$1)
-              (r.$1.clamp(start, end), r.$2.clamp(start, end)),
-        ];
-        final ovWarn = [
-          for (final r in warningRanges)
-            if (start < r.$2 && end > r.$1)
-              (r.$1.clamp(start, end), r.$2.clamp(start, end)),
-        ];
-        final ovFade = [
-          for (final r in fadedRanges)
-            if (start < r.$2 && end > r.$1)
-              (r.$1.clamp(start, end), r.$2.clamp(start, end)),
-        ];
-        if (lexErr || (ovErr.isEmpty && ovWarn.isEmpty && ovFade.isEmpty)) {
-          children.add(TextSpan(
-            text: source.substring(start, end),
-            style: _withErr(tokenStyle, lexErr || inError(start, end)),
-          ));
+        if (!hasDiagRanges || lexErr) {
+          emit(
+            source.substring(start, end),
+            lexErr ? _withErr(tokenStyle, true) : tokenStyle,
+          );
+          cursor = end;
+          continue;
+        }
+        List<(int, int)>? ovErr;
+        for (final r in errorRanges) {
+          if (start < r.$2 && end > r.$1) {
+            (ovErr ??= <(int, int)>[])
+                .add((r.$1.clamp(start, end), r.$2.clamp(start, end)));
+          }
+        }
+        List<(int, int)>? ovWarn;
+        for (final r in warningRanges) {
+          if (start < r.$2 && end > r.$1) {
+            (ovWarn ??= <(int, int)>[])
+                .add((r.$1.clamp(start, end), r.$2.clamp(start, end)));
+          }
+        }
+        List<(int, int)>? ovFade;
+        for (final r in fadedRanges) {
+          if (start < r.$2 && end > r.$1) {
+            (ovFade ??= <(int, int)>[])
+                .add((r.$1.clamp(start, end), r.$2.clamp(start, end)));
+          }
+        }
+        if (ovErr == null && ovWarn == null && ovFade == null) {
+          emit(source.substring(start, end), tokenStyle);
         } else {
           final cuts = <int>{start, end};
-          for (final r in [...ovErr, ...ovWarn, ...ovFade]) {
-            cuts.add(r.$1);
-            cuts.add(r.$2);
+          if (ovErr != null) {
+            for (final r in ovErr) {
+              cuts.add(r.$1);
+              cuts.add(r.$2);
+            }
+          }
+          if (ovWarn != null) {
+            for (final r in ovWarn) {
+              cuts.add(r.$1);
+              cuts.add(r.$2);
+            }
+          }
+          if (ovFade != null) {
+            for (final r in ovFade) {
+              cuts.add(r.$1);
+              cuts.add(r.$2);
+            }
           }
           final sortedCuts = cuts.toList()..sort();
           for (var i = 0; i + 1 < sortedCuts.length; i++) {
             final segStart = sortedCuts[i];
             final segEnd = sortedCuts[i + 1];
             if (segEnd <= segStart) continue;
-            final segErr = ovErr.any((r) => segStart < r.$2 && segEnd > r.$1);
-            final segWarn = ovWarn.any((r) => segStart < r.$2 && segEnd > r.$1);
-            final segFade = ovFade.any((r) => segStart < r.$2 && segEnd > r.$1);
-            children.add(TextSpan(
-              text: source.substring(segStart, segEnd),
-              style: applyDiagStyle(
+            final segErr = ovErr != null &&
+                ovErr.any((r) => segStart < r.$2 && segEnd > r.$1);
+            final segWarn = ovWarn != null &&
+                ovWarn.any((r) => segStart < r.$2 && segEnd > r.$1);
+            final segFade = ovFade != null &&
+                ovFade.any((r) => segStart < r.$2 && segEnd > r.$1);
+            emit(
+              source.substring(segStart, segEnd),
+              applyDiagStyle(
                 tokenStyle,
                 hasErr: segErr,
                 hasWarn: segWarn,
                 isFaded: segFade,
               ),
-            ));
+            );
           }
         }
         cursor = end;
@@ -801,11 +867,9 @@ class QudsSyntaxTextController extends TextEditingController {
     }
 
     if (cursor < source.length) {
-      children.add(TextSpan(
-        text: source.substring(cursor),
-        style: baseStyle,
-      ));
+      emit(source.substring(cursor), baseStyle);
     }
+    flush();
 
     return TextSpan(style: baseStyle, children: children);
   }
@@ -1541,8 +1605,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   double _lastRowHeight = 21.06;
   List<double> _lastLineTops = const [];
 
-  // Interactive Lossless Code Folding
-  final QudsFoldManager _foldManager = QudsFoldManager();
+  // Interactive Lossless Code Folding (owned by controller so folds survive
+  // mobile tab switches, Zen Mode, and widget remounts).
+  QudsFoldManager get _foldManager => widget.controller.foldManager;
 
   // VS Code Ctrl+. Lightbulb Quick Actions menu
   bool _quickActionsOpen = false;
@@ -1573,6 +1638,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   int _selectedCompletionIndex = 0;
   bool _popupTriggered = false;
   bool _suppressNextTextChange = false;
+  bool _isApplyingInternalEdit = false;
   bool _isDesktopLayout = false;
   String _lastText = '';
   int _lastCursorOffset = -1;
@@ -1639,7 +1705,6 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     _showInlayHints = widget.showInlayHints ?? widget.vscodeStyle;
     _lastText = widget.controller.text;
     _lastCursorOffset = widget.controller.selection.baseOffset;
-    widget.controller.foldManager = _foldManager;
     widget.controller.addListener(_onControllerChanged);
     _findCtrl.addListener(_recomputeFindMatches);
     _attachFocusNode(widget.focusNode);
@@ -1657,21 +1722,17 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerChanged);
-      if (oldWidget.controller.foldManager == _foldManager) {
-        oldWidget.controller.foldManager = null;
-      }
-      widget.controller.foldManager = _foldManager;
       widget.controller.addListener(_onControllerChanged);
       _lastText = widget.controller.text;
       _lastCursorOffset = widget.controller.selection.baseOffset;
       _popupTriggered = false;
       _suppressNextTextChange = false;
+      _isApplyingInternalEdit = false;
       _selectedCompletionIndex = 0;
       _hoverInfo = null;
       _quickActionsOpen = false;
-      _foldManager.clear();
       _clearMultiSelectionState(notify: false);
-      _syncCursorAndHighlights(notifyHandle: true);
+      _syncCursorAndHighlights(notifyHandle: true, forcePublishHandle: true);
       if (_findOpen) {
         _recomputeFindMatches();
       }
@@ -1814,11 +1875,13 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     // Unfold if this display line is currently folded
     final unfolded = _foldManager.unfoldAtLine(text, displayLine);
     if (unfolded != null) {
-      _applyEditResult(QudsEditResult(
-        text: unfolded,
-        selectionStart: offsetForLineColumn(unfolded, displayLine),
-      ));
-      _publishHandleState();
+      _applyEditResult(
+        QudsEditResult(
+          text: unfolded,
+          selectionStart: offsetForLineColumn(unfolded, displayLine),
+        ),
+        isFoldOperation: true,
+      );
       return;
     }
     // Otherwise resolve original source line and fold its matching range
@@ -1833,11 +1896,13 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
         if (dispRange == null) return;
         final folded = _foldManager.foldRange(text, dispRange.$1, dispRange.$2);
         if (folded != null) {
-          _applyEditResult(QudsEditResult(
-            text: folded,
-            selectionStart: offsetForLineColumn(folded, dispRange.$1),
-          ));
-          _publishHandleState();
+          _applyEditResult(
+            QudsEditResult(
+              text: folded,
+              selectionStart: offsetForLineColumn(folded, dispRange.$1),
+            ),
+            isFoldOperation: true,
+          );
         }
         return;
       }
@@ -1868,8 +1933,10 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       }
     }
     if (changed) {
-      _applyEditResult(QudsEditResult(text: text, selectionStart: 0));
-      _publishHandleState();
+      _applyEditResult(
+        QudsEditResult(text: text, selectionStart: 0),
+        isFoldOperation: true,
+      );
     }
   }
 
@@ -1877,8 +1944,10 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     if (!_foldManager.hasFolds) return;
     final unfolded =
         _foldManager.unfoldAll(widget.controller.text, clearStore: true);
-    _applyEditResult(QudsEditResult(text: unfolded, selectionStart: 0));
-    _publishHandleState();
+    _applyEditResult(
+      QudsEditResult(text: unfolded, selectionStart: 0),
+      isFoldOperation: true,
+    );
   }
 
   void _clearMultiSelectionState({bool notify = true}) {
@@ -2016,7 +2085,45 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     }
   }
 
-  bool _syncCursorAndHighlights({bool notifyHandle = true}) {
+  static const _syncReservedWords = <String>{
+    'if',
+    'else',
+    'for',
+    'in',
+    'while',
+    'return',
+    'class',
+    'var',
+    'const',
+    'shadow',
+    'use',
+    'as',
+    'true',
+    'false',
+    'null',
+    'and',
+    'or',
+    'not',
+    'is',
+    'to',
+    'try',
+    'catch',
+    'finally',
+    'match',
+    'when',
+    'break',
+    'continue',
+    'fn',
+    'test',
+    'async',
+    'await',
+  };
+
+  bool _syncCursorAndHighlights({
+    bool notifyHandle = true,
+    bool skipReadWriteScan = false,
+    bool forcePublishHandle = false,
+  }) {
     final text = widget.controller.text;
     final sel = widget.controller.selection;
     final offset = (sel.isValid ? sel.extentOffset : 0).clamp(0, text.length);
@@ -2026,16 +2133,29 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
 
     final prevBrackets = widget.controller.matchedBrackets;
     final lang = widget.controller.language;
-    final identAtCaret = extractIdentifierAt(text, offset);
+    final identAtCaret =
+        skipReadWriteScan ? null : extractIdentifierAt(text, offset);
     var highlightsChanged = prevBrackets != brackets;
 
-    if (text != _lastSyncWordText ||
+    if (skipReadWriteScan) {
+      if (widget.controller.wordOccurrences.isNotEmpty ||
+          widget.controller.writeOccurrences.isNotEmpty) {
+        widget.controller.wordOccurrences = const [];
+        widget.controller.writeOccurrences = const [];
+        highlightsChanged = true;
+      }
+      _lastSyncWordText = text;
+      _lastSyncWordIdent = null;
+      _lastSyncWordLang = lang;
+    } else if (text != _lastSyncWordText ||
         identAtCaret != _lastSyncWordIdent ||
         lang != _lastSyncWordLang) {
       _lastSyncWordText = text;
       _lastSyncWordIdent = identAtCaret;
       _lastSyncWordLang = lang;
-      if (identAtCaret == null) {
+      if (identAtCaret == null ||
+          (lang == StudioEditorLanguage.quds &&
+              _syncReservedWords.contains(identAtCaret))) {
         if (widget.controller.wordOccurrences.isNotEmpty ||
             widget.controller.writeOccurrences.isNotEmpty) {
           widget.controller.wordOccurrences = const [];
@@ -2073,7 +2193,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     _activeOrigLine = origLine;
     _activeColumn = col;
     _selectionLength = selLen;
-    if (notifyHandle && changed) {
+    if (notifyHandle && (changed || forcePublishHandle)) {
       _publishHandleState();
     }
     return lineChanged || highlightsChanged;
@@ -2272,19 +2392,36 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     _publishHandleState();
   }
 
-  void _applyEditResult(QudsEditResult res) {
+  void _applyEditResult(QudsEditResult res, {bool isFoldOperation = false}) {
+    _isApplyingInternalEdit = true;
     _suppressNextTextChange = true;
-    widget.controller.value = TextEditingValue(
-      text: res.text,
-      selection: TextSelection(
-        baseOffset: res.selectionStart.clamp(0, res.text.length),
-        extentOffset: res.selectionEnd.clamp(0, res.text.length),
-      ),
+    try {
+      widget.controller.value = TextEditingValue(
+        text: res.text,
+        selection: TextSelection(
+          baseOffset: res.selectionStart.clamp(0, res.text.length),
+          extentOffset: res.selectionEnd.clamp(0, res.text.length),
+        ),
+      );
+    } finally {
+      _lastText = res.text;
+      _lastCursorOffset = res.selectionEnd.clamp(0, res.text.length);
+      _suppressNextTextChange = false;
+      _isApplyingInternalEdit = false;
+    }
+    _hoverInfo = null;
+    if (_popupTriggered) {
+      _popupTriggered = false;
+      _selectedCompletionIndex = 0;
+    }
+    if (_findOpen) {
+      _recomputeFindMatches();
+    }
+    _syncCursorAndHighlights(
+      notifyHandle: true,
+      skipReadWriteScan: isFoldOperation,
+      forcePublishHandle: isFoldOperation,
     );
-    _lastText = res.text;
-    _lastCursorOffset = res.selectionEnd;
-    _suppressNextTextChange = false;
-    _syncCursorAndHighlights(notifyHandle: true);
     if (mounted) setState(() {});
   }
 
@@ -2402,11 +2539,13 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     if (dispRange == null) return;
     final folded = _foldManager.foldRange(text, dispRange.$1, dispRange.$2);
     if (folded != null) {
-      _applyEditResult(QudsEditResult(
-        text: folded,
-        selectionStart: offsetForLineColumn(folded, dispRange.$1),
-      ));
-      _publishHandleState();
+      _applyEditResult(
+        QudsEditResult(
+          text: folded,
+          selectionStart: offsetForLineColumn(folded, dispRange.$1),
+        ),
+        isFoldOperation: true,
+      );
     }
   }
 
@@ -2415,11 +2554,13 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     final text = widget.controller.text;
     final unfolded = _foldManager.unfoldAtLine(text, _activeLine);
     if (unfolded != null) {
-      _applyEditResult(QudsEditResult(
-        text: unfolded,
-        selectionStart: offsetForLineColumn(unfolded, _activeLine),
-      ));
-      _publishHandleState();
+      _applyEditResult(
+        QudsEditResult(
+          text: unfolded,
+          selectionStart: offsetForLineColumn(unfolded, _activeLine),
+        ),
+        isFoldOperation: true,
+      );
     }
   }
 
@@ -2514,10 +2655,34 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   }
 
   void _onControllerChanged() {
+    if (_isApplyingInternalEdit) return;
     final text = widget.controller.text;
-    final offset = widget.controller.selection.baseOffset;
+    final sel = widget.controller.selection;
+    final offset = sel.baseOffset;
     if (text != _lastText && _foldManager.hasFolds) {
       _foldManager.pruneUnused(text);
+    }
+    // Tapping directly inside an inline `# ▸ ... (N lines) [fold:ID]` pill
+    // cleanly unfolds that block instead of placing the caret inside the badge.
+    if (text == _lastText &&
+        offset != _lastCursorOffset &&
+        sel.isValid &&
+        sel.isCollapsed &&
+        _foldManager.hasFolds) {
+      final hit = _foldManager.findFoldBadgeAtOffset(text, offset);
+      if (hit != null) {
+        final expanded = _foldManager.unfoldAtLine(text, hit.line);
+        if (expanded != null) {
+          _applyEditResult(
+            QudsEditResult(
+              text: expanded,
+              selectionStart: hit.suffixStart.clamp(0, expanded.length),
+            ),
+            isFoldOperation: true,
+          );
+          return;
+        }
+      }
     }
     final visualChanged = _syncCursorAndHighlights(notifyHandle: true);
     if (text != _lastText) {
@@ -3487,9 +3652,6 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChanged);
-    if (widget.controller.foldManager == _foldManager) {
-      widget.controller.foldManager = null;
-    }
     widget.editorHandle?.detach();
     _detachFocusNode(widget.focusNode);
     _findCtrl.removeListener(_recomputeFindMatches);
@@ -3696,7 +3858,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     final gutterFg = Color(palette.gutterForeground);
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final isDesktop = MediaQuery.of(context).size.width >= 700;
+    final isDesktop = MediaQuery.sizeOf(context).width >= 700;
     _isDesktopLayout = isDesktop;
     final fontSize = _fontSize;
     const lineHeight = 1.62;
@@ -3746,10 +3908,16 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
         ? _getColorByLine(text, lang)
         : const <int, QudsColorLiteralMatch>{};
     final hasColorOverlay = colorByLine.isNotEmpty;
+    // Extract Sticky Scroll scopes from the cached unfolded source so folding
+    // or unfolding causes ZERO re-parsing AND Sticky Scroll always displays
+    // accurate original source line numbers.
+    final unfoldedForSticky = _foldManager.hasFolds
+        ? _foldManager.unfoldAll(text, clearStore: false)
+        : text;
     final allStickyScopes = (widget.enableStickyScroll &&
             lang == StudioEditorLanguage.quds &&
             !_wordWrap)
-        ? _getStickyScopeCandidates(text)
+        ? _getStickyScopeCandidates(unfoldedForSticky)
         : const <QudsStickyScope>[];
     final inlineFailureMap = <int, String>{
       for (final r in widget.testStatuses.values)
@@ -3790,7 +3958,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
             ? _remapOrigLineMapToDisplay(text, widget.inlineParamHints)
             : const <int, QudsParamHint>{};
 
+    final foldColWidth = isDesktop ? 16.0 : 22.0;
     final gutterWidth = (lang.supportsBreakpoints ? 48.0 : 32.0) +
+        (foldColWidth - 13.0) +
         (hasColorOverlay ? 14.0 : 0.0) +
         ((hasCoverageOverlay || hasDiffOverlay) ? 5.0 : 0.0) +
         math.max(2, trueTotalLines.toString().length) * (fontSize * 0.65);
@@ -3911,7 +4081,12 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                 cursorColor: const Color(0xFFAEAFAD),
                 cursorWidth: 2.0,
                 inputFormatters: lang == StudioEditorLanguage.quds
-                    ? [QudsSmartEditFormatter(widget.controller.engine)]
+                    ? [
+                        QudsSmartEditFormatter(
+                          widget.controller.engine,
+                          foldManager: _foldManager,
+                        ),
+                      ]
                     : const [],
                 style: codeStyle,
                 strutStyle: codeStrut,
@@ -4463,6 +4638,24 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                                         if (cm == null) {
                                                           return null;
                                                         }
+                                                        final swatchBox =
+                                                            Container(
+                                                          width: 10.5,
+                                                          height: 10.5,
+                                                          decoration:
+                                                              BoxDecoration(
+                                                            color:
+                                                                Color(cm.argb),
+                                                            borderRadius:
+                                                                BorderRadius
+                                                                    .circular(
+                                                                        2.5),
+                                                            border: Border.all(
+                                                                color: Colors
+                                                                    .white70,
+                                                                width: 0.9),
+                                                          ),
+                                                        );
                                                         return GestureDetector(
                                                           key: Key(
                                                               'gutter_color_swatch_$origLine'),
@@ -4472,28 +4665,15 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                                           onTap: () => widget
                                                               .onTapColorSwatch
                                                               ?.call(cm),
-                                                          child: Tooltip(
-                                                            message: isArabic
-                                                                ? 'تعديل اللون ${cm.rawText}'
-                                                                : 'Pick color ${cm.rawText}',
-                                                            child: Container(
-                                                              width: 10.5,
-                                                              height: 10.5,
-                                                              decoration:
-                                                                  BoxDecoration(
-                                                                color: Color(
-                                                                    cm.argb),
-                                                                borderRadius:
-                                                                    BorderRadius
-                                                                        .circular(
-                                                                            2.5),
-                                                                border: Border.all(
-                                                                    color: Colors
-                                                                        .white70,
-                                                                    width: 0.9),
-                                                              ),
-                                                            ),
-                                                          ),
+                                                          child: isDesktop
+                                                              ? Tooltip(
+                                                                  message: isArabic
+                                                                      ? 'تعديل اللون ${cm.rawText}'
+                                                                      : 'Pick color ${cm.rawText}',
+                                                                  child:
+                                                                      swatchBox,
+                                                                )
+                                                              : swatchBox,
                                                         );
                                                       })(),
                                                     ),
@@ -4544,57 +4724,61 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                                   ),
                                                 ),
                                                 SizedBox(
-                                                  width: 13,
+                                                  width: foldColWidth,
                                                   height: rowHeight,
-                                                  child: Center(
-                                                    child: (() {
-                                                      final isFoldedHeader =
-                                                          foldSnap.isFoldedHeader[
-                                                              rowIdx];
-                                                      final canFold =
-                                                          foldStartLines
-                                                              .contains(
-                                                                  origLine);
-                                                      if (!isFoldedHeader &&
-                                                          !canFold) {
-                                                        return null;
-                                                      }
-                                                      return GestureDetector(
-                                                        key: Key(
-                                                            'fold_toggle_$origLine'),
-                                                        behavior:
-                                                            HitTestBehavior
-                                                                .opaque,
-                                                        onTap: () =>
-                                                            _toggleFoldAtLine(
-                                                                displayLine),
-                                                        child: Tooltip(
-                                                          message: isFoldedHeader
-                                                              ? (isArabic
-                                                                  ? 'توسيع الكتلة'
-                                                                  : 'Unfold Block')
-                                                              : (isArabic
-                                                                  ? 'طي الكتلة'
-                                                                  : 'Fold Block'),
-                                                          child: Icon(
-                                                            isFoldedHeader
-                                                                ? Icons
-                                                                    .keyboard_arrow_right_rounded
-                                                                : Icons
-                                                                    .keyboard_arrow_down_rounded,
-                                                            size: 12.5,
-                                                            color: isFoldedHeader
-                                                                ? const Color(
-                                                                    0xFF38BDF8)
-                                                                : gutterFg
-                                                                    .withValues(
-                                                                        alpha:
-                                                                            0.68),
-                                                          ),
-                                                        ),
-                                                      );
-                                                    })(),
-                                                  ),
+                                                  child: (() {
+                                                    final isFoldedHeader =
+                                                        foldSnap.isFoldedHeader[
+                                                            rowIdx];
+                                                    final canFold =
+                                                        foldStartLines
+                                                            .contains(origLine);
+                                                    if (!isFoldedHeader &&
+                                                        !canFold) {
+                                                      return const SizedBox
+                                                          .shrink();
+                                                    }
+                                                    final chevron = Center(
+                                                      child: Icon(
+                                                        isFoldedHeader
+                                                            ? Icons
+                                                                .keyboard_arrow_right_rounded
+                                                            : Icons
+                                                                .keyboard_arrow_down_rounded,
+                                                        size: isDesktop
+                                                            ? 13.0
+                                                            : 15.5,
+                                                        color: isFoldedHeader
+                                                            ? const Color(
+                                                                0xFF38BDF8)
+                                                            : gutterFg
+                                                                .withValues(
+                                                                    alpha:
+                                                                        0.72),
+                                                      ),
+                                                    );
+                                                    return GestureDetector(
+                                                      key: Key(
+                                                          'fold_toggle_$origLine'),
+                                                      behavior: HitTestBehavior
+                                                          .opaque,
+                                                      onTap: () =>
+                                                          _toggleFoldAtLine(
+                                                              displayLine),
+                                                      child: isDesktop
+                                                          ? Tooltip(
+                                                              message: isFoldedHeader
+                                                                  ? (isArabic
+                                                                      ? 'توسيع الكتلة'
+                                                                      : 'Unfold Block')
+                                                                  : (isArabic
+                                                                      ? 'طي الكتلة'
+                                                                      : 'Fold Block'),
+                                                              child: chevron,
+                                                            )
+                                                          : chevron,
+                                                    );
+                                                  })(),
                                                 ),
                                                 if (hasCoverageOverlay)
                                                   Container(
@@ -4772,12 +4956,17 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                 final scrollY = _vScrollController.hasClients
                                     ? _vScrollController.offset
                                     : 0.0;
-                                final topLine =
+                                final topDispLine =
                                     ((scrollY / rowHeight).floor() + 1)
                                         .clamp(1, lineCount);
+                                final topOrigLine = origLineNumbers[
+                                    (topDispLine - 1).clamp(
+                                        0,
+                                        math.max(
+                                            0, origLineNumbers.length - 1))];
                                 final visibleScopes = filterStickyScrollScopes(
                                   allStickyScopes,
-                                  topLine,
+                                  topOrigLine,
                                 );
                                 if (visibleScopes.isEmpty) {
                                   return const SizedBox.shrink();
@@ -4899,36 +5088,49 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                               onExtractFunction: () {
                                 final sel = widget.controller.selection;
                                 if (sel.isValid && !sel.isCollapsed) {
+                                  if (_foldManager.hasFolds) _unfoldAll();
+                                  final curText = widget.controller.text;
+                                  final curSel = widget.controller.selection;
+                                  if (!curSel.isValid || curSel.isCollapsed) {
+                                    return;
+                                  }
                                   final next = qudsExtractFunction(
-                                    widget.controller.text,
-                                    sel.start,
-                                    sel.end,
+                                    curText,
+                                    curSel.start.clamp(0, curText.length),
+                                    curSel.end.clamp(0, curText.length),
                                   );
                                   widget.controller.value = TextEditingValue(
                                     text: next,
                                     selection: TextSelection.collapsed(
                                         offset:
-                                            sel.start.clamp(0, next.length)),
+                                            curSel.start.clamp(0, next.length)),
                                   );
                                 }
                               },
                               onExtractVariable: () {
                                 final sel = widget.controller.selection;
                                 if (sel.isValid && !sel.isCollapsed) {
+                                  if (_foldManager.hasFolds) _unfoldAll();
+                                  final curText = widget.controller.text;
+                                  final curSel = widget.controller.selection;
+                                  if (!curSel.isValid || curSel.isCollapsed) {
+                                    return;
+                                  }
                                   final next = qudsExtractVariable(
-                                    widget.controller.text,
-                                    sel.start,
-                                    sel.end,
+                                    curText,
+                                    curSel.start.clamp(0, curText.length),
+                                    curSel.end.clamp(0, curText.length),
                                   );
                                   widget.controller.value = TextEditingValue(
                                     text: next,
                                     selection: TextSelection.collapsed(
                                         offset:
-                                            sel.start.clamp(0, next.length)),
+                                            curSel.start.clamp(0, next.length)),
                                   );
                                 }
                               },
                               onOrganizeImports: () {
+                                if (_foldManager.hasFolds) _unfoldAll();
                                 final next =
                                     qudsOrganizeImports(widget.controller.text);
                                 widget.controller.value = TextEditingValue(
@@ -5356,9 +5558,10 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
 /// `catch:` / `finally:`, snaps Backspace on leading spaces, and auto-closes
 /// brackets & quotes (`()`, `[]`, `{}`, `""`, `''`) in VS Code style.
 class QudsSmartEditFormatter extends TextInputFormatter {
-  QudsSmartEditFormatter(this.engine);
+  QudsSmartEditFormatter(this.engine, {this.foldManager});
 
   final QudsEditorEngine engine;
+  final QudsFoldManager? foldManager;
 
   static const _openPairs = <String, String>{
     '(': ')',
@@ -5390,14 +5593,76 @@ class QudsSmartEditFormatter extends TextInputFormatter {
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
-    final oldText = oldValue.text;
-    final newText = newValue.text;
-    final oldSel = oldValue.selection;
-    final newSel = newValue.selection;
+    var oldText = oldValue.text;
+    var newText = newValue.text;
+    var oldSel = oldValue.selection;
+    var newSel = newValue.selection;
     if (!oldSel.isValid || !newSel.isValid) return newValue;
 
-    final start = oldSel.start.clamp(0, oldText.length);
-    final end = oldSel.end.clamp(start, oldText.length);
+    var start = oldSel.start.clamp(0, oldText.length);
+    var end = oldSel.end.clamp(start, oldText.length);
+
+    // Protect collapsed blocks from accidental data loss: if an edit touches or
+    // overlaps an inline `# ▸ ... (N lines) [fold:ID]` badge (without deleting
+    // the entire header line), auto-unfold that block first and remap the edit.
+    final fm = foldManager;
+    if (fm != null && fm.hasFolds && oldText != newText) {
+      final badge =
+          fm.findFoldBadgeAtOffset(oldText, end, includeBoundary: true) ??
+              fm.findFoldBadgeAtOffset(oldText, start, includeBoundary: true);
+      if (badge != null) {
+        final lineStart = badge.suffixStart == 0
+            ? 0
+            : oldText.lastIndexOf('\n', badge.suffixStart - 1) + 1;
+        final deletingWholeHeader =
+            start <= lineStart && end >= badge.suffixEnd;
+        final editingBeforeBadge = end <= badge.suffixStart &&
+            !(start == badge.suffixStart &&
+                end == badge.suffixStart &&
+                newText.length > oldText.length &&
+                newText.startsWith('${oldText.substring(0, start)}\n'));
+        if (!deletingWholeHeader && !editingBeforeBadge) {
+          final expanded = fm.unfoldAtLine(oldText, badge.line);
+          if (expanded != null) {
+            final safeStart = start.clamp(0, badge.suffixStart);
+            final safeEnd = end.clamp(safeStart, badge.suffixStart);
+            final oldPrefix = oldText.substring(0, start);
+            final oldSuffix = oldText.substring(end);
+            // Compute inserted segment if this was a pure replacement/insertion.
+            var inserted = '';
+            if (newText.startsWith(oldPrefix) &&
+                newText.endsWith(oldSuffix) &&
+                newText.length >= oldPrefix.length + oldSuffix.length) {
+              inserted = newText.substring(
+                oldPrefix.length,
+                newText.length - oldSuffix.length,
+              );
+            } else if (start == end && newText.length < oldText.length) {
+              // Backspace inside/at end of badge: simply unfold cleanly at header end!
+              return TextEditingValue(
+                text: expanded,
+                selection: TextSelection.collapsed(offset: badge.suffixStart),
+              );
+            }
+            if (inserted == '\n' || inserted == '\r\n') {
+              final res = engine.handleNewline(expanded, safeStart);
+              return TextEditingValue(
+                text: res.text,
+                selection: TextSelection.collapsed(offset: res.selectionStart),
+              );
+            }
+            final merged = expanded.replaceRange(safeStart, safeEnd, inserted);
+            return TextEditingValue(
+              text: merged,
+              selection: TextSelection.collapsed(
+                offset: (safeStart + inserted.length).clamp(0, merged.length),
+              ),
+            );
+          }
+        }
+      }
+    }
+
     final prefix = oldText.substring(0, start);
     final suffix = oldText.substring(end);
 
@@ -5606,9 +5871,9 @@ class _QudsVirtualizedGutter extends StatefulWidget {
 }
 
 class _QudsVirtualizedGutterState extends State<_QudsVirtualizedGutter> {
-  static const int _virtualizeThreshold = 80;
-  static const int _overscanRows = 16;
-  static const int _recomputeMargin = 5;
+  static const int _virtualizeThreshold = 35;
+  static const int _overscanRows = 12;
+  static const int _recomputeMargin = 4;
 
   int _windowStart = 0;
   int _windowEnd = 0;
@@ -5723,15 +5988,17 @@ class _QudsVirtualizedGutterState extends State<_QudsVirtualizedGutter> {
     }
 
     if (count <= _virtualizeThreshold) {
-      return Container(
-        width: widget.width,
-        color: widget.color,
-        padding: widget.padding,
-        child: Column(
-          children: [
-            for (var rowIdx = 0; rowIdx < count; rowIdx++)
-              widget.rowBuilder(rowIdx),
-          ],
+      return TextFieldTapRegion(
+        child: Container(
+          width: widget.width,
+          color: widget.color,
+          padding: widget.padding,
+          child: Column(
+            children: [
+              for (var rowIdx = 0; rowIdx < count; rowIdx++)
+                widget.rowBuilder(rowIdx),
+            ],
+          ),
         ),
       );
     }
@@ -5742,17 +6009,19 @@ class _QudsVirtualizedGutterState extends State<_QudsVirtualizedGutter> {
     final renderedBottom = widget.lineTops[end] + widget.lineHeights[end];
     final bottomSpacer = math.max(0.0, widget.totalHeight - renderedBottom);
 
-    return Container(
-      width: widget.width,
-      color: widget.color,
-      padding: widget.padding,
-      child: Column(
-        children: [
-          if (topSpacer > 0.0) SizedBox(height: topSpacer),
-          for (var rowIdx = start; rowIdx <= end; rowIdx++)
-            widget.rowBuilder(rowIdx),
-          if (bottomSpacer > 0.0) SizedBox(height: bottomSpacer),
-        ],
+    return TextFieldTapRegion(
+      child: Container(
+        width: widget.width,
+        color: widget.color,
+        padding: widget.padding,
+        child: Column(
+          children: [
+            if (topSpacer > 0.0) SizedBox(height: topSpacer),
+            for (var rowIdx = start; rowIdx <= end; rowIdx++)
+              widget.rowBuilder(rowIdx),
+            if (bottomSpacer > 0.0) SizedBox(height: bottomSpacer),
+          ],
+        ),
       ),
     );
   }

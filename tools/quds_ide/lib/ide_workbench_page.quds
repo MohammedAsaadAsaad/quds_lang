@@ -163,6 +163,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var loading: bool = true
   var suppressEdit: bool = false
   var lastEditedText: String = ""
+  var lastDisplayText: String = ""
   var lastWideLayout: bool = false
   var webControlMounted: bool = false
   var cachedDiffBase: String = ""
@@ -442,6 +443,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     newCtrl = QudsSyntaxTextController(text: content, engine: eng, palette: _theme().editorPalette, language: StudioEditorLanguage.fromFileName(relPath))
     newCtrl.addListener(_onTextChanged)
     lastEditedText = content
+    lastDisplayText = content
     cachedDiffBase = ""
     cachedDiffCur = ""
     cachedDiffHunks = []
@@ -508,12 +510,23 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if deb != null:
       deb.cancel()
     curText = ctrl.text
-    if curText == lastEditedText:
+    unfolded = ctrl.unfoldedText
+    if unfolded == lastEditedText:
+      if curText != lastDisplayText:
+        # Pure code fold / unfold: source code did NOT change!
+        # Do NOT mark file dirty, rewrite workspace, or re-analyze workspace.
+        lastDisplayText = curText
+        if completions.isNotEmpty or signatureHelp != null:
+          setState(() -> :
+            completions = []
+            signatureHelp = null
+          )
+        return
       # Cursor/selection-only update: do NOT mark dirty or re-analyze workspace!
       debounceTimer = Timer(Duration(milliseconds: 180), () -> _refreshCursorIntelligence())
       return
-    lastEditedText = curText
-    unfolded = editorHandle.unfoldText(curText)
+    lastDisplayText = curText
+    lastEditedText = unfolded
     workspace.writeFile(activeFile, unfolded)
     if not dirtyFiles.contains(activeFile):
       setState(() -> dirtyFiles.add(activeFile))
@@ -528,7 +541,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     offset = if sel.isValid and sel.baseOffset >= 0 and sel.baseOffset <= ctrl.text.length: sel.baseOffset else: ctrl.text.length
     lang = ctrl.language
     if lang == StudioEditorLanguage.quds:
-      srcForAnalyze = editorHandle.unfoldText(ctrl.text)
+      srcForAnalyze = ctrl.unfoldedText
       if localHistory.snapshotsFor(activeFile).isEmpty:
         localHistory.record(activeFile, srcForAnalyze, label: t("النسخة الأولية", "Initial"))
       res = eng.analyze(srcForAnalyze, file: activeFile, includeWarnings: true)
@@ -723,12 +736,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     ctrl = syntaxCtrl
     if ctrl == null or not activeFile.endsWith(".quds"):
       return
-    src = editorHandle.unfoldText(ctrl.text)
+    src = ctrl.unfoldedText
     sel = ctrl.selection
     sStart = if sel.isValid: sel.start.clamp(0, src.length).toInt() else: 0
     sEnd = if sel.isValid: sel.end.clamp(0, src.length).toInt() else: sStart
     onApplyRef = (res: QudsRefactorResult) -> :
       localHistory.record(activeFile, src, label: t("قبل إعادة الهيكلة", "Before Refactor"))
+      ctrl!.foldManager.clear()
       ctrl!.value = TextEditingValue(text: res.updatedSource, selection: TextSelection.collapsed(offset: res.cursorOffset.clamp(0, res.updatedSource.length).toInt()))
       workspace.writeFile(activeFile, res.updatedSource)
       localHistory.record(activeFile, res.updatedSource, label: res.summary)
@@ -917,6 +931,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if targetFile == activeFile:
       ctrl = syntaxCtrl
       if ctrl != null:
+        ctrl.foldManager.clear()
         ctrl.value = TextEditingValue(text: updated, selection: TextSelection.collapsed(offset: fix.edits.first.startOffset.clamp(0, updated.length)))
     _runAnalyzeNow()
 
@@ -936,10 +951,11 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     ctrl = syntaxCtrl
     if ctrl == null:
       return
-    src = editorHandle.unfoldText(ctrl.text)
+    src = ctrl.unfoldedText
     onInsert = (snippet: String) -> :
       localHistory.record(activeFile, src, label: t("قبل توليد الكود", "Before Code Gen"))
       nextSrc = if src.endsWith("\n"): "{src}\n{snippet}" else: "{src}\n\n{snippet}"
+      ctrl.foldManager.clear()
       ctrl.value = TextEditingValue(text: nextSrc, selection: TextSelection.collapsed(offset: nextSrc.length))
       localHistory.record(activeFile, nextSrc, label: t("توليد كود تلقائي", "Code Generated"))
       _runAnalyzeNow()
@@ -947,6 +963,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         _refreshLiveGhostValues()
     onReplace = (nextSrc: String) -> :
       localHistory.record(activeFile, src, label: t("قبل توليد الكود", "Before Code Gen"))
+      ctrl.foldManager.clear()
       ctrl.value = TextEditingValue(text: nextSrc, selection: TextSelection.collapsed(offset: nextSrc.length))
       localHistory.record(activeFile, nextSrc, label: t("توليد كود تلقائي", "Code Generated"))
       _runAnalyzeNow()
@@ -967,7 +984,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if cleaned.isEmpty:
       return
     ctrl = syntaxCtrl
-    src = if ctrl != null: editorHandle.unfoldText(ctrl.text) else: (workspace.readFile(activeFile) ?? "")
+    src = if ctrl != null: ctrl.unfoldedText else: (workspace.readFile(activeFile) ?? "")
     refs = findReferencesInWorkspace(activeFile: activeFile, activeSource: src, symbolName: cleaned, workspace: workspace)
     hier = buildCallHierarchyInWorkspace(activeFile: activeFile, activeSource: src, functionName: cleaned, workspace: workspace)
     setState(() -> :
@@ -981,7 +998,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _restoreLocalHistorySnapshot(snap: QudsHistorySnapshot) -> void:
     ctrl = syntaxCtrl
     if ctrl != null and snap.filePath == activeFile:
-      localHistory.record(activeFile, editorHandle.unfoldText(ctrl.text), label: t("قبل الاستعادة", "Before Restore"))
+      localHistory.record(activeFile, ctrl.unfoldedText, label: t("قبل الاستعادة", "Before Restore"))
+      ctrl.foldManager.clear()
       ctrl.value = TextEditingValue(text: snap.content, selection: TextSelection.collapsed(offset: 0))
     workspace.writeFile(snap.filePath, snap.content)
     _runAnalyzeNow()
@@ -993,7 +1011,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     ctrl = syntaxCtrl
     eng = editorEngine
     if ctrl != null and activeFile.isNotEmpty:
-      var toSave = editorHandle.unfoldText(ctrl.text)
+      origUnfolded = ctrl.unfoldedText
+      var toSave = origUnfolded
       if activeFile.endsWith(".quds") and eng != null:
         if organizeOnSave:
           orgRes = organizeQudsImports(toSave, engine: eng, file: activeFile)
@@ -1004,13 +1023,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
             toSave = eng.format(toSave)
           catch _:
             noop = 0
-        if toSave != ctrl.text:
+        if toSave != origUnfolded:
+          ctrl.foldManager.clear()
           ctrl.value = TextEditingValue(text: toSave, selection: TextSelection.collapsed(offset: ctrl.selection.baseOffset.clamp(0, toSave.length)))
       workspace.writeFile(activeFile, toSave)
       localHistory.record(activeFile, toSave, label: t("حفظ", "Save"))
     sCtrl = splitSyntaxCtrl
     if sCtrl != null and splitFile.isNotEmpty:
-      workspace.writeFile(splitFile, splitHandle.unfoldText(sCtrl.text))
+      workspace.writeFile(splitFile, sCtrl.unfoldedText)
     for entry in workspace.files.entries:
       saveFileToDisk(activeProjectDir, entry.key, entry.value)
     setState(() -> :
@@ -3086,7 +3106,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     emptyCovLines: Set<int> = Set<int>()
     emptyBpCfgs: Map<int, QudsBreakpoint> = Map<int, QudsBreakpoint>()
     emptyDiffHunks: List<QudsDiffHunk> = []
-    curEditorText = editorHandle.unfoldText(ctrl.text)
+    curEditorText = ctrl.unfoldedText
     baseText = workspaceBaseline[activeFile] ?? ""
     if baseText != cachedDiffBase or curEditorText != cachedDiffCur:
       cachedDiffBase = baseText
@@ -4332,6 +4352,15 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     ctrl = syntaxCtrl
     if ctrl == null or fix.edits.isEmpty:
       return
+    if ctrl.foldManager.hasFolds:
+      editorHandle.unfoldAll()
+    eng = editorEngine
+    if eng != null:
+      updated = eng.applyEdits(ctrl.text, fix.edits)
+      firstEdit = fix.edits.first
+      nextCaret = (firstEdit.startOffset + firstEdit.replacement.length).clamp(0, updated.length).toInt()
+      ctrl.value = TextEditingValue(text: updated, selection: TextSelection.collapsed(offset: nextCaret))
+      return
     edit = fix.edits.first
     start = edit.startOffset
     end = edit.endOffset
@@ -4709,7 +4738,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
   build(context: BuildContext) -> Widget:
     th = _theme()
-    wide = MediaQuery.of(context).size.width >= 760.0
+    wide = MediaQuery.sizeOf(context).width >= 760.0
     lastWideLayout = wide
     langBadge = if syntaxCtrl != null: syntaxCtrl!.language.badgeLabel else: "QUDS"
     uiDir = if widget.isArabic: TextDirection.rtl else: TextDirection.ltr
@@ -4797,13 +4826,18 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
 
       codeWorkspace = Row(textDirection: TextDirection.ltr, children: dockSlots)
     else:
-      var mobBody: Widget = _buildEditorPane(false)
-      if mobileTab == 1:
-        mobBody = Container(color: th.sidebarBg, child: _buildFileTreeWidget(true))
-      else if mobileTab == 2:
-        mobBody = Container(color: th.sidebarBg, child: _buildPackagesTab())
-      else if mobileTab == 3:
-        mobBody = _buildConsoleBody(true)
+      mobFilesPane: Widget = if mobileTab == 1: Container(color: th.sidebarBg, child: _buildFileTreeWidget(true)) else: SizedBox.shrink()
+      mobPubPane: Widget = if mobileTab == 2: Container(color: th.sidebarBg, child: _buildPackagesTab()) else: SizedBox.shrink()
+      mobConsolePane: Widget = if mobileTab == 3: _buildConsoleBody(true) else: SizedBox.shrink()
+      mobBody: Widget = IndexedStack(
+        index: mobileTab.clamp(0, 3).toInt(),
+        children: [
+          TickerMode(enabled: mobileTab == 0, child: _buildEditorPane(false)),
+          mobFilesPane,
+          mobPubPane,
+          mobConsolePane
+        ]
+      )
       codeWorkspace = Column(children: [Expanded(child: mobBody), _buildMobileBottomNav()])
 
     webControlBody: Widget = if webControlMounted or workspaceMode == 1: TickerMode(enabled: workspaceMode == 1, child: Theme(data: buildQudsControlTheme(fontFamily: "Cairo"), child: QudsControlHome(vault: webVault, apiClient: webApiClient, localPanel: webLocalPanel, isArabic: widget.isArabic, onToggleLang: widget.onToggleLanguage))) else: SizedBox.shrink()

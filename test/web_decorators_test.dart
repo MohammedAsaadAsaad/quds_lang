@@ -191,5 +191,48 @@ class TaskController:
       expect(jSecret['classified'], isTrue);
       expect(jSecret['prefix'], 'TASK');
     });
+
+    test(
+        'routes.quds auto-binds web cleanly when explicit use quds:web was omitted (no HTTP 500)',
+        () async {
+      final fs = MemoryWebFileSource({
+        'quds_web.yaml': 'mode: web\n',
+        'routes.quds': '''
+@web.post("/patients/create_profile")
+@web.requireFields(["name", "hr"])
+@web.withHeader("X-Powered-By", "Quds-Web")
+createProfile(req: Object, res: Object):
+    res.status(201)
+    return map:
+        "ok": true
+        "patient": req.input("name")
+        "hr": req.input("hr")
+''',
+        'app/index.qhtml': '''
+<h1>مرحباً</h1>
+''',
+      });
+
+      final engine = QudsWebEngine(files: fs);
+
+      // Visiting `/` must return HTTP 200 (never HTTP 500 from routes.quds probe)
+      final home =
+          await engine.handle(QudsWebRequest(method: 'GET', path: '/'));
+      expect(home.statusCode, 200, reason: home.bodyText);
+      expect(home.bodyText, contains('مرحباً'));
+
+      // Explicit POST route in routes.quds must work and return HTTP 201
+      final created = await engine.handle(QudsWebRequest(
+        method: 'POST',
+        path: '/patients/create_profile',
+        headers: const {'content-type': 'application/json'},
+        rawBody: jsonEncode({'name': 'أحمد', 'hr': 76}),
+      ));
+      expect(created.statusCode, 201, reason: created.bodyText);
+      expect(created.headers['x-powered-by'], 'Quds-Web');
+      final body = jsonDecode(created.bodyText) as Map<String, Object?>;
+      expect(body['ok'], isTrue);
+      expect(body['patient'], 'أحمد');
+    });
   });
 }

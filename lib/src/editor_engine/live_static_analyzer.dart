@@ -584,6 +584,7 @@ class QudsLiveStaticAnalyzer {
     SourceSpan span,
     _LexicalScope scope, {
     bool isMutationTarget = false,
+    bool isDecoratorTarget = false,
     CallExpression? asCall,
   }) {
     if (scope.suppressUnknown || name.isEmpty || name == '_') return;
@@ -591,10 +592,11 @@ class QudsLiveStaticAnalyzer {
     final end = (start + name.length).clamp(start, source.length);
     if (!_emittedKeys.add('E200:$start:$end:$name')) return;
 
+    final userNames = scope.collectAllUserNames();
     final closest = _findClosest(
       name,
-      scope.collectAllNames(),
-      preferred: scope.collectAllUserNames(),
+      isDecoratorTarget ? userNames : scope.collectAllNames(),
+      preferred: userNames,
     );
     final fixes = <QudsQuickFix>[];
     String? help;
@@ -621,25 +623,32 @@ class QudsLiveStaticAnalyzer {
         help ??= 'Import `${cand.label}` with `${cand.importStatement}`.';
       }
     }
+    final hasAutoImport = fixes.isNotEmpty;
 
     // 2. Spelling Quick Fix (`Did you mean ...?`)
     if (closest != null) {
+      final preferSpellingOverImport = !hasAutoImport ||
+          (userNames.contains(closest) && editDistance(name, closest) <= 1);
       if (start < end && source.substring(start, end) == name) {
-        fixes.insert(
-          0,
-          QudsQuickFix(
-            title: 'Did you mean `$closest`?',
-            edits: [
-              QudsTextEdit(
-                startOffset: start,
-                endOffset: end,
-                replacement: closest,
-              ),
-            ],
-          ),
+        final spellFix = QudsQuickFix(
+          title: 'Did you mean `$closest`?',
+          edits: [
+            QudsTextEdit(
+              startOffset: start,
+              endOffset: end,
+              replacement: closest,
+            ),
+          ],
         );
+        if (preferSpellingOverImport) {
+          fixes.insert(0, spellFix);
+        } else {
+          fixes.add(spellFix);
+        }
       }
-      help = 'Did you mean `$closest`?';
+      if (preferSpellingOverImport) {
+        help = 'Did you mean `$closest`?';
+      }
     }
 
     // 3. Create Missing Function / Variable Quick Fix
@@ -666,7 +675,7 @@ class QudsLiveStaticAnalyzer {
           ),
         ],
       ));
-    } else if (!isMutationTarget && closest == null) {
+    } else if (!isMutationTarget && !isDecoratorTarget && closest == null) {
       final lineStart = _lineStartOffset(span.line);
       final indentLen = _leadingSpacesAt(lineStart);
       final indent = ' ' * indentLen;
@@ -1545,16 +1554,43 @@ class QudsLiveStaticAnalyzer {
     }
   }
 
+  void _walkAnnotations(List<Metadata> annotations, _LexicalScope scope) {
+    for (final note in annotations) {
+      final segs = note.segments;
+      if (segs.isNotEmpty) {
+        final root = segs.first;
+        _markNameUsed(root, scope);
+        if (note.isQualified && !scope.hasName(root)) {
+          final rawStart = _offsetAt(note.span.line, note.span.column);
+          final hasAt =
+              rawStart < source.length && source.codeUnitAt(rawStart) == 64;
+          final rootSpan = SourceSpan(
+            note.span.line,
+            note.span.column + (hasAt ? 1 : 0),
+            root.length,
+            file: note.span.file,
+            offset: rawStart + (hasAt ? 1 : 0),
+          );
+          _reportUndefined(
+            root,
+            rootSpan,
+            scope,
+            isDecoratorTarget: true,
+          );
+        }
+      }
+      for (final arg in note.arguments) {
+        _walkExpr(arg.value, scope);
+      }
+    }
+  }
+
   void _checkFunctionBody(
     FunctionDeclaration fn,
     _LexicalScope enclosing, {
     required bool includeTopLevelBindings,
   }) {
-    for (final note in fn.annotations) {
-      for (final arg in note.arguments) {
-        _walkExpr(arg.value, enclosing);
-      }
-    }
+    _walkAnnotations(fn.annotations, enclosing);
     final fnScope = enclosing.child(
       extraNames: [
         if (includeTopLevelBindings) ..._topLevelBindings,
@@ -1942,6 +1978,7 @@ class QudsLiveStaticAnalyzer {
         case FunctionDeclaration():
           _checkFunctionBody(stmt, scope, includeTopLevelBindings: isTopLevel);
         case ClassDeclaration():
+          _walkAnnotations(stmt.annotations, scope);
           var hasExternalSuper = stmt.kind == 'augment';
           final members = <String>{};
           _collectClassMembers(
@@ -1967,6 +2004,7 @@ class QudsLiveStaticAnalyzer {
             }
           }
           for (final f in stmt.fields) {
+            _walkAnnotations(f.annotations, clsScope);
             if (f.initializer != null) _walkExpr(f.initializer!, clsScope);
             if (f.lazyBody != null) {
               _walkBlock(f.lazyBody!, clsScope.child(), isTopLevel: false);
@@ -2004,6 +2042,7 @@ class QudsLiveStaticAnalyzer {
             }
           }
           for (final prop in stmt.properties) {
+            _walkAnnotations(prop.annotations, clsScope);
             if (prop.getter != null) _walkExpr(prop.getter!, clsScope);
             if (prop.getterBody != null) {
               _walkBlock(prop.getterBody!, clsScope.child(), isTopLevel: false);
@@ -2026,6 +2065,7 @@ class QudsLiveStaticAnalyzer {
             extraUserNames: _topLevelBindings,
           );
           for (final prop in properties) {
+            _walkAnnotations(prop.annotations, extScope);
             if (prop.getter != null) _walkExpr(prop.getter!, extScope);
             if (prop.getterBody != null) {
               _walkBlock(prop.getterBody!, extScope.child(), isTopLevel: false);

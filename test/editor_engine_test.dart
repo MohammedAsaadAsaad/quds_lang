@@ -726,5 +726,121 @@ render(st: Map) -> Map:
       expect(lines.toSet().length, equals(lines.length),
           reason: 'Duplicate sticky scroll lines cause Duplicate keys crashes');
     });
+
+    test(
+        'decorators (@web.post, @web.controller, @dec.clamp) count as import usage (zero false W002) and flag missing namespaces with E200 + Auto-Import',
+        () async {
+      const routesWithImport = '''use quds:web as web
+use quds:decorators as dec
+
+@web.post("/patients/create_profile")
+@web.requireFields(["name", "hr"])
+@web.withHeader("X-Powered-By", "Quds-Web")
+createProfile(req: Object, res: Object):
+    res.status(201)
+    return map:
+        "ok": true
+        "patient": req.input("name")
+        "hr": req.input("hr")
+
+@web.controller("/api")
+class PatientCtrl:
+    @dec.clamp(0, 200)
+    var rate: int = 72
+
+    @web.get("/rate")
+    getRate(req: Object, res: Object):
+        res.status(200)
+        return map:
+            "rate": rate
+            "path": req.path
+''';
+      final ws = QudsWorkspace(
+        name: 'web_decor_test',
+        packageName: 'web_decor_test',
+        entryPoint: 'routes.quds',
+        files: {
+          'quds_web.yaml': 'mode: web\n',
+          'routes.quds': routesWithImport,
+        },
+      );
+      final sess = QudsSession(
+        policy: QudsExecutionPolicy.standard(),
+        projectWorkspace: ws,
+      );
+      final eng = QudsEditorEngine(session: sess);
+      final res = eng.analyze(
+        routesWithImport,
+        file: 'routes.quds',
+        includeWarnings: true,
+      );
+      expect(
+        res.diagnostics.where((d) => d.code == 'W002'),
+        isEmpty,
+        reason:
+            'Decorator-only imports (web, dec) must NEVER be flagged W002, got: ${res.diagnostics.map((d) => '${d.code}: ${d.message}').toList()}',
+      );
+      expect(
+        res.diagnostics.where((d) => d.code == 'E200'),
+        isEmpty,
+      );
+
+      // Fix-All and Organize Imports must NEVER delete `use quds:web as web`!
+      final fixAll = applyAllSafeQuickFixes(
+        eng,
+        routesWithImport,
+        file: 'routes.quds',
+        includeWarnings: true,
+      );
+      expect(fixAll.source, contains('use quds:web as web'));
+      expect(fixAll.source, contains('use quds:decorators as dec'));
+
+      final organized = organizeQudsImports(
+        routesWithImport,
+        engine: eng,
+        file: 'routes.quds',
+      );
+      expect(organized.source, contains('use quds:web as web'));
+      expect(organized.source, contains('use quds:decorators as dec'));
+
+      // Missing `use quds:web as web` MUST immediately report E200 + 1-click Auto-Import Quick Fix
+      const brokenRoutes = '''@web.post("/patients/create_profile")
+createProfile(req: Object, res: Object):
+    res.status(201)
+    return req.input("name")
+''';
+      final brokenRes = eng.analyze(
+        brokenRoutes,
+        file: 'routes.quds',
+        includeWarnings: true,
+      );
+      final e200 =
+          brokenRes.diagnostics.where((d) => d.code == 'E200').toList();
+      expect(e200, isNotEmpty,
+          reason: 'Missing `web` in @web.post must emit E200');
+      expect(
+        e200.first.quickFixes.any((f) =>
+            f.edits.any((e) => e.replacement.contains('use quds:web as web'))),
+        isTrue,
+        reason:
+            'E200 on @web.post must offer 1-click `use quds:web as web` quick fix',
+      );
+
+      // Applying Fix-All automatically restores `use quds:web as web`!
+      final repaired = applyAllSafeQuickFixes(
+        eng,
+        brokenRoutes,
+        file: 'routes.quds',
+        includeWarnings: true,
+      );
+      expect(repaired.source, contains('use quds:web as web'));
+      final afterRepair = eng.analyze(
+        repaired.source,
+        file: 'routes.quds',
+        includeWarnings: true,
+      );
+      expect(afterRepair.diagnostics, isEmpty);
+      await sess.dispose();
+    });
   });
 }

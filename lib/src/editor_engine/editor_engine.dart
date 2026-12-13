@@ -2086,6 +2086,38 @@ class QudsEditorEngine {
       }
     }
 
+    // 3. Canonical built-in `quds:*` module aliases (e.g. `web`, `viz`, `ui`,
+    // `dec`, `e3d`, `math`) so undefined `@web.post(...)` or `viz.scene(...)`
+    // offers a 1-click `use quds:web as web` Auto-Import Quick Fix.
+    const builtinAliases = <String, String>{
+      'web': 'quds:web',
+      'viz': 'quds:viz',
+      'ui': 'quds:ui',
+      'math': 'quds:math',
+      'dec': 'quds:decorators',
+      'decorators': 'quds:decorators',
+      'e3d': 'quds:engine3d',
+      'engine3d': 'quds:engine3d',
+      'game': 'quds:game',
+      'audio': 'quds:audio',
+      'physics': 'quds:physics',
+      'storage': 'quds:storage',
+      'json': 'quds:json',
+      'text': 'quds:text',
+      'data': 'quds:data',
+      'isolate': 'quds:isolate',
+      'shader': 'quds:shader',
+      'collection': 'quds:collection',
+    };
+    final builtinUri = builtinAliases[symbolName];
+    if (builtinUri != null && seenUris.add(builtinUri)) {
+      out.add(QudsAutoImportCandidate(
+        uri: builtinUri,
+        importStatement: 'use $builtinUri as $symbolName',
+        label: builtinUri,
+      ));
+    }
+
     return out;
   }
 

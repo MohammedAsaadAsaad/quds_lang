@@ -550,8 +550,7 @@ class QudsWebEngine {
           routeRegistry: reg,
         );
         try {
-          await session.run(cached.source,
-              file: 'routes.quds', resetVizQuota: false);
+          await _runRoutesFile(session, cached.source);
         } finally {
           await session.dispose();
         }
@@ -1015,6 +1014,37 @@ class QudsWebEngine {
     return (qudsSource: transpiled.qudsSource, cacheHit: false);
   }
 
+  static final RegExp _explicitWebImportRe = RegExp(
+    r'^\s*use\s+quds:web\b',
+    multiLine: true,
+  );
+  static final RegExp _explicitWebBindingRe = RegExp(
+    r'^\s*(?:var\s+|const\s+)?web\s*=',
+    multiLine: true,
+  );
+
+  Future<QudsRunResult> _runRoutesFile(
+    QudsSession session,
+    String source,
+  ) async {
+    // Match `.qhtml` zero-boilerplate ergonomics and recover cleanly if an
+    // existing `routes.quds` omitted `use quds:web as web`: pre-bind `web` in a
+    // separate prelude step so `routes.quds` line numbers remain 100% exact.
+    if (!_explicitWebImportRe.hasMatch(source) &&
+        !_explicitWebBindingRe.hasMatch(source)) {
+      await session.run(
+        'use quds:web as web',
+        file: '<quds_web_routes_prelude>',
+        resetVizQuota: false,
+      );
+    }
+    return session.run(
+      source,
+      file: 'routes.quds',
+      resetVizQuota: false,
+    );
+  }
+
   Future<bool> _tryHandleExplicitRoutes(
     QudsWebRequest request,
     QudsWebResponse response,
@@ -1039,11 +1069,7 @@ class QudsWebEngine {
         routeRegistry: registry,
       );
       try {
-        final initRes = await probeSession.run(
-          cached.source,
-          file: 'routes.quds',
-          resetVizQuota: false,
-        );
+        final initRes = await _runRoutesFile(probeSession, cached.source);
         if (!initRes.succeeded) {
           if (initRes.error is QudsWebAbortSignal) {
             throw initRes.error!;
@@ -1138,11 +1164,7 @@ class QudsWebEngine {
     );
 
     try {
-      final loadRes = await execSession.run(
-        cached.source,
-        file: 'routes.quds',
-        resetVizQuota: false,
-      );
+      final loadRes = await _runRoutesFile(execSession, cached.source);
       if (!loadRes.succeeded) {
         if (loadRes.error is QudsWebAbortSignal) throw loadRes.error!;
         throw StateError('Error in routes.quds: ${loadRes.error}');

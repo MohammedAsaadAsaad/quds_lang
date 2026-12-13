@@ -344,6 +344,10 @@ QudsWorkspaceProblemReport analyzeWorkspaceProblems(
 
   for (final path in paths) {
     if (!path.endsWith('.quds') || workspace.isBinaryFile(path)) continue;
+    if (isExternalPackageWorkspacePath(path) &&
+        !(precomputed?.containsKey(path) ?? false)) {
+      continue;
+    }
     final src = workspace.readFile(path);
     if (src == null) continue;
     qudsFiles.add((path, src));
@@ -491,7 +495,9 @@ List<QudsSymbolLocation> findReferencesInWorkspace({
   if (workspace != null) {
     for (final path in workspace.listFiles()) {
       if (!path.endsWith('.quds') || workspace.isBinaryFile(path)) continue;
-      if (files.containsKey(path)) continue;
+      if (files.containsKey(path) || isExternalPackageWorkspacePath(path)) {
+        continue;
+      }
       final src = workspace.readFile(path);
       if (src != null) files[path] = src;
     }

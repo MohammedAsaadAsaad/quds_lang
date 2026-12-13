@@ -14,7 +14,15 @@ typedef QudsDetailedParseResult = ({
 
 final Map<String, List<Token>?> _tokenCache = {};
 final Map<(bool, String), QudsDetailedParseResult> _detailedParseCache = {};
-const int _maxAstParseCacheEntries = 24;
+const int _maxAstParseCacheEntries = 128;
+
+/// Returns `true` when [path] belongs to an installed third-party package under
+/// `packages/...` (which stays resolvable via `use` imports but should not be
+/// re-linted or scanned as user source on every edit).
+bool isExternalPackageWorkspacePath(String path) {
+  final norm = path.replaceAll('\\', '/');
+  return norm.startsWith('packages/') || norm.contains('/packages/');
+}
 
 List<Token>? tryTokenizeQudsSource(String source, String file) {
   if (_tokenCache.containsKey(source)) {

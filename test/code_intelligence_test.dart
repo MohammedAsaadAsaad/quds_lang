@@ -405,5 +405,98 @@ main() -> void:
       expect(loopBody.heatLevel, equals(2));
       expect(loopBody.formattedLabel, contains('x'));
     });
+
+    test(
+        'Installed third-party packages/ files stay fast on repeated edits while '
+        'resolving cached transitive exports cleanly', () {
+      final files = <String, String>{};
+      final exportLines = StringBuffer();
+      for (var i = 0; i < 60; i++) {
+        final prevImport =
+            i > 0 ? 'use "src/mod_${i - 1}.quds" as dep_$i\n' : '';
+        files['packages/quds_formula_parser/lib/src/mod_$i.quds'] = '''
+$prevImport
+# TODO: internal third-party note $i
+helperMod$i(v: int) -> int:
+  var unusedWarn = v + $i
+  return unusedWarn
+''';
+        if (i < 12) {
+          exportLines.writeln('export "src/mod_$i.quds"');
+        }
+      }
+      files['packages/quds_formula_parser/lib/quds_formula_parser.quds'] = '''
+${exportLines.toString()}
+class FormulaParser:
+  parse(expr: String) -> String = expr
+''';
+      const mainV1 = '''
+use "packages/quds_formula_parser/lib/quds_formula_parser.quds" as par
+
+_sample() -> List:
+  var pts1: List = []
+  var pts2: List = []
+  f = par.FormulaParser()
+  pts1.add(f.parse("x+1"))
+  pts2.add(f.parse("x+2"))
+  return [pts1, pts2]
+''';
+      files['main.quds'] = mainV1;
+
+      final ws = QudsWorkspace(name: 'pkg_perf', files: files);
+      final engine = QudsEditorEngine(workspace: ws);
+
+      // Warm initial analysis (also populates transitive package export cache)
+      final res1 =
+          engine.analyze(mainV1, file: 'main.quds', includeWarnings: true);
+      expect(
+        res1.diagnostics
+            .where((d) => d.severity == QudsDiagnosticSeverity.error),
+        isEmpty,
+      );
+      final w004 = res1.diagnostics.where((d) => d.code == 'W004').toList();
+      expect(w004, hasLength(2));
+
+      // Apply Quick Fix on main.quds and measure full IDE analysis pipeline
+      final mainV2 =
+          engine.applyEdits(mainV1, w004.first.quickFixes.first.edits);
+      ws.writeFile('main.quds', mainV2);
+
+      final sw = Stopwatch()..start();
+      for (var round = 0; round < 5; round++) {
+        final res =
+            engine.analyze(mainV2, file: 'main.quds', includeWarnings: true);
+        expect(res.diagnostics.where((d) => d.code == 'W004'), hasLength(1));
+        final lenses =
+            extractQudsCodeLenses(mainV2, workspace: ws, file: 'main.quds');
+        expect(lenses, isNotEmpty);
+        final hints =
+            computeParameterNameHints(mainV2, workspace: ws, file: 'main.quds');
+        expect(hints, isA<Map<int, QudsParamHint>>());
+        final wsReport = analyzeWorkspaceProblems(
+          engine,
+          ws,
+          includeWarnings: true,
+          precomputed: {'main.quds': res},
+        );
+        // Third-party packages/ files must NOT pollute project problem report
+        expect(
+          wsReport.files.every((f) => !f.file.startsWith('packages/')),
+          isTrue,
+        );
+        final todos = scanWorkspaceTodoItems(ws);
+        expect(
+          todos.every((t) => !t.file.startsWith('packages/')),
+          isTrue,
+        );
+      }
+      sw.stop();
+      expect(
+        sw.elapsedMilliseconds,
+        lessThan(1500),
+        reason:
+            '5 full edit-analyze rounds with 60 installed packages/ files took ${sw.elapsedMilliseconds}ms',
+      );
+    });
   });
 }

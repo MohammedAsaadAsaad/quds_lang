@@ -1616,6 +1616,10 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
   // VS Code Ctrl+. Lightbulb Quick Actions menu
   bool _quickActionsOpen = false;
 
+  // Live docked Diagnostics & Quick Fix panel (compact/mobile mode)
+  bool _diagnosticsPanelOpen = false;
+  String? _selectedDiagnosticKey;
+
   // VS Code Ctrl+D Multi-Occurrence Batch Edit
   String _multiWord = '';
   List<(int, int)> _multiAllOccurrences = const [];
@@ -1759,6 +1763,8 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
       _selectedCompletionIndex = 0;
       _hoverInfo = null;
       _quickActionsOpen = false;
+      _diagnosticsPanelOpen = false;
+      _selectedDiagnosticKey = null;
       _clearMultiSelectionState(notify: false);
       _syncCursorAndHighlights(notifyHandle: true, forcePublishHandle: true);
       if (_findOpen) {
@@ -1789,7 +1795,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
 
   void _attachHandle(QudsCodeEditorHandle? handle) {
     handle?.attach(
-      jumpToLine: _jumpToLine,
+      jumpToLine: (line, {int column = 1}) => _jumpToLine(line, column: column),
       openFind: _openFind,
       closeFind: _closeFind,
       toggleMinimap: _toggleMinimap,
@@ -2227,7 +2233,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
     return lineChanged || highlightsChanged;
   }
 
-  void _jumpToLine(int origLine, {int column = 1}) {
+  void _jumpToLine(int origLine, {int column = 1, bool requestFocus = true}) {
     var text = widget.controller.text;
     if (_foldManager.hasFolds) {
       var changed = false;
@@ -2256,11 +2262,16 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
         _foldManager.displayLineForOriginal(text, origLine) ?? origLine;
     final off = offsetForLineColumn(text, dispLine, column: column);
     widget.controller.selection = TextSelection.collapsed(offset: off);
-    widget.focusNode.requestFocus();
+    if (requestFocus) {
+      widget.focusNode.requestFocus();
+    } else if (!_isDesktopLayout && widget.focusNode.hasFocus) {
+      widget.focusNode.unfocus();
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    }
     if (_vScrollController.hasClients) {
       final viewport = _vScrollController.position.viewportDimension;
-      final target =
-          math.max(0.0, _lineTopForDisplayLine(dispLine) - viewport * 0.3);
+      final lineTop = 10.0 + _lineTopForDisplayLine(dispLine);
+      final target = math.max(0.0, lineTop - viewport * 0.36);
       final clamped =
           target.clamp(0.0, _vScrollController.position.maxScrollExtent);
       _vScrollController.animateTo(
@@ -5386,6 +5397,19 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
             ),
           ),
 
+          // Live docked Diagnostics & Quick Fix panel (compact/mobile mode):
+          // sits directly below the Expanded code canvas so tapping any diagnostic
+          // scrolls the target line visibly ABOVE this panel, and tapping Quick Fix
+          // keeps the panel open while refreshing diagnostics live without any
+          // modal route / Android IME focus deadlock.
+          if (useCompactDiagnostics && _diagnosticsPanelOpen)
+            _buildDiagnosticsDrawerPanel(
+              analysis: analysis,
+              palette: palette,
+              isDark: isDark,
+              isArabic: isArabic,
+            ),
+
           // Inline Live Value Scrubber / Color Swatch Bar (when cursor rests on a number or #hex color)
           // Hidden on mobile while the soft keyboard is open so typing digits never jumps editor height.
           QudsKeyboardVisibilityBuilder(
@@ -5590,25 +5614,26 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
           ? 'التشخيصات والإصلاح السريع (${diags.length})'
           : 'Diagnostics & Quick Fixes (${diags.length})',
       child: Material(
-        color: accent.withValues(alpha: isDark ? 0.22 : 0.16),
+        color: accent.withValues(
+          alpha: _diagnosticsPanelOpen
+              ? (isDark ? 0.34 : 0.24)
+              : (isDark ? 0.22 : 0.16),
+        ),
         borderRadius: BorderRadius.circular(999),
         child: InkWell(
           key: const Key('btn_diagnostics_badge'),
           borderRadius: BorderRadius.circular(999),
-          onTap: () => _showDiagnosticsQuickFixSheet(
-            analysis: analysis,
-            palette: palette,
-            isDark: isDark,
-            isArabic: isArabic,
-          ),
+          onTap: () => _toggleDiagnosticsPanel(analysis),
           child: Container(
             height: 28,
             padding: const EdgeInsets.symmetric(horizontal: 9),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(999),
               border: Border.all(
-                color: accent.withValues(alpha: 0.55),
-                width: 1.0,
+                color: accent.withValues(
+                  alpha: _diagnosticsPanelOpen ? 0.92 : 0.55,
+                ),
+                width: _diagnosticsPanelOpen ? 1.4 : 1.0,
               ),
             ),
             child: Row(
@@ -5648,119 +5673,189 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
     );
   }
 
-  void _showDiagnosticsQuickFixSheet({
+  String _diagnosticKey(QudsEditorDiagnostic d) =>
+      '${d.line}:${d.column}:${d.code}:${d.startOffset}';
+
+  void _toggleDiagnosticsPanel(QudsEditorAnalysis analysis) {
+    if (!mounted) return;
+    final opening = !_diagnosticsPanelOpen;
+    if (opening && !_isDesktopLayout && widget.focusNode.hasFocus) {
+      widget.focusNode.unfocus();
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    }
+    setState(() {
+      _diagnosticsPanelOpen = opening;
+      if (opening && analysis.diagnostics.isNotEmpty) {
+        _selectedDiagnosticKey = _diagnosticKey(analysis.diagnostics.first);
+      } else if (!opening) {
+        _selectedDiagnosticKey = null;
+      }
+    });
+    if (opening && analysis.diagnostics.isNotEmpty) {
+      final first = analysis.diagnostics.first;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _diagnosticsPanelOpen) {
+          _jumpToLine(first.line, column: first.column, requestFocus: false);
+        }
+      });
+    }
+  }
+
+  Widget _buildDiagnosticsDrawerPanel({
     required QudsEditorAnalysis analysis,
     required QudsEditorThemePalette palette,
     required bool isDark,
     required bool isArabic,
   }) {
     final diags = analysis.diagnostics;
-    if (diags.isEmpty || !mounted) return;
     final errCount =
         diags.where((d) => d.severity == QudsDiagnosticSeverity.error).length;
     final warnCount = diags.length - errCount;
-    final sheetBg = isDark ? const Color(0xFF121926) : const Color(0xFFFFFFFF);
-    final cardBg = isDark ? const Color(0xFF1A2334) : const Color(0xFFF8FAFC);
+    final panelBg = isDark ? const Color(0xFF101724) : const Color(0xFFFFFFFF);
+    final cardBg = isDark ? const Color(0xFF172033) : const Color(0xFFF8FAFC);
+    final selectedCardBg =
+        isDark ? const Color(0xFF1E2B44) : const Color(0xFFEFF6FF);
     final borderCol =
         isDark ? const Color(0xFF283548) : const Color(0xFFE2E8F0);
     final fg = Color(palette.foreground);
     final muted = Color(palette.gutterForeground);
     final firstFixableIdx = diags.indexWhere((d) => d.quickFixes.isNotEmpty);
+    final screenH = MediaQuery.sizeOf(context).height;
+    final normalMaxH = math.min(244.0, math.max(148.0, screenH * 0.30));
 
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetCtx) {
-        final maxH = math.min(460.0, MediaQuery.sizeOf(sheetCtx).height * 0.62);
+    return QudsKeyboardVisibilityBuilder(
+      builder: (context, keyboardOpen) {
+        final maxH = (!_isDesktopLayout && keyboardOpen) ? 116.0 : normalMaxH;
         return Directionality(
           textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
-          child: SafeArea(
-            top: false,
-            child: Container(
-              key: const Key('diagnostics_quick_fix_sheet'),
-              constraints: BoxConstraints(maxHeight: maxH),
-              decoration: BoxDecoration(
-                color: sheetBg,
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(18)),
-                border: Border(top: BorderSide(color: borderCol, width: 1.2)),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(height: 8),
-                  Container(
-                    width: 38,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: muted.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
+          child: Container(
+            key: const Key('diagnostics_quick_fix_sheet'),
+            constraints: BoxConstraints(maxHeight: maxH),
+            decoration: BoxDecoration(
+              color: panelBg,
+              border: Border(top: BorderSide(color: borderCol, width: 1.2)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.32 : 0.08),
+                  blurRadius: 10,
+                  offset: const Offset(0, -3),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+                  child: Row(
+                    children: [
+                      Icon(
+                        diags.isEmpty
+                            ? Icons.check_circle_rounded
+                            : (errCount > 0
+                                ? Icons.error_outline_rounded
+                                : Icons.warning_amber_rounded),
+                        size: 16.5,
+                        color: diags.isEmpty
+                            ? const Color(0xFF10B981)
+                            : (errCount > 0
+                                ? const Color(0xFFEF4444)
+                                : const Color(0xFFF59E0B)),
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          isArabic
+                              ? 'التشخيصات والإصلاح السريع'
+                              : 'Diagnostics & Quick Fixes',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: fg,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (errCount > 0) ...[
+                        _StatusPill(
+                          color: const Color(0xFFEF4444),
+                          label: '$errCount ${isArabic ? 'خطأ' : 'err'}',
+                        ),
+                        const SizedBox(width: 5),
+                      ],
+                      if (warnCount > 0) ...[
+                        _StatusPill(
+                          color: const Color(0xFFF59E0B),
+                          label: '$warnCount ${isArabic ? 'تحذير' : 'warn'}',
+                        ),
+                        const SizedBox(width: 5),
+                      ],
+                      if (diags.isEmpty) ...[
+                        _StatusPill(
+                          color: const Color(0xFF10B981),
+                          label: isArabic ? 'سليم ✓' : 'Clean ✓',
+                        ),
+                        const SizedBox(width: 5),
+                      ],
+                      IconButton(
+                        key: const Key('btn_close_diagnostics_panel'),
+                        onPressed: () => setState(() {
+                          _diagnosticsPanelOpen = false;
+                          _selectedDiagnosticKey = null;
+                        }),
+                        icon: Icon(Icons.close_rounded, size: 17, color: muted),
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints:
+                            const BoxConstraints(minWidth: 26, minHeight: 26),
+                      ),
+                    ],
                   ),
+                ),
+                Divider(height: 1, color: borderCol),
+                if (diags.isEmpty)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
                     child: Row(
                       children: [
-                        Icon(
-                          errCount > 0
-                              ? Icons.error_outline_rounded
-                              : Icons.warning_amber_rounded,
+                        const Icon(
+                          Icons.verified_rounded,
                           size: 18,
-                          color: errCount > 0
-                              ? const Color(0xFFEF4444)
-                              : const Color(0xFFF59E0B),
+                          color: Color(0xFF10B981),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             isArabic
-                                ? 'التشخيصات والإصلاح السريع'
-                                : 'Diagnostics & Quick Fixes',
+                                ? 'تم إصلاح جميع الملاحظات — الكود سليم تماماً'
+                                : 'All issues resolved — code is clean',
                             style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
-                              color: fg,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: isDark
+                                  ? const Color(0xFF6EE7B7)
+                                  : const Color(0xFF047857),
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                        if (errCount > 0) ...[
-                          _StatusPill(
-                            color: const Color(0xFFEF4444),
-                            label: '$errCount ${isArabic ? 'خطأ' : 'err'}',
-                          ),
-                          const SizedBox(width: 5),
-                        ],
-                        if (warnCount > 0) ...[
-                          _StatusPill(
-                            color: const Color(0xFFF59E0B),
-                            label: '$warnCount ${isArabic ? 'تحذير' : 'warn'}',
-                          ),
-                          const SizedBox(width: 5),
-                        ],
-                        IconButton(
-                          onPressed: () => Navigator.of(sheetCtx).pop(),
-                          icon:
-                              Icon(Icons.close_rounded, size: 18, color: muted),
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints:
-                              const BoxConstraints(minWidth: 28, minHeight: 28),
                         ),
                       ],
                     ),
-                  ),
-                  Divider(height: 1, color: borderCol),
+                  )
+                else
                   Flexible(
                     child: ListView.separated(
                       shrinkWrap: true,
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
                       itemCount: diags.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      separatorBuilder: (_, __) => const SizedBox(height: 7),
                       itemBuilder: (ctx, idx) {
                         final d = diags[idx];
+                        final dKey = _diagnosticKey(d);
+                        final isSelected = _selectedDiagnosticKey == dKey;
                         final isErr =
                             d.severity == QudsDiagnosticSeverity.error;
                         final col = isErr
@@ -5770,21 +5865,37 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
                           d,
                           isArabic: isArabic,
                         );
+                        final fixAccent = isDark
+                            ? const Color(0xFF6EE7B7)
+                            : const Color(0xFF047857);
                         return Material(
-                          color: cardBg,
-                          borderRadius: BorderRadius.circular(11),
+                          color: isSelected ? selectedCardBg : cardBg,
+                          borderRadius: BorderRadius.circular(10),
                           child: InkWell(
-                            borderRadius: BorderRadius.circular(11),
+                            key: Key('diag_item_$idx'),
+                            borderRadius: BorderRadius.circular(10),
                             onTap: () {
-                              Navigator.of(sheetCtx).pop();
-                              _jumpToLine(d.line, column: d.column);
+                              setState(() {
+                                _selectedDiagnosticKey = dKey;
+                              });
+                              _jumpToLine(
+                                d.line,
+                                column: d.column,
+                                requestFocus: false,
+                              );
                             },
                             child: Container(
-                              padding: const EdgeInsets.all(10),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
                               decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(11),
+                                borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
-                                  color: col.withValues(alpha: 0.35),
+                                  color: isSelected
+                                      ? col.withValues(alpha: 0.85)
+                                      : col.withValues(alpha: 0.30),
+                                  width: isSelected ? 1.4 : 1.0,
                                 ),
                               ),
                               child: Column(
@@ -5796,13 +5907,15 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
                                         isErr
                                             ? Icons.error_rounded
                                             : Icons.warning_amber_rounded,
-                                        size: 15,
+                                        size: 14.5,
                                         color: col,
                                       ),
                                       const SizedBox(width: 6),
                                       Container(
                                         padding: const EdgeInsets.symmetric(
-                                            horizontal: 6, vertical: 1.5),
+                                          horizontal: 6,
+                                          vertical: 1.5,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: col.withValues(alpha: 0.16),
                                           borderRadius:
@@ -5813,68 +5926,95 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
                                           textDirection: TextDirection.ltr,
                                           style: TextStyle(
                                             fontFamily: 'JetBrainsMono',
-                                            fontSize: 10.8,
+                                            fontSize: 10.6,
                                             fontWeight: FontWeight.w800,
                                             color: col,
                                           ),
                                         ),
                                       ),
                                       const Spacer(),
-                                      Text(
-                                        isArabic ? 'انتقال للسطر' : 'Jump',
-                                        style: TextStyle(
-                                          fontSize: 10.5,
-                                          color: muted,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 2),
                                       Icon(
-                                        Icons.arrow_forward_ios_rounded,
-                                        size: 11,
-                                        color: muted,
+                                        Icons.north_rounded,
+                                        size: 12,
+                                        color: isSelected ? col : muted,
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        isArabic
+                                            ? 'عرض في الكود'
+                                            : 'Scroll above',
+                                        style: TextStyle(
+                                          fontSize: 10.2,
+                                          fontWeight: isSelected
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                          color: isSelected ? col : muted,
+                                        ),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 6),
+                                  const SizedBox(height: 5),
                                   Text(
                                     explanation,
                                     style: TextStyle(
-                                      fontSize: 12,
+                                      fontSize: 11.6,
                                       color: fg,
-                                      height: 1.38,
+                                      height: 1.34,
                                     ),
                                   ),
                                   if (d.quickFixes.isNotEmpty) ...[
-                                    const SizedBox(height: 8),
+                                    const SizedBox(height: 7),
                                     Align(
                                       alignment: AlignmentDirectional.centerEnd,
-                                      child: FilledButton.tonalIcon(
+                                      child: OutlinedButton.icon(
                                         key: idx == firstFixableIdx
                                             ? const Key('btn_quick_fix')
                                             : Key('btn_quick_fix_$idx'),
                                         onPressed: () {
-                                          Navigator.of(sheetCtx).pop();
-                                          widget.onApplyQuickFix(
-                                            d.quickFixes.first,
-                                          );
+                                          final fix = d.quickFixes.first;
+                                          final fixLine = d.line;
+                                          final fixCol = d.column;
+                                          widget.onApplyQuickFix(fix);
+                                          WidgetsBinding.instance
+                                              .addPostFrameCallback((_) {
+                                            if (mounted) {
+                                              _jumpToLine(
+                                                fixLine,
+                                                column: fixCol,
+                                                requestFocus: false,
+                                              );
+                                            }
+                                          });
                                         },
-                                        icon: const Icon(
+                                        icon: Icon(
                                           Icons.bolt_rounded,
-                                          size: 15,
-                                          color: Color(0xFF34D399),
+                                          size: 14.5,
+                                          color: fixAccent,
                                         ),
                                         label: Text(
                                           isArabic ? 'إصلاح سريع' : 'Quick Fix',
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
+                                          style: TextStyle(
+                                            fontSize: 11.2,
+                                            fontWeight: FontWeight.w800,
+                                            color: fixAccent,
                                           ),
                                         ),
-                                        style: FilledButton.styleFrom(
+                                        style: OutlinedButton.styleFrom(
+                                          backgroundColor:
+                                              const Color(0xFF10B981)
+                                                  .withValues(
+                                            alpha: isDark ? 0.20 : 0.12,
+                                          ),
+                                          side: BorderSide(
+                                            color: const Color(0xFF10B981)
+                                                .withValues(alpha: 0.55),
+                                          ),
                                           visualDensity: VisualDensity.compact,
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 10,
-                                            vertical: 5,
+                                            vertical: 4,
                                           ),
                                         ),
                                       ),
@@ -5888,8 +6028,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
                       },
                     ),
                   ),
-                ],
-              ),
+              ],
             ),
           ),
         );

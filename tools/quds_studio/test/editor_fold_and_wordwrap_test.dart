@@ -633,4 +633,191 @@ print(compute(10))''';
     expect(
         formatter.formatEditUpdate(oldVal, composingVal), equals(composingVal));
   });
+
+  testWidgets(
+      'Docked Diagnostics panel scrolls tapped line strictly above panel and '
+      'stays open with live refreshed diagnostics after Quick Fix',
+      (tester) async {
+    tester.view.physicalSize = const Size(824, 1640);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final buf = StringBuffer()
+      ..writeln('demo_many_warnings() -> int:')
+      ..writeln('  var first_val = 10')
+      ..writeln('  sum0 = first_val + 1');
+    for (var i = 0; i < 36; i++) {
+      buf.writeln('  # filler comment line $i for vertical scrolling');
+    }
+    buf
+      ..writeln('  var deep_val = 42')
+      ..writeln('  return sum0 + deep_val')
+      ..writeln('')
+      ..writeln('print(demo_many_warnings())');
+
+    final engine = QudsEditorEngine();
+    final ctrl = QudsSyntaxTextController(
+      text: buf.toString(),
+      engine: engine,
+      palette: QudsEditorThemePalette.dark(),
+    );
+    final focusNode = FocusNode();
+    addTearDown(() {
+      ctrl.dispose();
+      focusNode.dispose();
+    });
+
+    var analysis = engine.analyze(ctrl.text, includeWarnings: true);
+    ctrl.diagnostics = analysis.diagnostics;
+    expect(
+      analysis.diagnostics.where((d) => d.code == 'W004').length,
+      equals(2),
+    );
+
+    late StateSetter hostSetState;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              hostSetState = setState;
+              return QudsCodeEditorView(
+                controller: ctrl,
+                focusNode: focusNode,
+                palette: QudsEditorThemePalette.dark(),
+                analysis: analysis,
+                completions: const [],
+                signatureHelp: null,
+                breakpoints: const {},
+                pausedLine: null,
+                isArabic: true,
+                vscodeStyle: true,
+                showHeaderBar: false,
+                showQuickKeys: true,
+                showMinimap: false,
+                onToggleBreakpoint: (_) {},
+                onApplyCompletion: (_) {},
+                onApplyQuickFix: (fx) {
+                  final updated = engine.applyEdits(ctrl.text, fx.edits);
+                  ctrl.value = TextEditingValue(
+                    text: updated,
+                    selection: TextSelection.collapsed(
+                      offset:
+                          fx.edits.first.startOffset.clamp(0, updated.length),
+                    ),
+                  );
+                  analysis = engine.analyze(updated, includeWarnings: true);
+                  ctrl.diagnostics = analysis.diagnostics;
+                  hostSetState(() {});
+                },
+                onFormat: () {},
+                onToggleComment: () {},
+                onSmartTab: (_) {},
+                onSmartEnter: () {},
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Open inline docked Diagnostics panel via compact notification badge
+    await tester.tap(find.byKey(const Key('btn_diagnostics_badge')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('diagnostics_quick_fix_sheet')),
+      findsOneWidget,
+    );
+    expect(focusNode.hasFocus, isFalse);
+
+    // 2. Tap the second diagnostic (line 40: deep_val) -> panel MUST stay open,
+    //    keyboard focus MUST stay off, and gutter_line_40 MUST scroll strictly
+    //    ABOVE the top edge of diagnostics_quick_fix_sheet!
+    final deepLine =
+        analysis.diagnostics.lastWhere((d) => d.code == 'W004').line;
+    expect(deepLine, greaterThanOrEqualTo(38));
+
+    final panelScrollable = find.descendant(
+      of: find.byKey(const Key('diagnostics_quick_fix_sheet')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('diag_item_1')),
+      100.0,
+      scrollable: panelScrollable.first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('diag_item_1')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('diagnostics_quick_fix_sheet')),
+      findsOneWidget,
+      reason: 'Tapping a diagnostic item must keep the Diagnostics panel open.',
+    );
+    expect(
+      focusNode.hasFocus,
+      isFalse,
+      reason: 'Tapping a diagnostic item must not pop up the mobile keyboard.',
+    );
+    final panelTop = tester
+        .getTopLeft(find.byKey(const Key('diagnostics_quick_fix_sheet')))
+        .dy;
+    final lineRect = tester.getRect(find.byKey(Key('gutter_line_$deepLine')));
+    expect(
+      lineRect.top,
+      greaterThanOrEqualTo(0.0),
+      reason: 'Target line $deepLine scrolled above top of viewport.',
+    );
+    expect(
+      lineRect.bottom,
+      lessThanOrEqualTo(panelTop + 1.0),
+      reason:
+          'Target line $deepLine bottom (${lineRect.bottom}) must sit strictly ABOVE Diagnostics panel top ($panelTop).',
+    );
+
+    // 3. Tap Quick Fix on the first warning -> panel MUST stay open and live-update
+    //    from 2 warnings to 1 warning immediately!
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('btn_quick_fix')),
+      -100.0,
+      scrollable: panelScrollable.first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('btn_quick_fix')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('diagnostics_quick_fix_sheet')),
+      findsOneWidget,
+      reason: 'Tapping Quick Fix must keep the Diagnostics panel open.',
+    );
+    expect(
+        analysis.diagnostics.where((d) => d.code == 'W004').length, equals(1));
+    expect(find.textContaining('1 تحذير'), findsOneWidget);
+    expect(find.byKey(const Key('btn_quick_fix')), findsOneWidget);
+
+    // 4. Tap Quick Fix once more to resolve the last warning -> panel stays open
+    //    displaying clean confirmation while notification badge disappears!
+    await tester.tap(find.byKey(const Key('btn_quick_fix')));
+    await tester.pumpAndSettle();
+
+    expect(analysis.diagnostics, isEmpty);
+    expect(find.byKey(const Key('btn_diagnostics_badge')), findsNothing);
+    expect(
+      find.byKey(const Key('diagnostics_quick_fix_sheet')),
+      findsOneWidget,
+    );
+    expect(find.text('سليم ✓'), findsOneWidget);
+
+    // 5. Close button cleanly dismisses the docked panel
+    await tester.tap(find.byKey(const Key('btn_close_diagnostics_panel')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('diagnostics_quick_fix_sheet')), findsNothing);
+  });
 }

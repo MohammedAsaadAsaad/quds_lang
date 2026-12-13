@@ -452,6 +452,229 @@ render(st: Map) -> int:
 
     expect(editor.controller.text, contains('var count = 10'));
     expect(find.byKey(const Key('btn_diagnostics_badge')), findsNothing);
+    expect(
+      find.byKey(const Key('diagnostics_quick_fix_sheet')),
+      findsOneWidget,
+      reason: 'Diagnostics panel stays open showing clean state until closed.',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Mobile IDE Quick Fix stays instantaneous with 60 installed pub package '
+      'files, keeps panel open with live updates, scrolls above panel, and '
+      'cursor moves never cancel pending debounced analysis', (tester) async {
+    tester.view.physicalSize = const Size(824, 1680);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(QudsIdeApp());
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      if (find.byKey(const Key('quds_code_textfield')).evaluate().isNotEmpty) {
+        break;
+      }
+    }
+    await tester.pump(const Duration(milliseconds: 220));
+
+    final editor = tester.widget<QudsCodeEditorView>(
+      find.byType(QudsCodeEditorView).first,
+    );
+    final ws = editor.controller.engine.session?.projectWorkspace;
+    expect(ws, isNotNull);
+
+    // Install 60 simulated third-party pub.dev package `.quds` files with
+    // mutual relative imports + transitive barrel exports under `packages/`.
+    final exportBuf = StringBuffer();
+    for (var i = 0; i < 60; i++) {
+      final dep = i > 0 ? 'use "mod_${i - 1}.quds" as d$i\n' : '';
+      ws!.writeFile('packages/quds_formula_parser/lib/src/mod_$i.quds', '''
+$dep
+# TODO: package comment $i
+pkgFn$i(n: int) -> int:
+  var tmp = n + $i
+  return tmp
+''');
+      if (i < 10) {
+        exportBuf.writeln('export "src/mod_$i.quds"');
+      }
+    }
+    ws!.writeFile(
+      'packages/quds_formula_parser/lib/quds_formula_parser.quds',
+      '''
+${exportBuf.toString()}
+class FormulaParser:
+  parse(expr: String) -> String = expr
+''',
+    );
+
+    const mainSrc = '''
+use quds:math as math
+use "packages/quds_formula_parser/lib/quds_formula_parser.quds" as par
+
+_pair(k1: String, v1: dynamic) -> Map:
+  m = Map()
+  m[k1] = v1
+  f = par.FormulaParser()
+  f.toString()
+  return m
+
+_sample2D(freq: double) -> List:
+  var pts1: List = []
+  var pts2: List = []
+  var i = 0
+  while i < 10:
+    x = -3.0 + i * 0.5
+    pts1.add([x, math.sin(x * freq)])
+    pts2.add([x, math.cos(x * freq)])
+    i += 1
+  return [pts1, pts2]
+
+# spacer lines to verify scrolling above panel
+# spacer 1
+# spacer 2
+# spacer 3
+# spacer 4
+# spacer 5
+# spacer 6
+# spacer 7
+# spacer 8
+# spacer 9
+# spacer 10
+# spacer 11
+# spacer 12
+# spacer 13
+# spacer 14
+# spacer 15
+# spacer 16
+# spacer 17
+# spacer 18
+# spacer 19
+# spacer 20
+
+_sample3D(freq: double) -> List:
+  var rows: List = []
+  var ix = 0
+  while ix < 4:
+    var row: List = []
+    row.add([ix, freq])
+    rows.add(row)
+    ix += 1
+  return rows
+
+print(_pair("a", _sample2D(1.2)))
+print(_sample3D(1.0))
+''';
+    editor.controller.value = const TextEditingValue(
+      text: mainSrc,
+      selection: TextSelection.collapsed(offset: 0),
+    );
+    await tester.pump(const Duration(milliseconds: 260));
+
+    expect(find.byKey(const Key('btn_diagnostics_badge')), findsOneWidget);
+
+    // 1. Open inline Diagnostics panel -> shows 4 W004 warnings
+    await tester.tap(find.byKey(const Key('btn_diagnostics_badge')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('diagnostics_quick_fix_sheet')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('4 تحذير'), findsOneWidget);
+
+    // 2. Scroll the Diagnostics list to the 3rd W004 warning (`var rows`, line 45)
+    //    and tap it -> panel stays open, no focus, and scrolls line 45 strictly
+    //    ABOVE the Diagnostics panel!
+    final panelScrollable = find.descendant(
+      of: find.byKey(const Key('diagnostics_quick_fix_sheet')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('diag_item_2')),
+      120.0,
+      scrollable: panelScrollable.first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('diag_item_2')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('diagnostics_quick_fix_sheet')),
+      findsOneWidget,
+    );
+    expect(editor.focusNode.hasFocus, isFalse);
+    final panelTop = tester
+        .getTopLeft(find.byKey(const Key('diagnostics_quick_fix_sheet')))
+        .dy;
+    final rowLineRect = tester.getRect(find.byKey(const Key('gutter_line_45')));
+    expect(rowLineRect.top, greaterThanOrEqualTo(0.0));
+    expect(rowLineRect.bottom, lessThanOrEqualTo(panelTop + 1.0));
+
+    // 3. Scroll back to top of Diagnostics list and apply all 4 Quick Fixes
+    //    sequentially without closing panel -> must be instantaneous (zero
+    //    freeze), zero stale W004 items, live count 4->3->2->1->0!
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('btn_quick_fix')),
+      -120.0,
+      scrollable: panelScrollable.first,
+    );
+    await tester.pumpAndSettle();
+    final sw = Stopwatch()..start();
+    for (var remaining = 3; remaining >= 0; remaining--) {
+      await tester.tap(find.byKey(const Key('btn_quick_fix')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('diagnostics_quick_fix_sheet')),
+        findsOneWidget,
+        reason: 'Diagnostics panel must remain open after Quick Fix.',
+      );
+      if (remaining > 0) {
+        expect(find.textContaining('$remaining تحذير'), findsOneWidget);
+      } else {
+        expect(find.byKey(const Key('btn_diagnostics_badge')), findsNothing);
+        expect(find.text('سليم ✓'), findsOneWidget);
+      }
+    }
+    sw.stop();
+    expect(
+      sw.elapsedMilliseconds,
+      lessThan(2500),
+      reason:
+          '4 sequential Quick Fixes with 60 packages/ files took ${sw.elapsedMilliseconds}ms',
+    );
+    expect(editor.controller.text, isNot(contains('var pts1')));
+    expect(editor.controller.text, isNot(contains('var pts2')));
+    expect(editor.controller.text, isNot(contains('var rows')));
+    expect(editor.controller.text, isNot(contains('var row:')));
+
+    // Close panel cleanly
+    await tester.tap(find.byKey(const Key('btn_close_diagnostics_panel')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('diagnostics_quick_fix_sheet')), findsNothing);
+
+    // 4. Cursor-move debounce regression: edit text to introduce E202, then
+    //    move cursor 40ms later -> pending 140ms analysis MUST STILL fire!
+    final nextBroken = '${editor.controller.text}\nbad_x = 1\nbad_x = 2\n';
+    editor.controller.value = TextEditingValue(
+      text: nextBroken,
+      selection: TextSelection.collapsed(offset: nextBroken.length),
+    );
+    await tester.pump(const Duration(milliseconds: 40));
+    // Simulate Android IME / focus cursor adjustment mid-debounce
+    editor.controller.selection = const TextSelection.collapsed(offset: 10);
+    await tester.pump(const Duration(milliseconds: 220));
+
+    expect(
+      find.byKey(const Key('btn_diagnostics_badge')),
+      findsOneWidget,
+      reason:
+          'Moving the cursor mid-debounce must NEVER cancel pending analysis.',
+    );
     expect(tester.takeException(), isNull);
   });
 }

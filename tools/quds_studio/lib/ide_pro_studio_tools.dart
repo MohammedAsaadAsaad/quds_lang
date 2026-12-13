@@ -263,7 +263,11 @@ List<QudsDiscoveredTest> discoverWorkspaceTests(Map<String, String> files) {
   final callRe = RegExp(r'''^\s*test\s*\(\s*["']([^"']+)["']''');
   final paths = files.keys.toList()..sort();
   for (final fp in paths) {
-    if (!fp.endsWith('.quds')) continue;
+    if (!fp.endsWith('.quds') ||
+        fp.startsWith('packages/') ||
+        fp.contains('/packages/')) {
+      continue;
+    }
     final lines = (files[fp] ?? '').split('\n');
     var foundInFile = false;
     for (var i = 0; i < lines.length; i++) {

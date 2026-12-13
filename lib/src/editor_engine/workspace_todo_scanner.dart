@@ -2,6 +2,7 @@
 library;
 
 import '../interpreter/workspace.dart';
+import 'editor_source_utils.dart';
 
 /// A tracked task comment extracted across the workspace.
 class QudsWorkspaceTodoEntry {
@@ -41,6 +42,7 @@ List<QudsWorkspaceTodoEntry> scanWorkspaceTodoItems(QudsWorkspace workspace) {
   final items = <QudsWorkspaceTodoEntry>[];
   final sortedFiles = workspace.files.keys.toList()..sort();
   for (final file in sortedFiles) {
+    if (isExternalPackageWorkspacePath(file)) continue;
     final content = workspace.files[file] ?? '';
     if (content.isEmpty) continue;
     final lines = content.split('\n');

@@ -83,6 +83,12 @@ class QudsEditorEngine {
 
   String? _cachedWorkspaceKernelJson;
   QudsKernelSchema? _cachedWorkspaceKernelSchema;
+  final Map<
+      (QudsWorkspace, String, String),
+      ({
+        Map<String, String> depSources,
+        List<QudsCompletionItem> items,
+      })> _workspaceSymbolCache = {};
 
   QudsExecutionPolicy? get _effectivePolicy =>
       _explicitPolicy ?? session?.policy ?? _explicitKernel?.createPolicy();
@@ -2034,6 +2040,11 @@ class QudsEditorEngine {
             workspace.isBinaryFile(path)) {
           continue;
         }
+        // Skip internal `packages/<pkg>/lib/src/...` files; keep user code and
+        // top-level package barrels (`packages/<pkg>/lib/<pkg>.quds`).
+        if (isExternalPackageWorkspacePath(path) && path.contains('/src/')) {
+          continue;
+        }
         final src = workspace.readFile(path);
         if (src == null || !src.contains(symbolName)) continue;
         final exports = _workspaceExportNamesIfValid(workspace, path);
@@ -2740,11 +2751,30 @@ class QudsEditorEngine {
     String wsPath, {
     String? section,
     Set<String>? visited,
+    Map<String, String>? depSources,
   }) {
+    final isRoot = visited == null;
+    final cacheKey = (workspace, wsPath, section ?? '');
+    if (isRoot) {
+      final cached = _workspaceSymbolCache[cacheKey];
+      if (cached != null) {
+        var valid = true;
+        for (final e in cached.depSources.entries) {
+          if (workspace.readFile(e.key) != e.value) {
+            valid = false;
+            break;
+          }
+        }
+        if (valid) return cached.items;
+      }
+    }
+
     final seenFiles = visited ?? <String>{};
     if (!seenFiles.add(wsPath)) return const [];
     final source = workspace.readFile(wsPath);
     if (source == null) return const [];
+    final deps = depSources ?? <String, String>{};
+    deps[wsPath] = source;
 
     final items = <QudsCompletionItem>[];
     final seenNames = <String>{};
@@ -2753,8 +2783,8 @@ class QudsEditorEngine {
     }
 
     try {
-      final tokens = const Lexer().tokenize(source, file: wsPath);
-      final program = Parser(tokens).parse(partial: true);
+      final program = tryParseQudsSource(source, wsPath, partial: true);
+      if (program == null) return const [];
       var currentSection = '';
       for (final stmt in program.statements) {
         if (stmt is SectionDeclaration) {
@@ -2775,6 +2805,7 @@ class QudsEditorEngine {
               reExportPath,
               section: librarySection(stmt.uri),
               visited: seenFiles,
+              depSources: deps,
             );
             for (final sym in nested) {
               if (stmt.show.isNotEmpty && !stmt.show.contains(sym.label)) {
@@ -2833,14 +2864,21 @@ class QudsEditorEngine {
     } catch (_) {
       // Ignore parse errors in incomplete sibling files.
     }
-    return items;
+    final result = List<QudsCompletionItem>.unmodifiable(items);
+    if (isRoot) {
+      if (_workspaceSymbolCache.length >= 128) {
+        _workspaceSymbolCache.remove(_workspaceSymbolCache.keys.first);
+      }
+      _workspaceSymbolCache[cacheKey] = (depSources: deps, items: result);
+    }
+    return result;
   }
 
   List<QudsCompletionItem> _collectLocalSymbols(String source) {
     final items = <QudsCompletionItem>[];
     try {
-      final tokens = const Lexer().tokenize(source, file: '<complete>');
-      final program = Parser(tokens).parse(partial: true);
+      final program = tryParseQudsSource(source, '<complete>', partial: true);
+      if (program == null) return items;
       for (final stmt in program.statements) {
         if (stmt is FunctionDeclaration) {
           final params = stmt.parameters

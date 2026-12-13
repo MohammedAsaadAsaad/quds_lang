@@ -188,6 +188,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var completions: List<QudsCompletionItem> = []
   var signatureHelp: QudsSignatureHelp? = null
   var debounceTimer: Timer? = null
+  var cursorTimer: Timer? = null
   var lifecycleListener: AppLifecycleListener? = null
   var lastCursorOffset: int = -1
 
@@ -262,6 +263,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if deb != null:
       deb.cancel()
       debounceTimer = null
+    curT = cursorTimer
+    if curT != null:
+      curT.cancel()
+      cursorTimer = null
     wt = watchTimer
     if wt != null:
       wt.cancel()
@@ -303,6 +308,9 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     deb = debounceTimer
     if deb != null:
       deb.cancel()
+    curT = cursorTimer
+    if curT != null:
+      curT.cancel()
     wt = watchTimer
     if wt != null:
       wt.cancel()
@@ -536,12 +544,13 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if unfolded == lastEditedText:
       if curText != lastDisplayText:
         # Pure code fold / unfold: source code did NOT change!
-        # Do NOT mark file dirty, rewrite workspace, or re-analyze workspace.
+        # Do NOT mark file dirty, rewrite workspace, or cancel a pending analysis.
         lastDisplayText = curText
         lastCursorOffset = curOff
-        deb = debounceTimer
-        if deb != null:
-          deb.cancel()
+        curT = cursorTimer
+        if curT != null:
+          curT.cancel()
+          cursorTimer = null
         if completions.isNotEmpty or signatureHelp != null:
           setState(() -> :
             completions = []
@@ -553,12 +562,16 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       if curOff == lastCursorOffset:
         return
       lastCursorOffset = curOff
-      deb = debounceTimer
-      if deb != null:
-        deb.cancel()
-      # Cursor/selection-only update: do NOT mark dirty or re-analyze workspace!
-      debounceTimer = Timer(Duration(milliseconds: 180), () -> _refreshCursorIntelligence())
+      curT = cursorTimer
+      if curT != null:
+        curT.cancel()
+      # Cursor/selection-only update: NEVER cancel a pending edit analysis timer!
+      cursorTimer = Timer(Duration(milliseconds: 180), () -> _refreshCursorIntelligence())
       return
+    curT = cursorTimer
+    if curT != null:
+      curT.cancel()
+      cursorTimer = null
     deb = debounceTimer
     if deb != null:
       deb.cancel()
@@ -4404,18 +4417,42 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if ctrl.foldManager.hasFolds:
       editorHandle.unfoldAll()
     eng = editorEngine
+    curText = ctrl.text
+    var updated = curText
+    var nextCaret = 0
     if eng != null:
-      updated = eng.applyEdits(ctrl.text, fix.edits)
+      updated = eng.applyEdits(curText, fix.edits)
       firstEdit = fix.edits.first
       nextCaret = (firstEdit.startOffset + firstEdit.replacement.length).clamp(0, updated.length).toInt()
-      ctrl.value = TextEditingValue(text: updated, selection: TextSelection.collapsed(offset: nextCaret))
+    else:
+      edit = fix.edits.first
+      start = edit.startOffset
+      end = edit.endOffset
+      if start < 0 or end < start or end > curText.length:
+        return
+      updated = "{curText.substring(0, start)}{edit.replacement}{curText.substring(end)}"
+      nextCaret = (start + edit.replacement.length).clamp(0, updated.length).toInt()
+    if updated == curText:
+      _runAnalyzeNow()
       return
-    edit = fix.edits.first
-    start = edit.startOffset
-    end = edit.endOffset
-    if start >= 0 and end >= start and end <= ctrl.text.length:
-      nextText = "{ctrl.text.substring(0, start)}{edit.replacement}{ctrl.text.substring(end)}"
-      ctrl.value = TextEditingValue(text: nextText, selection: TextSelection.collapsed(offset: start + edit.replacement.length))
+    deb = debounceTimer
+    if deb != null:
+      deb.cancel()
+      debounceTimer = null
+    curT = cursorTimer
+    if curT != null:
+      curT.cancel()
+      cursorTimer = null
+    suppressEdit = true
+    ctrl.value = TextEditingValue(text: updated, selection: TextSelection.collapsed(offset: nextCaret))
+    suppressEdit = false
+    lastDisplayText = ctrl.text
+    lastEditedText = ctrl.unfoldedText
+    lastCursorOffset = nextCaret
+    workspace.writeFile(activeFile, lastEditedText)
+    if not dirtyFiles.contains(activeFile):
+      dirtyFiles.add(activeFile)
+    _runAnalyzeNow()
 
   _toggleBp(line: int) -> void:
     setState(() -> :

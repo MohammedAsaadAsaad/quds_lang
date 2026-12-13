@@ -3538,7 +3538,11 @@ List<QudsTodoItem> scanWorkspaceTodos(Map<String, String> files) {
   final out = <QudsTodoItem>[];
   final keys = files.keys.toList()..sort();
   for (final fp in keys) {
-    if (fp.endsWith('/.keep')) continue;
+    if (fp.endsWith('/.keep') ||
+        fp.startsWith('packages/') ||
+        fp.contains('/packages/')) {
+      continue;
+    }
     final lines = (files[fp] ?? '').split('\n');
     for (var i = 0; i < lines.length; i++) {
       final m = re.firstMatch(lines[i]);

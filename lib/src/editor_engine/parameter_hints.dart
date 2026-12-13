@@ -70,7 +70,11 @@ Map<int, QudsParamHint> computeParameterNameHints(
   collectFromProgram(prog);
   if (workspace != null) {
     for (final entry in workspace.files.entries) {
-      if (!entry.key.endsWith('.quds') || entry.key == file) continue;
+      if (!entry.key.endsWith('.quds') ||
+          entry.key == file ||
+          isExternalPackageWorkspacePath(entry.key)) {
+        continue;
+      }
       final sibling = tryParseQudsSource(entry.value, entry.key);
       if (sibling != null) collectFromProgram(sibling);
     }

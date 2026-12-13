@@ -52,9 +52,20 @@ isWebProjectDir(projectDirPath: String, ws: QudsWorkspace) -> bool:
     return true
   return false
 
+hasDeclarativeRenderEntry(src: String) -> bool:
+  if src.isEmpty:
+    return false
+  if RegExp(r"^[ \t]*(?:fn[ \t]+)?render[ \t]*\(", multiLine: true).hasMatch(src):
+    return true
+  if RegExp(r"^[ \t]*use\b.*\bshow\b.*\brender\b", multiLine: true).hasMatch(src):
+    return true
+  return false
+
 isDeclarativeUiProject(ws: QudsWorkspace) -> bool:
   entrySrc = ws.readFile(ws.entryPoint) ?? ""
-  if entrySrc.contains("quds:ui") or entrySrc.contains("render("):
+  if hasDeclarativeRenderEntry(entrySrc):
+    return true
+  if entrySrc.contains("quds:ui") and not entrySrc.contains("quds:viz") and not entrySrc.contains("quds:engine3d"):
     return true
   return false
 
@@ -609,7 +620,9 @@ loadDiskWorkspace(projectDirPath: String) -> QudsWorkspace:
   folderName = prefix.split("/").last
   var entry = "main.quds"
   if not File("{projectDirPath}/main.quds").existsSync():
-    if File("{projectDirPath}/routes.quds").existsSync():
+    if File("{projectDirPath}/lib/main.quds").existsSync():
+      entry = "lib/main.quds"
+    else if File("{projectDirPath}/routes.quds").existsSync():
       entry = "routes.quds"
     else if File("{projectDirPath}/app/index.qhtml").existsSync():
       entry = "app/index.qhtml"

@@ -43,6 +43,8 @@ class QudsInlineToken {
   static final RegExp _hexRe = RegExp(r'#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?');
   static final RegExp _numRe =
       RegExp(r'(?<![A-Za-z0-9_])-?\d+(?:\.\d+)?(?![A-Za-z0-9_])');
+  static final RegExp _foldBadgeRe =
+      RegExp(r'  #\s*▸\s*\.\.\.\s*\(\d+\s+lines?\)\s*\[fold:\d+\]$');
 
   /// Inspects [text] around [cursorOffset] for a hex color or numeric literal.
   static QudsInlineToken? detectAt(String text, int cursorOffset) {
@@ -53,8 +55,13 @@ class QudsInlineToken {
         cursorOffset == 0 ? 0 : text.lastIndexOf('\n', cursorOffset - 1) + 1;
     final nextNl = text.indexOf('\n', cursorOffset);
     final lineEnd = nextNl < 0 ? text.length : nextNl;
-    final line = text.substring(lineStart, lineEnd);
+    final fullLine = text.substring(lineStart, lineEnd);
+    final badgeMatch =
+        fullLine.contains('[fold:') ? _foldBadgeRe.firstMatch(fullLine) : null;
+    final codeEnd = badgeMatch != null ? badgeMatch.start : fullLine.length;
     final col = cursorOffset - lineStart;
+    if (col > codeEnd) return null;
+    final line = fullLine.substring(0, codeEnd);
 
     for (final m in _hexRe.allMatches(line)) {
       if (col >= m.start && col <= m.end) {
@@ -70,7 +77,7 @@ class QudsInlineToken {
       if (col >= m.start && col <= m.end) {
         final raw = m.group(0)!;
         final val = double.tryParse(raw);
-        if (val != null) {
+        if (val != null && val.isFinite) {
           return QudsInlineToken(
             start: lineStart + m.start,
             end: lineStart + m.end,
@@ -196,9 +203,15 @@ class QudsInlineValueBar extends StatelessWidget {
     }
 
     final val = token.numberValue ?? 0.0;
+    if (!val.isFinite || val.abs() > 1e12) {
+      return const SizedBox.shrink();
+    }
     final span = math.max(10.0, val.abs() * 2.0);
     final minV = (val - span).floorToDouble();
     final maxV = (val + span).ceilToDouble();
+    if (!minV.isFinite || !maxV.isFinite || minV >= maxV) {
+      return const SizedBox.shrink();
+    }
     final step = token.isFloat ? (val.abs() <= 2.0 ? 0.1 : 0.5) : 1.0;
 
     return Container(

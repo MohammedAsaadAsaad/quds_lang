@@ -5,6 +5,8 @@ use package:flutter/material.dart
 use package:quds/interpreter.dart
 use package:quds/interpreter_isolate.dart
 use package:quds_codepush_flutter/quds_codepush_flutter.dart
+use package:quds_studio/standalone_app_page.dart
+use "ide_project_manager.quds" show hasDeclarativeRenderEntry
 
 class IdeUiPreviewPage extends StatefulWidget:
   title: String required
@@ -109,7 +111,26 @@ class _IdeLivePreviewPanelState extends State<IdeLivePreviewPanel>:
       )
     await _boot()
 
+  _previewKind() -> String:
+    entrySrc = widget.workspace.readFile(widget.workspace.entryPoint) ?? ""
+    if hasDeclarativeRenderEntry(entrySrc):
+      return "sdui"
+    if entrySrc.contains("quds:viz") or entrySrc.contains("quds:engine3d"):
+      return "viz"
+    if entrySrc.contains("package:flutter/"):
+      return "flutter_aot"
+    return "core"
+
   _boot() async -> Future<void>:
+    pk = _previewKind()
+    if pk != "sdui":
+      if mounted:
+        setState(() -> :
+          loading = false
+          errorText = null
+          uiTree = null
+        )
+      return
     try:
       dataDir = Directory("{widget.projectDirPath}/.quds_preview_data")
       if not dataDir.existsSync():
@@ -255,6 +276,42 @@ class _IdeLivePreviewPanelState extends State<IdeLivePreviewPanel>:
                 decoration: BoxDecoration(color: if widget.isDark: Color(0xFF1E1E1E) else: Colors.white, borderRadius: BorderRadius.circular(6.0), border: Border.all(color: border))
                 child: SingleChildScrollView:
                   child: SelectableText(if webRespBody.isEmpty: t("اضغط «إرسال» لمعاينة استجابة الخادم الحية هنا.", "Press Send to inspect live HTTP responses here.") else: webRespBody, style: TextStyle(fontFamily: "JetBrainsMono", fontSize: 11.5, color: fg))
+    else if _previewKind() == "viz":
+      vizView = QudsStandaloneAppPage(
+        key: ValueKey<String>("{widget.projectDirPath}_{widget.reloadToken}"),
+        title: widget.title,
+        workspace: widget.workspace,
+        isArabic: widget.isArabic,
+        isDark: widget.isDark,
+        showTopBar: false,
+        compactControls: true
+      )
+      if mobileFrame:
+        frameBox = BoxDecoration(borderRadius: BorderRadius.circular(22.0), border: Border.all(color: Color(0xFF334155), width: 3.0))
+        clipped = ClipRRect(borderRadius: BorderRadius.circular(19.0), child: vizView)
+        mainView = Center(child: Container(width: 340.0, height: 640.0, decoration: frameBox, child: clipped))
+      else:
+        mainView = vizView
+    else if _previewKind() == "flutter_aot":
+      aotCol = Column:
+        mainAxisSize: MainAxisSize.min
+        children:
+          Icon(Icons.rocket_launch_rounded, size: 30.0, color: Color(0xFF10B981))
+          SizedBox(height: 8.0)
+          Text(t("مشروع Flutter أصلي (Native AOT)", "Native Flutter AOT Project"), style: TextStyle(color: fg, fontSize: 13.5, fontWeight: FontWeight.w800))
+          SizedBox(height: 6.0)
+          Text(t("هذا المشروع يستخدم حزم Flutter الأصلية (`package:flutter/material.dart`). استخدم قائمة «بناء» لبناء تطبيق سطح مكتب أو APK أصلي.", "This project targets Native Flutter (`package:flutter/material.dart`). Use the Build menu to compile a Desktop executable or Android APK."), textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 11.5))
+      mainView = Center(child: Padding(padding: EdgeInsets.all(20.0), child: aotCol))
+    else if _previewKind() == "core":
+      coreCol = Column:
+        mainAxisSize: MainAxisSize.min
+        children:
+          Icon(Icons.terminal_rounded, size: 30.0, color: Color(0xFF38BDF8))
+          SizedBox(height: 8.0)
+          Text(t("مشروع طرفية (Core / CLI)", "Core / CLI Script Project"), style: TextStyle(color: fg, fontSize: 13.5, fontWeight: FontWeight.w800))
+          SizedBox(height: 6.0)
+          Text(t("معاينة الواجهة الحيّة تعمل مع مشاريع `quds:ui` التي تعرّف الدالة `render(st: Map) -> Map` أو مشاريع الرسوم `quds:viz` و `quds:engine3d`. اضغط «تشغيل» لمشاهدة المخرجات في الطرفية.", "Live UI Preview runs `quds:ui` apps defining `render(st: Map) -> Map` or interactive `quds:viz` / `quds:engine3d` scenes. Press Run to execute this script in the Console."), textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 11.5))
+      mainView = Center(child: Padding(padding: EdgeInsets.all(20.0), child: coreCol))
     else if err != null:
       errCol = Column:
         mainAxisSize: MainAxisSize.min

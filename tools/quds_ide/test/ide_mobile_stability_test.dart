@@ -1,8 +1,13 @@
 // ignore_for_file: avoid_relative_lib_imports
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_studio/editor_widget.dart';
+import 'package:quds_studio/standalone_app_page.dart';
 
+import '../.dart_tool/quds/out/lib/ide_project_manager.dart' as pm;
+import '../.dart_tool/quds/out/lib/ide_ui_preview_page.dart';
 import '../.dart_tool/quds/out/lib/main.dart';
 
 void main() {
@@ -675,6 +680,113 @@ print(_sample3D(1.0))
       reason:
           'Moving the cursor mid-debounce must NEVER cancel pending analysis.',
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Project preview routing classifies sc.render()/s.render() as viz/3d '
+      '(never Undefined variable render) and embeds QudsStandaloneAppPage',
+      (tester) async {
+    final createdDirs = <Directory>[];
+    addTearDown(() {
+      for (final d in createdDirs) {
+        if (d.existsSync()) d.deleteSync(recursive: true);
+      }
+    });
+
+    Future<Directory> makeProj(String id, String kind) async {
+      final dir = await tester.runAsync(
+        () => pm.createDiskProject(id, 'Test $kind', kind),
+      );
+      expect(dir, isNotNull);
+      createdDirs.add(dir!);
+      return dir;
+    }
+
+    // 1. Projects with sc.render() / s.render() MUST NOT be classified as SDUI
+    for (final kind in ['arcade_2d', 'world_3d', 'wave_default']) {
+      final dir = await makeProj('v375_viz_$kind', kind);
+      final ws = pm.loadDiskWorkspace(dir.path);
+      expect(
+        pm.isDeclarativeUiProject(ws),
+        isFalse,
+        reason: '$kind calls sc.render()/s.render() and must not be SDUI!',
+      );
+    }
+
+    // 2. Real declarative quds:ui projects with top-level render(st) ARE SDUI
+    for (final kind in ['sdui_app', 'canvas_3d_app', 'uv_3d_shader']) {
+      final dir = await makeProj('v375_ui_$kind', kind);
+      final ws = pm.loadDiskWorkspace(dir.path);
+      expect(
+        pm.isDeclarativeUiProject(ws),
+        isTrue,
+        reason: '$kind defines top-level render(st) and MUST be SDUI!',
+      );
+    }
+
+    // 3. Flutter AOT project resolves lib/main.quds and is NOT SDUI
+    final aotDir = await makeProj('v375_aot', 'flutter_aot_app');
+    final aotWs = pm.loadDiskWorkspace(aotDir.path);
+    expect(aotWs.entryPoint, equals('lib/main.quds'));
+    expect(pm.isDeclarativeUiProject(aotWs), isFalse);
+
+    // 4. IdeLivePreviewPanel on default Wave Lab (sc.render()) must embed
+    //    QudsStandaloneAppPage cleanly — ZERO "Undefined variable 'render'"!
+    final waveDir = await makeProj('v375_wave_panel', 'wave_default');
+    final waveWs = pm.loadDiskWorkspace(waveDir.path);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: IdeLivePreviewPanel(
+            title: 'مشروع قدس جديد',
+            workspace: waveWs,
+            projectDirPath: waveDir.path,
+            isArabic: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(QudsStandaloneAppPage), findsOneWidget);
+    expect(find.textContaining('Undefined variable'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    // 5. IdeLivePreviewPanel on Flutter AOT & Core CLI shows clean guidance,
+    //    never raw __qapp_isolated__#render error!
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: IdeLivePreviewPanel(
+            title: 'AOT',
+            workspace: aotWs,
+            projectDirPath: aotDir.path,
+            isArabic: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Native AOT'), findsOneWidget);
+    expect(find.textContaining('Undefined variable'), findsNothing);
+
+    final cliDir = await makeProj('v375_cli', 'core_cli');
+    final cliWs = pm.loadDiskWorkspace(cliDir.path);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: IdeLivePreviewPanel(
+            title: 'CLI',
+            workspace: cliWs,
+            projectDirPath: cliDir.path,
+            isArabic: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Core / CLI'), findsOneWidget);
+    expect(find.textContaining('Undefined variable'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

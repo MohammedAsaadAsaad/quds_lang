@@ -468,7 +468,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     oldCtrl = syntaxCtrl
     if oldCtrl != null:
       oldCtrl.removeListener(_onTextChanged)
-      oldCtrl.dispose()
+      Timer(Duration(milliseconds: 50), () -> oldCtrl.dispose())
     eng = editorEngine ?? QudsEditorEngine(workspace: workspace)
     newCtrl = QudsSyntaxTextController(text: content, engine: eng, palette: _theme().editorPalette, language: StudioEditorLanguage.fromFileName(relPath))
     newCtrl.addListener(_onTextChanged)
@@ -626,9 +626,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         watchTimer = Timer(Duration(milliseconds: 350), () -> _refreshLiveGhostValues())
       return
 
-    var otherRes = _emptyIdeAnalysis()
-    if lang == StudioEditorLanguage.json:
-      otherRes = analyzeJsonDocument(ctrl.text)
+    otherRes = analyzeNonQudsDocument(ctrl.unfoldedText, lang)
     ctrl.diagnostics = otherRes.diagnostics
     var mlComps = completeMultiLanguageDocument(ctrl.text, offset, lang.documentLanguage)
     if mlComps.length > 10:
@@ -1202,6 +1200,16 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       buildPage = (_: BuildContext) -> :
         return QudsStandaloneAppPage(title: activeProjectName, accentColor: Color(0xFF38BDF8), workspace: workspace, isArabic: widget.isArabic, isDark: true)
       Navigator.of(context).push(MaterialPageRoute<void>(builder: buildPage))
+      return
+
+    if entrySrc.contains("package:flutter/"):
+      msg = t("مشروع Flutter أصلي (Native AOT) — استخدم قائمة «بناء» لتشغيله أو بناء APK/Desktop.", "Native Flutter AOT project — use the Build menu to compile Desktop or Android APK.")
+      setState(() -> :
+        bottomTab = 1
+        showBottomPanel = true
+        consoleLines.add("[AOT] {msg}")
+      )
+      _showSnack(msg)
       return
 
     # Core / CLI execution inside Console panel with Time-Travel recording, Profiler & Smart Diagnostics

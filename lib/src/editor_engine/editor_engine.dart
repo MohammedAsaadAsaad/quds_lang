@@ -3254,43 +3254,311 @@ class QudsEditorEngine {
     ),
   ];
 
-  List<QudsFoldRange> _computeFoldRanges(String source) {
-    final lines = source.split('\n');
-    final ranges = <QudsFoldRange>[];
-    final stack = <(int line, int indent)>[];
+  List<QudsFoldRange> _computeFoldRanges(String source) =>
+      computeFoldRangesForSource(source);
 
-    int trimTrailingBlanks(int startLine, int rawEndLine) {
+  static final RegExp _multilineHeaderOpenerRe = RegExp(
+    r'^(?:if|else\s+if|elif|while|for|guard|match|when|fn|async|class|value|sealed|abstract|enum|interface|mixin|extension)\b',
+  );
+
+  /// Computes deduplicated, sorted fold ranges for ALL real Quds blocks:
+  /// - Colon-indented blocks (`fn`, `class`, `if`, `else if`, `else`, `for`,
+  ///   `while`, `match`, `try`, `catch`, `finally`, `test`, `map:`, `() -> :`,
+  ///   Flutter indentation-sugar widgets) including multi-line headers
+  /// - Multi-line bracketed blocks (`(...)`, `[...]`, `{...}`) such as
+  ///   `ui.page(...)`, `ui.column(...)`, `children: [...]`, `MaterialApp(...)`
+  /// - Multi-line triple-quoted strings (`"""..."""`, `'''...'''`)
+  /// - Multi-line block comments (`/* ... */`)
+  static List<QudsFoldRange> computeFoldRangesForSource(String source) {
+    if (source.isEmpty) return const [];
+    final lines = source.split('\n');
+    final bestEndByStart = <int, int>{};
+
+    void recordRange(int startLine, int endLine) {
+      if (startLine < 1 || endLine <= startLine || endLine > lines.length) {
+        return;
+      }
+      final prev = bestEndByStart[startLine];
+      if (prev == null || endLine > prev) {
+        bestEndByStart[startLine] = endLine;
+      }
+    }
+
+    int indentOf(String line) {
+      var n = 0;
+      while (n < line.length) {
+        final c = line.codeUnitAt(n);
+        if (c == 0x20) {
+          n++;
+        } else if (c == 0x09) {
+          n += 2;
+        } else {
+          break;
+        }
+      }
+      return n;
+    }
+
+    int trimBlockEnd(int startLine, int rawEndLine, int headerIndent) {
       var end = rawEndLine;
-      while (end > startLine && lines[end - 1].trim().isEmpty) {
-        end--;
+      while (end > startLine) {
+        final raw = lines[end - 1];
+        final trimmed = raw.trim();
+        if (trimmed.isEmpty) {
+          end--;
+          continue;
+        }
+        if (trimmed.startsWith('#') && indentOf(raw) <= headerIndent) {
+          end--;
+          continue;
+        }
+        break;
       }
       return end;
     }
 
+    int? nextNonBlankLineIndex(int fromIdx) {
+      for (var j = fromIdx; j < lines.length; j++) {
+        final t = lines[j].trim();
+        if (t.isNotEmpty && !t.startsWith('#')) return j;
+      }
+      return null;
+    }
+
+    final indentStack = <({int startLine, int indent, int bracketDepth})>[];
+    final bracketStack = <({int openChar, int startLine})>[];
+
+    var blockCommentDepth = 0;
+    var blockCommentStartLine = 0;
+    int? tripleQuoteChar;
+    var tripleQuoteStartLine = 0;
+
     for (var i = 0; i < lines.length; i++) {
+      final lineNum = i + 1;
       final raw = lines[i];
-      if (raw.trim().isEmpty || raw.trimLeft().startsWith('#')) continue;
-      final ind = raw.length - raw.trimLeft().length;
-      while (stack.isNotEmpty && ind <= stack.last.$2) {
-        final start = stack.removeLast();
-        final trimmedEnd = trimTrailingBlanks(start.$1, i);
-        if (trimmedEnd > start.$1) {
-          ranges.add(QudsFoldRange(startLine: start.$1, endLine: trimmedEnd));
+      final trimmed = raw.trim();
+      final inMultilineLiteralAtStart =
+          blockCommentDepth > 0 || tripleQuoteChar != null;
+      final lineStartDepth = bracketStack.length;
+      final ind = indentOf(raw);
+
+      // Only close colon-indented blocks on real code lines outside multi-line
+      // strings/comments when indentation returns to or past the header indent
+      // at the same (or shallower) bracket nesting depth.
+      if (!inMultilineLiteralAtStart &&
+          trimmed.isNotEmpty &&
+          !trimmed.startsWith('#') &&
+          !trimmed.startsWith('//')) {
+        while (indentStack.isNotEmpty) {
+          final top = indentStack.last;
+          if (lineStartDepth > top.bracketDepth) break;
+          if (ind > top.indent) break;
+          indentStack.removeLast();
+          final end = trimBlockEnd(top.startLine, lineNum - 1, top.indent);
+          recordRange(top.startLine, end);
         }
       }
-      final codeWithoutComment = _stripInlineCommentForFold(raw).trimRight();
-      if (codeWithoutComment.endsWith(':')) {
-        stack.add((i + 1, ind));
+
+      // Scan characters on this line tracking strings, comments, brackets, and
+      // the last non-whitespace code character outside comments/strings.
+      var j = 0;
+      final len = raw.length;
+      int? singleLineQuote;
+      var escaped = false;
+      var lastCodeChar = -1;
+
+      while (j < len) {
+        final c = raw.codeUnitAt(j);
+
+        // Inside nested `/* ... */` block comment
+        if (blockCommentDepth > 0) {
+          if (c == 0x2F && j + 1 < len && raw.codeUnitAt(j + 1) == 0x2A) {
+            blockCommentDepth++;
+            j += 2;
+            continue;
+          }
+          if (c == 0x2A && j + 1 < len && raw.codeUnitAt(j + 1) == 0x2F) {
+            blockCommentDepth--;
+            j += 2;
+            if (blockCommentDepth == 0 && lineNum > blockCommentStartLine) {
+              recordRange(blockCommentStartLine, lineNum);
+            }
+            continue;
+          }
+          j++;
+          continue;
+        }
+
+        // Inside multi-line triple-quoted string `"""..."""` or `'''...'''`
+        if (tripleQuoteChar != null) {
+          if (c == 0x5C && j + 1 < len) {
+            j += 2;
+            continue;
+          }
+          if (c == tripleQuoteChar &&
+              j + 2 < len &&
+              raw.codeUnitAt(j + 1) == tripleQuoteChar &&
+              raw.codeUnitAt(j + 2) == tripleQuoteChar) {
+            tripleQuoteChar = null;
+            j += 3;
+            lastCodeChar = c;
+            if (lineNum > tripleQuoteStartLine) {
+              recordRange(tripleQuoteStartLine, lineNum);
+            }
+            continue;
+          }
+          j++;
+          continue;
+        }
+
+        // Inside single-line string literal
+        if (singleLineQuote != null) {
+          if (escaped) {
+            escaped = false;
+            j++;
+            continue;
+          }
+          if (c == 0x5C) {
+            escaped = true;
+            j++;
+            continue;
+          }
+          if (c == singleLineQuote) {
+            singleLineQuote = null;
+            lastCodeChar = c;
+          }
+          j++;
+          continue;
+        }
+
+        // Whitespace
+        if (c == 0x20 || c == 0x09 || c == 0x0D) {
+          j++;
+          continue;
+        }
+
+        // Line comment `#` or `//`
+        if (c == 0x23 ||
+            (c == 0x2F && j + 1 < len && raw.codeUnitAt(j + 1) == 0x2F)) {
+          break;
+        }
+
+        // Block comment start `/*`
+        if (c == 0x2F && j + 1 < len && raw.codeUnitAt(j + 1) == 0x2A) {
+          blockCommentDepth = 1;
+          blockCommentStartLine = lineNum;
+          j += 2;
+          continue;
+        }
+
+        // String start (`"""`, `'''`, `"`, `'`)
+        if (c == 0x22 || c == 0x27) {
+          if (j + 2 < len &&
+              raw.codeUnitAt(j + 1) == c &&
+              raw.codeUnitAt(j + 2) == c) {
+            tripleQuoteChar = c;
+            tripleQuoteStartLine = lineNum;
+            j += 3;
+            lastCodeChar = c;
+            continue;
+          }
+          singleLineQuote = c;
+          escaped = false;
+          lastCodeChar = c;
+          j++;
+          continue;
+        }
+
+        // Opening bracket: `(`, `[`, `{`
+        if (c == 0x28 || c == 0x5B || c == 0x7B) {
+          bracketStack.add((openChar: c, startLine: lineNum));
+          lastCodeChar = c;
+          j++;
+          continue;
+        }
+
+        // Closing bracket: `)`, `]`, `}`
+        if (c == 0x29 || c == 0x5D || c == 0x7D) {
+          final wantOpen = c == 0x29 ? 0x28 : (c == 0x5D ? 0x5B : 0x7B);
+          // Match nearest matching opener (resilient to mid-edit typos)
+          for (var k = bracketStack.length - 1; k >= 0; k--) {
+            if (bracketStack[k].openChar == wantOpen) {
+              final opened = bracketStack[k];
+              bracketStack.removeRange(k, bracketStack.length);
+              if (lineNum > opened.startLine) {
+                recordRange(opened.startLine, lineNum);
+              }
+              break;
+            }
+          }
+          lastCodeChar = c;
+          j++;
+          continue;
+        }
+
+        lastCodeChar = c;
+        j++;
+      }
+
+      // Close any colon blocks that lived inside a bracket pair closed on this line
+      final lineEndDepth = bracketStack.length;
+      while (indentStack.isNotEmpty &&
+          indentStack.last.bracketDepth > lineEndDepth) {
+        final top = indentStack.removeLast();
+        final end = trimBlockEnd(top.startLine, lineNum - 1, top.indent);
+        recordRange(top.startLine, end);
+      }
+
+      // Detect colon-indented block header (`... :`)
+      if (blockCommentDepth == 0 &&
+          tripleQuoteChar == null &&
+          lastCodeChar == 0x3A) {
+        var openLine = lineNum;
+        var openIndent = ind;
+        final nextIdx = nextNonBlankLineIndex(i + 1);
+        if (nextIdx != null) {
+          final nextInd = indentOf(lines[nextIdx]);
+          if (nextInd <= openIndent) {
+            // Handle multi-line `if` / `while` / `for` header whose continuation
+            // line ending with `:` is indented deeper than the block body.
+            for (var back = i - 1; back >= 0 && back >= i - 6; back--) {
+              final prevRaw = lines[back];
+              final prevTrim = prevRaw.trim();
+              if (prevTrim.isEmpty || prevTrim.startsWith('#')) break;
+              if (_stripInlineCommentForFold(prevRaw)
+                  .trimRight()
+                  .endsWith(':')) {
+                break;
+              }
+              final prevInd = indentOf(prevRaw);
+              if (prevInd < nextInd &&
+                  _multilineHeaderOpenerRe.hasMatch(prevTrim)) {
+                openLine = back + 1;
+                openIndent = prevInd;
+                break;
+              }
+            }
+          }
+        }
+        indentStack.add((
+          startLine: openLine,
+          indent: openIndent,
+          bracketDepth: lineEndDepth,
+        ));
       }
     }
-    while (stack.isNotEmpty) {
-      final start = stack.removeLast();
-      final trimmedEnd = trimTrailingBlanks(start.$1, lines.length);
-      if (trimmedEnd > start.$1) {
-        ranges.add(QudsFoldRange(startLine: start.$1, endLine: trimmedEnd));
-      }
+
+    while (indentStack.isNotEmpty) {
+      final top = indentStack.removeLast();
+      final end = trimBlockEnd(top.startLine, lines.length, top.indent);
+      recordRange(top.startLine, end);
     }
-    return ranges;
+
+    final result = <QudsFoldRange>[
+      for (final e in bestEndByStart.entries)
+        QudsFoldRange(startLine: e.key, endLine: e.value),
+    ]..sort((a, b) => a.startLine.compareTo(b.startLine));
+    return result;
   }
 
   static String _stripInlineCommentForFold(String line) {

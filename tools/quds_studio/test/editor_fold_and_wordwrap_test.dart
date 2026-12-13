@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/editor_engine.dart';
 import 'package:quds_studio/editor_widget.dart';
+import 'package:quds_studio/studio_power_tools.dart';
 
 RenderEditable _findRenderEditable(WidgetTester tester) {
   RenderEditable? found;
@@ -819,5 +820,190 @@ print(compute(10))''';
     await tester.tap(find.byKey(const Key('btn_close_diagnostics_panel')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('diagnostics_quick_fix_sheet')), findsNothing);
+  });
+
+  testWidgets(
+      'Collapsing deep if/else & ui.page(...) blocks in >50-line virtualized '
+      'gutter (wrapped & unwrapped) never throws or grey-screens, and JSON '
+      'blocks are foldable too', (tester) async {
+    tester.view.physicalSize = const Size(412, 820);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final srcBuf = StringBuffer()
+      ..writeln('use quds:ui as ui')
+      ..writeln('render(st: Map) -> Map:');
+    for (var i = 1; i <= 35; i++) {
+      srcBuf.writeln('  v$i = $i');
+    }
+    srcBuf
+      ..writeln('  if st["mode"] == "a":')
+      ..writeln('    x = 1')
+      ..writeln('    y = 2')
+      ..writeln('    z = 3')
+      ..writeln('  else if st["mode"] == "b":')
+      ..writeln('    x = 4')
+      ..writeln('    y = 5')
+      ..writeln('  else:')
+      ..writeln('    x = 6')
+      ..writeln('    y = 7')
+      ..writeln('  return ui.page(')
+      ..writeln('    title: "Demo",')
+      ..writeln('    body: ui.column(')
+      ..writeln('      children: [')
+      ..writeln('        ui.text("hello"),')
+      ..writeln('      ]')
+      ..writeln('    )')
+      ..writeln('  )');
+
+    final source = srcBuf.toString();
+    final engine = QudsEditorEngine();
+    final ctrl = QudsSyntaxTextController(
+      text: source,
+      engine: engine,
+      palette: QudsEditorThemePalette.dark(),
+    );
+    final focusNode = FocusNode();
+    final handle = QudsCodeEditorHandle();
+    addTearDown(() {
+      ctrl.dispose();
+      focusNode.dispose();
+    });
+
+    final analysis = engine.analyze(source, includeWarnings: true);
+    ctrl.diagnostics = analysis.diagnostics;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: QudsCodeEditorView(
+            controller: ctrl,
+            focusNode: focusNode,
+            editorHandle: handle,
+            palette: QudsEditorThemePalette.dark(),
+            analysis: analysis,
+            completions: const [],
+            signatureHelp: null,
+            breakpoints: const {},
+            pausedLine: null,
+            isArabic: true,
+            vscodeStyle: true,
+            showMinimap: false,
+            enableStickyScroll: true,
+            compactDiagnostics: true,
+            onToggleBreakpoint: (_) {},
+            onApplyCompletion: (_) {},
+            onApplyQuickFix: (_) {},
+            onSmartEnter: () {},
+            onSmartTab: (_) {},
+            onFormat: () {},
+            onToggleComment: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final scrollFinder = find
+        .descendant(
+          of: find.byType(QudsCodeEditorView),
+          matching: find.byType(SingleChildScrollView),
+        )
+        .first;
+    final sc = tester.widget<SingleChildScrollView>(scrollFinder).controller!;
+
+    // Test collapsing if (L38), else if (L42), else (L45), ui.page( (L48),
+    // ui.column( (L50), and children: [ (L51) while scrolled to the bottom!
+    for (final wrap in [false, true]) {
+      if (handle.wordWrap != wrap) {
+        handle.toggleWordWrap();
+        await tester.pumpAndSettle();
+      }
+      for (final targetLine in [38, 42, 45, 48, 50, 51]) {
+        sc.jumpTo(sc.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        final toggle = find.byKey(Key('fold_toggle_$targetLine'));
+        expect(toggle, findsOneWidget,
+            reason: 'Line $targetLine must be foldable (wrap=$wrap)');
+        await tester.tap(toggle);
+        await tester.pump();
+        expect(tester.takeException(), isNull,
+            reason: 'Immediate frame after folding L$targetLine (wrap=$wrap)');
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull,
+            reason: 'Settled after folding L$targetLine (wrap=$wrap)');
+        expect(ctrl.unfoldedText, equals(source));
+
+        // Verify buildTextSpan plain-text length invariant
+        final ctx = tester.element(find.byType(QudsCodeEditorView));
+        final span = ctrl.buildTextSpan(
+          context: ctx,
+          style: const TextStyle(fontSize: 13),
+          withComposing: true,
+        );
+        expect(span.toPlainText(), equals(ctrl.text));
+
+        // Verify fold badge numbers are NOT picked up by inline value scrubber
+        final badgeIdx = ctrl.text.indexOf('[fold:');
+        expect(badgeIdx, greaterThan(0));
+        expect(QudsInlineToken.detectAt(ctrl.text, badgeIdx + 6), isNull);
+
+        // Unfold cleanly
+        await tester.tap(find.byKey(Key('fold_toggle_$targetLine')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(ctrl.text, equals(source));
+      }
+    }
+
+    // Verify QudsStickyScrollBar safely deduplicates duplicate-line scopes
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: QudsStickyScrollBar(
+            scopes: const [
+              QudsStickyScope(
+                line: 5,
+                endLine: 20,
+                kind: 'if',
+                headerText: 'if a: if b:',
+                depth: 0,
+              ),
+              QudsStickyScope(
+                line: 5,
+                endLine: 20,
+                kind: 'if',
+                headerText: 'if a: if b:',
+                depth: 1,
+              ),
+            ],
+            isDark: true,
+            onJumpToLine: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // Verify non-Quds JSON & Dart fold range computation
+    const jsonDoc = '{\n  "a": [\n    1,\n    2\n  ]\n}';
+    final jsonAnalysis = analyzeJsonDocument(jsonDoc);
+    expect(
+      jsonAnalysis.foldRanges.map((r) => (r.startLine, r.endLine)).toList(),
+      equals([(1, 6), (2, 5)]),
+    );
+    const dartDoc = 'void main() {\n  if (true) {\n    print(1);\n  }\n}';
+    final dartFolds =
+        computeGenericFoldRanges(dartDoc, StudioEditorLanguage.dart);
+    expect(
+      dartFolds.map((r) => (r.startLine, r.endLine)).toList(),
+      equals([(1, 5), (2, 4)]),
+    );
   });
 }

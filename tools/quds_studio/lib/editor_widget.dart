@@ -17,6 +17,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:quds/editor_engine.dart';
 import 'package:quds/interpreter.dart' show QudsBreakpoint;
@@ -186,9 +187,229 @@ enum StudioEditorLanguage {
       this == StudioEditorLanguage.quds || this == StudioEditorLanguage.json;
 }
 
+/// Computes foldable block ranges for any supported [StudioEditorLanguage]:
+/// - Quds & YAML: colon-indented blocks + multi-line `()`/`[]`/`{}` + triple strings + `/* */`
+/// - JSON, Dart, JS, CSS, SQL: multi-line `{...}`, `[...]`, `(...)`, `/* ... */`
+/// - HTML / QHTML: multi-line `<tag>...</tag>` elements, frontmatter `---`, comments
+/// - Markdown: fenced code blocks (` ```...``` `) and heading sections
+List<QudsFoldRange> computeGenericFoldRanges(
+  String source,
+  StudioEditorLanguage lang,
+) {
+  if (source.isEmpty) return const [];
+  if (lang == StudioEditorLanguage.quds || lang == StudioEditorLanguage.yaml) {
+    return QudsEditorEngine.computeFoldRangesForSource(source);
+  }
+  final lines = source.split('\n');
+  final bestEndByStart = <int, int>{};
+
+  void record(int startLine, int endLine) {
+    if (startLine < 1 || endLine <= startLine || endLine > lines.length) return;
+    final prev = bestEndByStart[startLine];
+    if (prev == null || endLine > prev) {
+      bestEndByStart[startLine] = endLine;
+    }
+  }
+
+  if (lang == StudioEditorLanguage.markdown) {
+    int? fenceStart;
+    final headingStack = <({int level, int startLine})>[];
+    for (var i = 0; i < lines.length; i++) {
+      final lineNum = i + 1;
+      final t = lines[i].trimLeft();
+      if (t.startsWith('```')) {
+        if (fenceStart == null) {
+          fenceStart = lineNum;
+        } else {
+          record(fenceStart, lineNum);
+          fenceStart = null;
+        }
+        continue;
+      }
+      if (fenceStart != null) continue;
+      final hm = RegExp(r'^(#{1,6})\s+').firstMatch(t);
+      if (hm != null) {
+        final lvl = hm.group(1)!.length;
+        while (headingStack.isNotEmpty && headingStack.last.level >= lvl) {
+          final prev = headingStack.removeLast();
+          var end = lineNum - 1;
+          while (end > prev.startLine && lines[end - 1].trim().isEmpty) {
+            end--;
+          }
+          record(prev.startLine, end);
+        }
+        headingStack.add((level: lvl, startLine: lineNum));
+      }
+    }
+    while (headingStack.isNotEmpty) {
+      final prev = headingStack.removeLast();
+      var end = lines.length;
+      while (end > prev.startLine && lines[end - 1].trim().isEmpty) {
+        end--;
+      }
+      record(prev.startLine, end);
+    }
+  } else if (lang == StudioEditorLanguage.html ||
+      lang == StudioEditorLanguage.qhtml) {
+    const voidTags = <String>{
+      'area',
+      'base',
+      'br',
+      'col',
+      'embed',
+      'hr',
+      'img',
+      'input',
+      'link',
+      'meta',
+      'param',
+      'source',
+      'track',
+      'wbr',
+    };
+    final tagStack = <({String tag, int startLine})>[];
+    final openRe = RegExp(r'<([A-Za-z][A-Za-z0-9:-]*)\b[^>]*?(/?)>');
+    final closeRe = RegExp(r'</([A-Za-z][A-Za-z0-9:-]*)\s*>');
+    int? fmStart;
+    for (var i = 0; i < lines.length; i++) {
+      final lineNum = i + 1;
+      final raw = lines[i];
+      if (lang == StudioEditorLanguage.qhtml && raw.trim() == '---') {
+        if (fmStart == null && lineNum <= 2) {
+          fmStart = lineNum;
+        } else if (fmStart != null) {
+          record(fmStart, lineNum);
+          fmStart = null;
+        }
+        continue;
+      }
+      if (fmStart != null) continue;
+      final events = <({int pos, bool isClose, String tag})>[];
+      for (final m in openRe.allMatches(raw)) {
+        final tag = m.group(1)!.toLowerCase();
+        final selfClosing = m.group(2) == '/';
+        if (!selfClosing && !voidTags.contains(tag)) {
+          events.add((pos: m.start, isClose: false, tag: tag));
+        }
+      }
+      for (final m in closeRe.allMatches(raw)) {
+        events
+            .add((pos: m.start, isClose: true, tag: m.group(1)!.toLowerCase()));
+      }
+      events.sort((a, b) => a.pos.compareTo(b.pos));
+      for (final ev in events) {
+        if (!ev.isClose) {
+          tagStack.add((tag: ev.tag, startLine: lineNum));
+        } else {
+          for (var k = tagStack.length - 1; k >= 0; k--) {
+            if (tagStack[k].tag == ev.tag) {
+              final opened = tagStack[k];
+              tagStack.removeRange(k, tagStack.length);
+              record(opened.startLine, lineNum);
+              break;
+            }
+          }
+        }
+      }
+    }
+  } else {
+    // Bracket/brace/paren & block-comment folding for JSON, Dart, JS, CSS, SQL, plain
+    final stack = <({int openChar, int startLine})>[];
+    var inBlockComment = false;
+    var blockCommentStart = 0;
+    for (var i = 0; i < lines.length; i++) {
+      final lineNum = i + 1;
+      final raw = lines[i];
+      final len = raw.length;
+      int? quote;
+      var escaped = false;
+      var j = 0;
+      while (j < len) {
+        final c = raw.codeUnitAt(j);
+        if (inBlockComment) {
+          if (c == 0x2A && j + 1 < len && raw.codeUnitAt(j + 1) == 0x2F) {
+            inBlockComment = false;
+            record(blockCommentStart, lineNum);
+            j += 2;
+            continue;
+          }
+          j++;
+          continue;
+        }
+        if (quote != null) {
+          if (escaped) {
+            escaped = false;
+          } else if (c == 0x5C) {
+            escaped = true;
+          } else if (c == quote) {
+            quote = null;
+          }
+          j++;
+          continue;
+        }
+        if (c == 0x2F && j + 1 < len) {
+          final n = raw.codeUnitAt(j + 1);
+          if (n == 0x2F) break;
+          if (n == 0x2A) {
+            inBlockComment = true;
+            blockCommentStart = lineNum;
+            j += 2;
+            continue;
+          }
+        }
+        if (c == 0x22 || c == 0x27 || c == 0x60) {
+          quote = c;
+          escaped = false;
+          j++;
+          continue;
+        }
+        if (c == 0x7B || c == 0x5B || c == 0x28) {
+          stack.add((openChar: c, startLine: lineNum));
+        } else if (c == 0x7D || c == 0x5D || c == 0x29) {
+          final want = c == 0x7D ? 0x7B : (c == 0x5D ? 0x5B : 0x28);
+          for (var k = stack.length - 1; k >= 0; k--) {
+            if (stack[k].openChar == want) {
+              final opened = stack[k];
+              stack.removeRange(k, stack.length);
+              record(opened.startLine, lineNum);
+              break;
+            }
+          }
+        }
+        j++;
+      }
+    }
+  }
+
+  return <QudsFoldRange>[
+    for (final e in bestEndByStart.entries)
+      QudsFoldRange(startLine: e.key, endLine: e.value),
+  ]..sort((a, b) => a.startLine.compareTo(b.startLine));
+}
+
+/// Builds a lightweight [QudsEditorAnalysis] with real fold ranges for
+/// non-Quds files (JSON, Dart, JS, CSS, HTML/QHTML, YAML, SQL, Markdown).
+QudsEditorAnalysis analyzeNonQudsDocument(
+  String source,
+  StudioEditorLanguage lang,
+) {
+  if (lang == StudioEditorLanguage.json) {
+    return analyzeJsonDocument(source);
+  }
+  return QudsEditorAnalysis(
+    highlights: const [],
+    diagnostics: const [],
+    symbols: const [],
+    foldRanges: computeGenericFoldRanges(source, lang),
+    validSyntax: true,
+  );
+}
+
 /// Validates a JSON document using `dart:convert` and produces an editor
-/// [QudsEditorAnalysis] with exact line/column diagnostic on syntax errors.
+/// [QudsEditorAnalysis] with exact line/column diagnostic on syntax errors
+/// plus real multi-line `{...}` / `[...]` fold ranges.
 QudsEditorAnalysis analyzeJsonDocument(String source) {
+  final folds = computeGenericFoldRanges(source, StudioEditorLanguage.json);
   if (source.trim().isEmpty) {
     return const QudsEditorAnalysis(
       highlights: [],
@@ -200,11 +421,11 @@ QudsEditorAnalysis analyzeJsonDocument(String source) {
   }
   try {
     jsonDecode(source);
-    return const QudsEditorAnalysis(
-      highlights: [],
-      diagnostics: [],
-      symbols: [],
-      foldRanges: [],
+    return QudsEditorAnalysis(
+      highlights: const [],
+      diagnostics: const [],
+      symbols: const [],
+      foldRanges: folds,
       validSyntax: true,
     );
   } on FormatException catch (err) {
@@ -234,7 +455,7 @@ QudsEditorAnalysis analyzeJsonDocument(String source) {
         ),
       ],
       symbols: const [],
-      foldRanges: const [],
+      foldRanges: folds,
       validSyntax: false,
     );
   }
@@ -354,7 +575,22 @@ class QudsSyntaxTextController extends TextEditingController {
     if (source.isEmpty) {
       return TextSpan(style: baseStyle, text: '');
     }
+    try {
+      return _buildTextSpanInner(
+        context: context,
+        source: source,
+        baseStyle: baseStyle,
+      );
+    } catch (_) {
+      return TextSpan(style: baseStyle, text: source);
+    }
+  }
 
+  TextSpan _buildTextSpanInner({
+    required BuildContext context,
+    required String source,
+    required TextStyle baseStyle,
+  }) {
     final paletteSig = Object.hash(
       palette.background,
       palette.foreground,
@@ -781,10 +1017,10 @@ class QudsSyntaxTextController extends TextEditingController {
     }
 
     for (final s in spans) {
-      if (s.startOffset > cursor) {
-        emit(source.substring(cursor, s.startOffset), baseStyle);
-      }
       final start = s.startOffset.clamp(cursor, source.length);
+      if (start > cursor) {
+        emit(source.substring(cursor, start), baseStyle);
+      }
       final end = s.endOffset.clamp(start, source.length);
       if (end > start) {
         final tokenStyle = catStyles[s.category.index];
@@ -1664,6 +1900,10 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
   Map<int, QudsColorLiteralMatch> _cachedColorByLine = const {};
   String? _cachedStickyText;
   List<QudsStickyScope> _cachedStickyScopes = const [];
+  String? _cachedFoldText;
+  StudioEditorLanguage? _cachedFoldLang;
+  List<QudsFoldRange> _cachedFoldRanges = const [];
+  bool _scrollRebuildScheduled = false;
   String? _cachedMetricsText;
   bool? _cachedMetricsWrap;
   int _cachedMetricsMaxWKey = -1;
@@ -1684,6 +1924,27 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
   StudioEditorLanguage? _lastSyncWordLang;
 
   static const double _popupItemHeight = 28.0;
+
+  static double _safeScrollOffset(ScrollController sc) {
+    if (!sc.hasClients || sc.positions.length != 1) return 0.0;
+    final pos = sc.position;
+    if (!pos.hasPixels) return 0.0;
+    final off = pos.pixels;
+    return off.isFinite ? off : 0.0;
+  }
+
+  List<QudsFoldRange> _getLiveFoldRanges(
+    String unfoldedText,
+    StudioEditorLanguage lang,
+  ) {
+    if (_cachedFoldText == unfoldedText && _cachedFoldLang == lang) {
+      return _cachedFoldRanges;
+    }
+    _cachedFoldText = unfoldedText;
+    _cachedFoldLang = lang;
+    _cachedFoldRanges = computeGenericFoldRanges(unfoldedText, lang);
+    return _cachedFoldRanges;
+  }
 
   bool get _hasMeaningfulCompletions {
     if (widget.completions.isEmpty) return false;
@@ -1918,9 +2179,15 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
       );
       return;
     }
-    // Otherwise resolve original source line and fold its matching range
+    // Otherwise resolve original source line and fold its matching live range
     final origLine = _foldManager.originalLineForDisplay(text, displayLine);
-    for (final fr in widget.analysis.foldRanges) {
+    final liveRanges = _getLiveFoldRanges(
+      widget.controller.unfoldedText,
+      widget.controller.language,
+    );
+    final candidates =
+        liveRanges.isNotEmpty ? liveRanges : widget.analysis.foldRanges;
+    for (final fr in candidates) {
       if (fr.startLine == origLine && fr.endLine > fr.startLine) {
         final dispRange = _foldManager.displayRangeForOriginal(
           text,
@@ -1945,7 +2212,11 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
 
   void _foldAll() {
     var text = widget.controller.text;
-    final all = widget.analysis.foldRanges;
+    final liveRanges = _getLiveFoldRanges(
+      widget.controller.unfoldedText,
+      widget.controller.language,
+    );
+    final all = liveRanges.isNotEmpty ? liveRanges : widget.analysis.foldRanges;
     // Fold top-level (outermost) ranges from bottom to top so inner blocks stay clean.
     final outermost = <QudsFoldRange>[
       for (final fr in all)
@@ -2558,8 +2829,14 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
   void _foldAtCaret() {
     final text = widget.controller.text;
     final activeOrig = _foldManager.originalLineForDisplay(text, _activeLine);
+    final liveRanges = _getLiveFoldRanges(
+      widget.controller.unfoldedText,
+      widget.controller.language,
+    );
+    final candidates =
+        liveRanges.isNotEmpty ? liveRanges : widget.analysis.foldRanges;
     QudsFoldRange? best;
-    for (final r in widget.analysis.foldRanges) {
+    for (final r in candidates) {
       if (r.startLine <= activeOrig &&
           activeOrig <= r.endLine &&
           r.endLine > r.startLine) {
@@ -2690,10 +2967,23 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
     // popup is actually visible. Sticky Scroll, Minimap, and Lightbulb track
     // `_vScrollController` directly via lightweight `AnimatedBuilder`s so
     // scrolling causes zero full-editor rebuilds.
-    if ((_isDesktopPopupVisible || _hoverInfo != null || _quickActionsOpen) &&
-        mounted) {
-      setState(() {});
+    if (!mounted ||
+        !(_isDesktopPopupVisible || _hoverInfo != null || _quickActionsOpen)) {
+      return;
     }
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      if (!_scrollRebuildScheduled) {
+        _scrollRebuildScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _scrollRebuildScheduled = false;
+          if (mounted) setState(() {});
+        });
+      }
+      return;
+    }
+    setState(() {});
   }
 
   void _onControllerChanged() {
@@ -3778,6 +4068,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
     final maxWKey = (wrapMaxWidth * 2).round();
     final foldVer = _foldManager.version;
     if (_cachedMetrics != null &&
+        _cachedMetrics!.tops.length == sourceLines.length &&
         _cachedMetricsText == text &&
         _cachedMetricsWrap == wordWrap &&
         _cachedMetricsMaxWKey == maxWKey &&
@@ -3844,7 +4135,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
     for (var i = 0; i < count; i++) {
       final nextTop = (i + 1 < count) ? tops[i + 1] : totalHeight;
       final h = nextTop - tops[i];
-      heights[i] = h > 0.5 ? h : rowHeight;
+      heights[i] = math.max(rowHeight, h);
     }
     final res = (tops: tops, heights: heights, totalHeight: totalHeight);
     _cachedMetricsText = text;
@@ -3924,7 +4215,12 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
         warningLines.add(d.line);
       }
     }
+    final unfoldedSource = _foldManager.hasFolds
+        ? _foldManager.unfoldAll(text, clearStore: false)
+        : text;
+    final liveFoldRanges = _getLiveFoldRanges(unfoldedSource, lang);
     final foldStartLines = <int>{
+      for (final f in liveFoldRanges) f.startLine,
       for (final f in analysis.foldRanges) f.startLine,
     };
     final findMatchDisplayLines = <int>{
@@ -5037,8 +5333,14 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
                             return AnimatedBuilder(
                               animation: _vScrollController,
                               builder: (context, _) {
+                                if (origLineNumbers.isEmpty ||
+                                    lineCount <= 0 ||
+                                    rowHeight <= 0) {
+                                  return const SizedBox.shrink();
+                                }
                                 if (!isDesktop &&
                                     _vScrollController.hasClients &&
+                                    _vScrollController.positions.length == 1 &&
                                     _vScrollController
                                         .position.hasViewportDimension &&
                                     _vScrollController
@@ -5046,9 +5348,8 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
                                         150.0) {
                                   return const SizedBox.shrink();
                                 }
-                                final scrollY = _vScrollController.hasClients
-                                    ? _vScrollController.offset
-                                    : 0.0;
+                                final scrollY =
+                                    _safeScrollOffset(_vScrollController);
                                 final topDispLine =
                                     ((scrollY / rowHeight).floor() + 1)
                                         .clamp(1, lineCount);
@@ -5091,10 +5392,11 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
                           child: AnimatedBuilder(
                             animation: _vScrollController,
                             builder: (context, child) {
-                              final scrollY = _vScrollController.hasClients
-                                  ? _vScrollController.offset
-                                  : 0.0;
+                              final scrollY =
+                                  _safeScrollOffset(_vScrollController);
                               final vpH = (_vScrollController.hasClients &&
+                                      _vScrollController.positions.length ==
+                                          1 &&
                                       _vScrollController
                                           .position.hasViewportDimension)
                                   ? _vScrollController
@@ -5161,9 +5463,8 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
                                     )
                                     .toDouble(),
                                 top: (() {
-                                  final scrollY = _vScrollController.hasClients
-                                      ? _vScrollController.offset
-                                      : 0.0;
+                                  final scrollY =
+                                      _safeScrollOffset(_vScrollController);
                                   final raw =
                                       10.0 + activeTop + activeRowH - scrollY;
                                   return raw
@@ -6531,6 +6832,7 @@ class _QudsVirtualizedGutterState extends State<_QudsVirtualizedGutter> {
 
   int _windowStart = 0;
   int _windowEnd = 0;
+  bool _scrollRebuildPending = false;
 
   @override
   void initState() {
@@ -6557,18 +6859,28 @@ class _QudsVirtualizedGutterState extends State<_QudsVirtualizedGutter> {
 
   (int first, int last) _visibleBounds() {
     final count = widget.lineCount;
-    if (count <= 0) return (0, -1);
+    final tops = widget.lineTops;
+    final heights = widget.lineHeights;
+    if (count <= 0 || tops.length < count || heights.length < count) {
+      return (0, -1);
+    }
     final sc = widget.scrollController;
-    final scrollY = sc.hasClients ? sc.offset : 0.0;
-    final liveVp = (sc.hasClients && sc.position.hasViewportDimension)
+    final hasSinglePos = sc.hasClients && sc.positions.length == 1;
+    final rawScrollY =
+        (hasSinglePos && sc.position.hasPixels && sc.position.pixels.isFinite)
+            ? sc.position.pixels
+            : 0.0;
+    final liveVp = (hasSinglePos && sc.position.hasViewportDimension)
         ? math.max(sc.position.viewportDimension, widget.viewportHeight)
         : widget.viewportHeight;
     final vh = (liveVp.isFinite && liveVp > 0) ? liveVp : 900.0;
+    // Clamp scrollY to the current content height so collapsing a block at the
+    // bottom of the document never leaves the virtualized gutter window stuck
+    // past the new bottom before the viewport clamps pixels.
+    final maxReachY = math.max(0.0, widget.totalHeight - vh);
+    final scrollY = rawScrollY.clamp(0.0, maxReachY).toDouble();
     final topY = math.max(0.0, scrollY - 10.0);
     final botY = scrollY + vh + 10.0;
-
-    final tops = widget.lineTops;
-    final heights = widget.lineHeights;
 
     // Binary search first row whose bottom >= topY
     var lo = 0;
@@ -6609,6 +6921,7 @@ class _QudsVirtualizedGutterState extends State<_QudsVirtualizedGutter> {
       return changed;
     }
     final (visFirst, visLast) = _visibleBounds();
+    if (visLast < visFirst) return false;
     if (!force) {
       final needTop =
           visFirst < _windowStart + _recomputeMargin && _windowStart > 0;
@@ -6625,16 +6938,29 @@ class _QudsVirtualizedGutterState extends State<_QudsVirtualizedGutter> {
   }
 
   void _onScroll() {
-    if (widget.lineCount <= _virtualizeThreshold) return;
-    if (_recomputeWindow(force: false) && mounted) {
-      setState(() {});
+    if (!mounted || widget.lineCount <= _virtualizeThreshold) return;
+    if (!_recomputeWindow(force: false)) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      if (!_scrollRebuildPending) {
+        _scrollRebuildPending = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _scrollRebuildPending = false;
+          if (mounted) setState(() {});
+        });
+      }
+      return;
     }
+    setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     final count = widget.lineCount;
-    if (count <= 0) {
+    if (count <= 0 ||
+        widget.lineTops.length < count ||
+        widget.lineHeights.length < count) {
       return Container(
         width: widget.width,
         color: widget.color,
@@ -6660,7 +6986,7 @@ class _QudsVirtualizedGutterState extends State<_QudsVirtualizedGutter> {
 
     final start = _windowStart.clamp(0, count - 1);
     final end = _windowEnd.clamp(start, count - 1);
-    final topSpacer = widget.lineTops[start];
+    final topSpacer = math.max(0.0, widget.lineTops[start]);
     final renderedBottom = widget.lineTops[end] + widget.lineHeights[end];
     final bottomSpacer = math.max(0.0, widget.totalHeight - renderedBottom);
 
@@ -6735,9 +7061,21 @@ class _QudsKeyboardVisibilityBuilderState
   void didChangeMetrics() {
     if (!mounted) return;
     final next = _computeOpen();
-    if (next != _keyboardOpen) {
-      setState(() => _keyboardOpen = next);
+    if (next == _keyboardOpen) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          final latest = _computeOpen();
+          if (latest != _keyboardOpen) {
+            setState(() => _keyboardOpen = latest);
+          }
+        }
+      });
+      return;
     }
+    setState(() => _keyboardOpen = next);
   }
 
   @override

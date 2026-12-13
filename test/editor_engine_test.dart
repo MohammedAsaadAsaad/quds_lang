@@ -647,5 +647,84 @@ showGlobal()
             'Expected zero diagnostics on valid Quds 1.2 code, got: ${res.diagnostics.map((d) => 'L${d.line} ${d.code}: ${d.message}').toList()}',
       );
     });
+
+    test(
+        'computes fold ranges for ALL Quds block types (if/else, multiline headers, ()/[]/{}, triple strings, block comments)',
+        () {
+      const src = '''/* block comment
+   spanning two lines */
+render(st: Map) -> Map:
+  header = ui.row(
+  gap: 8.0,
+  children: [
+    ui.chip(label: "A"),
+    ui.chip(label: "B")
+  ]
+  )
+  if mode == "both":
+    views.add(header)
+  else if mode == "a" and
+      flag == true:
+    views.add(a)
+    views.add(b)
+  else:
+    views.add(c)
+  single = if ok: 1 else: 2
+  rows = [
+    map:
+      "k": "v"
+      "n": 1
+  ]
+  doc = """
+  hello
+  world
+  """
+  return ui.page(
+    title: "Demo",
+    body: views
+  )
+''';
+      final ranges = QudsEditorEngine.computeFoldRangesForSource(src);
+      final byStart = {for (final r in ranges) r.startLine: r.endLine};
+
+      // Block comment (L1..L2)
+      expect(byStart[1], 2);
+      // Outer render(st) must NOT be prematurely closed by wrapped lines L4..L10!
+      expect(byStart[3], 32);
+      // Multi-line ui.row(...) (L4..L10) and children: [...] (L6..L9)
+      expect(byStart[4], 10);
+      expect(byStart[6], 9);
+      // if (L11..L12), multi-line else if header (L13..L16), else (L17..L18)
+      expect(byStart[11], 12);
+      expect(byStart[13], 16);
+      expect(byStart[17], 18);
+      // Single-line if expression (L19) is NOT foldable
+      expect(byStart.containsKey(19), isFalse);
+      // Multi-line list (L20..L24) and nested map: (L21..L23)
+      expect(byStart[20], 24);
+      expect(byStart[21], 23);
+      // Multi-line triple-quoted string (L25..L28)
+      expect(byStart[25], 28);
+      // Multi-line ui.page(...) (L29..L32)
+      expect(byStart[29], 32);
+      // Every startLine must be unique & sorted ascending
+      for (var i = 1; i < ranges.length; i++) {
+        expect(ranges[i].startLine, greaterThan(ranges[i - 1].startLine));
+      }
+    });
+
+    test('deduplicates sticky scroll scopes when nested blocks share a line',
+        () {
+      const src = '''fn outer():
+  if true: if true:
+    x = 1
+    y = 2
+    z = 3
+''';
+      final scopes = extractStickyScrollScopes(src);
+      final lines = scopes.map((s) => s.line).toList();
+      expect(lines.toSet().length, equals(lines.length),
+          reason: 'Duplicate sticky scroll lines cause Duplicate keys crashes');
+    });
   });
 }

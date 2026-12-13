@@ -33,9 +33,11 @@ List<QudsStickyScope> extractStickyScrollScopes(
   final lines = source.split('\n');
   final prog = tryParseQudsSource(source, file);
   final scopes = <QudsStickyScope>[];
+  final seenLines = <int>{};
 
   void addScope(int startLine, String kind, int depth) {
     if (startLine < 1 || startLine > lines.length) return;
+    if (!seenLines.add(startLine)) return;
     final endLine = computeBlockEndLine(lines, startLine);
     if (endLine > startLine) {
       scopes.add(QudsStickyScope(
@@ -66,6 +68,10 @@ List<QudsStickyScope> extractStickyScrollScopes(
         addScope(s.span.line, 'if', depth);
         walkStmts(s.thenBody, depth + 1);
         walkStmts(s.elseBody, depth + 1);
+      } else if (s is IfCaseStatement) {
+        addScope(s.span.line, 'if', depth);
+        walkStmts(s.body, depth + 1);
+        walkStmts(s.elseBody, depth + 1);
       } else if (s is ForStatement) {
         addScope(s.span.line, 'for', depth);
         walkStmts(s.body, depth + 1);
@@ -89,13 +95,16 @@ List<QudsStickyScope> extractStickyScrollScopes(
     for (var ln = 1; ln <= lines.length; ln++) {
       final t = lines[ln - 1].trim();
       if (!t.endsWith(':')) continue;
+      if (!seenLines.add(ln)) continue;
       final endLine = computeBlockEndLine(lines, ln);
       if (endLine <= ln) continue;
       final kind = t.startsWith('class ')
           ? 'class'
           : t.startsWith('test ')
               ? 'test'
-              : t.startsWith('if ')
+              : (t.startsWith('if ') ||
+                      t.startsWith('else if ') ||
+                      t == 'else:')
                   ? 'if'
                   : t.startsWith('for ')
                       ? 'for'

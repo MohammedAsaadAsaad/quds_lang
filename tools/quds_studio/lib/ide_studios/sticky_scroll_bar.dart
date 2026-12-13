@@ -34,6 +34,14 @@ class QudsStickyScrollBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (scopes.isEmpty) return const SizedBox.shrink();
+    final uniqueScopes = <QudsStickyScope>[];
+    final seenLines = <int>{};
+    for (final s in scopes) {
+      if (seenLines.add(s.line)) {
+        uniqueScopes.add(s);
+      }
+    }
+    if (uniqueScopes.isEmpty) return const SizedBox.shrink();
     final bg = isDark ? const Color(0xFF161D2B) : const Color(0xFFF1F5F9);
     final border = isDark ? const Color(0xFF28354D) : const Color(0xFFCBD5E1);
     final fg = isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A);
@@ -54,19 +62,19 @@ class QudsStickyScrollBar extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (var i = 0; i < scopes.length; i++)
+            for (var i = 0; i < uniqueScopes.length; i++)
               InkWell(
-                key: Key('sticky_scope_line_${scopes[i].line}'),
-                onTap: () => onJumpToLine(scopes[i].line),
+                key: Key('sticky_scope_line_${uniqueScopes[i].line}'),
+                onTap: () => onJumpToLine(uniqueScopes[i].line),
                 child: Container(
                   padding: EdgeInsets.fromLTRB(
-                    12.0 + (scopes[i].depth.clamp(0, 4) * 14.0),
+                    12.0 + (uniqueScopes[i].depth.clamp(0, 4) * 14.0),
                     2.5,
                     12,
                     2.5,
                   ),
                   decoration: BoxDecoration(
-                    border: i + 1 < scopes.length
+                    border: i + 1 < uniqueScopes.length
                         ? Border(
                             bottom: BorderSide(
                               color: border.withValues(alpha: 0.45),
@@ -80,7 +88,7 @@ class QudsStickyScrollBar extends StatelessWidget {
                       SizedBox(
                         width: 28,
                         child: Text(
-                          '${scopes[i].line}',
+                          '${uniqueScopes[i].line}',
                           textAlign: TextAlign.right,
                           style: TextStyle(
                             color: muted,
@@ -91,14 +99,14 @@ class QudsStickyScrollBar extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       Icon(
-                        _kindIcon(scopes[i].kind),
+                        _kindIcon(uniqueScopes[i].kind),
                         size: 13,
-                        color: _kindColor(scopes[i].kind),
+                        color: _kindColor(uniqueScopes[i].kind),
                       ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          scopes[i].headerText,
+                          uniqueScopes[i].headerText,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(

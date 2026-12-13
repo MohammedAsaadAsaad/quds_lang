@@ -265,6 +265,7 @@ class QudsSyntaxTextController extends TextEditingController {
   final QudsEditorEngine engine;
   QudsEditorThemePalette palette;
   StudioEditorLanguage language;
+  QudsFoldManager? foldManager;
   List<QudsEditorDiagnostic> diagnostics = const [];
   List<(int, int)> findMatches = const [];
   int activeFindIndex = 0;
@@ -272,6 +273,31 @@ class QudsSyntaxTextController extends TextEditingController {
   List<(int, int)> wordOccurrences = const [];
   List<(int, int)> writeOccurrences = const [];
   List<(int, int)> multiSelections = const [];
+
+  (int, int)? _mapDiagnosticRange(
+    QudsEditorDiagnostic d,
+    String source,
+    List<int>? lineStarts,
+  ) {
+    final fm = foldManager;
+    if (fm == null || !fm.hasFolds) {
+      return (d.startOffset, d.endOffset);
+    }
+    final dispLine = fm.displayLineForOriginal(source, d.line);
+    if (dispLine == null || lineStarts == null) return null;
+    final idx = dispLine - 1;
+    if (idx < 0 || idx >= lineStarts.length) return null;
+    final lineStart = lineStarts[idx];
+    final lineEnd = (idx + 1 < lineStarts.length)
+        ? math.max(lineStart, lineStarts[idx + 1] - 1)
+        : source.length;
+    final spanLen = math.max(1, d.endOffset - d.startOffset);
+    final start = (lineStart + math.max(0, d.column - 1))
+        .clamp(lineStart, lineEnd)
+        .toInt();
+    final end = (start + spanLen).clamp(start, lineEnd).toInt();
+    return (start, end);
+  }
 
   @override
   TextSpan buildTextSpan({
@@ -289,21 +315,31 @@ class QudsSyntaxTextController extends TextEditingController {
       return TextSpan(style: baseStyle, text: '');
     }
 
-    final errorRanges = <(int, int)>[
-      for (final d in diagnostics)
-        if (d.severity == QudsDiagnosticSeverity.error)
-          (d.startOffset, d.endOffset),
-    ];
-    final warningRanges = <(int, int)>[
-      for (final d in diagnostics)
-        if (d.severity == QudsDiagnosticSeverity.warning)
-          (d.startOffset, d.endOffset),
-    ];
-    final fadedRanges = <(int, int)>[
-      for (final d in diagnostics)
-        if (d.code == 'W001' || d.code == 'W002' || d.code == 'W003')
-          (d.startOffset, d.endOffset),
-    ];
+    List<int>? lineStarts;
+    if (foldManager != null &&
+        foldManager!.hasFolds &&
+        diagnostics.isNotEmpty) {
+      lineStarts = <int>[0];
+      for (var i = 0; i < source.length; i++) {
+        if (source.codeUnitAt(i) == 0x0A) lineStarts.add(i + 1);
+      }
+    }
+
+    final errorRanges = <(int, int)>[];
+    final warningRanges = <(int, int)>[];
+    final fadedRanges = <(int, int)>[];
+    for (final d in diagnostics) {
+      final mapped = _mapDiagnosticRange(d, source, lineStarts);
+      if (mapped == null) continue;
+      if (d.severity == QudsDiagnosticSeverity.error) {
+        errorRanges.add(mapped);
+      } else if (d.severity == QudsDiagnosticSeverity.warning) {
+        warningRanges.add(mapped);
+      }
+      if (d.code == 'W001' || d.code == 'W002' || d.code == 'W003') {
+        fadedRanges.add(mapped);
+      }
+    }
 
     bool inError(int start, int end) =>
         errorRanges.any((r) => start < r.$2 && end > r.$1);
@@ -451,6 +487,7 @@ class QudsSyntaxTextController extends TextEditingController {
       writeOccurrences: writeOccurrences,
       isDark: isDark,
       multiSelections: multiSelections,
+      foldBadges: QudsFoldManager.findFoldBadgeRanges(source),
       fullTextForRainbow: source,
     );
   }
@@ -1406,9 +1443,11 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   late bool _showInlayHints;
   double _fontSize = 13.0;
   int _activeLine = 1;
+  int _activeOrigLine = 1;
   int _activeColumn = 1;
   int _selectionLength = 0;
   double _lastRowHeight = 21.06;
+  List<double> _lastLineTops = const [];
 
   // Interactive Lossless Code Folding
   final QudsFoldManager _foldManager = QudsFoldManager();
@@ -1478,6 +1517,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     _showInlayHints = widget.showInlayHints ?? widget.vscodeStyle;
     _lastText = widget.controller.text;
     _lastCursorOffset = widget.controller.selection.baseOffset;
+    widget.controller.foldManager = _foldManager;
     widget.controller.addListener(_onControllerChanged);
     _findCtrl.addListener(_recomputeFindMatches);
     _attachFocusNode(widget.focusNode);
@@ -1495,6 +1535,10 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerChanged);
+      if (oldWidget.controller.foldManager == _foldManager) {
+        oldWidget.controller.foldManager = null;
+      }
+      widget.controller.foldManager = _foldManager;
       widget.controller.addListener(_onControllerChanged);
       _lastText = widget.controller.text;
       _lastCursorOffset = widget.controller.selection.baseOffset;
@@ -1596,9 +1640,21 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     if (mounted) setState(() {});
   }
 
-  void _scrollToTopLine(int line) {
+  double _lineTopForDisplayLine(int displayLine) {
+    final idx = displayLine - 1;
+    if (idx >= 0 && idx < _lastLineTops.length) {
+      return _lastLineTops[idx];
+    }
+    return math.max(0.0, idx * _lastRowHeight);
+  }
+
+  void _scrollToTopLine(int origLine) {
     if (!_vScrollController.hasClients) return;
-    final target = math.max(0.0, (line - 1) * _lastRowHeight);
+    final text = widget.controller.text;
+    final dispLine = _foldManager.displayLineForOriginal(text, origLine) ??
+        _foldManager.findEnclosingFoldDisplayLine(text, origLine) ??
+        origLine;
+    final target = math.max(0.0, _lineTopForDisplayLine(dispLine));
     final clamped =
         target.clamp(0.0, _vScrollController.position.maxScrollExtent);
     _vScrollController.jumpTo(clamped);
@@ -1606,9 +1662,12 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   }
 
   void _publishHandleState() {
-    final totalLines = '\n'.allMatches(widget.controller.text).length + 1;
+    final text = widget.controller.text;
+    final totalLines = _foldManager.totalOriginalLines(text);
+    final origLine = _foldManager.originalLineForDisplay(text, _activeLine);
+    _activeOrigLine = origLine;
     widget.editorHandle?.updateState(
-      cursorLine: _activeLine,
+      cursorLine: origLine,
       cursorColumn: _activeColumn,
       selectionLength: _selectionLength,
       totalLines: totalLines,
@@ -1620,7 +1679,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       foldedCount: _foldManager.foldedCount,
       multiSelectCount: _multiSelectedCount,
     );
-    widget.onCursorChanged?.call(_activeLine, _activeColumn, _selectionLength);
+    widget.onCursorChanged?.call(origLine, _activeColumn, _selectionLength);
   }
 
   void _toggleInlayHints() {
@@ -1628,26 +1687,33 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     _publishHandleState();
   }
 
-  void _toggleFoldAtLine(int line) {
+  void _toggleFoldAtLine(int displayLine) {
     final text = widget.controller.text;
-    // Unfold if this line or next line is folded
-    final unfolded = _foldManager.unfoldAtLine(text, line);
+    // Unfold if this display line is currently folded
+    final unfolded = _foldManager.unfoldAtLine(text, displayLine);
     if (unfolded != null) {
       _applyEditResult(QudsEditResult(
         text: unfolded,
-        selectionStart: offsetForLineColumn(unfolded, line),
+        selectionStart: offsetForLineColumn(unfolded, displayLine),
       ));
       _publishHandleState();
       return;
     }
-    // Otherwise fold matching foldRange starting at `line`
+    // Otherwise resolve original source line and fold its matching range
+    final origLine = _foldManager.originalLineForDisplay(text, displayLine);
     for (final fr in widget.analysis.foldRanges) {
-      if (fr.startLine == line && fr.endLine > fr.startLine) {
-        final folded = _foldManager.foldRange(text, fr.startLine, fr.endLine);
+      if (fr.startLine == origLine && fr.endLine > fr.startLine) {
+        final dispRange = _foldManager.displayRangeForOriginal(
+          text,
+          fr.startLine,
+          fr.endLine,
+        );
+        if (dispRange == null) return;
+        final folded = _foldManager.foldRange(text, dispRange.$1, dispRange.$2);
         if (folded != null) {
           _applyEditResult(QudsEditResult(
             text: folded,
-            selectionStart: offsetForLineColumn(folded, line),
+            selectionStart: offsetForLineColumn(folded, dispRange.$1),
           ));
           _publishHandleState();
         }
@@ -1658,12 +1724,22 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
 
   void _foldAll() {
     var text = widget.controller.text;
-    // Sort fold ranges top-level first (outermost / descending startLine avoids offset shift)
-    final ranges = List<QudsFoldRange>.from(widget.analysis.foldRanges)
-      ..sort((a, b) => b.startLine.compareTo(a.startLine));
+    final all = widget.analysis.foldRanges;
+    // Fold top-level (outermost) ranges from bottom to top so inner blocks stay clean.
+    final outermost = <QudsFoldRange>[
+      for (final fr in all)
+        if (!all.any((other) =>
+            other != fr &&
+            other.startLine < fr.startLine &&
+            other.endLine >= fr.endLine))
+          fr,
+    ]..sort((a, b) => b.startLine.compareTo(a.startLine));
     var changed = false;
-    for (final fr in ranges) {
-      final folded = _foldManager.foldRange(text, fr.startLine, fr.endLine);
+    for (final fr in outermost) {
+      final dispRange =
+          _foldManager.displayRangeForOriginal(text, fr.startLine, fr.endLine);
+      if (dispRange == null) continue;
+      final folded = _foldManager.foldRange(text, dispRange.$1, dispRange.$2);
       if (folded != null) {
         text = folded;
         changed = true;
@@ -1846,10 +1922,13 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
 
     widget.controller.matchedBrackets = brackets;
 
+    final origLine = _foldManager.originalLineForDisplay(text, line);
     final changed = line != _activeLine ||
+        origLine != _activeOrigLine ||
         col != _activeColumn ||
         selLen != _selectionLength;
     _activeLine = line;
+    _activeOrigLine = origLine;
     _activeColumn = col;
     _selectionLength = selLen;
     if (notifyHandle && changed) {
@@ -1857,15 +1936,40 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     }
   }
 
-  void _jumpToLine(int line, {int column = 1}) {
-    final text = widget.controller.text;
-    final off = offsetForLineColumn(text, line, column: column);
+  void _jumpToLine(int origLine, {int column = 1}) {
+    var text = widget.controller.text;
+    if (_foldManager.hasFolds) {
+      var changed = false;
+      var guard = 0;
+      while (guard < 32) {
+        guard++;
+        final enclosing =
+            _foldManager.findEnclosingFoldDisplayLine(text, origLine);
+        if (enclosing == null) break;
+        final expanded = _foldManager.unfoldAtLine(text, enclosing);
+        if (expanded == null) break;
+        text = expanded;
+        changed = true;
+      }
+      if (changed) {
+        _suppressNextTextChange = true;
+        widget.controller.value = TextEditingValue(
+          text: text,
+          selection: const TextSelection.collapsed(offset: 0),
+        );
+        _lastText = text;
+        _suppressNextTextChange = false;
+      }
+    }
+    final dispLine =
+        _foldManager.displayLineForOriginal(text, origLine) ?? origLine;
+    final off = offsetForLineColumn(text, dispLine, column: column);
     widget.controller.selection = TextSelection.collapsed(offset: off);
     widget.focusNode.requestFocus();
     if (_vScrollController.hasClients) {
       final viewport = _vScrollController.position.viewportDimension;
       final target =
-          math.max(0.0, (line - 1) * _lastRowHeight - viewport * 0.3);
+          math.max(0.0, _lineTopForDisplayLine(dispLine) - viewport * 0.3);
       final clamped =
           target.clamp(0.0, _vScrollController.position.maxScrollExtent);
       _vScrollController.animateTo(
@@ -1955,7 +2059,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     if (_vScrollController.hasClients) {
       final viewport = _vScrollController.position.viewportDimension;
       final target =
-          math.max(0.0, (line - 1) * _lastRowHeight - viewport * 0.35);
+          math.max(0.0, _lineTopForDisplayLine(line) - viewport * 0.35);
       _vScrollController.animateTo(
         target.clamp(0.0, _vScrollController.position.maxScrollExtent),
         duration: const Duration(milliseconds: 140),
@@ -2134,22 +2238,30 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   /// active line.
   void _foldAtCaret() {
     final text = widget.controller.text;
+    final activeOrig = _foldManager.originalLineForDisplay(text, _activeLine);
     QudsFoldRange? best;
     for (final r in widget.analysis.foldRanges) {
-      if (r.startLine <= _activeLine &&
-          _activeLine <= r.endLine &&
+      if (r.startLine <= activeOrig &&
+          activeOrig <= r.endLine &&
           r.endLine > r.startLine) {
+        final dispRange =
+            _foldManager.displayRangeForOriginal(text, r.startLine, r.endLine);
+        if (dispRange == null) continue;
+        if (_foldManager.isHeaderFolded(text, dispRange.$1)) continue;
         if (best == null || r.startLine >= best.startLine) {
           best = r;
         }
       }
     }
     if (best == null) return;
-    final folded = _foldManager.foldRange(text, best.startLine, best.endLine);
+    final dispRange = _foldManager.displayRangeForOriginal(
+        text, best.startLine, best.endLine);
+    if (dispRange == null) return;
+    final folded = _foldManager.foldRange(text, dispRange.$1, dispRange.$2);
     if (folded != null) {
       _applyEditResult(QudsEditResult(
         text: folded,
-        selectionStart: offsetForLineColumn(folded, best.startLine),
+        selectionStart: offsetForLineColumn(folded, dispRange.$1),
       ));
       _publishHandleState();
     }
@@ -2260,6 +2372,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   void _onControllerChanged() {
     final text = widget.controller.text;
     final offset = widget.controller.selection.baseOffset;
+    if (text != _lastText && _foldManager.hasFolds) {
+      _foldManager.pruneUnused(text);
+    }
     _syncCursorAndHighlights(notifyHandle: true);
     if (text != _lastText) {
       _lastText = text;
@@ -2892,19 +3007,32 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   }
 
   Offset _computeCaretOffset({
+    required BuildContext context,
     required String text,
     required int offset,
     required TextStyle style,
+    required StrutStyle strutStyle,
     required double maxTextWidth,
     required TextScaler textScaler,
   }) {
     final safeOffset = offset.clamp(0, text.length);
+    final span = text.isEmpty
+        ? TextSpan(text: ' ', style: style)
+        : widget.controller.buildTextSpan(
+            context: context,
+            style: style,
+            withComposing: false,
+          );
     final painter = TextPainter(
-      text: TextSpan(text: text.isEmpty ? ' ' : text, style: style),
+      text: span,
       textDirection: TextDirection.ltr,
       textScaler: textScaler,
+      strutStyle: strutStyle,
+      textWidthBasis: TextWidthBasis.parent,
+      locale: Localizations.maybeLocaleOf(context),
     )..layout(
-        maxWidth: _wordWrap ? math.max(40.0, maxTextWidth) : double.infinity,
+        minWidth: _wordWrap ? math.max(1.0, maxTextWidth) : 0.0,
+        maxWidth: _wordWrap ? math.max(1.0, maxTextWidth) : double.infinity,
       );
     final caret = painter.getOffsetForCaret(
       TextPosition(offset: safeOffset),
@@ -2918,7 +3046,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     required BoxConstraints constraints,
     required double gutterWidth,
     required double rowHeight,
-    required TextStyle codeStyle,
+    required double wrapMaxWidth,
+    required TextStyle effectiveCodeStyle,
+    required StrutStyle codeStrut,
     required TextScaler textScaler,
     required QudsEditorThemePalette palette,
   }) {
@@ -2931,12 +3061,13 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     final offset =
         (sel.isValid ? sel.baseOffset : text.length).clamp(0, text.length);
     final typedPrefix = extractCompletionPrefix(text, offset);
-    final availTextWidth = constraints.maxWidth - gutterWidth - 20;
     final caret = _computeCaretOffset(
+      context: context,
       text: text,
       offset: offset,
-      style: codeStyle,
-      maxTextWidth: availTextWidth,
+      style: effectiveCodeStyle,
+      strutStyle: codeStrut,
+      maxTextWidth: wrapMaxWidth,
       textScaler: textScaler,
     );
     final scrollX = (!_wordWrap && _hScrollController.hasClients)
@@ -3172,6 +3303,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChanged);
+    if (widget.controller.foldManager == _foldManager) {
+      widget.controller.foldManager = null;
+    }
     widget.editorHandle?.detach();
     _detachFocusNode(widget.focusNode);
     _findCtrl.removeListener(_recomputeFindMatches);
@@ -3199,6 +3333,97 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     return w > 0 ? w : 7.8;
   }
 
+  ({List<double> tops, List<double> heights, double totalHeight})
+      _computeDisplayLineMetrics({
+    required BuildContext context,
+    required String text,
+    required List<String> sourceLines,
+    required TextStyle effectiveCodeStyle,
+    required StrutStyle strutStyle,
+    required TextScaler textScaler,
+    required double rowHeight,
+    required bool wordWrap,
+    required double wrapMaxWidth,
+  }) {
+    final count = sourceLines.length;
+    if (!wordWrap || count == 0) {
+      final tops =
+          List<double>.generate(count, (i) => i * rowHeight, growable: false);
+      final heights = List<double>.filled(count, rowHeight, growable: false);
+      return (tops: tops, heights: heights, totalHeight: count * rowHeight);
+    }
+
+    final lineStarts = List<int>.filled(count, 0);
+    var pos = 0;
+    for (var i = 0; i < count; i++) {
+      lineStarts[i] = pos;
+      pos += sourceLines[i].length + 1;
+    }
+
+    final span = text.isEmpty
+        ? TextSpan(text: ' ', style: effectiveCodeStyle)
+        : widget.controller.buildTextSpan(
+            context: context,
+            style: effectiveCodeStyle,
+            withComposing: false,
+          );
+    final tp = TextPainter(
+      text: span,
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+      strutStyle: strutStyle,
+      textWidthBasis: TextWidthBasis.parent,
+      locale: Localizations.maybeLocaleOf(context),
+    )..layout(minWidth: wrapMaxWidth, maxWidth: wrapMaxWidth);
+
+    final totalHeight = math.max(rowHeight, tp.height);
+    final tops = List<double>.filled(count, 0.0);
+    for (var i = 0; i < count; i++) {
+      final rawY = tp
+          .getOffsetForCaret(
+            TextPosition(offset: lineStarts[i].clamp(0, text.length)),
+            Rect.zero,
+          )
+          .dy;
+      tops[i] = i == 0 ? rawY : math.max(tops[i - 1] + rowHeight * 0.5, rawY);
+    }
+    tp.dispose();
+
+    final heights = List<double>.filled(count, rowHeight);
+    for (var i = 0; i < count; i++) {
+      final nextTop = (i + 1 < count) ? tops[i + 1] : totalHeight;
+      final h = nextTop - tops[i];
+      heights[i] = h > 0.5 ? h : rowHeight;
+    }
+    return (tops: tops, heights: heights, totalHeight: totalHeight);
+  }
+
+  Map<int, T> _remapOrigLineMapToDisplay<T>(
+    String text,
+    Map<int, T> origMap,
+  ) {
+    if (origMap.isEmpty || !_foldManager.hasFolds) return origMap;
+    final out = <int, T>{};
+    for (final e in origMap.entries) {
+      final disp = _foldManager.displayLineForOriginal(text, e.key);
+      if (disp != null) {
+        out[disp] = e.value;
+      }
+    }
+    return out;
+  }
+
+  Set<int> _remapOrigLineSetToDisplay(String text, Set<int> origSet) {
+    if (origSet.isEmpty || !_foldManager.hasFolds) return origSet;
+    final out = <int>{};
+    for (final ln in origSet) {
+      final disp = _foldManager.displayLineForOriginal(text, ln) ??
+          _foldManager.findEnclosingFoldDisplayLine(text, ln);
+      if (disp != null) out.add(disp);
+    }
+    return out;
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = widget.palette;
@@ -3206,11 +3431,17 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     final isArabic = widget.isArabic;
     final lang = widget.controller.language;
     final text = widget.controller.text;
-    final lineCount = '\n'.allMatches(text).length + 1;
+    final sourceLines = text.split('\n');
+    final lineCount = sourceLines.length;
+    final origLineNumbers = _foldManager.computeOriginalLineNumbers(text);
+    final trueTotalLines = _foldManager.totalOriginalLines(text);
+    final activeOrigLine = origLineNumbers[
+        (_activeLine - 1).clamp(0, math.max(0, origLineNumbers.length - 1))];
     final bg = Color(palette.background);
     final gutterBg = Color(palette.gutterBackground);
     final gutterFg = Color(palette.gutterForeground);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final isDesktop = MediaQuery.of(context).size.width >= 700;
     _isDesktopLayout = isDesktop;
     final fontSize = _fontSize;
@@ -3235,11 +3466,14 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     final foldStartLines = <int>{
       for (final f in analysis.foldRanges) f.startLine,
     };
-    final findMatchLines = <int>{
+    final findMatchDisplayLines = <int>{
       for (final m in _findMatches) computeCursorLineColumn(text, m.$1).$1,
     };
+    final findMatchOrigLines = <int>{
+      for (final dl in findMatchDisplayLines)
+        origLineNumbers[(dl - 1).clamp(0, origLineNumbers.length - 1)],
+    };
 
-    final sourceLines = text.split('\n');
     final hasCoverageOverlay =
         widget.coveredLines.isNotEmpty || widget.uncoveredLines.isNotEmpty;
     final diffHunkByLine = <int, QudsDiffHunk>{};
@@ -3280,10 +3514,40 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       for (final h in widget.inlineHeatEntries) h.line: h,
     };
 
+    final pausedDisplayLine = widget.pausedLine != null
+        ? _foldManager.displayLineForOriginal(text, widget.pausedLine!)
+        : null;
+    final verifiedGhostDisplayMap = (lang == StudioEditorLanguage.quds &&
+            !_wordWrap &&
+            widget.inlineGhostValues.isNotEmpty)
+        ? _buildVerifiedGhostLineMap(
+            text,
+            [
+              for (final gv in widget.inlineGhostValues)
+                if (_foldManager.displayLineForOriginal(text, gv.line) != null)
+                  QudsInlineGhostValue(
+                    line: _foldManager.displayLineForOriginal(text, gv.line)!,
+                    label: gv.label,
+                    formattedValue: gv.formattedValue,
+                  ),
+            ],
+          )
+        : const <int, String>{};
+    final displayFailureMap = (lang == StudioEditorLanguage.quds && !_wordWrap)
+        ? _remapOrigLineMapToDisplay(text, inlineFailureMap)
+        : const <int, String>{};
+    final displayHeatMap = (lang == StudioEditorLanguage.quds && !_wordWrap)
+        ? _remapOrigLineMapToDisplay(text, inlineHeatMap)
+        : const <int, QudsLineHeatEntry>{};
+    final displayParamHints =
+        (_showInlayHints && lang == StudioEditorLanguage.quds && !_wordWrap)
+            ? _remapOrigLineMapToDisplay(text, widget.inlineParamHints)
+            : const <int, QudsParamHint>{};
+
     final gutterWidth = (lang.supportsBreakpoints ? 48.0 : 32.0) +
         (hasColorOverlay ? 14.0 : 0.0) +
         ((hasCoverageOverlay || hasDiffOverlay) ? 5.0 : 0.0) +
-        math.max(2, lineCount.toString().length) * (fontSize * 0.65);
+        math.max(2, trueTotalLines.toString().length) * (fontSize * 0.65);
     final codeStyle = TextStyle(
       fontFamily: 'JetBrainsMono',
       fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
@@ -3291,121 +3555,124 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
       height: lineHeight,
       color: Color(palette.foreground),
     );
-    final charWidth = _measureCharWidth(codeStyle, textScaler);
-
-    final editorField = Stack(
-      children: [
-        Positioned.fill(
-          child: IgnorePointer(
-            child: CustomPaint(
-              painter: QudsEditorGuidesPainter(
-                text: text,
-                activeLine: _activeLine,
-                pausedLine: widget.pausedLine,
-                rowHeight: rowHeight,
-                charWidth: charWidth,
-                horizontalPadding: 10.0,
-                activeLineColor: Color(palette.activeLineBackground)
-                    .withValues(alpha: isDark ? 0.68 : 0.78),
-                pausedLineColor: Color(palette.pausedLineBackground),
-                indentGuideColor:
-                    gutterFg.withValues(alpha: isDark ? 0.22 : 0.28),
-                activeIndentGuideColor:
-                    Color(palette.colorFor(QudsTokenCategory.keyword))
-                        .withValues(alpha: 0.48),
-                wordWrap: _wordWrap,
-                inlayHints: (_showInlayHints &&
-                        lang == StudioEditorLanguage.quds &&
-                        !_wordWrap)
-                    ? computeQudsInlayHints(text)
-                    : const {},
-                inlayHintColor:
-                    isDark ? const Color(0xFF9CA3AF) : const Color(0xFF64748B),
-                inlayHintBgColor:
-                    isDark ? const Color(0x229CA3AF) : const Color(0x1864748B),
-                inlineGhostValues: (lang == StudioEditorLanguage.quds &&
-                        !_wordWrap &&
-                        widget.inlineGhostValues.isNotEmpty)
-                    ? _buildVerifiedGhostLineMap(text, widget.inlineGhostValues)
-                    : const {},
-                inlineGhostColor:
-                    isDark ? const Color(0x9E6EE7B7) : const Color(0x9E047857),
-                inlineFailureMessages:
-                    (lang == StudioEditorLanguage.quds && !_wordWrap)
-                        ? inlineFailureMap
-                        : const {},
-                inlineHeatEntries:
-                    (lang == StudioEditorLanguage.quds && !_wordWrap)
-                        ? inlineHeatMap
-                        : const {},
-                inlineParamHints: (_showInlayHints &&
-                        lang == StudioEditorLanguage.quds &&
-                        !_wordWrap)
-                    ? widget.inlineParamHints
-                    : const {},
-                lineMeasureStyle:
-                    Theme.of(context).textTheme.bodyLarge?.merge(codeStyle) ??
-                        codeStyle,
-              ),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          child: CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.tab): () =>
-                  widget.onSmartTab(false),
-              const SingleActivator(LogicalKeyboardKey.tab, shift: true): () =>
-                  widget.onSmartTab(true),
-              const SingleActivator(LogicalKeyboardKey.bracketRight,
-                  control: true): () => widget.onSmartTab(false),
-              const SingleActivator(LogicalKeyboardKey.bracketRight,
-                  meta: true): () => widget.onSmartTab(false),
-              const SingleActivator(LogicalKeyboardKey.bracketLeft,
-                  control: true): () => widget.onSmartTab(true),
-              const SingleActivator(LogicalKeyboardKey.bracketLeft, meta: true):
-                  () => widget.onSmartTab(true),
-              const SingleActivator(LogicalKeyboardKey.arrowRight,
-                  shift: true, alt: true): _expandSmartSelection,
-              const SingleActivator(LogicalKeyboardKey.arrowLeft,
-                  shift: true, alt: true): _shrinkSmartSelection,
-              if (lang.supportsCommentToggle) ...{
-                const SingleActivator(LogicalKeyboardKey.slash, control: true):
-                    widget.onToggleComment,
-                const SingleActivator(LogicalKeyboardKey.slash, meta: true):
-                    widget.onToggleComment,
-              },
-              if (lang.supportsFormat)
-                const SingleActivator(LogicalKeyboardKey.keyF,
-                    shift: true, alt: true): widget.onFormat,
-              const SingleActivator(LogicalKeyboardKey.keyZ, alt: true):
-                  _toggleWordWrap,
-            },
-            child: TextField(
-              key: const Key('quds_code_textfield'),
-              controller: widget.controller,
-              focusNode: widget.focusNode,
-              maxLines: null,
-              keyboardType: TextInputType.multiline,
-              autocorrect: false,
-              enableSuggestions: false,
-              cursorColor: const Color(0xFFAEAFAD),
-              cursorWidth: 2.0,
-              inputFormatters: lang == StudioEditorLanguage.quds
-                  ? [QudsSmartEditFormatter(widget.controller.engine)]
-                  : const [],
-              style: codeStyle,
-              decoration: const InputDecoration(
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
-          ),
-        ),
-      ],
+    final codeStrut = StrutStyle(
+      fontFamily: 'JetBrainsMono',
+      fontFamilyFallback: const ['Cairo', 'IBMPlexSansArabic'],
+      fontSize: fontSize,
+      height: lineHeight,
+      forceStrutHeight: true,
     );
+    final baseInputStyle = theme.useMaterial3
+        ? (theme.textTheme.bodyLarge ?? const TextStyle())
+        : (theme.textTheme.titleMedium ?? const TextStyle());
+    final effectiveCodeStyle = baseInputStyle.merge(codeStyle);
+    final charWidth = _measureCharWidth(effectiveCodeStyle, textScaler);
+
+    Widget buildEditorField(List<double> lineTops, List<double> lineHeights) {
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: QudsEditorGuidesPainter(
+                  text: text,
+                  activeLine: _activeLine,
+                  pausedLine: pausedDisplayLine,
+                  rowHeight: rowHeight,
+                  charWidth: charWidth,
+                  horizontalPadding: 10.0,
+                  activeLineColor: Color(palette.activeLineBackground)
+                      .withValues(alpha: isDark ? 0.68 : 0.78),
+                  pausedLineColor: Color(palette.pausedLineBackground),
+                  indentGuideColor:
+                      gutterFg.withValues(alpha: isDark ? 0.22 : 0.28),
+                  activeIndentGuideColor:
+                      Color(palette.colorFor(QudsTokenCategory.keyword))
+                          .withValues(alpha: 0.48),
+                  wordWrap: _wordWrap,
+                  lineTops: lineTops,
+                  lineHeights: lineHeights,
+                  inlayHints: (_showInlayHints &&
+                          lang == StudioEditorLanguage.quds &&
+                          !_wordWrap)
+                      ? computeQudsInlayHints(text)
+                      : const {},
+                  inlayHintColor: isDark
+                      ? const Color(0xFF9CA3AF)
+                      : const Color(0xFF64748B),
+                  inlayHintBgColor: isDark
+                      ? const Color(0x229CA3AF)
+                      : const Color(0x1864748B),
+                  inlineGhostValues: verifiedGhostDisplayMap,
+                  inlineGhostColor: isDark
+                      ? const Color(0x9E6EE7B7)
+                      : const Color(0x9E047857),
+                  inlineFailureMessages: displayFailureMap,
+                  inlineHeatEntries: displayHeatMap,
+                  inlineParamHints: displayParamHints,
+                  lineMeasureStyle: effectiveCodeStyle,
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.tab): () =>
+                    widget.onSmartTab(false),
+                const SingleActivator(LogicalKeyboardKey.tab, shift: true):
+                    () => widget.onSmartTab(true),
+                const SingleActivator(LogicalKeyboardKey.bracketRight,
+                    control: true): () => widget.onSmartTab(false),
+                const SingleActivator(LogicalKeyboardKey.bracketRight,
+                    meta: true): () => widget.onSmartTab(false),
+                const SingleActivator(LogicalKeyboardKey.bracketLeft,
+                    control: true): () => widget.onSmartTab(true),
+                const SingleActivator(LogicalKeyboardKey.bracketLeft,
+                    meta: true): () => widget.onSmartTab(true),
+                const SingleActivator(LogicalKeyboardKey.arrowRight,
+                    shift: true, alt: true): _expandSmartSelection,
+                const SingleActivator(LogicalKeyboardKey.arrowLeft,
+                    shift: true, alt: true): _shrinkSmartSelection,
+                if (lang.supportsCommentToggle) ...{
+                  const SingleActivator(LogicalKeyboardKey.slash,
+                      control: true): widget.onToggleComment,
+                  const SingleActivator(LogicalKeyboardKey.slash, meta: true):
+                      widget.onToggleComment,
+                },
+                if (lang.supportsFormat)
+                  const SingleActivator(LogicalKeyboardKey.keyF,
+                      shift: true, alt: true): widget.onFormat,
+                const SingleActivator(LogicalKeyboardKey.keyZ, alt: true):
+                    _toggleWordWrap,
+              },
+              child: TextField(
+                key: const Key('quds_code_textfield'),
+                controller: widget.controller,
+                focusNode: widget.focusNode,
+                maxLines: null,
+                keyboardType: TextInputType.multiline,
+                autocorrect: false,
+                enableSuggestions: false,
+                cursorColor: const Color(0xFFAEAFAD),
+                cursorWidth: 2.0,
+                inputFormatters: lang == StudioEditorLanguage.quds
+                    ? [QudsSmartEditFormatter(widget.controller.engine)]
+                    : const [],
+                style: codeStyle,
+                strutStyle: codeStrut,
+                decoration: const InputDecoration(
+                  border: InputBorder.none,
+                  isDense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
 
     return Container(
       decoration: widget.vscodeStyle
@@ -3598,6 +3865,43 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
               textDirection: TextDirection.ltr,
               child: LayoutBuilder(
                 builder: (context, canvasConstraints) {
+                  final minimapW = showMinimapNow ? 74.0 : 0.0;
+                  final rulerW = widget.showOverviewRuler ? 11.0 : 0.0;
+                  final editorAreaWidth = math.max(
+                    40.0,
+                    canvasConstraints.maxWidth -
+                        minimapW -
+                        rulerW -
+                        gutterWidth,
+                  );
+                  // TextField has Padding(horizontal: 10) -> 20.0; RenderEditable
+                  // reserves _caretMargin = cursorWidth (2.0) + _kCaretGap (1.0) = 3.0.
+                  final wrapTextMaxWidth =
+                      math.max(1.0, editorAreaWidth - 20.0 - 3.0);
+                  final metrics = _computeDisplayLineMetrics(
+                    context: context,
+                    text: text,
+                    sourceLines: sourceLines,
+                    effectiveCodeStyle: effectiveCodeStyle,
+                    strutStyle: codeStrut,
+                    textScaler: textScaler,
+                    rowHeight: rowHeight,
+                    wordWrap: _wordWrap,
+                    wrapMaxWidth: wrapTextMaxWidth,
+                  );
+                  _lastLineTops = metrics.tops;
+                  final editorField =
+                      buildEditorField(metrics.tops, metrics.heights);
+                  final activeRowIdx = (_activeLine - 1)
+                      .clamp(0, math.max(0, lineCount - 1))
+                      .toInt();
+                  final activeTop = metrics.tops.isNotEmpty
+                      ? metrics.tops[activeRowIdx]
+                      : activeRowIdx * rowHeight;
+                  final activeRowH = metrics.heights.isNotEmpty
+                      ? metrics.heights[activeRowIdx]
+                      : rowHeight;
+
                   return Stack(
                     children: [
                       Row(
@@ -3618,488 +3922,551 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                         right: 6, left: 4),
                                     child: Column(
                                       children: [
-                                        for (var line = 1;
-                                            line <= lineCount;
-                                            line++)
-                                          InkWell(
-                                            key: Key('gutter_line_$line'),
-                                            onTap: lang.supportsBreakpoints
-                                                ? () => widget
-                                                    .onToggleBreakpoint(line)
-                                                : null,
-                                            onSecondaryTap: lang
-                                                        .supportsBreakpoints &&
-                                                    widget.onConfigureBreakpoint !=
-                                                        null
-                                                ? () => widget
-                                                        .onConfigureBreakpoint!(
-                                                    line)
-                                                : null,
-                                            onLongPress: lang
-                                                        .supportsBreakpoints &&
-                                                    widget.onConfigureBreakpoint !=
-                                                        null
-                                                ? () => widget
-                                                        .onConfigureBreakpoint!(
-                                                    line)
-                                                : null,
-                                            child: Container(
-                                              height: rowHeight,
-                                              alignment: Alignment.centerRight,
-                                              decoration: BoxDecoration(
-                                                color: lang.supportsBreakpoints &&
-                                                        widget.pausedLine ==
-                                                            line
-                                                    ? Color(palette
-                                                        .pausedLineBackground)
-                                                    : (line == _activeLine
-                                                        ? Color(palette
-                                                                .activeLineBackground)
-                                                            .withValues(
-                                                                alpha: 0.5)
-                                                        : null),
-                                                border: errorLines
-                                                        .contains(line)
-                                                    ? const Border(
-                                                        left: BorderSide(
-                                                          color:
-                                                              Color(0xFFEF4444),
-                                                          width: 2.5,
+                                        for (var rowIdx = 0;
+                                            rowIdx < lineCount;
+                                            rowIdx++)
+                                          (() {
+                                            final displayLine = rowIdx + 1;
+                                            final origLine =
+                                                origLineNumbers[rowIdx];
+                                            final rowH =
+                                                metrics.heights[rowIdx];
+                                            final hiddenUnder = _foldManager
+                                                .hiddenLineCountAtDisplayLine(
+                                                    text, displayLine);
+                                            final hasRowError = errorLines
+                                                    .contains(origLine) ||
+                                                (hiddenUnder > 0 &&
+                                                    errorLines.any((e) =>
+                                                        e > origLine &&
+                                                        e <=
+                                                            origLine +
+                                                                hiddenUnder));
+                                            final hasRowWarning = !hasRowError &&
+                                                (warningLines
+                                                        .contains(origLine) ||
+                                                    (hiddenUnder > 0 &&
+                                                        warningLines.any((w) =>
+                                                            w > origLine &&
+                                                            w <=
+                                                                origLine +
+                                                                    hiddenUnder)));
+                                            return InkWell(
+                                              key: Key('gutter_line_$origLine'),
+                                              onTap: lang.supportsBreakpoints
+                                                  ? () =>
+                                                      widget.onToggleBreakpoint(
+                                                          origLine)
+                                                  : null,
+                                              onSecondaryTap: lang
+                                                          .supportsBreakpoints &&
+                                                      widget.onConfigureBreakpoint !=
+                                                          null
+                                                  ? () => widget
+                                                          .onConfigureBreakpoint!(
+                                                      origLine)
+                                                  : null,
+                                              onLongPress: lang
+                                                          .supportsBreakpoints &&
+                                                      widget.onConfigureBreakpoint !=
+                                                          null
+                                                  ? () => widget
+                                                          .onConfigureBreakpoint!(
+                                                      origLine)
+                                                  : null,
+                                              child: Container(
+                                                height: rowH,
+                                                alignment: Alignment.topRight,
+                                                decoration: BoxDecoration(
+                                                  color: lang.supportsBreakpoints &&
+                                                          widget.pausedLine ==
+                                                              origLine
+                                                      ? Color(palette
+                                                          .pausedLineBackground)
+                                                      : (displayLine ==
+                                                              _activeLine
+                                                          ? Color(palette
+                                                                  .activeLineBackground)
+                                                              .withValues(
+                                                                  alpha: 0.5)
+                                                          : null),
+                                                  border: hasRowError
+                                                      ? const Border(
+                                                          left: BorderSide(
+                                                            color: Color(
+                                                                0xFFEF4444),
+                                                            width: 2.5,
+                                                          ),
+                                                        )
+                                                      : hasRowWarning
+                                                          ? const Border(
+                                                              left: BorderSide(
+                                                                color: Color(
+                                                                    0xFFF59E0B),
+                                                                width: 2.5,
+                                                              ),
+                                                            )
+                                                          : null,
+                                                ),
+                                                child: Row(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.end,
+                                                  children: [
+                                                    if (lang
+                                                        .supportsBreakpoints)
+                                                      SizedBox(
+                                                        width: 15,
+                                                        height: rowHeight,
+                                                        child: Center(
+                                                          child: (() {
+                                                            final testStatus =
+                                                                widget.testStatuses[
+                                                                    origLine];
+                                                            final rawLine =
+                                                                sourceLines[
+                                                                    rowIdx];
+                                                            final isTestDecl = testStatus !=
+                                                                    null ||
+                                                                (widget.onRunSingleTest !=
+                                                                        null &&
+                                                                    rawLine
+                                                                        .trimLeft()
+                                                                        .startsWith(
+                                                                            'test '));
+                                                            if (isTestDecl &&
+                                                                widget.onRunSingleTest !=
+                                                                    null) {
+                                                              final icon = testStatus ==
+                                                                      null
+                                                                  ? Icons
+                                                                      .play_circle_outline_rounded
+                                                                  : (testStatus
+                                                                          .passed
+                                                                      ? Icons
+                                                                          .check_circle_rounded
+                                                                      : Icons
+                                                                          .cancel_rounded);
+                                                              final color = testStatus ==
+                                                                      null
+                                                                  ? const Color(
+                                                                      0xFF34D399)
+                                                                  : (testStatus
+                                                                          .passed
+                                                                      ? const Color(
+                                                                          0xFF10B981)
+                                                                      : const Color(
+                                                                          0xFFEF4444));
+                                                              final tip = testStatus ==
+                                                                      null
+                                                                  ? (isArabic
+                                                                      ? 'تشغيل هذا الاختبار'
+                                                                      : 'Run this test')
+                                                                  : (testStatus
+                                                                          .passed
+                                                                      ? (isArabic
+                                                                          ? 'نجح (${testStatus.durationMs}ms) — اضغط لإعادة التشغيل'
+                                                                          : 'Passed (${testStatus.durationMs}ms) — click to re-run')
+                                                                      : (isArabic
+                                                                          ? 'فشل: ${testStatus.failureMessage ?? ''} — اضغط لإعادة التشغيل'
+                                                                          : 'Failed: ${testStatus.failureMessage ?? ''} — click to re-run'));
+                                                              return GestureDetector(
+                                                                key: Key(
+                                                                    'gutter_test_btn_$origLine'),
+                                                                behavior:
+                                                                    HitTestBehavior
+                                                                        .opaque,
+                                                                onTap: () => widget
+                                                                        .onRunSingleTest!(
+                                                                    origLine),
+                                                                child: Tooltip(
+                                                                  message: tip,
+                                                                  child: Icon(
+                                                                    icon,
+                                                                    size: 13.5,
+                                                                    color:
+                                                                        color,
+                                                                  ),
+                                                                ),
+                                                              );
+                                                            }
+                                                            final bpCfg = widget
+                                                                    .breakpointConfigs[
+                                                                origLine];
+                                                            if (bpCfg != null ||
+                                                                widget
+                                                                    .breakpoints
+                                                                    .contains(
+                                                                        origLine)) {
+                                                              final isLogpoint =
+                                                                  bpCfg?.logMessage !=
+                                                                          null &&
+                                                                      bpCfg!
+                                                                          .logMessage!
+                                                                          .isNotEmpty;
+                                                              final isConditional = (bpCfg
+                                                                              ?.condition !=
+                                                                          null &&
+                                                                      bpCfg!
+                                                                          .condition!
+                                                                          .isNotEmpty) ||
+                                                                  bpCfg?.hitCount !=
+                                                                      null;
+                                                              if (isLogpoint) {
+                                                                return Tooltip(
+                                                                  message:
+                                                                      'Logpoint: ${bpCfg.logMessage}',
+                                                                  child: Icon(
+                                                                    Icons
+                                                                        .diamond_rounded,
+                                                                    key: Key(
+                                                                        'bp_log_$origLine'),
+                                                                    size: 11.5,
+                                                                    color: const Color(
+                                                                        0xFFF97316),
+                                                                  ),
+                                                                );
+                                                              }
+                                                              if (isConditional) {
+                                                                return Tooltip(
+                                                                  message: bpCfg
+                                                                              ?.condition !=
+                                                                          null
+                                                                      ? 'Condition: ${bpCfg!.condition}'
+                                                                      : 'Hit >= ${bpCfg?.hitCount}',
+                                                                  child:
+                                                                      Container(
+                                                                    key: Key(
+                                                                        'bp_cond_$origLine'),
+                                                                    width: 11.5,
+                                                                    height:
+                                                                        11.5,
+                                                                    alignment:
+                                                                        Alignment
+                                                                            .center,
+                                                                    decoration:
+                                                                        const BoxDecoration(
+                                                                      color: Color(
+                                                                          0xFFEF4444),
+                                                                      shape: BoxShape
+                                                                          .circle,
+                                                                    ),
+                                                                    child:
+                                                                        const Text(
+                                                                      '?',
+                                                                      style:
+                                                                          TextStyle(
+                                                                        color: Colors
+                                                                            .white,
+                                                                        fontSize:
+                                                                            8,
+                                                                        fontWeight:
+                                                                            FontWeight.w900,
+                                                                        height:
+                                                                            1.0,
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                );
+                                                              }
+                                                              return Container(
+                                                                key: Key(
+                                                                    'bp_dot_$origLine'),
+                                                                width: 8.5,
+                                                                height: 8.5,
+                                                                decoration:
+                                                                    BoxDecoration(
+                                                                  color: Color(
+                                                                      palette
+                                                                          .breakpointColor),
+                                                                  shape: BoxShape
+                                                                      .circle,
+                                                                ),
+                                                              );
+                                                            }
+                                                            if (widget
+                                                                    .pausedLine ==
+                                                                origLine) {
+                                                              return const Icon(
+                                                                Icons
+                                                                    .play_arrow_rounded,
+                                                                size: 13,
+                                                                color: Color(
+                                                                    0xFFF59E0B),
+                                                              );
+                                                            }
+                                                            if (widget
+                                                                .bookmarkedLines
+                                                                .contains(
+                                                                    origLine)) {
+                                                              return const Icon(
+                                                                Icons
+                                                                    .bookmark_rounded,
+                                                                size: 11.5,
+                                                                color: Color(
+                                                                    0xFF38BDF8),
+                                                              );
+                                                            }
+                                                            return null;
+                                                          })(),
                                                         ),
-                                                      )
-                                                    : warningLines
-                                                            .contains(line)
-                                                        ? const Border(
-                                                            left: BorderSide(
-                                                              color: Color(
-                                                                  0xFFF59E0B),
-                                                              width: 2.5,
-                                                            ),
-                                                          )
-                                                        : null,
-                                              ),
-                                              child: Row(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.end,
-                                                children: [
-                                                  if (lang.supportsBreakpoints)
-                                                    SizedBox(
-                                                      width: 15,
-                                                      child: Center(
-                                                        child: (() {
-                                                          final testStatus =
-                                                              widget.testStatuses[
-                                                                  line];
-                                                          final rawLine = line <=
-                                                                  sourceLines
-                                                                      .length
-                                                              ? sourceLines[
-                                                                  line - 1]
-                                                              : '';
-                                                          final isTestDecl = testStatus !=
-                                                                  null ||
-                                                              (widget.onRunSingleTest !=
-                                                                      null &&
-                                                                  rawLine
-                                                                      .trimLeft()
-                                                                      .startsWith(
-                                                                          'test '));
-                                                          if (isTestDecl &&
-                                                              widget.onRunSingleTest !=
-                                                                  null) {
-                                                            final icon = testStatus ==
-                                                                    null
-                                                                ? Icons
-                                                                    .play_circle_outline_rounded
-                                                                : (testStatus
-                                                                        .passed
-                                                                    ? Icons
-                                                                        .check_circle_rounded
-                                                                    : Icons
-                                                                        .cancel_rounded);
-                                                            final color = testStatus ==
-                                                                    null
-                                                                ? const Color(
-                                                                    0xFF34D399)
-                                                                : (testStatus
-                                                                        .passed
-                                                                    ? const Color(
-                                                                        0xFF10B981)
-                                                                    : const Color(
-                                                                        0xFFEF4444));
-                                                            final tip = testStatus ==
-                                                                    null
-                                                                ? (isArabic
-                                                                    ? 'تشغيل هذا الاختبار'
-                                                                    : 'Run this test')
-                                                                : (testStatus
-                                                                        .passed
-                                                                    ? (isArabic
-                                                                        ? 'نجح (${testStatus.durationMs}ms) — اضغط لإعادة التشغيل'
-                                                                        : 'Passed (${testStatus.durationMs}ms) — click to re-run')
-                                                                    : (isArabic
-                                                                        ? 'فشل: ${testStatus.failureMessage ?? ''} — اضغط لإعادة التشغيل'
-                                                                        : 'Failed: ${testStatus.failureMessage ?? ''} — click to re-run'));
+                                                      ),
+                                                    if (hasColorOverlay)
+                                                      SizedBox(
+                                                        width: 14,
+                                                        height: rowHeight,
+                                                        child: Center(
+                                                          child: (() {
+                                                            final cm =
+                                                                colorByLine[
+                                                                    displayLine];
+                                                            if (cm == null) {
+                                                              return null;
+                                                            }
                                                             return GestureDetector(
                                                               key: Key(
-                                                                  'gutter_test_btn_$line'),
+                                                                  'gutter_color_swatch_$origLine'),
                                                               behavior:
                                                                   HitTestBehavior
                                                                       .opaque,
                                                               onTap: () => widget
-                                                                      .onRunSingleTest!(
-                                                                  line),
+                                                                  .onTapColorSwatch
+                                                                  ?.call(cm),
                                                               child: Tooltip(
-                                                                message: tip,
-                                                                child: Icon(
-                                                                  icon,
-                                                                  size: 13.5,
-                                                                  color: color,
-                                                                ),
-                                                              ),
-                                                            );
-                                                          }
-                                                          final bpCfg = widget
-                                                                  .breakpointConfigs[
-                                                              line];
-                                                          if (bpCfg != null ||
-                                                              widget.breakpoints
-                                                                  .contains(
-                                                                      line)) {
-                                                            final isLogpoint = bpCfg
-                                                                        ?.logMessage !=
-                                                                    null &&
-                                                                bpCfg!
-                                                                    .logMessage!
-                                                                    .isNotEmpty;
-                                                            final isConditional = (bpCfg
-                                                                            ?.condition !=
-                                                                        null &&
-                                                                    bpCfg!
-                                                                        .condition!
-                                                                        .isNotEmpty) ||
-                                                                bpCfg?.hitCount !=
-                                                                    null;
-                                                            if (isLogpoint) {
-                                                              return Tooltip(
-                                                                message:
-                                                                    'Logpoint: ${bpCfg.logMessage}',
-                                                                child: Icon(
-                                                                  Icons
-                                                                      .diamond_rounded,
-                                                                  key: Key(
-                                                                      'bp_log_$line'),
-                                                                  size: 11.5,
-                                                                  color: const Color(
-                                                                      0xFFF97316),
-                                                                ),
-                                                              );
-                                                            }
-                                                            if (isConditional) {
-                                                              return Tooltip(
-                                                                message: bpCfg
-                                                                            ?.condition !=
-                                                                        null
-                                                                    ? 'Condition: ${bpCfg!.condition}'
-                                                                    : 'Hit >= ${bpCfg?.hitCount}',
+                                                                message: isArabic
+                                                                    ? 'تعديل اللون ${cm.rawText}'
+                                                                    : 'Pick color ${cm.rawText}',
                                                                 child:
                                                                     Container(
-                                                                  key: Key(
-                                                                      'bp_cond_$line'),
-                                                                  width: 11.5,
-                                                                  height: 11.5,
-                                                                  alignment:
-                                                                      Alignment
-                                                                          .center,
+                                                                  width: 10.5,
+                                                                  height: 10.5,
                                                                   decoration:
-                                                                      const BoxDecoration(
+                                                                      BoxDecoration(
                                                                     color: Color(
-                                                                        0xFFEF4444),
-                                                                    shape: BoxShape
-                                                                        .circle,
-                                                                  ),
-                                                                  child:
-                                                                      const Text(
-                                                                    '?',
-                                                                    style:
-                                                                        TextStyle(
-                                                                      color: Colors
-                                                                          .white,
-                                                                      fontSize:
-                                                                          8,
-                                                                      fontWeight:
-                                                                          FontWeight
-                                                                              .w900,
-                                                                      height:
-                                                                          1.0,
-                                                                    ),
+                                                                        cm.argb),
+                                                                    borderRadius:
+                                                                        BorderRadius.circular(
+                                                                            2.5),
+                                                                    border: Border.all(
+                                                                        color: Colors
+                                                                            .white70,
+                                                                        width:
+                                                                            0.9),
                                                                   ),
                                                                 ),
-                                                              );
-                                                            }
-                                                            return Container(
-                                                              key: Key(
-                                                                  'bp_dot_$line'),
-                                                              width: 8.5,
-                                                              height: 8.5,
-                                                              decoration:
-                                                                  BoxDecoration(
-                                                                color: Color(palette
-                                                                    .breakpointColor),
-                                                                shape: BoxShape
-                                                                    .circle,
                                                               ),
                                                             );
-                                                          }
-                                                          if (widget
-                                                                  .pausedLine ==
-                                                              line) {
-                                                            return const Icon(
-                                                              Icons
-                                                                  .play_arrow_rounded,
-                                                              size: 13,
-                                                              color: Color(
-                                                                  0xFFF59E0B),
-                                                            );
-                                                          }
-                                                          if (widget
-                                                              .bookmarkedLines
-                                                              .contains(line)) {
-                                                            return const Icon(
-                                                              Icons
-                                                                  .bookmark_rounded,
-                                                              size: 11.5,
-                                                              color: Color(
-                                                                  0xFF38BDF8),
-                                                            );
-                                                          }
-                                                          return null;
-                                                        })(),
+                                                          })(),
+                                                        ),
+                                                      ),
+                                                    Expanded(
+                                                      child: SizedBox(
+                                                        height: rowHeight,
+                                                        child: Align(
+                                                          alignment: Alignment
+                                                              .centerRight,
+                                                          child: Text(
+                                                            '$origLine',
+                                                            maxLines: 1,
+                                                            softWrap: false,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .visible,
+                                                            textAlign:
+                                                                TextAlign.right,
+                                                            style: TextStyle(
+                                                              fontFamily:
+                                                                  'JetBrainsMono',
+                                                              fontFamilyFallback: const [
+                                                                'IBMPlexSansArabic'
+                                                              ],
+                                                              fontSize:
+                                                                  math.max(
+                                                                      10.0,
+                                                                      fontSize -
+                                                                          1.5),
+                                                              fontWeight: displayLine ==
+                                                                      _activeLine
+                                                                  ? FontWeight
+                                                                      .w700
+                                                                  : FontWeight
+                                                                      .w400,
+                                                              color: lang.supportsBreakpoints &&
+                                                                      widget.pausedLine ==
+                                                                          origLine
+                                                                  ? const Color(
+                                                                      0xFFF59E0B)
+                                                                  : (displayLine ==
+                                                                          _activeLine
+                                                                      ? Color(palette
+                                                                          .foreground)
+                                                                      : gutterFg),
+                                                            ),
+                                                          ),
+                                                        ),
                                                       ),
                                                     ),
-                                                  if (hasColorOverlay)
                                                     SizedBox(
-                                                      width: 14,
+                                                      width: 13,
+                                                      height: rowHeight,
                                                       child: Center(
                                                         child: (() {
-                                                          final cm =
-                                                              colorByLine[line];
-                                                          if (cm == null) {
+                                                          final isFoldedHeader =
+                                                              _foldManager
+                                                                  .isHeaderFolded(
+                                                                      text,
+                                                                      displayLine);
+                                                          final canFold =
+                                                              foldStartLines
+                                                                  .contains(
+                                                                      origLine);
+                                                          if (!isFoldedHeader &&
+                                                              !canFold) {
                                                             return null;
                                                           }
                                                           return GestureDetector(
                                                             key: Key(
-                                                                'gutter_color_swatch_$line'),
+                                                                'fold_toggle_$origLine'),
                                                             behavior:
                                                                 HitTestBehavior
                                                                     .opaque,
-                                                            onTap: () => widget
-                                                                .onTapColorSwatch
-                                                                ?.call(cm),
+                                                            onTap: () =>
+                                                                _toggleFoldAtLine(
+                                                                    displayLine),
                                                             child: Tooltip(
-                                                              message: isArabic
-                                                                  ? 'تعديل اللون ${cm.rawText}'
-                                                                  : 'Pick color ${cm.rawText}',
-                                                              child: Container(
-                                                                width: 10.5,
-                                                                height: 10.5,
-                                                                decoration:
-                                                                    BoxDecoration(
-                                                                  color: Color(
-                                                                      cm.argb),
-                                                                  borderRadius:
-                                                                      BorderRadius
-                                                                          .circular(
-                                                                              2.5),
-                                                                  border: Border.all(
-                                                                      color: Colors
-                                                                          .white70,
-                                                                      width:
-                                                                          0.9),
-                                                                ),
+                                                              message: isFoldedHeader
+                                                                  ? (isArabic
+                                                                      ? 'توسيع الكتلة'
+                                                                      : 'Unfold Block')
+                                                                  : (isArabic
+                                                                      ? 'طي الكتلة'
+                                                                      : 'Fold Block'),
+                                                              child: Icon(
+                                                                isFoldedHeader
+                                                                    ? Icons
+                                                                        .keyboard_arrow_right_rounded
+                                                                    : Icons
+                                                                        .keyboard_arrow_down_rounded,
+                                                                size: 12.5,
+                                                                color: isFoldedHeader
+                                                                    ? const Color(
+                                                                        0xFF38BDF8)
+                                                                    : gutterFg.withValues(
+                                                                        alpha:
+                                                                            0.68),
                                                               ),
                                                             ),
                                                           );
                                                         })(),
                                                       ),
                                                     ),
-                                                  Expanded(
-                                                    child: Text(
-                                                      '$line',
-                                                      textAlign:
-                                                          TextAlign.right,
-                                                      style: TextStyle(
-                                                        fontFamily:
-                                                            'JetBrainsMono',
-                                                        fontFamilyFallback: const [
-                                                          'IBMPlexSansArabic'
-                                                        ],
-                                                        fontSize: math.max(10.0,
-                                                            fontSize - 1.5),
-                                                        fontWeight: line ==
-                                                                _activeLine
-                                                            ? FontWeight.w700
-                                                            : FontWeight.w400,
-                                                        color: lang.supportsBreakpoints &&
-                                                                widget.pausedLine ==
-                                                                    line
-                                                            ? const Color(
-                                                                0xFFF59E0B)
-                                                            : (line ==
-                                                                    _activeLine
-                                                                ? Color(palette
-                                                                    .foreground)
-                                                                : gutterFg),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  SizedBox(
-                                                    width: 13,
-                                                    child: (() {
-                                                      final isFoldedHeader =
-                                                          _foldManager
-                                                              .isHeaderFolded(
-                                                                  text, line);
-                                                      final canFold =
-                                                          foldStartLines
-                                                              .contains(line);
-                                                      if (!isFoldedHeader &&
-                                                          !canFold) {
-                                                        return null;
-                                                      }
-                                                      return GestureDetector(
-                                                        key: Key(
-                                                            'fold_toggle_$line'),
-                                                        behavior:
-                                                            HitTestBehavior
-                                                                .opaque,
-                                                        onTap: () =>
-                                                            _toggleFoldAtLine(
-                                                                line),
-                                                        child: Tooltip(
-                                                          message: isFoldedHeader
-                                                              ? (isArabic
-                                                                  ? 'توسيع الكتلة'
-                                                                  : 'Unfold Block')
-                                                              : (isArabic
-                                                                  ? 'طي الكتلة'
-                                                                  : 'Fold Block'),
-                                                          child: Icon(
-                                                            isFoldedHeader
-                                                                ? Icons
-                                                                    .keyboard_arrow_right_rounded
-                                                                : Icons
-                                                                    .keyboard_arrow_down_rounded,
-                                                            size: 12.5,
-                                                            color: isFoldedHeader
-                                                                ? const Color(
-                                                                    0xFF38BDF8)
-                                                                : gutterFg
-                                                                    .withValues(
-                                                                        alpha:
-                                                                            0.68),
-                                                          ),
-                                                        ),
-                                                      );
-                                                    })(),
-                                                  ),
-                                                  if (hasCoverageOverlay)
-                                                    Container(
-                                                      key: widget.coveredLines
-                                                              .contains(line)
-                                                          ? Key(
-                                                              'gutter_cov_hit_$line')
-                                                          : (widget
-                                                                  .uncoveredLines
-                                                                  .contains(
-                                                                      line)
-                                                              ? Key(
-                                                                  'gutter_cov_miss_$line')
-                                                              : null),
-                                                      width: 3.5,
-                                                      height: rowHeight - 2,
-                                                      margin:
-                                                          const EdgeInsets.only(
-                                                              left: 1.5),
-                                                      decoration: BoxDecoration(
-                                                        color: widget
-                                                                .coveredLines
-                                                                .contains(line)
-                                                            ? const Color(
-                                                                0xFF10B981)
+                                                    if (hasCoverageOverlay)
+                                                      Container(
+                                                        key: widget.coveredLines
+                                                                .contains(
+                                                                    origLine)
+                                                            ? Key(
+                                                                'gutter_cov_hit_$origLine')
                                                             : (widget
                                                                     .uncoveredLines
                                                                     .contains(
-                                                                        line)
-                                                                ? const Color(
-                                                                    0xD9EF4444)
-                                                                : Colors
-                                                                    .transparent),
-                                                        borderRadius:
-                                                            BorderRadius
-                                                                .circular(1.5),
-                                                      ),
-                                                    )
-                                                  else if (hasDiffOverlay)
-                                                    (() {
-                                                      final dh =
-                                                          diffHunkByLine[line];
-                                                      if (dh == null) {
-                                                        return const SizedBox(
-                                                            width: 5);
-                                                      }
-                                                      final dc =
-                                                          switch (dh.kind) {
-                                                        QudsDiffHunkKind
-                                                              .added =>
-                                                          const Color(
-                                                              0xFF10B981),
-                                                        QudsDiffHunkKind
-                                                              .modified =>
-                                                          const Color(
-                                                              0xFF38BDF8),
-                                                        QudsDiffHunkKind
-                                                              .deleted =>
-                                                          const Color(
-                                                              0xFFEF4444),
-                                                      };
-                                                      return GestureDetector(
-                                                        key: Key(
-                                                            'gutter_diff_hunk_$line'),
-                                                        behavior:
-                                                            HitTestBehavior
-                                                                .opaque,
-                                                        onTap: () => widget
-                                                            .onTapDiffHunk
-                                                            ?.call(dh),
-                                                        child: Tooltip(
-                                                          message: isArabic
-                                                              ? 'عرض فرق التعديل أو التراجع عن الفقرة'
-                                                              : 'Inspect Diff Hunk / Revert',
-                                                          child: Container(
-                                                            width: 3.5,
-                                                            height:
-                                                                rowHeight - 2,
-                                                            margin:
-                                                                const EdgeInsets
-                                                                    .only(
-                                                                    left: 1.5),
-                                                            decoration:
-                                                                BoxDecoration(
-                                                              color: dc,
-                                                              borderRadius:
-                                                                  BorderRadius
-                                                                      .circular(
-                                                                          1.5),
+                                                                        origLine)
+                                                                ? Key(
+                                                                    'gutter_cov_miss_$origLine')
+                                                                : null),
+                                                        width: 3.5,
+                                                        height: math.max(
+                                                            2.0, rowH - 2),
+                                                        margin: const EdgeInsets
+                                                            .only(
+                                                            left: 1.5, top: 1),
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          color: widget
+                                                                  .coveredLines
+                                                                  .contains(
+                                                                      origLine)
+                                                              ? const Color(
+                                                                  0xFF10B981)
+                                                              : (widget
+                                                                      .uncoveredLines
+                                                                      .contains(
+                                                                          origLine)
+                                                                  ? const Color(
+                                                                      0xD9EF4444)
+                                                                  : Colors
+                                                                      .transparent),
+                                                          borderRadius:
+                                                              BorderRadius
+                                                                  .circular(
+                                                                      1.5),
+                                                        ),
+                                                      )
+                                                    else if (hasDiffOverlay)
+                                                      (() {
+                                                        final dh =
+                                                            diffHunkByLine[
+                                                                origLine];
+                                                        if (dh == null) {
+                                                          return const SizedBox(
+                                                              width: 5);
+                                                        }
+                                                        final dc =
+                                                            switch (dh.kind) {
+                                                          QudsDiffHunkKind
+                                                                .added =>
+                                                            const Color(
+                                                                0xFF10B981),
+                                                          QudsDiffHunkKind
+                                                                .modified =>
+                                                            const Color(
+                                                                0xFF38BDF8),
+                                                          QudsDiffHunkKind
+                                                                .deleted =>
+                                                            const Color(
+                                                                0xFFEF4444),
+                                                        };
+                                                        return GestureDetector(
+                                                          key: Key(
+                                                              'gutter_diff_hunk_$origLine'),
+                                                          behavior:
+                                                              HitTestBehavior
+                                                                  .opaque,
+                                                          onTap: () => widget
+                                                              .onTapDiffHunk
+                                                              ?.call(dh),
+                                                          child: Tooltip(
+                                                            message: isArabic
+                                                                ? 'عرض فرق التعديل أو التراجع عن الفقرة'
+                                                                : 'Inspect Diff Hunk / Revert',
+                                                            child: Container(
+                                                              width: 3.5,
+                                                              height: math.max(
+                                                                  2.0,
+                                                                  rowH - 2),
+                                                              margin:
+                                                                  const EdgeInsets
+                                                                      .only(
+                                                                      left: 1.5,
+                                                                      top: 1),
+                                                              decoration:
+                                                                  BoxDecoration(
+                                                                color: dc,
+                                                                borderRadius:
+                                                                    BorderRadius
+                                                                        .circular(
+                                                                            1.5),
+                                                              ),
                                                             ),
                                                           ),
-                                                        ),
-                                                      );
-                                                    })(),
-                                                ],
+                                                        );
+                                                      })(),
+                                                  ],
+                                                ),
                                               ),
-                                            ),
-                                          ),
+                                            );
+                                          })(),
                                       ],
                                     ),
                                   ),
@@ -4113,7 +4480,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                               final canvasWidth =
                                                   _measureCanvasWidth(
                                                 text,
-                                                codeStyle,
+                                                effectiveCodeStyle,
                                                 constraints.maxWidth,
                                                 textScaler,
                                               );
@@ -4140,21 +4507,24 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                               text: text,
                               palette: palette,
                               activeLine: _activeLine,
-                              breakpoints: widget.breakpoints,
-                              errorLines: errorLines,
-                              warningLines: warningLines,
-                              findMatchLines: findMatchLines,
+                              breakpoints: _remapOrigLineSetToDisplay(
+                                  text, widget.breakpoints),
+                              errorLines:
+                                  _remapOrigLineSetToDisplay(text, errorLines),
+                              warningLines: _remapOrigLineSetToDisplay(
+                                  text, warningLines),
+                              findMatchLines: findMatchDisplayLines,
                               scrollController: _vScrollController,
                               rowHeight: rowHeight,
                               viewportHeight: canvasConstraints.maxHeight,
                             ),
                           if (widget.showOverviewRuler)
                             QudsOverviewRuler(
-                              totalLines: lineCount,
-                              activeLine: _activeLine,
+                              totalLines: trueTotalLines,
+                              activeLine: activeOrigLine,
                               errorLines: errorLines,
                               warningLines: warningLines,
-                              findMatchLines: findMatchLines,
+                              findMatchLines: findMatchOrigLines,
                               bookmarkLines: widget.bookmarkedLines,
                               modifiedLines: widget.modifiedLines,
                               isDark: isDark,
@@ -4171,8 +4541,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                           final scrollY = _vScrollController.hasClients
                               ? _vScrollController.offset
                               : 0.0;
-                          final bulbTop =
-                              10.0 + (_activeLine - 1) * rowHeight - scrollY;
+                          final bulbTop = 10.0 + activeTop - scrollY;
                           if (bulbTop < 0 ||
                               bulbTop > canvasConstraints.maxHeight - 24) {
                             return const SizedBox.shrink();
@@ -4182,8 +4551,8 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                               ...d.quickFixes,
                           ];
                           final hasDiagOrFix = allFixes.isNotEmpty ||
-                              errorLines.contains(_activeLine) ||
-                              warningLines.contains(_activeLine);
+                              errorLines.contains(activeOrigLine) ||
+                              warningLines.contains(activeOrigLine);
                           return Positioned(
                             left: gutterWidth + 2,
                             top: bulbTop + (rowHeight - 18) * 0.5,
@@ -4232,8 +4601,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                             final scrollY = _vScrollController.hasClients
                                 ? _vScrollController.offset
                                 : 0.0;
-                            final raw =
-                                10.0 + _activeLine * rowHeight - scrollY;
+                            final raw = 10.0 + activeTop + activeRowH - scrollY;
                             return raw
                                 .clamp(
                                   8.0,
@@ -4245,9 +4613,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                           child: QudsQuickActionsMenu(
                             quickFixes: [
                               for (final d in analysis.diagnostics)
-                                if (d.line == _activeLine) ...d.quickFixes,
+                                if (d.line == activeOrigLine) ...d.quickFixes,
                               for (final d in analysis.diagnostics)
-                                if (d.line != _activeLine) ...d.quickFixes,
+                                if (d.line != activeOrigLine) ...d.quickFixes,
                             ],
                             isDark: isDark,
                             isArabic: isArabic,
@@ -4377,7 +4745,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                           constraints: canvasConstraints,
                           gutterWidth: gutterWidth,
                           rowHeight: rowHeight,
-                          codeStyle: codeStyle,
+                          wrapMaxWidth: wrapTextMaxWidth,
+                          effectiveCodeStyle: effectiveCodeStyle,
+                          codeStrut: codeStrut,
                           textScaler: textScaler,
                           palette: palette,
                         ),

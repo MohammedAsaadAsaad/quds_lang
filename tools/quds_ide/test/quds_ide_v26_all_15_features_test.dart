@@ -104,13 +104,23 @@ void main() {
       final foldedInner = fm.foldRange(original, 2, 4);
       expect(foldedInner, isNotNull);
       expect(foldedInner!, contains('[fold:1]'));
+      expect(foldedInner.split('\n').length, equals(3));
+      expect(fm.computeOriginalLineNumbers(foldedInner), equals([1, 2, 5]));
+      expect(fm.totalOriginalLines(foldedInner), equals(5));
       expect(fm.isHeaderFolded(foldedInner, 2), isTrue);
 
-      final foldedOuter = fm.foldRange(foldedInner, 1, 4);
+      final outerDispRange = fm.displayRangeForOriginal(foldedInner, 1, 5);
+      expect(outerDispRange, equals((1, 3)));
+      final foldedOuter =
+          fm.foldRange(foldedInner, outerDispRange!.$1, outerDispRange.$2);
       expect(foldedOuter, isNotNull);
+      expect(foldedOuter!.split('\n').length, equals(1));
+      expect(foldedOuter, contains('(4 lines)'));
+      expect(fm.computeOriginalLineNumbers(foldedOuter), equals([1]));
+      expect(fm.totalOriginalLines(foldedOuter), equals(5));
       expect(fm.foldedCount, equals(2));
 
-      final restored = fm.unfoldAll(foldedOuter!, clearStore: true);
+      final restored = fm.unfoldAll(foldedOuter, clearStore: true);
       expect(restored, equals(original));
       expect(fm.foldedCount, equals(0));
     });

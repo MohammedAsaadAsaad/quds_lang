@@ -584,6 +584,7 @@ TextSpan applySpanOverlays(
   required bool isDark,
   List<(int, int)> writeOccurrences = const [],
   List<(int, int)> multiSelections = const [],
+  List<(int, int)> foldBadges = const [],
   String? fullTextForRainbow,
 }) {
   final rainbowMap = fullTextForRainbow != null && fullTextForRainbow.isNotEmpty
@@ -595,12 +596,18 @@ TextSpan applySpanOverlays(
       wordOccurrences.isEmpty &&
       writeOccurrences.isEmpty &&
       multiSelections.isEmpty &&
+      foldBadges.isEmpty &&
       rainbowMap.isEmpty) {
     return root;
   }
 
   // Collect colored highlight intervals (later entries take higher priority).
   final intervals = <(int start, int end, Color? bg, Color? fg)>[];
+  final foldBadgeBg = isDark
+      ? const Color(0xFF38BDF8).withValues(alpha: 0.16)
+      : const Color(0xFF0284C7).withValues(alpha: 0.12);
+  final foldBadgeFg =
+      isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0369A1);
   final readWordBg = isDark
       ? const Color(0xFF0EA5E9).withValues(alpha: 0.25)
       : const Color(0xFF38BDF8).withValues(alpha: 0.30);
@@ -622,6 +629,9 @@ TextSpan applySpanOverlays(
 
   for (final e in rainbowMap.entries) {
     intervals.add((e.key, e.key + 1, null, e.value));
+  }
+  for (final fb in foldBadges) {
+    intervals.add((fb.$1, fb.$2, foldBadgeBg, foldBadgeFg));
   }
   for (final w in wordOccurrences) {
     intervals.add((w.$1, w.$2, readWordBg, null));
@@ -763,6 +773,8 @@ class QudsEditorGuidesPainter extends CustomPainter {
     required this.indentGuideColor,
     required this.activeIndentGuideColor,
     required this.wordWrap,
+    this.lineTops,
+    this.lineHeights,
     this.inlayHints = const {},
     this.inlayHintColor = const Color(0xFF6B7280),
     this.inlayHintBgColor = const Color(0x1F94A3B8),
@@ -785,6 +797,8 @@ class QudsEditorGuidesPainter extends CustomPainter {
   final Color indentGuideColor;
   final Color activeIndentGuideColor;
   final bool wordWrap;
+  final List<double>? lineTops;
+  final List<double>? lineHeights;
   final Map<int, String> inlayHints;
   final Color inlayHintColor;
   final Color inlayHintBgColor;
@@ -795,16 +809,36 @@ class QudsEditorGuidesPainter extends CustomPainter {
   final Map<int, QudsParamHint> inlineParamHints;
   final TextStyle? lineMeasureStyle;
 
+  double _topOf(int zeroBasedLine) {
+    final tops = lineTops;
+    if (tops != null && zeroBasedLine >= 0 && zeroBasedLine < tops.length) {
+      return tops[zeroBasedLine];
+    }
+    return zeroBasedLine * rowHeight;
+  }
+
+  double _heightOf(int zeroBasedLine) {
+    final heights = lineHeights;
+    if (heights != null &&
+        zeroBasedLine >= 0 &&
+        zeroBasedLine < heights.length) {
+      return heights[zeroBasedLine];
+    }
+    return rowHeight;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
-    if (wordWrap || rowHeight <= 0) return;
+    if (rowHeight <= 0) return;
 
-    // 1. Active line highlight band (full width)
+    // 1. Active line highlight band (full width, spans all wrapped visual rows)
     if (activeLine >= 1) {
-      final y = (activeLine - 1) * rowHeight;
+      final idx = activeLine - 1;
+      final y = _topOf(idx);
+      final h = _heightOf(idx);
       if (y < size.height) {
         canvas.drawRect(
-          Rect.fromLTWH(0, y, size.width, rowHeight),
+          Rect.fromLTWH(0, y, size.width, h),
           Paint()..color = activeLineColor,
         );
       }
@@ -812,10 +846,12 @@ class QudsEditorGuidesPainter extends CustomPainter {
 
     // 2. Paused debugger line highlight band
     if (pausedLine != null && pausedLine! >= 1) {
-      final y = (pausedLine! - 1) * rowHeight;
+      final idx = pausedLine! - 1;
+      final y = _topOf(idx);
+      final h = _heightOf(idx);
       if (y < size.height) {
         canvas.drawRect(
-          Rect.fromLTWH(0, y, size.width, rowHeight),
+          Rect.fromLTWH(0, y, size.width, h),
           Paint()..color = pausedLineColor,
         );
       }
@@ -837,8 +873,9 @@ class QudsEditorGuidesPainter extends CustomPainter {
 
     for (var i = 0; i < lines.length; i++) {
       final ln = lines[i];
-      final yTop = i * rowHeight;
-      final yBot = yTop + rowHeight;
+      final yTop = _topOf(i);
+      final rowH = _heightOf(i);
+      final yBot = yTop + rowH;
       if (yTop > size.height) break;
 
       if (ln.trim().isNotEmpty) {
@@ -846,6 +883,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
         final levels = spaces ~/ 2;
         for (var lvl = 1; lvl <= levels; lvl++) {
           final x = horizontalPadding + (lvl - 1) * 2 * charWidth + 0.5;
+          if (x >= size.width - 4) break;
           final isActiveScope =
               lvl == activeIndent && (i - activeIdx).abs() <= 14;
           canvas.drawLine(
@@ -854,6 +892,8 @@ class QudsEditorGuidesPainter extends CustomPainter {
             isActiveScope ? activeGuidePaint : guidePaint,
           );
         }
+
+        if (wordWrap) continue;
 
         final lineNum = i + 1;
         final hint = inlayHints[lineNum];
@@ -865,12 +905,12 @@ class QudsEditorGuidesPainter extends CustomPainter {
         // Subtle crimson row wash on hot bottleneck lines (heatLevel == 2)
         if (heat != null && heat.heatLevel == 2) {
           canvas.drawRect(
-            Rect.fromLTWH(0, yTop, size.width, rowHeight),
+            Rect.fromLTWH(0, yTop, size.width, rowH),
             Paint()..color = const Color(0x18EF4444),
           );
         } else if (failure != null && failure.isNotEmpty) {
           canvas.drawRect(
-            Rect.fromLTWH(0, yTop, size.width, rowHeight),
+            Rect.fromLTWH(0, yTop, size.width, rowH),
             Paint()..color = const Color(0x1CEF4444),
           );
         }
@@ -1113,6 +1153,15 @@ class QudsEditorGuidesPainter extends CustomPainter {
     return true;
   }
 
+  static bool _doubleListsEqual(List<double>? a, List<double>? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if ((a[i] - b[i]).abs() > 0.05) return false;
+    }
+    return true;
+  }
+
   @override
   bool shouldRepaint(covariant QudsEditorGuidesPainter old) =>
       old.text != text ||
@@ -1122,6 +1171,8 @@ class QudsEditorGuidesPainter extends CustomPainter {
       old.charWidth != charWidth ||
       old.activeLineColor != activeLineColor ||
       old.wordWrap != wordWrap ||
+      !_doubleListsEqual(old.lineTops, lineTops) ||
+      !_doubleListsEqual(old.lineHeights, lineHeights) ||
       old.inlayHints.length != inlayHints.length ||
       !_ghostMapsEqual(old.inlineGhostValues, inlineGhostValues) ||
       !_ghostMapsEqual(old.inlineFailureMessages, inlineFailureMessages) ||
@@ -1811,8 +1862,10 @@ class QudsEditorHoverCard extends StatelessWidget {
 
 /// Lossless interactive Code Folding manager for indentation/block languages.
 ///
-/// Replaces folded body lines with a deterministic visual marker comment
-/// (`# ▸ ... (N lines) [fold:ID]`) and guarantees 100% lossless restoration via
+/// Collapses lines `startLine+1..endLine` directly onto the header line with an
+/// inline badge (`  # ▸ ... (N lines) [fold:ID]`) so zero extra phantom lines
+/// are occupied, preserves real unfolded source line numbers via
+/// [computeOriginalLineNumbers], and guarantees 100% lossless restoration via
 /// [unfoldAtLine] or [unfoldAll] before saving, analyzing, or running.
 class QudsFoldManager {
   final Map<String, String> _hiddenBlocks = {};
@@ -1821,46 +1874,258 @@ class QudsFoldManager {
   int get foldedCount => _hiddenBlocks.length;
   bool get hasFolds => _hiddenBlocks.isNotEmpty;
 
+  /// Inline marker appended to the end of a folded header line.
+  static final RegExp inlineSuffixRegex =
+      RegExp(r'  #\s*▸\s*\.\.\.\s*\(\d+\s+lines?\)\s*\[fold:(\d+)\]$');
+
+  /// Legacy standalone fold marker line (kept for backward compatibility).
   static final RegExp markerRegex =
-      RegExp(r'^\s*#\s*▸\s*\.\.\.\s*\(\d+\s+lines\)\s*\[fold:(\d+)\]\s*$');
+      RegExp(r'^\s*#\s*▸\s*\.\.\.\s*\(\d+\s+lines?\)\s*\[fold:(\d+)\]\s*$');
+
+  /// Matches the visible inline fold pill portion for syntax styling.
+  static final RegExp badgeHighlightRegex =
+      RegExp(r'#\s*▸\s*\.\.\.\s*\(\d+\s+lines?\)\s*\[fold:\d+\]');
 
   bool isFoldMarkerLine(String line) => markerRegex.hasMatch(line);
 
-  String? markerIdOf(String line) => markerRegex.firstMatch(line)?.group(1);
+  String? inlineMarkerIdOf(String line) =>
+      inlineSuffixRegex.firstMatch(line)?.group(1);
+
+  String? markerIdOf(String line) =>
+      inlineMarkerIdOf(line) ?? markerRegex.firstMatch(line)?.group(1);
 
   void clear() {
     _hiddenBlocks.clear();
   }
 
-  /// Folds lines `startLine+1..endLine` (1-based inclusive) into a single
-  /// compact marker line right below `startLine`.
+  /// Removes stored fold entries that are no longer referenced anywhere in
+  /// [displayText] (for example, if the user deleted a folded line or switched
+  /// text content directly).
+  void pruneUnused(String displayText) {
+    if (_hiddenBlocks.isEmpty) return;
+    final reachable = <String>{};
+    void collectFrom(String text) {
+      for (final ln in text.split('\n')) {
+        final id = markerIdOf(ln);
+        if (id != null && _hiddenBlocks.containsKey(id) && reachable.add(id)) {
+          collectFrom(_hiddenBlocks[id]!);
+        }
+      }
+    }
+
+    collectFrom(displayText);
+    _hiddenBlocks.removeWhere((k, _) => !reachable.contains(k));
+  }
+
+  /// Returns character offsets `(start, end)` of all visible fold badges in
+  /// [text] for syntax highlighting.
+  static List<(int, int)> findFoldBadgeRanges(String text) {
+    if (!text.contains('[fold:')) return const [];
+    return [
+      for (final m in badgeHighlightRegex.allMatches(text)) (m.start, m.end),
+    ];
+  }
+
+  int _hiddenOriginalLineCount(String id, Set<String> visited) {
+    final block = _hiddenBlocks[id];
+    if (block == null || !visited.add(id)) return 0;
+    final count = _countOriginalLinesInBlock(block, visited);
+    visited.remove(id);
+    return count;
+  }
+
+  int _countOriginalLinesInBlock(String block, Set<String> visited) {
+    final lines = block.split('\n');
+    var total = 0;
+    for (final ln in lines) {
+      if (markerRegex.hasMatch(ln)) {
+        final id = markerRegex.firstMatch(ln)?.group(1);
+        if (id != null) {
+          total += _hiddenOriginalLineCount(id, visited);
+        }
+        continue;
+      }
+      total += 1;
+      final inlineId = inlineMarkerIdOf(ln);
+      if (inlineId != null) {
+        total += _hiddenOriginalLineCount(inlineId, visited);
+      }
+    }
+    return total;
+  }
+
+  int _hiddenLinesAfterDisplayRow(String line) {
+    final inlineId = inlineMarkerIdOf(line);
+    if (inlineId != null && _hiddenBlocks.containsKey(inlineId)) {
+      return _hiddenOriginalLineCount(inlineId, <String>{});
+    }
+    if (markerRegex.hasMatch(line)) {
+      final legacyId = markerRegex.firstMatch(line)?.group(1);
+      if (legacyId != null && _hiddenBlocks.containsKey(legacyId)) {
+        return math.max(0, _hiddenOriginalLineCount(legacyId, <String>{}) - 1);
+      }
+    }
+    return 0;
+  }
+
+  /// Number of original source lines collapsed under 1-based [displayLine].
+  int hiddenLineCountAtDisplayLine(String displayText, int displayLine) {
+    if (_hiddenBlocks.isEmpty) return 0;
+    final lines = displayText.split('\n');
+    if (displayLine < 1 || displayLine > lines.length) return 0;
+    return _hiddenLinesAfterDisplayRow(lines[displayLine - 1]);
+  }
+
+  /// Computes the 1-based original (unfolded) source line number for every
+  /// visible row in [displayText].
+  List<int> computeOriginalLineNumbers(String displayText) {
+    final lines = displayText.split('\n');
+    if (_hiddenBlocks.isEmpty) {
+      return List<int>.generate(lines.length, (i) => i + 1, growable: false);
+    }
+    final result = List<int>.filled(lines.length, 1);
+    var curOrig = 1;
+    for (var i = 0; i < lines.length; i++) {
+      result[i] = curOrig;
+      curOrig += 1 + _hiddenLinesAfterDisplayRow(lines[i]);
+    }
+    return result;
+  }
+
+  /// True total number of lines in the unfolded source document.
+  int totalOriginalLines(String displayText) {
+    final lines = displayText.split('\n');
+    if (_hiddenBlocks.isEmpty) return lines.length;
+    var total = 0;
+    for (final ln in lines) {
+      total += 1 + _hiddenLinesAfterDisplayRow(ln);
+    }
+    return math.max(1, total);
+  }
+
+  /// Maps a 1-based visible display line to its 1-based original source line.
+  int originalLineForDisplay(String displayText, int displayLine) {
+    final nums = computeOriginalLineNumbers(displayText);
+    if (nums.isEmpty) return 1;
+    final idx = (displayLine - 1).clamp(0, nums.length - 1);
+    return nums[idx];
+  }
+
+  /// Maps a 1-based original source line to its 1-based visible display line,
+  /// or returns `null` if [origLine] is currently hidden inside a folded block.
+  int? displayLineForOriginal(String displayText, int origLine) {
+    final lines = displayText.split('\n');
+    if (_hiddenBlocks.isEmpty) {
+      return (origLine >= 1 && origLine <= lines.length) ? origLine : null;
+    }
+    var curOrig = 1;
+    for (var i = 0; i < lines.length; i++) {
+      if (curOrig == origLine) return i + 1;
+      final hidden = _hiddenLinesAfterDisplayRow(lines[i]);
+      if (origLine > curOrig && origLine <= curOrig + hidden) {
+        return null;
+      }
+      curOrig += 1 + hidden;
+    }
+    return null;
+  }
+
+  /// If [origLine] is currently hidden inside a folded block, returns the
+  /// 1-based display line of that enclosing folded header; otherwise `null`.
+  int? findEnclosingFoldDisplayLine(String displayText, int origLine) {
+    if (_hiddenBlocks.isEmpty) return null;
+    final lines = displayText.split('\n');
+    var curOrig = 1;
+    for (var i = 0; i < lines.length; i++) {
+      final hidden = _hiddenLinesAfterDisplayRow(lines[i]);
+      if (hidden > 0 && origLine > curOrig && origLine <= curOrig + hidden) {
+        return i + 1;
+      }
+      curOrig += 1 + hidden;
+    }
+    return null;
+  }
+
+  /// Translates an unfolded 1-based `[origStart..origEnd]` block range into
+  /// current 1-based display line indices `(dispStart, dispEnd)`, or `null` if
+  /// the header is hidden or the range cannot be folded.
+  (int startDisplay, int endDisplay)? displayRangeForOriginal(
+    String displayText,
+    int origStart,
+    int origEnd,
+  ) {
+    if (origStart < 1 || origEnd <= origStart) return null;
+    final lines = displayText.split('\n');
+    if (_hiddenBlocks.isEmpty) {
+      if (origEnd > lines.length) return null;
+      return (origStart, origEnd);
+    }
+    int? dispStart;
+    int? dispEnd;
+    var curOrig = 1;
+    for (var i = 0; i < lines.length; i++) {
+      final rowStart = curOrig;
+      final hidden = _hiddenLinesAfterDisplayRow(lines[i]);
+      final rowEnd = curOrig + hidden;
+      if (rowStart == origStart) {
+        dispStart = i + 1;
+      }
+      if (dispStart != null && rowStart <= origEnd) {
+        dispEnd = i + 1;
+      }
+      curOrig = rowEnd + 1;
+    }
+    if (dispStart == null || dispEnd == null || dispEnd <= dispStart) {
+      return null;
+    }
+    return (dispStart, dispEnd);
+  }
+
+  /// Folds display lines `startLine+1..endLine` (1-based inclusive) directly
+  /// into an inline badge on `startLine`, removing all collapsed body lines so
+  /// zero extra lines remain occupied.
   String? foldRange(String text, int startLine, int endLine) {
     final lines = text.split('\n');
     if (startLine < 1 || endLine <= startLine || endLine > lines.length) {
       return null;
     }
-    // Don't double-fold if line immediately below is already a fold marker
+    // Don't double-fold a header that is already folded
+    if (inlineMarkerIdOf(lines[startLine - 1]) != null) {
+      return null;
+    }
     if (startLine < lines.length && isFoldMarkerLine(lines[startLine])) {
       return null;
     }
     final hidden = lines.sublist(startLine, endLine);
     if (hidden.isEmpty) return null;
     final id = '${_nextId++}';
-    _hiddenBlocks[id] = hidden.join('\n');
-    final headerIndent =
-        RegExp(r'^\s*').firstMatch(lines[startLine - 1])?.group(0) ?? '';
-    final marker = '$headerIndent  # ▸ ... (${hidden.length} lines) [fold:$id]';
-    lines.replaceRange(startLine, endLine, [marker]);
+    final hiddenJoined = hidden.join('\n');
+    _hiddenBlocks[id] = hiddenJoined;
+    final origHiddenCount =
+        _countOriginalLinesInBlock(hiddenJoined, <String>{});
+    final lineWord = origHiddenCount == 1 ? 'line' : 'lines';
+    lines[startLine - 1] =
+        '${lines[startLine - 1]}  # ▸ ... ($origHiddenCount $lineWord) [fold:$id]';
+    lines.removeRange(startLine, endLine);
     return lines.join('\n');
   }
 
-  /// Unfolds the fold marker on [line] OR on `line + 1` (so clicking the
-  /// folded header line chevron expands its body seamlessly!).
+  /// Unfolds the fold marker on 1-based display [line] (inline header marker
+  /// or legacy standalone marker on [line] / `line + 1`).
   String? unfoldAtLine(String text, int line) {
     final lines = text.split('\n');
+    if (line >= 1 && line <= lines.length) {
+      final inlineId = inlineMarkerIdOf(lines[line - 1]);
+      if (inlineId != null && _hiddenBlocks.containsKey(inlineId)) {
+        final original = _hiddenBlocks.remove(inlineId)!;
+        lines[line - 1] = lines[line - 1].replaceFirst(inlineSuffixRegex, '');
+        lines.insertAll(line, original.split('\n'));
+        return lines.join('\n');
+      }
+    }
     for (final candidate in [line, line + 1]) {
       if (candidate >= 1 && candidate <= lines.length) {
-        final id = markerIdOf(lines[candidate - 1]);
+        final id = markerRegex.firstMatch(lines[candidate - 1])?.group(1);
         if (id != null && _hiddenBlocks.containsKey(id)) {
           final original = _hiddenBlocks.remove(id)!;
           lines.replaceRange(candidate - 1, candidate, original.split('\n'));
@@ -1871,20 +2136,31 @@ class QudsFoldManager {
     return null;
   }
 
-  /// Restores ALL folded blocks losslessly (even nested folds).
+  /// Restores ALL folded blocks losslessly (even deeply nested folds).
   String unfoldAll(String text, {bool clearStore = false}) {
     if (_hiddenBlocks.isEmpty) return text;
     var current = text;
     var guard = 0;
-    while (guard < 64) {
+    while (guard < 256) {
       guard++;
       final lines = current.split('\n');
       var expandedAny = false;
       for (var i = 0; i < lines.length; i++) {
-        final id = markerIdOf(lines[i]);
-        if (id != null && _hiddenBlocks.containsKey(id)) {
-          final raw =
-              clearStore ? _hiddenBlocks.remove(id)! : _hiddenBlocks[id]!;
+        final inlineId = inlineMarkerIdOf(lines[i]);
+        if (inlineId != null && _hiddenBlocks.containsKey(inlineId)) {
+          final raw = clearStore
+              ? _hiddenBlocks.remove(inlineId)!
+              : _hiddenBlocks[inlineId]!;
+          lines[i] = lines[i].replaceFirst(inlineSuffixRegex, '');
+          lines.insertAll(i + 1, raw.split('\n'));
+          expandedAny = true;
+          break;
+        }
+        final legacyId = markerRegex.firstMatch(lines[i])?.group(1);
+        if (legacyId != null && _hiddenBlocks.containsKey(legacyId)) {
+          final raw = clearStore
+              ? _hiddenBlocks.remove(legacyId)!
+              : _hiddenBlocks[legacyId]!;
           lines.replaceRange(i, i + 1, raw.split('\n'));
           expandedAny = true;
           break;
@@ -1897,9 +2173,13 @@ class QudsFoldManager {
     return current;
   }
 
-  /// Checks whether [line] (1-based) currently has a folded marker directly below it.
+  /// Checks whether 1-based display [line] is currently a folded header.
   bool isHeaderFolded(String text, int line) {
     final lines = text.split('\n');
+    if (line >= 1 && line <= lines.length) {
+      final inlineId = inlineMarkerIdOf(lines[line - 1]);
+      if (inlineId != null) return true;
+    }
     if (line >= 1 && line < lines.length) {
       return isFoldMarkerLine(lines[line]);
     }

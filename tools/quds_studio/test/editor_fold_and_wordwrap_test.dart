@@ -1,0 +1,430 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:quds/editor_engine.dart';
+import 'package:quds_studio/editor_widget.dart';
+
+RenderEditable _findRenderEditable(WidgetTester tester) {
+  RenderEditable? found;
+  void visit(RenderObject obj) {
+    if (found != null) return;
+    if (obj is RenderEditable) {
+      found = obj;
+      return;
+    }
+    obj.visitChildren(visit);
+  }
+
+  final tfRender =
+      tester.renderObject(find.byKey(const Key('quds_code_textfield')));
+  visit(tfRender);
+  expect(found, isNotNull, reason: 'Expected RenderEditable inside TextField');
+  return found!;
+}
+
+List<int> _lineStartOffsets(String text) {
+  final starts = <int>[0];
+  for (var i = 0; i < text.length; i++) {
+    if (text.codeUnitAt(i) == 0x0A) {
+      starts.add(i + 1);
+    }
+  }
+  return starts;
+}
+
+void main() {
+  testWidgets(
+      'Code folding truly collapses rows, shows real source line numbers, '
+      'and supports sequential folding + auto-unfold jump', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(900, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    const source = '''fn alpha():
+  a = 1
+  b = 2
+  c = 3
+  return a + b + c
+
+fn beta():
+  d = 10
+  e = 20
+  return d + e
+
+print(alpha() + beta())''';
+
+    final engine = QudsEditorEngine();
+    final ctrl = QudsSyntaxTextController(
+      text: source,
+      engine: engine,
+      palette: QudsEditorThemePalette.dark(),
+    );
+    final focusNode = FocusNode();
+    final handle = QudsCodeEditorHandle();
+    addTearDown(() {
+      ctrl.dispose();
+      focusNode.dispose();
+    });
+
+    final analysis = engine.analyze(source);
+    // Trailing blank lines between alpha() and beta() must NOT be swallowed.
+    expect(
+      analysis.foldRanges.map((r) => (r.startLine, r.endLine)).toList(),
+      containsAll([(1, 5), (7, 10)]),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: QudsCodeEditorView(
+            controller: ctrl,
+            focusNode: focusNode,
+            editorHandle: handle,
+            palette: QudsEditorThemePalette.dark(),
+            analysis: analysis,
+            completions: const [],
+            signatureHelp: null,
+            breakpoints: const {},
+            pausedLine: null,
+            isArabic: false,
+            vscodeStyle: true,
+            showMinimap: false,
+            onToggleBreakpoint: (_) {},
+            onApplyCompletion: (_) {},
+            onApplyQuickFix: (_) {},
+            onFormat: () {},
+            onToggleComment: () {},
+            onSmartTab: (_) {},
+            onSmartEnter: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final initialHeight =
+        tester.getSize(find.byKey(const Key('quds_code_textfield'))).height;
+    final singleRowH = initialHeight / 12.0;
+    expect(handle.totalLines, equals(12));
+    for (var ln = 1; ln <= 12; ln++) {
+      expect(find.byKey(Key('gutter_line_$ln')), findsOneWidget);
+    }
+
+    // 1. Fold fn alpha() (lines 1..5 -> hides 4 lines inline onto line 1)
+    await tester.tap(find.byKey(const Key('fold_toggle_1')));
+    await tester.pumpAndSettle();
+
+    // Must truly occupy 8 lines (12 - 4), NOT 9 (no phantom extra marker line!)
+    expect(ctrl.text.split('\n').length, equals(8));
+    expect(handle.totalLines, equals(12));
+    expect(handle.foldedCount, equals(1));
+
+    final afterFirstFoldHeight =
+        tester.getSize(find.byKey(const Key('quds_code_textfield'))).height;
+    expect(
+      (initialHeight - afterFirstFoldHeight - 4 * singleRowH).abs(),
+      lessThan(1.5),
+      reason: 'Folding 4 body lines must reclaim exactly 4 visual rows',
+    );
+
+    // Real source line numbers must remain visible (1, then 6..12; 2..5 hidden)
+    expect(find.byKey(const Key('gutter_line_1')), findsOneWidget);
+    for (var hidden = 2; hidden <= 5; hidden++) {
+      expect(find.byKey(Key('gutter_line_$hidden')), findsNothing);
+    }
+    for (var visible = 6; visible <= 12; visible++) {
+      expect(find.byKey(Key('gutter_line_$visible')), findsOneWidget);
+    }
+    expect(
+      tester
+          .widget<Text>(
+            find.descendant(
+              of: find.byKey(const Key('gutter_line_7')),
+              matching: find.byType(Text),
+            ),
+          )
+          .data,
+      equals('7'),
+    );
+
+    // Moving cursor to `fn beta():` must report true source line 7 in status bar
+    final betaOffset = ctrl.text.indexOf('fn beta():');
+    ctrl.selection = TextSelection.collapsed(offset: betaOffset);
+    await tester.pump();
+    expect(handle.cursorLine, equals(7));
+
+    // 2. Fold fn beta() (original lines 7..10 -> hides 3 lines) AFTER alpha is folded
+    await tester.tap(find.byKey(const Key('fold_toggle_7')));
+    await tester.pumpAndSettle();
+
+    expect(ctrl.text.split('\n').length, equals(5));
+    expect(handle.foldedCount, equals(2));
+    expect(handle.totalLines, equals(12));
+    for (final visible in [1, 6, 7, 11, 12]) {
+      expect(find.byKey(Key('gutter_line_$visible')), findsOneWidget);
+    }
+    for (final hidden in [2, 3, 4, 5, 8, 9, 10]) {
+      expect(find.byKey(Key('gutter_line_$hidden')), findsNothing);
+    }
+
+    // 3. Jumping to a line hidden inside beta() auto-unfolds beta() and lands on line 9
+    handle.jumpToLine(9);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('gutter_line_9')), findsOneWidget);
+    expect(handle.cursorLine, equals(9));
+    expect(handle.foldedCount, equals(1)); // alpha still folded!
+
+    // 4. Unfold all restores byte-for-byte original source
+    handle.unfoldAll();
+    await tester.pumpAndSettle();
+    expect(ctrl.text, equals(source));
+    expect(handle.foldedCount, equals(0));
+    expect(handle.totalLines, equals(12));
+  });
+
+  testWidgets(
+      'Word Wrap keeps every gutter line number pixel-aligned with wrapped '
+      'TextField lines on narrow mobile viewport', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    const wrappedSource =
+        'fn compute_circuit_voltage_drop(supply_voltage: double, resistance_one: double, resistance_two: double) -> double:\n'
+        '  total_r = resistance_one + resistance_two\n'
+        '\n'
+        '  # تعليق عربي طويل جداً يختبر التفاف السطر مع اللغة العربية والإنجليزية داخل المحرر\n'
+        '  endpoint = "https://example.quds.dev/api/v1/super_long_unbroken_identifier_segment_1234567890_abcdef"\n'
+        '  return supply_voltage * (resistance_two / total_r)\n';
+
+    final engine = QudsEditorEngine();
+    final ctrl = QudsSyntaxTextController(
+      text: wrappedSource,
+      engine: engine,
+      palette: QudsEditorThemePalette.dark(),
+    );
+    final focusNode = FocusNode();
+    final handle = QudsCodeEditorHandle();
+    addTearDown(() {
+      ctrl.dispose();
+      focusNode.dispose();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: QudsCodeEditorView(
+            controller: ctrl,
+            focusNode: focusNode,
+            editorHandle: handle,
+            palette: QudsEditorThemePalette.dark(),
+            analysis: engine.analyze(wrappedSource),
+            completions: const [],
+            signatureHelp: null,
+            breakpoints: const {},
+            pausedLine: null,
+            isArabic: true,
+            vscodeStyle: true,
+            showMinimap: false,
+            onToggleBreakpoint: (_) {},
+            onApplyCompletion: (_) {},
+            onApplyQuickFix: (_) {},
+            onFormat: () {},
+            onToggleComment: () {},
+            onSmartTab: (_) {},
+            onSmartEnter: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Enable Word Wrap
+    handle.toggleWordWrap();
+    await tester.pumpAndSettle();
+    expect(handle.wordWrap, isTrue);
+
+    final editable = _findRenderEditable(tester);
+    final starts = _lineStartOffsets(ctrl.text);
+    final totalLines = starts.length;
+    expect(totalLines, equals(7));
+
+    // Line 1 is long and MUST wrap onto multiple visual rows
+    final line1GutterH =
+        tester.getSize(find.byKey(const Key('gutter_line_1'))).height;
+    final line2GutterH =
+        tester.getSize(find.byKey(const Key('gutter_line_2'))).height;
+    expect(
+      line1GutterH,
+      greaterThan(line2GutterH * 1.5),
+      reason: 'Wrapped line 1 gutter row must expand to match wrapped text',
+    );
+
+    // Every single logical line's gutter top MUST match RenderEditable's exact caret Y
+    for (var i = 0; i < totalLines; i++) {
+      final lineNum = i + 1;
+      final gutterTop =
+          tester.getTopLeft(find.byKey(Key('gutter_line_$lineNum'))).dy;
+      final caretRect =
+          editable.getLocalRectForCaret(TextPosition(offset: starts[i]));
+      final editableLineTop = editable.localToGlobal(caretRect.topLeft).dy;
+      expect(
+        (gutterTop - editableLineTop).abs(),
+        lessThan(1.0),
+        reason:
+            'Line $lineNum gutter Y ($gutterTop) drifted from editable Y ($editableLineTop)',
+      );
+    }
+
+    // Total gutter height must match total TextField height (zero trailing gap/overflow)
+    final firstGutterTop =
+        tester.getTopLeft(find.byKey(const Key('gutter_line_1'))).dy;
+    final lastGutterBottom =
+        tester.getBottomLeft(find.byKey(Key('gutter_line_$totalLines'))).dy;
+    final totalGutterH = lastGutterBottom - firstGutterTop;
+    expect(
+      (totalGutterH - editable.size.height).abs(),
+      lessThan(1.5),
+      reason:
+          'Total gutter height ($totalGutterH) must equal wrapped editable height (${editable.size.height})',
+    );
+
+    // Fold line 1 while Word Wrap is STILL ON and re-verify alignment!
+    await tester.tap(find.byKey(const Key('fold_toggle_1')));
+    await tester.pumpAndSettle();
+
+    final foldedEditable = _findRenderEditable(tester);
+    final foldedStarts = _lineStartOffsets(ctrl.text);
+    // Lines 1..6 folded into line 1, leaving line 1 and trailing blank line 7
+    expect(foldedStarts.length, equals(2));
+    final visibleOrigLines = [1, 7];
+    for (var i = 0; i < visibleOrigLines.length; i++) {
+      final orig = visibleOrigLines[i];
+      final gutterTop =
+          tester.getTopLeft(find.byKey(Key('gutter_line_$orig'))).dy;
+      final caretRect = foldedEditable
+          .getLocalRectForCaret(TextPosition(offset: foldedStarts[i]));
+      final editableLineTop =
+          foldedEditable.localToGlobal(caretRect.topLeft).dy;
+      expect(
+        (gutterTop - editableLineTop).abs(),
+        lessThan(1.0),
+        reason:
+            'Folded+wrapped line $orig gutter Y ($gutterTop) drifted from editable Y ($editableLineTop)',
+      );
+    }
+  });
+
+  testWidgets(
+      'Word Wrap stays pixel-aligned under RTL Arabic IDE, 1.25x Android '
+      'textScaler, OverviewRuler, zoom-in, and 20+ mixed wrapped lines',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(380, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final lines = <String>[
+      'use quds:math as math',
+      '',
+      'fn simulate_long_network_analysis(voltage_source: double, load_resistance: double, internal_ohm: double, samples: int) -> double:',
+      '  # اختبار شامل للالتفاف المتعدد مع النصوص العربية والانجليزية الطويلة جداً في بيئة تطوير قدس',
+      '  var total_power = 0.0',
+      '  for step in 0..samples:',
+      '    current_amp = voltage_source / (load_resistance + internal_ohm + step * 0.00125)',
+      '    instantaneous_watt = current_amp * current_amp * load_resistance + math.sin(step * 0.15) * 0.0001',
+      '    total_power = total_power + instantaneous_watt',
+      '',
+      '  summary = "Voltage={voltage_source}V | Load={load_resistance}Ohm | Internal={internal_ohm}Ohm | Power={total_power}W"',
+      '  print(summary)',
+      '  return total_power / samples',
+      '',
+      'result = simulate_long_network_analysis(12.5, 470.0, 2.2, 64)',
+      'print("Final average dissipated power across resistor network = {result}")',
+    ];
+    final src = lines.join('\n');
+
+    final engine = QudsEditorEngine();
+    final ctrl = QudsSyntaxTextController(
+      text: src,
+      engine: engine,
+      palette: QudsEditorThemePalette.dark(),
+    );
+    final focusNode = FocusNode();
+    final handle = QudsCodeEditorHandle();
+    addTearDown(() {
+      ctrl.dispose();
+      focusNode.dispose();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(1.25)),
+          child: Directionality(
+            textDirection: TextDirection.rtl,
+            child: child!,
+          ),
+        ),
+        home: Scaffold(
+          body: QudsCodeEditorView(
+            controller: ctrl,
+            focusNode: focusNode,
+            editorHandle: handle,
+            palette: QudsEditorThemePalette.dark(),
+            analysis: engine.analyze(src),
+            completions: const [],
+            signatureHelp: null,
+            breakpoints: const {5, 11},
+            pausedLine: 8,
+            isArabic: true,
+            vscodeStyle: true,
+            showMinimap: true,
+            showOverviewRuler: true,
+            onToggleBreakpoint: (_) {},
+            onApplyCompletion: (_) {},
+            onApplyQuickFix: (_) {},
+            onFormat: () {},
+            onToggleComment: () {},
+            onSmartTab: (_) {},
+            onSmartEnter: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    handle.toggleWordWrap();
+    handle.zoomIn();
+    handle.zoomIn();
+    await tester.pumpAndSettle();
+
+    final editable = _findRenderEditable(tester);
+    final starts = _lineStartOffsets(ctrl.text);
+    expect(starts.length, equals(lines.length));
+
+    for (var i = 0; i < starts.length; i++) {
+      final lineNum = i + 1;
+      final gutterTop =
+          tester.getTopLeft(find.byKey(Key('gutter_line_$lineNum'))).dy;
+      final caretRect =
+          editable.getLocalRectForCaret(TextPosition(offset: starts[i]));
+      final editableLineTop = editable.localToGlobal(caretRect.topLeft).dy;
+      expect(
+        (gutterTop - editableLineTop).abs(),
+        lessThan(1.0),
+        reason:
+            'Scaled RTL line $lineNum gutter Y ($gutterTop) != editable Y ($editableLineTop)',
+      );
+    }
+
+    final firstGutterTop =
+        tester.getTopLeft(find.byKey(const Key('gutter_line_1'))).dy;
+    final lastGutterBottom =
+        tester.getBottomLeft(find.byKey(Key('gutter_line_${lines.length}'))).dy;
+    expect(
+      ((lastGutterBottom - firstGutterTop) - editable.size.height).abs(),
+      lessThan(1.5),
+    );
+  });
+}

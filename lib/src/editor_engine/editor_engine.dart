@@ -3025,27 +3025,64 @@ class QudsEditorEngine {
     final ranges = <QudsFoldRange>[];
     final stack = <(int line, int indent)>[];
 
+    int trimTrailingBlanks(int startLine, int rawEndLine) {
+      var end = rawEndLine;
+      while (end > startLine && lines[end - 1].trim().isEmpty) {
+        end--;
+      }
+      return end;
+    }
+
     for (var i = 0; i < lines.length; i++) {
       final raw = lines[i];
       if (raw.trim().isEmpty || raw.trimLeft().startsWith('#')) continue;
       final ind = raw.length - raw.trimLeft().length;
       while (stack.isNotEmpty && ind <= stack.last.$2) {
         final start = stack.removeLast();
-        if (i > start.$1) {
-          ranges.add(QudsFoldRange(startLine: start.$1, endLine: i));
+        final trimmedEnd = trimTrailingBlanks(start.$1, i);
+        if (trimmedEnd > start.$1) {
+          ranges.add(QudsFoldRange(startLine: start.$1, endLine: trimmedEnd));
         }
       }
-      if (raw.trimRight().endsWith(':')) {
+      final codeWithoutComment = _stripInlineCommentForFold(raw).trimRight();
+      if (codeWithoutComment.endsWith(':')) {
         stack.add((i + 1, ind));
       }
     }
     while (stack.isNotEmpty) {
       final start = stack.removeLast();
-      if (lines.length > start.$1) {
-        ranges.add(QudsFoldRange(startLine: start.$1, endLine: lines.length));
+      final trimmedEnd = trimTrailingBlanks(start.$1, lines.length);
+      if (trimmedEnd > start.$1) {
+        ranges.add(QudsFoldRange(startLine: start.$1, endLine: trimmedEnd));
       }
     }
     return ranges;
+  }
+
+  static String _stripInlineCommentForFold(String line) {
+    String? quote;
+    var escaped = false;
+    for (var i = 0; i < line.length; i++) {
+      final ch = line[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (quote != null) {
+        if (ch == '\\') {
+          escaped = true;
+        } else if (ch == quote) {
+          quote = null;
+        }
+        continue;
+      }
+      if (ch == '"' || ch == "'") {
+        quote = ch;
+      } else if (ch == '#') {
+        return line.substring(0, i);
+      }
+    }
+    return line;
   }
 
   List<int> _computeLineStarts(String source) {

@@ -7,7 +7,10 @@ library;
 export 'main.dart' show QudsControlApp, QudsControlHome;
 export 'models/panel_node.dart';
 export 'services/browser_launcher.dart'
-    show openUrlInSystemBrowser, resolveBrowsableServerUrl;
+    show
+        openUrlInSystemBrowser,
+        resolveBrowsableServerUrl,
+        setAndroidWebForegroundService;
 export 'services/local_panel_controller.dart'
     show
         QudsLocalPanelConfig,

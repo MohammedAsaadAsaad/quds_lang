@@ -328,6 +328,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     splitFocus.dispose()
     srv = liveWebServer
     if srv != null:
+      setAndroidWebForegroundService(running: false)
       srv.close(force: true)
     webLocalPanel.stop()
     s = qudsSession
@@ -1097,6 +1098,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   _toggleWebServer() async -> Future<void>:
     existing = liveWebServer
     if existing != null and liveWebProjectDir == activeProjectDir:
+      await setAndroidWebForegroundService(running: false)
       await existing.close(force: true)
       if not mounted:
         return
@@ -1110,6 +1112,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       return
 
     if existing != null:
+      await setAndroidWebForegroundService(running: false)
       await existing.close(force: true)
     _saveAllFiles()
     setState(() -> :
@@ -1123,6 +1126,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       if not mounted:
         await srv.close(force: true)
         return
+      await setAndroidWebForegroundService(running: true, url: url)
       setState(() -> :
         liveWebServer = srv
         liveWebUrl = url
@@ -1145,6 +1149,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     if liveWebUrl.isEmpty:
       return
     homeUrl = if liveWebUrl.endsWith("/"): liveWebUrl else: "{liveWebUrl}/"
+    await setAndroidWebForegroundService(running: true, url: homeUrl)
     opened = await openUrlInSystemBrowser(homeUrl)
     if not opened:
       await Clipboard.setData(ClipboardData(text: homeUrl))

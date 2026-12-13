@@ -101,6 +101,29 @@ Future<bool> openUrlInSystemBrowser(String url) async {
   return false;
 }
 
+/// Promotes or stops the Android Foreground Service keeping embedded local
+/// `QudsHttpServer` instances responsive while the user browses in an external
+/// browser (preventing Android / Samsung One UI Cached Apps Freezer stalls).
+Future<bool> setAndroidWebForegroundService({
+  required bool running,
+  String url = '',
+}) async {
+  if (kIsWeb || !Platform.isAndroid) return false;
+  try {
+    const ch = MethodChannel('quds_control/browser');
+    if (running) {
+      final ok =
+          await ch.invokeMethod<bool>('startForegroundServer', {'url': url});
+      return ok == true;
+    } else {
+      final ok = await ch.invokeMethod<bool>('stopForegroundServer');
+      return ok == true;
+    }
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Opens [url] in the default browser or falls back to copying it to clipboard,
 /// displaying a concise bilingual confirmation snackbar.
 Future<void> openOrCopyUrlInBrowser(

@@ -4,6 +4,7 @@
 /// Review Diff & Push back to Remote Server!
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -68,7 +69,10 @@ class _LocalWorkspacePageState extends State<LocalWorkspacePage> {
 
   @override
   void dispose() {
-    _localServer?.close(force: true);
+    if (_localServer != null) {
+      unawaited(setAndroidWebForegroundService(running: false));
+      _localServer!.close(force: true);
+    }
     super.dispose();
   }
 
@@ -125,6 +129,7 @@ class _LocalWorkspacePageState extends State<LocalWorkspacePage> {
   Future<void> _toggleLocalServer() async {
     if (_startingLocal) return;
     if (_localServer != null) {
+      unawaited(setAndroidWebForegroundService(running: false));
       await _localServer!.close(force: true);
       setState(() {
         _localServer = null;
@@ -146,6 +151,9 @@ class _LocalWorkspacePageState extends State<LocalWorkspacePage> {
         await srv.close(force: true);
         return;
       }
+      unawaited(
+        setAndroidWebForegroundService(running: true, url: '${srv.uri}'),
+      );
       setState(() {
         _localServer = srv;
         _startingLocal = false;

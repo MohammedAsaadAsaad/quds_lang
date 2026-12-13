@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quds/web_server.dart';
 import 'package:quds_studio/editor_widget.dart';
 import 'package:quds_studio/standalone_app_page.dart';
 
@@ -789,4 +790,80 @@ print(_sample3D(1.0))
     expect(find.textContaining('Undefined variable'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  test(
+      'Embedded Quds Web server stays fast across multi-round Keep-Alive requests and declares Android Foreground Service',
+      () async {
+    // 1. Verify Android manifest & foreground service are properly configured so
+    //    Samsung One UI / Android Cached Apps Freezer never stalls Chrome tabs.
+    final manifest =
+        File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(manifest, contains('android.permission.FOREGROUND_SERVICE'));
+    expect(
+        manifest, contains('android.permission.FOREGROUND_SERVICE_DATA_SYNC'));
+    expect(manifest, contains('android.permission.WAKE_LOCK'));
+    expect(manifest, contains('android:name=".QudsWebForegroundService"'));
+    expect(
+      File(
+        'android/app/src/main/kotlin/dev/quds/quds_ide/QudsWebForegroundService.kt',
+      ).existsSync(),
+      isTrue,
+    );
+
+    // 2. Verify QudsHttpServer serves consecutive Keep-Alive bursts (including
+    //    204 /favicon.ico, 200 /health, 304 If-None-Match) without any stall.
+    final dir = Directory.systemTemp.createTempSync('quds_ide_web_ka_');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    scaffoldQudsWebProject(dir.path, mode: QudsWebMode.full);
+    final srv = QudsHttpServer(
+      rootDir: dir.path,
+      host: '127.0.0.1',
+      port: 0,
+      logRequests: false,
+      runStartupOnBoot: true,
+    );
+    await srv.start();
+    addTearDown(() => srv.close(force: true));
+
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final client = HttpClient()..maxConnectionsPerHost = 6;
+      addTearDown(() => client.close(force: true));
+      final base = 'http://127.0.0.1:${srv.port}';
+      String? etag;
+
+      for (var round = 0; round < 4; round++) {
+        final results = await Future.wait([
+          for (final path in [
+            '/',
+            '/css/app.css',
+            '/_quds/live.js',
+            '/favicon.ico',
+            '/health',
+          ])
+            () async {
+              final req = await client.getUrl(Uri.parse('$base$path'));
+              if (path == '/' && etag != null) {
+                req.headers.set('if-none-match', etag!);
+              }
+              final resp =
+                  await req.close().timeout(const Duration(seconds: 5));
+              await resp.drain<void>();
+              if (path == '/' && resp.headers.value('etag') != null) {
+                etag = resp.headers.value('etag');
+              }
+              return resp.statusCode;
+            }(),
+        ]);
+        expect(results[0], round == 0 ? 200 : 304);
+        expect(results[1], 200);
+        expect(results[2], 200);
+        expect(results[3], 204);
+        expect(results[4], 200);
+      }
+    }, _RealHttpOverrides());
+  });
 }
+
+class _RealHttpOverrides extends HttpOverrides {}

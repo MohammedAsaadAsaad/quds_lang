@@ -89,6 +89,27 @@ mixin _StatementParserMixin on _ParserBase {
     return token;
   }
 
+  /// Accepts any valid identifier name plus Quds-only keywords that are legal
+  /// Dart named-parameter labels (e.g. `type:` in `Material(type: ...)` or
+  /// `QudsWidgetPropSpec(type: ...)`).
+  Token argumentLabel() {
+    const interopLabels = {
+      'type',
+      'use',
+      'match',
+      'sealed',
+      'async',
+      'shadow',
+      'and',
+      'or',
+      'not',
+    };
+    if (at(TokenKind.identifier) && interopLabels.contains(current.lexeme)) {
+      return take();
+    }
+    return name();
+  }
+
   SourceSpan extent(SourceSpan start) {
     final last = tokens[index == 0 ? 0 : index - 1].span;
     return SourceSpan(
@@ -1408,7 +1429,7 @@ mixin _StatementParserMixin on _ParserBase {
           ));
           continue;
         }
-        final argument = name();
+        final argument = argumentLabel();
         expect(TokenKind.colon, ':');
         final Expression value;
         if (at(TokenKind.newline)) {

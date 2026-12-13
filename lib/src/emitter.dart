@@ -5,6 +5,7 @@ import 'readonly_helpers.dart';
 import 'function_value_cache.dart';
 import 'ast.dart';
 import 'constants.dart';
+import 'dart_api.dart';
 import 'libraries.dart';
 import 'semantics.dart';
 import 'source.dart';

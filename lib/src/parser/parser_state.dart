@@ -47,6 +47,8 @@ abstract class _ParserBase {
 
   Token name();
 
+  Token argumentLabel();
+
   SourceSpan extent(SourceSpan start);
 
   void _record(CompilerException error);

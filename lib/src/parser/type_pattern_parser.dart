@@ -163,7 +163,7 @@ mixin _TypePatternParserMixin on _ParserBase {
               continue;
             }
             if (at(TokenKind.identifier) && peek().kind == TokenKind.colon) {
-              label = name().lexeme;
+              label = argumentLabel().lexeme;
               take();
             }
             arguments.add(Argument(label, expression(), argumentSpan));

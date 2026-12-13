@@ -2105,15 +2105,30 @@ class _Parser {
         final forwarded = peek == 'super';
         i++;
         if (peek == '.') i++;
-        name = isIdent ? take() : '';
-        type = forwarded ? '@super.$name' : fields[name] ?? '@field.$name';
+        final fieldName = isIdent ? take() : '';
+        name = !forwarded &&
+                brace > 0 &&
+                fieldName.startsWith('_') &&
+                fieldName.length > 1
+            ? fieldName.substring(1)
+            : fieldName;
+        type = forwarded
+            ? '@super.$fieldName'
+            : fields[fieldName] ?? '@field.$fieldName';
       } else {
         final rawType = _rawType();
         type = _simplify(rawType, params);
         name = isIdent ? take() : '';
         if ((name == 'this' || name == 'super') && peek == '.') {
+          final forwarded = name == 'super';
           take();
-          name = isIdent ? take() : '';
+          final fieldName = isIdent ? take() : '';
+          name = !forwarded &&
+                  brace > 0 &&
+                  fieldName.startsWith('_') &&
+                  fieldName.length > 1
+              ? fieldName.substring(1)
+              : fieldName;
         }
         if (name.isEmpty &&
             !allowUnnamed &&

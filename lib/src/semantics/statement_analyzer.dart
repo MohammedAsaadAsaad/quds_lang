@@ -1493,7 +1493,11 @@ mixin _StatementAnalyzer on _AnalyzerBase {
     }
     final fields =
         _fieldsOf(declaration).where((item) => item.name == node.name);
-    if (fields.isEmpty || !fields.first.mutable) {
+    if (fields.isEmpty) {
+      if (_assignNativeMember(node, raw, type)) return;
+      fail('Cannot assign immutable field ${node.name}', node);
+    }
+    if (!fields.first.mutable) {
       fail('Cannot assign immutable field ${node.name}', node);
     }
     _checkMember(declaration, node.name, node);
@@ -1533,6 +1537,31 @@ mixin _StatementAnalyzer on _AnalyzerBase {
         fields.first.name, _dartMember(type, fields.first.name), targetType);
   }
 
+  DartMember? _lookupNativeWritableMember(String type, String name,
+      [Set<String> visited = const {}]) {
+    if (visited.contains(type)) return null;
+    final nextVisited = {...visited, type};
+    final direct = _nativeShape(type)?.members[name] ?? _sdkMember(type, name);
+    if (direct != null) return direct;
+    final declaration = _typeSymbol(_genericHead(type))?.classDeclaration;
+    if (declaration == null) return null;
+    final substitution = _genericSubstitution(type, declaration);
+    String instantiate(String raw) =>
+        _substitute(_classMemberType(raw, declaration), substitution);
+    for (final mixin in declaration.mixins.reversed) {
+      final found =
+          _lookupNativeWritableMember(instantiate(mixin), name, nextVisited);
+      if (found != null) return found;
+    }
+    if (declaration.superclass != null) {
+      return _lookupNativeWritableMember(
+          _expandRawGenericEdge(instantiate(declaration.superclass!)),
+          name,
+          nextVisited);
+    }
+    return null;
+  }
+
   bool _assignNativeMember(MemberAssignment node, String raw, String type) {
     if (type == 'dynamic') {
       final value = expression(node.value);
@@ -1550,7 +1579,7 @@ mixin _StatementAnalyzer on _AnalyzerBase {
     final shape = _nativeShape(type);
     final sdk = isTypeRef
         ? shape?.statics[node.name]
-        : (shape?.members[node.name] ?? _sdkMember(type, node.name));
+        : _lookupNativeWritableMember(type, node.name);
     if (sdk == null || !sdk.getter) return false;
     if (!isTypeRef && isNullableType(type)) {
       fail('Cannot assign member ${node.name} on nullable $raw', node);
@@ -2179,9 +2208,15 @@ mixin _StatementAnalyzer on _AnalyzerBase {
       if (source.length == target.length) {
         return List.generate(
                 source.length,
-                (index) => (toHead == 'Iterable' || toHead == 'Optional')
-                    ? compatible(source[index], target[index])
-                    : _sameType(source[index], target[index]))
+                (index) =>
+                    ((toHead == 'Future' || toHead == 'Stream') &&
+                        target[index] == 'void') ||
+                    ((toHead == 'Iterable' ||
+                            toHead == 'Optional' ||
+                            toHead == 'Future' ||
+                            toHead == 'Stream')
+                        ? compatible(source[index], target[index])
+                        : _sameType(source[index], target[index])))
             .every((value) => value);
       }
     }
@@ -2335,7 +2370,8 @@ mixin _StatementAnalyzer on _AnalyzerBase {
     final substitution = _genericSubstitution(from, declaration);
     for (final edge in [
       if (declaration.superclass != null) declaration.superclass!,
-      ...declaration.interfaces
+      ...declaration.interfaces,
+      ...declaration.mixins,
     ]) {
       final parent = _expandRawGenericEdge(
           _substitute(_classMemberType(edge, declaration), substitution));

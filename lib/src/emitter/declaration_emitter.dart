@@ -220,9 +220,10 @@ mixin _DeclarationEmitter on _DartEmitterBase {
     final tail = [
       if (node.onType != null) 'on ${node.onType}',
       if (node.superclass != null) 'extends ${_dartType(node.superclass!)}',
-      if (node.mixins.isNotEmpty) 'with ${node.mixins.join(', ')}',
+      if (node.mixins.isNotEmpty)
+        'with ${node.mixins.map(_dartType).join(', ')}',
       if (node.interfaces.isNotEmpty)
-        'implements ${node.interfaces.join(', ')}',
+        'implements ${node.interfaces.map(_dartType).join(', ')}',
     ].join(' ');
     if (node.kind == 'sealedType') {
       final isJson = model.jsonClasses.contains(node);

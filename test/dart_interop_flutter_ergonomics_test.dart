@@ -417,5 +417,246 @@ main() async -> Future<void>:
       );
       expect((run.stdout as String).trim(), 'picked=hello.quds');
     });
+
+    test('supports Dart/Flutter interop named-argument labels like type:', () {
+      const source = '''
+use package:quds/interpreter.dart
+
+main() -> void:
+  a = QudsWidgetPropSpec(name: "x", type: "bool")
+  b = QudsWidgetPropSpec:
+    name: "y"
+    type: "double"
+  print("{a.name}:{a.type}|{b.name}:{b.type}")
+''';
+      final compiled = compile(source, file: 'interop_named_type.quds');
+      expect(compiled.dart, contains('name: "x", type: "bool"'));
+      expect(compiled.dart, contains('name: "y", type: "double"'));
+      expect(compiled.dart, contains('.type'));
+    });
+
+    test('supports external Dart/Flutter mixins in class with clauses', () {
+      const source = '''
+use dart:collection
+
+class _DemoList extends Object with ListMixin<int>:
+  var _items: List<int> = [1, 2, 3]
+
+  @override
+  property length: int:
+    get = _items.length
+    set(v):
+      _items.length = v
+
+  @override
+  operator [](index: int) -> int = _items[index]
+
+  @override
+  operator []=(index: int, value: int) -> void:
+    _items[index] = value
+
+main() -> void:
+  d = _DemoList()
+  asList: List<int> = d
+  print("{d.first}:{asList.last}")
+''';
+      final compiled = compile(source, file: 'interop_mixin.quds');
+      expect(compiled.dart, contains('with ListBase<int>'));
+    });
+
+    test(
+        'resolves Dart 3.11+ private named parameters (this._foo) as public named args',
+        () {
+      final temp = Directory.systemTemp.createTempSync('quds_priv_named_');
+      addTearDown(() => temp.deleteSync(recursive: true));
+
+      final pkgDir = Directory('${temp.path}/pkg')..createSync(recursive: true);
+      File('${pkgDir.path}/pubspec.yaml').writeAsStringSync('''
+name: fake_paint
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+''');
+      Directory('${pkgDir.path}/lib').createSync(recursive: true);
+      File('${pkgDir.path}/lib/painter.dart').writeAsStringSync('''
+class FakeTextPainter {
+  FakeTextPainter({this._textDirection, this._maxLines = 1});
+  final String? _textDirection;
+  final int _maxLines;
+  String describe() => '\$_textDirection:\$_maxLines';
+}
+''');
+      final appDir = Directory('${temp.path}/app')..createSync(recursive: true);
+      File('${appDir.path}/pubspec.yaml').writeAsStringSync('''
+name: app
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+''');
+      Directory('${appDir.path}/.dart_tool').createSync(recursive: true);
+      Directory('${appDir.path}/lib').createSync(recursive: true);
+      File('${appDir.path}/.dart_tool/package_config.json').writeAsStringSync(
+        jsonEncode({
+          'configVersion': 2,
+          'packages': [
+            {
+              'name': 'app',
+              'rootUri': '../',
+              'packageUri': 'lib/',
+              'languageVersion': '3.3',
+            },
+            {
+              'name': 'fake_paint',
+              'rootUri': pkgDir.uri.toString(),
+              'packageUri': 'lib/',
+              'languageVersion': '3.3',
+            },
+          ],
+        }),
+      );
+      final appFile = File('${appDir.path}/lib/main.quds');
+      const source = '''
+use package:fake_paint/painter.dart
+
+main() -> void:
+  p = FakeTextPainter(textDirection: "ltr", maxLines: 2)
+  print(p.describe())
+''';
+      appFile.writeAsStringSync(source);
+      final compiled = compile(
+        source,
+        file: appFile.path,
+        packageConfigFrom: appFile.path,
+      );
+      expect(compiled.dart, contains('textDirection: "ltr"'));
+      expect(compiled.dart, contains('maxLines: 2'));
+    });
+
+    test(
+        'allows Future<T> to pass into dart:async unawaited(Future<void>?) cleanly',
+        () {
+      const source = '''
+use dart:async
+
+compute() -> Future<int>:
+  return Future.value(42)
+
+main() -> void:
+  unawaited(compute())
+''';
+      final compiled = compile(source, file: 'interop_unawaited.quds');
+      expect(compiled.dart, contains('unawaited('));
+    });
+
+    test(
+        'supports inherited writable Dart setters and @override methods with Dart named parameters',
+        () {
+      final temp = Directory.systemTemp.createTempSync('quds_inh_setter_');
+      addTearDown(() => temp.deleteSync(recursive: true));
+
+      final pkgDir = Directory('${temp.path}/pkg')..createSync(recursive: true);
+      File('${pkgDir.path}/pubspec.yaml').writeAsStringSync('''
+name: fake_ctrl
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+''');
+      Directory('${pkgDir.path}/lib').createSync(recursive: true);
+      File('${pkgDir.path}/lib/ctrl.dart').writeAsStringSync('''
+class ValueHolder<T> {
+  ValueHolder(this._value);
+  T _value;
+  T get value => _value;
+  set value(T next) {
+    _value = next;
+  }
+}
+
+class BaseTextController extends ValueHolder<String> {
+  BaseTextController({String text = ''}) : super(text);
+  @override
+  set value(String next) {
+    super.value = next;
+  }
+
+  String renderSpan({
+    required String caption,
+    String? prefix,
+    required bool bold,
+  }) => '\${prefix ?? ''}\$caption:\$bold:\$value';
+}
+''');
+      final appDir = Directory('${temp.path}/app')..createSync(recursive: true);
+      File('${appDir.path}/pubspec.yaml').writeAsStringSync('''
+name: app
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+''');
+      Directory('${appDir.path}/.dart_tool').createSync(recursive: true);
+      Directory('${appDir.path}/lib').createSync(recursive: true);
+      File('${appDir.path}/.dart_tool/package_config.json').writeAsStringSync(
+        jsonEncode({
+          'configVersion': 2,
+          'packages': [
+            {
+              'name': 'app',
+              'rootUri': '../',
+              'packageUri': 'lib/',
+              'languageVersion': '3.3',
+            },
+            {
+              'name': 'fake_ctrl',
+              'rootUri': pkgDir.uri.toString(),
+              'packageUri': 'lib/',
+              'languageVersion': '3.3',
+            },
+          ],
+        }),
+      );
+      final appFile = File('${appDir.path}/lib/main.quds');
+      const source = '''
+use package:fake_ctrl/ctrl.dart
+
+class CustomController extends BaseTextController:
+  init(initial: String = "") super(text: initial)
+
+  @override
+  renderSpan(caption: String required, prefix: String? = null, bold: bool required) -> String:
+    p = prefix ?? ""
+    return "{p}{caption}:{bold}:{value}"
+
+main() -> void:
+  ctrl = CustomController(initial: "a")
+  ctrl.value = "b"
+  baseRef: BaseTextController = ctrl
+  print(baseRef.renderSpan(caption: "ok", prefix: "!", bold: true))
+''';
+      appFile.writeAsStringSync(source);
+      final compiled = compile(
+        source,
+        file: appFile.path,
+        packageConfigFrom: appFile.path,
+      );
+      expect(compiled.dart, contains('required String caption'));
+      expect(compiled.dart, contains('String? prefix'));
+      expect(compiled.dart, contains('required bool bold'));
+
+      final outFile = File('${appDir.path}/lib/main.dart')
+        ..writeAsStringSync(compiled.dart);
+      final analyze = Process.runSync(
+        Platform.resolvedExecutable,
+        ['analyze', '--no-fatal-warnings', outFile.path],
+        workingDirectory: appDir.path,
+      );
+      expect(analyze.exitCode, 0,
+          reason: 'dart analyze failed:\n${analyze.stdout}\n${analyze.stderr}');
+      final run = Process.runSync(
+        Platform.resolvedExecutable,
+        [
+          '--packages=${appDir.path}/.dart_tool/package_config.json',
+          outFile.path,
+        ],
+      );
+      expect(run.exitCode, 0,
+          reason: 'dart run failed:\n${run.stdout}\n${run.stderr}');
+      expect((run.stdout as String).trim(), '!ok:true:b');
+    });
   });
 }

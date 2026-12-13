@@ -1442,7 +1442,14 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
       }
     }
     for (final name in type.mixins) {
-      final mixin = _global.symbols[name]?.classDeclaration;
+      final head = _genericHead(name);
+      final sym = _typeSymbol(head);
+      if ((sym != null && (sym.external || sym.nativeClass != null)) ||
+          _nativeShape(head) != null) {
+        validateType(name, type, allowVoid: false);
+        continue;
+      }
+      final mixin = sym?.classDeclaration;
       if (mixin == null ||
           (mixin.kind != 'mixin' && mixin.kind != 'mixinClass')) {
         error('E702', 'with expects a mixin', type);

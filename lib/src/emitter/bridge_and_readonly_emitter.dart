@@ -1722,7 +1722,9 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
   }
 
   void _emitDefaultBridge(FunctionDeclaration node) {
-    if (!_defaultBridges.contains(node) || packetValueLayout(node.parameters)) {
+    if (!_defaultBridges.contains(node) ||
+        packetValueLayout(node.parameters) ||
+        (_nativeOverrideMember(node)?.namedParameters.isNotEmpty ?? false)) {
       return;
     }
     final owner = model.providerDefaultMethods[node];
@@ -2082,6 +2084,53 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
     }
   }
 
+  DartMember? _nativeOverrideMember(FunctionDeclaration node) {
+    if (node.isStatic || node.isOperator) return null;
+    ClassDeclaration? owner;
+    for (final c in model.classes.values) {
+      if (c.methods.contains(node)) {
+        owner = c;
+        break;
+      }
+    }
+    if (owner == null) return null;
+    DartMember? walk(String? rawType, Set<String> visited) {
+      if (rawType == null || rawType.isEmpty) return null;
+      final base = _bareType(_resolveType(rawType));
+      if (!visited.add(base)) return null;
+      final shape = model.dartShapes[base];
+      final direct = shape?.members[node.name];
+      if (direct != null && !direct.getter) return direct;
+      final cls = model.classes[base];
+      if (cls != null) {
+        for (final m in cls.mixins.reversed) {
+          final hit = walk(m, visited);
+          if (hit != null) return hit;
+        }
+        final fromSuper = walk(cls.superclass, visited);
+        if (fromSuper != null) return fromSuper;
+        for (final iface in cls.interfaces) {
+          final hit = walk(iface, visited);
+          if (hit != null) return hit;
+        }
+      }
+      return null;
+    }
+
+    final visited = <String>{owner.name};
+    for (final m in owner.mixins.reversed) {
+      final hit = walk(m, visited);
+      if (hit != null) return hit;
+    }
+    final fromSuper = walk(owner.superclass, visited);
+    if (fromSuper != null) return fromSuper;
+    for (final iface in owner.interfaces) {
+      final hit = walk(iface, visited);
+      if (hit != null) return hit;
+    }
+    return null;
+  }
+
   void _emitFunctionBody(FunctionDeclaration node, {String? nameOverride}) {
     _span = node.span;
     final savedGenerics = _openGenerics;
@@ -2093,17 +2142,56 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
     final savedGuardEnvironment = _guardEnvironment;
     if (node.isStatic) _guardEnvironment = null;
     final bounds = <String>[];
-    final parameters = node.parameters.map((p) {
+    final nativeOverride =
+        nameOverride == null ? _nativeOverrideMember(node) : null;
+    final nativeNamed = nativeOverride != null &&
+            nativeOverride.namedParameters.isNotEmpty &&
+            node.parameters
+                .any((p) => nativeOverride.namedParameters.contains(p.name))
+        ? nativeOverride
+        : null;
+    final positionalParams = <String>[];
+    final namedParams = <String>[];
+    final namedAliases = <String>[];
+    for (final p in node.parameters) {
       final declared = model.declarations[p]!.type;
       final dartName = model.declarations[p]!.dartName;
+      final isNativeNamed =
+          nativeNamed != null && nativeNamed.namedParameters.contains(p.name);
+      String paramTypeStr;
       if (declared.contains(' & ')) {
         final parameterType = '_QT${bounds.length}';
         final first = declared.split(' & ').first.trim();
         bounds.add('$parameterType extends ${_dartType(first)}');
-        return '$parameterType $dartName';
+        paramTypeStr = parameterType;
+      } else {
+        paramTypeStr = _dartType(declared);
       }
-      return '${_dartType(declared)} $dartName';
-    }).join(', ');
+      if (isNativeNamed) {
+        final isOptional = nativeNamed.optionalNames.contains(p.name);
+        final req = isOptional ? '' : 'required ';
+        var defaultSuffix = '';
+        if (isOptional &&
+            p.defaultValue != null &&
+            !paramTypeStr.endsWith('?') &&
+            paramTypeStr != 'dynamic' &&
+            paramTypeStr != 'Object?') {
+          defaultSuffix =
+              ' = ${expression(p.defaultValue!, constantContext: true)}';
+        }
+        namedParams.add('$req$paramTypeStr ${p.name}$defaultSuffix');
+        if (dartName != p.name) {
+          namedAliases.add('final $dartName = ${p.name};');
+        }
+      } else {
+        positionalParams.add('$paramTypeStr $dartName');
+      }
+    }
+    final parameters = namedParams.isEmpty
+        ? positionalParams.join(', ')
+        : positionalParams.isEmpty
+            ? '{${namedParams.join(', ')}}'
+            : '${positionalParams.join(', ')}, {${namedParams.join(', ')}}';
     final generics = _typeParameters(node.typeParameters, bounds);
     final async = node.generator == 'sync'
         ? 'sync* '
@@ -2144,13 +2232,16 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
     _returnView = _readonlyBoundary(bodyReturn);
     if (node.expressionBody case final value?) {
       final text = _wrapReturn(expression(value));
-      if (checks.isEmpty && views.isEmpty) {
+      if (checks.isEmpty && views.isEmpty && namedAliases.isEmpty) {
         line(
             '$staticPrefix${_dartType(symbol.type)} $title$generics($parameters) ${async}=> $text;');
       } else {
         line(
             '$staticPrefix${_dartType(symbol.type)} $title$generics($parameters) $async{');
         _depth++;
+        for (final alias in namedAliases) {
+          line(alias);
+        }
         for (final view in views) {
           line(view);
         }
@@ -2165,6 +2256,9 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
       line(
           '$staticPrefix${_dartType(symbol.type)} $title$generics($parameters) $async{');
       _depth++;
+      for (final alias in namedAliases) {
+        line(alias);
+      }
       for (final view in views) {
         line(view);
       }

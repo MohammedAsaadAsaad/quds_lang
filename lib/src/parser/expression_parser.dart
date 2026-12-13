@@ -219,7 +219,7 @@ mixin _ExpressionParserMixin on _ParserBase {
               left, '\$${indexToken.lexeme}', nullAware, extent(left.span));
           continue;
         }
-        final member = name();
+        final member = argumentLabel();
         left = MemberAccess(left, member.lexeme, nullAware, extent(left.span));
         continue;
       }
@@ -342,7 +342,7 @@ mixin _ExpressionParserMixin on _ParserBase {
         peek().kind == TokenKind.colon &&
         current.lexeme != 'map' &&
         current.lexeme != 'set') {
-      label = name().lexeme;
+      label = argumentLabel().lexeme;
       take();
     }
     final value = expression(bare: true);
@@ -764,7 +764,7 @@ mixin _ExpressionParserMixin on _ParserBase {
               span));
         } else {
           if (at(TokenKind.identifier) && peek().kind == TokenKind.colon) {
-            label = name().lexeme;
+            label = argumentLabel().lexeme;
             take();
           }
           arguments.add(Argument(label, expression(), span));

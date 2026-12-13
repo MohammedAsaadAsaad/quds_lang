@@ -82,6 +82,17 @@ export 'src/interpreter/formula_engine.dart'
     show QudsFormulaEngine, QudsFormulaValidationResult;
 export 'src/interpreter/host_bridge.dart'
     show QudsHostModule, QudsHostModuleBuilder, QudsHostSymbolDoc;
+export 'src/interpreter/kernel.dart'
+    show
+        QudsHostHandle,
+        QudsHostHandleStore,
+        QudsKernel,
+        QudsKernelBuilder,
+        QudsKernelContext,
+        QudsKernelModuleSchema,
+        QudsKernelSchema,
+        QudsWidgetDescriptor,
+        QudsWidgetPropSpec;
 export 'src/interpreter/workdir_module.dart'
     show
         QudsMemoryWorkDirBackend,

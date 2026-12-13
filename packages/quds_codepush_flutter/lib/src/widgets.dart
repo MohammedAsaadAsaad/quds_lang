@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
 
 import 'controller.dart';
+import 'kernel_flutter.dart';
 import 'sdui_renderer.dart';
 
 class _QudsCodePushScope extends InheritedNotifier<QudsCodePushController> {
@@ -28,6 +29,8 @@ class QudsCodePushApp extends StatefulWidget {
     this.storage,
     this.transport,
     this.policy,
+    this.kernel,
+    this.flutterKernel,
   });
 
   /// Zero-boilerplate shortcut launching a full Material 3 Flutter app backed
@@ -55,6 +58,8 @@ class QudsCodePushApp extends StatefulWidget {
     Map<String, Object?> initialState = const {},
     Map<String, QudsHostActionHandler> hostActions = const {},
     Map<String, QudsCustomWidgetBuilder> customWidgets = const {},
+    QudsWidgetRegistry? widgetRegistry,
+    QudsFlutterKernel? flutterKernel,
     QudsCodePushStorage? storage,
     QudsCodePushTransport? transport,
   }) =>
@@ -81,6 +86,7 @@ class QudsCodePushApp extends StatefulWidget {
         hostActions: hostActions,
         storage: storage,
         transport: transport,
+        flutterKernel: flutterKernel,
         builder: (context, controller) => MaterialApp(
           debugShowCheckedModeBanner: false,
           title: title,
@@ -99,6 +105,8 @@ class QudsCodePushApp extends StatefulWidget {
           home: QudsDynamicScreen(
             controller: controller,
             customWidgets: customWidgets,
+            widgetRegistry: widgetRegistry,
+            flutterKernel: flutterKernel,
             showUpdateBanner: showUpdateBanner,
           ),
         ),
@@ -112,6 +120,8 @@ class QudsCodePushApp extends StatefulWidget {
   final QudsCodePushStorage? storage;
   final QudsCodePushTransport? transport;
   final QudsExecutionPolicy? policy;
+  final QudsKernel? kernel;
+  final QudsFlutterKernel? flutterKernel;
 
   static QudsCodePushController of(BuildContext context) {
     final scope =
@@ -139,6 +149,7 @@ class _QudsCodePushAppState extends State<QudsCodePushApp> {
           storage: widget.storage,
           transport: widget.transport,
           policy: widget.policy,
+          kernel: widget.flutterKernel?.kernel ?? widget.kernel,
         );
     _controller.start();
   }
@@ -166,6 +177,8 @@ class QudsDynamicScreen extends StatelessWidget {
     super.key,
     this.controller,
     this.customWidgets = const {},
+    this.widgetRegistry,
+    this.flutterKernel,
     this.showUpdateBanner = true,
     this.loadingBuilder,
     this.errorBuilder,
@@ -173,6 +186,8 @@ class QudsDynamicScreen extends StatelessWidget {
 
   final QudsCodePushController? controller;
   final Map<String, QudsCustomWidgetBuilder> customWidgets;
+  final QudsWidgetRegistry? widgetRegistry;
+  final QudsFlutterKernel? flutterKernel;
   final bool showUpdateBanner;
   final WidgetBuilder? loadingBuilder;
   final Widget Function(BuildContext context, String error)? errorBuilder;
@@ -223,6 +238,8 @@ class QudsDynamicScreen extends StatelessWidget {
           final renderer = QudsSduiRenderer(
             onAction: ctrl.dispatchAction,
             customWidgets: customWidgets,
+            widgetRegistry: widgetRegistry ?? flutterKernel?.widgets,
+            kernel: flutterKernel?.kernel ?? ctrl.kernel,
             topOverlay: banner,
           );
           return renderer.render(context, tree);

@@ -4,6 +4,7 @@ include: package:lints/core.yaml
 
 analyzer:
   exclude:
+    - examples/custom_kernel_lab/flutter_host/**
     - examples/flutter_app/**
     - installer/**
     - packages/**

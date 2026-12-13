@@ -107,3 +107,9 @@ export 'src/editor_engine/multi_language_completer.dart'
 export 'src/editor_engine/sdk_catalog.dart' show QudsSdkCatalog, QudsSdkSymbol;
 export 'src/editor_engine/web_dart_preview.dart'
     show QudsDartPreviewResult, disassembleQudsBytecode, previewQudsAsDart;
+export 'src/interpreter/kernel.dart'
+    show
+        QudsKernelModuleSchema,
+        QudsKernelSchema,
+        QudsWidgetDescriptor,
+        QudsWidgetPropSpec;

@@ -26,6 +26,7 @@ import '../source.dart';
 import 'capability_audit.dart';
 import 'host_bridge.dart';
 import 'host_capability_bridge.dart';
+import 'kernel.dart';
 import 'platform_channel_shim.dart';
 import 'policy.dart';
 import 'qapp_service_runner.dart';
@@ -715,10 +716,12 @@ class QappIsolatedRunner {
     required ReceivePort exitPort,
     required this.bootPrintedLines,
     Set<String> deniedCapabilities = const {},
+    QudsKernel? kernel,
     void Function(String reason)? onTerminated,
     void Function(QappPermissionRequestEvent event)? onPermissionRequested,
   })  : startedAt = DateTime.now(),
         _deniedCapabilities = Set<String>.from(deniedCapabilities),
+        _kernel = kernel,
         _isolate = isolate,
         _workerPort = workerPort,
         _responsePort = responsePort,
@@ -756,6 +759,7 @@ class QappIsolatedRunner {
   final DateTime startedAt;
 
   Set<String> _deniedCapabilities;
+  final QudsKernel? _kernel;
   final Isolate _isolate;
   final SendPort _workerPort;
   final ReceivePort _responsePort;
@@ -836,6 +840,7 @@ class QappIsolatedRunner {
     int maxCollectionLength = 50000,
     Map<String, Object?> initialState = const {},
     Set<String> deniedCapabilities = const {},
+    QudsKernel? kernel,
     bool autoStartLifecycle = true,
     void Function(String reason)? onTerminated,
     void Function(QappPermissionRequestEvent event)? onPermissionRequested,
@@ -874,6 +879,7 @@ class QappIsolatedRunner {
         'env': env,
         'serviceRunning': QappServiceRegistry.isRunning(resolvedInstanceId),
         'deniedCapabilities': deniedCapabilities.toList(),
+        if (kernel != null) 'kernelSchemaJson': kernel.toSchema().toJson(),
         'maxSteps': maxSteps,
         'maxCallDepth': maxCallDepth,
         'maxCollectionLength': maxCollectionLength,
@@ -944,6 +950,7 @@ class QappIsolatedRunner {
       exitPort: exitPort,
       bootPrintedLines: printed,
       deniedCapabilities: deniedCapabilities,
+      kernel: kernel,
       onTerminated: onTerminated,
       onPermissionRequested: onPermissionRequested,
     );
@@ -1352,6 +1359,51 @@ class QappIsolatedRunner {
       }
       return;
     }
+    if (hostEvent == 'kernel_rpc') {
+      final replyPort = msg['replyPort'];
+      final moduleUri = '${msg['moduleUri'] ?? ''}';
+      final member = '${msg['member'] ?? ''}';
+      final rawPos = msg['pos'];
+      final rawNamed = msg['named'];
+      final pos =
+          rawPos is List ? List<Object?>.from(rawPos) : const <Object?>[];
+      final named = <String, Object?>{
+        if (rawNamed is Map)
+          for (final e in rawNamed.entries) '${e.key}': e.value,
+      };
+      if (replyPort is SendPort) {
+        final k = _kernel;
+        if (k == null) {
+          replyPort.send({
+            'ok': false,
+            'error': 'No QudsKernel attached to this isolated runner.',
+          });
+          return;
+        }
+        final allowed = !_deniedCapabilities.contains(moduleUri);
+        QappAuditHistoryHub.record(
+          appId: appId,
+          capability: moduleUri,
+          action: member,
+          allowed: allowed,
+          source: 'kernel_rpc',
+        );
+        k
+            .invokeModuleMember(
+          moduleUri,
+          member,
+          pos,
+          named,
+          deniedCapabilities: _deniedCapabilities,
+        )
+            .then((res) {
+          replyPort.send({'ok': true, 'value': _sanitizeValue(res)});
+        }).catchError((Object e) {
+          replyPort.send({'ok': false, 'error': '$e'});
+        });
+      }
+      return;
+    }
     final id = msg['id'];
     if (id is! int) return;
     _pendingTimers.remove(id)?.cancel();
@@ -1455,6 +1507,7 @@ Map<Object?, Object?> _sanitizeMap(Map<Object?, Object?> src) {
 
 Object? _sanitizeValue(Object? v) {
   if (v == null || v is num || v is bool || v is String) return v;
+  if (v is QudsHostHandle) return v.toMap();
   if (v is List) return [for (final x in v) _sanitizeValue(x)];
   if (v is Map) return _sanitizeMap(v);
   return '$v';
@@ -1758,20 +1811,35 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
   final maxCollectionLength = (init['maxCollectionLength'] as int?) ?? 50000;
   final timeoutMs = (init['timeoutMs'] as int?) ?? 12000;
 
+  final rawKernelSchema = init['kernelSchemaJson'];
+  final kernelSchema = rawKernelSchema is Map
+      ? QudsKernelSchema.fromJson(
+          {for (final e in rawKernelSchema.entries) '${e.key}': e.value},
+        )
+      : null;
+
   final inbox = ReceivePort();
   final auditLog = QudsCapabilityAuditLog();
   QudsSession? session;
   try {
     final ws = QudsWorkspace.fromJson(wsJson);
-    session = QudsSession(
-      policy: QudsExecutionPolicy.standard(
-        maxSteps: maxSteps,
-        maxCallDepth: maxCallDepth,
-        maxCollectionLength: maxCollectionLength,
-        timeout: Duration(milliseconds: timeoutMs),
-        auditLog: auditLog,
-      ),
+    var workerPolicy = QudsExecutionPolicy.standard(
+      maxSteps: maxSteps,
+      maxCallDepth: maxCallDepth,
+      maxCollectionLength: maxCollectionLength,
+      timeout: Duration(milliseconds: timeoutMs),
+      auditLog: auditLog,
     );
+    if (kernelSchema != null && workerPolicy.allowedLibraries != null) {
+      workerPolicy = workerPolicy.copyWith(
+        allowedLibraries: {
+          ...workerPolicy.allowedLibraries!,
+          QudsKernel.reflectionModuleUri,
+          for (final m in kernelSchema.modules) m.uri,
+        },
+      );
+    }
+    session = QudsSession(policy: workerPolicy);
     session.attachWorkspace(ws);
     attachPerAppWorkDirModules(
       session,
@@ -1814,6 +1882,39 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
           return {for (final e in ans.entries) '${e.key}': e.value};
         }
         return {'ok': true, 'value': ans};
+      } finally {
+        rp.close();
+      }
+    }
+
+    Future<Object?> invokeKernelRpc(
+      String moduleUri,
+      String member,
+      List<Object?> pos,
+      Map<String, Object?> named,
+    ) async {
+      final rp = ReceivePort();
+      replyTo.send({
+        'hostEvent': 'kernel_rpc',
+        'replyPort': rp.sendPort,
+        'moduleUri': moduleUri,
+        'member': member,
+        'pos': [for (final p in pos) _sanitizeValue(p)],
+        'named': _sanitizeMap(named),
+      });
+      try {
+        final ans = await rp.first.timeout(
+          Duration(milliseconds: timeoutMs),
+          onTimeout: () => <String, Object?>{
+            'ok': false,
+            'error': 'Kernel RPC `$moduleUri::$member` timed out.',
+          },
+        );
+        if (ans is Map) {
+          if (ans['ok'] == true) return ans['value'];
+          throw StateError('${ans['error'] ?? 'Kernel RPC failed.'}');
+        }
+        return ans;
       } finally {
         rp.close();
       }
@@ -1876,6 +1977,58 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
         onStorageOp: makeFileSharedPrefsHandler(workDir),
       ),
     );
+    if (kernelSchema != null) {
+      final reflBuilder = QudsHostModuleBuilder(
+        QudsKernel.reflectionModuleUri,
+        description:
+            'Isolated RPC reflection proxy for kernel `${kernelSchema.kernelId}`.',
+      );
+      for (final fnName in const [
+        'info',
+        'id',
+        'version',
+        'modules',
+        'hasModule',
+        'capabilities',
+        'widgets',
+        'hasWidget',
+        'hasHandle',
+        'releaseHandle',
+        'handleCount',
+      ]) {
+        reflBuilder.function(
+          fnName,
+          (pos, named, _) => invokeKernelRpc(
+            QudsKernel.reflectionModuleUri,
+            fnName,
+            pos,
+            named,
+          ),
+        );
+      }
+      session.registerHostModule(reflBuilder.build());
+      for (final modSchema in kernelSchema.modules) {
+        final mb = QudsHostModuleBuilder(
+          modSchema.uri,
+          description: modSchema.description,
+        );
+        for (final doc in modSchema.docs) {
+          mb.function(
+            doc.name,
+            (pos, named, _) => invokeKernelRpc(
+              modSchema.uri,
+              doc.name,
+              pos,
+              named,
+            ),
+            signature: doc.signature,
+            documentation: doc.documentation,
+            isDecorator: doc.kind == 'decorator',
+          );
+        }
+        session.registerHostModule(mb.build());
+      }
+    }
     session.setVariable('__quds_work_dir', workDir);
     session.setVariable('__quds_app_id', appId);
     session.setVariable('__quds_instance_id', instanceId);

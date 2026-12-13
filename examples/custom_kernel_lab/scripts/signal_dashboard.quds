@@ -1,0 +1,89 @@
+# Interactive Signal Analysis Dashboard running on the standalone
+# `quds_signal_lab` host kernel + pure-Quds custom widgets.
+use quds:ui as ui
+use host:signal as sig
+use host:signal_ui as sui
+use host:kernel as kernel
+use widgets.meter_widget
+
+initState() -> Map:
+  return map:
+    "freq": 3.0
+    "harmonic": true
+
+onAction(action: String, state: Map, payload: Map) -> Map:
+  freq = state["freq"] ?? 3.0
+  harmonic = state["harmonic"] ?? true
+  if action == "inc_freq":
+    return map:
+      "freq": freq + 1.0
+      "harmonic": harmonic
+  if action == "toggle_harmonic":
+    return map:
+      "freq": freq
+      "harmonic": not harmonic
+  if action == "reset":
+    return map:
+      "freq": 3.0
+      "harmonic": true
+  return state
+
+render(state: Map) -> Map:
+  freq = state["freq"] ?? 3.0
+  harmonic = state["harmonic"] ?? true
+
+  base = sig.sineWave(freq, amp: 1.0, samples: 256)
+  var wave = base
+  if harmonic:
+    h3 = sig.sineWave(freq * 3.0, amp: 0.35, samples: 256)
+    wave = sig.addWaves(base, h3, label: "Composite")
+
+  rmsVal = sig.rms(wave)
+  peakVal = sig.peak(wave)
+  kInfo = kernel.info()
+  kVer = kInfo["version"]
+
+  return ui.page(
+    title: "Quds Signal Lab ({kVer})",
+    body: ui.column(
+      padding: 16,
+      gap: 12,
+      children: [
+        # Level 1: Native Flutter display widget registered by this project's kernel
+        sui.oscilloscope(
+          wave,
+          title: "Live Waveform ({freq} Hz)",
+          color: "#38BDF8",
+          height: 180,
+          onReset: "reset",
+        ),
+        # Level 2: Native container hosting pure-Quds package widgets (`lab:meter_card`)
+        sui.splitPane(
+          ratio: 0.5,
+          children: [
+            ui.widget(
+              "lab:meter_card",
+              title: "RMS Amplitude",
+              value: "{rmsVal}",
+              unit: "Vrms",
+              tone: "info",
+            ),
+            ui.widget(
+              "lab:meter_card",
+              title: "Peak Amplitude",
+              value: "{peakVal}",
+              unit: "Vpk",
+              tone: "success",
+            ),
+          ],
+        ),
+        ui.row(
+          gap: 8,
+          children: [
+            ui.button(label: "+1 Hz", primary: true, onTap: "inc_freq"),
+            ui.button(label: "Toggle 3rd Harmonic", outlined: true, onTap: "toggle_harmonic"),
+          ],
+        ),
+      ],
+    ),
+  )

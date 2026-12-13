@@ -89,6 +89,7 @@ class QudsCodePushController extends ChangeNotifier {
     QudsCodePushStorage? storage,
     QudsCodePushTransport? transport,
     this.policy,
+    this.kernel,
   })  : _hostActions = Map<String, QudsHostActionHandler>.from(hostActions),
         _customStorage = storage,
         _customTransport = transport,
@@ -99,6 +100,7 @@ class QudsCodePushController extends ChangeNotifier {
   final QudsCodePushStorage? _customStorage;
   final QudsCodePushTransport? _customTransport;
   final QudsExecutionPolicy? policy;
+  final QudsKernel? kernel;
 
   final QudsSharedCompileCache _compileCache = QudsSharedCompileCache();
 
@@ -441,17 +443,20 @@ class QudsCodePushController extends ChangeNotifier {
   }
 
   QudsSession _createSession() {
-    final effectivePolicy = policy ??
+    final basePolicy = policy ??
         QudsExecutionPolicy.standard(
           name: 'codepush:${config.appId}',
           maxSteps: 4000000,
           timeout: const Duration(seconds: 10),
         );
+    final effectivePolicy =
+        kernel != null ? kernel!.createPolicy(base: basePolicy) : basePolicy;
     final session = QudsSession(
       policy: effectivePolicy,
       sharedCompileCache: _compileCache,
       allowTopLevelRebind: true,
     );
+    kernel?.attachToSession(session);
     session.setVariable(
       'host',
       QudsNamespace('host', {

@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:quds/interpreter.dart';
 
 import 'canvas_viewport_widgets.dart';
+import 'kernel_flutter.dart';
 
 /// Dispatch callback passed into custom widgets and SDUI event handlers.
 typedef QudsSduiActionDispatcher = Future<void> Function(
@@ -26,6 +28,8 @@ class QudsSduiRenderer {
   const QudsSduiRenderer({
     required this.onAction,
     this.customWidgets = const {},
+    this.widgetRegistry,
+    this.kernel,
     this.topOverlay,
   });
 
@@ -35,16 +39,22 @@ class QudsSduiRenderer {
     required Future<void> Function(String action, Map<String, Object?> payload)
         onAction,
     Map<String, QudsCustomWidgetBuilder> customWidgets = const {},
+    QudsWidgetRegistry? widgetRegistry,
+    QudsKernel? kernel,
     Widget? topOverlay,
   }) =>
       QudsSduiRenderer(
         onAction: (action, [payload = const {}]) => onAction(action, payload),
         customWidgets: customWidgets,
+        widgetRegistry: widgetRegistry,
+        kernel: kernel,
         topOverlay: topOverlay,
       );
 
   final QudsSduiActionDispatcher onAction;
   final Map<String, QudsCustomWidgetBuilder> customWidgets;
+  final QudsWidgetRegistry? widgetRegistry;
+  final QudsKernel? kernel;
   final Widget? topOverlay;
 
   Widget render(BuildContext context, Map<Object?, Object?> node) {
@@ -1801,11 +1811,41 @@ class QudsSduiRenderer {
 
   Widget _buildCustom(BuildContext context, Map<Object?, Object?> node) {
     final name = '${node['name'] ?? ''}';
-    final builder = customWidgets[name];
-    if (builder == null) {
-      return const SizedBox.shrink();
+    final props = _asStringMap(node['props']);
+    final rawChildren = node['children'];
+    final children = <Map<Object?, Object?>>[
+      if (rawChildren is List)
+        for (final item in rawChildren)
+          if (item is Map) Map<Object?, Object?>.from(item),
+    ];
+
+    final registry = widgetRegistry;
+    if (registry != null && registry.has(name)) {
+      final widget = registry.build(
+        QudsWidgetContext(
+          context: context,
+          name: name,
+          props: props,
+          children: children,
+          dispatch: onAction,
+          renderChild: (childNode) => render(context, childNode),
+          kernel: kernel,
+        ),
+      );
+      if (widget != null) return widget;
     }
-    return builder(context, _asStringMap(node['props']), onAction);
+
+    final legacyBuilder = customWidgets[name];
+    if (legacyBuilder != null) {
+      return legacyBuilder(context, props, onAction);
+    }
+
+    final fallback = node['fallback'];
+    if (fallback is Map) {
+      return render(context, Map<Object?, Object?>.from(fallback));
+    }
+
+    return const SizedBox.shrink();
   }
 
   static List<Widget> _withGap(

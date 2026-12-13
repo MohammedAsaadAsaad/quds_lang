@@ -20,6 +20,7 @@ import '../interpreter/engine3d_module.dart';
 import '../interpreter/environment.dart';
 import '../interpreter/game_module.dart';
 import '../interpreter/host_bridge.dart';
+import '../interpreter/kernel.dart';
 import '../interpreter/pen_module.dart';
 import '../interpreter/physics_module.dart';
 import '../interpreter/policy.dart';
@@ -40,28 +41,70 @@ import 'live_static_analyzer.dart';
 import 'models.dart';
 import 'sdk_catalog.dart';
 
-/// Embedded language & code-editing engine designed to pair with [QudsSession].
+/// Embedded language & code-editing engine designed to pair with [QudsSession]
+/// or a standalone [QudsKernel].
 class QudsEditorEngine {
   QudsEditorEngine({
     this.session,
     QudsExecutionPolicy? policy,
     List<QudsHostModule> hostModules = const [],
     QudsWorkspace? workspace,
+    QudsKernel? kernel,
+    QudsKernelSchema? kernelSchema,
   })  : _explicitPolicy = policy,
         _explicitHostModules = List<QudsHostModule>.from(hostModules),
-        _explicitWorkspace = workspace;
+        _explicitWorkspace = workspace,
+        _explicitKernel = kernel,
+        _explicitKernelSchema = kernelSchema;
+
+  /// Creates an editor engine pre-bound to a custom [QudsKernel]'s modules,
+  /// policy, and custom display widget schema.
+  factory QudsEditorEngine.fromKernel(
+    QudsKernel kernel, {
+    QudsSession? session,
+    QudsWorkspace? workspace,
+    QudsExecutionPolicy? policy,
+  }) =>
+      QudsEditorEngine(
+        session: session,
+        workspace: workspace,
+        policy: policy,
+        kernel: kernel,
+      );
 
   /// Optional live session for workspace autocomplete, active policy, and host modules.
   final QudsSession? session;
   final QudsExecutionPolicy? _explicitPolicy;
   final List<QudsHostModule> _explicitHostModules;
   final QudsWorkspace? _explicitWorkspace;
+  final QudsKernel? _explicitKernel;
+  final QudsKernelSchema? _explicitKernelSchema;
+
+  String? _cachedWorkspaceKernelJson;
+  QudsKernelSchema? _cachedWorkspaceKernelSchema;
 
   QudsExecutionPolicy? get _effectivePolicy =>
-      _explicitPolicy ?? session?.policy;
+      _explicitPolicy ?? session?.policy ?? _explicitKernel?.createPolicy();
 
   QudsWorkspace? get _effectiveWorkspace =>
       _explicitWorkspace ?? session?.projectWorkspace;
+
+  /// Resolves the active external [QudsKernelSchema] from explicit parameters,
+  /// an attached [QudsKernel], or a `quds_kernel.json` file in the workspace.
+  QudsKernelSchema? get effectiveKernelSchema {
+    if (_explicitKernelSchema != null) return _explicitKernelSchema;
+    if (_explicitKernel != null) return _explicitKernel.toSchema();
+    final ws = _effectiveWorkspace;
+    if (ws == null) return null;
+    final raw = ws.readFile(QudsKernelSchema.defaultFileName);
+    if (raw == null || raw.trim().isEmpty) return null;
+    if (raw == _cachedWorkspaceKernelJson) {
+      return _cachedWorkspaceKernelSchema;
+    }
+    _cachedWorkspaceKernelJson = raw;
+    _cachedWorkspaceKernelSchema = QudsKernelSchema.tryFromJsonString(raw);
+    return _cachedWorkspaceKernelSchema;
+  }
 
   static final List<QudsHostModule> _cachedBuiltInHostModules = [
     buildQudsVizModule(),
@@ -79,6 +122,17 @@ class QudsEditorEngine {
     final byUri = <String, QudsHostModule>{
       for (final m in _cachedBuiltInHostModules) m.uri: m,
     };
+    final schema = effectiveKernelSchema;
+    if (schema != null) {
+      for (final m in schema.toStubHostModules()) {
+        byUri[m.uri] = m;
+      }
+    }
+    if (_explicitKernel != null) {
+      for (final m in _explicitKernel.modules) {
+        byUri[m.uri] = m;
+      }
+    }
     if (session != null) {
       for (final m in session!.hostModules) {
         byUri[m.uri] = m;
@@ -195,7 +249,22 @@ class QudsEditorEngine {
       ];
     }
 
-    // 2b. String-literal completions: live `assets/`, `sfx("...")`, `preset: "..."`
+    // 2b. String-literal completions: custom widgets, live `assets/`, `sfx("...")`, `preset: "..."`
+    final widgetMatch = RegExp(
+      r'\b(?:custom|widget|component|hasWidget|undefineWidget)\s*\(\s*(?:name\s*:\s*)?"([^"]*)$',
+    ).firstMatch(currentLine);
+    if (widgetMatch != null) {
+      final typed = widgetMatch.group(1)!;
+      final widgetItems = _completeCustomWidgetName(source, typed);
+      if (widgetItems.isNotEmpty) {
+        return [
+          for (final item in widgetItems)
+            item.replaceLength != null
+                ? item
+                : item.withReplaceLength(typed.length),
+        ];
+      }
+    }
     final sfxMatch = RegExp(r'\bsfx\s*\(\s*"([^"]*)$').firstMatch(currentLine);
     if (sfxMatch != null) {
       final typed = sfxMatch.group(1)!;
@@ -298,6 +367,75 @@ class QudsEditorEngine {
         ));
       }
     }
+    return items;
+  }
+
+  List<QudsCompletionItem> _completeCustomWidgetName(
+      String source, String typed) {
+    final lower = typed.toLowerCase();
+    final items = <QudsCompletionItem>[];
+    final seen = <String>{};
+
+    // 1. Host kernel widget descriptors (from QudsKernel / quds_kernel.json)
+    final schema = effectiveKernelSchema;
+    if (schema != null) {
+      for (final widget in schema.widgets) {
+        if (widget.name.toLowerCase().startsWith(lower) &&
+            seen.add(widget.name)) {
+          final propsDoc = widget.props.isEmpty
+              ? ''
+              : '\nProps: ${widget.props.map((p) => '${p.name}: ${p.type}${p.required ? '' : '?'}').join(', ')}';
+          final childDoc =
+              widget.acceptsChildren ? '\nAccepts `children: [...]`.' : '';
+          final desc = widget.description.isNotEmpty
+              ? widget.description
+              : '${schema.kernelId} custom widget';
+          items.add(QudsCompletionItem(
+            label: widget.name,
+            insertText: widget.name,
+            kind: QudsCompletionKind.classType,
+            detail: desc,
+            documentation:
+                'Kernel widget `${widget.name}` (${schema.kernelId})${widget.description.isNotEmpty ? ' — ${widget.description}' : ''}$propsDoc$childDoc',
+            sortPriority: 4,
+          ));
+        }
+      }
+    }
+
+    // 2. Pure-Quds package widgets declared via `ui.defineWidget("name", ...)`
+    final defineRe = RegExp(
+      r'\bdefineWidget\s*\(\s*(?:name\s*:\s*)?"([^"]+)"',
+    );
+    void scanSource(String text, String origin) {
+      for (final m in defineRe.allMatches(text)) {
+        final name = m.group(1)!;
+        if (name.toLowerCase().startsWith(lower) && seen.add(name)) {
+          items.add(QudsCompletionItem(
+            label: name,
+            insertText: name,
+            kind: QudsCompletionKind.classType,
+            detail: 'Quds custom widget ($origin)',
+            documentation:
+                'Package-defined Quds widget `"$name"` registered with `ui.defineWidget` in `$origin`.',
+            sortPriority: 6,
+          ));
+        }
+      }
+    }
+
+    scanSource(source, 'current file');
+    final ws = _effectiveWorkspace;
+    if (ws != null) {
+      for (final path in ws.listFiles()) {
+        if (!path.endsWith('.quds')) continue;
+        final content = ws.readFile(path);
+        if (content != null && content.contains('defineWidget')) {
+          scanSource(content, path);
+        }
+      }
+    }
+
     return items;
   }
 
@@ -575,6 +713,43 @@ class QudsEditorEngine {
   QudsHoverInfo? hoverAt(String source, int offset, {String? file}) {
     if (source.isEmpty) return null;
     final clamped = offset.clamp(0, source.length);
+
+    // Check quoted custom widget name from active kernel schema (e.g. "signal:scope")
+    final schema = effectiveKernelSchema;
+    if (schema != null && schema.widgets.isNotEmpty) {
+      final lineStart =
+          source.lastIndexOf('\n', clamped > 0 ? clamped - 1 : 0) + 1;
+      final nextNl = source.indexOf('\n', clamped);
+      final lineEnd = nextNl == -1 ? source.length : nextNl;
+      final lineText = source.substring(lineStart, lineEnd);
+      final localPos = clamped - lineStart;
+      final qStart = lineText.lastIndexOf('"', localPos > 0 ? localPos - 1 : 0);
+      final qEnd = qStart >= 0 ? lineText.indexOf('"', qStart + 1) : -1;
+      if (qStart >= 0 &&
+          qEnd > qStart &&
+          localPos > qStart &&
+          localPos <= qEnd) {
+        final quoted = lineText.substring(qStart + 1, qEnd);
+        final widget = schema.findWidget(quoted);
+        if (widget != null) {
+          final propSummary = widget.props.isEmpty
+              ? ''
+              : '\n\nProps:\n${widget.props.map((p) => '- `${p.name}` (`${p.type}`${p.required ? ', required' : ''})${p.documentation != null ? ': ${p.documentation}' : ''}').join('\n')}';
+          final docHeader = widget.description.isNotEmpty
+              ? widget.description
+              : 'Custom display widget provided by kernel `${schema.kernelId}`.';
+          return QudsHoverInfo(
+            title: widget.name,
+            signature:
+                'custom widget "${widget.name}" (${schema.kernelId} ${schema.kernelVersion})',
+            documentation: '$docHeader$propSummary',
+            startOffset: lineStart + qStart + 1,
+            endOffset: lineStart + qEnd,
+          );
+        }
+      }
+    }
+
     final bounds = _wordRangeAt(source, clamped);
     if (bounds == null) return null;
     final word = source.substring(bounds.$1, bounds.$2);
@@ -1131,7 +1306,12 @@ class QudsEditorEngine {
               final isAppOrGameWorkspace = workspace != null &&
                   (workspace.hasAnyFile('pubspec.yaml') ||
                       workspace.hasAnyFile('quds_app.json') ||
-                      workspace.hasAnyFile('quds_game.json'));
+                      workspace.hasAnyFile('quds_game.json') ||
+                      workspace.hasAnyFile(QudsKernelSchema.defaultFileName));
+              final kernelSchema = effectiveKernelSchema;
+              final isKernelSchemaImport = kernelSchema != null &&
+                  (target == 'host:kernel' ||
+                      kernelSchema.modules.any((m) => m.uri == target));
               final isFlutterPackageWorkspace =
                   isAppOrGameWorkspace && target.startsWith('package:');
               final isHostModuleImport =
@@ -1142,6 +1322,7 @@ class QudsEditorEngine {
                   target == 'quds:storage' ||
                   target == 'quds:workdir' ||
                   isHostModuleImport ||
+                  isKernelSchemaImport ||
                   isFlutterPackageWorkspace ||
                   (isWebWorkspace &&
                       (target.startsWith('host:') ||
@@ -2150,9 +2331,18 @@ class QudsEditorEngine {
           (mod.uri, mod.description ?? 'Host-provided module'),
     ];
 
+    final kernelSchema = effectiveKernelSchema;
+    final kernelUris = kernelSchema == null
+        ? const <String>{}
+        : {
+            'host:kernel',
+            for (final m in kernelSchema.modules) m.uri,
+          };
+
     for (final (uri, desc) in candidates) {
       if (policy != null &&
           uri != 'quds:web' &&
+          !kernelUris.contains(uri) &&
           !policy.isLibraryAllowed(uri)) {
         continue;
       }

@@ -89,11 +89,13 @@ class QudsNotebook {
     QudsExecutionPolicy? policy,
     List<QudsHostModule> hostModules = const [],
     List<QudsNotebookCell>? cells,
-  }) : session = QudsSession(
-          policy: policy ?? QudsExecutionPolicy.standard(),
-          allowTopLevelRebind: true,
-          hostModules: hostModules,
-        ) {
+    QudsSession? session,
+  }) : session = session ??
+            QudsSession(
+              policy: policy ?? QudsExecutionPolicy.standard(),
+              allowTopLevelRebind: true,
+              hostModules: hostModules,
+            ) {
     if (cells != null) {
       for (final c in cells) {
         _analyzeCell(c);

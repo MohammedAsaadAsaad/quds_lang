@@ -46,6 +46,8 @@ class QudsPluginManifest {
     this.timeoutMs = 1500,
     this.compatibility = const QudsRuntimeCompatibility(minRuntime: '1.0.0'),
     this.iconPath,
+    this.targetKernel,
+    this.minKernelVersion,
   });
 
   final String id;
@@ -72,6 +74,12 @@ class QudsPluginManifest {
   /// Optional relative icon path inside assets (e.g. `'assets/icon.png'`).
   final String? iconPath;
 
+  /// Optional custom host kernel ID required by this plugin (e.g. `'quds_matlab'`).
+  final String? targetKernel;
+
+  /// Optional minimum SemVer version of [targetKernel].
+  final String? minKernelVersion;
+
   Map<String, Object?> toJson() => {
         'id': id,
         'name': name,
@@ -86,6 +94,10 @@ class QudsPluginManifest {
         'timeoutMs': timeoutMs,
         'compatibility': compatibility.toJson(),
         if (iconPath != null) 'iconPath': iconPath,
+        if (targetKernel != null && targetKernel!.trim().isNotEmpty)
+          'targetKernel': targetKernel!.trim(),
+        if (minKernelVersion != null && minKernelVersion!.trim().isNotEmpty)
+          'minKernelVersion': minKernelVersion!.trim(),
       };
 
   static QudsPluginManifest fromJson(Map<String, Object?> json) =>
@@ -112,6 +124,14 @@ class QudsPluginManifest {
               )
             : const QudsRuntimeCompatibility(minRuntime: '1.0.0'),
         iconPath: json['iconPath'] as String?,
+        targetKernel: (json['targetKernel'] is String &&
+                (json['targetKernel'] as String).trim().isNotEmpty)
+            ? (json['targetKernel'] as String).trim()
+            : null,
+        minKernelVersion: (json['minKernelVersion'] is String &&
+                (json['minKernelVersion'] as String).trim().isNotEmpty)
+            ? (json['minKernelVersion'] as String).trim()
+            : null,
       );
 }
 

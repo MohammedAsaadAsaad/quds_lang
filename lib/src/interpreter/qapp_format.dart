@@ -107,6 +107,8 @@ class QudsRuntimeInfo {
       'process.exec': 1,
     },
     this.targetPlatform,
+    this.kernelId,
+    this.kernelVersion,
   });
 
   /// Default current Quds Player (full Flutter UI + 2D/3D/Audio) runtime info.
@@ -177,6 +179,8 @@ class QudsRuntimeInfo {
       profile: profile,
       capabilities: filteredCaps,
       targetPlatform: norm,
+      kernelId: kernelId,
+      kernelVersion: kernelVersion,
     );
   }
 
@@ -191,6 +195,12 @@ class QudsRuntimeInfo {
 
   /// Optional normalized OS identifier (`android`, `ios`, `windows`, `linux`, `macos`, `web`).
   final String? targetPlatform;
+
+  /// Optional custom host kernel identifier (e.g. `'quds_matlab'`).
+  final String? kernelId;
+
+  /// Optional custom host kernel SemVer (e.g. `'1.0.0'`).
+  final String? kernelVersion;
 }
 
 /// Target runtime host class required by a `.qapp` package.
@@ -310,10 +320,13 @@ class QudsCompatibilityReport {
     this.needsRuntimeUpgrade = false,
     this.needsSourceRecompile = false,
     this.unsupportedPlatform = false,
+    this.unsupportedKernel = false,
     this.requiredMinRuntime,
     this.installedRuntime,
     this.requiredPlatforms = const [],
     this.currentPlatform,
+    this.requiredKernel,
+    this.activeKernel,
   });
 
   final bool compatible;
@@ -324,10 +337,13 @@ class QudsCompatibilityReport {
   final bool needsRuntimeUpgrade;
   final bool needsSourceRecompile;
   final bool unsupportedPlatform;
+  final bool unsupportedKernel;
   final String? requiredMinRuntime;
   final String? installedRuntime;
   final List<String> requiredPlatforms;
   final String? currentPlatform;
+  final String? requiredKernel;
+  final String? activeKernel;
 
   String userMessage({bool isArabic = false}) {
     if (compatible) {
@@ -337,6 +353,14 @@ class QudsCompatibilityReport {
             : 'Compatible (auto-recompiling bytecode for runtime $installedRuntime)';
       }
       return isArabic ? 'متوافق تماماً مع هذا المشغّل' : 'Fully compatible';
+    }
+    if (unsupportedKernel) {
+      final active = (activeKernel == null || activeKernel!.isEmpty)
+          ? (isArabic ? 'المشغّل العام' : 'generic Quds Runtime')
+          : activeKernel!;
+      return isArabic
+          ? 'تتطلب هذه الحزمة نواة `$requiredKernel`، بينما النواة النشطة حالياً هي `$active`.'
+          : 'This package requires host kernel `$requiredKernel`, but active host is `$active`.';
     }
     if (unsupportedPlatform) {
       final allowed = requiredPlatforms.join(', ');
@@ -402,6 +426,8 @@ class QudsAppManifest {
     this.multiInstance = false,
     this.restartPolicy = QudsRestartPolicy.no,
     this.defaultEnv = const {},
+    this.targetKernel,
+    this.minKernelVersion,
   });
 
   /// Canonical list of all supported Quds host platforms.
@@ -496,6 +522,12 @@ class QudsAppManifest {
   /// Default key/value environment configuration template for instances of this image.
   final Map<String, String> defaultEnv;
 
+  /// Optional custom host kernel ID required by this `.qapp` (e.g. `'quds_matlab'`).
+  final String? targetKernel;
+
+  /// Optional minimum SemVer version of [targetKernel] (e.g. `'1.0.0'`).
+  final String? minKernelVersion;
+
   bool get hasBackgroundService =>
       mode == QudsAppMode.service || mode == QudsAppMode.hybrid;
 
@@ -581,6 +613,10 @@ class QudsAppManifest {
         if (restartPolicy != QudsRestartPolicy.no)
           'restartPolicy': restartPolicy.id,
         if (defaultEnv.isNotEmpty) 'defaultEnv': defaultEnv,
+        if (targetKernel != null && targetKernel!.trim().isNotEmpty)
+          'targetKernel': targetKernel!.trim(),
+        if (minKernelVersion != null && minKernelVersion!.trim().isNotEmpty)
+          'minKernelVersion': minKernelVersion!.trim(),
       };
 
   static QudsAppManifest fromJson(Map<String, Object?> json) {
@@ -607,6 +643,8 @@ class QudsAppManifest {
     final parsedShowInLauncher = showLauncherRaw is bool
         ? showLauncherRaw
         : (parsedMode != QudsAppMode.service);
+    final rawTargetKernel = json['targetKernel'] as String?;
+    final rawMinKernelVersion = json['minKernelVersion'] as String?;
 
     return QudsAppManifest(
       id: '${json['id'] ?? 'quds_app'}',
@@ -655,6 +693,14 @@ class QudsAppManifest {
       multiInstance: json['multiInstance'] == true,
       restartPolicy: QudsRestartPolicy.fromId(json['restartPolicy'] as String?),
       defaultEnv: parsedEnv,
+      targetKernel:
+          (rawTargetKernel != null && rawTargetKernel.trim().isNotEmpty)
+              ? rawTargetKernel.trim()
+              : null,
+      minKernelVersion:
+          (rawMinKernelVersion != null && rawMinKernelVersion.trim().isNotEmpty)
+              ? rawMinKernelVersion.trim()
+              : null,
     );
   }
 }
@@ -1200,6 +1246,30 @@ abstract final class QappCodec {
       );
     }
 
+    // 3c. Target custom host kernel enforcement (e.g. `quds_matlab` >= 1.0.0)
+    var badKernel = false;
+    final reqKernel = manifest.targetKernel?.trim();
+    if (reqKernel != null && reqKernel.isNotEmpty) {
+      final activeKernel = runtime.kernelId?.trim();
+      if (activeKernel != reqKernel) {
+        badKernel = true;
+        errors.add(
+          'Package targets custom host kernel `$reqKernel`, '
+          'but active host is `${activeKernel ?? 'generic'}`.',
+        );
+      } else if (manifest.minKernelVersion != null &&
+          manifest.minKernelVersion!.trim().isNotEmpty) {
+        final activeVer = runtime.kernelVersion ?? '0.0.0';
+        if (compareSemVer(activeVer, manifest.minKernelVersion!) < 0) {
+          badKernel = true;
+          errors.add(
+            'Package requires kernel `$reqKernel` >= ${manifest.minKernelVersion} '
+            '(active: $activeVer).',
+          );
+        }
+      }
+    }
+
     // 4. Bytecode ABI check with automatic source-fallback upgrade
     if (compat.bytecodeAbi > runtime.bytecodeAbi) {
       needsUpgrade = true;
@@ -1243,10 +1313,13 @@ abstract final class QappCodec {
       needsRuntimeUpgrade: needsUpgrade,
       needsSourceRecompile: needsRecompile,
       unsupportedPlatform: badPlatform,
+      unsupportedKernel: badKernel,
       requiredMinRuntime: compat.minRuntime,
       installedRuntime: runtime.runtimeVersion,
       requiredPlatforms: manifest.supportedPlatforms,
       currentPlatform: runtime.targetPlatform,
+      requiredKernel: reqKernel,
+      activeKernel: runtime.kernelId,
     );
   }
 

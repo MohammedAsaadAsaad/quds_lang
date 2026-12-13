@@ -15,7 +15,16 @@ export 'package:quds/interpreter.dart'
         QudsCodePushStorage,
         QudsCodePushSyncResult,
         QudsCodePushTransport,
+        QudsHostHandle,
+        QudsHostHandleStore,
+        QudsKernel,
+        QudsKernelBuilder,
+        QudsKernelContext,
+        QudsKernelModuleSchema,
+        QudsKernelSchema,
         QudsMemoryCodePushStorage,
+        QudsWidgetDescriptor,
+        QudsWidgetPropSpec,
         buildQudsUiModule,
         decodeBase64UrlStrict;
 
@@ -23,6 +32,13 @@ export 'src/canvas_viewport_widgets.dart'
     show QudsInteractiveCanvasWidget, QudsInteractiveViewport3DWidget;
 export 'src/controller.dart'
     show QudsCodePushConfig, QudsCodePushController, QudsHostActionHandler;
+export 'src/kernel_flutter.dart'
+    show
+        QudsFlutterKernel,
+        QudsKernelHostView,
+        QudsRichWidgetBuilder,
+        QudsWidgetContext,
+        QudsWidgetRegistry;
 export 'src/platform_storage.dart'
     show createDefaultCodePushStorage, createDefaultCodePushTransport;
 export 'src/qapp_lifecycle_observer.dart' show QappLifecycleObserver;

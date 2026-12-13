@@ -1,0 +1,44 @@
+# Pure-Quds Reusable Custom Display Widget Library.
+#
+# Packages can define, compose, and share their own custom display widgets
+# directly in Quds using `ui.defineWidget(...)` without touching Quds core
+# or modifying Quds Player.
+use quds:ui as ui
+
+_renderMeterCard(props: Map, children: List) -> Map:
+  title = props["title"] ?? "Metric"
+  value = props["value"] ?? "0"
+  unit = props["unit"] ?? ""
+  tone = props["tone"] ?? "primary"
+  var display = "{value}"
+  if unit != "":
+    display = "{value} {unit}"
+
+  items = [
+    ui.row(
+      children: [
+        ui.text("{title}", weight: "bold"),
+        ui.spacer(),
+        ui.badge("{display}", tone: "{tone}"),
+      ],
+    ),
+  ]
+  for child in children:
+    items.add(child)
+
+  return ui.card(
+    title: "{title}",
+    subtitle: "{display}",
+    body: ui.column(gap: 6, children: items),
+  )
+
+_meterDefaults = map:
+  "unit": ""
+  "tone": "primary"
+
+ui.defineWidget(
+  "lab:meter_card",
+  _renderMeterCard,
+  defaults: _meterDefaults,
+  description: "Reusable signal telemetry card defined 100% in pure Quds.",
+)

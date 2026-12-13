@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "kernelId": "quds_signal_lab",
+  "kernelVersion": "1.0.0",
+  "description": "Standalone DSP & Oscilloscope host kernel demonstrating extensible Quds host modules, zero-copy handles, and custom Flutter display widgets.",
+  "modules": [
+    {
+      "uri": "host:signal",
+      "description": "Zero-copy digital signal processing engine operating on native Float64List buffers.",
+      "symbols": [
+        {
+          "name": "sineWave",
+          "kind": "function",
+          "signature": "sineWave(freq: double, {amp?: double, phase?: double, samples?: int, sampleRate?: double, label?: String}) -> Handle",
+          "documentation": "Generates a zero-copy sine waveform stored natively in the host kernel and returns an opaque SignalBuffer handle.",
+          "requiredCapability": "signal.dsp"
+        },
+        {
+          "name": "squareWave",
+          "kind": "function",
+          "signature": "squareWave(freq: double, {amp?: double, samples?: int, sampleRate?: double, label?: String}) -> Handle",
+          "documentation": "Generates a zero-copy square waveform handle in the host kernel.",
+          "requiredCapability": "signal.dsp"
+        },
+        {
+          "name": "addWaves",
+          "kind": "function",
+          "signature": "addWaves(a: Handle, b: Handle, {label?: String}) -> Handle",
+          "documentation": "Superposes two SignalBuffer handles sample-by-sample in native memory and returns a new handle.",
+          "requiredCapability": "signal.dsp"
+        },
+        {
+          "name": "scaleWave",
+          "kind": "function",
+          "signature": "scaleWave(signal: Handle, gain: double, {label?: String}) -> Handle",
+          "documentation": "Scales a SignalBuffer handle by a gain factor in native memory.",
+          "requiredCapability": "signal.dsp"
+        },
+        {
+          "name": "rms",
+          "kind": "function",
+          "signature": "rms(signal: Handle) -> double",
+          "documentation": "Computes the root-mean-square amplitude of a signal."
+        },
+        {
+          "name": "peak",
+          "kind": "function",
+          "signature": "peak(signal: Handle) -> double",
+          "documentation": "Computes the peak absolute amplitude of a signal."
+        },
+        {
+          "name": "sampleCount",
+          "kind": "function",
+          "signature": "sampleCount(signal: Handle) -> int",
+          "documentation": "Returns the number of samples in a SignalBuffer."
+        },
+        {
+          "name": "spectrum",
+          "kind": "function",
+          "signature": "spectrum(signal: Handle, {bins?: int}) -> List<double>",
+          "documentation": "Computes the first N normalized DFT magnitude bins of a signal."
+        },
+        {
+          "name": "release",
+          "kind": "function",
+          "signature": "release(signal: Handle) -> bool",
+          "documentation": "Releases a SignalBuffer handle from host kernel memory."
+        }
+      ]
+    },
+    {
+      "uri": "host:signal_ui",
+      "description": "Ergonomic Quds builders for Signal Lab custom Flutter display widgets.",
+      "symbols": [
+        {
+          "name": "oscilloscope",
+          "kind": "function",
+          "signature": "oscilloscope(signal: Handle, {title?: String, color?: String, height?: double, onReset?: String, fallback?: Map}) -> Map",
+          "documentation": "Displays a SignalBuffer handle in the kernel-native Flutter oscilloscope widget with a declarative fallback."
+        },
+        {
+          "name": "splitPane",
+          "kind": "function",
+          "signature": "splitPane({ratio?: double, children?: List, fallback?: Map}) -> Map",
+          "documentation": "Side-by-side custom workspace container rendering nested Quds children."
+        }
+      ]
+    }
+  ],
+  "widgets": [
+    {
+      "name": "signal:scope",
+      "description": "Zero-copy native Flutter oscilloscope painting a SignalBuffer handle directly from host kernel memory.",
+      "props": [
+        {
+          "name": "signal",
+          "type": "Handle<SignalBuffer>",
+          "required": true,
+          "documentation": "Zero-copy handle returned by host:signal.*"
+        },
+        {
+          "name": "title",
+          "type": "String",
+          "defaultValue": "Oscilloscope"
+        },
+        {
+          "name": "color",
+          "type": "String",
+          "defaultValue": "#38BDF8"
+        },
+        {
+          "name": "height",
+          "type": "double",
+          "defaultValue": 200.0
+        },
+        {
+          "name": "onReset",
+          "type": "String",
+          "documentation": "Optional action name dispatched when Reset is tapped."
+        }
+      ],
+      "emitsActions": [
+        "onReset"
+      ],
+      "source": "host"
+    },
+    {
+      "name": "signal:split_pane",
+      "description": "Two-column workbench split container hosting nested Quds child widgets.",
+      "props": [
+        {
+          "name": "ratio",
+          "type": "double",
+          "defaultValue": 0.5,
+          "documentation": "Flex ratio (0.2..0.8) for the primary pane."
+        }
+      ],
+      "acceptsChildren": true,
+      "source": "host"
+    }
+  ],
+  "capabilities": {
+    "signal.dsp": 1,
+    "host:signal": 1,
+    "host:signal_ui": 1
+  }
+}

@@ -29,10 +29,28 @@ library;
 
 import 'dart:convert';
 
+import '../ast.dart';
 import 'host_bridge.dart';
 import 'model3d_loader.dart';
 import 'shader_module.dart';
+import 'values.dart';
 import 'workspace.dart';
+
+class _QudsUiComponentDef {
+  const _QudsUiComponentDef({
+    required this.name,
+    required this.renderer,
+    this.defaults = const {},
+    this.description = '',
+    this.fallback,
+  });
+
+  final String name;
+  final Object renderer;
+  final Map<String, Object?> defaults;
+  final String description;
+  final Object? fallback;
+}
 
 /// Builds the built-in `quds:ui` host module returning structured,
 /// JSON-serializable UI node maps consumed by `quds_codepush_flutter`
@@ -41,6 +59,9 @@ QudsHostModule buildQudsUiModule({
   QudsWorkspace? Function()? getWorkspace,
 }) {
   final b = QudsHostModuleBuilder('quds:ui');
+  final customRegistry = <String, _QudsUiComponentDef>{};
+  var widgetRenderDepth = 0;
+  const maxWidgetRenderDepth = 32;
 
   String? readWorkspaceText(String rawPath) {
     final ws = getWorkspace?.call();
@@ -1048,14 +1069,242 @@ QudsHostModule buildQudsUiModule({
     documentation: 'Generic 3D text label for ui.viewport3d.',
   );
 
+  Map<String, Object?> mergeWidgetProps(
+    Map<String, Object?> defaults,
+    Object? explicitProps,
+    Map<String, Object?> named,
+    Set<String> reservedKeys,
+  ) {
+    final out = <String, Object?>{...defaults};
+    if (explicitProps is Map) {
+      for (final entry in explicitProps.entries) {
+        out['${entry.key}'] = entry.value;
+      }
+    }
+    for (final entry in named.entries) {
+      if (!reservedKeys.contains(entry.key)) {
+        out[entry.key] = entry.value;
+      }
+    }
+    return out;
+  }
+
+  Map<Object?, Object?> buildCustomNode(
+    String name,
+    List<Object?> pos,
+    Map<String, Object?> named,
+  ) {
+    const reserved = {'name', 'props', 'children', 'fallback', 'key'};
+    final explicitProps =
+        named['props'] ?? (pos.length > 1 && pos[1] is Map ? pos[1] : null);
+    final mergedProps =
+        mergeWidgetProps(const {}, explicitProps, named, reserved);
+    return node('custom', {
+      'name': name,
+      'props': mergedProps,
+      'children': named['children'],
+      'fallback': named['fallback'],
+      'key': named['key'],
+    });
+  }
+
+  Future<Object?> invokeWidgetDef(
+    _QudsUiComponentDef def,
+    List<Object?> pos,
+    Map<String, Object?> named,
+    QudsCallContext ctx,
+  ) async {
+    if (widgetRenderDepth >= maxWidgetRenderDepth) {
+      throw StateError(
+        'Custom widget "${def.name}" exceeded maximum nesting depth '
+        '($maxWidgetRenderDepth). Check for infinite widget recursion.',
+      );
+    }
+    const reserved = {'name', 'props', 'children', 'fallback', 'key'};
+    final explicitProps =
+        named['props'] ?? (pos.length > 1 && pos[1] is Map ? pos[1] : null);
+    final mergedProps =
+        mergeWidgetProps(def.defaults, explicitProps, named, reserved);
+    final rawChildren = named['children'];
+    final childrenList = rawChildren is List
+        ? List<Object?>.from(rawChildren)
+        : const <Object?>[];
+
+    QudsUserFunction? userFn;
+    if (def.renderer is QudsUserFunction) {
+      userFn = def.renderer as QudsUserFunction;
+    } else if (def.renderer is QudsNativeFunction &&
+        (def.renderer as QudsNativeFunction).promotedFrom != null) {
+      userFn = (def.renderer as QudsNativeFunction).promotedFrom;
+    }
+
+    var callPos = <Object?>[mergedProps, childrenList];
+    var callNamed = const <String, Object?>{};
+    if (userFn != null) {
+      final params = userFn.parameters;
+      final positionalCount = params
+          .where((p) =>
+              p.kind == ParameterKind.optionalPositional ||
+              p.kind == ParameterKind.dual)
+          .length;
+      if (params.isEmpty) {
+        callPos = const [];
+      } else if (positionalCount == 0) {
+        callPos = const [];
+        final pool = <String, Object?>{
+          ...mergedProps,
+          'props': mergedProps,
+          'children': childrenList,
+        };
+        callNamed = {
+          for (final p in params)
+            if (pool.containsKey(p.name)) p.name: pool[p.name],
+        };
+      } else if (positionalCount == 1) {
+        callPos = [mergedProps];
+      } else {
+        callPos = [mergedProps, childrenList];
+      }
+    }
+
+    widgetRenderDepth++;
+    Object? rendered;
+    try {
+      rendered = await ctx.invokeCallable(
+        def.renderer,
+        callPos,
+        callNamed,
+        ctx.span,
+      );
+    } finally {
+      widgetRenderDepth--;
+    }
+
+    if (rendered == null) {
+      return named['fallback'] ?? def.fallback;
+    }
+    final key = named['key'];
+    if (key != null && rendered is Map) {
+      final out = Map<Object?, Object?>.from(rendered);
+      out.putIfAbsent('key', () => key);
+      return out;
+    }
+    return rendered;
+  }
+
+  Future<Object?> renderUnifiedWidget(
+    List<Object?> pos,
+    Map<String, Object?> named,
+    QudsCallContext ctx,
+  ) async {
+    final name = '${named['name'] ?? firstPos(pos) ?? ''}'.trim();
+    if (name.isEmpty) {
+      throw ArgumentError('ui.widget() requires a non-empty widget name.');
+    }
+    final def = customRegistry[name];
+    if (def != null) {
+      return invokeWidgetDef(def, pos, named, ctx);
+    }
+    return buildCustomNode(name, pos, named);
+  }
+
   b.function(
     'custom',
-    (pos, named, _) => node('custom', {
-      'name': '${named['name'] ?? firstPos(pos) ?? ''}',
-      'props': named['props'] ?? const <Object?, Object?>{},
-      'children': named['children'],
-    }),
-    documentation: 'Renders a host-registered Flutter widget by name.',
+    (pos, named, _) {
+      final name = '${named['name'] ?? firstPos(pos) ?? ''}'.trim();
+      return buildCustomNode(name, pos, named);
+    },
+    signature:
+        'custom(name: String, {props?: Map, children?: List, fallback?: Map, key?: String}) -> Map',
+    documentation:
+        'Renders a host-registered native Flutter widget by name, with optional children and declarative fallback.',
+  );
+
+  b.function(
+    'defineWidget',
+    (pos, named, _) {
+      final name = '${named['name'] ?? firstPos(pos) ?? ''}'.trim();
+      if (name.isEmpty) {
+        throw ArgumentError(
+          'ui.defineWidget() requires a non-empty widget name.',
+        );
+      }
+      final renderer = named['renderer'] ??
+          named['builder'] ??
+          (pos.length > 1 ? pos[1] : null);
+      if (renderer is! QudsCallable) {
+        throw ArgumentError(
+          'ui.defineWidget("$name", ...) requires a callable renderer function.',
+        );
+      }
+      final rawDefaults = named['defaults'];
+      final defaults = <String, Object?>{
+        if (rawDefaults is Map)
+          for (final e in rawDefaults.entries) '${e.key}': e.value,
+      };
+      customRegistry[name] = _QudsUiComponentDef(
+        name: name,
+        renderer: renderer,
+        defaults: defaults,
+        description: '${named['description'] ?? ''}',
+        fallback: named['fallback'],
+      );
+      return true;
+    },
+    signature:
+        'defineWidget(name: String, renderer: Function, {defaults?: Map, description?: String, fallback?: Map}) -> bool',
+    documentation:
+        'Registers a reusable pure-Quds custom display widget in the current session so packages can build and share custom UI components without modifying the host player.',
+  );
+
+  b.function(
+    'widget',
+    renderUnifiedWidget,
+    signature:
+        'widget(name: String, {props?: Map, children?: List, fallback?: Map, key?: String}) -> Map',
+    documentation:
+        'Renders a custom display widget: expands a pure-Quds widget registered via ui.defineWidget() if present, or dispatches to a native host kernel widget with optional fallback.',
+  );
+
+  b.function(
+    'component',
+    renderUnifiedWidget,
+    signature:
+        'component(name: String, {props?: Map, children?: List, fallback?: Map, key?: String}) -> Map',
+    documentation: 'Alias for ui.widget(...).',
+  );
+
+  b.function(
+    'undefineWidget',
+    (pos, named, _) {
+      final name = '${named['name'] ?? firstPos(pos) ?? ''}'.trim();
+      return customRegistry.remove(name) != null;
+    },
+    signature: 'undefineWidget(name: String) -> bool',
+    documentation:
+        'Removes a pure-Quds custom widget previously registered with ui.defineWidget().',
+  );
+
+  b.function(
+    'hasWidget',
+    (pos, named, _) {
+      final name = '${named['name'] ?? firstPos(pos) ?? ''}'.trim();
+      return customRegistry.containsKey(name);
+    },
+    signature: 'hasWidget(name: String) -> bool',
+    documentation:
+        'Returns true if a pure-Quds custom widget with the given name is registered in this session.',
+  );
+
+  b.function(
+    'listWidgets',
+    (_, __, ___) {
+      final names = customRegistry.keys.toList()..sort();
+      return names;
+    },
+    signature: 'listWidgets() -> List<String>',
+    documentation:
+        'Lists the names of all pure-Quds custom widgets registered in this session.',
   );
 
   return b.build();

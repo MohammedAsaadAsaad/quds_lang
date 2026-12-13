@@ -34,6 +34,11 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Use Impeller OpenGLES backend on Android to avoid Vulkan swapchain /
+             CMA-pool freezes on Samsung devices during app resume and IME resize. -->
+        <meta-data
+            android:name="io.flutter.embedding.android.ImpellerBackend"
+            android:value="opengles" />
     </application>
     <queries>
         <intent>

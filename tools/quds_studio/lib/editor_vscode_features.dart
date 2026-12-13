@@ -910,6 +910,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
     this.inlineHeatEntries = const {},
     this.inlineParamHints = const {},
     this.lineMeasureStyle,
+    this.lineWidthCache,
   }) : super(repaint: scrollController);
 
   final String text;
@@ -937,6 +938,7 @@ class QudsEditorGuidesPainter extends CustomPainter {
   final Map<int, QudsLineHeatEntry> inlineHeatEntries;
   final Map<int, QudsParamHint> inlineParamHints;
   final TextStyle? lineMeasureStyle;
+  final Map<String, double>? lineWidthCache;
 
   static bool _isPureAscii(String s) {
     for (var i = 0; i < s.length; i++) {
@@ -1027,11 +1029,19 @@ class QudsEditorGuidesPainter extends CustomPainter {
     double visTop = 0.0;
     double visBottom = size.height;
     final sc = scrollController;
-    final vh = viewportHeight;
-    if (sc != null && vh != null && vh > 0 && vh.isFinite) {
+    double? effectiveVh;
+    if (sc != null && sc.hasClients && sc.position.hasViewportDimension) {
+      effectiveVh = sc.position.viewportDimension;
+    } else {
+      effectiveVh = viewportHeight;
+    }
+    if (sc != null &&
+        effectiveVh != null &&
+        effectiveVh > 0 &&
+        effectiveVh.isFinite) {
       final scrollY = sc.hasClients ? sc.offset : 0.0;
       visTop = math.max(0.0, scrollY - rowHeight * 4);
-      visBottom = math.min(size.height, scrollY + vh + rowHeight * 4);
+      visBottom = math.min(size.height, scrollY + effectiveVh + rowHeight * 4);
     } else {
       final clip = canvas.getLocalClipBounds();
       if (clip.isFinite && clip.height > 0 && clip.height < size.height) {
@@ -1104,13 +1114,23 @@ class QudsEditorGuidesPainter extends CustomPainter {
             heat != null) {
           double linePixelWidth;
           if (lineMeasureStyle != null && !_isPureAscii(ln)) {
-            final ltp = TextPainter(
-              text: TextSpan(text: ln, style: lineMeasureStyle),
-              textDirection: TextDirection.ltr,
-              maxLines: 1,
-            )..layout();
-            linePixelWidth = ltp.width;
-            ltp.dispose();
+            final cache = lineWidthCache;
+            final cachedW = cache?[ln];
+            if (cachedW != null) {
+              linePixelWidth = cachedW;
+            } else {
+              final ltp = TextPainter(
+                text: TextSpan(text: ln, style: lineMeasureStyle),
+                textDirection: TextDirection.ltr,
+                maxLines: 1,
+              )..layout();
+              linePixelWidth = ltp.width;
+              ltp.dispose();
+              if (cache != null) {
+                if (cache.length >= 512) cache.clear();
+                cache[ln] = linePixelWidth;
+              }
+            }
           } else {
             linePixelWidth = ln.length * charWidth;
           }
@@ -1350,10 +1370,10 @@ class QudsEditorGuidesPainter extends CustomPainter {
       old.charWidth != charWidth ||
       old.activeLineColor != activeLineColor ||
       old.wordWrap != wordWrap ||
-      old.viewportHeight != viewportHeight ||
+      (scrollController == null && old.viewportHeight != viewportHeight) ||
       old.scrollController != scrollController ||
-      !_doubleListsEqual(old.lineTops, lineTops) ||
-      !_doubleListsEqual(old.lineHeights, lineHeights) ||
+      (wordWrap && !_doubleListsEqual(old.lineTops, lineTops)) ||
+      (wordWrap && !_doubleListsEqual(old.lineHeights, lineHeights)) ||
       old.inlayHints.length != inlayHints.length ||
       !_ghostMapsEqual(old.inlineGhostValues, inlineGhostValues) ||
       !_ghostMapsEqual(old.inlineFailureMessages, inlineFailureMessages) ||

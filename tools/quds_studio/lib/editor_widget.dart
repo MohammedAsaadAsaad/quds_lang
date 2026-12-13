@@ -1535,6 +1535,7 @@ class QudsCodeEditorView extends StatefulWidget {
     this.onTapDiffHunk,
     this.onTapColorSwatch,
     this.enableStickyScroll = true,
+    this.compactDiagnostics,
   });
 
   final QudsSyntaxTextController controller;
@@ -1588,12 +1589,14 @@ class QudsCodeEditorView extends StatefulWidget {
   final void Function(QudsDiffHunk hunk)? onTapDiffHunk;
   final void Function(QudsColorLiteralMatch match)? onTapColorSwatch;
   final bool enableStickyScroll;
+  final bool? compactDiagnostics;
 
   @override
   State<QudsCodeEditorView> createState() => _QudsCodeEditorViewState();
 }
 
-class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
+class _QudsCodeEditorViewState extends State<QudsCodeEditorView>
+    with WidgetsBindingObserver {
   bool _wordWrap = false;
   late bool _showMinimap;
   late bool _showInlayHints;
@@ -1604,6 +1607,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   int _selectionLength = 0;
   double _lastRowHeight = 21.06;
   List<double> _lastLineTops = const [];
+  List<double> _lastLineHeights = const [];
 
   // Interactive Lossless Code Folding (owned by controller so folds survive
   // mobile tab switches, Zen Mode, and widget remounts).
@@ -1648,6 +1652,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   double? _cachedCharWidth;
   double _cachedCharWidthFontSize = -1;
   TextScaler? _cachedCharWidthScaler;
+  final Map<String, double> _guidesLineWidthCache = <String, double>{};
   String? _cachedInlayText;
   Map<int, String> _cachedInlayHints = const {};
   String? _cachedColorText;
@@ -1701,6 +1706,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _showMinimap = widget.showMinimap ?? widget.vscodeStyle;
     _showInlayHints = widget.showInlayHints ?? widget.vscodeStyle;
     _lastText = widget.controller.text;
@@ -1715,6 +1721,28 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _publishHandleState();
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      final hadTransientUi =
+          _popupTriggered || _hoverInfo != null || _quickActionsOpen;
+      _popupTriggered = false;
+      _hoverInfo = null;
+      _quickActionsOpen = false;
+      // On mobile, cleanly detach editor focus & hide soft IME before Android
+      // tears down the surface so resuming the app never fights stale
+      // InputConnection / keyboard re-attachment mid-surface-recreation.
+      if (!_isDesktopLayout && widget.focusNode.hasFocus) {
+        widget.focusNode.unfocus();
+        SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      }
+      if (hadTransientUi && mounted) {
+        setState(() {});
+      }
+    }
   }
 
   @override
@@ -2162,7 +2190,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
           widget.controller.writeOccurrences = const [];
           highlightsChanged = true;
         }
-      } else if (lang == StudioEditorLanguage.quds) {
+      } else if (lang == StudioEditorLanguage.quds && _isDesktopLayout) {
         final rw = computeReadWriteOccurrences(text, offset);
         final reads = <(int, int)>[];
         final writes = <(int, int)>[];
@@ -2637,10 +2665,13 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
   }
 
   void _onFocusChanged() {
+    final wasPopup = _popupTriggered;
     if (!widget.focusNode.hasFocus) {
       _popupTriggered = false;
     }
-    if (mounted) setState(() {});
+    if ((_isDesktopLayout || wasPopup != _popupTriggered) && mounted) {
+      setState(() {});
+    }
   }
 
   void _onScrollChanged() {
@@ -3651,6 +3682,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onControllerChanged);
     widget.editorHandle?.detach();
     _detachFocusNode(widget.focusNode);
@@ -3673,6 +3705,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
         _cachedCharWidthScaler == textScaler) {
       return _cachedCharWidth!;
     }
+    _guidesLineWidthCache.clear();
     final tp = TextPainter(
       text: TextSpan(text: '0', style: style),
       textDirection: TextDirection.ltr,
@@ -3869,6 +3902,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
     final showQuickKeysBar =
         widget.showQuickKeys ?? (!widget.vscodeStyle || !isDesktop);
     final showMinimapNow = isDesktop && _showMinimap;
+    final useCompactDiagnostics = widget.compactDiagnostics ?? !isDesktop;
 
     final errorLines = <int>{};
     final warningLines = <int>{};
@@ -4034,6 +4068,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                   inlineHeatEntries: displayHeatMap,
                   inlineParamHints: displayParamHints,
                   lineMeasureStyle: effectiveCodeStyle,
+                  lineWidthCache: _guidesLineWidthCache,
                 ),
               ),
             ),
@@ -4075,6 +4110,9 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                 controller: widget.controller,
                 focusNode: widget.focusNode,
                 maxLines: null,
+                scrollPhysics: const NeverScrollableScrollPhysics(),
+                scrollPadding:
+                    const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
                 keyboardType: TextInputType.multiline,
                 autocorrect: false,
                 enableSuggestions: false,
@@ -4101,6 +4139,18 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
         ],
       );
     }
+
+    final minimapW = showMinimapNow ? 74.0 : 0.0;
+    final rulerW = widget.showOverviewRuler ? 11.0 : 0.0;
+    final fallbackViewportHeight = MediaQuery.sizeOf(context).height;
+    final activeRowIdx =
+        (_activeLine - 1).clamp(0, math.max(0, lineCount - 1)).toInt();
+    final activeTop = (_wordWrap && activeRowIdx < _lastLineTops.length)
+        ? _lastLineTops[activeRowIdx]
+        : activeRowIdx * rowHeight;
+    final activeRowH = (_wordWrap && activeRowIdx < _lastLineHeights.length)
+        ? _lastLineHeights[activeRowIdx]
+        : rowHeight;
 
     return Container(
       decoration: widget.vscodeStyle
@@ -4165,109 +4215,141 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                       color: const Color(0xFF10B981),
                       label: isArabic ? 'سليم' : 'Valid',
                     ),
-                  const Spacer(),
-                  Tooltip(
-                    message: isArabic
-                        ? 'بحث واستبدال (Ctrl+F / Ctrl+H)'
-                        : 'Find & Replace (Ctrl+F / Ctrl+H)',
-                    child: IconButton(
-                      key: const Key('btn_open_find'),
-                      onPressed: () => _openFind(replace: false),
-                      icon: Icon(
-                        Icons.search_rounded,
-                        size: 16,
-                        color: _findOpen ? lang.badgeColor : gutterFg,
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Tooltip(
+                              message: isArabic
+                                  ? 'بحث واستبدال (Ctrl+F / Ctrl+H)'
+                                  : 'Find & Replace (Ctrl+F / Ctrl+H)',
+                              child: IconButton(
+                                key: const Key('btn_open_find'),
+                                onPressed: () => _openFind(replace: false),
+                                icon: Icon(
+                                  Icons.search_rounded,
+                                  size: 16,
+                                  color: _findOpen ? lang.badgeColor : gutterFg,
+                                ),
+                                style: IconButton.styleFrom(
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(
+                                    minWidth: 30, minHeight: 30),
+                                padding: const EdgeInsets.all(4),
+                              ),
+                            ),
+                            if (isDesktop)
+                              Tooltip(
+                                message: isArabic
+                                    ? 'إظهار/إخفاء خريطة الكود (Minimap)'
+                                    : 'Toggle Minimap',
+                                child: IconButton(
+                                  key: const Key('btn_toggle_minimap'),
+                                  onPressed: _toggleMinimap,
+                                  icon: Icon(
+                                    Icons.map_outlined,
+                                    size: 16,
+                                    color: _showMinimap
+                                        ? lang.badgeColor
+                                        : gutterFg,
+                                  ),
+                                  style: IconButton.styleFrom(
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  constraints: const BoxConstraints(
+                                      minWidth: 30, minHeight: 30),
+                                  padding: const EdgeInsets.all(4),
+                                ),
+                              ),
+                            Tooltip(
+                              message: isArabic
+                                  ? (_wordWrap
+                                      ? 'التفاف الأسطر مفعّل — اضغط للتمرير الأفقي (Alt+Z)'
+                                      : 'تمرير أفقي مفعّل — اضغط لتفعيل التفاف الأسطر (Alt+Z)')
+                                  : (_wordWrap
+                                      ? 'Word Wrap ON — switch to Horizontal Scroll (Alt+Z)'
+                                      : 'Horizontal Scroll ON — toggle Word Wrap (Alt+Z)'),
+                              child: IconButton(
+                                key: const Key('btn_toggle_wrap'),
+                                onPressed: _toggleWordWrap,
+                                icon: Icon(
+                                  Icons.wrap_text_rounded,
+                                  size: 16,
+                                  color: _wordWrap ? lang.badgeColor : gutterFg,
+                                ),
+                                style: IconButton.styleFrom(
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  backgroundColor: _wordWrap
+                                      ? lang.badgeColor.withValues(alpha: 0.16)
+                                      : null,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(
+                                    minWidth: 30, minHeight: 30),
+                                padding: const EdgeInsets.all(4),
+                              ),
+                            ),
+                            if (lang.supportsCommentToggle)
+                              Tooltip(
+                                message: isArabic
+                                    ? 'تعليق/إلغاء تعليق السطر'
+                                    : 'Toggle Comment',
+                                child: IconButton(
+                                  key: const Key('btn_toggle_comment'),
+                                  onPressed: widget.onToggleComment,
+                                  icon: Icon(Icons.comment_outlined,
+                                      size: 16, color: gutterFg),
+                                  style: IconButton.styleFrom(
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  constraints: const BoxConstraints(
+                                      minWidth: 30, minHeight: 30),
+                                  padding: const EdgeInsets.all(4),
+                                ),
+                              ),
+                            if (lang.supportsFormat)
+                              Tooltip(
+                                message: lang == StudioEditorLanguage.json
+                                    ? (isArabic ? 'تنسيق JSON' : 'Format JSON')
+                                    : (isArabic
+                                        ? 'تنسيق الكود (quds format)'
+                                        : 'Format Code'),
+                                child: TextButton.icon(
+                                  key: const Key('btn_format_code'),
+                                  onPressed: widget.onFormat,
+                                  icon: const Icon(Icons.auto_fix_high_rounded,
+                                      size: 15),
+                                  label: Text(
+                                    isArabic ? 'تنسيق' : 'Format',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                  style: TextButton.styleFrom(
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
-                      visualDensity: VisualDensity.compact,
-                      constraints:
-                          const BoxConstraints(minWidth: 30, minHeight: 30),
-                      padding: const EdgeInsets.all(4),
                     ),
                   ),
-                  if (isDesktop)
-                    Tooltip(
-                      message: isArabic
-                          ? 'إظهار/إخفاء خريطة الكود (Minimap)'
-                          : 'Toggle Minimap',
-                      child: IconButton(
-                        key: const Key('btn_toggle_minimap'),
-                        onPressed: _toggleMinimap,
-                        icon: Icon(
-                          Icons.map_outlined,
-                          size: 16,
-                          color: _showMinimap ? lang.badgeColor : gutterFg,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                        constraints:
-                            const BoxConstraints(minWidth: 30, minHeight: 30),
-                        padding: const EdgeInsets.all(4),
-                      ),
-                    ),
-                  Tooltip(
-                    message: isArabic
-                        ? (_wordWrap
-                            ? 'التفاف الأسطر مفعّل — اضغط للتمرير الأفقي (Alt+Z)'
-                            : 'تمرير أفقي مفعّل — اضغط لتفعيل التفاف الأسطر (Alt+Z)')
-                        : (_wordWrap
-                            ? 'Word Wrap ON — switch to Horizontal Scroll (Alt+Z)'
-                            : 'Horizontal Scroll ON — toggle Word Wrap (Alt+Z)'),
-                    child: IconButton(
-                      key: const Key('btn_toggle_wrap'),
-                      onPressed: _toggleWordWrap,
-                      icon: Icon(
-                        Icons.wrap_text_rounded,
-                        size: 16,
-                        color: _wordWrap ? lang.badgeColor : gutterFg,
-                      ),
-                      style: _wordWrap
-                          ? IconButton.styleFrom(
-                              backgroundColor:
-                                  lang.badgeColor.withValues(alpha: 0.16),
-                            )
-                          : null,
-                      visualDensity: VisualDensity.compact,
-                      constraints:
-                          const BoxConstraints(minWidth: 32, minHeight: 32),
-                      padding: const EdgeInsets.all(4),
-                    ),
-                  ),
-                  if (lang.supportsCommentToggle)
-                    Tooltip(
-                      message: isArabic
-                          ? 'تعليق/إلغاء تعليق السطر'
-                          : 'Toggle Comment',
-                      child: IconButton(
-                        key: const Key('btn_toggle_comment'),
-                        onPressed: widget.onToggleComment,
-                        icon: Icon(Icons.comment_outlined,
-                            size: 16, color: gutterFg),
-                        visualDensity: VisualDensity.compact,
-                        constraints:
-                            const BoxConstraints(minWidth: 32, minHeight: 32),
-                        padding: const EdgeInsets.all(4),
-                      ),
-                    ),
-                  if (lang.supportsFormat)
-                    Tooltip(
-                      message: lang == StudioEditorLanguage.json
-                          ? (isArabic ? 'تنسيق JSON' : 'Format JSON')
-                          : (isArabic
-                              ? 'تنسيق الكود (quds format)'
-                              : 'Format Code'),
-                      child: TextButton.icon(
-                        key: const Key('btn_format_code'),
-                        onPressed: widget.onFormat,
-                        icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
-                        label: Text(
-                          isArabic ? 'تنسيق' : 'Format',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      ),
-                    ),
                 ],
               ),
             ),
@@ -4284,60 +4366,49 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
             child: RepaintBoundary(
               child: Directionality(
                 textDirection: TextDirection.ltr,
-                child: LayoutBuilder(
-                  builder: (context, canvasConstraints) {
-                    final minimapW = showMinimapNow ? 74.0 : 0.0;
-                    final rulerW = widget.showOverviewRuler ? 11.0 : 0.0;
-                    final editorAreaWidth = math.max(
-                      40.0,
-                      canvasConstraints.maxWidth -
-                          minimapW -
-                          rulerW -
-                          gutterWidth,
-                    );
-                    // TextField has Padding(horizontal: 10) -> 20.0; RenderEditable
-                    // reserves _caretMargin = cursorWidth (2.0) + _kCaretGap (1.0) = 3.0.
-                    final wrapTextMaxWidth =
-                        math.max(1.0, editorAreaWidth - 20.0 - 3.0);
-                    final metrics = _computeDisplayLineMetrics(
-                      context: context,
-                      text: text,
-                      sourceLines: sourceLines,
-                      effectiveCodeStyle: effectiveCodeStyle,
-                      strutStyle: codeStrut,
-                      textScaler: textScaler,
-                      rowHeight: rowHeight,
-                      charWidth: charWidth,
-                      wordWrap: _wordWrap,
-                      wrapMaxWidth: wrapTextMaxWidth,
-                    );
-                    _lastLineTops = metrics.tops;
-                    final editorField = buildEditorField(
-                      metrics.tops,
-                      metrics.heights,
-                      canvasConstraints.maxHeight,
-                    );
-                    final activeRowIdx = (_activeLine - 1)
-                        .clamp(0, math.max(0, lineCount - 1))
-                        .toInt();
-                    final activeTop = metrics.tops.isNotEmpty
-                        ? metrics.tops[activeRowIdx]
-                        : activeRowIdx * rowHeight;
-                    final activeRowH = metrics.heights.isNotEmpty
-                        ? metrics.heights[activeRowIdx]
-                        : rowHeight;
-
-                    return Stack(
+                child: Stack(
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              child: SingleChildScrollView(
-                                controller: _vScrollController,
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 10),
-                                child: Row(
+                        Expanded(
+                          child: SingleChildScrollView(
+                            controller: _vScrollController,
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            // Placing LayoutBuilder inside the vertical SingleChildScrollView
+                            // means its constraints are always (w=exactWidth, h=0..Infinity),
+                            // so Android soft-keyboard height animations NEVER trigger
+                            // widget rebuilds of TextField, gutter, or painters!
+                            child: LayoutBuilder(
+                              builder: (context, scrollConstraints) {
+                                final editorAreaWidth = math.max(
+                                  40.0,
+                                  scrollConstraints.maxWidth - gutterWidth,
+                                );
+                                // TextField has Padding(horizontal: 10) -> 20.0; RenderEditable
+                                // reserves _caretMargin = cursorWidth (2.0) + _kCaretGap (1.0) = 3.0.
+                                final wrapTextMaxWidth =
+                                    math.max(1.0, editorAreaWidth - 20.0 - 3.0);
+                                final metrics = _computeDisplayLineMetrics(
+                                  context: context,
+                                  text: text,
+                                  sourceLines: sourceLines,
+                                  effectiveCodeStyle: effectiveCodeStyle,
+                                  strutStyle: codeStrut,
+                                  textScaler: textScaler,
+                                  rowHeight: rowHeight,
+                                  charWidth: charWidth,
+                                  wordWrap: _wordWrap,
+                                  wrapMaxWidth: wrapTextMaxWidth,
+                                );
+                                _lastLineTops = metrics.tops;
+                                _lastLineHeights = metrics.heights;
+                                final editorField = buildEditorField(
+                                  metrics.tops,
+                                  metrics.heights,
+                                  fallbackViewportHeight,
+                                );
+                                return Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     // Line numbers, diagnostic indicator & clickable breakpoint gutter
@@ -4346,8 +4417,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                       lineTops: metrics.tops,
                                       lineHeights: metrics.heights,
                                       totalHeight: metrics.totalHeight,
-                                      viewportHeight:
-                                          canvasConstraints.maxHeight,
+                                      viewportHeight: fallbackViewportHeight,
                                       scrollController: _vScrollController,
                                       width: gutterWidth,
                                       color: gutterBg,
@@ -4880,79 +4950,91 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                     Expanded(
                                       child: _wordWrap
                                           ? editorField
-                                          : LayoutBuilder(
-                                              builder: (context, constraints) {
-                                                final canvasWidth =
-                                                    _measureCanvasWidth(
+                                          : SingleChildScrollView(
+                                              key: const Key(
+                                                  'studio_editor_hscroll'),
+                                              controller: _hScrollController,
+                                              scrollDirection: Axis.horizontal,
+                                              child: SizedBox(
+                                                width: _measureCanvasWidth(
                                                   text,
                                                   sourceLines,
                                                   effectiveCodeStyle,
-                                                  constraints.maxWidth,
+                                                  editorAreaWidth,
                                                   textScaler,
-                                                );
-                                                return SingleChildScrollView(
-                                                  key: const Key(
-                                                      'studio_editor_hscroll'),
-                                                  controller:
-                                                      _hScrollController,
-                                                  scrollDirection:
-                                                      Axis.horizontal,
-                                                  child: SizedBox(
-                                                    width: canvasWidth,
-                                                    child: editorField,
-                                                  ),
-                                                );
-                                              },
+                                                ),
+                                                child: editorField,
+                                              ),
                                             ),
                                     ),
                                   ],
-                                ),
-                              ),
+                                );
+                              },
                             ),
-                            if (showMinimapNow)
-                              QudsEditorMinimap(
-                                text: text,
-                                palette: palette,
-                                activeLine: _activeLine,
-                                breakpoints: _remapOrigLineSetToDisplay(
-                                    text, widget.breakpoints),
-                                errorLines: _remapOrigLineSetToDisplay(
-                                    text, errorLines),
-                                warningLines: _remapOrigLineSetToDisplay(
-                                    text, warningLines),
-                                findMatchLines: findMatchDisplayLines,
-                                scrollController: _vScrollController,
-                                rowHeight: rowHeight,
-                                viewportHeight: canvasConstraints.maxHeight,
-                              ),
-                            if (widget.showOverviewRuler)
-                              QudsOverviewRuler(
-                                totalLines: trueTotalLines,
-                                activeLine: activeOrigLine,
-                                errorLines: errorLines,
-                                warningLines: warningLines,
-                                findMatchLines: findMatchOrigLines,
-                                bookmarkLines: widget.bookmarkedLines,
-                                modifiedLines: widget.modifiedLines,
-                                isDark: isDark,
-                                onJumpToLine: (targetLine) =>
-                                    _jumpToLine(targetLine),
-                              ),
-                          ],
+                          ),
                         ),
+                        if (showMinimapNow)
+                          LayoutBuilder(
+                            builder: (context, minimapBox) => QudsEditorMinimap(
+                              text: text,
+                              palette: palette,
+                              activeLine: _activeLine,
+                              breakpoints: _remapOrigLineSetToDisplay(
+                                  text, widget.breakpoints),
+                              errorLines:
+                                  _remapOrigLineSetToDisplay(text, errorLines),
+                              warningLines: _remapOrigLineSetToDisplay(
+                                  text, warningLines),
+                              findMatchLines: findMatchDisplayLines,
+                              scrollController: _vScrollController,
+                              rowHeight: rowHeight,
+                              viewportHeight: minimapBox.maxHeight,
+                            ),
+                          ),
+                        if (widget.showOverviewRuler)
+                          QudsOverviewRuler(
+                            totalLines: trueTotalLines,
+                            activeLine: activeOrigLine,
+                            errorLines: errorLines,
+                            warningLines: warningLines,
+                            findMatchLines: findMatchOrigLines,
+                            bookmarkLines: widget.bookmarkedLines,
+                            modifiedLines: widget.modifiedLines,
+                            isDark: isDark,
+                            onJumpToLine: (targetLine) =>
+                                _jumpToLine(targetLine),
+                          ),
+                      ],
+                    ),
 
-                        // Feature #1: Sticky Scroll overlay pinned inside Stack so
-                        // appearing/disappearing NEVER alters scroll viewport height
-                        // (eliminates scroll oscillation loops) and updates via
-                        // AnimatedBuilder with zero full-editor rebuilds.
-                        if (allStickyScopes.isNotEmpty)
-                          Positioned(
-                            top: 0,
-                            left: 0,
-                            right: minimapW + rulerW,
-                            child: AnimatedBuilder(
+                    // Feature #1: Sticky Scroll overlay pinned inside Stack so
+                    // appearing/disappearing NEVER alters scroll viewport height
+                    // (eliminates scroll oscillation loops) and updates via
+                    // AnimatedBuilder with zero full-editor rebuilds.
+                    // On compact mobile viewports (e.g. while keyboard is up),
+                    // auto-hide Sticky Scroll so it never swallows visible code.
+                    if (allStickyScopes.isNotEmpty)
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: minimapW + rulerW,
+                        child: QudsKeyboardVisibilityBuilder(
+                          builder: (context, keyboardOpen) {
+                            if (!isDesktop && keyboardOpen) {
+                              return const SizedBox.shrink();
+                            }
+                            return AnimatedBuilder(
                               animation: _vScrollController,
                               builder: (context, _) {
+                                if (!isDesktop &&
+                                    _vScrollController.hasClients &&
+                                    _vScrollController
+                                        .position.hasViewportDimension &&
+                                    _vScrollController
+                                            .position.viewportDimension <
+                                        150.0) {
+                                  return const SizedBox.shrink();
+                                }
                                 final scrollY = _vScrollController.hasClients
                                     ? _vScrollController.offset
                                     : 0.0;
@@ -4977,299 +5059,378 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                                   onJumpToLine: (ln) => _jumpToLine(ln),
                                 );
                               },
-                            ),
-                          ),
-
-                        // Floating VS Code Lightbulb (Ctrl+.) button aligned to active line
-                        // Tracks scroll via AnimatedBuilder with zero editor rebuilds.
-                        if (widget.vscodeStyle &&
-                            lang == StudioEditorLanguage.quds)
-                          (() {
-                            final hasDiagOrFix = analysis.diagnostics
-                                    .any((d) => d.quickFixes.isNotEmpty) ||
-                                errorLines.contains(activeOrigLine) ||
-                                warningLines.contains(activeOrigLine);
-                            return Positioned(
-                              left: gutterWidth + 2,
-                              top: 0,
-                              width: 18,
-                              height: canvasConstraints.maxHeight,
-                              child: AnimatedBuilder(
-                                animation: _vScrollController,
-                                builder: (context, child) {
-                                  final scrollY = _vScrollController.hasClients
-                                      ? _vScrollController.offset
-                                      : 0.0;
-                                  final bulbTop = 10.0 + activeTop - scrollY;
-                                  if (bulbTop < 0 ||
-                                      bulbTop >
-                                          canvasConstraints.maxHeight - 24) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  return Stack(
-                                    children: [
-                                      Positioned(
-                                        left: 0,
-                                        top: bulbTop + (rowHeight - 18) * 0.5,
-                                        child: child!,
-                                      ),
-                                    ],
-                                  );
-                                },
-                                child: Tooltip(
-                                  message: isArabic
-                                      ? 'إجراءات سريعة (Ctrl+.)'
-                                      : 'Quick Actions (Ctrl+.)',
-                                  child: InkWell(
-                                    key: const Key('editor_lightbulb_btn'),
-                                    onTap: _toggleQuickActions,
-                                    borderRadius: BorderRadius.circular(4),
-                                    child: Container(
-                                      width: 18,
-                                      height: 18,
-                                      decoration: BoxDecoration(
-                                        color: hasDiagOrFix
-                                            ? const Color(0xFFFACC15)
-                                                .withValues(alpha: 0.18)
-                                            : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Icon(
-                                        Icons.lightbulb_outline_rounded,
-                                        size: 13.5,
-                                        color: hasDiagOrFix
-                                            ? const Color(0xFFFACC15)
-                                            : gutterFg.withValues(alpha: 0.45),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
                             );
-                          })(),
+                          },
+                        ),
+                      ),
 
-                        // Floating VS Code Quick Actions Menu (Ctrl+.)
-                        if (_quickActionsOpen)
-                          Positioned(
-                            left: (gutterWidth + 22)
-                                .clamp(
-                                  12.0,
-                                  math.max(
-                                      12.0, canvasConstraints.maxWidth - 296),
-                                )
-                                .toDouble(),
-                            top: (() {
+                    // Floating VS Code Lightbulb (Ctrl+.) button aligned to active line
+                    // Tracks scroll via AnimatedBuilder with zero editor rebuilds.
+                    if (widget.vscodeStyle && lang == StudioEditorLanguage.quds)
+                      (() {
+                        final hasDiagOrFix = analysis.diagnostics
+                                .any((d) => d.quickFixes.isNotEmpty) ||
+                            errorLines.contains(activeOrigLine) ||
+                            warningLines.contains(activeOrigLine);
+                        return Positioned(
+                          left: gutterWidth + 2,
+                          top: 0,
+                          bottom: 0,
+                          width: 18,
+                          child: AnimatedBuilder(
+                            animation: _vScrollController,
+                            builder: (context, child) {
                               final scrollY = _vScrollController.hasClients
                                   ? _vScrollController.offset
                                   : 0.0;
-                              final raw =
-                                  10.0 + activeTop + activeRowH - scrollY;
-                              return raw
-                                  .clamp(
-                                    8.0,
-                                    math.max(
-                                        8.0, canvasConstraints.maxHeight - 190),
-                                  )
-                                  .toDouble();
-                            })(),
-                            child: QudsQuickActionsMenu(
-                              quickFixes: [
-                                for (final d in analysis.diagnostics)
-                                  if (d.line == activeOrigLine) ...d.quickFixes,
-                                for (final d in analysis.diagnostics)
-                                  if (d.line != activeOrigLine) ...d.quickFixes,
+                              final vpH = (_vScrollController.hasClients &&
+                                      _vScrollController
+                                          .position.hasViewportDimension)
+                                  ? _vScrollController
+                                      .position.viewportDimension
+                                  : fallbackViewportHeight;
+                              final bulbTop = 10.0 + activeTop - scrollY;
+                              if (bulbTop < 0 || bulbTop > vpH - 24) {
+                                return const SizedBox.shrink();
+                              }
+                              return Stack(
+                                children: [
+                                  Positioned(
+                                    left: 0,
+                                    top: bulbTop + (rowHeight - 18) * 0.5,
+                                    child: child!,
+                                  ),
+                                ],
+                              );
+                            },
+                            child: Tooltip(
+                              message: isArabic
+                                  ? 'إجراءات سريعة (Ctrl+.)'
+                                  : 'Quick Actions (Ctrl+.)',
+                              child: InkWell(
+                                key: const Key('editor_lightbulb_btn'),
+                                onTap: _toggleQuickActions,
+                                borderRadius: BorderRadius.circular(4),
+                                child: Container(
+                                  width: 18,
+                                  height: 18,
+                                  decoration: BoxDecoration(
+                                    color: hasDiagOrFix
+                                        ? const Color(0xFFFACC15)
+                                            .withValues(alpha: 0.18)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Icon(
+                                    Icons.lightbulb_outline_rounded,
+                                    size: 13.5,
+                                    color: hasDiagOrFix
+                                        ? const Color(0xFFFACC15)
+                                        : gutterFg.withValues(alpha: 0.45),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      })(),
+
+                    // Floating VS Code Quick Actions Menu (Ctrl+.)
+                    if (_quickActionsOpen)
+                      Positioned.fill(
+                        child: LayoutBuilder(
+                          builder: (context, canvasConstraints) => Stack(
+                            children: [
+                              Positioned(
+                                left: (gutterWidth + 22)
+                                    .clamp(
+                                      12.0,
+                                      math.max(12.0,
+                                          canvasConstraints.maxWidth - 296),
+                                    )
+                                    .toDouble(),
+                                top: (() {
+                                  final scrollY = _vScrollController.hasClients
+                                      ? _vScrollController.offset
+                                      : 0.0;
+                                  final raw =
+                                      10.0 + activeTop + activeRowH - scrollY;
+                                  return raw
+                                      .clamp(
+                                        8.0,
+                                        math.max(8.0,
+                                            canvasConstraints.maxHeight - 190),
+                                      )
+                                      .toDouble();
+                                })(),
+                                child: QudsQuickActionsMenu(
+                                  quickFixes: [
+                                    for (final d in analysis.diagnostics)
+                                      if (d.line == activeOrigLine)
+                                        ...d.quickFixes,
+                                    for (final d in analysis.diagnostics)
+                                      if (d.line != activeOrigLine)
+                                        ...d.quickFixes,
+                                  ],
+                                  isDark: isDark,
+                                  isArabic: isArabic,
+                                  onApplyQuickFix: widget.onApplyQuickFix,
+                                  onRenameSymbol: widget.onRenameSymbol != null
+                                      ? _triggerRenameSymbol
+                                      : null,
+                                  onExtractFunction: () {
+                                    final sel = widget.controller.selection;
+                                    if (sel.isValid && !sel.isCollapsed) {
+                                      if (_foldManager.hasFolds) _unfoldAll();
+                                      final curText = widget.controller.text;
+                                      final curSel =
+                                          widget.controller.selection;
+                                      if (!curSel.isValid ||
+                                          curSel.isCollapsed) {
+                                        return;
+                                      }
+                                      final next = qudsExtractFunction(
+                                        curText,
+                                        curSel.start.clamp(0, curText.length),
+                                        curSel.end.clamp(0, curText.length),
+                                      );
+                                      widget.controller.value =
+                                          TextEditingValue(
+                                        text: next,
+                                        selection: TextSelection.collapsed(
+                                            offset: curSel.start
+                                                .clamp(0, next.length)),
+                                      );
+                                    }
+                                  },
+                                  onExtractVariable: () {
+                                    final sel = widget.controller.selection;
+                                    if (sel.isValid && !sel.isCollapsed) {
+                                      if (_foldManager.hasFolds) _unfoldAll();
+                                      final curText = widget.controller.text;
+                                      final curSel =
+                                          widget.controller.selection;
+                                      if (!curSel.isValid ||
+                                          curSel.isCollapsed) {
+                                        return;
+                                      }
+                                      final next = qudsExtractVariable(
+                                        curText,
+                                        curSel.start.clamp(0, curText.length),
+                                        curSel.end.clamp(0, curText.length),
+                                      );
+                                      widget.controller.value =
+                                          TextEditingValue(
+                                        text: next,
+                                        selection: TextSelection.collapsed(
+                                            offset: curSel.start
+                                                .clamp(0, next.length)),
+                                      );
+                                    }
+                                  },
+                                  onOrganizeImports: () {
+                                    if (_foldManager.hasFolds) _unfoldAll();
+                                    final next = qudsOrganizeImports(
+                                        widget.controller.text);
+                                    widget.controller.value = TextEditingValue(
+                                      text: next,
+                                      selection: TextSelection.collapsed(
+                                          offset: 0.clamp(0, next.length)),
+                                    );
+                                  },
+                                  onFormat: widget.onFormat,
+                                  onToggleComment: widget.onToggleComment,
+                                  onClose: () =>
+                                      setState(() => _quickActionsOpen = false),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                    // Floating VS Code Ctrl+D Multi-Occurrence Batch Edit bar
+                    if (_multiSelectedCount > 0)
+                      Positioned(
+                        top: _findOpen ? (_showReplace ? 84 : 50) : 8,
+                        right: showMinimapNow ? 84 : 12,
+                        child: QudsMultiOccurrenceBar(
+                          word: _multiWord,
+                          selectedCount: _multiSelectedCount,
+                          totalCount: _multiAllOccurrences.length,
+                          editController: _multiEditCtrl,
+                          isDark: isDark,
+                          isArabic: isArabic,
+                          onAddNext: _selectNextOccurrence,
+                          onApplyAll: _applyMultiOccurrenceEdit,
+                          onClose: () => setState(
+                              () => _clearMultiSelectionState(notify: true)),
+                        ),
+                      ),
+
+                    // Floating VS Code Find & Replace Bar (top-right)
+                    if (_findOpen)
+                      Positioned(
+                        top: 8,
+                        right: showMinimapNow ? 84 : 12,
+                        child: QudsEditorFindBar(
+                          findController: _findCtrl,
+                          replaceController: _replaceCtrl,
+                          findFocusNode: _findFocusNode,
+                          showReplace: _showReplace,
+                          caseSensitive: _caseSensitive,
+                          useRegex: _useRegex,
+                          matchCount: _findMatches.length,
+                          activeMatchIndex: _activeFindIndex,
+                          isDark: isDark,
+                          isArabic: isArabic,
+                          onToggleReplace: () =>
+                              setState(() => _showReplace = !_showReplace),
+                          onToggleCase: () {
+                            setState(() => _caseSensitive = !_caseSensitive);
+                            _recomputeFindMatches();
+                          },
+                          onToggleRegex: () {
+                            setState(() => _useRegex = !_useRegex);
+                            _recomputeFindMatches();
+                          },
+                          onNext: () => _navigateFindMatch(1),
+                          onPrev: () => _navigateFindMatch(-1),
+                          onReplaceOne: _replaceOneMatch,
+                          onReplaceAll: _replaceAllMatches,
+                          onClose: _closeFind,
+                        ),
+                      ),
+
+                    // Floating VS Code Hover Documentation Card (Ctrl+K)
+                    if (_hoverInfo != null)
+                      Positioned.fill(
+                        child: LayoutBuilder(
+                          builder: (context, canvasConstraints) => Stack(
+                            children: [
+                              Positioned(
+                                left: (gutterWidth + 16).clamp(
+                                    12.0,
+                                    math.max(12.0,
+                                        canvasConstraints.maxWidth - 390)),
+                                top: 12,
+                                child: QudsEditorHoverCard(
+                                  info: _hoverInfo!,
+                                  isDark: isDark,
+                                  isArabic: isArabic,
+                                  onClose: () =>
+                                      setState(() => _hoverInfo = null),
+                                  onGoToDefinition:
+                                      widget.onGoToDefinition != null
+                                          ? _triggerGoToDefinition
+                                          : null,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                    // Floating Desktop IntelliSense Autocomplete Popup
+                    if (_isDesktopPopupVisible)
+                      Positioned.fill(
+                        child: LayoutBuilder(
+                          builder: (context, canvasConstraints) {
+                            final popupEditorAreaWidth = math.max(
+                              40.0,
+                              canvasConstraints.maxWidth -
+                                  minimapW -
+                                  rulerW -
+                                  gutterWidth,
+                            );
+                            final popupWrapMaxWidth = math.max(
+                              1.0,
+                              popupEditorAreaWidth - 20.0 - 3.0,
+                            );
+                            return Stack(
+                              children: [
+                                _buildDesktopCompletionPopup(
+                                  constraints: canvasConstraints,
+                                  gutterWidth: gutterWidth,
+                                  rowHeight: rowHeight,
+                                  wrapMaxWidth: popupWrapMaxWidth,
+                                  effectiveCodeStyle: effectiveCodeStyle,
+                                  codeStrut: codeStrut,
+                                  textScaler: textScaler,
+                                  palette: palette,
+                                ),
                               ],
-                              isDark: isDark,
-                              isArabic: isArabic,
-                              onApplyQuickFix: widget.onApplyQuickFix,
-                              onRenameSymbol: widget.onRenameSymbol != null
-                                  ? _triggerRenameSymbol
-                                  : null,
-                              onExtractFunction: () {
-                                final sel = widget.controller.selection;
-                                if (sel.isValid && !sel.isCollapsed) {
-                                  if (_foldManager.hasFolds) _unfoldAll();
-                                  final curText = widget.controller.text;
-                                  final curSel = widget.controller.selection;
-                                  if (!curSel.isValid || curSel.isCollapsed) {
-                                    return;
-                                  }
-                                  final next = qudsExtractFunction(
-                                    curText,
-                                    curSel.start.clamp(0, curText.length),
-                                    curSel.end.clamp(0, curText.length),
-                                  );
-                                  widget.controller.value = TextEditingValue(
-                                    text: next,
-                                    selection: TextSelection.collapsed(
-                                        offset:
-                                            curSel.start.clamp(0, next.length)),
-                                  );
-                                }
-                              },
-                              onExtractVariable: () {
-                                final sel = widget.controller.selection;
-                                if (sel.isValid && !sel.isCollapsed) {
-                                  if (_foldManager.hasFolds) _unfoldAll();
-                                  final curText = widget.controller.text;
-                                  final curSel = widget.controller.selection;
-                                  if (!curSel.isValid || curSel.isCollapsed) {
-                                    return;
-                                  }
-                                  final next = qudsExtractVariable(
-                                    curText,
-                                    curSel.start.clamp(0, curText.length),
-                                    curSel.end.clamp(0, curText.length),
-                                  );
-                                  widget.controller.value = TextEditingValue(
-                                    text: next,
-                                    selection: TextSelection.collapsed(
-                                        offset:
-                                            curSel.start.clamp(0, next.length)),
-                                  );
-                                }
-                              },
-                              onOrganizeImports: () {
-                                if (_foldManager.hasFolds) _unfoldAll();
-                                final next =
-                                    qudsOrganizeImports(widget.controller.text);
-                                widget.controller.value = TextEditingValue(
-                                  text: next,
-                                  selection: TextSelection.collapsed(
-                                      offset: 0.clamp(0, next.length)),
-                                );
-                              },
-                              onFormat: widget.onFormat,
-                              onToggleComment: widget.onToggleComment,
-                              onClose: () =>
-                                  setState(() => _quickActionsOpen = false),
-                            ),
-                          ),
+                            );
+                          },
+                        ),
+                      ),
 
-                        // Floating VS Code Ctrl+D Multi-Occurrence Batch Edit bar
-                        if (_multiSelectedCount > 0)
-                          Positioned(
-                            top: _findOpen ? (_showReplace ? 84 : 50) : 8,
-                            right: showMinimapNow ? 84 : 12,
-                            child: QudsMultiOccurrenceBar(
-                              word: _multiWord,
-                              selectedCount: _multiSelectedCount,
-                              totalCount: _multiAllOccurrences.length,
-                              editController: _multiEditCtrl,
-                              isDark: isDark,
-                              isArabic: isArabic,
-                              onAddNext: _selectNextOccurrence,
-                              onApplyAll: _applyMultiOccurrenceEdit,
-                              onClose: () => setState(() =>
-                                  _clearMultiSelectionState(notify: true)),
-                            ),
-                          ),
-
-                        // Floating VS Code Find & Replace Bar (top-right)
-                        if (_findOpen)
-                          Positioned(
-                            top: 8,
-                            right: showMinimapNow ? 84 : 12,
-                            child: QudsEditorFindBar(
-                              findController: _findCtrl,
-                              replaceController: _replaceCtrl,
-                              findFocusNode: _findFocusNode,
-                              showReplace: _showReplace,
-                              caseSensitive: _caseSensitive,
-                              useRegex: _useRegex,
-                              matchCount: _findMatches.length,
-                              activeMatchIndex: _activeFindIndex,
-                              isDark: isDark,
-                              isArabic: isArabic,
-                              onToggleReplace: () =>
-                                  setState(() => _showReplace = !_showReplace),
-                              onToggleCase: () {
-                                setState(
-                                    () => _caseSensitive = !_caseSensitive);
-                                _recomputeFindMatches();
-                              },
-                              onToggleRegex: () {
-                                setState(() => _useRegex = !_useRegex);
-                                _recomputeFindMatches();
-                              },
-                              onNext: () => _navigateFindMatch(1),
-                              onPrev: () => _navigateFindMatch(-1),
-                              onReplaceOne: _replaceOneMatch,
-                              onReplaceAll: _replaceAllMatches,
-                              onClose: _closeFind,
-                            ),
-                          ),
-
-                        // Floating VS Code Hover Documentation Card (Ctrl+K)
-                        if (_hoverInfo != null)
-                          Positioned(
-                            left: (gutterWidth + 16).clamp(
-                                12.0,
-                                math.max(
-                                    12.0, canvasConstraints.maxWidth - 390)),
-                            top: 12,
-                            child: QudsEditorHoverCard(
-                              info: _hoverInfo!,
-                              isDark: isDark,
-                              isArabic: isArabic,
-                              onClose: () => setState(() => _hoverInfo = null),
-                              onGoToDefinition: widget.onGoToDefinition != null
-                                  ? _triggerGoToDefinition
-                                  : null,
-                            ),
-                          ),
-
-                        // Floating Desktop IntelliSense Autocomplete Popup
-                        if (_isDesktopPopupVisible)
-                          _buildDesktopCompletionPopup(
-                            constraints: canvasConstraints,
-                            gutterWidth: gutterWidth,
-                            rowHeight: rowHeight,
-                            wrapMaxWidth: wrapTextMaxWidth,
-                            effectiveCodeStyle: effectiveCodeStyle,
-                            codeStrut: codeStrut,
-                            textScaler: textScaler,
-                            palette: palette,
-                          ),
-                      ],
-                    );
-                  },
+                    // Compact floating Diagnostics Notification Badge fallback
+                    // when quick-keys bar is hidden.
+                    if (useCompactDiagnostics &&
+                        !showQuickKeysBar &&
+                        analysis.diagnostics.isNotEmpty)
+                      Positioned(
+                        right: minimapW + rulerW + 10,
+                        bottom: 10,
+                        child: _buildDiagnosticsBadgeButton(
+                          analysis: analysis,
+                          palette: palette,
+                          isDark: isDark,
+                          isArabic: isArabic,
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),
           ),
 
           // Inline Live Value Scrubber / Color Swatch Bar (when cursor rests on a number or #hex color)
-          ValueListenableBuilder<TextEditingValue>(
-            valueListenable: widget.controller,
-            builder: (context, val, _) {
-              final sel = val.selection;
-              if (!sel.isValid || sel.baseOffset < 0) {
+          // Hidden on mobile while the soft keyboard is open so typing digits never jumps editor height.
+          QudsKeyboardVisibilityBuilder(
+            builder: (context, keyboardOpen) {
+              if (!isDesktop && keyboardOpen) {
                 return const SizedBox.shrink();
               }
-              final tok = QudsInlineToken.detectAt(val.text, sel.baseOffset);
-              if (tok == null) return const SizedBox.shrink();
-              return QudsInlineValueBar(
-                token: tok,
-                isDark: Theme.of(context).brightness == Brightness.dark,
-                isArabic: isArabic,
-                onReplaceLiteral: (start, end, replacement) {
-                  final curText = widget.controller.text;
-                  if (start < 0 || end > curText.length || start > end) return;
-                  final updated = curText.replaceRange(start, end, replacement);
-                  widget.controller.value = TextEditingValue(
-                    text: updated,
-                    selection: TextSelection.collapsed(
-                      offset: start + replacement.length,
-                    ),
+              return ValueListenableBuilder<TextEditingValue>(
+                valueListenable: widget.controller,
+                builder: (context, val, _) {
+                  final sel = val.selection;
+                  if (!sel.isValid || sel.baseOffset < 0) {
+                    return const SizedBox.shrink();
+                  }
+                  final tok =
+                      QudsInlineToken.detectAt(val.text, sel.baseOffset);
+                  if (tok == null) return const SizedBox.shrink();
+                  return QudsInlineValueBar(
+                    token: tok,
+                    isDark: Theme.of(context).brightness == Brightness.dark,
+                    isArabic: isArabic,
+                    onReplaceLiteral: (start, end, replacement) {
+                      final curText = widget.controller.text;
+                      if (start < 0 || end > curText.length || start > end) {
+                        return;
+                      }
+                      final updated =
+                          curText.replaceRange(start, end, replacement);
+                      widget.controller.value = TextEditingValue(
+                        text: updated,
+                        selection: TextSelection.collapsed(
+                          offset: start + replacement.length,
+                        ),
+                      );
+                      widget.onInlineValueEdited?.call();
+                    },
                   );
-                  widget.onInlineValueEdited?.call();
                 },
               );
             },
           ),
 
-          // Adaptive Quick-Keys & Indent Bar (shown on mobile phones or Studio mode)
+          // Adaptive Quick-Keys & Indent Bar (shown on mobile phones or Studio mode),
+          // with compact Diagnostics & Quick Fix Notification Badge pinned on the end
+          // so it takes ZERO extra vertical space.
           if (showQuickKeysBar)
             Container(
               height: 40,
@@ -5280,12 +5441,28 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                   top: BorderSide(color: gutterFg.withValues(alpha: 0.2)),
                 ),
               ),
-              child: Directionality(
-                textDirection: TextDirection.ltr,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: _buildQuickKeys(lang, palette, isArabic),
-                ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: _buildQuickKeys(lang, palette, isArabic),
+                      ),
+                    ),
+                  ),
+                  if (useCompactDiagnostics &&
+                      analysis.diagnostics.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    _buildDiagnosticsBadgeButton(
+                      analysis: analysis,
+                      palette: palette,
+                      isDark: isDark,
+                      isArabic: isArabic,
+                    ),
+                  ],
+                ],
               ),
             ),
 
@@ -5336,10 +5513,11 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
               ),
             ),
 
-          // Live Diagnostics + One-Click Quick Fix strip
-          if (analysis.diagnostics.isNotEmpty)
+          // Live Diagnostics + One-Click Quick Fix strip (Desktop / expanded mode;
+          // mobile uses the compact Notification Badge button above to save height)
+          if (!useCompactDiagnostics && analysis.diagnostics.isNotEmpty)
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
                 color: const Color(0xFFEF4444).withValues(alpha: 0.12),
                 border: const Border(
@@ -5360,7 +5538,7 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
                         fontSize: 12,
                         color: Color(palette.foreground),
                       ),
-                      maxLines: 2,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -5387,6 +5565,335 @@ class _QudsCodeEditorViewState extends State<QudsCodeEditorView> {
             ),
         ],
       ),
+    );
+  }
+
+  Widget _buildDiagnosticsBadgeButton({
+    required QudsEditorAnalysis analysis,
+    required QudsEditorThemePalette palette,
+    required bool isDark,
+    required bool isArabic,
+  }) {
+    final diags = analysis.diagnostics;
+    final errCount =
+        diags.where((d) => d.severity == QudsDiagnosticSeverity.error).length;
+    final hasErrors = errCount > 0;
+    final hasQuickFix = diags.any((d) => d.quickFixes.isNotEmpty);
+    final accent =
+        hasErrors ? const Color(0xFFEF4444) : const Color(0xFFF59E0B);
+    final fg = hasErrors
+        ? (isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C))
+        : (isDark ? const Color(0xFFFDE68A) : const Color(0xFFB45309));
+
+    return Tooltip(
+      message: isArabic
+          ? 'التشخيصات والإصلاح السريع (${diags.length})'
+          : 'Diagnostics & Quick Fixes (${diags.length})',
+      child: Material(
+        color: accent.withValues(alpha: isDark ? 0.22 : 0.16),
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          key: const Key('btn_diagnostics_badge'),
+          borderRadius: BorderRadius.circular(999),
+          onTap: () => _showDiagnosticsQuickFixSheet(
+            analysis: analysis,
+            palette: palette,
+            isDark: isDark,
+            isArabic: isArabic,
+          ),
+          child: Container(
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: accent.withValues(alpha: 0.55),
+                width: 1.0,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  hasErrors
+                      ? Icons.notifications_active_rounded
+                      : Icons.notifications_outlined,
+                  size: 14.5,
+                  color: accent,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '${diags.length}',
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: fg,
+                    height: 1.0,
+                  ),
+                ),
+                if (hasQuickFix) ...[
+                  const SizedBox(width: 2.5),
+                  const Icon(
+                    Icons.bolt_rounded,
+                    size: 13.5,
+                    color: Color(0xFF34D399),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showDiagnosticsQuickFixSheet({
+    required QudsEditorAnalysis analysis,
+    required QudsEditorThemePalette palette,
+    required bool isDark,
+    required bool isArabic,
+  }) {
+    final diags = analysis.diagnostics;
+    if (diags.isEmpty || !mounted) return;
+    final errCount =
+        diags.where((d) => d.severity == QudsDiagnosticSeverity.error).length;
+    final warnCount = diags.length - errCount;
+    final sheetBg = isDark ? const Color(0xFF121926) : const Color(0xFFFFFFFF);
+    final cardBg = isDark ? const Color(0xFF1A2334) : const Color(0xFFF8FAFC);
+    final borderCol =
+        isDark ? const Color(0xFF283548) : const Color(0xFFE2E8F0);
+    final fg = Color(palette.foreground);
+    final muted = Color(palette.gutterForeground);
+    final firstFixableIdx = diags.indexWhere((d) => d.quickFixes.isNotEmpty);
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        final maxH = math.min(460.0, MediaQuery.sizeOf(sheetCtx).height * 0.62);
+        return Directionality(
+          textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+          child: SafeArea(
+            top: false,
+            child: Container(
+              key: const Key('diagnostics_quick_fix_sheet'),
+              constraints: BoxConstraints(maxHeight: maxH),
+              decoration: BoxDecoration(
+                color: sheetBg,
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(18)),
+                border: Border(top: BorderSide(color: borderCol, width: 1.2)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(height: 8),
+                  Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: muted.withValues(alpha: 0.4),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+                    child: Row(
+                      children: [
+                        Icon(
+                          errCount > 0
+                              ? Icons.error_outline_rounded
+                              : Icons.warning_amber_rounded,
+                          size: 18,
+                          color: errCount > 0
+                              ? const Color(0xFFEF4444)
+                              : const Color(0xFFF59E0B),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            isArabic
+                                ? 'التشخيصات والإصلاح السريع'
+                                : 'Diagnostics & Quick Fixes',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: fg,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (errCount > 0) ...[
+                          _StatusPill(
+                            color: const Color(0xFFEF4444),
+                            label: '$errCount ${isArabic ? 'خطأ' : 'err'}',
+                          ),
+                          const SizedBox(width: 5),
+                        ],
+                        if (warnCount > 0) ...[
+                          _StatusPill(
+                            color: const Color(0xFFF59E0B),
+                            label: '$warnCount ${isArabic ? 'تحذير' : 'warn'}',
+                          ),
+                          const SizedBox(width: 5),
+                        ],
+                        IconButton(
+                          onPressed: () => Navigator.of(sheetCtx).pop(),
+                          icon:
+                              Icon(Icons.close_rounded, size: 18, color: muted),
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints:
+                              const BoxConstraints(minWidth: 28, minHeight: 28),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: borderCol),
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.all(12),
+                      itemCount: diags.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (ctx, idx) {
+                        final d = diags[idx];
+                        final isErr =
+                            d.severity == QudsDiagnosticSeverity.error;
+                        final col = isErr
+                            ? const Color(0xFFEF4444)
+                            : const Color(0xFFF59E0B);
+                        final explanation = QudsEditorEngine.explainDiagnostic(
+                          d,
+                          isArabic: isArabic,
+                        );
+                        return Material(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(11),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(11),
+                            onTap: () {
+                              Navigator.of(sheetCtx).pop();
+                              _jumpToLine(d.line, column: d.column);
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(11),
+                                border: Border.all(
+                                  color: col.withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        isErr
+                                            ? Icons.error_rounded
+                                            : Icons.warning_amber_rounded,
+                                        size: 15,
+                                        color: col,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 1.5),
+                                        decoration: BoxDecoration(
+                                          color: col.withValues(alpha: 0.16),
+                                          borderRadius:
+                                              BorderRadius.circular(5),
+                                        ),
+                                        child: Text(
+                                          'L${d.line} · ${d.code}',
+                                          textDirection: TextDirection.ltr,
+                                          style: TextStyle(
+                                            fontFamily: 'JetBrainsMono',
+                                            fontSize: 10.8,
+                                            fontWeight: FontWeight.w800,
+                                            color: col,
+                                          ),
+                                        ),
+                                      ),
+                                      const Spacer(),
+                                      Text(
+                                        isArabic ? 'انتقال للسطر' : 'Jump',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          color: muted,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 2),
+                                      Icon(
+                                        Icons.arrow_forward_ios_rounded,
+                                        size: 11,
+                                        color: muted,
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    explanation,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: fg,
+                                      height: 1.38,
+                                    ),
+                                  ),
+                                  if (d.quickFixes.isNotEmpty) ...[
+                                    const SizedBox(height: 8),
+                                    Align(
+                                      alignment: AlignmentDirectional.centerEnd,
+                                      child: FilledButton.tonalIcon(
+                                        key: idx == firstFixableIdx
+                                            ? const Key('btn_quick_fix')
+                                            : Key('btn_quick_fix_$idx'),
+                                        onPressed: () {
+                                          Navigator.of(sheetCtx).pop();
+                                          widget.onApplyQuickFix(
+                                            d.quickFixes.first,
+                                          );
+                                        },
+                                        icon: const Icon(
+                                          Icons.bolt_rounded,
+                                          size: 15,
+                                          color: Color(0xFF34D399),
+                                        ),
+                                        label: Text(
+                                          isArabic ? 'إصلاح سريع' : 'Quick Fix',
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        style: FilledButton.styleFrom(
+                                          visualDensity: VisualDensity.compact,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 5,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -5663,6 +6170,14 @@ class QudsSmartEditFormatter extends TextInputFormatter {
       }
     }
 
+    // Do not rewrite text while Android/iOS soft-keyboard IME is actively
+    // composing a word (e.g. Samsung Keyboard / Gboard Arabic & English
+    // predictive underline); mutating text mid-composition causes endless
+    // InputConnection restart loops on Android.
+    if (newValue.composing.isValid && !newValue.composing.isCollapsed) {
+      return newValue;
+    }
+
     final prefix = oldText.substring(0, start);
     final suffix = oldText.substring(end);
 
@@ -5906,9 +6421,10 @@ class _QudsVirtualizedGutterState extends State<_QudsVirtualizedGutter> {
     if (count <= 0) return (0, -1);
     final sc = widget.scrollController;
     final scrollY = sc.hasClients ? sc.offset : 0.0;
-    final vh = (widget.viewportHeight.isFinite && widget.viewportHeight > 0)
-        ? widget.viewportHeight
-        : 900.0;
+    final liveVp = (sc.hasClients && sc.position.hasViewportDimension)
+        ? math.max(sc.position.viewportDimension, widget.viewportHeight)
+        : widget.viewportHeight;
+    final vh = (liveVp.isFinite && liveVp > 0) ? liveVp : 900.0;
     final topY = math.max(0.0, scrollY - 10.0);
     final botY = scrollY + vh + 10.0;
 
@@ -6025,4 +6541,66 @@ class _QudsVirtualizedGutterState extends State<_QudsVirtualizedGutter> {
       ),
     );
   }
+}
+
+/// Rebuilds ONLY its leaf child when the soft keyboard crosses [threshold]
+/// logical pixels, reading [FlutterView.viewInsets] directly via
+/// [WidgetsBindingObserver.didChangeMetrics] so it works accurately inside a
+/// [Scaffold] (which strips `MediaQuery.viewInsets` from its body) and causes
+/// ZERO rebuilds during intermediate keyboard animation frames.
+class QudsKeyboardVisibilityBuilder extends StatefulWidget {
+  const QudsKeyboardVisibilityBuilder({
+    super.key,
+    required this.builder,
+    this.threshold = 100.0,
+  });
+
+  final Widget Function(BuildContext context, bool keyboardOpen) builder;
+  final double threshold;
+
+  @override
+  State<QudsKeyboardVisibilityBuilder> createState() =>
+      _QudsKeyboardVisibilityBuilderState();
+}
+
+class _QudsKeyboardVisibilityBuilderState
+    extends State<QudsKeyboardVisibilityBuilder> with WidgetsBindingObserver {
+  bool _keyboardOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _keyboardOpen = _computeOpen();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  bool _computeOpen() {
+    final view = View.maybeOf(context);
+    if (view == null) return false;
+    final dpr = view.devicePixelRatio > 0 ? view.devicePixelRatio : 1.0;
+    return (view.viewInsets.bottom / dpr) > widget.threshold;
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    final next = _computeOpen();
+    if (next != _keyboardOpen) {
+      setState(() => _keyboardOpen = next);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _keyboardOpen);
 }

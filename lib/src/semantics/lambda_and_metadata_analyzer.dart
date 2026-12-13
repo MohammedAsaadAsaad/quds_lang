@@ -2889,31 +2889,38 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
   }
 
   void _withPromotions(Map<String, String> extra, void Function() body) {
-    if (extra.isEmpty) {
-      body();
-      return;
-    }
     final saved = Map<String, String>.from(_promoted);
-    _promoted.addAll(extra);
+    if (extra.isNotEmpty) {
+      _promoted.addAll(extra);
+    }
     try {
       body();
     } finally {
-      _promoted
-        ..clear()
-        ..addAll(saved);
+      final after = Map<String, String>.from(_promoted);
+      _promoted.clear();
+      for (final entry in saved.entries) {
+        if (after.containsKey(entry.key) || extra.containsKey(entry.key)) {
+          _promoted[entry.key] = entry.value;
+        }
+      }
     }
   }
 
   T _withPromoted<T>(Map<String, String> extra, T Function() body) {
-    if (extra.isEmpty) return body();
     final saved = Map<String, String>.from(_promoted);
-    _promoted.addAll(extra);
+    if (extra.isNotEmpty) {
+      _promoted.addAll(extra);
+    }
     try {
       return body();
     } finally {
-      _promoted
-        ..clear()
-        ..addAll(saved);
+      final after = Map<String, String>.from(_promoted);
+      _promoted.clear();
+      for (final entry in saved.entries) {
+        if (after.containsKey(entry.key) || extra.containsKey(entry.key)) {
+          _promoted[entry.key] = entry.value;
+        }
+      }
     }
   }
 
@@ -3010,6 +3017,11 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
 
   void _afterAssignment(
       String name, String target, String value, String operator) {
+    final symbol = _scope.lookup(name);
+    if (symbol != null && symbol.field) {
+      _promoted.remove(name);
+      return;
+    }
     target = _resolveType(target);
     if ((operator == '=' || operator == '??=') &&
         isNullableType(target) &&

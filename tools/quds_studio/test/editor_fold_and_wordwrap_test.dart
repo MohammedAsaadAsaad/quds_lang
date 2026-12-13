@@ -544,4 +544,93 @@ print(compute(10))''';
     expect(afterBackspace.text, equals(source));
     expect(ctrl.foldManager.foldedCount, equals(0));
   });
+
+  testWidgets(
+      'Compact Diagnostics Notification Badge on mobile opens Quick Fix sheet '
+      'and QudsSmartEditFormatter preserves active IME composing ranges',
+      (tester) async {
+    tester.view.physicalSize = const Size(824, 1640);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    const badSource = 'count = 10\ncount = 20\nprint(count)\n';
+    final engine = QudsEditorEngine();
+    final ctrl = QudsSyntaxTextController(
+      text: badSource,
+      engine: engine,
+      palette: QudsEditorThemePalette.dark(),
+    );
+    final focusNode = FocusNode();
+    QudsQuickFix? appliedFix;
+    addTearDown(() {
+      ctrl.dispose();
+      focusNode.dispose();
+    });
+
+    final analysis = engine.analyze(badSource);
+    expect(analysis.diagnostics, isNotEmpty);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: QudsCodeEditorView(
+            controller: ctrl,
+            focusNode: focusNode,
+            palette: QudsEditorThemePalette.dark(),
+            analysis: analysis,
+            completions: const [],
+            signatureHelp: null,
+            breakpoints: const {},
+            pausedLine: null,
+            isArabic: true,
+            vscodeStyle: true,
+            showHeaderBar: false,
+            showQuickKeys: true,
+            showMinimap: false,
+            onToggleBreakpoint: (_) {},
+            onApplyCompletion: (_) {},
+            onApplyQuickFix: (fx) => appliedFix = fx,
+            onFormat: () {},
+            onToggleComment: () {},
+            onSmartTab: (_) {},
+            onSmartEnter: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Mobile defaults to compact Diagnostics Notification Badge (no bulky bottom bar)
+    expect(find.byKey(const Key('btn_diagnostics_badge')), findsOneWidget);
+    expect(find.byKey(const Key('btn_quick_fix')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('btn_diagnostics_badge')));
+    await tester.pumpAndSettle();
+    expect(
+        find.byKey(const Key('diagnostics_quick_fix_sheet')), findsOneWidget);
+    expect(find.textContaining('E202'), findsOneWidget);
+    expect(find.byKey(const Key('btn_quick_fix')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('btn_quick_fix')));
+    await tester.pumpAndSettle();
+    expect(appliedFix, isNotNull);
+
+    // Active IME composing range passes through QudsSmartEditFormatter untouched
+    final formatter = QudsSmartEditFormatter(engine);
+    const oldVal = TextEditingValue(
+      text: 'x = ',
+      selection: TextSelection.collapsed(offset: 4),
+    );
+    const composingVal = TextEditingValue(
+      text: 'x = "',
+      selection: TextSelection.collapsed(offset: 5),
+      composing: TextRange(start: 4, end: 5),
+    );
+    expect(
+        formatter.formatEditUpdate(oldVal, composingVal), equals(composingVal));
+  });
 }

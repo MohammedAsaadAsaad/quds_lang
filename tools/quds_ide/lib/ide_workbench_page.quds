@@ -188,6 +188,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
   var completions: List<QudsCompletionItem> = []
   var signatureHelp: QudsSignatureHelp? = null
   var debounceTimer: Timer? = null
+  var lifecycleListener: AppLifecycleListener? = null
+  var lastCursorOffset: int = -1
 
   # Embedded QudsHttpServer state for running Web projects right inside Quds IDE
   var liveWebServer: QudsHttpServer? = null
@@ -255,9 +257,25 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
         activePauseEvent = null
       )
 
+  _onAppBackgrounded() -> void:
+    deb = debounceTimer
+    if deb != null:
+      deb.cancel()
+      debounceTimer = null
+    wt = watchTimer
+    if wt != null:
+      wt.cancel()
+      watchTimer = null
+    if not lastWideLayout and editorFocus.hasFocus:
+      editorFocus.unfocus()
+
   initState() -> void:
     super.initState()
     editorHandle.addListener(_onEditorHandleChanged)
+    lifecycleListener = AppLifecycleListener(
+      onPause: () -> _onAppBackgrounded(),
+      onHide: () -> _onAppBackgrounded()
+    )
     audit = QudsCapabilityAuditLog()
     auditLog = audit
     prof = QudsProfiler(enabled: true)
@@ -272,6 +290,10 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     _bootProjects()
 
   dispose() -> void:
+    ll = lifecycleListener
+    if ll != null:
+      ll.dispose()
+      lifecycleListener = null
     editorHandle.removeListener(_onEditorHandleChanged)
     editorHandle.dispose()
     splitHandle.dispose()
@@ -444,6 +466,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     newCtrl.addListener(_onTextChanged)
     lastEditedText = content
     lastDisplayText = content
+    lastCursorOffset = -1
     cachedDiffBase = ""
     cachedDiffCur = ""
     cachedDiffHunks = []
@@ -506,27 +529,42 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
     ctrl = syntaxCtrl
     if ctrl == null:
       return
-    deb = debounceTimer
-    if deb != null:
-      deb.cancel()
     curText = ctrl.text
     unfolded = ctrl.unfoldedText
+    curSel = ctrl.selection
+    curOff = if curSel.isValid: curSel.baseOffset else: -1
     if unfolded == lastEditedText:
       if curText != lastDisplayText:
         # Pure code fold / unfold: source code did NOT change!
         # Do NOT mark file dirty, rewrite workspace, or re-analyze workspace.
         lastDisplayText = curText
+        lastCursorOffset = curOff
+        deb = debounceTimer
+        if deb != null:
+          deb.cancel()
         if completions.isNotEmpty or signatureHelp != null:
           setState(() -> :
             completions = []
             signatureHelp = null
           )
         return
+      # Identical text and cursor offset (e.g. Android IME composing/focus churn):
+      # avoid cancelling/restarting timers or running signatureHelp redundantly.
+      if curOff == lastCursorOffset:
+        return
+      lastCursorOffset = curOff
+      deb = debounceTimer
+      if deb != null:
+        deb.cancel()
       # Cursor/selection-only update: do NOT mark dirty or re-analyze workspace!
       debounceTimer = Timer(Duration(milliseconds: 180), () -> _refreshCursorIntelligence())
       return
+    deb = debounceTimer
+    if deb != null:
+      deb.cancel()
     lastDisplayText = curText
     lastEditedText = unfolded
+    lastCursorOffset = curOff
     workspace.writeFile(activeFile, unfolded)
     if not dirtyFiles.contains(activeFile):
       setState(() -> dirtyFiles.add(activeFile))
@@ -3174,7 +3212,8 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
       diffHunks: activeDiffHunks,
       onTapDiffHunk: (hk: QudsDiffHunk) -> _openDiffHunkModal(hk),
       onTapColorSwatch: (cm: QudsColorLiteralMatch) -> _openColorPickerModal(cm),
-      enableStickyScroll: true
+      enableStickyScroll: true,
+      compactDiagnostics: not wide
     )
     var coreSurface: Widget = editorWidget
     if activeFile.endsWith(".quds"):
@@ -3459,67 +3498,69 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
             onOpenQuickOpen: () -> _openPalette(""),
             onOpenOutline: () -> _selectActivityTab(2)
           )
-        Expanded:
-          child: LayoutBuilder:
-            builder: (ctx: BuildContext, box: BoxConstraints) -> :
-              totalW = if box.maxWidth > 200.0: box.maxWidth else: 800.0
-              hasSplit = wide and splitFile.isNotEmpty
-              hasPrev = wide and showLivePreview
-              primFlex = (splitEditorRatio * 1000.0).round().clamp(200, 800).toInt()
-              secFlex = (1000 - primFlex).clamp(200, 800).toInt()
-              onSplitDelta = (dx: double) -> :
-                signed = if widget.isArabic: -dx else: dx
-                setState(() -> :
-                  splitEditorRatio = (splitEditorRatio + signed / totalW).clamp(0.22, 0.78).toDouble()
-                )
-              onPrevDelta = (dx: double) -> :
-                signed = if widget.isArabic: dx else: -dx
-                setState(() -> :
-                  livePreviewWidth = (livePreviewWidth + signed).clamp(220.0, 680.0).toDouble()
-                )
-              var editorRowChildren: List<Widget> = [
-                Expanded(flex: primFlex, child: _buildPrimaryEditorSurface(wide))
-              ]
-              if hasSplit:
-                editorRowChildren.add(
-                  QudsResizableSplitter(
-                    key: Key("ide_splitter_split_editor"),
-                    axis: Axis.vertical,
-                    borderColor: th.borderColor,
-                    accentColor: th.accentColor,
-                    onDelta: onSplitDelta,
-                    onDoubleTapReset: _resetSplitEditorRatio
-                  )
-                )
-                editorRowChildren.add(Expanded(flex: secFlex, child: _buildSplitSecondaryPane()))
-              if hasPrev:
-                editorRowChildren.add(
-                  QudsResizableSplitter(
-                    key: Key("ide_splitter_live_preview"),
-                    axis: Axis.vertical,
-                    borderColor: th.borderColor,
-                    accentColor: th.accentColor,
-                    onDelta: onPrevDelta,
-                    onDoubleTapReset: _resetLivePreviewWidth
-                  )
-                )
-                editorRowChildren.add(
-                  SizedBox(
-                    key: Key("ide_live_preview_container"),
-                    width: livePreviewWidth,
-                    child: IdeLivePreviewPanel(
-                      title: activeProjectName,
-                      workspace: workspace,
-                      projectDirPath: activeProjectDir,
-                      isArabic: widget.isArabic,
-                      isDark: th.isDark,
-                      reloadToken: livePreviewReloadTick,
-                      liveWebUrl: liveWebUrl,
-                      onClose: _toggleLivePreview
-                    )
-                  )
-                )
-              return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: editorRowChildren)
+        Expanded(child: if not wide: _buildPrimaryEditorSurface(false) else: _buildWideEditorArea(th))
+
+  _buildWideEditorArea(th: IdeThemeConfig) -> Widget:
+    return LayoutBuilder:
+      builder: (ctx: BuildContext, box: BoxConstraints) -> :
+        totalW = if box.maxWidth > 200.0: box.maxWidth else: 800.0
+        hasSplit = splitFile.isNotEmpty
+        hasPrev = showLivePreview
+        primFlex = (splitEditorRatio * 1000.0).round().clamp(200, 800).toInt()
+        secFlex = (1000 - primFlex).clamp(200, 800).toInt()
+        onSplitDelta = (dx: double) -> :
+          signed = if widget.isArabic: -dx else: dx
+          setState(() -> :
+            splitEditorRatio = (splitEditorRatio + signed / totalW).clamp(0.22, 0.78).toDouble()
+          )
+        onPrevDelta = (dx: double) -> :
+          signed = if widget.isArabic: dx else: -dx
+          setState(() -> :
+            livePreviewWidth = (livePreviewWidth + signed).clamp(220.0, 680.0).toDouble()
+          )
+        var editorRowChildren: List<Widget> = [
+          Expanded(flex: primFlex, child: _buildPrimaryEditorSurface(true))
+        ]
+        if hasSplit:
+          editorRowChildren.add(
+            QudsResizableSplitter(
+              key: Key("ide_splitter_split_editor"),
+              axis: Axis.vertical,
+              borderColor: th.borderColor,
+              accentColor: th.accentColor,
+              onDelta: onSplitDelta,
+              onDoubleTapReset: _resetSplitEditorRatio
+            )
+          )
+          editorRowChildren.add(Expanded(flex: secFlex, child: _buildSplitSecondaryPane()))
+        if hasPrev:
+          editorRowChildren.add(
+            QudsResizableSplitter(
+              key: Key("ide_splitter_live_preview"),
+              axis: Axis.vertical,
+              borderColor: th.borderColor,
+              accentColor: th.accentColor,
+              onDelta: onPrevDelta,
+              onDoubleTapReset: _resetLivePreviewWidth
+            )
+          )
+          editorRowChildren.add(
+            SizedBox(
+              key: Key("ide_live_preview_container"),
+              width: livePreviewWidth,
+              child: IdeLivePreviewPanel(
+                title: activeProjectName,
+                workspace: workspace,
+                projectDirPath: activeProjectDir,
+                isArabic: widget.isArabic,
+                isDark: th.isDark,
+                reloadToken: livePreviewReloadTick,
+                liveWebUrl: liveWebUrl,
+                onClose: _toggleLivePreview
+              )
+            )
+          )
+        return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: editorRowChildren)
 
   _mobileNavItem(tabIdx: int, keyId: String, icon: IconData, title: String, badgeCount: int = 0, badgeColor: Color? = null) -> Widget:
     th = _theme()
@@ -3557,6 +3598,14 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           _mobileNavItem(1, "ide_mobile_tab_files", Icons.account_tree_rounded, t("الملفات", "Files"))
           _mobileNavItem(2, "ide_mobile_tab_pub", Icons.extension_rounded, t("الحزم", "Pub"), badgeCount: depCnt, badgeColor: Color(0xFF2DD4BF))
           _mobileNavItem(3, "ide_mobile_tab_console", Icons.terminal_rounded, t("المخرجات", "Console"), badgeCount: errCnt, badgeColor: Color(0xFFFB7185))
+
+  _buildKeyboardAwareMobileBottomNav() -> Widget:
+    return QudsKeyboardVisibilityBuilder(
+      builder: (_: BuildContext, kbOpen: bool) -> :
+        if kbOpen:
+          return SizedBox.shrink()
+        return _buildMobileBottomNav()
+    )
 
   _noop() -> void:
     x = 0
@@ -4838,7 +4887,7 @@ class _QudsIdeWorkbenchPageState extends State<QudsIdeWorkbenchPage>:
           mobConsolePane
         ]
       )
-      codeWorkspace = Column(children: [Expanded(child: mobBody), _buildMobileBottomNav()])
+      codeWorkspace = Column(children: [Expanded(child: mobBody), _buildKeyboardAwareMobileBottomNav()])
 
     webControlBody: Widget = if webControlMounted or workspaceMode == 1: TickerMode(enabled: workspaceMode == 1, child: Theme(data: buildQudsControlTheme(fontFamily: "Cairo"), child: QudsControlHome(vault: webVault, apiClient: webApiClient, localPanel: webLocalPanel, isArabic: widget.isArabic, onToggleLang: widget.onToggleLanguage))) else: SizedBox.shrink()
     mainContent = IndexedStack(index: workspaceMode, children: [TickerMode(enabled: workspaceMode == 0, child: codeWorkspace), webControlBody])

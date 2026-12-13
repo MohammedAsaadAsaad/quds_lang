@@ -75,4 +75,35 @@ void main() {
             .having((e) => e.span.line, 'line', 2)
             .having((e) => e.span.column, 'column', 17)));
   });
+  test(
+      'mutable nullable fields and branch-local assignments do not leak non-null promotion',
+      () {
+    final compiled = compile('''
+class Holder:
+  var note: String? = null
+
+  update(flag: bool) -> int:
+    if flag:
+      note = "ready"
+      return 1
+    cur = note
+    if cur != null:
+      return cur.length
+    return 0
+''');
+    expect(compiled.dart, contains('final String? '));
+    expect(compiled.dart, isNot(contains('final String _q0 = note;')));
+
+    // Local nullable assigned only inside a conditional branch must remain nullable after it.
+    expect(
+      () => compile('''
+f(flag: bool) -> int:
+  var label: String? = null
+  if flag:
+    label = "ok"
+  return label.length
+'''),
+      throwsA(isA<CompilerException>()),
+    );
+  });
 }

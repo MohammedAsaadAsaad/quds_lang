@@ -46,14 +46,9 @@ class QudsStickyScrollBar extends StatelessWidget {
         width: double.infinity,
         decoration: BoxDecoration(
           color: bg,
-          border: Border(bottom: BorderSide(color: border, width: 1.2)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.32 : 0.08),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ],
+          border: Border(
+            bottom: BorderSide(color: border, width: 1.2),
+          ),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,

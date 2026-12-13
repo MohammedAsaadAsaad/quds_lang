@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:quds/interpreter.dart'
     show
         QudsModel3DData,
@@ -113,7 +114,8 @@ class QudsInteractiveCanvasWidget extends StatefulWidget {
 }
 
 class _QudsInteractiveCanvasWidgetState
-    extends State<QudsInteractiveCanvasWidget> {
+    extends State<QudsInteractiveCanvasWidget>
+    with SingleTickerProviderStateMixin {
   late double _xMin;
   late double _xMax;
   late double _yMin;
@@ -135,10 +137,58 @@ class _QudsInteractiveCanvasWidgetState
   Timer? _viewportDebounce;
   Size _lastSize = const Size(360, 320);
 
+  late final ValueNotifier<double> _animTimeNotifier;
+  Ticker? _animTicker;
+  Duration _lastTickElapsed = Duration.zero;
+
+  bool _hasAnimatedShapes(Map<Object?, Object?> node) {
+    if (node['animate'] == true) return true;
+    final raw = node['shapes'];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map) {
+          final k = '${item['kind'] ?? item['type'] ?? ''}';
+          if (k == 'flow' && item['active'] != false) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  void _syncAnimTicker() {
+    final shouldRun =
+        _hasAnimatedShapes(widget.node) && widget.node['playing'] != false;
+    if (shouldRun) {
+      _animTicker ??= createTicker((elapsed) {
+        final dt = _lastTickElapsed == Duration.zero
+            ? 0.016
+            : (elapsed - _lastTickElapsed).inMicroseconds / 1e6;
+        _lastTickElapsed = elapsed;
+        final clampedDt = dt.clamp(0.0, 0.1);
+        final scale = (_toDouble(widget.node['timeScale']) ?? 1.0).clamp(
+          0.0,
+          8.0,
+        );
+        _animTimeNotifier.value += clampedDt * scale;
+      });
+      if (!_animTicker!.isActive) {
+        _lastTickElapsed = Duration.zero;
+        _animTicker!.start();
+      }
+    } else {
+      if (_animTicker != null && _animTicker!.isActive) {
+        _animTicker!.stop();
+      }
+      _lastTickElapsed = Duration.zero;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _animTimeNotifier = ValueNotifier<double>(0.0);
     _syncBoundsFromNode(force: true);
+    _syncAnimTicker();
   }
 
   @override
@@ -164,6 +214,7 @@ class _QudsInteractiveCanvasWidgetState
         _syncBoundsFromNode(force: true);
       }
     }
+    _syncAnimTicker();
   }
 
   void _syncBoundsFromNode({bool force = false}) {
@@ -186,6 +237,8 @@ class _QudsInteractiveCanvasWidgetState
   @override
   void dispose() {
     _viewportDebounce?.cancel();
+    _animTicker?.dispose();
+    _animTimeNotifier.dispose();
     super.dispose();
   }
 
@@ -268,6 +321,7 @@ class _QudsInteractiveCanvasWidgetState
 
     final bgColor = _parseHexColor(widget.node['bg']) ??
         (isDark ? const Color(0xFF0E1525) : const Color(0xFFFFFFFF));
+    final gridColor = _parseHexColor(widget.node['gridColor']);
     final borderColor =
         isDark ? const Color(0xFF233044) : const Color(0xFFDCE4F0);
 
@@ -300,7 +354,9 @@ class _QudsInteractiveCanvasWidgetState
                 showGrid: showGrid,
                 showAxes: showAxes,
                 isDark: isDark,
+                gridColor: gridColor,
                 tracePixel: _traceMode ? _tracePixel : null,
+                animTime: _animTimeNotifier,
               ),
             );
 
@@ -520,7 +576,7 @@ class _QudsInteractiveCanvasWidgetState
 }
 
 class _Quds2DCanvasPainter extends CustomPainter {
-  const _Quds2DCanvasPainter({
+  _Quds2DCanvasPainter({
     required this.xMin,
     required this.xMax,
     required this.yMin,
@@ -529,8 +585,10 @@ class _Quds2DCanvasPainter extends CustomPainter {
     required this.showGrid,
     required this.showAxes,
     required this.isDark,
+    this.gridColor,
     required this.tracePixel,
-  });
+    required this.animTime,
+  }) : super(repaint: animTime);
 
   final double xMin;
   final double xMax;
@@ -540,7 +598,9 @@ class _Quds2DCanvasPainter extends CustomPainter {
   final bool showGrid;
   final bool showAxes;
   final bool isDark;
+  final Color? gridColor;
   final Offset? tracePixel;
+  final ValueListenable<double> animTime;
 
   double _toPxX(double wx, Size size) =>
       ((wx - xMin) / (xMax - xMin)) * size.width;
@@ -558,11 +618,16 @@ class _Quds2DCanvasPainter extends CustomPainter {
     final stepY = _niceStep(spanY, (size.height / 58).round().clamp(4, 10));
 
     if (showGrid) {
+      final baseMajor = gridColor ??
+          (isDark ? const Color(0xFF24344D) : const Color(0xFFE2E8F0));
+      final baseMinor = gridColor != null
+          ? gridColor!.withValues(alpha: 0.45)
+          : (isDark ? const Color(0xFF1A2538) : const Color(0xFFF1F5F9));
       final minorPaint = Paint()
-        ..color = isDark ? const Color(0xFF1A2538) : const Color(0xFFF1F5F9)
+        ..color = baseMinor
         ..strokeWidth = 0.8;
       final majorPaint = Paint()
-        ..color = isDark ? const Color(0xFF24344D) : const Color(0xFFE2E8F0)
+        ..color = baseMajor
         ..strokeWidth = 1.1;
 
       final minorX = stepX / 2.0;
@@ -787,6 +852,18 @@ class _Quds2DCanvasPainter extends CustomPainter {
           if (x1 != null && y1 != null && x2 != null && y2 != null) {
             final a = Offset(_toPxX(x1, size), _toPxY(y1, size));
             final b = Offset(_toPxX(x2, size), _toPxY(y2, size));
+            if (raw['glow'] == true) {
+              canvas.drawLine(
+                a,
+                b,
+                Paint()
+                  ..color = color.withValues(alpha: 0.28)
+                  ..strokeWidth = strokeWidth * 2.8
+                  ..strokeCap = StrokeCap.round
+                  ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0)
+                  ..isAntiAlias = true,
+              );
+            }
             final lp = Paint()
               ..color = color
               ..strokeWidth = strokeWidth
@@ -806,6 +883,90 @@ class _Quds2DCanvasPainter extends CustomPainter {
             } else {
               canvas.drawLine(a, b, lp);
             }
+          }
+
+        case 'arrow':
+          final x1 = _toDouble(raw['x1']);
+          final y1 = _toDouble(raw['y1']);
+          final x2 = _toDouble(raw['x2']);
+          final y2 = _toDouble(raw['y2']);
+          if (x1 != null && y1 != null && x2 != null && y2 != null) {
+            final a = Offset(_toPxX(x1, size), _toPxY(y1, size));
+            final b = Offset(_toPxX(x2, size), _toPxY(y2, size));
+            final delta = b - a;
+            final dist = delta.distance;
+            if (dist > 1.0) {
+              final headSize = (_toDouble(raw['headSize']) ?? 8.0)
+                  .clamp(4.0, math.min(20.0, dist * 0.6))
+                  .toDouble();
+              final dir = delta / dist;
+              final perp = Offset(-dir.dy, dir.dx);
+              final shaftEnd = b - dir * (headSize * 0.7);
+              if (raw['glow'] == true) {
+                canvas.drawLine(
+                  a,
+                  shaftEnd,
+                  Paint()
+                    ..color = color.withValues(alpha: 0.30)
+                    ..strokeWidth = strokeWidth * 2.6
+                    ..strokeCap = StrokeCap.round
+                    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0)
+                    ..isAntiAlias = true,
+                );
+              }
+              canvas.drawLine(
+                a,
+                shaftEnd,
+                Paint()
+                  ..color = color
+                  ..strokeWidth = strokeWidth
+                  ..strokeCap = StrokeCap.round
+                  ..isAntiAlias = true,
+              );
+              final headPath = Path()
+                ..moveTo(b.dx, b.dy)
+                ..lineTo(
+                  (b - dir * headSize + perp * (headSize * 0.48)).dx,
+                  (b - dir * headSize + perp * (headSize * 0.48)).dy,
+                )
+                ..lineTo(
+                  (b - dir * headSize - perp * (headSize * 0.48)).dx,
+                  (b - dir * headSize - perp * (headSize * 0.48)).dy,
+                )
+                ..close();
+              canvas.drawPath(
+                headPath,
+                Paint()
+                  ..color = color
+                  ..style = PaintingStyle.fill
+                  ..isAntiAlias = true,
+              );
+            }
+          }
+
+        case 'flow':
+          _paintFlowShape(canvas, size, raw, color);
+
+        case 'badge':
+          final bx = _toDouble(raw['x']);
+          final by = _toDouble(raw['y']);
+          final bTxt = '${raw['text'] ?? ''}';
+          if (bx != null && by != null && bTxt.isNotEmpty) {
+            _paintBadgePill(
+              canvas,
+              Offset(_toPxX(bx, size), _toPxY(by, size)),
+              bTxt,
+              textColor: color,
+              bgColor: _parseHexColor(raw['bg']) ?? const Color(0xFF0F172A),
+              borderColor: _parseHexColor(raw['borderColor']) ??
+                  color.withValues(alpha: 0.72),
+              fontSize: _toDouble(raw['size']) ?? 11.0,
+              radius: _toDouble(raw['radius']) ?? 6.0,
+              px: _toDouble(raw['px']) ?? 7.0,
+              py: _toDouble(raw['py']) ?? 3.0,
+              bold: raw['bold'] != false,
+              align: '${raw['align'] ?? 'center'}',
+            );
           }
 
         case 'polygon':
@@ -902,6 +1063,17 @@ class _Quds2DCanvasPainter extends CustomPainter {
             final radiusPx =
                 pixelR ?? (worldR / spanX * size.width).clamp(1.2, 240.0);
             final center = Offset(_toPxX(cx, size), _toPxY(cy, size));
+            if (raw['glow'] == true) {
+              final gR = _toDouble(raw['glowRadius']) ?? (radiusPx * 2.8);
+              canvas.drawCircle(
+                center,
+                gR,
+                Paint()
+                  ..color = (fill ?? color).withValues(alpha: 0.34)
+                  ..maskFilter = MaskFilter.blur(BlurStyle.normal, gR * 0.45)
+                  ..isAntiAlias = true,
+              );
+            }
             if (fill != null) {
               canvas.drawCircle(
                 center,
@@ -985,18 +1157,29 @@ class _Quds2DCanvasPainter extends CustomPainter {
           final ty = _toDouble(raw['y']);
           final txt = '${raw['text'] ?? ''}';
           if (tx != null && ty != null && txt.isNotEmpty) {
+            final align = '${raw['align'] ?? 'left'}'.toLowerCase();
+            final bold = raw['bold'] != false;
             final tp = TextPainter(
               text: TextSpan(
                 text: txt,
                 style: TextStyle(
                   color: color,
                   fontSize: _toDouble(raw['size']) ?? 11.5,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
                 ),
               ),
               textDirection: TextDirection.ltr,
             )..layout();
-            tp.paint(canvas, Offset(_toPxX(tx, size), _toPxY(ty, size)));
+            var px = _toPxX(tx, size);
+            var py = _toPxY(ty, size);
+            if (align == 'center') {
+              px -= tp.width * 0.5;
+              py -= tp.height * 0.5;
+            } else if (align == 'right') {
+              px -= tp.width;
+              py -= tp.height * 0.5;
+            }
+            tp.paint(canvas, Offset(px, py));
           }
       }
     }
@@ -1064,6 +1247,204 @@ class _Quds2DCanvasPainter extends CustomPainter {
       );
       tp.paint(canvas, Offset(bx + 8, by + 6));
     }
+  }
+
+  void _paintFlowShape(
+    Canvas canvas,
+    Size size,
+    Map<Object?, Object?> raw,
+    Color color,
+  ) {
+    if (raw['active'] == false) return;
+    final ptsRaw = raw['points'];
+    if (ptsRaw is! List || ptsRaw.length < 2) return;
+    final screenPts = <Offset>[];
+    for (final p in ptsRaw) {
+      if (p is! List || p.length < 2) continue;
+      final wx = _toDouble(p[0]);
+      final wy = _toDouble(p[1]);
+      if (wx == null || wy == null) continue;
+      screenPts.add(Offset(_toPxX(wx, size), _toPxY(wy, size)));
+    }
+    if (screenPts.length < 2) return;
+
+    // Arc-length table for constant-velocity motion along multi-segment paths.
+    final cumLen = <double>[0.0];
+    var totalLen = 0.0;
+    for (var i = 1; i < screenPts.length; i++) {
+      totalLen += (screenPts[i] - screenPts[i - 1]).distance;
+      cumLen.add(totalLen);
+    }
+    if (totalLen < 1.0) return;
+
+    Offset sampleAt(double u) {
+      final target = u.clamp(0.0, 1.0) * totalLen;
+      for (var i = 1; i < cumLen.length; i++) {
+        if (target <= cumLen[i] || i == cumLen.length - 1) {
+          final segLen = math.max(1e-6, cumLen[i] - cumLen[i - 1]);
+          final localT = ((target - cumLen[i - 1]) / segLen).clamp(0.0, 1.0);
+          return Offset.lerp(screenPts[i - 1], screenPts[i], localT)!;
+        }
+      }
+      return screenPts.last;
+    }
+
+    final speed = _toDouble(raw['speed']) ?? 1.0;
+    final count = ((_toDouble(raw['count']) ?? 2).round()).clamp(1, 24);
+    final radius = (_toDouble(raw['radius']) ?? 5.0).clamp(2.0, 18.0);
+    final glow = raw['glow'] != false;
+    final glowRadius =
+        (_toDouble(raw['glowRadius']) ?? (radius * 2.9)).clamp(4.0, 42.0);
+    final trail = raw['trail'] != false;
+    final trailLength =
+        (_toDouble(raw['trailLength']) ?? 0.14).clamp(0.02, 0.45);
+    final phase = _toDouble(raw['phase']) ?? 0.0;
+    final coreColor = _parseHexColor(raw['coreColor']) ?? Colors.white;
+    final t = animTime.value;
+    // Normalize speed so speed=1.0 traverses ~120px/sec cleanly across path lengths.
+    final cycleRate = (speed * 72.0) / math.max(48.0, totalLen);
+
+    Offset? badgeAnchor;
+    for (var i = 0; i < count; i++) {
+      final rawU = (phase + i / count + t * cycleRate) % 1.0;
+      final u = rawU < 0 ? rawU + 1.0 : rawU;
+      final pos = sampleAt(u);
+      if (i == 0) badgeAnchor = pos;
+
+      if (trail && speed.abs() > 1e-4) {
+        final dirSign = speed >= 0 ? -1.0 : 1.0;
+        const steps = 6;
+        for (var s = steps; s >= 1; s--) {
+          final frac = s / steps;
+          final tu = u + dirSign * trailLength * frac;
+          if (tu < 0.0 || tu > 1.0) continue;
+          final tp = sampleAt(tu);
+          final alpha = (1.0 - frac) * 0.34;
+          final tr = radius * (1.0 - frac * 0.55);
+          canvas.drawCircle(
+            tp,
+            tr,
+            Paint()
+              ..color = color.withValues(alpha: alpha)
+              ..isAntiAlias = true,
+          );
+        }
+      }
+
+      if (glow) {
+        canvas.drawCircle(
+          pos,
+          glowRadius,
+          Paint()
+            ..color = color.withValues(alpha: 0.28)
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, glowRadius * 0.48)
+            ..isAntiAlias = true,
+        );
+        canvas.drawCircle(
+          pos,
+          radius * 1.55,
+          Paint()
+            ..color = color.withValues(alpha: 0.48)
+            ..isAntiAlias = true,
+        );
+      }
+
+      canvas.drawCircle(
+        pos,
+        radius,
+        Paint()
+          ..color = color
+          ..isAntiAlias = true,
+      );
+      canvas.drawCircle(
+        pos,
+        radius * 0.48,
+        Paint()
+          ..color = coreColor
+          ..isAntiAlias = true,
+      );
+    }
+
+    final badgeText = raw['badge'] is String ? (raw['badge'] as String) : '';
+    if (badgeText.isNotEmpty && badgeAnchor != null) {
+      final ox = _toDouble(raw['badgeOffsetX']) ?? 0.0;
+      final oy = _toDouble(raw['badgeOffsetY']) ?? -22.0;
+      _paintBadgePill(
+        canvas,
+        Offset(
+          (badgeAnchor.dx + ox).clamp(26.0, size.width - 26.0),
+          (badgeAnchor.dy + oy).clamp(16.0, size.height - 16.0),
+        ),
+        badgeText,
+        textColor: Colors.white,
+        bgColor: _parseHexColor(raw['badgeBg']) ?? const Color(0xE60F172A),
+        borderColor: _parseHexColor(raw['badgeBorder']) ?? color,
+        fontSize: 10.5,
+        radius: 6.0,
+        px: 6.5,
+        py: 2.5,
+        bold: true,
+        align: 'center',
+      );
+    }
+  }
+
+  void _paintBadgePill(
+    Canvas canvas,
+    Offset anchor,
+    String text, {
+    required Color textColor,
+    required Color bgColor,
+    required Color borderColor,
+    required double fontSize,
+    required double radius,
+    required double px,
+    required double py,
+    required bool bold,
+    required String align,
+  }) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: textColor,
+          fontSize: fontSize,
+          fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final w = tp.width + px * 2;
+    final h = tp.height + py * 2;
+    double left;
+    switch (align.toLowerCase()) {
+      case 'left':
+        left = anchor.dx;
+      case 'right':
+        left = anchor.dx - w;
+      default:
+        left = anchor.dx - w * 0.5;
+    }
+    final top = anchor.dy - h * 0.5;
+    final rr = RRect.fromRectAndRadius(
+      Rect.fromLTWH(left, top, w, h),
+      Radius.circular(radius),
+    );
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..color = bgColor
+        ..isAntiAlias = true,
+    );
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..isAntiAlias = true,
+    );
+    tp.paint(canvas, Offset(left + px, top + py));
   }
 
   @override

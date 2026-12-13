@@ -727,6 +727,7 @@ QudsHostModule buildQudsUiModule({
       'key': named['key'],
       'height': named['height'] ?? 340,
       'bg': named['bg'],
+      'gridColor': named['gridColor'],
       'xMin': named['xMin'] ?? -10.0,
       'xMax': named['xMax'] ?? 10.0,
       'yMin': named['yMin'] ?? -6.0,
@@ -738,6 +739,9 @@ QudsHostModule buildQudsUiModule({
       'showBounds': named['showBounds'],
       'lockAspect': named['lockAspect'] ?? named['square'] ?? false,
       'allowTrace': named['allowTrace'] ?? true,
+      'animate': named['animate'] ?? false,
+      'playing': named['playing'] ?? true,
+      'timeScale': named['timeScale'] ?? 1.0,
       'shapes': named['shapes'] ?? firstPos(pos) ?? const <Object?>[],
       'legend': named['legend'],
       'onViewportChange': named['onViewportChange'],
@@ -745,7 +749,7 @@ QudsHostModule buildQudsUiModule({
       'payload': named['payload'],
     }),
     documentation:
-        'General-purpose interactive 2D world-coordinate vector canvas with pan, pinch/wheel zoom, optional grid/axes, uniform aspect lock, trace cursor, and generic geometric primitives.',
+        'General-purpose interactive 2D world-coordinate vector canvas with pan, pinch/wheel zoom, optional grid/axes, uniform aspect lock, native 60 FPS animation loop, trace cursor, and generic geometric/flow primitives.',
   );
 
   b.function(
@@ -775,8 +779,73 @@ QudsHostModule buildQudsUiModule({
       'color': named['color'] ?? '#64748B',
       'strokeWidth': named['strokeWidth'] ?? 1.6,
       'dashed': named['dashed'] ?? false,
+      'glow': named['glow'] ?? false,
     }),
     documentation: 'Generic 2D line segment primitive for ui.canvas.',
+  );
+
+  b.function(
+    'drawArrow',
+    (pos, named, _) => node('arrow', {
+      'kind': 'arrow',
+      'x1': named['x1'] ?? 0.0,
+      'y1': named['y1'] ?? 0.0,
+      'x2': named['x2'] ?? 1.0,
+      'y2': named['y2'] ?? 1.0,
+      'color': named['color'] ?? '#38BDF8',
+      'strokeWidth': named['strokeWidth'] ?? 2.0,
+      'headSize': named['headSize'] ?? 8.0,
+      'glow': named['glow'] ?? false,
+    }),
+    documentation:
+        'Generic 2D directional vector arrow primitive for ui.canvas.',
+  );
+
+  b.function(
+    'drawFlow',
+    (pos, named, _) => node('flow', {
+      'kind': 'flow',
+      'points': named['points'] ?? firstPos(pos) ?? const <Object?>[],
+      'color': named['color'] ?? '#22D3EE',
+      'coreColor': named['coreColor'] ?? '#FFFFFF',
+      'speed': named['speed'] ?? 1.2,
+      'count': named['count'] ?? 2,
+      'radius': named['radius'] ?? 5.0,
+      'glow': named['glow'] ?? true,
+      'glowRadius': named['glowRadius'],
+      'trail': named['trail'] ?? true,
+      'trailLength': named['trailLength'] ?? 0.16,
+      'phase': named['phase'] ?? 0.0,
+      'active': named['active'] ?? true,
+      'badge': named['badge'],
+      'badgeBg': named['badgeBg'] ?? '#0F172A',
+      'badgeBorder': named['badgeBorder'],
+      'badgeOffsetX': named['badgeOffsetX'] ?? 0.0,
+      'badgeOffsetY': named['badgeOffsetY'] ?? -22.0,
+    }),
+    documentation:
+        'Generic 60 FPS animated particles/pulses traveling along any 2D polyline path with optional glow halo, fading trail, and tracking badge.',
+  );
+
+  b.function(
+    'drawBadge',
+    (pos, named, _) => node('badge', {
+      'kind': 'badge',
+      'x': named['x'] ?? 0.0,
+      'y': named['y'] ?? 0.0,
+      'text': '${named['text'] ?? firstPos(pos) ?? ''}',
+      'color': named['color'] ?? '#F8FAFC',
+      'bg': named['bg'] ?? '#0F172A',
+      'borderColor': named['borderColor'],
+      'size': named['size'] ?? 11.0,
+      'radius': named['radius'] ?? 6.0,
+      'px': named['px'] ?? 7.0,
+      'py': named['py'] ?? 3.0,
+      'bold': named['bold'] ?? true,
+      'align': '${named['align'] ?? 'center'}',
+    }),
+    documentation:
+        'Generic 2D world-space framed pill/badge label primitive for ui.canvas.',
   );
 
   b.function(
@@ -818,6 +887,8 @@ QudsHostModule buildQudsUiModule({
       'color': named['color'] ?? '#2563EB',
       'fill': named['fill'],
       'strokeWidth': named['strokeWidth'] ?? 1.6,
+      'glow': named['glow'] ?? false,
+      'glowRadius': named['glowRadius'],
     }),
     documentation: 'Generic 2D circle / point marker primitive for ui.canvas.',
   );
@@ -831,8 +902,38 @@ QudsHostModule buildQudsUiModule({
       'text': '${named['text'] ?? firstPos(pos) ?? ''}',
       'color': named['color'] ?? '#0F172A',
       'size': named['size'] ?? 11.5,
+      'align': '${named['align'] ?? 'left'}',
+      'bold': named['bold'] ?? true,
     }),
     documentation: 'Generic 2D world-space text label primitive for ui.canvas.',
+  );
+
+  b.function(
+    'formula',
+    (pos, named, _) => node('formula', {
+      'key': named['key'],
+      'expr': '${named['expr'] ?? firstPos(pos) ?? ''}',
+      'color': named['color'],
+      'size': named['size'] ?? 15.5,
+      'bold': named['bold'] ?? false,
+      'align': '${named['align'] ?? 'start'}',
+    }),
+    documentation:
+        'General-purpose structured math formula renderer supporting stacked \\frac{a}{b}, subscripts x_{i}, superscripts x^{n}, \\sqrt{x}, and Greek/math symbols in clean LTR layout.',
+  );
+
+  b.function(
+    'ticker',
+    (pos, named, _) => node('ticker', {
+      'key': named['key'],
+      'intervalMs': named['intervalMs'] ?? 2500,
+      'running': named['running'] ?? true,
+      'onTick': named['onTick'] ?? named['onAction'],
+      'payload': named['payload'],
+      'child': named['child'] ?? firstPos(pos),
+    }),
+    documentation:
+        'General-purpose periodic step timer widget firing `onTick` every `intervalMs` while `running` is true.',
   );
 
   b.function(

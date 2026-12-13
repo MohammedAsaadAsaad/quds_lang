@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -163,6 +164,10 @@ class QudsSduiRenderer {
         return _buildTabs(context, node);
       case 'segmentedTabs':
         return _buildSegmentedTabs(context, node);
+      case 'formula':
+        return _buildFormula(context, node);
+      case 'ticker':
+        return _buildTicker(context, node);
       case 'dialog':
         return _buildDialog(context, node);
       case 'transition':
@@ -1657,6 +1662,51 @@ class QudsSduiRenderer {
     );
   }
 
+  Widget _buildFormula(BuildContext context, Map<Object?, Object?> node) {
+    final expr = '${node['expr'] ?? ''}';
+    final color =
+        _parseColor(node['color']) ?? Theme.of(context).colorScheme.onSurface;
+    final size = (_asDouble(node['size']) ?? 15.5).clamp(10.0, 42.0);
+    final bold = node['bold'] == true;
+    final alignStr = '${node['align'] ?? 'start'}'.toLowerCase();
+    final wrapAlign = switch (alignStr) {
+      'center' => WrapAlignment.center,
+      'end' || 'right' => WrapAlignment.end,
+      _ => WrapAlignment.start,
+    };
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: _QudsFormulaView(
+        key: node['key'] != null ? ValueKey('formula_${node['key']}') : null,
+        expr: expr,
+        color: color,
+        fontSize: size,
+        bold: bold,
+        alignment: wrapAlign,
+      ),
+    );
+  }
+
+  Widget _buildTicker(BuildContext context, Map<Object?, Object?> node) {
+    final keyStr = node['key'] as String?;
+    final intervalMs = (_asInt(node['intervalMs']) ?? 2500).clamp(250, 60000);
+    final running = node['running'] != false;
+    final onTick = node['onTick'] as String?;
+    final payload = _asStringMap(node['payload']);
+    final child = _renderChild(context, node['child']);
+    return _QudsPeriodicTicker(
+      key: keyStr != null ? ValueKey('ticker_$keyStr') : null,
+      intervalMs: intervalMs,
+      running: running,
+      onTick: () {
+        if (onTick != null && onTick.isNotEmpty) {
+          onAction(onTick, payload);
+        }
+      },
+      child: child,
+    );
+  }
+
   Widget _buildDialog(BuildContext context, Map<Object?, Object?> node) {
     if (node['open'] == false) return const SizedBox.shrink();
     final keyStr = node['key'] as String?;
@@ -2427,4 +2477,325 @@ class _WaveRevealClipper extends CustomClipper<Path> {
   @override
   bool shouldReclip(covariant _WaveRevealClipper oldClipper) =>
       (oldClipper.progress - progress).abs() > 1e-4;
+}
+
+/// General-purpose lightweight math formula renderer supporting stacked
+/// `\frac{num}{den}`, subscripts `x_{i}` / `x_i`, superscripts `x^{n}` / `x^2`,
+/// `\sqrt{x}`, and common Greek/math symbols with zero external dependencies.
+class _QudsFormulaView extends StatelessWidget {
+  const _QudsFormulaView({
+    super.key,
+    required this.expr,
+    required this.color,
+    required this.fontSize,
+    required this.bold,
+    required this.alignment,
+  });
+
+  final String expr;
+  final Color color;
+  final double fontSize;
+  final bool bold;
+  final WrapAlignment alignment;
+
+  static const Map<String, String> _symbols = {
+    'Omega': 'Ω',
+    'omega': 'ω',
+    'alpha': 'α',
+    'beta': 'β',
+    'gamma': 'γ',
+    'delta': 'δ',
+    'Delta': 'Δ',
+    'theta': 'θ',
+    'lambda': 'λ',
+    'mu': 'μ',
+    'pi': 'π',
+    'sigma': 'σ',
+    'Sigma': 'Σ',
+    'phi': 'φ',
+    'Phi': 'Φ',
+    'times': '×',
+    'cdot': '·',
+    'div': '÷',
+    'pm': '±',
+    'approx': '≈',
+    'neq': '≠',
+    'leq': '≤',
+    'geq': '≥',
+    'to': '→',
+    'rightarrow': '→',
+    'Rightarrow': '⇒',
+    'leftarrow': '←',
+    'infty': '∞',
+    'sum': '∑',
+    'int': '∫',
+    'degree': '°',
+    'quad': '   ',
+    'checkmark': '✓',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = _parseSequence(expr, fontSize);
+    return Wrap(
+      alignment: alignment,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      runSpacing: 6,
+      children: parts,
+    );
+  }
+
+  TextStyle _style(double sz, {bool italic = false}) => TextStyle(
+        color: color,
+        fontSize: sz,
+        fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
+        fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+        height: 1.18,
+      );
+
+  (String, int) _readBracedOrAtom(String s, int i) {
+    while (i < s.length && s[i] == ' ') {
+      i++;
+    }
+    if (i >= s.length) return ('', i);
+    if (s[i] == '{' || s[i] == '[') {
+      final openCh = s[i];
+      final closeCh = openCh == '{' ? '}' : ']';
+      var depth = 0;
+      final start = i + 1;
+      for (var k = i; k < s.length; k++) {
+        if (s[k] == openCh) {
+          depth++;
+        } else if (s[k] == closeCh) {
+          depth--;
+          if (depth == 0) {
+            return (s.substring(start, k), k + 1);
+          }
+        }
+      }
+      return (s.substring(start), s.length);
+    }
+    if (s[i] == '\\') {
+      var k = i + 1;
+      while (k < s.length && RegExp(r'[A-Za-z]').hasMatch(s[k])) {
+        k++;
+      }
+      return (s.substring(i, k), k);
+    }
+    return (s[i], i + 1);
+  }
+
+  List<Widget> _parseSequence(String src, double sz) {
+    final out = <Widget>[];
+    final buf = StringBuffer();
+
+    void flushBuf() {
+      if (buf.isEmpty) return;
+      final txt = buf.toString();
+      buf.clear();
+      out.add(Text(txt, style: _style(sz)));
+    }
+
+    var i = 0;
+    while (i < src.length) {
+      final ch = src[i];
+      if (ch == '\\') {
+        var k = i + 1;
+        while (k < src.length && RegExp(r'[A-Za-z]').hasMatch(src[k])) {
+          k++;
+        }
+        final cmd = src.substring(i + 1, k);
+        if (cmd == 'frac') {
+          flushBuf();
+          final (numStr, next1) = _readBracedOrAtom(src, k);
+          final (denStr, next2) = _readBracedOrAtom(src, next1);
+          final subSz = math.max(9.5, sz * 0.80);
+          out.add(
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: IntrinsicWidth(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: _parseSequence(numStr, subSz),
+                      ),
+                    ),
+                    Container(
+                      height: 1.3,
+                      margin: const EdgeInsets.symmetric(vertical: 2),
+                      color: color.withValues(alpha: 0.88),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: _parseSequence(denStr, subSz),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+          i = next2;
+          continue;
+        }
+        if (cmd == 'sqrt') {
+          flushBuf();
+          final (inner, next1) = _readBracedOrAtom(src, k);
+          out.add(
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Text('√', style: _style(sz * 1.08)),
+                Container(
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(
+                        color: color.withValues(alpha: 0.88),
+                        width: 1.2,
+                      ),
+                    ),
+                  ),
+                  padding: const EdgeInsets.only(left: 2, right: 2, top: 1),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: _parseSequence(inner, sz * 0.94),
+                  ),
+                ),
+              ],
+            ),
+          );
+          i = next1;
+          continue;
+        }
+        if (cmd == 'text' || cmd == 'mathrm') {
+          flushBuf();
+          final (inner, next1) = _readBracedOrAtom(src, k);
+          out.add(Text(inner, style: _style(sz)));
+          i = next1;
+          continue;
+        }
+        final sym = _symbols[cmd];
+        if (sym != null) {
+          buf.write(sym);
+          i = k;
+          continue;
+        }
+        if (cmd.isEmpty && k < src.length) {
+          final nextCh = src[k];
+          if (nextCh == ';' || nextCh == ',' || nextCh == ':') {
+            buf.write(' ');
+          } else {
+            buf.write(nextCh);
+          }
+          i = k + 1;
+          continue;
+        }
+        buf.write(cmd);
+        i = k;
+        continue;
+      }
+
+      if (ch == '_' || ch == '^') {
+        flushBuf();
+        final isSub = ch == '_';
+        final (scriptStr, next1) = _readBracedOrAtom(src, i + 1);
+        final subSz = math.max(8.5, sz * 0.70);
+        out.add(
+          Transform.translate(
+            offset: Offset(0, isSub ? sz * 0.24 : -sz * 0.24),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: _parseSequence(scriptStr, subSz),
+            ),
+          ),
+        );
+        i = next1;
+        continue;
+      }
+
+      if (ch == '{' || ch == '}') {
+        i++;
+        continue;
+      }
+
+      buf.write(ch);
+      i++;
+    }
+
+    flushBuf();
+    return out;
+  }
+}
+
+/// Safe general-purpose periodic step timer wrapper that dispatches `onTick`
+/// at `intervalMs` while `running` is true.
+class _QudsPeriodicTicker extends StatefulWidget {
+  const _QudsPeriodicTicker({
+    super.key,
+    required this.intervalMs,
+    required this.running,
+    required this.onTick,
+    required this.child,
+  });
+
+  final int intervalMs;
+  final bool running;
+  final VoidCallback onTick;
+  final Widget child;
+
+  @override
+  State<_QudsPeriodicTicker> createState() => _QudsPeriodicTickerState();
+}
+
+class _QudsPeriodicTickerState extends State<_QudsPeriodicTicker> {
+  Timer? _timer;
+
+  void _syncTimer() {
+    _timer?.cancel();
+    _timer = null;
+    if (widget.running) {
+      _timer = Timer.periodic(
+        Duration(milliseconds: widget.intervalMs),
+        (_) {
+          if (mounted && widget.running) {
+            widget.onTick();
+          }
+        },
+      );
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _syncTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant _QudsPeriodicTicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.running != widget.running ||
+        oldWidget.intervalMs != widget.intervalMs) {
+      _syncTimer();
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

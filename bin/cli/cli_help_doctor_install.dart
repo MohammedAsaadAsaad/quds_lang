@@ -666,7 +666,7 @@ Future<void> _update(List<String> arguments) async {
   final root = await _compilerRoot();
   final currentVersion = root != null
       ? _pubspecVersion(root)
-      : const String.fromEnvironment('quds.version', defaultValue: '0.2.0');
+      : const String.fromEnvironment('quds.version', defaultValue: '0.3.0');
   final effectiveVersion = currentVersion.isEmpty ? '0.0.0' : currentVersion;
   final installedAotFile = nativeCliInstallFile();
   final wantsAotUpdate = !disableAot &&

@@ -2,6 +2,40 @@
 
 All notable changes to the Quds compiler, SDK, and CLI are documented here.
 
+## 0.3.0
+
+Major **Quds 1.4 Language (`QUDS-140`–`QUDS-159`), Extensible Host Kernels (`QudsKernel`/`QudsFlutterKernel`), Pure-Quds Custom Widgets, Full Profiling/DAP/LSP Toolchain, and Developer Tools Update** release:
+
+### Quds 1.4 Language & Type System (Compiler + Interpreter Parity)
+- **Compile-Time Units & Compound Dimensional Algebra (`unit Name [wraps int|double]`):** Define strongly typed units (`unit Distance`, `unit Pixel wraps int`) and derived compound units (`unit Speed = Distance / Duration`, `unit Area = Distance * Distance`) with automatic dimensional multiplication/division and `to` unit conversions.
+- **Class & Wrapper `where` Invariants:** Enforce `where` invariants on `class`, `value class` (constructors, `copyWith`, deep `with:`, compile-time `const` E401), and single-line `type Port wraps int where 1 <= value <= 65535` with strict `to` and safe `to?` conversions.
+- **Deep Immutable Updates (`with:` / `with?:`):** Update deeply nested `value class` trees immutably (`order with: customer.address.city = "Jerusalem"`).
+- **Interface Delegation (`implements ... by`):** Primary-constructor shorthand delegation (`class CachedRepo(inner: UserRepo) implements UserRepo by inner`) with generic method forwarding, interpreter support, and augment/macro preservation.
+- **Compile-Time 1-to-1 Bijections (`QUDS-150`):** `bijection HttpStatus(code: int <-> label: String):` with compile-time uniqueness verification, `.forward`/`.backward`/`.lefts`/`.rights`, and named lookup accessors (`toLabel`, `toCode`).
+- **Type-Safe Bitflags (`QUDS-151`):** `flags Access:` with explicit or auto-assigned bit positions, composite masks, `|`, `&`, `~`, `^`, `in`, `.bits`, `.names`, `fromNames(...)`, and automatic `BigInt` upgrade beyond 31 base bits.
+- **Literal Union Types (`QUDS-152`):** `type Env = "dev" | "staging" | "prod"` with exhaustive `match`, `is`/`is!`, strict `to` / safe `to?`, and `.values`.
+- **Structured Concurrency (`QUDS-149`, `QUDS-154` & `QUDS-156`):** `await race:` (first-to-settle), `await settled:` (typed Record of `Result<T, Object>` outcomes without aborting siblings), and statically verified sendable local data passing in `await isolate:` (`E805` compile-time sendability checking lowered to non-capturing `Isolate.run` trampolines).
+- **Compile-Time Validated Typed Regex (`QUDS-155`):** `regex"..."flags` validates regex syntax and flags (`i`/`m`/`s`/`u`) at compile time, caches compiled `QudsRegex<T>` instances, and infers Dart 3 typed Record fields from named capture groups `(?<name>...)`.
+- **`:name` Argument & Record Shorthand (`QUDS-158`):** Pass local bindings without repetition across parenthesized calls (`User(:id, :name)`), indented blocks, records (`(:id, :name)`), and juxtaposed calls.
+- **Exact `dec"..."` & Arbitrary-Base `<base>r<digits>` Literals (`QUDS-159`):** Compile-time validated exact base-10 `Decimal` literals (`dec"0.1" + dec"0.2" == dec"0.3"`) and arbitrary base `2`–`36` fractional literals (`5r12.34`, `2r1010_0101.11`, `3r0.1`, `16rA.8`) backed by upgraded `Decimal` and new `RadixNumber` in `quds:math::exact::decimal`.
+- **Ergonomics & Loop Context:** Added `guard value is Pattern else:`, null-safe pipeline `|?>`, `String.trimIndent()`, multiline/async lambdas, flexible collection `if`/`else`, `Pattern`/`RegExp` String APIs, and `$.isLast`, `$.prev`, `$.next` loop context properties.
+
+### Standard SDK & Extensible Host Kernel Architecture
+- **New `quds:isolate` Standard Library:** Persistent `IsolateWorker` (`spawn`/`spawnAsync`/`send`/`trySend`/`sendAll` + `using` disposal), load-balanced `IsolatePool`, and zero-copy `TransferableTypedData` helpers (`packBytes`/`unpackBytes`).
+- **Expanded `quds:text`, `quds:async`, `quds:json`, `quds:math` & `quds:web`:** Typed regex helpers, `await settled` utilities, exact `Decimal`/`RadixNumber`, declarative `@web.*` decorator recognition in live analysis (`no false W002`), canonical `quds:*` auto-imports, and automatic `web` prelude binding in `routes.quds`.
+- **Two-Level Extensible Host Kernel (`QudsKernel` / `QudsFlutterKernel`):** Domain-specific apps (MATLAB/Simulink-style workbenches, circuit simulators, CAD tools) can embed Quds with isolated domain modules, zero-copy opaque host handles (`QudsHostHandle`/`QudsHostHandleStore`), isolated `.qapp` RPC bridging, `targetKernel` manifest matching, `quds_kernel.json` IDE schema autocomplete, native Flutter widget registries (`QudsWidgetRegistry`/`QudsKernelHostView`), and Level-2 pure-Quds custom display widgets (`ui.defineWidget`/`ui.widget`). Demonstrated in `examples/custom_kernel_lab` and the standalone **Quds Circuit Lab** platform.
+
+### Compiler, VM, Toolchain, LSP, DAP & QudsPad
+- **VM & Interop Upgrades:** Fused chained `List` pipelines (`map`/`where`/`fold`/`any`/`every`) into single zero-allocation VM loops, added O(1) `matchTable` jump tables, improved dynamic Dart/Flutter 3.11+ interop typing, unified `quds:ffi` VM/AOT parity, and fixed Web JS `Int64List`/shift portability.
+- **Profiler, Native Debugger & Test Runner:** Added `quds profile` (JSON, folded stacks, HTML flamegraph), native stepping DAP server (`QudsDapSession`) & `quds debug --vm` with lexical locals snapshots, `quds test --html` colorized line coverage, `--watch` mode, `--doc` doc-test runner, `quds doc` "Run in QudsPad" buttons, multi-file runtime stack trace source-map unmangling, and smart SHA-256 self-updating AOT `quds update`.
+- **LSP, Linter & Migrator:** Added LSP `inlayHint`, `references`, `documentSymbol`, `workspace/symbol`, and Call Hierarchy; bool/nullable `match` exhaustiveness + `prefer_value_class`/`prefer_if_let` auto-fixers; and Dart→Quds `@Json value class` collapsing with line-reduction metrics.
+- **QudsPad & VS Code Extension (`0.2.0`):** Upgraded QudsPad Web Playground with instant Dart→Quds converter tab, in-browser Profile hotspots tab, `?embed=1`/`?example=` URL mode, eager 2D/3D touch/orbit/zoom, and Quds-vs-Dart 1.4 showcase examples; upgraded VS Code extension to `0.2.0` with Quds 1.4 grammar & `lint --fix`/`audit`/`profile` commands.
+
+### Developer Tools Suite Updates
+- **Quds IDE (`v3.7.7`):** Added Flutter Native AOT project template & one-click Run in Quds Player, true inline code folding across all block types (`:`, `()`, `[]`, `{}`, `"""`, `/* */` + JSON/Dart/JS/CSS/HTML/YAML), pixel-exact Word Wrap gutter alignment, live docked Diagnostics & Quick Fix panel, zero-freeze mobile editing/resume stability, and Android `QudsWebForegroundService` + partial wake lock keeping local `QudsHttpServer` responsive while browsing in Chrome.
+- **Quds Player (`v2.4.0`):** Added general-purpose 60 FPS canvas `drawFlow`/`drawArrow`/`drawBadge`, `ui.formula` math renderer, `ui.ticker`, package-icon interactive notifications with actions, 2-stage OS permissions, draggable/swipeable tabs, cinematic transitions, 1:1 QR canvas, and `ui.defineWidget`/`targetKernel` support.
+- **Quds Studio (`v7.5.0`) & Quds Web Control (`v4.0.0`):** Full Quds 1.4 (`QUDS-150`–`159`) tooling sync and Android foreground service support for local workspaces.
+
 ## 0.2.0
 
 First non-prerelease `0.x` milestone introducing **Quds 1.3 Language Ergonomics**, a **9.4×–292.8× faster incremental compiler**, **Native AOT `quds` CLI (25 ms startup / 965× speedup)**, **class-method Bytecode VM compilation (5.35× faster)**, **multi-core Isolate builds (`--jobs=auto`)**, **first-class tooling (`lint --fix`, `test --coverage`, `doc --serve`, `compile exe/wasm --html`, `lock`, `audit`, Rust-grade rich diagnostics & `--format=json`)**, **policy-gated `quds:ffi`**, **clean modular core architecture (45 focused files)**, **Quds IDE `v3.5.0`**, and **Desktop Installer `v2.2.0`**:

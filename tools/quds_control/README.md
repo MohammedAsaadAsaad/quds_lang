@@ -16,7 +16,7 @@ Cross-platform Flutter cockpit (Android, Linux, macOS, Windows) for launching a 
 ## Run & Test
 
 ```bash
-cd examples/flutter_app/quds_control
+cd tools/quds_control
 flutter pub get
 flutter analyze
 flutter test

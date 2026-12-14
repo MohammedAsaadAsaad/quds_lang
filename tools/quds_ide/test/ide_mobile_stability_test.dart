@@ -14,6 +14,18 @@ import '../.dart_tool/quds/out/lib/main.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  late Directory isolatedRoot;
+  setUp(() {
+    isolatedRoot = Directory.systemTemp.createTempSync('quds_ide_mobile_test_');
+    pm.IdeProjectPaths.rootOverride = isolatedRoot.path;
+  });
+  tearDown(() {
+    pm.IdeProjectPaths.rootOverride = '';
+    if (isolatedRoot.existsSync()) {
+      isolatedRoot.deleteSync(recursive: true);
+    }
+  });
+
   testWidgets(
       'Mobile stability: zero idle frame loop, no sticky-scroll oscillation, fast 330-line scroll & wrap',
       (tester) async {

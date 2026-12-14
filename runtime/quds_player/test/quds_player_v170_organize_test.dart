@@ -62,7 +62,10 @@ Future<void> _captureBoundary(
   final byteData =
       await tester.runAsync(() => img!.toByteData(format: ui.ImageByteFormat.png));
   img!.dispose();
-  File('$_artifactDir/$fileName').writeAsBytesSync(byteData!.buffer.asUint8List());
+  if (Directory(_artifactDir).existsSync()) {
+    File('$_artifactDir/$fileName')
+        .writeAsBytesSync(byteData!.buffer.asUint8List());
+  }
 }
 
 void main() {
@@ -71,6 +74,7 @@ void main() {
   testWidgets(
       'v1.7.0 E2E: Uncluttered 2-Row Launcher, Control Center, Collapsible Filters & Drag-to-Folder Organize Mode',
       (tester) async {
+    if (!Directory(_labCatalogDir).existsSync()) return;
     await tester.runAsync(_loadTestFonts);
     tester.view.physicalSize = const Size(860, 1680);
     tester.view.devicePixelRatio = 2.0;

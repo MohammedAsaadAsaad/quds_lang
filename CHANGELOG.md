@@ -35,6 +35,7 @@ Major **Quds 1.4 Language (`QUDS-140`–`QUDS-159`), Extensible Host Kernels (`Q
 - **Quds IDE (`v3.7.7`):** Added Flutter Native AOT project template & one-click Run in Quds Player, true inline code folding across all block types (`:`, `()`, `[]`, `{}`, `"""`, `/* */` + JSON/Dart/JS/CSS/HTML/YAML), pixel-exact Word Wrap gutter alignment, live docked Diagnostics & Quick Fix panel, zero-freeze mobile editing/resume stability, and Android `QudsWebForegroundService` + partial wake lock keeping local `QudsHttpServer` responsive while browsing in Chrome.
 - **Quds Player (`v2.4.0`):** Added general-purpose 60 FPS canvas `drawFlow`/`drawArrow`/`drawBadge`, `ui.formula` math renderer, `ui.ticker`, package-icon interactive notifications with actions, 2-stage OS permissions, draggable/swipeable tabs, cinematic transitions, 1:1 QR canvas, and `ui.defineWidget`/`targetKernel` support.
 - **Quds Studio (`v7.5.0`) & Quds Web Control (`v4.0.0`):** Full Quds 1.4 (`QUDS-150`–`159`) tooling sync and Android foreground service support for local workspaces.
+- **Quds Desktop Installer (`v2.3.0`):** Updated single-file Windows (`.exe`), macOS (`.dmg`), and Linux (ELF) installers targeting `0.3.0` and bundling **Native AOT `quds` CLI `0.3.0`**, **Quds IDE `v3.7.7`**, **Quds Player `v2.4.0`**, **Quds Web Control `v4.0.0`**, and optional **Quds Studio `v7.5.0`**.
 
 ## 0.2.0
 

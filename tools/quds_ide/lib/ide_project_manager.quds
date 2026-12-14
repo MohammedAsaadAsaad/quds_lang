@@ -25,7 +25,15 @@ class IdeExportResult:
   osIconNote: String required
   bundledPackages: List<String> = []
 
+class IdeProjectPaths:
+  static var rootOverride: String = ""
+
 ideProjectsRoot() async -> Future<Directory>:
+  if IdeProjectPaths.rootOverride.isNotEmpty:
+    ov = Directory(IdeProjectPaths.rootOverride)
+    if not ov.existsSync():
+      ov.createSync(recursive: true)
+    return ov
   try:
     docs = await getApplicationDocumentsDirectory()
     dir = Directory("{docs.path}/QudsProjects")

@@ -54,9 +54,10 @@ Future<void> _capturePng(
   final bytes = await tester
       .runAsync(() => img!.toByteData(format: ui.ImageByteFormat.png));
   img!.dispose();
-  final f = File('$_artDir/$fileName');
-  f.parent.createSync(recursive: true);
-  f.writeAsBytesSync(bytes!.buffer.asUint8List());
+  if (Directory(_artDir).existsSync()) {
+    final f = File('$_artDir/$fileName');
+    f.writeAsBytesSync(bytes!.buffer.asUint8List());
+  }
 }
 
 void main() {

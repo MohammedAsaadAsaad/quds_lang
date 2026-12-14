@@ -2078,7 +2078,8 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
     if (existing is QudsClass) return existing;
     if (onImport != null) {
       await onImport!(
-        ImportDeclaration('quds:math::exact::decimal', null, span, show: [name]),
+        ImportDeclaration('quds:math::exact::decimal', null, span,
+            show: [name]),
         globalEnv,
       );
       final loaded =

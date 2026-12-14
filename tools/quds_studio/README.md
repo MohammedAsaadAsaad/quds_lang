@@ -1,6 +1,6 @@
-# Quds Studio (`v7.2`) — Interactive Scientific, Game & Web IDE
+# Quds Studio (`v7.5.0`) — Interactive Scientific, Game & Web IDE
 
-Cross-platform Flutter IDE (Android, Linux, macOS, Windows, Web) powered entirely by `package:quds/interpreter.dart`, `package:quds/editor_engine.dart`, and `package:quds/web.dart` — zero external Dart SDK required on end-user devices, backed by the pure-Dart **Quds Register Bytecode VM (`65.5 ms` across 8 core benchmarks — 28.7× faster than Python 3.12, 15.3× faster than JS V8 Ignition, 8.6× faster than PHP 8.3, and 1.71× geomean / 1.98× total faster than Node.js v22 V8 JIT, winning 7/8 benchmarks with zero JIT)**.
+Cross-platform Flutter IDE (Android, Linux, macOS, Windows, Web) powered entirely by `package:quds/interpreter.dart`, `package:quds/editor_engine.dart`, and `package:quds/web.dart` — zero external Dart SDK required on end-user devices, supporting **Quds 1.4 (`QUDS-140`–`QUDS-159`)** on the pure-Dart **Quds Register Bytecode VM (`65.5 ms` across 8 core benchmarks — 28.7× faster than Python 3.12, 15.3× faster than JS V8 Ignition, 8.6× faster than PHP 8.3, and 1.71× geomean / 1.98× total faster than Node.js v22 V8 JIT, winning 7/8 benchmarks with zero JIT)**.
 
 ## Highlights
 
@@ -16,7 +16,7 @@ Cross-platform Flutter IDE (Android, Linux, macOS, Windows, Web) powered entirel
 ## Run & Test
 
 ```sh
-cd examples/flutter_app/quds_studio
+cd tools/quds_studio
 flutter pub get
 flutter analyze --no-fatal-infos
 flutter test

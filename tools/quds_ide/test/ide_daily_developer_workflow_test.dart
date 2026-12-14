@@ -59,10 +59,12 @@ Future<void> _capturePng(
     return data!.buffer.asUint8List();
   });
   expect(bytes, isNotNull);
-  final out = File('$_artifactDir/$fileName');
-  await tester.runAsync(() async {
-    await out.writeAsBytes(bytes!);
-  });
+  if (Directory(_artifactDir).existsSync()) {
+    final out = File('$_artifactDir/$fileName');
+    await tester.runAsync(() async {
+      await out.writeAsBytes(bytes!);
+    });
+  }
 }
 
 void main() {

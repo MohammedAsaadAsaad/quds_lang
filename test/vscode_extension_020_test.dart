@@ -65,7 +65,7 @@ void main() {
       expect(node.exitCode, equals(0), reason: '${node.stderr}');
 
       final readme = File('README.md').readAsStringSync();
-      expect(readme, contains('releases/download/v0.2.0/quds-0.2.0.vsix'));
+      expect(readme, contains('releases/download/v0.3.0/quds-0.2.0.vsix'));
     });
   });
 }

@@ -1142,11 +1142,13 @@ void main() {
     });
 
     test(
-        'v2.2.0 targets Quds 0.2.0, bundles Quds IDE 3.5.0+20, and detects native AOT CLI bundle',
+        'v2.3.0 targets Quds 0.3.0, bundles Quds IDE 3.7.7+29 / Player 2.4.0+21 / Studio 7.5.0+23, and detects native AOT CLI bundle',
         () {
-      expect(defaultQudsVersion, '0.2.0');
+      expect(defaultQudsVersion, '0.3.0');
       const checker = QudsWebControlReleaseChecker();
-      expect(checker.bundledIdeVersion, '3.5.0+20');
+      expect(checker.bundledIdeVersion, '3.7.7+29');
+      expect(checker.bundledPlayerVersion, '2.4.0+21');
+      expect(checker.bundledStudioVersion, '7.5.0+23');
 
       final tmpDir = Directory.systemTemp.createTempSync('quds_aot_bundle_');
       try {
@@ -1176,7 +1178,7 @@ void main() {
         final steps = linuxEngine.buildSteps(
           const InstallPlan(
             source: InstallSource.pubDev,
-            qudsVersion: '0.2.0',
+            qudsVersion: '0.3.0',
             addToPath: true,
             removeLegacyQudsLang: false,
             installEditorSupport: false,

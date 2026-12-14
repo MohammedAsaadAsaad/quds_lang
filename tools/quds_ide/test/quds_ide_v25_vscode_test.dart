@@ -54,7 +54,9 @@ Future<void> _capture(
   final bd = await tester
       .runAsync(() => img!.toByteData(format: ui.ImageByteFormat.png));
   img!.dispose();
-  File('$_artifactDir/$fileName').writeAsBytesSync(bd!.buffer.asUint8List());
+  if (Directory(_artifactDir).existsSync()) {
+    File('$_artifactDir/$fileName').writeAsBytesSync(bd!.buffer.asUint8List());
+  }
 }
 
 void main() {

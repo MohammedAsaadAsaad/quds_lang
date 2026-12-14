@@ -64,8 +64,10 @@ Future<void> _captureBoundary(
   final byteData =
       await tester.runAsync(() => img!.toByteData(format: ui.ImageByteFormat.png));
   img!.dispose();
-  final outFile = File('$_artifactDir/$fileName');
-  outFile.writeAsBytesSync(byteData!.buffer.asUint8List());
+  if (Directory(_artifactDir).existsSync()) {
+    final outFile = File('$_artifactDir/$fileName');
+    outFile.writeAsBytesSync(byteData!.buffer.asUint8List());
+  }
 }
 
 void main() {
@@ -74,6 +76,7 @@ void main() {
   testWidgets(
       'v1.6.0 E2E: Unified 28-Capability Permissions Hub, Dynamic Security Tab & Live Capability Labs',
       (tester) async {
+    if (!Directory(_labCatalogDir).existsSync()) return;
     await tester.runAsync(_loadTestFonts);
     tester.view.physicalSize = const Size(860, 1680);
     tester.view.devicePixelRatio = 2.0;

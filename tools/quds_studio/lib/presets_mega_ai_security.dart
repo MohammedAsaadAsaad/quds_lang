@@ -98,14 +98,14 @@ for i in 1..n:
 
 meanX = sumX / n
 meanY = sumY / n
-var num = 0.0
+var numerator = 0.0
 var den = lambdaReg
 for i in 0..<n:
   dx = xs[i] - meanX
-  num = num + dx * (ys[i] - meanY)
+  numerator = numerator + dx * (ys[i] - meanY)
   den = den + dx * dx
 
-slope = num / den
+slope = numerator / den
 intercept = meanY - slope * meanX
 
 preds = []

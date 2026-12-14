@@ -73,8 +73,9 @@ Future<void> _capturePng(
       .runAsync(() => img!.toByteData(format: ui.ImageByteFormat.png));
   img!.dispose();
   final f = File(outPath);
-  f.parent.createSync(recursive: true);
-  f.writeAsBytesSync(bytes!.buffer.asUint8List());
+  if (f.parent.existsSync()) {
+    f.writeAsBytesSync(bytes!.buffer.asUint8List());
+  }
 }
 
 void main() {

@@ -1709,12 +1709,12 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   title: Text(
                     report.qudsIdeCheck.updateAvailable
                         ? t(
-                            'تحديث Quds IDE إلى الإصدار v${report.qudsIdeCheck.latestVersion ?? '3.5.0'}',
-                            'Update Quds IDE to v${report.qudsIdeCheck.latestVersion ?? '3.5.0'}',
+                            'تحديث Quds IDE إلى الإصدار v${report.qudsIdeCheck.latestVersion ?? '3.7.7'}',
+                            'Update Quds IDE to v${report.qudsIdeCheck.latestVersion ?? '3.7.7'}',
                           )
                         : t(
-                            'تثبيت بيئة التطوير المتكاملة Quds IDE (v3.5.0)',
-                            'Install Quds IDE Desktop App (v3.5.0)',
+                            'تثبيت بيئة التطوير المتكاملة Quds IDE (v3.7.7)',
+                            'Install Quds IDE Desktop App (v3.7.7)',
                           ),
                     style: const TextStyle(
                       fontSize: 13.5,
@@ -1724,12 +1724,12 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   subtitle: Text(
                     widget.engine.hasPrebuiltQudsIdeBundle()
                         ? t(
-                            'نسخة جاهزة ومضمّنة — أيقونة الشريط الانسيابي الجديدة، تخطيط VS Code مرن مع تحجيم ونقل اللوحات، مستكشف ملفات مضغوط، 13 قالباً، Hot-Reload، التشخيص الذكي، ومعاينة 2D/3D GPU.',
-                            'Prebuilt copy bundled — new smooth ribbon Q icon, VS Code resizable/repositionable panels, compact explorer, 13 templates, Stateful Hot-Reload, Smart Diagnostics & GPU 2D/3D preview.',
+                            'نسخة جاهزة ومضمّنة — دعم Quds 1.4 الكامل، طيّ الكتل والتفاف النصوص الدقيق، لوحة التشخيص والإصلاح الفوري، 14 قالباً (بما فيها Flutter Native AOT)، التشغيل المباشر في Quds Player، ومعاينة 2D/3D GPU.',
+                            'Prebuilt copy bundled — full Quds 1.4 support, true inline folding & pixel-exact Word Wrap, live Diagnostics & Quick Fix panel, 14 templates (incl. Flutter Native AOT), one-click Run in Quds Player & GPU 2D/3D preview.',
                           )
                         : t(
-                            'بيئة التطوير الرسمية Quds IDE v3.5 لكتابة وتجربة وتصدير مشاريع قدس 1.3 (تطبيقات، ألعاب 2D/3D، شادر، ومواقع ويب) بدون أدوات خارجية.',
-                            'Official standalone Quds IDE v3.5 for Quds 1.3 apps, 2D/3D games, shaders, web servers, pub.dev packages & signed .qapp bundles.',
+                            'بيئة التطوير الرسمية Quds IDE v3.7.7 لكتابة وتجربة وتصدير مشاريع قدس 1.4 (تطبيقات، ألعاب 2D/3D، شادر، ومواقع ويب) بدون أدوات خارجية.',
+                            'Official standalone Quds IDE v3.7.7 for Quds 1.4 apps, 2D/3D games, shaders, web servers, pub.dev packages & signed .qapp bundles.',
                           ),
                     style: TextStyle(fontSize: 12, color: _textSecondary),
                   ),
@@ -1772,12 +1772,12 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   title: Text(
                     report.qudsPlayerCheck.updateAvailable
                         ? t(
-                            'تحديث Quds Player إلى الإصدار v${report.qudsPlayerCheck.latestVersion ?? '2.1.1'}',
-                            'Update Quds Player to v${report.qudsPlayerCheck.latestVersion ?? '2.1.1'}',
+                            'تحديث Quds Player إلى الإصدار v${report.qudsPlayerCheck.latestVersion ?? '2.4.0'}',
+                            'Update Quds Player to v${report.qudsPlayerCheck.latestVersion ?? '2.4.0'}',
                           )
                         : t(
-                            'تثبيت مشغّل الحزم Quds Player (.qapp Runtime v2.1.1)',
-                            'Install Quds Player (.qapp Runtime Launcher v2.1.1)',
+                            'تثبيت مشغّل الحزم Quds Player (.qapp Runtime v2.4.0)',
+                            'Install Quds Player (.qapp Runtime Launcher v2.4.0)',
                           ),
                     style: const TextStyle(
                       fontSize: 13.5,
@@ -1787,12 +1787,12 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   subtitle: Text(
                     widget.engine.hasPrebuiltQudsPlayerBundle()
                         ? t(
-                            'نسخة جاهزة ومضمّنة داخل المثبّت — تشغّل حزم .qapp الموقّعة بـ Ed25519 مع 28 صلاحية موحّدة، خدمات خلفية متعددة النسخ، وطبقة توافق quds:channels.',
-                            'Prebuilt copy bundled inside this installer — runs Ed25519-signed .qapp bundles with 28 unified capabilities, background services, and quds:channels shims.',
+                            'نسخة جاهزة ومضمّنة — تشغّل حزم .qapp الموقّعة بـ Ed25519 مع 28 صلاحية موحّدة (بصلاحيات نظام ثنائية المرحلة)، إشعارات تفاعلية، أدوات ui.defineWidget المخصصة، targetKernel، وحركات انتقال سينمائية.',
+                            'Prebuilt copy bundled — runs Ed25519-signed .qapp bundles with 28 unified capabilities (2-stage OS permissions), interactive notifications, pure-Quds ui.defineWidget, targetKernel routing & cinematic transitions.',
                           )
                         : t(
-                            'مشغّل التطبيقات والخدمات الخلفية لحزم .qapp مع مركز الصلاحيات الموحّد وربط امتداد .qapp بالنظام.',
-                            'Universal .qapp launcher with 28-capability security hub, background services, and OS .qapp file association.',
+                            'مشغّل التطبيقات والخدمات الخلفية لحزم .qapp مع مركز الصلاحيات الموحّد، دعم أدوات ui.defineWidget المخصصة، وربط امتداد .qapp بالنظام.',
+                            'Universal .qapp launcher with 28-capability security hub, pure-Quds custom widgets, background services, and OS .qapp file association.',
                           ),
                     style: TextStyle(fontSize: 12, color: _textSecondary),
                   ),
@@ -1835,8 +1835,8 @@ class _InstallerWizardScreenState extends State<_InstallerWizardScreen> {
                   title: Text(
                     report.qudsStudioCheck.updateAvailable
                         ? t(
-                            'تحديث Quds Studio إلى الإصدار v${report.qudsStudioCheck.latestVersion ?? '7.4.0'} (اختياري)',
-                            'Update Quds Studio to v${report.qudsStudioCheck.latestVersion ?? '7.4.0'} (Optional)',
+                            'تحديث Quds Studio إلى الإصدار v${report.qudsStudioCheck.latestVersion ?? '7.5.0'} (اختياري)',
+                            'Update Quds Studio to v${report.qudsStudioCheck.latestVersion ?? '7.5.0'} (Optional)',
                           )
                         : t(
                             'تثبيت Quds Studio لتجربة اللغة ومشاهدة أكوادها (اختياري)',

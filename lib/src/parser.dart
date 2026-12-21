@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'ast.dart';
+import 'format_spec.dart';
 import 'library_uri.dart';
 import 'lexer.dart';
 import 'type_syntax.dart';
@@ -23,6 +24,7 @@ class Parser extends _ParserBase
     TokenKind.plusEquals,
     TokenKind.minusEquals,
     TokenKind.starEquals,
+    TokenKind.starStarEquals,
     TokenKind.slashEquals,
     TokenKind.questionQuestionEquals
   };

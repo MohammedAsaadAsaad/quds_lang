@@ -1706,11 +1706,11 @@ mixin _StatementParserMixin on _ParserBase {
       return range ? 5 : -2;
     }
     if (token.kind == TokenKind.tildeSlash) return 11;
+    if (token.kind == TokenKind.starStar) return 13;
     return switch (token.lexeme) {
       'or' => 1,
       'and' => 2,
-      '==' || '!=' => 3,
-      '<' || '<=' || '>' || '>=' => 4,
+      '==' || '!=' || '<' || '<=' || '>' || '>=' => 4,
       '|' => 6,
       '^' => 7,
       '&' => 8,
@@ -1753,7 +1753,7 @@ mixin _StatementParserMixin on _ParserBase {
         extent(start));
   }
 
-  /// `items[1]`, `text[1..]`, `text[..<n]`, and `items[1..3]`.
+  /// `items[1]`, `text[1..]`, `text[..<n]`, `items[1..3]`, and `items[0..10 step 2]`.
   ///
   /// A bound stops before `..`, so the range is the slice rather than a value
   /// used as an index. Comparisons inside the brackets stay part of a bound.
@@ -1761,16 +1761,32 @@ mixin _StatementParserMixin on _ParserBase {
     final span = object.span;
     if (at(TokenKind.dotDot) || at(TokenKind.dotDotLess)) {
       final inclusive = take().kind == TokenKind.dotDot;
-      final end = at(TokenKind.rightBracket) ? null : expression(range: false);
+      final end = (at(TokenKind.rightBracket) || word('step'))
+          ? null
+          : expression(range: false);
+      Expression? step;
+      if (word('step')) {
+        take();
+        step = expression(range: false);
+      }
       expect(TokenKind.rightBracket, ']');
-      return SliceExpression(object, null, end, inclusive, extent(span));
+      return SliceExpression(object, null, end, inclusive, extent(span),
+          step: step);
     }
     final start = expression(range: false);
     if (at(TokenKind.dotDot) || at(TokenKind.dotDotLess)) {
       final inclusive = take().kind == TokenKind.dotDot;
-      final end = at(TokenKind.rightBracket) ? null : expression(range: false);
+      final end = (at(TokenKind.rightBracket) || word('step'))
+          ? null
+          : expression(range: false);
+      Expression? step;
+      if (word('step')) {
+        take();
+        step = expression(range: false);
+      }
       expect(TokenKind.rightBracket, ']');
-      return SliceExpression(object, start, end, inclusive, extent(span));
+      return SliceExpression(object, start, end, inclusive, extent(span),
+          step: step);
     }
     expect(TokenKind.rightBracket, ']');
     return IndexExpression(object, start, extent(span));

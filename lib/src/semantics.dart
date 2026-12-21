@@ -8,6 +8,7 @@ import 'ast.dart';
 import 'checks.dart';
 import 'constants.dart';
 import 'dart_api.dart';
+import 'format_spec.dart';
 import 'libraries.dart';
 import 'radix_literals.dart';
 import 'regex_groups.dart';

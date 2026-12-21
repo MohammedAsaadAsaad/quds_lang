@@ -376,6 +376,15 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         final v = await _evalExpr(value, env);
         return '$text = ${qudsFormatValue(v)}';
 
+      case FormatSpecExpression(:final value, :final spec, :final shownText):
+        final v = await _evalExpr(value, env);
+        try {
+          final formatted = formatQudsValue(v, spec);
+          return shownText == null ? formatted : '$shownText=$formatted';
+        } on Object catch (e) {
+          throw QudsRuntimeException('$e', expr.span);
+        }
+
       case UnaryExpression(:final operator, :final operand):
         final v = await _evalExpr(operand, env);
         return _applyUnaryOp(operator, v, expr.span);
@@ -384,12 +393,14 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         return _evalBinary(left, operator, right, env, expr.span);
 
       case ChainComparison(:final operands, :final operators):
-        var lhs = await _evalExpr(operands.first, env);
+        final values = <Object?>[];
+        for (final opnd in operands) {
+          values.add(await _evalExpr(opnd, env));
+        }
         for (var i = 0; i < operators.length; i++) {
-          final rhs = await _evalExpr(operands[i + 1], env);
-          final ok = await _applyBinaryOp(lhs, operators[i], rhs, expr.span);
+          final ok = await _applyBinaryOp(
+              values[i], operators[i], values[i + 1], expr.span);
           if (ok != true) return false;
-          lhs = rhs;
         }
         return true;
 
@@ -558,7 +569,8 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
           :final object,
           :final start,
           :final end,
-          :final inclusive
+          :final inclusive,
+          :final step
         ):
         final container = await _evalExpr(object, env);
         final s = start == null
@@ -567,7 +579,10 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         final e = end == null
             ? null
             : _expectInt(await _evalExpr(end, env), end.span);
-        return _evalSlice(container, s, e, inclusive, expr.span);
+        final st = step == null
+            ? null
+            : _expectInt(await _evalExpr(step, env), step.span);
+        return _evalSlice(container, s, e, inclusive, expr.span, step: st);
 
       case MemberAccess(:final object, :final name, :final nullAware):
         final receiver = await _evalExpr(object, env);
@@ -1609,7 +1624,30 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         throw QudsRuntimeException(
             'Operator `%` requires numeric operands.', span);
       case '**':
-        if (left is num && right is num) return math.pow(left, right);
+        if (left is int && right is int) {
+          if (right >= 0) {
+            var res = 1;
+            var b = left;
+            var e = right;
+            while (e > 0) {
+              if ((e & 1) == 1) res *= b;
+              e >>= 1;
+              if (e > 0) b *= b;
+            }
+            return res;
+          }
+          return math.pow(left, right).toDouble();
+        }
+        if (left is num && right is num) {
+          return math.pow(left, right).toDouble();
+        }
+        if (left is BigInt && right is int) {
+          if (right < 0) {
+            throw QudsRuntimeException(
+                'BigInt exponent cannot be negative.', span);
+          }
+          return left.pow(right);
+        }
         throw QudsRuntimeException(
             'Operator `**` requires numeric operands.', span);
       case '<':
@@ -1768,13 +1806,82 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
     int? start,
     int? end,
     bool inclusive,
-    SourceSpan span,
-  ) {
+    SourceSpan span, {
+    int? step,
+  }) {
     int clamp(int val, int len) {
       var v = val < 0 ? len + val : val;
       if (v < 0) v = 0;
       if (v > len) v = len;
       return v;
+    }
+
+    if (step != null) {
+      if (step == 0) {
+        throw QudsRuntimeException('Slice step cannot be zero.', span);
+      }
+      if (container is List) {
+        final len = container.length;
+        final out = <Object?>[];
+        if (step > 0) {
+          var s = start == null ? 0 : (start < 0 ? len + start : start);
+          if (s < 0) s = 0;
+          if (s > len) s = len;
+          var e = end == null
+              ? len
+              : (end < 0 ? len + end : end) + (inclusive ? 1 : 0);
+          if (e < 0) e = 0;
+          if (e > len) e = len;
+          for (var i = s; i < e; i += step) {
+            out.add(container[i]);
+          }
+        } else {
+          var s = start == null ? len - 1 : (start < 0 ? len + start : start);
+          if (s < -1) s = -1;
+          if (s >= len) s = len - 1;
+          var e = end == null
+              ? -1
+              : (end < 0 ? len + end : end) - (inclusive ? 1 : 0);
+          if (e < -1) e = -1;
+          if (e >= len) e = len - 1;
+          for (var i = s; i > e; i += step) {
+            out.add(container[i]);
+          }
+        }
+        return out;
+      }
+      if (container is String) {
+        final len = container.length;
+        final out = StringBuffer();
+        if (step > 0) {
+          var s = start == null ? 0 : (start < 0 ? len + start : start);
+          if (s < 0) s = 0;
+          if (s > len) s = len;
+          var e = end == null
+              ? len
+              : (end < 0 ? len + end : end) + (inclusive ? 1 : 0);
+          if (e < 0) e = 0;
+          if (e > len) e = len;
+          for (var i = s; i < e; i += step) {
+            out.writeCharCode(container.codeUnitAt(i));
+          }
+        } else {
+          var s = start == null ? len - 1 : (start < 0 ? len + start : start);
+          if (s < -1) s = -1;
+          if (s >= len) s = len - 1;
+          var e = end == null
+              ? -1
+              : (end < 0 ? len + end : end) - (inclusive ? 1 : 0);
+          if (e < -1) e = -1;
+          if (e >= len) e = len - 1;
+          for (var i = s; i > e; i += step) {
+            out.writeCharCode(container.codeUnitAt(i));
+          }
+        }
+        return out.toString();
+      }
+      throw QudsRuntimeException(
+          'Cannot slice value of type `${qudsTypeName(container)}`.', span);
     }
 
     if (container is List) {

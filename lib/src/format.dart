@@ -204,12 +204,14 @@ const _binaryOperatorKinds = {
   TokenKind.plus,
   TokenKind.minus,
   TokenKind.star,
+  TokenKind.starStar,
   TokenKind.slash,
   TokenKind.percent,
   TokenKind.tildeSlash,
   TokenKind.plusEquals,
   TokenKind.minusEquals,
   TokenKind.starEquals,
+  TokenKind.starStarEquals,
   TokenKind.slashEquals,
   TokenKind.equalEqual,
   TokenKind.bangEqual,
@@ -545,10 +547,11 @@ bool _needsSpace({
       prev.kind == TokenKind.spread ||
       prev.kind == TokenKind.spreadQuestion ||
       prev.kind == TokenKind.dot ||
-      prev.kind == TokenKind.questionDot ||
-      prev.kind == TokenKind.dotDot ||
-      prev.kind == TokenKind.dotDotLess) {
+      prev.kind == TokenKind.questionDot) {
     return false;
+  }
+  if (prev.kind == TokenKind.dotDot || prev.kind == TokenKind.dotDotLess) {
+    return curr.kind == TokenKind.identifier && curr.lexeme == 'step';
   }
 
   // Prefix null-aware collection element: `[?a, ?b]`
@@ -561,6 +564,15 @@ bool _needsSpace({
 
   // Unary +/- attaches directly to its operand (`-1`, `(-x)`, `a + -b`).
   if (_isUnarySign(prevPrev, prev, genericAngles)) {
+    return false;
+  }
+  if (prevPrev != null &&
+      prevPrev.kind == TokenKind.identifier &&
+      prevPrev.lexeme == 'step' &&
+      (prev.kind == TokenKind.minus || prev.kind == TokenKind.plus) &&
+      ((brackets.isNotEmpty && brackets.last == TokenKind.leftBracket) ||
+          tokens.take(index - 1).any((t) =>
+              t.kind == TokenKind.dotDot || t.kind == TokenKind.dotDotLess))) {
     return false;
   }
 

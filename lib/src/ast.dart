@@ -386,6 +386,22 @@ class ShownExpression extends Expression {
   final String text;
 }
 
+/// `{pi:.2f}` or `{pi=:.2f}` evaluates [value] once and formats it using [spec].
+class FormatSpecExpression extends Expression {
+  /// Creates a [FormatSpecExpression] AST node.
+  const FormatSpecExpression(this.value, this.spec, super.span,
+      {this.shownText});
+
+  /// The expression whose value is formatted.
+  final Expression value;
+
+  /// The validated format specifier string (without the leading `:`).
+  final String spec;
+
+  /// Optional debug label from `{expr=:spec}` shorthand.
+  final String? shownText;
+}
+
 /// AST node representing a while statement.
 class WhileStatement extends Statement {
   /// Creates a [WhileStatement] AST node.
@@ -1275,13 +1291,15 @@ class IndexExpression extends Expression {
   final Expression index;
 }
 
-/// `text[1..]`, `text[..<n]`, and `items[1..3]`. A missing start is 0. A
-/// missing end runs through the last element. [inclusive] is `..`; `..<` is
-/// exclusive.
+/// `text[1..]`, `text[..<n]`, `items[1..3]`, and `items[0..10 step 2]`.
+/// A missing start is 0 (or `length - 1` when [step] is negative). A missing
+/// end runs through the last element (or down to index 0 when [step] is
+/// negative). [inclusive] is `..`; `..<` is exclusive.
 class SliceExpression extends Expression {
   /// Creates a [SliceExpression] AST node.
   const SliceExpression(
-      this.object, this.start, this.end, this.inclusive, super.span);
+      this.object, this.start, this.end, this.inclusive, super.span,
+      {this.step});
 
   /// The object of this node.
   final Expression object;
@@ -1294,6 +1312,9 @@ class SliceExpression extends Expression {
 
   /// The inclusive of this node.
   final bool inclusive;
+
+  /// Optional slice stride (`step <expr>`).
+  final Expression? step;
 }
 
 /// `a <= b < c`. Every operand runs once, from left to right.

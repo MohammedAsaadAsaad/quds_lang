@@ -31,6 +31,11 @@ abstract class _DartEmitterBase {
   var _useRange = false;
   var _useNumRange = false;
   var _useAt = false;
+  var _useFmt = false;
+  var _useSliceStep = false;
+  var _usePowInt = false;
+  var _usePowNum = false;
+  var _usePowMath = false;
   var _usePlain = false;
   var _useLeast = false;
   var _useGroup = false;
@@ -214,4 +219,6 @@ abstract class _DartEmitterBase {
   String _unionClass(String type);
   String _alt(String type);
   String _unionPattern(String matched, TypedPattern pattern);
+  String _emitPowExpr(String leftCode, String rightCode, String? leftType,
+      String? rightType, String? resultType);
 }

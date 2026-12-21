@@ -99,6 +99,8 @@ void walkAst(Node node, void Function(Node node) visit,
         _nodes(parts, visit);
       case ShownExpression(:final value):
         walkAst(value, visit);
+      case FormatSpecExpression(:final value):
+        walkAst(value, visit);
       case WhileStatement(
           :final condition,
           :final body,
@@ -247,10 +249,16 @@ void walkAst(Node node, void Function(Node node) visit,
       case IndexExpression(:final object, :final index):
         walkAst(object, visit);
         walkAst(index, visit);
-      case SliceExpression(:final object, :final start, :final end):
+      case SliceExpression(
+          :final object,
+          :final start,
+          :final end,
+          :final step
+        ):
         walkAst(object, visit);
         _optional(start, visit);
         _optional(end, visit);
+        _optional(step, visit);
       case ChainComparison(:final operands):
         _nodes(operands, visit);
       case MapExpression(:final keys, :final values):

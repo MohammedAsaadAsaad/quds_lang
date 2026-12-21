@@ -6,6 +6,7 @@ import 'function_value_cache.dart';
 import 'ast.dart';
 import 'constants.dart';
 import 'dart_api.dart';
+import 'format_spec.dart';
 import 'libraries.dart';
 import 'semantics.dart';
 import 'source.dart';

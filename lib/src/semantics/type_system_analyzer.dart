@@ -444,7 +444,8 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
     } else {
       final result = node.operator == '='
           ? type
-          : binaryType(symbol.type, node.operator[0], type, node);
+          : binaryType(symbol.type,
+              node.operator.substring(0, node.operator.length - 1), type, node);
       if (!(node.operator == '='
           ? _acceptExpected(node.value, result, symbol.type)
           : compatible(result, symbol.type))) {

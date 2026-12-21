@@ -1600,7 +1600,9 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         MemberAccess() => _containsAwait(node.object),
         SliceExpression() => _containsAwait(node.object) ||
             (node.start != null && _containsAwait(node.start!)) ||
-            (node.end != null && _containsAwait(node.end!)),
+            (node.end != null && _containsAwait(node.end!)) ||
+            (node.step != null && _containsAwait(node.step!)),
+        FormatSpecExpression() => _containsAwait(node.value),
         ChainComparison() => node.operands.any(_containsAwait),
         _ => false,
       };
@@ -2420,7 +2422,10 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         case SliceExpression():
           return walk(node.object, stack) ||
               (node.start != null && walk(node.start!, stack)) ||
-              (node.end != null && walk(node.end!, stack));
+              (node.end != null && walk(node.end!, stack)) ||
+              (node.step != null && walk(node.step!, stack));
+        case FormatSpecExpression():
+          return walk(node.value, stack);
         case ChainComparison():
           return node.operands.any((operand) => walk(operand, stack));
         case CallExpression():
@@ -2543,14 +2548,18 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
           'A nullable value is used where a non-null value is required', node);
     }
     final type = unwrap(raw.startsWith('readonly ') ? raw.substring(9) : raw);
-    void bound(Expression? value) {
+    void bound(Expression? value, {String label = 'Slice bound'}) {
       if (value == null) return;
       final boundType = expression(value);
-      if (!compatible(boundType, 'int')) fail('Slice bound must be int', value);
+      if (!compatible(boundType, 'int')) fail('$label must be int', value);
     }
 
     bound(node.start);
     bound(node.end);
+    bound(node.step, label: 'Slice step');
+    if (node.step != null && _constIntValue(node.step!) == 0) {
+      error('E300', 'Slice step cannot be zero', node.step!);
+    }
     if (type == 'String') return 'String';
     if (type.startsWith('List<') && type.endsWith('>')) return type;
     final native = _nativeShape(type);
@@ -2562,18 +2571,22 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
 
   String chain(ChainComparison node) {
     final types = [for (final operand in node.operands) expression(operand)];
-    final first = types.first;
-    if (first == 'String') {
-      if (types.any((type) => type != 'String')) {
+    for (var i = 0; i < node.operators.length; i++) {
+      final op = node.operators[i];
+      final lt = types[i];
+      final rt = types[i + 1];
+      if (op == '==' || op == '!=') {
+        binaryType(lt, op, rt, node);
+      } else if (lt == 'String' && rt == 'String') {
+        continue;
+      } else if (lt == 'String' || rt == 'String') {
         fail('A chained comparison needs strings', node);
+      } else if ((lt == 'int' && rt == 'double') ||
+          (lt == 'double' && rt == 'int')) {
+        fail('A chained comparison needs one numeric type', node);
+      } else {
+        binaryType(lt, op, rt, node);
       }
-      return 'bool';
-    }
-    if (!types.every(numeric)) {
-      fail('A chained comparison needs numbers or strings', node);
-    }
-    if (types.contains('int') && types.contains('double')) {
-      fail('A chained comparison needs one numeric type', node);
     }
     return 'bool';
   }
@@ -3680,6 +3693,30 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         return extOp.$2;
       }
     }
+    if (op == '**') {
+      if (left == 'BigInt' && right == 'int') {
+        return 'BigInt';
+      }
+      if (_numericOperand(left) && _numericOperand(right)) {
+        if (left == 'double' || right == 'double') return 'double';
+        if (left == 'int' && right == 'int') {
+          final rhsExpr = switch (node) {
+            BinaryExpression(:final right) => right,
+            Binding(:final value) => value,
+            MemberAssignment(:final value) => value,
+            IndexAssignment(:final value) => value,
+            AssignExpression(:final value) => value,
+            _ => null,
+          };
+          final exp = rhsExpr == null ? null : _constIntValue(rhsExpr);
+          if (exp != null) return exp >= 0 ? 'int' : 'double';
+          return 'num';
+        }
+        return 'num';
+      }
+      if (left == 'dynamic' || right == 'dynamic') return 'dynamic';
+      error('E300', 'Operator ** is not defined for $left and $right', node);
+    }
     if (op == '==' || op == '!=') return 'bool';
     if (op == '+' && left == 'String') {
       return 'String';
@@ -3723,6 +3760,40 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       return 'dynamic';
     }
     error('E300', 'Operator $op is not defined for $left and $right', node);
+  }
+
+  int? _constIntValue(Expression expr) {
+    if (expr is Literal && expr.value is int) return expr.value as int;
+    if (expr is UnaryExpression) {
+      final v = _constIntValue(expr.operand);
+      if (v == null) return null;
+      if (expr.operator == '-') return -v;
+      if (expr.operator == '+') return v;
+      if (expr.operator == '~') return ~v;
+      return null;
+    }
+    if (expr is BinaryExpression) {
+      final l = _constIntValue(expr.left);
+      final r = _constIntValue(expr.right);
+      if (l == null || r == null) return null;
+      if (expr.operator == '+') return l + r;
+      if (expr.operator == '-') return l - r;
+      if (expr.operator == '*') return l * r;
+      if (expr.operator == '~/' && r != 0) return l ~/ r;
+      if (expr.operator == '%' && r != 0) return l % r;
+      if (expr.operator == '**' && r >= 0 && r <= 62) {
+        var res = 1;
+        var base = l;
+        var e = r;
+        while (e > 0) {
+          if ((e & 1) == 1) res *= base;
+          e >>= 1;
+          if (e > 0) base *= base;
+        }
+        return res;
+      }
+    }
+    return null;
   }
 
   int? _knownRadixBase(Expression expr) {

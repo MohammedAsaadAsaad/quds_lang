@@ -1261,7 +1261,30 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
         }
         return _applyBinaryOp(left, op, right, span);
       case '**':
-        if (left is num && right is num) return math.pow(left, right);
+        if (left is int && right is int) {
+          if (right >= 0) {
+            var res = 1;
+            var b = left;
+            var e = right;
+            while (e > 0) {
+              if ((e & 1) == 1) res *= b;
+              e >>= 1;
+              if (e > 0) b *= b;
+            }
+            return res;
+          }
+          return math.pow(left, right).toDouble();
+        }
+        if (left is num && right is num) {
+          return math.pow(left, right).toDouble();
+        }
+        if (left is BigInt && right is int) {
+          if (right < 0) {
+            throw QudsRuntimeException(
+                'BigInt exponent cannot be negative.', span);
+          }
+          return left.pow(right);
+        }
         return _applyBinaryOp(left, op, right, span);
       case '<':
         if (left is num && right is num) return left < right;

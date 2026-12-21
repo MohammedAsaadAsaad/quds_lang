@@ -1222,6 +1222,7 @@ class QudsLiveStaticAnalyzer {
           _walkExpr(p, scope);
         }
       case ShownExpression(:final value):
+      case FormatSpecExpression(:final value):
         _walkExpr(value, scope);
       case AwaitExpression(:final operand, :final span):
         _walkExpr(operand, scope);
@@ -1297,10 +1298,16 @@ class QudsLiveStaticAnalyzer {
       case IndexExpression(:final object, :final index):
         _walkExpr(object, scope);
         _walkExpr(index, scope);
-      case SliceExpression(:final object, :final start, :final end):
+      case SliceExpression(
+          :final object,
+          :final start,
+          :final end,
+          :final step
+        ):
         _walkExpr(object, scope);
         if (start != null) _walkExpr(start, scope);
         if (end != null) _walkExpr(end, scope);
+        if (step != null) _walkExpr(step, scope);
       case AwaitAllExpression(:final arms):
       case AwaitRaceExpression(:final arms):
       case AwaitSettledExpression(:final arms):

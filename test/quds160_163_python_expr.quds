@@ -1,0 +1,112 @@
+# Conformance tests for QUDS-160..163 (Wave A):
+# - QUDS-160: String interpolation format specifiers ({pi:.2f}, {id:04d}, etc.)
+# - QUDS-161: Slice step (nums[0..10 step 2], text[.. step -1])
+# - QUDS-162: Power operator ** & **= (right-associative, tighter than unary -)
+# - QUDS-163: Extended chained comparisons with == and !=
+
+class Vec1:
+  var x: double
+  init(this.x)
+  operator **(exp: int) -> Vec1:
+    var acc = 1.0
+    for _ in 0..<exp:
+      acc *= x
+    return Vec1(acc)
+
+test "QUDS-160 format specifiers cover floats, ints, grouping, alignment, percent, scientific, and debug":
+  pi = 3.14159265
+  id = 42
+  price = 1234567.89
+  flags = 255
+  name = "Quds"
+  ratio = 0.875
+  big = 12345.678
+
+  expect("{pi:.2f}", "3.14")
+  expect("{id:04d}", "0042")
+  expect("{id:+05d}", "+0042")
+  expect("{price:,.2f}", "1,234,567.89")
+  expect("{flags:#x}", "0xff")
+  expect("{flags:#X}", "0XFF")
+  expect("{flags:#b}", "0b11111111")
+  expect("{flags:#o}", "0o377")
+  expect("{name:>8}", "    Quds")
+  expect("{name:<8}", "Quds    ")
+  expect("{name:*^8}", "**Quds**")
+  expect("{name:.2s}", "Qu")
+  expect("{ratio:.1%}", "87.5%")
+  expect("{big:.2e}", "1.23e+04")
+  expect("{big:.2E}", "1.23E+04")
+  expect("{pi=:.2f}", "pi=3.14")
+  expect("{id=:04d}", "id=0042")
+
+test "QUDS-161 slice step supports forward, exclusive, open-ended, and negative reversal on lists and strings":
+  nums = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  expect(nums[0..9 step 2], [0, 2, 4, 6, 8])
+  expect(nums[0..<8 step 2], [0, 2, 4, 6])
+  expect(nums[1.. step 3], [1, 4, 7])
+  expect(nums[.. step 3], [0, 3, 6, 9])
+  expect(nums[.. step -1], [9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
+  expect(nums[7..2 step -2], [7, 5, 3])
+  expect(nums[7..<3 step -2], [7, 5])
+  expect(nums[-1..0 step -3], [9, 6, 3, 0])
+
+  word = "abcdefg"
+  expect(word[.. step 2], "aceg")
+  expect(word[1..<6 step 2], "bdf")
+  expect(word[.. step -1], "gfedcba")
+  expect(word[5..1 step -2], "fdb")
+
+test "QUDS-162 power operator ** and **= follow right-associative, tight-precedence, and exact typing rules":
+  a: int = 2 ** 10
+  expect(a, 1024)
+  b: int = 2 ** 3 ** 2
+  expect(b, 512)
+  c: int = -2 ** 2
+  expect(c, -4)
+  d: int = (-2) ** 2
+  expect(d, 4)
+  e: double = 2 ** -3
+  expect(e, 0.125)
+  f: double = 9.0 ** 0.5
+  expect(f, 3.0)
+  big: BigInt = BigInt.from(2) ** 40
+  expect(big, BigInt.from(1099511627776))
+
+  var x = 3
+  x **= 4
+  expect(x, 81)
+  var y = 2.0
+  y **= 3
+  expect(y, 8.0)
+
+  var list = [2, 3, 4]
+  list[1] **= 3
+  expect(list[1], 27)
+
+  v = Vec1(3.0)
+  v.x **= 2
+  expect(v.x, 9.0)
+  expect((Vec1(2.0) ** 5).x, 32.0)
+
+test "QUDS-163 chained comparisons support == and != with left-to-right single evaluation":
+  expect(5 == 5 == 5, true)
+  expect(5 == 5 == 6, false)
+  expect(1 != 2 != 3, true)
+  expect(1 != 2 != 2, false)
+  expect(0 < 5 == 5 <= 10, true)
+  expect(0 == 0 < 1 < 2 == 2, true)
+  expect("a" == "a" != "b", true)
+  expect("a" < "b" == "b" < "c", true)
+
+  var calls = 0
+  next(v: int) -> int:
+    calls += 1
+    return v
+
+  expect(next(1) == next(2) == next(2), false)
+  expect(calls, 3)
+
+  calls = 0
+  expect(next(0) < next(5) == next(5) <= next(10), true)
+  expect(calls, 4)

@@ -22,11 +22,13 @@ enum TokenKind {
   plus,
   minus,
   star,
+  starStar,
   slash,
   percent,
   plusEquals,
   minusEquals,
   starEquals,
+  starStarEquals,
   slashEquals,
   equalEqual,
   bangEqual,
@@ -581,11 +583,19 @@ class _Scanner {
         emit(TokenKind.doubleArrow, start, sl, sc);
         continue;
       }
+      if (triple == '**=') {
+        advance();
+        advance();
+        advance();
+        emit(TokenKind.starStarEquals, start, sl, sc);
+        continue;
+      }
       const pairs = {
         '->': TokenKind.arrow,
         '+=': TokenKind.plusEquals,
         '-=': TokenKind.minusEquals,
         '*=': TokenKind.starEquals,
+        '**': TokenKind.starStar,
         '/=': TokenKind.slashEquals,
         '==': TokenKind.equalEqual,
         '!=': TokenKind.bangEqual,

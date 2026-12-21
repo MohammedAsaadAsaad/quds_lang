@@ -275,7 +275,9 @@ mixin _ExpressionParserMixin on _ParserBase {
       final power = precedence(current, range: range);
       if (power < minimum) break;
       final operator = take();
-      final right = expression(minimum: power + 1, range: range);
+      // Power operator `**` is right-associative: `2 ** 3 ** 2` == `2 ** (3 ** 2)`.
+      final nextMin = operator.kind == TokenKind.starStar ? power : power + 1;
+      final right = expression(minimum: nextMin, range: range);
       if (operator.kind == TokenKind.dotDot ||
           operator.kind == TokenKind.dotDotLess) {
         left = RangeExpression(
@@ -325,7 +327,9 @@ mixin _ExpressionParserMixin on _ParserBase {
       operator == '<' ||
       operator == '<=' ||
       operator == '>' ||
-      operator == '>=';
+      operator == '>=' ||
+      operator == '==' ||
+      operator == '!=';
 
   /// `log.info "Loaded", data: map:` is a call. `map:` and `set:` stay collections.
   /// Also supports `:name` shorthand (`log.info "Loaded", :data`).
@@ -841,7 +845,15 @@ mixin _ExpressionParserMixin on _ParserBase {
         }
         if (depth != 0) fail('Unclosed interpolation', token.span);
         final hole = content.substring(start, i);
-        final shown = _shownText(hole);
+        final (exprHole, formatSpec) = _splitFormatSpec(hole);
+        if (formatSpec != null) {
+          try {
+            parseFormatSpec(formatSpec);
+          } on FormatException catch (e) {
+            throw CompilerException('E006', e.message, token.span);
+          }
+        }
+        final shown = _shownText(exprHole);
         final prefix = text.substring(0, width + start);
         final lines =
             prefix.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
@@ -851,7 +863,7 @@ mixin _ExpressionParserMixin on _ParserBase {
             : lines.last.length + 1;
         final offset = token.span.offset + utf8.encode(prefix).length;
         final nestedTokens = Lexer()
-            .tokenize(shown ?? hole, file: token.span.file)
+            .tokenize(shown ?? exprHole, file: token.span.file)
             .map((t) => Token(
                 t.kind,
                 t.lexeme,
@@ -868,8 +880,14 @@ mixin _ExpressionParserMixin on _ParserBase {
         final value = parser.expression();
         parser.endLine();
         parser.expect(TokenKind.eof, 'end of interpolation');
-        parts.add(
-            shown == null ? value : ShownExpression(value, shown, value.span));
+        if (formatSpec != null) {
+          parts.add(FormatSpecExpression(value, formatSpec, value.span,
+              shownText: shown));
+        } else {
+          parts.add(shown == null
+              ? value
+              : ShownExpression(value, shown, value.span));
+        }
       } else if (ch == '}') {
         fail('Escape literal braces with a backslash', token.span);
       } else {
@@ -881,6 +899,70 @@ mixin _ExpressionParserMixin on _ParserBase {
       return Literal(parts.map((p) => (p as Literal).value).join(), token.span);
     }
     return InterpolatedString(parts, token.span);
+  }
+
+  (String, String?) _splitFormatSpec(String hole) {
+    final trimmed = hole.trimLeft();
+    const blockStarters = {
+      'if',
+      'match',
+      'switch',
+      'for',
+      'while',
+      'repeat',
+      'do',
+      'map',
+      'set',
+      'retry',
+      'timeout',
+      'try',
+    };
+    final headMatch =
+        RegExp(r'^([A-Za-z_][A-Za-z0-9_]*)(?:\s|:)').firstMatch(trimmed);
+    if (headMatch != null && blockStarters.contains(headMatch.group(1))) {
+      return (hole, null);
+    }
+    var paren = 0;
+    var bracket = 0;
+    var brace = 0;
+    for (var j = 0; j < hole.length; j++) {
+      final c = hole[j];
+      if (c == '"' || c == "'") {
+        final delim = hole.startsWith(c * 3, j) ? c * 3 : c;
+        j += delim.length;
+        while (j < hole.length && !hole.startsWith(delim, j)) {
+          if (hole[j] == '\\') j++;
+          j++;
+        }
+        j += delim.length - 1;
+        continue;
+      }
+      if (c == '(') {
+        paren++;
+      } else if (c == ')') {
+        paren--;
+      } else if (c == '[') {
+        bracket++;
+      } else if (c == ']') {
+        bracket--;
+      } else if (c == '{') {
+        brace++;
+      } else if (c == '}') {
+        brace--;
+      } else if (c == ':' && paren == 0 && bracket == 0 && brace == 0) {
+        if (j + 1 < hole.length && hole[j + 1] == '=') {
+          j++;
+          continue;
+        }
+        final before = hole.substring(0, j).trimRight();
+        if (before.isEmpty) continue;
+        if (RegExp(r'(?:^|\s)(?:with\??|else)$').hasMatch(before)) {
+          return (hole, null);
+        }
+        return (hole.substring(0, j), hole.substring(j + 1));
+      }
+    }
+    return (hole, null);
   }
 
   WithExpression _parseWithBlock(

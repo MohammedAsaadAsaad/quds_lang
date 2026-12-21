@@ -2154,6 +2154,9 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
         restrictDefault(node.object, earlier, all);
         if (node.start != null) restrictDefault(node.start!, earlier, all);
         if (node.end != null) restrictDefault(node.end!, earlier, all);
+        if (node.step != null) restrictDefault(node.step!, earlier, all);
+      case FormatSpecExpression():
+        restrictDefault(node.value, earlier, all);
       case ChainComparison():
         for (final operand in node.operands) {
           restrictDefault(operand, earlier, all);

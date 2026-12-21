@@ -11,6 +11,7 @@ import 'dart:core' as core show Pattern;
 import 'dart:math' as math;
 
 import '../ast.dart';
+import '../format_spec.dart';
 import '../radix_literals.dart';
 import '../regex_groups.dart';
 import '../source.dart';

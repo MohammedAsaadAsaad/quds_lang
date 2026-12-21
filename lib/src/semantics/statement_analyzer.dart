@@ -206,11 +206,12 @@ mixin _StatementAnalyzer on _AnalyzerBase {
             _checkIfNull(existing.type, type, node);
           } else {
             if (node.operator != '=' && node.operator != '??=') {
+              final compoundOp =
+                  node.operator.substring(0, node.operator.length - 1);
               final owner =
                   _typeSymbol(_genericHead(existing.type))?.classDeclaration;
-              final method = owner == null
-                  ? null
-                  : _method(owner, node.operator[0], arity: 1);
+              final method =
+                  owner == null ? null : _method(owner, compoundOp, arity: 1);
               if (method != null &&
                   method.isOperator &&
                   method.parameters.isNotEmpty) {
@@ -224,7 +225,11 @@ mixin _StatementAnalyzer on _AnalyzerBase {
             }
             final result = node.operator == '='
                 ? type
-                : binaryType(existing.type, node.operator[0], type, node);
+                : binaryType(
+                    existing.type,
+                    node.operator.substring(0, node.operator.length - 1),
+                    type,
+                    node);
             if (!(node.operator == '='
                 ? _acceptExpected(node.value, result, existing.type)
                 : compatible(result, existing.type))) {

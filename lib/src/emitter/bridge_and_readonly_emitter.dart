@@ -826,6 +826,89 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
           '  return text.substring(i, i + 1);\n'
           '}');
     }
+    if (_useFmt) {
+      helpers.writeln(dartFormatHelperSource);
+    }
+    if (_useSliceStep) {
+      helpers.writeln(
+          'List<T> _qSliceList<T>(List<T> list, int? start, int? end, bool inclusive, int step) {\n'
+          '  if (step == 0) throw RangeError(\'Slice step cannot be zero\');\n'
+          '  final len = list.length;\n'
+          '  final out = <T>[];\n'
+          '  if (step > 0) {\n'
+          '    var s = start == null ? 0 : (start < 0 ? len + start : start);\n'
+          '    if (s < 0) s = 0;\n'
+          '    if (s > len) s = len;\n'
+          '    var e = end == null ? len : (end < 0 ? len + end : end) + (inclusive ? 1 : 0);\n'
+          '    if (e < 0) e = 0;\n'
+          '    if (e > len) e = len;\n'
+          '    for (var i = s; i < e; i += step) {\n'
+          '      out.add(list[i]);\n'
+          '    }\n'
+          '  } else {\n'
+          '    var s = start == null ? len - 1 : (start < 0 ? len + start : start);\n'
+          '    if (s < -1) s = -1;\n'
+          '    if (s >= len) s = len - 1;\n'
+          '    var e = end == null ? -1 : (end < 0 ? len + end : end) - (inclusive ? 1 : 0);\n'
+          '    if (e < -1) e = -1;\n'
+          '    if (e >= len) e = len - 1;\n'
+          '    for (var i = s; i > e; i += step) {\n'
+          '      out.add(list[i]);\n'
+          '    }\n'
+          '  }\n'
+          '  return out;\n'
+          '}\n'
+          'String _qSliceString(String text, int? start, int? end, bool inclusive, int step) {\n'
+          '  if (step == 0) throw RangeError(\'Slice step cannot be zero\');\n'
+          '  final len = text.length;\n'
+          '  final out = StringBuffer();\n'
+          '  if (step > 0) {\n'
+          '    var s = start == null ? 0 : (start < 0 ? len + start : start);\n'
+          '    if (s < 0) s = 0;\n'
+          '    if (s > len) s = len;\n'
+          '    var e = end == null ? len : (end < 0 ? len + end : end) + (inclusive ? 1 : 0);\n'
+          '    if (e < 0) e = 0;\n'
+          '    if (e > len) e = len;\n'
+          '    for (var i = s; i < e; i += step) {\n'
+          '      out.writeCharCode(text.codeUnitAt(i));\n'
+          '    }\n'
+          '  } else {\n'
+          '    var s = start == null ? len - 1 : (start < 0 ? len + start : start);\n'
+          '    if (s < -1) s = -1;\n'
+          '    if (s >= len) s = len - 1;\n'
+          '    var e = end == null ? -1 : (end < 0 ? len + end : end) - (inclusive ? 1 : 0);\n'
+          '    if (e < -1) e = -1;\n'
+          '    if (e >= len) e = len - 1;\n'
+          '    for (var i = s; i > e; i += step) {\n'
+          '      out.writeCharCode(text.codeUnitAt(i));\n'
+          '    }\n'
+          '  }\n'
+          '  return out.toString();\n'
+          '}');
+    }
+    if (_usePowMath && !_isPart) {
+      _imports.add("import 'dart:math' as _qmath;");
+    }
+    if (_usePowInt || _usePowNum) {
+      helpers.writeln('int _qPowInt(int base, int exp) {\n'
+          '  if (exp < 0) throw ArgumentError(\'Negative integer exponent \$exp\');\n'
+          '  var result = 1;\n'
+          '  var b = base;\n'
+          '  var e = exp;\n'
+          '  while (e > 0) {\n'
+          '    if ((e & 1) == 1) result *= b;\n'
+          '    e >>= 1;\n'
+          '    if (e > 0) b *= b;\n'
+          '  }\n'
+          '  return result;\n'
+          '}');
+    }
+    if (_usePowNum) {
+      helpers.writeln('num _qPowNum(num base, num exp) {\n'
+          '  if (base is int && exp is int && exp >= 0) return _qPowInt(base, exp);\n'
+          '  return _qmath.pow(base, exp);\n'
+          '}');
+    }
     if (_useLeast) {
       helpers.writeln(
           'T? _qLeast<T extends num>(Iterable<T> items, bool greatest) {\n'
@@ -3227,7 +3310,9 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
           _expressionPropagates(node.left) || _expressionPropagates(node.right),
         SliceExpression() => _expressionPropagates(node.object) ||
             (node.start != null && _expressionPropagates(node.start!)) ||
-            (node.end != null && _expressionPropagates(node.end!)),
+            (node.end != null && _expressionPropagates(node.end!)) ||
+            (node.step != null && _expressionPropagates(node.step!)),
+        FormatSpecExpression() => _expressionPropagates(node.value),
         ChainComparison() => node.operands.any(_expressionPropagates),
         CallExpression() =>
           node.arguments.any((a) => _expressionPropagates(a.value)),

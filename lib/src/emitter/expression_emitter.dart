@@ -138,6 +138,8 @@ mixin _ExpressionEmitter on _DartEmitterBase {
             '[${node.parts.map((part) => expression(part, constantContext: constantContext)).join(', ')}].join()',
           ShownExpression() =>
             "('${_quote(node.text)}=' + (${expression(node.value, constantContext: constantContext)}).toString())",
+          FormatSpecExpression() =>
+            _formatSpec(node, constantContext: constantContext),
           Lambda() => _lambda(node),
           MemberAccess() => _member(node, constantContext: constantContext),
           IndexExpression() => _index(node, constantContext: constantContext),
@@ -155,8 +157,9 @@ mixin _ExpressionEmitter on _DartEmitterBase {
           NullSafePipeExpression() =>
             _nullSafePipe(node, constantContext: constantContext),
           DotShorthand() => _dot(node),
-          AssignExpression() =>
-            '${_cell(model.references[node]!)} ${node.operator} ${expression(node.value, constantContext: constantContext)}',
+          AssignExpression() => node.operator == '**='
+              ? '(${_cell(model.references[node]!)} = ${_emitPowExpr(_cell(model.references[node]!), expression(node.value, constantContext: constantContext), model.references[node]!.type, model.types[node.value], model.references[node]!.type)})'
+              : '${_cell(model.references[node]!)} ${node.operator} ${expression(node.value, constantContext: constantContext)}',
           ThisExpression() => _defaultReceiver ?? 'this',
           SpreadElement() =>
             '${node.nullAware ? '...?' : '...'}${expression(node.operand, constantContext: constantContext)}',
@@ -391,6 +394,13 @@ mixin _ExpressionEmitter on _DartEmitterBase {
         model.constants[node] is ConstString) {
       return model.constants[node]!.dartSource;
     }
+    if (node.operator == '**') {
+      final leftCode = expression(node.left, constantContext: constantContext);
+      final rightCode =
+          expression(node.right, constantContext: constantContext);
+      return _emitPowExpr(
+          leftCode, rightCode, leftType, rightType, model.types[node]);
+    }
     if (node.operator == '*' && leftType == 'int' && rightType == 'String') {
       final count = '_qn${_temps++}';
       final text = '_qn${_temps++}';
@@ -412,6 +422,37 @@ mixin _ExpressionEmitter on _DartEmitterBase {
       return '($code as $result)';
     }
     return code;
+  }
+
+  String _formatSpec(FormatSpecExpression node,
+      {bool constantContext = false}) {
+    _useFmt = true;
+    final val = expression(node.value, constantContext: constantContext);
+    final formatted = "_qFmt($val, '${_quote(node.spec)}')";
+    if (node.shownText != null) {
+      return "('${_quote(node.shownText!)}=' + $formatted)";
+    }
+    return formatted;
+  }
+
+  @override
+  String _emitPowExpr(String leftCode, String rightCode, String? leftType,
+      String? rightType, String? resultType) {
+    if (leftType == 'BigInt') {
+      return '($leftCode).pow($rightCode)';
+    }
+    if (resultType == 'int') {
+      _usePowInt = true;
+      return '_qPowInt($leftCode, $rightCode)';
+    }
+    if (resultType == 'double') {
+      _usePowMath = true;
+      return '_qmath.pow($leftCode, $rightCode).toDouble()';
+    }
+    _usePowNum = true;
+    _usePowInt = true;
+    _usePowMath = true;
+    return '_qPowNum($leftCode, $rightCode)';
   }
 
   String _quote(String text) =>
@@ -436,21 +477,52 @@ mixin _ExpressionEmitter on _DartEmitterBase {
       names.add(name);
       bindings.add('final $name = ${expression(operand)};');
     }
-    final text = model.types[node.operands.first] == 'String';
-    final checks = <String>[
-      for (var i = 0; i < node.operators.length; i++)
-        text
-            ? '${names[i]}.compareTo(${names[i + 1]}) ${node.operators[i]} 0'
-            : '${names[i]} ${node.operators[i]} ${names[i + 1]}'
-    ];
+    final checks = <String>[];
+    for (var i = 0; i < node.operators.length; i++) {
+      final op = node.operators[i];
+      final lt = model.types[node.operands[i]];
+      final rt = model.types[node.operands[i + 1]];
+      if (op == '==' || op == '!=') {
+        if ((lt?.startsWith('readonly ') ?? false) ||
+            (rt?.startsWith('readonly ') ?? false)) {
+          _useReadonlyRuntime = true;
+          final eq =
+              '$_readonlyRuntime.readonlyEquals(${names[i]}, ${names[i + 1]})';
+          checks.add(op == '!=' ? '(!$eq)' : eq);
+        } else {
+          checks.add('${names[i]} $op ${names[i + 1]}');
+        }
+      } else if (lt == 'String') {
+        checks.add('${names[i]}.compareTo(${names[i + 1]}) $op 0');
+      } else {
+        checks.add('${names[i]} $op ${names[i + 1]}');
+      }
+    }
     return '(() { ${bindings.join(' ')} return ${checks.join(' && ')}; })()';
   }
 
   String _slice(SliceExpression node) {
+    final text = _bareType(model.types[node.object]) == 'String';
+    if (node.step != null) {
+      _useSliceStep = true;
+      final obj = expression(node.object);
+      final s = node.start == null ? 'null' : expression(node.start!);
+      final e = node.end == null ? 'null' : expression(node.end!);
+      final st = expression(node.step!);
+      if (text) {
+        return '_qSliceString($obj, $s, $e, ${node.inclusive}, $st)';
+      }
+      final resultType = model.types[node];
+      final elem = resultType != null &&
+              resultType.startsWith('List<') &&
+              resultType.endsWith('>')
+          ? '<${_dartType(resultType.substring(5, resultType.length - 1))}>'
+          : '';
+      return '_qSliceList$elem($obj, $s, $e, ${node.inclusive}, $st)';
+    }
     final object = '_qo${_temps++}';
     final start = '_qa${_temps++}';
     final end = '_qb${_temps++}';
-    final text = _bareType(model.types[node.object]) == 'String';
     final method = text ? 'substring' : 'sublist';
     final lines = <String>['final $object = ${expression(node.object)}'];
     if (node.start == null) {
@@ -1450,9 +1522,16 @@ mixin _ExpressionEmitter on _DartEmitterBase {
                 ? '$receiver.${readSym.dartName}($key)'
                 : '$receiver[$key]';
         final op = node.operator.substring(0, node.operator.length - 1);
-        line(
-            '$receiver.${customSetSym.dartName}($key, ($readExpr) $op (${expression(node.value)}));');
+        final rhsCode = expression(node.value);
+        final nextVal = op == '**'
+            ? _emitPowExpr(readExpr, rhsCode, targetType,
+                model.types[node.value], targetType)
+            : '($readExpr) $op ($rhsCode)';
+        line('$receiver.${customSetSym.dartName}($key, $nextVal);');
       }
+    } else if (node.operator == '**=') {
+      line(
+          '$slot = ${_emitPowExpr(slot, expression(node.value), targetType, model.types[node.value], targetType)};');
     } else if (node.operator == '+=' && targetType.startsWith('Map<')) {
       final old = '_qv${_temps++}';
       final added = '_qv${_temps++}';

@@ -32,6 +32,10 @@ mixin _StatementEmitter on _DartEmitterBase {
               customSym.dartName != customOp.name) {
             line(
                 '$target = ($target).${customSym.dartName}(${expression(node.value)});');
+          } else if (node.operator == '**=') {
+            final rhs = expression(node.value);
+            line(
+                '$target = ${_emitPowExpr(target, rhs, symbol.type, model.types[node.value], symbol.type)};');
           } else if (node.operator == '+=' &&
               symbol.type == 'String' &&
               model.types[node.value] != 'String') {
@@ -644,8 +648,20 @@ mixin _StatementEmitter on _DartEmitterBase {
         _emitIndexAssignment(node);
       case MemberAssignment():
         final dart = model.references[node]?.dartName ?? node.name;
-        line(
-            '${expression(node.object)}.$dart ${node.operator} ${expression(node.value)};');
+        if (node.operator == '**=') {
+          final recv = '_qo${_temps++}';
+          final targetType = model.references[node]?.type;
+          line('{');
+          _depth++;
+          line('final $recv = ${expression(node.object)};');
+          line(
+              '$recv.$dart = ${_emitPowExpr('$recv.$dart', expression(node.value), targetType, model.types[node.value], targetType)};');
+          _depth--;
+          line('}');
+        } else {
+          line(
+              '${expression(node.object)}.$dart ${node.operator} ${expression(node.value)};');
+        }
       case PartDirective():
       case SectionDeclaration():
         break;

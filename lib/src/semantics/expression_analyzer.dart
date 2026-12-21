@@ -32,6 +32,7 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
       CallExpression() => call(node),
       InterpolatedString() => interpolation(node),
       ShownExpression() => _shown(node),
+      FormatSpecExpression() => _formatSpec(node),
       Lambda() => lambda(node),
       MemberAccess() => member(node),
       IndexExpression() => index(node),
@@ -1030,6 +1031,44 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
   String _shown(ShownExpression node) {
     if (expression(node.value) == 'void') {
       fail('Cannot interpolate a void expression', node.value);
+    }
+    return 'String';
+  }
+
+  String _formatSpec(FormatSpecExpression node) {
+    final valType = expression(node.value);
+    if (valType == 'void') {
+      fail('Cannot interpolate a void expression', node.value);
+    }
+    final parsed = parseFormatSpec(node.spec);
+    final raw =
+        valType.startsWith('readonly ') ? valType.substring(9) : valType;
+    final bare = unwrap(raw);
+    if (parsed.expectsNum && isNullableType(raw)) {
+      error(
+          'E308',
+          'A nullable value is used where a non-null numeric value is required for format ":${node.spec}"',
+          node);
+    }
+    if (parsed.expectsInt &&
+        bare != 'dynamic' &&
+        bare != 'int' &&
+        bare != 'BigInt' &&
+        bare != 'num') {
+      error(
+          'E300',
+          'Format specifier ":${node.spec}" expects an integer value, got $valType',
+          node);
+    } else if (parsed.expectsNum &&
+        bare != 'dynamic' &&
+        bare != 'int' &&
+        bare != 'double' &&
+        bare != 'num' &&
+        bare != 'BigInt') {
+      error(
+          'E300',
+          'Format specifier ":${node.spec}" expects a numeric value, got $valType',
+          node);
     }
     return 'String';
   }

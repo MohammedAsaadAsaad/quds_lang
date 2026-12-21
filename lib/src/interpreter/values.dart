@@ -324,7 +324,10 @@ class QudsUserFunction extends QudsCallable {
     this.definingClass,
     this.isDecorator = false,
     this.isContextManager = false,
-  });
+    this.memoizeMaxSize,
+    Map<String, Object?>? memoCache,
+  }) : memoCache =
+            memoizeMaxSize != null ? (memoCache ?? <String, Object?>{}) : null;
 
   @override
   final String name;
@@ -340,6 +343,8 @@ class QudsUserFunction extends QudsCallable {
   final QudsClass? definingClass;
   final bool isDecorator;
   final bool isContextManager;
+  final int? memoizeMaxSize;
+  final Map<String, Object?>? memoCache;
 
   QudsUserFunction bind(QudsInstance instance) => QudsUserFunction(
         name: name,
@@ -355,10 +360,71 @@ class QudsUserFunction extends QudsCallable {
         definingClass: definingClass,
         isDecorator: isDecorator,
         isContextManager: isContextManager,
+        memoizeMaxSize: memoizeMaxSize,
+        memoCache: memoizeMaxSize == null
+            ? null
+            : instance.memoCaches.putIfAbsent(name, () => <String, Object?>{}),
       );
 
   @override
   String toString() => '<fn $name>';
+}
+
+/// Parses `@memoize` / `@memoize(maxSize: N)` on a function/method declaration.
+int? parseMemoizeMaxSize(List<Metadata> annotations) {
+  for (final note in annotations) {
+    if (!note.isQualified && note.name == 'memoize') {
+      if (note.arguments.isEmpty) return 256;
+      final val = note.arguments.single.value;
+      if (val is Literal && val.value is int && (val.value as int) > 0) {
+        return val.value as int;
+      }
+      return 256;
+    }
+  }
+  return null;
+}
+
+/// Builds an unambiguous structural cache key for `@memoize` argument tuples.
+String qudsMemoKey(List<Object?> values) {
+  final buf = StringBuffer();
+  void encode(Object? v) {
+    if (v == null) {
+      buf.write('N;');
+    } else if (v is int) {
+      buf.write('I:$v;');
+    } else if (v is double) {
+      buf.write('D:$v;');
+    } else if (v is bool) {
+      buf.write(v ? 'B:1;' : 'B:0;');
+    } else if (v is String) {
+      buf.write('S:${v.length}:$v;');
+    } else if (v is QudsRecord) {
+      buf.write('R(');
+      for (final p in v.positional) {
+        encode(p);
+      }
+      final keys = v.named.keys.toList()..sort();
+      for (final k in keys) {
+        buf.write('$k=');
+        encode(v.named[k]);
+      }
+      buf.write(');');
+    } else if (v is List) {
+      buf.write('L[');
+      for (final e in v) {
+        encode(e);
+      }
+      buf.write('];');
+    } else {
+      buf.write('O:${v.runtimeType}:${v.hashCode}:$v;');
+    }
+  }
+
+  for (final v in values) {
+    encode(v);
+  }
+  return buf.toString();
 }
 
 /// Active handle returned by invoking a `@contextmanager` generator in the interpreter.
@@ -687,6 +753,7 @@ class QudsInstance {
   final int? enumIndex;
   final Map<String, bool> _lazyComputed = {};
   final Map<String, QudsCallable> decoratedMethods = {};
+  final Map<String, Map<String, Object?>> memoCaches = {};
 
   bool isLazyComputed(String name) => _lazyComputed[name] ?? false;
   void markLazyComputed(String name) => _lazyComputed[name] = true;

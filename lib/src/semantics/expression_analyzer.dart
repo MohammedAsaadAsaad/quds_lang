@@ -37,6 +37,7 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
       MemberAccess() => member(node),
       IndexExpression() => index(node),
       SliceExpression() => slice(node),
+      MultiIndexExpression() => multiIndex(node),
       ChainComparison() => chain(node),
       MapExpression() => mapLiteral(node),
       SetExpression() => setLiteral(node),

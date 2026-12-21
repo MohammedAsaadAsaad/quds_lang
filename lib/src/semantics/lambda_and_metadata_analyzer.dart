@@ -17,6 +17,35 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         }
         continue;
       }
+      if (!note.isQualified && note.name == 'memoize') {
+        if (owner is! FunctionDeclaration) {
+          fail('@memoize can only annotate functions or methods', note);
+        }
+        if (owner.generator.isNotEmpty) {
+          fail('@memoize cannot annotate generator functions', note);
+        }
+        if (owner.returnType == 'void') {
+          fail('@memoize cannot annotate void functions', note);
+        }
+        var maxSize = 256;
+        if (note.arguments.length > 1) {
+          fail('@memoize takes at most one argument (maxSize)', note);
+        }
+        if (note.arguments.length == 1) {
+          final arg = note.arguments.single;
+          if (arg.name != null && arg.name != 'maxSize') {
+            fail('Unknown argument on @memoize: ${arg.name}', arg);
+          }
+          final type = expression(arg.value);
+          final parsed = _constIntValue(arg.value);
+          if (type != 'int' || parsed == null || parsed <= 0) {
+            fail('@memoize maxSize must be a positive integer constant', arg);
+          }
+          maxSize = parsed;
+        }
+        model.memoizedFunctions[owner] = maxSize;
+        continue;
+      }
       if (!note.isQualified && note.name == 'Json') {
         final seen = <String>{};
         for (final arg in note.arguments) {
@@ -1606,6 +1635,11 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
             (node.start != null && _containsAwait(node.start!)) ||
             (node.end != null && _containsAwait(node.end!)) ||
             (node.step != null && _containsAwait(node.step!)),
+        MultiIndexExpression() => _containsAwait(node.object) ||
+            node.axes.any((a) =>
+                (a.start != null && _containsAwait(a.start!)) ||
+                (a.end != null && _containsAwait(a.end!)) ||
+                (a.step != null && _containsAwait(a.step!))),
         FormatSpecExpression() => _containsAwait(node.value),
         WalrusExpression() => _containsAwait(node.value),
         GeneratorExpression() => _containsAwait(node.body.iterable) ||
@@ -2432,6 +2466,12 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
               (node.start != null && walk(node.start!, stack)) ||
               (node.end != null && walk(node.end!, stack)) ||
               (node.step != null && walk(node.step!, stack));
+        case MultiIndexExpression():
+          return walk(node.object, stack) ||
+              node.axes.any((a) =>
+                  (a.start != null && walk(a.start!, stack)) ||
+                  (a.end != null && walk(a.end!, stack)) ||
+                  (a.step != null && walk(a.step!, stack)));
         case FormatSpecExpression():
           return walk(node.value, stack);
         case WalrusExpression():
@@ -2525,6 +2565,15 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
     }
     final listElement = _listElement(type);
     if (listElement != null) {
+      if (compatible(indexType, 'List<bool>')) {
+        model.booleanMaskIndexes[node] = 1;
+        return _readonlyView(raw, 'List<$listElement>');
+      }
+      final nestedElement = _listElement(listElement);
+      if (nestedElement != null && compatible(indexType, 'List<List<bool>>')) {
+        model.booleanMaskIndexes[node] = 2;
+        return _readonlyView(raw, 'List<$nestedElement>');
+      }
       if (!compatible(indexType, 'int')) {
         fail('List index must be int', node.index);
       }
@@ -2581,6 +2630,46 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       return native!.members['sublist']?.type ?? 'List<${native.listElement}>';
     }
     fail('Cannot slice $type', node);
+  }
+
+  String multiIndex(MultiIndexExpression node) {
+    final raw = expression(node.object);
+    if (isNullableType(raw)) {
+      error('E308',
+          'A nullable value is used where a non-null value is required', node);
+    }
+    final type = unwrap(raw.startsWith('readonly ') ? raw.substring(9) : raw);
+    void bound(Expression? value, {String label = 'Index'}) {
+      if (value == null) return;
+      final boundType = expression(value);
+      if (!compatible(boundType, 'int')) fail('$label must be int', value);
+    }
+
+    for (final axis in node.axes) {
+      if (axis.isSlice) {
+        bound(axis.start, label: 'Slice bound');
+        bound(axis.end, label: 'Slice bound');
+        bound(axis.step, label: 'Slice step');
+        if (axis.step != null && _constIntValue(axis.step!) == 0) {
+          error('E300', 'Slice step cannot be zero', axis.step!);
+        }
+      } else {
+        bound(axis.start, label: 'List index');
+      }
+    }
+
+    String peel(String current, int depth) {
+      if (depth == node.axes.length) return current;
+      final inner = _listElement(current);
+      if (inner == null) {
+        if (current == 'dynamic') return 'dynamic';
+        fail('Cannot index dimension ${depth + 1} of $current', node);
+      }
+      final sub = peel(inner, depth + 1);
+      return node.axes[depth].isSlice ? 'List<$sub>' : sub;
+    }
+
+    return _readonlyView(raw, peel(type, 0));
   }
 
   String chain(ChainComparison node) {
@@ -3738,6 +3827,22 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       }
       if (left == 'dynamic' || right == 'dynamic') return 'dynamic';
       error('E300', 'Operator ** is not defined for $left and $right', node);
+    }
+    if (const {'<', '<=', '>', '>=', '==', '!='}.contains(op) &&
+        !isNullableType(left) &&
+        _numericOperand(right)) {
+      final leftElem = _listElement(unwrap(stripReadonlyType(left)));
+      if (leftElem != null) {
+        if (_numericOperand(leftElem)) {
+          model.broadcastMaskOps[node] = (depth: 1, op: op);
+          return 'List<bool>';
+        }
+        final innerElem = _listElement(leftElem);
+        if (innerElem != null && _numericOperand(innerElem)) {
+          model.broadcastMaskOps[node] = (depth: 2, op: op);
+          return 'List<List<bool>>';
+        }
+      }
     }
     if (op == '==' || op == '!=') return 'bool';
     if (op == '+' && left == 'String') {

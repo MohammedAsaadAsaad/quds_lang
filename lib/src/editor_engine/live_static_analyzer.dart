@@ -1317,6 +1317,13 @@ class QudsLiveStaticAnalyzer {
         if (start != null) _walkExpr(start, scope);
         if (end != null) _walkExpr(end, scope);
         if (step != null) _walkExpr(step, scope);
+      case MultiIndexExpression(:final object, :final axes):
+        _walkExpr(object, scope);
+        for (final axis in axes) {
+          if (axis.start != null) _walkExpr(axis.start!, scope);
+          if (axis.end != null) _walkExpr(axis.end!, scope);
+          if (axis.step != null) _walkExpr(axis.step!, scope);
+        }
       case AwaitAllExpression(:final arms):
       case AwaitRaceExpression(:final arms):
       case AwaitSettledExpression(:final arms):

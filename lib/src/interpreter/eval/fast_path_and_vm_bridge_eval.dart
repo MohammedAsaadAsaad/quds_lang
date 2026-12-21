@@ -1199,6 +1199,11 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
     if (left is QudsUnitValue || right is QudsUnitValue) {
       return _applyBinaryOp(left, op, right, span);
     }
+    if (left is List &&
+        right is num &&
+        const {'<', '<=', '>', '>=', '==', '!='}.contains(op)) {
+      return _applyBinaryOp(left, op, right, span);
+    }
     if (left is QudsInstance ||
         (_extensionOperators.isNotEmpty &&
             ((left is! num && left is! bool) ||
@@ -1847,6 +1852,12 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
     QudsInstance? receiverOverride,
   }) {
     final receiver = receiverOverride ?? fn.receiver;
+    if (fn.memoizeMaxSize != null || fn.isContextManager) {
+      final target = receiverOverride != null && fn.receiver == null
+          ? fn.bind(receiverOverride)
+          : fn;
+      return _invokeUserFunction(target, positional, named, span);
+    }
     // General-purpose Indexed-Local Register Bytecode fast path (functions + plain class methods)!
     final canBytecodeReceiver = receiver == null ||
         (!receiver.qudsClass.hasAnyFieldHooks &&

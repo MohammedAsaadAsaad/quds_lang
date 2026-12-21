@@ -1,0 +1,177 @@
+use quds:collection
+
+class Endpoint:
+  host: String
+  port: int
+  tls: bool = false
+
+  summary() -> String = "{host}:{port}:{tls}"
+
+connect(host: String, port: int = 80, tls: bool = false, tag: String = "{host}:{port}") -> String:
+  return "{host}:{port}:tls={tls}:tag={tag}"
+
+test "QUDS-169 static named-record splatting and single evaluation":
+  cfg = (host: "api.quds.dev", port: 8443, tls: true)
+  expect(connect(...cfg), "api.quds.dev:8443:tls=true:tag=api.quds.dev:8443")
+
+  partial = ("db.local", port: 5432)
+  expect(connect(...partial, tls: true), "db.local:5432:tls=true:tag=db.local:5432")
+
+  epCfg = (host: "edge.quds.dev", port: 443, tls: true)
+  ep = Endpoint(...epCfg)
+  expect(ep.summary(), "edge.quds.dev:443:true")
+
+  var evalCount = 0
+  makeCfg() -> (host: String, port: int):
+    evalCount += 1
+    return (host: "once.dev", port: 9000)
+
+  res = connect(...makeCfg())
+  expect(res, "once.dev:9000:tls=false:tag=once.dev:9000")
+  expect(evalCount, 1)
+
+test "QUDS-170 multidimensional indexing, slicing, and assignment":
+  var M: List<List<int>> = [
+    [1, 2, 3, 4],
+    [5, 6, 7, 8],
+    [9, 10, 11, 12],
+  ]
+  expect(M[0, 0], 1)
+  expect(M[1, 2], 7)
+  expect(M[-1, -1], 12)
+  expect(M[-1, 0], 9)
+
+  M[1, 2] = 70
+  M[0, 0] += 9
+  expect(M[1, 2], 70)
+  expect(M[0, 0], 10)
+  M[1, 2] = 7
+  M[0, 0] = 1
+
+  # Row slice and column extraction
+  expect(M[1, 1..2], [6, 7])
+  expect(M[0..2, 1], [2, 6, 10])
+  expect(M[0..1, 1..2], [[2, 3], [6, 7]])
+  expect(M[0..2 step 2, 0..3 step 2], [[1, 3], [9, 11]])
+
+  # 3D tensor indexing
+  T: List<List<List<int>>> = [
+    [[1, 2], [3, 4]],
+    [[5, 6], [7, 8]],
+  ]
+  expect(T[1, 0, 1], 6)
+  expect(T[0..1, 1, 0], [3, 7])
+
+test "QUDS-170 boolean mask broadcast comparisons and filtering":
+  v = [-3, 0, 2, -1, 5, 4]
+  mask = v > 0
+  expect(mask, [false, false, true, false, true, true])
+  expect(v[mask], [2, 5, 4])
+  expect(v[v >= 2], [2, 5, 4])
+  expect(v[v == 0], [0])
+  expect(v[v != 0], [-3, 2, -1, 5, 4])
+
+  M = [
+    [1, 6, 3],
+    [8, 2, 9],
+  ]
+  mMask = M > 4
+  expect(mMask, [[false, true, false], [true, false, true]])
+  expect(M[M > 4], [6, 8, 9])
+
+  # List-to-list equality remains standard boolean
+  eqList = [1, 2] == [1, 2]
+  expect(eqList is bool, true)
+
+class Scorer:
+  weight: int
+  var calls: int = 0
+
+  @memoize(maxSize: 8)
+  score(x: int) -> int:
+    calls += 1
+    return x * weight
+
+test "QUDS-171 @memoize recursive DP, LRU eviction, and per-instance methods":
+  var fibCalls = 0
+
+  @memoize
+  fib(n: int) -> int:
+    fibCalls += 1
+    if n <= 1:
+      return n
+    return fib(n - 1) + fib(n - 2)
+
+  expect(fib(30), 832040)
+  expect(fibCalls, 31)
+  expect(fib(30), 832040)
+  expect(fibCalls, 31)
+
+  # LRU eviction with maxSize: 2
+  var lruCalls = 0
+
+  @memoize(maxSize: 2)
+  computeTag(k: int, suffix: String) -> String:
+    lruCalls += 1
+    return "{k}-{suffix}"
+
+  expect(computeTag(1, "a"), "1-a")
+  expect(computeTag(2, "b"), "2-b")
+  expect(lruCalls, 2)
+  # Touch key 1 so key 2 becomes LRU
+  expect(computeTag(1, "a"), "1-a")
+  expect(lruCalls, 2)
+  # Insert key 3 -> evicts key 2, keeps key 1
+  expect(computeTag(3, "c"), "3-c")
+  expect(lruCalls, 3)
+  expect(computeTag(1, "a"), "1-a")
+  expect(lruCalls, 3)
+  expect(computeTag(2, "b"), "2-b")
+  expect(lruCalls, 4)
+
+  # Per-instance cache isolation
+  s1 = Scorer(weight: 10)
+  s2 = Scorer(weight: 100)
+  expect(s1.score(3), 30)
+  expect(s1.score(3), 30)
+  expect(s2.score(3), 300)
+  expect(s2.score(3), 300)
+  expect(s1.calls, 1)
+  expect(s2.calls, 1)
+
+test "QUDS-171 quds:collection combinatorics zip, combinations, permutations, product":
+  pairs = zip(["a", "b", "c"], [1, 2])
+  expect(pairs.length, 2)
+  expect(pairs[0].$1, "a")
+  expect(pairs[0].$2, 1)
+  expect(pairs[1].$1, "b")
+  expect(pairs[1].$2, 2)
+
+  triples = zip(["x", "y"], [10, 20, 30], [true, false])
+  expect(triples.length, 2)
+  expect(triples[1].$1, "y")
+  expect(triples[1].$2, 20)
+  expect(triples[1].$3, false)
+
+  quads = zip([1], [2], [3], [4])
+  expect(quads.length, 1)
+  expect(quads[0].$4, 4)
+
+  longest = zipLongest(["a", "b"], [1])
+  expect(longest.length, 2)
+  expect(longest[0].$1, "a")
+  expect(longest[0].$2, 1)
+  expect(longest[1].$1, "b")
+  expect(longest[1].$2, null)
+
+  expect(combinations([1, 2, 3, 4], 2), [[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4]])
+  emptyRow: List<int> = []
+  emptyRows: List<List<int>> = []
+  expect(combinations([1, 2], 0), [emptyRow])
+  expect(combinations([1, 2], 5), emptyRows)
+
+  expect(permutations([1, 2, 3], 2), [[1, 2], [1, 3], [2, 1], [2, 3], [3, 1], [3, 2]])
+  expect(permutations([1, 2]), [[1, 2], [2, 1]])
+
+  expect(product([[1, 2], [3, 4]]), [[1, 3], [1, 4], [2, 3], [2, 4]])
+  expect(product([[1], [2, 3], [4]]), [[1, 2, 4], [1, 3, 4]])

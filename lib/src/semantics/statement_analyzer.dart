@@ -847,6 +847,7 @@ mixin _StatementAnalyzer on _AnalyzerBase {
           ..clear()
           ..addAll(savedConsumed);
       case FunctionDeclaration():
+        _checkMetadata(node.annotations, owner: node);
         registerFunction(node, _scope);
         analyzeFunction(node);
       case WatchStatement():

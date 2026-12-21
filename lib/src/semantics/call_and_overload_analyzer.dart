@@ -2018,6 +2018,26 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
       parameter.kind == ParameterKind.requiredNamed ||
       parameter.kind == ParameterKind.optionalNamed;
 
+  List<(String?, String)>? _recordSpreadFields(Expression value) {
+    if (value is! SpreadElement || value.nullAware) return null;
+    final savedExpected = _expected;
+    _expected = null;
+    final String raw;
+    try {
+      raw = expression(value.operand);
+    } finally {
+      _expected = savedExpected;
+    }
+    final bare = unwrap(stripReadonlyType(_resolveType(raw)));
+    if (!bare.startsWith('(') ||
+        !bare.endsWith(')') ||
+        functionTypeParts(bare) != null) {
+      return null;
+    }
+    final fields = splitRecordTypeFields(bare);
+    return fields.isEmpty ? null : fields;
+  }
+
   bool argumentsMatch(CallExpression node, List<Parameter> parameters,
       {required bool commit,
       bool allowConversions = false,
@@ -2042,6 +2062,37 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
     var named = false;
     for (var i = 0; i < node.arguments.length; i++) {
       final argument = node.arguments[i];
+      if (argument.name == null && argument.value is SpreadElement) {
+        final recFields = _recordSpreadFields(argument.value);
+        if (recFields != null) {
+          for (final (fieldName, fieldType) in recFields) {
+            int target;
+            if (fieldName == null) {
+              if (named) return false;
+              while (positional < parameters.length &&
+                  _skipsPositional(parameters[positional])) {
+                positional++;
+              }
+              target = positional++;
+            } else {
+              named = true;
+              target = parameters.indexWhere((p) => p.name == fieldName);
+              if (target < 0) return false;
+            }
+            if (target >= parameters.length || order[target] != -1) {
+              return false;
+            }
+            final natural = function == null
+                ? compatible(fieldType, parameters[target].type)
+                : _inferGeneric(parameters[target].type, fieldType, inferred,
+                    function.typeParameters);
+            if (!natural) return false;
+            types[target] = fieldType;
+            order[target] = i;
+          }
+          continue;
+        }
+      }
       int target;
       if (argument.name == null) {
         if (named) return false;
@@ -2155,6 +2206,13 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
         if (node.start != null) restrictDefault(node.start!, earlier, all);
         if (node.end != null) restrictDefault(node.end!, earlier, all);
         if (node.step != null) restrictDefault(node.step!, earlier, all);
+      case MultiIndexExpression():
+        restrictDefault(node.object, earlier, all);
+        for (final axis in node.axes) {
+          if (axis.start != null) restrictDefault(axis.start!, earlier, all);
+          if (axis.end != null) restrictDefault(axis.end!, earlier, all);
+          if (axis.step != null) restrictDefault(axis.step!, earlier, all);
+        }
       case FormatSpecExpression():
         restrictDefault(node.value, earlier, all);
       case WalrusExpression():
@@ -2305,8 +2363,59 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
     var positional = 0;
     var named = false;
     final holes = <int>[];
+    final splats = <int, (int, String)>{};
+    final splatArgs = <int>{};
+    final splatTypes = <int, String>{};
     for (var i = 0; i < node.arguments.length; i++) {
       final argument = node.arguments[i];
+      if (argument.name == null && argument.value is SpreadElement) {
+        final recFields = _recordSpreadFields(argument.value);
+        if (recFields != null) {
+          splatArgs.add(i);
+          var posFieldIndex = 0;
+          for (final (fieldName, fieldType) in recFields) {
+            int target;
+            String accessor;
+            if (fieldName == null) {
+              posFieldIndex++;
+              accessor = '\$$posFieldIndex';
+              if (named) {
+                fail('Positional arguments must precede named arguments',
+                    argument);
+              }
+              while (positional < parameters.length &&
+                  _skipsPositional(parameters[positional])) {
+                positional++;
+              }
+              target = positional++;
+            } else {
+              named = true;
+              accessor = fieldName;
+              target = parameters.indexWhere((p) => p.name == fieldName);
+              if (target < 0) {
+                fail('Unknown argument: $fieldName', argument);
+              }
+            }
+            if (target >= parameters.length) {
+              fail('Too many arguments', argument);
+            }
+            if (order[target] != -1) {
+              fail('Duplicate argument: ${parameters[target].name}', argument);
+            }
+            if (!_accepts(fieldType, parameters[target].type, function)) {
+              fail(
+                  'Argument type $fieldType is incompatible with ${parameters[target].type}',
+                  argument);
+            }
+            _rememberInference(
+                function, parameters[target].type, fieldType, inferred);
+            order[target] = i;
+            splats[target] = (i, accessor);
+            splatTypes[target] = fieldType;
+          }
+          continue;
+        }
+      }
       int target;
       if (argument.name == null) {
         if (named) {
@@ -2356,6 +2465,10 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
       }
       _rememberInference(function, parameters[target].type, type, inferred);
       order[target] = i;
+    }
+    if (splats.isNotEmpty) {
+      model.recordSplats[node] = splats;
+      model.recordSplatArgs[node] = splatArgs;
     }
     final providerOwner = model.providerDefaultMethods[function];
     final providerHome = providerOwner == null
@@ -2409,14 +2522,17 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
       if (parameters[i].variadic || order[i] < 0) continue;
       final argument = node.arguments[order[i]];
       if (isHole(argument.value)) continue;
-      final actual =
-          verified.types[argument.value] ?? model.types[argument.value]!;
+      final actual = splatTypes[i] ??
+          verified.types[argument.value] ??
+          model.types[argument.value]!;
       final expected = _substitute(parameters[i].type, inferred);
       if (!compatible(actual, expected)) {
         fail('Inferred type does not accept argument $actual', argument);
       }
-      _noteUnionWrap(
-          argument.value, actual, expected, _importedUnionPrefix(function));
+      if (!splatTypes.containsKey(i)) {
+        _noteUnionWrap(
+            argument.value, actual, expected, _importedUnionPrefix(function));
+      }
     }
     if (function != null &&
         function.typeParameters.isNotEmpty &&

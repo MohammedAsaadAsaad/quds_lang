@@ -264,6 +264,23 @@ class SemanticModel {
   /// `using` statements whose resource expression invokes a `@contextmanager`
   /// generator and therefore binds the yielded element `T` and drives its iterator.
   final contextManagerUsing = <UsingStatement>{};
+
+  /// QUDS-169: Static named-record argument splatting (`fn(...cfg)`). Maps each
+  /// filled parameter index to `(callArgIndex, recordFieldAccessor)`.
+  final recordSplats = <CallExpression, Map<int, (int, String)>>{};
+
+  /// QUDS-169: Call argument indices that are static record spreads.
+  final recordSplatArgs = <CallExpression, Set<int>>{};
+
+  /// QUDS-170: Element-wise comparison on `List<num>` (`depth: 1`) or
+  /// `List<List<num>>` (`depth: 2`) producing a boolean mask.
+  final broadcastMaskOps = <Node, ({int depth, String op})>{};
+
+  /// QUDS-170: Boolean mask indexing (`v[v > 0]` -> depth 1, `M[M > 0]` -> depth 2).
+  final booleanMaskIndexes = <IndexExpression, int>{};
+
+  /// QUDS-171: Functions annotated with `@memoize` / `@memoize(maxSize: N)`.
+  final memoizedFunctions = <FunctionDeclaration, int>{};
   final extensions = <ExtensionDeclaration>[];
   final aliases = <String, String>{};
   final genericAliases = <String, (Map<String, String>, String)>{};

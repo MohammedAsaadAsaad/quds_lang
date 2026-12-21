@@ -445,6 +445,7 @@ abstract class _AnalyzerBase {
   bool computedCycle(String name, Expression body);
   String index(IndexExpression node);
   String slice(SliceExpression node);
+  String multiIndex(MultiIndexExpression node);
   String chain(ChainComparison node);
   String mapLiteral(MapExpression node);
   String mapControlType(MapComprehension node);

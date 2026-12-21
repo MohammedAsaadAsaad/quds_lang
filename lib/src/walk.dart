@@ -263,6 +263,13 @@ void walkAst(Node node, void Function(Node node) visit,
         _optional(start, visit);
         _optional(end, visit);
         _optional(step, visit);
+      case MultiIndexExpression(:final object, :final axes):
+        walkAst(object, visit);
+        for (final axis in axes) {
+          _optional(axis.start, visit);
+          _optional(axis.end, visit);
+          _optional(axis.step, visit);
+        }
       case ChainComparison(:final operands):
         _nodes(operands, visit);
       case MapExpression(:final keys, :final values):

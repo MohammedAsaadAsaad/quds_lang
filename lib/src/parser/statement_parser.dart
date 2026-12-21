@@ -510,6 +510,17 @@ mixin _StatementParserMixin on _ParserBase {
           member.lexeme, operator, value, extent(span)));
     }
     var value = expression(bare: true);
+    if (value is MultiIndexExpression &&
+        Parser.assignments.contains(current.kind)) {
+      if (value.axes.any((a) => a.isSlice)) {
+        fail('Cannot assign to a multidimensional slice');
+      }
+      Expression nested = value.object;
+      for (final axis in value.axes) {
+        nested = IndexExpression(nested, axis.start!, extent(span));
+      }
+      value = nested;
+    }
     if (value is IndexExpression && Parser.assignments.contains(current.kind)) {
       final operator = take().lexeme;
       final written = finishBlockValue(expression(bare: true));
@@ -1710,6 +1721,18 @@ mixin _StatementParserMixin on _ParserBase {
         final rhs = expression(bare: allowBlock);
         stmt = MemberAssignment(
             body.object, body.name, operator, rhs, extent(body.span));
+      } else if (body is MultiIndexExpression) {
+        if (body.axes.any((a) => a.isSlice)) {
+          fail('Cannot assign to a multidimensional slice');
+        }
+        Expression nested = body.object;
+        for (final axis in body.axes) {
+          nested = IndexExpression(nested, axis.start!, extent(body.span));
+        }
+        final operator = take().lexeme;
+        final rhs = expression(bare: allowBlock);
+        stmt = IndexAssignment(
+            nested as IndexExpression, operator, rhs, extent(body.span));
       } else if (body is IndexExpression) {
         final operator = take().lexeme;
         final rhs = expression(bare: allowBlock);
@@ -1808,43 +1831,75 @@ mixin _StatementParserMixin on _ParserBase {
         extent(start));
   }
 
-  /// `items[1]`, `text[1..]`, `text[..<n]`, `items[1..3]`, and `items[0..10 step 2]`.
+  /// `items[1]`, `text[1..]`, `items[0..10 step 2]`, `M[i, j]`, `M[0..2, 1..3 step 2]`.
   ///
   /// A bound stops before `..`, so the range is the slice rather than a value
   /// used as an index. Comparisons inside the brackets stay part of a bound.
   Expression finishIndex(Expression object) {
     final span = object.span;
-    if (at(TokenKind.dotDot) || at(TokenKind.dotDotLess)) {
-      final inclusive = take().kind == TokenKind.dotDot;
-      final end = (at(TokenKind.rightBracket) || word('step'))
-          ? null
-          : expression(range: false);
-      Expression? step;
-      if (word('step')) {
-        take();
-        step = expression(range: false);
+    IndexAxis parseAxis() {
+      final axisStart = current.span;
+      if (at(TokenKind.dotDot) || at(TokenKind.dotDotLess)) {
+        final inclusive = take().kind == TokenKind.dotDot;
+        final end =
+            (at(TokenKind.rightBracket) || at(TokenKind.comma) || word('step'))
+                ? null
+                : expression(range: false);
+        Expression? step;
+        if (word('step')) {
+          take();
+          step = expression(range: false);
+        }
+        return IndexAxis(
+          start: null,
+          end: end,
+          inclusive: inclusive,
+          step: step,
+          isSlice: true,
+          span: extent(axisStart),
+        );
       }
-      expect(TokenKind.rightBracket, ']');
-      return SliceExpression(object, null, end, inclusive, extent(span),
-          step: step);
+      final start = expression(range: false);
+      if (at(TokenKind.dotDot) || at(TokenKind.dotDotLess)) {
+        final inclusive = take().kind == TokenKind.dotDot;
+        final end =
+            (at(TokenKind.rightBracket) || at(TokenKind.comma) || word('step'))
+                ? null
+                : expression(range: false);
+        Expression? step;
+        if (word('step')) {
+          take();
+          step = expression(range: false);
+        }
+        return IndexAxis(
+          start: start,
+          end: end,
+          inclusive: inclusive,
+          step: step,
+          isSlice: true,
+          span: extent(axisStart),
+        );
+      }
+      return IndexAxis(start: start, isSlice: false, span: start.span);
     }
-    final start = expression(range: false);
-    if (at(TokenKind.dotDot) || at(TokenKind.dotDotLess)) {
-      final inclusive = take().kind == TokenKind.dotDot;
-      final end = (at(TokenKind.rightBracket) || word('step'))
-          ? null
-          : expression(range: false);
-      Expression? step;
-      if (word('step')) {
-        take();
-        step = expression(range: false);
-      }
+
+    final first = parseAxis();
+    if (!match(TokenKind.comma)) {
       expect(TokenKind.rightBracket, ']');
-      return SliceExpression(object, start, end, inclusive, extent(span),
-          step: step);
+      if (first.isSlice) {
+        return SliceExpression(
+            object, first.start, first.end, first.inclusive, extent(span),
+            step: first.step);
+      }
+      return IndexExpression(object, first.start!, extent(span));
+    }
+    final axes = <IndexAxis>[first];
+    while (true) {
+      axes.add(parseAxis());
+      if (!match(TokenKind.comma)) break;
     }
     expect(TokenKind.rightBracket, ']');
-    return IndexExpression(object, start, extent(span));
+    return MultiIndexExpression(object, axes, extent(span));
   }
 
   /// `if` without a `:` on this line is a trailing condition, not an argument.

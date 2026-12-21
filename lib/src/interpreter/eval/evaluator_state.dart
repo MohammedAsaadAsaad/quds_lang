@@ -36,6 +36,7 @@ const Set<String> _builtInCompileTimeAnnotations = {
   'protected',
   'tool',
   'contextmanager',
+  'memoize',
 };
 
 const _noMember = Object();

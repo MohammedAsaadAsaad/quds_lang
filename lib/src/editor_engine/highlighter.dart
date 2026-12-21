@@ -745,13 +745,15 @@ List<QudsHighlightSpan> _computeHighlightQudsSource(String source) {
     }
 
     // Fast O(1) punctuation & multi/single-character operator dispatch
+    final next1 = i + 1 < n ? source.codeUnitAt(i + 1) : -1;
+    final next2 = i + 2 < n ? source.codeUnitAt(i + 2) : -1;
     if (ch == 40 || // '('
         ch == 41 || // ')'
         ch == 91 || // '['
         ch == 93 || // ']'
         ch == 123 || // '{'
         ch == 125 || // '}'
-        ch == 58 || // ':'
+        (ch == 58 && next1 != 61) || // ':' (not ':=')
         ch == 44) {
       // ','
       i++;
@@ -760,10 +762,11 @@ List<QudsHighlightSpan> _computeHighlightQudsSource(String source) {
       continue;
     }
 
-    final next1 = i + 1 < n ? source.codeUnitAt(i + 1) : -1;
-    final next2 = i + 2 < n ? source.codeUnitAt(i + 2) : -1;
     int opLen = 0;
-    if (ch == 46) {
+    if (ch == 58 && next1 == 61) {
+      // ':='
+      opLen = 2;
+    } else if (ch == 46) {
       // '.' / '..' / '..<' / '...' / '...?'
       if (next1 == 46) {
         if (next2 == 46) {
@@ -810,8 +813,12 @@ List<QudsHighlightSpan> _computeHighlightQudsSource(String source) {
       // '<' / '<=' / '<<'
       opLen = (next1 == 61 || next1 == 60) ? 2 : 1;
     } else if (ch == 42) {
-      // '*' / '*=' / '**'
-      opLen = (next1 == 61 || next1 == 42) ? 2 : 1;
+      // '*' / '*=' / '**' / '**='
+      if (next1 == 42) {
+        opLen = next2 == 61 ? 3 : 2;
+      } else {
+        opLen = next1 == 61 ? 2 : 1;
+      }
     } else if (ch == 126) {
       // '~' / '~/'
       opLen = next1 == 47 ? 2 : 1;

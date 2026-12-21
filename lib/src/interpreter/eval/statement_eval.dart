@@ -138,6 +138,7 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
             closure: env,
             span: stmt.span,
             isDecorator: stmt.isDecorator,
+            memoizeMaxSize: parseMemoizeMaxSize(stmt.annotations),
           );
           final wrappers =
               await _resolveRuntimeDecorators(stmt.annotations, env);

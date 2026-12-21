@@ -131,6 +131,7 @@ mixin _ExpressionEmitter on _DartEmitterBase {
               constantContext: constantContext, childOpaque: childOpaque),
           ChainComparison() => _chain(node),
           SliceExpression() => _slice(node),
+          MultiIndexExpression() => _multiIndex(node),
           TypeTestExpression() => _unionTypeTest(node, constantContext),
           ListExpression() => _list(node),
           CallExpression() => call(node, constantContext: constantContext),
@@ -299,6 +300,20 @@ mixin _ExpressionEmitter on _DartEmitterBase {
 
   String _binary(BinaryExpression node,
       {required bool constantContext, required bool childOpaque}) {
+    final maskOp = model.broadcastMaskOps[node];
+    if (maskOp != null) {
+      final l = expression(node.left, constantContext: constantContext);
+      final r = expression(node.right, constantContext: constantContext);
+      final lv = '_qml${_temps++}';
+      final rv = '_qmr${_temps++}';
+      if (maskOp.depth == 1) {
+        final ev = '_qme${_temps++}';
+        return '(() { final $lv = $l; final $rv = $r; return <bool>[for (final $ev in $lv) $ev ${maskOp.op} $rv]; })()';
+      }
+      final rowv = '_qmrow${_temps++}';
+      final ev = '_qme${_temps++}';
+      return '(() { final $lv = $l; final $rv = $r; return <List<bool>>[for (final $rowv in $lv) <bool>[for (final $ev in $rowv) $ev ${maskOp.op} $rv]]; })()';
+    }
     final flagIn = model.flagMembershipOps[node];
     if (flagIn != null) {
       final l = expression(node.left, constantContext: constantContext);
@@ -506,14 +521,15 @@ mixin _ExpressionEmitter on _DartEmitterBase {
   String _slice(SliceExpression node) {
     final text = _bareType(model.types[node.object]) == 'String';
     if (node.step != null) {
-      _useSliceStep = true;
       final obj = expression(node.object);
       final s = node.start == null ? 'null' : expression(node.start!);
       final e = node.end == null ? 'null' : expression(node.end!);
       final st = expression(node.step!);
       if (text) {
+        _useSliceString = true;
         return '_qSliceString($obj, $s, $e, ${node.inclusive}, $st)';
       }
+      _useSliceList = true;
       final resultType = model.types[node];
       final elem = resultType != null &&
               resultType.startsWith('List<') &&
@@ -544,6 +560,62 @@ mixin _ExpressionEmitter on _DartEmitterBase {
       lines.add('final $end = $value');
     }
     return '(() { ${lines.join('; ')}; return $object.$method($start, $end); })()';
+  }
+
+  String _multiIndex(MultiIndexExpression node) {
+    final decls = <String>[];
+    final objVar = '_qm${_temps++}';
+    decls.add('final $objVar = ${expression(node.object)};');
+    final axisVars = <({
+      bool isSlice,
+      bool inclusive,
+      String? startVar,
+      String? endVar,
+      String? stepVar,
+    })>[];
+    for (final axis in node.axes) {
+      String? sVar;
+      String? eVar;
+      String? stVar;
+      if (axis.start != null) {
+        sVar = '_qms${_temps++}';
+        decls.add('final $sVar = ${expression(axis.start!)};');
+      }
+      if (axis.end != null) {
+        eVar = '_qme${_temps++}';
+        decls.add('final $eVar = ${expression(axis.end!)};');
+      }
+      if (axis.step != null) {
+        stVar = '_qmst${_temps++}';
+        decls.add('final $stVar = ${expression(axis.step!)};');
+      }
+      axisVars.add((
+        isSlice: axis.isSlice,
+        inclusive: axis.inclusive,
+        startVar: sVar,
+        endVar: eVar,
+        stepVar: stVar,
+      ));
+    }
+
+    String emitAxis(String curExpr, int depth) {
+      if (depth == axisVars.length) return curExpr;
+      final a = axisVars[depth];
+      if (!a.isSlice) {
+        _useMultiIndex = true;
+        return emitAxis('_qListAt($curExpr, ${a.startVar!})', depth + 1);
+      }
+      _useSliceList = true;
+      final sliced =
+          '_qSliceList($curExpr, ${a.startVar ?? 'null'}, ${a.endVar ?? 'null'}, ${a.inclusive}, ${a.stepVar ?? '1'})';
+      if (depth == axisVars.length - 1) return sliced;
+      final itemVar = '_qmi${_temps++}';
+      final inner = emitAxis(itemVar, depth + 1);
+      return '[for (final $itemVar in $sliced) $inner]';
+    }
+
+    final body = emitAxis(objVar, 0);
+    return '(() { ${decls.join(' ')} return $body; })()';
   }
 
   String _functionInstantiation(TypeApplication node) {
@@ -1566,6 +1638,15 @@ mixin _ExpressionEmitter on _DartEmitterBase {
         customSym.dartName != customOp.name) {
       return '($object).${customSym.dartName}($index)';
     }
+    final maskDepth = model.booleanMaskIndexes[node];
+    if (maskDepth != null) {
+      if (maskDepth == 1) {
+        _useMaskFilter1D = true;
+        return '_qMaskFilter1D($object, $index)';
+      }
+      _useMaskFilter2D = true;
+      return '_qMaskFilter2D($object, $index)';
+    }
     final bare = _bareType(model.types[node.object]);
     if (bare == 'String') {
       _useAt = true;
@@ -2129,35 +2210,62 @@ mixin _ExpressionEmitter on _DartEmitterBase {
               ? targetSymbol.dartName
               : declared);
       final order = model.argumentOrder[node] ?? const <int>[];
-      final parts = <String>[];
-      for (var i = 0; i < fields.length && i < order.length; i++) {
-        final index = order[i];
-        if (index < 0) continue;
-        parts.add(
-            '${fields[i].name}: ${expression(node.arguments[index].value, constantContext: constantContext)}');
-      }
+      final ctorSplats = model.recordSplats[node];
+      final ctorSplatArgs = model.recordSplatArgs[node];
+      final hasCtorSplats = ctorSplats != null && ctorSplats.isNotEmpty;
       final rendered = _constructed(node, ctor);
-      if (node.arguments.length <= 1) {
+      if (node.arguments.length <= 1 && !hasCtorSplats) {
+        final parts = <String>[];
+        for (var i = 0; i < fields.length && i < order.length; i++) {
+          final index = order[i];
+          if (index < 0) continue;
+          parts.add(
+              '${fields[i].name}: ${expression(node.arguments[index].value, constantContext: constantContext)}');
+        }
+        return '$rendered(${parts.join(', ')})';
+      }
+      if (constantContext) {
+        final parts = <String>[];
+        for (var i = 0; i < fields.length && i < order.length; i++) {
+          final index = order[i];
+          final splat = ctorSplats?[i];
+          if (splat != null) {
+            final sp = node.arguments[splat.$1].value as SpreadElement;
+            parts.add(
+                '${fields[i].name}: (${expression(sp.operand, constantContext: true)}).${splat.$2}');
+          } else if (index >= 0) {
+            parts.add(
+                '${fields[i].name}: ${expression(node.arguments[index].value, constantContext: true)}');
+          }
+        }
         return '$rendered(${parts.join(', ')})';
       }
       final declarations = <String>[];
-      final capture = !constantContext && _suspendingArguments(node);
+      final capture = _suspendingArguments(node);
       final formals = <String>[];
       final inputs = <String>[];
       final named = <String>[];
       for (var i = 0; i < node.arguments.length; i++) {
+        final argExpr = (ctorSplatArgs?.contains(i) ?? false) &&
+                node.arguments[i].value is SpreadElement
+            ? (node.arguments[i].value as SpreadElement).operand
+            : node.arguments[i].value;
         if (capture) {
-          formals.add('${_operandType(node.arguments[i].value)} _qa$i');
-          inputs.add(expression(node.arguments[i].value));
+          formals.add('${_operandType(argExpr)} _qa$i');
+          inputs.add(expression(argExpr));
         } else {
           declarations.add(
-              'final _qa$i = ${expression(node.arguments[i].value, constantContext: constantContext)};');
+              'final _qa$i = ${expression(argExpr, constantContext: constantContext)};');
         }
       }
       for (var i = 0; i < fields.length && i < order.length; i++) {
         final index = order[i];
-        if (index < 0) continue;
-        named.add('${fields[i].name}: _qa$index');
+        final splat = ctorSplats?[i];
+        if (splat != null) {
+          named.add('${fields[i].name}: _qa${splat.$1}.${splat.$2}');
+        } else if (index >= 0) {
+          named.add('${fields[i].name}: _qa$index');
+        }
       }
       return capture
           ? '((${formals.join(', ')}) => $rendered(${named.join(', ')}))(${inputs.join(', ')})'
@@ -2322,23 +2430,33 @@ mixin _ExpressionEmitter on _DartEmitterBase {
           resolved.add('if ($methodReceiver == null) return null;');
         }
       }
+      final bridgeSplats = model.recordSplats[node];
+      final bridgeSplatArgs = model.recordSplatArgs[node];
       for (var i = 0; i < node.arguments.length; i++) {
         final temporary = '_qprovided${_temps++}';
         supplied.add(temporary);
+        final argExpr = (bridgeSplatArgs?.contains(i) ?? false) &&
+                node.arguments[i].value is SpreadElement
+            ? (node.arguments[i].value as SpreadElement).operand
+            : node.arguments[i].value;
         if (capture) {
-          formals.add('${_operandType(node.arguments[i].value)} $temporary');
-          inputs.add(expression(node.arguments[i].value));
+          formals.add('${_operandType(argExpr)} $temporary');
+          inputs.add(expression(argExpr));
         } else {
-          resolved.add(
-              'final $temporary = ${expression(node.arguments[i].value)};');
+          resolved.add('final $temporary = ${expression(argExpr)};');
         }
       }
       final passed = <String>[];
       for (var i = 0; i < parameters.length; i++) {
         final index = providerOrder[i];
-        if (index < 0) continue;
-        passed.add(
-            '${parameters[i].isNamed ? '${parameters[i].name}: ' : ''}${supplied[index]}');
+        final splat = bridgeSplats?[i];
+        if (splat != null) {
+          passed.add(
+              '${parameters[i].isNamed ? '${parameters[i].name}: ' : ''}${supplied[splat.$1]}.${splat.$2}');
+        } else if (index >= 0) {
+          passed.add(
+              '${parameters[i].isNamed ? '${parameters[i].name}: ' : ''}${supplied[index]}');
+        }
       }
       final typeStart = target.indexOf('<');
       final plain = typeStart < 0 ? target : target.substring(0, typeStart);
@@ -2390,8 +2508,11 @@ mixin _ExpressionEmitter on _DartEmitterBase {
       return '$target(${[...fixed, list].join(', ')})';
     }
     final order = model.argumentOrder[node];
+    final splats = model.recordSplats[node];
+    final splatArgs = model.recordSplatArgs[node];
     final holes = node.arguments.where((a) => _isHole(a.value)).length;
     final simple = holes == 0 &&
+        (splats == null || splats.isEmpty) &&
         (order == null || !order.contains(-1)) &&
         node.arguments.every((a) => a.name == null);
     if (simple) {
@@ -2402,7 +2523,12 @@ mixin _ExpressionEmitter on _DartEmitterBase {
       final arranged = order ?? List.generate(parameters.length, (i) => i);
       for (var i = 0; i < arranged.length; i++) {
         final index = arranged[i];
-        if (index >= 0) {
+        final splat = splats?[i];
+        if (splat != null) {
+          final sp = node.arguments[splat.$1].value as SpreadElement;
+          values.add(
+              '(${expression(sp.operand, constantContext: true)}).${splat.$2}');
+        } else if (index >= 0) {
           values.add(
               expression(node.arguments[index].value, constantContext: true));
         } else if (i < parameters.length &&
@@ -2452,18 +2578,29 @@ mixin _ExpressionEmitter on _DartEmitterBase {
     final subst = <String, String>{};
     for (var i = 0; i < node.arguments.length; i++) {
       if (_isHole(node.arguments[i].value)) continue;
+      final argExpr = (splatArgs?.contains(i) ?? false) &&
+              node.arguments[i].value is SpreadElement
+          ? (node.arguments[i].value as SpreadElement).operand
+          : node.arguments[i].value;
       if (capture) {
-        formals.add('${_operandType(node.arguments[i].value)} _qa$i');
-        inputs.add(expression(node.arguments[i].value));
+        formals.add('${_operandType(argExpr)} _qa$i');
+        inputs.add(expression(argExpr));
       } else {
         declarations.add(
-            'final _qa$i = ${expression(node.arguments[i].value, constantContext: constantContext)};');
+            'final _qa$i = ${expression(argExpr, constantContext: constantContext)};');
       }
     }
     final arranged = order ?? List.generate(node.arguments.length, (i) => i);
     for (var i = 0; i < arranged.length; i++) {
       final index = arranged[i];
-      if (index >= 0 && !_isHole(node.arguments[index].value)) {
+      final splat = splats?[i];
+      if (splat != null) {
+        final val = '_qa${splat.$1}.${splat.$2}';
+        values.add(val);
+        if (i < parameters.length) {
+          subst[model.declarations[parameters[i]]!.dartName] = val;
+        }
+      } else if (index >= 0 && !_isHole(node.arguments[index].value)) {
         values.add('_qa$index');
         if (i < parameters.length) {
           subst[model.declarations[parameters[i]]!.dartName] = '_qa$index';

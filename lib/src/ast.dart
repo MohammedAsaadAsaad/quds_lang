@@ -1317,6 +1317,50 @@ class SliceExpression extends Expression {
   final Expression? step;
 }
 
+/// One axis inside a [MultiIndexExpression]: either a single index or a slice
+/// (`start..end step s`).
+class IndexAxis {
+  /// Creates an [IndexAxis].
+  const IndexAxis({
+    this.start,
+    this.end,
+    this.inclusive = true,
+    this.step,
+    required this.isSlice,
+    required this.span,
+  });
+
+  /// Single index expression (when `!isSlice`) or slice start bound.
+  final Expression? start;
+
+  /// Slice end bound (only when `isSlice`).
+  final Expression? end;
+
+  /// True for `..`, false for `..<`.
+  final bool inclusive;
+
+  /// Optional slice stride (`step <expr>`).
+  final Expression? step;
+
+  /// Whether this axis is a slice (`..` / `..<`) or a single index.
+  final bool isSlice;
+
+  /// Source span of this axis.
+  final SourceSpan span;
+}
+
+/// Multidimensional indexing and slicing (`M[i, j]`, `M[0..2, 1..3 step 2]`).
+class MultiIndexExpression extends Expression {
+  /// Creates a [MultiIndexExpression] AST node.
+  const MultiIndexExpression(this.object, this.axes, super.span);
+
+  /// Target container expression.
+  final Expression object;
+
+  /// Comma-separated axis indices or slices (always length >= 2).
+  final List<IndexAxis> axes;
+}
+
 /// `a <= b < c`. Every operand runs once, from left to right.
 class ChainComparison extends Expression {
   /// Creates a [ChainComparison] AST node.

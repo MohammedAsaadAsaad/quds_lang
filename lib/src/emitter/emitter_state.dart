@@ -32,7 +32,8 @@ abstract class _DartEmitterBase {
   var _useNumRange = false;
   var _useAt = false;
   var _useFmt = false;
-  var _useSliceStep = false;
+  var _useSliceList = false;
+  var _useSliceString = false;
   var _usePowInt = false;
   var _usePowNum = false;
   var _usePowMath = false;
@@ -128,6 +129,9 @@ abstract class _DartEmitterBase {
   final _emittingValueGuard = <Expression>{};
   final _walrusHoistedSymbols = <Symbol>{};
   var _usePromoted = false;
+  var _useMultiIndex = false;
+  var _useMaskFilter1D = false;
+  var _useMaskFilter2D = false;
 
   void line(String text);
   String emit(Program program);

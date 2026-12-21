@@ -494,6 +494,7 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
         closure: env,
         span: m.span,
         definingClass: klass,
+        memoizeMaxSize: parseMemoizeMaxSize(m.annotations),
       );
       final hasMethodDecs = _hasRuntimeDecorators(m.annotations);
       if (m.conversionKind.isNotEmpty) {

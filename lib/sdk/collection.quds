@@ -798,6 +798,185 @@ cartesianProduct<A, B>(left: List<A>, right: List<B>) -> List<CollectionPair<A, 
       out.add(CollectionPair<A, B>(first: a, second: b))
   return out
 
+# Pairs corresponding elements of [a] and [b] into typed 2-tuples, stopping at
+# the shorter sequence.
+# Example:
+#   print zip(["a", "b"], [1, 2, 3])
+zip<A, B>(a: Iterable<A>, b: Iterable<B>) -> List<(A, B)>:
+  la: List<A> = []
+  for x in a:
+    la.add(x)
+  lb: List<B> = []
+  for y in b:
+    lb.add(y)
+  var n = la.length
+  if lb.length < n:
+    n = lb.length
+  out: List<(A, B)> = []
+  for i in 0..<n:
+    out.add((la[i], lb[i]))
+  return out
+
+# Triples corresponding elements of [a], [b], and [c], stopping at the shortest.
+# Example:
+#   print zip(["a", "b"], [1, 2], [true, false])
+zip<A, B, C>(a: Iterable<A>, b: Iterable<B>, c: Iterable<C>) -> List<(A, B, C)>:
+  la: List<A> = []
+  for x in a:
+    la.add(x)
+  lb: List<B> = []
+  for y in b:
+    lb.add(y)
+  lc: List<C> = []
+  for z in c:
+    lc.add(z)
+  var n = la.length
+  if lb.length < n:
+    n = lb.length
+  if lc.length < n:
+    n = lc.length
+  out: List<(A, B, C)> = []
+  for i in 0..<n:
+    out.add((la[i], lb[i], lc[i]))
+  return out
+
+# Quadruples corresponding elements of [a], [b], [c], and [d], stopping at the shortest.
+# Example:
+#   print zip([1], [2], [3], [4])
+zip<A, B, C, D>(a: Iterable<A>, b: Iterable<B>, c: Iterable<C>, d: Iterable<D>) -> List<(A, B, C, D)>:
+  la: List<A> = []
+  for x in a:
+    la.add(x)
+  lb: List<B> = []
+  for y in b:
+    lb.add(y)
+  lc: List<C> = []
+  for z in c:
+    lc.add(z)
+  ld: List<D> = []
+  for w in d:
+    ld.add(w)
+  var n = la.length
+  if lb.length < n:
+    n = lb.length
+  if lc.length < n:
+    n = lc.length
+  if ld.length < n:
+    n = ld.length
+  out: List<(A, B, C, D)> = []
+  for i in 0..<n:
+    out.add((la[i], lb[i], lc[i], ld[i]))
+  return out
+
+# Pairs elements of [a] and [b] up to the longer sequence, filling missing slots with null.
+# Example:
+#   print zipLongest(["a", "b"], [1])
+zipLongest<A, B>(a: Iterable<A>, b: Iterable<B>) -> List<(A?, B?)>:
+  la: List<A> = []
+  for x in a:
+    la.add(x)
+  lb: List<B> = []
+  for y in b:
+    lb.add(y)
+  var n = la.length
+  if lb.length > n:
+    n = lb.length
+  out: List<(A?, B?)> = []
+  for i in 0..<n:
+    var av: A? = null
+    if i < la.length:
+      av = la[i]
+    var bv: B? = null
+    if i < lb.length:
+      bv = lb[i]
+    out.add((av, bv))
+  return out
+
+# Returns all [k]-element combinations of [items] in lexicographic index order.
+# Example:
+#   print combinations([1, 2, 3], 2)
+combinations<T>(items: List<T>, k: int) -> List<List<T>>:
+  out: List<List<T>> = []
+  if k < 0 or k > items.length:
+    return out
+  if k == 0:
+    empty: List<T> = []
+    out.add(empty)
+    return out
+  current: List<T> = []
+  build(start: int) -> void:
+    if current.length == k:
+      copy: List<T> = []
+      for item in current:
+        copy.add(item)
+      out.add(copy)
+      return
+    remaining = k - current.length
+    limit = items.length - remaining
+    for i in start..limit:
+      current.add(items[i])
+      build(i + 1)
+      current.removeLast()
+  build(0)
+  return out
+
+_permutations<T>(items: List<T>, k: int) -> List<List<T>>:
+  out: List<List<T>> = []
+  if k < 0 or k > items.length:
+    return out
+  if k == 0:
+    empty: List<T> = []
+    out.add(empty)
+    return out
+  used: List<bool> = [false for _ in 0..<items.length]
+  current: List<T> = []
+  build() -> void:
+    if current.length == k:
+      copy: List<T> = []
+      for item in current:
+        copy.add(item)
+      out.add(copy)
+      return
+    for i in 0..<items.length:
+      if not used[i]:
+        used[i] = true
+        current.add(items[i])
+        build()
+        current.removeLast()
+        used[i] = false
+  build()
+  return out
+
+# Returns all [k]-element permutations of [items] in lexicographic index order.
+# Example:
+#   print permutations(["a", "b", "c"], 2)
+permutations<T>(items: List<T>, k: int) -> List<List<T>> = _permutations<T>(items, k)
+
+# Returns all full-length permutations of [items] in lexicographic index order.
+# Example:
+#   print permutations([1, 2, 3])
+permutations<T>(items: List<T>) -> List<List<T>> = _permutations<T>(items, items.length)
+
+# Computes the N-way Cartesian product of [lists] in lexicographic order.
+# Example:
+#   print product([[1, 2], [3, 4]])
+product<T>(lists: List<List<T>>) -> List<List<T>>:
+  if lists.isEmpty:
+    empty: List<T> = []
+    return [empty]
+  var acc: List<List<T>> = [[]]
+  for pool in lists:
+    next: List<List<T>> = []
+    for prefix in acc:
+      for item in pool:
+        row: List<T> = []
+        for p in prefix:
+          row.add(p)
+        row.add(item)
+        next.add(row)
+    acc = next
+  return acc
+
 # A mutable multiset (counted bag) tracking non-negative multiplicities for
 # distinct elements with O(1) average add/remove/count.
 # Example:

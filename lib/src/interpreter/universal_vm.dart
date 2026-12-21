@@ -983,12 +983,16 @@ class QudsUniversalVm {
       if (argName != null) {
         named[argName] = v;
       } else if (spec.isSpread[i]) {
-        if (v is Iterable) {
+        if (v is QudsRecord) {
+          pos.addAll(v.positional);
+          named.addAll(v.named);
+        } else if (v is Iterable) {
           pos.addAll(v);
         } else if (v == null && spec.nullAwareSpread[i]) {
           continue;
         } else {
-          throw QudsRuntimeException('Spread argument must be Iterable.', span);
+          throw QudsRuntimeException(
+              'Spread argument must be Iterable or Record.', span);
         }
       } else {
         pos.add(v);

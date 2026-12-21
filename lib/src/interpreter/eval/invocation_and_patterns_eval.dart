@@ -73,6 +73,7 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
       isDecorator: decl.isDecorator,
       isContextManager: decl.annotations
           .any((a) => !a.isQualified && a.name == 'contextmanager'),
+      memoizeMaxSize: parseMemoizeMaxSize(decl.annotations),
     );
     env.defineFunction(fn, allowReplace: allowReplace);
   }
@@ -399,6 +400,28 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
 
     await _bindParameters(fn.parameters, positional, named, callEnv, span);
 
+    final memoCache = fn.memoCache;
+    String? memoKey;
+    if (memoCache != null) {
+      final boundArgs = <Object?>[
+        for (final p in fn.parameters) callEnv.get(p.name, span),
+      ];
+      memoKey = qudsMemoKey(boundArgs);
+      if (memoCache.containsKey(memoKey)) {
+        final hit = memoCache.remove(memoKey);
+        memoCache[memoKey] = hit;
+        return hit;
+      }
+    }
+    void saveMemo(Object? value) {
+      if (memoCache != null && memoKey != null) {
+        if (memoCache.length >= fn.memoizeMaxSize!) {
+          memoCache.remove(memoCache.keys.first);
+        }
+        memoCache[memoKey] = value;
+      }
+    }
+
     final frameName = fn.definingClass != null
         ? '${fn.definingClass!.name}.${fn.name}'
         : fn.name;
@@ -456,7 +479,9 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
     try {
       if (fn.expressionBody != null) {
         returnVal = await _evalExpr(fn.expressionBody!, callEnv);
-        return isGen ? genBuffer : returnVal;
+        final out = isGen ? genBuffer : returnVal;
+        saveMemo(out);
+        return out;
       }
       if (fn.body != null) {
         await executeBlock(fn.body!, callEnv, hoistDeclarations: true);
@@ -465,12 +490,15 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
         returnVal = genBuffer;
         return genBuffer;
       }
+      saveMemo(null);
       return null;
     } on ReturnSignal catch (ret) {
       returnVal = isGen ? genBuffer : ret.value;
+      saveMemo(returnVal);
       return returnVal;
     } on PropagateErrorSignal catch (prop) {
       returnVal = prop.errorResult;
+      saveMemo(returnVal);
       return returnVal;
     } finally {
       if (genBuffer != null) {
@@ -967,13 +995,16 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
       } else if (arg.value is SpreadElement) {
         final spread = arg.value as SpreadElement;
         final seq = await _evalExprFast(spread.operand, env);
-        if (seq is Iterable) {
+        if (seq is QudsRecord) {
+          pos.addAll(seq.positional);
+          named.addAll(seq.named);
+        } else if (seq is Iterable) {
           pos.addAll(seq);
         } else if (seq == null && spread.nullAware) {
           continue;
         } else {
           throw QudsRuntimeException(
-              'Spread argument must be Iterable.', spread.span);
+              'Spread argument must be Iterable or Record.', spread.span);
         }
       } else {
         pos.add(await _evalExprFast(arg.value, env));

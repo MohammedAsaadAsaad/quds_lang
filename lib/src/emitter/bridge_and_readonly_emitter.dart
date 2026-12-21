@@ -829,7 +829,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
     if (_useFmt) {
       helpers.writeln(dartFormatHelperSource);
     }
-    if (_useSliceStep) {
+    if (_useSliceList) {
       helpers.writeln(
           'List<T> _qSliceList<T>(List<T> list, int? start, int? end, bool inclusive, int step) {\n'
           '  if (step == 0) throw RangeError(\'Slice step cannot be zero\');\n'
@@ -857,7 +857,10 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
           '    }\n'
           '  }\n'
           '  return out;\n'
-          '}\n'
+          '}');
+    }
+    if (_useSliceString) {
+      helpers.writeln(
           'String _qSliceString(String text, int? start, int? end, bool inclusive, int step) {\n'
           '  if (step == 0) throw RangeError(\'Slice step cannot be zero\');\n'
           '  final len = text.length;\n'
@@ -931,6 +934,39 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
     }
     if (_usePromoted) {
       helpers.writeln('T _qPromoted<T>(Object? value) => value as T;');
+    }
+    if (_useMultiIndex) {
+      helpers.writeln(
+          'T _qListAt<T>(List<T> items, int index) => items[index < 0 ? items.length + index : index];');
+    }
+    if (_useMaskFilter1D) {
+      helpers.writeln(
+          'List<T> _qMaskFilter1D<T>(List<T> items, List<bool> mask) {\n'
+          '  if (items.length != mask.length) {\n'
+          '    throw RangeError(\'Boolean mask length \${mask.length} does not match list length \${items.length}\');\n'
+          '  }\n'
+          '  return <T>[for (var i = 0; i < items.length; i++) if (mask[i]) items[i]];\n'
+          '}');
+    }
+    if (_useMaskFilter2D) {
+      helpers.writeln(
+          'List<T> _qMaskFilter2D<T>(List<List<T>> matrix, List<List<bool>> mask) {\n'
+          '  if (matrix.length != mask.length) {\n'
+          '    throw RangeError(\'Boolean mask row count \${mask.length} does not match matrix row count \${matrix.length}\');\n'
+          '  }\n'
+          '  final out = <T>[];\n'
+          '  for (var r = 0; r < matrix.length; r++) {\n'
+          '    final row = matrix[r];\n'
+          '    final mrow = mask[r];\n'
+          '    if (row.length != mrow.length) {\n'
+          '      throw RangeError(\'Boolean mask row \$r length \${mrow.length} does not match matrix row length \${row.length}\');\n'
+          '    }\n'
+          '    for (var c = 0; c < row.length; c++) {\n'
+          '      if (mrow[c]) out.add(row[c]);\n'
+          '    }\n'
+          '  }\n'
+          '  return out;\n'
+          '}');
     }
     if (_useTests) {
       helpers.writeln('var _qTestFailed = 0;\n'
@@ -1428,6 +1464,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
   void emitFunction(FunctionDeclaration node, {bool isClassMember = false}) {
     final runtimeDecs = model.runtimeDecorators[node];
     _emitFunctionBody(node,
+        isClassMember: isClassMember,
         nameOverride: (runtimeDecs != null && runtimeDecs.isNotEmpty)
             ? '_\$raw_${model.declarations[node]!.dartName}'
             : null);
@@ -2217,7 +2254,8 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
     return null;
   }
 
-  void _emitFunctionBody(FunctionDeclaration node, {String? nameOverride}) {
+  void _emitFunctionBody(FunctionDeclaration node,
+      {String? nameOverride, bool isClassMember = false}) {
     _span = node.span;
     final savedGenerics = _openGenerics;
     _openGenerics = {
@@ -2316,7 +2354,101 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
         ? '${symbol.type.startsWith('readonly ') ? 'readonly ' : ''}${returned.substring(container.length, returned.length - 1)}'
         : symbol.type;
     _returnView = _readonlyBoundary(bodyReturn);
-    if (node.expressionBody case final value?) {
+    final memoMax = nameOverride == null ? model.memoizedFunctions[node] : null;
+    if (memoMax != null) {
+      final cacheName = '_qMemo_${symbol.dartName}';
+      final bodyRetDart = _dartType(bodyReturn);
+      final hasGenerics = node.typeParameters.isNotEmpty;
+      final cacheValType = hasGenerics ? 'Object?' : bodyRetDart;
+      final needsHitCast = hasGenerics ||
+          (!bodyRetDart.endsWith('?') &&
+              bodyRetDart != 'dynamic' &&
+              bodyRetDart != 'Object?');
+      final hitCast = needsHitCast ? ' as $bodyRetDart' : '';
+      final keyItems = <String>[
+        for (final tp in node.typeParameters) tp.name,
+        for (final p in node.parameters) model.declarations[p]!.dartName,
+      ];
+      final keyExpr = keyItems.isEmpty
+          ? 'null'
+          : keyItems.length == 1
+              ? keyItems.single
+              : '(${keyItems.join(', ')})';
+      final isInstanceMethod = isClassMember && !node.isStatic;
+      final activeCache = isInstanceMethod ? '_qCache' : cacheName;
+      if (isInstanceMethod) {
+        line(
+            'static final $cacheName = Expando<Map<Object?, $cacheValType>>();');
+      } else {
+        line('${staticPrefix}final $cacheName = <Object?, $cacheValType>{};');
+      }
+      line(
+          '$staticPrefix${_dartType(symbol.type)} $title$generics($parameters) $async{');
+      _depth++;
+      for (final alias in namedAliases) {
+        line(alias);
+      }
+      for (final view in views) {
+        line(view);
+      }
+      for (final check in checks) {
+        line(check);
+      }
+      if (isInstanceMethod) {
+        line(
+            'final $activeCache = $cacheName[this] ??= <Object?, $cacheValType>{};');
+      }
+      line('final Object? _qKey = $keyExpr;');
+      line('if ($activeCache.containsKey(_qKey)) {');
+      _depth++;
+      line('final _qHit = $activeCache.remove(_qKey)$hitCast;');
+      line('$activeCache[_qKey] = _qHit;');
+      line('return _qHit;');
+      _depth--;
+      line('}');
+      if (node.expressionBody case final value?) {
+        final text = _wrapReturn(expression(value));
+        if (node.isAsync) {
+          line('final $bodyRetDart _qRes = await (() async => $text)();');
+        } else {
+          line('final $bodyRetDart _qRes = $text;');
+        }
+      } else {
+        final invokePrefix = node.isAsync ? 'await (() async {' : '(() {';
+        line('final $bodyRetDart _qRes = $invokePrefix');
+        _depth++;
+        if (propagate || doReturn) {
+          line('try {');
+          _depth++;
+        }
+        _hoistOnce(node.body);
+        statements(node.body!);
+        if (propagate || doReturn) {
+          _depth--;
+          if (propagate) {
+            line('} on _QudsPropagate catch (propagation) {');
+            line('  return ${_propagateReturn(bodyReturn)};');
+          }
+          if (doReturn) {
+            _useReturn = true;
+            line('} on _QudsReturn catch (returned) {');
+            line('  return returned.value as $bodyRetDart;');
+          }
+          line('}');
+        }
+        _depth--;
+        line('})();');
+      }
+      line('if ($activeCache.length >= $memoMax) {');
+      _depth++;
+      line('$activeCache.remove($activeCache.keys.first);');
+      _depth--;
+      line('}');
+      line('$activeCache[_qKey] = _qRes;');
+      line('return _qRes;');
+      _depth--;
+      line('}');
+    } else if (node.expressionBody case final value?) {
       final text = _wrapReturn(expression(value));
       if (checks.isEmpty && views.isEmpty && namedAliases.isEmpty) {
         line(
@@ -3315,6 +3447,11 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
             (node.start != null && _expressionPropagates(node.start!)) ||
             (node.end != null && _expressionPropagates(node.end!)) ||
             (node.step != null && _expressionPropagates(node.step!)),
+        MultiIndexExpression() => _expressionPropagates(node.object) ||
+            node.axes.any((a) =>
+                (a.start != null && _expressionPropagates(a.start!)) ||
+                (a.end != null && _expressionPropagates(a.end!)) ||
+                (a.step != null && _expressionPropagates(a.step!))),
         FormatSpecExpression() => _expressionPropagates(node.value),
         WalrusExpression() => _expressionPropagates(node.value),
         GeneratorExpression() => _expressionPropagates(node.body.iterable) ||

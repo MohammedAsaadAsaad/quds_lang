@@ -136,13 +136,16 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
           } else if (arg.value is SpreadElement) {
             final spread = arg.value as SpreadElement;
             final seq = await _evalExpr(spread.operand, env);
-            if (seq is Iterable) {
+            if (seq is QudsRecord) {
+              pos.addAll(seq.positional);
+              named.addAll(seq.named);
+            } else if (seq is Iterable) {
               pos.addAll(seq);
             } else if (seq == null && spread.nullAware) {
               continue;
             } else {
               throw QudsRuntimeException(
-                  'Spread argument must be Iterable.', spread.span);
+                  'Spread argument must be Iterable or Record.', spread.span);
             }
           } else {
             pos.add(await _evalExpr(arg.value, env));
@@ -583,6 +586,63 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
             ? null
             : _expectInt(await _evalExpr(step, env), step.span);
         return _evalSlice(container, s, e, inclusive, expr.span, step: st);
+
+      case MultiIndexExpression(:final object, :final axes):
+        final container = await _evalExpr(object, env);
+        final evaluated = <({
+          bool isSlice,
+          bool inclusive,
+          int? start,
+          int? end,
+          int? step,
+          SourceSpan span,
+        })>[];
+        for (final axis in axes) {
+          final s = axis.start == null
+              ? null
+              : _expectInt(await _evalExpr(axis.start!, env), axis.start!.span);
+          final e = axis.end == null
+              ? null
+              : _expectInt(await _evalExpr(axis.end!, env), axis.end!.span);
+          final st = axis.step == null
+              ? null
+              : _expectInt(await _evalExpr(axis.step!, env), axis.step!.span);
+          evaluated.add((
+            isSlice: axis.isSlice,
+            inclusive: axis.inclusive,
+            start: s,
+            end: e,
+            step: st,
+            span: axis.span,
+          ));
+        }
+        Object? applyAxis(Object? cur, int depth) {
+          if (depth == evaluated.length) return cur;
+          final a = evaluated[depth];
+          if (cur is! List) {
+            throw QudsRuntimeException(
+                'Cannot index dimension ${depth + 1} of `${qudsTypeName(cur)}`.',
+                a.span);
+          }
+          if (!a.isSlice) {
+            final idx = a.start!;
+            final resolved = idx < 0 ? cur.length + idx : idx;
+            if (resolved < 0 || resolved >= cur.length) {
+              throw QudsRuntimeException(
+                  'List index $idx out of range (length ${cur.length}).',
+                  a.span);
+            }
+            return applyAxis(cur[resolved], depth + 1);
+          }
+          final sliced =
+              _evalSlice(cur, a.start, a.end, a.inclusive, a.span, step: a.step)
+                  as List;
+          if (depth == evaluated.length - 1) return sliced;
+          return <Object?>[
+            for (final elem in sliced) applyAxis(elem, depth + 1)
+          ];
+        }
+        return applyAxis(container, 0);
 
       case MemberAccess(:final object, :final name, :final nullAware):
         final receiver = await _evalExpr(object, env);
@@ -1045,6 +1105,12 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
             (start != null && _containsCallOrAwait(start)) ||
             (end != null && _containsCallOrAwait(end)) ||
             (step != null && _containsCallOrAwait(step));
+      case MultiIndexExpression(:final object, :final axes):
+        return _containsCallOrAwait(object) ||
+            axes.any((a) =>
+                (a.start != null && _containsCallOrAwait(a.start!)) ||
+                (a.end != null && _containsCallOrAwait(a.end!)) ||
+                (a.step != null && _containsCallOrAwait(a.step!)));
       case RangeExpression(:final start, :final end):
         return _containsCallOrAwait(start) || _containsCallOrAwait(end);
       case WalrusExpression(:final value):
@@ -1688,6 +1754,49 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
       }
     }
 
+    if (left is List &&
+        right is num &&
+        const {'<', '<=', '>', '>=', '==', '!='}.contains(op)) {
+      bool cmpNum(num a) => switch (op) {
+            '<' => a < right,
+            '<=' => a <= right,
+            '>' => a > right,
+            '>=' => a >= right,
+            '==' => a == right,
+            '!=' => a != right,
+            _ => false,
+          };
+      if (left.isEmpty) return <bool>[];
+      if (left.first is num) {
+        return <bool>[
+          for (final e in left)
+            if (e is num)
+              cmpNum(e)
+            else
+              throw QudsRuntimeException(
+                  'Expected numeric element in broadcast comparison.', span)
+        ];
+      }
+      if (left.first is List) {
+        return <List<bool>>[
+          for (final row in left)
+            if (row is List)
+              <bool>[
+                for (final e in row)
+                  if (e is num)
+                    cmpNum(e)
+                  else
+                    throw QudsRuntimeException(
+                        'Expected numeric element in 2D broadcast comparison.',
+                        span)
+              ]
+            else
+              throw QudsRuntimeException(
+                  'Expected List row in 2D broadcast comparison.', span)
+        ];
+      }
+    }
+
     switch (op) {
       case '==':
         return qudsEquals(left, right);
@@ -1856,13 +1965,16 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
       } else if (arg.value is SpreadElement) {
         final spread = arg.value as SpreadElement;
         final seq = await _evalExpr(spread.operand, env);
-        if (seq is Iterable) {
+        if (seq is QudsRecord) {
+          pos.addAll(seq.positional);
+          named.addAll(seq.named);
+        } else if (seq is Iterable) {
           pos.addAll(seq);
         } else if (seq == null && spread.nullAware) {
           continue;
         } else {
           throw QudsRuntimeException(
-              'Spread argument must be Iterable.', spread.span);
+              'Spread argument must be Iterable or Record.', spread.span);
         }
       } else {
         pos.add(await _evalExpr(arg.value, env));
@@ -1895,6 +2007,52 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
       return container.lookupDirect(index, span);
     }
     if (container is List) {
+      if (index is List) {
+        if (index.isEmpty) {
+          if (container.isNotEmpty) {
+            throw QudsRuntimeException(
+                'Boolean mask length 0 does not match list length ${container.length}.',
+                span);
+          }
+          return <Object?>[];
+        }
+        if (index.first is bool) {
+          if (index.length != container.length) {
+            throw QudsRuntimeException(
+                'Boolean mask length ${index.length} does not match list length ${container.length}.',
+                span);
+          }
+          return <Object?>[
+            for (var i = 0; i < container.length; i++)
+              if (index[i] == true) container[i]
+          ];
+        }
+        if (index.first is List) {
+          if (index.length != container.length) {
+            throw QudsRuntimeException(
+                'Boolean mask row count ${index.length} does not match matrix row count ${container.length}.',
+                span);
+          }
+          final out = <Object?>[];
+          for (var r = 0; r < container.length; r++) {
+            final row = container[r];
+            final mrow = index[r];
+            if (row is! List || mrow is! List) {
+              throw QudsRuntimeException(
+                  'Expected 2D list and 2D boolean mask.', span);
+            }
+            if (row.length != mrow.length) {
+              throw QudsRuntimeException(
+                  'Boolean mask row $r length ${mrow.length} does not match matrix row length ${row.length}.',
+                  span);
+            }
+            for (var c = 0; c < row.length; c++) {
+              if (mrow[c] == true) out.add(row[c]);
+            }
+          }
+          return out;
+        }
+      }
       final idx = _expectInt(index, span);
       final resolved = idx < 0 ? container.length + idx : idx;
       if (resolved < 0 || resolved >= container.length) {

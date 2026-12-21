@@ -378,8 +378,20 @@ mixin _StatementAnalyzer on _AnalyzerBase {
             error('E801', 'A loop step cannot be zero', node.step!);
           }
         }
-        if (node.awaiting && (_function == null || !_function!.isAsync)) {
-          error('E803', 'await for is only valid inside async', node);
+        if (node.awaiting) {
+          final inAsyncFn = _function != null &&
+              (_function!.isAsync || _function!.generator == 'async');
+          if (_lambdaDepth > 0) {
+            if (_lambdaGenerator == 'sync') {
+              error('E803', 'await for is not valid inside a sync* generator',
+                  node);
+            }
+            if (_lambdaGenerator != 'async') {
+              _lambdaAwait = true;
+            }
+          } else if (!inAsyncFn) {
+            error('E803', 'await for is only valid inside async', node);
+          }
         }
         final mapPair =
             node.awaiting || node.index == null ? null : _mapPairTypes(type);
@@ -540,7 +552,14 @@ mixin _StatementAnalyzer on _AnalyzerBase {
               '${node is BreakStatement ? 'break' : 'continue'} is outside a loop',
               node);
         }
-        if (label != null && !_labels.contains(label)) {
+        final isSwitchLabel =
+            label != null && _switchLabels.any((set) => set.contains(label));
+        if (label != null &&
+            !_labels.contains(label) &&
+            !(node is ContinueStatement && isSwitchLabel)) {
+          if (node is BreakStatement && isSwitchLabel) {
+            fail('break cannot target a match arm label: $label', node);
+          }
           fail('Unknown label: $label', node);
         }
         if (node is BreakStatement && node.value != null) {
@@ -572,25 +591,38 @@ mixin _StatementAnalyzer on _AnalyzerBase {
       case MatchStatement():
         final matched = expression(node.value);
         if (node.arms.isEmpty) fail('match needs at least one arm', node);
+        final armLabels = <String>{};
+        for (final arm in node.arms) {
+          if (arm.label != null) {
+            if (!armLabels.add(arm.label!)) {
+              fail('Duplicate match arm label: ${arm.label}', arm);
+            }
+          }
+        }
         final beforeMatch = Map<Symbol, SourceSpan>.from(_consumed);
         final mergedMatch = <Symbol, SourceSpan>{};
         var anyFallthrough = false;
-        for (final arm in node.arms) {
-          _consumed
-            ..clear()
-            ..addAll(beforeMatch);
-          final saved = _scope;
-          _scope = _Scope(saved);
-          bindPattern(arm.pattern, matched);
-          if (arm.guard != null && expression(arm.guard!) != 'bool') {
-            fail('when guard must be bool', arm.guard!);
+        _switchLabels.add(armLabels);
+        try {
+          for (final arm in node.arms) {
+            _consumed
+              ..clear()
+              ..addAll(beforeMatch);
+            final saved = _scope;
+            _scope = _Scope(saved);
+            bindPattern(arm.pattern, matched);
+            if (arm.guard != null && expression(arm.guard!) != 'bool') {
+              fail('when guard must be bool', arm.guard!);
+            }
+            statements(arm.body);
+            _scope = saved;
+            if (!_alwaysExits(arm.body)) {
+              anyFallthrough = true;
+              mergedMatch.addAll(_consumed);
+            }
           }
-          statements(arm.body);
-          _scope = saved;
-          if (!_alwaysExits(arm.body)) {
-            anyFallthrough = true;
-            mergedMatch.addAll(_consumed);
-          }
+        } finally {
+          _switchLabels.removeLast();
         }
         _consumed.clear();
         if (anyFallthrough) {
@@ -648,8 +680,18 @@ mixin _StatementAnalyzer on _AnalyzerBase {
           ..clear()
           ..addAll(beforeGuard);
       case ReturnStatement():
-        if (_function == null && _returnType != '<infer>') {
+        if (_function == null &&
+            _returnType != '<infer>' &&
+            _lambdaDepth == 0) {
           fail('return is only valid inside a function', node);
+        }
+        final activeGen =
+            _lambdaDepth > 0 ? _lambdaGenerator : (_function?.generator ?? '');
+        if (activeGen.isNotEmpty) {
+          if (node.value != null) {
+            error('E300', 'A generator cannot return a value', node);
+          }
+          break;
         }
         final savedExpected = _expected;
         _expected = _returnType == '<infer>' ? null : _returnType;
@@ -768,26 +810,34 @@ mixin _StatementAnalyzer on _AnalyzerBase {
         if (_loops.any((frame) => frame.value)) {
           fail('yield is not valid in a value loop', node);
         }
-        if (_function == null || _function!.generator.isEmpty) {
+        final activeGen =
+            _lambdaDepth > 0 ? _lambdaGenerator : (_function?.generator ?? '');
+        if (activeGen.isEmpty) {
           error('E804', 'yield is only valid inside a generator', node);
         }
         final yielded = expression(node.value);
         if (node.star) {
-          final inner = elementType(yielded, node.value);
+          final stripped = stripReadonlyType(yielded);
+          final inner = activeGen == 'async' &&
+                  stripped.startsWith('Stream<') &&
+                  stripped.endsWith('>')
+              ? stripped.substring(7, stripped.length - 1)
+              : elementType(yielded, node.value);
           if (_returnType == '<infer>') {
             _returnType = inner;
-            model.declarations[_function!]!.type =
-                _function!.generator == 'sync'
-                    ? 'Iterable<$inner>'
-                    : 'Stream<$inner>';
+            if (_lambdaDepth == 0 && _function != null) {
+              model.declarations[_function!]!.type =
+                  activeGen == 'sync' ? 'Iterable<$inner>' : 'Stream<$inner>';
+            }
           } else if (!compatible(inner, _returnType!)) {
             fail('yield* type $inner is incompatible with $_returnType', node);
           }
         } else if (_returnType == '<infer>') {
           _returnType = yielded;
-          model.declarations[_function!]!.type = _function!.generator == 'sync'
-              ? 'Iterable<$yielded>'
-              : 'Stream<$yielded>';
+          if (_lambdaDepth == 0 && _function != null) {
+            model.declarations[_function!]!.type =
+                activeGen == 'sync' ? 'Iterable<$yielded>' : 'Stream<$yielded>';
+          }
         } else if (!compatible(yielded, _returnType!)) {
           fail('yield type $yielded is incompatible with $_returnType', node);
         }

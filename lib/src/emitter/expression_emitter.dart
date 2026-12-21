@@ -518,54 +518,83 @@ mixin _ExpressionEmitter on _DartEmitterBase {
     return '(() { ${bindings.join(' ')} return ${checks.join(' && ')}; })()';
   }
 
+  String _nullableDartType(String? qudsType) {
+    final dart = _dartType(qudsType ?? 'Object?');
+    if (dart == 'dynamic' || dart.endsWith('?')) return dart;
+    return '$dart?';
+  }
+
   String _slice(SliceExpression node) {
-    final text = _bareType(model.types[node.object]) == 'String';
+    final objType = model.types[node.object] ?? '';
+    final text = _bareType(objType) == 'String';
     if (node.step != null) {
       final obj = expression(node.object);
       final s = node.start == null ? 'null' : expression(node.start!);
       final e = node.end == null ? 'null' : expression(node.end!);
       final st = expression(node.step!);
-      if (text) {
-        _useSliceString = true;
-        return '_qSliceString($obj, $s, $e, ${node.inclusive}, $st)';
+      String makeCall(String target) {
+        if (text) {
+          _useSliceString = true;
+          return '_qSliceString($target, $s, $e, ${node.inclusive}, $st)';
+        }
+        _useSliceList = true;
+        final resultType = _bareType(model.types[node]);
+        final elem = resultType.startsWith('List<') && resultType.endsWith('>')
+            ? '<${_dartType(resultType.substring(5, resultType.length - 1))}>'
+            : '';
+        return '_qSliceList$elem($target, $s, $e, ${node.inclusive}, $st)';
       }
-      _useSliceList = true;
-      final resultType = model.types[node];
-      final elem = resultType != null &&
-              resultType.startsWith('List<') &&
-              resultType.endsWith('>')
-          ? '<${_dartType(resultType.substring(5, resultType.length - 1))}>'
-          : '';
-      return '_qSliceList$elem($obj, $s, $e, ${node.inclusive}, $st)';
+
+      if (node.nullAware) {
+        final object = '_qo${_temps++}';
+        final inner = makeCall(object);
+        final recvParam = _nullableDartType(objType);
+        return '(($recvParam $object) { if ($object == null) return null; return $inner; })($obj)';
+      }
+      return makeCall(obj);
     }
     final object = '_qo${_temps++}';
     final start = '_qa${_temps++}';
     final end = '_qb${_temps++}';
     final method = text ? 'substring' : 'sublist';
-    final lines = <String>['final $object = ${expression(node.object)}'];
+    final lines = <String>[];
+    if (node.nullAware) {
+      lines.add('if ($object == null) return null;');
+    } else {
+      lines.add('final $object = ${expression(node.object)};');
+    }
     if (node.start == null) {
-      lines.add('final $start = 0');
+      lines.add('final $start = 0;');
     } else {
       final raw = '_qs${_temps++}';
-      lines.add('final $raw = ${expression(node.start!)}');
-      lines.add('final $start = $raw < 0 ? $object.length + $raw : $raw');
+      lines.add('final $raw = ${expression(node.start!)};');
+      lines.add('final $start = $raw < 0 ? $object.length + $raw : $raw;');
     }
     if (node.end == null) {
-      lines.add('final $end = $object.length');
+      lines.add('final $end = $object.length;');
     } else {
       final raw = '_qe${_temps++}';
       final norm = '$raw < 0 ? $object.length + $raw : $raw';
       final value = node.inclusive ? '($norm) + 1' : norm;
-      lines.add('final $raw = ${expression(node.end!)}');
-      lines.add('final $end = $value');
+      lines.add('final $raw = ${expression(node.end!)};');
+      lines.add('final $end = $value;');
     }
-    return '(() { ${lines.join('; ')}; return $object.$method($start, $end); })()';
+    if (node.nullAware) {
+      final recvParam = _nullableDartType(objType);
+      return '(($recvParam $object) { ${lines.join(' ')} return $object.$method($start, $end); })(${expression(node.object)})';
+    }
+    return '(() { ${lines.join(' ')} return $object.$method($start, $end); })()';
   }
 
   String _multiIndex(MultiIndexExpression node) {
+    final objType = model.types[node.object] ?? '';
     final decls = <String>[];
     final objVar = '_qm${_temps++}';
-    decls.add('final $objVar = ${expression(node.object)};');
+    if (node.nullAware) {
+      decls.add('if ($objVar == null) return null;');
+    } else {
+      decls.add('final $objVar = ${expression(node.object)};');
+    }
     final axisVars = <({
       bool isSlice,
       bool inclusive,
@@ -615,6 +644,10 @@ mixin _ExpressionEmitter on _DartEmitterBase {
     }
 
     final body = emitAxis(objVar, 0);
+    if (node.nullAware) {
+      final recvParam = _nullableDartType(objType);
+      return '(($recvParam $objVar) { ${decls.join(' ')} return $body; })(${expression(node.object)})';
+    }
     return '(() { ${decls.join(' ')} return $body; })()';
   }
 
@@ -1314,6 +1347,14 @@ mixin _ExpressionEmitter on _DartEmitterBase {
     return '$prefix$bridge$suffix';
   }
 
+  String _lambdaModifier(Lambda node) => node.generator == 'sync'
+      ? 'sync* '
+      : node.generator == 'async'
+          ? 'async* '
+          : model.asyncLambdas.contains(node)
+              ? 'async '
+              : '';
+
   String _lambda(Lambda node) {
     final savedReturn = _returnView;
     _returnView = null;
@@ -1329,7 +1370,7 @@ mixin _ExpressionEmitter on _DartEmitterBase {
         .map((p) =>
             '${_dartType(model.declarations[p]!.type)} ${model.declarations[p]!.dartName}')
         .join(', ');
-    final async = model.asyncLambdas.contains(node) ? 'async ' : '';
+    final async = _lambdaModifier(node);
     if (node.expressionBody case final value?) {
       final text = '(($parameters) $async=> ${expression(value)})';
       _returnView = savedReturn;
@@ -1375,7 +1416,7 @@ mixin _ExpressionEmitter on _DartEmitterBase {
         }
         _names[declared.dartName] = slot;
       }
-      final async = model.asyncLambdas.contains(node) ? 'async ' : '';
+      final async = _lambdaModifier(node);
       final setup = bindings.join('; ');
       if (node.expressionBody case final value?) {
         return '((List<Object?> \$qInputs, List<bool> \$qPresent) $async{ $setup; return ${expression(value)}; })';
@@ -1439,7 +1480,7 @@ mixin _ExpressionEmitter on _DartEmitterBase {
           if (optionalPositional.isNotEmpty)
             '[${optionalPositional.join(', ')}]',
         ].join(', ');
-        final async = model.asyncLambdas.contains(node) ? 'async ' : '';
+        final async = _lambdaModifier(node);
         if (node.expressionBody case final value?) {
           final text = expression(value);
           final prelude = setup.isEmpty ? '' : '${setup.join('; ')}; ';
@@ -1627,38 +1668,54 @@ mixin _ExpressionEmitter on _DartEmitterBase {
   String _index(IndexExpression node, {bool constantContext = false}) {
     final object = expression(node.object, constantContext: constantContext);
     final index = expression(node.index, constantContext: constantContext);
-    final bijForward = model.bijectionIndexForward[node];
-    if (bijForward != null) {
-      return '$object.${bijForward ? 'forward' : 'backward'}[$index]';
-    }
-    final customOp = model.operatorCalls[node];
-    final customSym = customOp == null ? null : model.declarations[customOp];
-    if (customOp != null &&
-        customSym != null &&
-        customSym.dartName != customOp.name) {
-      return '($object).${customSym.dartName}($index)';
-    }
-    final maskDepth = model.booleanMaskIndexes[node];
-    if (maskDepth != null) {
-      if (maskDepth == 1) {
-        _useMaskFilter1D = true;
-        return '_qMaskFilter1D($object, $index)';
+    final objType = model.types[node.object] ?? '';
+
+    String emitInner(String target) {
+      final bijForward = model.bijectionIndexForward[node];
+      if (bijForward != null) {
+        return '$target.${bijForward ? 'forward' : 'backward'}[$index]';
       }
-      _useMaskFilter2D = true;
-      return '_qMaskFilter2D($object, $index)';
+      final customOp = model.operatorCalls[node];
+      final customSym = customOp == null ? null : model.declarations[customOp];
+      if (customOp != null &&
+          customSym != null &&
+          customSym.dartName != customOp.name) {
+        return '($target).${customSym.dartName}($index)';
+      }
+      final maskDepth = model.booleanMaskIndexes[node];
+      if (maskDepth != null) {
+        if (maskDepth == 1) {
+          _useMaskFilter1D = true;
+          return '_qMaskFilter1D($target, $index)';
+        }
+        _useMaskFilter2D = true;
+        return '_qMaskFilter2D($target, $index)';
+      }
+      final bare = _bareType(objType);
+      if (bare == 'String') {
+        _useAt = true;
+        return '_qAt($target, $index)';
+      }
+      if (bare.startsWith('List<') ||
+          model.dartShapes[bare]?.listElement != null) {
+        if (node.nullAware) {
+          final at = '_qi${_temps++}';
+          return '(() { final $at = $index; return $target[$at < 0 ? $target.length + $at : $at]; })()';
+        }
+        final items = '_qo${_temps++}';
+        final at = '_qi${_temps++}';
+        return '(() { final $items = $target; final $at = $index; return $items[$at < 0 ? $items.length + $at : $at]; })()';
+      }
+      return '$target[$index]';
     }
-    final bare = _bareType(model.types[node.object]);
-    if (bare == 'String') {
-      _useAt = true;
-      return '_qAt($object, $index)';
+
+    if (node.nullAware) {
+      final recv = '_qo${_temps++}';
+      final inner = emitInner(recv);
+      final recvParam = _nullableDartType(objType);
+      return '(($recvParam $recv) { if ($recv == null) return null; return $inner; })($object)';
     }
-    if (bare.startsWith('List<') ||
-        model.dartShapes[bare]?.listElement != null) {
-      final items = '_qo${_temps++}';
-      final at = '_qi${_temps++}';
-      return '(() { final $items = $object; final $at = $index; return $items[$at < 0 ? $items.length + $at : $at]; })()';
-    }
-    return '$object[$index]';
+    return emitInner(object);
   }
 
   String? _lowerCollection(

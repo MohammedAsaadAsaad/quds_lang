@@ -193,7 +193,7 @@ abstract class _ParserBase {
   Parameter lambdaParameter({bool optionalPositional = false});
 
   Expression finishLambda(List<Parameter> parameters, SourceSpan span,
-      {bool? allowNamedBlock, bool isAsync = false});
+      {bool? allowNamedBlock, bool isAsync = false, String generator = ''});
 
   Expression pipeline(Expression left, Expression right);
 
@@ -207,7 +207,7 @@ abstract class _ParserBase {
 
   Expression _where(Expression value);
 
-  Expression finishIndex(Expression object);
+  Expression finishIndex(Expression object, {bool nullAware = false});
 
   bool _ifExpressionAhead();
 

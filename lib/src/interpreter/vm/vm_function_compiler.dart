@@ -1827,6 +1827,7 @@ abstract class _RegFnCompilerBase {
     }
 
     if (expr is IndexExpression) {
+      if (expr.nullAware) throw const _UnsupportedBytecode();
       final target = _compileExpr(expr.object);
       final rawIdx = _compileExpr(expr.index, desired: _RegKind.intT);
       if (rawIdx.kind != _RegKind.intT && rawIdx.kind != _RegKind.doubleT) {

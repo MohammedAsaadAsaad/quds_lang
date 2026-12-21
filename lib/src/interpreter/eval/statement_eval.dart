@@ -364,7 +364,10 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
 
       case MatchStatement(:final value, :final arms):
         final scrutinee = await _evalExpr(value, env);
-        for (final arm in arms) {
+        var matchedIdx = -1;
+        QudsEnvironment? matchedEnv;
+        for (var i = 0; i < arms.length; i++) {
+          final arm = arms[i];
           final armEnv = env.child();
           if (await _matchPattern(arm.pattern, scrutinee, armEnv, stmt.span)) {
             if (arm.guard != null &&
@@ -372,8 +375,27 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
                     await _evalExpr(arm.guard!, armEnv), arm.guard!.span)) {
               continue;
             }
+            matchedIdx = i;
+            matchedEnv = armEnv;
+            break;
+          }
+        }
+        while (matchedIdx >= 0) {
+          final arm = arms[matchedIdx];
+          final armEnv = matchedEnv ?? env.child();
+          matchedEnv = null;
+          try {
             await executeBlock(arm.body, armEnv, hoistDeclarations: true);
             break;
+          } on ContinueSignal catch (sig) {
+            if (sig.label != null) {
+              final targetIdx = arms.indexWhere((a) => a.label == sig.label);
+              if (targetIdx >= 0) {
+                matchedIdx = targetIdx;
+                continue;
+              }
+            }
+            rethrow;
           }
         }
         return null;

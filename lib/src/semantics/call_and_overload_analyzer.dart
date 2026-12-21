@@ -352,6 +352,41 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
         model.argumentOrder[node] = [0];
         return 'void';
       }
+      final flagsTypeInfo = model.flags[objectType];
+      if (flagsTypeInfo != null) {
+        final nullResult = callee.nullAware || isNullableType(objectTypeRaw);
+        if (callee.name == 'contains') {
+          if (node.arguments.length != 1 ||
+              node.arguments.single.name != null) {
+            error(
+                'E300',
+                '${flagsTypeInfo.name}.contains(flag) expects one ${flagsTypeInfo.name} argument',
+                node);
+          }
+          final argType = expression(node.arguments.single.value);
+          if (!compatible(argType, flagsTypeInfo.name)) {
+            error(
+                'E300',
+                '${flagsTypeInfo.name}.contains expects ${flagsTypeInfo.name}, got $argType',
+                node.arguments.single.value);
+          }
+          model.references[callee] =
+              Symbol('contains', 'contains', '(${flagsTypeInfo.name}) -> bool');
+          model.argumentOrder[node] = [0];
+          return nullResult ? 'bool?' : 'bool';
+        }
+        if (callee.name == 'toString') {
+          if (node.arguments.isNotEmpty) {
+            error('E300', '${flagsTypeInfo.name}.toString() takes no arguments',
+                node);
+          }
+          model.references[callee] =
+              Symbol('toString', 'toString', '() -> String');
+          model.argumentOrder[node] = const [];
+          return nullResult ? 'String?' : 'String';
+        }
+        error('E300', 'No method ${callee.name} on $objectType', callee);
+      }
       if (objectType.startsWith('QudsRegex<') && objectType.endsWith('>')) {
         final inner = objectType.substring(10, objectType.length - 1).trim();
         final nullResult = callee.nullAware || isNullableType(objectTypeRaw);

@@ -1563,9 +1563,12 @@ class QudsFnBytecodeCompiler {
           :final parameters,
           :final expressionBody,
           :final body,
-          :final isAsync
+          :final isAsync,
+          :final generator
         ):
-        if (isAsync) throw const _UnsupportedFnBytecode();
+        if (isAsync || generator.isNotEmpty) {
+          throw const _UnsupportedFnBytecode();
+        }
         return _emitMakeClosure(
           '<lambda>',
           parameters,
@@ -1664,7 +1667,8 @@ class QudsFnBytecodeCompiler {
         }
         return dst;
 
-      case IndexExpression(:final object, :final index):
+      case IndexExpression(:final object, :final index, :final nullAware):
+        if (nullAware) throw const _UnsupportedFnBytecode();
         final objReg = _compileExpr(object);
         final idxReg = _compileExpr(index);
         final dst = _allocReg();

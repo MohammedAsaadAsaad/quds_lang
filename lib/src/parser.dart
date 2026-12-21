@@ -26,6 +26,14 @@ class Parser extends _ParserBase
     TokenKind.starEquals,
     TokenKind.starStarEquals,
     TokenKind.slashEquals,
+    TokenKind.percentEquals,
+    TokenKind.tildeSlashEquals,
+    TokenKind.ampEquals,
+    TokenKind.pipeEquals,
+    TokenKind.caretEquals,
+    TokenKind.shiftLeftEquals,
+    TokenKind.shiftRightEquals,
+    TokenKind.unsignedShiftRightEquals,
     TokenKind.questionQuestionEquals
   };
 }

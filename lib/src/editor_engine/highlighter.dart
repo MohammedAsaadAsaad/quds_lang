@@ -783,9 +783,13 @@ List<QudsHighlightSpan> _computeHighlightQudsSource(String source) {
         continue;
       }
     } else if (ch == 62) {
-      // '>' / '>=' / '>>' / '>>>'
+      // '>' / '>=' / '>>' / '>>=' / '>>>' / '>>>='
       if (next1 == 62) {
-        opLen = next2 == 62 ? 3 : 2;
+        if (next2 == 62) {
+          opLen = (i + 3 < n && source.codeUnitAt(i + 3) == 61) ? 4 : 3;
+        } else {
+          opLen = next2 == 61 ? 3 : 2;
+        }
       } else if (next1 == 61) {
         opLen = 2;
       } else {
@@ -804,14 +808,18 @@ List<QudsHighlightSpan> _computeHighlightQudsSource(String source) {
       // '-' / '->' / '-='
       opLen = (next1 == 62 || next1 == 61) ? 2 : 1;
     } else if (ch == 124) {
-      // '|' / '|>'
-      opLen = next1 == 62 ? 2 : 1;
+      // '|' / '|>' / '|='
+      opLen = (next1 == 62 || next1 == 61) ? 2 : 1;
     } else if (ch == 61 || ch == 33 || ch == 43 || ch == 47) {
       // '=' '==' / '!' '!=' / '+' '+=' / '/' '/='
       opLen = next1 == 61 ? 2 : 1;
     } else if (ch == 60) {
-      // '<' / '<=' / '<<'
-      opLen = (next1 == 61 || next1 == 60) ? 2 : 1;
+      // '<' / '<=' / '<<' / '<<='
+      if (next1 == 60) {
+        opLen = next2 == 61 ? 3 : 2;
+      } else {
+        opLen = next1 == 61 ? 2 : 1;
+      }
     } else if (ch == 42) {
       // '*' / '*=' / '**' / '**='
       if (next1 == 42) {
@@ -820,11 +828,15 @@ List<QudsHighlightSpan> _computeHighlightQudsSource(String source) {
         opLen = next1 == 61 ? 2 : 1;
       }
     } else if (ch == 126) {
-      // '~' / '~/'
-      opLen = next1 == 47 ? 2 : 1;
+      // '~' / '~/' / '~/='
+      if (next1 == 47) {
+        opLen = next2 == 61 ? 3 : 2;
+      } else {
+        opLen = 1;
+      }
     } else if (ch == 37 || ch == 38 || ch == 94) {
-      // '%' '&' '^'
-      opLen = 1;
+      // '%' '%=' / '&' '&=' / '^' '^='
+      opLen = next1 == 61 ? 2 : 1;
     }
 
     if (opLen > 0) {

@@ -1,0 +1,175 @@
+flags Perm:
+  read
+  write
+  exec
+
+class BitBox:
+  var bits: int = 1
+  var value: int = 100
+
+test "QUDS-172 null-aware indexing, slicing, multi-indexing, and short-circuit":
+  var maybeList: List<int>? = null
+  var sideEffects = 0
+  bump() -> int:
+    sideEffects += 1
+    return 0
+
+  expect(maybeList?[bump()], null)
+  expect(sideEffects, 0)
+
+  maybeList = [10, 20, 30, 40]
+  expect(maybeList?[0], 10)
+  expect(maybeList?[-1], 40)
+  expect(maybeList?[bump()], 10)
+  expect(sideEffects, 1)
+  expect(maybeList?[0..2], [10, 20, 30])
+  expect(maybeList?[0..3 step 2], [10, 30])
+
+  var maybeMap: Map<String, int>? = null
+  expect(maybeMap?["a"], null)
+  maybeMap = map:
+    "a": 7
+  expect(maybeMap?["a"], 7)
+  expect(maybeMap?["missing"], null)
+
+  var maybeStr: String? = null
+  expect(maybeStr?[1], null)
+  expect(maybeStr?[0..2], null)
+  maybeStr = "quds"
+  expect(maybeStr?[1], "u")
+  expect(maybeStr?[-1], "s")
+  expect(maybeStr?[1..2], "ud")
+
+  var maybeMat: List<List<int>>? = null
+  expect(maybeMat?[0, 1], null)
+  maybeMat = [[1, 2], [3, 4]]
+  expect(maybeMat?[1, 0], 3)
+  expect(maybeMat?[0..1, 1], [2, 4])
+
+  var calls = 0
+  getList() -> List<int>?:
+    calls += 1
+    return [99, 88]
+  expect(getList()?[1], 88)
+  expect(calls, 1)
+
+test "QUDS-173 compound assignment operators":
+  var x = 29
+  x %= 6
+  expect(x, 5)
+  x = 29
+  x ~/= 4
+  expect(x, 7)
+
+  var bits = 0xA
+  bits |= 0x5
+  expect(bits, 0xF)
+  bits &= 0xC
+  expect(bits, 0xC)
+  bits ^= 0x6
+  expect(bits, 0xA)
+  bits <<= 2
+  expect(bits, 40)
+  bits >>= 1
+  expect(bits, 20)
+  bits = -16
+  bits >>>= 2
+  expect(bits, -16 >>> 2)
+
+  var d = 7.5
+  d %= 2.0
+  expect(d, 1.5)
+
+  var perms = Perm.read
+  perms |= Perm.write
+  expect(perms.contains(Perm.read), true)
+  expect(perms.contains(Perm.write), true)
+  perms ^= Perm.read
+  expect(perms.contains(Perm.read), false)
+  expect(perms.contains(Perm.write), true)
+  perms |= Perm.exec
+  perms &= Perm.exec
+  expect(perms, Perm.exec)
+
+  var arr = [17, 1, 0xA]
+  arr[0] ~/= 3
+  arr[1] <<= 4
+  arr[2] |= 0x5
+  expect(arr, [5, 16, 15])
+
+  box = BitBox()
+  box.bits <<= 3
+  box.value %= 7
+  expect(box.bits, 8)
+  expect(box.value, 2)
+
+test "QUDS-176 sync* and async* generator lambdas" async:
+  evens = (n: int) sync* -> :
+    for i in 0..n:
+      if i % 2 == 0:
+        yield i
+  expect(evens(6).toList(), [0, 2, 4, 6])
+
+  chained = sync* () -> :
+    yield 1
+    yield* [2, 3]
+    yield 4
+  expect(chained().toList(), [1, 2, 3, 4])
+
+  # Ensure `sync * 2` still parses as multiplication
+  sync = 21
+  expect(sync * 2, 42)
+
+  streamGen = (n: int) async* -> :
+    for i in 1..n:
+      yield i * 10
+  var collected: List<int> = []
+  await for v in streamGen(3):
+    collected.add(v)
+  expect(collected, [10, 20, 30])
+
+  prefixAsync = async* () -> :
+    yield* streamGen(2)
+    yield 99
+  var out2: List<int> = []
+  await for v in prefixAsync():
+    out2.add(v)
+  expect(out2, [10, 20, 99])
+
+test "QUDS-177 labeled continue between match arms":
+  classify(n: int) -> List<String>:
+    var trace: List<String> = []
+    match n:
+      1:
+        trace.add("one")
+        continue shared
+      label shared
+      2:
+        trace.add("two-or-shared")
+        continue endArm
+      3:
+        trace.add("three")
+      label endArm
+      _:
+        trace.add("end")
+    return trace
+
+  expect(classify(1), ["one", "two-or-shared", "end"])
+  expect(classify(2), ["two-or-shared", "end"])
+  expect(classify(3), ["three"])
+  expect(classify(9), ["end"])
+
+  var loopHits: List<int> = []
+  label outer
+  for i in 1..4:
+    match i:
+      2:
+        continue outer
+      3:
+        continue addDouble
+      label addDouble
+      4:
+        loopHits.add(i * 10)
+      _:
+        loopHits.add(i)
+  expect(loopHits, [1, 30, 40])

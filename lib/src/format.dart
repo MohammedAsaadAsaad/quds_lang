@@ -214,6 +214,14 @@ const _binaryOperatorKinds = {
   TokenKind.starEquals,
   TokenKind.starStarEquals,
   TokenKind.slashEquals,
+  TokenKind.percentEquals,
+  TokenKind.tildeSlashEquals,
+  TokenKind.ampEquals,
+  TokenKind.pipeEquals,
+  TokenKind.caretEquals,
+  TokenKind.shiftLeftEquals,
+  TokenKind.shiftRightEquals,
+  TokenKind.unsignedShiftRightEquals,
   TokenKind.equalEqual,
   TokenKind.bangEqual,
   TokenKind.less,
@@ -647,9 +655,13 @@ bool _needsSpace({
     return true;
   }
 
-  // `[`: no space when indexing (`items[0]`, `a[0:2]`), space after keywords/operators.
+  // `[`: no space when indexing (`items[0]`, `items?[0]`, `a[0:2]`), space after keywords/operators.
   if (curr.kind == TokenKind.leftBracket) {
     if (_isValueEnding(prev, genericAngles)) {
+      return false;
+    }
+    if (prev.kind == TokenKind.question &&
+        curr.span.offset == prev.span.offset + prev.span.length) {
       return false;
     }
     return true;

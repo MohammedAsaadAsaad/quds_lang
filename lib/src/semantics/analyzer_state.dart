@@ -175,6 +175,7 @@ abstract class _AnalyzerBase {
   String? _returnType;
   var _lambdaDepth = 0;
   var _lambdaAwait = false;
+  var _lambdaGenerator = '';
   int _nextName = 0;
   late final _constants = ConstantEvaluator(
     constants: model.constants,
@@ -211,6 +212,7 @@ abstract class _AnalyzerBase {
   Node? _nativeInstantiationTarget;
   List<String>? _nativeInstantiationArguments;
   final _labels = <String>[];
+  final _switchLabels = <Set<String>>[];
   var _loopDepth = 0;
 
   /// True for the next loop, which is the body of a [LoopExpression].

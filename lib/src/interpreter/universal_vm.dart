@@ -530,7 +530,13 @@ class QudsUniversalCompiler {
         _emit(QudsUniversalOp.getMember, dst, objReg, specIdx, expr.span);
         return dst;
 
-      case IndexExpression(:final object, :final index):
+      case IndexExpression(:final object, :final index, :final nullAware):
+        if (nullAware) {
+          final dst = _allocReg();
+          final k = _addConst(expr);
+          _emit(QudsUniversalOp.evalRuntimeExpr, dst, k, 0, expr.span);
+          return dst;
+        }
         final objReg = _compileExpr(object);
         final idxReg = _compileExpr(index);
         final dst = _allocReg();

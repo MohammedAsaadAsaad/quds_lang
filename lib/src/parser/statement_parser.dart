@@ -512,6 +512,7 @@ mixin _StatementParserMixin on _ParserBase {
     var value = expression(bare: true);
     if (value is MultiIndexExpression &&
         Parser.assignments.contains(current.kind)) {
+      if (value.nullAware) fail('Cannot assign through ?[');
       if (value.axes.any((a) => a.isSlice)) {
         fail('Cannot assign to a multidimensional slice');
       }
@@ -522,6 +523,7 @@ mixin _StatementParserMixin on _ParserBase {
       value = nested;
     }
     if (value is IndexExpression && Parser.assignments.contains(current.kind)) {
+      if (value.nullAware) fail('Cannot assign through ?[');
       final operator = take().lexeme;
       final written = finishBlockValue(expression(bare: true));
       final assigned = IndexAssignment(value, operator, written, extent(span));
@@ -1206,6 +1208,17 @@ mixin _StatementParserMixin on _ParserBase {
     final arms = <MatchArm>[];
     while (!at(TokenKind.dedent) && !at(TokenKind.eof)) {
       final armSpan = current.span;
+      String? armLabel;
+      if (word('label')) {
+        take();
+        armLabel = name().lexeme;
+        if (at(TokenKind.colon) && peek().kind == TokenKind.newline) {
+          take();
+          endLine();
+        } else if (at(TokenKind.newline)) {
+          endLine();
+        }
+      }
       final pattern = patternLiteral();
       Expression? guard;
       if (word('when')) {
@@ -1213,7 +1226,8 @@ mixin _StatementParserMixin on _ParserBase {
         guard = expression();
       }
       final body = block();
-      arms.add(MatchArm(pattern, body, extent(armSpan), guard: guard));
+      arms.add(MatchArm(pattern, body, extent(armSpan),
+          guard: guard, label: armLabel));
     }
     expect(TokenKind.dedent, 'end of block');
     return MatchStatement(value, arms, extent(span));
@@ -1689,6 +1703,14 @@ mixin _StatementParserMixin on _ParserBase {
               tokens[j + 2].kind == TokenKind.arrow) {
             return true;
           }
+          if (j + 3 < tokens.length &&
+              tokens[j + 1].kind == TokenKind.identifier &&
+              (tokens[j + 1].lexeme == 'sync' ||
+                  tokens[j + 1].lexeme == 'async') &&
+              tokens[j + 2].kind == TokenKind.star &&
+              tokens[j + 3].kind == TokenKind.arrow) {
+            return true;
+          }
           return false;
         }
       }
@@ -1697,14 +1719,28 @@ mixin _StatementParserMixin on _ParserBase {
   }
 
   Expression finishLambda(List<Parameter> parameters, SourceSpan span,
-      {bool? allowNamedBlock, bool isAsync = false}) {
-    if (!isAsync && word('async') && peek().kind == TokenKind.arrow) {
+      {bool? allowNamedBlock, bool isAsync = false, String generator = ''}) {
+    if (generator.isEmpty &&
+        !isAsync &&
+        (word('sync') || word('async')) &&
+        peek().kind == TokenKind.star &&
+        peek(2).kind == TokenKind.arrow) {
+      generator = take().lexeme;
+      take();
+    } else if (generator.isEmpty &&
+        !isAsync &&
+        word('async') &&
+        peek().kind == TokenKind.arrow) {
       take();
       isAsync = true;
     }
     expect(TokenKind.arrow, '->');
     if (at(TokenKind.colon)) {
-      return Lambda(parameters, null, block(), extent(span), isAsync: isAsync);
+      return Lambda(parameters, null, block(), extent(span),
+          isAsync: isAsync, generator: generator);
+    }
+    if (generator.isNotEmpty) {
+      fail('A $generator* lambda requires a block body with yield');
     }
     final allowBlock = allowNamedBlock ?? _allowLambdaNamedBlock;
     var body = expression(bare: allowBlock);
@@ -1722,6 +1758,7 @@ mixin _StatementParserMixin on _ParserBase {
         stmt = MemberAssignment(
             body.object, body.name, operator, rhs, extent(body.span));
       } else if (body is MultiIndexExpression) {
+        if (body.nullAware) fail('Cannot assign through ?[');
         if (body.axes.any((a) => a.isSlice)) {
           fail('Cannot assign to a multidimensional slice');
         }
@@ -1734,6 +1771,7 @@ mixin _StatementParserMixin on _ParserBase {
         stmt = IndexAssignment(
             nested as IndexExpression, operator, rhs, extent(body.span));
       } else if (body is IndexExpression) {
+        if (body.nullAware) fail('Cannot assign through ?[');
         final operator = take().lexeme;
         final rhs = expression(bare: allowBlock);
         stmt = IndexAssignment(body, operator, rhs, extent(body.span));
@@ -1835,7 +1873,7 @@ mixin _StatementParserMixin on _ParserBase {
   ///
   /// A bound stops before `..`, so the range is the slice rather than a value
   /// used as an index. Comparisons inside the brackets stay part of a bound.
-  Expression finishIndex(Expression object) {
+  Expression finishIndex(Expression object, {bool nullAware = false}) {
     final span = object.span;
     IndexAxis parseAxis() {
       final axisStart = current.span;
@@ -1889,9 +1927,10 @@ mixin _StatementParserMixin on _ParserBase {
       if (first.isSlice) {
         return SliceExpression(
             object, first.start, first.end, first.inclusive, extent(span),
-            step: first.step);
+            step: first.step, nullAware: nullAware);
       }
-      return IndexExpression(object, first.start!, extent(span));
+      return IndexExpression(object, first.start!, extent(span),
+          nullAware: nullAware);
     }
     final axes = <IndexAxis>[first];
     while (true) {
@@ -1899,7 +1938,8 @@ mixin _StatementParserMixin on _ParserBase {
       if (!match(TokenKind.comma)) break;
     }
     expect(TokenKind.rightBracket, ']');
-    return MultiIndexExpression(object, axes, extent(span));
+    return MultiIndexExpression(object, axes, extent(span),
+        nullAware: nullAware);
   }
 
   /// `if` without a `:` on this line is a trailing condition, not an argument.

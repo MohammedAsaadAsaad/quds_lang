@@ -229,12 +229,22 @@ mixin _ExpressionParserMixin on _ParserBase {
         continue;
       }
       if (at(TokenKind.question)) {
+        if (peek().kind == TokenKind.leftBracket &&
+            peek().span.offset == current.span.offset + current.span.length) {
+          take();
+          take();
+          left = finishIndex(left, nullAware: true);
+          continue;
+        }
         take();
         left = PropagateExpression(left, extent(left.span));
         continue;
       }
       if ((at(TokenKind.arrow) ||
-              (word('async') && peek().kind == TokenKind.arrow)) &&
+              (word('async') && peek().kind == TokenKind.arrow) ||
+              ((word('sync') || word('async')) &&
+                  peek().kind == TokenKind.star &&
+                  peek(2).kind == TokenKind.arrow)) &&
           left is Identifier) {
         final parameter = Parameter(left.name, '<infer>', false, left.span);
         left = finishLambda([parameter], left.span, allowNamedBlock: bare);
@@ -571,21 +581,34 @@ mixin _ExpressionParserMixin on _ParserBase {
             },
             token.span);
       }
-      if (token.lexeme == 'async') {
-        if (at(TokenKind.leftParen)) {
-          take();
-          if (arrowAfterGroup()) {
-            final parameters = _lambdaParameters();
-            expect(TokenKind.rightParen, ')');
-            return finishLambda(parameters, token.span, isAsync: true);
+      if (token.lexeme == 'async' || token.lexeme == 'sync') {
+        final isStar = at(TokenKind.star) &&
+            (peek().kind == TokenKind.leftParen ||
+                (peek().kind == TokenKind.identifier &&
+                    peek(2).kind == TokenKind.arrow));
+        if (isStar) take();
+        final genKind = isStar ? token.lexeme : '';
+        final asyncFlag = token.lexeme == 'async' && !isStar;
+        if (isStar || token.lexeme == 'async') {
+          if (at(TokenKind.leftParen)) {
+            take();
+            if (arrowAfterGroup()) {
+              final parameters = _lambdaParameters();
+              expect(TokenKind.rightParen, ')');
+              return finishLambda(parameters, token.span,
+                  isAsync: asyncFlag, generator: genKind);
+            }
+            fail(
+                'Expected -> after ${token.lexeme}${isStar ? '*' : ''} parameter list',
+                token.span);
           }
-          fail('Expected -> after async parameter list', token.span);
-        }
-        if (at(TokenKind.identifier) && peek().kind == TokenKind.arrow) {
-          final ident = take();
-          final parameter =
-              Parameter(ident.lexeme, '<infer>', false, ident.span);
-          return finishLambda([parameter], token.span, isAsync: true);
+          if (at(TokenKind.identifier) && peek().kind == TokenKind.arrow) {
+            final ident = take();
+            final parameter =
+                Parameter(ident.lexeme, '<infer>', false, ident.span);
+            return finishLambda([parameter], token.span,
+                isAsync: asyncFlag, generator: genKind);
+          }
         }
       }
       const unsupported = {

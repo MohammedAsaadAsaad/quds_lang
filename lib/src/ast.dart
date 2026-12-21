@@ -1249,7 +1249,7 @@ class OnceStatement extends Statement {
 class Lambda extends Expression {
   /// Creates a [Lambda] AST node.
   const Lambda(this.parameters, this.expressionBody, this.body, super.span,
-      {this.isAsync = false});
+      {this.isAsync = false, this.generator = ''});
 
   /// The parameters of this node.
   final List<Parameter> parameters;
@@ -1262,6 +1262,9 @@ class Lambda extends Expression {
 
   /// Whether this lambda was explicitly marked `async`.
   final bool isAsync;
+
+  /// `''`, `'sync'` (for `sync*`), or `'async'` (for `async*`).
+  final String generator;
 }
 
 /// AST node representing a member access.
@@ -1282,13 +1285,17 @@ class MemberAccess extends Expression {
 /// AST node representing a index expression.
 class IndexExpression extends Expression {
   /// Creates a [IndexExpression] AST node.
-  const IndexExpression(this.object, this.index, super.span);
+  const IndexExpression(this.object, this.index, super.span,
+      {this.nullAware = false});
 
   /// The object of this node.
   final Expression object;
 
   /// The index of this node.
   final Expression index;
+
+  /// True for null-aware indexing (`list?[i]`, `map?["k"]`).
+  final bool nullAware;
 }
 
 /// `text[1..]`, `text[..<n]`, `items[1..3]`, and `items[0..10 step 2]`.
@@ -1299,7 +1306,7 @@ class SliceExpression extends Expression {
   /// Creates a [SliceExpression] AST node.
   const SliceExpression(
       this.object, this.start, this.end, this.inclusive, super.span,
-      {this.step});
+      {this.step, this.nullAware = false});
 
   /// The object of this node.
   final Expression object;
@@ -1315,6 +1322,9 @@ class SliceExpression extends Expression {
 
   /// Optional slice stride (`step <expr>`).
   final Expression? step;
+
+  /// True for null-aware slicing (`items?[0..2]`).
+  final bool nullAware;
 }
 
 /// One axis inside a [MultiIndexExpression]: either a single index or a slice
@@ -1352,13 +1362,17 @@ class IndexAxis {
 /// Multidimensional indexing and slicing (`M[i, j]`, `M[0..2, 1..3 step 2]`).
 class MultiIndexExpression extends Expression {
   /// Creates a [MultiIndexExpression] AST node.
-  const MultiIndexExpression(this.object, this.axes, super.span);
+  const MultiIndexExpression(this.object, this.axes, super.span,
+      {this.nullAware = false});
 
   /// Target container expression.
   final Expression object;
 
   /// Comma-separated axis indices or slices (always length >= 2).
   final List<IndexAxis> axes;
+
+  /// True for null-aware multidimensional indexing (`M?[i, j]`).
+  final bool nullAware;
 }
 
 /// `a <= b < c`. Every operand runs once, from left to right.
@@ -1496,7 +1510,7 @@ class ListPattern extends Pattern {
 /// AST node representing a match arm.
 class MatchArm extends Node {
   /// Creates a [MatchArm] AST node.
-  const MatchArm(this.pattern, this.body, super.span, {this.guard});
+  const MatchArm(this.pattern, this.body, super.span, {this.guard, this.label});
 
   /// The pattern of this node.
   final Pattern pattern;
@@ -1506,6 +1520,9 @@ class MatchArm extends Node {
 
   /// The guard of this node.
   final Expression? guard;
+
+  /// Optional case label (`label tag`) reachable via `continue tag`.
+  final String? label;
 }
 
 /// AST node representing a typed pattern.

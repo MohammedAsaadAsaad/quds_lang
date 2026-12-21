@@ -992,14 +992,16 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
         }
         return QudsRange(_expectInt(s, start.span), _expectInt(e, end.span),
             inclusive: inclusive);
-      case IndexExpression(:final object, :final index):
+      case IndexExpression(:final object, :final index, :final nullAware):
         final container = _evalExprFast(object, env);
         if (container is Future<Object?>) {
           return container.then((c) async {
+            if (nullAware && c == null) return null;
             final i = await _evalExprFast(index, env);
             return _evalIndexReadFast(c, i, expr.span);
           });
         }
+        if (nullAware && container == null) return null;
         final idx = _evalExprFast(index, env);
         if (idx is Future<Object?>) {
           return idx.then((i) => _evalIndexReadFast(container, i, expr.span));

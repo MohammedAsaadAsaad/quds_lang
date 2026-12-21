@@ -592,8 +592,10 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
     }
     final savedDepth = _lambdaDepth;
     final savedAwait = _lambdaAwait;
+    final savedGenerator = _lambdaGenerator;
     _lambdaDepth++;
     _lambdaAwait = false;
+    _lambdaGenerator = node.generator;
     final rawExpectedReturn = _expected != null
         ? functionTypeParts(nonNullableType(_resolveType(_expected!)))?.$2
         : null;
@@ -606,7 +608,36 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         ? expectedReturn.substring(7, expectedReturn.length - 1)
         : expectedReturn;
     String type;
-    if (node.expressionBody case final value?) {
+    if (node.generator.isNotEmpty) {
+      final savedReturn = _returnType;
+      String? expectedElement;
+      if (node.generator == 'sync' &&
+          expectedReturn != null &&
+          expectedReturn.startsWith('Iterable<') &&
+          expectedReturn.endsWith('>')) {
+        expectedElement =
+            expectedReturn.substring(9, expectedReturn.length - 1);
+      } else if (node.generator == 'async' &&
+          expectedReturn != null &&
+          expectedReturn.startsWith('Stream<') &&
+          expectedReturn.endsWith('>')) {
+        expectedElement =
+            expectedReturn.substring(7, expectedReturn.length - 1);
+      }
+      _returnType = expectedElement ?? '<infer>';
+      try {
+        statements(node.body!);
+      } finally {
+        final inferred = _returnType;
+        _returnType = savedReturn;
+        final elem =
+            (inferred == null || inferred == '<infer>') ? 'dynamic' : inferred;
+        type = node.generator == 'sync' ? 'Iterable<$elem>' : 'Stream<$elem>';
+      }
+      if (node.generator == 'sync' && _lambdaAwait) {
+        error('E803', 'await is not valid inside a sync* generator', node);
+      }
+    } else if (node.expressionBody case final value?) {
       final savedBodyExpected = _expected;
       _expected = bodyExpectedReturn;
       try {
@@ -633,10 +664,11 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       }
       _returnType = savedReturn;
     }
-    if (node.isAsync || _lambdaAwait) {
+    if (node.generator.isEmpty && (node.isAsync || _lambdaAwait)) {
       model.asyncLambdas.add(node);
       if (!type.startsWith('Future<')) type = 'Future<$type>';
     }
+    _lambdaGenerator = savedGenerator;
     _lambdaAwait = savedAwait;
     _lambdaDepth = savedDepth;
     _scope = saved;
@@ -2495,10 +2527,13 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
 
   String index(IndexExpression node) {
     final raw = expression(node.object);
-    if (isNullableType(raw)) {
+    if (isNullableType(raw) && !node.nullAware) {
       error('E308',
           'A nullable value is used where a non-null value is required', node);
     }
+    String finish(String result) => node.nullAware
+        ? _readonlyView(raw, nullableType(stripReadonlyType(result)))
+        : result;
     final type = unwrap(raw.startsWith('readonly ') ? raw.substring(9) : raw);
     final savedIdxExp = _expected;
     if (type.startsWith('Map<') && type.endsWith('>')) {
@@ -2527,11 +2562,11 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       final matchesRight = compatible(indexType, bij.rightType);
       if (matchesLeft && !matchesRight) {
         model.bijectionIndexForward[node] = true;
-        return nullableType(bij.rightType);
+        return finish(nullableType(bij.rightType));
       }
       if (matchesRight && !matchesLeft) {
         model.bijectionIndexForward[node] = false;
-        return nullableType(bij.leftType);
+        return finish(nullableType(bij.leftType));
       }
       if (matchesLeft && matchesRight) {
         error(
@@ -2554,30 +2589,30 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         final returned = model.declarations[classOp]?.type ??
             classOp.returnType ??
             'dynamic';
-        return _readonlyView(
-            raw, _qualifyType(_genericHead(type), returned, owner.name));
+        return finish(_readonlyView(
+            raw, _qualifyType(_genericHead(type), returned, owner.name)));
       }
     }
     final extOp = _selectExtensionOperator(type, '[]', [indexType]);
     if (extOp != null) {
       model.operatorCalls[node] = extOp.$1;
-      return _readonlyView(raw, extOp.$2);
+      return finish(_readonlyView(raw, extOp.$2));
     }
     final listElement = _listElement(type);
     if (listElement != null) {
       if (compatible(indexType, 'List<bool>')) {
         model.booleanMaskIndexes[node] = 1;
-        return _readonlyView(raw, 'List<$listElement>');
+        return finish(_readonlyView(raw, 'List<$listElement>'));
       }
       final nestedElement = _listElement(listElement);
       if (nestedElement != null && compatible(indexType, 'List<List<bool>>')) {
         model.booleanMaskIndexes[node] = 2;
-        return _readonlyView(raw, 'List<$nestedElement>');
+        return finish(_readonlyView(raw, 'List<$nestedElement>'));
       }
       if (!compatible(indexType, 'int')) {
         fail('List index must be int', node.index);
       }
-      return _readonlyView(raw, listElement);
+      return finish(_readonlyView(raw, listElement));
     }
     if (type.startsWith('Map<')) {
       final inner = type.substring(4, type.length - 1);
@@ -2590,26 +2625,28 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         fail('Map key type is $key', node.index);
       }
       final lookup = nullableType(value);
-      return _readonlyView(raw, lookup);
+      return finish(_readonlyView(raw, lookup));
     }
     if (type == 'dynamic' || type == 'Map') {
-      return _readonlyView(raw, 'dynamic');
+      return finish(_readonlyView(raw, 'dynamic'));
     }
     if (type == 'String') {
       if (!compatible(indexType, 'int')) {
         fail('String index must be int', node.index);
       }
-      return 'String';
+      return finish('String');
     }
     fail('Cannot index $type', node);
   }
 
   String slice(SliceExpression node) {
     final raw = expression(node.object);
-    if (isNullableType(raw)) {
+    if (isNullableType(raw) && !node.nullAware) {
       error('E308',
           'A nullable value is used where a non-null value is required', node);
     }
+    String finish(String result) =>
+        node.nullAware ? nullableType(result) : result;
     final type = unwrap(raw.startsWith('readonly ') ? raw.substring(9) : raw);
     void bound(Expression? value, {String label = 'Slice bound'}) {
       if (value == null) return;
@@ -2623,18 +2660,19 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
     if (node.step != null && _constIntValue(node.step!) == 0) {
       error('E300', 'Slice step cannot be zero', node.step!);
     }
-    if (type == 'String') return 'String';
-    if (type.startsWith('List<') && type.endsWith('>')) return type;
+    if (type == 'String') return finish('String');
+    if (type.startsWith('List<') && type.endsWith('>')) return finish(type);
     final native = _nativeShape(type);
     if (native?.listElement != null) {
-      return native!.members['sublist']?.type ?? 'List<${native.listElement}>';
+      return finish(
+          native!.members['sublist']?.type ?? 'List<${native.listElement}>');
     }
     fail('Cannot slice $type', node);
   }
 
   String multiIndex(MultiIndexExpression node) {
     final raw = expression(node.object);
-    if (isNullableType(raw)) {
+    if (isNullableType(raw) && !node.nullAware) {
       error('E308',
           'A nullable value is used where a non-null value is required', node);
     }
@@ -2669,7 +2707,8 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       return node.axes[depth].isSlice ? 'List<$sub>' : sub;
     }
 
-    return _readonlyView(raw, peel(type, 0));
+    final result = peel(type, 0);
+    return _readonlyView(raw, node.nullAware ? nullableType(result) : result);
   }
 
   String chain(ChainComparison node) {

@@ -563,8 +563,9 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         final e = _expectInt(await _evalExpr(end, env), end.span);
         return QudsRange(s, e, inclusive: inclusive);
 
-      case IndexExpression(:final object, :final index):
+      case IndexExpression(:final object, :final index, :final nullAware):
         final container = await _evalExpr(object, env);
+        if (nullAware && container == null) return null;
         final idx = await _evalExpr(index, env);
         return _evalIndexRead(container, idx, expr.span);
 
@@ -573,9 +574,11 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
           :final start,
           :final end,
           :final inclusive,
-          :final step
+          :final step,
+          :final nullAware
         ):
         final container = await _evalExpr(object, env);
+        if (nullAware && container == null) return null;
         final s = start == null
             ? null
             : _expectInt(await _evalExpr(start, env), start.span);
@@ -587,8 +590,9 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
             : _expectInt(await _evalExpr(step, env), step.span);
         return _evalSlice(container, s, e, inclusive, expr.span, step: st);
 
-      case MultiIndexExpression(:final object, :final axes):
+      case MultiIndexExpression(:final object, :final axes, :final nullAware):
         final container = await _evalExpr(object, env);
+        if (nullAware && container == null) return null;
         final evaluated = <({
           bool isSlice,
           bool inclusive,
@@ -659,7 +663,8 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
           :final parameters,
           :final expressionBody,
           :final body,
-          :final isAsync
+          :final isAsync,
+          :final generator
         ):
         return QudsUserFunction(
           name: '<lambda>',
@@ -668,6 +673,7 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
           expressionBody: expressionBody,
           closure: env,
           isAsync: isAsync,
+          generator: generator,
           span: expr.span,
         );
 

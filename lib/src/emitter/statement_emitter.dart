@@ -495,6 +495,9 @@ mixin _StatementEmitter on _DartEmitterBase {
         line('switch (${expression(node.value)}) {');
         _depth++;
         for (final arm in node.arms) {
+          if (arm.label != null) {
+            line('${arm.label}:');
+          }
           final guard =
               arm.guard == null ? '' : ' when ${expression(arm.guard!)}';
           line('case ${_pattern(arm.pattern)}$guard:');

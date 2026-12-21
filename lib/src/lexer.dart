@@ -31,6 +31,14 @@ enum TokenKind {
   starEquals,
   starStarEquals,
   slashEquals,
+  percentEquals,
+  tildeSlashEquals,
+  ampEquals,
+  pipeEquals,
+  caretEquals,
+  shiftLeftEquals,
+  shiftRightEquals,
+  unsignedShiftRightEquals,
   equalEqual,
   bangEqual,
   less,
@@ -556,6 +564,14 @@ class _Scanner {
         emit(TokenKind.dotDotLess, start, sl, sc);
         continue;
       }
+      if (i + 3 < source.length && source.substring(i, i + 4) == '>>>=') {
+        advance();
+        advance();
+        advance();
+        advance();
+        emit(TokenKind.unsignedShiftRightEquals, start, sl, sc);
+        continue;
+      }
       if (triple == '>>>') {
         advance();
         advance();
@@ -591,6 +607,27 @@ class _Scanner {
         emit(TokenKind.starStarEquals, start, sl, sc);
         continue;
       }
+      if (triple == '~/=') {
+        advance();
+        advance();
+        advance();
+        emit(TokenKind.tildeSlashEquals, start, sl, sc);
+        continue;
+      }
+      if (triple == '<<=') {
+        advance();
+        advance();
+        advance();
+        emit(TokenKind.shiftLeftEquals, start, sl, sc);
+        continue;
+      }
+      if (triple == '>>=') {
+        advance();
+        advance();
+        advance();
+        emit(TokenKind.shiftRightEquals, start, sl, sc);
+        continue;
+      }
       const pairs = {
         '->': TokenKind.arrow,
         ':=': TokenKind.colonEquals,
@@ -599,6 +636,10 @@ class _Scanner {
         '*=': TokenKind.starEquals,
         '**': TokenKind.starStar,
         '/=': TokenKind.slashEquals,
+        '%=': TokenKind.percentEquals,
+        '&=': TokenKind.ampEquals,
+        '|=': TokenKind.pipeEquals,
+        '^=': TokenKind.caretEquals,
         '==': TokenKind.equalEqual,
         '!=': TokenKind.bangEqual,
         '<=': TokenKind.lessEqual,

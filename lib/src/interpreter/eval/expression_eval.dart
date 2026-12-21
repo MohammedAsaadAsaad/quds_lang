@@ -1427,6 +1427,9 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
             fn.bind(v as QudsInstance), const [], const {}, span);
       }
     }
+    if (v is QudsTypedBuffer && (op == '-' || op == '+')) {
+      return QudsTypedBuffer.applyUnaryOp(op, v, span);
+    }
     if (v is List && (op == '-' || op == '+' || op == '~')) {
       return _applyUnaryList(op, v, span);
     }
@@ -1643,6 +1646,9 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
     Object? right,
     SourceSpan span,
   ) async {
+    if (left is QudsTypedBuffer || right is QudsTypedBuffer) {
+      return QudsTypedBuffer.applyBinaryOp(left, op, right, span);
+    }
     // Type-safe `flags` bitflag operations (`|`, `&`, `^`, `-`, `in`, `not in`, `==`, `!=`).
     if (left is QudsFlagsValue || right is QudsFlagsValue) {
       if (op == '==') return qudsEquals(left, right);

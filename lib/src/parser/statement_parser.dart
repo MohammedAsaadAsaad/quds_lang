@@ -762,14 +762,111 @@ mixin _StatementParserMixin on _ParserBase {
           step: step,
           elseBody: elseBody);
     }
+    // Multi-variable parenthesized record/tuple pattern or list pattern before `in`:
+    // e.g. `for (n, L, W, c, s) in layers:`, `for (x: a, y: b) in pts:`, `for [a, b, c] in rows:`
+    if ((at(TokenKind.leftParen) || at(TokenKind.leftBracket)) &&
+        _forPatternInAhead()) {
+      final patSpan = current.span;
+      final parsedPattern = patternLiteral();
+      if (!word('in')) fail('Expected in');
+      take();
+      final iterable = expression();
+      Expression? step;
+      if (word('step')) {
+        take();
+        step = expression();
+      }
+      final body = block();
+      final elseBody = asValue ? const <Statement>[] : _statementElse();
+      final synthName = '__quds_for_item_${span.offset}';
+      final destruct = DestructureStatement(
+        parsedPattern,
+        Identifier(synthName, patSpan),
+        parsedPattern.span,
+        declareNew: true,
+      );
+      return ForStatement(
+        synthName,
+        iterable,
+        [destruct, ...body],
+        extent(span),
+        awaiting: awaiting,
+        step: step,
+        elseBody: elseBody,
+      );
+    }
     if (at(TokenKind.identifier) &&
         (peek().lexeme == 'in' || peek().kind == TokenKind.comma)) {
-      final first = name();
-      String? index;
-      var item = first.lexeme;
+      final patStart = current.span;
+      final firstTok = name();
       if (match(TokenKind.comma)) {
-        index = first.lexeme;
-        item = name().lexeme;
+        final secondTok = name();
+        // 3+ unparenthesized comma-separated bindings: `for n, L, W, c, s in layers:`
+        if (at(TokenKind.comma)) {
+          final fields = <Pattern>[
+            firstTok.lexeme == '_'
+                ? WildcardPattern(firstTok.span)
+                : BindingPattern(firstTok.lexeme, firstTok.span),
+            secondTok.lexeme == '_'
+                ? WildcardPattern(secondTok.span)
+                : BindingPattern(secondTok.lexeme, secondTok.span),
+          ];
+          while (match(TokenKind.comma)) {
+            if (word('in')) break;
+            final tok = name();
+            fields.add(tok.lexeme == '_'
+                ? WildcardPattern(tok.span)
+                : BindingPattern(tok.lexeme, tok.span));
+          }
+          final patSpan = extent(patStart);
+          if (!word('in')) fail('Expected in');
+          take();
+          final iterable = expression();
+          Expression? step;
+          if (word('step')) {
+            take();
+            step = expression();
+          }
+          final body = block();
+          final elseBody = asValue ? const <Statement>[] : _statementElse();
+          final synthName = '__quds_for_item_${span.offset}';
+          final pattern = ConstructorPattern(
+            '',
+            fields,
+            List<String?>.filled(fields.length, null),
+            patSpan,
+          );
+          final destruct = DestructureStatement(
+            pattern,
+            Identifier(synthName, patSpan),
+            patSpan,
+            declareNew: true,
+          );
+          return ForStatement(
+            synthName,
+            iterable,
+            [destruct, ...body],
+            extent(span),
+            awaiting: awaiting,
+            step: step,
+            elseBody: elseBody,
+          );
+        }
+        if (!word('in')) fail('Expected in');
+        take();
+        final iterable = expression();
+        Expression? step;
+        if (word('step')) {
+          take();
+          step = expression();
+        }
+        final body = block();
+        final elseBody = asValue ? const <Statement>[] : _statementElse();
+        return ForStatement(secondTok.lexeme, iterable, body, extent(span),
+            awaiting: awaiting,
+            index: firstTok.lexeme,
+            step: step,
+            elseBody: elseBody);
       }
       if (!word('in')) fail('Expected in');
       take();
@@ -781,8 +878,8 @@ mixin _StatementParserMixin on _ParserBase {
       }
       final body = block();
       final elseBody = asValue ? const <Statement>[] : _statementElse();
-      return ForStatement(item, iterable, body, extent(span),
-          awaiting: awaiting, index: index, step: step, elseBody: elseBody);
+      return ForStatement(firstTok.lexeme, iterable, body, extent(span),
+          awaiting: awaiting, step: step, elseBody: elseBody);
     }
     if (awaiting) fail('await for expects one name');
     final initSpan = current.span;
@@ -810,6 +907,30 @@ mixin _StatementParserMixin on _ParserBase {
     final elseBody = asValue ? const <Statement>[] : _statementElse();
     return CForStatement(init, condition, step, body, extent(span),
         elseBody: elseBody);
+  }
+
+  /// Checks whether the current `(` or `[` starts a balanced pattern followed by `in`.
+  bool _forPatternInAhead() {
+    final open = current.kind;
+    final close = open == TokenKind.leftParen
+        ? TokenKind.rightParen
+        : TokenKind.rightBracket;
+    var depth = 0;
+    for (var j = index; j < tokens.length; j++) {
+      final k = tokens[j].kind;
+      if (k == TokenKind.newline || k == TokenKind.eof) return false;
+      if (k == open) {
+        depth++;
+      } else if (k == close) {
+        depth--;
+        if (depth == 0) {
+          return j + 1 < tokens.length &&
+              tokens[j + 1].kind == TokenKind.identifier &&
+              tokens[j + 1].lexeme == 'in';
+        }
+      }
+    }
+    return false;
   }
 
   Statement repeatStatement(SourceSpan span,

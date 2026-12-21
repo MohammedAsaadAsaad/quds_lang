@@ -1515,12 +1515,15 @@ class QudsSession {
     }
 
     for (final kind in QudsTypedBufferKind.values) {
+      void onAlloc(int bytes, SourceSpan span) =>
+          _activeEvaluator?.vmRecordAllocation(bytes, span);
+      final ctor = buildTypedBufferConstructor(kind, onAllocateBytes: onAlloc);
       add(
         kind.typeName,
-        buildTypedBufferConstructor(
-          kind,
-          onAllocateBytes: (bytes, span) =>
-              _activeEvaluator?.vmRecordAllocation(bytes, span),
+        QudsCallableNamespace(
+          kind.typeName,
+          ctor.callback,
+          buildTypedBufferStaticMembers(kind, onAllocateBytes: onAlloc),
         ),
       );
     }

@@ -1,0 +1,90 @@
+# Double Pendulum Chaos (150 Pendulums) — Vectorized `Float64Array` Physics
+# Demonstrates NumPy-style element-wise array arithmetic (`Float64Array.arange`,
+# `sin(a)`, `cos(2.0 * D)`, `A / q`, `u += A * dt`) and glowing 60fps trails.
+
+use dart:math
+use quds:viz as viz
+
+clk = viz.animate(fps: 60)
+count = viz.slider("count", min: 30.0, max: 150.0, value: 150.0, step: 10.0, label: "عدد البندولات")
+trailLen = viz.slider("trail", min: 10.0, max: 40.0, value: 24.0, step: 2.0, label: "طول المسار")
+viz.button("reset", label: "إعادة التشغيل")
+
+N = count.toInt()
+dt = 0.008
+g = 9.81
+
+st = viz.store(
+  "double_pendulum_chaos",
+  n: N,
+  a: 2.0 + Float64Array.arange(N) * 0.001,
+  b: Float64Array.full(N, 2.0),
+  u: Float64Array.zeros(N),
+  v: Float64Array.zeros(N),
+  t: 0.0,
+  trails: [for _ in 0..<N: []],
+)
+
+if viz.pressed("reset") or st.n != N:
+  st.n = N
+  st.a = 2.0 + Float64Array.arange(N) * 0.001
+  st.b = Float64Array.full(N, 2.0)
+  st.u = Float64Array.zeros(N)
+  st.v = Float64Array.zeros(N)
+  st.t = 0.0
+  st.trails = [for _ in 0..<N: []]
+
+var a = st.a
+var b = st.b
+var u = st.u
+var v = st.v
+var simT = st.t
+trails = st.trails
+
+# Vectorized NumPy-style Lagrangian integration (3 substeps per frame)
+for _ in 0..<3:
+  D = a - b
+  s = sin(D)
+  c = cos(D)
+  q = 3.0 - cos(2.0 * D)
+  A = (-3.0 * g * sin(a) - g * sin(a - 2.0 * b) - 2.0 * s * (v * v + u * u * c)) / q
+  B = (2.0 * s * (2.0 * u * u + 2.0 * g * cos(a) + v * v * c)) / q
+  u += A * dt
+  v += B * dt
+  a += u * dt
+  b += v * dt
+  simT += dt
+
+x = sin(a) + sin(b)
+y = -cos(a) - cos(b)
+
+st.a = a
+st.b = b
+st.u = u
+st.v = v
+st.t = simT
+
+sc = viz.scene(
+  title: "DOUBLE PENDULUM CHAOS",
+  bg: "#000000",
+  grid: false,
+  axes: false,
+  bounds: [-2.3, 2.3, -2.3, 2.3],
+)
+
+maxPts = trailLen.toInt()
+for i in 0..<N:
+  tr = trails[i]
+  tr.add([x[i], y[i]])
+  if tr.length > maxPts:
+    tr.removeAt(0)
+  hue = 92.0 + 42.0 * (i / N)
+  col = viz.hsl(hue, 0.95, 0.56)
+  if tr.length >= 2:
+    sc.trail("tr_{i}", tr, color: col, strokeWidth: 1.4, glow: true)
+  sc.point("tip_{i}", x[i], y[i], color: col, radius: 2.2)
+
+sc.hud("DOUBLE PENDULUM CHAOS", x: 0.5, y: 0.05, color: "#F8FAFC", size: 15.0)
+sc.hud("{N} pendulums · Δθ = 0.001 rad", x: 0.5, y: 0.10, color: "#94A3B8", size: 11.5)
+sc.hud("t = {simT.toStringAsFixed(2)} s", x: 0.12, y: 0.94, color: "#94A3B8", size: 12.0)
+sc.render()

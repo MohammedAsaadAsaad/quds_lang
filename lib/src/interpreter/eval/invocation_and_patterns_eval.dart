@@ -826,6 +826,20 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
           }
           return true;
         }
+        // Tuple destructuring against a List of matching arity when all fields are positional
+        if (typeName.isEmpty &&
+            value is List &&
+            value.length >= fields.length &&
+            names.every((n) => n == null)) {
+          for (var i = 0; i < fields.length; i++) {
+            if (!await _matchPattern(fields[i], value[i], env, span,
+                mutableBindings: mutableBindings,
+                assignExisting: assignExisting)) {
+              return false;
+            }
+          }
+          return true;
+        }
         return false;
 
       case RestPattern():

@@ -641,13 +641,16 @@ mixin _StatementAnalyzer on _AnalyzerBase {
           }
           final prevAssign = _assignPattern;
           final prevMutable = _mutablePattern;
-          _assignPattern = !node.mutable;
+          final prevDeclareNew = _declareNewPattern;
+          _assignPattern = !node.mutable && !node.declareNew;
           _mutablePattern = node.mutable;
+          _declareNewPattern = node.declareNew;
           try {
             bindPattern(node.pattern, type, declare: true);
           } finally {
             _assignPattern = prevAssign;
             _mutablePattern = prevMutable;
+            _declareNewPattern = prevDeclareNew;
           }
         } else {
           final beforeElse = Map<Symbol, SourceSpan>.from(_consumed);
@@ -1843,6 +1846,10 @@ mixin _StatementAnalyzer on _AnalyzerBase {
       if (existing == null || _scope.symbols.containsKey(name)) {
         fail('shadow requires a binding in an outer scope', node);
       }
+    } else if (_declareNewPattern) {
+      if (_scope.symbols.containsKey(name)) {
+        fail('Duplicate pattern binding $name', node);
+      }
     } else if (declare &&
         existing != null &&
         (_scope.symbols.containsKey(name) || _assignPattern)) {
@@ -1950,7 +1957,10 @@ mixin _StatementAnalyzer on _AnalyzerBase {
           model.references[pattern] = existing!;
           return;
         }
-        if (!pattern.shadow && !_assignPattern && !_mutablePattern) {
+        if (!pattern.shadow &&
+            !_assignPattern &&
+            !_mutablePattern &&
+            !_declareNewPattern) {
           final typeSym = _typeSymbol(pattern.name);
           if (typeSym != null &&
               (typeSym.classDeclaration != null ||

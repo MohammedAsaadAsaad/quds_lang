@@ -1890,7 +1890,7 @@ class YieldStatement extends Statement {
 class DestructureStatement extends Statement {
   /// Creates a [DestructureStatement] AST node.
   const DestructureStatement(this.pattern, this.value, super.span,
-      {this.elseBody, this.mutable = false});
+      {this.elseBody, this.mutable = false, this.declareNew = false});
 
   /// The pattern of this node.
   final Pattern pattern;
@@ -1903,6 +1903,9 @@ class DestructureStatement extends Statement {
 
   /// The mutable of this node.
   final bool mutable;
+
+  /// Whether bindings always introduce fresh scope-local declarations (e.g. `for`-header destructuring).
+  final bool declareNew;
 }
 
 /// AST node representing a guard statement.

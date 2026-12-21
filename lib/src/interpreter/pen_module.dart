@@ -60,6 +60,7 @@ class _PenDot {
     required this.radius,
     required this.color,
     required this.atDistance,
+    this.glow = false,
   });
 
   final double x;
@@ -67,6 +68,7 @@ class _PenDot {
   final double radius;
   final String color;
   final double atDistance;
+  final bool glow;
 }
 
 class _PenStamp {
@@ -115,6 +117,7 @@ QudsHostModule buildQudsPenModule({
   var penDown = true;
   var penColor = '#38BDF8';
   var fillHex = '#38BDF844';
+  String? bgColorHex;
   var penWidth = 2.2;
   var filling = false;
   final fillPoints = <List<double>>[];
@@ -196,6 +199,7 @@ QudsHostModule buildQudsPenModule({
     penDown = true;
     penColor = '#38BDF8';
     fillHex = '#38BDF844';
+    bgColorHex = null;
     penWidth = 2.2;
     filling = false;
     fillPoints.clear();
@@ -392,15 +396,35 @@ QudsHostModule buildQudsPenModule({
   registerColor('color');
   registerColor('penColor');
 
+  void registerBgColor(String name) {
+    builder.function(
+      name,
+      (pos, named, ctx) {
+        bgColorHex = _resolvePenColor('${pos[0]}');
+        return bgColorHex;
+      },
+      signature: '$name(color: String) -> String',
+      documentation: 'Sets the canvas background color (hex or named color).',
+    );
+  }
+
+  registerBgColor('bgColor');
+  registerBgColor('bgcolor');
+  registerBgColor('background');
+
   builder.function(
     'fillColor',
     (pos, named, ctx) {
-      fillHex = _resolveFillColor('${pos[0]}');
+      final alpha = named['alpha'] != null
+          ? _toDouble(named['alpha'], ctx.span)
+          : (pos.length > 1 ? _toDouble(pos[1], ctx.span) : null);
+      fillHex =
+          _resolveFillColor('${pos[0]}', defaultOpaque: true, alpha: alpha);
       return fillHex;
     },
-    signature: 'fillColor(color: String) -> String',
+    signature: 'fillColor(color: String, alpha: double?) -> String',
     documentation:
-        'Sets the polygon fill color used by `beginFill()`/`endFill()`.',
+        'Sets the polygon fill color used by `beginFill()`/`endFill()` (opaque by default, or with optional `alpha` 0..1).',
   );
 
   builder.function(
@@ -434,10 +458,14 @@ QudsHostModule buildQudsPenModule({
   builder.function(
     'beginFill',
     (pos, named, ctx) {
+      final alpha =
+          named['alpha'] != null ? _toDouble(named['alpha'], ctx.span) : null;
       if (pos.isNotEmpty) {
-        fillHex = _resolveFillColor('${pos[0]}');
+        fillHex =
+            _resolveFillColor('${pos[0]}', defaultOpaque: true, alpha: alpha);
       } else if (named['color'] != null) {
-        fillHex = _resolveFillColor('${named['color']}');
+        fillHex = _resolveFillColor('${named['color']}',
+            defaultOpaque: true, alpha: alpha);
       }
       filling = true;
       fillPoints
@@ -445,7 +473,7 @@ QudsHostModule buildQudsPenModule({
         ..add([curX, curY]);
       return null;
     },
-    signature: 'beginFill(color: String?) -> void',
+    signature: 'beginFill(color: String?, alpha: double?) -> void',
     documentation: 'Starts recording vertices for a filled polygon.',
   );
 
@@ -593,13 +621,16 @@ QudsHostModule buildQudsPenModule({
     (pos, named, ctx) {
       checkPrimitiveBudget(ctx.span);
       final radius = pos.isNotEmpty
-          ? _toDouble(pos[0], ctx.span).clamp(1.5, 24.0)
-          : (named['size'] != null ? _toDouble(named['size'], ctx.span) : 5.0);
+          ? _toDouble(pos[0], ctx.span).clamp(0.5, 120.0)
+          : (named['size'] != null
+              ? _toDouble(named['size'], ctx.span).clamp(0.5, 120.0)
+              : 5.0);
       final col = pos.length > 1
           ? _resolvePenColor('${pos[1]}')
           : (named['color'] != null
               ? _resolvePenColor('${named['color']}')
               : penColor);
+      final glow = (named['glow'] as bool?) ?? false;
       recordBounds(curX, curY);
       dots.add(_PenDot(
         x: curX,
@@ -607,10 +638,12 @@ QudsHostModule buildQudsPenModule({
         radius: radius,
         color: col,
         atDistance: totalDistance,
+        glow: glow,
       ));
       return null;
     },
-    signature: 'dot(size: double = 5.0, color: String?) -> void',
+    signature:
+        'dot(size: double = 5.0, color: String?, glow: bool = false) -> void',
     documentation: 'Draws a dot at the current pen position.',
   );
 
@@ -707,6 +740,15 @@ QudsHostModule buildQudsPenModule({
       final showPen = (named['showPen'] as bool?) ?? true;
       final showGrid = (named['showGrid'] as bool?) ?? false;
       final showAxes = (named['showAxes'] as bool?) ?? false;
+      final glowStrokes = (named['glow'] as bool?) ?? false;
+      final showHud =
+          (named['hud'] as bool?) ?? (named['readouts'] as bool?) ?? true;
+      final rawBg =
+          (named['bg'] as String?) ?? (named['background'] as String?);
+      final renderBg = rawBg != null ? _resolvePenColor(rawBg) : bgColorHex;
+      final explicitFps = named['fps'] is num
+          ? (named['fps'] as num).toInt().clamp(1, 120)
+          : null;
       final padding = named['padding'] != null
           ? _toDouble(named['padding'], ctx.span).clamp(1.02, 2.5)
           : 1.18;
@@ -744,7 +786,7 @@ QudsHostModule buildQudsPenModule({
             (ctx.interactiveInputs['__quds_anim_t'] as num?)?.toDouble() ?? 0.0;
         final dt =
             (ctx.interactiveInputs['__quds_anim_dt'] as num?)?.toDouble() ??
-                (1.0 / 60.0);
+                (1.0 / (explicitFps ?? 60));
         final frame =
             (ctx.interactiveInputs['__quds_anim_frame'] as num?)?.toInt() ?? 0;
         final playing =
@@ -757,12 +799,32 @@ QudsHostModule buildQudsPenModule({
             frame == 0 && t == 0.0 ? 1.0 : (rawFrac / 0.88).clamp(0.0, 1.0);
         maxDrawDist = totalDistance * progress;
         animSpec = QudsAnimationSpec(
-          fps: 60,
+          fps: explicitFps ?? 60,
           duration: duration,
           loop: loop,
           autoPlay: autoPlay,
           playing: playing,
           time: effectiveT,
+          dt: dt,
+          frame: frame,
+        );
+      } else if (explicitFps != null) {
+        final t =
+            (ctx.interactiveInputs['__quds_anim_t'] as num?)?.toDouble() ?? 0.0;
+        final dt =
+            (ctx.interactiveInputs['__quds_anim_dt'] as num?)?.toDouble() ??
+                (1.0 / explicitFps);
+        final frame =
+            (ctx.interactiveInputs['__quds_anim_frame'] as num?)?.toInt() ?? 0;
+        final playing =
+            (ctx.interactiveInputs['__quds_anim_playing'] as bool?) ?? autoPlay;
+        animSpec = QudsAnimationSpec(
+          fps: explicitFps,
+          duration: named['duration'] != null ? duration : null,
+          loop: loop,
+          autoPlay: autoPlay,
+          playing: playing,
+          time: t,
           dt: dt,
           frame: frame,
         );
@@ -793,15 +855,25 @@ QudsHostModule buildQudsPenModule({
       for (final s in strokes) {
         if (accum >= maxDrawDist && animate) break;
         if (!animate || accum + s.length <= maxDrawDist + 1e-9) {
-          primitives.add(QudsGeoSegment(
-            id: 'pen_s_${primId++}',
-            x1: s.x1,
-            y1: s.y1,
-            x2: s.x2,
-            y2: s.y2,
-            color: s.color,
-            strokeWidth: s.width,
-          ));
+          if (glowStrokes) {
+            primitives.add(QudsGeoCurve(
+              id: 'pen_s_${primId++}',
+              points: [(s.x1, s.y1), (s.x2, s.y2)],
+              color: s.color,
+              strokeWidth: s.width,
+              glow: true,
+            ));
+          } else {
+            primitives.add(QudsGeoSegment(
+              id: 'pen_s_${primId++}',
+              x1: s.x1,
+              y1: s.y1,
+              x2: s.x2,
+              y2: s.y2,
+              color: s.color,
+              strokeWidth: s.width,
+            ));
+          }
           accum += s.length;
           tipX = s.x2;
           tipY = s.y2;
@@ -812,15 +884,25 @@ QudsHostModule buildQudsPenModule({
           final frac = s.length > 0 ? (rem / s.length) : 1.0;
           final px = s.x1 + (s.x2 - s.x1) * frac;
           final py = s.y1 + (s.y2 - s.y1) * frac;
-          primitives.add(QudsGeoSegment(
-            id: 'pen_s_${primId++}',
-            x1: s.x1,
-            y1: s.y1,
-            x2: px,
-            y2: py,
-            color: s.color,
-            strokeWidth: s.width,
-          ));
+          if (glowStrokes) {
+            primitives.add(QudsGeoCurve(
+              id: 'pen_s_${primId++}',
+              points: [(s.x1, s.y1), (px, py)],
+              color: s.color,
+              strokeWidth: s.width,
+              glow: true,
+            ));
+          } else {
+            primitives.add(QudsGeoSegment(
+              id: 'pen_s_${primId++}',
+              x1: s.x1,
+              y1: s.y1,
+              x2: px,
+              y2: py,
+              color: s.color,
+              strokeWidth: s.width,
+            ));
+          }
           accum += rem;
           tipX = px;
           tipY = py;
@@ -833,13 +915,26 @@ QudsHostModule buildQudsPenModule({
       // 3. Dots, stamps, and text labels reached so far
       for (final d in dots) {
         if (d.atDistance <= maxDrawDist + 1e-6) {
-          primitives.add(QudsGeoPoint(
-            id: 'pen_dot_${primId++}',
-            x: d.x,
-            y: d.y,
-            color: d.color,
-            radius: d.radius,
-          ));
+          if (d.glow || glowStrokes) {
+            primitives.add(QudsGeoCircle(
+              id: 'pen_dot_${primId++}',
+              cx: d.x,
+              cy: d.y,
+              radius: d.radius,
+              stroke: d.color,
+              fill: d.color,
+              strokeWidth: 1.0,
+              glow: true,
+            ));
+          } else {
+            primitives.add(QudsGeoPoint(
+              id: 'pen_dot_${primId++}',
+              x: d.x,
+              y: d.y,
+              color: d.color,
+              radius: d.radius,
+            ));
+          }
         }
       }
 
@@ -911,33 +1006,35 @@ QudsHostModule buildQudsPenModule({
       }
 
       final normalizedAngle = ((tipHeading % 360.0) + 360.0) % 360.0;
-      final readings = <QudsTelemetryReading>[
-        ...customReadouts,
-        QudsTelemetryReading(
-          label: 'الخطوط',
-          value: '$drawnStrokes/${strokes.length}',
-          color: '#38BDF8',
-        ),
-        QudsTelemetryReading(
-          label: 'المسافة',
-          value: accum.toStringAsFixed(0),
-          unit: 'px',
-          color: '#10B981',
-        ),
-        QudsTelemetryReading(
-          label: 'الاتجاه',
-          value: normalizedAngle.toStringAsFixed(0),
-          unit: '°',
-          color: '#F59E0B',
-        ),
-        if (animate)
-          QudsTelemetryReading(
-            label: 'التقدم',
-            value: (progress * 100.0).toStringAsFixed(0),
-            unit: '%',
-            color: '#EC4899',
-          ),
-      ];
+      final readings = showHud
+          ? <QudsTelemetryReading>[
+              ...customReadouts,
+              QudsTelemetryReading(
+                label: 'الخطوط',
+                value: '$drawnStrokes/${strokes.length}',
+                color: '#38BDF8',
+              ),
+              QudsTelemetryReading(
+                label: 'المسافة',
+                value: accum.toStringAsFixed(0),
+                unit: 'px',
+                color: '#10B981',
+              ),
+              QudsTelemetryReading(
+                label: 'الاتجاه',
+                value: normalizedAngle.toStringAsFixed(0),
+                unit: '°',
+                color: '#F59E0B',
+              ),
+              if (animate)
+                QudsTelemetryReading(
+                  label: 'التقدم',
+                  value: (progress * 100.0).toStringAsFixed(0),
+                  unit: '%',
+                  color: '#EC4899',
+                ),
+            ]
+          : <QudsTelemetryReading>[...customReadouts];
 
       final scene = QudsGeometrySceneOutput(
         title: title,
@@ -947,6 +1044,7 @@ QudsHostModule buildQudsPenModule({
             sharedInteractiveRegistry?.values.toList() ?? const [],
         showGrid: showGrid,
         showAxes: showAxes,
+        backgroundColor: renderBg,
         animation: animSpec,
         readings: readings,
       );
@@ -954,7 +1052,7 @@ QudsHostModule buildQudsPenModule({
       return scene;
     },
     signature:
-        'render(title: String = "Quds Pen Canvas", bounds: List<double>?, animate: bool = false, duration: double = 5.0, loop: bool = true, autoPlay: bool = true, showPen: bool = true, showGrid: bool = false, showAxes: bool = false) -> QudsGeometrySceneOutput',
+        'render(title: String = "Quds Pen Canvas", bounds: List<double>?, bg: String?, animate: bool = false, fps: int?, duration: double = 5.0, loop: bool = true, autoPlay: bool = true, showPen: bool = true, showGrid: bool = false, showAxes: bool = false, glow: bool = false, hud: bool = true) -> QudsGeometrySceneOutput',
     documentation:
         'Renders the pen canvas as an interactive (and optionally animated) 2D geometry scene.',
   );
@@ -976,9 +1074,21 @@ String _resolvePenColor(String raw) {
   return _namedColors[clean] ?? '#38BDF8';
 }
 
-String _resolveFillColor(String raw) {
+String _resolveFillColor(
+  String raw, {
+  bool defaultOpaque = false,
+  double? alpha,
+}) {
   final hex = _resolvePenColor(raw);
-  if (hex.startsWith('#') && hex.length == 7) {
+  if (alpha != null && hex.startsWith('#') && hex.length == 7) {
+    final aHex = (alpha.clamp(0.0, 1.0) * 255.0)
+        .round()
+        .toRadixString(16)
+        .padLeft(2, '0')
+        .toUpperCase();
+    return '$hex$aHex';
+  }
+  if (!defaultOpaque && hex.startsWith('#') && hex.length == 7) {
     return '${hex}55';
   }
   return hex;
@@ -986,24 +1096,41 @@ String _resolveFillColor(String raw) {
 
 const Map<String, String> _namedColors = {
   'red': '#EF4444',
+  'crimson': '#DC143C',
+  'coral': '#FF7F50',
+  'salmon': '#FA8072',
   'blue': '#3B82F6',
+  'navy': '#000080',
   'sky': '#38BDF8',
   'cyan': '#06B6D4',
+  'aqua': '#00FFFF',
+  'turquoise': '#40E0D0',
   'green': '#22C55E',
+  'lime': '#00FF00',
   'emerald': '#10B981',
   'teal': '#14B8A6',
+  'olive': '#808000',
   'yellow': '#EAB308',
   'gold': '#F59E0B',
   'amber': '#F59E0B',
+  'khaki': '#F0E68C',
   'orange': '#F97316',
   'purple': '#A855F7',
   'violet': '#8B5CF6',
   'indigo': '#6366F1',
+  'magenta': '#FF00FF',
+  'orchid': '#DA70D6',
+  'plum': '#DDA0DD',
+  'lavender': '#E6E6FA',
   'pink': '#EC4899',
   'rose': '#F43F5E',
+  'maroon': '#800000',
   'white': '#F8FAFC',
+  'silver': '#C0C0C0',
+  'gray': '#808080',
+  'grey': '#808080',
   'slate': '#94A3B8',
-  'black': '#0F172A',
+  'black': '#000000',
 };
 
 String _hslToHex(double hDeg, double s, double l) {

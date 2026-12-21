@@ -12,6 +12,7 @@ import 'dart:typed_data';
 
 import '../source.dart';
 import 'exceptions.dart';
+import 'typed_buffers.dart';
 import 'values.dart';
 
 /// Resolves safe, pure-Dart standard libraries imported by `quds:*` SDKs or user code.
@@ -221,35 +222,86 @@ Map<String, Object?> _dartMath() => {
       'log10e': math.log10e,
       'sqrt2': math.sqrt2,
       'sqrt1_2': math.sqrt1_2,
-      'sin': QudsNativeFunction('sin', (p, n, c) => math.sin(p[0] as num),
+      'sin': QudsNativeFunction(
+          'sin',
+          (p, n, c) => p[0] is QudsTypedBuffer
+              ? (p[0] as QudsTypedBuffer).mapDouble(math.sin)
+              : math.sin(p[0] as num),
           isSync: true),
-      'cos': QudsNativeFunction('cos', (p, n, c) => math.cos(p[0] as num),
+      'cos': QudsNativeFunction(
+          'cos',
+          (p, n, c) => p[0] is QudsTypedBuffer
+              ? (p[0] as QudsTypedBuffer).mapDouble(math.cos)
+              : math.cos(p[0] as num),
           isSync: true),
-      'tan': QudsNativeFunction('tan', (p, n, c) => math.tan(p[0] as num),
+      'tan': QudsNativeFunction(
+          'tan',
+          (p, n, c) => p[0] is QudsTypedBuffer
+              ? (p[0] as QudsTypedBuffer).mapDouble(math.tan)
+              : math.tan(p[0] as num),
           isSync: true),
-      'asin': QudsNativeFunction('asin', (p, n, c) => math.asin(p[0] as num),
+      'asin': QudsNativeFunction(
+          'asin',
+          (p, n, c) => p[0] is QudsTypedBuffer
+              ? (p[0] as QudsTypedBuffer).mapDouble(math.asin)
+              : math.asin(p[0] as num),
           isSync: true),
-      'acos': QudsNativeFunction('acos', (p, n, c) => math.acos(p[0] as num),
+      'acos': QudsNativeFunction(
+          'acos',
+          (p, n, c) => p[0] is QudsTypedBuffer
+              ? (p[0] as QudsTypedBuffer).mapDouble(math.acos)
+              : math.acos(p[0] as num),
           isSync: true),
-      'atan': QudsNativeFunction('atan', (p, n, c) => math.atan(p[0] as num),
+      'atan': QudsNativeFunction(
+          'atan',
+          (p, n, c) => p[0] is QudsTypedBuffer
+              ? (p[0] as QudsTypedBuffer).mapDouble(math.atan)
+              : math.atan(p[0] as num),
           isSync: true),
       'atan2': QudsNativeFunction(
-          'atan2', (p, n, c) => math.atan2(p[0] as num, p[1] as num),
+          'atan2',
+          (p, n, c) => p[0] is QudsTypedBuffer
+              ? (p[0] as QudsTypedBuffer).zipDouble(p[1], math.atan2, c.span)
+              : math.atan2(p[0] as num, p[1] as num),
           isSync: true),
-      'sqrt': QudsNativeFunction('sqrt', (p, n, c) => math.sqrt(p[0] as num),
+      'sqrt': QudsNativeFunction(
+          'sqrt',
+          (p, n, c) => p[0] is QudsTypedBuffer
+              ? (p[0] as QudsTypedBuffer).mapDouble(math.sqrt)
+              : math.sqrt(p[0] as num),
           isSync: true),
-      'exp': QudsNativeFunction('exp', (p, n, c) => math.exp(p[0] as num),
+      'exp': QudsNativeFunction(
+          'exp',
+          (p, n, c) => p[0] is QudsTypedBuffer
+              ? (p[0] as QudsTypedBuffer).mapDouble(math.exp)
+              : math.exp(p[0] as num),
           isSync: true),
-      'log': QudsNativeFunction('log', (p, n, c) => math.log(p[0] as num),
+      'log': QudsNativeFunction(
+          'log',
+          (p, n, c) => p[0] is QudsTypedBuffer
+              ? (p[0] as QudsTypedBuffer).mapDouble(math.log)
+              : math.log(p[0] as num),
           isSync: true),
       'pow': QudsNativeFunction(
-          'pow', (p, n, c) => math.pow(p[0] as num, p[1] as num),
+          'pow',
+          (p, n, c) => p[0] is QudsTypedBuffer
+              ? (p[0] as QudsTypedBuffer)
+                  .zipDouble(p[1], (a, b) => math.pow(a, b).toDouble(), c.span)
+              : math.pow(p[0] as num, p[1] as num),
           isSync: true),
       'min': QudsNativeFunction(
-          'min', (p, n, c) => math.min(p[0] as num, p[1] as num),
+          'min',
+          (p, n, c) => p[0] is QudsTypedBuffer
+              ? (p[0] as QudsTypedBuffer)
+                  .zipDouble(p[1], (a, b) => math.min(a, b), c.span)
+              : math.min(p[0] as num, p[1] as num),
           isSync: true),
       'max': QudsNativeFunction(
-          'max', (p, n, c) => math.max(p[0] as num, p[1] as num),
+          'max',
+          (p, n, c) => p[0] is QudsTypedBuffer
+              ? (p[0] as QudsTypedBuffer)
+                  .zipDouble(p[1], (a, b) => math.max(a, b), c.span)
+              : math.max(p[0] as num, p[1] as num),
           isSync: true),
       'Random': _callableNamespace(
         'Random',

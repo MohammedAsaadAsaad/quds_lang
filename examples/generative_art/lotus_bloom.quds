@@ -1,0 +1,71 @@
+# Lotus Bloom Animation — Quds Pen + Multi-Variable `for` Destructuring (`QUDS-178`)
+# Demonstrates `for n, L, W, col, startAt in layers:`, `**` exponentiation,
+# opaque `pen.fillColor`, glowing `pen.dot`, and smooth 60fps blooming.
+
+use dart:math
+use quds:pen as pen
+use quds:viz as viz
+
+clk = viz.animate(fps: 60, duration: 5.0, loop: true)
+speed = viz.slider("speed", min: 0.5, max: 2.0, value: 1.0, step: 0.1, label: "سرعة التفتّح")
+manual = viz.toggle("manual", value: false, label: "تحكّم يدوي بالتفتّح")
+bloomSlider = viz.slider("bloom", min: 0.0, max: 1.0, value: 0.85, step: 0.01, label: "نسبة التفتّح")
+
+var t = ((clk.time * speed) % 5.0) / 5.0
+if manual:
+  t = bloomSlider
+else:
+  # Smooth bloom & hold at full open
+  if t > 0.78:
+    t = 1.0
+  else:
+    t = t / 0.78
+
+layers = [
+  (8, 92.0, 26.0, "#8f3274", 0.0),
+  (8, 72.0, 22.0, "#c2509d", 0.2),
+  (6, 48.0, 16.0, "#f080cb", 0.45),
+]
+
+pen.bgColor("#04060e")
+pen.width(0.8)
+
+drawPetal(ang: double, L: double, W: double, col: String):
+  pen.up()
+  pen.goto(0.0, 0.0)
+  pen.color(col)
+  pen.fillColor(col)
+  pen.beginFill()
+  for k in 0..32:
+    u = pi * k / 32.0
+    r = L * sin(u)
+    w = W * sin(u) * cos(u) * (1.0 - 0.3 * sin(u))
+    px = r * cos(ang) - w * sin(ang)
+    py = r * sin(ang) + w * cos(ang)
+    pen.goto(px, py)
+  pen.endFill()
+
+g = t ** 0.9
+for n, L, W, col, startAt in layers:
+  var p = (t - startAt) / (1.0 - startAt)
+  if p < 0.0:
+    p = 0.0
+  if p > 1.0:
+    p = 1.0
+  if p > 0.0:
+    for i in 0..<n:
+      ang = 2.0 * pi * i / n + startAt * 1.4
+      drawPetal(ang, L * (p ** 0.7), W * p, col)
+
+pen.up()
+pen.goto(0.0, 0.0)
+if g > 0.04:
+  pen.dot(14.0 * g, "#ffd746", glow: true)
+
+pen.render(
+  title: "Lotus Bloom Animation",
+  bounds: [-120.0, 120.0, -120.0, 120.0],
+  fps: 60,
+  showPen: false,
+  hud: false,
+)

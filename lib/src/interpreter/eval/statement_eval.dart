@@ -423,12 +423,13 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
           :final pattern,
           :final value,
           :final elseBody,
-          :final mutable
+          :final mutable,
+          :final declareNew,
         ):
         final v = await _evalExpr(value, env);
         final matched = await _matchPattern(pattern, v, env, stmt.span,
             mutableBindings: mutable,
-            assignExisting: elseBody == null && !mutable);
+            assignExisting: !declareNew && elseBody == null && !mutable);
         if (!matched) {
           if (elseBody != null && elseBody.isNotEmpty) {
             await executeBlock(elseBody, env.child(), hoistDeclarations: true);

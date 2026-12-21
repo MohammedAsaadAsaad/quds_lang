@@ -227,6 +227,7 @@ abstract class _AnalyzerBase {
   /// True while a pattern on the left of `=` is binding its names.
   var _assignPattern = false;
   var _mutablePattern = false;
+  var _declareNewPattern = false;
   ClassDeclaration? _configType;
   final _iterationContexts = <(Node, Symbol?)>[];
   final _walrusStack = <List<Symbol>>[];

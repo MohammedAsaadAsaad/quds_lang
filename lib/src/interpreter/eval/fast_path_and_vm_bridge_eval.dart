@@ -1198,6 +1198,9 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
     Object? right,
     SourceSpan span,
   ) {
+    if (left is QudsTypedBuffer || right is QudsTypedBuffer) {
+      return QudsTypedBuffer.applyBinaryOp(left, op, right, span);
+    }
     if (left is QudsUnitValue || right is QudsUnitValue) {
       return _applyBinaryOp(left, op, right, span);
     }

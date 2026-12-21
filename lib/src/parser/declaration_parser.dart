@@ -15,7 +15,7 @@ mixin _DeclarationParserMixin on _ParserBase {
     return Program(statements, extent(span));
   }
 
-  bool functionAhead({int? from}) {
+  bool functionAhead({int? from, bool allowBodyless = false}) {
     final start = from ?? index;
     if (start >= tokens.length || tokens[start].kind != TokenKind.identifier) {
       return false;
@@ -64,7 +64,11 @@ mixin _DeclarationParserMixin on _ParserBase {
           final next = tokens[k].kind;
           if (next != TokenKind.colon &&
               next != TokenKind.arrow &&
-              next != TokenKind.equals) {
+              next != TokenKind.equals &&
+              !(allowBodyless &&
+                  (next == TokenKind.newline ||
+                      next == TokenKind.eof ||
+                      next == TokenKind.dedent))) {
             return false;
           }
           return _parameterList(open + 1, j);
@@ -166,7 +170,8 @@ mixin _DeclarationParserMixin on _ParserBase {
 
   PropertyDeclaration propertyDeclaration(String visibility,
       {List<Metadata> annotations = const <Metadata>[],
-      bool isStatic = false}) {
+      bool isStatic = false,
+      bool isExternal = false}) {
     final token = take();
     final propertyName = name();
     expect(TokenKind.colon, ':');
@@ -175,6 +180,51 @@ mixin _DeclarationParserMixin on _ParserBase {
     List<Statement>? getterBody;
     String? setter;
     List<Statement>? setterBody;
+    var externalHasGetter = false;
+    var externalHasSetter = false;
+    if (isExternal) {
+      if (match(TokenKind.colon)) {
+        endLine();
+        expect(TokenKind.indent, 'indented block');
+        while (!at(TokenKind.dedent) && !at(TokenKind.eof)) {
+          if (word('get')) {
+            take();
+            if (at(TokenKind.equals) || at(TokenKind.colon)) {
+              fail('An external property getter cannot have a body');
+            }
+            externalHasGetter = true;
+            endLine();
+          } else if (word('set')) {
+            take();
+            if (match(TokenKind.leftParen)) {
+              setter = at(TokenKind.identifier) ? name().lexeme : 'value';
+              expect(TokenKind.rightParen, ')');
+            } else {
+              setter = 'value';
+            }
+            if (at(TokenKind.colon) || at(TokenKind.equals)) {
+              fail('An external property setter cannot have a body');
+            }
+            externalHasSetter = true;
+            endLine();
+          } else {
+            fail('An external property suite contains get or set');
+          }
+        }
+        expect(TokenKind.dedent, 'end of property');
+      } else {
+        externalHasGetter = true;
+        endLine();
+      }
+      return PropertyDeclaration(propertyName.lexeme, type, getter, getterBody,
+          setter, setterBody, extent(token.span),
+          visibility: visibility,
+          annotations: annotations,
+          isStatic: isStatic,
+          isExternal: true,
+          externalHasGetter: externalHasGetter,
+          externalHasSetter: externalHasSetter);
+    }
     if (match(TokenKind.colon)) {
       endLine();
       expect(TokenKind.indent, 'indented block');
@@ -206,7 +256,9 @@ mixin _DeclarationParserMixin on _ParserBase {
         visibility: visibility, annotations: annotations, isStatic: isStatic);
   }
 
-  FunctionDeclaration operatorDeclaration() {
+  FunctionDeclaration operatorDeclaration(
+      {bool isExternal = false,
+      List<Metadata> annotations = const <Metadata>[]}) {
     final token = take();
     if (at(TokenKind.newline) || at(TokenKind.eof)) fail('Expected operator');
     final op = take();
@@ -214,11 +266,15 @@ mixin _DeclarationParserMixin on _ParserBase {
     if (op.kind == TokenKind.leftBracket && match(TokenKind.rightBracket)) {
       opName = match(TokenKind.equals) ? '[]=' : '[]';
     }
-    return function(const [],
-        operatorName: opName, operatorSpan: extent(token.span));
+    return function(annotations,
+        operatorName: opName,
+        operatorSpan: extent(token.span),
+        isExternal: isExternal);
   }
 
-  ConstructorDeclaration constructorDeclaration() {
+  ConstructorDeclaration constructorDeclaration(
+      {bool isExternal = false,
+      List<Metadata> annotations = const <Metadata>[]}) {
     final span = current.span;
     var factory = false;
     var constant = false;
@@ -237,12 +293,13 @@ mixin _DeclarationParserMixin on _ParserBase {
       ctorName = name().lexeme;
     }
     if (at(TokenKind.equals)) {
+      if (isExternal) fail('An external constructor cannot have a body');
       take();
       final value = expression(bare: true);
       endLine();
       return ConstructorDeclaration(
           ctorName, const [], null, value, extent(span),
-          factory: factory, constant: constant);
+          factory: factory, constant: constant, annotations: annotations);
     }
     final parameters = parameterList();
     SuperConstructorCall? superCall;
@@ -262,22 +319,44 @@ mixin _DeclarationParserMixin on _ParserBase {
           isRedirect: isRedirect);
     }
     if (match(TokenKind.arrow)) typeName();
+    if (isExternal) {
+      if (at(TokenKind.colon) || at(TokenKind.equals)) {
+        fail('An external constructor cannot have a body');
+      }
+      endLine();
+      return ConstructorDeclaration(
+          ctorName, parameters, null, null, extent(span),
+          factory: factory,
+          constant: constant,
+          superCall: superCall,
+          isExternal: true,
+          annotations: annotations);
+    }
     if (!at(TokenKind.colon) && !at(TokenKind.equals)) {
       endLine();
       return ConstructorDeclaration(
           ctorName, parameters, null, null, extent(span),
-          factory: factory, constant: constant, superCall: superCall);
+          factory: factory,
+          constant: constant,
+          superCall: superCall,
+          annotations: annotations);
     }
     if (match(TokenKind.equals)) {
       final value = expression(bare: true);
       endLine();
       return ConstructorDeclaration(
           ctorName, parameters, null, value, extent(span),
-          factory: factory, constant: constant, superCall: superCall);
+          factory: factory,
+          constant: constant,
+          superCall: superCall,
+          annotations: annotations);
     }
     return ConstructorDeclaration(
         ctorName, parameters, block(), null, extent(span),
-        factory: factory, constant: constant, superCall: superCall);
+        factory: factory,
+        constant: constant,
+        superCall: superCall,
+        annotations: annotations);
   }
 
   ClassDeclaration mixinDeclaration(SourceSpan span, List<Metadata> notes,
@@ -426,11 +505,15 @@ mixin _DeclarationParserMixin on _ParserBase {
         elseBody: elseBody, mutable: mutable);
   }
 
-  FieldDeclaration staticField({String visibility = ''}) {
+  FieldDeclaration staticField(
+      {String visibility = '',
+      bool isExternal = false,
+      List<Metadata> annotations = const <Metadata>[]}) {
     final isLazy = word('lazy') &&
         peek().kind == TokenKind.identifier &&
         (peek(2).kind == TokenKind.equals || peek(2).kind == TokenKind.colon);
     if (isLazy) {
+      if (isExternal) fail('external does not apply to lazy fields');
       take();
       final fieldName = name();
       final type = match(TokenKind.colon) ? typeName() : '<infer>';
@@ -450,18 +533,34 @@ mixin _DeclarationParserMixin on _ParserBase {
     if (match(TokenKind.colon)) type = typeName();
     if (word('by') && peek().lexeme == 'lazy') {
       if (mutable) fail('by lazy is not var');
+      if (isExternal) fail('external does not apply to lazy fields');
       take();
       take();
       return FieldDeclaration(
           fieldName.lexeme, type, false, false, null, fieldName.span,
           visibility: visibility, isStatic: true, lazyBody: suite());
     }
+    if (isExternal) {
+      if (at(TokenKind.equals)) {
+        fail('An external field cannot have an initializer');
+      }
+      if (type == '<infer>') {
+        fail('An external field requires a type annotation');
+      }
+      endLine();
+      return FieldDeclaration(
+          fieldName.lexeme, type, mutable, false, null, fieldName.span,
+          visibility: visibility,
+          isStatic: true,
+          isExternal: true,
+          annotations: annotations);
+    }
     expect(TokenKind.equals, '=');
     final value = expression(bare: true);
     endLine();
     return FieldDeclaration(
         fieldName.lexeme, type, mutable, false, value, fieldName.span,
-        visibility: visibility, isStatic: true);
+        visibility: visibility, isStatic: true, annotations: annotations);
   }
 
   FunctionDeclaration function(List<Metadata> notes,
@@ -471,7 +570,8 @@ mixin _DeclarationParserMixin on _ParserBase {
       String? operatorName,
       SourceSpan? operatorSpan,
       bool isStatic = false,
-      bool isDecorator = false}) {
+      bool isDecorator = false,
+      bool isExternal = false}) {
     final documentation = operatorName == null ? current.documentation : null;
     final token = operatorName == null ? name() : null;
     final nameText = operatorName ?? token!.lexeme;
@@ -500,6 +600,26 @@ mixin _DeclarationParserMixin on _ParserBase {
     String? returnType;
     if (match(TokenKind.arrow)) returnType = typeName();
     _whereClause(typeParameters);
+    if (isExternal) {
+      if (at(TokenKind.equals) || at(TokenKind.colon)) {
+        fail('An external function cannot have a body');
+      }
+      endLine();
+      return FunctionDeclaration(
+          nameText, parameters, returnType, null, null, extent(span),
+          isAsync: isAsync,
+          annotations: notes,
+          generator: generator,
+          visibility: visibility,
+          isOperator: operatorName != null,
+          conversionKind: conversionKind,
+          readonlyMethod: readonlyMethod,
+          isStatic: isStatic,
+          typeParameters: typeParameters,
+          documentation: documentation,
+          isDecorator: isDecorator,
+          isExternal: true);
+    }
     if (match(TokenKind.equals)) {
       if (generator.isNotEmpty) fail('A generator body is a suite');
       final value = expression(bare: true);

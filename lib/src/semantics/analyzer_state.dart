@@ -193,6 +193,7 @@ abstract class _AnalyzerBase {
   final _analyzedLazy = <FieldDeclaration>{};
   final _fieldSymbols = <Symbol>{};
   var _readonlyMethod = false;
+  var _inConstructor = false;
   var _ffi = false;
   var _jsInterop = false;
 

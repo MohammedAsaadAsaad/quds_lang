@@ -1612,6 +1612,7 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
         for (final field in type.fields.where((field) =>
             !field.isStatic &&
             !field.isEvent &&
+            !field.isExternal &&
             field.lazyBody == null &&
             !_isInternalStateField(field)))
           Parameter(field.name, field.type, false, field.span,
@@ -1623,6 +1624,7 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
       for (final field in _fieldsOf(type).where((field) =>
           !field.isStatic &&
           !field.isEvent &&
+          !field.isExternal &&
           field.lazyBody == null &&
           !_isInternalStateField(field)))
         Parameter(field.name, field.type, false, field.span,
@@ -1728,9 +1730,25 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
       ConstructorDeclaration constructor,
       List<Parameter> parameters,
       String type) {
+    final hasNonInitBody = constructor.body != null &&
+        constructor.body!.any((stmt) {
+          if (stmt is RequireStatement && stmt.kind == 'assert') return false;
+          if (stmt is Binding &&
+              stmt.mode == BindingMode.inferred &&
+              stmt.operator == '=') {
+            return false;
+          }
+          if (stmt is MemberAssignment &&
+              stmt.object is ThisExpression &&
+              stmt.operator == '=') {
+            return false;
+          }
+          return true;
+        });
     if (!constructor.constant ||
         constructor.factory ||
-        constructor.body != null ||
+        constructor.isExternal ||
+        hasNonInitBody ||
         constructor.expressionBody != null ||
         parameters.any((parameter) => parameter.variadic)) {
       return;

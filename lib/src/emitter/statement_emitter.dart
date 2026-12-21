@@ -677,6 +677,7 @@ mixin _StatementEmitter on _DartEmitterBase {
       case IndexAssignment():
         _emitIndexAssignment(node);
       case MemberAssignment():
+        if (_skipMemberAssignments.contains(node)) break;
         final dart = model.references[node]?.dartName ?? node.name;
         if (node.operator == '**=') {
           final recv = '_qo${_temps++}';

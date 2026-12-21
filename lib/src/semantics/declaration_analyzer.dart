@@ -21,8 +21,9 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
           bool field = false}) =>
       Symbol(
               name,
-              name == 'main' && function != null
-                  ? 'main'
+              (name == 'main' || (function != null && function.isExternal)) &&
+                      function != null
+                  ? name
                   : '$_namePrefix${_nextName++}',
               type,
               mutable: mutable,
@@ -1263,18 +1264,25 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
       }
       _checkEnumCases(type);
     }
+    for (final field in type.fields) {
+      if (field.isCovariant && (field.isStatic || !field.mutable)) {
+        error('E300',
+            'covariant can only be applied to mutable instance fields', field);
+      }
+    }
     if (type.constructors.isNotEmpty &&
         !type.modifiers.contains('abstract') &&
         type.kind != 'interface') {
       for (final field in type.fields) {
         if (field.isStatic ||
             field.mutable ||
+            field.isExternal ||
             field.initializer != null ||
             field.lazyBody != null) {
           continue;
         }
-        for (final constructor
-            in type.constructors.where((item) => !item.factory)) {
+        for (final constructor in type.constructors
+            .where((item) => !item.factory && !item.isExternal)) {
           if (constructor.superCall?.isRedirect == true) continue;
           final initialized = constructor.parameters.any((parameter) =>
               parameter.initializing == 'this' && parameter.name == field.name);
@@ -1829,6 +1837,9 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
 
   void analyzeConstructor(
       ClassDeclaration type, ConstructorDeclaration constructor) {
+    if (constructor.annotations.isNotEmpty) {
+      _checkMetadata(constructor.annotations, owner: constructor);
+    }
     if (constructor.constant && constructor.body != null) {
       final ownFields = type.fields
           .where((f) => !f.isStatic && f.lazyBody == null)
@@ -1838,6 +1849,13 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
         if (stmt is RequireStatement && stmt.kind == 'assert') return false;
         if (stmt is Binding &&
             stmt.mode == BindingMode.inferred &&
+            stmt.operator == '=' &&
+            ownFields.contains(stmt.name)) {
+          return false;
+        }
+        if (stmt is MemberAssignment &&
+            stmt.object is ThisExpression &&
+            stmt.operator == '=' &&
             ownFields.contains(stmt.name)) {
           return false;
         }
@@ -1891,94 +1909,107 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
       }
       parameterNames.add(parameter.name);
     }
-    if (constructor.superCall case final sc?) {
-      List<Parameter>? parentParams;
-      Map<String, String> subs = const <String, String>{};
-      if (sc.isRedirect) {
-        final target = type.constructors
-            .where((c) => c.name == sc.name && !c.factory)
-            .firstOrNull;
-        if (target != null) parentParams = _ctorParameters(type, target);
-      } else {
-        final parentName = type.superclass;
-        final parent = parentName == null
-            ? null
-            : _typeSymbol(_genericHead(parentName))?.classDeclaration;
-        subs = parent != null && parentName != null
-            ? _genericSubstitution(parentName, parent, rawToBounds: true)
-            : const <String, String>{};
-        if (parent != null) {
-          if (sc.name != null) {
-            final target = parent.constructors
-                .where((c) => c.name == sc.name && !c.factory)
-                .firstOrNull;
-            if (target != null) parentParams = _ctorParameters(parent, target);
-          } else if (parent.constructors.isEmpty) {
-            parentParams = _fieldsOf(parent)
-                .where((f) => !f.isStatic && f.lazyBody == null)
-                .map((f) => Parameter(f.name, f.type, false, f.span,
-                    defaultValue: f.initializer,
-                    kind: f.requiredField && f.initializer == null
-                        ? ParameterKind.requiredNamed
-                        : ParameterKind.optionalNamed))
-                .toList();
-          } else {
-            final target = parent.constructors
-                .where((c) => c.name == null && !c.factory)
-                .firstOrNull;
-            if (target != null) parentParams = _ctorParameters(parent, target);
+    if (!constructor.isExternal) {
+      if (constructor.superCall case final sc?) {
+        List<Parameter>? parentParams;
+        Map<String, String> subs = const <String, String>{};
+        if (sc.isRedirect) {
+          final target = type.constructors
+              .where((c) => c.name == sc.name && !c.factory)
+              .firstOrNull;
+          if (target != null) parentParams = _ctorParameters(type, target);
+        } else {
+          final parentName = type.superclass;
+          final parent = parentName == null
+              ? null
+              : _typeSymbol(_genericHead(parentName))?.classDeclaration;
+          subs = parent != null && parentName != null
+              ? _genericSubstitution(parentName, parent, rawToBounds: true)
+              : const <String, String>{};
+          if (parent != null) {
+            if (sc.name != null) {
+              final target = parent.constructors
+                  .where((c) => c.name == sc.name && !c.factory)
+                  .firstOrNull;
+              if (target != null) {
+                parentParams = _ctorParameters(parent, target);
+              }
+            } else if (parent.constructors.isEmpty) {
+              parentParams = _fieldsOf(parent)
+                  .where(
+                      (f) => !f.isStatic && !f.isExternal && f.lazyBody == null)
+                  .map((f) => Parameter(f.name, f.type, false, f.span,
+                      defaultValue: f.initializer,
+                      kind: f.requiredField && f.initializer == null
+                          ? ParameterKind.requiredNamed
+                          : ParameterKind.optionalNamed))
+                  .toList();
+            } else {
+              final target = parent.constructors
+                  .where((c) => c.name == null && !c.factory)
+                  .firstOrNull;
+              if (target != null) {
+                parentParams = _ctorParameters(parent, target);
+              }
+            }
+          }
+        }
+        var pos = 0;
+        for (final arg in sc.arguments) {
+          String? expectedType;
+          if (parentParams != null) {
+            Parameter? param;
+            if (arg.name != null) {
+              param = parentParams.where((p) => p.name == arg.name).firstOrNull;
+            } else {
+              final positional = sc.isRedirect
+                  ? parentParams
+                  : parentParams
+                      .where((p) => !constructor.parameters.any((cp) =>
+                          cp.initializing == 'super' && cp.name == p.name))
+                      .toList();
+              if (pos < positional.length) param = positional[pos];
+              pos++;
+            }
+            if (param != null) {
+              expectedType = _substitute(param.type, subs);
+            }
+          }
+          final savedExpected = _expected;
+          _expected = expectedType;
+          final String actual;
+          try {
+            actual = expression(arg.value);
+          } finally {
+            _expected = savedExpected;
+          }
+          if (expectedType != null &&
+              !_acceptExpected(arg.value, actual, expectedType)) {
+            error(
+                'E300',
+                '${sc.isRedirect ? 'Redirecting' : 'Super'} argument type $actual is incompatible with $expectedType',
+                arg.value);
           }
         }
       }
-      var pos = 0;
-      for (final arg in sc.arguments) {
-        String? expectedType;
-        if (parentParams != null) {
-          Parameter? param;
-          if (arg.name != null) {
-            param = parentParams.where((p) => p.name == arg.name).firstOrNull;
-          } else {
-            final positional = sc.isRedirect
-                ? parentParams
-                : parentParams
-                    .where((p) => !constructor.parameters.any((cp) =>
-                        cp.initializing == 'super' && cp.name == p.name))
-                    .toList();
-            if (pos < positional.length) param = positional[pos];
-            pos++;
-          }
-          if (param != null) {
-            expectedType = _substitute(param.type, subs);
+      if (constructor.expressionBody case final value?) {
+        final returned = expression(value);
+        if (!compatible(returned, type.name) && !constructor.factory) {
+          final target = _redirectName(value);
+          if (target == null ||
+              !type.constructors.any((item) => item.name == target)) {
+            fail('A redirecting constructor must target a constructor', value);
           }
         }
-        final savedExpected = _expected;
-        _expected = expectedType;
-        final String actual;
+      } else if (constructor.body != null) {
+        final savedInCtor = _inConstructor;
+        _inConstructor = true;
         try {
-          actual = expression(arg.value);
+          statements(constructor.body!);
         } finally {
-          _expected = savedExpected;
-        }
-        if (expectedType != null &&
-            !_acceptExpected(arg.value, actual, expectedType)) {
-          error(
-              'E300',
-              '${sc.isRedirect ? 'Redirecting' : 'Super'} argument type $actual is incompatible with $expectedType',
-              arg.value);
+          _inConstructor = savedInCtor;
         }
       }
-    }
-    if (constructor.expressionBody case final value?) {
-      final returned = expression(value);
-      if (!compatible(returned, type.name) && !constructor.factory) {
-        final target = _redirectName(value);
-        if (target == null ||
-            !type.constructors.any((item) => item.name == target)) {
-          fail('A redirecting constructor must target a constructor', value);
-        }
-      }
-    } else if (constructor.body != null) {
-      statements(constructor.body!);
     }
     _thisType = savedThis;
     _scope = saved;
@@ -2100,6 +2131,29 @@ mixin _DeclarationAnalyzer on _AnalyzerBase {
   }
 
   void analyzeProperty(ClassDeclaration type, PropertyDeclaration property) {
+    if (property.isExternal) {
+      final savedTypes = {..._typeNames};
+      final savedBounds = {..._typeBounds};
+      _typeNames.addAll(type.typeParameters.map((p) => p.name));
+      for (final p in type.typeParameters) {
+        _typeBounds.remove(p.name);
+        if (p.bound != null) _typeBounds[p.name] = p.bound!;
+      }
+      try {
+        validateType(property.type, property, allowVoid: false);
+        if (property.annotations.isNotEmpty) {
+          _checkMetadata(property.annotations, owner: property);
+        }
+      } finally {
+        _typeNames
+          ..clear()
+          ..addAll(savedTypes);
+        _typeBounds
+          ..clear()
+          ..addAll(savedBounds);
+      }
+      return;
+    }
     final savedTypes = {..._typeNames};
     final savedBounds = {..._typeBounds};
     _typeNames.addAll(type.typeParameters.map((p) => p.name));

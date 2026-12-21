@@ -263,6 +263,12 @@ mixin _StatementParserMixin on _ParserBase {
       return typeDeclaration(span, notes,
           modifiers: modifiers, visibility: topVisibility);
     }
+    if (topLevel &&
+        word('external') &&
+        functionAhead(from: index + 1, allowBodyless: true)) {
+      take();
+      return function(notes, visibility: topVisibility, isExternal: true);
+    }
     if (functionAhead()) return function(notes, visibility: topVisibility);
     if (topVisibility.isNotEmpty) {
       fail('internal must precede a declaration', span);
@@ -485,18 +491,6 @@ mixin _StatementParserMixin on _ParserBase {
       }
       return bindings.first;
     }
-    if (at(TokenKind.identifier) &&
-        peek().kind == TokenKind.dot &&
-        peek(2).kind == TokenKind.identifier &&
-        Parser.assignments.contains(peek(3).kind)) {
-      final object = name();
-      take();
-      final member = name();
-      final operator = take().lexeme;
-      final value = expression(bare: true);
-      return finishLine(MemberAssignment(Identifier(object.lexeme, object.span),
-          member.lexeme, operator, value, extent(span)));
-    }
     if (word('this') &&
         peek().kind == TokenKind.dot &&
         peek(2).kind == TokenKind.identifier &&
@@ -507,6 +501,18 @@ mixin _StatementParserMixin on _ParserBase {
       final operator = take().lexeme;
       final value = expression(bare: true);
       return finishLine(MemberAssignment(ThisExpression(token.span),
+          member.lexeme, operator, value, extent(span)));
+    }
+    if (at(TokenKind.identifier) &&
+        peek().kind == TokenKind.dot &&
+        peek(2).kind == TokenKind.identifier &&
+        Parser.assignments.contains(peek(3).kind)) {
+      final object = name();
+      take();
+      final member = name();
+      final operator = take().lexeme;
+      final value = expression(bare: true);
+      return finishLine(MemberAssignment(Identifier(object.lexeme, object.span),
           member.lexeme, operator, value, extent(span)));
     }
     var value = expression(bare: true);

@@ -39,7 +39,8 @@ mixin _TypePatternParserMixin on _ParserBase {
         }
         return i == end;
       }
-      if (tokens[i].lexeme == 'var') i++;
+      if (tokens[i].lexeme == 'covariant') i++;
+      if (i < end && tokens[i].lexeme == 'var') i++;
       if (i < end && tokens[i].kind == TokenKind.spread) i++;
       if (i >= end || tokens[i].kind != TokenKind.identifier) return false;
       i++;
@@ -590,54 +591,83 @@ mixin _TypePatternParserMixin on _ParserBase {
               peek().kind != TokenKind.dot)) {
         memberVisibility = take().lexeme;
       }
+      var isExternal = false;
+      if (word('external') &&
+          peek().kind != TokenKind.colon &&
+          peek().kind != TokenKind.equals &&
+          peek().kind != TokenKind.leftParen &&
+          peek().kind != TokenKind.dot) {
+        take();
+        isExternal = true;
+      }
       if (word('property')) {
-        properties.add(
-            propertyDeclaration(memberVisibility, annotations: memberNotes));
+        properties.add(propertyDeclaration(memberVisibility,
+            annotations: memberNotes, isExternal: isExternal));
         continue;
       }
       if (word('operator')) {
-        methods.add(operatorDeclaration());
+        methods.add(operatorDeclaration(
+            isExternal: isExternal, annotations: memberNotes));
         continue;
       }
       if (word('init') ||
           (word('factory') && peek().lexeme == 'init') ||
           (word('const') && peek().lexeme == 'init')) {
-        constructors.add(constructorDeclaration());
+        constructors.add(constructorDeclaration(
+            isExternal: isExternal, annotations: memberNotes));
         continue;
       }
       var isStatic = false;
       if (word('static')) {
         take();
         isStatic = true;
+        if (!isExternal &&
+            word('external') &&
+            peek().kind != TokenKind.colon &&
+            peek().kind != TokenKind.equals &&
+            peek().kind != TokenKind.leftParen &&
+            peek().kind != TokenKind.dot) {
+          take();
+          isExternal = true;
+        }
         if (word('property')) {
           properties.add(propertyDeclaration(memberVisibility,
-              annotations: memberNotes, isStatic: true));
+              annotations: memberNotes,
+              isStatic: true,
+              isExternal: isExternal));
           continue;
         }
         if (word('const') && peek().lexeme != 'init') {
           fields.add(staticConstant(visibility: memberVisibility));
           continue;
         }
-        if (!functionAhead() &&
-            !(word('readonly') && functionAhead(from: index + 1))) {
-          fields.add(staticField(visibility: memberVisibility));
+        if (!functionAhead(allowBodyless: isExternal) &&
+            !(word('readonly') &&
+                functionAhead(from: index + 1, allowBodyless: isExternal))) {
+          fields.add(staticField(
+              visibility: memberVisibility,
+              isExternal: isExternal,
+              annotations: memberNotes));
           continue;
         }
       }
       var readonlyMethod = false;
-      if (word('readonly') && functionAhead(from: index + 1)) {
+      if (word('readonly') &&
+          functionAhead(from: index + 1, allowBodyless: isExternal)) {
         take();
         readonlyMethod = true;
       }
-      if (functionAhead()) {
+      if (functionAhead(allowBodyless: isExternal)) {
         methods.add(function(memberNotes,
             visibility: memberVisibility,
             readonlyMethod: readonlyMethod,
-            isStatic: isStatic));
+            isStatic: isStatic,
+            isExternal: isExternal));
         continue;
       }
       if (word('event')) {
         if (isStatic) fail('static applies to a field, function, or const');
+        if (isExternal) fail('external does not apply to event');
         take();
         final fieldName = name();
         expect(TokenKind.colon, ':');
@@ -666,6 +696,15 @@ mixin _TypePatternParserMixin on _ParserBase {
             lazyBody: [ResultStatement(value, value.span)]));
         continue;
       }
+      var isCovariant = false;
+      if (word('covariant') &&
+          peek().kind != TokenKind.colon &&
+          peek().kind != TokenKind.equals &&
+          peek().kind != TokenKind.leftParen &&
+          peek().kind != TokenKind.dot) {
+        take();
+        isCovariant = true;
+      }
       final mutable = word('var');
       if (mutable) take();
       final fieldName = name();
@@ -687,10 +726,21 @@ mixin _TypePatternParserMixin on _ParserBase {
         requiredField = true;
       }
       if (match(TokenKind.equals)) initializer = expression(bare: true);
+      if (isExternal && initializer != null) {
+        fail('An external field cannot have an initializer');
+      }
       endLine();
-      fields.add(FieldDeclaration(fieldName.lexeme, fieldType, mutable,
-          requiredField || initializer == null, initializer, fieldName.span,
-          visibility: memberVisibility, annotations: memberNotes));
+      fields.add(FieldDeclaration(
+          fieldName.lexeme,
+          fieldType,
+          mutable,
+          !isExternal && (requiredField || initializer == null),
+          initializer,
+          fieldName.span,
+          visibility: memberVisibility,
+          annotations: memberNotes,
+          isCovariant: isCovariant,
+          isExternal: isExternal));
     }
     expect(TokenKind.dedent, 'end of block');
     return ClassDeclaration(
@@ -1248,6 +1298,8 @@ mixin _TypePatternParserMixin on _ParserBase {
 
   Parameter parameter({bool optionalPositional = false}) {
     final span = current.span;
+    final isCovariant = word('covariant') && peek().kind != TokenKind.colon;
+    if (isCovariant) take();
     if (word('this') || word('super')) {
       final kind = take().lexeme;
       expect(TokenKind.dot, '.');
@@ -1262,6 +1314,7 @@ mixin _TypePatternParserMixin on _ParserBase {
           defaultValue: parameterDefault(
               defaultValue, optionalPositional, requiredNamed, false, span),
           initializing: kind,
+          isCovariant: isCovariant,
           kind: optionalPositional
               ? ParameterKind.optionalPositional
               : requiredNamed
@@ -1284,6 +1337,7 @@ mixin _TypePatternParserMixin on _ParserBase {
         defaultValue: parameterDefault(
             defaultValue, optionalPositional, requiredNamed, variadic, span),
         variadic: variadic,
+        isCovariant: isCovariant,
         kind: optionalPositional
             ? ParameterKind.optionalPositional
             : requiredNamed

@@ -397,7 +397,11 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
   void _emitPublicNames(Program program, List<Statement> topLevel) {
     final groups = <String, List<FunctionDeclaration>>{};
     for (final node in topLevel) {
-      if (node is! FunctionDeclaration || node.name == 'main') continue;
+      if (node is! FunctionDeclaration ||
+          node.name == 'main' ||
+          node.isExternal) {
+        continue;
+      }
       if (node.name.startsWith('_') &&
           !topLevel.any((item) => item is PartDirective)) {
         continue;
@@ -2291,6 +2295,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
       } else {
         paramTypeStr = _dartType(declared);
       }
+      final covPrefix = p.isCovariant ? 'covariant ' : '';
       if (isNativeNamed) {
         final isOptional = nativeNamed.optionalNames.contains(p.name);
         final req = isOptional ? '' : 'required ';
@@ -2303,12 +2308,12 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
           defaultSuffix =
               ' = ${expression(p.defaultValue!, constantContext: true)}';
         }
-        namedParams.add('$req$paramTypeStr ${p.name}$defaultSuffix');
+        namedParams.add('$req$covPrefix$paramTypeStr ${p.name}$defaultSuffix');
         if (dartName != p.name) {
           namedAliases.add('final $dartName = ${p.name};');
         }
       } else {
-        positionalParams.add('$paramTypeStr $dartName');
+        positionalParams.add('$covPrefix$paramTypeStr $dartName');
       }
     }
     final parameters = namedParams.isEmpty
@@ -2327,7 +2332,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
     final propagate = node.body != null && _containsPropagate(node.body!);
     final doReturn = node.body != null && _containsDoReturn(node.body!);
     for (final note in node.annotations) {
-      _emitMetadata(note);
+      _emitMetadata(note, allowExternal: node.isExternal);
     }
     _markProtected(node.visibility);
     final effectiveName = nameOverride ?? symbol.dartName;
@@ -2335,6 +2340,13 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
         ? 'operator ${node.name}'
         : effectiveName;
     final staticPrefix = node.isStatic ? 'static ' : '';
+    if (node.isExternal) {
+      line(
+          'external $staticPrefix${_dartType(symbol.type)} $title$generics($parameters);');
+      _guardEnvironment = savedGuardEnvironment;
+      _openGenerics = savedGenerics;
+      return;
+    }
     final checks = _intersectionChecks(node);
     final views = _readonlyParameters(node);
     final savedReturn = _returnView;
@@ -3080,6 +3092,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
       }
     }
     for (final property in node.properties) {
+      if (property.isStatic) continue;
       final name =
           property.visibility == 'private' && !property.name.startsWith('_')
               ? '_${property.name}'
@@ -3087,6 +3100,17 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
       _span = property.span;
       final savedReturn = _returnView;
       _returnView = _readonlyBoundary('readonly ${property.type}');
+      if (property.isExternal) {
+        if (property.externalHasGetter) {
+          line('${_dartType(property.type)} get $name => $source.$name;');
+        }
+        _returnView = savedReturn;
+        if (property.externalHasSetter) {
+          line(
+              "set $name(${_dartType(property.type)} value) => throw UnsupportedError('readonly property');");
+        }
+        continue;
+      }
       if (property.getter != null) {
         line(
             '${_dartType(property.type)} get $name => ${_wrapReturn(expression(property.getter!))};');

@@ -138,6 +138,18 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
         }
       }
 
+      final isExternalOwner =
+          (owner is FunctionDeclaration && owner.isExternal) ||
+              (owner is FieldDeclaration && owner.isExternal) ||
+              (owner is PropertyDeclaration && owner.isExternal) ||
+              (owner is ConstructorDeclaration && owner.isExternal);
+      if (isExternalOwner) {
+        for (final arg in note.arguments) {
+          expression(arg.value);
+        }
+        continue;
+      }
+
       // QUDS-116 Runtime Decorators (`decorator foo(...)` or qualified `@mod.dec(...)`).
       if (note.isQualified || model.decorators.contains(note.name)) {
         for (final arg in note.arguments) {

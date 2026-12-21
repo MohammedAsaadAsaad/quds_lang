@@ -73,6 +73,8 @@ const _declarationKeywords = <String>{
   'sealed',
   'enum',
   'abstract',
+  'covariant',
+  'external',
   'base',
   'interface',
   'final',

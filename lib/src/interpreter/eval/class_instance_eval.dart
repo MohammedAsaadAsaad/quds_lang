@@ -346,10 +346,12 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
       );
     }
     receiver.fields[name] = finalValue;
-    // Keep exposed field slot in sync so `_syncInstanceFieldsBack` does not clobber `this.field = ...`.
-    if (identical(env.resolveSlot('this')?.value, receiver)) {
+    // Keep exposed hooked-field mirror slot in sync so `_syncInstanceFieldsBack` does not clobber `this.field = ...`.
+    // Plain fields use `QudsFieldSlot` (already backed by `receiver.fields`) and must NOT overwrite shadowing parameters/locals.
+    if (receiver.qudsClass.lookupFieldHooks(name).isNotEmpty &&
+        identical(env.resolveSlot('this')?.value, receiver)) {
       final fieldSlot = env.resolveSlot(name);
-      if (fieldSlot != null) {
+      if (fieldSlot != null && fieldSlot is! QudsFieldSlot) {
         fieldSlot.value = finalValue;
       }
     }

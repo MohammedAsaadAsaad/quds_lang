@@ -1770,6 +1770,13 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
         : declared;
     final parameterNames = <String>[];
     for (final parameter in function.parameters) {
+      if (parameter.isCovariant &&
+          (!_methodOwners.containsKey(function) || function.isStatic)) {
+        error(
+            'E300',
+            'covariant can only be applied to instance method parameters',
+            parameter);
+      }
       final stored =
           parameter.variadic ? 'List<${parameter.type}>' : parameter.type;
       validateType(stored, parameter, allowVoid: false);
@@ -1798,7 +1805,11 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
       }
       parameterNames.add(parameter.name);
     }
-    if (function.expressionBody case final value?) {
+    if (function.isExternal) {
+      if (model.declarations[function]!.type == '<infer>') {
+        model.declarations[function]!.type = 'void';
+      }
+    } else if (function.expressionBody case final value?) {
       final savedExpected = _expected;
       _expected = _returnType == '<infer>' ? null : _returnType;
       final String type;

@@ -55,7 +55,7 @@ abstract class _ParserBase {
 
   void _finish();
 
-  bool functionAhead({int? from});
+  bool functionAhead({int? from, bool allowBodyless = false});
 
   bool _parameterList(int start, int end);
 
@@ -113,11 +113,17 @@ abstract class _ParserBase {
       String visibility = ''});
 
   PropertyDeclaration propertyDeclaration(String visibility,
-      {List<Metadata> annotations = const <Metadata>[], bool isStatic = false});
+      {List<Metadata> annotations = const <Metadata>[],
+      bool isStatic = false,
+      bool isExternal = false});
 
-  FunctionDeclaration operatorDeclaration();
+  FunctionDeclaration operatorDeclaration(
+      {bool isExternal = false,
+      List<Metadata> annotations = const <Metadata>[]});
 
-  ConstructorDeclaration constructorDeclaration();
+  ConstructorDeclaration constructorDeclaration(
+      {bool isExternal = false,
+      List<Metadata> annotations = const <Metadata>[]});
 
   Statement typeForm(SourceSpan span, {String visibility = ''});
   Statement unitDeclaration(SourceSpan span, {String visibility = ''});
@@ -148,7 +154,10 @@ abstract class _ParserBase {
 
   bool relationalAhead();
 
-  FieldDeclaration staticField({String visibility = ''});
+  FieldDeclaration staticField(
+      {String visibility = '',
+      bool isExternal = false,
+      List<Metadata> annotations = const <Metadata>[]});
 
   FieldDeclaration staticConstant({String visibility = ''});
 
@@ -159,7 +168,8 @@ abstract class _ParserBase {
       String? operatorName,
       SourceSpan? operatorSpan,
       bool isStatic = false,
-      bool isDecorator = false});
+      bool isDecorator = false,
+      bool isExternal = false});
 
   List<Parameter> parameterList();
 

@@ -117,6 +117,7 @@ abstract class _DartEmitterBase {
   String _programFile = '<input>';
   Map<String, String> _interfaceTypeBindings = const {};
   var _skipBindings = <Binding>{};
+  var _skipMemberAssignments = <MemberAssignment>{};
   Map<String, String> _names = const {};
   List<(int, SourceSpan)>? _redirectMappings;
   var _redirectLine = 0;
@@ -176,7 +177,7 @@ abstract class _DartEmitterBase {
   void _hoistOnce(List<Statement>? body);
   String _lazySlotName(FieldDeclaration field);
   void _emitAnnotation(AnnotationDeclaration node);
-  void _emitMetadata(Metadata note);
+  void _emitMetadata(Metadata note, {bool allowExternal = false});
   void _emitCopyWith(ClassDeclaration node, List<FieldDeclaration> fields,
       {bool readonlyResult = false});
   List<FieldDeclaration> _inherited(ClassDeclaration node);

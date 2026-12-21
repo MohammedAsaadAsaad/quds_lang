@@ -1,0 +1,82 @@
+class Animal:
+  name: String
+  covariant var favorite: Animal? = null
+
+  chase(covariant other: Animal) -> String:
+    return "{name} chases {other.name}"
+
+  greet(other: Animal) -> String:
+    return "{name} greets {other.name}"
+
+class Mouse extends Animal:
+  init(super.name)
+
+class Cat extends Animal:
+  init(super.name)
+
+  chase(other: Mouse) -> String:
+    return "{name} stalks mouse {other.name}"
+
+  greet(covariant other: Mouse) -> String:
+    return "{name} purrs at {other.name}"
+
+class ConstPoint:
+  x: int
+  y: int
+  sum: int
+
+  const init(x: int, y: int):
+    assert x >= 0
+    assert y >= 0, "y must be non-negative"
+    this.x = x * 2
+    this.y = y * 3
+    sum = x + y
+
+class ConstPoint3D extends ConstPoint:
+  z: int
+
+  const init(x: int, y: int, z: int) super(x, y):
+    assert z > 0
+    this.z = z * 10
+
+class BaseNode:
+  id: int
+
+  init(id: int):
+    this.id = id + 100
+
+class ChildNode extends BaseNode:
+  tag: String
+  var hits: int = 0
+
+  init(id: int, tag: String) super(id):
+    this.tag = "[{tag}]"
+    hits = id
+
+test "QUDS-174 covariant method parameters and mutable fields":
+  cat = Cat("Milo")
+  mouse = Mouse("Jerry")
+  expect(cat.chase(mouse), "Milo stalks mouse Jerry")
+  expect(cat.greet(mouse), "Milo purrs at Jerry")
+
+  asAnimal: Animal = cat
+  expect(asAnimal.chase(mouse), "Milo stalks mouse Jerry")
+  asAnimal.favorite = mouse
+  expect(asAnimal.favorite?.name, "Jerry")
+
+test "QUDS-175 const init and init initializer lists with this.field and assert":
+  const p = ConstPoint(3, 4)
+  expect(p.x, 6)
+  expect(p.y, 12)
+  expect(p.sum, 7)
+
+  const p3 = ConstPoint3D(2, 5, 9)
+  expect(p3.x, 4)
+  expect(p3.y, 15)
+  expect(p3.sum, 7)
+  expect(p3.z, 90)
+
+  node = ChildNode(7, "root")
+  expect(node.id, 107)
+  expect(node.tag, "[root]")
+  expect(node.hits, 7)

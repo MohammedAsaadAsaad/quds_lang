@@ -40,7 +40,8 @@ class FunctionDeclaration extends Statement {
       this.conversionOwner = '',
       this.typeParameters = const [],
       this.documentation,
-      this.isDecorator = false});
+      this.isDecorator = false,
+      this.isExternal = false});
 
   /// The name of this node.
   final String name;
@@ -92,6 +93,9 @@ class FunctionDeclaration extends Statement {
 
   /// True when declared with `decorator name(...):` (QUDS-116 runtime decorator).
   final bool isDecorator;
+
+  /// True when declared with `external` (QUDS-174 FFI / JS interop).
+  final bool isExternal;
 }
 
 /// AST node representing a compile-time metadata annotation or runtime decorator (`@Name` / `@a.b(...)`).
@@ -133,6 +137,7 @@ class Parameter extends Node {
       {this.defaultValue,
       this.variadic = false,
       this.initializing = '',
+      this.isCovariant = false,
       ParameterKind? kind})
       : kind = kind ??
             (defaultValue == null
@@ -167,6 +172,9 @@ class Parameter extends Node {
 
   /// Empty, `this`, or `super`. A non-empty value is an initializing formal.
   final String initializing;
+
+  /// True when declared with `covariant` (QUDS-174).
+  final bool isCovariant;
 }
 
 /// Classification enum for binding mode.
@@ -585,7 +593,9 @@ class FieldDeclaration extends Node {
       this.isConst = false,
       this.isEvent = false,
       this.lazyBody,
-      this.annotations = const []});
+      this.annotations = const [],
+      this.isCovariant = false,
+      this.isExternal = false});
 
   /// The name of this node.
   final String name;
@@ -619,6 +629,12 @@ class FieldDeclaration extends Node {
 
   /// The annotations of this node.
   final List<Metadata> annotations;
+
+  /// True when declared with `covariant` (QUDS-174).
+  final bool isCovariant;
+
+  /// True when declared with `external` (QUDS-174).
+  final bool isExternal;
 }
 
 /// AST node representing a property declaration.
@@ -628,7 +644,10 @@ class PropertyDeclaration extends Node {
       this.setter, this.setterBody, super.span,
       {this.visibility = '',
       this.annotations = const <Metadata>[],
-      this.isStatic = false});
+      this.isStatic = false,
+      this.isExternal = false,
+      this.externalHasGetter = false,
+      this.externalHasSetter = false});
 
   /// The name of this node.
   final String name;
@@ -656,6 +675,15 @@ class PropertyDeclaration extends Node {
 
   /// Metadata / runtime decorators attached to this property.
   final List<Metadata> annotations;
+
+  /// True when declared with `external` (QUDS-174).
+  final bool isExternal;
+
+  /// For `external property`, whether an external getter is declared.
+  final bool externalHasGetter;
+
+  /// For `external property`, whether an external setter is declared.
+  final bool externalHasSetter;
 }
 
 /// AST node representing a super constructor call.
@@ -679,7 +707,11 @@ class ConstructorDeclaration extends Node {
   /// Creates a [ConstructorDeclaration] AST node.
   const ConstructorDeclaration(
       this.name, this.parameters, this.body, this.expressionBody, super.span,
-      {this.factory = false, this.constant = false, this.superCall});
+      {this.factory = false,
+      this.constant = false,
+      this.superCall,
+      this.isExternal = false,
+      this.annotations = const <Metadata>[]});
 
   /// The name of this node.
   final String? name;
@@ -701,6 +733,12 @@ class ConstructorDeclaration extends Node {
 
   /// The super call of this node.
   final SuperConstructorCall? superCall;
+
+  /// True when declared with `external` (QUDS-174).
+  final bool isExternal;
+
+  /// Metadata annotations attached to this constructor.
+  final List<Metadata> annotations;
 }
 
 /// AST node representing a class case.

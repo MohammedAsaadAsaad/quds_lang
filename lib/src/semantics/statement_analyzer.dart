@@ -1561,7 +1561,9 @@ mixin _StatementAnalyzer on _AnalyzerBase {
         _propertiesOf(declaration!).where((item) => item.name == node.name);
     if (properties.isNotEmpty) {
       final property = properties.first;
-      if (property.setter == null && property.setterBody == null) {
+      if (property.setter == null &&
+          property.setterBody == null &&
+          !(property.isExternal && property.externalHasSetter)) {
         fail('Property ${node.name} is read-only', node);
       }
       final value = expression(node.value);
@@ -1589,7 +1591,10 @@ mixin _StatementAnalyzer on _AnalyzerBase {
       if (_assignNativeMember(node, raw, type)) return;
       fail('Cannot assign immutable field ${node.name}', node);
     }
-    if (!fields.first.mutable) {
+    if (!fields.first.mutable &&
+        !(_inConstructor &&
+            node.object is ThisExpression &&
+            node.operator == '=')) {
       fail('Cannot assign immutable field ${node.name}', node);
     }
     _checkMember(declaration, node.name, node);
@@ -2652,6 +2657,40 @@ mixin _StatementAnalyzer on _AnalyzerBase {
               actual.parameters[i].defaultValue == null) {
         return false;
       }
+    }
+    final hasCovariant = actual.parameters.any((p) => p.isCovariant) ||
+        expected.parameters.any((p) => p.isCovariant);
+    if (hasCovariant) {
+      for (var i = 0; i < actual.parameters.length; i++) {
+        final actualParam = normalize(
+            actual.parameters[i].type, actualOwner, actual, actualMap);
+        final expectedParam = normalize(
+            expected.parameters[i].type, expectedOwner, expected, expectedMap);
+        final isCov = actual.parameters[i].isCovariant ||
+            expected.parameters[i].isCovariant;
+        if (isCov) {
+          if (!_contractTypeCompatible(actualParam, expectedParam, bounds) &&
+              !_contractTypeCompatible(expectedParam, actualParam, bounds)) {
+            return false;
+          }
+        } else if (!_contractTypeCompatible(
+            expectedParam, actualParam, bounds)) {
+          return false;
+        }
+      }
+      if (ignoreReturn) return true;
+      final actualRet = normalize(
+          model.declarations[actual]?.type ?? actual.returnType ?? 'void',
+          actualOwner,
+          actual,
+          actualMap);
+      final expectedRet = normalize(
+          model.declarations[expected]?.type ?? expected.returnType ?? 'void',
+          expectedOwner,
+          expected,
+          expectedMap);
+      return expectedRet == 'void' ||
+          _contractTypeCompatible(actualRet, expectedRet, bounds);
     }
     String signature(FunctionDeclaration method) => ignoreReturn
         ? _callableSignature(method.parameters,

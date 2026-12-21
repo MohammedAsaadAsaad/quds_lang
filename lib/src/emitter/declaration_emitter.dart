@@ -309,22 +309,33 @@ mixin _DeclarationEmitter on _DartEmitterBase {
         for (final field in node.fields.where((field) =>
             !field.isStatic &&
             !field.isEvent &&
+            !field.isExternal &&
             field.lazyBody == null &&
             !_isInternalStateField(field)))
           _constructorParameter(field, initializers),
       ];
-      final tail = initializers.isEmpty ? '' : ' : ${initializers.join(', ')}';
-      final list = params.join(', ');
-      final sig =
-          list.isEmpty ? '${node.name}()$tail' : '${node.name}({$list})$tail';
-      if (node.requirements.isEmpty) {
-        line('$sig;');
-      } else {
-        line('$sig {');
-        _depth++;
-        _emitInvariantLines(node, node.requirements);
-        _depth--;
-        line('}');
+      final skipFfiCtor = params.isEmpty &&
+          initializers.isEmpty &&
+          node.requirements.isEmpty &&
+          node.superclass != null &&
+          (_bareType(node.superclass).endsWith('Struct') ||
+              _bareType(node.superclass).endsWith('Union')) &&
+          node.fields.every((f) => f.isStatic || f.isExternal);
+      if (!skipFfiCtor) {
+        final tail =
+            initializers.isEmpty ? '' : ' : ${initializers.join(', ')}';
+        final list = params.join(', ');
+        final sig =
+            list.isEmpty ? '${node.name}()$tail' : '${node.name}({$list})$tail';
+        if (node.requirements.isEmpty) {
+          line('$sig;');
+        } else {
+          line('$sig {');
+          _depth++;
+          _emitInvariantLines(node, node.requirements);
+          _depth--;
+          line('}');
+        }
       }
     } else {
       for (final constructor in node.constructors) {
@@ -337,7 +348,16 @@ mixin _DeclarationEmitter on _DartEmitterBase {
         continue;
       }
       if (field.isStatic) {
+        for (final note in field.annotations) {
+          _emitMetadata(note, allowExternal: field.isExternal);
+        }
         final declared = model.declarations[field]?.type ?? field.type;
+        if (field.isExternal) {
+          final kind =
+              field.mutable ? 'external static' : 'external static final';
+          line('$kind ${_dartType(declared)} ${field.name};');
+          continue;
+        }
         final initial = field.initializer == null
             ? ''
             : ' = ${expression(field.initializer!)}';
@@ -360,9 +380,19 @@ mixin _DeclarationEmitter on _DartEmitterBase {
             'final $_readonlyRuntime.QudsEvent<$dart> ${_fieldDart(field)} = $_readonlyRuntime.QudsEvent<$dart>();');
         continue;
       }
+      for (final note in field.annotations) {
+        _emitMetadata(note, allowExternal: field.isExternal);
+      }
       _markProtected(field.visibility);
       final fieldDecs = model.runtimeDecorators[field];
+      final covPrefix = field.isCovariant ? 'covariant ' : '';
       final modifier = field.mutable ? '' : 'final ';
+      final dartFieldType = _dartType(field.type);
+      final dartFieldName = _fieldDart(field);
+      if (field.isExternal) {
+        line('external $covPrefix$modifier$dartFieldType $dartFieldName;');
+        continue;
+      }
       final initializedByConstructor =
           (node.constructors.isEmpty && !_isInternalStateField(field)) ||
               node.constructors.any((constructor) => constructor.parameters.any(
@@ -372,8 +402,6 @@ mixin _DeclarationEmitter on _DartEmitterBase {
       final copied =
           (node.kind == 'value' || node.modifiers.contains('value')) &&
               node.fields.any((item) => !item.isStatic);
-      final dartFieldType = _dartType(field.type);
-      final dartFieldName = _fieldDart(field);
       if (fieldDecs != null && fieldDecs.isNotEmpty) {
         final backing = '_\$$dartFieldName';
         final rawInit = field.initializer != null &&
@@ -386,7 +414,7 @@ mixin _DeclarationEmitter on _DartEmitterBase {
         line('$dartFieldType get $dartFieldName => $backing;');
         if (field.mutable) {
           line(
-              'set $dartFieldName($dartFieldType _\$v) { $backing = ${_wrapWithRuntimeDecorators(fieldDecs, '_\$v')}; }');
+              'set $dartFieldName($covPrefix$dartFieldType _\$v) { $backing = ${_wrapWithRuntimeDecorators(fieldDecs, '_\$v')}; }');
         }
       } else {
         final initial = field.initializer != null &&
@@ -395,7 +423,7 @@ mixin _DeclarationEmitter on _DartEmitterBase {
                     !initializedByConstructor)
             ? ' = ${expression(field.initializer!)}'
             : '';
-        line('$modifier$dartFieldType $dartFieldName$initial;');
+        line('$covPrefix$modifier$dartFieldType $dartFieldName$initial;');
       }
     }
     final savedInstanceGuards = _guardEnvironment;
@@ -1110,6 +1138,20 @@ mixin _DeclarationEmitter on _DartEmitterBase {
           type.fields.where((item) => item.name == parameter.name).firstOrNull;
       return field != null && field.visibility == 'private';
     });
+    for (final note in constructor.annotations) {
+      _emitMetadata(note, allowExternal: constructor.isExternal);
+    }
+    final isConst =
+        constructor.constant || (type.kind == 'enum' && !constructor.factory);
+    final prefix = '${isConst ? 'const ' : ''}'
+        '${constructor.factory ? 'factory ' : ''}';
+    final name = constructor.name == null
+        ? type.name
+        : '${type.name}.${constructor.name}';
+    if (constructor.isExternal) {
+      line('external $prefix$name($params);');
+      return;
+    }
     final lifted = _liftedFields(type, constructor);
     final liftedAsserts = (constructor.constant && constructor.body != null)
         ? constructor.body!
@@ -1117,19 +1159,14 @@ mixin _DeclarationEmitter on _DartEmitterBase {
             .where((r) => r.kind == 'assert')
             .toList()
         : const <RequireStatement>[];
-    final isConst =
-        constructor.constant || (type.kind == 'enum' && !constructor.factory);
     if (constructor.superCall case final sc? when sc.isRedirect) {
       final target = type.constructors
           .where((c) => c.name == sc.name && !c.factory)
           .firstOrNull;
       final args = _redirectArgs(target, sc.arguments, isConst);
       final suffix = sc.name == null ? '' : '.${sc.name}';
-      final prefix = '${isConst ? 'const ' : ''}';
-      final name = constructor.name == null
-          ? type.name
-          : '${type.name}.${constructor.name}';
-      line('$prefix$name($params) : this$suffix(${args.join(', ')});');
+      final redirectPrefix = '${isConst ? 'const ' : ''}';
+      line('$redirectPrefix$name($params) : this$suffix(${args.join(', ')});');
       return;
     }
     String? superInit;
@@ -1137,7 +1174,11 @@ mixin _DeclarationEmitter on _DartEmitterBase {
       final superArgs = <String>[];
       if (namedSuper) {
         final parentFields = (model.classFields[parent] ?? parent.fields)
-            .where((f) => !f.isStatic && !f.isEvent && f.lazyBody == null)
+            .where((f) =>
+                !f.isStatic &&
+                !f.isEvent &&
+                !f.isExternal &&
+                f.lazyBody == null)
             .toList();
         final superFormalNames = constructor.parameters
             .where((p) => p.initializing == 'super')
@@ -1181,11 +1222,22 @@ mixin _DeclarationEmitter on _DartEmitterBase {
       superInit =
           'super(${constructor.parameters.where((p) => p.initializing == 'super').map((p) => '${p.name}: ${model.declarations[p]!.dartName}').join(', ')})';
     }
+    String liftedInit(Statement stmt) {
+      if (stmt is Binding) {
+        return '${model.references[stmt]!.dartName} = ${expression(stmt.value, constantContext: isConst)}';
+      }
+      final assign = stmt as MemberAssignment;
+      final field = type.fields
+          .where((item) => item.name == assign.name && !item.isStatic)
+          .first;
+      final dartField = model.references[assign]?.dartName ?? _fieldDart(field);
+      return '$dartField = ${expression(assign.value, constantContext: isConst)}';
+    }
+
     final inits = [
       ...private.map((parameter) => '_${parameter.name} = ${parameter.name}'),
       ..._copyInitializers(type, constructor),
-      for (final binding in lifted)
-        '${model.references[binding]!.dartName} = ${expression(binding.value, constantContext: isConst)}',
+      for (final stmt in lifted) liftedInit(stmt),
       for (final check in liftedAsserts)
         check.message == null
             ? 'assert(${expression(check.condition, constantContext: isConst)})'
@@ -1196,16 +1248,11 @@ mixin _DeclarationEmitter on _DartEmitterBase {
       if (superInit != null) superInit,
     ];
     final tail = inits.isEmpty ? '' : ' : ${inits.join(', ')}';
-    final prefix = '${isConst ? 'const ' : ''}'
-        '${constructor.factory ? 'factory ' : ''}';
-    final name = constructor.name == null
-        ? type.name
-        : '${type.name}.${constructor.name}';
     final emitRuntimeInvariants =
         !isConst && !constructor.factory && type.requirements.isNotEmpty;
     final allLifted = constructor.body != null &&
         constructor.body!.length == lifted.length + liftedAsserts.length;
-    if ((constructor.body == null || (isConst && allLifted)) &&
+    if ((constructor.body == null || allLifted) &&
         constructor.expressionBody == null) {
       if (!emitRuntimeInvariants) {
         line('$prefix$name($params)$tail;');
@@ -1230,10 +1277,19 @@ mixin _DeclarationEmitter on _DartEmitterBase {
     }
     line('$prefix$name($params)$tail {');
     _depth++;
-    final saved = _skipBindings;
-    _skipBindings = {...lifted};
+    final savedBindings = _skipBindings;
+    final savedMembers = _skipMemberAssignments;
+    _skipBindings = {
+      for (final s in lifted)
+        if (s is Binding) s
+    };
+    _skipMemberAssignments = {
+      for (final s in lifted)
+        if (s is MemberAssignment) s
+    };
     statements(constructor.body!);
-    _skipBindings = saved;
+    _skipBindings = savedBindings;
+    _skipMemberAssignments = savedMembers;
     if (emitRuntimeInvariants) {
       _emitInvariantLines(type, type.requirements);
     }
@@ -1276,31 +1332,49 @@ mixin _DeclarationEmitter on _DartEmitterBase {
     return out;
   }
 
-  List<Binding> _liftedFields(
+  List<Statement> _liftedFields(
       ClassDeclaration type, ConstructorDeclaration constructor) {
     final body = constructor.body;
     if (body == null || constructor.factory) return const [];
-    final lifted = <Binding>[];
+    final lifted = <Statement>[];
     final seenFields = <String>{};
     for (final statement in body) {
-      if (statement is! Binding || !model.assignments.contains(statement)) {
-        continue;
+      if (statement is Binding &&
+          statement.operator == '=' &&
+          model.assignments.contains(statement)) {
+        final symbol = model.references[statement];
+        final field = type.fields
+            .where((item) => item.name == statement.name && !item.isStatic)
+            .firstOrNull;
+        if (symbol == null || !symbol.field || field == null) {
+          continue;
+        }
+        final needsLift = constructor.constant ||
+            !field.mutable ||
+            (field.initializer == null &&
+                field.lazyBody == null &&
+                !isNullableType(field.type));
+        if (!needsLift || !seenFields.add(field.name)) {
+          continue;
+        }
+        lifted.add(statement);
+      } else if (statement is MemberAssignment &&
+          statement.object is ThisExpression &&
+          statement.operator == '=') {
+        final field = type.fields
+            .where((item) => item.name == statement.name && !item.isStatic)
+            .firstOrNull;
+        if (field == null) continue;
+        final needsLift = constructor.constant ||
+            !field.mutable ||
+            (field.initializer == null &&
+                field.lazyBody == null &&
+                !isNullableType(field.type));
+        if (!needsLift || !seenFields.add(field.name)) {
+          continue;
+        }
+        lifted.add(statement);
       }
-      final symbol = model.references[statement];
-      final field = type.fields
-          .where((item) => item.name == statement.name && !item.isStatic)
-          .firstOrNull;
-      if (symbol == null || !symbol.field || field == null) {
-        continue;
-      }
-      final needsLift = !field.mutable ||
-          (field.initializer == null &&
-              field.lazyBody == null &&
-              !isNullableType(field.type));
-      if (!needsLift || !seenFields.add(field.name)) {
-        continue;
-      }
-      lifted.add(statement);
     }
     return lifted;
   }
@@ -1376,6 +1450,24 @@ mixin _DeclarationEmitter on _DartEmitterBase {
         ? '_${node.name}'
         : node.name;
     final st = node.isStatic ? 'static ' : '';
+    if (node.isExternal) {
+      if (node.externalHasGetter) {
+        for (final note in node.annotations) {
+          _emitMetadata(note, allowExternal: true);
+        }
+        _markProtected(node.visibility);
+        line('external $st${_dartType(node.type)} get $dart;');
+      }
+      if (node.externalHasSetter) {
+        for (final note in node.annotations) {
+          _emitMetadata(note, allowExternal: true);
+        }
+        _markProtected(node.visibility);
+        final param = node.setter ?? 'value';
+        line('external ${st}set $dart(${_dartType(node.type)} $param);');
+      }
+      return;
+    }
     _markProtected(node.visibility);
     if (node.getter != null) {
       line(
@@ -1474,15 +1566,20 @@ mixin _DeclarationEmitter on _DartEmitterBase {
     line('}');
   }
 
-  void _emitMetadata(Metadata note) {
-    if (!model.annotations.contains(note.name)) return;
+  void _emitMetadata(Metadata note, {bool allowExternal = false}) {
+    if (!allowExternal && !model.annotations.contains(note.name)) return;
     if (note.arguments.isEmpty) {
-      line('@${note.name}()');
+      if (allowExternal && !note.hasCallParens) {
+        line('@${note.name}');
+      } else {
+        line('@${note.name}()');
+      }
       return;
     }
-    final args = note.arguments
-        .map((argument) => '${argument.name}: ${expression(argument.value)}')
-        .join(', ');
+    final args = note.arguments.map((argument) {
+      final rendered = expression(argument.value, constantContext: true);
+      return argument.name == null ? rendered : '${argument.name}: $rendered';
+    }).join(', ');
     line('@${note.name}($args)');
   }
 

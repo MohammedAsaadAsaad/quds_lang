@@ -485,6 +485,11 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
       }
       if (fn.body != null) {
         await executeBlock(fn.body!, callEnv, hoistDeclarations: true);
+      } else {
+        throw QudsRuntimeException(
+          'External function `${fn.name}` cannot be executed in the interpreter without a host binding.',
+          span,
+        );
       }
       if (isGen) {
         returnVal = genBuffer;

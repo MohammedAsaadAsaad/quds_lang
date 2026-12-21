@@ -2057,7 +2057,11 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
           res = _execBlockFast(body, callEnv, hoistDeclarations: true);
         }
       } else {
-        res = null;
+        _callDepth--;
+        throw QudsRuntimeException(
+          'External function `${fn.name}` cannot be executed in the interpreter without a host binding.',
+          span,
+        );
       }
       if (res is Future<Object?>) {
         return _finishUserFnAsync(

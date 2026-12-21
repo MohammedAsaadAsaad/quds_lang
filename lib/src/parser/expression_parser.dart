@@ -625,6 +625,13 @@ mixin _ExpressionParserMixin on _ParserBase {
         take();
         return RecordExpression(const [], extent(token.span));
       }
+      if (at(TokenKind.identifier) && peek().kind == TokenKind.colonEquals) {
+        final target = name();
+        take();
+        final assigned = expression();
+        expect(TokenKind.rightParen, ')');
+        return WalrusExpression(target.lexeme, assigned, extent(token.span));
+      }
       if ((at(TokenKind.identifier) && peek().kind == TokenKind.colon) ||
           (at(TokenKind.colon) && peek().kind == TokenKind.identifier)) {
         final fields = <Expression>[];
@@ -649,6 +656,11 @@ mixin _ExpressionParserMixin on _ParserBase {
         return RecordExpression(fields, extent(token.span), names: names);
       }
       final value = expression();
+      if (word('for')) {
+        final body = _parseGeneratorForChain(value);
+        expect(TokenKind.rightParen, ')');
+        return GeneratorExpression(body, extent(token.span));
+      }
       if (at(TokenKind.comma)) {
         final fields = <Expression>[value];
         final names = <String?>[null];
@@ -746,6 +758,38 @@ mixin _ExpressionParserMixin on _ParserBase {
     );
   }
 
+  CollectionFor _parseGeneratorForChain(Expression element) {
+    final clauses = <((String, String?), Expression, Expression?)>[];
+    while (word('for')) {
+      take();
+      final names = loopNames();
+      expect(TokenKind.identifier, 'in');
+      if (tokens[index - 1].lexeme != 'in') {
+        fail('Expected in', tokens[index - 1].span);
+      }
+      final iterable = expression();
+      Expression? filter;
+      if (word('if')) {
+        take();
+        filter = expression();
+      }
+      clauses.add((names, iterable, filter));
+    }
+    Expression currentBody = element;
+    for (var i = clauses.length - 1; i >= 0; i--) {
+      final (names, iterable, filter) = clauses[i];
+      currentBody = CollectionFor(
+        names.$1,
+        iterable,
+        [currentBody],
+        extent(element.span),
+        filter: filter,
+        index: names.$2,
+      );
+    }
+    return currentBody as CollectionFor;
+  }
+
   List<Argument> _parenArguments() {
     take();
     final arguments = <Argument>[];
@@ -766,12 +810,24 @@ mixin _ExpressionParserMixin on _ParserBase {
               SpreadElement(operand, token.kind == TokenKind.spreadQuestion,
                   extent(token.span)),
               span));
+        } else if (at(TokenKind.identifier) &&
+            peek().kind == TokenKind.colonEquals) {
+          final target = name();
+          take();
+          final assigned = expression();
+          arguments.add(Argument(null,
+              WalrusExpression(target.lexeme, assigned, extent(span)), span));
         } else {
           if (at(TokenKind.identifier) && peek().kind == TokenKind.colon) {
             label = argumentLabel().lexeme;
             take();
           }
-          arguments.add(Argument(label, expression(), span));
+          var val = expression();
+          if (label == null && arguments.isEmpty && word('for')) {
+            val =
+                GeneratorExpression(_parseGeneratorForChain(val), extent(span));
+          }
+          arguments.add(Argument(label, val, span));
         }
       } while (match(TokenKind.comma) && !at(TokenKind.rightParen));
     }

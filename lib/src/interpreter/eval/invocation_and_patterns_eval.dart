@@ -71,6 +71,8 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
       closure: env,
       span: decl.span,
       isDecorator: decl.isDecorator,
+      isContextManager: decl.annotations
+          .any((a) => !a.isQualified && a.name == 'contextmanager'),
     );
     env.defineFunction(fn, allowReplace: allowReplace);
   }
@@ -406,6 +408,42 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
       locals: trackFrameLocals ? callEnv.snapshotLocals() : const {},
     );
 
+    if (fn.isContextManager && fn.body != null) {
+      final yielded = Completer<Object?>();
+      final resume = Completer<void>();
+      final done = Completer<void>();
+      () async {
+        final pair = (yielded, resume);
+        _cmYieldStack.add(pair);
+        _callDepth++;
+        _callStack.add(frame);
+        try {
+          await executeBlock(fn.body!, callEnv, hoistDeclarations: true);
+          if (!yielded.isCompleted) {
+            yielded.completeError(QudsRuntimeException(
+                '@contextmanager `${fn.name}` did not yield a value.', span));
+          }
+          done.complete();
+        } catch (err, st) {
+          if (!yielded.isCompleted) {
+            yielded.completeError(err, st);
+            done.complete();
+          } else {
+            done.completeError(err, st);
+          }
+        } finally {
+          _cmYieldStack.remove(pair);
+          _callStack.remove(frame);
+          _callDepth--;
+        }
+      }();
+      final yieldedVal = await yielded.future;
+      return QudsContextManagerHandle(yieldedVal, () async {
+        if (!resume.isCompleted) resume.complete();
+        await done.future;
+      });
+    }
+
     final callNode = profiler?.enterCall(frameName, positional, named, span);
     Object? returnVal;
     final isGen = fn.generator.isNotEmpty;
@@ -548,28 +586,50 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
     QudsEnvironment env,
     SourceSpan span, {
     bool mutableBindings = false,
+    bool assignExisting = false,
   }) async {
+    void bindOrAssign(String name, Object? v,
+        {bool shadow = false, required SourceSpan targetSpan}) {
+      if (assignExisting && !shadow) {
+        final existing = env.resolveSlot(name);
+        if (existing != null) {
+          if (!existing.mutable) {
+            throw QudsRuntimeException(
+              'Cannot assign immutable binding `$name`.',
+              targetSpan,
+              code: 'E202',
+            );
+          }
+          existing.value = v;
+          return;
+        }
+      }
+      env.define(name, v, mutable: mutableBindings);
+    }
+
     switch (pattern) {
       case WildcardPattern():
         return true;
 
-      case BindingPattern(:final name):
-        env.define(name, value, mutable: mutableBindings);
+      case BindingPattern(:final name, :final shadow):
+        bindOrAssign(name, value, shadow: shadow, targetSpan: pattern.span);
         return true;
 
       case LiteralPattern(:final literal):
         final expected = await _evalExpr(literal, env);
         return qudsEquals(value, expected);
 
-      case TypedPattern(:final type, :final name):
+      case TypedPattern(:final type, :final name, :final shadow):
         if (!_matchesType(value, type)) return false;
-        if (name != null) env.define(name, value, mutable: mutableBindings);
+        if (name != null) {
+          bindOrAssign(name, value, shadow: shadow, targetSpan: pattern.span);
+        }
         return true;
 
       case NullCheckPattern(:final inner):
         if (value == null) return false;
         return _matchPattern(inner, value, env, span,
-            mutableBindings: mutableBindings);
+            mutableBindings: mutableBindings, assignExisting: assignExisting);
 
       case NullAssertPattern(:final inner):
         if (value == null) {
@@ -577,7 +637,7 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
               'Null assertion in pattern failed.', pattern.span);
         }
         return _matchPattern(inner, value, env, span,
-            mutableBindings: mutableBindings);
+            mutableBindings: mutableBindings, assignExisting: assignExisting);
 
       case CastPattern(:final inner, :final type):
         if (!_matchesType(value, type)) {
@@ -586,25 +646,28 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
               pattern.span);
         }
         return _matchPattern(inner, value, env, span,
-            mutableBindings: mutableBindings);
+            mutableBindings: mutableBindings, assignExisting: assignExisting);
 
       case OrPattern(:final left, :final right):
         final tryLeft = env.child();
         if (await _matchPattern(left, value, tryLeft, span,
             mutableBindings: mutableBindings)) {
           for (final entry in tryLeft.localSlots.entries) {
-            env.define(entry.key, entry.value.value, mutable: mutableBindings);
+            bindOrAssign(entry.key, entry.value.value,
+                targetSpan: pattern.span);
           }
           return true;
         }
         return _matchPattern(right, value, env, span,
-            mutableBindings: mutableBindings);
+            mutableBindings: mutableBindings, assignExisting: assignExisting);
 
       case AndPattern(:final left, :final right):
         return await _matchPattern(left, value, env, span,
-                mutableBindings: mutableBindings) &&
+                mutableBindings: mutableBindings,
+                assignExisting: assignExisting) &&
             await _matchPattern(right, value, env, span,
-                mutableBindings: mutableBindings);
+                mutableBindings: mutableBindings,
+                assignExisting: assignExisting);
 
       case RelationalPattern(:final operator, value: final rhsExpr):
         final rhs = await _evalExpr(rhsExpr, env);
@@ -618,7 +681,8 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
           if (value.length != elements.length) return false;
           for (var i = 0; i < elements.length; i++) {
             if (!await _matchPattern(elements[i], value[i], env, span,
-                mutableBindings: mutableBindings)) {
+                mutableBindings: mutableBindings,
+                assignExisting: assignExisting)) {
               return false;
             }
           }
@@ -628,16 +692,18 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
         if (value.length < restIdx + tailCount) return false;
         for (var i = 0; i < restIdx; i++) {
           if (!await _matchPattern(elements[i], value[i], env, span,
-              mutableBindings: mutableBindings)) {
+              mutableBindings: mutableBindings,
+              assignExisting: assignExisting)) {
             return false;
           }
         }
         final restPat = elements[restIdx] as RestPattern;
         if (restPat.name != null) {
-          env.define(
+          bindOrAssign(
             restPat.name!,
             value.sublist(restIdx, value.length - tailCount),
-            mutable: mutableBindings,
+            shadow: restPat.shadow,
+            targetSpan: restPat.span,
           );
         }
         for (var i = 0; i < tailCount; i++) {
@@ -647,6 +713,7 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
             env,
             span,
             mutableBindings: mutableBindings,
+            assignExisting: assignExisting,
           )) {
             return false;
           }
@@ -659,7 +726,8 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
           final k = await _evalExpr(keys[i], env);
           if (!value.containsKey(k)) return false;
           if (!await _matchPattern(values[i], value[k], env, span,
-              mutableBindings: mutableBindings)) {
+              mutableBindings: mutableBindings,
+              assignExisting: assignExisting)) {
             return false;
           }
         }
@@ -670,17 +738,17 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
         if (typeName == 'Ok' && value is QudsResult && value.isOk) {
           if (fields.isEmpty) return true;
           return _matchPattern(fields.first, value.value, env, span,
-              mutableBindings: mutableBindings);
+              mutableBindings: mutableBindings, assignExisting: assignExisting);
         }
         if (typeName == 'Error' && value is QudsResult && value.isError) {
           if (fields.isEmpty) return true;
           return _matchPattern(fields.first, value.error, env, span,
-              mutableBindings: mutableBindings);
+              mutableBindings: mutableBindings, assignExisting: assignExisting);
         }
         if (typeName == 'present' && value is QudsOptional && value.isPresent) {
           if (fields.isEmpty) return true;
           return _matchPattern(fields.first, value.value, env, span,
-              mutableBindings: mutableBindings);
+              mutableBindings: mutableBindings, assignExisting: assignExisting);
         }
         if (value is QudsInstance) {
           if (!value.qudsClass.isSubtypeOf(typeName)) return false;
@@ -697,6 +765,7 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
               env,
               span,
               mutableBindings: mutableBindings,
+              assignExisting: assignExisting,
             )) {
               return false;
             }
@@ -717,7 +786,8 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
                     ? value.positional[pIdx++]
                     : null);
             if (!await _matchPattern(fields[i], fv, env, span,
-                mutableBindings: mutableBindings)) {
+                mutableBindings: mutableBindings,
+                assignExisting: assignExisting)) {
               return false;
             }
           }

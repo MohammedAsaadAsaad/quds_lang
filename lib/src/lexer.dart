@@ -13,6 +13,7 @@ enum TokenKind {
   string,
   regex,
   colon,
+  colonEquals,
   comma,
   leftParen,
   rightParen,
@@ -592,6 +593,7 @@ class _Scanner {
       }
       const pairs = {
         '->': TokenKind.arrow,
+        ':=': TokenKind.colonEquals,
         '+=': TokenKind.plusEquals,
         '-=': TokenKind.minusEquals,
         '*=': TokenKind.starEquals,

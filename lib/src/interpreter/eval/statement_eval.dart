@@ -404,7 +404,8 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
         ):
         final v = await _evalExpr(value, env);
         final matched = await _matchPattern(pattern, v, env, stmt.span,
-            mutableBindings: mutable);
+            mutableBindings: mutable,
+            assignExisting: elseBody == null && !mutable);
         if (!matched) {
           if (elseBody != null && elseBody.isNotEmpty) {
             await executeBlock(elseBody, env.child(), hoistDeclarations: true);
@@ -419,6 +420,15 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
 
       case UsingStatement(:final name, :final value, :final body):
         final resource = await _evalExpr(value, env);
+        if (resource is QudsContextManagerHandle) {
+          final child = env.child()..define(name, resource.value);
+          try {
+            await executeBlock(body, child, hoistDeclarations: true);
+          } finally {
+            await resource.closeFn();
+          }
+          return null;
+        }
         final child = env.child()..define(name, resource);
         try {
           await executeBlock(body, child, hoistDeclarations: true);
@@ -475,6 +485,15 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
         return null;
 
       case YieldStatement(:final value, :final star):
+        if (_cmYieldStack.isNotEmpty) {
+          final v = await _evalExpr(value, env);
+          final (yielded, resume) = _cmYieldStack.last;
+          if (!yielded.isCompleted) {
+            yielded.complete(v);
+            await resume.future;
+          }
+          return null;
+        }
         if (_yieldStack.isEmpty) {
           throw QudsRuntimeException(
             '`yield` is only valid inside a `sync*` or `async*` generator.',

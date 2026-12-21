@@ -970,6 +970,31 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
         }
         throw QudsThrownValue(lastErr, expr.span, stackFrames);
 
+      case WalrusExpression(:final name, :final value):
+        final v = await _evalExpr(value, env);
+        final existing = env.resolveSlot(name);
+        if (existing != null) {
+          if (!existing.mutable) {
+            throw QudsRuntimeException(
+              'Cannot assign immutable binding `$name` with `:=`.',
+              expr.span,
+              code: 'E202',
+            );
+          }
+          existing.value = v;
+        } else {
+          env.define(name, v, mutable: true);
+        }
+        return v;
+
+      case GeneratorExpression(:final body):
+        if (!_containsCallOrAwait(body)) {
+          return _buildLazyGeneratorSync(body, env);
+        }
+        final out = <Object?>[];
+        await _collectElement(body, out, env);
+        return out;
+
       case SpreadElement():
       case NullAwareElement():
       case CollectionIf():
@@ -979,6 +1004,114 @@ mixin _ExpressionEvalMixin on _QudsEvaluatorBase {
           'Expression `${expr.runtimeType}` cannot be evaluated standalone.',
           expr.span,
         );
+    }
+  }
+
+  bool _containsCallOrAwait(Expression expr) {
+    switch (expr) {
+      case CallExpression():
+      case AwaitExpression():
+      case AwaitAllExpression():
+      case AwaitRaceExpression():
+      case AwaitSettledExpression():
+      case AwaitIsolateExpression():
+      case RetryExpression():
+      case TimeoutExpression():
+      case DoExpression():
+      case LoopExpression():
+      case Lambda():
+        return true;
+      case UnaryExpression(:final operand):
+      case TypeTestExpression(:final operand):
+      case ConversionExpression(:final operand):
+      case PropagateExpression(:final operand):
+      case SpreadElement(:final operand):
+        return _containsCallOrAwait(operand);
+      case BinaryExpression(:final left, :final right):
+        return _containsCallOrAwait(left) || _containsCallOrAwait(right);
+      case ChainComparison(:final operands):
+        return operands.any(_containsCallOrAwait);
+      case MemberAccess(:final object):
+        return _containsCallOrAwait(object);
+      case IndexExpression(:final object, :final index):
+        return _containsCallOrAwait(object) || _containsCallOrAwait(index);
+      case SliceExpression(
+          :final object,
+          :final start,
+          :final end,
+          :final step
+        ):
+        return _containsCallOrAwait(object) ||
+            (start != null && _containsCallOrAwait(start)) ||
+            (end != null && _containsCallOrAwait(end)) ||
+            (step != null && _containsCallOrAwait(step));
+      case RangeExpression(:final start, :final end):
+        return _containsCallOrAwait(start) || _containsCallOrAwait(end);
+      case WalrusExpression(:final value):
+      case ShownExpression(:final value):
+      case FormatSpecExpression(:final value):
+      case NullAwareElement(:final value):
+        return _containsCallOrAwait(value);
+      case InterpolatedString(:final parts):
+        return parts.any(_containsCallOrAwait);
+      case ListExpression(:final elements):
+      case SetExpression(:final elements):
+        return elements.any(_containsCallOrAwait);
+      case RecordExpression(:final fields):
+        return fields.any(_containsCallOrAwait);
+      case CollectionFor(:final iterable, :final filter, :final body):
+        return _containsCallOrAwait(iterable) ||
+            (filter != null && _containsCallOrAwait(filter)) ||
+            body.any(_containsCallOrAwait);
+      case GeneratorExpression(:final body):
+        return _containsCallOrAwait(body);
+      case IfExpression(:final condition, :final thenValue, :final elseValue):
+        return _containsCallOrAwait(condition) ||
+            _containsCallOrAwait(thenValue) ||
+            _containsCallOrAwait(elseValue);
+      default:
+        return false;
+    }
+  }
+
+  Iterable<Object?> _buildLazyGeneratorSync(
+      CollectionFor cf, QudsEnvironment env) sync* {
+    final seq = _evalExprFast(cf.iterable, env);
+    final Iterable<Object?> items;
+    if (seq is String) {
+      items = seq.split('');
+    } else if (seq is Iterable) {
+      items = seq;
+    } else {
+      throw QudsRuntimeException(
+          'Expected Iterable in generator expression.', cf.iterable.span);
+    }
+    var idx = 0;
+    for (final raw in items) {
+      final child = env.child();
+      if (cf.index != null) {
+        if (raw is QudsRecord && raw.positional.length >= 2) {
+          child.define(cf.index!, raw.positional[0]);
+          child.define(cf.name, raw.positional[1]);
+        } else {
+          child.define(cf.index!, idx);
+          child.define(cf.name, raw);
+        }
+      } else {
+        child.define(cf.name, raw);
+      }
+      idx++;
+      if (cf.filter != null) {
+        final ok = _evalExprFast(cf.filter!, child);
+        if (!_expectBool(ok, cf.filter!.span)) continue;
+      }
+      for (final item in cf.body) {
+        if (item is CollectionFor) {
+          yield* _buildLazyGeneratorSync(item, child);
+        } else {
+          yield _evalExprFast(item, child);
+        }
+      }
     }
   }
 

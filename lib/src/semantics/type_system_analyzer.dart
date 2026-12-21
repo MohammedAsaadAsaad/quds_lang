@@ -550,12 +550,32 @@ mixin _TypeSystemAnalyzer on _AnalyzerBase {
       _scope.symbols[node.index!] = index;
       if (pair != null) model.loopPairs.add(node);
     }
-    final type = _withIteration(node, symbol, () {
-      if (node.filter != null && expression(node.filter!) != 'bool') {
-        fail('collection filter must be bool', node.filter!);
-      }
-      return groupElementType(node.body);
-    });
+    final walrusBucket = <Symbol>[];
+    _walrusStack.add(walrusBucket);
+    late final String type;
+    try {
+      type = _withIteration(node, symbol, () {
+        if (node.filter != null) {
+          if (expression(node.filter!) != 'bool') {
+            fail('collection filter must be bool', node.filter!);
+          }
+          late String bodyType;
+          _withPromotions(
+            _promotions(node.filter!, whenTrue: true),
+            () {
+              bodyType = groupElementType(node.body);
+            },
+          );
+          return bodyType;
+        }
+        return groupElementType(node.body);
+      });
+    } finally {
+      _walrusStack.removeLast();
+    }
+    if (walrusBucket.isNotEmpty) {
+      model.walrusHoists[node] = walrusBucket;
+    }
     _scope = saved;
     return type;
   }

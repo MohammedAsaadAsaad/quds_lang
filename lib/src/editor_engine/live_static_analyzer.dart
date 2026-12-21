@@ -1224,6 +1224,15 @@ class QudsLiveStaticAnalyzer {
       case ShownExpression(:final value):
       case FormatSpecExpression(:final value):
         _walkExpr(value, scope);
+      case WalrusExpression(:final name, :final value):
+        _walkExpr(value, scope);
+        if (!scope.hasName(name)) {
+          scope.addName(name, isUser: true);
+        } else {
+          _markBindingMutated(name, scope);
+        }
+      case GeneratorExpression(:final body):
+        _walkExpr(body, scope);
       case AwaitExpression(:final operand, :final span):
         _walkExpr(operand, scope);
         final fn = _activeFunction;

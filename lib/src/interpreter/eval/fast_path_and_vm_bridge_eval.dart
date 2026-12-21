@@ -858,6 +858,26 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
           throw QudsRuntimeException(
               'Invalid regex literal: ${e.message}', expr.span);
         }
+      case WalrusExpression(:final name, :final value):
+        final raw = _evalExprFast(value, env);
+        Object? apply(Object? v) {
+          final existing = env.resolveSlot(name);
+          if (existing != null) {
+            if (!existing.mutable) {
+              throw QudsRuntimeException(
+                'Cannot assign immutable binding `$name` with `:=`.',
+                expr.span,
+                code: 'E202',
+              );
+            }
+            existing.value = v;
+          } else {
+            env.define(name, v, mutable: true);
+          }
+          return v;
+        }
+        if (raw is Future<Object?>) return raw.then(apply);
+        return apply(raw);
       case Identifier(:final name):
         if (name == 'missing') return QudsMissing.instance;
         final slot = env.resolveSlot(name);

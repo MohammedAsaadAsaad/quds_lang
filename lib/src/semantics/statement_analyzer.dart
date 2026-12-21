@@ -119,6 +119,19 @@ mixin _StatementAnalyzer on _AnalyzerBase {
       };
 
   void check(Statement node) {
+    final bucket = <Symbol>[];
+    _walrusStack.add(bucket);
+    try {
+      _checkStatement(node);
+    } finally {
+      _walrusStack.removeLast();
+    }
+    if (bucket.isNotEmpty) {
+      model.walrusHoists[node] = bucket;
+    }
+  }
+
+  void _checkStatement(Statement node) {
     switch (node) {
       case Binding():
         if (node.mode == BindingMode.state ||
@@ -984,6 +997,29 @@ mixin _StatementAnalyzer on _AnalyzerBase {
         final used = expression(node.value);
         final usedType =
             unwrap(used.startsWith('readonly ') ? used.substring(9) : used);
+        final cmFn = node.value is CallExpression
+            ? (model.references[node.value]?.function ??
+                model.references[(node.value as CallExpression).callee]
+                    ?.function)
+            : null;
+        if (cmFn != null &&
+            (model.contextManagerFunctions.contains(cmFn) ||
+                hasAnnotation(cmFn.annotations, 'contextmanager'))) {
+          if (!usedType.startsWith('Iterable<') || !usedType.endsWith('>')) {
+            fail(
+                '@contextmanager function must return Iterable<T>', node.value);
+          }
+          final innerType = usedType.substring(9, usedType.length - 1).trim();
+          model.contextManagerUsing.add(node);
+          final savedUsing = _scope;
+          _scope = _Scope(savedUsing);
+          final resource = create(node.name, innerType);
+          _scope.symbols[node.name] = resource;
+          model.declarations[node] = resource;
+          statements(node.body);
+          _scope = savedUsing;
+          break;
+        }
         final cleanup = _resolveUsingCleanup(used, asyncUsing: node.async);
         if (cleanup == null) {
           fail('using requires a value with dispose or close', node.value);

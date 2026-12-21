@@ -101,6 +101,10 @@ void walkAst(Node node, void Function(Node node) visit,
         walkAst(value, visit);
       case FormatSpecExpression(:final value):
         walkAst(value, visit);
+      case WalrusExpression(:final value):
+        walkAst(value, visit);
+      case GeneratorExpression(:final body):
+        walkAst(body, visit);
       case WhileStatement(
           :final condition,
           :final body,

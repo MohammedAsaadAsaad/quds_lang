@@ -201,6 +201,7 @@ const _genericDisallowedKeywords = {
 
 const _binaryOperatorKinds = {
   TokenKind.equals,
+  TokenKind.colonEquals,
   TokenKind.plus,
   TokenKind.minus,
   TokenKind.star,

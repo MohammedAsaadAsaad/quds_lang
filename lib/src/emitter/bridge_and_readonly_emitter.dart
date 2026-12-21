@@ -929,6 +929,9 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
           '  return grouped;\n'
           '}');
     }
+    if (_usePromoted) {
+      helpers.writeln('T _qPromoted<T>(Object? value) => value as T;');
+    }
     if (_useTests) {
       helpers.writeln('var _qTestFailed = 0;\n'
           'var _qTestMatched = 0;\n'
@@ -3313,6 +3316,11 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
             (node.end != null && _expressionPropagates(node.end!)) ||
             (node.step != null && _expressionPropagates(node.step!)),
         FormatSpecExpression() => _expressionPropagates(node.value),
+        WalrusExpression() => _expressionPropagates(node.value),
+        GeneratorExpression() => _expressionPropagates(node.body.iterable) ||
+            (node.body.filter != null &&
+                _expressionPropagates(node.body.filter!)) ||
+            node.body.body.any(_expressionPropagates),
         ChainComparison() => node.operands.any(_expressionPropagates),
         CallExpression() =>
           node.arguments.any((a) => _expressionPropagates(a.value)),

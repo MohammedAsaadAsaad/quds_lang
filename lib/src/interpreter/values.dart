@@ -323,6 +323,7 @@ class QudsUserFunction extends QudsCallable {
     this.receiver,
     this.definingClass,
     this.isDecorator = false,
+    this.isContextManager = false,
   });
 
   @override
@@ -338,6 +339,7 @@ class QudsUserFunction extends QudsCallable {
   final QudsInstance? receiver;
   final QudsClass? definingClass;
   final bool isDecorator;
+  final bool isContextManager;
 
   QudsUserFunction bind(QudsInstance instance) => QudsUserFunction(
         name: name,
@@ -352,10 +354,19 @@ class QudsUserFunction extends QudsCallable {
         receiver: instance,
         definingClass: definingClass,
         isDecorator: isDecorator,
+        isContextManager: isContextManager,
       );
 
   @override
   String toString() => '<fn $name>';
+}
+
+/// Active handle returned by invoking a `@contextmanager` generator in the interpreter.
+class QudsContextManagerHandle {
+  QudsContextManagerHandle(this.value, this.closeFn);
+
+  final Object? value;
+  final Future<void> Function() closeFn;
 }
 
 /// Runtime event channel backing `event name: (...) -> void` and `raise`.

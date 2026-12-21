@@ -226,6 +226,7 @@ abstract class _AnalyzerBase {
   var _mutablePattern = false;
   ClassDeclaration? _configType;
   final _iterationContexts = <(Node, Symbol?)>[];
+  final _walrusStack = <List<Symbol>>[];
   final _nativeInstantiations = <String, DartShape>{};
 
   String _resolveType(String type);

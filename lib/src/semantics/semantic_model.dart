@@ -253,6 +253,17 @@ class SemanticModel {
 
   /// `for a, b in` walks a pair instead of an index.
   final loopPairs = <Node>{};
+
+  /// New bindings introduced by `:=` walrus expressions that must be hoisted
+  /// immediately before the enclosing statement or comprehension iteration.
+  final walrusHoists = <Node, List<Symbol>>{};
+
+  /// Functions annotated with `@contextmanager`.
+  final contextManagerFunctions = <FunctionDeclaration>{};
+
+  /// `using` statements whose resource expression invokes a `@contextmanager`
+  /// generator and therefore binds the yielded element `T` and drives its iterator.
+  final contextManagerUsing = <UsingStatement>{};
   final extensions = <ExtensionDeclaration>[];
   final aliases = <String, String>{};
   final genericAliases = <String, (Map<String, String>, String)>{};

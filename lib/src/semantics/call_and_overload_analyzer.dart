@@ -2157,6 +2157,16 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
         if (node.step != null) restrictDefault(node.step!, earlier, all);
       case FormatSpecExpression():
         restrictDefault(node.value, earlier, all);
+      case WalrusExpression():
+        restrictDefault(node.value, earlier, all);
+      case GeneratorExpression():
+        restrictDefault(node.body.iterable, earlier, all);
+        if (node.body.filter != null) {
+          restrictDefault(node.body.filter!, earlier, all);
+        }
+        for (final item in node.body.body) {
+          restrictDefault(item, earlier, all);
+        }
       case ChainComparison():
         for (final operand in node.operands) {
           restrictDefault(operand, earlier, all);

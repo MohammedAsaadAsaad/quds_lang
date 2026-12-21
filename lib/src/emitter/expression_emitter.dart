@@ -173,6 +173,8 @@ mixin _ExpressionEmitter on _DartEmitterBase {
           NullAwareElement() => '?(${expression(node.value)})',
           CollectionIf() => _piece(node, 'Object', false),
           CollectionFor() => _piece(node, 'Object', false),
+          WalrusExpression() => _walrus(node, constantContext: constantContext),
+          GeneratorExpression() => _generatorExpr(node),
           TypeApplication() => _functionInstantiation(node),
           AwaitAllExpression() => _awaitAll(node),
           AwaitRaceExpression() => _awaitRace(node),
@@ -3418,6 +3420,13 @@ mixin _ExpressionEmitter on _DartEmitterBase {
       return 'if (${expression(element.condition, opaqueBool: true)}) ...<$type>[$thenList]$tail';
     }
     if (element is CollectionFor) {
+      if (_collectionForHasWalrus(element)) {
+        final outVar = '_qw${_temps++}';
+        final buf = StringBuffer();
+        _emitCollectionForLoop(element, buf,
+            yieldMode: false, outVar: outVar, elemType: type);
+        return '...(() { final $outVar = <$type>[]; $buf return $outVar; })()';
+      }
       final symbol = model.declarations[element]!;
       final indexSymbol = model.loopIndexes[element];
       final contextIndex = model.loopContextIndexes[element];
@@ -3503,11 +3512,19 @@ mixin _ExpressionEmitter on _DartEmitterBase {
     final symbol = model.references[node];
     if (symbol == null) return rendered;
     final stored = _resolveType(symbol.type);
+    final rawUsed = model.types[node];
+    final used = rawUsed == null ? null : _resolveType(rawUsed);
+    if (_walrusHoistedSymbols.contains(symbol) &&
+        used != null &&
+        used != stored &&
+        !used.contains(' | ') &&
+        !stored.contains(' | ')) {
+      _usePromoted = true;
+      return '_qPromoted<${_dartType(used)}>($rendered)';
+    }
     if (!stored.contains(' | ') || functionTypeParts(stored) != null) {
       return rendered;
     }
-    final rawUsed = model.types[node];
-    final used = rawUsed == null ? null : _resolveType(rawUsed);
     if (used == null || used == stored || used.contains(' | ')) return rendered;
     final arms = stored.split(' | ').map((part) => part.trim());
     if (!arms.contains(used)) return rendered;
@@ -3574,5 +3591,86 @@ mixin _ExpressionEmitter on _DartEmitterBase {
   String _emitDecimalLiteral(DecimalLiteral node) {
     final info = model.decimalLiterals[node]!;
     return 'Decimal(digits: ${_emitBigIntLiteral(info.digits)}, scale: ${info.scale})';
+  }
+
+  String _walrus(WalrusExpression node, {bool constantContext = false}) {
+    final sym = model.declarations[node] ?? model.references[node]!;
+    final target = model.declarations.containsKey(node)
+        ? sym.dartName
+        : (sym.field ? 'this.${sym.dartName}' : _cell(sym));
+    return '($target = ${expression(node.value, constantContext: constantContext)})';
+  }
+
+  bool _collectionForHasWalrus(CollectionFor cf) {
+    if (model.walrusHoists[cf]?.isNotEmpty ?? false) return true;
+    for (final item in cf.body) {
+      if (item is CollectionFor && _collectionForHasWalrus(item)) return true;
+    }
+    return false;
+  }
+
+  String _generatorExpr(GeneratorExpression node) {
+    final fullType = model.types[node] ?? 'Iterable<Object?>';
+    final dartType = _dartType(fullType);
+    final fnName = '_qg${_temps++}';
+    final buf = StringBuffer();
+    _emitCollectionForLoop(node.body, buf, yieldMode: true);
+    return '(() { $dartType $fnName() sync* { $buf } return $fnName(); })()';
+  }
+
+  void _emitCollectionForLoop(
+    CollectionFor cf,
+    StringBuffer buf, {
+    required bool yieldMode,
+    String? outVar,
+    String? elemType,
+  }) {
+    final symbol = model.declarations[cf]!;
+    final indexSymbol = model.loopIndexes[cf];
+    var iterable = expression(cf.iterable);
+    if (_bareType(model.types[cf.iterable]) == 'String') {
+      iterable = '($iterable).split(\'\')';
+    }
+    final paired = model.loopPairs.contains(cf);
+    if (indexSymbol != null && !paired) {
+      final counter = '_qi${_temps++}';
+      buf.write('var $counter = 0; ');
+      buf.write(
+          'for (final ${_dartType(symbol.type)} ${symbol.dartName} in $iterable) { ');
+      buf.write('final ${indexSymbol.dartName} = $counter++; ');
+    } else if (indexSymbol != null && paired) {
+      final rec = '_qp${_temps++}';
+      buf.write(
+          'for (final (${_dartType(indexSymbol.type)}, ${_dartType(symbol.type)}) $rec in $iterable) { ');
+      buf.write(
+          'final ${indexSymbol.dartName} = $rec.\$1; final ${symbol.dartName} = $rec.\$2; ');
+    } else {
+      buf.write(
+          'for (final ${_dartType(symbol.type)} ${symbol.dartName} in $iterable) { ');
+    }
+    final hoists = model.walrusHoists[cf];
+    if (hoists != null) {
+      for (final h in hoists) {
+        _walrusHoistedSymbols.add(h);
+        buf.write('late ${_dartType(h.type)} ${h.dartName}; ');
+      }
+    }
+    if (cf.filter != null) {
+      buf.write('if (${expression(cf.filter!, opaqueBool: true)}) { ');
+    }
+    for (final item in cf.body) {
+      if (item is CollectionFor) {
+        _emitCollectionForLoop(item, buf,
+            yieldMode: yieldMode, outVar: outVar, elemType: elemType);
+      } else if (yieldMode) {
+        buf.write('yield ${expression(item)}; ');
+      } else {
+        buf.write('$outVar.add(${expression(item)}); ');
+      }
+    }
+    if (cf.filter != null) {
+      buf.write('} ');
+    }
+    buf.write('} ');
   }
 }

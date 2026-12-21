@@ -56,6 +56,8 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
       NullAwareElement() => elementTypeOf(node.value, true),
       CollectionIf() => collectionIfType(node),
       CollectionFor() => collectionForType(node),
+      WalrusExpression() => _walrus(node),
+      GeneratorExpression() => _generatorExpr(node),
       SpreadElement() => spreadElementType(node),
       MapComprehension() => mapControlType(node),
       IfExpression() => ifExpression(node),
@@ -1071,6 +1073,42 @@ mixin _ExpressionAnalyzer on _AnalyzerBase {
           node);
     }
     return 'String';
+  }
+
+  String _walrus(WalrusExpression node) {
+    final valType = expression(node.value);
+    if (valType == 'void') {
+      fail('Cannot bind a void expression with :=', node.value);
+    }
+    final existing = _scope.lookup(node.name);
+    if (existing != null) {
+      if (!existing.mutable) {
+        error(
+          'E202',
+          'Cannot assign immutable binding ${node.name} with :=',
+          node,
+        );
+      }
+      if (!compatible(valType, existing.type)) {
+        fail('Cannot assign $valType to ${existing.type}', node.value);
+      }
+      model.references[node] = existing;
+      _afterAssignment(node.name, existing.type,
+          model.implicitConversions[node.value]?.resultType ?? valType, '=');
+      return existing.type;
+    }
+    final sym = create(node.name, valType, late: true);
+    _scope.symbols[node.name] = sym;
+    model.declarations[node] = sym;
+    if (_walrusStack.isNotEmpty) {
+      _walrusStack.last.add(sym);
+    }
+    return valType;
+  }
+
+  String _generatorExpr(GeneratorExpression node) {
+    final elem = collectionForType(node.body);
+    return 'Iterable<$elem>';
   }
 
   bool isHole(Expression node) => node is Identifier && node.name == '_';

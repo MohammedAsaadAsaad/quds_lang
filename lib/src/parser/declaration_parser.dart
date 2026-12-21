@@ -493,6 +493,10 @@ mixin _DeclarationParserMixin on _ParserBase {
         fail('sync requires *');
       }
     }
+    if (generator.isEmpty &&
+        notes.any((n) => !n.isQualified && n.name == 'contextmanager')) {
+      generator = 'sync';
+    }
     String? returnType;
     if (match(TokenKind.arrow)) returnType = typeName();
     _whereClause(typeParameters);

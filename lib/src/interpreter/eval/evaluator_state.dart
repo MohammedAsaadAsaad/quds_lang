@@ -35,6 +35,7 @@ const Set<String> _builtInCompileTimeAnnotations = {
   'consumes',
   'protected',
   'tool',
+  'contextmanager',
 };
 
 const _noMember = Object();
@@ -214,6 +215,8 @@ abstract class _QudsEvaluatorBase {
   final Set<int> _executedOnceSites = {};
 
   final List<List<Object?>> _yieldStack = [];
+
+  final List<(Completer<Object?>, Completer<void>)> _cmYieldStack = [];
 
   final List<_QudsComputedEntry> _computedCells = [];
 
@@ -505,6 +508,7 @@ abstract class _QudsEvaluatorBase {
     QudsEnvironment env,
     SourceSpan span, {
     bool mutableBindings = false,
+    bool assignExisting = false,
   });
 
   FutureOr<Object?> _applyConversion(

@@ -7,9 +7,13 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
       if (!note.isQualified &&
           (note.name == 'Reflectable' ||
               note.name == 'macro' ||
-              note.name == 'consumes')) {
+              note.name == 'consumes' ||
+              note.name == 'contextmanager')) {
         if (note.arguments.isNotEmpty) {
           fail('${note.name} takes no arguments', note);
+        }
+        if (note.name == 'contextmanager' && owner is FunctionDeclaration) {
+          model.contextManagerFunctions.add(owner);
         }
         continue;
       }
@@ -1603,6 +1607,10 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
             (node.end != null && _containsAwait(node.end!)) ||
             (node.step != null && _containsAwait(node.step!)),
         FormatSpecExpression() => _containsAwait(node.value),
+        WalrusExpression() => _containsAwait(node.value),
+        GeneratorExpression() => _containsAwait(node.body.iterable) ||
+            (node.body.filter != null && _containsAwait(node.body.filter!)) ||
+            node.body.body.any(_containsAwait),
         ChainComparison() => node.operands.any(_containsAwait),
         _ => false,
       };
@@ -2426,6 +2434,12 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
               (node.step != null && walk(node.step!, stack));
         case FormatSpecExpression():
           return walk(node.value, stack);
+        case WalrusExpression():
+          return walk(node.value, stack);
+        case GeneratorExpression():
+          return walk(node.body.iterable, stack) ||
+              (node.body.filter != null && walk(node.body.filter!, stack)) ||
+              node.body.body.any((e) => walk(e, stack));
         case ChainComparison():
           return node.operands.any((operand) => walk(operand, stack));
         case CallExpression():
@@ -2969,9 +2983,11 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
     }
     if (node is TypeTestExpression &&
         (node.operator == 'is' || node.operator == 'is!') &&
-        node.operand is Identifier) {
+        (node.operand is Identifier || node.operand is WalrusExpression)) {
       final isPositive = node.operator == 'is';
-      final name = (node.operand as Identifier).name;
+      final name = node.operand is Identifier
+          ? (node.operand as Identifier).name
+          : (node.operand as WalrusExpression).name;
       final symbol = _scope.lookup(name);
       if (symbol == null || symbol.field) return const {};
       final tested = _resolveType(node.type);
@@ -3002,8 +3018,14 @@ mixin _LambdaAndMetadataAnalyzer on _AnalyzerBase {
     if (rightNull && node.left is Identifier) {
       return (node.left as Identifier).name;
     }
+    if (rightNull && node.left is WalrusExpression) {
+      return (node.left as WalrusExpression).name;
+    }
     if (leftNull && node.right is Identifier) {
       return (node.right as Identifier).name;
+    }
+    if (leftNull && node.right is WalrusExpression) {
+      return (node.right as WalrusExpression).name;
     }
     return null;
   }

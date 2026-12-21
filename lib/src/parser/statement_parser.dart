@@ -890,16 +890,31 @@ mixin _StatementParserMixin on _ParserBase {
     take();
     final async = word('async');
     if (async) take();
-    final resource = name();
-    expect(TokenKind.equals, '=');
-    final value = expression();
-    if (at(TokenKind.colon)) {
-      return UsingStatement(resource.lexeme, value, block(), extent(span),
-          async: async);
+    final entries = <(Token, Expression)>[];
+    do {
+      final resource = name();
+      expect(TokenKind.equals, '=');
+      final value = expression();
+      entries.add((resource, value));
+    } while (match(TokenKind.comma));
+    final isBlock = at(TokenKind.colon);
+    var body = isBlock ? block() : const <Statement>[];
+    if (!isBlock) endLine();
+    final fullSpan = extent(span);
+    late UsingStatement result;
+    for (var i = entries.length - 1; i >= 0; i--) {
+      final (resource, value) = entries[i];
+      result = UsingStatement(
+        resource.lexeme,
+        value,
+        body,
+        fullSpan,
+        async: async,
+        scoped: !isBlock,
+      );
+      body = [result];
     }
-    endLine();
-    return UsingStatement(resource.lexeme, value, const [], extent(span),
-        async: async, scoped: true);
+    return result;
   }
 
   void _checkModifiers(List<String> modifiers, SourceSpan span) {
@@ -1355,10 +1370,40 @@ mixin _StatementParserMixin on _ParserBase {
   }
 
   List<Statement> _wrapScopedUsing(List<Statement> statements) {
+    UsingStatement? injectScopedTail(
+        UsingStatement stmt, List<Statement> tail, SourceSpan span) {
+      if (!stmt.scoped) return null;
+      if (stmt.body.isEmpty) {
+        return UsingStatement(
+          stmt.name,
+          stmt.value,
+          tail,
+          span,
+          async: stmt.async,
+          scoped: true,
+        );
+      }
+      if (stmt.body.length == 1 && stmt.body.single is UsingStatement) {
+        final inner =
+            injectScopedTail(stmt.body.single as UsingStatement, tail, span);
+        if (inner != null) {
+          return UsingStatement(
+            stmt.name,
+            stmt.value,
+            [inner],
+            span,
+            async: stmt.async,
+            scoped: true,
+          );
+        }
+      }
+      return null;
+    }
+
     var result = statements;
     for (var i = result.length - 1; i >= 0; i--) {
       final stmt = result[i];
-      if (stmt is UsingStatement && stmt.scoped && stmt.body.isEmpty) {
+      if (stmt is UsingStatement && stmt.scoped) {
         final tail = result.sublist(i + 1);
         final span = tail.isEmpty
             ? stmt.span
@@ -1370,15 +1415,10 @@ mixin _StatementParserMixin on _ParserBase {
                 file: stmt.span.file,
                 offset: stmt.span.offset,
               );
-        final wrapped = UsingStatement(
-          stmt.name,
-          stmt.value,
-          tail,
-          span,
-          async: stmt.async,
-          scoped: true,
-        );
-        result = [...result.sublist(0, i), wrapped];
+        final wrapped = injectScopedTail(stmt, tail, span);
+        if (wrapped != null) {
+          result = [...result.sublist(0, i), wrapped];
+        }
       } else if (stmt is LockStatement && stmt.scoped && stmt.body.isEmpty) {
         final tail = result.sublist(i + 1);
         final span = tail.isEmpty
@@ -1501,24 +1541,39 @@ mixin _StatementParserMixin on _ParserBase {
     return aware ? NullAwareElement(value, value.span) : value;
   }
 
-  /// `value for name in iterable if condition` builds one element per item.
+  /// `value for name in iterable if condition` (with optional chained `for` clauses).
   Expression trailingComprehension(Expression element,
       {required bool terminated}) {
-    take();
-    final names = loopNames();
-    expect(TokenKind.identifier, 'in');
-    if (tokens[index - 1].lexeme != 'in') {
-      fail('Expected in', tokens[index - 1].span);
-    }
-    final iterable = expression();
-    Expression? filter;
-    if (word('if')) {
+    final clauses = <((String, String?), Expression, Expression?)>[];
+    while (word('for')) {
       take();
-      filter = expression(bare: terminated);
+      final names = loopNames();
+      expect(TokenKind.identifier, 'in');
+      if (tokens[index - 1].lexeme != 'in') {
+        fail('Expected in', tokens[index - 1].span);
+      }
+      final iterable = expression();
+      Expression? filter;
+      if (word('if')) {
+        take();
+        filter = expression(bare: terminated);
+      }
+      clauses.add((names, iterable, filter));
     }
     if (terminated) endLine();
-    return CollectionFor(names.$1, iterable, [element], extent(element.span),
-        filter: filter, index: names.$2);
+    Expression currentBody = element;
+    for (var i = clauses.length - 1; i >= 0; i--) {
+      final (names, iterable, filter) = clauses[i];
+      currentBody = CollectionFor(
+        names.$1,
+        iterable,
+        [currentBody],
+        extent(element.span),
+        filter: filter,
+        index: names.$2,
+      );
+    }
+    return currentBody;
   }
 
   CollectionIf collectionIf() {

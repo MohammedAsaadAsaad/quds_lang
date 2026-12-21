@@ -3,6 +3,15 @@ part of '../emitter.dart';
 mixin _StatementEmitter on _DartEmitterBase {
   void statement(Statement node) {
     _span = node.span;
+    final walrusHoists = model.walrusHoists[node];
+    if (walrusHoists != null &&
+        walrusHoists.isNotEmpty &&
+        _emittedWalrusHoists.add(node)) {
+      for (final sym in walrusHoists) {
+        _walrusHoistedSymbols.add(sym);
+        line('late ${_dartType(sym.type)} ${sym.dartName};');
+      }
+    }
     final contextIndex = model.loopContextIndexes[node];
     if (contextIndex != null && _contextLoopEmitting.add(node)) {
       line('{');
@@ -616,6 +625,24 @@ mixin _StatementEmitter on _DartEmitterBase {
         statements(node.body);
       case UsingStatement():
         final resource = model.declarations[node]!;
+        if (model.contextManagerUsing.contains(node)) {
+          final it = '_qcm${_temps++}';
+          line('{');
+          _depth++;
+          line('final $it = (${expression(node.value)}).iterator;');
+          line(
+              'if (!$it.moveNext()) throw StateError(\'@contextmanager did not yield a value\');');
+          line(
+              'final ${_dartType(resource.type)} ${resource.dartName} = $it.current;');
+          line('try {');
+          _depth++;
+          statements(node.body);
+          _depth--;
+          line('} finally { while ($it.moveNext()) {} }');
+          _depth--;
+          line('}');
+          break;
+        }
         final cleanup = model.usingCleanup[node];
         final method = cleanup?.method ?? 'dispose';
         final awaitCleanup = cleanup?.awaitCleanup ?? node.async;
@@ -1010,7 +1037,7 @@ mixin _StatementEmitter on _DartEmitterBase {
     final declared = model.declarations[pattern];
     if (declared == null) return;
     if (model.rebinding.contains(pattern)) {
-      line('${declared.dartName} = $source;');
+      line('${_cell(declared)} = $source;');
       return;
     }
     final prefix = declared.mutable ? '' : 'final ';
@@ -1061,7 +1088,7 @@ mixin _StatementEmitter on _DartEmitterBase {
         final declared = model.declarations[pattern];
         if (declared != null) {
           if (model.rebinding.contains(pattern)) {
-            line('${declared.dartName} = $source;');
+            line('${_cell(declared)} = $source;');
           } else {
             final prefix = declared.mutable ? '' : 'final ';
             line(

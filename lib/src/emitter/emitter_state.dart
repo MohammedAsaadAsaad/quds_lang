@@ -56,6 +56,7 @@ abstract class _DartEmitterBase {
   final _nullAwareCalls = <CallExpression>{};
   var _useReturn = false;
   final _onceFlags = <OnceStatement, String>{};
+  final _emittedWalrusHoists = <Statement>{};
   var _openGenerics = <String>{};
   var _inDo = false;
   final _emitLoops = <_LoopEmit>[];
@@ -125,6 +126,8 @@ abstract class _DartEmitterBase {
   final _emittingContextualFunction = <Expression>{};
   final _emittingValueLowering = <Expression>{};
   final _emittingValueGuard = <Expression>{};
+  final _walrusHoistedSymbols = <Symbol>{};
+  var _usePromoted = false;
 
   void line(String text);
   String emit(Program program);

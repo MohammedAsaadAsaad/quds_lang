@@ -2013,6 +2013,27 @@ class CollectionFor extends Expression {
   final Expression? filter;
 }
 
+/// `(name := expr)` evaluates [value], binds/updates [name], and yields its value.
+class WalrusExpression extends Expression {
+  /// Creates a [WalrusExpression] AST node.
+  const WalrusExpression(this.name, this.value, super.span);
+
+  /// Target binding name.
+  final String name;
+
+  /// Value expression evaluated and bound to [name].
+  final Expression value;
+}
+
+/// Lazy generator expression `(expr for x in iter if cond)` yielding `Iterable<T>`.
+class GeneratorExpression extends Expression {
+  /// Creates a [GeneratorExpression] AST node.
+  const GeneratorExpression(this.body, super.span);
+
+  /// Underlying comprehension loop chain.
+  final CollectionFor body;
+}
+
 /// AST node representing a map pattern.
 class MapPattern extends Pattern {
   /// Creates a [MapPattern] AST node.

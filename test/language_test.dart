@@ -798,8 +798,8 @@ main():
     addTearDown(() => directory.deleteSync(recursive: true));
     final source = File('${directory.path}/app.quds')
       ..writeAsStringSync('main():\n  print 1\n');
-    final cli = await Process.run(Platform.resolvedExecutable,
-        ['run', 'bin/quds.dart', 'build', source.path]);
+    final cli = await Process.run(
+        Platform.resolvedExecutable, ['run', 'quds', 'build', source.path]);
     expect(cli.exitCode, 0, reason: cli.stderr.toString());
     final dart = File('${directory.path}/.dart_tool/quds/out/app.dart')
         .readAsStringSync();
@@ -813,8 +813,8 @@ main():
   test('run, analyze, test, format, doc, migrate, and create', () async {
     final directory = Directory.systemTemp.createTempSync('quds-cli-more-');
     addTearDown(() => directory.deleteSync(recursive: true));
-    Future<ProcessResult> cli(List<String> args) => Process.run(
-        Platform.resolvedExecutable, ['run', 'bin/quds.dart', ...args]);
+    Future<ProcessResult> cli(List<String> args) =>
+        Process.run(Platform.resolvedExecutable, ['run', 'quds', ...args]);
 
     final source = File('${directory.path}/app.quds')
       ..writeAsStringSync('/// Says hello.\nmain():\n    print "hi"\n');

@@ -1,8 +1,8 @@
 {
   "name": "quds",
   "displayName": "Quds",
-  "description": "Syntax highlighting (Quds 1.4), formatting, LSP intelligence, lint --fix, security audit, CPU/memory profiling, Quds Web (.qhtml), and live debugging.",
-  "version": "0.2.0",
+  "description": "Syntax highlighting (Quds 1.4 / QUDS-178), formatting, LSP intelligence, lint --fix, security audit, CPU/memory profiling, Quds Web (.qhtml), and live debugging.",
+  "version": "0.3.0",
   "publisher": "quds-lang",
   "license": "MIT",
   "icon": "icons/quds.png",

@@ -716,6 +716,19 @@ List<BinaryExpression> operators(Expression node, String op) {
         for (final part in parts) {
           walk(part);
         }
+      case FormatSpecExpression(:final value):
+        walk(value);
+      case WalrusExpression(:final value):
+        walk(value);
+      case GeneratorExpression(:final body):
+        walk(body);
+      case MultiIndexExpression(:final object, :final axes):
+        walk(object);
+        for (final axis in axes) {
+          if (axis.start != null) walk(axis.start!);
+          if (axis.end != null) walk(axis.end!);
+          if (axis.step != null) walk(axis.step!);
+        }
       case Literal() ||
             DurationLiteral() ||
             UnitLiteral() ||

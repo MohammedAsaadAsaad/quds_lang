@@ -164,9 +164,11 @@ main() -> void:
     titleEn: ':name Shorthand, Blocks & Records (-65% vs Dart)',
     titleAr: 'اختصار :name والكتل المُزاحة والسجلات (أقصر 65%)',
     subtitleEn: 'Pass local variables without repeating name: name anywhere',
-    subtitleAr: 'تمرير المتغيرات دون تكرار name: name في الدوال والكتل والسجلات',
+    subtitleAr:
+        'تمرير المتغيرات دون تكرار name: name في الدوال والكتل والسجلات',
     category: 'Quds vs Dart',
-    source: '''# Open "Generated Dart" to see every :name expanded automatically!
+    source:
+        '''# Open "Generated Dart" to see every :name expanded automatically!
 value class User:
   id: int required
   name: String required
@@ -206,10 +208,12 @@ main() -> void:
     id: 'exact_decimal_radix',
     titleEn: 'Exact dec"..." & Base-5 5r12.34 (-70% vs Dart)',
     titleAr: 'العشري الدقيق dec والأساسات 5r12.34 (أقصر 70%)',
-    subtitleEn: 'Compile-time validated exact base-10 & base 2..36 fractional math',
+    subtitleEn:
+        'Compile-time validated exact base-10 & base 2..36 fractional math',
     subtitleAr: 'حسابات كسرية دقيقة بالأساس 10 وأي أساس 2..36 بلا أخطاء float',
     category: 'Quds vs Dart',
-    source: '''# No float drift (0.1 + 0.2 == 0.3) + exact base-5, base-2, base-3, base-16!
+    source:
+        '''# No float drift (0.1 + 0.2 == 0.3) + exact base-5, base-2, base-3, base-16!
 # Try changing 2r1010 to 2r1013 to see live compile-time digit validation!
 
 main() -> void:
@@ -240,10 +244,12 @@ main() -> void:
     id: 'bijection_flags_unions',
     titleEn: 'Bijection, Bitflags & Literal Unions (-85% vs Dart)',
     titleAr: 'التقابل والأعلام والاتحادات الحرفية (أقصر 85%)',
-    subtitleEn: '15 lines of Quds replace 120+ lines of Dart maps, enums & bitmasks',
+    subtitleEn:
+        '15 lines of Quds replace 120+ lines of Dart maps, enums & bitmasks',
     subtitleAr: '15 سطراً في قدس تختصر أكثر من 120 سطراً في دارت',
     category: 'Quds vs Dart',
-    source: '''# Open "Generated Dart" to see how much boilerplate Quds eliminates!
+    source:
+        '''# Open "Generated Dart" to see how much boilerplate Quds eliminates!
 bijection HttpStatus(code: int <-> label: String):
   200 <-> "OK"
   201 <-> "Created"
@@ -272,10 +278,12 @@ main() -> void:
     id: 'concurrency_regex_shorthand',
     titleEn: 'Typed regex"...", await race & settled (-72% vs Dart)',
     titleAr: 'regex الموثّق والتزامن await race و settled (أقصر 72%)',
-    subtitleEn: 'Named-group typed regex records + structured concurrency blocks',
+    subtitleEn:
+        'Named-group typed regex records + structured concurrency blocks',
     subtitleAr: 'استخراج مجموعات regex كسجل مُنمّط + تزامن مُهيكل بلا تعقيد',
     category: 'Quds vs Dart',
-    source: r'''# Typed regex"..." + structured concurrency (await race / await settled)
+    source:
+        r'''# Typed regex"..." + structured concurrency (await race / await settled)
 fetchFast() async -> String:
   await Future.delayed(Duration(milliseconds: 10))
   return "edge-cache-hit"
@@ -497,8 +505,10 @@ print("3D scene rendered! Drag the Camera Orbit slider to rotate.")
     id: 'typed_regex_flags_bijection',
     titleEn: 'Typed Regex, Flags & Bijection',
     titleAr: 'التعبيرات النمطية الموثّقة والأعلام والتقابل',
-    subtitleEn: 'Compile-time regex"...", bitflags, literal unions & 1-to-1 maps',
-    subtitleAr: 'تحقق وقت الترجمة مع regex"..." وflags وbijection والاتحادات الحرفية',
+    subtitleEn:
+        'Compile-time regex"...", bitflags, literal unions & 1-to-1 maps',
+    subtitleAr:
+        'تحقق وقت الترجمة مع regex"..." وflags وbijection والاتحادات الحرفية',
     category: 'Language',
     source: r'''
 # Modern Quds: Typed Regex, Flags, Literal Unions & Bijection
@@ -525,6 +535,212 @@ print("Has write: {Permission.write in perms}, names: {perms.names}")
 
 method: HttpMethod = "POST"
 print("HTTP {method} -> {StatusCode.toLabel(200)} (code={StatusCode.toCode('Not Found')})")
+''',
+  ),
+  QudsPadExample(
+    id: 'quds_160_178_expressive',
+    titleEn: 'Python-Style & Dart 3 Parity (QUDS-160..178)',
+    titleAr: 'أناقة بايثون وتكافؤ دارت 3 (QUDS-160..178)',
+    subtitleEn:
+        'Format specs, **, swap, :=, multi-var for, ?[, @memoize & sync*',
+    subtitleAr:
+        'التنسيق {pi:.2f}، الأس **، التبديل، :=، تفكيك for، ?[ و @memoize',
+    category: 'Quds vs Dart',
+    source: r'''# Quds 1.4 (QUDS-160..178) — Concise, Safe & Full Dart 3 Parity
+use dart:math
+
+@memoize(maxSize: 64)
+fib(n: int) -> int:
+  if n <= 1:
+    return n
+  return fib(n - 1) + fib(n - 2)
+
+main() -> void:
+  # 1. Format specifiers & right-associative power **
+  print("pi = {pi:.4f} | 2**3**2 = {2 ** 3 ** 2}")
+
+  # 2. Destructuring swap + chained equality
+  var a = 10
+  var b = 20
+  (a, b) = (b, a)
+  print("Swapped: a={a}, b={b}, eq={a == 20 == b + 10}")
+
+  # 3. Multi-variable for-in destructuring (QUDS-178)
+  layers = [
+    ("Outer", 8, 92.0, "#8f3274"),
+    ("Mid",   8, 72.0, "#c2509d"),
+    ("Inner", 6, 48.0, "#f080cb"),
+  ]
+  for name, petals, len, col in layers:
+    print("{name}: {petals} petals (L={len:.0f}, {col})")
+
+  # 4. Null-aware indexing ?[ + lazy generator + @memoize
+  maybe: List<int>? = [10, 20, 30]
+  print("Safe index: {maybe?[1]} | fib(30) = {fib(30)}")
+  evens = (x * x for x in 1..6 if x % 2 == 0)
+  print("Lazy squares: {evens.toList()}")
+''',
+  ),
+  QudsPadExample(
+    id: 'rainbow_hex_spiral',
+    titleEn: 'Rainbow Hexagonal Spiral (quds:pen)',
+    titleAr: 'الحلزون السداسي الملون (quds:pen)',
+    subtitleEn:
+        'Neon Turtle graphics with bgColor, lime & glowing 60fps strokes',
+    subtitleAr: 'رسم قلم نيون متوهّج على خلفية سوداء بسرعة 60 إطار/ثانية',
+    category: 'Graphics',
+    source: r'''# Rainbow Hexagonal Spiral — quds:pen
+use quds:pen as pen
+use quds:viz as viz
+
+steps = viz.slider("steps", min: 60.0, max: 220.0, value: 180.0, step: 10.0, label: "Steps")
+angle = viz.slider("angle", min: 55.0, max: 65.0, value: 59.0, step: 0.5, label: "Angle °")
+
+pen.bgColor("black")
+colors = ["red", "orange", "yellow", "lime", "cyan", "violet"]
+pen.width(2.0)
+
+for i in 0..<steps.toInt():
+  pen.color(colors[i % 6])
+  pen.forward(i * 2.0)
+  pen.right(angle)
+
+pen.render(title: "Rainbow Hexagonal Spiral", animate: true, duration: 5.0, showPen: false, glow: true, hud: false)
+print("Rainbow spiral rendered: {steps.toInt()} steps at {angle} deg.")
+''',
+  ),
+  QudsPadExample(
+    id: 'lotus_bloom_art',
+    titleEn: 'Lotus Bloom Animation (QUDS-178 + pen)',
+    titleAr: 'تفتّح زهرة اللوتس المتحركة (QUDS-178)',
+    subtitleEn: '3 petal layers via multi-var for-in + glowing golden core',
+    subtitleAr: '3 طبقات بتلات بتفكيك for متعدد المتغيرات وقلب ذهبي متوهج',
+    category: 'Graphics',
+    source: r'''# Lotus Bloom Animation — QUDS-178 + quds:pen
+use dart:math
+use quds:pen as pen
+use quds:viz as viz
+
+clk = viz.animate(fps: 60, duration: 5.0, loop: true)
+var t = (clk.time % 5.0) / 5.0
+if t > 0.78:
+  t = 1.0
+else:
+  t = t / 0.78
+
+layers = [
+  (8, 92.0, 26.0, "#8f3274", 0.0),
+  (8, 72.0, 22.0, "#c2509d", 0.2),
+  (6, 48.0, 16.0, "#f080cb", 0.45),
+]
+
+pen.bgColor("#04060e")
+pen.width(0.8)
+
+drawPetal(ang: double, L: double, W: double, col: String):
+  pen.up()
+  pen.goto(0.0, 0.0)
+  pen.color(col)
+  pen.fillColor(col)
+  pen.beginFill()
+  for k in 0..32:
+    u = pi * k / 32.0
+    r = L * sin(u)
+    w = W * sin(u) * cos(u) * (1.0 - 0.3 * sin(u))
+    pen.goto(r * cos(ang) - w * sin(ang), r * sin(ang) + w * cos(ang))
+  pen.endFill()
+
+g = t ** 0.9
+for n, L, W, col, startAt in layers:
+  var p = (t - startAt) / (1.0 - startAt)
+  if p < 0.0:
+    p = 0.0
+  if p > 1.0:
+    p = 1.0
+  if p > 0.0:
+    for i in 0..<n:
+      drawPetal(2.0 * pi * i / n + startAt * 1.4, L * (p ** 0.7), W * p, col)
+
+pen.up()
+pen.goto(0.0, 0.0)
+if g > 0.04:
+  pen.dot(14.0 * g, "#ffd746", glow: true)
+
+pen.render(title: "Lotus Bloom Animation", bounds: [-120.0, 120.0, -120.0, 120.0], fps: 60, showPen: false, hud: false)
+print("Lotus bloom rendered (bloom {(t * 100.0).toStringAsFixed(0)}%).")
+''',
+  ),
+  QudsPadExample(
+    id: 'double_pendulum_chaos',
+    titleEn: 'Double Pendulum Chaos (150 · Float64Array)',
+    titleAr: 'فوضى 150 بندولاً مزدوجاً (Float64Array)',
+    subtitleEn: 'NumPy-style vectorized Lagrangian physics with glowing trails',
+    subtitleAr:
+        'محاكاة فيزيائية متجهية بأسلوب NumPy لـ 150 بندولاً بمسارات متوهجة',
+    category: 'Graphics',
+    source:
+        r'''# Double Pendulum Chaos (150 Pendulums) — Vectorized Float64Array
+use dart:math
+use quds:viz as viz
+
+clk = viz.animate(fps: 60)
+N = 150
+dt = 0.008
+g = 9.81
+
+st = viz.store(
+  "qudspad_double_pendulum",
+  a: 2.0 + Float64Array.arange(N) * 0.001,
+  b: Float64Array.full(N, 2.0),
+  u: Float64Array.zeros(N),
+  v: Float64Array.zeros(N),
+  t: 0.0,
+  trails: [for _ in 0..<N: []],
+)
+
+var a = st.a
+var b = st.b
+var u = st.u
+var v = st.v
+var simT = st.t
+trails = st.trails
+
+for _ in 0..<3:
+  D = a - b
+  s = sin(D)
+  c = cos(D)
+  q = 3.0 - cos(2.0 * D)
+  A = (-3.0 * g * sin(a) - g * sin(a - 2.0 * b) - 2.0 * s * (v * v + u * u * c)) / q
+  B = (2.0 * s * (2.0 * u * u + 2.0 * g * cos(a) + v * v * c)) / q
+  u += A * dt
+  v += B * dt
+  a += u * dt
+  b += v * dt
+  simT += dt
+
+x = sin(a) + sin(b)
+y = -cos(a) - cos(b)
+st.a = a
+st.b = b
+st.u = u
+st.v = v
+st.t = simT
+
+sc = viz.scene(title: "DOUBLE PENDULUM CHAOS", bg: "#000000", grid: false, axes: false, bounds: [-2.3, 2.3, -2.3, 2.3])
+for i in 0..<N:
+  tr = trails[i]
+  tr.add([x[i], y[i]])
+  if tr.length > 22:
+    tr.removeAt(0)
+  col = viz.hsl(92.0 + 42.0 * (i / N), 0.95, 0.56)
+  if tr.length >= 2:
+    sc.trail("tr_{i}", tr, color: col, strokeWidth: 1.4, glow: true)
+  sc.point("tip_{i}", x[i], y[i], color: col, radius: 2.2)
+
+sc.hud("DOUBLE PENDULUM CHAOS", x: 0.5, y: 0.05, color: "#F8FAFC", size: 15.0)
+sc.hud("t = {simT.toStringAsFixed(2)} s", x: 0.12, y: 0.94, color: "#94A3B8", size: 12.0)
+sc.render()
+print("Double pendulum chaos: {N} pendulums at t={simT.toStringAsFixed(2)}s.")
 ''',
   ),
 ];

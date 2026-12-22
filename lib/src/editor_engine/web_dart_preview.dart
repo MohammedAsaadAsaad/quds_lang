@@ -617,11 +617,33 @@ class _WebDartPreviewEmitter {
           ? '${_expr(operand)}!'
           : '${operator == 'not' ? '!' : operator}${_expr(operand)}',
       BinaryExpression(:final left, :final operator, :final right) =>
-        '${_expr(left)} ${_dartOp(operator)} ${_expr(right)}',
+        operator == '**'
+            ? 'math.pow(${_expr(left)}, ${_expr(right)})'
+            : '${_expr(left)} ${_dartOp(operator)} ${_expr(right)}',
       MemberAccess(:final object, :final name, :final nullAware) =>
         '${_expr(object)}${nullAware ? '?.' : '.'}$name',
-      IndexExpression(:final object, :final index) =>
-        '${_expr(object)}[${_expr(index)}]',
+      IndexExpression(:final object, :final index, :final nullAware) => nullAware
+          ? '((_q) => _q == null ? null : _q[${_expr(index)}])(${_expr(object)})'
+          : '${_expr(object)}[${_expr(index)}]',
+      MultiIndexExpression(:final object, :final axes, :final nullAware) =>
+        nullAware
+            ? '((_q) => _q == null ? null : _q[${axes.map((a) => a.start != null ? _expr(a.start!) : '0').join('][')}])(${_expr(object)})'
+            : '${_expr(object)}[${axes.map((a) => a.start != null ? _expr(a.start!) : '0').join('][')}]',
+      SliceExpression(
+        :final object,
+        :final start,
+        :final end,
+        :final nullAware
+      ) =>
+        nullAware
+            ? '((_q) => _q == null ? null : _q.sublist(${start == null ? '0' : _expr(start)}${end == null ? '' : ', ${_expr(end)}'}))(${_expr(object)})'
+            : '${_expr(object)}.sublist(${start == null ? '0' : _expr(start)}${end == null ? '' : ', ${_expr(end)}'})',
+      FormatSpecExpression(:final value, :final spec) =>
+        '_qFormat(${_expr(value)}, ${_quoteString(spec)})',
+      WalrusExpression(:final name, :final value) =>
+        '($name = ${_expr(value)})',
+      GeneratorExpression(:final body) =>
+        '(() sync* { ${_emitGenBody(body)} })()',
       CallExpression(:final callee, :final arguments) =>
         '${_expr(callee)}(${arguments.map((a) => a.name == null ? _expr(a.value) : '${a.name}: ${_expr(a.value)}').join(', ')})',
       TypeApplication(:final callee, :final arguments) =>
@@ -677,6 +699,21 @@ class _WebDartPreviewEmitter {
         _previewRegex(pattern, flags),
       _ => e.runtimeType.toString(),
     };
+  }
+
+  String _emitGenBody(Expression node) {
+    if (node is CollectionFor) {
+      final inner = node.body.map(_emitGenBody).join(' ');
+      final wrapped = node.filter != null
+          ? 'if (${_expr(node.filter!)}) { $inner }'
+          : inner;
+      return 'for (final ${node.name} in ${_expr(node.iterable)}) { $wrapped }';
+    }
+    if (node is CollectionIf) {
+      final inner = node.thenElements.map(_emitGenBody).join(' ');
+      return 'if (${_expr(node.condition)}) { $inner }';
+    }
+    return 'yield ${_expr(node)};';
   }
 
   String _previewRadix(String raw) {

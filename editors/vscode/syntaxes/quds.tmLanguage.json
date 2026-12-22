@@ -15,7 +15,7 @@
     "loop-context": {
       "patterns": [
         {
-          "match": "(\\$)(\\.)(index|iteration|item|isFirst)\\b",
+          "match": "(\\$)(\\.)(index|iteration|item|isFirst|isLast|prev|next)\\b",
           "captures": {
             "1": {
               "name": "variable.language.loop-context.quds"
@@ -211,11 +211,11 @@
         },
         {
           "name": "support.type.quds",
-          "match": "\\b(?:Optional|Result|QudsRegex|Decimal|RadixNumber|BigFraction|BigInt|IsolateWorker|IsolatePool|Future|Stream|Iterable|List|Map|Set|String|Pattern|RegExp|Object|Never|dynamic|void|bool|int|double|num)\\b"
+          "match": "\\b(?:Optional|Result|QudsRegex|Decimal|RadixNumber|BigFraction|BigInt|Float64Array|Float32Array|Int32Array|Uint8Array|IsolateWorker|IsolatePool|Future|Stream|Iterable|List|Map|Set|String|Pattern|RegExp|Object|Never|dynamic|void|bool|int|double|num)\\b"
         },
         {
           "name": "keyword.operator.quds",
-          "match": "<->|->|\\.\\.\\.\\?|\\.\\.\\.|\\.\\.<|\\.\\.|\\?\\?=?|\\?\\.|\\|>|~/=?|<<=?|>>>=?|>>=?|\\*\\*=?|:=|==|!=|<=|>=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^="
+          "match": "<->|->|\\.\\.\\.\\?|\\.\\.\\.|\\.\\.<|\\.\\.|\\?\\?=?|\\?\\[|\\?\\.|\\|\\?>|\\|>|~/=?|<<=?|>>>=?|>>=?|\\*\\*=?|:=|==|!=|<=|>=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^="
         }
       ]
     },

@@ -63,13 +63,15 @@ class QudsStandaloneAppPage extends StatefulWidget {
 }
 
 class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late QudsSession _session;
   final ValueNotifier<QudsRunResult?> _result = ValueNotifier(null);
 
   Ticker? _ticker;
   Duration? _lastTickElapsed;
   bool _animPlaying = false;
+  bool _pausedByLifecycle = false;
+  bool _manuallyPaused = false;
   bool _running = false;
   bool _updating = false;
   bool _pageActive = true;
@@ -94,14 +96,43 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
         state == AppLifecycleState.detached) {
       QudsAudioEngine.instance.stopAll();
       if (_animPlaying) {
+        _pausedByLifecycle = true;
         _stopTicker();
+        if (mounted) setState(() {});
       }
+    } else if (state == AppLifecycleState.resumed) {
+      if (!mounted || !_pageActive || _manuallyPaused) return;
+      final res = _result.value;
+      final anim = res?.animationSpec;
+      final shouldResume = _pausedByLifecycle ||
+          (!_animPlaying &&
+              (res?.succeeded ?? false) &&
+              anim != null &&
+              anim.autoPlay);
+      if (shouldResume) {
+        _pausedByLifecycle = false;
+        _startTicker(targetFps: anim?.fps);
+        _stepFrame(0.016);
+      }
+    }
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _pageActive = true;
+    if (_pausedByLifecycle && !_manuallyPaused && mounted) {
+      _pausedByLifecycle = false;
+      _startTicker(targetFps: _result.value?.animationSpec?.fps);
     }
   }
 
   @override
   void deactivate() {
     _pageActive = false;
+    if (_animPlaying) {
+      _pausedByLifecycle = true;
+    }
     _stopTicker();
     QudsAudioEngine.instance.stopAll();
     super.deactivate();
@@ -182,8 +213,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
                   23.4 + ((pos.isNotEmpty ? (pos[0] as num) : 1) * 1.1),
               capability: 'sensors.read',
               signature: 'readCelsius(channel: int) -> double',
-              documentation:
-                  'Reads temperature in Celsius from a lab channel.',
+              documentation: 'Reads temperature in Celsius from a lab channel.',
             )
             .build(),
       );
@@ -220,6 +250,8 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
   Future<void> _launch() async {
     if (_running || !_pageActive) return;
     _stopTicker();
+    _pausedByLifecycle = false;
+    _manuallyPaused = false;
     QudsAudioEngine.instance.stopAll();
     _session.resetAnimation();
     _uiEventSeq = 0;
@@ -240,7 +272,12 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
       _dispatchAudio(res);
       final anim = res.animationSpec;
       if (res.succeeded && anim != null && anim.autoPlay) {
-        _startTicker(targetFps: anim.fps);
+        final life = WidgetsBinding.instance.lifecycleState;
+        if (life == null || life == AppLifecycleState.resumed) {
+          _startTicker(targetFps: anim.fps);
+        } else {
+          _pausedByLifecycle = true;
+        }
       }
     } finally {
       if (mounted) setState(() => _running = false);
@@ -257,7 +294,7 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
 
   void _startTicker({int? targetFps}) {
     _stopTicker();
-    final fps = (targetFps ?? widget.lineStyle.targetFps).clamp(24, 120);
+    final fps = (targetFps ?? widget.lineStyle.targetFps).clamp(1, 120);
     setState(() => _animPlaying = true);
     _lastTickElapsed = null;
     _ticker = createTicker((elapsed) {
@@ -360,6 +397,8 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
 
   Future<void> _restartApp() async {
     _stopTicker();
+    _pausedByLifecycle = false;
+    _manuallyPaused = false;
     QudsAudioEngine.instance.stopAll();
     _pendingPatch = null;
     await _launch();
@@ -367,9 +406,13 @@ class _QudsStandaloneAppPageState extends State<QudsStandaloneAppPage>
 
   void _togglePlayPause() {
     if (_animPlaying) {
+      _manuallyPaused = true;
+      _pausedByLifecycle = false;
       QudsAudioEngine.instance.stopAllHums();
       setState(_stopTicker);
     } else {
+      _manuallyPaused = false;
+      _pausedByLifecycle = false;
       _startTicker(targetFps: _result.value?.animationSpec?.fps);
     }
   }

@@ -37,6 +37,8 @@ class QappPlatformCapabilityDelegate {
     this.onHardwareStatus,
     this.onScheduleOsAlarm,
     this.onCancelOsAlarm,
+    this.onCancelAllOsAlarms,
+    this.onListOsAlarms,
     this.onPlayAlarmSound,
     this.onStopAlarmSound,
     this.onBatteryOptStatus,
@@ -88,6 +90,9 @@ class QappPlatformCapabilityDelegate {
   )? onScheduleOsAlarm;
   final Future<bool> Function(String packageId, String alarmId)?
       onCancelOsAlarm;
+  final Future<int> Function(String packageId)? onCancelAllOsAlarms;
+  final Future<List<Map<String, Object?>>> Function(String packageId)?
+      onListOsAlarms;
   final Future<Map<String, Object?>> Function(
     String packageId,
     String soundPath,
@@ -474,17 +479,62 @@ class QappHostCapabilityBridge {
             'osCancelled': osCancelled,
           };
 
+        case 'alarm_cancel_all':
+          final removedAll = _alarmsByInstance.remove(instanceId);
+          var memCount = 0;
+          if (removedAll != null) {
+            for (final a in removedAll.values) {
+              a.timer.cancel();
+              memCount++;
+            }
+          }
+          var osCount = 0;
+          if (_delegate.onCancelAllOsAlarms != null) {
+            osCount = await _delegate.onCancelAllOsAlarms!(packageId);
+          }
+          return {
+            'ok': true,
+            'cancelledCount': osCount > memCount ? osCount : memCount,
+            'osCancelledCount': osCount,
+            'memCancelledCount': memCount,
+          };
+
         case 'alarm_list':
-          final list = [
-            for (final a in (_alarmsByInstance[instanceId]?.values ??
-                const <_ScheduledAlarm>[]))
-              {
-                'id': a.id,
-                'command': a.command,
-                'fireAt': a.fireAt.toIso8601String(),
-              },
-          ];
-          return {'ok': true, 'alarms': list};
+          final byId = <String, Map<String, Object?>>{};
+          for (final a in (_alarmsByInstance[instanceId]?.values ??
+              const <_ScheduledAlarm>[])) {
+            byId[a.id] = {
+              'id': a.id,
+              'command': a.command,
+              'fireAt': a.fireAt.toIso8601String(),
+              'persistent': false,
+            };
+          }
+          var osCount = 0;
+          if (_delegate.onListOsAlarms != null) {
+            final osAlarms = await _delegate.onListOsAlarms!(packageId);
+            osCount = osAlarms.length;
+            for (final oa in osAlarms) {
+              final id = '${oa['id'] ?? ''}';
+              if (id.isEmpty) continue;
+              final triggerMs = (oa['triggerAtEpochMs'] as num?)?.toInt() ?? 0;
+              byId[id] = {
+                ...?(byId[id]),
+                ...oa,
+                'id': id,
+                'persistent': true,
+                if (triggerMs > 0)
+                  'fireAt': DateTime.fromMillisecondsSinceEpoch(triggerMs)
+                      .toIso8601String(),
+              };
+            }
+          }
+          return {
+            'ok': true,
+            'alarms': byId.values.toList(),
+            'count': byId.length,
+            'osCount': osCount,
+          };
 
         case 'audio_play_file':
           final rawSound = '${payload['soundFile'] ?? ''}'.trim();

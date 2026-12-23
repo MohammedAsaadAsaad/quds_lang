@@ -161,6 +161,60 @@ object QudsAlarmScheduler {
         return existed
     }
 
+    fun cancelAllForPackage(context: Context, packageId: String): Int {
+        val prefix = "${packageId.trim()}::"
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        val keysToRemove = prefs.all.keys.filter { it.startsWith(prefix) }
+        val editor = prefs.edit()
+        var cancelled = 0
+        for (key in keysToRemove) {
+            editor.remove(key)
+            if (am != null) {
+                val intent = Intent(context, QudsAlarmReceiver::class.java).apply {
+                    action = QudsAlarmReceiver.ACTION_FIRE_ALARM
+                }
+                val flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+                val pi = PendingIntent.getBroadcast(context, requestCodeFor(key), intent, flags)
+                if (pi != null) {
+                    am.cancel(pi)
+                    pi.cancel()
+                }
+            }
+            cancelled++
+        }
+        editor.apply()
+        return cancelled
+    }
+
+    fun listForPackage(context: Context, packageId: String): List<Map<String, Any>> {
+        val prefix = "${packageId.trim()}::"
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val out = mutableListOf<Map<String, Any>>()
+        for ((key, raw) in prefs.all) {
+            if (!key.startsWith(prefix)) continue
+            val str = raw as? String ?: continue
+            try {
+                val obj = JSONObject(str)
+                val triggerAtMs = obj.optLong("triggerAtMs", 0L)
+                val repeatDaily = obj.optBoolean("repeatDaily", false)
+                if (!repeatDaily && triggerAtMs <= now - 60_000L) continue
+                out.add(
+                    mapOf(
+                        "id" to obj.optString("alarmId", ""),
+                        "triggerAtEpochMs" to triggerAtMs,
+                        "title" to obj.optString("title", ""),
+                        "repeatDaily" to repeatDaily,
+                        "persistent" to true
+                    )
+                )
+            } catch (_: Throwable) {}
+        }
+        out.sortBy { (it["triggerAtEpochMs"] as? Long) ?: 0L }
+        return out
+    }
+
     fun removeStored(context: Context, key: String) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().remove(key).apply()

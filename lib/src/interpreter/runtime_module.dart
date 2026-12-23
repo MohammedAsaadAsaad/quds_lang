@@ -321,6 +321,11 @@ QudsHostModule buildQudsRuntimeModule({
     signature: 'cancelAlarm(id: String) -> Future<Map>',
   );
   b.function(
+    'cancelAllAlarms',
+    (pos, named, ctx) => callHost('alarms', 'alarm_cancel_all', const {}),
+    signature: 'cancelAllAlarms() -> Future<Map>',
+  );
+  b.function(
     'listAlarms',
     (pos, named, ctx) => callHost('alarms', 'alarm_list', const {}),
     signature: 'listAlarms() -> Future<Map>',

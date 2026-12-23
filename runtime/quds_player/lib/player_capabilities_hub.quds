@@ -426,6 +426,38 @@ _hostBatteryOptStatus() async -> Future<Map<String, Object?>>:
   out["unrestricted"] = true
   return out
 
+_hostCancelAllOsAlarms(packageId: String) async -> Future<int>:
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      args = Map<String, Object?>()
+      args["packageId"] = packageId
+      res = await ch.invokeMethod<int>("cancelAllOsAlarms", args)
+      return res ?? 0
+    catch e:
+      return 0
+  return 0
+
+_hostListOsAlarms(packageId: String) async -> Future<List<Map<String, Object?>>>:
+  out = List<Map<String, Object?>>.empty(growable: true)
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      args = Map<String, Object?>()
+      args["packageId"] = packageId
+      res = await ch.invokeMethod<dynamic>("listOsAlarms", args)
+      if res is List:
+        for item in (res as List<dynamic>):
+          if item is Map:
+            m = Map<String, Object?>()
+            rm = item as Map<dynamic, dynamic>
+            for e in rm.entries:
+              m["{e.key}"] = e.value
+            out.add(m)
+    catch e:
+      return out
+  return out
+
 _hostRequestBatteryOpt() async -> Future<bool>:
   if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
     try:
@@ -453,6 +485,8 @@ installQudsPlayerCapabilityDelegate() -> void:
       onHardwareStatus: _hostHardwareStatus,
       onScheduleOsAlarm: _hostScheduleOsAlarm,
       onCancelOsAlarm: _hostCancelOsAlarm,
+      onCancelAllOsAlarms: _hostCancelAllOsAlarms,
+      onListOsAlarms: _hostListOsAlarms,
       onPlayAlarmSound: _hostPlayAlarmSound,
       onStopAlarmSound: _hostStopAlarmSound,
       onBatteryOptStatus: _hostBatteryOptStatus,

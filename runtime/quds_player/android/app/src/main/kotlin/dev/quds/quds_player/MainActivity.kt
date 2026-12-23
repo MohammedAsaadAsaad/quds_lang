@@ -22,6 +22,8 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Icon
 import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.location.LocationManager
 import android.net.Uri
@@ -36,8 +38,11 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterActivity(), SensorEventListener {
     private val channelName = "quds.runtime/shortcuts"
     private val systemServiceChannelName = "quds.runtime/system_service"
     private val capabilitiesChannelName = "quds.runtime/capabilities"
@@ -55,9 +60,119 @@ class MainActivity : FlutterActivity() {
     private var systemServiceChannel: MethodChannel? = null
     private var capabilitiesChannel: MethodChannel? = null
 
+    // General-purpose lazy hardware orientation / magnetic compass state
+    private var compassRequested: Boolean = false
+    private var compassRegistered: Boolean = false
+    private var hasCompassReading: Boolean = false
+    private var smoothedHeadingDeg: Double = 0.0
+    private var smoothedSin: Double = 0.0
+    private var smoothedCos: Double = 1.0
+    private var latestPitchDeg: Double = 0.0
+    private var latestRollDeg: Double = 0.0
+    private var compassAccuracy: Int = 0
+    private var lastAccel: FloatArray? = null
+    private var lastMagnet: FloatArray? = null
+
+    private fun startCompassIfAvailable() {
+        compassRequested = true
+        if (compassRegistered) return
+        val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+        val rot = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        if (rot != null) {
+            sm.registerListener(this, rot, SensorManager.SENSOR_DELAY_UI)
+            compassRegistered = true
+            return
+        }
+        val acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val mag = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+        if (acc != null && mag != null) {
+            sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_UI)
+            sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_UI)
+            compassRegistered = true
+        }
+    }
+
+    private fun stopCompassListener() {
+        if (!compassRegistered) return
+        val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        sm?.unregisterListener(this)
+        compassRegistered = false
+    }
+
+    private fun updateOrientationFromMatrix(rotMat: FloatArray) {
+        val orient = FloatArray(3)
+        SensorManager.getOrientation(rotMat, orient)
+        val rawDeg = ((Math.toDegrees(orient[0].toDouble()) % 360.0) + 360.0) % 360.0
+        val rad = Math.toRadians(rawDeg)
+        val alpha = 0.22
+        if (!hasCompassReading) {
+            smoothedSin = sin(rad)
+            smoothedCos = cos(rad)
+            hasCompassReading = true
+        } else {
+            smoothedSin = smoothedSin * (1.0 - alpha) + sin(rad) * alpha
+            smoothedCos = smoothedCos * (1.0 - alpha) + cos(rad) * alpha
+        }
+        val filtered = Math.toDegrees(atan2(smoothedSin, smoothedCos))
+        smoothedHeadingDeg = ((filtered % 360.0) + 360.0) % 360.0
+        latestPitchDeg = Math.toDegrees(orient[1].toDouble())
+        latestRollDeg = Math.toDegrees(orient[2].toDouble())
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event == null) return
+        when (event.sensor.type) {
+            Sensor.TYPE_ROTATION_VECTOR -> {
+                val rotMat = FloatArray(9)
+                SensorManager.getRotationMatrixFromVector(rotMat, event.values)
+                updateOrientationFromMatrix(rotMat)
+            }
+            Sensor.TYPE_ACCELEROMETER -> {
+                lastAccel = event.values.clone()
+                val a = lastAccel
+                val m = lastMagnet
+                if (a != null && m != null) {
+                    val rotMat = FloatArray(9)
+                    if (SensorManager.getRotationMatrix(rotMat, null, a, m)) {
+                        updateOrientationFromMatrix(rotMat)
+                    }
+                }
+            }
+            Sensor.TYPE_MAGNETIC_FIELD -> {
+                lastMagnet = event.values.clone()
+                val a = lastAccel
+                val m = lastMagnet
+                if (a != null && m != null) {
+                    val rotMat = FloatArray(9)
+                    if (SensorManager.getRotationMatrix(rotMat, null, a, m)) {
+                        updateOrientationFromMatrix(rotMat)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+        if (sensor?.type == Sensor.TYPE_MAGNETIC_FIELD || sensor?.type == Sensor.TYPE_ROTATION_VECTOR) {
+            compassAccuracy = accuracy
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleIncomingIntent(intent, notifyFlutter = false)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (compassRequested) {
+            startCompassIfAvailable()
+        }
+    }
+
+    override fun onPause() {
+        stopCompassListener()
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -623,6 +738,14 @@ class MainActivity : FlutterActivity() {
                     val alarmId = call.argument<String>("alarmId") ?: ""
                     result.success(QudsAlarmScheduler.cancel(applicationContext, packageId, alarmId))
                 }
+                "cancelAllOsAlarms" -> {
+                    val packageId = call.argument<String>("packageId") ?: ""
+                    result.success(QudsAlarmScheduler.cancelAllForPackage(applicationContext, packageId))
+                }
+                "listOsAlarms" -> {
+                    val packageId = call.argument<String>("packageId") ?: ""
+                    result.success(QudsAlarmScheduler.listForPackage(applicationContext, packageId))
+                }
                 "playAlarmSound" -> {
                     val soundPath = call.argument<String>("soundPath") ?: ""
                     val title = call.argument<String>("title") ?: "تشغيل صوت"
@@ -783,6 +906,10 @@ class MainActivity : FlutterActivity() {
             "sensors" -> {
                 val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
                 val count = sm?.getSensorList(Sensor.TYPE_ALL)?.size ?: 0
+                startCompassIfAvailable()
+                val hasMag = sm?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null ||
+                    (sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null &&
+                        sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) != null)
                 mapOf(
                     "ok" to true,
                     "capability" to cap,
@@ -790,7 +917,17 @@ class MainActivity : FlutterActivity() {
                     "available" to (count > 0),
                     "osGranted" to true,
                     "sensorCount" to count,
-                    "detail" to "$count hardware sensors detected"
+                    "hasCompass" to hasMag,
+                    "hasCompassReading" to hasCompassReading,
+                    "heading" to smoothedHeadingDeg,
+                    "pitch" to latestPitchDeg,
+                    "roll" to latestRollDeg,
+                    "compassAccuracy" to compassAccuracy,
+                    "detail" to if (hasCompassReading) {
+                        "Compass ${String.format(java.util.Locale.US, "%.1f", smoothedHeadingDeg)}° ($count sensors)"
+                    } else {
+                        "$count hardware sensors detected"
+                    }
                 )
             }
             "bluetooth" -> {

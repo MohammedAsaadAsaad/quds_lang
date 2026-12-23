@@ -178,5 +178,27 @@ print "port={server.port} key={api.key} done={done}"
       expect(res.succeeded, isTrue, reason: '${res.error}');
       expect(res.stdout.trim(), 'port=8080 key=null done=[1, 2]');
     });
+
+    test(
+        'guarded statement else branches work for return, print, assignments, if-let, and pattern guards',
+        () async {
+      final res = await _run('''
+pad2(v: int) -> String:
+  return "0{v}" if v < 10 else "{v}"
+
+read(ok: bool) -> String?:
+  return "Ada" if ok else null
+
+var nums = [0, 0]
+nums[0] = 10 if false else 99
+var caption = ""
+caption = line if let line = read(false) else "empty"
+var item: Object = 42
+print text if item is String text else "not-str"
+print "{pad2(3)}:{pad2(12)}:{nums[0]}:{caption}"
+''');
+      expect(res.succeeded, isTrue, reason: '${res.error}');
+      expect(res.stdout.trim(), 'not-str\n03:12:99:empty');
+    });
   });
 }

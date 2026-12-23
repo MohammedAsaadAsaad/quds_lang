@@ -198,28 +198,95 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
           :final statement,
           :final condition,
           :final letName,
+          :final pattern,
           :final alternate
         ):
+        Future<Object?> execAlternate() async {
+          if (alternate == null) return null;
+          return switch (statement) {
+            ReturnStatement() =>
+              throw ReturnSignal(await _evalExpr(alternate, env)),
+            Binding() => _execStatement(
+                Binding(
+                  statement.name,
+                  statement.mode,
+                  statement.type,
+                  statement.operator,
+                  alternate,
+                  statement.span,
+                  open: statement.open,
+                ),
+                env,
+                activeLabel: activeLabel,
+              ),
+            IndexAssignment(:final target, :final operator) => _execStatement(
+                IndexAssignment(target, operator, alternate, statement.span),
+                env,
+                activeLabel: activeLabel,
+              ),
+            MemberAssignment(:final object, :final name, :final operator) =>
+              _execStatement(
+                MemberAssignment(
+                    object, name, operator, alternate, statement.span),
+                env,
+                activeLabel: activeLabel,
+              ),
+            BreakStatement(:final label) => throw BreakSignal(
+                label: label,
+                value: await _evalExpr(alternate, env),
+                hasValue: true,
+              ),
+            ThrowStatement() => _execStatement(
+                ThrowStatement(alternate, statement.span),
+                env,
+                activeLabel: activeLabel,
+              ),
+            ExpressionStatement(
+              expression: CallExpression(
+                :final callee,
+                :final arguments,
+                :final span,
+              )
+            )
+                when arguments.length == 1 &&
+                    arguments.single.name == null &&
+                    arguments.single.value is! SpreadElement =>
+              _execStatement(
+                ExpressionStatement(
+                  CallExpression(
+                    callee,
+                    [Argument(null, alternate, alternate.span)],
+                    span,
+                  ),
+                  statement.span,
+                ),
+                env,
+                activeLabel: activeLabel,
+              ),
+            _ => null,
+          };
+        }
+
         if (letName != null) {
           final v = await _evalExpr(condition, env);
           if (v != null) {
             final child = env.child()..define(letName, v);
-            return _execStatement(statement, child);
-          } else if (alternate != null && statement is Binding) {
-            final altVal = await _evalExpr(alternate, env);
-            env.bind(statement.name, statement.mode, altVal, statement.span,
-                declaredType: statement.type, allowMutation: allowMutation);
+            return _execStatement(statement, child, activeLabel: activeLabel);
           }
-          return null;
+          return execAlternate();
+        }
+        if (pattern != null) {
+          final v = await _evalExpr(condition, env);
+          final child = env.child();
+          if (await _matchPattern(pattern, v, child, stmt.span)) {
+            return _execStatement(statement, child, activeLabel: activeLabel);
+          }
+          return execAlternate();
         }
         if (_expectBool(await _evalExpr(condition, env), condition.span)) {
-          return _execStatement(statement, env);
-        } else if (alternate != null && statement is Binding) {
-          final altVal = await _evalExpr(alternate, env);
-          env.bind(statement.name, statement.mode, altVal, statement.span,
-              declaredType: statement.type, allowMutation: allowMutation);
+          return _execStatement(statement, env, activeLabel: activeLabel);
         }
-        return null;
+        return execAlternate();
 
       case LabelStatement(:final name, :final statement):
         return _execStatement(statement, env, activeLabel: name);

@@ -853,6 +853,26 @@ class QappIsolatedRunner {
         (instanceName != null && instanceName.trim().isNotEmpty)
             ? instanceName.trim()
             : resolvedInstanceId;
+    if (workspace.binaryAssets.isNotEmpty && workDirPath.trim().isNotEmpty) {
+      final rootDir = Directory(workDirPath);
+      if (!rootDir.existsSync()) {
+        rootDir.createSync(recursive: true);
+      }
+      for (final entry in workspace.binaryAssets.entries) {
+        final rel = entry.key.replaceAll('\\', '/').trim();
+        if (rel.isEmpty ||
+            rel.startsWith('/') ||
+            rel.split('/').any((seg) => seg == '..' || seg.isEmpty)) {
+          continue;
+        }
+        final outFile = File('${rootDir.path}/$rel');
+        if (!outFile.existsSync() ||
+            outFile.lengthSync() != entry.value.length) {
+          outFile.parent.createSync(recursive: true);
+          outFile.writeAsBytesSync(entry.value, flush: true);
+        }
+      }
+    }
     final handshakePort = ReceivePort();
     final responsePort = ReceivePort();
     final errorPort = ReceivePort();

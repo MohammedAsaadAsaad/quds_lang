@@ -325,6 +325,42 @@ QudsHostModule buildQudsRuntimeModule({
     (pos, named, ctx) => callHost('alarms', 'alarm_list', const {}),
     signature: 'listAlarms() -> Future<Map>',
   );
+  b.function(
+    'playSoundFile',
+    (pos, named, ctx) {
+      final soundFile =
+          pos.isNotEmpty ? '${pos[0]}' : '${named['soundFile'] ?? ''}';
+      final title = pos.length > 1
+          ? '${pos[1]}'
+          : '${named['title'] ?? 'Quds Alarm Audio'}';
+      final body = pos.length > 2 ? '${pos[2]}' : '${named['body'] ?? ''}';
+      final stopLabel =
+          pos.length > 3 ? '${pos[3]}' : '${named['stopLabel'] ?? 'إيقاف'}';
+      return callHost('alarms', 'audio_play_file', {
+        'soundFile': soundFile,
+        'title': title,
+        'body': body,
+        'stopLabel': stopLabel,
+      });
+    },
+    signature:
+        'playSoundFile(soundFile: String, title: String = "Quds Alarm Audio", body: String = "", stopLabel: String = "إيقاف") -> Future<Map>',
+  );
+  b.function(
+    'stopSoundFile',
+    (pos, named, ctx) => callHost('alarms', 'audio_stop_file', const {}),
+    signature: 'stopSoundFile() -> Future<Map>',
+  );
+  b.function(
+    'batteryOptimizationStatus',
+    (pos, named, ctx) => callHost('', 'battery_opt_status', const {}),
+    signature: 'batteryOptimizationStatus() -> Future<Map>',
+  );
+  b.function(
+    'requestUnrestrictedBackground',
+    (pos, named, ctx) => callHost('', 'battery_opt_request', const {}),
+    signature: 'requestUnrestrictedBackground() -> Future<Map>',
+  );
 
   // ── Local / LAN HTTP Server ───────────────────────────────────────────────
   b.function(

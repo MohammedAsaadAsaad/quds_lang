@@ -594,6 +594,95 @@ class MainActivity : FlutterActivity() {
                     val cap = (call.argument<String>("capability") ?: "").lowercase()
                     result.success(probeAndroidHardware(cap))
                 }
+                "scheduleOsAlarm" -> {
+                    val packageId = call.argument<String>("packageId") ?: ""
+                    val alarmId = call.argument<String>("alarmId") ?: "alarm"
+                    val triggerAtMs = call.argument<Number>("triggerAtEpochMs")?.toLong()
+                        ?: (System.currentTimeMillis() + 5000L)
+                    val title = call.argument<String>("title") ?: "تنبيه قدس"
+                    val body = call.argument<String>("body") ?: ""
+                    val soundPath = call.argument<String>("soundPath") ?: ""
+                    val stopLabel = call.argument<String>("stopLabel") ?: "إيقاف"
+                    val repeatDaily = call.argument<Boolean>("repeatDaily") ?: false
+                    result.success(
+                        QudsAlarmScheduler.schedule(
+                            context = applicationContext,
+                            packageId = packageId,
+                            alarmId = alarmId,
+                            triggerAtMs = triggerAtMs,
+                            title = title,
+                            body = body,
+                            soundPath = soundPath,
+                            stopLabel = stopLabel,
+                            repeatDaily = repeatDaily
+                        )
+                    )
+                }
+                "cancelOsAlarm" -> {
+                    val packageId = call.argument<String>("packageId") ?: ""
+                    val alarmId = call.argument<String>("alarmId") ?: ""
+                    result.success(QudsAlarmScheduler.cancel(applicationContext, packageId, alarmId))
+                }
+                "playAlarmSound" -> {
+                    val soundPath = call.argument<String>("soundPath") ?: ""
+                    val title = call.argument<String>("title") ?: "تشغيل صوت"
+                    val body = call.argument<String>("body") ?: ""
+                    val stopLabel = call.argument<String>("stopLabel") ?: "إيقاف"
+                    try {
+                        QudsAlarmAudioService.startAlarm(
+                            context = applicationContext,
+                            title = title,
+                            body = body,
+                            soundPath = soundPath,
+                            stopLabel = stopLabel
+                        )
+                        result.success(mapOf("ok" to true, "played" to true))
+                    } catch (e: Throwable) {
+                        result.success(mapOf("ok" to false, "error" to e.toString()))
+                    }
+                }
+                "stopAlarmSound" -> {
+                    try {
+                        QudsAlarmAudioService.stopAlarm(applicationContext)
+                        result.success(true)
+                    } catch (_: Throwable) {
+                        result.success(false)
+                    }
+                }
+                "batteryOptStatus" -> {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                    val ignoring = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && pm != null) {
+                        pm.isIgnoringBatteryOptimizations(packageName)
+                    } else {
+                        true
+                    }
+                    result.success(
+                        mapOf(
+                            "ok" to true,
+                            "unrestricted" to ignoring,
+                            "platform" to "android"
+                        )
+                    )
+                }
+                "requestBatteryOpt" -> {
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                            if (pm != null && !pm.isIgnoringBatteryOptimizations(packageName)) {
+                                val intent = Intent(
+                                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:$packageName")
+                                ).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(intent)
+                            }
+                        }
+                        result.success(true)
+                    } catch (_: Throwable) {
+                        result.success(false)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }

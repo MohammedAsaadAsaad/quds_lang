@@ -35,6 +35,12 @@ class QappPlatformCapabilityDelegate {
     this.onCheckOsPermission,
     this.onRequestOsPermission,
     this.onHardwareStatus,
+    this.onScheduleOsAlarm,
+    this.onCancelOsAlarm,
+    this.onPlayAlarmSound,
+    this.onStopAlarmSound,
+    this.onBatteryOptStatus,
+    this.onRequestBatteryOpt,
   });
 
   final Future<Map<String, Object?>> Function(
@@ -69,6 +75,29 @@ class QappPlatformCapabilityDelegate {
   final Future<bool> Function(String capability)? onRequestOsPermission;
   final Future<Map<String, Object?>> Function(String capability)?
       onHardwareStatus;
+  final Future<Map<String, Object?>> Function(
+    String packageId,
+    String instanceId,
+    String alarmId,
+    int triggerAtEpochMs,
+    String title,
+    String body,
+    String soundPath,
+    String stopLabel,
+    bool repeatDaily,
+  )? onScheduleOsAlarm;
+  final Future<bool> Function(String packageId, String alarmId)?
+      onCancelOsAlarm;
+  final Future<Map<String, Object?>> Function(
+    String packageId,
+    String soundPath,
+    String title,
+    String body,
+    String stopLabel,
+  )? onPlayAlarmSound;
+  final Future<bool> Function()? onStopAlarmSound;
+  final Future<Map<String, Object?>> Function()? onBatteryOptStatus;
+  final Future<bool> Function()? onRequestBatteryOpt;
 }
 
 class _ActiveLocalServer {
@@ -340,12 +369,12 @@ class QappHostCapabilityBridge {
           }
           return {'ok': ok, 'enabled': enabled};
 
-        // ── Scheduled Alarms ───────────────────────────────────────────────
+        // ── Scheduled Alarms (In-Memory + OS-Persistent) ───────────────────
         case 'alarm_schedule':
           final alarmId =
               '${payload['id'] ?? 'alarm_${DateTime.now().millisecondsSinceEpoch}'}';
           final delaySec = (payload['delaySec'] is num)
-              ? (payload['delaySec'] as num).toDouble().clamp(0.2, 86400.0)
+              ? (payload['delaySec'] as num).toDouble().clamp(0.2, 604800.0)
               : 5.0;
           final command = '${payload['command'] ?? 'alarm_fired'}';
           final cmdPayload = payload['payload'] is Map
@@ -354,6 +383,22 @@ class QappHostCapabilityBridge {
                     '${e.key}': e.value,
                 }
               : <String, Object?>{};
+          final persistent = cmdPayload['persistent'] == true ||
+              payload['persistent'] == true ||
+              (cmdPayload['soundFile'] != null &&
+                  '${cmdPayload['soundFile']}'.trim().isNotEmpty);
+          final alarmTitle =
+              '${cmdPayload['title'] ?? payload['title'] ?? 'Quds Alarm'}';
+          final alarmBody = '${cmdPayload['body'] ?? payload['body'] ?? ''}';
+          final stopLabel =
+              '${cmdPayload['stopLabel'] ?? payload['stopLabel'] ?? 'إيقاف'}';
+          final repeatDaily = cmdPayload['repeatDaily'] == true ||
+              payload['repeatDaily'] == true;
+          final rawSound =
+              '${cmdPayload['soundFile'] ?? payload['soundFile'] ?? ''}'.trim();
+          final resolvedSound =
+              _resolveSandboxedAssetPath(workDirPath, rawSound);
+
           final instAlarms = _alarmsByInstance.putIfAbsent(
             instanceId,
             () => <String, _ScheduledAlarm>{},
@@ -361,10 +406,28 @@ class QappHostCapabilityBridge {
           instAlarms.remove(alarmId)?.timer.cancel();
           final fireAt = DateTime.now()
               .add(Duration(milliseconds: (delaySec * 1000).round()));
+
+          Map<String, Object?>? osAlarmRes;
+          if (persistent && _delegate.onScheduleOsAlarm != null) {
+            osAlarmRes = await _delegate.onScheduleOsAlarm!(
+              packageId,
+              instanceId,
+              alarmId,
+              fireAt.millisecondsSinceEpoch,
+              alarmTitle,
+              alarmBody,
+              resolvedSound,
+              stopLabel,
+              repeatDaily,
+            );
+          }
+
+          final osHandled = osAlarmRes != null && osAlarmRes['ok'] == true;
           final timer = Zone.root.createTimer(
             Duration(milliseconds: (delaySec * 1000).round()),
             () async {
               instAlarms.remove(alarmId);
+              if (osHandled) return;
               QappRuntimeLogStore.record(
                 instanceId,
                 level: 'lifecycle',
@@ -392,13 +455,24 @@ class QappHostCapabilityBridge {
             'id': alarmId,
             'delaySec': delaySec,
             'fireAt': fireAt.toIso8601String(),
+            'persistent': osHandled,
+            'soundResolved': resolvedSound.isNotEmpty,
+            if (osAlarmRes != null) ...osAlarmRes,
           };
 
         case 'alarm_cancel':
           final alarmId = '${payload['id'] ?? ''}';
           final removed = _alarmsByInstance[instanceId]?.remove(alarmId);
           removed?.timer.cancel();
-          return {'ok': true, 'cancelled': removed != null};
+          var osCancelled = false;
+          if (_delegate.onCancelOsAlarm != null && alarmId.isNotEmpty) {
+            osCancelled = await _delegate.onCancelOsAlarm!(packageId, alarmId);
+          }
+          return {
+            'ok': true,
+            'cancelled': removed != null || osCancelled,
+            'osCancelled': osCancelled,
+          };
 
         case 'alarm_list':
           final list = [
@@ -411,6 +485,56 @@ class QappHostCapabilityBridge {
               },
           ];
           return {'ok': true, 'alarms': list};
+
+        case 'audio_play_file':
+          final rawSound = '${payload['soundFile'] ?? ''}'.trim();
+          final resolvedSound =
+              _resolveSandboxedAssetPath(workDirPath, rawSound);
+          if (resolvedSound.isEmpty) {
+            return {
+              'ok': false,
+              'error': 'Audio file "$rawSound" not found inside app workDir.',
+            };
+          }
+          if (_delegate.onPlayAlarmSound != null) {
+            return await _delegate.onPlayAlarmSound!(
+              packageId,
+              resolvedSound,
+              '${payload['title'] ?? 'Quds Audio'}',
+              '${payload['body'] ?? ''}',
+              '${payload['stopLabel'] ?? 'إيقاف'}',
+            );
+          }
+          return {
+            'ok': true,
+            'played': true,
+            'soundPath': resolvedSound,
+            'simulated': true,
+          };
+
+        case 'audio_stop_file':
+          if (_delegate.onStopAlarmSound != null) {
+            final ok = await _delegate.onStopAlarmSound!();
+            return {'ok': ok, 'stopped': ok};
+          }
+          return {'ok': true, 'stopped': true};
+
+        case 'battery_opt_status':
+          if (_delegate.onBatteryOptStatus != null) {
+            return await _delegate.onBatteryOptStatus!();
+          }
+          return {
+            'ok': true,
+            'unrestricted': true,
+            'platform': os,
+          };
+
+        case 'battery_opt_request':
+          if (_delegate.onRequestBatteryOpt != null) {
+            final ok = await _delegate.onRequestBatteryOpt!();
+            return {'ok': ok, 'requested': true};
+          }
+          return {'ok': true, 'requested': false, 'unrestricted': true};
 
         // ── Local / LAN HTTP Server ────────────────────────────────────────
         case 'http_server_start':
@@ -873,5 +997,21 @@ class QappHostCapabilityBridge {
     final dir = Directory('$root/$volume');
     if (!dir.existsSync()) dir.createSync(recursive: true);
     return dir;
+  }
+
+  static String _resolveSandboxedAssetPath(
+      String? workDirPath, String rawFile) {
+    if (workDirPath == null || workDirPath.trim().isEmpty) return '';
+    final norm = rawFile.replaceAll('\\', '/').trim();
+    if (norm.isEmpty ||
+        norm.startsWith('/') ||
+        norm.split('/').any((seg) => seg == '..' || seg.isEmpty)) {
+      return '';
+    }
+    final direct = File('$workDirPath/$norm');
+    if (direct.existsSync()) return direct.path;
+    final inAssets = File('$workDirPath/assets/$norm');
+    if (inAssets.existsSync()) return inAssets.path;
+    return '';
   }
 }

@@ -16,6 +16,9 @@ class QudsBootReceiver : BroadcastReceiver() {
             action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
+            try {
+                QudsAlarmScheduler.rescheduleAll(context)
+            } catch (_: Throwable) {}
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val enabled = prefs.getBoolean(KEY_OS_BOOT_AUTOSTART, false)
             if (enabled) {

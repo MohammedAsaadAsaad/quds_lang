@@ -1935,6 +1935,9 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       onOpenPerms = () -> :
         Navigator.of(ctx).pop()
         _openPermissionsHub()
+      onOpenBackup = () -> :
+        Navigator.of(ctx).pop()
+        showQudsDataBackupModal(context, apps, widget.isArabic, widget.isDark, _showSnack)
       onNewFld = () -> :
         Navigator.of(ctx).pop()
         _openCreateFolderDialog(currentFolderId)
@@ -1973,8 +1976,9 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                       SizedBox(width: 8.0)
                       Expanded:
                         child: Text(t("أدوات وإعدادات المشغّل", "Launcher Tools & Settings"), style: TextStyle(color: fg, fontSize: 16.0, fontWeight: FontWeight.w800))
-                      Text("v2.1.1", style: TextStyle(color: subFg, fontSize: 11.0, fontFamily: "JetBrainsMono"))
+                      Text("v2.8.0", style: TextStyle(color: subFg, fontSize: 11.0, fontFamily: "JetBrainsMono"))
                   SizedBox(height: 12.0)
+                  actionTile("player_data_backup_btn", Icons.backup_rounded, Color(0xFF0D9488), t("النسخ الاحتياطي ونقل البيانات (مشفّر)", "Encrypted Data Backup & Transfer"), t("تصدير الكل أو تطبيقات محددة بكلمة مرور وتمريرها بين الأجهزة (.qbak)", "Export all or selected apps with password encryption & share (.qbak)"), onOpenBackup)
                   actionTile("player_permissions_hub_btn", Icons.verified_user_rounded, Color(0xFF0284C7), t("مركز الصلاحيات الموحّد (28)", "Unified Permissions Hub (28)"), t("عرض مصفوفة صلاحيات النظام والتحكم بصلاحيات كل حزمة", "Inspect OS capabilities matrix & per-package permissions"), onOpenPerms)
                   actionTile("player_new_folder_btn", Icons.create_new_folder_rounded, Color(0xFF14B8A6), if currentFolderId != null: t("إنشاء مجلد فرعي", "New Subfolder") else: t("إنشاء مجلد جديد", "New Folder"), t("تنظيم التطبيقات داخل مجلدات ومجلدات فرعية", "Organize apps into folders & nested subfolders"), onNewFld)
                   actionTile("menu_organize_mode_btn", Icons.open_with_rounded, Color(0xFF0EA5E9), if organizeMode: t("إنهاء وضع التنظيم", "Exit Organize Mode") else: t("تفعيل وضع التنظيم بالسحب والإفلات", "Enable Drag & Drop Organize Mode"), t("اسحب التطبيقات فوق مجلدات أو فوق بعض لإنشاء مجلد تلقائي", "Drag apps onto folders or onto each other to auto-create folders"), onOrg)

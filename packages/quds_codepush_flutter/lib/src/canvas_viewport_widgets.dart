@@ -45,6 +45,7 @@ Color? _parseHexColor(Object? raw) {
     'slate' || 'grey' || 'gray' => const Color(0xFF64748B),
     'white' => Colors.white,
     'black' => Colors.black,
+    'transparent' => Colors.transparent,
     _ => null,
   };
 }

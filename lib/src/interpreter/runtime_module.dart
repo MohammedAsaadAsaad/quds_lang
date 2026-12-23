@@ -366,6 +366,20 @@ QudsHostModule buildQudsRuntimeModule({
     (pos, named, ctx) => callHost('', 'battery_opt_request', const {}),
     signature: 'requestUnrestrictedBackground() -> Future<Map>',
   );
+  b.function(
+    'requestBatteryOptimizationExemption',
+    (pos, named, ctx) => callHost('', 'battery_opt_request', const {}),
+    signature: 'requestBatteryOptimizationExemption() -> Future<Map>',
+  );
+  b.function(
+    'haptic',
+    (pos, named, ctx) {
+      final style =
+          pos.isNotEmpty ? '${pos[0]}' : '${named['style'] ?? 'light'}';
+      return callHost('', 'haptic', {'style': style});
+    },
+    signature: 'haptic(style: String = "light") -> Future<Map>',
+  );
 
   // ── Local / LAN HTTP Server ───────────────────────────────────────────────
   b.function(

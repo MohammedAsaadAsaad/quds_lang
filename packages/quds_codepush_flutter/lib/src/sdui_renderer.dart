@@ -1909,10 +1909,14 @@ class QudsSduiRenderer {
 
   static Color? _parseColor(Object? raw) {
     if (raw is int) return Color(raw);
-    if (raw is String && raw.startsWith('#')) {
-      final hex = raw.substring(1);
-      final parsed = int.tryParse(hex.length == 6 ? 'FF$hex' : hex, radix: 16);
-      if (parsed != null) return Color(parsed);
+    if (raw is String) {
+      if (raw == 'transparent') return Colors.transparent;
+      if (raw.startsWith('#')) {
+        final hex = raw.substring(1);
+        final parsed =
+            int.tryParse(hex.length == 6 ? 'FF$hex' : hex, radix: 16);
+        if (parsed != null) return Color(parsed);
+      }
     }
     return null;
   }
@@ -2053,6 +2057,34 @@ class QudsSduiRenderer {
         'bluetooth' => Icons.bluetooth_rounded,
         'usb' => Icons.usb_rounded,
         'texture' || 'palette' => Icons.palette_rounded,
+        'schedule' || 'access_time' => Icons.schedule_rounded,
+        'explore' || 'compass' => Icons.explore_rounded,
+        'navigation' => Icons.navigation_rounded,
+        'wb_sunny' || 'sun' => Icons.wb_sunny_rounded,
+        'wb_twilight' || 'twilight' => Icons.wb_twilight_rounded,
+        'nights_stay' || 'moon' => Icons.nights_stay_rounded,
+        'bedtime' => Icons.bedtime_rounded,
+        'light_mode' => Icons.light_mode_rounded,
+        'dark_mode' => Icons.dark_mode_rounded,
+        'mosque' => Icons.mosque_rounded,
+        'spa' => Icons.spa_rounded,
+        'share' => Icons.share_rounded,
+        'menu_book' => Icons.menu_book_rounded,
+        'touch_app' => Icons.touch_app_rounded,
+        'notifications_off' => Icons.notifications_off_rounded,
+        'notifications_active' => Icons.notifications_active_rounded,
+        'check_circle' || 'check_circle_outline' => Icons.check_circle_rounded,
+        'warning_amber' => Icons.warning_amber_rounded,
+        'chevron_left' => Icons.chevron_left_rounded,
+        'chevron_right' => Icons.chevron_right_rounded,
+        'my_location' || 'gps_fixed' => Icons.my_location_rounded,
+        'location_on' => Icons.location_on_rounded,
+        'music_note' => Icons.music_note_rounded,
+        'stop_circle' => Icons.stop_circle_rounded,
+        'power_settings_new' => Icons.power_settings_new_rounded,
+        'event_available' => Icons.event_available_rounded,
+        'backup' || 'cloud_upload' => Icons.backup_rounded,
+        'download' => Icons.download_rounded,
         _ => Icons.circle_outlined,
       };
 }

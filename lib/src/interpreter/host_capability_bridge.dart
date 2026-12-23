@@ -43,6 +43,7 @@ class QappPlatformCapabilityDelegate {
     this.onStopAlarmSound,
     this.onBatteryOptStatus,
     this.onRequestBatteryOpt,
+    this.onHaptic,
   });
 
   final Future<Map<String, Object?>> Function(
@@ -103,6 +104,7 @@ class QappPlatformCapabilityDelegate {
   final Future<bool> Function()? onStopAlarmSound;
   final Future<Map<String, Object?>> Function()? onBatteryOptStatus;
   final Future<bool> Function()? onRequestBatteryOpt;
+  final Future<bool> Function(String style)? onHaptic;
 }
 
 class _ActiveLocalServer {
@@ -585,6 +587,14 @@ class QappHostCapabilityBridge {
             return {'ok': ok, 'requested': true};
           }
           return {'ok': true, 'requested': false, 'unrestricted': true};
+
+        case 'haptic':
+          final style = '${payload['style'] ?? 'light'}';
+          if (_delegate.onHaptic != null) {
+            final ok = await _delegate.onHaptic!(style);
+            return {'ok': ok, 'style': style};
+          }
+          return {'ok': true, 'style': style};
 
         // ── Local / LAN HTTP Server ────────────────────────────────────────
         case 'http_server_start':

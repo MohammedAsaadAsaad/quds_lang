@@ -468,6 +468,23 @@ _hostRequestBatteryOpt() async -> Future<bool>:
       return false
   return true
 
+_hostHaptic(style: String) async -> Future<bool>:
+  if Platform.environment.containsKey("FLUTTER_TEST"):
+    return true
+  try:
+    s = style.toLowerCase().trim()
+    if s == "heavy" or s == "vibrate":
+      await HapticFeedback.heavyImpact()
+    else if s == "medium" or s == "success":
+      await HapticFeedback.mediumImpact()
+    else if s == "selection":
+      await HapticFeedback.selectionClick()
+    else:
+      await HapticFeedback.lightImpact()
+    return true
+  catch e:
+    return false
+
 installQudsPlayerCapabilityDelegate() -> void:
   if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
     ch = MethodChannel("quds.runtime/capabilities")
@@ -490,7 +507,8 @@ installQudsPlayerCapabilityDelegate() -> void:
       onPlayAlarmSound: _hostPlayAlarmSound,
       onStopAlarmSound: _hostStopAlarmSound,
       onBatteryOptStatus: _hostBatteryOptStatus,
-      onRequestBatteryOpt: _hostRequestBatteryOpt
+      onRequestBatteryOpt: _hostRequestBatteryOpt,
+      onHaptic: _hostHaptic
     )
   )
 

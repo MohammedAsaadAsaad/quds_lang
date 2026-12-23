@@ -31,6 +31,13 @@ export 'src/interpreter/qapp_isolated_runner.dart'
         pickQappFilesDesktop;
 export 'src/interpreter/host_capability_bridge.dart'
     show QappHostCapabilityBridge, QappPlatformCapabilityDelegate;
+export 'src/crypto/qdata_backup.dart'
+    show
+        QudsAppDataExportItem,
+        QudsBackupAppInfo,
+        QudsBackupRestoreResult,
+        QudsBackupSummary,
+        QudsDataBackupCodec;
 export 'src/interpreter/qapp_service_runner.dart'
     show
         QappPermissionRequestEvent,

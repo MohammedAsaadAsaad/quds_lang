@@ -592,3 +592,39 @@ pinQappOsShortcut(rec: InstalledQappRecord, isArabic: bool) async -> Future<Stri
   psPath = "{iconDir.path}/create_shortcut.ps1"
   File(psPath).writeAsStringSync(QappOsIntegration.buildWindowsShortcutPowerShell(manifest: manifest, qappPath: rec.filePath, icoPath: "{iconDir.path}/icon.ico"))
   return (if isArabic: "تم توليد أيقونة Windows (.ico) وسكربت الاختصار في: {psPath}" else: "Generated Windows .ico icon & shortcut script at: {psPath}")
+
+ensureWorkDirPathSync(rootDirPath: String, packageId: String) -> String:
+  safeId = packageId.replaceAll(" ", "_").replaceAll("/", "_").replaceAll("\\", "_")
+  d = Directory("{rootDirPath}/data/{safeId}")
+  if not d.existsSync():
+    d.createSync(recursive: true)
+  return d.path
+
+resolvePlayerStorageRootPath() async -> Future<String>:
+  root = await _appsDirectory()
+  return root.path
+
+shareDataBackupFile(bytes: Uint8List, fileName: String, isArabic: bool) async -> Future<String>:
+  root = await _appsDirectory()
+  bakDir = Directory("{root.path}/backups")
+  if not bakDir.existsSync():
+    bakDir.createSync(recursive: true)
+  outFile = File("{bakDir.path}/{fileName}")
+  outFile.writeAsBytesSync(bytes, flush: true)
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/shortcuts")
+      args = Map<String, Object?>()
+      args["filePath"] = outFile.path
+      args["title"] = if isArabic: "نسخة بيانات تطبيقات قدس ({fileName})" else: "Quds App Data Backup ({fileName})"
+      args["fileName"] = fileName
+      ok = await ch.invokeMethod<bool>("shareQappFile", args)
+      if ok == true:
+        return (if isArabic: "تم تصدير «{fileName}» وفتح نافذة التمرير لجهاز آخر!" else: "Exported \"{fileName}\" and opened share sheet!")
+    catch err:
+      return (if isArabic: "تم حفظ النسخة محلياً في: {outFile.path}" else: "Saved backup locally at: {outFile.path}")
+  exported = await exportQappFileDesktop(bytes, fileName)
+  if exported != null and exported.isNotEmpty:
+    return (if isArabic: "تم تصدير النسخة الاحتياطية إلى: {exported}" else: "Exported backup to: {exported}")
+  return (if isArabic: "تم حفظ النسخة الاحتياطية في: {outFile.path}" else: "Saved backup at: {outFile.path}")
+

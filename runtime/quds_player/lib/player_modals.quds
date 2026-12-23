@@ -1,5 +1,6 @@
 # النوافذ التفاعلية المساعدة لمشغّل قدس: مستعرض workDir، سجل التشغيل، مدير المهام، والتثبيت الجماعي — 100% بلغة قدس (Quds 1.2)
 use dart:io
+use dart:typed_data
 use package:flutter/material.dart
 use package:quds/interpreter_isolate.dart
 use qapp_library_store
@@ -359,3 +360,349 @@ showBatchInstallDialog(context: BuildContext, items: List<PendingQappInstall>, i
           onPressed: onConfirm
           child: Text(_t(isArabic, "تثبيت الكل ({items.length})", "Install All ({items.length})"), style: TextStyle(fontWeight: FontWeight.w800))
   showDialog<void>(context: context, builder: dlgBuilder)
+
+showQudsDataBackupModal(context: BuildContext, apps: List<InstalledQappRecord>, isArabic: bool, isDark: bool, onToast: (String) -> void) -> void:
+  bg = if isDark: Color(0xFF111827) else: Color(0xFFFFFFFF)
+  subBg = if isDark: Color(0xFF1E293B) else: Color(0xFFF8FAFC)
+  fg = if isDark: Color(0xFFF8FAFC) else: Color(0xFF0F172A)
+  subFg = if isDark: Color(0xFF94A3B8) else: Color(0xFF475569)
+  borderC = if isDark: Color(0xFF334155) else: Color(0xFFE2E8F0)
+
+  var tabIdx = 0
+  var encryptOn = true
+  var working = false
+  var statusMsg = ""
+  var statusOk = true
+  selectedExport = Set<String>()
+  for a in apps:
+    selectedExport.add(a.info.manifest.id)
+  exportPwdCtrl = TextEditingController()
+  importPwdCtrl = TextEditingController()
+
+  var pickedBytes: Uint8List? = null
+  var pickedSummary: QudsBackupSummary? = null
+  var pickedFileName = ""
+  selectedImport = Set<String>()
+
+  sheetBuilder = (ctx: BuildContext) -> :
+    return StatefulBuilder:
+      builder: (sCtx: BuildContext, setModal: StateSetter) -> :
+        allSelected = apps.isNotEmpty and selectedExport.length == apps.length
+
+        doToggleAllExport = () -> :
+          setModal(() -> :
+            if allSelected:
+              selectedExport.clear()
+            else:
+              for a in apps:
+                selectedExport.add(a.info.manifest.id)
+          )
+
+        doRunExport = () async -> :
+          if working:
+            return
+          if selectedExport.isEmpty:
+            setModal(() -> :
+              statusOk = false
+              statusMsg = _t(isArabic, "اختر تطبيقاً واحداً على الأقل للتصدير.", "Select at least one app to export.")
+            )
+            return
+          pwd = if encryptOn: exportPwdCtrl.text.trim() else: ""
+          if encryptOn and pwd.length < 4:
+            setModal(() -> :
+              statusOk = false
+              statusMsg = _t(isArabic, "أدخل كلمة مرور من 4 أحرف على الأقل للتشفير، أو أوقف خيار التشفير.", "Enter a password of at least 4 characters, or disable encryption.")
+            )
+            return
+          setModal(() -> :
+            working = true
+            statusMsg = ""
+          )
+          try:
+            exportItems = List<QudsAppDataExportItem>.empty(growable: true)
+            for a in apps:
+              if selectedExport.contains(a.info.manifest.id):
+                exportItems.add(
+                  QudsAppDataExportItem(
+                    packageId: a.info.manifest.id,
+                    appName: a.info.manifest.displayName(isArabic: isArabic),
+                    workDirPath: a.workDirPath
+                  )
+                )
+            rawBytes = QudsDataBackupCodec.exportWorkDirs(items: exportItems, password: pwd)
+            now = DateTime.now()
+            tag = "{now.year}{now.month}{now.day}_{now.hour}{now.minute}"
+            fName = if encryptOn: "quds_data_encrypted_{tag}.qbak" else: "quds_data_{tag}.qbak"
+            msg = await shareDataBackupFile(rawBytes, fName, isArabic)
+            setModal(() -> :
+              working = false
+              statusOk = true
+              statusMsg = msg
+            )
+            onToast(msg)
+          catch err:
+            setModal(() -> :
+              working = false
+              statusOk = false
+              statusMsg = _t(isArabic, "فشل التصدير: {err}", "Export failed: {err}")
+            )
+
+        doPickBackup = () async -> :
+          if working:
+            return
+          pickedPath = await pickQappFileNative()
+          if pickedPath == null or pickedPath.trim().isEmpty:
+            return
+          try:
+            f = File(pickedPath.trim())
+            if not f.existsSync():
+              setModal(() -> :
+                statusOk = false
+                statusMsg = _t(isArabic, "تعذّر العثور على الملف المختار.", "Selected file not found.")
+              )
+              return
+            b = f.readAsBytesSync()
+            sum = QudsDataBackupCodec.inspect(b)
+            parts = pickedPath.replaceAll("\\", "/").split("/")
+            setModal(() -> :
+              pickedBytes = b
+              pickedSummary = sum
+              pickedFileName = if parts.isNotEmpty: parts.last else: "backup.qbak"
+              selectedImport.clear()
+              for appInfo in sum.apps:
+                selectedImport.add(appInfo.packageId)
+              statusOk = true
+              statusMsg = if sum.encrypted: _t(isArabic, "ملف مشفّر يحتوي بيانات {sum.apps.length} تطبيق — أدخل كلمة المرور للاستعادة.", "Encrypted backup with {sum.apps.length} app(s) — enter password to restore.") else: _t(isArabic, "ملف جاهز يحتوي بيانات {sum.apps.length} تطبيق.", "Ready backup with {sum.apps.length} app(s).")
+            )
+          catch err:
+            setModal(() -> :
+              statusOk = false
+              statusMsg = _t(isArabic, "هذا الملف ليس نسخة احتياطية صالحة (.qbak): {err}", "Invalid .qbak backup file: {err}")
+            )
+
+        doRunImport = () async -> :
+          b = pickedBytes
+          sum = pickedSummary
+          if working or b == null or sum == null:
+            return
+          if selectedImport.isEmpty:
+            setModal(() -> :
+              statusOk = false
+              statusMsg = _t(isArabic, "اختر تطبيقاً واحداً على الأقل للاستعادة.", "Select at least one app to restore.")
+            )
+            return
+          setModal(() -> :
+            working = true
+            statusMsg = ""
+          )
+          try:
+            rootPath = await resolvePlayerStorageRootPath()
+            res = QudsDataBackupCodec.restore(
+              bytes: b,
+              workDirResolver: (pkgId: String) -> ensureWorkDirPathSync(rootPath, pkgId),
+              selectedPackageIds: selectedImport,
+              password: importPwdCtrl.text.trim()
+            )
+            if res.ok:
+              kb = (res.restoredBytes / 1024.0).toStringAsFixed(1)
+              okMsg = _t(isArabic, "تمت استعادة بيانات {res.restoredApps} تطبيق ({res.restoredFiles} ملف · {kb} KB) بنجاح!", "Restored {res.restoredApps} app(s) ({res.restoredFiles} files · {kb} KB)!")
+              setModal(() -> :
+                working = false
+                statusOk = true
+                statusMsg = okMsg
+              )
+              onToast(okMsg)
+            else:
+              setModal(() -> :
+                working = false
+                statusOk = false
+                statusMsg = res.error
+              )
+          catch err:
+            setModal(() -> :
+              working = false
+              statusOk = false
+              statusMsg = _t(isArabic, "فشلت الاستعادة: {err}", "Restore failed: {err}")
+            )
+
+        exportRows = List<Widget>.empty(growable: true)
+        for a in apps:
+          pkgIdItem = a.info.manifest.id
+          appTitleItem = a.info.manifest.displayName(isArabic: isArabic)
+          sizeLblItem = computeWorkDirStats(a.workDirPath).sizeLabel()
+          onToggleItem = (v: bool?) -> :
+            setModal(() -> :
+              if v == true:
+                selectedExport.add(pkgIdItem)
+              else:
+                selectedExport.remove(pkgIdItem)
+            )
+          exportRows.add(
+            CheckboxListTile(
+              dense: true,
+              value: selectedExport.contains(pkgIdItem),
+              activeColor: Color(0xFF0D9488),
+              onChanged: onToggleItem,
+              title: Text(appTitleItem, style: TextStyle(color: fg, fontSize: 12.5, fontWeight: FontWeight.w700)),
+              subtitle: Text(sizeLblItem, style: TextStyle(color: subFg, fontSize: 10.5))
+            )
+          )
+
+        importRows = List<Widget>.empty(growable: true)
+        curSum = pickedSummary
+        if curSum != null:
+          for ai in curSum.apps:
+            impId = ai.packageId
+            impName = ai.appName
+            impSub = _t(isArabic, "{ai.fileCount} ملف · {(ai.totalBytes / 1024.0).toStringAsFixed(1)} KB", "{ai.fileCount} files · {(ai.totalBytes / 1024.0).toStringAsFixed(1)} KB")
+            onToggleImp = (v: bool?) -> :
+              setModal(() -> :
+                if v == true:
+                  selectedImport.add(impId)
+                else:
+                  selectedImport.remove(impId)
+              )
+            importRows.add(
+              CheckboxListTile(
+                dense: true,
+                value: selectedImport.contains(impId),
+                activeColor: Color(0xFF0284C7),
+                onChanged: onToggleImp,
+                title: Text(impName, style: TextStyle(color: fg, fontSize: 12.3, fontWeight: FontWeight.w700)),
+                subtitle: Text(impSub, style: TextStyle(color: subFg, fontSize: 10.5))
+              )
+            )
+
+        return Directionality:
+          textDirection: if isArabic: TextDirection.rtl else: TextDirection.ltr
+          child: SafeArea:
+            child: Padding:
+              padding: EdgeInsets.fromLTRB(16.0, 12.0, 16.0, MediaQuery.of(sCtx).viewInsets.bottom + 18.0)
+              child: SingleChildScrollView:
+                child: Column:
+                  key: Key("player_data_backup_sheet")
+                  mainAxisSize: MainAxisSize.min
+                  crossAxisAlignment: CrossAxisAlignment.stretch
+                  children:
+                    Center:
+                      child: Container(width: 42.0, height: 4.5, margin: EdgeInsets.only(bottom: 12.0), decoration: BoxDecoration(color: borderC, borderRadius: BorderRadius.circular(99.0)))
+                    Row:
+                      children:
+                        Icon(Icons.backup_rounded, color: Color(0xFF0D9488), size: 22.0)
+                        SizedBox(width: 8.0)
+                        Expanded:
+                          child: Text(_t(isArabic, "النسخ الاحتياطي ونقل البيانات", "Data Backup & Device Transfer"), style: TextStyle(color: fg, fontSize: 16.0, fontWeight: FontWeight.w900))
+                        IconButton(onPressed: () -> Navigator.of(sCtx).pop(), icon: Icon(Icons.close_rounded, color: subFg, size: 20.0))
+                    Text(_t(isArabic, "صدّر بيانات جميع التطبيقات أو المحددة منها مع إمكانية التشفير بكلمة مرور وتمريرها بين الأجهزة (.qbak).", "Export all or selected apps' data with optional password encryption and transfer between devices (.qbak)."), style: TextStyle(color: subFg, fontSize: 11.5))
+                    SizedBox(height: 12.0)
+                    Row:
+                      children:
+                        Expanded:
+                          child: FilledButton.icon:
+                            key: Key("backup_tab_export")
+                            onPressed: () -> setModal(() -> tabIdx = 0)
+                            style: FilledButton.styleFrom(backgroundColor: if tabIdx == 0: Color(0xFF0D9488) else: subBg, foregroundColor: if tabIdx == 0: Color(0xFFFFFFFF) else: fg, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11.0)))
+                            icon: Icon(Icons.upload_file_rounded, size: 17.0)
+                            label: Text(_t(isArabic, "تصدير ومشاركة", "Export & Share"), style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w800))
+                        SizedBox(width: 8.0)
+                        Expanded:
+                          child: FilledButton.icon:
+                            key: Key("backup_tab_import")
+                            onPressed: () -> setModal(() -> tabIdx = 1)
+                            style: FilledButton.styleFrom(backgroundColor: if tabIdx == 1: Color(0xFF0284C7) else: subBg, foregroundColor: if tabIdx == 1: Color(0xFFFFFFFF) else: fg, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11.0)))
+                            icon: Icon(Icons.download_rounded, size: 17.0)
+                            label: Text(_t(isArabic, "استيراد واستعادة", "Import & Restore"), style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w800))
+                    SizedBox(height: 12.0)
+                    if statusMsg.isNotEmpty:
+                      Container:
+                        margin: EdgeInsets.only(bottom: 10.0)
+                        padding: EdgeInsets.all(10.0)
+                        decoration: BoxDecoration(color: if statusOk: Color(0xFF10B981).withValues(alpha: 0.14) else: Color(0xFFEF4444).withValues(alpha: 0.14), borderRadius: BorderRadius.circular(11.0), border: Border.all(color: if statusOk: Color(0xFF10B981) else: Color(0xFFEF4444)))
+                        child: Text(statusMsg, style: TextStyle(color: fg, fontSize: 11.8, fontWeight: FontWeight.w700))
+                    if tabIdx == 0:
+                      Column:
+                        crossAxisAlignment: CrossAxisAlignment.stretch
+                        children:
+                          Row:
+                            children:
+                              Expanded:
+                                child: Text(_t(isArabic, "اختر التطبيقات ({selectedExport.length}/{apps.length}):", "Select apps ({selectedExport.length}/{apps.length}):"), style: TextStyle(color: fg, fontSize: 12.5, fontWeight: FontWeight.w800))
+                              TextButton:
+                                onPressed: doToggleAllExport
+                                child: Text(if allSelected: _t(isArabic, "إلغاء الكل", "Clear All") else: _t(isArabic, "تحديد الكل", "Select All"), style: TextStyle(fontWeight: FontWeight.w800))
+                          Container:
+                            constraints: BoxConstraints(maxHeight: 200.0)
+                            decoration: BoxDecoration(color: subBg, borderRadius: BorderRadius.circular(12.0), border: Border.all(color: borderC))
+                            child: ListView(shrinkWrap: true, children: exportRows)
+                          SizedBox(height: 10.0)
+                          SwitchListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            activeThumbColor: Color(0xFF0D9488),
+                            title: Text(_t(isArabic, "تشفير البيانات بكلمة مرور 🔒", "Encrypt backup with password 🔒"), style: TextStyle(color: fg, fontSize: 12.8, fontWeight: FontWeight.w800)),
+                            subtitle: Text(_t(isArabic, "حماية PBKDF2 + HMAC-SHA256 ضد التعديل وكشف البيانات", "Authenticated PBKDF2 + HMAC-SHA256 encryption"), style: TextStyle(color: subFg, fontSize: 10.5)),
+                            value: encryptOn,
+                            onChanged: (v: bool) -> setModal(() -> encryptOn = v)
+                          )
+                          if encryptOn:
+                            Padding:
+                              padding: EdgeInsets.only(top: 6.0, bottom: 10.0)
+                              child: TextField:
+                                key: Key("backup_export_password")
+                                controller: exportPwdCtrl
+                                obscureText: true
+                                style: TextStyle(color: fg, fontSize: 13.0)
+                                decoration: InputDecoration(labelText: _t(isArabic, "كلمة مرور التشفير", "Encryption Password"), hintText: _t(isArabic, "أدخل كلمة مرور قوية (4+ أحرف)", "Enter a strong password (4+ chars)"), filled: true, fillColor: subBg, border: OutlineInputBorder(borderRadius: BorderRadius.circular(11.0)))
+                          SizedBox(height: 6.0)
+                          FilledButton.icon:
+                            key: Key("backup_export_run_btn")
+                            onPressed: if working: null else: doRunExport
+                            style: FilledButton.styleFrom(backgroundColor: Color(0xFF0D9488), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(vertical: 12.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.0)))
+                            icon: Icon(Icons.share_rounded, size: 18.0)
+                            label: Text(if working: _t(isArabic, "جاري التشفير والتصدير...", "Encrypting & Exporting...") else: _t(isArabic, "تصدير ومشاركة لجهاز آخر (.qbak)", "Export & Share to Another Device (.qbak)"), style: TextStyle(fontSize: 13.0, fontWeight: FontWeight.w800))
+                    else:
+                      Column:
+                        crossAxisAlignment: CrossAxisAlignment.stretch
+                        children:
+                          OutlinedButton.icon:
+                            key: Key("backup_pick_file_btn")
+                            onPressed: if working: null else: doPickBackup
+                            style: OutlinedButton.styleFrom(foregroundColor: Color(0xFF0284C7), side: BorderSide(color: Color(0xFF0284C7)), padding: EdgeInsets.symmetric(vertical: 11.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.0)))
+                            icon: Icon(Icons.folder_open_rounded, size: 18.0)
+                            label: Text(if pickedFileName.isEmpty: _t(isArabic, "اختيار ملف نسخ احتياطي (.qbak)", "Pick Backup File (.qbak)") else: pickedFileName, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800))
+                          if curSum != null:
+                            Column:
+                              crossAxisAlignment: CrossAxisAlignment.stretch
+                              children:
+                                SizedBox(height: 10.0)
+                                Text(_t(isArabic, "التطبيقات داخل النسخة ({curSum.apps.length}):", "Apps inside archive ({curSum.apps.length}):"), style: TextStyle(color: fg, fontSize: 12.2, fontWeight: FontWeight.w800))
+                                SizedBox(height: 6.0)
+                                Container:
+                                  constraints: BoxConstraints(maxHeight: 170.0)
+                                  decoration: BoxDecoration(color: subBg, borderRadius: BorderRadius.circular(12.0), border: Border.all(color: borderC))
+                                  child: ListView(shrinkWrap: true, children: importRows)
+                                if curSum.encrypted:
+                                  Padding:
+                                    padding: EdgeInsets.only(top: 10.0)
+                                    child: TextField:
+                                      key: Key("backup_import_password")
+                                      controller: importPwdCtrl
+                                      obscureText: true
+                                      style: TextStyle(color: fg, fontSize: 13.0)
+                                      decoration: InputDecoration(labelText: _t(isArabic, "كلمة مرور فك التشفير 🔒", "Decryption Password 🔒"), filled: true, fillColor: subBg, border: OutlineInputBorder(borderRadius: BorderRadius.circular(11.0)))
+                                SizedBox(height: 10.0)
+                                FilledButton.icon:
+                                  key: Key("backup_import_run_btn")
+                                  onPressed: if working: null else: doRunImport
+                                  style: FilledButton.styleFrom(backgroundColor: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(vertical: 12.0), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.0)))
+                                  icon: Icon(Icons.restore_rounded, size: 18.0)
+                                  label: Text(if working: _t(isArabic, "جاري فك التشفير والاستعادة...", "Decrypting & Restoring...") else: _t(isArabic, "استعادة البيانات المحددة", "Restore Selected App Data"), style: TextStyle(fontSize: 13.0, fontWeight: FontWeight.w800))
+
+  showModalBottomSheet<void>:
+    context: context
+    isScrollControlled: true
+    backgroundColor: bg
+    constraints: BoxConstraints(maxWidth: 540.0)
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24.0)))
+    builder: sheetBuilder
+

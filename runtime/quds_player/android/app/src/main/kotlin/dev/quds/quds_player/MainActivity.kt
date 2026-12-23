@@ -634,14 +634,62 @@ class MainActivity : FlutterActivity() {
             "location.foreground", "location.background" -> {
                 val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
                 val gpsOn = lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
-                mapOf(
+                val netOn = lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
+                val tz = java.util.TimeZone.getDefault()
+                val utcOffsetHours = tz.getOffset(System.currentTimeMillis()) / 3600000.0
+                val res = mutableMapOf<String, Any>(
                     "ok" to true,
                     "capability" to cap,
                     "platform" to "android",
                     "available" to pm.hasSystemFeature(PackageManager.FEATURE_LOCATION),
                     "osGranted" to osGranted,
-                    "detail" to if (gpsOn) "GPS provider enabled" else "GPS provider ready"
+                    "gpsEnabled" to gpsOn,
+                    "networkEnabled" to netOn,
+                    "utcOffsetHours" to utcOffsetHours,
+                    "timeZone" to tz.id,
+                    "hasLocation" to false,
+                    "detail" to if (gpsOn) "GPS provider enabled" else if (netOn) "Network location enabled" else "GPS provider ready"
                 )
+                if (osGranted && lm != null) {
+                    try {
+                        var best: android.location.Location? = null
+                        val providers = listOf(
+                            LocationManager.GPS_PROVIDER,
+                            LocationManager.NETWORK_PROVIDER,
+                            LocationManager.PASSIVE_PROVIDER
+                        )
+                        for (prov in providers) {
+                            try {
+                                @Suppress("MissingPermission")
+                                val loc = lm.getLastKnownLocation(prov)
+                                if (loc != null && (best == null || loc.time > best.time)) {
+                                    best = loc
+                                }
+                            } catch (_: Throwable) {}
+                        }
+                        if (best != null) {
+                            res["hasLocation"] = true
+                            res["latitude"] = best.latitude
+                            res["longitude"] = best.longitude
+                            res["altitude"] = best.altitude
+                            res["accuracy"] = best.accuracy.toDouble()
+                            res["provider"] = best.provider ?: "gps"
+                            res["detail"] = "Fix (${String.format(java.util.Locale.US, "%.4f", best.latitude)}, ${String.format(java.util.Locale.US, "%.4f", best.longitude)})"
+                            try {
+                                val geo = android.location.Geocoder(this, java.util.Locale("ar"))
+                                @Suppress("DEPRECATION")
+                                val addrs = geo.getFromLocation(best.latitude, best.longitude, 1)
+                                val addr = addrs?.firstOrNull()
+                                if (addr != null) {
+                                    val city = addr.locality ?: addr.subAdminArea ?: addr.adminArea
+                                    if (!city.isNullOrBlank()) res["city"] = city
+                                    if (!addr.countryName.isNullOrBlank()) res["country"] = addr.countryName
+                                }
+                            } catch (_: Throwable) {}
+                        }
+                    } catch (_: Throwable) {}
+                }
+                res
             }
             "sensors" -> {
                 val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager

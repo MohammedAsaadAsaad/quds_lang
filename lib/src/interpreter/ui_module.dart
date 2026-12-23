@@ -267,6 +267,8 @@ QudsHostModule buildQudsUiModule({
         'align': named['align'],
         'durationMs': named['durationMs'] ?? defaultDurationMs,
         'curve': named['curve'],
+        'rotateDeg': named['rotateDeg'],
+        'rotateDurationMs': named['rotateDurationMs'],
         'onTap': named['onTap'],
         'onPressStart': named['onPressStart'],
         'onPressEnd': named['onPressEnd'],

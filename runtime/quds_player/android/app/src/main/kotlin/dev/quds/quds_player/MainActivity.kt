@@ -79,15 +79,15 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
         val rot = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         if (rot != null) {
-            sm.registerListener(this, rot, SensorManager.SENSOR_DELAY_UI)
+            sm.registerListener(this, rot, SensorManager.SENSOR_DELAY_GAME)
             compassRegistered = true
             return
         }
         val acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val mag = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
         if (acc != null && mag != null) {
-            sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_UI)
-            sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_UI)
+            sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME)
+            sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME)
             compassRegistered = true
         }
     }
@@ -104,7 +104,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         SensorManager.getOrientation(rotMat, orient)
         val rawDeg = ((Math.toDegrees(orient[0].toDouble()) % 360.0) + 360.0) % 360.0
         val rad = Math.toRadians(rawDeg)
-        val alpha = 0.22
+        val alpha = 0.28
         if (!hasCompassReading) {
             smoothedSin = sin(rad)
             smoothedCos = cos(rad)

@@ -853,6 +853,18 @@ class QudsSduiRenderer {
             )
           : Opacity(opacity: opacity.clamp(0.0, 1.0), child: out);
     }
+
+    final rotateDeg = _asDouble(node['rotateDeg']);
+    if (rotateDeg != null) {
+      final rotDur = _asInt(node['rotateDurationMs']) ?? durationMs ?? 0;
+      out = _QudsSmoothRotation(
+        key: keyStr != null ? ValueKey('rot_$keyStr') : null,
+        angleDeg: rotateDeg,
+        durationMs: rotDur,
+        curve: curve,
+        child: out,
+      );
+    }
     return out;
   }
 
@@ -1699,7 +1711,7 @@ class QudsSduiRenderer {
 
   Widget _buildTicker(BuildContext context, Map<Object?, Object?> node) {
     final keyStr = node['key'] as String?;
-    final intervalMs = (_asInt(node['intervalMs']) ?? 2500).clamp(250, 60000);
+    final intervalMs = (_asInt(node['intervalMs']) ?? 2500).clamp(50, 60000);
     final running = node['running'] != false;
     final onTick = node['onTick'] as String?;
     final payload = _asStringMap(node['payload']);
@@ -2838,4 +2850,98 @@ class _QudsPeriodicTickerState extends State<_QudsPeriodicTicker> {
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// General-purpose 60 FPS GPU rotation wrapper with shortest-path circular
+/// angle unwrapping (e.g. 358° -> 2° rotates +4° instead of -356°).
+class _QudsSmoothRotation extends StatefulWidget {
+  const _QudsSmoothRotation({
+    super.key,
+    required this.angleDeg,
+    required this.durationMs,
+    required this.curve,
+    required this.child,
+  });
+
+  final double angleDeg;
+  final int durationMs;
+  final Curve curve;
+  final Widget child;
+
+  @override
+  State<_QudsSmoothRotation> createState() => _QudsSmoothRotationState();
+}
+
+class _QudsSmoothRotationState extends State<_QudsSmoothRotation>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late double _currentDeg;
+  late double _beginDeg;
+  late double _targetDeg;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentDeg = widget.angleDeg;
+    _beginDeg = widget.angleDeg;
+    _targetDeg = widget.angleDeg;
+    _controller = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: widget.durationMs.clamp(16, 2000)),
+    )..addListener(() {
+        final t = widget.curve.transform(_controller.value);
+        _currentDeg = _beginDeg + (_targetDeg - _beginDeg) * t;
+      });
+  }
+
+  @override
+  void didUpdateWidget(covariant _QudsSmoothRotation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.durationMs <= 0) {
+      _controller.stop();
+      _currentDeg = widget.angleDeg;
+      _beginDeg = widget.angleDeg;
+      _targetDeg = widget.angleDeg;
+      return;
+    }
+    if ((widget.angleDeg - oldWidget.angleDeg).abs() > 0.05) {
+      // Shortest circular angular delta in [-180, 180)
+      var diff =
+          ((widget.angleDeg - _currentDeg) % 360.0 + 540.0) % 360.0 - 180.0;
+      if (diff.abs() < 0.05) return;
+      _beginDeg = _currentDeg;
+      _targetDeg = _currentDeg + diff;
+      _controller.duration =
+          Duration(milliseconds: widget.durationMs.clamp(16, 2000));
+      _controller.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.durationMs <= 0) {
+      return Transform.rotate(
+        angle: widget.angleDeg * math.pi / 180.0,
+        child: widget.child,
+      );
+    }
+    return AnimatedBuilder(
+      animation: _controller,
+      child: widget.child,
+      builder: (context, child) {
+        final t = widget.curve.transform(_controller.value);
+        final deg = _beginDeg + (_targetDeg - _beginDeg) * t;
+        return Transform.rotate(
+          angle: deg * math.pi / 180.0,
+          child: child,
+        );
+      },
+    );
+  }
 }

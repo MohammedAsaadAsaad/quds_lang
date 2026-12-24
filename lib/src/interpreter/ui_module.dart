@@ -668,6 +668,30 @@ QudsHostModule buildQudsUiModule({
   );
 
   b.function(
+    'dropdown',
+    (pos, named, _) => node('dropdown', {
+      'key': named['key'],
+      'title': named['title'] ?? named['label'] ?? firstPos(pos),
+      'hint': named['hint'],
+      'value': named['value'],
+      'options': named['options'] ?? named['items'] ?? const <Object?>[],
+      'icon': named['icon'],
+      'bg': named['bg'],
+      'menuColor': named['menuColor'],
+      'borderColor': named['borderColor'],
+      'accentColor': named['accentColor'],
+      'textColor': named['textColor'],
+      'subColor': named['subColor'],
+      'radius': named['radius'] ?? 14.0,
+      'dense': named['dense'] ?? false,
+      'onChanged': named['onChanged'] ?? named['onTap'],
+      'payload': named['payload'],
+    }),
+    documentation:
+        'Native Material 3 popup Dropdown / ComboBox firing onChanged with `{"value": selectedValue}`.',
+  );
+
+  b.function(
     'tabs',
     (pos, named, _) => node('tabs', {
       'key': named['key'],

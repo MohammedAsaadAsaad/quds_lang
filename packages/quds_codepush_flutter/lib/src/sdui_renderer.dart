@@ -175,6 +175,9 @@ class QudsSduiRenderer {
         return _buildSwitch(context, node);
       case 'slider':
         return _buildSlider(context, node);
+      case 'dropdown':
+      case 'select':
+        return _buildDropdown(context, node);
       case 'tabs':
         return _buildTabs(context, node);
       case 'segmentedTabs':
@@ -1579,6 +1582,191 @@ class QudsSduiRenderer {
         ),
         slider,
       ],
+    );
+  }
+
+  Widget _buildDropdown(BuildContext context, Map<Object?, Object?> node) {
+    final keyStr = node['key'] as String?;
+    final title = (node['title'] ?? node['label'])?.toString().trim();
+    final hint = node['hint']?.toString().trim();
+    final rawOptions = node['options'] ?? node['items'];
+    final onChanged = node['onChanged'] as String?;
+    final payload = _asStringMap(node['payload']);
+    final iconName = node['icon'] as String?;
+    final isDense = node['dense'] == true;
+
+    final theme = Theme.of(context);
+    final bgColor = _parseColor(node['bg']) ??
+        theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.45);
+    final menuColor = _parseColor(node['menuColor']) ??
+        theme.colorScheme.surfaceContainerHigh;
+    final borderColor =
+        _parseColor(node['borderColor']) ?? theme.colorScheme.outlineVariant;
+    final accentColor =
+        _parseColor(node['accentColor']) ?? theme.colorScheme.primary;
+    final textColor =
+        _parseColor(node['textColor']) ?? theme.colorScheme.onSurface;
+    final subColor =
+        _parseColor(node['subColor']) ?? theme.colorScheme.onSurfaceVariant;
+    final radius = _asDouble(node['radius']) ?? 14.0;
+
+    final entries = <(String key, String display, Object? rawValue)>[];
+    final seenKeys = <String>{};
+    if (rawOptions is List) {
+      for (final item in rawOptions) {
+        Object? rawVal;
+        String disp;
+        if (item is Map<Object?, Object?>) {
+          rawVal = item.containsKey('value') ? item['value'] : item['id'];
+          disp =
+              '${item['title'] ?? item['label'] ?? item['text'] ?? rawVal ?? ''}';
+        } else {
+          rawVal = item;
+          disp = '$item';
+        }
+        final k = '$rawVal';
+        if (seenKeys.add(k)) {
+          entries.add((k, disp, rawVal));
+        }
+      }
+    }
+
+    final currentRaw = node['value'];
+    final currentKey = currentRaw != null ? '$currentRaw' : null;
+    final effectiveKey = (currentKey != null && seenKeys.contains(currentKey))
+        ? currentKey
+        : (entries.isNotEmpty ? entries.first.$1 : null);
+
+    final rawMap = <String, Object?>{
+      for (final e in entries) e.$1: e.$3,
+    };
+
+    final dropdownWidget = DropdownButtonHideUnderline(
+      child: DropdownButton<String>(
+        key: keyStr != null ? ValueKey(keyStr) : null,
+        value: effectiveKey,
+        isExpanded: true,
+        isDense: true,
+        menuMaxHeight: 360,
+        borderRadius: BorderRadius.circular(16),
+        dropdownColor: menuColor,
+        icon: Icon(
+          Icons.keyboard_arrow_down_rounded,
+          color: accentColor,
+          size: 22,
+        ),
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: textColor,
+          fontWeight: FontWeight.w700,
+          fontSize: isDense ? 12.5 : 13.5,
+        ),
+        hint: hint != null && hint.isNotEmpty
+            ? Text(
+                hint,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: subColor, fontSize: 13),
+              )
+            : null,
+        selectedItemBuilder: (ctx) => [
+          for (final e in entries)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                e.$2,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: textColor,
+                  fontWeight: FontWeight.w700,
+                  fontSize: isDense ? 12.5 : 13.5,
+                ),
+              ),
+            ),
+        ],
+        items: [
+          for (final e in entries)
+            DropdownMenuItem<String>(
+              value: e.$1,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      e.$2,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: e.$1 == effectiveKey ? accentColor : textColor,
+                        fontWeight: e.$1 == effectiveKey
+                            ? FontWeight.w800
+                            : FontWeight.w500,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                  ),
+                  if (e.$1 == effectiveKey)
+                    Icon(
+                      Icons.check_rounded,
+                      size: 18,
+                      color: accentColor,
+                    ),
+                ],
+              ),
+            ),
+        ],
+        onChanged: onChanged == null
+            ? null
+            : (selectedKey) {
+                if (selectedKey == null) return;
+                final typedVal = rawMap.containsKey(selectedKey)
+                    ? rawMap[selectedKey]
+                    : selectedKey;
+                onAction(onChanged, {...payload, 'value': typedVal});
+              },
+      ),
+    );
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: borderColor, width: 1.0),
+      ),
+      padding: EdgeInsets.symmetric(
+        horizontal: isDense ? 10 : 12,
+        vertical: isDense ? 7 : 9,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          if (iconName != null && iconName.isNotEmpty) ...[
+            Icon(_resolveIcon(iconName), size: 18, color: accentColor),
+            const SizedBox(width: 9),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (title != null && title.isNotEmpty) ...[
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.8,
+                      fontWeight: FontWeight.w600,
+                      color: subColor,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                ],
+                dropdownWidget,
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 

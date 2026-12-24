@@ -1064,7 +1064,8 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                             title = title,
                             body = body,
                             soundPath = soundPath,
-                            stopLabel = stopLabel
+                            stopLabel = stopLabel,
+                            mediaStream = true
                         )
                         result.success(mapOf("ok" to true, "played" to true))
                     } catch (e: Throwable) {

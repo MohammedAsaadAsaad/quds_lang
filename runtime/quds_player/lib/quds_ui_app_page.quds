@@ -278,6 +278,7 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
         errorText = null
       setState(updStart)
     try:
+      await registerQappBundledFonts(widget.workspace.binaryAssets)
       denied = Set<String>.from(currentDeniedCaps)
       envMap = widget.env ?? Map<String, String>()
       instId = if widget.instanceId.isNotEmpty: widget.instanceId else: (if widget.packageId.isNotEmpty: widget.packageId else: widget.workspace.name)

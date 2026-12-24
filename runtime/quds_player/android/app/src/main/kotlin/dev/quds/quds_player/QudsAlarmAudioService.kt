@@ -123,7 +123,8 @@ class QudsAlarmAudioService : Service() {
             afterBody: String = "",
             afterSubText: String = "",
             afterBaseMs: Long = 0L,
-            afterTimeoutMs: Long = 0L
+            afterTimeoutMs: Long = 0L,
+            mediaStream: Boolean = false
         ) {
             val intent = Intent(context, QudsAlarmAudioService::class.java).apply {
                 action = ACTION_PLAY
@@ -137,6 +138,7 @@ class QudsAlarmAudioService : Service() {
                 putExtra("afterSubText", afterSubText)
                 putExtra("afterBaseMs", afterBaseMs)
                 putExtra("afterTimeoutMs", afterTimeoutMs)
+                putExtra("mediaStream", mediaStream)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ContextCompat.startForegroundService(context, intent)
@@ -175,6 +177,7 @@ class QudsAlarmAudioService : Service() {
         val body = intent?.getStringExtra("body") ?: ""
         val soundPath = intent?.getStringExtra("soundPath") ?: ""
         val stopLabel = intent?.getStringExtra("stopLabel") ?: "إيقاف"
+        val mediaStream = intent?.getBooleanExtra("mediaStream", false) ?: false
 
         pendingAfterPkg = intent?.getStringExtra("packageId") ?: ""
         pendingAfterTitle = intent?.getStringExtra("afterTitle") ?: ""
@@ -199,11 +202,11 @@ class QudsAlarmAudioService : Service() {
             startForeground(NOTIFICATION_ID, notif)
         }
 
-        playAudio(soundPath)
+        playAudio(soundPath, mediaStream)
         return START_NOT_STICKY
     }
 
-    private fun playAudio(soundPath: String) {
+    private fun playAudio(soundPath: String, mediaStream: Boolean = false) {
         releasePlayer()
         acquireWakeLock()
 
@@ -211,20 +214,14 @@ class QudsAlarmAudioService : Service() {
             val mp = MediaPlayer()
             val isRemoteUrl = soundPath.startsWith("https://", ignoreCase = true) ||
                 soundPath.startsWith("http://", ignoreCase = true)
-            val isRecitationLocal = soundPath.contains("husary", ignoreCase = true) ||
-                soundPath.contains("quran", ignoreCase = true) ||
-                soundPath.contains("mushaf", ignoreCase = true)
-            val useMediaStream = isRemoteUrl || isRecitationLocal
+            val useMediaStream = mediaStream || isRemoteUrl
 
             val attrs = AudioAttributes.Builder()
                 .setUsage(
                     if (useMediaStream) AudioAttributes.USAGE_MEDIA
                     else AudioAttributes.USAGE_ALARM
                 )
-                .setContentType(
-                    if (useMediaStream) AudioAttributes.CONTENT_TYPE_SPEECH
-                    else AudioAttributes.CONTENT_TYPE_MUSIC
-                )
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build()
             mp.setAudioAttributes(attrs)
             mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)

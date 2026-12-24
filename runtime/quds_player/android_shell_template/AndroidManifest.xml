@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.quds.qapp.placeholder"
+    android:versionCode="1"
+    android:versionName="QUDS_VER_PLACEHOLDER">
+
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
+
+    <queries>
+        <package android:name="dev.quds.quds_player" />
+    </queries>
+
+    <application
+        android:label="QUDS_APP_LABEL_PLACEHOLDER"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:supportsRtl="true">
+
+        <activity
+            android:name="dev.quds.shell.LaunchActivity"
+            android:label="QUDS_APP_LABEL_PLACEHOLDER"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+
+            <meta-data
+                android:name="quds.pkg_id"
+                android:value="QUDS_PKG_ID_PLACEHOLDER" />
+            <meta-data
+                android:name="quds.qapp_path"
+                android:value="QUDS_QAPP_PATH_PLACEHOLDER" />
+            <meta-data
+                android:name="quds.app_label"
+                android:value="QUDS_APP_LABEL_PLACEHOLDER" />
+            <meta-data
+                android:name="quds.host_pkg"
+                android:value="dev.quds.quds_player" />
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

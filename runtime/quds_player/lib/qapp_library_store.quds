@@ -628,3 +628,102 @@ shareDataBackupFile(bytes: Uint8List, fileName: String, isArabic: bool) async ->
     return (if isArabic: "تم تصدير النسخة الاحتياطية إلى: {exported}" else: "Exported backup to: {exported}")
   return (if isArabic: "تم حفظ النسخة الاحتياطية في: {outFile.path}" else: "Saved backup at: {outFile.path}")
 
+class StandaloneInstallStatus:
+  installed: bool required
+  androidPackage: String required
+  versionName: String = ""
+
+class StandaloneInstallResult:
+  ok: bool required
+  needsPermission: bool = false
+  androidPackage: String = ""
+  apkSizeBytes: int = 0
+  message: String required
+
+checkStandaloneAndroidApp(appId: String) async -> Future<StandaloneInstallStatus>:
+  if not Platform.isAndroid or Platform.environment.containsKey("FLUTTER_TEST"):
+    return StandaloneInstallStatus(installed: false, androidPackage: "", versionName: "")
+  try:
+    ch = MethodChannel("quds.runtime/shortcuts")
+    args = Map<String, Object?>()
+    args["packageId"] = appId
+    res = await ch.invokeMethod<dynamic>("isStandaloneAppInstalled", args)
+    if res is Map:
+      rm = res as Map<dynamic, dynamic>
+      return StandaloneInstallStatus(
+        installed: rm["installed"] == true,
+        androidPackage: "{rm["androidPackage"] ?? ""}",
+        versionName: "{rm["versionName"] ?? ""}"
+      )
+  catch e:
+    return StandaloneInstallStatus(installed: false, androidPackage: "", versionName: "")
+  return StandaloneInstallStatus(installed: false, androidPackage: "", versionName: "")
+
+installQappAsStandaloneAndroidApp(rec: InstalledQappRecord, isArabic: bool, accentArgb: int) async -> Future<StandaloneInstallResult>:
+  m = rec.info.manifest
+  appName = m.displayName(isArabic: isArabic)
+  if not Platform.isAndroid:
+    return StandaloneInstallResult(
+      ok: false,
+      message: if isArabic: "التثبيت كتطبيق APK مستقل متاح حالياً على أندرويد." else: "Standalone APK installation is currently available on Android."
+    )
+  try:
+    ch = MethodChannel("quds.runtime/shortcuts")
+    args = Map<String, Object?>()
+    args["packageId"] = m.id
+    args["appName"] = appName
+    args["versionName"] = m.version
+    args["qappPath"] = rec.filePath
+    args["accentColor"] = accentArgb
+    if rec.iconPng != null and rec.iconPng!.isNotEmpty:
+      args["iconPng"] = rec.iconPng
+    res = await ch.invokeMethod<dynamic>("installStandaloneApp", args)
+    if res is Map:
+      rm = res as Map<dynamic, dynamic>
+      androidPkg = "{rm["androidPackage"] ?? ""}"
+      if rm["needsPermission"] == true:
+        return StandaloneInstallResult(
+          ok: false,
+          needsPermission: true,
+          androidPackage: androidPkg,
+          message: if isArabic: "فعّل خيار «السماح من هذا المصدر» لمشغّل قدس ثم اضغط تثبيت كتطبيق مستقل مرة أخرى." else: "Please enable \"Allow from this source\" for Quds Player, then tap Install as Standalone App again."
+        )
+      if rm["ok"] == true:
+        rawSz = rm["apkSizeBytes"]
+        szBytes = if rawSz is int: rawSz else: 0
+        kbLbl = if szBytes > 0: " ({(szBytes / 1024.0).toStringAsFixed(1)} KB)" else: ""
+        return StandaloneInstallResult(
+          ok: true,
+          androidPackage: androidPkg,
+          apkSizeBytes: szBytes,
+          message: if isArabic: "تم تجهيز تطبيق «{appName}» المستقل{kbLbl} — أكمل التثبيت من نافذة أندرويد." else: "Minted standalone app \"{appName}\"{kbLbl} — confirm in Android installer."
+        )
+      errMsg = "{rm["error"] ?? ""}"
+      return StandaloneInstallResult(
+        ok: false,
+        androidPackage: androidPkg,
+        message: if isArabic: "تعذّر تجهيز التطبيق المستقل: {errMsg}" else: "Failed to build standalone app: {errMsg}"
+      )
+  catch e:
+    return StandaloneInstallResult(
+      ok: false,
+      message: if isArabic: "تعذّر تثبيت التطبيق المستقل: {e}" else: "Failed to install standalone app: {e}"
+    )
+  return StandaloneInstallResult(
+    ok: false,
+    message: if isArabic: "تعذّر تجهيز التطبيق المستقل." else: "Failed to prepare standalone app."
+  )
+
+uninstallStandaloneAndroidApp(appId: String) async -> Future<bool>:
+  if not Platform.isAndroid or Platform.environment.containsKey("FLUTTER_TEST"):
+    return false
+  try:
+    ch = MethodChannel("quds.runtime/shortcuts")
+    args = Map<String, Object?>()
+    args["packageId"] = appId
+    ok = await ch.invokeMethod<bool>("uninstallStandaloneApp", args)
+    return ok == true
+  catch e:
+    return false
+
+

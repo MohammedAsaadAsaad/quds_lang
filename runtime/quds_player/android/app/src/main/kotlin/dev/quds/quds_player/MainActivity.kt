@@ -25,10 +25,13 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.graphics.Color
+import android.graphics.Typeface
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -36,13 +39,14 @@ import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-class MainActivity : FlutterActivity(), SensorEventListener {
+open class MainActivity : FlutterActivity(), SensorEventListener {
     private val channelName = "quds.runtime/shortcuts"
     private val systemServiceChannelName = "quds.runtime/system_service"
     private val capabilitiesChannelName = "quds.runtime/capabilities"
@@ -203,6 +207,106 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun buildAdaptiveIconTriple(
+        iconPng: ByteArray?,
+        accentColor: Int,
+        appName: String,
+    ): Triple<ByteArray, ByteArray, ByteArray> {
+        val raw = if (iconPng != null && iconPng.isNotEmpty()) {
+            try {
+                BitmapFactory.decodeByteArray(iconPng, 0, iconPng.size)
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+
+        val bgColor = if (raw != null && raw.width >= 4 && raw.height >= 4) {
+            val corners = listOf(
+                raw.getPixel(2, 2),
+                raw.getPixel(raw.width - 3, 2),
+                raw.getPixel(2, raw.height - 3),
+                raw.getPixel(raw.width - 3, raw.height - 3),
+            )
+            val opaque = corners.filter { Color.alpha(it) >= 220 }
+            if (opaque.isNotEmpty()) {
+                val r = opaque.sumOf { Color.red(it) } / opaque.size
+                val g = opaque.sumOf { Color.green(it) } / opaque.size
+                val b = opaque.sumOf { Color.blue(it) } / opaque.size
+                Color.rgb(r, g, b)
+            } else {
+                accentColor or 0xFF000000.toInt()
+            }
+        } else {
+            accentColor or 0xFF000000.toInt()
+        }
+
+        fun encodePng(bmp: Bitmap): ByteArray {
+            val out = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            bmp.recycle()
+            return out.toByteArray()
+        }
+
+        // 1. Adaptive Background (432x432 solid edge-matched color)
+        val bgBmp = Bitmap.createBitmap(432, 432, Bitmap.Config.ARGB_8888)
+        Canvas(bgBmp).drawColor(bgColor)
+
+        // 2. Adaptive Foreground (432x432 with icon centered inside safe zone)
+        val fgBmp = Bitmap.createBitmap(432, 432, Bitmap.Config.ARGB_8888)
+        val fgCanvas = Canvas(fgBmp)
+        if (raw != null) {
+            val pad = 54 // 324x324 centered (75% of 432px canvas, ideal for One UI & Pixel masks)
+            val dst = Rect(pad, pad, 432 - pad, 432 - pad)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            fgCanvas.drawBitmap(raw, null, dst, paint)
+        } else {
+            val glyph = appName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "Q"
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 176f
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+            }
+            val fm = textPaint.fontMetrics
+            val cy = 216f - (fm.ascent + fm.descent) / 2f
+            fgCanvas.drawText(glyph, 216f, cy, textPaint)
+        }
+
+        // 3. Legacy Launcher Icon (192x192 rounded square)
+        val legacyBmp = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
+        val legCanvas = Canvas(legacyBmp)
+        val legPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val legRectF = RectF(0f, 0f, 192f, 192f)
+        legPaint.color = bgColor
+        legCanvas.drawRoundRect(legRectF, 42f, 42f, legPaint)
+        if (raw != null) {
+            val clipOut = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
+            val c = Canvas(clipOut)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            c.drawRoundRect(legRectF, 42f, 42f, p)
+            p.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            c.drawBitmap(raw, null, Rect(0, 0, 192, 192), p)
+            legCanvas.drawBitmap(clipOut, 0f, 0f, null)
+            clipOut.recycle()
+        } else {
+            val glyph = appName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "Q"
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 96f
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+            }
+            val fm = textPaint.fontMetrics
+            val cy = 96f - (fm.ascent + fm.descent) / 2f
+            legCanvas.drawText(glyph, 96f, cy, textPaint)
+        }
+
+        raw?.recycle()
+        return Triple(encodePng(legacyBmp), encodePng(fgBmp), encodePng(bgBmp))
     }
 
     private fun copyUriToInbox(dataUri: Uri, prefix: String): String? {
@@ -463,6 +567,139 @@ class MainActivity : FlutterActivity(), SensorEventListener {
 
                     val ok = sm.requestPinShortcut(info, null)
                     result.success(ok)
+                }
+                "isStandaloneAppInstalled" -> {
+                    val pkgId = call.argument<String>("packageId") ?: ""
+                    val androidPkg = QudsWebApkMinter.sanitizeAndroidPackageName(pkgId)
+                    try {
+                        @Suppress("DEPRECATION")
+                        val pInfo = packageManager.getPackageInfo(androidPkg, 0)
+                        result.success(
+                            mapOf(
+                                "installed" to true,
+                                "androidPackage" to androidPkg,
+                                "versionName" to (pInfo.versionName ?: "")
+                            )
+                        )
+                    } catch (_: Exception) {
+                        result.success(
+                            mapOf(
+                                "installed" to false,
+                                "androidPackage" to androidPkg,
+                                "versionName" to ""
+                            )
+                        )
+                    }
+                }
+                "uninstallStandaloneApp" -> {
+                    val pkgId = call.argument<String>("packageId") ?: ""
+                    val androidPkg = QudsWebApkMinter.sanitizeAndroidPackageName(pkgId)
+                    try {
+                        @Suppress("DEPRECATION")
+                        val delIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$androidPkg")).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(delIntent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.success(false)
+                    }
+                }
+                "installStandaloneApp" -> {
+                    val pkgId = call.argument<String>("packageId") ?: ""
+                    val appName = call.argument<String>("appName") ?: pkgId
+                    val versionName = call.argument<String>("versionName") ?: "1.0.0"
+                    val qappPath = call.argument<String>("qappPath") ?: ""
+                    val iconPng = call.argument<ByteArray>("iconPng")
+                    val accentColor = call.argument<Number>("accentColor")?.toInt() ?: 0xFF0D9488.toInt()
+                    val androidPkg = QudsWebApkMinter.sanitizeAndroidPackageName(pkgId)
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        !packageManager.canRequestPackageInstalls()
+                    ) {
+                        try {
+                            val permIntent = Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:$packageName")
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(permIntent)
+                        } catch (_: Exception) {
+                        }
+                        result.success(
+                            mapOf(
+                                "ok" to false,
+                                "needsPermission" to true,
+                                "androidPackage" to androidPkg
+                            )
+                        )
+                        return@setMethodCallHandler
+                    }
+
+                    Thread {
+                        try {
+                            val tplBytes = assets.open("flutter_assets/assets/templates/quds_webapk_shell.apk")
+                                .use { it.readBytes() }
+                            val keyFile = File(filesDir, "quds_webapk_signing_key.bin")
+                            val identity = QudsApkSigner.loadOrCreateIdentity(keyFile)
+                            val (legacyPng, fgPng, bgPng) = buildAdaptiveIconTriple(iconPng, accentColor, appName)
+                            val minted = QudsWebApkMinter.mintSignedApk(
+                                templateApkBytes = tplBytes,
+                                packageId = pkgId,
+                                appLabel = appName,
+                                versionName = versionName,
+                                qappPath = qappPath,
+                                legacyIconPng = legacyPng,
+                                adaptiveFgPng = fgPng,
+                                adaptiveBgPng = bgPng,
+                                identity = identity,
+                            )
+                            val outDir = File(cacheDir, "standalone_apks")
+                            if (!outDir.exists()) outDir.mkdirs()
+                            val apkFile = File(outDir, "${minted.androidPackage}.apk")
+                            apkFile.writeBytes(minted.apkBytes)
+
+                            val uri = FileProvider.getUriForFile(
+                                this,
+                                "${packageName}.fileprovider",
+                                apkFile
+                            )
+                            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            runOnUiThread {
+                                try {
+                                    startActivity(installIntent)
+                                    result.success(
+                                        mapOf(
+                                            "ok" to true,
+                                            "androidPackage" to minted.androidPackage,
+                                            "versionCode" to minted.versionCode,
+                                            "apkSizeBytes" to minted.apkBytes.size
+                                        )
+                                    )
+                                } catch (e: Exception) {
+                                    result.success(
+                                        mapOf(
+                                            "ok" to false,
+                                            "error" to (e.message ?: e.toString())
+                                        )
+                                    )
+                                }
+                            }
+                        } catch (e: Throwable) {
+                            runOnUiThread {
+                                result.success(
+                                    mapOf(
+                                        "ok" to false,
+                                        "error" to (e.message ?: e.toString())
+                                    )
+                                )
+                            }
+                        }
+                    }.start()
                 }
                 else -> result.notImplemented()
             }

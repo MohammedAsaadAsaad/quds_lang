@@ -1,8 +1,11 @@
-# نقطة الدخول لتطبيق مشغّل قدس (Quds Player / Runtime v1.3) — مكتوب 100% بلغة قدس (Quds 1.2)
+# نقطة الدخول لتطبيق مشغّل قدس (Quds Player / Runtime v2.14) — مكتوب 100% بلغة قدس (Quds 1.2)
+use dart:io
+use dart:ui
 use package:flutter/material.dart
 use package:quds/interpreter.dart
 use package:quds/interpreter_isolate.dart
 use package:quds_studio/standalone_app_page.dart
+use player_capabilities_hub
 use player_home_page
 use player_settings_store
 use qapp_library_store
@@ -21,12 +24,38 @@ _extractLaunchPath(args: List<String>) -> String?:
     i += 1
   return null
 
+class _StandaloneRouteTarget:
+  qappPath: String = ""
+  packageId: String = ""
+
+_parseStandaloneInitialRoute(routeName: String) -> _StandaloneRouteTarget?:
+  trimmed = routeName.trim()
+  if not trimmed.startsWith("/standalone"):
+    return null
+  parsed = Uri.tryParse(trimmed)
+  if parsed == null:
+    return null
+  p = (parsed.queryParameters["path"] ?? "").trim()
+  pkg = (parsed.queryParameters["pkg"] ?? "").trim()
+  if p.isEmpty and pkg.isEmpty:
+    return null
+  return _StandaloneRouteTarget(qappPath: p, packageId: pkg)
+
 main(args: List<String>) -> void:
-  launchPath = _extractLaunchPath(args)
-  runApp(QudsPlayerApp(launchQappPath: launchPath))
+  WidgetsFlutterBinding.ensureInitialized()
+  var launchPath = _extractLaunchPath(args)
+  var launchPkgId: String? = null
+  routeTarget = _parseStandaloneInitialRoute(PlatformDispatcher.instance.defaultRouteName)
+  if routeTarget != null:
+    if routeTarget.qappPath.isNotEmpty:
+      launchPath = routeTarget.qappPath
+    if routeTarget.packageId.isNotEmpty:
+      launchPkgId = routeTarget.packageId
+  runApp(QudsPlayerApp(launchQappPath: launchPath, launchPackageId: launchPkgId))
 
 class QudsPlayerApp extends StatefulWidget:
   launchQappPath: String? = null
+  launchPackageId: String? = null
 
   createState() -> State<QudsPlayerApp> = _QudsPlayerAppState()
 
@@ -76,8 +105,10 @@ class _QudsPlayerAppState extends State<QudsPlayerApp>:
       colorScheme: ColorScheme.light(primary: Color(0xFF0D9488), secondary: Color(0xFFD97706), surface: Color(0xFFFFFFFF))
     theme = if isDark: darkTheme else: lightTheme
 
-    launchTarget = widget.launchQappPath
-    homeWidget = if launchTarget != null and launchTarget.isNotEmpty: _DirectQappWindowHost(qappPath: launchTarget, isArabic: isArabic) else: QudsPlayerHomePage(isArabic: isArabic, isDark: isDark, settings: settings, onToggleLanguage: _toggleLang, onToggleTheme: _toggleTheme, onSettingsChanged: _persistSettings)
+    launchTarget = widget.launchQappPath ?? ""
+    launchPkg = widget.launchPackageId ?? ""
+    isDirectStandalone = launchTarget.isNotEmpty or launchPkg.isNotEmpty
+    homeWidget = if isDirectStandalone: _DirectQappWindowHost(qappPath: launchTarget, packageId: launchPkg, isArabic: isArabic) else: QudsPlayerHomePage(isArabic: isArabic, isDark: isDark, settings: settings, onToggleLanguage: _toggleLang, onToggleTheme: _toggleTheme, onSettingsChanged: _persistSettings)
 
     return MaterialApp:
       title: if isArabic: "مشغّل قدس" else: "Quds Player"
@@ -87,7 +118,8 @@ class _QudsPlayerAppState extends State<QudsPlayerApp>:
       home: homeWidget
 
 class _DirectQappWindowHost extends StatefulWidget:
-  qappPath: String required
+  qappPath: String = ""
+  packageId: String = ""
   isArabic: bool = true
 
   createState() -> State<_DirectQappWindowHost> = _DirectQappWindowHostState()
@@ -95,9 +127,11 @@ class _DirectQappWindowHost extends StatefulWidget:
 class _DirectQappWindowHostState extends State<_DirectQappWindowHost>:
   var resolvedPage: Widget? = null
   var errorText: String? = null
+  var loadedSettings: QudsPlayerSettings = QudsPlayerSettings()
 
   initState() -> void:
     super.initState()
+    installQudsPlayerCapabilityDelegate()
     _loadAndMount()
 
   _parseColorHex(hexStr: String) -> Color:
@@ -108,9 +142,36 @@ class _DirectQappWindowHostState extends State<_DirectQappWindowHost>:
         return Color(val)
     return Color(0xFF14B8A6)
 
+  _resolveTargetRecord() async -> Future<InstalledQappRecord?>:
+    var found: InstalledQappRecord? = null
+    if widget.qappPath.isNotEmpty and File(widget.qappPath).existsSync():
+      try:
+        found = await loadQappRecordFromPath(widget.qappPath)
+      catch e:
+        found = null
+    if found != null:
+      return found
+    if widget.packageId.isNotEmpty:
+      installed = await loadInstalledQapps()
+      for item in installed:
+        if item.info.manifest.id == widget.packageId:
+          return item
+    return null
+
+  _handleStandalonePermissionDecision(appId: String, cap: String, granted: bool) async -> Future<Set<String>>:
+    loadedSettings.setCapabilityAllowed(appId, cap, granted)
+    await savePlayerSettings(loadedSettings)
+    return loadedSettings.deniedSetFor(appId)
+
   _loadAndMount() async -> Future<void>:
     try:
-      rec = await loadQappRecordFromPath(widget.qappPath)
+      rec = await _resolveTargetRecord()
+      if rec == null:
+        if mounted:
+          updMiss = () -> :
+            errorText = if widget.isArabic: "لم يتم العثور على حزمة التطبيق داخل مشغّل قدس. أعد تثبيت الحزمة من المشغّل." else: "Package not found in Quds Player. Please reinstall the .qapp inside Quds Player."
+          setState(updMiss)
+        return
       if not rec.compatibility.compatible:
         if mounted:
           updErr = () -> :
@@ -118,18 +179,24 @@ class _DirectQappWindowHostState extends State<_DirectQappWindowHost>:
           setState(updErr)
         return
       playerCfg = await loadPlayerSettings()
-      deniedCaps = playerCfg.deniedSetFor(rec.info.manifest.id)
+      loadedSettings = playerCfg
+      m = rec.info.manifest
+      appId = m.id
+      deniedCaps = playerCfg.deniedSetFor(appId)
       decoded = QappCodec.decode(rec.bytes, enforceRuntime: hostRuntimeInfo())
       ws = decoded.package.toWorkspace()
-      titleText = rec.info.manifest.displayName(isArabic: widget.isArabic)
-      accent = _parseColorHex(rec.info.manifest.accentColor)
+      titleText = m.displayName(isArabic: widget.isArabic)
+      accent = _parseColorHex(m.accentColor)
+      registerPackageNotificationMeta(appId, titleText, rec.filePath, rec.iconPng, accent.toARGB32())
       entrySrc = ws.readFile(ws.entryPoint) ?? ""
       isDeclarativeUi = entrySrc.contains("quds:ui") and entrySrc.contains("render(")
-      pageWidget = if isDeclarativeUi: QudsUiAppPage(title: titleText, accentColor: accent, workspace: ws, workDirPath: rec.workDirPath, isArabic: widget.isArabic, deniedCapabilities: deniedCaps) else: QudsStandaloneAppPage(title: titleText, accentColor: accent, workspace: ws, isArabic: widget.isArabic, isDark: true, compactControls: rec.info.manifest.compactControls, showTopBar: false, onConfigureSession: (sess: QudsSession) -> attachPerAppWorkDirModules(sess, rec.workDirPath, deniedCapabilities: deniedCaps))
+      onPermDec = (cap: String, granted: bool) -> _handleStandalonePermissionDecision(appId, cap, granted)
+      pageWidget = if isDeclarativeUi: QudsUiAppPage(title: titleText, accentColor: accent, workspace: ws, workDirPath: rec.workDirPath, isArabic: widget.isArabic, packageId: appId, instanceId: appId, instanceName: titleText, env: m.defaultEnv, deniedCapabilities: deniedCaps, iconPng: rec.iconPng, onPermissionDecision: onPermDec) else: QudsStandaloneAppPage(title: titleText, accentColor: accent, workspace: ws, isArabic: widget.isArabic, isDark: true, compactControls: m.compactControls, showTopBar: false, onConfigureSession: (sess: QudsSession) -> attachPerAppWorkDirModules(sess, rec.workDirPath, deniedCapabilities: deniedCaps))
       if mounted:
         updOk = () -> :
           resolvedPage = pageWidget
         setState(updOk)
+      await consumePendingHostNotificationAction()
     catch e:
       if mounted:
         updFail = () -> :

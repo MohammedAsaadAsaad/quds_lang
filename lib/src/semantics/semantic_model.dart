@@ -234,6 +234,9 @@ class SemanticModel {
 
   /// Const constructor calls. The value is the instantiated parameter list.
   final constCalls = <CallExpression, ConstConstructor>{};
+
+  /// Synthetic `result` symbols bound inside function `ensure` / `ensure!` contracts (QUDS-172).
+  final ensureResultSymbols = <FunctionDeclaration, Symbol>{};
   final imports = <ImportDeclaration>[];
   final warnings = <CompilerException>[];
   final enumNames = <String>{};

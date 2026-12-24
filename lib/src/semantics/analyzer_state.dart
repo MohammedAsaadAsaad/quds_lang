@@ -546,6 +546,8 @@ abstract class _AnalyzerBase {
       Map<String, String> parameterBounds = const {},
       Map<String, String> defaultSubstitution = const {},
       String? declaredReturnType});
+  (bool, Object?) _tryEvalStaticContract(
+      Expression expr, Map<String, Object?> env);
   DartShape? _nativeShape(String type);
   bool _typedStorage(String type);
   String? _listElement(String type);

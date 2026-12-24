@@ -295,6 +295,16 @@ mixin _StatementParserMixin on _ParserBase {
     }
     if (word('for')) return forStatement(span);
     if (word('try')) return tryStatement(span);
+    if (word('ensure') &&
+        (peek().kind == TokenKind.bang ||
+            (!functionAhead() &&
+                peek().kind != TokenKind.equals &&
+                peek().kind != TokenKind.colon &&
+                peek().kind != TokenKind.dot))) {
+      fail(
+          'ensure / ensure! contracts must appear at the start of the function body before any statements',
+          span);
+    }
     if (word('require') || word('check') || word('assert')) {
       final kind = take().lexeme;
       final condition = expression(bare: true);

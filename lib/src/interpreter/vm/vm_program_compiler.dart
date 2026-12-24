@@ -52,6 +52,8 @@ class QudsBytecodeCompiler {
           fn.annotations.isNotEmpty ||
           fn.generator.isNotEmpty ||
           fn.typeParameters.isNotEmpty ||
+          fn.requires.isNotEmpty ||
+          fn.ensures.isNotEmpty ||
           fn.parameters.any(
             (p) => p.isNamed || p.variadic || p.defaultValue != null,
           )) {

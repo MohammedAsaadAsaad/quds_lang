@@ -1357,34 +1357,39 @@ mixin _ExpressionEmitter on _DartEmitterBase {
 
   String _lambda(Lambda node) {
     final savedReturn = _returnView;
+    final savedEnsures = _activeEnsures;
+    final savedEnsureName = _activeEnsureResultName;
     _returnView = null;
-    if (packetValueLayout(node.parameters)) {
-      final text = _packetLambda(node);
+    _activeEnsures = const [];
+    _activeEnsureResultName = null;
+    try {
+      if (packetValueLayout(node.parameters)) {
+        return _packetLambda(node);
+      }
+      if (node.parameters.any((parameter) => parameter.needsAdapter)) {
+        return _shapedLambda(node, savedReturn);
+      }
+      final parameters = node.parameters
+          .map((p) =>
+              '${_dartType(model.declarations[p]!.type)} ${model.declarations[p]!.dartName}')
+          .join(', ');
+      final async = _lambdaModifier(node);
+      if (node.expressionBody case final value?) {
+        return '(($parameters) $async=> ${expression(value)})';
+      }
+      final savedDepth = _depth;
+      _depth = 0;
+      final body = _captureBlock(() {
+        _hoistOnce(node.body);
+        statements(node.body!);
+      });
+      _depth = savedDepth;
+      return '(($parameters) $async{\n$body})';
+    } finally {
       _returnView = savedReturn;
-      return text;
+      _activeEnsures = savedEnsures;
+      _activeEnsureResultName = savedEnsureName;
     }
-    if (node.parameters.any((parameter) => parameter.needsAdapter)) {
-      return _shapedLambda(node, savedReturn);
-    }
-    final parameters = node.parameters
-        .map((p) =>
-            '${_dartType(model.declarations[p]!.type)} ${model.declarations[p]!.dartName}')
-        .join(', ');
-    final async = _lambdaModifier(node);
-    if (node.expressionBody case final value?) {
-      final text = '(($parameters) $async=> ${expression(value)})';
-      _returnView = savedReturn;
-      return text;
-    }
-    final savedDepth = _depth;
-    _depth = 0;
-    final body = _captureBlock(() {
-      _hoistOnce(node.body);
-      statements(node.body!);
-    });
-    _depth = savedDepth;
-    _returnView = savedReturn;
-    return '(($parameters) $async{\n$body})';
   }
 
   String _packetLambda(Lambda node) {

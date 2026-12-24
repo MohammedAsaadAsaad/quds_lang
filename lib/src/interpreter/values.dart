@@ -325,6 +325,8 @@ class QudsUserFunction extends QudsCallable {
     this.isDecorator = false,
     this.isContextManager = false,
     this.memoizeMaxSize,
+    this.requires = const <ContractClause>[],
+    this.ensures = const <ContractClause>[],
     Map<String, Object?>? memoCache,
   }) : memoCache =
             memoizeMaxSize != null ? (memoCache ?? <String, Object?>{}) : null;
@@ -344,6 +346,8 @@ class QudsUserFunction extends QudsCallable {
   final bool isDecorator;
   final bool isContextManager;
   final int? memoizeMaxSize;
+  final List<ContractClause> requires;
+  final List<ContractClause> ensures;
   final Map<String, Object?>? memoCache;
 
   QudsUserFunction bind(QudsInstance instance) => QudsUserFunction(
@@ -361,6 +365,8 @@ class QudsUserFunction extends QudsCallable {
         isDecorator: isDecorator,
         isContextManager: isContextManager,
         memoizeMaxSize: memoizeMaxSize,
+        requires: requires,
+        ensures: ensures,
         memoCache: memoizeMaxSize == null
             ? null
             : instance.memoCaches.putIfAbsent(name, () => <String, Object?>{}),

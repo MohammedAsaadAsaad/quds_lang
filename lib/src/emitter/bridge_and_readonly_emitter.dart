@@ -2366,6 +2366,11 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
         ? '${symbol.type.startsWith('readonly ') ? 'readonly ' : ''}${returned.substring(container.length, returned.length - 1)}'
         : symbol.type;
     _returnView = _readonlyBoundary(bodyReturn);
+    final savedEnsures = _activeEnsures;
+    final savedEnsureName = _activeEnsureResultName;
+    final ensureSym = model.ensureResultSymbols[node];
+    _activeEnsures = node.ensures;
+    _activeEnsureResultName = ensureSym?.dartName;
     final memoMax = nameOverride == null ? model.memoizedFunctions[node] : null;
     if (memoMax != null) {
       final cacheName = '_qMemo_${symbol.dartName}';
@@ -2406,6 +2411,7 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
       for (final check in checks) {
         line(check);
       }
+      _emitContractRequires(node.requires);
       if (isInstanceMethod) {
         line(
             'final $activeCache = $cacheName[this] ??= <Object?, $cacheValType>{};');
@@ -2420,10 +2426,15 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
       line('}');
       if (node.expressionBody case final value?) {
         final text = _wrapReturn(expression(value));
+        final resVar = _activeEnsureResultName ?? '_qRes';
         if (node.isAsync) {
-          line('final $bodyRetDart _qRes = await (() async => $text)();');
+          line('final $bodyRetDart $resVar = await (() async => $text)();');
         } else {
-          line('final $bodyRetDart _qRes = $text;');
+          line('final $bodyRetDart $resVar = $text;');
+        }
+        _emitContractEnsures(node.ensures);
+        if (resVar != '_qRes') {
+          line('final $bodyRetDart _qRes = $resVar;');
         }
       } else {
         final invokePrefix = node.isAsync ? 'await (() async {' : '(() {';
@@ -2462,7 +2473,11 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
       line('}');
     } else if (node.expressionBody case final value?) {
       final text = _wrapReturn(expression(value));
-      if (checks.isEmpty && views.isEmpty && namedAliases.isEmpty) {
+      if (checks.isEmpty &&
+          views.isEmpty &&
+          namedAliases.isEmpty &&
+          node.requires.isEmpty &&
+          node.ensures.isEmpty) {
         line(
             '$staticPrefix${_dartType(symbol.type)} $title$generics($parameters) ${async}=> $text;');
       } else {
@@ -2478,7 +2493,20 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
         for (final check in checks) {
           line(check);
         }
-        line('return $text;');
+        _emitContractRequires(node.requires);
+        if (node.ensures.isNotEmpty) {
+          if (bodyReturn == 'void') {
+            line('$text;');
+            _emitContractEnsures(node.ensures);
+          } else {
+            final resVar = _activeEnsureResultName ?? '_qResult_${_temps++}';
+            line('final $resVar = $text;');
+            _emitContractEnsures(node.ensures);
+            line('return $resVar;');
+          }
+        } else {
+          line('return $text;');
+        }
         _depth--;
         line('}');
       }
@@ -2495,12 +2523,18 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
       for (final check in checks) {
         line(check);
       }
+      _emitContractRequires(node.requires);
       if (propagate || doReturn) {
         line('try {');
         _depth++;
       }
       _hoistOnce(node.body);
       statements(node.body!);
+      if (node.ensures.isNotEmpty &&
+          bodyReturn == 'void' &&
+          !_endsWithTerminalReturn(node.body!)) {
+        _emitContractEnsures(node.ensures);
+      }
       if (propagate || doReturn) {
         _depth--;
         if (propagate) {
@@ -2509,21 +2543,81 @@ mixin _BridgeAndReadonlyEmitter on _DartEmitterBase {
         }
         if (doReturn) {
           _useReturn = true;
-          line(propagate
-              ? '} on _QudsReturn catch (returned) {'
-              : '} on _QudsReturn catch (returned) {');
-          line(symbol.type == 'void'
-              ? '  return;'
-              : '  return returned.value as ${_dartType(symbol.type)};');
+          line('} on _QudsReturn catch (returned) {');
+          if (node.ensures.isNotEmpty) {
+            _depth++;
+            if (bodyReturn == 'void') {
+              _emitContractEnsures(node.ensures);
+              line('return;');
+            } else {
+              final resVar = _activeEnsureResultName ?? '_qResult_${_temps++}';
+              line(
+                  'final $resVar = returned.value as ${_dartType(bodyReturn)};');
+              _emitContractEnsures(node.ensures);
+              line('return $resVar;');
+            }
+            _depth--;
+          } else {
+            line(symbol.type == 'void'
+                ? '  return;'
+                : '  return returned.value as ${_dartType(symbol.type)};');
+          }
         }
         line('}');
       }
       _depth--;
       line('}');
     }
+    _activeEnsures = savedEnsures;
+    _activeEnsureResultName = savedEnsureName;
     _returnView = savedReturn;
     _openGenerics = savedGenerics;
     _guardEnvironment = savedGuardEnvironment;
+  }
+
+  bool _endsWithTerminalReturn(List<Statement> stmts) {
+    if (stmts.isEmpty) return false;
+    final last = stmts.last;
+    return last is ReturnStatement ||
+        last is ThrowStatement ||
+        last is RethrowStatement;
+  }
+
+  void _emitContractRequires(List<ContractClause> requires) {
+    for (final clause in requires) {
+      final cond = expression(clause.condition);
+      final defaultMsg =
+          'require failed${clause.source != null ? ': ${clause.source}' : ''}';
+      final msgExpr = clause.message != null
+          ? expression(clause.message!)
+          : '"${_quote(defaultMsg)}"';
+      line('if (!($cond)) {');
+      _depth++;
+      line('throw ArgumentError($msgExpr);');
+      _depth--;
+      line('}');
+    }
+  }
+
+  @override
+  void _emitContractEnsures(List<ContractClause> ensures) {
+    for (final clause in ensures) {
+      final cond = expression(clause.condition);
+      final defaultMsg =
+          '${clause.kind} failed${clause.source != null ? ': ${clause.source}' : ''}';
+      final msgExpr = clause.message != null
+          ? expression(clause.message!)
+          : '"${_quote(defaultMsg)}"';
+      if (clause.isStrict) {
+        line('if (!($cond)) {');
+        _depth++;
+        line('throw StateError($msgExpr);');
+        _depth--;
+        line('}');
+      } else {
+        line('assert($cond, $msgExpr);');
+      }
+    }
   }
 
   String _propagateReturn(String returnType) {

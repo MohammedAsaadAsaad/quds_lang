@@ -22,12 +22,19 @@ void walkAst(Node node, void Function(Node node) visit,
           :final expressionBody,
           :final annotations,
           :final typeParameters,
+          :final requires,
+          :final ensures,
         ):
         _nodes(parameters, visit);
         _nodes(annotations, visit);
         _nodes(typeParameters, visit);
+        _nodes(requires, visit);
+        _nodes(ensures, visit);
         _optional(expressionBody, visit);
         _nodes(body, visit);
+      case ContractClause(:final condition, :final message):
+        visit(condition);
+        _optional(message, visit);
       case Metadata(:final arguments):
         _nodes(arguments, visit);
       case Parameter(:final defaultValue):

@@ -50,6 +50,7 @@ const _controlKeywords = <String>{
   'with',
   'yield',
   'require',
+  'ensure',
   'check',
   'assert',
   'raise',

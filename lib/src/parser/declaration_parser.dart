@@ -30,6 +30,7 @@ mixin _DeclarationParserMixin on _ParserBase {
       'for',
       'when',
       'require',
+      'ensure',
       'check',
       'assert',
       'defer',
@@ -62,9 +63,19 @@ mixin _DeclarationParserMixin on _ParserBase {
             if (k < tokens.length && tokens[k].kind == TokenKind.star) k++;
           }
           final next = tokens[k].kind;
+          final isInlineContract = next == TokenKind.identifier &&
+              (tokens[k].lexeme == 'require' || tokens[k].lexeme == 'ensure');
+          final isIndentedContract = next == TokenKind.newline &&
+              k + 2 < tokens.length &&
+              tokens[k + 1].kind == TokenKind.indent &&
+              tokens[k + 2].kind == TokenKind.identifier &&
+              (tokens[k + 2].lexeme == 'require' ||
+                  tokens[k + 2].lexeme == 'ensure');
           if (next != TokenKind.colon &&
               next != TokenKind.arrow &&
               next != TokenKind.equals &&
+              !isInlineContract &&
+              !isIndentedContract &&
               !(allowBodyless &&
                   (next == TokenKind.newline ||
                       next == TokenKind.eof ||
@@ -600,6 +611,96 @@ mixin _DeclarationParserMixin on _ParserBase {
     String? returnType;
     if (match(TokenKind.arrow)) returnType = typeName();
     _whereClause(typeParameters);
+
+    final requires = <ContractClause>[];
+    final ensures = <ContractClause>[];
+    var seenEnsure = false;
+    var indentedHeaderContracts = false;
+
+    bool isContractKeywordHere() {
+      if (word('ensure')) {
+        if (peek().kind == TokenKind.bang) return true;
+        return !functionAhead() &&
+            peek().kind != TokenKind.equals &&
+            peek().kind != TokenKind.colon &&
+            peek().kind != TokenKind.dot;
+      }
+      if (word('require')) {
+        return !functionAhead() &&
+            peek().kind != TokenKind.equals &&
+            peek().kind != TokenKind.colon &&
+            peek().kind != TokenKind.dot;
+      }
+      return false;
+    }
+
+    List<ContractClause> parseContractClauses(String kind, SourceSpan cSpan) {
+      final exprs = <Expression>[expression()];
+      while (match(TokenKind.comma)) {
+        exprs.add(expression());
+      }
+      Expression? msg;
+      if (word('else')) {
+        take();
+        msg = expression();
+      } else if (exprs.length == 2 &&
+          ((exprs[1] is Literal && (exprs[1] as Literal).value is String) ||
+              exprs[1] is InterpolatedString)) {
+        // Backwards-compatible legacy form: `require cond, "message"`.
+        msg = exprs.removeLast();
+      }
+      return [
+        for (final cond in exprs)
+          ContractClause(
+            cond,
+            extent(cSpan),
+            kind: kind,
+            message: msg,
+            source: _snippet(cond.span),
+          ),
+      ];
+    }
+
+    void consumeHeaderContractLine({required bool consumeNewline}) {
+      final cSpan = current.span;
+      final kw = take().lexeme;
+      final isStrict = kw == 'ensure' && match(TokenKind.bang);
+      final kind = kw == 'require'
+          ? 'require'
+          : isStrict
+              ? 'ensure!'
+              : 'ensure';
+      if (kind == 'require' && seenEnsure) {
+        fail('require contracts must appear before ensure / ensure!', cSpan);
+      }
+      if (kind != 'require') seenEnsure = true;
+      final parsed = parseContractClauses(kind, cSpan);
+      if (kind == 'require') {
+        requires.addAll(parsed);
+      } else {
+        ensures.addAll(parsed);
+      }
+      if (consumeNewline) endLine();
+    }
+
+    // Inline header contracts before `=` or `:` (e.g. `f(x: int) -> int require x > 0 ensure result >= 0 = x`)
+    while (!isExternal && isContractKeywordHere()) {
+      consumeHeaderContractLine(consumeNewline: false);
+    }
+
+    // Multi-line indented header contracts before `=` (e.g. `f(x: int) -> int\n  require ...\n  ensure ...\n  = expr`)
+    if (!isExternal &&
+        at(TokenKind.newline) &&
+        peek(1).kind == TokenKind.indent &&
+        (peek(2).lexeme == 'require' || peek(2).lexeme == 'ensure')) {
+      indentedHeaderContracts = true;
+      take(); // newline
+      take(); // indent
+      while (isContractKeywordHere()) {
+        consumeHeaderContractLine(consumeNewline: true);
+      }
+    }
+
     if (isExternal) {
       if (at(TokenKind.equals) || at(TokenKind.colon)) {
         fail('An external function cannot have a body');
@@ -618,7 +719,9 @@ mixin _DeclarationParserMixin on _ParserBase {
           typeParameters: typeParameters,
           documentation: documentation,
           isDecorator: isDecorator,
-          isExternal: true);
+          isExternal: true,
+          requires: requires,
+          ensures: ensures);
     }
     if (match(TokenKind.equals)) {
       if (generator.isNotEmpty) fail('A generator body is a suite');
@@ -628,6 +731,9 @@ mixin _DeclarationParserMixin on _ParserBase {
           value is! WithExpression &&
           !(value is IfExpression && !at(TokenKind.newline))) {
         endLine();
+      }
+      if (indentedHeaderContracts) {
+        expect(TokenKind.dedent, 'end of contract header');
       }
       return FunctionDeclaration(
           nameText, parameters, returnType, null, value, extent(span),
@@ -641,10 +747,92 @@ mixin _DeclarationParserMixin on _ParserBase {
           isStatic: isStatic,
           typeParameters: typeParameters,
           documentation: documentation,
-          isDecorator: isDecorator);
+          isDecorator: isDecorator,
+          requires: requires,
+          ensures: ensures);
     }
+    if (indentedHeaderContracts) {
+      fail('Expected = after indented contract header');
+    }
+
+    // Block-bodied function: enforce leading contracts before any body statement,
+    // and strictly require before ensure / ensure!.
+    expect(TokenKind.colon, ':');
+    endLine();
+    expect(TokenKind.indent, 'indented block');
+    final body = <Statement>[];
+    var seenBodyStatement = false;
+    final hasParams = parameters.isNotEmpty;
+
+    while (
+        _pending.isNotEmpty || (!at(TokenKind.dedent) && !at(TokenKind.eof))) {
+      try {
+        if (_pending.isEmpty && word('ensure') && isContractKeywordHere()) {
+          final cSpan = current.span;
+          if (seenBodyStatement) {
+            fail(
+                'ensure / ensure! contracts must appear at the start of the function body before any statements',
+                cSpan);
+          }
+          take();
+          final isStrict = match(TokenKind.bang);
+          final kind = isStrict ? 'ensure!' : 'ensure';
+          seenEnsure = true;
+          ensures.addAll(parseContractClauses(kind, cSpan));
+          endLine();
+          continue;
+        }
+        if (_pending.isEmpty && word('require') && isContractKeywordHere()) {
+          final cSpan = current.span;
+          if (seenEnsure) {
+            fail(
+                'require contracts must appear before ensure / ensure!', cSpan);
+          }
+          if (!seenBodyStatement) {
+            // In parameterless `main()`, keep leading `require` statements as
+            // ordinary body assertions unless `else` or multiple clauses are used,
+            // OR let them be promoted as preconditions when the function has parameters
+            // or `ensure` follows. Promoting leading `require` in ALL functions works
+            // cleanly as long as parameterless `main()` can still have mid-body `require`.
+            take();
+            requires.addAll(parseContractClauses('require', cSpan));
+            endLine();
+            continue;
+          }
+          // `require` appeared AFTER a regular body statement:
+          // Reject for any parameterized function or any function with `ensure` contracts!
+          if (hasParams || ensures.isNotEmpty) {
+            fail(
+                'Function require contracts must appear at the start of the function body before any statements',
+                cSpan);
+          }
+          // Also reject `require ... else "..."` anywhere mid-body even in 0-param functions.
+          var hasElseOnLine = false;
+          for (var look = 1; index + look < tokens.length; look++) {
+            final tk = tokens[index + look];
+            if (tk.kind == TokenKind.newline || tk.kind == TokenKind.eof) break;
+            if (tk.kind == TokenKind.identifier && tk.lexeme == 'else') {
+              hasElseOnLine = true;
+              break;
+            }
+          }
+          if (hasElseOnLine) {
+            fail(
+                'Function require contracts must appear at the start of the function body before any statements',
+                cSpan);
+          }
+        }
+        seenBodyStatement = true;
+        body.add(statement());
+      } on CompilerException catch (error) {
+        _record(error);
+      }
+    }
+    expect(TokenKind.dedent, 'end of block');
+    final wrappedBody = _wrapScopedUsing(body);
+
     return FunctionDeclaration(
-        nameText, parameters, returnType, block(), null, extent(span),
+        nameText, parameters, returnType, wrappedBody, null, extent(span),
         isAsync: isAsync,
         annotations: notes,
         generator: generator,
@@ -655,7 +843,9 @@ mixin _DeclarationParserMixin on _ParserBase {
         isStatic: isStatic,
         typeParameters: typeParameters,
         documentation: documentation,
-        isDecorator: isDecorator);
+        isDecorator: isDecorator,
+        requires: requires,
+        ensures: ensures);
   }
 
   ClassDeclaration enumDeclaration(SourceSpan span, List<Metadata> notes,

@@ -106,6 +106,20 @@ mixin _StatementEmitter on _DartEmitterBase {
           line(node.value == null
               ? 'throw _QudsReturn(null);'
               : 'throw _QudsReturn(${_wrapReturn(expression(node.value!))});');
+        } else if (_activeEnsures.isNotEmpty) {
+          if (node.value == null) {
+            _emitContractEnsures(_activeEnsures);
+            line('return;');
+          } else {
+            final resVar = _activeEnsureResultName ?? '_qResult_${_temps++}';
+            line('{');
+            _depth++;
+            line('final $resVar = ${_wrapReturn(expression(node.value!))};');
+            _emitContractEnsures(_activeEnsures);
+            line('return $resVar;');
+            _depth--;
+            line('}');
+          }
         } else {
           line(node.value == null
               ? 'return;'

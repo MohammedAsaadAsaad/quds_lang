@@ -2604,7 +2604,24 @@ String _signature(Compilation compilation, FunctionDeclaration function) {
   final returned = compilation.semantics.declarations[function]?.type ??
       function.returnType ??
       'void';
-  return compilation.semantics.displayType('($parameters) -> $returned');
+  final base = compilation.semantics.displayType('($parameters) -> $returned');
+  if (function.requires.isEmpty && function.ensures.isEmpty) return base;
+  final parts = <String>[base];
+  if (function.requires.isNotEmpty) {
+    final reqs = function.requires
+        .map((c) => c.source ?? '')
+        .where((s) => s.isNotEmpty)
+        .join(', ');
+    if (reqs.isNotEmpty) parts.add('require $reqs');
+  }
+  if (function.ensures.isNotEmpty) {
+    final ens = function.ensures
+        .map((c) => '${c.kind} ${c.source ?? ''}'.trim())
+        .where((s) => s.isNotEmpty)
+        .join(', ');
+    if (ens.isNotEmpty) parts.add(ens);
+  }
+  return parts.join(' | ');
 }
 
 List<Map<String, Object?>> _symbolItems(

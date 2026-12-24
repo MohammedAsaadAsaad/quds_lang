@@ -16,6 +16,8 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
         returnType: method.returnType ?? '',
         closure: env,
         span: method.span,
+        requires: method.requires,
+        ensures: method.ensures,
       );
       if (method.conversionKind.isNotEmpty) {
         _customConversions.add(fn);
@@ -388,6 +390,8 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
             closure: env,
             span: m.span,
             definingClass: existing,
+            requires: m.requires,
+            ensures: m.ensures,
           );
           if (m.conversionKind.isNotEmpty) {
             existing.conversions.add(fn);
@@ -418,6 +422,8 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
           returnType: m.returnType ?? '',
           closure: env,
           span: m.span,
+          requires: m.requires,
+          ensures: m.ensures,
         );
         if (m.conversionKind.isNotEmpty) {
           _customConversions.add(fn);
@@ -497,6 +503,8 @@ mixin _ClassInstanceEvalMixin on _QudsEvaluatorBase {
         span: m.span,
         definingClass: klass,
         memoizeMaxSize: parseMemoizeMaxSize(m.annotations),
+        requires: m.requires,
+        ensures: m.ensures,
       );
       final hasMethodDecs = _hasRuntimeDecorators(m.annotations);
       if (m.conversionKind.isNotEmpty) {

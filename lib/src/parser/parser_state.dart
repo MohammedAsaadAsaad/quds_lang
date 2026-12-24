@@ -182,6 +182,10 @@ abstract class _ParserBase {
 
   List<Statement> block({bool colonTaken = false, bool topLevel = false});
 
+  String _snippet(SourceSpan span);
+
+  List<Statement> _wrapScopedUsing(List<Statement> statements);
+
   void endLine();
 
   Expression namedBlock(Expression callee);

@@ -1805,6 +1805,16 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
       }
       parameterNames.add(parameter.name);
     }
+    // Type-check leading `require` precondition clauses (QUDS-172).
+    for (final clause in function.requires) {
+      _requireBool(clause.condition, 'require condition must be bool');
+      if (clause.message case final msg?) {
+        final msgType = expression(msg);
+        if (!compatible(msgType, 'String')) {
+          fail('require message must be String, got $msgType', msg);
+        }
+      }
+    }
     if (function.isExternal) {
       if (model.declarations[function]!.type == '<infer>') {
         model.declarations[function]!.type = 'void';
@@ -1836,6 +1846,78 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
           !returns(function.body!)) {
         fail(
             'Non-void function must explicitly return on every path', function);
+      }
+    }
+    // Type-check leading `ensure` / `ensure!` postcondition clauses (QUDS-172)
+    // with `result` bound to the unwrapped function return type.
+    if (function.ensures.isNotEmpty) {
+      final resolvedDecl = model.declarations[function]!.type;
+      final resolvedBare = resolvedDecl.startsWith('readonly ')
+          ? resolvedDecl.substring(9)
+          : resolvedDecl;
+      final resolvedBodyRet = container.isNotEmpty &&
+              resolvedBare.startsWith(container) &&
+              resolvedBare.endsWith('>')
+          ? _readonlyView(resolvedDecl,
+              resolvedBare.substring(container.length, resolvedBare.length - 1))
+          : resolvedDecl;
+      final prevScope = _scope;
+      final ensureScope = _Scope(prevScope);
+      if (resolvedBodyRet != 'void' && resolvedBodyRet != '<infer>') {
+        final resSym = create('result', resolvedBodyRet);
+        ensureScope.symbols['result'] = resSym;
+        model.ensureResultSymbols[function] = resSym;
+      }
+      _scope = ensureScope;
+      try {
+        for (final clause in function.ensures) {
+          _requireBool(
+              clause.condition, '${clause.kind} condition must be bool');
+          if (clause.message case final msg?) {
+            final msgType = expression(msg);
+            if (!compatible(msgType, 'String')) {
+              fail('${clause.kind} message must be String, got $msgType', msg);
+            }
+          }
+        }
+      } finally {
+        _scope = prevScope;
+      }
+      // Static compile-time verification of constant return values (E421).
+      if (function.expressionBody case final value?) {
+        _checkStaticEnsures(function, value);
+      } else if (function.body case final bodyStmts?) {
+        void scanReturns(List<Statement> stmts) {
+          for (final s in stmts) {
+            if (s is ReturnStatement && s.value != null) {
+              _checkStaticEnsures(function, s.value!);
+            } else if (s is IfStatement) {
+              scanReturns(s.thenBody);
+              scanReturns(s.elseBody);
+            } else if (s is ForStatement) {
+              scanReturns(s.body);
+              scanReturns(s.elseBody);
+            } else if (s is WhileStatement) {
+              scanReturns(s.body);
+              scanReturns(s.elseBody);
+            } else if (s is TryStatement) {
+              scanReturns(s.body);
+              for (final c in s.catches) {
+                scanReturns(c.body);
+              }
+              scanReturns(s.elseBody);
+              scanReturns(s.finallyBody);
+            } else if (s is UsingStatement) {
+              scanReturns(s.body);
+            } else if (s is LockStatement) {
+              scanReturns(s.body);
+            } else if (s is WhenStatement && !model.skipped.contains(s)) {
+              scanReturns(s.body);
+            }
+          }
+        }
+
+        scanReturns(bodyStmts);
       }
     }
     _scope = savedScope;
@@ -2010,4 +2092,181 @@ mixin _ImportInteropAnalyzer on _AnalyzerBase {
     }
     return false;
   }
+
+  void _checkStaticEnsures(FunctionDeclaration function, Expression valueExpr) {
+    final (knownVal, resVal) = _tryEvalStaticContract(valueExpr, const {});
+    if (!knownVal) return;
+    final env = <String, Object?>{'result': resVal};
+    for (final clause in function.ensures) {
+      final (known, ok) = _tryEvalStaticContract(clause.condition, env);
+      if (known && ok == false) {
+        final label = clause.source != null ? ': ${clause.source}' : '';
+        error('E421', 'Postcondition failed at compile time$label', valueExpr);
+      }
+    }
+  }
+
+  Object? _unwrapConstValue(ConstValue? cv) => switch (cv) {
+        ConstInt(:final value) => value,
+        ConstDouble(:final value) => value,
+        ConstBool(:final value) => value,
+        ConstString(:final value) => value,
+        ConstNull() => null,
+        _ => const _UnknownContractValue(),
+      };
+
+  bool? _compareStatic(String op, Object? l, Object? r) {
+    if (op == '==') return l == r;
+    if (op == '!=') return l != r;
+    if (l is num && r is num) {
+      return switch (op) {
+        '<' => l < r,
+        '<=' => l <= r,
+        '>' => l > r,
+        '>=' => l >= r,
+        _ => null,
+      };
+    }
+    return null;
+  }
+
+  @override
+  (bool, Object?) _tryEvalStaticContract(
+      Expression expr, Map<String, Object?> env) {
+    switch (expr) {
+      case Literal(:final value):
+        return (true, value);
+      case Identifier(:final name):
+        if (env.containsKey(name)) return (true, env[name]);
+        final sym = model.references[expr];
+        if (sym != null && sym.constant && sym.constantValue != null) {
+          final unwrapped = _unwrapConstValue(sym.constantValue);
+          if (unwrapped is! _UnknownContractValue) return (true, unwrapped);
+        }
+        return (false, null);
+      case ListExpression(:final elements):
+        final items = <Object?>[];
+        for (final el in elements) {
+          if (el is SpreadElement) return (false, null);
+          final (k, v) = _tryEvalStaticContract(el, env);
+          items.add(k ? v : const _UnknownContractValue());
+        }
+        return (true, items);
+      case SetExpression(:final elements):
+        final items = <Object?>[];
+        for (final el in elements) {
+          if (el is SpreadElement) return (false, null);
+          final (k, v) = _tryEvalStaticContract(el, env);
+          items.add(k ? v : const _UnknownContractValue());
+        }
+        return (true, items);
+      case MapExpression(:final keys):
+        return (true, List<Object?>.filled(keys.length, null));
+      case UnaryExpression(:final operator, :final operand):
+        final (k, v) = _tryEvalStaticContract(operand, env);
+        if (!k) return (false, null);
+        if (operator == '-' && v is num) return (true, -v);
+        if (operator == '+' && v is num) return (true, v);
+        if ((operator == 'not' || operator == '!') && v is bool) {
+          return (true, !v);
+        }
+        return (false, null);
+      case MemberAccess(:final object, :final name):
+        final (k, v) = _tryEvalStaticContract(object, env);
+        if (!k) return (false, null);
+        if (v is String) {
+          return switch (name) {
+            'length' => (true, v.length),
+            'isEmpty' => (true, v.isEmpty),
+            'isNotEmpty' => (true, v.isNotEmpty),
+            _ => (false, null),
+          };
+        }
+        if (v is List) {
+          return switch (name) {
+            'length' => (true, v.length),
+            'isEmpty' => (true, v.isEmpty),
+            'isNotEmpty' => (true, v.isNotEmpty),
+            _ => (false, null),
+          };
+        }
+        if (v is num) {
+          return switch (name) {
+            'isFinite' => (true, v.isFinite),
+            'isNaN' => (true, v.isNaN),
+            'isNegative' => (true, v.isNegative),
+            'isInfinite' => (true, v.isInfinite),
+            _ => (false, null),
+          };
+        }
+        return (false, null);
+      case ChainComparison(:final operands, :final operators):
+        final vals = <Object?>[];
+        for (final opnd in operands) {
+          final (k, v) = _tryEvalStaticContract(opnd, env);
+          if (!k) return (false, null);
+          vals.add(v);
+        }
+        for (var i = 0; i < operators.length; i++) {
+          final cmp = _compareStatic(operators[i], vals[i], vals[i + 1]);
+          if (cmp == null) return (false, null);
+          if (!cmp) return (true, false);
+        }
+        return (true, true);
+      case BinaryExpression(:final left, :final operator, :final right):
+        if (operator == 'and' || operator == '&&') {
+          final (lk, lv) = _tryEvalStaticContract(left, env);
+          if (lk && lv == false) return (true, false);
+          final (rk, rv) = _tryEvalStaticContract(right, env);
+          if (rk && rv == false) return (true, false);
+          if (lk && rk && lv is bool && rv is bool) return (true, lv && rv);
+          return (false, null);
+        }
+        if (operator == 'or' || operator == '||') {
+          final (lk, lv) = _tryEvalStaticContract(left, env);
+          if (lk && lv == true) return (true, true);
+          final (rk, rv) = _tryEvalStaticContract(right, env);
+          if (rk && rv == true) return (true, true);
+          if (lk && rk && lv is bool && rv is bool) return (true, lv || rv);
+          return (false, null);
+        }
+        if ((operator == 'in' || operator == 'not in') &&
+            right is RangeExpression) {
+          final (lk, lv) = _tryEvalStaticContract(left, env);
+          final (sk, sv) = _tryEvalStaticContract(right.start, env);
+          final (ek, ev) = _tryEvalStaticContract(right.end, env);
+          if (!lk || !sk || !ek) return (false, null);
+          if (lv is num && sv is num && ev is num) {
+            final inside = right.inclusive
+                ? (lv >= sv && lv <= ev)
+                : (lv >= sv && lv < ev);
+            return (true, operator == 'in' ? inside : !inside);
+          }
+          return (false, null);
+        }
+        final (lk, lv) = _tryEvalStaticContract(left, env);
+        final (rk, rv) = _tryEvalStaticContract(right, env);
+        if (!lk || !rk) return (false, null);
+        final cmp = _compareStatic(operator, lv, rv);
+        if (cmp != null) return (true, cmp);
+        if (lv is num && rv is num) {
+          return switch (operator) {
+            '+' => (true, lv + rv),
+            '-' => (true, lv - rv),
+            '*' => (true, lv * rv),
+            '/' => rv == 0 ? (false, null) : (true, lv / rv),
+            '~/' => rv == 0 ? (false, null) : (true, lv ~/ rv),
+            '%' => rv == 0 ? (false, null) : (true, lv % rv),
+            _ => (false, null),
+          };
+        }
+        return (false, null);
+      default:
+        return (false, null);
+    }
+  }
+}
+
+class _UnknownContractValue {
+  const _UnknownContractValue();
 }

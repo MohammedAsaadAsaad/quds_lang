@@ -24,6 +24,34 @@ sealed class Statement extends Node {
   const Statement(super.span);
 }
 
+/// A function Design-by-Contract clause (`require`, `ensure`, or `ensure!`).
+class ContractClause extends Node {
+  /// Creates a [ContractClause] AST node.
+  const ContractClause(this.condition, super.span,
+      {required this.kind, this.message, this.source});
+
+  /// Boolean predicate expression checked by this contract.
+  final Expression condition;
+
+  /// One of `'require'`, `'ensure'`, or `'ensure!'`.
+  final String kind;
+
+  /// Optional diagnostic message expression (`else "..."`).
+  final Expression? message;
+
+  /// Source snippet of [condition] for default error messages.
+  final String? source;
+
+  /// True for parameter preconditions (`require`).
+  bool get isRequire => kind == 'require';
+
+  /// True for return postconditions (`ensure` or `ensure!`).
+  bool get isEnsure => kind == 'ensure' || kind == 'ensure!';
+
+  /// True for strict postconditions (`ensure!`) that stay active in release builds.
+  bool get isStrict => kind == 'ensure!';
+}
+
 /// AST node representing a function declaration.
 class FunctionDeclaration extends Statement {
   /// Creates a [FunctionDeclaration] AST node.
@@ -41,7 +69,9 @@ class FunctionDeclaration extends Statement {
       this.typeParameters = const [],
       this.documentation,
       this.isDecorator = false,
-      this.isExternal = false});
+      this.isExternal = false,
+      this.requires = const <ContractClause>[],
+      this.ensures = const <ContractClause>[]});
 
   /// The name of this node.
   final String name;
@@ -96,6 +126,12 @@ class FunctionDeclaration extends Statement {
 
   /// True when declared with `external` (QUDS-174 FFI / JS interop).
   final bool isExternal;
+
+  /// Leading `require` precondition contract clauses (QUDS-172).
+  final List<ContractClause> requires;
+
+  /// Leading `ensure` / `ensure!` postcondition contract clauses (QUDS-172).
+  final List<ContractClause> ensures;
 }
 
 /// AST node representing a compile-time metadata annotation or runtime decorator (`@Name` / `@a.b(...)`).

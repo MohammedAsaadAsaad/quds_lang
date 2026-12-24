@@ -2603,6 +2603,32 @@ mixin _CallAndOverloadAnalyzer on _AnalyzerBase {
     ];
     model.argumentOrder[node] = order;
     model.variadicArguments[node] = rest;
+    if (function != null && function.requires.isNotEmpty && holes.isEmpty) {
+      final staticEnv = <String, Object?>{};
+      for (var i = 0; i < parameters.length; i++) {
+        if (parameters[i].variadic) continue;
+        Expression? argExpr;
+        if (order[i] >= 0 && !splatArgs.contains(order[i])) {
+          argExpr = node.arguments[order[i]].value;
+        } else if (order[i] == -1 && parameters[i].defaultValue != null) {
+          argExpr = parameters[i].defaultValue;
+        }
+        if (argExpr != null) {
+          final (known, val) = _tryEvalStaticContract(argExpr, staticEnv);
+          if (known) staticEnv[parameters[i].name] = val;
+        }
+      }
+      if (staticEnv.isNotEmpty) {
+        for (final clause in function.requires) {
+          final (known, val) =
+              _tryEvalStaticContract(clause.condition, staticEnv);
+          if (known && val == false) {
+            final label = clause.source != null ? ': ${clause.source}' : '';
+            error('E420', 'Precondition failed at compile time$label', node);
+          }
+        }
+      }
+    }
     if (holes.isNotEmpty) {
       final types = holes
           .map((index) => _substitute(parameters[index].type, inferred))

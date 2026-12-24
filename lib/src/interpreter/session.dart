@@ -1989,6 +1989,8 @@ class QudsSession {
             returnType: stmt.returnType ?? '',
             closure: _globalEnv,
             span: stmt.span,
+            requires: stmt.requires,
+            ensures: stmt.ensures,
           );
           _globalEnv.defineFunction(fn, allowReplace: true);
           updatedFunctions.add(stmt.name);
@@ -2009,6 +2011,8 @@ class QudsSession {
                 returnType: m.returnType ?? '',
                 closure: _globalEnv,
                 span: m.span,
+                requires: m.requires,
+                ensures: m.ensures,
               );
             }
             existing.properties.clear();

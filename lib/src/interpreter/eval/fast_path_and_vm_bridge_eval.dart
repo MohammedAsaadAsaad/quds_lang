@@ -1857,7 +1857,10 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
     QudsInstance? receiverOverride,
   }) {
     final receiver = receiverOverride ?? fn.receiver;
-    if (fn.memoizeMaxSize != null || fn.isContextManager) {
+    if (fn.memoizeMaxSize != null ||
+        fn.isContextManager ||
+        fn.requires.isNotEmpty ||
+        fn.ensures.isNotEmpty) {
       final target = receiverOverride != null && fn.receiver == null
           ? fn.bind(receiverOverride)
           : fn;

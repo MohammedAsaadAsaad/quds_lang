@@ -74,6 +74,8 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
       isContextManager: decl.annotations
           .any((a) => !a.isQualified && a.name == 'contextmanager'),
       memoizeMaxSize: parseMemoizeMaxSize(decl.annotations),
+      requires: decl.requires,
+      ensures: decl.ensures,
     );
     env.defineFunction(fn, allowReplace: allowReplace);
   }
@@ -400,6 +402,43 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
 
     await _bindParameters(fn.parameters, positional, named, callEnv, span);
 
+    // Enforce leading `require` preconditions before executing body (QUDS-172).
+    if (fn.requires.isNotEmpty) {
+      for (final clause in fn.requires) {
+        final ok = _expectBool(
+            await _evalExpr(clause.condition, callEnv), clause.span);
+        if (!ok) {
+          final msg = clause.message != null
+              ? qudsFormatValue(await _evalExpr(clause.message!, callEnv))
+              : 'require failed${clause.source != null ? ': ${clause.source}' : ''}';
+          throw QudsThrownValue(ArgumentError(msg), clause.span, stackFrames);
+        }
+      }
+    }
+
+    Future<void> checkEnsures(Object? value) async {
+      if (fn.ensures.isEmpty) return;
+      final ensureEnv = callEnv.child();
+      if (fn.returnType != 'void') {
+        ensureEnv.define('result', value);
+      }
+      for (final clause in fn.ensures) {
+        final ok = _expectBool(
+            await _evalExpr(clause.condition, ensureEnv), clause.span);
+        if (!ok) {
+          final msg = clause.message != null
+              ? qudsFormatValue(await _evalExpr(clause.message!, ensureEnv))
+              : '${clause.kind} failed${clause.source != null ? ': ${clause.source}' : ''}';
+          if (clause.isStrict) {
+            throw QudsThrownValue(StateError(msg), clause.span, stackFrames);
+          } else {
+            throw QudsThrownValue(
+                AssertionError(msg), clause.span, stackFrames);
+          }
+        }
+      }
+    }
+
     final memoCache = fn.memoCache;
     String? memoKey;
     if (memoCache != null) {
@@ -480,6 +519,7 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
       if (fn.expressionBody != null) {
         returnVal = await _evalExpr(fn.expressionBody!, callEnv);
         final out = isGen ? genBuffer : returnVal;
+        await checkEnsures(out);
         saveMemo(out);
         return out;
       }
@@ -495,14 +535,17 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
         returnVal = genBuffer;
         return genBuffer;
       }
+      await checkEnsures(null);
       saveMemo(null);
       return null;
     } on ReturnSignal catch (ret) {
       returnVal = isGen ? genBuffer : ret.value;
+      await checkEnsures(returnVal);
       saveMemo(returnVal);
       return returnVal;
     } on PropagateErrorSignal catch (prop) {
       returnVal = prop.errorResult;
+      await checkEnsures(returnVal);
       saveMemo(returnVal);
       return returnVal;
     } finally {

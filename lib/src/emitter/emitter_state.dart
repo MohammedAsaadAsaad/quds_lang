@@ -60,6 +60,8 @@ abstract class _DartEmitterBase {
   final _emittedWalrusHoists = <Statement>{};
   var _openGenerics = <String>{};
   var _inDo = false;
+  var _activeEnsures = const <ContractClause>[];
+  String? _activeEnsureResultName;
   final _emitLoops = <_LoopEmit>[];
   String? _pendingLabel;
   Expression? _replace;
@@ -171,6 +173,7 @@ abstract class _DartEmitterBase {
   String _typeParameters(List<TypeParameter> parameters,
       [List<String> extra = const []]);
   List<String> _intersectionChecks(FunctionDeclaration node);
+  void _emitContractEnsures(List<ContractClause> ensures);
   String _fieldDart(FieldDeclaration field);
   ConstructorDeclaration? _synthesizedParentConstructor(ClassDeclaration node);
   bool _isInternalStateField(FieldDeclaration field);

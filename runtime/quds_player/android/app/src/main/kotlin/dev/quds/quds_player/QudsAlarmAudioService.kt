@@ -20,16 +20,110 @@ import java.io.File
 class QudsAlarmAudioService : Service() {
     companion object {
         const val CHANNEL_ID = "quds_alarm_audio_channel_v1"
+        const val LIVE_TIMER_CHANNEL_ID = "quds_live_timer_channel_v1"
         const val NOTIFICATION_ID = 94210
         const val ACTION_PLAY = "dev.quds.quds_player.ACTION_PLAY_ALARM_AUDIO"
         const val ACTION_STOP = "dev.quds.quds_player.ACTION_STOP_ALARM_AUDIO"
+
+        private fun liveTimerNotifId(packageId: String): Int =
+            94300 + ((packageId.trim().hashCode() and 0x7FFF) % 500)
+
+        fun ensureLiveTimerChannel(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            if (nm.getNotificationChannel(LIVE_TIMER_CHANNEL_ID) != null) return
+            val ch = NotificationChannel(
+                LIVE_TIMER_CHANNEL_ID,
+                "Quds Live Countdowns & Timers",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Dynamic live-updating countdown and elapsed timer notifications for Quds .qapp packages"
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            nm.createNotificationChannel(ch)
+        }
+
+        fun postLiveTimerNotification(
+            context: Context,
+            packageId: String,
+            title: String,
+            body: String,
+            subText: String,
+            baseEpochMs: Long,
+            countDown: Boolean,
+            timeoutMs: Long
+        ) {
+            try {
+                ensureLiveTimerChannel(context)
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    ?: return
+                val notifId = liveTimerNotifId(packageId)
+
+                val openIntent = Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                val openPi = PendingIntent.getActivity(context, notifId, openIntent, piFlags)
+
+                val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Notification.Builder(context, LIVE_TIMER_CHANNEL_ID)
+                } else {
+                    @Suppress("DEPRECATION")
+                    Notification.Builder(context)
+                }
+
+                builder
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle(title.ifBlank { "مؤقت حي" })
+                    .setContentText(body)
+                    .setContentIntent(openPi)
+                    .setCategory(Notification.CATEGORY_STATUS)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setOnlyAlertOnce(true)
+                    .setShowWhen(true)
+                    .setWhen(baseEpochMs)
+                    .setUsesChronometer(true)
+
+                if (subText.isNotBlank()) {
+                    builder.setSubText(subText)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    builder.setChronometerCountDown(countDown)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && timeoutMs > 0L) {
+                    builder.setTimeoutAfter(timeoutMs)
+                }
+                if (body.length > 36) {
+                    builder.setStyle(Notification.BigTextStyle().bigText(body))
+                }
+
+                nm.notify(notifId, builder.build())
+            } catch (_: Throwable) {}
+        }
+
+        fun cancelLiveTimerNotification(context: Context, packageId: String) {
+            try {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    ?: return
+                nm.cancel(liveTimerNotifId(packageId))
+            } catch (_: Throwable) {}
+        }
 
         fun startAlarm(
             context: Context,
             title: String,
             body: String,
             soundPath: String,
-            stopLabel: String
+            stopLabel: String,
+            packageId: String = "",
+            afterTitle: String = "",
+            afterBody: String = "",
+            afterSubText: String = "",
+            afterBaseMs: Long = 0L,
+            afterTimeoutMs: Long = 0L
         ) {
             val intent = Intent(context, QudsAlarmAudioService::class.java).apply {
                 action = ACTION_PLAY
@@ -37,6 +131,12 @@ class QudsAlarmAudioService : Service() {
                 putExtra("body", body)
                 putExtra("soundPath", soundPath)
                 putExtra("stopLabel", stopLabel)
+                putExtra("packageId", packageId)
+                putExtra("afterTitle", afterTitle)
+                putExtra("afterBody", afterBody)
+                putExtra("afterSubText", afterSubText)
+                putExtra("afterBaseMs", afterBaseMs)
+                putExtra("afterTimeoutMs", afterTimeoutMs)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ContextCompat.startForegroundService(context, intent)
@@ -55,6 +155,12 @@ class QudsAlarmAudioService : Service() {
 
     private var mediaPlayer: MediaPlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var pendingAfterPkg: String = ""
+    private var pendingAfterTitle: String = ""
+    private var pendingAfterBody: String = ""
+    private var pendingAfterSubText: String = ""
+    private var pendingAfterBaseMs: Long = 0L
+    private var pendingAfterTimeoutMs: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,6 +175,13 @@ class QudsAlarmAudioService : Service() {
         val body = intent?.getStringExtra("body") ?: ""
         val soundPath = intent?.getStringExtra("soundPath") ?: ""
         val stopLabel = intent?.getStringExtra("stopLabel") ?: "إيقاف"
+
+        pendingAfterPkg = intent?.getStringExtra("packageId") ?: ""
+        pendingAfterTitle = intent?.getStringExtra("afterTitle") ?: ""
+        pendingAfterBody = intent?.getStringExtra("afterBody") ?: ""
+        pendingAfterSubText = intent?.getStringExtra("afterSubText") ?: ""
+        pendingAfterBaseMs = intent?.getLongExtra("afterBaseMs", 0L) ?: 0L
+        pendingAfterTimeoutMs = intent?.getLongExtra("afterTimeoutMs", 0L) ?: 0L
 
         ensureChannel()
         val notif = buildNotification(title, body, stopLabel)
@@ -161,9 +274,38 @@ class QudsAlarmAudioService : Service() {
         mediaPlayer = null
     }
 
+    private fun postFollowUpIfConfigured() {
+        val title = pendingAfterTitle
+        val timeout = pendingAfterTimeoutMs
+        if (title.isBlank() || timeout <= 0L) return
+        val pkg = pendingAfterPkg
+        val body = pendingAfterBody
+        val sub = pendingAfterSubText
+        val base = if (pendingAfterBaseMs > 0L) pendingAfterBaseMs else System.currentTimeMillis()
+        // Clear so it's only posted once
+        pendingAfterTitle = ""
+        pendingAfterTimeoutMs = 0L
+
+        val now = System.currentTimeMillis()
+        val remainingMs = (base + timeout) - now
+        if (remainingMs > 10_000L) {
+            postLiveTimerNotification(
+                context = applicationContext,
+                packageId = pkg,
+                title = title,
+                body = body,
+                subText = sub,
+                baseEpochMs = base,
+                countDown = false,
+                timeoutMs = remainingMs
+            )
+        }
+    }
+
     private fun stopPlaybackAndSelf() {
         releasePlayer()
         releaseWakeLock()
+        postFollowUpIfConfigured()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)

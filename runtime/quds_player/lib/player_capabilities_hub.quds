@@ -6,6 +6,7 @@ use package:flutter/material.dart
 use package:flutter/services.dart
 use package:quds/interpreter.dart
 use package:quds/interpreter_isolate.dart
+use package:quds_codepush_flutter/quds_codepush_flutter.dart
 use player_settings_store
 use qapp_library_store
 
@@ -20,6 +21,14 @@ class _HostNotifHub:
   static var activePkgId: String = ""
   static var activeHandler: ((String, Map<String, Object?>) -> void)? = null
   static var homeHandler: ((String, String, String, Map<String, Object?>) -> void)? = null
+
+class _HostAssetHub:
+  static var activePkgId: String = ""
+  static var activeLoader: ((String) -> Uint8List?)? = null
+
+setActivePackageAssetLoader(pkgId: String, loader: ((String) -> Uint8List?)?) -> void:
+  _HostAssetHub.activePkgId = pkgId
+  _HostAssetHub.activeLoader = loader
 
 registerPackageNotificationMeta(pkgId: String, appName: String, qappPath: String, iconPng: Uint8List?, accentColor: int?) -> void:
   if pkgId.isEmpty:
@@ -330,7 +339,7 @@ _hostHardwareStatus(cap: String) async -> Future<Map<String, Object?>>:
   out["detail"] = "Quds Host bridge active on {os}"
   return out
 
-_hostScheduleOsAlarm(packageId: String, instanceId: String, alarmId: String, triggerAtEpochMs: int, title: String, body: String, soundPath: String, stopLabel: String, repeatDaily: bool) async -> Future<Map<String, Object?>>:
+_hostScheduleOsAlarmRich(packageId: String, instanceId: String, alarmId: String, triggerAtEpochMs: int, title: String, body: String, soundPath: String, stopLabel: String, repeatDaily: bool, extras: Map<String, Object?>) async -> Future<Map<String, Object?>>:
   out = Map<String, Object?>()
   if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
     try:
@@ -345,6 +354,8 @@ _hostScheduleOsAlarm(packageId: String, instanceId: String, alarmId: String, tri
       args["soundPath"] = soundPath
       args["stopLabel"] = stopLabel
       args["repeatDaily"] = repeatDaily
+      for e in extras.entries:
+        args[e.key] = e.value
       res = await ch.invokeMethod<dynamic>("scheduleOsAlarm", args)
       if res is Map:
         rm = res as Map<dynamic, dynamic>
@@ -358,6 +369,9 @@ _hostScheduleOsAlarm(packageId: String, instanceId: String, alarmId: String, tri
   out["ok"] = false
   out["osScheduled"] = false
   return out
+
+_hostScheduleOsAlarm(packageId: String, instanceId: String, alarmId: String, triggerAtEpochMs: int, title: String, body: String, soundPath: String, stopLabel: String, repeatDaily: bool) async -> Future<Map<String, Object?>>:
+  return await _hostScheduleOsAlarmRich(packageId, instanceId, alarmId, triggerAtEpochMs, title, body, soundPath, stopLabel, repeatDaily, Map<String, Object?>())
 
 _hostCancelOsAlarm(packageId: String, alarmId: String) async -> Future<bool>:
   if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
@@ -518,6 +532,68 @@ _hostStopPackageService(packageId: String, instanceId: String) async -> Future<b
     return true
   return false
 
+_readPosterAssetForPackage(packageId: String, workDirPath: String, assetPath: String) -> Uint8List?:
+  clean = assetPath.trim().replaceAll("\\", "/")
+  if clean.isEmpty or clean.contains(".."):
+    return null
+  activeLoader = _HostAssetHub.activeLoader
+  if activeLoader != null and (_HostAssetHub.activePkgId.isEmpty or _HostAssetHub.activePkgId == packageId):
+    b = activeLoader(clean)
+    if b != null and b.isNotEmpty:
+      return b
+  if workDirPath.isNotEmpty:
+    rel = if clean.startsWith("/"): clean.substring(1) else: clean
+    f = File("{workDirPath}/{rel}")
+    if f.existsSync():
+      try:
+        return f.readAsBytesSync()
+      catch _:
+        return null
+  return null
+
+_hostShareImageCard(packageId: String, workDirPath: String, spec: Map<String, Object?>) async -> Future<Map<String, Object?>>:
+  out = Map<String, Object?>()
+  try:
+    pngBytes = await renderDeclarativePosterCardPng(
+      spec,
+      assetLoader: (assetPath: String) -> _readPosterAssetForPackage(packageId, workDirPath, assetPath)
+    )
+    if pngBytes == null or pngBytes.isEmpty:
+      out["ok"] = false
+      out["error"] = "Failed to render poster PNG"
+      return out
+
+    rawName = "{spec["fileName"] ?? "quds_card.png"}".trim()
+    safeName = if rawName.endsWith(".png"): rawName else: "{rawName}.png"
+    baseDir = if workDirPath.isNotEmpty: "{workDirPath}/exports" else: "{Directory.systemTemp.path}/quds_exports"
+    expDir = Directory(baseDir)
+    if not expDir.existsSync():
+      expDir.createSync(recursive: true)
+    outFile = File("{expDir.path}/{safeName}")
+    outFile.writeAsBytesSync(pngBytes)
+
+    var shared = true
+    if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+      ch = MethodChannel("quds.runtime/capabilities")
+      args = Map<String, Object?>()
+      args["filePath"] = outFile.path
+      args["fileName"] = safeName
+      args["mimeType"] = "image/png"
+      args["title"] = "{spec["shareTitle"] ?? spec["title"] ?? "مشاركة"}"
+      args["caption"] = "{spec["caption"] ?? ""}"
+      res = await ch.invokeMethod<bool>("shareFile", args)
+      shared = res == true
+
+    out["ok"] = shared
+    out["shared"] = shared
+    out["filePath"] = outFile.path
+    out["bytes"] = pngBytes.length
+    return out
+  catch e:
+    out["ok"] = false
+    out["error"] = "{e}"
+    return out
+
 installQudsPlayerCapabilityDelegate() -> void:
   if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
     ch = MethodChannel("quds.runtime/capabilities")
@@ -534,6 +610,7 @@ installQudsPlayerCapabilityDelegate() -> void:
       onRequestOsPermission: requestHostOsPermission,
       onHardwareStatus: _hostHardwareStatus,
       onScheduleOsAlarm: _hostScheduleOsAlarm,
+      onScheduleOsAlarmRich: _hostScheduleOsAlarmRich,
       onCancelOsAlarm: _hostCancelOsAlarm,
       onCancelAllOsAlarms: _hostCancelAllOsAlarms,
       onListOsAlarms: _hostListOsAlarms,
@@ -542,6 +619,7 @@ installQudsPlayerCapabilityDelegate() -> void:
       onBatteryOptStatus: _hostBatteryOptStatus,
       onRequestBatteryOpt: _hostRequestBatteryOpt,
       onHaptic: _hostHaptic,
+      onShareImageCard: _hostShareImageCard,
       onStartPackageService: _hostStartPackageService,
       onStopPackageService: _hostStopPackageService
     )

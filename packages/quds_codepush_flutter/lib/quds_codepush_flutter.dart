@@ -41,6 +41,8 @@ export 'src/kernel_flutter.dart'
         QudsWidgetRegistry;
 export 'src/platform_storage.dart'
     show createDefaultCodePushStorage, createDefaultCodePushTransport;
+export 'src/poster_card_renderer.dart'
+    show QudsPosterAssetLoader, renderDeclarativePosterCardPng;
 export 'src/qapp_lifecycle_observer.dart' show QappLifecycleObserver;
 export 'src/sdui_renderer.dart'
     show QudsCustomWidgetBuilder, QudsSduiActionDispatcher, QudsSduiRenderer;

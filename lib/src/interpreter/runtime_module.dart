@@ -400,6 +400,14 @@ QudsHostModule buildQudsRuntimeModule({
     },
     signature: 'haptic(style: String = "light") -> Future<Map>',
   );
+  b.function(
+    'shareImageCard',
+    (pos, named, ctx) {
+      final rawSpec = pos.isNotEmpty ? pos[0] : (named['spec'] ?? named);
+      return callHost('', 'share_image_card', toStrMap(rawSpec));
+    },
+    signature: 'shareImageCard(spec: Map) -> Future<Map>',
+  );
 
   // ── Local / LAN HTTP Server ───────────────────────────────────────────────
   b.function(

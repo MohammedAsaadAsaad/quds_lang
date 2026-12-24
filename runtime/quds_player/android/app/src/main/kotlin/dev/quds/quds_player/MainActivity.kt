@@ -719,6 +719,15 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                     val soundPath = call.argument<String>("soundPath") ?: ""
                     val stopLabel = call.argument<String>("stopLabel") ?: "إيقاف"
                     val repeatDaily = call.argument<Boolean>("repeatDaily") ?: false
+                    val liveChronometer = call.argument<Boolean>("liveChronometer") ?: false
+                    val chronometerCountDown = call.argument<Boolean>("chronometerCountDown") ?: false
+                    val chronometerBaseMs = call.argument<Number>("chronometerBaseMs")?.toLong() ?: 0L
+                    val timeoutMs = call.argument<Number>("timeoutMs")?.toLong() ?: 0L
+                    val subText = call.argument<String>("subText") ?: ""
+                    val afterTitle = call.argument<String>("afterTitle") ?: ""
+                    val afterBody = call.argument<String>("afterBody") ?: ""
+                    val afterSubText = call.argument<String>("afterSubText") ?: ""
+                    val afterTimeoutMs = call.argument<Number>("afterTimeoutMs")?.toLong() ?: 0L
                     result.success(
                         QudsAlarmScheduler.schedule(
                             context = applicationContext,
@@ -729,9 +738,54 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                             body = body,
                             soundPath = soundPath,
                             stopLabel = stopLabel,
-                            repeatDaily = repeatDaily
+                            repeatDaily = repeatDaily,
+                            liveChronometer = liveChronometer,
+                            chronometerCountDown = chronometerCountDown,
+                            chronometerBaseMs = chronometerBaseMs,
+                            timeoutMs = timeoutMs,
+                            subText = subText,
+                            afterTitle = afterTitle,
+                            afterBody = afterBody,
+                            afterSubText = afterSubText,
+                            afterTimeoutMs = afterTimeoutMs
                         )
                     )
+                }
+                "shareFile" -> {
+                    val filePath = call.argument<String>("filePath") ?: ""
+                    val title = call.argument<String>("title") ?: "مشاركة"
+                    val fileName = call.argument<String>("fileName") ?: "share.png"
+                    val mimeType = call.argument<String>("mimeType") ?: "image/png"
+                    val caption = call.argument<String>("caption") ?: ""
+                    try {
+                        val src = File(filePath)
+                        if (!src.exists()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        val shareDir = File(cacheDir, "shared_qapp")
+                        if (!shareDir.exists()) shareDir.mkdirs()
+                        val dst = File(shareDir, fileName)
+                        src.copyTo(dst, overwrite = true)
+                        val uri = FileProvider.getUriForFile(
+                            this,
+                            "${packageName}.fileprovider",
+                            dst
+                        )
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = mimeType
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, title)
+                            if (caption.isNotBlank()) {
+                                putExtra(Intent.EXTRA_TEXT, caption)
+                            }
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(shareIntent, title))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.success(false)
+                    }
                 }
                 "cancelOsAlarm" -> {
                     val packageId = call.argument<String>("packageId") ?: ""

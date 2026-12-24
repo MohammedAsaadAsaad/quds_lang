@@ -123,5 +123,89 @@ void main() {
       expect(afterClear['count'], 0);
       expect(afterClear['osCount'], 0);
     });
+
+    test(
+        'alarm_schedule forwards liveChronometer and post-audio follow-up fields to onScheduleOsAlarmRich',
+        () async {
+      Map<String, Object?>? capturedExtras;
+      QappHostCapabilityBridge.setPlatformDelegate(
+        QappPlatformCapabilityDelegate(
+          onScheduleOsAlarmRich: (pkg, inst, id, triggerMs, title, body, sound,
+              stopLabel, repeatDaily, extras) async {
+            capturedExtras = extras;
+            return {'ok': true, 'osScheduled': true};
+          },
+        ),
+      );
+
+      final targetBaseMs = DateTime.now()
+          .add(const Duration(minutes: 30))
+          .millisecondsSinceEpoch;
+      final res = await QappHostCapabilityBridge.invoke(
+        packageId: 'org.quds.test_alarms',
+        instanceId: 'inst_2',
+        workDirPath: tmpDir.path,
+        capability: 'alarms',
+        action: 'alarm_schedule',
+        deniedCapabilities: const <String>{},
+        payload: {
+          'id': 'live_countdown_1',
+          'delaySec': 10,
+          'command': 'fire',
+          'payload': {
+            'liveChronometer': true,
+            'chronometerCountDown': true,
+            'chronometerBaseEpochMs': targetBaseMs,
+            'timeoutMs': 1800000,
+            'subText': 'متبقي على الموعد',
+            'afterTitle': 'بعد انتهاء الصوت',
+            'afterBody': 'مضى على التنبيه',
+            'afterSubText': 'التنبيه السابق',
+            'afterTimeoutMs': 1800000,
+          },
+        },
+      );
+      expect(res['ok'], isTrue);
+      expect(res['persistent'], isTrue);
+      expect(capturedExtras, isNotNull);
+      expect(capturedExtras!['liveChronometer'], isTrue);
+      expect(capturedExtras!['chronometerCountDown'], isTrue);
+      expect(capturedExtras!['chronometerBaseMs'], targetBaseMs);
+      expect(capturedExtras!['timeoutMs'], 1800000);
+      expect(capturedExtras!['subText'], 'متبقي على الموعد');
+      expect(capturedExtras!['afterTitle'], 'بعد انتهاء الصوت');
+      expect(capturedExtras!['afterTimeoutMs'], 1800000);
+    });
+
+    test('share_image_card delegates declarative poster spec to host',
+        () async {
+      Map<String, Object?>? receivedSpec;
+      QappHostCapabilityBridge.setPlatformDelegate(
+        QappPlatformCapabilityDelegate(
+          onShareImageCard: (pkgId, workDir, spec) async {
+            receivedSpec = spec;
+            return {'ok': true, 'shared': true, 'bytes': 4096};
+          },
+        ),
+      );
+
+      final res = await QappHostCapabilityBridge.invoke(
+        packageId: 'org.quds.test_card',
+        instanceId: 'inst_3',
+        workDirPath: tmpDir.path,
+        capability: '',
+        action: 'share_image_card',
+        deniedCapabilities: const <String>{},
+        payload: {
+          'title': 'Schedule Card',
+          'rows': [
+            {'label': 'Row 1', 'value': '12:00'},
+          ],
+        },
+      );
+      expect(res['ok'], isTrue);
+      expect(res['shared'], isTrue);
+      expect(receivedSpec?['title'], 'Schedule Card');
+    });
   });
 }

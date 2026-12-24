@@ -36,6 +36,7 @@ class QappPlatformCapabilityDelegate {
     this.onRequestOsPermission,
     this.onHardwareStatus,
     this.onScheduleOsAlarm,
+    this.onScheduleOsAlarmRich,
     this.onCancelOsAlarm,
     this.onCancelAllOsAlarms,
     this.onListOsAlarms,
@@ -44,6 +45,7 @@ class QappPlatformCapabilityDelegate {
     this.onBatteryOptStatus,
     this.onRequestBatteryOpt,
     this.onHaptic,
+    this.onShareImageCard,
     this.onStartPackageService,
     this.onStopPackageService,
   });
@@ -91,6 +93,18 @@ class QappPlatformCapabilityDelegate {
     String stopLabel,
     bool repeatDaily,
   )? onScheduleOsAlarm;
+  final Future<Map<String, Object?>> Function(
+    String packageId,
+    String instanceId,
+    String alarmId,
+    int triggerAtEpochMs,
+    String title,
+    String body,
+    String soundPath,
+    String stopLabel,
+    bool repeatDaily,
+    Map<String, Object?> extras,
+  )? onScheduleOsAlarmRich;
   final Future<bool> Function(String packageId, String alarmId)?
       onCancelOsAlarm;
   final Future<int> Function(String packageId)? onCancelAllOsAlarms;
@@ -107,6 +121,11 @@ class QappPlatformCapabilityDelegate {
   final Future<Map<String, Object?>> Function()? onBatteryOptStatus;
   final Future<bool> Function()? onRequestBatteryOpt;
   final Future<bool> Function(String style)? onHaptic;
+  final Future<Map<String, Object?>> Function(
+    String packageId,
+    String workDirPath,
+    Map<String, Object?> spec,
+  )? onShareImageCard;
   final Future<Map<String, Object?>> Function(
     String packageId,
     String instanceId,
@@ -399,8 +418,36 @@ class QappHostCapabilityBridge {
                     '${e.key}': e.value,
                 }
               : <String, Object?>{};
+          final liveChronometer = cmdPayload['liveChronometer'] == true ||
+              payload['liveChronometer'] == true;
+          final chronometerCountDown =
+              cmdPayload['chronometerCountDown'] == true ||
+                  payload['chronometerCountDown'] == true;
+          final rawChronoBase = cmdPayload['chronometerBaseEpochMs'] ??
+              cmdPayload['chronometerBaseMs'] ??
+              payload['chronometerBaseEpochMs'] ??
+              payload['chronometerBaseMs'];
+          final rawTimeout = cmdPayload['timeoutMs'] ?? payload['timeoutMs'];
+          final timeoutMs =
+              rawTimeout is num && rawTimeout > 0 ? rawTimeout.toInt() : 0;
+          final subText =
+              '${cmdPayload['subText'] ?? payload['subText'] ?? ''}'.trim();
+          final afterTitle =
+              '${cmdPayload['afterTitle'] ?? payload['afterTitle'] ?? ''}'
+                  .trim();
+          final afterBody =
+              '${cmdPayload['afterBody'] ?? payload['afterBody'] ?? ''}'.trim();
+          final afterSubText =
+              '${cmdPayload['afterSubText'] ?? payload['afterSubText'] ?? ''}'
+                  .trim();
+          final rawAfterTimeout =
+              cmdPayload['afterTimeoutMs'] ?? payload['afterTimeoutMs'];
+          final afterTimeoutMs = rawAfterTimeout is num && rawAfterTimeout > 0
+              ? rawAfterTimeout.toInt()
+              : 0;
           final persistent = cmdPayload['persistent'] == true ||
               payload['persistent'] == true ||
+              liveChronometer ||
               (cmdPayload['soundFile'] != null &&
                   '${cmdPayload['soundFile']}'.trim().isNotEmpty);
           final alarmTitle =
@@ -422,9 +469,36 @@ class QappHostCapabilityBridge {
           instAlarms.remove(alarmId)?.timer.cancel();
           final fireAt = DateTime.now()
               .add(Duration(milliseconds: (delaySec * 1000).round()));
+          final chronometerBaseMs = (rawChronoBase is num && rawChronoBase > 0)
+              ? rawChronoBase.toInt()
+              : fireAt.millisecondsSinceEpoch;
+          final richExtras = <String, Object?>{
+            'liveChronometer': liveChronometer,
+            'chronometerCountDown': chronometerCountDown,
+            'chronometerBaseMs': chronometerBaseMs,
+            'timeoutMs': timeoutMs,
+            'subText': subText,
+            'afterTitle': afterTitle,
+            'afterBody': afterBody,
+            'afterSubText': afterSubText,
+            'afterTimeoutMs': afterTimeoutMs,
+          };
 
           Map<String, Object?>? osAlarmRes;
-          if (persistent && _delegate.onScheduleOsAlarm != null) {
+          if (persistent && _delegate.onScheduleOsAlarmRich != null) {
+            osAlarmRes = await _delegate.onScheduleOsAlarmRich!(
+              packageId,
+              instanceId,
+              alarmId,
+              fireAt.millisecondsSinceEpoch,
+              alarmTitle,
+              alarmBody,
+              resolvedSound,
+              stopLabel,
+              repeatDaily,
+              richExtras,
+            );
+          } else if (persistent && _delegate.onScheduleOsAlarm != null) {
             osAlarmRes = await _delegate.onScheduleOsAlarm!(
               packageId,
               instanceId,
@@ -604,6 +678,20 @@ class QappHostCapabilityBridge {
             return {'ok': ok, 'style': style};
           }
           return {'ok': true, 'style': style};
+
+        case 'share_image_card':
+          if (_delegate.onShareImageCard != null) {
+            return await _delegate.onShareImageCard!(
+              packageId,
+              workDirPath,
+              payload,
+            );
+          }
+          return {
+            'ok': false,
+            'unsupported': true,
+            'error': 'Image card sharing is not attached to this host.',
+          };
 
         // ── Local / LAN HTTP Server ────────────────────────────────────────
         case 'http_server_start':

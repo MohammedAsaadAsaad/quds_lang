@@ -64,7 +64,16 @@ object QudsAlarmScheduler {
         body: String,
         soundPath: String,
         stopLabel: String,
-        repeatDaily: Boolean
+        repeatDaily: Boolean,
+        liveChronometer: Boolean = false,
+        chronometerCountDown: Boolean = false,
+        chronometerBaseMs: Long = 0L,
+        timeoutMs: Long = 0L,
+        subText: String = "",
+        afterTitle: String = "",
+        afterBody: String = "",
+        afterSubText: String = "",
+        afterTimeoutMs: Long = 0L
     ): Map<String, Any> {
         val key = storageKey(packageId, alarmId)
         val now = System.currentTimeMillis()
@@ -86,6 +95,15 @@ object QudsAlarmScheduler {
             put("stopLabel", stopLabel)
             put("repeatDaily", repeatDaily)
             put("alarmGen", curGen)
+            put("liveChronometer", liveChronometer)
+            put("chronometerCountDown", chronometerCountDown)
+            put("chronometerBaseMs", chronometerBaseMs)
+            put("timeoutMs", timeoutMs)
+            put("subText", subText)
+            put("afterTitle", afterTitle)
+            put("afterBody", afterBody)
+            put("afterSubText", afterSubText)
+            put("afterTimeoutMs", afterTimeoutMs)
         }
         prefs.edit().putString(key, json.toString()).commit()
 
@@ -100,7 +118,16 @@ object QudsAlarmScheduler {
             soundPath = soundPath,
             stopLabel = stopLabel,
             repeatDaily = repeatDaily,
-            alarmGen = curGen
+            alarmGen = curGen,
+            liveChronometer = liveChronometer,
+            chronometerCountDown = chronometerCountDown,
+            chronometerBaseMs = chronometerBaseMs,
+            timeoutMs = timeoutMs,
+            subText = subText,
+            afterTitle = afterTitle,
+            afterBody = afterBody,
+            afterSubText = afterSubText,
+            afterTimeoutMs = afterTimeoutMs
         )
 
         return mapOf(
@@ -109,7 +136,8 @@ object QudsAlarmScheduler {
             "mode" to scheduledMode,
             "triggerAtMs" to targetMs,
             "repeatDaily" to repeatDaily,
-            "alarmGen" to curGen
+            "alarmGen" to curGen,
+            "liveChronometer" to liveChronometer
         )
     }
 
@@ -124,7 +152,16 @@ object QudsAlarmScheduler {
         soundPath: String,
         stopLabel: String,
         repeatDaily: Boolean,
-        alarmGen: Long
+        alarmGen: Long,
+        liveChronometer: Boolean = false,
+        chronometerCountDown: Boolean = false,
+        chronometerBaseMs: Long = 0L,
+        timeoutMs: Long = 0L,
+        subText: String = "",
+        afterTitle: String = "",
+        afterBody: String = "",
+        afterSubText: String = "",
+        afterTimeoutMs: Long = 0L
     ): String {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
             ?: return "no_alarm_manager"
@@ -141,6 +178,15 @@ object QudsAlarmScheduler {
             putExtra("stopLabel", stopLabel)
             putExtra("repeatDaily", repeatDaily)
             putExtra("alarmGen", alarmGen)
+            putExtra("liveChronometer", liveChronometer)
+            putExtra("chronometerCountDown", chronometerCountDown)
+            putExtra("chronometerBaseMs", chronometerBaseMs)
+            putExtra("timeoutMs", timeoutMs)
+            putExtra("subText", subText)
+            putExtra("afterTitle", afterTitle)
+            putExtra("afterBody", afterBody)
+            putExtra("afterSubText", afterSubText)
+            putExtra("afterTimeoutMs", afterTimeoutMs)
         }
         val reqCode = requestCodeFor(key)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -152,10 +198,13 @@ object QudsAlarmScheduler {
         val showPi = PendingIntent.getActivity(context, reqCode + 1, openIntent, flags)
 
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            if (!liveChronometer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 val info = AlarmManager.AlarmClockInfo(triggerAtMs, showPi)
                 am.setAlarmClock(info, firePi)
                 "alarm_clock"
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, firePi)
+                "exact_idle"
             } else {
                 am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, firePi)
                 "exact"
@@ -193,7 +242,6 @@ object QudsAlarmScheduler {
         val intent = Intent(context, QudsAlarmReceiver::class.java).apply {
             action = QudsAlarmReceiver.ACTION_FIRE_ALARM
         }
-        // First try FLAG_NO_CREATE so we don't allocate unnecessarily; if found, cancel cleanly.
         val existingPi = PendingIntent.getBroadcast(
             context,
             reqCode,
@@ -204,8 +252,6 @@ object QudsAlarmScheduler {
             am.cancel(existingPi)
             existingPi.cancel()
         } else {
-            // Also construct a matching PendingIntent and cancel it in AlarmManager in case
-            // an older Android OS build / update retained an alarm clock slot.
             val fallbackPi = PendingIntent.getBroadcast(
                 context,
                 reqCode,
@@ -234,8 +280,6 @@ object QudsAlarmScheduler {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
 
-        // Bump monotonic generation counter so ANY lingering OS PendingIntent from older
-        // schedules or older installs is mathematically invalidated even if AlarmManager fires it.
         val nextGen = prefs.getLong(genKey(pkg), 0L) + 1L
 
         val keysToRemove = prefs.all.keys.filter {
@@ -251,7 +295,9 @@ object QudsAlarmScheduler {
             cancelledKeys.add(key)
         }
 
-        // Proactively cancel any legacy/orphaned prayer alarm PendingIntents from older installs.
+        // Also clear any currently visible live timer notification for this package
+        QudsAlarmAudioService.cancelLiveTimerNotification(context, pkg)
+
         if (pkg.contains("prayer")) {
             val legacyKeys = mutableListOf<String>()
             for (aid in LEGACY_PRAYER_ALARM_IDS) {
@@ -263,8 +309,10 @@ object QudsAlarmScheduler {
                 for (pn in pNames) {
                     legacyKeys.add(storageKey(pkg, "p_d${d}_$pn"))
                     legacyKeys.add(storageKey(pkg, "p_pre_d${d}_$pn"))
+                    legacyKeys.add(storageKey(pkg, "p_live30_d${d}_$pn"))
                 }
             }
+            legacyKeys.add(storageKey(pkg, "p_live_now"))
             for (lk in legacyKeys) {
                 if (lk !in cancelledKeys) {
                     val intent = Intent(context, QudsAlarmReceiver::class.java).apply {
@@ -311,6 +359,7 @@ object QudsAlarmScheduler {
                         "triggerAtEpochMs" to triggerAtMs,
                         "title" to obj.optString("title", ""),
                         "repeatDaily" to repeatDaily,
+                        "liveChronometer" to obj.optBoolean("liveChronometer", false),
                         "persistent" to true
                     )
                 )
@@ -349,13 +398,24 @@ object QudsAlarmScheduler {
                 val soundPath = obj.optString("soundPath", "")
                 val stopLabel = obj.optString("stopLabel", "إيقاف")
                 val repeatDaily = obj.optBoolean("repeatDaily", false)
+                val liveChronometer = obj.optBoolean("liveChronometer", false)
+                val chronometerCountDown = obj.optBoolean("chronometerCountDown", false)
+                var chronometerBaseMs = obj.optLong("chronometerBaseMs", 0L)
+                val timeoutMs = obj.optLong("timeoutMs", 0L)
+                val subText = obj.optString("subText", "")
+                val afterTitle = obj.optString("afterTitle", "")
+                val afterBody = obj.optString("afterBody", "")
+                val afterSubText = obj.optString("afterSubText", "")
+                val afterTimeoutMs = obj.optLong("afterTimeoutMs", 0L)
 
                 if (triggerAtMs <= now + 1000L) {
                     if (repeatDaily) {
                         while (triggerAtMs <= now + 1000L) {
                             triggerAtMs += dayMs
+                            if (chronometerBaseMs > 0L) chronometerBaseMs += dayMs
                         }
                         obj.put("triggerAtMs", triggerAtMs)
+                        obj.put("chronometerBaseMs", chronometerBaseMs)
                         prefs.edit().putString(key, obj.toString()).commit()
                     } else {
                         prefs.edit().remove(key).commit()
@@ -373,7 +433,16 @@ object QudsAlarmScheduler {
                     soundPath = soundPath,
                     stopLabel = stopLabel,
                     repeatDaily = repeatDaily,
-                    alarmGen = storedGen
+                    alarmGen = storedGen,
+                    liveChronometer = liveChronometer,
+                    chronometerCountDown = chronometerCountDown,
+                    chronometerBaseMs = chronometerBaseMs,
+                    timeoutMs = timeoutMs,
+                    subText = subText,
+                    afterTitle = afterTitle,
+                    afterBody = afterBody,
+                    afterSubText = afterSubText,
+                    afterTimeoutMs = afterTimeoutMs
                 )
             } catch (_: Throwable) {}
         }

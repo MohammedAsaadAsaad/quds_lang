@@ -55,10 +55,12 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
     appState["_workDir"] = widget.workDirPath
     if widget.packageId.isNotEmpty:
       setActiveNotificationTarget(widget.packageId, _onNotificationAction)
+      setActivePackageAssetLoader(widget.packageId, _loadPackageAssetBytes)
     _bootIsolated()
 
   dispose() -> void:
     setActiveNotificationTarget("", null)
+    setActivePackageAssetLoader("", null)
     r = runner
     runner = null
     if r != null:

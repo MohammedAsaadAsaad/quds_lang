@@ -32,6 +32,15 @@ class QudsAlarmReceiver : BroadcastReceiver() {
             val stopLabel = intent.getStringExtra("stopLabel") ?: "إيقاف"
             val repeatDaily = intent.getBooleanExtra("repeatDaily", false)
             val alarmGen = intent.getLongExtra("alarmGen", -1L)
+            val liveChronometer = intent.getBooleanExtra("liveChronometer", false)
+            val chronometerCountDown = intent.getBooleanExtra("chronometerCountDown", false)
+            val chronometerBaseMs = intent.getLongExtra("chronometerBaseMs", 0L)
+            val timeoutMs = intent.getLongExtra("timeoutMs", 0L)
+            val subText = intent.getStringExtra("subText") ?: ""
+            val afterTitle = intent.getStringExtra("afterTitle") ?: ""
+            val afterBody = intent.getStringExtra("afterBody") ?: ""
+            val afterSubText = intent.getStringExtra("afterSubText") ?: ""
+            val afterTimeoutMs = intent.getLongExtra("afterTimeoutMs", 0L)
 
             // Drop any cancelled, superseded, or stale ghost alarms before playing audio!
             if (!QudsAlarmScheduler.isAlarmStillValid(context, packageId, storageKey, alarmGen)) {
@@ -43,6 +52,7 @@ class QudsAlarmReceiver : BroadcastReceiver() {
 
             if (repeatDaily && packageId.isNotEmpty() && alarmId.isNotEmpty()) {
                 val nextMs = triggerAtMs + 86_400_000L
+                val nextBase = if (chronometerBaseMs > 0L) chronometerBaseMs + 86_400_000L else 0L
                 QudsAlarmScheduler.schedule(
                     context = context,
                     packageId = packageId,
@@ -52,18 +62,54 @@ class QudsAlarmReceiver : BroadcastReceiver() {
                     body = body,
                     soundPath = soundPath,
                     stopLabel = stopLabel,
-                    repeatDaily = true
+                    repeatDaily = true,
+                    liveChronometer = liveChronometer,
+                    chronometerCountDown = chronometerCountDown,
+                    chronometerBaseMs = nextBase,
+                    timeoutMs = timeoutMs,
+                    subText = subText,
+                    afterTitle = afterTitle,
+                    afterBody = afterBody,
+                    afterSubText = afterSubText,
+                    afterTimeoutMs = afterTimeoutMs
                 )
             } else if (storageKey.isNotEmpty()) {
                 QudsAlarmScheduler.removeStored(context, storageKey)
             }
 
+            if (liveChronometer) {
+                val baseMs = if (chronometerBaseMs > 0L) chronometerBaseMs else triggerAtMs
+                val effTimeout = if (timeoutMs > 0L) timeoutMs else 1_800_000L
+                QudsAlarmAudioService.postLiveTimerNotification(
+                    context = context,
+                    packageId = packageId,
+                    title = title,
+                    body = body,
+                    subText = subText,
+                    baseEpochMs = baseMs,
+                    countDown = chronometerCountDown,
+                    timeoutMs = effTimeout
+                )
+                return
+            }
+
+            // Regular audio alarm: clear any prior pre-alarm live countdown first, then play audio
+            // and automatically transition into the post-audio elapsed live notification on completion!
+            if (packageId.isNotEmpty()) {
+                QudsAlarmAudioService.cancelLiveTimerNotification(context, packageId)
+            }
             QudsAlarmAudioService.startAlarm(
                 context = context,
                 title = title,
                 body = body,
                 soundPath = soundPath,
-                stopLabel = stopLabel
+                stopLabel = stopLabel,
+                packageId = packageId,
+                afterTitle = afterTitle,
+                afterBody = afterBody,
+                afterSubText = afterSubText,
+                afterBaseMs = triggerAtMs,
+                afterTimeoutMs = afterTimeoutMs
             )
         } finally {
             try {

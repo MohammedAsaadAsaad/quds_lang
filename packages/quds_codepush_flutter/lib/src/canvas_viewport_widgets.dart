@@ -543,7 +543,8 @@ class _QudsInteractiveCanvasWidgetState
           },
         );
 
-    final showFrame = widget.node['border'] != false && !lockAspect;
+    final showFrame =
+        widget.node['border'] != false && !lockAspect && bgColor.a > 0.01;
 
     return Container(
       height: height,

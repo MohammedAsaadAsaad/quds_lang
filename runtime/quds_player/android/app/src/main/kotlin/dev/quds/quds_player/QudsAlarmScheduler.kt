@@ -10,10 +10,50 @@ import org.json.JSONObject
 object QudsAlarmScheduler {
     private const val PREFS_NAME = "quds_os_alarms_v1"
 
+    private val LEGACY_PRAYER_ALARM_IDS = listOf(
+        "prayer_fajr", "prayer_sunrise", "prayer_dhuhr", "prayer_asr", "prayer_maghrib", "prayer_isha",
+        "fajr", "sunrise", "dhuhr", "asr", "maghrib", "isha",
+        "adhan_test_10s", "prayer_snooze"
+    )
+
     private fun storageKey(packageId: String, alarmId: String): String =
         "${packageId.trim()}::${alarmId.trim()}"
 
+    private fun genKey(packageId: String): String =
+        "__gen__::${packageId.trim()}"
+
     private fun requestCodeFor(key: String): Int = (key.hashCode() and 0x7FFFFFFF)
+
+    fun currentGeneration(context: Context, packageId: String): Long {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getLong(genKey(packageId), 0L)
+    }
+
+    fun isAlarmStillValid(
+        context: Context,
+        packageId: String,
+        storageKey: String,
+        alarmGen: Long
+    ): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val curGen = prefs.getLong(genKey(packageId), 0L)
+        // Reject any alarm scheduled before the most recent cancelAllForPackage() call
+        // (including legacy v2.6/v2.7 alarms whose alarmGen == -1L once a cancelAll happened).
+        if (curGen > 0L && alarmGen < curGen) {
+            return false
+        }
+        if (storageKey.isEmpty()) return false
+        val raw = prefs.getString(storageKey, null) ?: return false
+        return try {
+            val obj = JSONObject(raw)
+            val storedGen = obj.optLong("alarmGen", 0L)
+            if (curGen > 0L && storedGen < curGen) return false
+            if (alarmGen >= 0L && storedGen != alarmGen) return false
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     fun schedule(
         context: Context,
@@ -33,6 +73,9 @@ object QudsAlarmScheduler {
             targetMs = now + 1000L
         }
 
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val curGen = prefs.getLong(genKey(packageId), 0L)
+
         val json = JSONObject().apply {
             put("packageId", packageId)
             put("alarmId", alarmId)
@@ -42,9 +85,9 @@ object QudsAlarmScheduler {
             put("soundPath", soundPath)
             put("stopLabel", stopLabel)
             put("repeatDaily", repeatDaily)
+            put("alarmGen", curGen)
         }
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString(key, json.toString()).apply()
+        prefs.edit().putString(key, json.toString()).commit()
 
         val scheduledMode = scheduleWithAlarmManager(
             context = context,
@@ -56,7 +99,8 @@ object QudsAlarmScheduler {
             body = body,
             soundPath = soundPath,
             stopLabel = stopLabel,
-            repeatDaily = repeatDaily
+            repeatDaily = repeatDaily,
+            alarmGen = curGen
         )
 
         return mapOf(
@@ -64,7 +108,8 @@ object QudsAlarmScheduler {
             "osScheduled" to true,
             "mode" to scheduledMode,
             "triggerAtMs" to targetMs,
-            "repeatDaily" to repeatDaily
+            "repeatDaily" to repeatDaily,
+            "alarmGen" to curGen
         )
     }
 
@@ -78,7 +123,8 @@ object QudsAlarmScheduler {
         body: String,
         soundPath: String,
         stopLabel: String,
-        repeatDaily: Boolean
+        repeatDaily: Boolean,
+        alarmGen: Long
     ): String {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
             ?: return "no_alarm_manager"
@@ -94,6 +140,7 @@ object QudsAlarmScheduler {
             putExtra("soundPath", soundPath)
             putExtra("stopLabel", stopLabel)
             putExtra("repeatDaily", repeatDaily)
+            putExtra("alarmGen", alarmGen)
         }
         val reqCode = requestCodeFor(key)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -140,56 +187,112 @@ object QudsAlarmScheduler {
         }
     }
 
+    private fun cancelPendingKey(context: Context, am: AlarmManager?, key: String) {
+        if (am == null) return
+        val reqCode = requestCodeFor(key)
+        val intent = Intent(context, QudsAlarmReceiver::class.java).apply {
+            action = QudsAlarmReceiver.ACTION_FIRE_ALARM
+        }
+        // First try FLAG_NO_CREATE so we don't allocate unnecessarily; if found, cancel cleanly.
+        val existingPi = PendingIntent.getBroadcast(
+            context,
+            reqCode,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (existingPi != null) {
+            am.cancel(existingPi)
+            existingPi.cancel()
+        } else {
+            // Also construct a matching PendingIntent and cancel it in AlarmManager in case
+            // an older Android OS build / update retained an alarm clock slot.
+            val fallbackPi = PendingIntent.getBroadcast(
+                context,
+                reqCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            am.cancel(fallbackPi)
+            fallbackPi.cancel()
+        }
+    }
+
     fun cancel(context: Context, packageId: String, alarmId: String): Boolean {
         val key = storageKey(packageId, alarmId)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val existed = prefs.contains(key)
-        prefs.edit().remove(key).apply()
+        prefs.edit().remove(key).commit()
 
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-        if (am != null) {
-            val intent = Intent(context, QudsAlarmReceiver::class.java).apply {
-                action = QudsAlarmReceiver.ACTION_FIRE_ALARM
-            }
-            val flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-            val pi = PendingIntent.getBroadcast(context, requestCodeFor(key), intent, flags)
-            if (pi != null) {
-                am.cancel(pi)
-                pi.cancel()
-            }
-        }
+        cancelPendingKey(context, am, key)
         return existed
     }
 
     fun cancelAllForPackage(context: Context, packageId: String): Int {
-        val prefix = "${packageId.trim()}::"
+        val pkg = packageId.trim()
+        val prefix = "$pkg::"
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-        val keysToRemove = prefs.all.keys.filter { it.startsWith(prefix) }
+
+        // Bump monotonic generation counter so ANY lingering OS PendingIntent from older
+        // schedules or older installs is mathematically invalidated even if AlarmManager fires it.
+        val nextGen = prefs.getLong(genKey(pkg), 0L) + 1L
+
+        val keysToRemove = prefs.all.keys.filter {
+            !it.startsWith("__gen__::") && (it.startsWith(prefix) || it.startsWith("::"))
+        }
         val editor = prefs.edit()
-        var cancelled = 0
+        editor.putLong(genKey(pkg), nextGen)
+
+        val cancelledKeys = mutableSetOf<String>()
         for (key in keysToRemove) {
             editor.remove(key)
-            if (am != null) {
-                val intent = Intent(context, QudsAlarmReceiver::class.java).apply {
-                    action = QudsAlarmReceiver.ACTION_FIRE_ALARM
-                }
-                val flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-                val pi = PendingIntent.getBroadcast(context, requestCodeFor(key), intent, flags)
-                if (pi != null) {
-                    am.cancel(pi)
-                    pi.cancel()
+            cancelPendingKey(context, am, key)
+            cancelledKeys.add(key)
+        }
+
+        // Proactively cancel any legacy/orphaned prayer alarm PendingIntents from older installs.
+        if (pkg.contains("prayer")) {
+            val legacyKeys = mutableListOf<String>()
+            for (aid in LEGACY_PRAYER_ALARM_IDS) {
+                legacyKeys.add(storageKey(pkg, aid))
+                legacyKeys.add(storageKey("", aid))
+            }
+            val pNames = listOf("fajr", "sunrise", "dhuhr", "asr", "maghrib", "isha")
+            for (d in 0..6) {
+                for (pn in pNames) {
+                    legacyKeys.add(storageKey(pkg, "p_d${d}_$pn"))
+                    legacyKeys.add(storageKey(pkg, "p_pre_d${d}_$pn"))
                 }
             }
-            cancelled++
+            for (lk in legacyKeys) {
+                if (lk !in cancelledKeys) {
+                    val intent = Intent(context, QudsAlarmReceiver::class.java).apply {
+                        action = QudsAlarmReceiver.ACTION_FIRE_ALARM
+                    }
+                    val pi = PendingIntent.getBroadcast(
+                        context,
+                        requestCodeFor(lk),
+                        intent,
+                        PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    if (pi != null && am != null) {
+                        am.cancel(pi)
+                        pi.cancel()
+                    }
+                }
+            }
         }
-        editor.apply()
-        return cancelled
+
+        editor.commit()
+        return cancelledKeys.size
     }
 
     fun listForPackage(context: Context, packageId: String): List<Map<String, Any>> {
-        val prefix = "${packageId.trim()}::"
+        val pkg = packageId.trim()
+        val prefix = "$pkg::"
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val curGen = prefs.getLong(genKey(pkg), 0L)
         val now = System.currentTimeMillis()
         val out = mutableListOf<Map<String, Any>>()
         for ((key, raw) in prefs.all) {
@@ -197,6 +300,8 @@ object QudsAlarmScheduler {
             val str = raw as? String ?: continue
             try {
                 val obj = JSONObject(str)
+                val storedGen = obj.optLong("alarmGen", 0L)
+                if (curGen > 0L && storedGen < curGen) continue
                 val triggerAtMs = obj.optLong("triggerAtMs", 0L)
                 val repeatDaily = obj.optBoolean("repeatDaily", false)
                 if (!repeatDaily && triggerAtMs <= now - 60_000L) continue
@@ -217,7 +322,7 @@ object QudsAlarmScheduler {
 
     fun removeStored(context: Context, key: String) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().remove(key).apply()
+        prefs.edit().remove(key).commit()
     }
 
     fun rescheduleAll(context: Context) {
@@ -226,10 +331,17 @@ object QudsAlarmScheduler {
         val dayMs = 86_400_000L
         val entries = prefs.all
         for ((key, raw) in entries) {
+            if (key.startsWith("__gen__::")) continue
             val str = raw as? String ?: continue
             try {
                 val obj = JSONObject(str)
                 val packageId = obj.optString("packageId", "")
+                val curGen = prefs.getLong(genKey(packageId), 0L)
+                val storedGen = obj.optLong("alarmGen", 0L)
+                if (curGen > 0L && storedGen < curGen) {
+                    prefs.edit().remove(key).commit()
+                    continue
+                }
                 val alarmId = obj.optString("alarmId", "")
                 var triggerAtMs = obj.optLong("triggerAtMs", 0L)
                 val title = obj.optString("title", "Quds Alarm")
@@ -244,9 +356,9 @@ object QudsAlarmScheduler {
                             triggerAtMs += dayMs
                         }
                         obj.put("triggerAtMs", triggerAtMs)
-                        prefs.edit().putString(key, obj.toString()).apply()
+                        prefs.edit().putString(key, obj.toString()).commit()
                     } else {
-                        prefs.edit().remove(key).apply()
+                        prefs.edit().remove(key).commit()
                         continue
                     }
                 }
@@ -260,7 +372,8 @@ object QudsAlarmScheduler {
                     body = body,
                     soundPath = soundPath,
                     stopLabel = stopLabel,
-                    repeatDaily = repeatDaily
+                    repeatDaily = repeatDaily,
+                    alarmGen = storedGen
                 )
             } catch (_: Throwable) {}
         }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
@@ -31,6 +32,7 @@ class QudsSduiRenderer {
     this.widgetRegistry,
     this.kernel,
     this.topOverlay,
+    this.assetLoader,
   });
 
   /// Ergonomic constructor accepting a fixed 2-argument `(action, payload)`
@@ -42,6 +44,7 @@ class QudsSduiRenderer {
     QudsWidgetRegistry? widgetRegistry,
     QudsKernel? kernel,
     Widget? topOverlay,
+    Uint8List? Function(String assetPath)? assetLoader,
   }) =>
       QudsSduiRenderer(
         onAction: (action, [payload = const {}]) => onAction(action, payload),
@@ -49,6 +52,7 @@ class QudsSduiRenderer {
         widgetRegistry: widgetRegistry,
         kernel: kernel,
         topOverlay: topOverlay,
+        assetLoader: assetLoader,
       );
 
   final QudsSduiActionDispatcher onAction;
@@ -56,6 +60,7 @@ class QudsSduiRenderer {
   final QudsWidgetRegistry? widgetRegistry;
   final QudsKernel? kernel;
   final Widget? topOverlay;
+  final Uint8List? Function(String assetPath)? assetLoader;
 
   Widget render(BuildContext context, Map<Object?, Object?> node) {
     final type = '${node['type'] ?? 'text'}';
@@ -1353,15 +1358,29 @@ class QudsSduiRenderer {
     };
     final width = _asDouble(node['width']);
     final height = _asDouble(node['height']);
+    final opacity = _asDouble(node['opacity']);
     Widget img;
     if (asset != null && asset.isNotEmpty) {
-      img = Image.asset(
-        asset,
-        width: width,
-        height: height,
-        fit: fit,
-        errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
-      );
+      final loaded = assetLoader?.call(asset);
+      if (loaded != null && loaded.isNotEmpty) {
+        img = Image.memory(
+          loaded,
+          width: width,
+          height: height,
+          fit: fit,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
+        );
+      } else {
+        img = Image.asset(
+          asset,
+          width: width,
+          height: height,
+          fit: fit,
+          errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
+        );
+      }
     } else if (url.startsWith('data:image/') && url.contains(';base64,')) {
       final commaIdx = url.indexOf(';base64,') + 8;
       try {
@@ -1386,6 +1405,9 @@ class QudsSduiRenderer {
         fit: fit,
         errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
       );
+    }
+    if (opacity != null && opacity < 0.999) {
+      img = Opacity(opacity: opacity.clamp(0.0, 1.0), child: img);
     }
     final radius = _asDouble(node['radius']);
     if (radius != null && radius > 0) {

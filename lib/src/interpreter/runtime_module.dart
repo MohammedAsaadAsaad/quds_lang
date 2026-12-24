@@ -206,11 +206,31 @@ QudsHostModule buildQudsRuntimeModule({
         'requestPermission(capability: String, reason: String = "") -> bool',
   );
 
-  // ── Background Service IPC (Paired + Cross-Package) ───────────────────────
+  // ── Background Service Lifecycle & IPC (App-Controlled + Cross-Package) ──
   b.function(
     'serviceRunning',
     (pos, named, ctx) => isServiceRunning?.call() ?? false,
     signature: 'serviceRunning() -> bool',
+  );
+  b.function(
+    'serviceStart',
+    (pos, named, ctx) {
+      final rawEnv = pos.isNotEmpty ? pos[0] : named['env'];
+      return callHost('background', 'service_start', {
+        'env': toStrMap(rawEnv),
+      });
+    },
+    signature: 'serviceStart(env: Map = {}) -> Future<Map>',
+  );
+  b.function(
+    'serviceStop',
+    (pos, named, ctx) => callHost('', 'service_stop', const {}),
+    signature: 'serviceStop() -> Future<Map>',
+  );
+  b.function(
+    'serviceStatus',
+    (pos, named, ctx) => callHost('', 'service_status', const {}),
+    signature: 'serviceStatus() -> Future<Map>',
   );
   b.function(
     'serviceCall',

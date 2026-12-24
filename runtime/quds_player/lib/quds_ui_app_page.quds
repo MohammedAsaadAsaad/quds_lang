@@ -39,6 +39,7 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
   var _initialActionDispatched: bool = false
   var _actionBusy: bool = false
   var _pendingActions: List<Map<String, Object?>> = List<Map<String, Object?>>.empty(growable: true)
+  var _assetCache: Map<String, Uint8List?> = Map<String, Uint8List?>()
 
   t(ar: String, en: String) -> String:
     if widget.isArabic:
@@ -780,6 +781,30 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
         return rawRtl
     return widget.isArabic
 
+  _loadPackageAssetBytes(assetPath: String) -> Uint8List?:
+    clean = assetPath.trim().replaceAll("\\", "/")
+    if clean.isEmpty or clean.contains(".."):
+      return null
+    if _assetCache.containsKey(clean):
+      return _assetCache[clean]
+    rel = if clean.startsWith("/"): clean.substring(1) else: clean
+    wsBytes = widget.workspace.readAssetBytes(rel)
+    if wsBytes != null and wsBytes.isNotEmpty:
+      _assetCache[clean] = wsBytes
+      return wsBytes
+    if widget.workDirPath.isNotEmpty:
+      f = File("{widget.workDirPath}/{rel}")
+      if f.existsSync():
+        try:
+          bytes = f.readAsBytesSync()
+          _assetCache[clean] = bytes
+          return bytes
+        catch _:
+          _assetCache[clean] = null
+          return null
+    _assetCache[clean] = null
+    return null
+
   build(context: BuildContext) -> Widget:
     backdrop = _resolveBackdrop(uiTree)
     isPageRtl = _effectiveRtl(uiTree)
@@ -803,5 +828,5 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
                     if err != null:
                       return _buildCrashRecovery(err)
                     if tree != null:
-                      return QudsSduiRenderer.fromHandler(onAction: _handleAction).render(ctx, tree)
+                      return QudsSduiRenderer.fromHandler(onAction: _handleAction, assetLoader: _loadPackageAssetBytes).render(ctx, tree)
                     return SizedBox.shrink()

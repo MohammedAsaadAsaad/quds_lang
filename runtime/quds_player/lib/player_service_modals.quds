@@ -223,6 +223,25 @@ showServicesAndInstancesSheet(
               child: Text(_st(isArabic, "لا توجد حزم خدمات خلفية أو هجينة مثبّتة حالياً. ثبّت حزمة بوضع service أو hybrid لإدارتها هنا.", "No background or hybrid service packages installed yet. Install a package with mode: service or hybrid to manage it here."), textAlign: TextAlign.center, style: TextStyle(color: subFg, fontSize: 12.5, height: 1.45))
           else:
             var svcCards: List<Widget> = []
+            svcCards.add(
+              Container(
+                margin: EdgeInsets.only(bottom: 10.0),
+                padding: EdgeInsets.symmetric(horizontal: 11.0, vertical: 8.5),
+                decoration: BoxDecoration(color: Color(0xFF0284C7).withValues(alpha: if isDark: 0.14 else: 0.08), borderRadius: BorderRadius.circular(11.0), border: Border.all(color: Color(0xFF0284C7).withValues(alpha: 0.30))),
+                child: Row(
+                  children: [
+                    Icon(Icons.info_outline_rounded, size: 16.0, color: Color(0xFF0284C7)),
+                    SizedBox(width: 8.0),
+                    Expanded(
+                      child: Text(
+                        _st(isArabic, "تتحكم كل حزمة بخدمتها الخلفية من داخل التطبيق نفسه. هذه الشاشة لمراقبة الحالة وإدارة الصلاحية أو الإيقاف الإجباري عند الحاجة.", "Each app manages its own background service from inside the app. This screen monitors status, permission, and emergency force-stop."),
+                        style: TextStyle(color: subFg, fontSize: 11.0, height: 1.38)
+                      )
+                    )
+                  ]
+                )
+              )
+            )
             for rec in serviceApps:
               m = rec.info.manifest
               baseId = m.id
@@ -230,12 +249,12 @@ showServicesAndInstancesSheet(
               autoAllowed = settings.isCapabilityAllowed(baseId, "autostart")
               svcObj = QappServiceRegistry.get(baseId)
               isRun = QappServiceRegistry.isRunning(baseId)
-              tickText = if svcObj != null and isRun: _st(isArabic, "نشطة · نبضة #{svcObj.tickCount}", "Running · Tick #{svcObj.tickCount}") else: _st(isArabic, "متوقفة", "Stopped")
-              permBadge = if bgAllowed: (if autoAllowed: _st(isArabic, "خلفية + بدء تلقائي ✓", "BG + AutoStart ✓") else: _st(isArabic, "خلفية مفعّلة ✓", "Background ✓")) else: _st(isArabic, "بانتظار صلاحية الخلفية", "Background permission needed")
+              tickText = if svcObj != null and isRun: _st(isArabic, "نشطة · نبضة #{svcObj.tickCount}", "Running · Tick #{svcObj.tickCount}") else: _st(isArabic, "خاملة (تُدار من داخل التطبيق)", "Idle (managed inside app)")
+              permBadge = if bgAllowed: (if autoAllowed: _st(isArabic, "خلفية + بدء تلقائي ✓", "BG + AutoStart ✓") else: _st(isArabic, "خلفية مفعّلة ✓", "Background ✓")) else: _st(isArabic, "صلاحية الخلفية غير مفعّلة", "Background perm off")
               permCol = if bgAllowed: Color(0xFF10B981) else: Color(0xFFD97706)
               dispName = m.displayName(isArabic: isArabic)
 
-              onPrimaryAction = () -> :
+              onHeadlessAction = () -> :
                 if isRun:
                   _runAsyncThen(() -> onStopService(baseId), refreshLocal)
                 else if bgAllowed:
@@ -243,7 +262,10 @@ showServicesAndInstancesSheet(
                 else:
                   _runAsyncThen(() -> onGrantBackgroundAndStart(rec, baseId, dispName, m.defaultEnv), refreshLocal)
 
-              onOpenUi = () -> :
+              onForceStop = () -> :
+                _runAsyncThen(() -> onStopService(baseId), refreshLocal)
+
+              onOpenApp = () -> :
                 Navigator.of(ctx).pop()
                 onOpenInstanceUi(rec, null)
 
@@ -271,22 +293,31 @@ showServicesAndInstancesSheet(
                     SizedBox(height: 9.0)
                     Row:
                       children:
-                        Expanded:
-                          child: FilledButton.icon:
-                            key: Key("svc_toggle_{baseId}")
-                            onPressed: onPrimaryAction
-                            style: FilledButton.styleFrom(backgroundColor: if isRun: Color(0xFFE11D48) else if bgAllowed: Color(0xFF10B981) else: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(vertical: 8.0))
-                            icon: Icon(if isRun: Icons.stop_rounded else if bgAllowed: Icons.play_arrow_rounded else: Icons.verified_user_outlined, size: 17.0)
-                            label: Text(if isRun: _st(isArabic, "إيقاف الخدمة", "Stop Service") else if bgAllowed: _st(isArabic, "تشغيل الخدمة", "Start Service") else: _st(isArabic, "سماح وتشغيل", "Allow & Start"), style: TextStyle(fontSize: 11.8, fontWeight: FontWeight.w800))
                         if m.hasForegroundUi:
-                          Padding:
-                            padding: EdgeInsetsDirectional.only(start: 8.0)
-                            child: OutlinedButton.icon:
+                          Expanded:
+                            child: FilledButton.icon:
                               key: Key("svc_open_ui_{baseId}")
-                              onPressed: onOpenUi
-                              style: OutlinedButton.styleFrom(foregroundColor: Color(0xFF0284C7), side: BorderSide(color: Color(0xFF0284C7).withValues(alpha: 0.45)), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0))
-                              icon: Icon(Icons.dashboard_outlined, size: 16.0)
-                              label: Text(_st(isArabic, "واجهة التحكم", "Control UI"), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700))
+                              onPressed: onOpenApp
+                              style: FilledButton.styleFrom(backgroundColor: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(vertical: 8.0))
+                              icon: Icon(Icons.open_in_new_rounded, size: 16.0)
+                              label: Text(_st(isArabic, "فتح التطبيق", "Open App"), style: TextStyle(fontSize: 11.8, fontWeight: FontWeight.w800))
+                          if isRun:
+                            Padding:
+                              padding: EdgeInsetsDirectional.only(start: 8.0)
+                              child: OutlinedButton.icon:
+                                key: Key("svc_toggle_{baseId}")
+                                onPressed: onForceStop
+                                style: OutlinedButton.styleFrom(foregroundColor: Color(0xFFE11D48), side: BorderSide(color: Color(0xFFE11D48).withValues(alpha: 0.45)), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0))
+                                icon: Icon(Icons.stop_circle_outlined, size: 16.0)
+                                label: Text(_st(isArabic, "إيقاف إجباري", "Force Stop"), style: TextStyle(fontSize: 11.4, fontWeight: FontWeight.w700))
+                        else:
+                          Expanded:
+                            child: FilledButton.icon:
+                              key: Key("svc_toggle_{baseId}")
+                              onPressed: onHeadlessAction
+                              style: FilledButton.styleFrom(backgroundColor: if isRun: Color(0xFFE11D48) else if bgAllowed: Color(0xFF10B981) else: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(vertical: 8.0))
+                              icon: Icon(if isRun: Icons.stop_rounded else if bgAllowed: Icons.play_arrow_rounded else: Icons.verified_user_outlined, size: 17.0)
+                              label: Text(if isRun: _st(isArabic, "إيقاف الخدمة الخفية", "Stop Headless Service") else if bgAllowed: _st(isArabic, "تشغيل الخدمة الخفية", "Start Headless Service") else: _st(isArabic, "سماح وتشغيل", "Allow & Start"), style: TextStyle(fontSize: 11.8, fontWeight: FontWeight.w800))
               svcCards.add(card)
             tabContent = Container:
               constraints: BoxConstraints(maxHeight: 300.0)
@@ -355,15 +386,15 @@ showServicesAndInstancesSheet(
                               style: FilledButton.styleFrom(backgroundColor: Color(0xFF0284C7), foregroundColor: Color(0xFFFFFFFF), padding: EdgeInsets.symmetric(vertical: 7.0))
                               icon: Icon(Icons.play_arrow_rounded, size: 16.0)
                               label: Text(_st(isArabic, "فتح النسخة", "Launch"), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))
-                        if m.hasBackgroundService:
+                        if m.hasBackgroundService and (svcRun or not m.hasForegroundUi):
                           Padding:
                             padding: EdgeInsetsDirectional.only(start: if m.hasForegroundUi: 7.0 else: 0.0)
                             child: OutlinedButton.icon:
                               key: Key("inst_svc_{inst.instanceId}")
                               onPressed: onToggleInstSvc
                               style: OutlinedButton.styleFrom(foregroundColor: if svcRun: Color(0xFFE11D48) else: Color(0xFF10B981), side: BorderSide(color: if svcRun: Color(0xFFE11D48).withValues(alpha: 0.45) else: Color(0xFF10B981).withValues(alpha: 0.45)), padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 7.0))
-                              icon: Icon(if svcRun: Icons.stop_rounded else: Icons.miscellaneous_services_rounded, size: 15.0)
-                              label: Text(if svcRun: _st(isArabic, "إيقاف الخدمة", "Stop Svc") else: _st(isArabic, "تشغيل الخدمة", "Start Svc"), style: TextStyle(fontSize: 11.4, fontWeight: FontWeight.w700))
+                              icon: Icon(if svcRun: Icons.stop_circle_outlined else: Icons.miscellaneous_services_rounded, size: 15.0)
+                              label: Text(if svcRun: _st(isArabic, "إيقاف إجباري", "Force Stop") else: _st(isArabic, "تشغيل خفي", "Start Headless"), style: TextStyle(fontSize: 11.4, fontWeight: FontWeight.w700))
               instCards.add(ic)
             tabContent = Container:
               constraints: BoxConstraints(maxHeight: 300.0)

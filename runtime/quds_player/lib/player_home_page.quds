@@ -74,6 +74,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
   initState() -> void:
     super.initState()
     installQudsPlayerCapabilityDelegate()
+    setQudsPlayerServiceHooks(_onAppRequestedServiceStart, _onAppRequestedServiceStop)
     setHomeNotificationHandler(_onHomeNotificationAction)
     _bindIncomingChannel()
     _svcSub = QappServiceRegistry.onChanged.listen((_: void) -> _onServiceRegistryChanged())
@@ -85,6 +86,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     await consumePendingHostNotificationAction()
 
   dispose() -> void:
+    setQudsPlayerServiceHooks(null, null)
     setHomeNotificationHandler(null)
     sub = _svcSub
     if sub != null:
@@ -495,6 +497,54 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       setState(() -> null)
       _showSnack(t("تم إيقاف الخدمة الخلفية", "Stopped background service"))
 
+  _onAppRequestedServiceStart(packageId: String, instanceId: String, envOverrides: Map<String, String>) async -> Future<Map<String, Object?>>:
+    out = Map<String, Object?>()
+    var target: InstalledQappRecord? = null
+    for a in apps:
+      if a.info.manifest.id == packageId:
+        target = a
+        break
+    if target == null:
+      out["ok"] = false
+      out["running"] = false
+      out["error"] = "Package not found: {packageId}"
+      return out
+    rec = target!
+    m = rec.info.manifest
+    if not m.hasBackgroundService:
+      out["ok"] = false
+      out["running"] = false
+      out["error"] = "Package does not declare a background service"
+      return out
+    if not widget.settings.isCapabilityAllowed(m.id, "background"):
+      out["ok"] = false
+      out["running"] = false
+      out["error"] = "Background permission denied"
+      return out
+    mergedEnv = Map<String, String>()
+    for e in m.defaultEnv.entries:
+      mergedEnv[e.key] = e.value
+    for e in envOverrides.entries:
+      mergedEnv[e.key] = e.value
+    effInstId = if instanceId.isNotEmpty: instanceId else: m.id
+    effName = m.displayName(isArabic: widget.isArabic)
+    await _startServiceFor(rec, effInstId, effName, mergedEnv)
+    isNowRun = QappServiceRegistry.isRunning(effInstId)
+    out["ok"] = isNowRun
+    out["running"] = isNowRun
+    out["instanceId"] = effInstId
+    return out
+
+  _onAppRequestedServiceStop(packageId: String, instanceId: String) async -> Future<bool>:
+    effInstId = if instanceId.isNotEmpty: instanceId else: packageId
+    wasRunning = QappServiceRegistry.isRunning(effInstId)
+    if wasRunning:
+      await QappServiceRegistry.stopService(effInstId)
+      await syncHostForegroundService(QappServiceRegistry.activeCount(), widget.settings.osBootAutoStart, widget.isArabic)
+      if mounted:
+        setState(() -> null)
+    return wasRunning
+
   _grantBackgroundAndStart(rec: InstalledQappRecord, instanceId: String, instanceName: String, env: Map<String, String>) async -> Future<void>:
     m = rec.info.manifest
     widget.settings.setCapabilityAllowed(m.id, "background", true)
@@ -693,6 +743,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     if QappProcessRegistry.isRunning(appId):
       await QappProcessRegistry.terminateApp(appId, reason: "uninstall")
     await QappServiceRegistry.stopPackageServices(appId)
+    await cancelAllPackageOsAlarms(appId)
     widget.settings.deleteInstancesForPackage(appId)
     widget.onSettingsChanged()
     await removeInstalledQapp(rec)

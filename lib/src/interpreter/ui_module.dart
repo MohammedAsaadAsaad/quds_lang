@@ -551,6 +551,7 @@ QudsHostModule buildQudsUiModule({
       'height': named['height'],
       'radius': named['radius'],
       'fit': named['fit'],
+      'opacity': named['opacity'],
     }),
     documentation:
         'Asset or network image with optional rounded corners and box fit.',

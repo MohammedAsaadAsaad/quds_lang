@@ -485,6 +485,39 @@ _hostHaptic(style: String) async -> Future<bool>:
   catch e:
     return false
 
+cancelAllPackageOsAlarms(packageId: String) async -> Future<int>:
+  return await _hostCancelAllOsAlarms(packageId)
+
+class _HostServiceHub:
+  static var onStart: ((String, String, Map<String, String>) -> Future<Map<String, Object?>>)? = null
+  static var onStop: ((String, String) -> Future<bool>)? = null
+
+setQudsPlayerServiceHooks(
+  onStart: ((String, String, Map<String, String>) -> Future<Map<String, Object?>>)?,
+  onStop: ((String, String) -> Future<bool>)?
+) -> void:
+  _HostServiceHub.onStart = onStart
+  _HostServiceHub.onStop = onStop
+
+_hostStartPackageService(packageId: String, instanceId: String, env: Map<String, String>) async -> Future<Map<String, Object?>>:
+  hook = _HostServiceHub.onStart
+  if hook != null:
+    return await hook(packageId, instanceId, env)
+  out = Map<String, Object?>()
+  out["ok"] = false
+  out["running"] = false
+  out["error"] = "Background service starter not ready"
+  return out
+
+_hostStopPackageService(packageId: String, instanceId: String) async -> Future<bool>:
+  hook = _HostServiceHub.onStop
+  if hook != null:
+    return await hook(packageId, instanceId)
+  if QappServiceRegistry.isRunning(instanceId):
+    await QappServiceRegistry.stopService(instanceId)
+    return true
+  return false
+
 installQudsPlayerCapabilityDelegate() -> void:
   if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
     ch = MethodChannel("quds.runtime/capabilities")
@@ -508,7 +541,9 @@ installQudsPlayerCapabilityDelegate() -> void:
       onStopAlarmSound: _hostStopAlarmSound,
       onBatteryOptStatus: _hostBatteryOptStatus,
       onRequestBatteryOpt: _hostRequestBatteryOpt,
-      onHaptic: _hostHaptic
+      onHaptic: _hostHaptic,
+      onStartPackageService: _hostStartPackageService,
+      onStopPackageService: _hostStopPackageService
     )
   )
 

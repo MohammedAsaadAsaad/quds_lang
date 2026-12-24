@@ -61,8 +61,8 @@ Future<void> _captureBoundary(
   final boundary =
       boundaryKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
   final img = await tester.runAsync(() => boundary.toImage(pixelRatio: 2.0));
-  final byteData =
-      await tester.runAsync(() => img!.toByteData(format: ui.ImageByteFormat.png));
+  final byteData = await tester
+      .runAsync(() => img!.toByteData(format: ui.ImageByteFormat.png));
   img!.dispose();
   if (Directory(_artifactDir).existsSync()) {
     final outFile = File('$_artifactDir/$fileName');
@@ -84,7 +84,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final daemonBytes = File(_daemonQappPath).readAsBytesSync();
-    final installed = (await tester.runAsync(() => installQappFromBytes(daemonBytes)))!;
+    final installed =
+        (await tester.runAsync(() => installQappFromBytes(daemonBytes)))!;
     expect(installed.info.isSigned, isTrue);
     expect(installed.info.signatureVerified, isTrue);
     expect(installed.info.manifest.mode, QudsAppMode.hybrid);
@@ -96,8 +97,10 @@ void main() {
     settings.isArabic = true;
     settings.isDark = false;
     // Security check: background & autostart MUST be denied by default!
-    expect(settings.isCapabilityAllowed('quds_task_daemon', 'background'), isFalse);
-    expect(settings.isCapabilityAllowed('quds_task_daemon', 'autostart'), isFalse);
+    expect(settings.isCapabilityAllowed('quds_task_daemon', 'background'),
+        isFalse);
+    expect(
+        settings.isCapabilityAllowed('quds_task_daemon', 'autostart'), isFalse);
     expect(settings.deniedSetFor('quds_task_daemon'),
         containsAll(['background', 'autostart']));
 
@@ -132,8 +135,12 @@ void main() {
 
     for (var i = 0; i < 15; i++) {
       await tester.pump(const Duration(milliseconds: 60));
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-      if (find.byKey(const Key('qapp_card_quds_task_daemon')).evaluate().isNotEmpty) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)));
+      if (find
+          .byKey(const Key('qapp_card_quds_task_daemon'))
+          .evaluate()
+          .isNotEmpty) {
         break;
       }
     }
@@ -143,20 +150,25 @@ void main() {
     await tester.longPress(find.byKey(const Key('qapp_card_quds_task_daemon')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.byKey(const Key('qapp_new_instance_quds_task_daemon')), findsOneWidget);
+    expect(find.byKey(const Key('qapp_new_instance_quds_task_daemon')),
+        findsOneWidget);
 
     // Also verify Security tab shows background & autostart switches!
     await tester.tap(find.byKey(const Key('qapp_tab_perms')));
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.byKey(const Key('qapp_cap_quds_task_daemon_background')), findsOneWidget);
-    expect(find.byKey(const Key('qapp_cap_quds_task_daemon_autostart')), findsOneWidget);
+    expect(find.byKey(const Key('qapp_cap_quds_task_daemon_background')),
+        findsOneWidget);
+    expect(find.byKey(const Key('qapp_cap_quds_task_daemon_autostart')),
+        findsOneWidget);
 
     // Back to Manage tab -> tap New Instance
     await tester.tap(find.byKey(const Key('qapp_tab_manage')));
     await tester.pump(const Duration(milliseconds: 200));
-    await tester.tap(find.byKey(const Key('qapp_new_instance_quds_task_daemon')));
+    await tester
+        .tap(find.byKey(const Key('qapp_new_instance_quds_task_daemon')));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byKey(const Key('qapp_instance_editor_dialog')), findsOneWidget);
+    expect(
+        find.byKey(const Key('qapp_instance_editor_dialog')), findsOneWidget);
 
     await tester.enterText(
       find.byKey(const Key('instance_name_field')),
@@ -181,38 +193,67 @@ void main() {
     expect(find.byKey(const Key('player_os_autostart_switch')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('player_os_autostart_switch')));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
     await tester.pump(const Duration(milliseconds: 200));
     expect(settings.osBootAutoStart, isTrue);
 
-    // Tap "Allow & Start" on quds_task_daemon service
-    await tester.tap(find.byKey(const Key('svc_toggle_quds_task_daemon')));
+    // Services tab shows app-managed monitor (NO "واجهة التحكم" Control UI button!)
+    expect(find.text('واجهة التحكم'), findsNothing);
+    expect(
+        find.byKey(const Key('svc_open_ui_quds_task_daemon')), findsOneWidget);
+    // Not running yet, so no Force Stop button is shown
+    expect(find.byKey(const Key('svc_toggle_quds_task_daemon')), findsNothing);
+
+    // Grant background permission and start the service from the app itself via runtime.serviceStart()!
+    settings.setCapabilityAllowed('quds_task_daemon', 'background', true);
+    final startRes =
+        await tester.runAsync(() => QappHostCapabilityBridge.invoke(
+              packageId: 'quds_task_daemon',
+              instanceId: 'quds_task_daemon',
+              workDirPath: installed.workDirPath,
+              capability: 'background',
+              action: 'service_start',
+              payload: const {'env': <String, String>{}},
+              deniedCapabilities: settings.deniedSetFor('quds_task_daemon'),
+            ));
+    expect(startRes?['ok'], isTrue);
     for (var i = 0; i < 20; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)));
       await tester.pump(const Duration(milliseconds: 40));
       if (QappServiceRegistry.isRunning('quds_task_daemon')) break;
     }
     expect(QappServiceRegistry.isRunning('quds_task_daemon'), isTrue);
-    expect(settings.isCapabilityAllowed('quds_task_daemon', 'background'), isTrue);
+    expect(
+        settings.isCapabilityAllowed('quds_task_daemon', 'background'), isTrue);
 
-    // Screenshot 1: Services Manager with OS Boot Auto-Start ON + running Hybrid service!
-    await _captureBoundary(tester, boundaryKey, 'quds_player_v150_services_manager.png');
+    // Screenshot 1: Services Monitor with OS Boot Auto-Start ON + running Hybrid service!
+    await _captureBoundary(
+        tester, boundaryKey, 'quds_player_v150_services_manager.png');
 
     // Switch to Instances tab & screenshot cloned Docker-style container!
     await tester.tap(find.byKey(const Key('svc_mgr_tab_instances')));
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('عقدة التحليل #2'), findsOneWidget);
-    await _captureBoundary(tester, boundaryKey, 'quds_player_v150_instances_tab.png');
+    await _captureBoundary(
+        tester, boundaryKey, 'quds_player_v150_instances_tab.png');
 
-    // Back to Services tab -> open Control UI directly from Services Manager!
+    // Back to Services tab -> open the app directly ("فتح التطبيق")!
     await tester.tap(find.byKey(const Key('svc_mgr_tab_services')));
     await tester.pump(const Duration(milliseconds: 250));
+    expect(
+        find.byKey(const Key('svc_toggle_quds_task_daemon')), findsOneWidget);
     await tester.tap(find.byKey(const Key('svc_open_ui_quds_task_daemon')));
 
     for (var i = 0; i < 25; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)));
       await tester.pump(const Duration(milliseconds: 50));
-      if (find.text('طلب صلاحية بدء التشغيل من المشغّل').evaluate().isNotEmpty) {
+      if (find
+          .text('طلب صلاحية بدء التشغيل من المشغّل')
+          .evaluate()
+          .isNotEmpty) {
         break;
       }
     }
@@ -223,27 +264,36 @@ void main() {
     // MUST open Quds Player's Trusted Host Permission Dialog!
     await tester.tap(find.text('طلب صلاحية بدء التشغيل من المشغّل'));
     for (var i = 0; i < 15; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)));
       await tester.pump(const Duration(milliseconds: 50));
-      if (find.byKey(const Key('quds_host_permission_dialog')).evaluate().isNotEmpty) {
+      if (find
+          .byKey(const Key('quds_host_permission_dialog'))
+          .evaluate()
+          .isNotEmpty) {
         break;
       }
     }
-    expect(find.byKey(const Key('quds_host_permission_dialog')), findsOneWidget);
+    expect(
+        find.byKey(const Key('quds_host_permission_dialog')), findsOneWidget);
     // Permission is STILL false until the user approves in the Host Dialog!
-    expect(settings.isCapabilityAllowed('quds_task_daemon', 'autostart'), isFalse);
+    expect(
+        settings.isCapabilityAllowed('quds_task_daemon', 'autostart'), isFalse);
 
     // Screenshot 2: Trusted Host Permission Dialog!
-    await _captureBoundary(tester, boundaryKey, 'quds_player_v150_host_perm_dialog.png');
+    await _captureBoundary(
+        tester, boundaryKey, 'quds_player_v150_host_perm_dialog.png');
 
     // Approve in Host Dialog -> live isolate immediately sees hasPermission("autostart") == true!
     await tester.tap(find.byKey(const Key('quds_host_perm_allow')));
     for (var i = 0; i < 15; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)));
       await tester.pump(const Duration(milliseconds: 50));
       if (find.text('مفعّلة ✓').evaluate().isNotEmpty) break;
     }
-    expect(settings.isCapabilityAllowed('quds_task_daemon', 'autostart'), isTrue);
+    expect(
+        settings.isCapabilityAllowed('quds_task_daemon', 'autostart'), isTrue);
     expect(find.text('مفعّلة ✓'), findsOneWidget);
 
     // 4. Sync live status from background service via IPC (runtime.serviceCall)
@@ -251,16 +301,21 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     await tester.tap(find.text('تحديث الحالة'));
     for (var i = 0; i < 15; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)));
       await tester.pump(const Duration(milliseconds: 50));
-      if (find.textContaining('تمت مزامنة الحالة الحية').evaluate().isNotEmpty) {
+      if (find
+          .textContaining('تمت مزامنة الحالة الحية')
+          .evaluate()
+          .isNotEmpty) {
         break;
       }
     }
     expect(find.textContaining('تمت مزامنة الحالة الحية'), findsOneWidget);
 
     // Screenshot 3: Live Hybrid Control UI after Host Permission Grant + IPC Sync!
-    await _captureBoundary(tester, boundaryKey, 'quds_player_v150_daemon_live_ui.png');
+    await _captureBoundary(
+        tester, boundaryKey, 'quds_player_v150_daemon_live_ui.png');
 
     await tester.runAsync(() async {
       await QappServiceRegistry.stopAll();

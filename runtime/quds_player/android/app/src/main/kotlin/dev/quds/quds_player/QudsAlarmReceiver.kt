@@ -31,6 +31,15 @@ class QudsAlarmReceiver : BroadcastReceiver() {
             val soundPath = intent.getStringExtra("soundPath") ?: ""
             val stopLabel = intent.getStringExtra("stopLabel") ?: "إيقاف"
             val repeatDaily = intent.getBooleanExtra("repeatDaily", false)
+            val alarmGen = intent.getLongExtra("alarmGen", -1L)
+
+            // Drop any cancelled, superseded, or stale ghost alarms before playing audio!
+            if (!QudsAlarmScheduler.isAlarmStillValid(context, packageId, storageKey, alarmGen)) {
+                if (packageId.isNotEmpty() && alarmId.isNotEmpty()) {
+                    QudsAlarmScheduler.cancel(context, packageId, alarmId)
+                }
+                return
+            }
 
             if (repeatDaily && packageId.isNotEmpty() && alarmId.isNotEmpty()) {
                 val nextMs = triggerAtMs + 86_400_000L

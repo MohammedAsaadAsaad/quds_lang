@@ -44,6 +44,8 @@ class QappPlatformCapabilityDelegate {
     this.onBatteryOptStatus,
     this.onRequestBatteryOpt,
     this.onHaptic,
+    this.onStartPackageService,
+    this.onStopPackageService,
   });
 
   final Future<Map<String, Object?>> Function(
@@ -105,6 +107,13 @@ class QappPlatformCapabilityDelegate {
   final Future<Map<String, Object?>> Function()? onBatteryOptStatus;
   final Future<bool> Function()? onRequestBatteryOpt;
   final Future<bool> Function(String style)? onHaptic;
+  final Future<Map<String, Object?>> Function(
+    String packageId,
+    String instanceId,
+    Map<String, String> env,
+  )? onStartPackageService;
+  final Future<bool> Function(String packageId, String instanceId)?
+      onStopPackageService;
 }
 
 class _ActiveLocalServer {
@@ -829,6 +838,65 @@ class QappHostCapabilityBridge {
             'ok': false,
             'cancelled': true,
             'error': 'No file picker UI attached to this host.',
+          };
+
+        // ── App-Controlled Background Service Lifecycle ────────────────────
+        case 'service_start':
+          final rawEnv = payload['env'];
+          final envMap = <String, String>{
+            if (rawEnv is Map)
+              for (final e in rawEnv.entries) '${e.key}': '${e.value}',
+          };
+          if (QappServiceRegistry.isRunning(instanceId)) {
+            final cur = QappServiceRegistry.get(instanceId);
+            return {
+              'ok': true,
+              'running': true,
+              'alreadyRunning': true,
+              'instanceId': instanceId,
+              'ticks': cur?.tickCount ?? 0,
+            };
+          }
+          if (_delegate.onStartPackageService != null) {
+            return await _delegate.onStartPackageService!(
+              packageId,
+              instanceId,
+              envMap,
+            );
+          }
+          return {
+            'ok': false,
+            'running': false,
+            'error':
+                'Host does not expose app-initiated background service startup.',
+          };
+
+        case 'service_stop':
+          var stopped = false;
+          if (_delegate.onStopPackageService != null) {
+            stopped =
+                await _delegate.onStopPackageService!(packageId, instanceId);
+          } else if (QappServiceRegistry.isRunning(instanceId)) {
+            await QappServiceRegistry.stopService(instanceId);
+            stopped = true;
+          }
+          return {
+            'ok': true,
+            'stopped': stopped,
+            'running': QappServiceRegistry.isRunning(instanceId),
+            'instanceId': instanceId,
+          };
+
+        case 'service_status':
+          final svc = QappServiceRegistry.get(instanceId);
+          final running = QappServiceRegistry.isRunning(instanceId);
+          return {
+            'ok': true,
+            'running': running,
+            'instanceId': instanceId,
+            'ticks': svc?.tickCount ?? 0,
+            'hasBackgroundPermission':
+                !deniedCapabilities.contains('background'),
           };
 
         // ── Inter-Package Service Discovery & IPC (ipc.connect) ────────────

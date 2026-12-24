@@ -632,6 +632,7 @@ class StandaloneInstallStatus:
   installed: bool required
   androidPackage: String required
   versionName: String = ""
+  installLocation: String = ""
 
 class StandaloneInstallResult:
   ok: bool required
@@ -640,32 +641,89 @@ class StandaloneInstallResult:
   apkSizeBytes: int = 0
   message: String required
 
+standalonePlatformSectionLabel(isArabic: bool) -> String:
+  if Platform.isAndroid:
+    return (if isArabic: "التثبيت كتطبيق مستقل (WebAPK)" else: "Standalone OS App (WebAPK)")
+  if Platform.isWindows:
+    return (if isArabic: "تطبيق ويندوز مستقل (Windows)" else: "Standalone Windows App")
+  if Platform.isMacOS:
+    return (if isArabic: "تطبيق macOS مستقل (.app)" else: "Standalone macOS App (.app)")
+  if Platform.isLinux:
+    return (if isArabic: "تطبيق لينكس مستقل (XDG)" else: "Standalone Linux App (XDG)")
+  return (if isArabic: "التثبيت كتطبيق مستقل" else: "Standalone OS App")
+
+standalonePlatformHeadline(isArabic: bool, installed: bool) -> String:
+  if installed:
+    return (if isArabic: "تطبيق مستقل مثبّت في النظام" else: "Standalone App Installed")
+  if Platform.isAndroid:
+    return (if isArabic: "تثبيت كتطبيق أندرويد مستقل" else: "Install as Standalone Android App")
+  if Platform.isWindows:
+    return (if isArabic: "تثبيت كتطبيق ويندوز مستقل" else: "Install as Standalone Windows App")
+  if Platform.isMacOS:
+    return (if isArabic: "تثبيت كتطبيق macOS مستقل (.app)" else: "Install as Standalone macOS App")
+  if Platform.isLinux:
+    return (if isArabic: "تثبيت كتطبيق لينكس مستقل" else: "Install as Standalone Linux App")
+  return (if isArabic: "تثبيت كتطبيق مستقل" else: "Install as Standalone App")
+
+standalonePlatformSubtitle(isArabic: bool) -> String:
+  if Platform.isAndroid:
+    return (if isArabic: "يظهر في درج التطبيقات وبنافذة مستقلة بدون شارة المشغّل" else: "Appears in App Drawer & Recents with its own icon")
+  if Platform.isWindows:
+    return (if isArabic: "قائمة ابدأ + سطح المكتب + شريط مهام مستقل + التطبيقات المثبّتة" else: "Start Menu, Desktop, independent Taskbar icon & Installed Apps")
+  if Platform.isMacOS:
+    return (if isArabic: "يُثبّت داخل ~/Applications بأيقونة .icns مستقلة في Dock وSpotlight" else: "Installs into ~/Applications with its own .icns Dock & Spotlight icon")
+  if Platform.isLinux:
+    return (if isArabic: "قائمة التطبيقات (XDG .desktop) + أيقونة نافذة وشريط مهام مستقلة" else: "App Menu (XDG .desktop) + independent Dock icon & StartupWMClass")
+  return (if isArabic: "تثبيت كتطبيق مستقل في النظام" else: "Install as a standalone system app")
+
 checkStandaloneAndroidApp(appId: String) async -> Future<StandaloneInstallStatus>:
-  if not Platform.isAndroid or Platform.environment.containsKey("FLUTTER_TEST"):
+  if Platform.environment.containsKey("FLUTTER_TEST"):
     return StandaloneInstallStatus(installed: false, androidPackage: "", versionName: "")
-  try:
-    ch = MethodChannel("quds.runtime/shortcuts")
-    args = Map<String, Object?>()
-    args["packageId"] = appId
-    res = await ch.invokeMethod<dynamic>("isStandaloneAppInstalled", args)
-    if res is Map:
-      rm = res as Map<dynamic, dynamic>
-      return StandaloneInstallStatus(
-        installed: rm["installed"] == true,
-        androidPackage: "{rm["androidPackage"] ?? ""}",
-        versionName: "{rm["versionName"] ?? ""}"
-      )
-  catch e:
+  if Platform.isAndroid:
+    try:
+      ch = MethodChannel("quds.runtime/shortcuts")
+      args = Map<String, Object?>()
+      args["packageId"] = appId
+      res = await ch.invokeMethod<dynamic>("isStandaloneAppInstalled", args)
+      if res is Map:
+        rm = res as Map<dynamic, dynamic>
+        return StandaloneInstallStatus(
+          installed: rm["installed"] == true,
+          androidPackage: "{rm["androidPackage"] ?? ""}",
+          versionName: "{rm["versionName"] ?? ""}"
+        )
+    catch e:
+      return StandaloneInstallStatus(installed: false, androidPackage: "", versionName: "")
     return StandaloneInstallStatus(installed: false, androidPackage: "", versionName: "")
+  if Platform.isLinux or Platform.isWindows or Platform.isMacOS:
+    st = await QudsDesktopStandaloneInstaller.checkInstalled(packageId: appId)
+    return StandaloneInstallStatus(
+      installed: st.installed,
+      androidPackage: st.osAppId,
+      versionName: st.versionName,
+      installLocation: st.installLocation
+    )
   return StandaloneInstallStatus(installed: false, androidPackage: "", versionName: "")
 
 installQappAsStandaloneAndroidApp(rec: InstalledQappRecord, isArabic: bool, accentArgb: int) async -> Future<StandaloneInstallResult>:
   m = rec.info.manifest
   appName = m.displayName(isArabic: isArabic)
+  if Platform.isLinux or Platform.isWindows or Platform.isMacOS:
+    dRes = await QudsDesktopStandaloneInstaller.install(
+      manifest: m,
+      qappPath: rec.filePath,
+      iconPng: rec.iconPng,
+      isArabic: isArabic
+    )
+    return StandaloneInstallResult(
+      ok: dRes.ok,
+      androidPackage: dRes.osAppId,
+      message: dRes.message
+    )
   if not Platform.isAndroid:
     return StandaloneInstallResult(
       ok: false,
-      message: if isArabic: "التثبيت كتطبيق APK مستقل متاح حالياً على أندرويد." else: "Standalone APK installation is currently available on Android."
+      message: if isArabic: "التثبيت كتطبيق مستقل غير مدعوم على هذا النظام." else: "Standalone app installation is not supported on this OS."
     )
   try:
     ch = MethodChannel("quds.runtime/shortcuts")
@@ -715,7 +773,11 @@ installQappAsStandaloneAndroidApp(rec: InstalledQappRecord, isArabic: bool, acce
   )
 
 uninstallStandaloneAndroidApp(appId: String) async -> Future<bool>:
-  if not Platform.isAndroid or Platform.environment.containsKey("FLUTTER_TEST"):
+  if Platform.environment.containsKey("FLUTTER_TEST"):
+    return false
+  if Platform.isLinux or Platform.isWindows or Platform.isMacOS:
+    return await QudsDesktopStandaloneInstaller.uninstall(packageId: appId)
+  if not Platform.isAndroid:
     return false
   try:
     ch = MethodChannel("quds.runtime/shortcuts")

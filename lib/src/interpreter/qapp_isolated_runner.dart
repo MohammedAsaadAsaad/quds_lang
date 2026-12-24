@@ -610,6 +610,8 @@ Future<bool> openDirectoryInOsFileManager(String dirPath) async {
 Future<bool> launchQappInSeparateDesktopWindow(
   String qappPath, {
   String? appId,
+  String? title,
+  String? iconPath,
 }) async {
   if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
     return false;
@@ -624,9 +626,19 @@ Future<bool> launchQappInSeparateDesktopWindow(
     return false;
   }
   try {
+    final args = <String>['--launch', qappPath];
+    if (appId != null && appId.isNotEmpty) {
+      args.addAll(['--app-id', appId]);
+    }
+    if (title != null && title.isNotEmpty) {
+      args.addAll(['--title', title]);
+    }
+    if (iconPath != null && iconPath.isNotEmpty) {
+      args.addAll(['--icon', iconPath]);
+    }
     final proc = await Process.start(
       exe,
-      ['--launch', qappPath],
+      args,
       mode: ProcessStartMode.detached,
     );
     if (appId != null && appId.isNotEmpty) {

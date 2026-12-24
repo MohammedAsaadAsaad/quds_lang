@@ -628,7 +628,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     widget.onSettingsChanged()
     deniedCaps = widget.settings.deniedSetFor(appId)
     if inst == null and initialAction.isEmpty:
-      launchedWindow = await launchQappInSeparateDesktopWindow(rec.filePath, appId: appId)
+      launchedWindow = await launchQappInSeparateDesktopWindow(rec.filePath, appId: appId, title: m.displayName(isArabic: widget.isArabic))
       if launchedWindow:
         if mounted:
           _showSnack(t("تم فتح «{m.displayName(isArabic: true)}» في نافذة مستقلة", "Launched \"{m.name}\" in a separate window"))
@@ -697,9 +697,13 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       _showSnack(res.message)
 
   _uninstallStandaloneApp(rec: InstalledQappRecord) async -> Future<void>:
+    appName = rec.info.manifest.displayName(isArabic: widget.isArabic)
     ok = await uninstallStandaloneAndroidApp(rec.info.manifest.id)
-    if mounted and not ok:
-      _showSnack(t("تعذّر فتح شاشة إزالة التطبيق المستقل.", "Could not open Android uninstall prompt."))
+    if mounted:
+      if ok and not Platform.isAndroid:
+        _showSnack(t("تمت إزالة التطبيق المستقل «{appName}» من النظام.", "Removed standalone app \"{appName}\" from the OS."))
+      else if not ok:
+        _showSnack(t("تعذّر إزالة التطبيق المستقل.", "Could not remove standalone app."))
 
   _shareQapp(rec: InstalledQappRecord) async -> Future<void>:
     msg = await shareOrExportQapp(rec, widget.isArabic)
@@ -1007,7 +1011,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                       if appTags.isNotEmpty:
                         Wrap(spacing: 6.0, runSpacing: 6.0, children: appTags.map((tg: String) -> _chip("#{tg}", Color(0xFF0284C7))).toList())
                 SizedBox(height: 14.0)
-                _sheetSectionHeader(t("التثبيت كتطبيق مستقل (WebAPK)", "Standalone OS App (WebAPK)"), Icons.install_mobile_rounded, Color(0xFF10B981))
+                _sheetSectionHeader(standalonePlatformSectionLabel(widget.isArabic), Icons.install_mobile_rounded, Color(0xFF10B981))
                 Container:
                   key: Key("qapp_standalone_card_{m.id}")
                   padding: EdgeInsets.all(12.0)
@@ -1032,12 +1036,12 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                               crossAxisAlignment: CrossAxisAlignment.start
                               children:
                                 Text(
-                                  if standaloneStatus.installed: t("تطبيق مستقل مثبّت في النظام", "Standalone App Installed") else: t("تثبيت كتطبيق أندرويد مستقل", "Install as Standalone Android App"),
+                                  standalonePlatformHeadline(widget.isArabic, standaloneStatus.installed),
                                   style: TextStyle(color: _fg(), fontSize: 12.8, fontWeight: FontWeight.w800)
                                 )
                                 SizedBox(height: 2.0)
                                 Text(
-                                  if standaloneStatus.installed: standaloneStatus.androidPackage else: t("يظهر في درج التطبيقات وبنافذة مستقلة بدون شارة المشغّل", "Appears in App Drawer & Recents with its own icon"),
+                                  if standaloneStatus.installed: standaloneStatus.androidPackage else: standalonePlatformSubtitle(widget.isArabic),
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(color: _subFg(), fontSize: 10.8)
@@ -2139,7 +2143,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                       SizedBox(width: 8.0)
                       Expanded:
                         child: Text(t("أدوات وإعدادات المشغّل", "Launcher Tools & Settings"), style: TextStyle(color: fg, fontSize: 16.0, fontWeight: FontWeight.w800))
-                      Text("v2.14.0", style: TextStyle(color: subFg, fontSize: 11.0, fontFamily: "JetBrainsMono"))
+                      Text("v2.15.0", style: TextStyle(color: subFg, fontSize: 11.0, fontFamily: "JetBrainsMono"))
                   SizedBox(height: 12.0)
                   actionTile("player_storage_manager_btn", Icons.storage_rounded, Color(0xFFF59E0B), t("إدارة تخزين وبيانات الحزم", "Package Storage & Data Manager"), t("عرض حجم بيانات كل حزمة، الفرز حسب الاسم أو الحجم أو التاريخ، ومسح البيانات", "Inspect per-package data size, sort by name/size/date, and clear data"), onOpenStorage)
                   actionTile("player_data_backup_btn", Icons.backup_rounded, Color(0xFF0D9488), t("النسخ الاحتياطي ونقل البيانات (مشفّر)", "Encrypted Data Backup & Transfer"), t("تصدير الكل أو تطبيقات محددة بكلمة مرور وتمريرها بين الأجهزة (.qbak)", "Export all or selected apps with password encryption & share (.qbak)"), onOpenBackup)

@@ -359,6 +359,11 @@ export 'src/qapp_os_integration.dart'
         encodePngAsMacIcns,
         encodePngAsWindowsIco,
         readPngDimensions;
+export 'src/qapp_standalone_installer.dart'
+    show
+        QudsDesktopStandaloneInstaller,
+        QudsStandaloneOsResult,
+        QudsStandaloneOsStatus;
 export 'src/codepush/codepush_protocol.dart'
     show
         QudsCodePushActivationMode,

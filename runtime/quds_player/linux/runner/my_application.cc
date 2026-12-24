@@ -1,5 +1,9 @@
 #include "my_application.h"
 
+#include <cctype>
+#include <cstring>
+#include <string>
+
 #include <flutter_linux/flutter_linux.h>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -7,9 +11,52 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  char* custom_title;
+  char* custom_icon_path;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+static std::string sanitize_standalone_app_id(const char* raw_id) {
+  if (raw_id == nullptr || raw_id[0] == '\0') {
+    return APPLICATION_ID;
+  }
+  std::string out;
+  for (const char* p = raw_id; *p != '\0'; ++p) {
+    unsigned char ch = static_cast<unsigned char>(*p);
+    if (std::isalnum(ch)) {
+      out.push_back(static_cast<char>(std::tolower(ch)));
+    } else {
+      out.push_back('_');
+    }
+  }
+  while (!out.empty() && out.front() == '_') out.erase(out.begin());
+  while (!out.empty() && out.back() == '_') out.pop_back();
+  if (out.empty()) out = "app";
+  if (out.size() > 60) {
+    out.resize(60);
+    while (!out.empty() && out.back() == '_') out.pop_back();
+  }
+  if (out.empty() || !std::isalpha(static_cast<unsigned char>(out.front()))) {
+    out = "q_" + out;
+  }
+  return "dev.quds.qapp." + out;
+}
+
+static const char* find_cli_flag(int argc, char** argv, const char* flag) {
+  const size_t flag_len = std::strlen(flag);
+  for (int i = 1; i < argc; ++i) {
+    if (argv[i] == nullptr) continue;
+    if (std::strcmp(argv[i], flag) == 0 && i + 1 < argc) {
+      return argv[i + 1];
+    }
+    if (std::strncmp(argv[i], flag, flag_len) == 0 &&
+        argv[i][flag_len] == '=') {
+      return argv[i] + flag_len + 1;
+    }
+  }
+  return nullptr;
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
@@ -24,16 +71,19 @@ static void my_application_activate(GApplication* application) {
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   gtk_window_set_default_size(window, 1280, 720);
 
-  // If you want to use a header bar, uncomment the following lines.
-  // Header bars are commonly used in GNOME based desktop environments and
-  // allow additional widgets to be added to the title bar.
-  // See https://docs.gtk.org/gtk3/class.HeaderBar.html
-  // GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
-  // gtk_widget_show(GTK_WIDGET(header_bar));
-  // gtk_header_bar_set_show_close_button(header_bar, TRUE);
-  // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
+  const char* window_title =
+      (self->custom_title != nullptr && self->custom_title[0] != '\0')
+          ? self->custom_title
+          : "Quds Player";
+  gtk_window_set_title(window, window_title);
 
-  gtk_window_set_title(window, "quds_player");
+  if (self->custom_icon_path != nullptr && self->custom_icon_path[0] != '\0') {
+    GError* icon_err = nullptr;
+    gtk_window_set_icon_from_file(window, self->custom_icon_path, &icon_err);
+    if (icon_err != nullptr) {
+      g_error_free(icon_err);
+    }
+  }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
@@ -41,15 +91,11 @@ static void my_application_activate(GApplication* application) {
 
   FlView* view = fl_view_new(project);
   GdkRGBA background_color;
-  // Background defaults to black, override it here if necessary, e.g. #00000000
-  // for transparent.
   gdk_rgba_parse(&background_color, "#000000");
   fl_view_set_background_color(view, &background_color);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 
-  // Show the window when Flutter renders.
-  // Requires the view to be realized so we can start rendering.
   g_signal_connect_swapped(view, "first-frame", G_CALLBACK(first_frame_cb),
                            self);
   gtk_widget_realize(GTK_WIDGET(view));
@@ -82,19 +128,11 @@ static gboolean my_application_local_command_line(GApplication* application,
 
 // Implements GApplication::startup.
 static void my_application_startup(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application startup.
-
   G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
 }
 
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application shutdown.
-
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
 
@@ -102,6 +140,8 @@ static void my_application_shutdown(GApplication* application) {
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  g_clear_pointer(&self->custom_title, g_free);
+  g_clear_pointer(&self->custom_icon_path, g_free);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
@@ -114,16 +154,33 @@ static void my_application_class_init(MyApplicationClass* klass) {
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
 }
 
-static void my_application_init(MyApplication* self) {}
+static void my_application_init(MyApplication* self) {
+  self->custom_title = nullptr;
+  self->custom_icon_path = nullptr;
+}
 
-MyApplication* my_application_new() {
-  // Set the program name to the application ID, which helps various systems
-  // like GTK and desktop environments map this running application to its
-  // corresponding .desktop file. This ensures better integration by allowing
-  // the application to be recognized beyond its binary name.
-  g_set_prgname(APPLICATION_ID);
+MyApplication* my_application_new(int argc, char** argv) {
+  const char* app_id_arg = find_cli_flag(argc, argv, "--app-id");
+  const char* title_arg = find_cli_flag(argc, argv, "--title");
+  const char* icon_arg = find_cli_flag(argc, argv, "--icon");
 
-  return MY_APPLICATION(g_object_new(my_application_get_type(),
-                                     "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+  std::string resolved_id = (app_id_arg != nullptr && app_id_arg[0] != '\0')
+                                ? sanitize_standalone_app_id(app_id_arg)
+                                : std::string(APPLICATION_ID);
+
+  // Set GTK program name & application-id so GNOME/KDE/Wayland match this
+  // running window to the standalone .desktop file's StartupWMClass & icon.
+  g_set_prgname(resolved_id.c_str());
+
+  MyApplication* app = MY_APPLICATION(g_object_new(
+      my_application_get_type(), "application-id", resolved_id.c_str(), "flags",
+      G_APPLICATION_NON_UNIQUE, nullptr));
+
+  if (title_arg != nullptr && title_arg[0] != '\0') {
+    app->custom_title = g_strdup(title_arg);
+  }
+  if (icon_arg != nullptr && icon_arg[0] != '\0') {
+    app->custom_icon_path = g_strdup(icon_arg);
+  }
+  return app;
 }

@@ -623,8 +623,11 @@ class QappHostCapabilityBridge {
 
         case 'audio_play_file':
           final rawSound = '${payload['soundFile'] ?? ''}'.trim();
-          final resolvedSound =
-              _resolveSandboxedAssetPath(workDirPath, rawSound);
+          final isRemoteUrl =
+              rawSound.startsWith('https://') || rawSound.startsWith('http://');
+          final resolvedSound = isRemoteUrl
+              ? rawSound
+              : _resolveSandboxedAssetPath(workDirPath, rawSound);
           if (resolvedSound.isEmpty) {
             return {
               'ok': false,

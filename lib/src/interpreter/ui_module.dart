@@ -172,7 +172,7 @@ QudsHostModule buildQudsUiModule({
       'children': named['children'] ?? firstPos(pos) ?? const <Object?>[],
       'gap': named['gap'] ?? 0,
       'padding': named['padding'],
-      'align': named['align'],
+      'align': named['align'] ?? named['mainAlign'],
       'crossAlign': named['crossAlign'],
       'mainSize': named['mainSize'],
       'wrap': named['wrap'],
@@ -252,8 +252,8 @@ QudsHostModule buildQudsUiModule({
         'width': named['width'],
         'height': named['height'],
         'padding': named['padding'],
-        'px': named['px'],
-        'py': named['py'],
+        'px': named['px'] ?? named['paddingX'],
+        'py': named['py'] ?? named['paddingY'],
         'radius': named['radius'],
         'circle': named['circle'],
         'bg': named['bg'],
@@ -400,9 +400,11 @@ QudsHostModule buildQudsUiModule({
       'shadowColor': named['shadowColor'],
       'shadowBlur': named['shadowBlur'],
       'tabular': named['tabular'],
+      'fontFamily': named['fontFamily'],
+      'height': named['height'] ?? named['lineHeight'],
     }),
     documentation:
-        'Styled text element with optional glow shadow & tabular digits.',
+        'Styled text element with optional fontFamily, line height, glow shadow & tabular digits.',
   );
 
   b.function(

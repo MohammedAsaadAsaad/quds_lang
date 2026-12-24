@@ -209,12 +209,48 @@ class QudsAlarmAudioService : Service() {
 
         try {
             val mp = MediaPlayer()
+            val isRemoteUrl = soundPath.startsWith("https://", ignoreCase = true) ||
+                soundPath.startsWith("http://", ignoreCase = true)
+            val isRecitationLocal = soundPath.contains("husary", ignoreCase = true) ||
+                soundPath.contains("quran", ignoreCase = true) ||
+                soundPath.contains("mushaf", ignoreCase = true)
+            val useMediaStream = isRemoteUrl || isRecitationLocal
+
             val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .setUsage(
+                    if (useMediaStream) AudioAttributes.USAGE_MEDIA
+                    else AudioAttributes.USAGE_ALARM
+                )
+                .setContentType(
+                    if (useMediaStream) AudioAttributes.CONTENT_TYPE_SPEECH
+                    else AudioAttributes.CONTENT_TYPE_MUSIC
+                )
                 .build()
             mp.setAudioAttributes(attrs)
             mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+
+            mp.isLooping = false
+            mp.setOnCompletionListener {
+                stopPlaybackAndSelf()
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                stopPlaybackAndSelf()
+                true
+            }
+
+            if (isRemoteUrl) {
+                mp.setDataSource(soundPath)
+                mp.setOnPreparedListener { player ->
+                    try {
+                        player.start()
+                    } catch (_: Throwable) {
+                        stopPlaybackAndSelf()
+                    }
+                }
+                mediaPlayer = mp
+                mp.prepareAsync()
+                return
+            }
 
             val file = if (soundPath.isNotBlank()) File(soundPath) else null
             if (file != null && file.exists() && file.length() > 0L) {
@@ -225,14 +261,6 @@ class QudsAlarmAudioService : Service() {
                 mp.setDataSource(applicationContext, fallbackUri)
             }
 
-            mp.isLooping = false
-            mp.setOnCompletionListener {
-                stopPlaybackAndSelf()
-            }
-            mp.setOnErrorListener { _, _, _ ->
-                stopPlaybackAndSelf()
-                true
-            }
             mp.prepare()
             mp.start()
             mediaPlayer = mp

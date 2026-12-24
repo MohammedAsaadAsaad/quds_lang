@@ -688,9 +688,17 @@ class QudsSduiRenderer {
         children: rawChildren.map((w) => w is Flexible ? w.child : w).toList(),
       );
     } else {
+      final alignStr = '${node['align'] ?? ''}';
+      final needsMax = node['mainSize'] == 'max' ||
+          (node['mainSize'] != 'min' &&
+              (alignStr == 'between' ||
+                  alignStr == 'spaceBetween' ||
+                  alignStr == 'around' ||
+                  alignStr == 'spaceAround' ||
+                  alignStr == 'evenly' ||
+                  alignStr == 'spaceEvenly'));
       out = Row(
-        mainAxisSize:
-            node['mainSize'] == 'max' ? MainAxisSize.max : MainAxisSize.min,
+        mainAxisSize: needsMax ? MainAxisSize.max : MainAxisSize.min,
         mainAxisAlignment: _mainAxis(node['align']),
         crossAxisAlignment: node['crossAlign'] == null
             ? CrossAxisAlignment.center
@@ -955,6 +963,11 @@ class QudsSduiRenderer {
       style: theme.textTheme.bodyMedium?.copyWith(
         fontSize: _asDouble(node['size']),
         fontWeight: weight,
+        fontFamily: node['fontFamily'] is String &&
+                (node['fontFamily'] as String).isNotEmpty
+            ? node['fontFamily'] as String
+            : null,
+        height: _asDouble(node['height'] ?? node['lineHeight']),
         color: _parseColor(node['color']) ?? toneColor,
         fontFeatures: node['tabular'] == true
             ? const [FontFeature.tabularFigures()]
@@ -2295,6 +2308,12 @@ class QudsSduiRenderer {
         'event_available' => Icons.event_available_rounded,
         'backup' || 'cloud_upload' => Icons.backup_rounded,
         'download' => Icons.download_rounded,
+        'bookmark' => Icons.bookmark_rounded,
+        'bookmark_border' => Icons.bookmark_border_rounded,
+        'list' || 'format_list_bulleted' => Icons.format_list_bulleted_rounded,
+        'auto_stories' => Icons.auto_stories_rounded,
+        'visibility' => Icons.visibility_rounded,
+        'visibility_off' => Icons.visibility_off_rounded,
         _ => Icons.circle_outlined,
       };
 }

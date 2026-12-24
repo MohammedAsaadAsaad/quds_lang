@@ -112,4 +112,101 @@ void main() {
       File('${outDir.path}/poster_preview.png').writeAsBytesSync(png);
     }
   });
+
+  test('renderDeclarativePosterCardPng renders high-res RTL monthly table PNG',
+      () async {
+    final cairoFile = File('../../runtime/quds_player/assets/fonts/Cairo.ttf');
+    if (cairoFile.existsSync()) {
+      final loader = FontLoader('Cairo');
+      loader.addFont(
+        Future<ByteData>.value(
+          ByteData.sublistView(cairoFile.readAsBytesSync()),
+        ),
+      );
+      await loader.load();
+    }
+
+    final bannerFile = File(
+      '/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/d2459b59-ff31-4ae1-8c65-99ea0a1c9c13/scratch/prayer_art/banner_emerald.jpg',
+    );
+    final bannerBytes =
+        bannerFile.existsSync() ? bannerFile.readAsBytesSync() : null;
+
+    const daysAr = [
+      'الخميس',
+      'الجمعة',
+      'السبت',
+      'الأحد',
+      'الإثنين',
+      'الثلاثاء',
+      'الأربعاء',
+    ];
+    final tRows = <Map<String, Object?>>[
+      for (var d = 1; d <= 30; d++)
+        {
+          'cells': [
+            daysAr[(d - 1) % 7],
+            '$d رمضان',
+            '${18 + d > 28 ? '${d - 10} مارس' : '${18 + d} فبراير'}',
+            '04:${(55 - d ~/ 2).toString().padLeft(2, '0')} ص',
+            '06:${(18 - d ~/ 2).toString().padLeft(2, '0')} ص',
+            '11:${(54 - d ~/ 4).toString().padLeft(2, '0')} ص',
+            '03:${(12 + d ~/ 3).toString().padLeft(2, '0')} م',
+            '05:${(35 + d ~/ 2).toString().padLeft(2, '0')} م',
+            '06:${(53 + d ~/ 2).toString().padLeft(2, '0')} م',
+          ],
+          'highlight': daysAr[(d - 1) % 7] == 'الجمعة',
+        },
+    ];
+
+    final spec = <String, Object?>{
+      'rtl': true,
+      'fontFamily': 'Cairo',
+      'bgGradient': ['#043324', '#06553E', '#0C7D68', '#043324'],
+      'goldColor': '#F5C451',
+      'accentColor': '#047857',
+      'headerImage': 'assets/banner_emerald.jpg',
+      'badge': 'رزنامة شهر رمضان 1448 هـ',
+      'title': 'مواقيت الصلاة · رمضان 1448 هـ',
+      'subtitle': 'خان يونس · فلسطين',
+      'metaLine': '19 فبراير – 20 مارس 2026 م · القدس / بلاد الشام',
+      'table': {
+        'columns': [
+          'اليوم',
+          'هجري',
+          'ميلادي',
+          'الفجر',
+          'الشروق',
+          'الظهر',
+          'العصر',
+          'المغرب',
+          'العشاء',
+        ],
+        'weights': [1.05, 1.15, 1.15, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        'boldColumns': [0, 1],
+        'rows': tRows,
+      },
+      'footer': 'مواقيت الصلاة والأذان برو',
+    };
+
+    final png = await renderDeclarativePosterCardPng(
+      spec,
+      assetLoader: (path) =>
+          path == 'assets/banner_emerald.jpg' ? bannerBytes : null,
+    );
+
+    expect(png, isNotNull);
+    expect(png!.length, greaterThan(20000));
+    expect(png[0], 0x89);
+    expect(png[1], 0x50);
+    expect(png[2], 0x4E);
+    expect(png[3], 0x47);
+
+    final outDir = Directory(
+      '/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/d2459b59-ff31-4ae1-8c65-99ea0a1c9c13/scratch',
+    );
+    if (outDir.existsSync()) {
+      File('${outDir.path}/monthly_poster_preview.png').writeAsBytesSync(png);
+    }
+  });
 }

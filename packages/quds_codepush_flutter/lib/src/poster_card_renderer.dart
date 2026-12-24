@@ -204,8 +204,34 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
   Map<String, Object?> spec, {
   QudsPosterAssetLoader? assetLoader,
 }) async {
-  final width = ((spec['width'] as num?)?.toInt() ?? 1080).clamp(640, 2160);
-  final height = ((spec['height'] as num?)?.toInt() ?? 1520).clamp(800, 3000);
+  final rawTable = spec['table'];
+  final hasTable = rawTable is Map &&
+      rawTable['columns'] is List &&
+      (rawTable['columns'] as List).isNotEmpty;
+
+  final defaultW = hasTable ? 1440 : 1080;
+  var defaultH = 1520;
+  if (hasTable) {
+    final tRows =
+        rawTable['rows'] is List ? (rawTable['rows'] as List).length : 0;
+    final hasPills =
+        spec['pills'] is List && (spec['pills'] as List).isNotEmpty;
+    final rowH = tRows > 25 ? 52.0 : 62.0;
+    defaultH = (56 +
+            244 +
+            42 +
+            16 +
+            60 +
+            tRows * rowH +
+            18 +
+            (hasPills ? 116 : 0) +
+            92)
+        .round();
+  }
+
+  final width = ((spec['width'] as num?)?.toInt() ?? defaultW).clamp(640, 2160);
+  final height =
+      ((spec['height'] as num?)?.toInt() ?? defaultH).clamp(800, 3600);
   final w = width.toDouble();
   final h = height.toDouble();
   final isRtl = spec['rtl'] != false;
@@ -259,11 +285,11 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
       ),
   );
   canvas.drawCircle(
-    Offset(w * 0.5, h * 0.22),
+    Offset(w * 0.5, h * 0.16),
     w * 0.62,
     Paint()
       ..shader = ui.Gradient.radial(
-        Offset(w * 0.5, h * 0.22),
+        Offset(w * 0.5, h * 0.16),
         w * 0.62,
         [
           goldColor.withValues(alpha: 0.14),
@@ -276,12 +302,12 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
   _drawGeometricWatermark(canvas, w, h, goldColor);
   _drawDoubleFrame(canvas, w, h, goldColor);
 
-  const sidePad = 56.0;
+  final sidePad = hasTable ? 48.0 : 56.0;
   final innerW = w - sidePad * 2;
 
   // 3. Top Hero Banner Card (with embedded artwork + contrast scrim + titles)
-  const heroTop = 58.0;
-  const heroH = 356.0;
+  const heroTop = 56.0;
+  final heroH = hasTable ? 244.0 : 356.0;
   final heroRect = Rect.fromLTWH(sidePad, heroTop, innerW, heroH);
   const heroRadius = Radius.circular(30);
 
@@ -343,11 +369,11 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
   final subtitleText = '${spec['subtitle'] ?? ''}'.trim();
   final metaLineText = '${spec['metaLine'] ?? ''}'.trim();
 
-  var curHeroY = heroTop + 34.0;
+  var curHeroY = heroTop + (hasTable ? 18.0 : 34.0);
   if (badgeText.isNotEmpty) {
     final badgeTp = _layoutText(
       badgeText,
-      fontSize: 22,
+      fontSize: hasTable ? 19 : 22,
       fontWeight: FontWeight.w800,
       color: const Color(0xFFFDE68A),
       fontFamily: fontFamily,
@@ -355,8 +381,8 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
       textAlign: TextAlign.center,
       maxWidth: innerW - 120,
     );
-    final pillW = badgeTp.width + 52;
-    const pillH = 44.0;
+    final pillW = badgeTp.width + (hasTable ? 44 : 52);
+    final pillH = hasTable ? 36.0 : 44.0;
     final pillRect = Rect.fromLTWH(
       (w - pillW) / 2,
       curHeroY,
@@ -364,11 +390,11 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
       pillH,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(pillRect, const Radius.circular(22)),
+      RRect.fromRectAndRadius(pillRect, Radius.circular(pillH / 2)),
       Paint()..color = const Color(0xA6071814),
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(pillRect, const Radius.circular(22)),
+      RRect.fromRectAndRadius(pillRect, Radius.circular(pillH / 2)),
       Paint()
         ..color = goldColor.withValues(alpha: 0.85)
         ..style = PaintingStyle.stroke
@@ -381,16 +407,16 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
         pillRect.top + (pillH - badgeTp.height) / 2,
       ),
     );
-    curHeroY += pillH + 22;
+    curHeroY += pillH + (hasTable ? 10 : 22);
   } else {
-    curHeroY += 28;
+    curHeroY += hasTable ? 18 : 28;
   }
 
   // Hero Title
   if (titleText.isNotEmpty) {
     final titleTp = _layoutText(
       titleText,
-      fontSize: 50,
+      fontSize: hasTable ? 42 : 50,
       fontWeight: FontWeight.w900,
       color: textColor,
       fontFamily: fontFamily,
@@ -406,14 +432,14 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
       ],
     );
     titleTp.paint(canvas, Offset((w - titleTp.width) / 2, curHeroY));
-    curHeroY += titleTp.height + 10;
+    curHeroY += titleTp.height + (hasTable ? 6 : 10);
   }
 
   // Hero Subtitle (e.g. City · Country)
   if (subtitleText.isNotEmpty) {
     final subTp = _layoutText(
       subtitleText,
-      fontSize: 30,
+      fontSize: hasTable ? 26 : 30,
       fontWeight: FontWeight.w800,
       color: goldColor,
       fontFamily: fontFamily,
@@ -429,14 +455,14 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
       ],
     );
     subTp.paint(canvas, Offset((w - subTp.width) / 2, curHeroY));
-    curHeroY += subTp.height + 12;
+    curHeroY += subTp.height + (hasTable ? 6 : 12);
   }
 
-  // Hero Meta Line (Gregorian date · Qibla direction)
+  // Hero Meta Line (e.g. Gregorian / Hijri date range)
   if (metaLineText.isNotEmpty) {
     final metaTp = _layoutText(
       metaLineText,
-      fontSize: 22,
+      fontSize: hasTable ? 20 : 22,
       fontWeight: FontWeight.w600,
       color: subTextColor,
       fontFamily: fontFamily,
@@ -448,7 +474,7 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
   }
 
   // Decorative gold ornament divider below hero
-  const divY = heroTop + heroH + 24.0;
+  final divY = heroTop + heroH + (hasTable ? 20.0 : 24.0);
   final divLinePaint = Paint()
     ..color = goldColor.withValues(alpha: 0.42)
     ..strokeWidth = 1.6;
@@ -474,208 +500,458 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
     Paint()..color = goldColor.withValues(alpha: 0.7),
   );
 
-  // 4. Schedule Rows Panel
-  final rawRows = spec['rows'];
-  final rows = <Map<String, Object?>>[
-    if (rawRows is List)
-      for (final r in rawRows)
-        if (r is Map) {for (final e in r.entries) '${e.key}': e.value},
-  ];
+  // 4. Main Content Panel (either Declarative Multi-Column Table OR Schedule Rows)
+  final rowsTop = divY + (hasTable ? 18.0 : 22.0);
+  double nextY;
 
-  const rowsTop = divY + 22.0;
-  final rowCount = rows.isEmpty ? 1 : rows.length;
-  const panelPadV = 18.0;
-  const panelPadH = 20.0;
-  const rowGap = 10.0;
-  const panelH = 626.0;
-  final panelRect = Rect.fromLTWH(sidePad, rowsTop, innerW, panelH);
+  if (hasTable) {
+    final rawCols = rawTable['columns'] as List;
+    final colHeaders = <String>[for (final c in rawCols) '$c'];
+    final colCount = colHeaders.length;
+    final rawWeights =
+        rawTable['weights'] is List ? rawTable['weights'] as List : null;
+    final weights = <double>[
+      for (var i = 0; i < colCount; i++)
+        (rawWeights != null && i < rawWeights.length && rawWeights[i] is num)
+            ? (rawWeights[i] as num).toDouble().clamp(0.4, 4.0)
+            : 1.0,
+    ];
+    final totalWeight = weights.fold<double>(0.0, (a, b) => a + b);
 
-  // Glassmorphic panel backdrop
-  canvas.drawRRect(
-    RRect.fromRectAndRadius(panelRect, const Radius.circular(30)),
-    Paint()..color = const Color(0x5204120F),
-  );
-  canvas.drawRRect(
-    RRect.fromRectAndRadius(panelRect, const Radius.circular(30)),
-    Paint()
-      ..color = goldColor.withValues(alpha: 0.36)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8,
-  );
+    final rawBoldCols = rawTable['boldColumns'] is List
+        ? (rawTable['boldColumns'] as List)
+            .whereType<num>()
+            .map((e) => e.toInt())
+            .toSet()
+        : const <int>{0, 1};
 
-  final availRowsH = panelH - panelPadV * 2 - rowGap * (rowCount - 1);
-  final rowH = (availRowsH / rowCount).clamp(64.0, 110.0);
-
-  for (var i = 0; i < rows.length; i++) {
-    final r = rows[i];
-    final label = '${r['label'] ?? ''}'.trim();
-    final value = '${r['value'] ?? ''}'.trim();
-    final sub = '${r['sub'] ?? ''}'.trim();
-    final rBadge = '${r['badge'] ?? ''}'.trim();
-    final isHi = r['highlight'] == true;
-
-    final ry = rowsTop + panelPadV + i * (rowH + rowGap);
-    final rowRect = Rect.fromLTWH(
-      sidePad + panelPadH,
-      ry,
-      innerW - panelPadH * 2,
-      rowH,
-    );
-    final rRRect = RRect.fromRectAndRadius(rowRect, const Radius.circular(20));
-
-    if (isHi) {
-      canvas.drawRRect(
-        rRRect,
-        Paint()
-          ..shader = ui.Gradient.linear(
-            rowRect.centerLeft,
-            rowRect.centerRight,
-            [
-              goldColor.withValues(alpha: 0.32),
-              accentColor.withValues(alpha: 0.38),
-              goldColor.withValues(alpha: 0.28),
-            ],
-            const [0.0, 0.5, 1.0],
-          ),
-      );
-      canvas.drawRRect(
-        rRRect,
-        Paint()
-          ..color = goldColor.withValues(alpha: 0.92)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.4,
-      );
-    } else {
-      canvas.drawRRect(
-        rRRect,
-        Paint()
-          ..color =
-              i.isEven ? const Color(0x18FFFFFF) : const Color(0x0BFFFFFF),
-      );
-      canvas.drawRRect(
-        rRRect,
-        Paint()
-          ..color = const Color(0x1EFFFFFF)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.0,
-      );
+    final rawTRows =
+        rawTable['rows'] is List ? rawTable['rows'] as List : const [];
+    final tRows = <Map<String, Object?>>[];
+    for (final r in rawTRows) {
+      if (r is Map) {
+        tRows.add({for (final e in r.entries) '${e.key}': e.value});
+      } else if (r is List) {
+        tRows.add({'cells': r});
+      }
     }
 
-    // Star / dot ornament on start edge
-    final edgeX = isRtl ? rowRect.right - 34.0 : rowRect.left + 34.0;
-    if (isHi) {
-      _drawEightPointStar(
+    final hasPills =
+        spec['pills'] is List && (spec['pills'] as List).isNotEmpty;
+    final reservedBottom = 96.0 + (hasPills ? 132.0 : 0.0);
+    final maxTablePanelH = (h - rowsTop - reservedBottom).clamp(240.0, 3200.0);
+    const theadH = 58.0;
+    const theadBodyGap = 6.0;
+    const padV = 10.0;
+    const padH = 14.0;
+    final tInnerW = innerW - padH * 2;
+    final rCount = tRows.isEmpty ? 1 : tRows.length;
+    final tRowH = ((maxTablePanelH - theadH - theadBodyGap - padV * 2) / rCount)
+        .clamp(36.0, 68.0);
+    final actualPanelH =
+        theadH + theadBodyGap + tRowH * tRows.length + padV * 2;
+    final panelRect = Rect.fromLTWH(sidePad, rowsTop, innerW, actualPanelH);
+    const panelRadius = Radius.circular(26);
+
+    // Glassmorphic table backdrop + golden outer border
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(panelRect, panelRadius),
+      Paint()..color = const Color(0x5E04120F),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(panelRect, panelRadius),
+      Paint()
+        ..color = goldColor.withValues(alpha: 0.42)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8,
+    );
+
+    // Compute exact RTL or LTR column rectangles
+    final colLefts = List<double>.filled(colCount, 0.0);
+    final colWidths = List<double>.filled(colCount, 0.0);
+    if (isRtl) {
+      var cursorRight = sidePad + innerW - padH;
+      for (var c = 0; c < colCount; c++) {
+        final cw = tInnerW * (weights[c] / totalWeight);
+        cursorRight -= cw;
+        colLefts[c] = cursorRight;
+        colWidths[c] = cw;
+      }
+    } else {
+      var cursorLeft = sidePad + padH;
+      for (var c = 0; c < colCount; c++) {
+        final cw = tInnerW * (weights[c] / totalWeight);
+        colLefts[c] = cursorLeft;
+        colWidths[c] = cw;
+        cursorLeft += cw;
+      }
+    }
+
+    // Table header bar
+    final theadRect = Rect.fromLTWH(
+      sidePad + padH,
+      rowsTop + padV,
+      tInnerW,
+      theadH,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(theadRect, const Radius.circular(16)),
+      Paint()
+        ..shader = ui.Gradient.linear(
+          theadRect.centerLeft,
+          theadRect.centerRight,
+          [
+            goldColor.withValues(alpha: 0.24),
+            accentColor.withValues(alpha: 0.34),
+            goldColor.withValues(alpha: 0.24),
+          ],
+          const [0.0, 0.5, 1.0],
+        ),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(theadRect, const Radius.circular(16)),
+      Paint()
+        ..color = goldColor.withValues(alpha: 0.65)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
+    );
+
+    final headFontSize = colCount >= 9 ? 21.0 : (colCount >= 7 ? 23.0 : 25.0);
+    for (var c = 0; c < colCount; c++) {
+      final hTp = _layoutText(
+        colHeaders[c],
+        fontSize: headFontSize,
+        fontWeight: FontWeight.w900,
+        color: const Color(0xFFFDE68A),
+        fontFamily: fontFamily,
+        textDirection: dir,
+        textAlign: TextAlign.center,
+        maxWidth: colWidths[c] - 8,
+      );
+      hTp.paint(
         canvas,
-        Offset(edgeX, rowRect.center.dy),
-        13.0,
-        6.0,
-        Paint()..color = goldColor,
-      );
-    } else {
-      canvas.drawCircle(
-        Offset(edgeX, rowRect.center.dy),
-        6.0,
-        Paint()..color = goldColor.withValues(alpha: 0.55),
+        Offset(
+          colLefts[c] + (colWidths[c] - hTp.width) / 2,
+          theadRect.top + (theadH - hTp.height) / 2,
+        ),
       );
     }
 
-    // Value (time) on opposite edge
-    final valTp = _layoutText(
-      value,
-      fontSize: isHi ? 38 : 34,
-      fontWeight: FontWeight.w900,
-      color: isHi ? const Color(0xFFFDE68A) : textColor,
-      fontFamily: fontFamily,
-      textDirection: dir,
-      textAlign: isRtl ? TextAlign.left : TextAlign.right,
-      maxWidth: rowRect.width * 0.42,
+    // Data rows
+    final bodyTop = theadRect.bottom + theadBodyGap;
+    final cellFontSize = (tRowH * 0.43).clamp(18.0, 24.0);
+    final vSepPaint = Paint()
+      ..color = goldColor.withValues(alpha: 0.12)
+      ..strokeWidth = 1.0;
+    final hSepPaint = Paint()
+      ..color = const Color(0x16FFFFFF)
+      ..strokeWidth = 1.0;
+
+    for (var r = 0; r < tRows.length; r++) {
+      final rowMap = tRows[r];
+      final rawCells =
+          rowMap['cells'] is List ? rowMap['cells'] as List : const [];
+      final isHi = rowMap['highlight'] == true;
+      final isAcc = rowMap['accent'] == true;
+      final ry = bodyTop + r * tRowH;
+      final rRect = Rect.fromLTWH(sidePad + padH, ry, tInnerW, tRowH - 2.0);
+      final rRRect = RRect.fromRectAndRadius(rRect, const Radius.circular(10));
+
+      if (isHi) {
+        canvas.drawRRect(
+          rRRect,
+          Paint()
+            ..shader = ui.Gradient.linear(
+              rRect.centerLeft,
+              rRect.centerRight,
+              [
+                goldColor.withValues(alpha: 0.24),
+                goldColor.withValues(alpha: 0.34),
+                goldColor.withValues(alpha: 0.24),
+              ],
+              const [0.0, 0.5, 1.0],
+            ),
+        );
+        canvas.drawRRect(
+          rRRect,
+          Paint()
+            ..color = goldColor.withValues(alpha: 0.72)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.3,
+        );
+      } else if (isAcc) {
+        canvas.drawRRect(
+          rRRect,
+          Paint()..color = accentColor.withValues(alpha: 0.26),
+        );
+        canvas.drawRRect(
+          rRRect,
+          Paint()
+            ..color = accentColor.withValues(alpha: 0.65)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.2,
+        );
+      } else {
+        canvas.drawRRect(
+          rRRect,
+          Paint()
+            ..color =
+                r.isEven ? const Color(0x14FFFFFF) : const Color(0x06FFFFFF),
+        );
+      }
+
+      for (var c = 0; c < colCount; c++) {
+        final cellText = c < rawCells.length ? '${rawCells[c] ?? ''}' : '';
+        if (cellText.isEmpty) continue;
+        final isBoldCol = rawBoldCols.contains(c) || isHi || isAcc;
+        final cellColor = isHi
+            ? (c <= 1 ? const Color(0xFFFDE68A) : const Color(0xFFFFFFFF))
+            : (c == 0
+                ? const Color(0xFFFDE68A)
+                : (c == 2 && colCount >= 9 ? subTextColor : textColor));
+        final cTp = _layoutText(
+          cellText,
+          fontSize: c == 2 && colCount >= 9 ? cellFontSize - 1.5 : cellFontSize,
+          fontWeight: isBoldCol ? FontWeight.w800 : FontWeight.w600,
+          color: cellColor,
+          fontFamily: fontFamily,
+          textDirection: dir,
+          textAlign: TextAlign.center,
+          maxWidth: colWidths[c] - 6,
+        );
+        cTp.paint(
+          canvas,
+          Offset(
+            colLefts[c] + (colWidths[c] - cTp.width) / 2,
+            rRect.top + (rRect.height - cTp.height) / 2,
+          ),
+        );
+      }
+
+      if (r < tRows.length - 1 && !isHi) {
+        canvas.drawLine(
+          Offset(rRect.left + 8, ry + tRowH - 1.0),
+          Offset(rRect.right - 8, ry + tRowH - 1.0),
+          hSepPaint,
+        );
+      }
+    }
+
+    // Subtle vertical column dividers spanning body rows
+    if (tRows.isNotEmpty) {
+      final sepTop = bodyTop + 2.0;
+      final sepBottom = bodyTop + tRows.length * tRowH - 4.0;
+      for (var c = 1; c < colCount; c++) {
+        final sx = isRtl ? colLefts[c - 1] : colLefts[c];
+        canvas.drawLine(Offset(sx, sepTop), Offset(sx, sepBottom), vSepPaint);
+      }
+    }
+
+    nextY = panelRect.bottom + 18.0;
+  } else {
+    final rawRows = spec['rows'];
+    final rows = <Map<String, Object?>>[
+      if (rawRows is List)
+        for (final r in rawRows)
+          if (r is Map) {for (final e in r.entries) '${e.key}': e.value},
+    ];
+
+    final rowCount = rows.isEmpty ? 1 : rows.length;
+    const panelPadV = 18.0;
+    const panelPadH = 20.0;
+    const rowGap = 10.0;
+    const panelH = 626.0;
+    final panelRect = Rect.fromLTWH(sidePad, rowsTop, innerW, panelH);
+
+    // Glassmorphic panel backdrop
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(panelRect, const Radius.circular(30)),
+      Paint()..color = const Color(0x5204120F),
     );
-    final valX =
-        isRtl ? rowRect.left + 28.0 : rowRect.right - 28.0 - valTp.width;
-    valTp.paint(
-      canvas,
-      Offset(valX, rowRect.top + (rowH - valTp.height) / 2),
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(panelRect, const Radius.circular(30)),
+      Paint()
+        ..color = goldColor.withValues(alpha: 0.36)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8,
     );
 
-    // Label (+ optional sub) on start side
-    final labelMaxW = rowRect.width * 0.50;
-    final lblTp = _layoutText(
-      label,
-      fontSize: isHi ? 33 : 30,
-      fontWeight: FontWeight.w800,
-      color: isHi ? const Color(0xFFFFFFFF) : textColor,
-      fontFamily: fontFamily,
-      textDirection: dir,
-      textAlign: isRtl ? TextAlign.right : TextAlign.left,
-      maxWidth: labelMaxW,
-    );
+    final availRowsH = panelH - panelPadV * 2 - rowGap * (rowCount - 1);
+    final rowH = (availRowsH / rowCount).clamp(64.0, 110.0);
 
-    if (sub.isNotEmpty) {
-      final subTp = _layoutText(
-        sub,
-        fontSize: 18,
-        fontWeight: FontWeight.w600,
-        color: isHi ? const Color(0xFFFDE68A) : subTextColor,
+    for (var i = 0; i < rows.length; i++) {
+      final r = rows[i];
+      final label = '${r['label'] ?? ''}'.trim();
+      final value = '${r['value'] ?? ''}'.trim();
+      final sub = '${r['sub'] ?? ''}'.trim();
+      final rBadge = '${r['badge'] ?? ''}'.trim();
+      final isHi = r['highlight'] == true;
+
+      final ry = rowsTop + panelPadV + i * (rowH + rowGap);
+      final rowRect = Rect.fromLTWH(
+        sidePad + panelPadH,
+        ry,
+        innerW - panelPadH * 2,
+        rowH,
+      );
+      final rRRect =
+          RRect.fromRectAndRadius(rowRect, const Radius.circular(20));
+
+      if (isHi) {
+        canvas.drawRRect(
+          rRRect,
+          Paint()
+            ..shader = ui.Gradient.linear(
+              rowRect.centerLeft,
+              rowRect.centerRight,
+              [
+                goldColor.withValues(alpha: 0.32),
+                accentColor.withValues(alpha: 0.38),
+                goldColor.withValues(alpha: 0.28),
+              ],
+              const [0.0, 0.5, 1.0],
+            ),
+        );
+        canvas.drawRRect(
+          rRRect,
+          Paint()
+            ..color = goldColor.withValues(alpha: 0.92)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.4,
+        );
+      } else {
+        canvas.drawRRect(
+          rRRect,
+          Paint()
+            ..color =
+                i.isEven ? const Color(0x18FFFFFF) : const Color(0x0BFFFFFF),
+        );
+        canvas.drawRRect(
+          rRRect,
+          Paint()
+            ..color = const Color(0x1EFFFFFF)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.0,
+        );
+      }
+
+      // Star / dot ornament on start edge
+      final edgeX = isRtl ? rowRect.right - 34.0 : rowRect.left + 34.0;
+      if (isHi) {
+        _drawEightPointStar(
+          canvas,
+          Offset(edgeX, rowRect.center.dy),
+          13.0,
+          6.0,
+          Paint()..color = goldColor,
+        );
+      } else {
+        canvas.drawCircle(
+          Offset(edgeX, rowRect.center.dy),
+          6.0,
+          Paint()..color = goldColor.withValues(alpha: 0.55),
+        );
+      }
+
+      // Value (time) on opposite edge
+      final valTp = _layoutText(
+        value,
+        fontSize: isHi ? 38 : 34,
+        fontWeight: FontWeight.w900,
+        color: isHi ? const Color(0xFFFDE68A) : textColor,
+        fontFamily: fontFamily,
+        textDirection: dir,
+        textAlign: isRtl ? TextAlign.left : TextAlign.right,
+        maxWidth: rowRect.width * 0.42,
+      );
+      final valX =
+          isRtl ? rowRect.left + 28.0 : rowRect.right - 28.0 - valTp.width;
+      valTp.paint(
+        canvas,
+        Offset(valX, rowRect.top + (rowH - valTp.height) / 2),
+      );
+
+      // Label (+ optional sub) on start side
+      final labelMaxW = rowRect.width * 0.50;
+      final lblTp = _layoutText(
+        label,
+        fontSize: isHi ? 33 : 30,
+        fontWeight: FontWeight.w800,
+        color: isHi ? const Color(0xFFFFFFFF) : textColor,
         fontFamily: fontFamily,
         textDirection: dir,
         textAlign: isRtl ? TextAlign.right : TextAlign.left,
         maxWidth: labelMaxW,
       );
-      final totalTextH = lblTp.height + subTp.height + 2;
-      final startY = rowRect.top + (rowH - totalTextH) / 2;
-      final lblX =
-          isRtl ? rowRect.right - 64.0 - lblTp.width : rowRect.left + 64.0;
-      final subX =
-          isRtl ? rowRect.right - 64.0 - subTp.width : rowRect.left + 64.0;
-      lblTp.paint(canvas, Offset(lblX, startY));
-      subTp.paint(canvas, Offset(subX, startY + lblTp.height + 2));
-    } else {
-      final lblX =
-          isRtl ? rowRect.right - 64.0 - lblTp.width : rowRect.left + 64.0;
-      lblTp.paint(
-        canvas,
-        Offset(lblX, rowRect.top + (rowH - lblTp.height) / 2),
-      );
+
+      if (sub.isNotEmpty) {
+        final subTp = _layoutText(
+          sub,
+          fontSize: 18,
+          fontWeight: FontWeight.w600,
+          color: isHi ? const Color(0xFFFDE68A) : subTextColor,
+          fontFamily: fontFamily,
+          textDirection: dir,
+          textAlign: isRtl ? TextAlign.right : TextAlign.left,
+          maxWidth: labelMaxW,
+        );
+        final totalTextH = lblTp.height + subTp.height + 2;
+        final startY = rowRect.top + (rowH - totalTextH) / 2;
+        final lblX =
+            isRtl ? rowRect.right - 64.0 - lblTp.width : rowRect.left + 64.0;
+        final subX =
+            isRtl ? rowRect.right - 64.0 - subTp.width : rowRect.left + 64.0;
+        lblTp.paint(canvas, Offset(lblX, startY));
+        subTp.paint(canvas, Offset(subX, startY + lblTp.height + 2));
+      } else {
+        final lblX =
+            isRtl ? rowRect.right - 64.0 - lblTp.width : rowRect.left + 64.0;
+        lblTp.paint(
+          canvas,
+          Offset(lblX, rowRect.top + (rowH - lblTp.height) / 2),
+        );
+      }
+
+      // Optional highlight badge pill in center
+      if (rBadge.isNotEmpty) {
+        final bTp = _layoutText(
+          rBadge,
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+          color: const Color(0xFF0A1F18),
+          fontFamily: fontFamily,
+          textDirection: dir,
+          textAlign: TextAlign.center,
+          maxWidth: 210,
+        );
+        final bw = bTp.width + 26;
+        const bh = 34.0;
+        final bx = rowRect.center.dx - bw / 2;
+        final by = rowRect.top + (rowH - bh) / 2;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(bx, by, bw, bh),
+            const Radius.circular(17),
+          ),
+          Paint()..color = goldColor,
+        );
+        bTp.paint(
+          canvas,
+          Offset(bx + (bw - bTp.width) / 2, by + (bh - bTp.height) / 2),
+        );
+      }
     }
 
-    // Optional highlight badge pill in center
-    if (rBadge.isNotEmpty) {
-      final bTp = _layoutText(
-        rBadge,
-        fontSize: 18,
-        fontWeight: FontWeight.w800,
-        color: const Color(0xFF0A1F18),
-        fontFamily: fontFamily,
-        textDirection: dir,
-        textAlign: TextAlign.center,
-        maxWidth: 210,
-      );
-      final bw = bTp.width + 26;
-      const bh = 34.0;
-      final bx = rowRect.center.dx - bw / 2;
-      final by = rowRect.top + (rowH - bh) / 2;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(bx, by, bw, bh),
-          const Radius.circular(17),
-        ),
-        Paint()..color = goldColor,
-      );
-      bTp.paint(
-        canvas,
-        Offset(bx + (bw - bTp.width) / 2, by + (bh - bTp.height) / 2),
-      );
-    }
+    nextY = rowsTop + panelH + 22.0;
   }
 
-  // 5. 4-Pill Secondary Info Strip (e.g. Imsak, Duha, Midnight, Last Third)
+  // 5. Secondary Info Strip (e.g. Imsak, Duha, Midnight, Last Third)
   final rawPills = spec['pills'];
   final pills = <Map<String, Object?>>[
     if (rawPills is List)
       for (final p in rawPills)
         if (p is Map) {for (final e in p.entries) '${e.key}': e.value},
   ];
-  var nextY = rowsTop + panelH + 22.0;
 
   if (pills.isNotEmpty) {
     const pillH = 112.0;

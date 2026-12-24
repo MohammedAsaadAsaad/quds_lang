@@ -387,6 +387,9 @@ _hostCancelOsAlarm(packageId: String, alarmId: String) async -> Future<bool>:
   return false
 
 _hostPlayAlarmSound(packageId: String, soundPath: String, title: String, body: String, stopLabel: String) async -> Future<Map<String, Object?>>:
+  return await _hostPlayMediaSeekable(packageId, soundPath, title, body, stopLabel, 0)
+
+_hostPlayMediaSeekable(packageId: String, soundPath: String, title: String, body: String, stopLabel: String, startMs: int) async -> Future<Map<String, Object?>>:
   out = Map<String, Object?>()
   if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
     try:
@@ -397,8 +400,9 @@ _hostPlayAlarmSound(packageId: String, soundPath: String, title: String, body: S
       args["title"] = title
       args["body"] = body
       args["stopLabel"] = stopLabel
+      args["startMs"] = startMs
       res = await ch.invokeMethod<dynamic>("playAlarmSound", args)
-      if res is Map:
+      if (res is Map):
         rm = res as Map<dynamic, dynamic>
         for e in rm.entries:
           out["{e.key}"] = e.value
@@ -409,6 +413,7 @@ _hostPlayAlarmSound(packageId: String, soundPath: String, title: String, body: S
       return out
   out["ok"] = true
   out["played"] = true
+  out["startMs"] = startMs
   return out
 
 _hostStopAlarmSound() async -> Future<bool>:
@@ -416,6 +421,63 @@ _hostStopAlarmSound() async -> Future<bool>:
     try:
       ch = MethodChannel("quds.runtime/capabilities")
       res = await ch.invokeMethod<bool>("stopAlarmSound")
+      return res == true
+    catch e:
+      return false
+  return true
+
+_hostGetAudioStatus() async -> Future<Map<String, Object?>>:
+  out = Map<String, Object?>()
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      res = await ch.invokeMethod<dynamic>("getAudioStatus")
+      if (res is Map):
+        rm = res as Map<dynamic, dynamic>
+        for e in rm.entries:
+          out["{e.key}"] = e.value
+        return out
+    catch e:
+      out["ok"] = false
+      out["playing"] = false
+      out["error"] = "{e}"
+      return out
+  out["ok"] = true
+  out["playing"] = false
+  out["paused"] = false
+  out["preparing"] = false
+  out["positionMs"] = 0
+  out["durationMs"] = 0
+  out["soundPath"] = ""
+  return out
+
+_hostSeekAudio(positionMs: int) async -> Future<bool>:
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      args = Map<String, Object?>()
+      args["positionMs"] = positionMs
+      res = await ch.invokeMethod<bool>("seekAudio", args)
+      return res == true
+    catch e:
+      return false
+  return true
+
+_hostPauseAudio() async -> Future<bool>:
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      res = await ch.invokeMethod<bool>("pauseAudio")
+      return res == true
+    catch e:
+      return false
+  return true
+
+_hostResumeAudio() async -> Future<bool>:
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      res = await ch.invokeMethod<bool>("resumeAudio")
       return res == true
     catch e:
       return false
@@ -615,7 +677,12 @@ installQudsPlayerCapabilityDelegate() -> void:
       onCancelAllOsAlarms: _hostCancelAllOsAlarms,
       onListOsAlarms: _hostListOsAlarms,
       onPlayAlarmSound: _hostPlayAlarmSound,
+      onPlayMediaSeekable: _hostPlayMediaSeekable,
       onStopAlarmSound: _hostStopAlarmSound,
+      onGetAudioStatus: _hostGetAudioStatus,
+      onSeekAudio: _hostSeekAudio,
+      onPauseAudio: _hostPauseAudio,
+      onResumeAudio: _hostResumeAudio,
       onBatteryOptStatus: _hostBatteryOptStatus,
       onRequestBatteryOpt: _hostRequestBatteryOpt,
       onHaptic: _hostHaptic,

@@ -41,7 +41,12 @@ class QappPlatformCapabilityDelegate {
     this.onCancelAllOsAlarms,
     this.onListOsAlarms,
     this.onPlayAlarmSound,
+    this.onPlayMediaSeekable,
     this.onStopAlarmSound,
+    this.onGetAudioStatus,
+    this.onSeekAudio,
+    this.onPauseAudio,
+    this.onResumeAudio,
     this.onBatteryOptStatus,
     this.onRequestBatteryOpt,
     this.onHaptic,
@@ -117,7 +122,19 @@ class QappPlatformCapabilityDelegate {
     String body,
     String stopLabel,
   )? onPlayAlarmSound;
+  final Future<Map<String, Object?>> Function(
+    String packageId,
+    String soundPath,
+    String title,
+    String body,
+    String stopLabel,
+    int startMs,
+  )? onPlayMediaSeekable;
   final Future<bool> Function()? onStopAlarmSound;
+  final Future<Map<String, Object?>> Function()? onGetAudioStatus;
+  final Future<bool> Function(int positionMs)? onSeekAudio;
+  final Future<bool> Function()? onPauseAudio;
+  final Future<bool> Function()? onResumeAudio;
   final Future<Map<String, Object?>> Function()? onBatteryOptStatus;
   final Future<bool> Function()? onRequestBatteryOpt;
   final Future<bool> Function(String style)? onHaptic;
@@ -171,6 +188,42 @@ class _ScheduledAlarm {
   final String command;
 }
 
+class _DownloadTaskState {
+  _DownloadTaskState({required this.taskId, required this.url});
+
+  final String taskId;
+  final String url;
+  String status = 'starting'; // starting | downloading | extracting | done | error
+  int downloadedBytes = 0;
+  int totalBytes = 0;
+  int extractedCount = 0;
+  int totalEntries = 0;
+  String error = '';
+
+  Map<String, Object?> toMap() {
+    var pct = 0;
+    if (status == 'done') {
+      pct = 100;
+    } else if (status == 'extracting') {
+      final exFrac = totalEntries > 0 ? (extractedCount / totalEntries) : 0.0;
+      pct = (80 + (exFrac * 20).round()).clamp(80, 99);
+    } else if (totalBytes > 0) {
+      pct = ((downloadedBytes / totalBytes) * 80).round().clamp(0, 80);
+    }
+    return {
+      'ok': status != 'error',
+      'taskId': taskId,
+      'status': status,
+      'downloadedBytes': downloadedBytes,
+      'totalBytes': totalBytes,
+      'extractedCount': extractedCount,
+      'totalEntries': totalEntries,
+      'percent': pct,
+      'error': error,
+    };
+  }
+}
+
 /// Global Host Capability Bridge enforcing all 28 capabilities in
 /// [QudsCapabilityCatalog] across Android, Linux, macOS, and Windows.
 class QappHostCapabilityBridge {
@@ -186,6 +239,7 @@ class QappHostCapabilityBridge {
   static final Map<String, Map<String, _ScheduledAlarm>> _alarmsByInstance = {};
   static final Set<String> _wakeLockInstances = {};
   static final List<Map<String, Object?>> _notificationHistory = [];
+  static final Map<String, _DownloadTaskState> _downloadTasks = {};
 
   /// Installs the Host platform delegate (called by Quds Player on startup).
   static void setPlatformDelegate(QappPlatformCapabilityDelegate delegate) {
@@ -623,6 +677,9 @@ class QappHostCapabilityBridge {
 
         case 'audio_play_file':
           final rawSound = '${payload['soundFile'] ?? ''}'.trim();
+          final startMs = (payload['startMs'] is num)
+              ? (payload['startMs'] as num).toInt().clamp(0, 1 << 30)
+              : 0;
           final isRemoteUrl =
               rawSound.startsWith('https://') || rawSound.startsWith('http://');
           final resolvedSound = isRemoteUrl
@@ -633,6 +690,16 @@ class QappHostCapabilityBridge {
               'ok': false,
               'error': 'Audio file "$rawSound" not found inside app workDir.',
             };
+          }
+          if (_delegate.onPlayMediaSeekable != null) {
+            return await _delegate.onPlayMediaSeekable!(
+              packageId,
+              resolvedSound,
+              '${payload['title'] ?? 'Quds Audio'}',
+              '${payload['body'] ?? ''}',
+              '${payload['stopLabel'] ?? 'إيقاف'}',
+              startMs,
+            );
           }
           if (_delegate.onPlayAlarmSound != null) {
             return await _delegate.onPlayAlarmSound!(
@@ -647,6 +714,7 @@ class QappHostCapabilityBridge {
             'ok': true,
             'played': true,
             'soundPath': resolvedSound,
+            'startMs': startMs,
             'simulated': true,
           };
 
@@ -656,6 +724,128 @@ class QappHostCapabilityBridge {
             return {'ok': ok, 'stopped': ok};
           }
           return {'ok': true, 'stopped': true};
+
+        case 'audio_get_status':
+          if (_delegate.onGetAudioStatus != null) {
+            return await _delegate.onGetAudioStatus!();
+          }
+          return {
+            'ok': true,
+            'playing': false,
+            'paused': false,
+            'preparing': false,
+            'positionMs': 0,
+            'durationMs': 0,
+            'soundPath': '',
+          };
+
+        case 'audio_seek':
+          final posMs = (payload['positionMs'] is num)
+              ? (payload['positionMs'] as num).toInt().clamp(0, 1 << 30)
+              : 0;
+          if (_delegate.onSeekAudio != null) {
+            final ok = await _delegate.onSeekAudio!(posMs);
+            return {'ok': ok, 'positionMs': posMs};
+          }
+          return {'ok': true, 'positionMs': posMs, 'simulated': true};
+
+        case 'audio_pause':
+          if (_delegate.onPauseAudio != null) {
+            final ok = await _delegate.onPauseAudio!();
+            return {'ok': ok, 'paused': ok};
+          }
+          return {'ok': true, 'paused': true, 'simulated': true};
+
+        case 'audio_resume':
+          if (_delegate.onResumeAudio != null) {
+            final ok = await _delegate.onResumeAudio!();
+            return {'ok': ok, 'playing': ok};
+          }
+          return {'ok': true, 'playing': true, 'simulated': true};
+
+        // ── Sandboxed HTTP Fetch, Single-File & Background ZIP Downloader ──
+        case 'http_get_text':
+          final url = '${payload['url'] ?? ''}'.trim();
+          return await _httpGetText(url);
+
+        case 'download_file':
+          final url = '${payload['url'] ?? ''}'.trim();
+          final relPath = '${payload['relPath'] ?? ''}'.trim();
+          return await _downloadFileToWorkDir(workDirPath, url, relPath);
+
+        case 'download_zip_start':
+          final taskId = '${payload['taskId'] ?? 'zip_1'}'.trim();
+          final url = '${payload['url'] ?? ''}'.trim();
+          final targetDir = '${payload['targetDir'] ?? ''}'.trim();
+          final flatten = payload['flatten'] == true;
+          return _startDownloadZipTask(
+            packageId: packageId,
+            workDirPath: workDirPath,
+            taskId: taskId.isEmpty ? 'zip_1' : taskId,
+            url: url,
+            targetDir: targetDir,
+            flatten: flatten,
+          );
+
+        case 'download_zip_progress':
+          final taskId = '${payload['taskId'] ?? 'zip_1'}'.trim();
+          final key = '$packageId::${taskId.isEmpty ? 'zip_1' : taskId}';
+          final st = _downloadTasks[key];
+          if (st == null) {
+            return {
+              'ok': true,
+              'taskId': taskId,
+              'status': 'idle',
+              'downloadedBytes': 0,
+              'totalBytes': 0,
+              'extractedCount': 0,
+              'totalEntries': 0,
+              'percent': 0,
+              'error': '',
+            };
+          }
+          return st.toMap();
+
+        case 'workdir_file_exists':
+          if (workDirPath.trim().isEmpty) {
+            return {'ok': true, 'exists': false, 'bytes': 0};
+          }
+          final relPath = _safeRelFilePath('${payload['relPath'] ?? ''}');
+          final f = File('$workDirPath/$relPath');
+          if (!f.existsSync()) {
+            return {'ok': true, 'exists': false, 'bytes': 0};
+          }
+          final len = f.lengthSync();
+          return {'ok': true, 'exists': len > 0, 'bytes': len};
+
+        case 'workdir_dir_count':
+          if (workDirPath.trim().isEmpty) {
+            return {'ok': true, 'count': 0};
+          }
+          final rawDir = '${payload['relDir'] ?? ''}'.trim();
+          final suffix = '${payload['suffix'] ?? ''}'.trim().toLowerCase();
+          final dirPath = (rawDir.isEmpty || rawDir == '.')
+              ? workDirPath
+              : '$workDirPath/${_safeRelFilePath(rawDir)}';
+          final dir = Directory(dirPath);
+          if (!dir.existsSync()) {
+            return {'ok': true, 'count': 0};
+          }
+          var count = 0;
+          for (final ent in dir.listSync(recursive: false, followLinks: false)) {
+            if (ent is File) {
+              final name = ent.uri.pathSegments.isNotEmpty
+                  ? ent.uri.pathSegments.last.toLowerCase()
+                  : '';
+              if (name.isEmpty || name.startsWith('.') || name.endsWith('.part')) {
+                continue;
+              }
+              if (suffix.isEmpty || name.endsWith(suffix)) {
+                count++;
+              }
+            }
+          }
+          return {'ok': true, 'count': count};
 
         case 'battery_opt_status':
           if (_delegate.onBatteryOptStatus != null) {
@@ -1233,4 +1423,338 @@ class QappHostCapabilityBridge {
     if (inAssets.existsSync()) return inAssets.path;
     return '';
   }
+
+  // ── Generic Sandboxed HTTP & Streaming ZIP Extraction Helpers ────────────
+  static Uri? _validatedHttpUri(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty) {
+      return null;
+    }
+    return uri;
+  }
+
+  static Future<Map<String, Object?>> _httpGetText(String url) async {
+    final uri = _validatedHttpUri(url);
+    if (uri == null) {
+      return {'ok': false, 'error': 'Invalid HTTP(S) URL: "$url"'};
+    }
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20)
+      ..userAgent = 'QudsRuntime/1.0';
+    try {
+      final req = await client.getUrl(uri);
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json, text/plain, */*');
+      final resp = await req.close().timeout(const Duration(seconds: 25));
+      final body = await resp.transform(utf8.decoder).join();
+      return {
+        'ok': resp.statusCode >= 200 && resp.statusCode < 300,
+        'statusCode': resp.statusCode,
+        'body': body,
+      };
+    } catch (e) {
+      return {'ok': false, 'statusCode': 0, 'body': '', 'error': '$e'};
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static Future<Map<String, Object?>> _downloadFileToWorkDir(
+    String workDirPath,
+    String url,
+    String relPath,
+  ) async {
+    if (workDirPath.trim().isEmpty) {
+      return {'ok': false, 'error': 'No app workDir available.'};
+    }
+    final uri = _validatedHttpUri(url);
+    if (uri == null) {
+      return {'ok': false, 'error': 'Invalid HTTP(S) URL: "$url"'};
+    }
+    final safeRel = _safeRelFilePath(relPath);
+    final dst = File('$workDirPath/$safeRel');
+    final part = File('${dst.path}.part');
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20)
+      ..userAgent = 'QudsRuntime/1.0';
+    IOSink? sink;
+    try {
+      if (!dst.parent.existsSync()) {
+        dst.parent.createSync(recursive: true);
+      }
+      final req = await client.getUrl(uri);
+      final resp = await req.close().timeout(const Duration(seconds: 30));
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        await resp.drain<void>();
+        return {
+          'ok': false,
+          'statusCode': resp.statusCode,
+          'error': 'HTTP ${resp.statusCode}',
+        };
+      }
+      sink = part.openWrite();
+      var total = 0;
+      await for (final chunk in resp) {
+        sink.add(chunk);
+        total += chunk.length;
+      }
+      await sink.flush();
+      await sink.close();
+      sink = null;
+      if (total <= 0) {
+        if (part.existsSync()) part.deleteSync();
+        return {'ok': false, 'statusCode': resp.statusCode, 'error': 'Empty response'};
+      }
+      if (dst.existsSync()) dst.deleteSync();
+      part.renameSync(dst.path);
+      return {
+        'ok': true,
+        'statusCode': resp.statusCode,
+        'path': safeRel,
+        'bytes': total,
+      };
+    } catch (e) {
+      try {
+        await sink?.close();
+      } catch (_) {}
+      try {
+        if (part.existsSync()) part.deleteSync();
+      } catch (_) {}
+      return {'ok': false, 'statusCode': 0, 'error': '$e'};
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static Map<String, Object?> _startDownloadZipTask({
+    required String packageId,
+    required String workDirPath,
+    required String taskId,
+    required String url,
+    required String targetDir,
+    required bool flatten,
+  }) {
+    if (workDirPath.trim().isEmpty) {
+      return {'ok': false, 'error': 'No app workDir available.'};
+    }
+    final uri = _validatedHttpUri(url);
+    if (uri == null) {
+      return {'ok': false, 'error': 'Invalid HTTP(S) URL: "$url"'};
+    }
+    final cleanDir = targetDir.trim();
+    final safeDir = (cleanDir.isEmpty || cleanDir == '.')
+        ? ''
+        : _safeRelFilePath(cleanDir);
+    final key = '$packageId::$taskId';
+    final existing = _downloadTasks[key];
+    if (existing != null &&
+        (existing.status == 'starting' ||
+            existing.status == 'downloading' ||
+            existing.status == 'extracting')) {
+      return {'started': false, 'alreadyRunning': true, ...existing.toMap()};
+    }
+    final state = _DownloadTaskState(taskId: taskId, url: url);
+    _downloadTasks[key] = state;
+    final outRoot = safeDir.isEmpty ? workDirPath : '$workDirPath/$safeDir';
+    unawaited(
+      _runZipDownloadTask(
+        state: state,
+        uri: uri,
+        workDirPath: workDirPath,
+        outRoot: outRoot,
+        flatten: flatten,
+      ),
+    );
+    return {'started': true, ...state.toMap()};
+  }
+
+  static Future<void> _runZipDownloadTask({
+    required _DownloadTaskState state,
+    required Uri uri,
+    required String workDirPath,
+    required String outRoot,
+    required bool flatten,
+  }) async {
+    final safeTag = state.taskId.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final tmpZip = File('$workDirPath/.dl_$safeTag.zip.part');
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 25)
+      ..userAgent = 'QudsRuntime/1.0';
+    IOSink? sink;
+    try {
+      final workDir = Directory(workDirPath);
+      if (!workDir.existsSync()) workDir.createSync(recursive: true);
+      final targetDirectory = Directory(outRoot);
+      if (!targetDirectory.existsSync()) targetDirectory.createSync(recursive: true);
+
+      state.status = 'downloading';
+      final req = await client.getUrl(uri);
+      final resp = await req.close().timeout(const Duration(seconds: 45));
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        await resp.drain<void>();
+        state.status = 'error';
+        state.error = 'HTTP ${resp.statusCode}';
+        return;
+      }
+      if (resp.contentLength > 0) {
+        state.totalBytes = resp.contentLength;
+      }
+      sink = tmpZip.openWrite();
+      await for (final chunk in resp) {
+        sink.add(chunk);
+        state.downloadedBytes += chunk.length;
+      }
+      await sink.flush();
+      await sink.close();
+      sink = null;
+      if (state.totalBytes <= 0) {
+        state.totalBytes = state.downloadedBytes;
+      }
+
+      state.status = 'extracting';
+      await _extractZipFileToDir(
+        zipFile: tmpZip,
+        outRoot: outRoot,
+        flatten: flatten,
+        state: state,
+      );
+      state.status = 'done';
+    } catch (e) {
+      try {
+        await sink?.close();
+      } catch (_) {}
+      state.status = 'error';
+      state.error = '$e';
+    } finally {
+      client.close(force: true);
+      try {
+        if (tmpZip.existsSync()) tmpZip.deleteSync();
+      } catch (_) {}
+    }
+  }
+
+  static Future<void> _extractZipFileToDir({
+    required File zipFile,
+    required String outRoot,
+    required bool flatten,
+    required _DownloadTaskState state,
+  }) async {
+    final raf = zipFile.openSync(mode: FileMode.read);
+    try {
+      final fileLen = raf.lengthSync();
+      if (fileLen < 22) {
+        throw FormatException('ZIP archive is too small ($fileLen bytes)');
+      }
+      final tailSize = min<int>(fileLen, 65557);
+      raf.setPositionSync(fileLen - tailSize);
+      final tail = raf.readSync(tailSize);
+      final tailBd = ByteData.sublistView(tail);
+
+      var eocdOff = -1;
+      for (var i = tail.length - 22; i >= 0; i--) {
+        if (tailBd.getUint32(i, Endian.little) == 0x06054b50) {
+          eocdOff = i;
+          break;
+        }
+      }
+      if (eocdOff < 0) {
+        throw const FormatException('ZIP End-of-Central-Directory not found');
+      }
+
+      final cdEntries = tailBd.getUint16(eocdOff + 10, Endian.little);
+      final cdSize = tailBd.getUint32(eocdOff + 12, Endian.little);
+      final cdOffset = tailBd.getUint32(eocdOff + 16, Endian.little);
+      if (cdOffset + cdSize > fileLen) {
+        throw const FormatException('Corrupt ZIP Central Directory bounds');
+      }
+
+      raf.setPositionSync(cdOffset);
+      final cdBytes = raf.readSync(cdSize);
+      final cdBd = ByteData.sublistView(cdBytes);
+
+      state.totalEntries = cdEntries;
+      var cursor = 0;
+      final decoder = ZLibDecoder(raw: true);
+      var processed = 0;
+
+      for (var idx = 0; idx < cdEntries && cursor + 46 <= cdBytes.length; idx++) {
+        if (cdBd.getUint32(cursor, Endian.little) != 0x02014b50) {
+          break;
+        }
+        final method = cdBd.getUint16(cursor + 10, Endian.little);
+        final compSize = cdBd.getUint32(cursor + 20, Endian.little);
+        final nameLen = cdBd.getUint16(cursor + 28, Endian.little);
+        final extraLen = cdBd.getUint16(cursor + 30, Endian.little);
+        final commentLen = cdBd.getUint16(cursor + 32, Endian.little);
+        final localHeaderOff = cdBd.getUint32(cursor + 42, Endian.little);
+
+        final nameStart = cursor + 46;
+        final nameEnd = nameStart + nameLen;
+        if (nameEnd > cdBytes.length) break;
+        final rawName = utf8
+            .decode(cdBytes.sublist(nameStart, nameEnd), allowMalformed: true)
+            .replaceAll('\\', '/');
+        cursor = nameEnd + extraLen + commentLen;
+
+        if (rawName.isEmpty ||
+            rawName.endsWith('/') ||
+            rawName.startsWith('__MACOSX/') ||
+            rawName.endsWith('.DS_Store')) {
+          continue;
+        }
+
+        String relOut;
+        if (flatten) {
+          final segs = rawName.split('/').where((s) => s.isNotEmpty).toList();
+          if (segs.isEmpty) continue;
+          relOut = segs.last;
+          if (relOut == '.' || relOut == '..' || relOut.startsWith('.')) {
+            continue;
+          }
+        } else {
+          final segs = rawName.split('/').where((s) => s.isNotEmpty).toList();
+          if (segs.isEmpty || segs.any((s) => s == '..' || s == '.')) {
+            continue;
+          }
+          relOut = segs.join('/');
+        }
+
+        if (localHeaderOff + 30 > fileLen) continue;
+        raf.setPositionSync(localHeaderOff);
+        final lh = raf.readSync(30);
+        final lhBd = ByteData.sublistView(lh);
+        if (lhBd.getUint32(0, Endian.little) != 0x04034b50) continue;
+        final lhNameLen = lhBd.getUint16(26, Endian.little);
+        final lhExtraLen = lhBd.getUint16(28, Endian.little);
+        final dataOff = localHeaderOff + 30 + lhNameLen + lhExtraLen;
+        if (dataOff + compSize > fileLen) continue;
+
+        raf.setPositionSync(dataOff);
+        final compBytes = raf.readSync(compSize);
+        List<int> outBytes;
+        if (method == 0) {
+          outBytes = compBytes;
+        } else if (method == 8) {
+          outBytes = decoder.convert(compBytes);
+        } else {
+          continue;
+        }
+
+        final outFile = File('$outRoot/$relOut');
+        if (!outFile.parent.existsSync()) {
+          outFile.parent.createSync(recursive: true);
+        }
+        outFile.writeAsBytesSync(outBytes, flush: false);
+        state.extractedCount++;
+        processed++;
+        if (processed % 12 == 0) {
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
+    } finally {
+      raf.closeSync();
+    }
+  }
 }
+

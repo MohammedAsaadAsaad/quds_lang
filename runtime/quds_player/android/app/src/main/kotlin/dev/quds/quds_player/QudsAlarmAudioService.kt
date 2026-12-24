@@ -112,6 +112,102 @@ class QudsAlarmAudioService : Service() {
             } catch (_: Throwable) {}
         }
 
+        private val playerLock = Any()
+        @Volatile private var activePlayer: MediaPlayer? = null
+        @Volatile private var activeSoundPath: String = ""
+        @Volatile private var activePreparing: Boolean = false
+        @Volatile private var activePaused: Boolean = false
+        @Volatile private var activeStartMs: Int = 0
+
+        fun getPlaybackStatus(): Map<String, Any> {
+            synchronized(playerLock) {
+                val mp = activePlayer
+                if (mp == null) {
+                    return mapOf(
+                        "ok" to true,
+                        "playing" to false,
+                        "paused" to false,
+                        "preparing" to activePreparing,
+                        "positionMs" to (if (activePreparing) activeStartMs else 0),
+                        "durationMs" to 0,
+                        "soundPath" to activeSoundPath
+                    )
+                }
+                return try {
+                    val playing = !activePreparing && mp.isPlaying
+                    val pos = if (activePreparing) activeStartMs else mp.currentPosition.coerceAtLeast(0)
+                    val dur = if (activePreparing) 0 else mp.duration.coerceAtLeast(0)
+                    mapOf(
+                        "ok" to true,
+                        "playing" to playing,
+                        "paused" to (!playing && activePaused && !activePreparing),
+                        "preparing" to activePreparing,
+                        "positionMs" to pos,
+                        "durationMs" to dur,
+                        "soundPath" to activeSoundPath
+                    )
+                } catch (_: Throwable) {
+                    mapOf(
+                        "ok" to true,
+                        "playing" to false,
+                        "paused" to false,
+                        "preparing" to false,
+                        "positionMs" to 0,
+                        "durationMs" to 0,
+                        "soundPath" to ""
+                    )
+                }
+            }
+        }
+
+        fun seekTo(positionMs: Int): Boolean {
+            synchronized(playerLock) {
+                val mp = activePlayer ?: return false
+                return try {
+                    val target = positionMs.coerceAtLeast(0)
+                    if (activePreparing) {
+                        activeStartMs = target
+                        true
+                    } else {
+                        mp.seekTo(target)
+                        true
+                    }
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+        }
+
+        fun pausePlayback(): Boolean {
+            synchronized(playerLock) {
+                val mp = activePlayer ?: return false
+                return try {
+                    if (!activePreparing && mp.isPlaying) {
+                        mp.pause()
+                    }
+                    activePaused = true
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+        }
+
+        fun resumePlayback(): Boolean {
+            synchronized(playerLock) {
+                val mp = activePlayer ?: return false
+                return try {
+                    if (!activePreparing && !mp.isPlaying) {
+                        mp.start()
+                    }
+                    activePaused = false
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+        }
+
         fun startAlarm(
             context: Context,
             title: String,
@@ -124,7 +220,8 @@ class QudsAlarmAudioService : Service() {
             afterSubText: String = "",
             afterBaseMs: Long = 0L,
             afterTimeoutMs: Long = 0L,
-            mediaStream: Boolean = false
+            mediaStream: Boolean = false,
+            startMs: Int = 0
         ) {
             val intent = Intent(context, QudsAlarmAudioService::class.java).apply {
                 action = ACTION_PLAY
@@ -139,6 +236,7 @@ class QudsAlarmAudioService : Service() {
                 putExtra("afterBaseMs", afterBaseMs)
                 putExtra("afterTimeoutMs", afterTimeoutMs)
                 putExtra("mediaStream", mediaStream)
+                putExtra("startMs", startMs.coerceAtLeast(0))
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ContextCompat.startForegroundService(context, intent)
@@ -178,6 +276,7 @@ class QudsAlarmAudioService : Service() {
         val soundPath = intent?.getStringExtra("soundPath") ?: ""
         val stopLabel = intent?.getStringExtra("stopLabel") ?: "إيقاف"
         val mediaStream = intent?.getBooleanExtra("mediaStream", false) ?: false
+        val startMs = (intent?.getIntExtra("startMs", 0) ?: 0).coerceAtLeast(0)
 
         pendingAfterPkg = intent?.getStringExtra("packageId") ?: ""
         pendingAfterTitle = intent?.getStringExtra("afterTitle") ?: ""
@@ -202,13 +301,13 @@ class QudsAlarmAudioService : Service() {
             startForeground(NOTIFICATION_ID, notif)
         }
 
-        playAudio(soundPath, mediaStream)
+        playAudio(soundPath, mediaStream, startMs)
         return START_NOT_STICKY
     }
 
-    private fun playAudio(soundPath: String, mediaStream: Boolean = false) {
+    private fun playAudio(soundPath: String, mediaStream: Boolean = false, startMs: Int = 0) {
         releasePlayer()
-        acquireWakeLock()
+        acquireWakeLock(longSession = mediaStream)
 
         try {
             val mp = MediaPlayer()
@@ -236,15 +335,35 @@ class QudsAlarmAudioService : Service() {
             }
 
             if (isRemoteUrl) {
+                synchronized(playerLock) {
+                    mediaPlayer = mp
+                    activePlayer = mp
+                    activeSoundPath = soundPath
+                    activePreparing = true
+                    activePaused = false
+                    activeStartMs = startMs
+                }
                 mp.setDataSource(soundPath)
                 mp.setOnPreparedListener { player ->
                     try {
-                        player.start()
+                        val seekTarget: Int
+                        val shouldPause: Boolean
+                        synchronized(playerLock) {
+                            if (activePlayer !== player) return@setOnPreparedListener
+                            activePreparing = false
+                            seekTarget = activeStartMs
+                            shouldPause = activePaused
+                        }
+                        if (seekTarget > 0) {
+                            player.seekTo(seekTarget)
+                        }
+                        if (!shouldPause) {
+                            player.start()
+                        }
                     } catch (_: Throwable) {
                         stopPlaybackAndSelf()
                     }
                 }
-                mediaPlayer = mp
                 mp.prepareAsync()
                 return
             }
@@ -259,14 +378,24 @@ class QudsAlarmAudioService : Service() {
             }
 
             mp.prepare()
+            if (startMs > 0) {
+                mp.seekTo(startMs)
+            }
             mp.start()
-            mediaPlayer = mp
+            synchronized(playerLock) {
+                mediaPlayer = mp
+                activePlayer = mp
+                activeSoundPath = soundPath
+                activePreparing = false
+                activePaused = false
+                activeStartMs = startMs
+            }
         } catch (_: Throwable) {
             stopPlaybackAndSelf()
         }
     }
 
-    private fun acquireWakeLock() {
+    private fun acquireWakeLock(longSession: Boolean = false) {
         releaseWakeLock()
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -274,7 +403,8 @@ class QudsAlarmAudioService : Service() {
                 PowerManager.PARTIAL_WAKE_LOCK,
                 "QudsPlayer:AlarmAudioWake"
             )?.apply {
-                acquire(5 * 60 * 1000L) // max 5 minutes safety cap
+                val capMs = if (longSession) 60 * 60 * 1000L else 5 * 60 * 1000L
+                acquire(capMs)
             }
         } catch (_: Throwable) {}
     }
@@ -289,14 +419,23 @@ class QudsAlarmAudioService : Service() {
     }
 
     private fun releasePlayer() {
-        try {
-            mediaPlayer?.let {
-                if (it.isPlaying) it.stop()
-                it.reset()
-                it.release()
+        synchronized(playerLock) {
+            try {
+                mediaPlayer?.let {
+                    if (it.isPlaying) it.stop()
+                    it.reset()
+                    it.release()
+                }
+            } catch (_: Throwable) {}
+            if (activePlayer === mediaPlayer) {
+                activePlayer = null
+                activeSoundPath = ""
+                activePreparing = false
+                activePaused = false
+                activeStartMs = 0
             }
-        } catch (_: Throwable) {}
-        mediaPlayer = null
+            mediaPlayer = null
+        }
     }
 
     private fun postFollowUpIfConfigured() {

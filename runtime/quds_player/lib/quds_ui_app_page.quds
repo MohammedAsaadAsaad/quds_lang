@@ -40,6 +40,8 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
   var _actionBusy: bool = false
   var _pendingActions: List<Map<String, Object?>> = List<Map<String, Object?>>.empty(growable: true)
   var _assetCache: Map<String, Uint8List?> = Map<String, Uint8List?>()
+  var _workDirFileCache: Map<String, Uint8List> = Map<String, Uint8List>()
+  var _workDirFileOrder: List<String> = List<String>.empty(growable: true)
 
   t(ar: String, en: String) -> String:
     if widget.isArabic:
@@ -808,6 +810,31 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
     _assetCache[clean] = null
     return null
 
+  _loadWorkDirFileBytes(relPath: String) -> Uint8List?:
+    clean = relPath.trim().replaceAll("\\", "/")
+    if clean.isEmpty or clean.startsWith("/") or clean.contains(".."):
+      return null
+    cached = _workDirFileCache[clean]
+    if cached != null:
+      return cached
+    if widget.workDirPath.isEmpty:
+      return null
+    f = File("{widget.workDirPath}/{clean}")
+    if not f.existsSync():
+      return null
+    try:
+      bytes = f.readAsBytesSync()
+      if bytes.isEmpty:
+        return null
+      _workDirFileCache[clean] = bytes
+      _workDirFileOrder.add(clean)
+      if _workDirFileOrder.length > 12:
+        oldest = _workDirFileOrder.removeAt(0)
+        _workDirFileCache.remove(oldest)
+      return bytes
+    catch _:
+      return null
+
   build(context: BuildContext) -> Widget:
     backdrop = _resolveBackdrop(uiTree)
     isPageRtl = _effectiveRtl(uiTree)
@@ -831,5 +858,5 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
                     if err != null:
                       return _buildCrashRecovery(err)
                     if tree != null:
-                      return QudsSduiRenderer.fromHandler(onAction: _handleAction, assetLoader: _loadPackageAssetBytes).render(ctx, tree)
+                      return QudsSduiRenderer.fromHandler(onAction: _handleAction, assetLoader: _loadPackageAssetBytes, fileBytesLoader: _loadWorkDirFileBytes).render(ctx, tree)
                     return SizedBox.shrink()

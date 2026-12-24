@@ -1058,6 +1058,7 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                     val title = call.argument<String>("title") ?: "تشغيل صوت"
                     val body = call.argument<String>("body") ?: ""
                     val stopLabel = call.argument<String>("stopLabel") ?: "إيقاف"
+                    val startMs = call.argument<Number>("startMs")?.toInt()?.coerceAtLeast(0) ?: 0
                     try {
                         QudsAlarmAudioService.startAlarm(
                             context = applicationContext,
@@ -1065,9 +1066,10 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                             body = body,
                             soundPath = soundPath,
                             stopLabel = stopLabel,
-                            mediaStream = true
+                            mediaStream = true,
+                            startMs = startMs
                         )
-                        result.success(mapOf("ok" to true, "played" to true))
+                        result.success(mapOf("ok" to true, "played" to true, "startMs" to startMs))
                     } catch (e: Throwable) {
                         result.success(mapOf("ok" to false, "error" to e.toString()))
                     }
@@ -1079,6 +1081,23 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                     } catch (_: Throwable) {
                         result.success(false)
                     }
+                }
+                "getAudioStatus" -> {
+                    try {
+                        result.success(QudsAlarmAudioService.getPlaybackStatus())
+                    } catch (e: Throwable) {
+                        result.success(mapOf("ok" to false, "playing" to false, "error" to e.toString()))
+                    }
+                }
+                "seekAudio" -> {
+                    val posMs = call.argument<Number>("positionMs")?.toInt()?.coerceAtLeast(0) ?: 0
+                    result.success(QudsAlarmAudioService.seekTo(posMs))
+                }
+                "pauseAudio" -> {
+                    result.success(QudsAlarmAudioService.pausePlayback())
+                }
+                "resumeAudio" -> {
+                    result.success(QudsAlarmAudioService.resumePlayback())
                 }
                 "batteryOptStatus" -> {
                     val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager

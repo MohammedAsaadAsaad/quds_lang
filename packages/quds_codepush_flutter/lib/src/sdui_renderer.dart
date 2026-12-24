@@ -33,6 +33,7 @@ class QudsSduiRenderer {
     this.kernel,
     this.topOverlay,
     this.assetLoader,
+    this.fileBytesLoader,
   });
 
   /// Ergonomic constructor accepting a fixed 2-argument `(action, payload)`
@@ -45,6 +46,7 @@ class QudsSduiRenderer {
     QudsKernel? kernel,
     Widget? topOverlay,
     Uint8List? Function(String assetPath)? assetLoader,
+    Uint8List? Function(String relativePath)? fileBytesLoader,
   }) =>
       QudsSduiRenderer(
         onAction: (action, [payload = const {}]) => onAction(action, payload),
@@ -53,6 +55,7 @@ class QudsSduiRenderer {
         kernel: kernel,
         topOverlay: topOverlay,
         assetLoader: assetLoader,
+        fileBytesLoader: fileBytesLoader,
       );
 
   final QudsSduiActionDispatcher onAction;
@@ -61,6 +64,7 @@ class QudsSduiRenderer {
   final QudsKernel? kernel;
   final Widget? topOverlay;
   final Uint8List? Function(String assetPath)? assetLoader;
+  final Uint8List? Function(String relativePath)? fileBytesLoader;
 
   Widget render(BuildContext context, Map<Object?, Object?> node) {
     final type = '${node['type'] ?? 'text'}';
@@ -1365,6 +1369,7 @@ class QudsSduiRenderer {
   }
 
   Widget _buildImage(BuildContext context, Map<Object?, Object?> node) {
+    final fileRel = node['file'] as String?;
     final asset = node['asset'] as String?;
     final url = '${node['url'] ?? ''}';
     final fit = switch ('${node['fit'] ?? 'cover'}') {
@@ -1374,9 +1379,30 @@ class QudsSduiRenderer {
     };
     final width = _asDouble(node['width']);
     final height = _asDouble(node['height']);
+    final aspectRatio = _asDouble(node['aspectRatio']);
     final opacity = _asDouble(node['opacity']);
+    final invert = node['invert'] == true;
+    final rawHighlights = node['highlights'];
+    final tapAction = node['onTap'] as String?;
+    final tapCoords = node['onTapCoords'] == true;
+    final tapPayload = _asStringMap(node['payload']);
+
     Widget img;
-    if (asset != null && asset.isNotEmpty) {
+    Uint8List? fileBytes;
+    if (fileRel != null && fileRel.isNotEmpty) {
+      fileBytes = fileBytesLoader?.call(fileRel);
+    }
+    if (fileBytes != null && fileBytes.isNotEmpty) {
+      img = Image.memory(
+        fileBytes,
+        width: width,
+        height: height,
+        fit: fit,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
+      );
+    } else if (asset != null && asset.isNotEmpty) {
       final loaded = assetLoader?.call(asset);
       if (loaded != null && loaded.isNotEmpty) {
         img = Image.memory(
@@ -1413,23 +1439,126 @@ class QudsSduiRenderer {
       } catch (_) {
         img = const Icon(Icons.broken_image_outlined);
       }
-    } else {
+    } else if (url.isNotEmpty) {
       img = Image.network(
         url,
         width: width,
         height: height,
         fit: fit,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
+        loadingBuilder: (ctx, child, progress) {
+          if (progress == null) return child;
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: CircularProgressIndicator(strokeWidth: 2.2),
+            ),
+          );
+        },
         errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
+      );
+    } else {
+      img = const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: CircularProgressIndicator(strokeWidth: 2.2),
+        ),
+      );
+    }
+
+    if (invert) {
+      // Soft warm-ivory ink inversion preserving alpha transparency for night reading.
+      img = ColorFiltered(
+        colorFilter: const ColorFilter.matrix(<double>[
+          -0.92, 0, 0, 0, 238,
+          0, -0.92, 0, 0, 232,
+          0, 0, -0.92, 0, 214,
+          0, 0, 0, 1, 0,
+        ]),
+        child: img,
       );
     }
     if (opacity != null && opacity < 0.999) {
       img = Opacity(opacity: opacity.clamp(0.0, 1.0), child: img);
     }
+
+    final highlights = <_ImageHighlightRect>[];
+    if (rawHighlights is List) {
+      for (final item in rawHighlights) {
+        if (item is Map) {
+          final x0 = _asDouble(item['x0']);
+          final y0 = _asDouble(item['y0']);
+          final x1 = _asDouble(item['x1']);
+          final y1 = _asDouble(item['y1']);
+          final x = x0 ?? _asDouble(item['x']) ?? 0.0;
+          final y = y0 ?? _asDouble(item['y']) ?? 0.0;
+          final w = (x0 != null && x1 != null)
+              ? (x1 - x0)
+              : (_asDouble(item['w']) ?? 0.0);
+          final h = (y0 != null && y1 != null)
+              ? (y1 - y0)
+              : (_asDouble(item['h']) ?? 0.0);
+          if (w > 0 && h > 0) {
+            highlights.add(_ImageHighlightRect(
+              x: x,
+              y: y,
+              w: w,
+              h: h,
+              color: _parseColor(item['color']) ??
+                  const Color(0x66F59E0B),
+              radius: _asDouble(item['radius']) ?? 6.0,
+            ));
+          }
+        }
+      }
+    }
+
+    Widget composed = img;
+    if (highlights.isNotEmpty) {
+      composed = Stack(
+        fit: StackFit.expand,
+        children: [
+          CustomPaint(painter: _ImageHighlightsPainter(highlights)),
+          composed,
+        ],
+      );
+    }
+
+    if (tapAction != null && tapAction.isNotEmpty) {
+      final tapChild = composed;
+      composed = LayoutBuilder(
+        builder: (ctx, constraints) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: (details) {
+            final pay = Map<String, Object?>.from(tapPayload);
+            if (tapCoords &&
+                constraints.maxWidth > 0 &&
+                constraints.maxHeight > 0) {
+              pay['nx'] =
+                  (details.localPosition.dx / constraints.maxWidth)
+                      .clamp(0.0, 1.0);
+              pay['ny'] =
+                  (details.localPosition.dy / constraints.maxHeight)
+                      .clamp(0.0, 1.0);
+            }
+            onAction(tapAction, pay);
+          },
+          child: tapChild,
+        ),
+      );
+    }
+
+    if (aspectRatio != null && aspectRatio > 0) {
+      composed = AspectRatio(aspectRatio: aspectRatio, child: composed);
+    }
+
     final radius = _asDouble(node['radius']);
     if (radius != null && radius > 0) {
-      return ClipRRect(borderRadius: BorderRadius.circular(radius), child: img);
+      return ClipRRect(
+          borderRadius: BorderRadius.circular(radius), child: composed);
     }
-    return img;
+    return composed;
   }
 
   Widget _buildButton(BuildContext context, Map<Object?, Object?> node) {
@@ -3206,3 +3335,65 @@ class _QudsSmoothRotationState extends State<_QudsSmoothRotation>
     );
   }
 }
+
+class _ImageHighlightRect {
+  const _ImageHighlightRect({
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    required this.color,
+    required this.radius,
+  });
+
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+  final Color color;
+  final double radius;
+}
+
+class _ImageHighlightsPainter extends CustomPainter {
+  const _ImageHighlightsPainter(this.rects);
+
+  final List<_ImageHighlightRect> rects;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    final paint = Paint()..style = PaintingStyle.fill;
+    for (final r in rects) {
+      paint.color = r.color;
+      final rect = Rect.fromLTWH(
+        r.x * size.width,
+        r.y * size.height,
+        r.w * size.width,
+        r.h * size.height,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(r.radius)),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ImageHighlightsPainter oldDelegate) {
+    if (oldDelegate.rects.length != rects.length) return true;
+    for (var i = 0; i < rects.length; i++) {
+      final a = oldDelegate.rects[i];
+      final b = rects[i];
+      if (a.x != b.x ||
+          a.y != b.y ||
+          a.w != b.w ||
+          a.h != b.h ||
+          a.color != b.color ||
+          a.radius != b.radius) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
+

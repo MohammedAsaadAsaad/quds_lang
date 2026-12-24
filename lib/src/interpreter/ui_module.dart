@@ -547,16 +547,26 @@ QudsHostModule buildQudsUiModule({
   b.function(
     'image',
     (pos, named, _) => node('image', {
-      'url': named['url'] ?? (named['asset'] == null ? firstPos(pos) : null),
+      'url': named['url'] ??
+          (named['asset'] == null && named['file'] == null
+              ? firstPos(pos)
+              : null),
       'asset': named['asset'],
+      'file': named['file'],
       'width': named['width'],
       'height': named['height'],
+      'aspectRatio': named['aspectRatio'],
       'radius': named['radius'],
       'fit': named['fit'],
       'opacity': named['opacity'],
+      'invert': named['invert'],
+      'highlights': named['highlights'],
+      'onTap': named['onTap'],
+      'onTapCoords': named['onTapCoords'],
+      'payload': named['payload'],
     }),
     documentation:
-        'Asset or network image with optional rounded corners and box fit.',
+        'Asset, workDir file, or network image with optional rounded corners, ink inversion, normalized highlight boxes, and coordinate-aware tap handling.',
   );
 
   // --- Interactive Inputs & Actions ---

@@ -361,20 +361,122 @@ QudsHostModule buildQudsRuntimeModule({
       final body = pos.length > 2 ? '${pos[2]}' : '${named['body'] ?? ''}';
       final stopLabel =
           pos.length > 3 ? '${pos[3]}' : '${named['stopLabel'] ?? 'إيقاف'}';
+      final rawStart = pos.length > 4 ? pos[4] : named['startMs'];
+      final startMs = rawStart is num ? rawStart.toInt() : 0;
       return callHost('alarms', 'audio_play_file', {
         'soundFile': soundFile,
         'title': title,
         'body': body,
         'stopLabel': stopLabel,
+        'startMs': startMs,
       });
     },
     signature:
-        'playSoundFile(soundFile: String, title: String = "Quds Alarm Audio", body: String = "", stopLabel: String = "إيقاف") -> Future<Map>',
+        'playSoundFile(soundFile: String, title: String = "Quds Alarm Audio", body: String = "", stopLabel: String = "إيقاف", startMs: int = 0) -> Future<Map>',
   );
   b.function(
     'stopSoundFile',
     (pos, named, ctx) => callHost('alarms', 'audio_stop_file', const {}),
     signature: 'stopSoundFile() -> Future<Map>',
+  );
+  b.function(
+    'getAudioStatus',
+    (pos, named, ctx) => callHost('', 'audio_get_status', const {}),
+    signature: 'getAudioStatus() -> Future<Map>',
+  );
+  b.function(
+    'seekAudio',
+    (pos, named, ctx) {
+      final rawMs = pos.isNotEmpty ? pos[0] : (named['positionMs'] ?? 0);
+      final ms = rawMs is num ? rawMs.toInt() : 0;
+      return callHost('', 'audio_seek', {'positionMs': ms});
+    },
+    signature: 'seekAudio(positionMs: int) -> Future<Map>',
+  );
+  b.function(
+    'pauseAudio',
+    (pos, named, ctx) => callHost('', 'audio_pause', const {}),
+    signature: 'pauseAudio() -> Future<Map>',
+  );
+  b.function(
+    'resumeAudio',
+    (pos, named, ctx) => callHost('', 'audio_resume', const {}),
+    signature: 'resumeAudio() -> Future<Map>',
+  );
+  b.function(
+    'httpGetText',
+    (pos, named, ctx) {
+      final url = pos.isNotEmpty ? '${pos[0]}' : '${named['url'] ?? ''}';
+      return callHost('', 'http_get_text', {'url': url});
+    },
+    signature: 'httpGetText(url: String) -> Future<Map>',
+  );
+  b.function(
+    'downloadFile',
+    (pos, named, ctx) {
+      final url = pos.isNotEmpty ? '${pos[0]}' : '${named['url'] ?? ''}';
+      final relPath = pos.length > 1
+          ? '${pos[1]}'
+          : '${named['relPath'] ?? named['path'] ?? ''}';
+      return callHost('', 'download_file', {
+        'url': url,
+        'relPath': relPath,
+      });
+    },
+    signature: 'downloadFile(url: String, relPath: String) -> Future<Map>',
+  );
+  b.function(
+    'startDownloadZip',
+    (pos, named, ctx) {
+      final taskId =
+          pos.isNotEmpty ? '${pos[0]}' : '${named['taskId'] ?? 'zip_1'}';
+      final url = pos.length > 1 ? '${pos[1]}' : '${named['url'] ?? ''}';
+      final targetDir =
+          pos.length > 2 ? '${pos[2]}' : '${named['targetDir'] ?? ''}';
+      final flatten = pos.length > 3
+          ? pos[3] == true
+          : (named['flatten'] == true);
+      return callHost('', 'download_zip_start', {
+        'taskId': taskId,
+        'url': url,
+        'targetDir': targetDir,
+        'flatten': flatten,
+      });
+    },
+    signature:
+        'startDownloadZip(taskId: String, url: String, targetDir: String, flatten: bool = false) -> Future<Map>',
+  );
+  b.function(
+    'downloadProgress',
+    (pos, named, ctx) {
+      final taskId =
+          pos.isNotEmpty ? '${pos[0]}' : '${named['taskId'] ?? 'zip_1'}';
+      return callHost('', 'download_zip_progress', {'taskId': taskId});
+    },
+    signature: 'downloadProgress(taskId: String) -> Future<Map>',
+  );
+  b.function(
+    'workDirExists',
+    (pos, named, ctx) {
+      final relPath =
+          pos.isNotEmpty ? '${pos[0]}' : '${named['relPath'] ?? named['path'] ?? ''}';
+      return callHost('', 'workdir_file_exists', {'relPath': relPath});
+    },
+    signature: 'workDirExists(relPath: String) -> Future<Map>',
+  );
+  b.function(
+    'workDirCount',
+    (pos, named, ctx) {
+      final relDir =
+          pos.isNotEmpty ? '${pos[0]}' : '${named['relDir'] ?? named['dir'] ?? ''}';
+      final suffix =
+          pos.length > 1 ? '${pos[1]}' : '${named['suffix'] ?? ''}';
+      return callHost('', 'workdir_dir_count', {
+        'relDir': relDir,
+        'suffix': suffix,
+      });
+    },
+    signature: 'workDirCount(relDir: String, suffix: String = "") -> Future<Map>',
   );
   b.function(
     'batteryOptimizationStatus',

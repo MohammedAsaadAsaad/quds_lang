@@ -51,6 +51,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private val osPermRequestCode = 9420
     private var pendingQappPath: String? = null
     private var pendingOpenServicesManager: Boolean = false
+    private var pendingOpenStorageManager: Boolean = false
     private var pendingNotificationAction: Map<String, Any?>? = null
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingMultiPickResult: MethodChannel.Result? = null
@@ -267,7 +268,17 @@ class MainActivity : FlutterActivity(), SensorEventListener {
             }
             return
         }
+        if (intent.getBooleanExtra("open_storage_manager", false)) {
+            intent.removeExtra("open_storage_manager")
+            if (notifyFlutter && systemServiceChannel != null) {
+                systemServiceChannel?.invokeMethod("onOpenStorageManager", null)
+            } else {
+                pendingOpenStorageManager = true
+            }
+            return
+        }
         if (intent.getBooleanExtra("open_services_manager", false)) {
+            intent.removeExtra("open_services_manager")
             if (notifyFlutter && systemServiceChannel != null) {
                 systemServiceChannel?.invokeMethod("onOpenServicesManager", null)
             } else {
@@ -505,6 +516,11 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                 "consumeOpenServicesRequest" -> {
                     val pending = pendingOpenServicesManager
                     pendingOpenServicesManager = false
+                    result.success(pending)
+                }
+                "consumeOpenStorageRequest" -> {
+                    val pending = pendingOpenStorageManager
+                    pendingOpenStorageManager = false
                     result.success(pending)
                 }
                 else -> result.notImplemented()

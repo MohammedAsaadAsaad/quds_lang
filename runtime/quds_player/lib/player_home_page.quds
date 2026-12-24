@@ -12,6 +12,7 @@ use player_folder_modals
 use player_modals
 use player_service_modals
 use player_settings_store
+use player_storage_page
 use qapp_library_store
 use quds_ui_app_page
 
@@ -41,6 +42,7 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
   var _bootAutoStarted: bool = false
   var organizeMode: bool = false
   var showFiltersPanel: bool = false
+  var _storagePageOpen: bool = false
 
   t(ar: String, en: String) -> String:
     if widget.isArabic:
@@ -139,6 +141,9 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
     if call.method == "onOpenServicesManager":
       if mounted:
         _openTaskManager()
+    else if call.method == "onOpenStorageManager":
+      if mounted:
+        _openStorageManager()
     return null
 
   _bindIncomingChannel() -> void:
@@ -192,6 +197,10 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
       if path != null and path.trim().isNotEmpty:
         await _handleIncomingQappPath(path.trim())
       svcCh = MethodChannel("quds.runtime/system_service")
+      openStorage = await svcCh.invokeMethod<bool>("consumeOpenStorageRequest")
+      if openStorage == true and mounted:
+        _openStorageManager()
+        return
       openSvc = await svcCh.invokeMethod<bool>("consumeOpenServicesRequest")
       if openSvc == true and mounted:
         _openTaskManager()
@@ -1938,6 +1947,23 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
   _openPermissionsHub() -> void:
     showPermissionsHubSheet(context, apps, widget.settings, widget.isArabic, widget.isDark, () -> _reloadApps())
 
+  _openStorageManager() async -> Future<void>:
+    if _storagePageOpen or not mounted:
+      return
+    _storagePageOpen = true
+    pageBuilder = (ctx: BuildContext) -> QudsPackageStoragePage(
+      initialApps: apps,
+      settings: widget.settings,
+      isArabic: widget.isArabic,
+      isDark: widget.isDark,
+      onSettingsChanged: widget.onSettingsChanged,
+      onLibraryChanged: () -> _reloadApps()
+    )
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(builder: pageBuilder))
+    _storagePageOpen = false
+    if mounted:
+      await _reloadApps()
+
   _openTaskManager() -> void:
     showServicesAndInstancesSheet(
       context,
@@ -1983,6 +2009,9 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
               subtitle: Text(subText, style: TextStyle(color: subFg, fontSize: 11.0))
               trailing: Icon(Icons.chevron_left_rounded, color: subFg, size: 18.0)
 
+      onOpenStorage = () -> :
+        Navigator.of(ctx).pop()
+        _openStorageManager()
       onOpenPerms = () -> :
         Navigator.of(ctx).pop()
         _openPermissionsHub()
@@ -2027,8 +2056,9 @@ class _QudsPlayerHomePageState extends State<QudsPlayerHomePage>:
                       SizedBox(width: 8.0)
                       Expanded:
                         child: Text(t("أدوات وإعدادات المشغّل", "Launcher Tools & Settings"), style: TextStyle(color: fg, fontSize: 16.0, fontWeight: FontWeight.w800))
-                      Text("v2.8.0", style: TextStyle(color: subFg, fontSize: 11.0, fontFamily: "JetBrainsMono"))
+                      Text("v2.13.0", style: TextStyle(color: subFg, fontSize: 11.0, fontFamily: "JetBrainsMono"))
                   SizedBox(height: 12.0)
+                  actionTile("player_storage_manager_btn", Icons.storage_rounded, Color(0xFFF59E0B), t("إدارة تخزين وبيانات الحزم", "Package Storage & Data Manager"), t("عرض حجم بيانات كل حزمة، الفرز حسب الاسم أو الحجم أو التاريخ، ومسح البيانات", "Inspect per-package data size, sort by name/size/date, and clear data"), onOpenStorage)
                   actionTile("player_data_backup_btn", Icons.backup_rounded, Color(0xFF0D9488), t("النسخ الاحتياطي ونقل البيانات (مشفّر)", "Encrypted Data Backup & Transfer"), t("تصدير الكل أو تطبيقات محددة بكلمة مرور وتمريرها بين الأجهزة (.qbak)", "Export all or selected apps with password encryption & share (.qbak)"), onOpenBackup)
                   actionTile("player_permissions_hub_btn", Icons.verified_user_rounded, Color(0xFF0284C7), t("مركز الصلاحيات الموحّد (28)", "Unified Permissions Hub (28)"), t("عرض مصفوفة صلاحيات النظام والتحكم بصلاحيات كل حزمة", "Inspect OS capabilities matrix & per-package permissions"), onOpenPerms)
                   actionTile("player_new_folder_btn", Icons.create_new_folder_rounded, Color(0xFF14B8A6), if currentFolderId != null: t("إنشاء مجلد فرعي", "New Subfolder") else: t("إنشاء مجلد جديد", "New Folder"), t("تنظيم التطبيقات داخل مجلدات ومجلدات فرعية", "Organize apps into folders & nested subfolders"), onNewFld)

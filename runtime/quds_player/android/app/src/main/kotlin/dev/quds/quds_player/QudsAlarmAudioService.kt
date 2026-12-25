@@ -118,6 +118,8 @@ class QudsAlarmAudioService : Service() {
         @Volatile private var activePreparing: Boolean = false
         @Volatile private var activePaused: Boolean = false
         @Volatile private var activeStartMs: Int = 0
+        @Volatile private var activeStopReason: String = "none" // none | completed | stopped | error
+        @Volatile private var activeTrackSeq: Int = 0
 
         fun getPlaybackStatus(): Map<String, Any> {
             synchronized(playerLock) {
@@ -128,6 +130,10 @@ class QudsAlarmAudioService : Service() {
                         "playing" to false,
                         "paused" to false,
                         "preparing" to activePreparing,
+                        "completed" to (activeStopReason == "completed"),
+                        "stopped" to (activeStopReason == "stopped"),
+                        "stopReason" to activeStopReason,
+                        "trackSeq" to activeTrackSeq,
                         "positionMs" to (if (activePreparing) activeStartMs else 0),
                         "durationMs" to 0,
                         "soundPath" to activeSoundPath
@@ -142,6 +148,10 @@ class QudsAlarmAudioService : Service() {
                         "playing" to playing,
                         "paused" to (!playing && activePaused && !activePreparing),
                         "preparing" to activePreparing,
+                        "completed" to false,
+                        "stopped" to false,
+                        "stopReason" to "none",
+                        "trackSeq" to activeTrackSeq,
                         "positionMs" to pos,
                         "durationMs" to dur,
                         "soundPath" to activeSoundPath
@@ -152,6 +162,10 @@ class QudsAlarmAudioService : Service() {
                         "playing" to false,
                         "paused" to false,
                         "preparing" to false,
+                        "completed" to (activeStopReason == "completed"),
+                        "stopped" to (activeStopReason == "stopped"),
+                        "stopReason" to activeStopReason,
+                        "trackSeq" to activeTrackSeq,
                         "positionMs" to 0,
                         "durationMs" to 0,
                         "soundPath" to ""
@@ -169,7 +183,11 @@ class QudsAlarmAudioService : Service() {
                         activeStartMs = target
                         true
                     } else {
-                        mp.seekTo(target)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            mp.seekTo(target.toLong(), MediaPlayer.SEEK_CLOSEST)
+                        } else {
+                            mp.seekTo(target)
+                        }
                         true
                     }
                 } catch (_: Throwable) {
@@ -223,6 +241,10 @@ class QudsAlarmAudioService : Service() {
             mediaStream: Boolean = false,
             startMs: Int = 0
         ) {
+            synchronized(playerLock) {
+                activeStopReason = "none"
+                activePreparing = true
+            }
             val intent = Intent(context, QudsAlarmAudioService::class.java).apply {
                 action = ACTION_PLAY
                 putExtra("title", title)
@@ -246,6 +268,11 @@ class QudsAlarmAudioService : Service() {
         }
 
         fun stopAlarm(context: Context) {
+            synchronized(playerLock) {
+                activeStopReason = "stopped"
+                activePreparing = false
+                activePaused = false
+            }
             val intent = Intent(context, QudsAlarmAudioService::class.java).apply {
                 action = ACTION_STOP
             }
@@ -267,6 +294,11 @@ class QudsAlarmAudioService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_PLAY
         if (action == ACTION_STOP) {
+            synchronized(playerLock) {
+                activeStopReason = "stopped"
+                activePreparing = false
+                activePaused = false
+            }
             stopPlaybackAndSelf()
             return START_NOT_STICKY
         }
@@ -326,10 +358,20 @@ class QudsAlarmAudioService : Service() {
             mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
 
             mp.isLooping = false
-            mp.setOnCompletionListener {
+            mp.setOnCompletionListener { player ->
+                synchronized(playerLock) {
+                    if (activePlayer === player) {
+                        activeStopReason = "completed"
+                    }
+                }
                 stopPlaybackAndSelf()
             }
-            mp.setOnErrorListener { _, _, _ ->
+            mp.setOnErrorListener { player, _, _ ->
+                synchronized(playerLock) {
+                    if (activePlayer === player) {
+                        activeStopReason = "error"
+                    }
+                }
                 stopPlaybackAndSelf()
                 true
             }
@@ -342,6 +384,8 @@ class QudsAlarmAudioService : Service() {
                     activePreparing = true
                     activePaused = false
                     activeStartMs = startMs
+                    activeStopReason = "none"
+                    activeTrackSeq += 1
                 }
                 mp.setDataSource(soundPath)
                 mp.setOnPreparedListener { player ->
@@ -350,17 +394,40 @@ class QudsAlarmAudioService : Service() {
                         val shouldPause: Boolean
                         synchronized(playerLock) {
                             if (activePlayer !== player) return@setOnPreparedListener
-                            activePreparing = false
                             seekTarget = activeStartMs
                             shouldPause = activePaused
+                            if (seekTarget <= 0) {
+                                activePreparing = false
+                            }
                         }
                         if (seekTarget > 0) {
-                            player.seekTo(seekTarget)
-                        }
-                        if (!shouldPause) {
+                            player.setOnSeekCompleteListener { seeked ->
+                                try {
+                                    val pauseNow: Boolean
+                                    synchronized(playerLock) {
+                                        if (activePlayer !== seeked) return@setOnSeekCompleteListener
+                                        activePreparing = false
+                                        pauseNow = activePaused
+                                    }
+                                    if (!pauseNow) {
+                                        seeked.start()
+                                    }
+                                } catch (_: Throwable) {
+                                    stopPlaybackAndSelf()
+                                }
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                player.seekTo(seekTarget.toLong(), MediaPlayer.SEEK_CLOSEST)
+                            } else {
+                                player.seekTo(seekTarget)
+                            }
+                        } else if (!shouldPause) {
                             player.start()
                         }
                     } catch (_: Throwable) {
+                        synchronized(playerLock) {
+                            if (activePlayer === player) activeStopReason = "error"
+                        }
                         stopPlaybackAndSelf()
                     }
                 }
@@ -379,7 +446,11 @@ class QudsAlarmAudioService : Service() {
 
             mp.prepare()
             if (startMs > 0) {
-                mp.seekTo(startMs)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    mp.seekTo(startMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+                } else {
+                    mp.seekTo(startMs)
+                }
             }
             mp.start()
             synchronized(playerLock) {
@@ -389,8 +460,13 @@ class QudsAlarmAudioService : Service() {
                 activePreparing = false
                 activePaused = false
                 activeStartMs = startMs
+                activeStopReason = "none"
+                activeTrackSeq += 1
             }
         } catch (_: Throwable) {
+            synchronized(playerLock) {
+                activeStopReason = "error"
+            }
             stopPlaybackAndSelf()
         }
     }

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
@@ -3458,9 +3459,308 @@ class _ImageHighlightsPainter extends CustomPainter {
   }
 }
 
-/// Interactive 3D book page-turn widget supporting RTL & LTR reading directions,
-/// real-time finger-drag page curling with spine perspective & dynamic lighting,
-/// live underneath-page reveal, and smooth programmatic page-turn transitions.
+/// Real-paper geometric fold calculation (Apple Books / Play Books style):
+/// Given page bounds `(W, H)`, edge anchor `A`, and pulled finger point `P`,
+/// computes the perpendicular-bisector fold crease line `(M, N)`, clips the
+/// page rectangle into `frontPoly` and `underPoly`, reflects `underPoly` across
+/// the fold line to form `curledBackPoly`, and builds the exact `Matrix4`
+/// reflection for realistic reverse-side calligraphy bleed-through.
+class _PaperCurlGeometry {
+  _PaperCurlGeometry._({
+    required this.mid,
+    required this.normal,
+    required this.foldA,
+    required this.foldB,
+    required this.frontPoly,
+    required this.underPoly,
+    required this.backPoly,
+    required this.reflectMatrix,
+    required this.turnFraction,
+  });
+
+  final Offset mid;
+  final Offset normal; // unit vector pointing from under-side (anchor) toward front-side (spine)
+  final Offset foldA;
+  final Offset foldB;
+  final List<Offset> frontPoly;
+  final List<Offset> underPoly;
+  final List<Offset> backPoly;
+  final Matrix4 reflectMatrix;
+  final double turnFraction;
+
+  static _PaperCurlGeometry? compute({
+    required double w,
+    required double h,
+    required bool rtl,
+    required double progress, // 0.0 (flat) -> 1.0 (completely turned)
+    required double anchorFracY, // 0.0..1.0 where user grabbed vertically
+    required double dragOffsetY, // vertical finger offset in px relative to grab
+  }) {
+    final t = progress.clamp(0.0, 1.0);
+    if (t <= 0.002 || w <= 1 || h <= 1) return null;
+
+    // Anchor lies on the peeling edge (left edge x=0 for RTL, right edge x=w for LTR)
+    final edgeX = rtl ? 0.0 : w;
+    final ay = (anchorFracY.clamp(0.08, 0.92)) * h;
+    final anchor = Offset(edgeX, ay);
+
+    // Sweeping pull point P across 0..2*w moves the perpendicular-bisector fold
+    // smoothly across the entire page width from 0 to w!
+    final sweep = t * (w * 2.06);
+    final px = rtl ? sweep : (w - sweep);
+
+    // Subtle natural diagonal curl tilt when grabbing upper/lower area or dragging vertically,
+    // gracefully straightening out as the page finishes turning across the spine (1 - t).
+    final edgeBias = (0.5 - anchorFracY) * h * 0.28;
+    final rawTilt = (dragOffsetY * 0.65 + edgeBias) * math.sin(t * math.pi);
+    final clampedTilt = rawTilt.clamp(-h * 0.34, h * 0.34);
+    final py = (ay + clampedTilt).clamp(h * 0.04, h * 0.96);
+    final pull = Offset(px, py);
+
+    final diff = pull - anchor;
+    final dist = diff.distance;
+    if (dist < 1.0) return null;
+
+    final mid = Offset((anchor.dx + pull.dx) * 0.5, (anchor.dy + pull.dy) * 0.5);
+    final nx = diff.dx / dist;
+    final ny = diff.dy / dist;
+    final normal = Offset(nx, ny);
+
+    final rect = <Offset>[
+      Offset.zero,
+      Offset(w, 0),
+      Offset(w, h),
+      Offset(0, h),
+    ];
+
+    final frontPoly = _clipHalfPlane(rect, mid, normal, keepPositive: true);
+    final underPoly = _clipHalfPlane(rect, mid, normal, keepPositive: false);
+
+    // Exact 2D reflection matrix across fold line (Q - mid) · normal = 0
+    final d = mid.dx * nx + mid.dy * ny;
+    final reflectMatrix = Matrix4(
+      1.0 - 2.0 * nx * nx, -2.0 * nx * ny, 0.0, 0.0,
+      -2.0 * nx * ny, 1.0 - 2.0 * ny * ny, 0.0, 0.0,
+      0.0, 0.0, 1.0, 0.0,
+      2.0 * d * nx, 2.0 * d * ny, 0.0, 1.0,
+    );
+
+    Offset reflectPt(Offset q) {
+      final dot = (q.dx - mid.dx) * nx + (q.dy - mid.dy) * ny;
+      return Offset(q.dx - 2.0 * dot * nx, q.dy - 2.0 * dot * ny);
+    }
+
+    final backPoly = <Offset>[for (final q in underPoly) reflectPt(q)];
+
+    // Find the two intersection endpoints of the fold line with the page rectangle
+    final tangent = Offset(-ny, nx);
+    final foldA = mid - tangent * (w + h);
+    final foldB = mid + tangent * (w + h);
+
+    return _PaperCurlGeometry._(
+      mid: mid,
+      normal: normal,
+      foldA: foldA,
+      foldB: foldB,
+      frontPoly: frontPoly,
+      underPoly: underPoly,
+      backPoly: backPoly,
+      reflectMatrix: reflectMatrix,
+      turnFraction: t,
+    );
+  }
+
+  static List<Offset> _clipHalfPlane(
+    List<Offset> poly,
+    Offset mid,
+    Offset normal, {
+    required bool keepPositive,
+  }) {
+    if (poly.isEmpty) return const [];
+    final out = <Offset>[];
+    double signedDist(Offset p) =>
+        (p.dx - mid.dx) * normal.dx + (p.dy - mid.dy) * normal.dy;
+
+    for (var i = 0; i < poly.length; i++) {
+      final a = poly[i];
+      final b = poly[(i + 1) % poly.length];
+      final da = signedDist(a);
+      final db = signedDist(b);
+      final inA = keepPositive ? (da >= -1e-4) : (da <= 1e-4);
+      final inB = keepPositive ? (db >= -1e-4) : (db <= 1e-4);
+
+      if (inA && inB) {
+        out.add(b);
+      } else if (inA && !inB) {
+        final denom = da - db;
+        if (denom.abs() > 1e-6) {
+          final frac = (da / denom).clamp(0.0, 1.0);
+          out.add(Offset(a.dx + (b.dx - a.dx) * frac, a.dy + (b.dy - a.dy) * frac));
+        }
+      } else if (!inA && inB) {
+        final denom = da - db;
+        if (denom.abs() > 1e-6) {
+          final frac = (da / denom).clamp(0.0, 1.0);
+          out.add(Offset(a.dx + (b.dx - a.dx) * frac, a.dy + (b.dy - a.dy) * frac));
+        }
+        out.add(b);
+      }
+    }
+    return out;
+  }
+}
+
+class _PolygonClipper extends CustomClipper<Path> {
+  const _PolygonClipper(this.points);
+
+  final List<Offset> points;
+
+  @override
+  Path getClip(Size size) {
+    final path = Path();
+    if (points.length < 3) return path;
+    path.moveTo(points[0].dx, points[0].dy);
+    for (var i = 1; i < points.length; i++) {
+      path.lineTo(points[i].dx, points[i].dy);
+    }
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldReclip(covariant _PolygonClipper oldClipper) => true;
+}
+
+/// Paints soft ambient shadow cast by the curling paper leaf onto the page underneath.
+class _UnderPageCurlShadowPainter extends CustomPainter {
+  const _UnderPageCurlShadowPainter(this.geom);
+
+  final _PaperCurlGeometry geom;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (geom.underPoly.length < 3) return;
+    final clipPath = Path()
+      ..moveTo(geom.underPoly[0].dx, geom.underPoly[0].dy);
+    for (var i = 1; i < geom.underPoly.length; i++) {
+      clipPath.lineTo(geom.underPoly[i].dx, geom.underPoly[i].dy);
+    }
+    clipPath.close();
+
+    canvas.save();
+    canvas.clipPath(clipPath);
+
+    final shadowWidth = (54.0 * math.sin(geom.turnFraction * math.pi).clamp(0.25, 1.0));
+    final alphaScale = (1.0 - geom.turnFraction * 0.65).clamp(0.15, 1.0);
+    final p0 = geom.mid;
+    final p1 = geom.mid - geom.normal * shadowWidth;
+
+    // Align shader directly along the perpendicular to the fold line
+    final paint = Paint()
+      ..shader = ui.Gradient.linear(
+        p0,
+        p1,
+        [
+          Colors.black.withValues(alpha: 0.34 * alphaScale),
+          Colors.black.withValues(alpha: 0.14 * alphaScale),
+          Colors.black.withValues(alpha: 0.03 * alphaScale),
+          Colors.transparent,
+        ],
+        const [0.0, 0.32, 0.68, 1.0],
+      );
+    canvas.drawPath(clipPath, paint);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _UnderPageCurlShadowPainter oldDelegate) => true;
+}
+
+/// Paints the soft drop shadow cast by the lifted curled-back paper leaf onto
+/// the flat portion of the current page beneath it.
+class _CurledLeafDropShadowPainter extends CustomPainter {
+  const _CurledLeafDropShadowPainter(this.geom);
+
+  final _PaperCurlGeometry geom;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (geom.backPoly.length < 3 || geom.frontPoly.length < 3) return;
+    final backPath = Path()..moveTo(geom.backPoly[0].dx, geom.backPoly[0].dy);
+    for (var i = 1; i < geom.backPoly.length; i++) {
+      backPath.lineTo(geom.backPoly[i].dx, geom.backPoly[i].dy);
+    }
+    backPath.close();
+
+    final intensity = math.sin(geom.turnFraction * math.pi).clamp(0.18, 1.0);
+    canvas.save();
+    canvas.drawShadow(
+      backPath,
+      Colors.black.withValues(alpha: 0.42 * intensity),
+      18.0 * intensity,
+      false,
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _CurledLeafDropShadowPainter oldDelegate) => true;
+}
+
+/// Paints realistic cylindrical curved-paper specular sheen & fold crease
+/// lighting across the curled-over back face of the paper.
+class _CurledBackLightingPainter extends CustomPainter {
+  const _CurledBackLightingPainter(this.geom, this.isDark);
+
+  final _PaperCurlGeometry geom;
+  final bool isDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (geom.backPoly.length < 3) return;
+    // Measure max extent of backPoly perpendicular to the fold line
+    var maxExtent = 12.0;
+    for (final p in geom.backPoly) {
+      final d = (p.dx - geom.mid.dx) * geom.normal.dx +
+          (p.dy - geom.mid.dy) * geom.normal.dy;
+      if (d > maxExtent) maxExtent = d;
+    }
+
+    final p0 = geom.mid;
+    final p1 = geom.mid + geom.normal * maxExtent;
+    final crestHighlight = isDark ? 0.18 : 0.56;
+    final creaseDark = isDark ? 0.34 : 0.17;
+
+    final paint = Paint()
+      ..shader = ui.Gradient.linear(
+        p0,
+        p1,
+        [
+          Colors.black.withValues(alpha: creaseDark),
+          Colors.white.withValues(alpha: crestHighlight),
+          Colors.white.withValues(alpha: crestHighlight * 0.38),
+          Colors.transparent,
+          Colors.black.withValues(alpha: isDark ? 0.20 : 0.10),
+        ],
+        const [0.0, 0.13, 0.30, 0.68, 1.0],
+      );
+
+    final path = Path()..moveTo(geom.backPoly[0].dx, geom.backPoly[0].dy);
+    for (var i = 1; i < geom.backPoly.length; i++) {
+      path.lineTo(geom.backPoly[i].dx, geom.backPoly[i].dy);
+    }
+    path.close();
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CurledBackLightingPainter oldDelegate) => true;
+}
+
+/// Interactive Real-Paper Book Page-Curl Widget supporting RTL & LTR reading,
+/// 2D corner/edge finger peeling, reflected translucent paper back with faint
+/// calligraphy bleed-through, cylindrical specular paper shading, dynamic cast
+/// shadows, and silky programmatic page curls.
 class _QudsBookPagerWidget extends StatefulWidget {
   const _QudsBookPagerWidget({
     super.key,
@@ -3500,6 +3800,9 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
   bool _isDragging = false;
   bool _isProgrammatic = false;
   bool _committingTurn = false;
+  double _anchorFracY = 0.72;
+  double _dragStartY = 0.0;
+  double _dragOffsetY = 0.0;
   String? _awaitingFromKey;
   Widget? _outgoingChild;
   Timer? _handoffResetTimer;
@@ -3509,7 +3812,7 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 340),
+      duration: const Duration(milliseconds: 380),
     )..addListener(() {
         if (mounted) setState(() {});
       });
@@ -3521,16 +3824,16 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
     if (widget.pageKey != oldWidget.pageKey) {
       _handoffResetTimer?.cancel();
       if (_awaitingFromKey == oldWidget.pageKey) {
-        // Drag-driven page turn just landed with the new pageKey — clear cleanly.
         _awaitingFromKey = null;
         _committingTurn = false;
         _isProgrammatic = false;
         _outgoingChild = null;
         _dir = 0;
+        _dragOffsetY = 0.0;
         _ctrl.value = 0.0;
         return;
       }
-      // Programmatic page turn (Index / Search / Auto-Flip): animate 3D book flip!
+      // Programmatic page turn (Index / Search / Auto-Flip): real lower-corner paper curl!
       final oldNum = int.tryParse(oldWidget.pageKey);
       final newNum = int.tryParse(widget.pageKey);
       final turnDir = (oldNum != null && newNum != null)
@@ -3538,6 +3841,8 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
           : 1;
       _outgoingChild = oldWidget.child;
       _dir = turnDir;
+      _anchorFracY = 0.76;
+      _dragOffsetY = -28.0;
       _isDragging = false;
       _committingTurn = false;
       _isProgrammatic = true;
@@ -3545,7 +3850,7 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
       _ctrl
           .animateTo(
             1.0,
-            duration: const Duration(milliseconds: 360),
+            duration: const Duration(milliseconds: 420),
             curve: Curves.easeOutCubic,
           )
           .whenComplete(() {
@@ -3554,6 +3859,7 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
           _isProgrammatic = false;
           _outgoingChild = null;
           _dir = 0;
+          _dragOffsetY = 0.0;
           _ctrl.value = 0.0;
         });
       });
@@ -3567,24 +3873,31 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
     super.dispose();
   }
 
-  void _onDragStart(DragStartDetails details) {
+  void _onDragStart(DragStartDetails details, double height) {
     if (_committingTurn) return;
     _handoffResetTimer?.cancel();
     _ctrl.stop();
     _isProgrammatic = false;
     _outgoingChild = null;
     _isDragging = true;
+    _dragStartY = details.localPosition.dy;
+    _dragOffsetY = 0.0;
+    final fracY = height > 0 ? (details.localPosition.dy / height) : 0.7;
+    if (fracY < 0.28) {
+      _anchorFracY = 0.14; // Top corner peel
+    } else if (fracY > 0.72) {
+      _anchorFracY = 0.86; // Bottom corner peel
+    } else {
+      _anchorFracY = fracY.clamp(0.25, 0.75); // Natural mid-edge peel
+    }
   }
 
   void _onDragUpdate(DragUpdateDetails details, double width) {
     if (!_isDragging || _committingTurn || width <= 0) return;
     final dx = details.delta.dx;
-    if (dx == 0) return;
+    if (dx == 0 && details.delta.dy == 0) return;
 
-    // RTL Arabic book: dragging RIGHT (dx > 0) turns to NEXT page; LEFT (dx < 0) turns to PREV.
-    // LTR book: dragging LEFT (dx < 0) turns to NEXT page; RIGHT (dx > 0) turns to PREV.
     final signedDelta = widget.rtl ? dx : -dx;
-
     if (_dir == 0) {
       if (signedDelta > 0 && widget.canNext) {
         _dir = 1;
@@ -3595,7 +3908,8 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
       }
     }
 
-    final step = (_dir == 1 ? signedDelta : -signedDelta) / (width * 0.85);
+    _dragOffsetY = details.localPosition.dy - _dragStartY;
+    final step = (_dir == 1 ? signedDelta : -signedDelta) / (width * 0.88);
     final nextVal = (_ctrl.value + step).clamp(0.0, 1.0);
     setState(() {
       _ctrl.value = nextVal;
@@ -3613,8 +3927,8 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
     final vx = details.velocity.pixelsPerSecond.dx;
     final signedV = widget.rtl ? vx : -vx;
     final velocityCommit =
-        (_dir == 1 && signedV > 260) || (_dir == -1 && signedV < -260);
-    final distanceCommit = _ctrl.value > 0.20;
+        (_dir == 1 && signedV > 240) || (_dir == -1 && signedV < -240);
+    final distanceCommit = _ctrl.value > 0.18;
 
     if (distanceCommit || velocityCommit) {
       final chosenDir = _dir;
@@ -3623,7 +3937,7 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
       _ctrl
           .animateTo(
             1.0,
-            duration: const Duration(milliseconds: 230),
+            duration: const Duration(milliseconds: 280),
             curve: Curves.easeOutCubic,
           )
           .whenComplete(() {
@@ -3634,7 +3948,6 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
         } else {
           widget.onPrev?.call();
         }
-        // Safety reset in case the host keeps the same pageKey
         _handoffResetTimer?.cancel();
         _handoffResetTimer = Timer(const Duration(milliseconds: 650), () {
           if (!mounted) return;
@@ -3643,6 +3956,7 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
               _awaitingFromKey = null;
               _committingTurn = false;
               _dir = 0;
+              _dragOffsetY = 0.0;
               _ctrl.value = 0.0;
             });
           }
@@ -3652,13 +3966,14 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
       _ctrl
           .animateTo(
             0.0,
-            duration: const Duration(milliseconds: 210),
+            duration: const Duration(milliseconds: 240),
             curve: Curves.easeOutCubic,
           )
           .whenComplete(() {
         if (!mounted) return;
         setState(() {
           _dir = 0;
+          _dragOffsetY = 0.0;
         });
       });
     }
@@ -3670,60 +3985,90 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
     _ctrl
         .animateTo(
           0.0,
-          duration: const Duration(milliseconds: 180),
+          duration: const Duration(milliseconds: 200),
           curve: Curves.easeOut,
         )
         .whenComplete(() {
       if (!mounted) return;
       setState(() {
         _dir = 0;
+        _dragOffsetY = 0.0;
       });
     });
   }
 
-  Widget _buildTurningLeaf({
-    required Widget page,
-    required double leafT,
-    required bool rtl,
+  Widget _buildPaperCurlScene({
+    required double w,
+    required double h,
+    required Widget frontPage,
+    required Widget underPage,
+    required double curlProgress,
   }) {
-    final t = leafT.clamp(0.0, 1.0);
-    final pivot = rtl ? Alignment.centerRight : Alignment.centerLeft;
-    // Positive rotateY around right pivot lifts the left edge toward the reader.
-    final angle = (rtl ? 1.0 : -1.0) * t * (math.pi * 0.54);
-    final mat = Matrix4.identity()
-      ..setEntry(3, 2, 0.0011)
-      ..rotateY(angle);
+    final geom = _PaperCurlGeometry.compute(
+      w: w,
+      h: h,
+      rtl: widget.rtl,
+      progress: curlProgress,
+      anchorFracY: _anchorFracY,
+      dragOffsetY: _dragOffsetY,
+    );
+    if (geom == null) return frontPage;
 
-    final shineAlpha = (math.sin(t * math.pi) * 0.22).clamp(0.0, 0.24);
-    final shadeAlpha = (t * 0.34).clamp(0.0, 0.36);
+    final paperBg = widget.bg ?? const Color(0xFFFBF6E8);
+    final isDark = paperBg.computeLuminance() < 0.35;
+    final backPaperTint = isDark
+        ? Color.lerp(paperBg, const Color(0xFF1F2E4D), 0.35)!
+        : Color.lerp(paperBg, const Color(0xFFFFFDF7), 0.38)!;
 
-    return Transform(
-      alignment: pivot,
-      transform: mat,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          ColoredBox(color: widget.bg ?? Colors.transparent, child: page),
-          // Dynamic curved-paper highlight & spine fold shading
-          IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: rtl ? Alignment.centerLeft : Alignment.centerRight,
-                  end: rtl ? Alignment.centerRight : Alignment.centerLeft,
-                  colors: [
-                    Colors.black.withValues(alpha: shadeAlpha * 0.65),
-                    Colors.white.withValues(alpha: shineAlpha),
-                    Colors.transparent,
-                    Colors.black.withValues(alpha: shadeAlpha),
-                  ],
-                  stops: const [0.0, 0.22, 0.68, 1.0],
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // 1. Underneath page revealed cleanly behind the fold line
+        underPage,
+
+        // 2. Soft curved shadow cast onto the revealed underneath page
+        IgnorePointer(
+          child: CustomPaint(painter: _UnderPageCurlShadowPainter(geom)),
+        ),
+
+        // 3. Remaining flat portion of the current page on the spine side
+        if (geom.frontPoly.length >= 3)
+          ClipPath(
+            clipper: _PolygonClipper(geom.frontPoly),
+            child: frontPage,
+          ),
+
+        // 4. Drop shadow cast by the lifted curled paper leaf onto the flat front page
+        IgnorePointer(
+          child: CustomPaint(painter: _CurledLeafDropShadowPainter(geom)),
+        ),
+
+        // 5. Curled-over back face of the real paper sheet with faint mirrored bleed-through & cylindrical lighting!
+        if (geom.backPoly.length >= 3)
+          ClipPath(
+            clipper: _PolygonClipper(geom.backPoly),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(color: backPaperTint),
+                IgnorePointer(
+                  child: Opacity(
+                    opacity: isDark ? 0.11 : 0.13,
+                    child: Transform(
+                      transform: geom.reflectMatrix,
+                      child: frontPage,
+                    ),
+                  ),
                 ),
-              ),
+                IgnorePointer(
+                  child: CustomPaint(
+                    painter: _CurledBackLightingPainter(geom, isDark),
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
-      ),
+      ],
     );
   }
 
@@ -3756,11 +4101,13 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
   @override
   Widget build(BuildContext context) {
     final t = _ctrl.value;
-    final activeTurn = _dir != 0 && (t > 0.001 || _committingTurn);
+    final activeTurn = _dir != 0 && (t > 0.002 || _committingTurn);
+    final paperFallback = ColoredBox(color: widget.bg ?? const Color(0xFFFBF6E8));
 
     return LayoutBuilder(
       builder: (ctx, constraints) {
-        final width = constraints.maxWidth > 0 ? constraints.maxWidth : 360.0;
+        final w = constraints.maxWidth > 0 ? constraints.maxWidth : 360.0;
+        final h = constraints.maxHeight > 0 ? constraints.maxHeight : 720.0;
 
         Widget content;
         if (!activeTurn) {
@@ -3773,82 +4120,60 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
           );
         } else if (_isProgrammatic && _outgoingChild != null) {
           if (_dir == 1) {
-            // Programmatic forward: outgoing page folds away to reveal new widget.child underneath
             content = Stack(
               fit: StackFit.expand,
               children: [
-                widget.child,
-                IgnorePointer(
-                  child: ColoredBox(
-                    color: Colors.black.withValues(alpha: 0.28 * (1.0 - t)),
-                  ),
-                ),
-                _buildTurningLeaf(
-                  page: _outgoingChild!,
-                  leafT: t,
-                  rtl: widget.rtl,
+                _buildPaperCurlScene(
+                  w: w,
+                  h: h,
+                  frontPage: _outgoingChild!,
+                  underPage: widget.child,
+                  curlProgress: t,
                 ),
                 _buildSpineCrease(widget.rtl),
               ],
             );
           } else {
-            // Programmatic backward: new widget.child unfolds back over outgoing page
             content = Stack(
               fit: StackFit.expand,
               children: [
-                _outgoingChild!,
-                IgnorePointer(
-                  child: ColoredBox(
-                    color: Colors.black.withValues(alpha: 0.28 * t),
-                  ),
-                ),
-                _buildTurningLeaf(
-                  page: widget.child,
-                  leafT: 1.0 - t,
-                  rtl: widget.rtl,
+                _buildPaperCurlScene(
+                  w: w,
+                  h: h,
+                  frontPage: widget.child,
+                  underPage: _outgoingChild!,
+                  curlProgress: 1.0 - t,
                 ),
                 _buildSpineCrease(widget.rtl),
               ],
             );
           }
         } else if (_dir == 1) {
-          // Interactive forward drag: current page curls away revealing nextChild underneath
-          final under = widget.nextChild ??
-              ColoredBox(color: widget.bg ?? const Color(0xFFFBF6E8));
+          // Forward swipe: current page peels up to reveal nextChild underneath!
           content = Stack(
             fit: StackFit.expand,
             children: [
-              under,
-              IgnorePointer(
-                child: ColoredBox(
-                  color: Colors.black.withValues(alpha: 0.28 * (1.0 - t)),
-                ),
-              ),
-              _buildTurningLeaf(
-                page: widget.child,
-                leafT: t,
-                rtl: widget.rtl,
+              _buildPaperCurlScene(
+                w: w,
+                h: h,
+                frontPage: widget.child,
+                underPage: widget.nextChild ?? paperFallback,
+                curlProgress: t,
               ),
               _buildSpineCrease(widget.rtl),
             ],
           );
         } else {
-          // Interactive backward drag: prevChild unfolds back over current page
-          final over = widget.prevChild ??
-              ColoredBox(color: widget.bg ?? const Color(0xFFFBF6E8));
+          // Backward swipe: prevChild uncurls back over current page!
           content = Stack(
             fit: StackFit.expand,
             children: [
-              widget.child,
-              IgnorePointer(
-                child: ColoredBox(
-                  color: Colors.black.withValues(alpha: 0.28 * t),
-                ),
-              ),
-              _buildTurningLeaf(
-                page: over,
-                leafT: 1.0 - t,
-                rtl: widget.rtl,
+              _buildPaperCurlScene(
+                w: w,
+                h: h,
+                frontPage: widget.prevChild ?? paperFallback,
+                underPage: widget.child,
+                curlProgress: 1.0 - t,
               ),
               _buildSpineCrease(widget.rtl),
             ],
@@ -3857,8 +4182,8 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
 
         return GestureDetector(
           behavior: HitTestBehavior.translucent,
-          onHorizontalDragStart: _onDragStart,
-          onHorizontalDragUpdate: (d) => _onDragUpdate(d, width),
+          onHorizontalDragStart: (d) => _onDragStart(d, h),
+          onHorizontalDragUpdate: (d) => _onDragUpdate(d, w),
           onHorizontalDragEnd: _onDragEnd,
           onHorizontalDragCancel: _onDragCancel,
           child: ClipRect(child: content),
@@ -3867,5 +4192,6 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
     );
   }
 }
+
 
 

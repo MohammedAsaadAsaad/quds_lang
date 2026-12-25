@@ -79,6 +79,19 @@ class QudsSduiRenderer {
       case 'stack':
         return _buildStack(context, node);
       case 'positioned':
+        final alignX = _asDouble(node['alignX']);
+        final alignY = _asDouble(node['alignY']);
+        if (alignX != null || alignY != null) {
+          return Positioned.fill(
+            child: Align(
+              alignment: Alignment(
+                (alignX ?? 0.0).clamp(-1.0, 1.0),
+                (alignY ?? 0.0).clamp(-1.0, 1.0),
+              ),
+              child: _renderChild(context, node['child']),
+            ),
+          );
+        }
         return Positioned(
           top: _asDouble(node['top']),
           bottom: _asDouble(node['bottom']),
@@ -190,6 +203,8 @@ class QudsSduiRenderer {
         return _buildFormula(context, node);
       case 'ticker':
         return _buildTicker(context, node);
+      case 'bookPager':
+        return _buildBookPager(context, node);
       case 'dialog':
         return _buildDialog(context, node);
       case 'transition':
@@ -1274,6 +1289,9 @@ class QudsSduiRenderer {
   Widget _buildProgress(BuildContext context, Map<Object?, Object?> node) {
     final value = _asDouble(node['value']);
     final label = node['label'] as String?;
+    final color = _parseColor(node['color']);
+    final bg = _parseColor(node['bg']);
+    final h = (_asDouble(node['height']) ?? 6.0).clamp(2.0, 24.0);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -1282,7 +1300,15 @@ class QudsSduiRenderer {
           Text(label, style: Theme.of(context).textTheme.labelMedium),
           const SizedBox(height: 6),
         ],
-        LinearProgressIndicator(value: value?.clamp(0.0, 1.0)),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(h / 2),
+          child: LinearProgressIndicator(
+            value: value?.clamp(0.0, 1.0),
+            minHeight: h,
+            color: color,
+            backgroundColor: bg,
+          ),
+        ),
       ],
     );
   }
@@ -2077,6 +2103,41 @@ class QudsSduiRenderer {
           onAction(onTick, payload);
         }
       },
+      child: child,
+    );
+  }
+
+  Widget _buildBookPager(BuildContext context, Map<Object?, Object?> node) {
+    final keyStr = node['key'] as String?;
+    final pageKey = '${node['pageKey'] ?? '1'}';
+    final rtl = node['rtl'] != false;
+    final canNext = node['canNext'] != false;
+    final canPrev = node['canPrev'] != false;
+    final onNext = node['onNext'] as String?;
+    final onPrev = node['onPrev'] as String?;
+    final bg = _parseColor(node['bg']);
+    final spineColor = _parseColor(node['spineColor']);
+    final child = _renderChild(context, node['child']);
+    final nextChild =
+        node['nextChild'] != null ? _renderChild(context, node['nextChild']) : null;
+    final prevChild =
+        node['prevChild'] != null ? _renderChild(context, node['prevChild']) : null;
+    return _QudsBookPagerWidget(
+      key: keyStr != null ? ValueKey('bookPager_$keyStr') : null,
+      pageKey: pageKey,
+      rtl: rtl,
+      canNext: canNext,
+      canPrev: canPrev,
+      bg: bg,
+      spineColor: spineColor,
+      onNext: (onNext != null && onNext.isNotEmpty)
+          ? () => onAction(onNext, const <String, Object?>{})
+          : null,
+      onPrev: (onPrev != null && onPrev.isNotEmpty)
+          ? () => onAction(onPrev, const <String, Object?>{})
+          : null,
+      nextChild: nextChild,
+      prevChild: prevChild,
       child: child,
     );
   }
@@ -3396,4 +3457,415 @@ class _ImageHighlightsPainter extends CustomPainter {
     return false;
   }
 }
+
+/// Interactive 3D book page-turn widget supporting RTL & LTR reading directions,
+/// real-time finger-drag page curling with spine perspective & dynamic lighting,
+/// live underneath-page reveal, and smooth programmatic page-turn transitions.
+class _QudsBookPagerWidget extends StatefulWidget {
+  const _QudsBookPagerWidget({
+    super.key,
+    required this.pageKey,
+    required this.rtl,
+    required this.canNext,
+    required this.canPrev,
+    required this.child,
+    this.nextChild,
+    this.prevChild,
+    this.bg,
+    this.spineColor,
+    this.onNext,
+    this.onPrev,
+  });
+
+  final String pageKey;
+  final bool rtl;
+  final bool canNext;
+  final bool canPrev;
+  final Widget child;
+  final Widget? nextChild;
+  final Widget? prevChild;
+  final Color? bg;
+  final Color? spineColor;
+  final VoidCallback? onNext;
+  final VoidCallback? onPrev;
+
+  @override
+  State<_QudsBookPagerWidget> createState() => _QudsBookPagerState();
+}
+
+class _QudsBookPagerState extends State<_QudsBookPagerWidget>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  int _dir = 0; // +1 = turning to next page, -1 = turning to prev page
+  bool _isDragging = false;
+  bool _isProgrammatic = false;
+  bool _committingTurn = false;
+  String? _awaitingFromKey;
+  Widget? _outgoingChild;
+  Timer? _handoffResetTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 340),
+    )..addListener(() {
+        if (mounted) setState(() {});
+      });
+  }
+
+  @override
+  void didUpdateWidget(covariant _QudsBookPagerWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.pageKey != oldWidget.pageKey) {
+      _handoffResetTimer?.cancel();
+      if (_awaitingFromKey == oldWidget.pageKey) {
+        // Drag-driven page turn just landed with the new pageKey — clear cleanly.
+        _awaitingFromKey = null;
+        _committingTurn = false;
+        _isProgrammatic = false;
+        _outgoingChild = null;
+        _dir = 0;
+        _ctrl.value = 0.0;
+        return;
+      }
+      // Programmatic page turn (Index / Search / Auto-Flip): animate 3D book flip!
+      final oldNum = int.tryParse(oldWidget.pageKey);
+      final newNum = int.tryParse(widget.pageKey);
+      final turnDir = (oldNum != null && newNum != null)
+          ? (newNum >= oldNum ? 1 : -1)
+          : 1;
+      _outgoingChild = oldWidget.child;
+      _dir = turnDir;
+      _isDragging = false;
+      _committingTurn = false;
+      _isProgrammatic = true;
+      _ctrl.value = 0.0;
+      _ctrl
+          .animateTo(
+            1.0,
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+        if (!mounted) return;
+        setState(() {
+          _isProgrammatic = false;
+          _outgoingChild = null;
+          _dir = 0;
+          _ctrl.value = 0.0;
+        });
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _handoffResetTimer?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _onDragStart(DragStartDetails details) {
+    if (_committingTurn) return;
+    _handoffResetTimer?.cancel();
+    _ctrl.stop();
+    _isProgrammatic = false;
+    _outgoingChild = null;
+    _isDragging = true;
+  }
+
+  void _onDragUpdate(DragUpdateDetails details, double width) {
+    if (!_isDragging || _committingTurn || width <= 0) return;
+    final dx = details.delta.dx;
+    if (dx == 0) return;
+
+    // RTL Arabic book: dragging RIGHT (dx > 0) turns to NEXT page; LEFT (dx < 0) turns to PREV.
+    // LTR book: dragging LEFT (dx < 0) turns to NEXT page; RIGHT (dx > 0) turns to PREV.
+    final signedDelta = widget.rtl ? dx : -dx;
+
+    if (_dir == 0) {
+      if (signedDelta > 0 && widget.canNext) {
+        _dir = 1;
+      } else if (signedDelta < 0 && widget.canPrev) {
+        _dir = -1;
+      } else {
+        return;
+      }
+    }
+
+    final step = (_dir == 1 ? signedDelta : -signedDelta) / (width * 0.85);
+    final nextVal = (_ctrl.value + step).clamp(0.0, 1.0);
+    setState(() {
+      _ctrl.value = nextVal;
+      if (nextVal <= 0.001) {
+        _dir = 0;
+      }
+    });
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    if (!_isDragging || _committingTurn) return;
+    _isDragging = false;
+    if (_dir == 0) return;
+
+    final vx = details.velocity.pixelsPerSecond.dx;
+    final signedV = widget.rtl ? vx : -vx;
+    final velocityCommit =
+        (_dir == 1 && signedV > 260) || (_dir == -1 && signedV < -260);
+    final distanceCommit = _ctrl.value > 0.20;
+
+    if (distanceCommit || velocityCommit) {
+      final chosenDir = _dir;
+      final fromKey = widget.pageKey;
+      _committingTurn = true;
+      _ctrl
+          .animateTo(
+            1.0,
+            duration: const Duration(milliseconds: 230),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+        if (!mounted) return;
+        _awaitingFromKey = fromKey;
+        if (chosenDir == 1) {
+          widget.onNext?.call();
+        } else {
+          widget.onPrev?.call();
+        }
+        // Safety reset in case the host keeps the same pageKey
+        _handoffResetTimer?.cancel();
+        _handoffResetTimer = Timer(const Duration(milliseconds: 650), () {
+          if (!mounted) return;
+          if (_awaitingFromKey == fromKey) {
+            setState(() {
+              _awaitingFromKey = null;
+              _committingTurn = false;
+              _dir = 0;
+              _ctrl.value = 0.0;
+            });
+          }
+        });
+      });
+    } else {
+      _ctrl
+          .animateTo(
+            0.0,
+            duration: const Duration(milliseconds: 210),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+        if (!mounted) return;
+        setState(() {
+          _dir = 0;
+        });
+      });
+    }
+  }
+
+  void _onDragCancel() {
+    if (!_isDragging || _committingTurn) return;
+    _isDragging = false;
+    _ctrl
+        .animateTo(
+          0.0,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        )
+        .whenComplete(() {
+      if (!mounted) return;
+      setState(() {
+        _dir = 0;
+      });
+    });
+  }
+
+  Widget _buildTurningLeaf({
+    required Widget page,
+    required double leafT,
+    required bool rtl,
+  }) {
+    final t = leafT.clamp(0.0, 1.0);
+    final pivot = rtl ? Alignment.centerRight : Alignment.centerLeft;
+    // Positive rotateY around right pivot lifts the left edge toward the reader.
+    final angle = (rtl ? 1.0 : -1.0) * t * (math.pi * 0.54);
+    final mat = Matrix4.identity()
+      ..setEntry(3, 2, 0.0011)
+      ..rotateY(angle);
+
+    final shineAlpha = (math.sin(t * math.pi) * 0.22).clamp(0.0, 0.24);
+    final shadeAlpha = (t * 0.34).clamp(0.0, 0.36);
+
+    return Transform(
+      alignment: pivot,
+      transform: mat,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(color: widget.bg ?? Colors.transparent, child: page),
+          // Dynamic curved-paper highlight & spine fold shading
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: rtl ? Alignment.centerLeft : Alignment.centerRight,
+                  end: rtl ? Alignment.centerRight : Alignment.centerLeft,
+                  colors: [
+                    Colors.black.withValues(alpha: shadeAlpha * 0.65),
+                    Colors.white.withValues(alpha: shineAlpha),
+                    Colors.transparent,
+                    Colors.black.withValues(alpha: shadeAlpha),
+                  ],
+                  stops: const [0.0, 0.22, 0.68, 1.0],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSpineCrease(bool rtl) {
+    final spineCol = widget.spineColor ?? Colors.black;
+    return Positioned(
+      top: 0,
+      bottom: 0,
+      right: rtl ? 0 : null,
+      left: rtl ? null : 0,
+      width: 14,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: rtl ? Alignment.centerRight : Alignment.centerLeft,
+              end: rtl ? Alignment.centerLeft : Alignment.centerRight,
+              colors: [
+                spineCol.withValues(alpha: 0.16),
+                spineCol.withValues(alpha: 0.05),
+                Colors.transparent,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = _ctrl.value;
+    final activeTurn = _dir != 0 && (t > 0.001 || _committingTurn);
+
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final width = constraints.maxWidth > 0 ? constraints.maxWidth : 360.0;
+
+        Widget content;
+        if (!activeTurn) {
+          content = Stack(
+            fit: StackFit.expand,
+            children: [
+              widget.child,
+              _buildSpineCrease(widget.rtl),
+            ],
+          );
+        } else if (_isProgrammatic && _outgoingChild != null) {
+          if (_dir == 1) {
+            // Programmatic forward: outgoing page folds away to reveal new widget.child underneath
+            content = Stack(
+              fit: StackFit.expand,
+              children: [
+                widget.child,
+                IgnorePointer(
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: 0.28 * (1.0 - t)),
+                  ),
+                ),
+                _buildTurningLeaf(
+                  page: _outgoingChild!,
+                  leafT: t,
+                  rtl: widget.rtl,
+                ),
+                _buildSpineCrease(widget.rtl),
+              ],
+            );
+          } else {
+            // Programmatic backward: new widget.child unfolds back over outgoing page
+            content = Stack(
+              fit: StackFit.expand,
+              children: [
+                _outgoingChild!,
+                IgnorePointer(
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: 0.28 * t),
+                  ),
+                ),
+                _buildTurningLeaf(
+                  page: widget.child,
+                  leafT: 1.0 - t,
+                  rtl: widget.rtl,
+                ),
+                _buildSpineCrease(widget.rtl),
+              ],
+            );
+          }
+        } else if (_dir == 1) {
+          // Interactive forward drag: current page curls away revealing nextChild underneath
+          final under = widget.nextChild ??
+              ColoredBox(color: widget.bg ?? const Color(0xFFFBF6E8));
+          content = Stack(
+            fit: StackFit.expand,
+            children: [
+              under,
+              IgnorePointer(
+                child: ColoredBox(
+                  color: Colors.black.withValues(alpha: 0.28 * (1.0 - t)),
+                ),
+              ),
+              _buildTurningLeaf(
+                page: widget.child,
+                leafT: t,
+                rtl: widget.rtl,
+              ),
+              _buildSpineCrease(widget.rtl),
+            ],
+          );
+        } else {
+          // Interactive backward drag: prevChild unfolds back over current page
+          final over = widget.prevChild ??
+              ColoredBox(color: widget.bg ?? const Color(0xFFFBF6E8));
+          content = Stack(
+            fit: StackFit.expand,
+            children: [
+              widget.child,
+              IgnorePointer(
+                child: ColoredBox(
+                  color: Colors.black.withValues(alpha: 0.28 * t),
+                ),
+              ),
+              _buildTurningLeaf(
+                page: over,
+                leafT: 1.0 - t,
+                rtl: widget.rtl,
+              ),
+              _buildSpineCrease(widget.rtl),
+            ],
+          );
+        }
+
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragStart: _onDragStart,
+          onHorizontalDragUpdate: (d) => _onDragUpdate(d, width),
+          onHorizontalDragEnd: _onDragEnd,
+          onHorizontalDragCancel: _onDragCancel,
+          child: ClipRect(child: content),
+        );
+      },
+    );
+  }
+}
+
 

@@ -198,9 +198,11 @@ QudsHostModule buildQudsUiModule({
       'bottom': named['bottom'],
       'left': named['left'],
       'right': named['right'],
+      'alignX': named['alignX'],
+      'alignY': named['alignY'],
       'child': named['child'] ?? firstPos(pos),
     }),
-    documentation: 'Positions a child inside a ui.stack.',
+    documentation: 'Positions a child inside a ui.stack (absolute offsets or fractional alignX/alignY in -1..1).',
   );
 
   b.function(
@@ -539,6 +541,9 @@ QudsHostModule buildQudsUiModule({
       'value': named['value'] ?? firstPos(pos),
       'label': named['label'],
       'tone': named['tone'],
+      'color': named['color'],
+      'bg': named['bg'],
+      'height': named['height'],
     }),
     documentation:
         'Linear progress indicator (0.0..1.0 or indeterminate when null).',
@@ -988,12 +993,32 @@ QudsHostModule buildQudsUiModule({
       'key': named['key'],
       'intervalMs': named['intervalMs'] ?? 2500,
       'running': named['running'] ?? true,
-      'onTick': named['onTick'] ?? named['onAction'],
+      'onTick': named['onTick'] ?? named['onAction'] ?? named['action'],
       'payload': named['payload'],
       'child': named['child'] ?? firstPos(pos),
     }),
     documentation:
         'General-purpose periodic step timer widget firing `onTick` every `intervalMs` while `running` is true.',
+  );
+
+  b.function(
+    'bookPager',
+    (pos, named, _) => node('bookPager', {
+      'key': named['key'],
+      'pageKey': named['pageKey'] ?? named['page'] ?? 1,
+      'rtl': named['rtl'] ?? true,
+      'canNext': named['canNext'] ?? true,
+      'canPrev': named['canPrev'] ?? true,
+      'onNext': named['onNext'],
+      'onPrev': named['onPrev'],
+      'bg': named['bg'],
+      'spineColor': named['spineColor'],
+      'child': named['child'] ?? firstPos(pos),
+      'nextChild': named['nextChild'],
+      'prevChild': named['prevChild'],
+    }),
+    documentation:
+        'Interactive 3D book page-turn container supporting horizontal finger-drag page curling, dynamic spine shadow/lighting, and smooth programmatic page turns.',
   );
 
   b.function(

@@ -780,8 +780,14 @@ class QudsSduiRenderer {
     final bg = _parseColor(node['bg']);
     final borderCol = _parseColor(node['borderColor']);
     final borderW = _asDouble(node['borderWidth']) ?? 1.2;
-    final shadowCol = _parseColor(node['shadowColor']);
-    final shadowBlur = _asDouble(node['shadowBlur']) ?? 16;
+    final hasShadowBool = node['shadow'] == true;
+    final shadowCol = _parseColor(node['shadowColor']) ??
+        (hasShadowBool ? Colors.black.withValues(alpha: 0.16) : null);
+    final shadowBlur = _asDouble(node['shadowBlur']) ?? (hasShadowBool ? 18 : 16);
+    final shadowOffset =
+        hasShadowBool ? const Offset(0, 6) : Offset.zero;
+    final isGlass = node['glass'] == true;
+    final shouldClip = node['clip'] == true || isGlass;
 
     LinearGradient? gradient;
     final rawGrad = node['gradient'];
@@ -811,12 +817,22 @@ class QudsSduiRenderer {
           ? Border.all(color: borderCol, width: borderW)
           : null,
       boxShadow: shadowCol != null
-          ? [BoxShadow(color: shadowCol, blurRadius: shadowBlur)]
+          ? [
+              BoxShadow(
+                color: shadowCol,
+                blurRadius: shadowBlur,
+                offset: shadowOffset,
+              ),
+            ]
           : null,
     );
 
     final durationMs = _asInt(node['durationMs']);
     final curve = _parseCurve(node['curve'] as String?);
+    Widget innerChild = node['child'] != null
+        ? _renderChild(context, node['child'])
+        : const SizedBox.shrink();
+
     Widget out = (durationMs != null && durationMs > 0)
         ? AnimatedContainer(
             duration: Duration(milliseconds: durationMs.clamp(16, 5000)),
@@ -826,9 +842,7 @@ class QudsSduiRenderer {
             padding: insets,
             alignment: _alignment(node['align']),
             decoration: decoration,
-            child: node['child'] != null
-                ? _renderChild(context, node['child'])
-                : null,
+            child: node['child'] != null ? innerChild : null,
           )
         : Container(
             width: w,
@@ -836,10 +850,28 @@ class QudsSduiRenderer {
             padding: insets,
             alignment: _alignment(node['align']),
             decoration: decoration,
-            child: node['child'] != null
-                ? _renderChild(context, node['child'])
-                : null,
+            child: node['child'] != null ? innerChild : null,
           );
+
+    if (isGlass) {
+      final blurContent = BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: out,
+      );
+      out = isCircle
+          ? ClipOval(child: blurContent)
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(radius),
+              child: blurContent,
+            );
+    } else if (shouldClip) {
+      out = isCircle
+          ? ClipOval(child: out)
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(radius),
+              child: out,
+            );
+    }
 
     final tap = node['onTap'] as String?;
     final pressStart = node['onPressStart'] as String?;
@@ -862,16 +894,12 @@ class QudsSduiRenderer {
         child: out,
       );
     } else if (tap != null) {
-      out = Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: keyStr != null ? ValueKey(keyStr) : null,
-          customBorder: isCircle ? const CircleBorder() : null,
-          borderRadius:
-              !isCircle && radius > 0 ? BorderRadius.circular(radius) : null,
-          onTap: () => onAction(tap, payload),
-          child: out,
-        ),
+      out = _QudsBouncyTap(
+        key: keyStr != null ? ValueKey(keyStr) : null,
+        isCircle: isCircle,
+        radius: radius,
+        onTap: () => onAction(tap, payload),
+        child: out,
       );
     } else if (keyStr != null) {
       out = KeyedSubtree(key: ValueKey(keyStr), child: out);
@@ -898,6 +926,19 @@ class QudsSduiRenderer {
         angleDeg: rotateDeg,
         durationMs: rotDur,
         curve: curve,
+        child: out,
+      );
+    }
+
+    final animKind = '${node['animate'] ?? ''}'.trim();
+    if (animKind.isNotEmpty) {
+      final delayMs = (_asInt(node['delayMs']) ?? 0).clamp(0, 1200);
+      final animMs = (_asInt(node['animateMs']) ?? 240).clamp(60, 1500);
+      out = _QudsEntranceMotion(
+        key: keyStr != null ? ValueKey('anim_$keyStr') : null,
+        kind: animKind,
+        delayMs: delayMs,
+        durationMs: animMs,
         child: out,
       );
     }
@@ -1510,7 +1551,8 @@ class QudsSduiRenderer {
       img = Opacity(opacity: opacity.clamp(0.0, 1.0), child: img);
     }
 
-    final highlights = <_ImageHighlightRect>[];
+    final backHighlights = <_ImageHighlightRect>[];
+    final frontHighlights = <_ImageHighlightRect>[];
     if (rawHighlights is List) {
       for (final item in rawHighlights) {
         if (item is Map) {
@@ -1527,34 +1569,49 @@ class QudsSduiRenderer {
               ? (y1 - y0)
               : (_asDouble(item['h']) ?? 0.0);
           if (w > 0 && h > 0) {
-            highlights.add(_ImageHighlightRect(
+            final isFront = item['front'] == true || item['cover'] == true;
+            final rectObj = _ImageHighlightRect(
               x: x,
               y: y,
               w: w,
               h: h,
               color: _parseColor(item['color']) ??
                   const Color(0x66F59E0B),
+              borderColor: _parseColor(item['borderColor']),
               radius: _asDouble(item['radius']) ?? 6.0,
-            ));
+              front: isFront,
+            );
+            if (isFront) {
+              frontHighlights.add(rectObj);
+            } else {
+              backHighlights.add(rectObj);
+            }
           }
         }
       }
     }
 
     Widget composed = img;
-    if (rawHighlights != null || highlights.isNotEmpty) {
-      final hlKey = ValueKey<String>(
-        'img_hl_${node['file'] ?? node['asset'] ?? node['url'] ?? ''}',
-      );
+    if (rawHighlights != null ||
+        backHighlights.isNotEmpty ||
+        frontHighlights.isNotEmpty) {
+      final imgId = '${node['file'] ?? node['asset'] ?? node['url'] ?? ''}';
       composed = Stack(
         fit: StackFit.expand,
         children: [
           _AnimatedImageHighlightsOverlay(
-            key: hlKey,
-            highlights: highlights,
+            key: ValueKey<String>('img_hl_back_$imgId'),
+            highlights: backHighlights,
             rtl: node['rtl'] != false,
+            isCoverLayer: false,
           ),
           composed,
+          _AnimatedImageHighlightsOverlay(
+            key: ValueKey<String>('img_hl_front_$imgId'),
+            highlights: frontHighlights,
+            rtl: node['rtl'] != false,
+            isCoverLayer: true,
+          ),
         ],
       );
     }
@@ -2164,52 +2221,62 @@ class QudsSduiRenderer {
         Colors.black.withValues(alpha: 0.56);
     final radius = _asDouble(node['radius']) ?? 24.0;
 
-    final card = Material(
-      key: keyStr != null ? ValueKey(keyStr) : null,
-      elevation: 12,
-      color: Theme.of(context).colorScheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(radius),
-      ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: 420,
-          maxHeight: MediaQuery.of(context).size.height * 0.84,
+    final card = _QudsEntranceMotion(
+      kind: 'pop',
+      durationMs: 220,
+      child: Material(
+        key: keyStr != null ? ValueKey(keyStr) : null,
+        elevation: 16,
+        color: Theme.of(context).colorScheme.surface,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radius),
+          side: BorderSide(
+            color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.16),
+          ),
         ),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (title != null && title.isNotEmpty)
-                Text(
-                  title,
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleLarge
-                      ?.copyWith(fontWeight: FontWeight.w800),
-                ),
-              if (subtitle != null && subtitle.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
-              ],
-              if (content != null) ...[
-                const SizedBox(height: 14),
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: content,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 420,
+            maxHeight: MediaQuery.of(context).size.height * 0.84,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (title != null && title.isNotEmpty)
+                  Text(
+                    title,
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleLarge
+                        ?.copyWith(fontWeight: FontWeight.w800),
                   ),
-                ),
+                if (subtitle != null && subtitle.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+                ],
+                if (content != null) ...[
+                  const SizedBox(height: 14),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: content,
+                    ),
+                  ),
+                ],
+                if (actions.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: actions,
+                  ),
+                ],
               ],
-              if (actions.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: _withGap(actions, 8, vertical: false),
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),
@@ -2522,6 +2589,23 @@ class QudsSduiRenderer {
         'auto_stories' => Icons.auto_stories_rounded,
         'visibility' => Icons.visibility_rounded,
         'visibility_off' => Icons.visibility_off_rounded,
+        'repeat' => Icons.repeat_rounded,
+        'repeat_one' => Icons.repeat_one_rounded,
+        'edit_note' => Icons.edit_note_rounded,
+        'local_fire_department' => Icons.local_fire_department_rounded,
+        'apps' => Icons.apps_rounded,
+        'dashboard' => Icons.dashboard_rounded,
+        'more_horiz' => Icons.more_horiz_rounded,
+        'more_vert' => Icons.more_vert_rounded,
+        'format_quote' => Icons.format_quote_rounded,
+        'library_books' => Icons.library_books_rounded,
+        'headphones' => Icons.headphones_rounded,
+        'auto_fix_high' => Icons.auto_fix_high_rounded,
+        'menu_open' => Icons.menu_open_rounded,
+        'bookmark_added' => Icons.bookmark_added_rounded,
+        'star_rounded' => Icons.star_rounded,
+        'expand_more' => Icons.expand_more_rounded,
+        'expand_less' => Icons.expand_less_rounded,
         _ => Icons.circle_outlined,
       };
 }
@@ -3422,7 +3506,9 @@ class _ImageHighlightRect {
     required this.w,
     required this.h,
     required this.color,
+    this.borderColor,
     required this.radius,
+    this.front = false,
   });
 
   final double x;
@@ -3430,7 +3516,9 @@ class _ImageHighlightRect {
   final double w;
   final double h;
   final Color color;
+  final Color? borderColor;
   final double radius;
+  final bool front;
 }
 
 bool _imageHighlightRectEquals(
@@ -3442,6 +3530,8 @@ bool _imageHighlightRectEquals(
       (x.w - y.w).abs() <= 1e-4 &&
       (x.h - y.h).abs() <= 1e-4 &&
       x.color == y.color &&
+      x.borderColor == y.borderColor &&
+      x.front == y.front &&
       (x.radius - y.radius).abs() <= 1e-3;
 }
 
@@ -3461,10 +3551,12 @@ class _AnimatedImageHighlightsOverlay extends StatefulWidget {
     super.key,
     required this.highlights,
     required this.rtl,
+    this.isCoverLayer = false,
   });
 
   final List<_ImageHighlightRect> highlights;
   final bool rtl;
+  final bool isCoverLayer;
 
   @override
   State<_AnimatedImageHighlightsOverlay> createState() =>
@@ -3491,7 +3583,7 @@ class _AnimatedImageHighlightsOverlayState
     _enteringRects = const [];
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 400),
+      duration: const Duration(milliseconds: 360),
       value: 1.0,
     )..addListener(() {
         if (mounted) setState(() {});
@@ -3542,7 +3634,7 @@ class _AnimatedImageHighlightsOverlayState
       return;
     }
     _ctrl.duration = Duration(
-      milliseconds: entering.isEmpty ? 240 : 400,
+      milliseconds: entering.isEmpty ? 260 : 380,
     );
     _ctrl.forward(from: 0.0);
   }
@@ -3568,6 +3660,7 @@ class _AnimatedImageHighlightsOverlayState
           enteringRects: _enteringRects,
           progress: Curves.easeInOutCubic.transform(_ctrl.value.clamp(0.0, 1.0)),
           rtl: widget.rtl,
+          isCoverLayer: widget.isCoverLayer,
         ),
       ),
     );
@@ -3581,6 +3674,7 @@ class _AnimatedImageHighlightsPainter extends CustomPainter {
     required this.enteringRects,
     required this.progress,
     required this.rtl,
+    required this.isCoverLayer,
   });
 
   final List<_ImageHighlightRect> steadyRects;
@@ -3588,6 +3682,7 @@ class _AnimatedImageHighlightsPainter extends CustomPainter {
   final List<_ImageHighlightRect> enteringRects;
   final double progress;
   final bool rtl;
+  final bool isCoverLayer;
 
   static double _avgY(List<_ImageHighlightRect> list) {
     if (list.isEmpty) return 0.5;
@@ -3596,6 +3691,51 @@ class _AnimatedImageHighlightsPainter extends CustomPainter {
       sum += r.y + r.h * 0.5;
     }
     return sum / list.length;
+  }
+
+  void _drawCoverPill(
+    Canvas canvas,
+    Rect rect,
+    _ImageHighlightRect r,
+    double alphaScale,
+  ) {
+    final inflateRect = rect.inflate(1.2);
+    final rrect =
+        RRect.fromRectAndRadius(inflateRect, Radius.circular(r.radius));
+    final fillAlpha = (r.color.a * alphaScale).clamp(0.0, 1.0);
+    if (fillAlpha <= 0.005) return;
+    final fillPaint = Paint()
+      ..style = PaintingStyle.fill
+      ..color = r.color.withValues(alpha: fillAlpha);
+    canvas.drawRRect(rrect, fillPaint);
+
+    // Soft dashed/hairline ornamental border on cover cards
+    final borderBase = r.borderColor ??
+        (r.color.computeLuminance() > 0.5
+            ? const Color(0xFFB89A67)
+            : const Color(0xFF334E7B));
+    final borderPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..color = borderBase.withValues(alpha: (0.45 * alphaScale).clamp(0.0, 1.0));
+    canvas.drawRRect(rrect, borderPaint);
+
+    // Subtle horizontal center guideline so covered lines look like clean flashcards
+    final lineY = inflateRect.center.dy;
+    final inset = (inflateRect.width * 0.14).clamp(6.0, 28.0);
+    if (inflateRect.width > inset * 2 + 12) {
+      final linePaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1
+        ..strokeCap = StrokeCap.round
+        ..color =
+            borderBase.withValues(alpha: (0.28 * alphaScale).clamp(0.0, 1.0));
+      canvas.drawLine(
+        Offset(inflateRect.left + inset, lineY),
+        Offset(inflateRect.right - inset, lineY),
+        linePaint,
+      );
+    }
   }
 
   @override
@@ -3607,24 +3747,28 @@ class _AnimatedImageHighlightsPainter extends CustomPainter {
     if (steadyRects.isNotEmpty) {
       final steadyPaint = Paint()..style = PaintingStyle.fill;
       for (final r in steadyRects) {
-        steadyPaint.color = r.color;
         final rect = Rect.fromLTWH(
           r.x * size.width,
           r.y * size.height,
           r.w * size.width,
           r.h * size.height,
         );
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(rect, Radius.circular(r.radius)),
-          steadyPaint,
-        );
+        if (isCoverLayer) {
+          _drawCoverPill(canvas, rect, r, 1.0);
+        } else {
+          steadyPaint.color = r.color;
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(rect, Radius.circular(r.radius)),
+            steadyPaint,
+          );
+        }
       }
     }
 
-    // 2. Leaving highlights: gentle dissolve + subtle glide toward entering region
+    // 2. Leaving highlights: gentle dissolve (revealing covered verse cleanly when isCoverLayer!)
     if (leavingRects.isNotEmpty && t < 0.999) {
-      final fadeOut = math.pow(1.0 - t, 1.45).toDouble();
-      final dyFlow = enteringRects.isNotEmpty
+      final fadeOut = math.pow(1.0 - t, 1.4).toDouble();
+      final dyFlow = (!isCoverLayer && enteringRects.isNotEmpty)
           ? ((_avgY(enteringRects) - _avgY(leavingRects)).clamp(-0.18, 0.18)) *
               size.height *
               0.16 *
@@ -3632,19 +3776,23 @@ class _AnimatedImageHighlightsPainter extends CustomPainter {
           : 0.0;
       final paint = Paint()..style = PaintingStyle.fill;
       for (final r in leavingRects) {
-        final alpha = (r.color.a * fadeOut).clamp(0.0, 1.0);
-        if (alpha <= 0.005) continue;
-        paint.color = r.color.withValues(alpha: alpha);
         final rect = Rect.fromLTWH(
           r.x * size.width,
           r.y * size.height + dyFlow,
           r.w * size.width,
           r.h * size.height,
         );
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(rect, Radius.circular(r.radius)),
-          paint,
-        );
+        if (isCoverLayer) {
+          _drawCoverPill(canvas, rect, r, fadeOut);
+        } else {
+          final alpha = (r.color.a * fadeOut).clamp(0.0, 1.0);
+          if (alpha <= 0.005) continue;
+          paint.color = r.color.withValues(alpha: alpha);
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(rect, Radius.circular(r.radius)),
+            paint,
+          );
+        }
       }
     }
 
@@ -3667,6 +3815,12 @@ class _AnimatedImageHighlightsPainter extends CustomPainter {
         final fullY = r.y * size.height;
         final fullW = r.w * size.width;
         final fullH = r.h * size.height;
+
+        if (isCoverLayer) {
+          final rect = Rect.fromLTWH(fullX, fullY, fullW, fullH);
+          _drawCoverPill(canvas, rect, r, eased);
+          continue;
+        }
 
         final sweepFrac = 0.24 + 0.76 * eased;
         final curW = fullW * sweepFrac;
@@ -3692,9 +3846,144 @@ class _AnimatedImageHighlightsPainter extends CustomPainter {
   bool shouldRepaint(covariant _AnimatedImageHighlightsPainter oldDelegate) {
     return oldDelegate.progress != progress ||
         oldDelegate.rtl != rtl ||
+        oldDelegate.isCoverLayer != isCoverLayer ||
         !_imageHighlightListsEqual(oldDelegate.steadyRects, steadyRects) ||
         !_imageHighlightListsEqual(oldDelegate.leavingRects, leavingRects) ||
         !_imageHighlightListsEqual(oldDelegate.enteringRects, enteringRects);
+  }
+}
+
+/// Smooth spring/cubic entrance motion for floating popups, bars, dialogs & cascaded chips.
+class _QudsEntranceMotion extends StatefulWidget {
+  const _QudsEntranceMotion({
+    super.key,
+    required this.kind,
+    required this.child,
+    this.delayMs = 0,
+    this.durationMs = 240,
+  });
+
+  final String kind;
+  final Widget child;
+  final int delayMs;
+  final int durationMs;
+
+  @override
+  State<_QudsEntranceMotion> createState() => _QudsEntranceMotionState();
+}
+
+class _QudsEntranceMotionState extends State<_QudsEntranceMotion>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  Timer? _delayTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: widget.durationMs),
+    );
+    if (widget.delayMs > 0) {
+      _delayTimer = Timer(Duration(milliseconds: widget.delayMs), () {
+        if (mounted) _ctrl.forward();
+      });
+    } else {
+      _ctrl.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _delayTimer?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      child: widget.child,
+      builder: (ctx, child) {
+        final raw = _ctrl.value.clamp(0.0, 1.0);
+        final fade = Curves.easeOut.transform((raw * 1.35).clamp(0.0, 1.0));
+        switch (widget.kind) {
+          case 'pop':
+            final scale = 0.86 + 0.14 * Curves.easeOutBack.transform(raw);
+            final dy = (1.0 - Curves.easeOutCubic.transform(raw)) * 12.0;
+            return Opacity(
+              opacity: fade,
+              child: Transform.translate(
+                offset: Offset(0, dy),
+                child: Transform.scale(scale: scale, child: child),
+              ),
+            );
+          case 'slideUp':
+            final dy = (1.0 - Curves.easeOutCubic.transform(raw)) * 26.0;
+            return Opacity(
+              opacity: fade,
+              child: Transform.translate(offset: Offset(0, dy), child: child),
+            );
+          case 'slideDown':
+            final dy = -(1.0 - Curves.easeOutCubic.transform(raw)) * 22.0;
+            return Opacity(
+              opacity: fade,
+              child: Transform.translate(offset: Offset(0, dy), child: child),
+            );
+          default:
+            return Opacity(opacity: fade, child: child);
+        }
+      },
+    );
+  }
+}
+
+/// Delicate tactile spring-scale tap feedback for interactive `ui.box` buttons.
+class _QudsBouncyTap extends StatefulWidget {
+  const _QudsBouncyTap({
+    super.key,
+    required this.child,
+    required this.onTap,
+    this.isCircle = false,
+    this.radius = 0,
+  });
+
+  final Widget child;
+  final VoidCallback onTap;
+  final bool isCircle;
+  final double radius;
+
+  @override
+  State<_QudsBouncyTap> createState() => _QudsBouncyTapState();
+}
+
+class _QudsBouncyTapState extends State<_QudsBouncyTap> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedScale(
+      scale: _pressed ? 0.94 : 1.0,
+      duration: const Duration(milliseconds: 110),
+      curve: Curves.easeOutCubic,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          customBorder: widget.isCircle ? const CircleBorder() : null,
+          borderRadius: !widget.isCircle && widget.radius > 0
+              ? BorderRadius.circular(widget.radius)
+              : null,
+          onHighlightChanged: (v) {
+            if (_pressed != v && mounted) {
+              setState(() => _pressed = v);
+            }
+          },
+          onTap: widget.onTap,
+          child: widget.child,
+        ),
+      ),
+    );
   }
 }
 

@@ -529,6 +529,28 @@ QudsHostModule buildQudsRuntimeModule({
     signature: 'workDirReadText(relPath: String) -> Future<Map>',
   );
   b.function(
+    'workDirQueryJson',
+    (pos, named, ctx) {
+      final relPath = pos.isNotEmpty
+          ? '${pos[0]}'
+          : '${named['relPath'] ?? named['path'] ?? ''}';
+      final listKey =
+          pos.length > 1 ? '${pos[1]}' : '${named['listKey'] ?? ''}';
+      final matchField =
+          pos.length > 2 ? '${pos[2]}' : '${named['matchField'] ?? ''}';
+      final matchValue =
+          pos.length > 3 ? '${pos[3]}' : '${named['matchValue'] ?? ''}';
+      return callHost('', 'workdir_query_json', {
+        'relPath': relPath,
+        'listKey': listKey,
+        'matchField': matchField,
+        'matchValue': matchValue,
+      });
+    },
+    signature:
+        'workDirQueryJson(relPath: String, listKey: String = "", matchField: String = "", matchValue: String = "") -> Future<Map>',
+  );
+  b.function(
     'workDirDelete',
     (pos, named, ctx) {
       final relPath = pos.isNotEmpty

@@ -928,6 +928,45 @@ class QappHostCapabilityBridge {
             return {'ok': false, 'exists': false, 'text': '', 'error': '$e'};
           }
 
+        case 'workdir_query_json':
+          if (workDirPath.trim().isEmpty) {
+            return {'ok': true, 'exists': false, 'found': false};
+          }
+          final qRelPath = _safeRelFilePath('${payload['relPath'] ?? ''}');
+          if (qRelPath.isEmpty) {
+            return {'ok': false, 'exists': false, 'found': false, 'error': 'Invalid path'};
+          }
+          final qf = File('$workDirPath/$qRelPath');
+          if (!qf.existsSync()) {
+            return {'ok': true, 'exists': false, 'found': false};
+          }
+          try {
+            final decoded = jsonDecode(await qf.readAsString());
+            final listKey = '${payload['listKey'] ?? ''}'.trim();
+            final matchField = '${payload['matchField'] ?? ''}'.trim();
+            final matchVal = '${payload['matchValue'] ?? ''}'.trim();
+            List<Object?>? list;
+            if (decoded is List) {
+              list = decoded;
+            } else if (decoded is Map) {
+              if (listKey.isNotEmpty && decoded[listKey] is List) {
+                list = decoded[listKey] as List<Object?>;
+              } else if (matchField.isEmpty) {
+                return {'ok': true, 'exists': true, 'found': true, 'item': decoded};
+              }
+            }
+            if (list != null) {
+              for (final el in list) {
+                if (el is Map && '${el[matchField] ?? ''}' == matchVal) {
+                  return {'ok': true, 'exists': true, 'found': true, 'item': el};
+                }
+              }
+            }
+            return {'ok': true, 'exists': true, 'found': false};
+          } catch (e) {
+            return {'ok': false, 'exists': true, 'found': false, 'error': '$e'};
+          }
+
         case 'workdir_delete':
           if (workDirPath.trim().isEmpty) {
             return {'ok': false, 'deleted': false};

@@ -183,7 +183,7 @@ class QudsExecutionPolicy {
     Duration? timeout = const Duration(seconds: 15),
     int maxCallDepth = 256,
     int? maxCollectionLength = 250000,
-    int? maxStringLength = 2500000,
+    int? maxStringLength = 16000000,
     int? maxHeapBytes,
     int? maxLoopIterations,
     int? maxOutputCount = 256,

@@ -328,9 +328,17 @@ class QudsAlarmAudioService : Service() {
                 putExtra("startMs", startMs.coerceAtLeast(0))
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(context, intent)
+                try {
+                    ContextCompat.startForegroundService(context, intent)
+                } catch (_: Throwable) {
+                    try {
+                        context.startService(intent)
+                    } catch (_: Throwable) {}
+                }
             } else {
-                context.startService(intent)
+                try {
+                    context.startService(intent)
+                } catch (_: Throwable) {}
             }
         }
 
@@ -396,14 +404,14 @@ class QudsAlarmAudioService : Service() {
                     }
                     if (screenOn) {
                         try {
-                            QudsWidgetRenderManager.enqueueRenderForPackage(applicationContext, currentPackageId)
+                            QudsWidgetRenderManager.enqueueRenderIfIdle(applicationContext, currentPackageId)
                         } catch (_: Throwable) {}
                     }
-                    mainHandler.postDelayed(this, 3000L)
+                    mainHandler.postDelayed(this, 6000L)
                 } else {
                     val hasPlayer = synchronized(playerLock) { activePlayer != null }
                     if (hasPlayer) {
-                        mainHandler.postDelayed(this, 4000L)
+                        mainHandler.postDelayed(this, 6000L)
                     } else {
                         stopWidgetProgressPulse()
                     }
@@ -411,7 +419,7 @@ class QudsAlarmAudioService : Service() {
             }
         }
         widgetProgressPulse = pulse
-        mainHandler.postDelayed(pulse, 3000L)
+        mainHandler.postDelayed(pulse, 6000L)
     }
 
     private fun notifyWidgetsImmediate(pkg: String) {

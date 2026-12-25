@@ -13,43 +13,82 @@ import java.lang.ref.WeakReference
 
 /**
  * Coordinates offscreen Flutter rendering AND headless interactive button/seek
- * actions for Android Home Screen Widgets.
+ * actions for Android Home Screen Widgets with strict zero-ANR guarantees.
  *
- * - Fast path: if Quds Player's foreground FlutterEngine is active, delegates
- *   immediately over `quds.runtime/home_widgets` (< 150ms).
- * - Background path: spins up a headless FlutterEngine running
- *   `qudsHomeWidgetBackgroundMain()` with `quds.runtime/alarms` (full native
- *   foreground media playback, seek, pause, resume, speed, stop) attached!
- * - Smart warm pool: keeps the headless engine warm for 18 seconds after an
- *   interactive button tap (or while media is actively playing) so rapid taps
- *   like Play -> Seek -> Next respond almost instantaneously, then destroys
- *   the engine cleanly once idle to keep background RAM at 0 MB.
+ * Key guarantees:
+ * 1. Every BroadcastReceiver [BroadcastReceiver.PendingResult] has a hard 5.5s
+ *    safety finish timer (well below Android's 10s Broadcast ANR ceiling) AND
+ *    finishes immediately as soon as its work completes — never starved by
+ *    periodic background renders.
+ * 2. Periodic live progress pulses use [enqueueRenderIfIdle], which drops
+ *    silently if a render or user action is already in flight or ran < 1.5s ago.
+ * 3. Foreground channel failures or 5s stalls automatically fall back to the
+ *    warm headless FlutterEngine; headless startup has an 8s watchdog that
+ *    cleanly resets the engine on timeout so it can NEVER jam permanently.
  */
 object QudsWidgetRenderManager {
     private data class ActionTask(
         val widgetId: Int,
         val action: String,
         val payloadJson: String,
+        val receiverGuard: PendingReceiverGuard? = null,
     )
+
+    private class PendingReceiverGuard(
+        private val pr: BroadcastReceiver.PendingResult,
+        private val handler: Handler,
+    ) {
+        private var finished = false
+        private val timeoutTask = Runnable { finishNow() }
+
+        init {
+            // Hard cap at 5.5s so Android's 10s BroadcastReceiver ANR can NEVER trigger!
+            handler.postDelayed(timeoutTask, 5_500L)
+        }
+
+        fun finishNow() {
+            if (finished) return
+            finished = true
+            handler.removeCallbacks(timeoutTask)
+            try {
+                pr.finish()
+            } catch (_: Throwable) {}
+        }
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingIds = linkedSetOf<Int>()
+    private val pendingRenderGuards = mutableListOf<PendingReceiverGuard>()
     private val pendingActions = ArrayDeque<ActionTask>()
-    private val pendingReceivers = mutableListOf<BroadcastReceiver.PendingResult>()
     private var busy = false
+    private var lastRenderCompletedMs = 0L
     private var foregroundChannelRef: WeakReference<MethodChannel>? = null
 
     private var warmHeadlessEngine: FlutterEngine? = null
     private var warmBgChannel: MethodChannel? = null
     private var warmEngineReady = false
     private val pendingEngineReadyCallbacks = mutableListOf<(MethodChannel?) -> Unit>()
+    private var engineInitWatchdog: Runnable? = null
     private var idleDestroyRunnable: Runnable? = null
 
-    private const val WARM_IDLE_TIMEOUT_MS = 18_000L
+    private const val WARM_IDLE_TIMEOUT_MS = 22_000L
 
     fun attachForegroundChannel(channel: MethodChannel?) {
         foregroundChannelRef = if (channel != null) WeakReference(channel) else null
     }
+
+    fun detachForegroundChannel(channel: MethodChannel?) {
+        if (channel == null) {
+            foregroundChannelRef = null
+            return
+        }
+        val cur = foregroundChannelRef?.get()
+        if (cur === channel || cur == null) {
+            foregroundChannelRef = null
+        }
+    }
+
+    fun isIdle(): Boolean = !busy && pendingActions.isEmpty() && pendingIds.isEmpty()
 
     fun enqueueRender(
         context: Context,
@@ -58,8 +97,9 @@ object QudsWidgetRenderManager {
     ) {
         val appCtx = context.applicationContext
         mainHandler.post {
-            if (pendingResult != null) {
-                pendingReceivers.add(pendingResult)
+            val guard = pendingResult?.let { PendingReceiverGuard(it, mainHandler) }
+            if (guard != null) {
+                pendingRenderGuards.add(guard)
             }
             for (id in widgetIds) {
                 if (id > 0) pendingIds.add(id)
@@ -67,6 +107,34 @@ object QudsWidgetRenderManager {
             if (!busy) {
                 drainNext(appCtx)
             }
+        }
+    }
+
+    /**
+     * Non-intrusive periodic render (used by live media progress pulse):
+     * silently skips if an action/render is currently running or finished < 1.5s ago
+     * so periodic updates can NEVER pile up or delay interactive button taps!
+     */
+    fun enqueueRenderIfIdle(
+        context: Context,
+        packageId: String,
+    ) {
+        if (packageId.isBlank()) return
+        val appCtx = context.applicationContext
+        mainHandler.post {
+            if (busy || pendingActions.isNotEmpty() || pendingIds.isNotEmpty()) {
+                return@post
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastRenderCompletedMs < 1_500L) {
+                return@post
+            }
+            val recs = QudsHomeWidgetStore.getRecordsForPackage(appCtx, packageId)
+            if (recs.isEmpty()) return@post
+            for (rec in recs) {
+                if (rec.widgetId > 0) pendingIds.add(rec.widgetId)
+            }
+            drainNext(appCtx)
         }
     }
 
@@ -79,11 +147,11 @@ object QudsWidgetRenderManager {
     ) {
         val appCtx = context.applicationContext
         mainHandler.post {
-            if (pendingResult != null) {
-                pendingReceivers.add(pendingResult)
-            }
+            val guard = pendingResult?.let { PendingReceiverGuard(it, mainHandler) }
             if (widgetId > 0 && action.isNotBlank()) {
-                pendingActions.addLast(ActionTask(widgetId, action, payloadJson))
+                pendingActions.addLast(ActionTask(widgetId, action, payloadJson, guard))
+            } else {
+                guard?.finishNow()
             }
             if (!busy) {
                 drainNext(appCtx)
@@ -106,12 +174,9 @@ object QudsWidgetRenderManager {
         }
         val appCtx = context.applicationContext
         mainHandler.post {
-            if (pendingResult != null) {
-                pendingReceivers.add(pendingResult)
-            }
-            // Dispatch action once to the primary interactive widget, then refresh any sibling widgets.
+            val guard = pendingResult?.let { PendingReceiverGuard(it, mainHandler) }
             val primary = recs.first()
-            pendingActions.addLast(ActionTask(primary.widgetId, action, payloadJson))
+            pendingActions.addLast(ActionTask(primary.widgetId, action, payloadJson, guard))
             for (i in 1 until recs.size) {
                 pendingIds.add(recs[i].widgetId)
             }
@@ -152,17 +217,6 @@ object QudsWidgetRenderManager {
         enqueueRender(context, merged, pendingResult)
     }
 
-    private fun finishPendingReceiversIfIdle() {
-        if (busy || pendingIds.isNotEmpty() || pendingActions.isNotEmpty()) return
-        val copy = pendingReceivers.toList()
-        pendingReceivers.clear()
-        for (pr in copy) {
-            try {
-                pr.finish()
-            } catch (_: Throwable) {}
-        }
-    }
-
     private fun scheduleIdleEngineDestroy() {
         idleDestroyRunnable?.let { mainHandler.removeCallbacks(it) }
         val task = Runnable {
@@ -171,7 +225,6 @@ object QudsWidgetRenderManager {
                 return@Runnable
             }
             if (QudsAlarmAudioService.isActivelyPlayingMedia()) {
-                // Keep engine warm while audio is actively playing for 3s progress bar smoothness.
                 scheduleIdleEngineDestroy()
                 return@Runnable
             }
@@ -184,6 +237,8 @@ object QudsWidgetRenderManager {
     private fun destroyWarmHeadlessEngine() {
         idleDestroyRunnable?.let { mainHandler.removeCallbacks(it) }
         idleDestroyRunnable = null
+        engineInitWatchdog?.let { mainHandler.removeCallbacks(it) }
+        engineInitWatchdog = null
         warmEngineReady = false
         warmBgChannel = null
         try {
@@ -193,7 +248,7 @@ object QudsWidgetRenderManager {
     }
 
     private fun drainNext(appCtx: Context) {
-        // Prioritize user interactive button/seek taps ahead of periodic renders!
+        // Always prioritize user interactive button/seek taps first!
         if (pendingActions.isNotEmpty()) {
             val task = pendingActions.removeFirst()
             runActionTask(appCtx, task)
@@ -201,7 +256,9 @@ object QudsWidgetRenderManager {
         }
         if (pendingIds.isEmpty()) {
             busy = false
-            finishPendingReceiversIfIdle()
+            val leftover = pendingRenderGuards.toList()
+            pendingRenderGuards.clear()
+            for (g in leftover) g.finishNow()
             if (warmHeadlessEngine != null) {
                 scheduleIdleEngineDestroy()
             }
@@ -210,6 +267,8 @@ object QudsWidgetRenderManager {
 
         val ids = pendingIds.toList()
         pendingIds.clear()
+        val batchGuards = pendingRenderGuards.toList()
+        pendingRenderGuards.clear()
 
         val requests = mutableListOf<Map<String, Any?>>()
         val recordsById = mutableMapOf<Int, QudsHomeWidgetStore.WidgetRecord>()
@@ -224,6 +283,7 @@ object QudsWidgetRenderManager {
         }
 
         if (requests.isEmpty()) {
+            for (g in batchGuards) g.finishNow()
             busy = false
             drainNext(appCtx)
             return
@@ -236,6 +296,8 @@ object QudsWidgetRenderManager {
             args = requests,
             onDone = { rawResult ->
                 applyBatchResults(appCtx, rawResult, recordsById)
+                lastRenderCompletedMs = System.currentTimeMillis()
+                for (g in batchGuards) g.finishNow()
                 busy = false
                 drainNext(appCtx)
             },
@@ -245,6 +307,7 @@ object QudsWidgetRenderManager {
     private fun runActionTask(appCtx: Context, task: ActionTask) {
         val rec = QudsHomeWidgetStore.get(appCtx, task.widgetId)
         if (rec == null || rec.qappPath.isEmpty()) {
+            task.receiverGuard?.finishNow()
             busy = false
             drainNext(appCtx)
             return
@@ -261,6 +324,8 @@ object QudsWidgetRenderManager {
                 if (rawResult is Map<*, *>) {
                     applySingleResult(appCtx, rawResult, rec)
                 }
+                lastRenderCompletedMs = System.currentTimeMillis()
+                task.receiverGuard?.finishNow()
                 busy = false
                 drainNext(appCtx)
             },
@@ -279,10 +344,12 @@ object QudsWidgetRenderManager {
             val watchdog = Runnable {
                 if (!completed) {
                     completed = true
-                    onDone(null)
+                    // Foreground engine paused/stalled: detach & fall back to headless cleanly!
+                    detachForegroundChannel(fgChannel)
+                    invokeViaWarmHeadless(appCtx, method, args, onDone)
                 }
             }
-            mainHandler.postDelayed(watchdog, 15_000L)
+            mainHandler.postDelayed(watchdog, 5_000L)
             try {
                 fgChannel.invokeMethod(
                     method,
@@ -314,6 +381,7 @@ object QudsWidgetRenderManager {
             } catch (_: Throwable) {
                 mainHandler.removeCallbacks(watchdog)
                 completed = true
+                detachForegroundChannel(fgChannel)
             }
         }
         invokeViaWarmHeadless(appCtx, method, args, onDone)
@@ -328,29 +396,33 @@ object QudsWidgetRenderManager {
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val wake = try {
             pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "QudsPlayer:HomeWidgetAction")
-                ?.apply { acquire(25_000L) }
+                ?.apply { acquire(15_000L) }
         } catch (_: Throwable) {
             null
         }
 
         var settled = false
-        fun finish(res: Any?) {
+        fun finish(res: Any?, resetOnFailure: Boolean = false) {
             if (settled) return
             settled = true
             try {
                 if (wake?.isHeld == true) wake.release()
             } catch (_: Throwable) {}
-            scheduleIdleEngineDestroy()
+            if (resetOnFailure) {
+                destroyWarmHeadlessEngine()
+            } else {
+                scheduleIdleEngineDestroy()
+            }
             onDone(res)
         }
 
-        val watchdog = Runnable { finish(null) }
-        mainHandler.postDelayed(watchdog, 22_000L)
+        val watchdog = Runnable { finish(null, resetOnFailure = true) }
+        mainHandler.postDelayed(watchdog, 12_000L)
 
         ensureWarmHeadlessChannel(appCtx) { bgChannel ->
             if (bgChannel == null) {
                 mainHandler.removeCallbacks(watchdog)
-                finish(null)
+                finish(null, resetOnFailure = true)
                 return@ensureWarmHeadlessChannel
             }
             try {
@@ -370,14 +442,13 @@ object QudsWidgetRenderManager {
 
                         override fun notImplemented() {
                             mainHandler.removeCallbacks(watchdog)
-                            finish(null)
+                            finish(null, resetOnFailure = true)
                         }
                     },
                 )
             } catch (_: Throwable) {
                 mainHandler.removeCallbacks(watchdog)
-                destroyWarmHeadlessEngine()
-                finish(null)
+                finish(null, resetOnFailure = true)
             }
         }
     }
@@ -395,6 +466,17 @@ object QudsWidgetRenderManager {
         if (warmHeadlessEngine != null) {
             return
         }
+
+        val initTimeout = Runnable {
+            if (!warmEngineReady) {
+                destroyWarmHeadlessEngine()
+                val waiters = pendingEngineReadyCallbacks.toList()
+                pendingEngineReadyCallbacks.clear()
+                for (cb in waiters) cb(null)
+            }
+        }
+        engineInitWatchdog = initTimeout
+        mainHandler.postDelayed(initTimeout, 8_000L)
 
         try {
             val loader = FlutterInjector.instance().flutterLoader()
@@ -476,6 +558,8 @@ object QudsWidgetRenderManager {
             bgChannel.setMethodCallHandler { call, result ->
                 if (call.method == "backgroundEngineReady") {
                     result.success(true)
+                    engineInitWatchdog?.let { mainHandler.removeCallbacks(it) }
+                    engineInitWatchdog = null
                     warmEngineReady = true
                     val waiters = pendingEngineReadyCallbacks.toList()
                     pendingEngineReadyCallbacks.clear()

@@ -69,6 +69,30 @@ class QudsSduiRenderer {
 
   Widget render(BuildContext context, Map<Object?, Object?> node) {
     final type = '${node['type'] ?? 'text'}';
+    final hasExplicitDir = node['rtl'] is bool &&
+        type != 'page' &&
+        type != 'scaffold' &&
+        type != 'expanded' &&
+        type != 'flexible' &&
+        type != 'positioned' &&
+        type != 'spacer';
+    if (hasExplicitDir) {
+      return Directionality(
+        textDirection:
+            node['rtl'] == true ? TextDirection.rtl : TextDirection.ltr,
+        child: Builder(
+          builder: (innerCtx) => _renderByType(innerCtx, node, type),
+        ),
+      );
+    }
+    return _renderByType(context, node, type);
+  }
+
+  Widget _renderByType(
+    BuildContext context,
+    Map<Object?, Object?> node,
+    String type,
+  ) {
     switch (type) {
       case 'page':
       case 'scaffold':
@@ -2614,7 +2638,6 @@ class QudsSduiRenderer {
         'graphic_eq' => Icons.graphic_eq_rounded,
         'record_voice_over' => Icons.record_voice_over_rounded,
         'queue_music' => Icons.queue_music_rounded,
-        'speed' => Icons.speed_rounded,
         'widgets' => Icons.widgets_rounded,
         'hourglass_top' => Icons.hourglass_top_rounded,
         _ => Icons.circle_outlined,

@@ -263,6 +263,7 @@ object QudsHomeWidgetStore {
     ): PendingIntent {
         val intent = Intent(context, QudsHomeWidgetProvider::class.java).apply {
             action = QudsHomeWidgetProvider.ACTION_WIDGET_ACTION
+            data = android.net.Uri.parse("quds-widget://action/$widgetId/$requestCode/$actionId")
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
             putExtra("widgetAction", actionId)
             putExtra("widgetPayloadJson", payloadJson)

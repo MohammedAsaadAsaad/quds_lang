@@ -304,6 +304,119 @@ Map<String, Object?> _extractHomeWidgetEnvelope(Object? rawTree) {
   };
 }
 
+class _WarmWidgetRunnerEntry {
+  _WarmWidgetRunnerEntry({
+    required this.key,
+    required this.signature,
+    required this.workspace,
+    required this.runner,
+  });
+
+  final String key;
+  final String signature;
+  final QudsWorkspace workspace;
+  final QappIsolatedRunner runner;
+  DateTime lastUsed = DateTime.now();
+  Timer? idleTimer;
+}
+
+final Map<String, _WarmWidgetRunnerEntry> _warmWidgetRunners = {};
+final Map<String, Future<void>> _warmRunnerLocks = {};
+
+Future<T> _synchronizedForKey<T>(String key, Future<T> Function() fn) async {
+  final prev = _warmRunnerLocks[key] ?? Future<void>.value();
+  final completer = Completer<void>();
+  _warmRunnerLocks[key] = prev.catchError((_) {}).then((_) => completer.future);
+  await prev.catchError((_) {});
+  try {
+    return await fn();
+  } finally {
+    completer.complete();
+  }
+}
+
+void _evictWarmRunner(String key) {
+  final entry = _warmWidgetRunners.remove(key);
+  if (entry == null) return;
+  entry.idleTimer?.cancel();
+  entry.runner.terminate(reason: 'widget_cache_evict').catchError((_) {});
+}
+
+void _touchWarmRunner(_WarmWidgetRunnerEntry entry) {
+  entry.lastUsed = DateTime.now();
+  entry.idleTimer?.cancel();
+  if (Platform.environment.containsKey('FLUTTER_TEST')) {
+    return;
+  }
+  entry.idleTimer = Timer(const Duration(seconds: 45), () {
+    _evictWarmRunner(entry.key);
+  });
+}
+
+Future<_WarmWidgetRunnerEntry> _acquireWarmWidgetRunner({
+  required String qappPath,
+  required String workDirPath,
+  required String packageId,
+  required int widgetId,
+}) async {
+  final file = File(qappPath);
+  final stat = await file.stat();
+  final sig = '${stat.size}_${stat.modified.millisecondsSinceEpoch}';
+  final cacheKey = '$qappPath|$workDirPath';
+  final existing = _warmWidgetRunners[cacheKey];
+  if (existing != null && existing.signature == sig && existing.runner.isAlive) {
+    _touchWarmRunner(existing);
+    return existing;
+  }
+  if (existing != null) {
+    _evictWarmRunner(cacheKey);
+  }
+
+  // Keep memory footprint tiny: cap warm widget isolates at 2 packages (LRU).
+  while (_warmWidgetRunners.length >= 2) {
+    String? oldestKey;
+    DateTime? oldestTime;
+    for (final e in _warmWidgetRunners.entries) {
+      if (oldestTime == null || e.value.lastUsed.isBefore(oldestTime)) {
+        oldestTime = e.value.lastUsed;
+        oldestKey = e.key;
+      }
+    }
+    if (oldestKey == null) break;
+    _evictWarmRunner(oldestKey);
+  }
+
+  final rawBytes = await file.readAsBytes();
+  final decoded = QappCodec.decode(rawBytes);
+  final ws = decoded.package.toWorkspace();
+  final m = decoded.package.manifest;
+  final effPkgId = packageId.isNotEmpty ? packageId : m.id;
+  final workDir = Directory(workDirPath);
+  if (!workDir.existsSync()) {
+    workDir.createSync(recursive: true);
+  }
+
+  // Load bundled fonts once per package load.
+  await registerQappBundledFonts(ws.binaryAssets);
+
+  final runner = await QappIsolatedRunner.spawn(
+    workspace: ws,
+    workDirPath: workDirPath,
+    instanceId: 'widget_${effPkgId}_$widgetId',
+    instanceName: m.displayName(isArabic: true),
+    env: m.defaultEnv,
+  );
+  final entry = _WarmWidgetRunnerEntry(
+    key: cacheKey,
+    signature: sig,
+    workspace: ws,
+    runner: runner,
+  );
+  _warmWidgetRunners[cacheKey] = entry;
+  _touchWarmRunner(entry);
+  return entry;
+}
+
 Future<QudsRenderedHomeWidget> _runQappHomeWidgetPipeline({
   required String qappPath,
   required String workDirPath,
@@ -325,115 +438,116 @@ Future<QudsRenderedHomeWidget> _runQappHomeWidgetPipeline({
       error: 'Package file not found: $qappPath',
     );
   }
-  try {
-    final rawBytes = await file.readAsBytes();
-    final decoded = QappCodec.decode(rawBytes);
-    final ws = decoded.package.toWorkspace();
-    final m = decoded.package.manifest;
-    final effPkgId = packageId.isNotEmpty ? packageId : m.id;
-    final workDir = Directory(workDirPath);
-    if (!workDir.existsSync()) {
-      workDir.createSync(recursive: true);
-    }
+  final cacheKey = '$qappPath|$workDirPath';
+  final keepWarm = !Platform.environment.containsKey('FLUTTER_TEST');
 
-    // Load any bundled custom fonts before rasterizing.
-    await registerQappBundledFonts(ws.binaryAssets);
-
-    final runner = await QappIsolatedRunner.spawn(
-      workspace: ws,
-      workDirPath: workDirPath,
-      instanceId: 'widget_${effPkgId}_$widgetId',
-      instanceName: m.displayName(isArabic: true),
-      env: m.defaultEnv,
-    );
-
+  return _synchronizedForKey<QudsRenderedHomeWidget>(cacheKey, () async {
     try {
-      final w = widthDp.clamp(80.0, 600.0);
-      final h = heightDp.clamp(48.0, 600.0);
-      final info = <String, Object?>{
-        'widgetId': widgetId,
-        'width': w,
-        'height': h,
-        'sizeClass': classifyQudsWidgetSize(w, h),
-        'config': config,
-        'isDark': isDark,
-        'nowMs': DateTime.now().millisecondsSinceEpoch,
-      };
-      final baseState = <String, Object?>{
-        'ar': true,
-        '_platform': Platform.operatingSystem,
-        '_workDir': workDirPath,
-      };
-      final resp = (action != null && action.isNotEmpty)
-          ? await runner.dispatchHomeWidgetAction(
-              baseState,
-              info,
-              action,
-              actionPayload,
-            )
-          : await runner.renderHomeWidget(baseState, info);
-      if (!resp.ok || resp.uiTree == null) {
-        return QudsRenderedHomeWidget(
-          ok: false,
-          error: resp.error ?? 'renderHomeWidget failed.',
-        );
-      }
-
-      final env = _extractHomeWidgetEnvelope(resp.uiTree);
-      if (env['ok'] != true) {
-        return QudsRenderedHomeWidget(
-          ok: false,
-          error: '${env['error'] ?? 'Invalid widget envelope'}',
-        );
-      }
-      final uiTree = env['ui'] as Map<Object?, Object?>;
-      final nextUpdateMs = (env['nextUpdateMs'] as int?) ?? 0;
-      final refreshMinutes = (env['refreshMinutes'] as int?) ?? 15;
-      final rtl = (env['rtl'] as bool?) ?? true;
-      final treeDark = (env['isDark'] as bool?) ?? isDark;
-      final controls =
-          (env['controls'] as List<Map<String, Object?>>?) ?? const [];
-      final seekEnabled = env['seekEnabled'] == true;
-      final keepLiveProgress = env['keepLiveProgress'] == true;
-      final hideRefreshButton = env['hideRefreshButton'] == true;
-
-      Uint8List? png;
-      if (rasterizePng) {
-        png = await renderQudsSduiTreeToPng(
-          uiTree,
-          widthDp: w,
-          heightDp: h,
-          pixelRatio: pixelRatio,
-          isDark: treeDark,
-          rtl: rtl,
-          assetLoader: (assetPath) => ws.readAssetBytes(assetPath),
-          workDirFileLoader: (relPath) {
-            final clean = relPath.replaceAll('\\', '/').trim();
-            if (clean.isEmpty || clean.contains('..')) return null;
-            final f = File('$workDirPath/$clean');
-            return f.existsSync() ? f.readAsBytesSync() : null;
-          },
-        );
-      }
-
-      return QudsRenderedHomeWidget(
-        ok: true,
-        pngBytes: png,
-        uiTree: uiTree,
-        nextUpdateMs: nextUpdateMs,
-        refreshMinutes: refreshMinutes,
-        rtl: rtl,
-        controls: controls,
-        seekEnabled: seekEnabled,
-        keepLiveProgress: keepLiveProgress,
-        hideRefreshButton: hideRefreshButton,
+      final entry = await _acquireWarmWidgetRunner(
+        qappPath: qappPath,
+        workDirPath: workDirPath,
+        packageId: packageId,
+        widgetId: widgetId,
       );
-    } finally {
-      await runner.terminate(reason: 'widget_render_done');
+      final ws = entry.workspace;
+      final runner = entry.runner;
+
+      try {
+        final w = widthDp.clamp(80.0, 600.0);
+        final h = heightDp.clamp(48.0, 600.0);
+        final info = <String, Object?>{
+          'widgetId': widgetId,
+          'width': w,
+          'height': h,
+          'sizeClass': classifyQudsWidgetSize(w, h),
+          'config': config,
+          'isDark': isDark,
+          'nowMs': DateTime.now().millisecondsSinceEpoch,
+        };
+        final baseState = <String, Object?>{
+          'ar': true,
+          '_platform': Platform.operatingSystem,
+          '_workDir': workDirPath,
+        };
+        final resp = (action != null && action.isNotEmpty)
+            ? await runner.dispatchHomeWidgetAction(
+                baseState,
+                info,
+                action,
+                actionPayload,
+              )
+            : await runner.renderHomeWidget(baseState, info);
+        if (!resp.ok || resp.uiTree == null) {
+          return QudsRenderedHomeWidget(
+            ok: false,
+            error: resp.error ?? 'renderHomeWidget failed.',
+          );
+        }
+
+        final env = _extractHomeWidgetEnvelope(resp.uiTree);
+        if (env['ok'] != true) {
+          return QudsRenderedHomeWidget(
+            ok: false,
+            error: '${env['error'] ?? 'Invalid widget envelope'}',
+          );
+        }
+        final uiTree = env['ui'] as Map<Object?, Object?>;
+        final nextUpdateMs = (env['nextUpdateMs'] as int?) ?? 0;
+        final refreshMinutes = (env['refreshMinutes'] as int?) ?? 15;
+        final rtl = (env['rtl'] as bool?) ?? true;
+        final treeDark = (env['isDark'] as bool?) ?? isDark;
+        final controls =
+            (env['controls'] as List<Map<String, Object?>>?) ?? const [];
+        final seekEnabled = env['seekEnabled'] == true;
+        final keepLiveProgress = env['keepLiveProgress'] == true;
+        final hideRefreshButton = env['hideRefreshButton'] == true;
+
+        Uint8List? png;
+        if (rasterizePng) {
+          png = await renderQudsSduiTreeToPng(
+            uiTree,
+            widthDp: w,
+            heightDp: h,
+            pixelRatio: pixelRatio,
+            isDark: treeDark,
+            rtl: rtl,
+            assetLoader: (assetPath) => ws.readAssetBytes(assetPath),
+            workDirFileLoader: (relPath) {
+              final clean = relPath.replaceAll('\\', '/').trim();
+              if (clean.isEmpty || clean.contains('..')) return null;
+              final f = File('$workDirPath/$clean');
+              return f.existsSync() ? f.readAsBytesSync() : null;
+            },
+          );
+        }
+
+        return QudsRenderedHomeWidget(
+          ok: true,
+          pngBytes: png,
+          uiTree: uiTree,
+          nextUpdateMs: nextUpdateMs,
+          refreshMinutes: refreshMinutes,
+          rtl: rtl,
+          controls: controls,
+          seekEnabled: seekEnabled,
+          keepLiveProgress: keepLiveProgress,
+          hideRefreshButton: hideRefreshButton,
+        );
+      } catch (e) {
+        _evictWarmRunner(cacheKey);
+        return QudsRenderedHomeWidget(ok: false, error: '$e');
+      } finally {
+        if (!keepWarm) {
+          _evictWarmRunner(cacheKey);
+        } else {
+          _touchWarmRunner(entry);
+        }
+      }
+    } catch (e) {
+      _evictWarmRunner(cacheKey);
+      return QudsRenderedHomeWidget(ok: false, error: '$e');
     }
-  } catch (e) {
-    return QudsRenderedHomeWidget(ok: false, error: '$e');
-  }
+  });
 }
 
 /// Executes `renderHomeWidget(state, info)` inside an isolated `.qapp` worker

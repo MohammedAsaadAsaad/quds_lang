@@ -185,7 +185,7 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
     }
 
     override fun onDestroy() {
-        QudsWidgetRenderManager.attachForegroundChannel(null)
+        QudsWidgetRenderManager.detachForegroundChannel(homeWidgetsChannel)
         super.onDestroy()
     }
 
@@ -775,7 +775,9 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
 
         val hwCh = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, homeWidgetsChannelName)
         homeWidgetsChannel = hwCh
-        QudsWidgetRenderManager.attachForegroundChannel(hwCh)
+        if (this !is WidgetConfigActivity) {
+            QudsWidgetRenderManager.attachForegroundChannel(hwCh)
+        }
         hwCh.setMethodCallHandler { call, result ->
             when (call.method) {
                 "getWidgetConfig" -> {

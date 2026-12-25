@@ -209,4 +209,51 @@ void main() {
       File('${outDir.path}/monthly_poster_preview.png').writeAsBytesSync(png);
     }
   });
+
+  test('renderDeclarativePosterCardPng renders spotlight quote + note card cleanly',
+      () async {
+    final bannerFile = File(
+      '/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/d2459b59-ff31-4ae1-8c65-99ea0a1c9c13/scratch/mushaf_data/assets/art/banner_classic.jpg',
+    );
+    final bannerBytes =
+        bannerFile.existsSync() ? bannerFile.readAsBytesSync() : null;
+
+    final spec = <String, Object?>{
+      'rtl': true,
+      'fontFamily': 'Cairo',
+      'bgGradient': ['#04241A', '#073F2E', '#0B5843', '#04261C'],
+      'goldColor': '#F5C451',
+      'accentColor': '#0F6A4A',
+      'headerImage': 'assets/art/banner_classic.jpg',
+      'badge': 'المصحف الشريف',
+      'title': 'سورة البقرة',
+      'subtitle': 'الآية ٢٠٦ · صفحة ٣٢ · الجزء ٢',
+      'quote':
+          '﴿ وَإِذَا قِيلَ لَهُ اتَّقِ اللَّهَ أَخَذَتْهُ الْعِزَّةُ بِالْإِثْمِ فَحَسْبُهُ جَهَنَّمُ وَلَبِئْسَ الْمِهَادُ ﴾',
+      'noteTitle': 'التفسير الميسّر',
+      'note':
+          'وإذا نُصح ذلك المنافق المفسد، وقيل له: اتق الله واحذر عقابه، وكُفَّ عن الفساد في الأرض، لم يقبل النصيحة، بل يحمله الكبر وحميّة الجاهلية على مزيد من الآثام، فحسبه جهنم وكافيته عقاباً، ولبئس الفراش والمستقر هي.',
+      'footer': 'المصحف الشريف · قدس',
+    };
+
+    final png = await renderDeclarativePosterCardPng(
+      spec,
+      assetLoader: (path) =>
+          path == 'assets/art/banner_classic.jpg' ? bannerBytes : null,
+    );
+
+    expect(png, isNotNull);
+    expect(png!.length, greaterThan(20000));
+    expect(png[0], 0x89);
+    expect(png[1], 0x50);
+    expect(png[2], 0x4E);
+    expect(png[3], 0x47);
+
+    final outDir = Directory(
+      '/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/d2459b59-ff31-4ae1-8c65-99ea0a1c9c13/scratch',
+    );
+    if (outDir.existsSync()) {
+      File('${outDir.path}/ayah_poster_preview.png').writeAsBytesSync(png);
+    }
+  });
 }

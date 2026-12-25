@@ -208,9 +208,13 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
   final hasTable = rawTable is Map &&
       rawTable['columns'] is List &&
       (rawTable['columns'] as List).isNotEmpty;
+  final rawRowsInit = spec['rows'];
+  final hasRows = rawRowsInit is List && rawRowsInit.isNotEmpty;
+  final quoteInit = '${spec['quote'] ?? ''}'.trim();
+  final isQuoteSpotlight = !hasTable && !hasRows && quoteInit.isNotEmpty;
 
   final defaultW = hasTable ? 1440 : 1080;
-  var defaultH = 1520;
+  var defaultH = isQuoteSpotlight ? 1420 : 1520;
   if (hasTable) {
     final tRows =
         rawTable['rows'] is List ? (rawTable['rows'] as List).length : 0;
@@ -252,7 +256,8 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
       Color(0xFF04261C),
     ],
   ];
-  final goldColor = _parseHexColor(spec['goldColor'], const Color(0xFFF5C451));
+  final goldColor = _parseHexColor(
+      spec['goldColor'] ?? spec['accent'], const Color(0xFFF5C451));
   final accentColor =
       _parseHexColor(spec['accentColor'], const Color(0xFF10B981));
   final textColor = _parseHexColor(spec['textColor'], const Color(0xFFFFFFFF));
@@ -307,7 +312,7 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
 
   // 3. Top Hero Banner Card (with embedded artwork + contrast scrim + titles)
   const heroTop = 56.0;
-  final heroH = hasTable ? 244.0 : 356.0;
+  final heroH = hasTable ? 244.0 : (isQuoteSpotlight ? 268.0 : 356.0);
   final heroRect = Rect.fromLTWH(sidePad, heroTop, innerW, heroH);
   const heroRadius = Radius.circular(30);
 
@@ -369,11 +374,12 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
   final subtitleText = '${spec['subtitle'] ?? ''}'.trim();
   final metaLineText = '${spec['metaLine'] ?? ''}'.trim();
 
-  var curHeroY = heroTop + (hasTable ? 18.0 : 34.0);
+  final compactHero = hasTable || isQuoteSpotlight;
+  var curHeroY = heroTop + (compactHero ? 24.0 : 34.0);
   if (badgeText.isNotEmpty) {
     final badgeTp = _layoutText(
       badgeText,
-      fontSize: hasTable ? 19 : 22,
+      fontSize: compactHero ? 19 : 22,
       fontWeight: FontWeight.w800,
       color: const Color(0xFFFDE68A),
       fontFamily: fontFamily,
@@ -381,8 +387,8 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
       textAlign: TextAlign.center,
       maxWidth: innerW - 120,
     );
-    final pillW = badgeTp.width + (hasTable ? 44 : 52);
-    final pillH = hasTable ? 36.0 : 44.0;
+    final pillW = badgeTp.width + (compactHero ? 44 : 52);
+    final pillH = compactHero ? 38.0 : 44.0;
     final pillRect = Rect.fromLTWH(
       (w - pillW) / 2,
       curHeroY,
@@ -407,16 +413,16 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
         pillRect.top + (pillH - badgeTp.height) / 2,
       ),
     );
-    curHeroY += pillH + (hasTable ? 10 : 22);
+    curHeroY += pillH + (compactHero ? 14 : 22);
   } else {
-    curHeroY += hasTable ? 18 : 28;
+    curHeroY += compactHero ? 26 : 28;
   }
 
   // Hero Title
   if (titleText.isNotEmpty) {
     final titleTp = _layoutText(
       titleText,
-      fontSize: hasTable ? 42 : 50,
+      fontSize: compactHero ? 44 : 50,
       fontWeight: FontWeight.w900,
       color: textColor,
       fontFamily: fontFamily,
@@ -432,14 +438,14 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
       ],
     );
     titleTp.paint(canvas, Offset((w - titleTp.width) / 2, curHeroY));
-    curHeroY += titleTp.height + (hasTable ? 6 : 10);
+    curHeroY += titleTp.height + (compactHero ? 8 : 10);
   }
 
-  // Hero Subtitle (e.g. City · Country)
+  // Hero Subtitle (e.g. City · Country or Ayah number · Page)
   if (subtitleText.isNotEmpty) {
     final subTp = _layoutText(
       subtitleText,
-      fontSize: hasTable ? 26 : 30,
+      fontSize: compactHero ? 26 : 30,
       fontWeight: FontWeight.w800,
       color: goldColor,
       fontFamily: fontFamily,
@@ -455,7 +461,7 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
       ],
     );
     subTp.paint(canvas, Offset((w - subTp.width) / 2, curHeroY));
-    curHeroY += subTp.height + (hasTable ? 6 : 12);
+    curHeroY += subTp.height + (compactHero ? 6 : 12);
   }
 
   // Hero Meta Line (e.g. Gregorian / Hijri date range)
@@ -500,11 +506,225 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
     Paint()..color = goldColor.withValues(alpha: 0.7),
   );
 
-  // 4. Main Content Panel (either Declarative Multi-Column Table OR Schedule Rows)
+  // 4. Main Content Panel (Spotlight Quote + Note OR Multi-Column Table OR Schedule Rows)
   final rowsTop = divY + (hasTable ? 18.0 : 22.0);
   double nextY;
 
-  if (hasTable) {
+  if (isQuoteSpotlight) {
+    final quoteSrc = '${spec['quoteSource'] ?? ''}'.trim();
+    final noteTitle = '${spec['noteTitle'] ?? ''}'.trim();
+    final noteText = '${spec['note'] ?? ''}'.trim();
+    final hasPills =
+        spec['pills'] is List && (spec['pills'] as List).isNotEmpty;
+    final bottomReserve = 96.0 + (hasPills ? 132.0 : 0.0);
+    final totalAvailH = (h - rowsTop - bottomReserve).clamp(360.0, 2400.0);
+
+    // Dynamically split vertical space between Quote centerpiece and Commentary panel
+    final hasNote = noteText.isNotEmpty;
+    const panelGap = 24.0;
+    double quotePanelH;
+    double notePanelH = 0.0;
+    if (hasNote) {
+      // Longer quotes get proportionally more height; shorter quotes share nicely with commentary
+      final qWeight = quoteInit.length > 220
+          ? 0.64
+          : (quoteInit.length > 110 ? 0.58 : 0.52);
+      quotePanelH = ((totalAvailH - panelGap) * qWeight).clamp(280.0, 900.0);
+      notePanelH = (totalAvailH - panelGap - quotePanelH).clamp(200.0, 560.0);
+    } else {
+      quotePanelH = totalAvailH;
+    }
+
+    // 4A. Grand Centerpiece Quote Card
+    final qRect = Rect.fromLTWH(sidePad, rowsTop, innerW, quotePanelH);
+    final qRRect = RRect.fromRectAndRadius(qRect, const Radius.circular(30));
+
+    // Subtle soft shadow behind centerpiece
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+          qRect.shift(const Offset(0, 8)), const Radius.circular(30)),
+      Paint()
+        ..color = const Color(0x40000000)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16),
+    );
+    // Rich translucent backdrop + warm radial glow
+    canvas.drawRRect(qRRect, Paint()..color = const Color(0x66041410));
+    canvas.save();
+    canvas.clipRRect(qRRect);
+    canvas.drawCircle(
+      qRect.center,
+      innerW * 0.52,
+      Paint()
+        ..shader = ui.Gradient.radial(
+          qRect.center,
+          innerW * 0.52,
+          [
+            goldColor.withValues(alpha: 0.13),
+            const Color(0x00000000),
+          ],
+        ),
+    );
+    canvas.restore();
+    // Double golden border + delicate corner stars
+    canvas.drawRRect(
+      qRRect,
+      Paint()
+        ..color = goldColor.withValues(alpha: 0.58)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0,
+    );
+    final innerQRect = qRect.deflate(14);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(innerQRect, const Radius.circular(20)),
+      Paint()
+        ..color = goldColor.withValues(alpha: 0.24)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1,
+    );
+    final cStarPaint = Paint()..color = goldColor.withValues(alpha: 0.65);
+    for (final pt in [
+      Offset(innerQRect.left + 16, innerQRect.top + 16),
+      Offset(innerQRect.right - 16, innerQRect.top + 16),
+      Offset(innerQRect.left + 16, innerQRect.bottom - 16),
+      Offset(innerQRect.right - 16, innerQRect.bottom - 16),
+    ]) {
+      _drawEightPointStar(canvas, pt, 7.5, 3.4, cStarPaint);
+    }
+
+    // Auto-scale quote typography so short verses shine big & long verses never clip
+    final qMaxW = innerW - 108.0;
+    final srcReserve = quoteSrc.isNotEmpty ? 46.0 : 0.0;
+    final availQuoteTextH = (quotePanelH - 96.0 - srcReserve).clamp(120.0, 900.0);
+    const quoteSizes = <double>[52, 46, 41, 36, 32, 28, 25, 22, 19];
+    TextPainter? bestQTp;
+    for (final sz in quoteSizes) {
+      final candidate = _layoutText(
+        quoteInit,
+        fontSize: sz,
+        fontWeight: FontWeight.w800,
+        color: textColor,
+        fontFamily: fontFamily,
+        textDirection: dir,
+        textAlign: TextAlign.center,
+        maxLines: 14,
+        maxWidth: qMaxW,
+        height: 1.85,
+        shadows: const [
+          Shadow(
+            color: Color(0x88000000),
+            offset: Offset(0, 2),
+            blurRadius: 8,
+          ),
+        ],
+      );
+      bestQTp = candidate;
+      if (!candidate.didExceedMaxLines && candidate.height <= availQuoteTextH) {
+        break;
+      }
+    }
+    final qTp = bestQTp!;
+    final srcTp = quoteSrc.isNotEmpty
+        ? _layoutText(
+            quoteSrc,
+            fontSize: 22,
+            fontWeight: FontWeight.w800,
+            color: goldColor,
+            fontFamily: fontFamily,
+            textDirection: dir,
+            textAlign: TextAlign.center,
+            maxWidth: qMaxW,
+          )
+        : null;
+    final qBlockH = qTp.height + (srcTp != null ? srcTp.height + 16.0 : 0.0);
+    final qStartY = qRect.top + (quotePanelH - qBlockH) / 2;
+    qTp.paint(canvas, Offset((w - qTp.width) / 2, qStartY));
+    if (srcTp != null) {
+      srcTp.paint(
+        canvas,
+        Offset((w - srcTp.width) / 2, qStartY + qTp.height + 16.0),
+      );
+    }
+
+    nextY = qRect.bottom + panelGap;
+
+    // 4B. Dedicated Multi-Line Note / Commentary Panel (e.g. Tafsir al-Muyassar)
+    if (hasNote) {
+      final nRect = Rect.fromLTWH(sidePad, nextY, innerW, notePanelH);
+      final nRRect = RRect.fromRectAndRadius(nRect, const Radius.circular(26));
+      canvas.drawRRect(nRRect, Paint()..color = const Color(0x5204120F));
+      canvas.drawRRect(
+        nRRect,
+        Paint()
+          ..color = goldColor.withValues(alpha: 0.40)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
+      );
+
+      var nCurY = nRect.top + 22.0;
+      if (noteTitle.isNotEmpty) {
+        final ntTp = _layoutText(
+          noteTitle,
+          fontSize: 22,
+          fontWeight: FontWeight.w800,
+          color: const Color(0xFFFDE68A),
+          fontFamily: fontFamily,
+          textDirection: dir,
+          textAlign: TextAlign.center,
+          maxWidth: innerW - 120,
+        );
+        final pillW = ntTp.width + 44;
+        const pillH = 38.0;
+        final pillRect =
+            Rect.fromLTWH((w - pillW) / 2, nCurY, pillW, pillH);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(pillRect, const Radius.circular(19)),
+          Paint()..color = goldColor.withValues(alpha: 0.16),
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(pillRect, const Radius.circular(19)),
+          Paint()
+            ..color = goldColor.withValues(alpha: 0.62)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.3,
+        );
+        ntTp.paint(
+          canvas,
+          Offset(
+            pillRect.left + (pillW - ntTp.width) / 2,
+            pillRect.top + (pillH - ntTp.height) / 2,
+          ),
+        );
+        nCurY += pillH + 16.0;
+      }
+
+      final nMaxW = innerW - 76.0;
+      final availNoteH = (nRect.bottom - 22.0 - nCurY).clamp(80.0, 500.0);
+      const noteSizes = <double>[25, 22.5, 20.5, 18.5, 16.5];
+      TextPainter? bestNTp;
+      for (final sz in noteSizes) {
+        final candidate = _layoutText(
+          noteText,
+          fontSize: sz,
+          fontWeight: FontWeight.w600,
+          color: subTextColor,
+          fontFamily: fontFamily,
+          textDirection: dir,
+          textAlign: TextAlign.center,
+          maxLines: 9,
+          maxWidth: nMaxW,
+          height: 1.62,
+        );
+        bestNTp = candidate;
+        if (!candidate.didExceedMaxLines && candidate.height <= availNoteH) {
+          break;
+        }
+      }
+      final nTp = bestNTp!;
+      final nTextY = nCurY + ((availNoteH - nTp.height).clamp(0.0, availNoteH)) / 2;
+      nTp.paint(canvas, Offset((w - nTp.width) / 2, nTextY));
+      nextY = nRect.bottom + 18.0;
+    }
+  } else if (hasTable) {
     final rawCols = rawTable['columns'] as List;
     final colHeaders = <String>[for (final c in rawCols) '$c'];
     final colCount = colHeaders.length;
@@ -1008,10 +1228,10 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
     nextY += pillH + 22.0;
   }
 
-  // 6. Framed Quote / Wisdom Card
+  // 6. Framed Quote / Wisdom Card (for table/schedule posters)
   final quoteText = '${spec['quote'] ?? ''}'.trim();
   final quoteSrc = '${spec['quoteSource'] ?? ''}'.trim();
-  if (quoteText.isNotEmpty) {
+  if (!isQuoteSpotlight && quoteText.isNotEmpty) {
     final quoteH = (h - nextY - 84.0).clamp(112.0, 176.0);
     final qRect = Rect.fromLTWH(sidePad, nextY, innerW, quoteH);
     final qRRect = RRect.fromRectAndRadius(qRect, const Radius.circular(24));

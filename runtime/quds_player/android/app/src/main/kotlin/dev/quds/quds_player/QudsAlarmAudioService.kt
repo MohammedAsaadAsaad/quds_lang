@@ -12,7 +12,9 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import java.io.File
@@ -20,6 +22,7 @@ import java.io.File
 class QudsAlarmAudioService : Service() {
     companion object {
         const val CHANNEL_ID = "quds_alarm_audio_channel_v1"
+        const val MEDIA_CHANNEL_ID = "quds_media_playback_channel_v1"
         const val LIVE_TIMER_CHANNEL_ID = "quds_live_timer_channel_v1"
         const val NOTIFICATION_ID = 94210
         const val ACTION_PLAY = "dev.quds.quds_player.ACTION_PLAY_ALARM_AUDIO"
@@ -280,6 +283,12 @@ class QudsAlarmAudioService : Service() {
         }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingGraceStop: Runnable? = null
+    private var isForegroundActive: Boolean = false
+    private var foregroundIsMedia: Boolean = false
+    private var currentTrackIsMedia: Boolean = false
+
     private var mediaPlayer: MediaPlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var pendingAfterPkg: String = ""
@@ -291,7 +300,13 @@ class QudsAlarmAudioService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun cancelPendingGraceStop() {
+        pendingGraceStop?.let { mainHandler.removeCallbacks(it) }
+        pendingGraceStop = null
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        cancelPendingGraceStop()
         val action = intent?.action ?: ACTION_PLAY
         if (action == ACTION_STOP) {
             synchronized(playerLock) {
@@ -309,6 +324,10 @@ class QudsAlarmAudioService : Service() {
         val stopLabel = intent?.getStringExtra("stopLabel") ?: "إيقاف"
         val mediaStream = intent?.getBooleanExtra("mediaStream", false) ?: false
         val startMs = (intent?.getIntExtra("startMs", 0) ?: 0).coerceAtLeast(0)
+        val isMedia = mediaStream ||
+            soundPath.startsWith("https://", ignoreCase = true) ||
+            soundPath.startsWith("http://", ignoreCase = true)
+        currentTrackIsMedia = isMedia
 
         pendingAfterPkg = intent?.getStringExtra("packageId") ?: ""
         pendingAfterTitle = intent?.getStringExtra("afterTitle") ?: ""
@@ -317,20 +336,33 @@ class QudsAlarmAudioService : Service() {
         pendingAfterBaseMs = intent?.getLongExtra("afterBaseMs", 0L) ?: 0L
         pendingAfterTimeoutMs = intent?.getLongExtra("afterTimeoutMs", 0L) ?: 0L
 
-        ensureChannel()
-        val notif = buildNotification(title, body, stopLabel)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notif,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                )
-            } else {
+        if (isMedia) {
+            ensureMediaChannel()
+        } else {
+            ensureChannel()
+        }
+        val notif = buildNotification(title, body, stopLabel, isMedia)
+        if (isForegroundActive && foregroundIsMedia == isMedia) {
+            try {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.notify(NOTIFICATION_ID, notif)
+            } catch (_: Throwable) {}
+        } else {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notif)
+                }
+            } catch (_: Throwable) {
                 startForeground(NOTIFICATION_ID, notif)
             }
-        } catch (_: Throwable) {
-            startForeground(NOTIFICATION_ID, notif)
+            isForegroundActive = true
+            foregroundIsMedia = isMedia
         }
 
         playAudio(soundPath, mediaStream, startMs)
@@ -338,6 +370,7 @@ class QudsAlarmAudioService : Service() {
     }
 
     private fun playAudio(soundPath: String, mediaStream: Boolean = false, startMs: Int = 0) {
+        cancelPendingGraceStop()
         releasePlayer()
         acquireWakeLock(longSession = mediaStream)
 
@@ -359,12 +392,31 @@ class QudsAlarmAudioService : Service() {
 
             mp.isLooping = false
             mp.setOnCompletionListener { player ->
+                var isCurrent = false
                 synchronized(playerLock) {
                     if (activePlayer === player) {
                         activeStopReason = "completed"
+                        isCurrent = true
                     }
                 }
-                stopPlaybackAndSelf()
+                if (useMediaStream && isCurrent) {
+                    // Release finished track cleanly while keeping the single silent media
+                    // notification steady for 3.5s so sequential tracks update in-place without spam!
+                    releasePlayer()
+                    cancelPendingGraceStop()
+                    val graceTask = Runnable {
+                        val stillIdle = synchronized(playerLock) {
+                            activePlayer == null && !activePreparing
+                        }
+                        if (stillIdle) {
+                            stopPlaybackAndSelf()
+                        }
+                    }
+                    pendingGraceStop = graceTask
+                    mainHandler.postDelayed(graceTask, 3500L)
+                } else {
+                    stopPlaybackAndSelf()
+                }
             }
             mp.setOnErrorListener { player, _, _ ->
                 synchronized(playerLock) {
@@ -543,6 +595,8 @@ class QudsAlarmAudioService : Service() {
     }
 
     private fun stopPlaybackAndSelf() {
+        cancelPendingGraceStop()
+        isForegroundActive = false
         releasePlayer()
         releaseWakeLock()
         postFollowUpIfConfigured()
@@ -558,6 +612,8 @@ class QudsAlarmAudioService : Service() {
     }
 
     override fun onDestroy() {
+        cancelPendingGraceStop()
+        isForegroundActive = false
         releasePlayer()
         releaseWakeLock()
         super.onDestroy()
@@ -580,7 +636,30 @@ class QudsAlarmAudioService : Service() {
         nm.createNotificationChannel(ch)
     }
 
-    private fun buildNotification(title: String, body: String, stopLabel: String): Notification {
+    private fun ensureMediaChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(MEDIA_CHANNEL_ID) != null) return
+        val ch = NotificationChannel(
+            MEDIA_CHANNEL_ID,
+            "Quds Media Playback",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Quiet ongoing media playback controls for Quds .qapp packages"
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        nm.createNotificationChannel(ch)
+    }
+
+    private fun buildNotification(
+        title: String,
+        body: String,
+        stopLabel: String,
+        isMedia: Boolean = false
+    ): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
@@ -592,8 +671,9 @@ class QudsAlarmAudioService : Service() {
         }
         val stopPi = PendingIntent.getService(this, 94212, stopIntent, piFlags)
 
+        val channelId = if (isMedia) MEDIA_CHANNEL_ID else CHANNEL_ID
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
+            Notification.Builder(this, channelId)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
@@ -604,9 +684,10 @@ class QudsAlarmAudioService : Service() {
             .setContentText(if (body.isNotBlank()) body else "جاري التشغيل في الخلفية")
             .setContentIntent(openPi)
             .setOngoing(true)
-            .setCategory(Notification.CATEGORY_ALARM)
+            .setOnlyAlertOnce(true)
+            .setCategory(if (isMedia) Notification.CATEGORY_SERVICE else Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setShowWhen(true)
+            .setShowWhen(!isMedia)
 
         val stopAction = Notification.Action.Builder(
             null,

@@ -6,7 +6,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.bluetooth.BluetoothManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -50,6 +52,7 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
     private val channelName = "quds.runtime/shortcuts"
     private val systemServiceChannelName = "quds.runtime/system_service"
     private val capabilitiesChannelName = "quds.runtime/capabilities"
+    private val homeWidgetsChannelName = "quds.runtime/home_widgets"
     private val pickQappRequestCode = 9412
     private val pickMultiQappRequestCode = 9413
     private val osPermRequestCode = 9420
@@ -64,6 +67,7 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
     private var methodChannel: MethodChannel? = null
     private var systemServiceChannel: MethodChannel? = null
     private var capabilitiesChannel: MethodChannel? = null
+    private var homeWidgetsChannel: MethodChannel? = null
 
     // General-purpose lazy hardware orientation / magnetic compass state
     private var compassRequested: Boolean = false
@@ -178,6 +182,11 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
     override fun onPause() {
         stopCompassListener()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        QudsWidgetRenderManager.attachForegroundChannel(null)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -759,6 +768,101 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                     val pending = pendingOpenStorageManager
                     pendingOpenStorageManager = false
                     result.success(pending)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        val hwCh = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, homeWidgetsChannelName)
+        homeWidgetsChannel = hwCh
+        QudsWidgetRenderManager.attachForegroundChannel(hwCh)
+        hwCh.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getWidgetConfig" -> {
+                    val wid = call.argument<Number>("widgetId")?.toInt() ?: AppWidgetManager.INVALID_APPWIDGET_ID
+                    val rec = QudsHomeWidgetStore.get(this, wid)
+                    if (rec == null) {
+                        result.success(null)
+                    } else {
+                        result.success(rec.toFlutterRequestMap(this))
+                    }
+                }
+                "saveAndFinishWidgetConfig" -> {
+                    try {
+                        val wid = call.argument<Number>("widgetId")?.toInt() ?: AppWidgetManager.INVALID_APPWIDGET_ID
+                        val pkgId = call.argument<String>("packageId")?.trim().orEmpty()
+                        val pkgName = call.argument<String>("packageName")?.trim().orEmpty().ifEmpty { pkgId }
+                        val qappPath = call.argument<String>("qappPath")?.trim().orEmpty()
+                        val workDirPath = call.argument<String>("workDirPath")?.trim().orEmpty()
+                        val configJson = call.argument<String>("configJson") ?: "{}"
+                        val widthDp = call.argument<Number>("widthDp")?.toFloat() ?: 320f
+                        val heightDp = call.argument<Number>("heightDp")?.toFloat() ?: 160f
+                        val refreshMin = call.argument<Number>("refreshMinutes")?.toInt() ?: 15
+                        val nextUpdateMs = call.argument<Number>("nextUpdateMs")?.toLong() ?: 0L
+                        val pngBytes = call.argument<ByteArray>("pngBytes")
+
+                        if (wid > 0 && pkgId.isNotEmpty()) {
+                            val record = QudsHomeWidgetStore.WidgetRecord(
+                                widgetId = wid,
+                                packageId = pkgId,
+                                packageName = pkgName,
+                                qappPath = qappPath,
+                                workDirPath = workDirPath,
+                                configJson = configJson,
+                                widthDp = widthDp.coerceIn(80f, 600f),
+                                heightDp = heightDp.coerceIn(48f, 600f),
+                                refreshMinutes = refreshMin.coerceIn(1, 720),
+                                nextUpdateMs = nextUpdateMs,
+                                lastUpdatedMs = System.currentTimeMillis(),
+                            )
+                            QudsHomeWidgetStore.save(this, record)
+                            if (pngBytes != null && pngBytes.isNotEmpty()) {
+                                QudsHomeWidgetStore.saveRenderedPng(this, wid, pngBytes)
+                            }
+                            QudsHomeWidgetStore.applyToAppWidgetManager(this, wid)
+                            QudsWidgetUpdateScheduler.scheduleNext(this, record)
+                        }
+                        result.success(mapOf("ok" to true, "widgetId" to wid))
+                        if (this is WidgetConfigActivity) {
+                            this.finishWithWidgetResult(true, wid)
+                        }
+                    } catch (e: Throwable) {
+                        result.success(mapOf("ok" to false, "error" to (e.message ?: e.toString())))
+                    }
+                }
+                "cancelWidgetConfig" -> {
+                    val wid = call.argument<Number>("widgetId")?.toInt() ?: AppWidgetManager.INVALID_APPWIDGET_ID
+                    result.success(true)
+                    if (this is WidgetConfigActivity) {
+                        this.finishWithWidgetResult(false, wid)
+                    }
+                }
+                "refreshWidgetsForPackage" -> {
+                    val pkgId = call.argument<String>("packageId")?.trim().orEmpty()
+                    if (pkgId.isNotEmpty()) {
+                        QudsWidgetRenderManager.enqueueRenderForPackage(this, pkgId)
+                    } else {
+                        QudsWidgetRenderManager.enqueueRenderAll(this)
+                    }
+                    result.success(mapOf("ok" to true, "refreshed" to true))
+                }
+                "pinHomeWidget" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val mgr = AppWidgetManager.getInstance(this)
+                        val provider = ComponentName(this, QudsHomeWidgetProvider::class.java)
+                        if (mgr.isRequestPinAppWidgetSupported) {
+                            val requested = mgr.requestPinAppWidget(provider, null, null)
+                            result.success(mapOf("ok" to requested, "supported" to true, "requested" to requested))
+                        } else {
+                            result.success(mapOf("ok" to false, "supported" to false))
+                        }
+                    } else {
+                        result.success(mapOf("ok" to false, "supported" to false))
+                    }
+                }
+                "listActiveWidgets" -> {
+                    val list = QudsHomeWidgetStore.getAll(this).map { it.toFlutterRequestMap(this) }
+                    result.success(list)
                 }
                 else -> result.notImplemented()
             }

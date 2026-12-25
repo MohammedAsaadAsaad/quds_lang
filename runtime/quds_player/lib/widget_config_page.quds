@@ -1,0 +1,617 @@
+# شاشة إعداد ودجت الشاشة الرئيسية التفاعلي (Quds Home Widget Configurator) — 100% بلغة قدس (Quds 1.2)
+use dart:convert
+use dart:io
+use dart:typed_data
+use package:flutter/material.dart
+use package:flutter/services.dart
+use package:quds/interpreter.dart
+use package:quds_codepush_flutter/quds_codepush_flutter.dart
+use qapp_library_store
+
+class QudsWidgetConfigPage extends StatefulWidget:
+  widgetId: int = -1
+  widthDp: double = 320.0
+  heightDp: double = 160.0
+  preselectPackageId: String = ""
+  isArabic: bool = true
+  isDark: bool = true
+
+  createState() -> State<QudsWidgetConfigPage> = _QudsWidgetConfigPageState()
+
+class _QudsWidgetConfigPageState extends State<QudsWidgetConfigPage>:
+  var loading: bool = true
+  var renderingPreview: bool = false
+  var saving: bool = false
+  var errorText: String = ""
+  var widgetApps: List<InstalledQappRecord> = List<InstalledQappRecord>.empty(growable: true)
+  var selectedApp: InstalledQappRecord? = null
+  var schema: Map<String, Object?> = Map<String, Object?>()
+  var configValues: Map<String, Object?> = Map<String, Object?>()
+  var previewPng: Uint8List? = null
+  var previewW: double = 320.0
+  var previewH: double = 160.0
+  var lastNextUpdateMs: int = 0
+  var lastRefreshMinutes: int = 15
+
+  t(ar: String, en: String) -> String:
+    if widget.isArabic:
+      return ar
+    return en
+
+  initState() -> void:
+    super.initState()
+    previewW = if widget.widthDp >= 80.0: widget.widthDp else: 320.0
+    previewH = if widget.heightDp >= 48.0: widget.heightDp else: 160.0
+    _loadInitial()
+
+  _loadInitial() async -> Future<void>:
+    try:
+      allApps = await loadInstalledQapps()
+      supported = List<InstalledQappRecord>.empty(growable: true)
+      for rec in allApps:
+        if qappBytesSupportHomeWidget(rec.bytes):
+          supported.add(rec)
+
+      var existingPkgId = widget.preselectPackageId.trim()
+      var existingCfg = Map<String, Object?>()
+      if Platform.isAndroid and widget.widgetId > 0 and not Platform.environment.containsKey("FLUTTER_TEST"):
+        try:
+          ch = MethodChannel("quds.runtime/home_widgets")
+          getArgs = Map<String, Object?>()
+          getArgs["widgetId"] = widget.widgetId
+          raw = await ch.invokeMethod<dynamic>("getWidgetConfig", getArgs)
+          if raw is Map:
+            rm = raw as Map<dynamic, dynamic>
+            savedPkg = "{rm["packageId"] ?? ""}".trim()
+            if savedPkg.isNotEmpty:
+              existingPkgId = savedPkg
+            rawCfgStr = "{rm["configJson"] ?? ""}".trim()
+            if rawCfgStr.isNotEmpty:
+              try:
+                dec = jsonDecode(rawCfgStr)
+                if dec is Map:
+                  for e in (dec as Map<dynamic, dynamic>).entries:
+                    existingCfg["{e.key}"] = e.value
+              catch e:
+                existingCfg = existingCfg
+        catch e:
+          existingPkgId = existingPkgId
+
+      var chosen: InstalledQappRecord? = null
+      if existingPkgId.isNotEmpty:
+        for rec in supported:
+          if rec.info.manifest.id == existingPkgId:
+            chosen = rec
+            break
+      if chosen == null and supported.isNotEmpty:
+        chosen = supported[0]
+
+      if mounted:
+        upd = () -> :
+          widgetApps = supported
+          loading = false
+        setState(upd)
+
+      if chosen != null:
+        chosenRec = chosen as InstalledQappRecord
+        await _selectPackage(chosenRec, existingCfg)
+    catch e:
+      if mounted:
+        updErr = () -> :
+          loading = false
+          errorText = "{e}"
+        setState(updErr)
+
+  _selectPackage(rec: InstalledQappRecord, seedConfig: Map<String, Object?>?) async -> Future<void>:
+    if mounted:
+      updStart = () -> :
+        selectedApp = rec
+        renderingPreview = true
+        errorText = ""
+      setState(updStart)
+
+    loadedSchema = await inspectQappHomeWidgetSchema(
+      qappPath: rec.filePath,
+      workDirPath: rec.workDirPath,
+      packageId: rec.info.manifest.id
+    )
+
+    mergedCfg = Map<String, Object?>()
+    rawFields = loadedSchema["fields"]
+    if rawFields is List:
+      for f in (rawFields as List<dynamic>):
+        if f is Map:
+          fm = f as Map<dynamic, dynamic>
+          k = "{fm["key"] ?? ""}".trim()
+          if k.isNotEmpty and fm.containsKey("default"):
+            mergedCfg[k] = fm["default"]
+    if seedConfig != null:
+      for e in seedConfig.entries:
+        mergedCfg[e.key] = e.value
+
+    defRef = loadedSchema["defaultRefreshMinutes"]
+    var refMin = if defRef is num: defRef.toInt() else: 15
+    cfgRef = mergedCfg["refreshMinutes"]
+    if cfgRef != null:
+      parsedRef = int.tryParse("{cfgRef}")
+      if parsedRef != null and parsedRef > 0:
+        refMin = parsedRef
+
+    if mounted:
+      updSchema = () -> :
+        schema = loadedSchema
+        configValues = mergedCfg
+        lastRefreshMinutes = refMin
+      setState(updSchema)
+
+    await _refreshPreview()
+
+  _refreshPreview() async -> Future<void>:
+    app = selectedApp
+    if app == null:
+      return
+    if mounted:
+      updBusy = () -> :
+        renderingPreview = true
+        errorText = ""
+      setState(updBusy)
+
+    rendered = await renderQappHomeWidget(
+      qappPath: app.filePath,
+      workDirPath: app.workDirPath,
+      packageId: app.info.manifest.id,
+      widthDp: previewW,
+      heightDp: previewH,
+      config: configValues,
+      widgetId: if widget.widgetId > 0: widget.widgetId else: 0,
+      isDark: widget.isDark,
+      rasterizePng: true
+    )
+
+    if mounted:
+      updDone = () -> :
+        renderingPreview = false
+        if rendered.ok:
+          previewPng = rendered.pngBytes
+          lastNextUpdateMs = rendered.nextUpdateMs
+          lastRefreshMinutes = rendered.refreshMinutes
+          errorText = ""
+        else:
+          errorText = rendered.error
+      setState(updDone)
+
+  _updateField(key: String, value: Object?) -> void:
+    nextMap = Map<String, Object?>()
+    for e in configValues.entries:
+      nextMap[e.key] = e.value
+    nextMap[key] = value
+    var nextRef = lastRefreshMinutes
+    if key == "refreshMinutes":
+      parsed = int.tryParse("{value}")
+      if parsed != null and parsed > 0:
+        nextRef = parsed
+    upd = () -> :
+      configValues = nextMap
+      lastRefreshMinutes = nextRef
+    setState(upd)
+    _refreshPreview()
+
+  _setPreviewPreset(w: double, h: double) -> void:
+    upd = () -> :
+      previewW = w
+      previewH = h
+    setState(upd)
+    _refreshPreview()
+
+  _saveAndFinish() async -> Future<void>:
+    app = selectedApp
+    if app == null or saving:
+      return
+    if mounted:
+      updS = () -> :
+        saving = true
+        errorText = ""
+      setState(updS)
+
+    targetW = if widget.widthDp >= 80.0: widget.widthDp else: previewW
+    targetH = if widget.heightDp >= 48.0: widget.heightDp else: previewH
+    rendered = await renderQappHomeWidget(
+      qappPath: app.filePath,
+      workDirPath: app.workDirPath,
+      packageId: app.info.manifest.id,
+      widthDp: targetW,
+      heightDp: targetH,
+      config: configValues,
+      widgetId: if widget.widgetId > 0: widget.widgetId else: 0,
+      isDark: widget.isDark,
+      rasterizePng: true
+    )
+
+    if not rendered.ok or rendered.pngBytes == null:
+      if mounted:
+        updFail = () -> :
+          saving = false
+          errorText = if rendered.error.isNotEmpty: rendered.error else: t("تعذّر رسم الودجت", "Failed to render widget")
+        setState(updFail)
+      return
+
+    var refMin = rendered.refreshMinutes
+    cfgRef = configValues["refreshMinutes"]
+    if cfgRef != null:
+      parsed = int.tryParse("{cfgRef}")
+      if parsed != null and parsed > 0:
+        refMin = parsed
+
+    if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+      try:
+        ch = MethodChannel("quds.runtime/home_widgets")
+        m = app.info.manifest
+        saveArgs = Map<String, Object?>()
+        saveArgs["widgetId"] = widget.widgetId
+        saveArgs["packageId"] = m.id
+        saveArgs["packageName"] = m.displayName(isArabic: widget.isArabic)
+        saveArgs["qappPath"] = app.filePath
+        saveArgs["workDirPath"] = app.workDirPath
+        saveArgs["configJson"] = jsonEncode(configValues)
+        saveArgs["widthDp"] = targetW
+        saveArgs["heightDp"] = targetH
+        saveArgs["refreshMinutes"] = refMin
+        saveArgs["nextUpdateMs"] = rendered.nextUpdateMs
+        saveArgs["pngBytes"] = rendered.pngBytes
+        await ch.invokeMethod<dynamic>("saveAndFinishWidgetConfig", saveArgs)
+      catch e:
+        if mounted:
+          updE = () -> :
+            saving = false
+            errorText = "{e}"
+          setState(updE)
+        return
+
+    if mounted:
+      updOk = () -> :
+        saving = false
+      setState(updOk)
+      if Navigator.of(context).canPop():
+        Navigator.of(context).pop(true)
+
+  _cancelConfig() async -> Future<void>:
+    if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+      try:
+        ch = MethodChannel("quds.runtime/home_widgets")
+        cArgs = Map<String, Object?>()
+        cArgs["widgetId"] = widget.widgetId
+        await ch.invokeMethod<dynamic>("cancelWidgetConfig", cArgs)
+      catch e:
+        errorText = errorText
+    if mounted and Navigator.of(context).canPop():
+      Navigator.of(context).pop(false)
+
+  _buildPreviewCard(cardBg: Color, borderCol: Color, fg: Color, subFg: Color) -> Widget:
+    png = previewPng
+    aspect = (previewW / previewH).clamp(0.75, 4.5)
+    presetChip = (lbl: String, pw: double, ph: double) -> :
+      active = (previewW - pw).abs() < 4.0 and (previewH - ph).abs() < 4.0
+      return InkWell(
+        borderRadius: BorderRadius.circular(10.0),
+        onTap: () -> _setPreviewPreset(pw, ph),
+        child: Container(
+          padding: EdgeInsets.symmetric(horizontal: 10.0, vertical: 5.0),
+          decoration: BoxDecoration(
+            color: if active: Color(0xFF0D9488) else: cardBg,
+            borderRadius: BorderRadius.circular(10.0),
+            border: Border.all(color: if active: Color(0xFF2DD4BF) else: borderCol)
+          ),
+          child: Text(lbl, style: TextStyle(color: if active: Colors.white else: subFg, fontSize: 11.0, fontWeight: FontWeight.w800))
+        )
+      )
+
+    return Container:
+      padding: EdgeInsets.all(14.0)
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: if widget.isDark: [Color(0xFF0A1628), Color(0xFF0F233A)] else: [Color(0xFFE6F4F1), Color(0xFFF3F8FB)],
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft
+        ),
+        borderRadius: BorderRadius.circular(20.0),
+        border: Border.all(color: borderCol)
+      )
+      child: Column:
+        crossAxisAlignment: CrossAxisAlignment.stretch
+        children:
+          Row:
+            mainAxisAlignment: MainAxisAlignment.spaceBetween
+            children:
+              Row:
+                children:
+                  Icon(Icons.widgets_rounded, size: 17.0, color: Color(0xFFF59E0B))
+                  SizedBox(width: 6.0)
+                  Text(t("معاينة حيّة للودجت", "Live Widget Preview"), style: TextStyle(color: fg, fontSize: 13.0, fontWeight: FontWeight.w800))
+              Text("{previewW.toInt()}×{previewH.toInt()} dp", style: TextStyle(color: subFg, fontSize: 11.0, fontFamily: "JetBrainsMono"))
+          SizedBox(height: 12.0)
+          Center:
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 340.0, maxHeight: 240.0),
+              child: AspectRatio(
+                aspectRatio: aspect,
+                child: if renderingPreview and png == null:
+                  Container(
+                    decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(20.0)),
+                    child: Center(child: CircularProgressIndicator(strokeWidth: 2.4, color: Color(0xFF14B8A6)))
+                  )
+                else if png != null:
+                  Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(20.0),
+                        child: Image.memory(png, fit: BoxFit.fill, gaplessPlayback: true)
+                      ),
+                      if renderingPreview:
+                        Positioned(
+                          top: 8.0,
+                          left: 8.0,
+                          child: Container(
+                            padding: EdgeInsets.all(5.0),
+                            decoration: BoxDecoration(color: Color(0xAA000000), shape: BoxShape.circle),
+                            child: SizedBox(width: 14.0, height: 14.0, child: CircularProgressIndicator(strokeWidth: 2.0, color: Color(0xFFFDE68A)))
+                          )
+                        )
+                    ]
+                  )
+                else:
+                  Container(
+                    decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(20.0), border: Border.all(color: borderCol)),
+                    child: Center(child: Text(t("اختر حزمة لعرض المعاينة", "Select a package to preview"), style: TextStyle(color: subFg, fontSize: 12.0)))
+                  )
+              )
+            )
+          SizedBox(height: 12.0)
+          Wrap:
+            spacing: 6.0
+            runSpacing: 6.0
+            alignment: WrapAlignment.center
+            children:
+              presetChip(t("صغير 2×1", "Small 2×1"), 155.0, 105.0)
+              presetChip(t("شريط 4×1", "Strip 4×1"), 330.0, 88.0)
+              presetChip(t("متوسط 4×2", "Medium 4×2"), 330.0, 168.0)
+              presetChip(t("كبير 4×4", "Large 4×4"), 330.0, 290.0)
+
+  _buildPackagePicker(cardBg: Color, borderCol: Color, fg: Color, subFg: Color) -> Widget:
+    var cards = List<Widget>.empty(growable: true)
+    curId = if selectedApp != null: selectedApp!.info.manifest.id else: ""
+    for rec in widgetApps:
+      m = rec.info.manifest
+      isSel = m.id == curId
+      iconBytes = rec.iconPng
+      cards.add(
+        Padding(
+          padding: EdgeInsets.only(bottom: 8.0),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14.0),
+            onTap: () -> _selectPackage(rec, null),
+            child: Container(
+              padding: EdgeInsets.all(11.0),
+              decoration: BoxDecoration(
+                color: if isSel: Color(0xFF0D9488).withValues(alpha: 0.14) else: cardBg,
+                borderRadius: BorderRadius.circular(14.0),
+                border: Border.all(color: if isSel: Color(0xFF14B8A6) else: borderCol, width: if isSel: 1.6 else: 1.0)
+              ),
+              child: Row(
+                children: [
+                  if iconBytes != null and iconBytes.isNotEmpty:
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(11.0),
+                      child: Image.memory(iconBytes, width: 42.0, height: 42.0, fit: BoxFit.cover)
+                    )
+                  else:
+                    Container(
+                      width: 42.0,
+                      height: 42.0,
+                      decoration: BoxDecoration(color: Color(0xFF0D9488).withValues(alpha: 0.2), borderRadius: BorderRadius.circular(11.0)),
+                      child: Icon(Icons.widgets_rounded, color: Color(0xFF14B8A6), size: 22.0)
+                    ),
+                  SizedBox(width: 11.0),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(m.displayName(isArabic: widget.isArabic), style: TextStyle(color: fg, fontSize: 14.0, fontWeight: FontWeight.w800)),
+                        SizedBox(height: 2.0),
+                        Text("v{m.version} · {m.id}", maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: subFg, fontSize: 11.0, fontFamily: "JetBrainsMono"))
+                      ]
+                    )
+                  ),
+                  Icon(if isSel: Icons.check_circle_rounded else: Icons.radio_button_unchecked_rounded, color: if isSel: Color(0xFF14B8A6) else: subFg, size: 22.0)
+                ]
+              )
+            )
+          )
+        )
+      )
+
+    return Column:
+      crossAxisAlignment: CrossAxisAlignment.stretch
+      children:
+        Text(t("١. اختر الحزمة المراد عرضها", "1. Choose Package to Display"), style: TextStyle(color: fg, fontSize: 14.5, fontWeight: FontWeight.w900))
+        SizedBox(height: 8.0)
+        if cards.isEmpty:
+          Container(
+            padding: EdgeInsets.all(16.0),
+            decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14.0), border: Border.all(color: borderCol)),
+            child: Text(
+              t("لا توجد حزم مثبّتة تدعم ودجت الشاشة الرئيسية حالياً. ثبّت حزمة داعمة (مثل مواقيت الصلاة v6.0+) داخل مشغّل قدس ثم أعد المحاولة.", "No installed .qapp packages declare renderHomeWidget() yet. Install a widget-enabled package (e.g., Prayer Times v6.0+) in Quds Player."),
+              style: TextStyle(color: subFg, fontSize: 12.5, height: 1.5)
+            )
+          )
+        else:
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: cards)
+
+  _buildSchemaFields(cardBg: Color, borderCol: Color, fg: Color, subFg: Color) -> Widget:
+    rawFields = schema["fields"]
+    if not (rawFields is List) or (rawFields as List<dynamic>).isEmpty:
+      return SizedBox.shrink()
+
+    var widgets = List<Widget>.empty(growable: true)
+    for raw in (rawFields as List<dynamic>):
+      if not (raw is Map):
+        continue
+      fm = raw as Map<dynamic, dynamic>
+      key = "{fm["key"] ?? ""}".trim()
+      fieldLabel = "{fm["label"] ?? key}".trim()
+      ftype = "{fm["type"] ?? "select"}".trim()
+      if key.isEmpty:
+        continue
+
+      if ftype == "bool":
+        curBool = configValues[key] == true
+        widgets.add(
+          Container(
+            margin: EdgeInsets.only(bottom: 9.0),
+            padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 6.0),
+            decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(13.0), border: Border.all(color: borderCol)),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(fieldLabel, style: TextStyle(color: fg, fontSize: 13.5, fontWeight: FontWeight.w700))
+                ),
+                Switch(
+                  value: curBool,
+                  activeThumbColor: Color(0xFF14B8A6),
+                  onChanged: (v: bool) -> _updateField(key, v)
+                )
+              ]
+            )
+          )
+        )
+      else:
+        curVal = "{configValues[key] ?? fm["default"] ?? ""}"
+        rawOpts = fm["options"]
+        var chips = List<Widget>.empty(growable: true)
+        if rawOpts is List:
+          for opt in (rawOpts as List<dynamic>):
+            if opt is Map:
+              om = opt as Map<dynamic, dynamic>
+              ov = "{om["value"] ?? ""}"
+              ol = "{om["label"] ?? ov}"
+              isSel = curVal == ov
+              chips.add(
+                InkWell(
+                  borderRadius: BorderRadius.circular(11.0),
+                  onTap: () -> _updateField(key, ov),
+                  child: Container(
+                    padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 7.5),
+                    decoration: BoxDecoration(
+                      color: if isSel: Color(0xFF0D9488) else: cardBg,
+                      borderRadius: BorderRadius.circular(11.0),
+                      border: Border.all(color: if isSel: Color(0xFF2DD4BF) else: borderCol)
+                    ),
+                    child: Text(ol, style: TextStyle(color: if isSel: Colors.white else: fg, fontSize: 12.2, fontWeight: if isSel: FontWeight.w800 else: FontWeight.w600))
+                  )
+                )
+              )
+        widgets.add(
+          Container(
+            margin: EdgeInsets.only(bottom: 10.0),
+            padding: EdgeInsets.all(12.0),
+            decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14.0), border: Border.all(color: borderCol)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(fieldLabel, style: TextStyle(color: fg, fontSize: 13.2, fontWeight: FontWeight.w800)),
+                SizedBox(height: 8.0),
+                Wrap(spacing: 7.0, runSpacing: 7.0, children: chips)
+              ]
+            )
+          )
+        )
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(height: 8.0),
+        Text(t("٢. إعدادات عرض الودجت والتحديث", "2. Widget Display & Refresh Settings"), style: TextStyle(color: fg, fontSize: 14.5, fontWeight: FontWeight.w900)),
+        SizedBox(height: 8.0),
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: widgets)
+      ]
+    )
+
+  build(context: BuildContext) -> Widget:
+    bg = if widget.isDark: Color(0xFF070C13) else: Color(0xFFF3F6FB)
+    cardBg = if widget.isDark: Color(0xFF101722) else: Color(0xFFFFFFFF)
+    borderCol = if widget.isDark: Color(0xFF1E293B) else: Color(0xFFD9E2EC)
+    fg = if widget.isDark: Color(0xFFF8FAFC) else: Color(0xFF0F172A)
+    subFg = if widget.isDark: Color(0xFF94A3B8) else: Color(0xFF475569)
+
+    var contentItems = List<Widget>.empty(growable: true)
+    contentItems.add(_buildPreviewCard(cardBg, borderCol, fg, subFg))
+    contentItems.add(SizedBox(height: 16.0))
+    contentItems.add(_buildPackagePicker(cardBg, borderCol, fg, subFg))
+    if selectedApp != null:
+      contentItems.add(_buildSchemaFields(cardBg, borderCol, fg, subFg))
+    if errorText.isNotEmpty:
+      contentItems.add(
+        Container(
+          margin: EdgeInsets.only(top: 10.0),
+          padding: EdgeInsets.all(11.0),
+          decoration: BoxDecoration(color: Color(0x22E11D48), borderRadius: BorderRadius.circular(12.0), border: Border.all(color: Color(0xFFE11D48))),
+          child: Text(errorText, style: TextStyle(color: Color(0xFFFDA4AF), fontSize: 12.0))
+        )
+      )
+
+    var bodyWidget: Widget = Center(child: CircularProgressIndicator(color: Color(0xFF14B8A6)))
+    if not loading:
+      bodyWidget = Column(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(14.0, 12.0, 14.0, 20.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: contentItems
+              )
+            )
+          ),
+          SafeArea(
+            top: false,
+            child: Container(
+              padding: EdgeInsets.fromLTRB(14.0, 10.0, 14.0, 12.0),
+              decoration: BoxDecoration(color: cardBg, border: Border(top: BorderSide(color: borderCol))),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Color(0xFF0D9488),
+                        foregroundColor: Colors.white,
+                        padding: EdgeInsets.symmetric(vertical: 14.0),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14.0))
+                      ),
+                      onPressed: if selectedApp == null or saving: null else: _saveAndFinish,
+                      icon: if saving: SizedBox(width: 18.0, height: 18.0, child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white)) else: Icon(Icons.check_circle_rounded, size: 20.0),
+                      label: Text(
+                        if saving: t("جارٍ الحفظ والتثبيت...", "Saving & Rendering...") else: t("حفظ وإضافة للشاشة الرئيسية", "Save & Add to Home Screen"),
+                        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900)
+                      )
+                    )
+                  )
+                ]
+              )
+            )
+          )
+        ]
+      )
+
+    return Scaffold(
+      backgroundColor: bg,
+      appBar: AppBar(
+        backgroundColor: cardBg,
+        elevation: 0.0,
+        title: Text(t("إعداد ودجت الشاشة الرئيسية", "Configure Home Widget"), style: TextStyle(color: fg, fontSize: 16.5, fontWeight: FontWeight.w900)),
+        leading: IconButton(
+          icon: Icon(Icons.close_rounded, color: fg),
+          onPressed: _cancelConfig
+        )
+      ),
+      body: bodyWidget
+    )

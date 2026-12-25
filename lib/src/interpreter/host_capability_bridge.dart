@@ -52,6 +52,8 @@ class QappPlatformCapabilityDelegate {
     this.onRequestBatteryOpt,
     this.onHaptic,
     this.onShareImageCard,
+    this.onRefreshHomeWidgets,
+    this.onPinHomeWidget,
     this.onStartPackageService,
     this.onStopPackageService,
   });
@@ -145,6 +147,12 @@ class QappPlatformCapabilityDelegate {
     String workDirPath,
     Map<String, Object?> spec,
   )? onShareImageCard;
+  final Future<Map<String, Object?>> Function(String packageId)?
+      onRefreshHomeWidgets;
+  final Future<Map<String, Object?>> Function(
+    String packageId,
+    Map<String, Object?> config,
+  )? onPinHomeWidget;
   final Future<Map<String, Object?>> Function(
     String packageId,
     String instanceId,
@@ -1054,6 +1062,18 @@ class QappHostCapabilityBridge {
             'unsupported': true,
             'error': 'Image card sharing is not attached to this host.',
           };
+
+        case 'refresh_home_widgets':
+          if (_delegate.onRefreshHomeWidgets != null) {
+            return await _delegate.onRefreshHomeWidgets!(packageId);
+          }
+          return {'ok': true, 'refreshed': false};
+
+        case 'pin_home_widget':
+          if (_delegate.onPinHomeWidget != null) {
+            return await _delegate.onPinHomeWidget!(packageId, payload);
+          }
+          return {'ok': false, 'supported': false};
 
         // ── Local / LAN HTTP Server ────────────────────────────────────────
         case 'http_server_start':

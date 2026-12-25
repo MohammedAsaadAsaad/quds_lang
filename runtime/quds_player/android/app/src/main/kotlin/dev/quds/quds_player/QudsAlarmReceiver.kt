@@ -111,6 +111,11 @@ class QudsAlarmReceiver : BroadcastReceiver() {
                 afterBaseMs = triggerAtMs,
                 afterTimeoutMs = afterTimeoutMs
             )
+            if (packageId.isNotEmpty()) {
+                try {
+                    QudsWidgetRenderManager.enqueueRenderForPackage(context, packageId)
+                } catch (_: Throwable) {}
+            }
         } finally {
             try {
                 if (wake?.isHeld == true) wake.release()

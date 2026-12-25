@@ -10,6 +10,7 @@ use player_home_page
 use player_settings_store
 use qapp_library_store
 use quds_ui_app_page
+use widget_config_page
 
 _extractLaunchPath(args: List<String>) -> String?:
   var i = 0
@@ -39,6 +40,12 @@ class _StandaloneRouteTarget:
   qappPath: String = ""
   packageId: String = ""
 
+class _WidgetConfigRouteTarget:
+  widgetId: int = -1
+  widthDp: double = 320.0
+  heightDp: double = 160.0
+  preselectPkgId: String = ""
+
 _parseStandaloneInitialRoute(routeName: String) -> _StandaloneRouteTarget?:
   trimmed = routeName.trim()
   if not trimmed.startsWith("/standalone"):
@@ -52,21 +59,43 @@ _parseStandaloneInitialRoute(routeName: String) -> _StandaloneRouteTarget?:
     return null
   return _StandaloneRouteTarget(qappPath: p, packageId: pkg)
 
+_parseWidgetConfigInitialRoute(routeName: String) -> _WidgetConfigRouteTarget?:
+  trimmed = routeName.trim()
+  if not trimmed.startsWith("/widget-config"):
+    return null
+  parsed = Uri.tryParse(trimmed)
+  if parsed == null:
+    return null
+  wid = int.tryParse(parsed.queryParameters["widgetId"] ?? "-1") ?? -1
+  w = double.tryParse(parsed.queryParameters["widthDp"] ?? "320") ?? 320.0
+  h = double.tryParse(parsed.queryParameters["heightDp"] ?? "160") ?? 160.0
+  pkg = (parsed.queryParameters["pkg"] ?? "").trim()
+  return _WidgetConfigRouteTarget(widgetId: wid, widthDp: w, heightDp: h, preselectPkgId: pkg)
+
 main(args: List<String>) -> void:
   WidgetsFlutterBinding.ensureInitialized()
   var launchPath = _extractLaunchPath(args)
   var launchPkgId = _extractAppIdArg(args)
-  routeTarget = _parseStandaloneInitialRoute(PlatformDispatcher.instance.defaultRouteName)
+  defaultRoute = PlatformDispatcher.instance.defaultRouteName
+  routeTarget = _parseStandaloneInitialRoute(defaultRoute)
   if routeTarget != null:
     if routeTarget.qappPath.isNotEmpty:
       launchPath = routeTarget.qappPath
     if routeTarget.packageId.isNotEmpty:
       launchPkgId = routeTarget.packageId
-  runApp(QudsPlayerApp(launchQappPath: launchPath, launchPackageId: launchPkgId))
+  widgetCfgTarget = _parseWidgetConfigInitialRoute(defaultRoute)
+  runApp(
+    QudsPlayerApp(
+      launchQappPath: launchPath,
+      launchPackageId: launchPkgId,
+      widgetConfigTarget: widgetCfgTarget
+    )
+  )
 
 class QudsPlayerApp extends StatefulWidget:
   launchQappPath: String? = null
   launchPackageId: String? = null
+  widgetConfigTarget: _WidgetConfigRouteTarget? = null
 
   createState() -> State<QudsPlayerApp> = _QudsPlayerAppState()
 
@@ -119,7 +148,8 @@ class _QudsPlayerAppState extends State<QudsPlayerApp>:
     launchTarget = widget.launchQappPath ?? ""
     launchPkg = widget.launchPackageId ?? ""
     isDirectStandalone = launchTarget.isNotEmpty or launchPkg.isNotEmpty
-    homeWidget = if isDirectStandalone: _DirectQappWindowHost(qappPath: launchTarget, packageId: launchPkg, isArabic: isArabic) else: QudsPlayerHomePage(isArabic: isArabic, isDark: isDark, settings: settings, onToggleLanguage: _toggleLang, onToggleTheme: _toggleTheme, onSettingsChanged: _persistSettings)
+    wCfg = widget.widgetConfigTarget
+    homeWidget = if wCfg != null: QudsWidgetConfigPage(widgetId: wCfg.widgetId, widthDp: wCfg.widthDp, heightDp: wCfg.heightDp, preselectPackageId: wCfg.preselectPkgId, isArabic: isArabic, isDark: isDark) else if isDirectStandalone: _DirectQappWindowHost(qappPath: launchTarget, packageId: launchPkg, isArabic: isArabic) else: QudsPlayerHomePage(isArabic: isArabic, isDark: isDark, settings: settings, onToggleLanguage: _toggleLang, onToggleTheme: _toggleTheme, onSettingsChanged: _persistSettings)
 
     return MaterialApp:
       title: if isArabic: "مشغّل قدس" else: "Quds Player"

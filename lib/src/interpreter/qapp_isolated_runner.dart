@@ -1095,6 +1095,28 @@ class QappIsolatedRunner {
     return resp;
   }
 
+  /// Renders a responsive Home Screen Widget UI tree by calling
+  /// `renderHomeWidget(state, widgetInfo)` inside the isolated worker.
+  ///
+  /// The `.qapp` may return either a direct `ui.*` node map OR an envelope map
+  /// with keys `ui`, `nextUpdateMs`, `refreshMinutes`, `rtl`, and `bg`.
+  Future<QappIsolatedResponse> renderHomeWidget(
+    Map<String, Object?> state,
+    Map<String, Object?> widgetInfo,
+  ) {
+    return _send({
+      'cmd': 'render_home_widget',
+      'state': _sanitizeMap(state),
+      'widgetInfo': _sanitizeMap(widgetInfo),
+    });
+  }
+
+  /// Queries optional `homeWidgetConfigSchema()` from the `.qapp` so the Host
+  /// Widget Configurator can render clear, package-specific settings.
+  Future<QappIsolatedResponse> getHomeWidgetConfigSchema() {
+    return _send({'cmd': 'home_widget_schema'});
+  }
+
   /// Saves a persistent checkpoint (full VM bindings + UI state) to
   /// `<workDir>/.quds_checkpoint.qck`.
   Future<QappIsolatedResponse> saveCheckpoint(
@@ -2275,6 +2297,51 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
           'tree': _sanitizeValue(renVal),
           'printed': [...actRes.printedLines, ...renRes.printedLines],
         });
+      } else if (cmd == 'render_home_widget') {
+        final st = _sanitizeMap(
+          (raw['state'] as Map<Object?, Object?>?) ?? const {},
+        );
+        st['_workDir'] = workDir;
+        st['_appId'] = appId;
+        final wInfo = _sanitizeMap(
+          (raw['widgetInfo'] as Map<Object?, Object?>?) ?? const {},
+        );
+        activeSession.setVariable('__qp_state', st);
+        activeSession.setVariable('__qp_winfo', wInfo);
+        final r = await activeSession.run(
+          'renderHomeWidget(__qp_state, __qp_winfo)',
+          file: '__qapp_isolated__#renderHomeWidget',
+        );
+        if (!r.succeeded) {
+          replyTo.send({'id': id, 'ok': false, 'error': '${r.error}'});
+        } else {
+          final renVal = await _unwrapAsyncResult(r.value);
+          replyTo.send({
+            'id': id,
+            'ok': true,
+            'tree': _sanitizeValue(renVal),
+            'printed': r.printedLines,
+          });
+        }
+      } else if (cmd == 'home_widget_schema') {
+        final r = await activeSession.run(
+          'homeWidgetConfigSchema()',
+          file: '__qapp_isolated__#homeWidgetConfigSchema',
+        );
+        if (!r.succeeded) {
+          replyTo.send({
+            'id': id,
+            'ok': true,
+            'extra': <String, Object?>{},
+          });
+        } else {
+          final val = await _unwrapAsyncResult(r.value);
+          replyTo.send({
+            'id': id,
+            'ok': true,
+            'extra': val is Map ? _sanitizeMap(val) : <String, Object?>{},
+          });
+        }
       } else if (cmd == 'save_checkpoint') {
         final label = '${raw['label'] ?? 'manual'}';
         final st = _sanitizeMap(

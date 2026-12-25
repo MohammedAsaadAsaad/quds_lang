@@ -617,6 +617,19 @@ QudsHostModule buildQudsRuntimeModule({
     },
     signature: 'shareImageCard(spec: Map) -> Future<Map>',
   );
+  b.function(
+    'refreshHomeWidgets',
+    (pos, named, ctx) => callHost('', 'refresh_home_widgets', const {}),
+    signature: 'refreshHomeWidgets() -> Future<Map>',
+  );
+  b.function(
+    'pinHomeWidget',
+    (pos, named, ctx) {
+      final rawCfg = pos.isNotEmpty ? pos[0] : (named['config'] ?? named);
+      return callHost('', 'pin_home_widget', toStrMap(rawCfg));
+    },
+    signature: 'pinHomeWidget(config: Map = {}) -> Future<Map>',
+  );
 
   // ── Local / LAN HTTP Server ───────────────────────────────────────────────
   b.function(

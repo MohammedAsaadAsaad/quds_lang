@@ -46,6 +46,19 @@ export 'src/poster_card_renderer.dart'
 export 'src/qapp_font_loader.dart'
     show QudsPackageFontLoader, registerQappBundledFonts;
 export 'src/qapp_lifecycle_observer.dart' show QappLifecycleObserver;
+export 'src/quds_home_widget_engine.dart'
+    show
+        QudsRenderedHomeWidget,
+        classifyQudsWidgetSize,
+        computeSafeWidgetPixelRatio,
+        handleNativeHomeWidgetRenderBatch,
+        inspectQappHomeWidgetSchema,
+        qappBytesSupportHomeWidget,
+        qudsHomeWidgetBackgroundMain,
+        registerQudsHomeWidgetForegroundBridge,
+        renderFlutterWidgetOffscreenToPng,
+        renderQappHomeWidget,
+        renderQudsSduiTreeToPng;
 export 'src/sdui_renderer.dart'
     show QudsCustomWidgetBuilder, QudsSduiActionDispatcher, QudsSduiRenderer;
 export 'src/widgets.dart'

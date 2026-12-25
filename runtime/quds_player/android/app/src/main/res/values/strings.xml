@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quds_home_widget_label">ودجت قدس التفاعلي</string>
+    <string name="quds_home_widget_desc">اعرض أي حزمة من حزم مشغّل قدس (مثل مواقيت الصلاة) مباشرة على الشاشة الرئيسية بتحديث تلقائي وتجاوب كامل مع الحجم.</string>
+    <string name="quds_home_widget_loading">جارٍ تجهيز الودجت...</string>
+    <string name="quds_home_widget_refresh">تحديث الودجت</string>
+</resources>

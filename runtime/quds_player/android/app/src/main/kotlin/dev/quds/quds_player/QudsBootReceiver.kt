@@ -19,6 +19,11 @@ class QudsBootReceiver : BroadcastReceiver() {
             try {
                 QudsAlarmScheduler.rescheduleAll(context)
             } catch (_: Throwable) {}
+            try {
+                QudsWidgetUpdateScheduler.rescheduleAll(context)
+                val pr = goAsync()
+                QudsWidgetRenderManager.enqueueRenderAll(context, pr)
+            } catch (_: Throwable) {}
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val enabled = prefs.getBoolean(KEY_OS_BOOT_AUTOSTART, false)
             if (enabled) {

@@ -4,7 +4,6 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:quds/interpreter.dart';
 import 'package:quds/interpreter_isolate.dart';
 import 'package:quds_codepush_flutter/quds_codepush_flutter.dart';
 

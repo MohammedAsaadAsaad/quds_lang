@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
 
 import 'canvas_viewport_widgets.dart';
+import 'graph_board_widget.dart';
 import 'kernel_flutter.dart';
 
 /// Dispatch callback passed into custom widgets and SDUI event handlers.
@@ -236,6 +237,12 @@ class QudsSduiRenderer {
         return _buildTransition(context, node);
       case 'canvas':
         return QudsInteractiveCanvasWidget(
+          key: node['key'] != null ? ValueKey(node['key']) : null,
+          node: node,
+          onAction: onAction,
+        );
+      case 'graphBoard':
+        return QudsGraphBoardWidget(
           key: node['key'] != null ? ValueKey(node['key']) : null,
           node: node,
           onAction: onAction,
@@ -807,9 +814,9 @@ class QudsSduiRenderer {
     final hasShadowBool = node['shadow'] == true;
     final shadowCol = _parseColor(node['shadowColor']) ??
         (hasShadowBool ? Colors.black.withValues(alpha: 0.16) : null);
-    final shadowBlur = _asDouble(node['shadowBlur']) ?? (hasShadowBool ? 18 : 16);
-    final shadowOffset =
-        hasShadowBool ? const Offset(0, 6) : Offset.zero;
+    final shadowBlur =
+        _asDouble(node['shadowBlur']) ?? (hasShadowBool ? 18 : 16);
+    final shadowOffset = hasShadowBool ? const Offset(0, 6) : Offset.zero;
     final isGlass = node['glass'] == true;
     final shouldClip = node['clip'] == true || isGlass;
 
@@ -1563,10 +1570,26 @@ class QudsSduiRenderer {
       // Soft warm-ivory ink inversion preserving alpha transparency for night reading.
       img = ColorFiltered(
         colorFilter: const ColorFilter.matrix(<double>[
-          -0.92, 0, 0, 0, 238,
-          0, -0.92, 0, 0, 232,
-          0, 0, -0.92, 0, 214,
-          0, 0, 0, 1, 0,
+          -0.92,
+          0,
+          0,
+          0,
+          238,
+          0,
+          -0.92,
+          0,
+          0,
+          232,
+          0,
+          0,
+          -0.92,
+          0,
+          214,
+          0,
+          0,
+          0,
+          1,
+          0,
         ]),
         child: img,
       );
@@ -1599,8 +1622,7 @@ class QudsSduiRenderer {
               y: y,
               w: w,
               h: h,
-              color: _parseColor(item['color']) ??
-                  const Color(0x66F59E0B),
+              color: _parseColor(item['color']) ?? const Color(0x66F59E0B),
               borderColor: _parseColor(item['borderColor']),
               radius: _asDouble(item['radius']) ?? 6.0,
               front: isFront,
@@ -1650,12 +1672,10 @@ class QudsSduiRenderer {
             if (tapCoords &&
                 constraints.maxWidth > 0 &&
                 constraints.maxHeight > 0) {
-              pay['nx'] =
-                  (details.localPosition.dx / constraints.maxWidth)
-                      .clamp(0.0, 1.0);
-              pay['ny'] =
-                  (details.localPosition.dy / constraints.maxHeight)
-                      .clamp(0.0, 1.0);
+              pay['nx'] = (details.localPosition.dx / constraints.maxWidth)
+                  .clamp(0.0, 1.0);
+              pay['ny'] = (details.localPosition.dy / constraints.maxHeight)
+                  .clamp(0.0, 1.0);
             }
             onAction(tapAction, pay);
           },
@@ -2207,10 +2227,12 @@ class QudsSduiRenderer {
     final bg = _parseColor(node['bg']);
     final spineColor = _parseColor(node['spineColor']);
     final child = _renderChild(context, node['child']);
-    final nextChild =
-        node['nextChild'] != null ? _renderChild(context, node['nextChild']) : null;
-    final prevChild =
-        node['prevChild'] != null ? _renderChild(context, node['prevChild']) : null;
+    final nextChild = node['nextChild'] != null
+        ? _renderChild(context, node['nextChild'])
+        : null;
+    final prevChild = node['prevChild'] != null
+        ? _renderChild(context, node['prevChild'])
+        : null;
     return _QudsBookPagerWidget(
       key: keyStr != null ? ValueKey('bookPager_$keyStr') : null,
       pageKey: pageKey,
@@ -2256,7 +2278,8 @@ class QudsSduiRenderer {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radius),
           side: BorderSide(
-            color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.16),
+            color:
+                Theme.of(context).colorScheme.outline.withValues(alpha: 0.16),
           ),
         ),
         child: ConstrainedBox(
@@ -3692,7 +3715,8 @@ class _AnimatedImageHighlightsOverlayState
           steadyRects: _steadyRects,
           leavingRects: _leavingRects,
           enteringRects: _enteringRects,
-          progress: Curves.easeInOutCubic.transform(_ctrl.value.clamp(0.0, 1.0)),
+          progress:
+              Curves.easeInOutCubic.transform(_ctrl.value.clamp(0.0, 1.0)),
           rtl: widget.rtl,
           isCoverLayer: widget.isCoverLayer,
         ),
@@ -3751,7 +3775,8 @@ class _AnimatedImageHighlightsPainter extends CustomPainter {
     final borderPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0
-      ..color = borderBase.withValues(alpha: (0.45 * alphaScale).clamp(0.0, 1.0));
+      ..color =
+          borderBase.withValues(alpha: (0.45 * alphaScale).clamp(0.0, 1.0));
     canvas.drawRRect(rrect, borderPaint);
 
     // Subtle horizontal center guideline so covered lines look like clean flashcards
@@ -4041,7 +4066,8 @@ class _PaperCurlGeometry {
   });
 
   final Offset mid;
-  final Offset normal; // unit vector pointing from under-side (anchor) toward front-side (spine)
+  final Offset
+      normal; // unit vector pointing from under-side (anchor) toward front-side (spine)
   final Offset foldA;
   final Offset foldB;
   final List<Offset> frontPoly;
@@ -4056,7 +4082,8 @@ class _PaperCurlGeometry {
     required bool rtl,
     required double progress, // 0.0 (flat) -> 1.0 (completely turned)
     required double anchorFracY, // 0.0..1.0 where user grabbed vertically
-    required double dragOffsetY, // vertical finger offset in px relative to grab
+    required double
+        dragOffsetY, // vertical finger offset in px relative to grab
   }) {
     final t = progress.clamp(0.0, 1.0);
     if (t <= 0.002 || w <= 1 || h <= 1) return null;
@@ -4083,7 +4110,8 @@ class _PaperCurlGeometry {
     final dist = diff.distance;
     if (dist < 1.0) return null;
 
-    final mid = Offset((anchor.dx + pull.dx) * 0.5, (anchor.dy + pull.dy) * 0.5);
+    final mid =
+        Offset((anchor.dx + pull.dx) * 0.5, (anchor.dy + pull.dy) * 0.5);
     final nx = diff.dx / dist;
     final ny = diff.dy / dist;
     final normal = Offset(nx, ny);
@@ -4101,10 +4129,22 @@ class _PaperCurlGeometry {
     // Exact 2D reflection matrix across fold line (Q - mid) · normal = 0
     final d = mid.dx * nx + mid.dy * ny;
     final reflectMatrix = Matrix4(
-      1.0 - 2.0 * nx * nx, -2.0 * nx * ny, 0.0, 0.0,
-      -2.0 * nx * ny, 1.0 - 2.0 * ny * ny, 0.0, 0.0,
-      0.0, 0.0, 1.0, 0.0,
-      2.0 * d * nx, 2.0 * d * ny, 0.0, 1.0,
+      1.0 - 2.0 * nx * nx,
+      -2.0 * nx * ny,
+      0.0,
+      0.0,
+      -2.0 * nx * ny,
+      1.0 - 2.0 * ny * ny,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      2.0 * d * nx,
+      2.0 * d * ny,
+      0.0,
+      1.0,
     );
 
     Offset reflectPt(Offset q) {
@@ -4157,13 +4197,15 @@ class _PaperCurlGeometry {
         final denom = da - db;
         if (denom.abs() > 1e-6) {
           final frac = (da / denom).clamp(0.0, 1.0);
-          out.add(Offset(a.dx + (b.dx - a.dx) * frac, a.dy + (b.dy - a.dy) * frac));
+          out.add(
+              Offset(a.dx + (b.dx - a.dx) * frac, a.dy + (b.dy - a.dy) * frac));
         }
       } else if (!inA && inB) {
         final denom = da - db;
         if (denom.abs() > 1e-6) {
           final frac = (da / denom).clamp(0.0, 1.0);
-          out.add(Offset(a.dx + (b.dx - a.dx) * frac, a.dy + (b.dy - a.dy) * frac));
+          out.add(
+              Offset(a.dx + (b.dx - a.dx) * frac, a.dy + (b.dy - a.dy) * frac));
         }
         out.add(b);
       }
@@ -4202,8 +4244,7 @@ class _UnderPageCurlShadowPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (geom.underPoly.length < 3) return;
-    final clipPath = Path()
-      ..moveTo(geom.underPoly[0].dx, geom.underPoly[0].dy);
+    final clipPath = Path()..moveTo(geom.underPoly[0].dx, geom.underPoly[0].dy);
     for (var i = 1; i < geom.underPoly.length; i++) {
       clipPath.lineTo(geom.underPoly[i].dx, geom.underPoly[i].dy);
     }
@@ -4212,7 +4253,8 @@ class _UnderPageCurlShadowPainter extends CustomPainter {
     canvas.save();
     canvas.clipPath(clipPath);
 
-    final shadowWidth = (54.0 * math.sin(geom.turnFraction * math.pi).clamp(0.25, 1.0));
+    final shadowWidth =
+        (54.0 * math.sin(geom.turnFraction * math.pi).clamp(0.25, 1.0));
     final alphaScale = (1.0 - geom.turnFraction * 0.65).clamp(0.15, 1.0);
     final p0 = geom.mid;
     final p1 = geom.mid - geom.normal * shadowWidth;
@@ -4266,7 +4308,8 @@ class _CurledLeafDropShadowPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _CurledLeafDropShadowPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _CurledLeafDropShadowPainter oldDelegate) =>
+      true;
 }
 
 /// Paints realistic cylindrical curved-paper specular sheen & fold crease
@@ -4398,9 +4441,8 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
       // Programmatic page turn (Index / Search / Auto-Flip): real lower-corner paper curl!
       final oldNum = int.tryParse(oldWidget.pageKey);
       final newNum = int.tryParse(widget.pageKey);
-      final turnDir = (oldNum != null && newNum != null)
-          ? (newNum >= oldNum ? 1 : -1)
-          : 1;
+      final turnDir =
+          (oldNum != null && newNum != null) ? (newNum >= oldNum ? 1 : -1) : 1;
       _outgoingChild = oldWidget.child;
       _dir = turnDir;
       _anchorFracY = 0.76;
@@ -4411,10 +4453,10 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
       _ctrl.value = 0.0;
       _ctrl
           .animateTo(
-            1.0,
-            duration: const Duration(milliseconds: 420),
-            curve: Curves.easeOutCubic,
-          )
+        1.0,
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeOutCubic,
+      )
           .whenComplete(() {
         if (!mounted) return;
         setState(() {
@@ -4498,10 +4540,10 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
       _committingTurn = true;
       _ctrl
           .animateTo(
-            1.0,
-            duration: const Duration(milliseconds: 280),
-            curve: Curves.easeOutCubic,
-          )
+        1.0,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      )
           .whenComplete(() {
         if (!mounted) return;
         _awaitingFromKey = fromKey;
@@ -4527,10 +4569,10 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
     } else {
       _ctrl
           .animateTo(
-            0.0,
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOutCubic,
-          )
+        0.0,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      )
           .whenComplete(() {
         if (!mounted) return;
         setState(() {
@@ -4546,10 +4588,10 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
     _isDragging = false;
     _ctrl
         .animateTo(
-          0.0,
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-        )
+      0.0,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+    )
         .whenComplete(() {
       if (!mounted) return;
       setState(() {
@@ -4664,7 +4706,8 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
   Widget build(BuildContext context) {
     final t = _ctrl.value;
     final activeTurn = _dir != 0 && (t > 0.002 || _committingTurn);
-    final paperFallback = ColoredBox(color: widget.bg ?? const Color(0xFFFBF6E8));
+    final paperFallback =
+        ColoredBox(color: widget.bg ?? const Color(0xFFFBF6E8));
 
     return LayoutBuilder(
       builder: (ctx, constraints) {
@@ -4754,6 +4797,3 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
     );
   }
 }
-
-
-

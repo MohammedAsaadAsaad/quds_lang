@@ -202,7 +202,8 @@ QudsHostModule buildQudsUiModule({
       'alignY': named['alignY'],
       'child': named['child'] ?? firstPos(pos),
     }),
-    documentation: 'Positions a child inside a ui.stack (absolute offsets or fractional alignX/alignY in -1..1).',
+    documentation:
+        'Positions a child inside a ui.stack (absolute offsets or fractional alignX/alignY in -1..1).',
   );
 
   b.function(
@@ -821,6 +822,33 @@ QudsHostModule buildQudsUiModule({
     }),
     documentation:
         'General-purpose interactive 2D world-coordinate vector canvas with pan, pinch/wheel zoom, optional grid/axes, uniform aspect lock, native 60 FPS animation loop, trace cursor, and generic geometric/flow primitives.',
+  );
+
+  b.function(
+    'graphBoard',
+    (pos, named, _) => node('graphBoard', {
+      'key': named['key'],
+      'height': named['height'],
+      'bg': named['bg'],
+      'dotColor': named['dotColor'],
+      'borderColor': named['borderColor'],
+      'radius': named['radius'] ?? 0,
+      'rtl': named['rtl'] ?? false,
+      'direction': named['direction'] ?? 'vertical',
+      'nodeWidth': named['nodeWidth'] ?? 172,
+      'nodeHeight': named['nodeHeight'] ?? 86,
+      'levelGap': named['levelGap'] ?? 66,
+      'siblingGap': named['siblingGap'] ?? 18,
+      'selectedId': named['selectedId'],
+      'focusNonce': named['focusNonce'] ?? 0,
+      'nodes': named['nodes'] ?? firstPos(pos) ?? const <Object?>[],
+      'onNodeTap': named['onNodeTap'] ?? named['onTap'],
+      'onExpandTap': named['onExpandTap'],
+      'showControls': named['showControls'] ?? true,
+      'emptyText': named['emptyText'],
+    }),
+    documentation:
+        'General-purpose interactive pan-and-zoom hierarchical node-graph / tree board with collision-free layout, smooth cubic Bezier connectors, animated camera framing, and tappable Flutter node cards.',
   );
 
   b.function(

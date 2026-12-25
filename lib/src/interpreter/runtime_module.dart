@@ -404,6 +404,15 @@ QudsHostModule buildQudsRuntimeModule({
     signature: 'resumeAudio() -> Future<Map>',
   );
   b.function(
+    'setAudioSpeed',
+    (pos, named, ctx) {
+      final raw = pos.isNotEmpty ? pos[0] : named['speed'];
+      final spd = (raw is num) ? raw.toDouble() : (double.tryParse('$raw') ?? 1.0);
+      return callHost('', 'audio_set_speed', {'speed': spd});
+    },
+    signature: 'setAudioSpeed(speed: double) -> Future<Map>',
+  );
+  b.function(
     'httpGetText',
     (pos, named, ctx) {
       final url = pos.isNotEmpty ? '${pos[0]}' : '${named['url'] ?? ''}';
@@ -447,6 +456,37 @@ QudsHostModule buildQudsRuntimeModule({
         'startDownloadZip(taskId: String, url: String, targetDir: String, flatten: bool = false) -> Future<Map>',
   );
   b.function(
+    'startDownloadBatch',
+    (pos, named, ctx) {
+      final taskId =
+          pos.isNotEmpty ? '${pos[0]}' : '${named['taskId'] ?? 'batch_1'}';
+      final rawItems = pos.length > 1 ? pos[1] : named['items'];
+      final items = <Map<String, Object?>>[];
+      if (rawItems is List) {
+        for (final it in rawItems) {
+          if (it is Map) {
+            items.add({for (final e in it.entries) '${e.key}': e.value});
+          }
+        }
+      }
+      return callHost('', 'download_batch_start', {
+        'taskId': taskId,
+        'items': items,
+      });
+    },
+    signature:
+        'startDownloadBatch(taskId: String, items: List) -> Future<Map>',
+  );
+  b.function(
+    'cancelDownload',
+    (pos, named, ctx) {
+      final taskId =
+          pos.isNotEmpty ? '${pos[0]}' : '${named['taskId'] ?? 'zip_1'}';
+      return callHost('', 'download_cancel', {'taskId': taskId});
+    },
+    signature: 'cancelDownload(taskId: String) -> Future<Map>',
+  );
+  b.function(
     'downloadProgress',
     (pos, named, ctx) {
       final taskId =
@@ -477,6 +517,51 @@ QudsHostModule buildQudsRuntimeModule({
       });
     },
     signature: 'workDirCount(relDir: String, suffix: String = "") -> Future<Map>',
+  );
+  b.function(
+    'workDirReadText',
+    (pos, named, ctx) {
+      final relPath = pos.isNotEmpty
+          ? '${pos[0]}'
+          : '${named['relPath'] ?? named['path'] ?? ''}';
+      return callHost('', 'workdir_read_text', {'relPath': relPath});
+    },
+    signature: 'workDirReadText(relPath: String) -> Future<Map>',
+  );
+  b.function(
+    'workDirDelete',
+    (pos, named, ctx) {
+      final relPath = pos.isNotEmpty
+          ? '${pos[0]}'
+          : '${named['relPath'] ?? named['path'] ?? ''}';
+      return callHost('', 'workdir_delete', {'relPath': relPath});
+    },
+    signature: 'workDirDelete(relPath: String) -> Future<Map>',
+  );
+  b.function(
+    'workDirSize',
+    (pos, named, ctx) {
+      final relDir = pos.isNotEmpty
+          ? '${pos[0]}'
+          : '${named['relDir'] ?? named['dir'] ?? ''}';
+      return callHost('', 'workdir_size', {'relDir': relDir});
+    },
+    signature: 'workDirSize(relDir: String = "") -> Future<Map>',
+  );
+  b.function(
+    'nowMs',
+    (pos, named, ctx) => DateTime.now().millisecondsSinceEpoch,
+    signature: 'nowMs() -> int',
+  );
+  b.function(
+    'todayKey',
+    (pos, named, ctx) {
+      final n = DateTime.now();
+      final m = n.month.toString().padLeft(2, '0');
+      final d = n.day.toString().padLeft(2, '0');
+      return '${n.year}-$m-$d';
+    },
+    signature: 'todayKey() -> String',
   );
   b.function(
     'batteryOptimizationStatus',

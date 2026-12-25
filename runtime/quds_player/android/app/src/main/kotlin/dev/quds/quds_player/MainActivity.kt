@@ -1099,6 +1099,10 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                 "resumeAudio" -> {
                     result.success(QudsAlarmAudioService.resumePlayback())
                 }
+                "setAudioSpeed" -> {
+                    val spd = call.argument<Number>("speed")?.toFloat() ?: 1.0f
+                    result.success(QudsAlarmAudioService.setPlaybackSpeed(spd))
+                }
                 "batteryOptStatus" -> {
                     val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
                     val ignoring = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && pm != null) {

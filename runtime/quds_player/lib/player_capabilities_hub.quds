@@ -483,6 +483,18 @@ _hostResumeAudio() async -> Future<bool>:
       return false
   return true
 
+_hostSetAudioSpeed(speed: double) async -> Future<bool>:
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      args = Map<String, Object?>()
+      args["speed"] = speed
+      res = await ch.invokeMethod<bool>("setAudioSpeed", args)
+      return res == true
+    catch e:
+      return false
+  return true
+
 _hostBatteryOptStatus() async -> Future<Map<String, Object?>>:
   out = Map<String, Object?>()
   if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
@@ -683,6 +695,7 @@ installQudsPlayerCapabilityDelegate() -> void:
       onSeekAudio: _hostSeekAudio,
       onPauseAudio: _hostPauseAudio,
       onResumeAudio: _hostResumeAudio,
+      onSetAudioSpeed: _hostSetAudioSpeed,
       onBatteryOptStatus: _hostBatteryOptStatus,
       onRequestBatteryOpt: _hostRequestBatteryOpt,
       onHaptic: _hostHaptic,

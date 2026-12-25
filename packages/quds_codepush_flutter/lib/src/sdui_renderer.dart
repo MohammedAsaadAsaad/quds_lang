@@ -1543,10 +1543,14 @@ class QudsSduiRenderer {
 
     Widget composed = img;
     if (rawHighlights != null || highlights.isNotEmpty) {
+      final hlKey = ValueKey<String>(
+        'img_hl_${node['file'] ?? node['asset'] ?? node['url'] ?? ''}',
+      );
       composed = Stack(
         fit: StackFit.expand,
         children: [
           _AnimatedImageHighlightsOverlay(
+            key: hlKey,
             highlights: highlights,
             rtl: node['rtl'] != false,
           ),
@@ -2168,7 +2172,10 @@ class QudsSduiRenderer {
         borderRadius: BorderRadius.circular(radius),
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
+        constraints: BoxConstraints(
+          maxWidth: 420,
+          maxHeight: MediaQuery.of(context).size.height * 0.84,
+        ),
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
@@ -2189,10 +2196,14 @@ class QudsSduiRenderer {
               ],
               if (content != null) ...[
                 const SizedBox(height: 14),
-                content,
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: content,
+                  ),
+                ),
               ],
               if (actions.isNotEmpty) ...[
-                const SizedBox(height: 18),
+                const SizedBox(height: 16),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: _withGap(actions, 8, vertical: false),
@@ -2319,8 +2330,11 @@ class QudsSduiRenderer {
 
   static TextAlign? _textAlign(String? v) => switch (v) {
         'center' => TextAlign.center,
-        'end' || 'right' => TextAlign.end,
-        'start' || 'left' => TextAlign.start,
+        'right' => TextAlign.right,
+        'left' => TextAlign.left,
+        'end' => TextAlign.end,
+        'start' => TextAlign.start,
+        'justify' => TextAlign.justify,
         _ => null,
       };
 
@@ -3419,28 +3433,32 @@ class _ImageHighlightRect {
   final double radius;
 }
 
+bool _imageHighlightRectEquals(
+  _ImageHighlightRect x,
+  _ImageHighlightRect y,
+) {
+  return (x.x - y.x).abs() <= 1e-4 &&
+      (x.y - y.y).abs() <= 1e-4 &&
+      (x.w - y.w).abs() <= 1e-4 &&
+      (x.h - y.h).abs() <= 1e-4 &&
+      x.color == y.color &&
+      (x.radius - y.radius).abs() <= 1e-3;
+}
+
 bool _imageHighlightListsEqual(
   List<_ImageHighlightRect> a,
   List<_ImageHighlightRect> b,
 ) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
-    final x = a[i];
-    final y = b[i];
-    if ((x.x - y.x).abs() > 1e-4 ||
-        (x.y - y.y).abs() > 1e-4 ||
-        (x.w - y.w).abs() > 1e-4 ||
-        (x.h - y.h).abs() > 1e-4 ||
-        x.color != y.color ||
-        (x.radius - y.radius).abs() > 1e-3) {
-      return false;
-    }
+    if (!_imageHighlightRectEquals(a[i], b[i])) return false;
   }
   return true;
 }
 
 class _AnimatedImageHighlightsOverlay extends StatefulWidget {
   const _AnimatedImageHighlightsOverlay({
+    super.key,
     required this.highlights,
     required this.rtl,
   });
@@ -3457,36 +3475,76 @@ class _AnimatedImageHighlightsOverlayState
     extends State<_AnimatedImageHighlightsOverlay>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
-  List<_ImageHighlightRect> _fromRects = const [];
-  List<_ImageHighlightRect> _toRects = const [];
+  List<_ImageHighlightRect> _currentRects = const [];
+  List<_ImageHighlightRect> _steadyRects = const [];
+  List<_ImageHighlightRect> _leavingRects = const [];
+  List<_ImageHighlightRect> _enteringRects = const [];
 
   @override
   void initState() {
     super.initState();
-    _toRects = List<_ImageHighlightRect>.of(widget.highlights);
+    // Start settled on mount/remount (e.g. during page-turn curl or rebuild) so
+    // existing highlights NEVER replay their entrance animation unexpectedly!
+    _currentRects = List<_ImageHighlightRect>.of(widget.highlights);
+    _steadyRects = _currentRects;
+    _leavingRects = const [];
+    _enteringRects = const [];
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 420),
-      value: _toRects.isEmpty ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 400),
+      value: 1.0,
     )..addListener(() {
         if (mounted) setState(() {});
       });
-    if (_toRects.isNotEmpty) {
-      _ctrl.forward(from: 0.0);
-    }
   }
 
   @override
   void didUpdateWidget(covariant _AnimatedImageHighlightsOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_imageHighlightListsEqual(_toRects, widget.highlights)) {
-      _fromRects = _toRects;
-      _toRects = List<_ImageHighlightRect>.of(widget.highlights);
-      _ctrl.duration = Duration(
-        milliseconds: _toRects.isEmpty ? 260 : 420,
-      );
-      _ctrl.forward(from: 0.0);
+    if (_imageHighlightListsEqual(_currentRects, widget.highlights)) {
+      return;
     }
+    final prev = _currentRects;
+    final next = List<_ImageHighlightRect>.of(widget.highlights);
+    final steady = <_ImageHighlightRect>[];
+    final leaving = <_ImageHighlightRect>[];
+    final entering = <_ImageHighlightRect>[];
+
+    final matchedNext = List<bool>.filled(next.length, false);
+    for (final p in prev) {
+      var foundIdx = -1;
+      for (var j = 0; j < next.length; j++) {
+        if (!matchedNext[j] && _imageHighlightRectEquals(p, next[j])) {
+          foundIdx = j;
+          break;
+        }
+      }
+      if (foundIdx >= 0) {
+        matchedNext[foundIdx] = true;
+        steady.add(next[foundIdx]);
+      } else {
+        leaving.add(p);
+      }
+    }
+    for (var j = 0; j < next.length; j++) {
+      if (!matchedNext[j]) {
+        entering.add(next[j]);
+      }
+    }
+
+    _currentRects = next;
+    _steadyRects = steady;
+    _leavingRects = leaving;
+    _enteringRects = entering;
+
+    if (leaving.isEmpty && entering.isEmpty) {
+      _ctrl.value = 1.0;
+      return;
+    }
+    _ctrl.duration = Duration(
+      milliseconds: entering.isEmpty ? 240 : 400,
+    );
+    _ctrl.forward(from: 0.0);
   }
 
   @override
@@ -3497,14 +3555,17 @@ class _AnimatedImageHighlightsOverlayState
 
   @override
   Widget build(BuildContext context) {
-    if (_fromRects.isEmpty && _toRects.isEmpty) {
+    if (_steadyRects.isEmpty &&
+        _leavingRects.isEmpty &&
+        _enteringRects.isEmpty) {
       return const SizedBox.shrink();
     }
     return IgnorePointer(
       child: CustomPaint(
         painter: _AnimatedImageHighlightsPainter(
-          fromRects: _fromRects,
-          toRects: _toRects,
+          steadyRects: _steadyRects,
+          leavingRects: _leavingRects,
+          enteringRects: _enteringRects,
           progress: Curves.easeInOutCubic.transform(_ctrl.value.clamp(0.0, 1.0)),
           rtl: widget.rtl,
         ),
@@ -3515,14 +3576,16 @@ class _AnimatedImageHighlightsOverlayState
 
 class _AnimatedImageHighlightsPainter extends CustomPainter {
   const _AnimatedImageHighlightsPainter({
-    required this.fromRects,
-    required this.toRects,
+    required this.steadyRects,
+    required this.leavingRects,
+    required this.enteringRects,
     required this.progress,
     required this.rtl,
   });
 
-  final List<_ImageHighlightRect> fromRects;
-  final List<_ImageHighlightRect> toRects;
+  final List<_ImageHighlightRect> steadyRects;
+  final List<_ImageHighlightRect> leavingRects;
+  final List<_ImageHighlightRect> enteringRects;
   final double progress;
   final bool rtl;
 
@@ -3540,17 +3603,35 @@ class _AnimatedImageHighlightsPainter extends CustomPainter {
     if (size.width <= 0 || size.height <= 0) return;
     final t = progress.clamp(0.0, 1.0);
 
-    // 1. Outgoing highlight: gentle dissolve + subtle glide toward incoming region
-    if (fromRects.isNotEmpty && t < 0.999) {
+    // 1. Steady highlights (unchanged across updates): rock-solid, zero re-animation!
+    if (steadyRects.isNotEmpty) {
+      final steadyPaint = Paint()..style = PaintingStyle.fill;
+      for (final r in steadyRects) {
+        steadyPaint.color = r.color;
+        final rect = Rect.fromLTWH(
+          r.x * size.width,
+          r.y * size.height,
+          r.w * size.width,
+          r.h * size.height,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, Radius.circular(r.radius)),
+          steadyPaint,
+        );
+      }
+    }
+
+    // 2. Leaving highlights: gentle dissolve + subtle glide toward entering region
+    if (leavingRects.isNotEmpty && t < 0.999) {
       final fadeOut = math.pow(1.0 - t, 1.45).toDouble();
-      final dyFlow = toRects.isNotEmpty
-          ? ((_avgY(toRects) - _avgY(fromRects)).clamp(-0.18, 0.18)) *
+      final dyFlow = enteringRects.isNotEmpty
+          ? ((_avgY(enteringRects) - _avgY(leavingRects)).clamp(-0.18, 0.18)) *
               size.height *
               0.16 *
               t
           : 0.0;
       final paint = Paint()..style = PaintingStyle.fill;
-      for (final r in fromRects) {
+      for (final r in leavingRects) {
         final alpha = (r.color.a * fadeOut).clamp(0.0, 1.0);
         if (alpha <= 0.005) continue;
         paint.color = r.color.withValues(alpha: alpha);
@@ -3567,17 +3648,16 @@ class _AnimatedImageHighlightsPainter extends CustomPainter {
       }
     }
 
-    // 2. Incoming highlight: smooth line-by-line RTL/LTR calligraphic sweep + soft glow
-    if (toRects.isNotEmpty && t > 0.001) {
-      final count = toRects.length;
+    // 3. Entering highlights: smooth line-by-line RTL/LTR calligraphic sweep + soft glow
+    if (enteringRects.isNotEmpty && t > 0.001) {
+      final count = enteringRects.length;
       final paint = Paint()..style = PaintingStyle.fill;
       final glowPaint = Paint()
         ..style = PaintingStyle.fill
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5.0);
 
       for (var i = 0; i < count; i++) {
-        final r = toRects[i];
-        // Stagger lines gently across 0..0.34 of the transition so each line flows smoothly
+        final r = enteringRects[i];
         final startAt = count <= 1 ? 0.0 : (i / (count - 1)) * 0.28;
         final localT = ((t - startAt) / (1.0 - startAt)).clamp(0.0, 1.0);
         final eased = Curves.easeOutCubic.transform(localT);
@@ -3588,14 +3668,12 @@ class _AnimatedImageHighlightsPainter extends CustomPainter {
         final fullW = r.w * size.width;
         final fullH = r.h * size.height;
 
-        // Sweep width smoothly from reading-start edge (right edge for RTL, left for LTR)
         final sweepFrac = 0.24 + 0.76 * eased;
         final curW = fullW * sweepFrac;
         final curX = rtl ? (fullX + fullW - curW) : fullX;
         final rect = Rect.fromLTWH(curX, fullY, curW, fullH);
         final rrect = RRect.fromRectAndRadius(rect, Radius.circular(r.radius));
 
-        // Subtle warm bloom halo during entrance
         final bloomAlpha =
             (r.color.a * 0.42 * math.sin(eased * math.pi)).clamp(0.0, 0.35);
         if (bloomAlpha > 0.01) {
@@ -3603,7 +3681,8 @@ class _AnimatedImageHighlightsPainter extends CustomPainter {
           canvas.drawRRect(rrect.inflate(2.5), glowPaint);
         }
 
-        paint.color = r.color.withValues(alpha: (r.color.a * eased).clamp(0.0, 1.0));
+        paint.color =
+            r.color.withValues(alpha: (r.color.a * eased).clamp(0.0, 1.0));
         canvas.drawRRect(rrect, paint);
       }
     }
@@ -3613,8 +3692,9 @@ class _AnimatedImageHighlightsPainter extends CustomPainter {
   bool shouldRepaint(covariant _AnimatedImageHighlightsPainter oldDelegate) {
     return oldDelegate.progress != progress ||
         oldDelegate.rtl != rtl ||
-        !_imageHighlightListsEqual(oldDelegate.fromRects, fromRects) ||
-        !_imageHighlightListsEqual(oldDelegate.toRects, toRects);
+        !_imageHighlightListsEqual(oldDelegate.steadyRects, steadyRects) ||
+        !_imageHighlightListsEqual(oldDelegate.leavingRects, leavingRects) ||
+        !_imageHighlightListsEqual(oldDelegate.enteringRects, enteringRects);
   }
 }
 

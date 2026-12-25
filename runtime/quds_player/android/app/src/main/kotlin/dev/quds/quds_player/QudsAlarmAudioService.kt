@@ -123,6 +123,7 @@ class QudsAlarmAudioService : Service() {
         @Volatile private var activeStartMs: Int = 0
         @Volatile private var activeStopReason: String = "none" // none | completed | stopped | error
         @Volatile private var activeTrackSeq: Int = 0
+        @Volatile private var activeSpeed: Float = 1.0f
 
         fun getPlaybackStatus(): Map<String, Any> {
             synchronized(playerLock) {
@@ -220,8 +221,36 @@ class QudsAlarmAudioService : Service() {
                 return try {
                     if (!activePreparing && !mp.isPlaying) {
                         mp.start()
+                        applySpeedSafe(mp, activeSpeed)
                     }
                     activePaused = false
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+        }
+
+        private fun applySpeedSafe(mp: MediaPlayer, spd: Float) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+            val clamped = spd.coerceIn(0.5f, 2.0f)
+            if (kotlin.math.abs(clamped - 1.0f) < 0.01f && !mp.isPlaying) return
+            try {
+                val params = mp.playbackParams
+                params.speed = clamped
+                mp.playbackParams = params
+            } catch (_: Throwable) {}
+        }
+
+        fun setPlaybackSpeed(speed: Float): Boolean {
+            val clamped = speed.coerceIn(0.5f, 2.0f)
+            synchronized(playerLock) {
+                activeSpeed = clamped
+                val mp = activePlayer ?: return true
+                return try {
+                    if (!activePreparing && mp.isPlaying) {
+                        applySpeedSafe(mp, clamped)
+                    }
                     true
                 } catch (_: Throwable) {
                     false
@@ -463,6 +492,7 @@ class QudsAlarmAudioService : Service() {
                                     }
                                     if (!pauseNow) {
                                         seeked.start()
+                                        applySpeedSafe(seeked, activeSpeed)
                                     }
                                 } catch (_: Throwable) {
                                     stopPlaybackAndSelf()
@@ -475,6 +505,7 @@ class QudsAlarmAudioService : Service() {
                             }
                         } else if (!shouldPause) {
                             player.start()
+                            applySpeedSafe(player, activeSpeed)
                         }
                     } catch (_: Throwable) {
                         synchronized(playerLock) {
@@ -505,6 +536,9 @@ class QudsAlarmAudioService : Service() {
                 }
             }
             mp.start()
+            if (useMediaStream) {
+                applySpeedSafe(mp, activeSpeed)
+            }
             synchronized(playerLock) {
                 mediaPlayer = mp
                 activePlayer = mp

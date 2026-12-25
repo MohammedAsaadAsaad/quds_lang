@@ -47,6 +47,7 @@ class QappPlatformCapabilityDelegate {
     this.onSeekAudio,
     this.onPauseAudio,
     this.onResumeAudio,
+    this.onSetAudioSpeed,
     this.onBatteryOptStatus,
     this.onRequestBatteryOpt,
     this.onHaptic,
@@ -135,6 +136,7 @@ class QappPlatformCapabilityDelegate {
   final Future<bool> Function(int positionMs)? onSeekAudio;
   final Future<bool> Function()? onPauseAudio;
   final Future<bool> Function()? onResumeAudio;
+  final Future<bool> Function(double speed)? onSetAudioSpeed;
   final Future<Map<String, Object?>> Function()? onBatteryOptStatus;
   final Future<bool> Function()? onRequestBatteryOpt;
   final Future<bool> Function(String style)? onHaptic;
@@ -189,21 +191,31 @@ class _ScheduledAlarm {
 }
 
 class _DownloadTaskState {
-  _DownloadTaskState({required this.taskId, required this.url});
+  _DownloadTaskState({
+    required this.taskId,
+    required this.url,
+    this.isBatch = false,
+  });
 
   final String taskId;
   final String url;
-  String status = 'starting'; // starting | downloading | extracting | done | error
+  final bool isBatch;
+  String status = 'starting'; // starting | downloading | extracting | done | cancelled | error
   int downloadedBytes = 0;
   int totalBytes = 0;
   int extractedCount = 0;
   int totalEntries = 0;
+  bool cancelled = false;
   String error = '';
 
   Map<String, Object?> toMap() {
     var pct = 0;
     if (status == 'done') {
       pct = 100;
+    } else if (isBatch) {
+      pct = totalEntries > 0
+          ? ((extractedCount / totalEntries) * 100).round().clamp(0, 99)
+          : 0;
     } else if (status == 'extracting') {
       final exFrac = totalEntries > 0 ? (extractedCount / totalEntries) : 0.0;
       pct = (80 + (exFrac * 20).round()).clamp(80, 99);
@@ -766,6 +778,16 @@ class QappHostCapabilityBridge {
           }
           return {'ok': true, 'playing': true, 'simulated': true};
 
+        case 'audio_set_speed':
+          final spd = (payload['speed'] is num)
+              ? (payload['speed'] as num).toDouble().clamp(0.5, 2.0)
+              : 1.0;
+          if (_delegate.onSetAudioSpeed != null) {
+            final ok = await _delegate.onSetAudioSpeed!(spd);
+            return {'ok': ok, 'speed': spd};
+          }
+          return {'ok': true, 'speed': spd, 'simulated': true};
+
         // ── Sandboxed HTTP Fetch, Single-File & Background ZIP Downloader ──
         case 'http_get_text':
           final url = '${payload['url'] ?? ''}'.trim();
@@ -789,6 +811,43 @@ class QappHostCapabilityBridge {
             targetDir: targetDir,
             flatten: flatten,
           );
+
+        case 'download_batch_start':
+          final taskId = '${payload['taskId'] ?? 'batch_1'}'.trim();
+          final rawItems = payload['items'];
+          final items = <Map<String, String>>[];
+          if (rawItems is List) {
+            for (final it in rawItems) {
+              if (it is Map) {
+                final u = '${it['url'] ?? ''}'.trim();
+                final rp = '${it['relPath'] ?? ''}'.trim();
+                if (u.isNotEmpty && rp.isNotEmpty) {
+                  items.add({'url': u, 'relPath': rp});
+                }
+              }
+            }
+          }
+          return _startDownloadBatchTask(
+            packageId: packageId,
+            workDirPath: workDirPath,
+            taskId: taskId.isEmpty ? 'batch_1' : taskId,
+            items: items,
+          );
+
+        case 'download_cancel':
+          final taskId = '${payload['taskId'] ?? 'zip_1'}'.trim();
+          final key = '$packageId::${taskId.isEmpty ? 'zip_1' : taskId}';
+          final st = _downloadTasks[key];
+          if (st != null) {
+            st.cancelled = true;
+            if (st.status == 'starting' ||
+                st.status == 'downloading' ||
+                st.status == 'extracting') {
+              st.status = 'cancelled';
+            }
+            return {'ok': true, 'cancelled': true, ...st.toMap()};
+          }
+          return {'ok': true, 'cancelled': false, 'status': 'idle'};
 
         case 'download_zip_progress':
           final taskId = '${payload['taskId'] ?? 'zip_1'}'.trim();
@@ -849,6 +908,74 @@ class QappHostCapabilityBridge {
             }
           }
           return {'ok': true, 'count': count};
+
+        case 'workdir_read_text':
+          if (workDirPath.trim().isEmpty) {
+            return {'ok': true, 'exists': false, 'text': ''};
+          }
+          final relPath = _safeRelFilePath('${payload['relPath'] ?? ''}');
+          if (relPath.isEmpty) {
+            return {'ok': false, 'exists': false, 'text': '', 'error': 'Invalid path'};
+          }
+          final f = File('$workDirPath/$relPath');
+          if (!f.existsSync()) {
+            return {'ok': true, 'exists': false, 'text': ''};
+          }
+          try {
+            final txt = await f.readAsString();
+            return {'ok': true, 'exists': true, 'text': txt};
+          } catch (e) {
+            return {'ok': false, 'exists': false, 'text': '', 'error': '$e'};
+          }
+
+        case 'workdir_delete':
+          if (workDirPath.trim().isEmpty) {
+            return {'ok': false, 'deleted': false};
+          }
+          final relPath = _safeRelFilePath('${payload['relPath'] ?? ''}');
+          if (relPath.isEmpty) {
+            return {'ok': false, 'deleted': false, 'error': 'Invalid path'};
+          }
+          final targetPath = '$workDirPath/$relPath';
+          try {
+            final d = Directory(targetPath);
+            if (d.existsSync()) {
+              d.deleteSync(recursive: true);
+              return {'ok': true, 'deleted': true};
+            }
+            final f = File(targetPath);
+            if (f.existsSync()) {
+              f.deleteSync();
+              return {'ok': true, 'deleted': true};
+            }
+            return {'ok': true, 'deleted': false};
+          } catch (e) {
+            return {'ok': false, 'deleted': false, 'error': '$e'};
+          }
+
+        case 'workdir_size':
+          if (workDirPath.trim().isEmpty) {
+            return {'ok': true, 'bytes': 0, 'files': 0};
+          }
+          final rawDir = '${payload['relDir'] ?? ''}'.trim();
+          final dirPath = (rawDir.isEmpty || rawDir == '.')
+              ? workDirPath
+              : '$workDirPath/${_safeRelFilePath(rawDir)}';
+          final dir = Directory(dirPath);
+          if (!dir.existsSync()) {
+            return {'ok': true, 'bytes': 0, 'files': 0};
+          }
+          var totalBytes = 0;
+          var fileCount = 0;
+          try {
+            for (final ent in dir.listSync(recursive: true, followLinks: false)) {
+              if (ent is File) {
+                fileCount++;
+                totalBytes += ent.lengthSync();
+              }
+            }
+          } catch (_) {}
+          return {'ok': true, 'bytes': totalBytes, 'files': fileCount};
 
         case 'battery_opt_status':
           if (_delegate.onBatteryOptStatus != null) {
@@ -1757,6 +1884,112 @@ class QappHostCapabilityBridge {
       }
     } finally {
       raf.closeSync();
+    }
+  }
+
+  static Map<String, Object?> _startDownloadBatchTask({
+    required String packageId,
+    required String workDirPath,
+    required String taskId,
+    required List<Map<String, String>> items,
+  }) {
+    if (workDirPath.trim().isEmpty) {
+      return {'ok': false, 'error': 'No app workDir available.'};
+    }
+    if (items.isEmpty) {
+      return {'ok': false, 'error': 'No items provided for batch download.'};
+    }
+    final key = '$packageId::$taskId';
+    final existing = _downloadTasks[key];
+    if (existing != null &&
+        !existing.cancelled &&
+        (existing.status == 'starting' || existing.status == 'downloading')) {
+      return {'started': false, 'alreadyRunning': true, ...existing.toMap()};
+    }
+    final state = _DownloadTaskState(
+      taskId: taskId,
+      url: items.first['url'] ?? '',
+      isBatch: true,
+    )
+      ..status = 'downloading'
+      ..totalEntries = items.length;
+    _downloadTasks[key] = state;
+    unawaited(
+      _runBatchDownloadTask(
+        state: state,
+        workDirPath: workDirPath,
+        items: items,
+      ),
+    );
+    return {'started': true, ...state.toMap()};
+  }
+
+  static Future<void> _runBatchDownloadTask({
+    required _DownloadTaskState state,
+    required String workDirPath,
+    required List<Map<String, String>> items,
+  }) async {
+    var nextIndex = 0;
+    var failedCount = 0;
+    String lastErr = '';
+
+    Future<void> worker() async {
+      while (!state.cancelled) {
+        final idx = nextIndex;
+        if (idx >= items.length) return;
+        nextIndex = idx + 1;
+
+        final item = items[idx];
+        final url = item['url'] ?? '';
+        final relPath = item['relPath'] ?? '';
+        final safeRel = _safeRelFilePath(relPath);
+        if (safeRel.isEmpty) {
+          failedCount++;
+          lastErr = 'Invalid relPath: $relPath';
+          continue;
+        }
+
+        final target = File('$workDirPath/$safeRel');
+        if (target.existsSync() && target.lengthSync() > 0) {
+          state.downloadedBytes += target.lengthSync();
+          state.extractedCount++;
+          continue;
+        }
+
+        var ok = false;
+        for (var attempt = 0; attempt < 2 && !state.cancelled; attempt++) {
+          final res = await _downloadFileToWorkDir(workDirPath, url, safeRel);
+          if (res['ok'] == true) {
+            state.downloadedBytes += (res['bytes'] as int? ?? 0);
+            state.extractedCount++;
+            ok = true;
+            break;
+          }
+          lastErr = '${res['error'] ?? 'Download failed'}';
+        }
+        if (!ok && !state.cancelled) {
+          failedCount++;
+        }
+      }
+    }
+
+    try {
+      final workers = <Future<void>>[
+        for (var w = 0; w < 4; w++) worker(),
+      ];
+      await Future.wait(workers);
+      if (state.cancelled) {
+        state.status = 'cancelled';
+      } else if (failedCount > 0 && state.extractedCount < items.length) {
+        state.status = 'error';
+        state.error =
+            lastErr.isNotEmpty ? lastErr : 'Failed $failedCount/${items.length}';
+      } else {
+        state.status = 'done';
+      }
+    } catch (e) {
+      state.status = 'error';
+      state.error = '$e';
     }
   }
 }

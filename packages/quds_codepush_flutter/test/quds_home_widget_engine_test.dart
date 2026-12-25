@@ -1,9 +1,7 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds/interpreter.dart';
-import 'package:quds/interpreter_isolate.dart';
 import 'package:quds_codepush_flutter/quds_codepush_flutter.dart';
 
 void main() {
@@ -186,6 +184,131 @@ renderHomeWidget(state: Map, info: Map) -> Map:
       expect(rendered.pngBytes!.sublist(0, 4), equals([137, 80, 78, 71]));
       expect(rendered.refreshMinutes, 15);
       expect(rendered.nextUpdateMs, 1900000000000);
+    } finally {
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    }
+  });
+
+  testWidgets('dispatchQappHomeWidgetAction executes interactive buttons & seek without launching app', (tester) async {
+    final tmpDir = Directory.systemTemp.createTempSync('quds_widget_act_test_');
+    try {
+      const src = '''
+use quds:ui as ui
+use quds:storage as storage
+
+mkMap(pairs: List) -> Map:
+  var out = map:
+    "__k": 0
+  out.remove("__k")
+  var i = 0
+  while i + 1 < pairs.length:
+    out[pairs[i]] = pairs[i + 1]
+    i += 2
+  return out
+
+render(state: Map) -> Map:
+  return ui.page(body: ui.text("app"))
+
+renderHomeWidget(state: Map, info: Map) -> Map:
+  raw = storage.get("w_player")
+  pm = if raw is Map: raw as Map else: mkMap(["playing", false, "track", 1, "pos", 0.0])
+  playing = pm["playing"] == true
+  track = (pm["track"] as num? ?? 1).toInt()
+  pos = (pm["pos"] as num? ?? 0.0).toDouble()
+  tree = ui.box(
+    bg: "#063B2A",
+    radius: 18,
+    padding: 10,
+    child: ui.column(gap: 6, children: [
+      ui.text("سورة {track} · {if playing: 'يعمل' else: 'متوقف'}", size: 14, weight: "bold", color: "#FFFFFF"),
+      ui.progress(value: pos, color: "#F5C451", height: 5.0)
+    ])
+  )
+  return mkMap([
+    "ui", tree,
+    "controls", [
+      mkMap(["id", "prev", "label", "السابق"]),
+      mkMap(["id", "toggle_play", "label", "تشغيل"]),
+      mkMap(["id", "next", "label", "التالي"])
+    ],
+    "seekEnabled", true,
+    "keepLiveProgress", playing,
+    "hideRefreshButton", true,
+    "refreshMinutes", 30,
+    "rtl", true
+  ])
+
+onHomeWidgetAction(state: Map, info: Map, action: String, payload: Map) -> Map:
+  raw = storage.get("w_player")
+  pm = if raw is Map: raw as Map else: mkMap(["playing", false, "track", 1, "pos", 0.0])
+  var playing = pm["playing"] == true
+  var track = (pm["track"] as num? ?? 1).toInt()
+  var pos = (pm["pos"] as num? ?? 0.0).toDouble()
+  if action == "toggle_play":
+    playing = not playing
+  else if action == "next":
+    track += 1
+    playing = true
+  else if action == "widget_seek":
+    pos = (payload["fraction"] as num? ?? 0.5).toDouble()
+  storage.set("w_player", mkMap(["playing", playing, "track", track, "pos", pos]))
+  return renderHomeWidget(state, info)
+''';
+      final manifest = QudsAppManifest(
+        id: 'org.quds.widget_audio_demo',
+        name: 'Audio Widget Demo',
+        nameAr: 'مشغّل ودجت تجريبي',
+        version: '1.0.0',
+        entryPoint: 'main.quds',
+      );
+      final pkg = QappPackage.build(
+        manifest: manifest,
+        files: {'main.quds': src},
+      );
+      final raw = QappCodec.encode(pkg);
+      final qappFile = File('${tmpDir.path}/audio_demo.qapp')
+        ..writeAsBytesSync(raw);
+      final workDir = Directory('${tmpDir.path}/work')..createSync();
+
+      final r1 = await tester.runAsync(
+        () => dispatchQappHomeWidgetAction(
+          qappPath: qappFile.path,
+          workDirPath: workDir.path,
+          packageId: manifest.id,
+          widthDp: 340,
+          heightDp: 170,
+          action: 'toggle_play',
+          widgetId: 77,
+        ),
+      );
+      expect(r1, isNotNull);
+      expect(r1!.ok, isTrue, reason: r1.error);
+      expect(r1.controls.length, 3);
+      expect(r1.controls[1]['id'], 'toggle_play');
+      expect(r1.seekEnabled, isTrue);
+      expect(r1.keepLiveProgress, isTrue);
+      expect(r1.hideRefreshButton, isTrue);
+      expect(r1.pngBytes, isNotNull);
+      expect(r1.pngBytes!.sublist(0, 4), equals([137, 80, 78, 71]));
+
+      final r2 = await tester.runAsync(
+        () => handleNativeHomeWidgetAction({
+          'widgetId': 77,
+          'qappPath': qappFile.path,
+          'workDirPath': workDir.path,
+          'packageId': manifest.id,
+          'widthDp': 340,
+          'heightDp': 170,
+          'action': 'widget_seek',
+          'payloadJson': '{"fraction":0.6}',
+          'isDark': true,
+        }),
+      );
+      expect(r2, isNotNull);
+      expect(r2!['ok'], isTrue);
+      expect(r2['seekEnabled'], isTrue);
+      expect(r2['hideRefreshButton'], isTrue);
+      expect((r2['controlsJson'] as String).contains('toggle_play'), isTrue);
     } finally {
       if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
     }

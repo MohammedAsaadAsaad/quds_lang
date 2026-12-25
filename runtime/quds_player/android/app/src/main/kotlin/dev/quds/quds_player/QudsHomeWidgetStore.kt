@@ -10,19 +10,47 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.widget.RemoteViews
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
 /**
  * Persistent registry of configured Android Home Screen Widgets backed by
- * Quds `.qapp` packages, plus safe `RemoteViews` bitmap presentation.
+ * Quds `.qapp` packages, plus safe `RemoteViews` bitmap & interactive overlay
+ * presentation (generic buttons + seekable progress strip).
  */
 object QudsHomeWidgetStore {
     private const val PREFS_NAME = "quds_home_widgets_prefs"
     private const val KEY_PREFIX = "widget_"
     private const val IMAGE_DIR_NAME = "quds_home_widgets"
+
+    private val CTRL_VIEW_IDS = intArrayOf(
+        R.id.quds_widget_ctrl_0,
+        R.id.quds_widget_ctrl_1,
+        R.id.quds_widget_ctrl_2,
+        R.id.quds_widget_ctrl_3,
+        R.id.quds_widget_ctrl_4,
+    )
+
+    private val SEEK_VIEW_IDS = intArrayOf(
+        R.id.quds_widget_seek_0,
+        R.id.quds_widget_seek_1,
+        R.id.quds_widget_seek_2,
+        R.id.quds_widget_seek_3,
+        R.id.quds_widget_seek_4,
+        R.id.quds_widget_seek_5,
+    )
+
+    private val SEEK_FRACTIONS = doubleArrayOf(0.02, 0.20, 0.40, 0.60, 0.80, 0.94)
+
+    data class ControlSlot(
+        val id: String,
+        val label: String,
+        val payloadJson: String,
+    )
 
     data class WidgetRecord(
         val widgetId: Int,
@@ -36,7 +64,28 @@ object QudsHomeWidgetStore {
         val refreshMinutes: Int,
         val nextUpdateMs: Long,
         val lastUpdatedMs: Long,
+        val controlsJson: String = "[]",
+        val seekEnabled: Boolean = false,
+        val hideRefreshButton: Boolean = false,
     ) {
+        fun parsedControls(): List<ControlSlot> {
+            val out = mutableListOf<ControlSlot>()
+            try {
+                val arr = JSONArray(controlsJson)
+                for (i in 0 until arr.length().coerceAtMost(CTRL_VIEW_IDS.size)) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val cid = obj.optString("id", "").trim()
+                    if (cid.isEmpty()) continue
+                    val lbl = obj.optString("label", cid).trim()
+                    val payObj = obj.optJSONObject("payload")
+                    out.add(ControlSlot(cid, lbl, payObj?.toString() ?: "{}"))
+                }
+            } catch (_: Throwable) {}
+            return out
+        }
+
+        fun hasInteractiveOverlay(): Boolean = seekEnabled || parsedControls().isNotEmpty()
+
         fun toJson(): JSONObject = JSONObject().apply {
             put("widgetId", widgetId)
             put("packageId", packageId)
@@ -49,6 +98,9 @@ object QudsHomeWidgetStore {
             put("refreshMinutes", refreshMinutes)
             put("nextUpdateMs", nextUpdateMs)
             put("lastUpdatedMs", lastUpdatedMs)
+            put("controlsJson", controlsJson)
+            put("seekEnabled", seekEnabled)
+            put("hideRefreshButton", hideRefreshButton)
         }
 
         fun toFlutterRequestMap(context: Context): Map<String, Any?> = mapOf(
@@ -81,6 +133,9 @@ object QudsHomeWidgetStore {
                     refreshMinutes = obj.optInt("refreshMinutes", 15).coerceIn(1, 720),
                     nextUpdateMs = obj.optLong("nextUpdateMs", 0L),
                     lastUpdatedMs = obj.optLong("lastUpdatedMs", 0L),
+                    controlsJson = obj.optString("controlsJson", "[]"),
+                    seekEnabled = obj.optBoolean("seekEnabled", false),
+                    hideRefreshButton = obj.optBoolean("hideRefreshButton", false),
                 )
             }
         }
@@ -195,9 +250,30 @@ object QudsHomeWidgetStore {
         }
     }
 
+    private fun pendingBroadcastFlags(): Int =
+        PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+
+    private fun buildWidgetActionPendingIntent(
+        context: Context,
+        requestCode: Int,
+        widgetId: Int,
+        actionId: String,
+        payloadJson: String,
+    ): PendingIntent {
+        val intent = Intent(context, QudsHomeWidgetProvider::class.java).apply {
+            action = QudsHomeWidgetProvider.ACTION_WIDGET_ACTION
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            putExtra("widgetAction", actionId)
+            putExtra("widgetPayloadJson", payloadJson)
+        }
+        return PendingIntent.getBroadcast(context, requestCode, intent, pendingBroadcastFlags())
+    }
+
     /**
      * Pushes the rendered PNG (or initial placeholder if not yet rendered)
-     * directly to Android's [AppWidgetManager] with open-app & manual-refresh actions.
+     * directly to Android's [AppWidgetManager] with open-app, manual-refresh,
+     * and optional generic interactive controls & seek bar overlay actions.
      */
     fun applyToAppWidgetManager(context: Context, widgetId: Int) {
         val mgr = AppWidgetManager.getInstance(context)
@@ -209,8 +285,7 @@ object QudsHomeWidgetStore {
             val views = RemoteViews(context.packageName, R.layout.quds_home_widget_rendered)
             views.setImageViewBitmap(R.id.quds_widget_image, bmp)
 
-            // Body tap -> open the bound .qapp directly in Quds Player!
-            if (rec != null) {
+            val openPi: PendingIntent? = if (rec != null) {
                 val openIntent = Intent(context, QudsHomeWidgetProvider::class.java).apply {
                     action = QudsHomeWidgetProvider.ACTION_OPEN_WIDGET_APP
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
@@ -218,51 +293,112 @@ object QudsHomeWidgetStore {
                     putExtra("qappPath", rec.qappPath)
                     putExtra("packageName", rec.packageName)
                 }
-                val openFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
-                val openPi = PendingIntent.getBroadcast(
+                PendingIntent.getBroadcast(
                     context,
                     700_000 + widgetId,
                     openIntent,
-                    openFlags,
+                    pendingBroadcastFlags(),
                 )
+            } else {
+                null
+            }
+
+            if (openPi != null) {
                 views.setOnClickPendingIntent(R.id.quds_widget_image, openPi)
             }
 
-            // Corner subtle refresh icon -> immediate background re-render!
-            val refreshIntent = Intent(context, QudsHomeWidgetProvider::class.java).apply {
-                action = QudsHomeWidgetProvider.ACTION_REFRESH_WIDGET
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-            }
-            val refFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
-            val refreshPi = PendingIntent.getBroadcast(
-                context,
-                710_000 + widgetId,
-                refreshIntent,
-                refFlags,
-            )
-            views.setOnClickPendingIntent(R.id.quds_widget_refresh_btn, refreshPi)
+            // Generic interactive overlay: transparent clickable slots aligned over Flutter UI
+            val controls = rec?.parsedControls().orEmpty()
+            val seekEnabled = rec?.seekEnabled == true
+            if (controls.isNotEmpty() || seekEnabled) {
+                views.setViewVisibility(R.id.quds_widget_interactive_overlay, View.VISIBLE)
+                if (openPi != null) {
+                    views.setOnClickPendingIntent(R.id.quds_widget_header_tap, openPi)
+                }
 
-            try {
-                mgr.updateAppWidget(widgetId, views)
-            } finally {
-                // RemoteViews clones/parcels the bitmap; recycle safely if needed only after GC.
+                if (seekEnabled) {
+                    views.setViewVisibility(R.id.quds_widget_seek_row, View.VISIBLE)
+                    for (i in SEEK_VIEW_IDS.indices) {
+                        val frac = SEEK_FRACTIONS[i]
+                        val pay = JSONObject().put("fraction", frac).toString()
+                        val pi = buildWidgetActionPendingIntent(
+                            context = context,
+                            requestCode = 760_000 + (widgetId % 2000) * 16 + i,
+                            widgetId = widgetId,
+                            actionId = "widget_seek",
+                            payloadJson = pay,
+                        )
+                        views.setOnClickPendingIntent(SEEK_VIEW_IDS[i], pi)
+                        views.setContentDescription(SEEK_VIEW_IDS[i], "${(frac * 100).toInt()}%")
+                    }
+                } else {
+                    views.setViewVisibility(R.id.quds_widget_seek_row, View.GONE)
+                }
+
+                if (controls.isNotEmpty()) {
+                    views.setViewVisibility(R.id.quds_widget_controls_row, View.VISIBLE)
+                    for (i in CTRL_VIEW_IDS.indices) {
+                        val viewId = CTRL_VIEW_IDS[i]
+                        if (i < controls.size) {
+                            val slot = controls[i]
+                            views.setViewVisibility(viewId, View.VISIBLE)
+                            views.setContentDescription(viewId, slot.label)
+                            val pi = buildWidgetActionPendingIntent(
+                                context = context,
+                                requestCode = 730_000 + (widgetId % 2000) * 16 + i,
+                                widgetId = widgetId,
+                                actionId = slot.id,
+                                payloadJson = slot.payloadJson,
+                            )
+                            views.setOnClickPendingIntent(viewId, pi)
+                        } else {
+                            views.setViewVisibility(viewId, View.GONE)
+                        }
+                    }
+                } else {
+                    views.setViewVisibility(R.id.quds_widget_controls_row, View.GONE)
+                }
+            } else {
+                views.setViewVisibility(R.id.quds_widget_interactive_overlay, View.GONE)
+                views.setViewVisibility(R.id.quds_widget_seek_row, View.GONE)
+                views.setViewVisibility(R.id.quds_widget_controls_row, View.GONE)
             }
+
+            // Corner subtle refresh icon (can be hidden by media widgets that have own controls)
+            if (rec?.hideRefreshButton == true) {
+                views.setViewVisibility(R.id.quds_widget_refresh_btn, View.GONE)
+            } else {
+                views.setViewVisibility(R.id.quds_widget_refresh_btn, View.VISIBLE)
+                val refreshIntent = Intent(context, QudsHomeWidgetProvider::class.java).apply {
+                    action = QudsHomeWidgetProvider.ACTION_REFRESH_WIDGET
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                }
+                val refreshPi = PendingIntent.getBroadcast(
+                    context,
+                    710_000 + widgetId,
+                    refreshIntent,
+                    pendingBroadcastFlags(),
+                )
+                views.setOnClickPendingIntent(R.id.quds_widget_refresh_btn, refreshPi)
+            }
+
+            mgr.updateAppWidget(widgetId, views)
         } else {
             val views = RemoteViews(context.packageName, R.layout.quds_home_widget_initial)
             if (rec != null) {
                 views.setTextViewText(R.id.quds_widget_placeholder_title, rec.packageName)
             }
-            // Tapping unconfigured/loading widget opens WidgetConfigActivity!
             val cfgIntent = Intent(context, WidgetConfigActivity::class.java).apply {
                 action = AppWidgetManager.ACTION_APPWIDGET_CONFIGURE
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
-            val cfgPi = PendingIntent.getActivity(context, 720_000 + widgetId, cfgIntent, flags)
+            val cfgPi = PendingIntent.getActivity(
+                context,
+                720_000 + widgetId,
+                cfgIntent,
+                pendingBroadcastFlags(),
+            )
             views.setOnClickPendingIntent(R.id.quds_widget_root, cfgPi)
             mgr.updateAppWidget(widgetId, views)
         }

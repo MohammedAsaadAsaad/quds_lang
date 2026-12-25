@@ -53,7 +53,8 @@ double computeSafeWidgetPixelRatio(
   return dpr.clamp(1.0, 3.0);
 }
 
-/// Result of executing a `.qapp`'s `renderHomeWidget` and rasterizing it to PNG.
+/// Result of executing a `.qapp`'s `renderHomeWidget` (or `onHomeWidgetAction`)
+/// and rasterizing it to PNG.
 class QudsRenderedHomeWidget {
   const QudsRenderedHomeWidget({
     required this.ok,
@@ -62,6 +63,10 @@ class QudsRenderedHomeWidget {
     this.nextUpdateMs = 0,
     this.refreshMinutes = 15,
     this.rtl = true,
+    this.controls = const [],
+    this.seekEnabled = false,
+    this.keepLiveProgress = false,
+    this.hideRefreshButton = false,
     this.error = '',
   });
 
@@ -71,6 +76,10 @@ class QudsRenderedHomeWidget {
   final int nextUpdateMs;
   final int refreshMinutes;
   final bool rtl;
+  final List<Map<String, Object?>> controls;
+  final bool seekEnabled;
+  final bool keepLiveProgress;
+  final bool hideRefreshButton;
   final String error;
 }
 
@@ -222,8 +231,34 @@ Future<Uint8List> renderQudsSduiTreeToPng(
   );
 }
 
-/// Extracts a normalized `{ui, nextUpdateMs, refreshMinutes, rtl}` envelope
-/// from the raw map returned by a `.qapp`'s `renderHomeWidget(state, info)`.
+/// Normalizes optional interactive button slots declared by a `.qapp` widget.
+List<Map<String, Object?>> _extractWidgetControls(Object? rawControls) {
+  if (rawControls is! List) return const [];
+  final out = <Map<String, Object?>>[];
+  for (final item in rawControls) {
+    if (item is! Map) continue;
+    final id = '${item['id'] ?? item['action'] ?? ''}'.trim();
+    if (id.isEmpty) continue;
+    final label = '${item['label'] ?? id}'.trim();
+    final payload = <String, Object?>{};
+    final rawPay = item['payload'];
+    if (rawPay is Map) {
+      for (final e in rawPay.entries) {
+        payload['${e.key}'] = e.value;
+      }
+    }
+    out.add({
+      'id': id,
+      'label': label,
+      'payload': payload,
+    });
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+/// Extracts a normalized envelope from the raw map returned by a `.qapp`'s
+/// `renderHomeWidget(state, info)` or `onHomeWidgetAction(...)`.
 Map<String, Object?> _extractHomeWidgetEnvelope(Object? rawTree) {
   if (rawTree is! Map) {
     return {'ok': false, 'error': 'renderHomeWidget did not return a Map.'};
@@ -238,6 +273,10 @@ Map<String, Object?> _extractHomeWidgetEnvelope(Object? rawTree) {
     final rtl = rawTree['rtl'] is bool ? rawTree['rtl'] as bool : true;
     final isDark =
         rawTree['isDark'] is bool ? rawTree['isDark'] as bool : true;
+    final controls = _extractWidgetControls(rawTree['controls']);
+    final seekEnabled = rawTree['seekEnabled'] == true;
+    final keepLiveProgress = rawTree['keepLiveProgress'] == true;
+    final hideRefreshButton = rawTree['hideRefreshButton'] == true;
     return {
       'ok': true,
       'ui': rawTree['ui'] as Map<Object?, Object?>,
@@ -245,6 +284,10 @@ Map<String, Object?> _extractHomeWidgetEnvelope(Object? rawTree) {
       'refreshMinutes': refMin.clamp(1, 720),
       'rtl': rtl,
       'isDark': isDark,
+      'controls': controls,
+      'seekEnabled': seekEnabled,
+      'keepLiveProgress': keepLiveProgress,
+      'hideRefreshButton': hideRefreshButton,
     };
   }
   return {
@@ -254,22 +297,26 @@ Map<String, Object?> _extractHomeWidgetEnvelope(Object? rawTree) {
     'refreshMinutes': 15,
     'rtl': true,
     'isDark': true,
+    'controls': const <Map<String, Object?>>[],
+    'seekEnabled': false,
+    'keepLiveProgress': false,
+    'hideRefreshButton': false,
   };
 }
 
-/// Executes `renderHomeWidget(state, info)` inside an isolated `.qapp` worker
-/// and returns both the raw SDUI tree and (optionally) the rasterized PNG.
-Future<QudsRenderedHomeWidget> renderQappHomeWidget({
+Future<QudsRenderedHomeWidget> _runQappHomeWidgetPipeline({
   required String qappPath,
   required String workDirPath,
   required String packageId,
   required double widthDp,
   required double heightDp,
-  Map<String, Object?> config = const {},
-  int widgetId = 0,
-  bool isDark = true,
-  bool rasterizePng = true,
+  required Map<String, Object?> config,
+  required int widgetId,
+  required bool isDark,
+  required bool rasterizePng,
   double? pixelRatio,
+  String? action,
+  Map<String, Object?> actionPayload = const {},
 }) async {
   final file = File(qappPath);
   if (!file.existsSync()) {
@@ -312,14 +359,19 @@ Future<QudsRenderedHomeWidget> renderQappHomeWidget({
         'isDark': isDark,
         'nowMs': DateTime.now().millisecondsSinceEpoch,
       };
-      final resp = await runner.renderHomeWidget(
-        <String, Object?>{
-          'ar': true,
-          '_platform': Platform.operatingSystem,
-          '_workDir': workDirPath,
-        },
-        info,
-      );
+      final baseState = <String, Object?>{
+        'ar': true,
+        '_platform': Platform.operatingSystem,
+        '_workDir': workDirPath,
+      };
+      final resp = (action != null && action.isNotEmpty)
+          ? await runner.dispatchHomeWidgetAction(
+              baseState,
+              info,
+              action,
+              actionPayload,
+            )
+          : await runner.renderHomeWidget(baseState, info);
       if (!resp.ok || resp.uiTree == null) {
         return QudsRenderedHomeWidget(
           ok: false,
@@ -339,6 +391,11 @@ Future<QudsRenderedHomeWidget> renderQappHomeWidget({
       final refreshMinutes = (env['refreshMinutes'] as int?) ?? 15;
       final rtl = (env['rtl'] as bool?) ?? true;
       final treeDark = (env['isDark'] as bool?) ?? isDark;
+      final controls =
+          (env['controls'] as List<Map<String, Object?>>?) ?? const [];
+      final seekEnabled = env['seekEnabled'] == true;
+      final keepLiveProgress = env['keepLiveProgress'] == true;
+      final hideRefreshButton = env['hideRefreshButton'] == true;
 
       Uint8List? png;
       if (rasterizePng) {
@@ -366,6 +423,10 @@ Future<QudsRenderedHomeWidget> renderQappHomeWidget({
         nextUpdateMs: nextUpdateMs,
         refreshMinutes: refreshMinutes,
         rtl: rtl,
+        controls: controls,
+        seekEnabled: seekEnabled,
+        keepLiveProgress: keepLiveProgress,
+        hideRefreshButton: hideRefreshButton,
       );
     } finally {
       await runner.terminate(reason: 'widget_render_done');
@@ -373,6 +434,67 @@ Future<QudsRenderedHomeWidget> renderQappHomeWidget({
   } catch (e) {
     return QudsRenderedHomeWidget(ok: false, error: '$e');
   }
+}
+
+/// Executes `renderHomeWidget(state, info)` inside an isolated `.qapp` worker
+/// and returns both the raw SDUI tree and (optionally) the rasterized PNG.
+Future<QudsRenderedHomeWidget> renderQappHomeWidget({
+  required String qappPath,
+  required String workDirPath,
+  required String packageId,
+  required double widthDp,
+  required double heightDp,
+  Map<String, Object?> config = const {},
+  int widgetId = 0,
+  bool isDark = true,
+  bool rasterizePng = true,
+  double? pixelRatio,
+}) {
+  return _runQappHomeWidgetPipeline(
+    qappPath: qappPath,
+    workDirPath: workDirPath,
+    packageId: packageId,
+    widthDp: widthDp,
+    heightDp: heightDp,
+    config: config,
+    widgetId: widgetId,
+    isDark: isDark,
+    rasterizePng: rasterizePng,
+    pixelRatio: pixelRatio,
+  );
+}
+
+/// Executes `onHomeWidgetAction(state, info, action, payload)` inside an
+/// isolated `.qapp` worker and immediately rasterizes the updated widget PNG
+/// in the same worker session without opening the app.
+Future<QudsRenderedHomeWidget> dispatchQappHomeWidgetAction({
+  required String qappPath,
+  required String workDirPath,
+  required String packageId,
+  required double widthDp,
+  required double heightDp,
+  required String action,
+  Map<String, Object?> payload = const {},
+  Map<String, Object?> config = const {},
+  int widgetId = 0,
+  bool isDark = true,
+  bool rasterizePng = true,
+  double? pixelRatio,
+}) {
+  return _runQappHomeWidgetPipeline(
+    qappPath: qappPath,
+    workDirPath: workDirPath,
+    packageId: packageId,
+    widthDp: widthDp,
+    heightDp: heightDp,
+    config: config,
+    widgetId: widgetId,
+    isDark: isDark,
+    rasterizePng: rasterizePng,
+    pixelRatio: pixelRatio,
+    action: action,
+    actionPayload: payload,
+  );
 }
 
 /// Queries optional `homeWidgetConfigSchema()` from a `.qapp` package.
@@ -422,6 +544,43 @@ bool qappBytesSupportHomeWidget(Uint8List qappBytes) {
   }
 }
 
+Map<String, Object?> _decodeJsonObjectMap(Object? raw) {
+  final out = <String, Object?>{};
+  if (raw is String && raw.trim().isNotEmpty) {
+    try {
+      final dec = jsonDecode(raw);
+      if (dec is Map) {
+        for (final e in dec.entries) {
+          out['${e.key}'] = e.value;
+        }
+      }
+    } catch (_) {}
+  } else if (raw is Map) {
+    for (final e in raw.entries) {
+      out['${e.key}'] = e.value;
+    }
+  }
+  return out;
+}
+
+Map<String, Object?> _serializeNativeWidgetResult(
+  int widgetId,
+  QudsRenderedHomeWidget rendered,
+) {
+  return {
+    'widgetId': widgetId,
+    'ok': rendered.ok,
+    'pngBytes': rendered.pngBytes,
+    'nextUpdateMs': rendered.nextUpdateMs,
+    'refreshMinutes': rendered.refreshMinutes,
+    'controlsJson': jsonEncode(rendered.controls),
+    'seekEnabled': rendered.seekEnabled,
+    'keepLiveProgress': rendered.keepLiveProgress,
+    'hideRefreshButton': rendered.hideRefreshButton,
+    'error': rendered.error,
+  };
+}
+
 /// Shared handler processing a batch of widget render requests from Android
 /// (used by both the foreground `MainActivity` engine and headless background
 /// `FlutterEngine`).
@@ -442,22 +601,7 @@ Future<List<Map<String, Object?>>> handleNativeHomeWidgetRenderBatch(
     final heightDp =
         req['heightDp'] is num ? (req['heightDp'] as num).toDouble() : 160.0;
     final isDark = req['isDark'] == true;
-    final config = <String, Object?>{};
-    final rawCfg = req['configJson'];
-    if (rawCfg is String && rawCfg.trim().isNotEmpty) {
-      try {
-        final decoded = jsonDecode(rawCfg);
-        if (decoded is Map) {
-          for (final e in decoded.entries) {
-            config['${e.key}'] = e.value;
-          }
-        }
-      } catch (_) {}
-    } else if (req['config'] is Map) {
-      for (final e in (req['config'] as Map).entries) {
-        config['${e.key}'] = e.value;
-      }
-    }
+    final config = _decodeJsonObjectMap(req['configJson'] ?? req['config']);
 
     final rendered = await renderQappHomeWidget(
       qappPath: qappPath,
@@ -471,16 +615,158 @@ Future<List<Map<String, Object?>>> handleNativeHomeWidgetRenderBatch(
       rasterizePng: true,
     );
 
-    results.add({
-      'widgetId': widgetId,
-      'ok': rendered.ok,
-      'pngBytes': rendered.pngBytes,
-      'nextUpdateMs': rendered.nextUpdateMs,
-      'refreshMinutes': rendered.refreshMinutes,
-      'error': rendered.error,
-    });
+    results.add(_serializeNativeWidgetResult(widgetId, rendered));
   }
   return results;
+}
+
+/// Shared handler executing an interactive widget button/seek tap directly in
+/// Dart/Quds without launching the UI Activity, returning the updated widget
+/// PNG and interactive overlay metadata.
+Future<Map<String, Object?>> handleNativeHomeWidgetAction(
+  Map<dynamic, dynamic> rawReq,
+) async {
+  final widgetId =
+      rawReq['widgetId'] is num ? (rawReq['widgetId'] as num).toInt() : 0;
+  final qappPath = '${rawReq['qappPath'] ?? ''}'.trim();
+  final workDirPath = '${rawReq['workDirPath'] ?? ''}'.trim();
+  final packageId = '${rawReq['packageId'] ?? ''}'.trim();
+  final widthDp =
+      rawReq['widthDp'] is num ? (rawReq['widthDp'] as num).toDouble() : 320.0;
+  final heightDp = rawReq['heightDp'] is num
+      ? (rawReq['heightDp'] as num).toDouble()
+      : 160.0;
+  final isDark = rawReq['isDark'] == true;
+  final action = '${rawReq['action'] ?? ''}'.trim();
+  final config = _decodeJsonObjectMap(rawReq['configJson'] ?? rawReq['config']);
+  final payload =
+      _decodeJsonObjectMap(rawReq['payloadJson'] ?? rawReq['payload']);
+
+  final rendered = await dispatchQappHomeWidgetAction(
+    qappPath: qappPath,
+    workDirPath: workDirPath,
+    packageId: packageId,
+    widthDp: widthDp,
+    heightDp: heightDp,
+    action: action,
+    payload: payload,
+    config: config,
+    widgetId: widgetId,
+    isDark: isDark,
+    rasterizePng: true,
+  );
+  return _serializeNativeWidgetResult(widgetId, rendered);
+}
+
+/// Wires essential headless Android capabilities (native media playback, seek,
+/// pause, resume, speed, stop, and haptics) when widgets run inside the
+/// background `FlutterEngine` while Quds Player's foreground UI is closed.
+void _installHeadlessBackgroundCapabilityDelegate() {
+  if (!Platform.isAndroid || Platform.environment.containsKey('FLUTTER_TEST')) {
+    return;
+  }
+  const alarmsCh = MethodChannel('quds.runtime/alarms');
+  QappHostCapabilityBridge.setPlatformDelegate(
+    QappPlatformCapabilityDelegate(
+      onPlayAlarmSound: (pkgId, soundPath, title, body, stopLabel) async {
+        try {
+          final res = await alarmsCh.invokeMethod<dynamic>('playAlarmSound', {
+            'packageId': pkgId,
+            'soundPath': soundPath,
+            'title': title,
+            'body': body,
+            'stopLabel': stopLabel,
+            'startMs': 0,
+          });
+          if (res is Map) return Map<String, Object?>.from(res);
+          return {'ok': true};
+        } catch (e) {
+          return {'ok': false, 'error': '$e'};
+        }
+      },
+      onPlayMediaSeekable:
+          (pkgId, soundPath, title, body, stopLabel, startMs) async {
+        try {
+          final res = await alarmsCh.invokeMethod<dynamic>('playAlarmSound', {
+            'packageId': pkgId,
+            'soundPath': soundPath,
+            'title': title,
+            'body': body,
+            'stopLabel': stopLabel,
+            'startMs': startMs,
+          });
+          if (res is Map) return Map<String, Object?>.from(res);
+          return {'ok': true};
+        } catch (e) {
+          return {'ok': false, 'error': '$e'};
+        }
+      },
+      onStopAlarmSound: () async {
+        try {
+          return (await alarmsCh.invokeMethod<bool>('stopAlarmSound')) == true;
+        } catch (_) {
+          return false;
+        }
+      },
+      onGetAudioStatus: () async {
+        try {
+          final res = await alarmsCh.invokeMethod<dynamic>('getAudioStatus');
+          if (res is Map) return Map<String, Object?>.from(res);
+        } catch (_) {}
+        return {'ok': false, 'playing': false};
+      },
+      onSeekAudio: (posMs) async {
+        try {
+          return (await alarmsCh.invokeMethod<bool>(
+                'seekAudio',
+                {'positionMs': posMs},
+              )) ==
+              true;
+        } catch (_) {
+          return false;
+        }
+      },
+      onPauseAudio: () async {
+        try {
+          return (await alarmsCh.invokeMethod<bool>('pauseAudio')) == true;
+        } catch (_) {
+          return false;
+        }
+      },
+      onResumeAudio: () async {
+        try {
+          return (await alarmsCh.invokeMethod<bool>('resumeAudio')) == true;
+        } catch (_) {
+          return false;
+        }
+      },
+      onSetAudioSpeed: (spd) async {
+        try {
+          return (await alarmsCh.invokeMethod<bool>(
+                'setAudioSpeed',
+                {'speed': spd},
+              )) ==
+              true;
+        } catch (_) {
+          return false;
+        }
+      },
+      onHaptic: (style) async {
+        try {
+          if (style == 'heavy') {
+            await HapticFeedback.heavyImpact();
+          } else if (style == 'medium') {
+            await HapticFeedback.mediumImpact();
+          } else {
+            await HapticFeedback.lightImpact();
+          }
+          return true;
+        } catch (_) {
+          return false;
+        }
+      },
+    ),
+  );
 }
 
 /// Runtime reference ensuring Dart release AOT never tree-shakes
@@ -490,7 +776,8 @@ final Future<void> Function() qudsHomeWidgetBackgroundEntrypointRef =
     qudsHomeWidgetBackgroundMain;
 
 /// Ensures AOT tree-shaker retains [qudsHomeWidgetBackgroundMain] and registers
-/// the foreground render handler on `quds.runtime/home_widgets`.
+/// the foreground render & interactive action handlers on
+/// `quds.runtime/home_widgets`.
 void registerQudsHomeWidgetForegroundBridge() {
   if (qudsHomeWidgetBackgroundEntrypointRef.hashCode == -1) {
     return;
@@ -504,21 +791,30 @@ void registerQudsHomeWidgetForegroundBridge() {
       final list = call.arguments is List ? call.arguments as List : const [];
       return handleNativeHomeWidgetRenderBatch(list);
     }
+    if (call.method == 'dispatchWidgetAction') {
+      final map = call.arguments is Map ? call.arguments as Map : const {};
+      return handleNativeHomeWidgetAction(map);
+    }
     return null;
   });
 }
 
 /// Headless background Flutter entrypoint launched by Android's
-/// `QudsWidgetRenderService` when rendering Home Screen Widgets while Quds
-/// Player is completely closed in the background.
+/// `QudsWidgetRenderManager` when rendering or handling interactive button taps
+/// on Home Screen Widgets while Quds Player is closed in the background.
 @pragma('vm:entry-point')
 Future<void> qudsHomeWidgetBackgroundMain() async {
   WidgetsFlutterBinding.ensureInitialized();
+  _installHeadlessBackgroundCapabilityDelegate();
   const ch = MethodChannel('quds.runtime/home_widgets_bg');
   ch.setMethodCallHandler((call) async {
     if (call.method == 'renderWidgetsBatch') {
       final list = call.arguments is List ? call.arguments as List : const [];
       return handleNativeHomeWidgetRenderBatch(list);
+    }
+    if (call.method == 'dispatchWidgetAction') {
+      final map = call.arguments is Map ? call.arguments as Map : const {};
+      return handleNativeHomeWidgetAction(map);
     }
     return null;
   });

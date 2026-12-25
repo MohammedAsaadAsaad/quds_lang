@@ -118,12 +118,26 @@ class QudsAlarmAudioService : Service() {
         private val playerLock = Any()
         @Volatile private var activePlayer: MediaPlayer? = null
         @Volatile private var activeSoundPath: String = ""
+        @Volatile private var activePackageId: String = ""
+        @Volatile private var activeIsMedia: Boolean = false
         @Volatile private var activePreparing: Boolean = false
         @Volatile private var activePaused: Boolean = false
         @Volatile private var activeStartMs: Int = 0
         @Volatile private var activeStopReason: String = "none" // none | completed | stopped | error
         @Volatile private var activeTrackSeq: Int = 0
         @Volatile private var activeSpeed: Float = 1.0f
+
+        fun isActivelyPlayingMedia(): Boolean {
+            synchronized(playerLock) {
+                val mp = activePlayer ?: return false
+                if (!activeIsMedia || activePaused) return false
+                return try {
+                    activePreparing || mp.isPlaying
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+        }
 
         fun getPlaybackStatus(): Map<String, Any> {
             synchronized(playerLock) {
@@ -140,7 +154,8 @@ class QudsAlarmAudioService : Service() {
                         "trackSeq" to activeTrackSeq,
                         "positionMs" to (if (activePreparing) activeStartMs else 0),
                         "durationMs" to 0,
-                        "soundPath" to activeSoundPath
+                        "soundPath" to activeSoundPath,
+                        "packageId" to activePackageId
                     )
                 }
                 return try {
@@ -158,7 +173,8 @@ class QudsAlarmAudioService : Service() {
                         "trackSeq" to activeTrackSeq,
                         "positionMs" to pos,
                         "durationMs" to dur,
-                        "soundPath" to activeSoundPath
+                        "soundPath" to activeSoundPath,
+                        "packageId" to activePackageId
                     )
                 } catch (_: Throwable) {
                     mapOf(
@@ -172,7 +188,8 @@ class QudsAlarmAudioService : Service() {
                         "trackSeq" to activeTrackSeq,
                         "positionMs" to 0,
                         "durationMs" to 0,
-                        "soundPath" to ""
+                        "soundPath" to "",
+                        "packageId" to activePackageId
                     )
                 }
             }
@@ -200,10 +217,13 @@ class QudsAlarmAudioService : Service() {
             }
         }
 
-        fun pausePlayback(): Boolean {
+        fun pausePlayback(context: Context? = null): Boolean {
+            val ok: Boolean
+            val pkg: String
             synchronized(playerLock) {
+                pkg = activePackageId
                 val mp = activePlayer ?: return false
-                return try {
+                ok = try {
                     if (!activePreparing && mp.isPlaying) {
                         mp.pause()
                     }
@@ -213,12 +233,21 @@ class QudsAlarmAudioService : Service() {
                     false
                 }
             }
+            if (ok && context != null && pkg.isNotBlank()) {
+                try {
+                    QudsWidgetRenderManager.enqueueRenderForPackage(context.applicationContext, pkg)
+                } catch (_: Throwable) {}
+            }
+            return ok
         }
 
-        fun resumePlayback(): Boolean {
+        fun resumePlayback(context: Context? = null): Boolean {
+            val ok: Boolean
+            val pkg: String
             synchronized(playerLock) {
+                pkg = activePackageId
                 val mp = activePlayer ?: return false
-                return try {
+                ok = try {
                     if (!activePreparing && !mp.isPlaying) {
                         mp.start()
                         applySpeedSafe(mp, activeSpeed)
@@ -229,6 +258,12 @@ class QudsAlarmAudioService : Service() {
                     false
                 }
             }
+            if (ok && context != null && pkg.isNotBlank()) {
+                try {
+                    QudsWidgetRenderManager.enqueueRenderForPackage(context.applicationContext, pkg)
+                } catch (_: Throwable) {}
+            }
+            return ok
         }
 
         private fun applySpeedSafe(mp: MediaPlayer, spd: Float) {
@@ -314,9 +349,11 @@ class QudsAlarmAudioService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingGraceStop: Runnable? = null
+    private var widgetProgressPulse: Runnable? = null
     private var isForegroundActive: Boolean = false
     private var foregroundIsMedia: Boolean = false
     private var currentTrackIsMedia: Boolean = false
+    private var currentPackageId: String = ""
 
     private var mediaPlayer: MediaPlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -332,6 +369,56 @@ class QudsAlarmAudioService : Service() {
     private fun cancelPendingGraceStop() {
         pendingGraceStop?.let { mainHandler.removeCallbacks(it) }
         pendingGraceStop = null
+    }
+
+    private fun stopWidgetProgressPulse() {
+        widgetProgressPulse?.let { mainHandler.removeCallbacks(it) }
+        widgetProgressPulse = null
+    }
+
+    private fun startWidgetProgressPulse() {
+        stopWidgetProgressPulse()
+        val pkg = currentPackageId
+        if (pkg.isBlank() || !currentTrackIsMedia) return
+        val pulse = object : Runnable {
+            override fun run() {
+                if (!currentTrackIsMedia || currentPackageId.isBlank()) {
+                    stopWidgetProgressPulse()
+                    return
+                }
+                val stillPlaying = isActivelyPlayingMedia()
+                if (stillPlaying) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    val screenOn = try {
+                        pm?.isInteractive != false
+                    } catch (_: Throwable) {
+                        true
+                    }
+                    if (screenOn) {
+                        try {
+                            QudsWidgetRenderManager.enqueueRenderForPackage(applicationContext, currentPackageId)
+                        } catch (_: Throwable) {}
+                    }
+                    mainHandler.postDelayed(this, 3000L)
+                } else {
+                    val hasPlayer = synchronized(playerLock) { activePlayer != null }
+                    if (hasPlayer) {
+                        mainHandler.postDelayed(this, 4000L)
+                    } else {
+                        stopWidgetProgressPulse()
+                    }
+                }
+            }
+        }
+        widgetProgressPulse = pulse
+        mainHandler.postDelayed(pulse, 3000L)
+    }
+
+    private fun notifyWidgetsImmediate(pkg: String) {
+        if (pkg.isBlank()) return
+        try {
+            QudsWidgetRenderManager.enqueueRenderForPackage(applicationContext, pkg)
+        } catch (_: Throwable) {}
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -353,12 +440,22 @@ class QudsAlarmAudioService : Service() {
         val stopLabel = intent?.getStringExtra("stopLabel") ?: "إيقاف"
         val mediaStream = intent?.getBooleanExtra("mediaStream", false) ?: false
         val startMs = (intent?.getIntExtra("startMs", 0) ?: 0).coerceAtLeast(0)
+        val pkgId = intent?.getStringExtra("packageId")?.trim().orEmpty()
         val isMedia = mediaStream ||
             soundPath.startsWith("https://", ignoreCase = true) ||
             soundPath.startsWith("http://", ignoreCase = true)
         currentTrackIsMedia = isMedia
+        if (pkgId.isNotEmpty()) {
+            currentPackageId = pkgId
+        }
+        synchronized(playerLock) {
+            activeIsMedia = isMedia
+            if (pkgId.isNotEmpty()) {
+                activePackageId = pkgId
+            }
+        }
 
-        pendingAfterPkg = intent?.getStringExtra("packageId") ?: ""
+        pendingAfterPkg = pkgId
         pendingAfterTitle = intent?.getStringExtra("afterTitle") ?: ""
         pendingAfterBody = intent?.getStringExtra("afterBody") ?: ""
         pendingAfterSubText = intent?.getStringExtra("afterSubText") ?: ""
@@ -400,6 +497,7 @@ class QudsAlarmAudioService : Service() {
 
     private fun playAudio(soundPath: String, mediaStream: Boolean = false, startMs: Int = 0) {
         cancelPendingGraceStop()
+        stopWidgetProgressPulse()
         releasePlayer()
         acquireWakeLock(longSession = mediaStream)
 
@@ -422,16 +520,33 @@ class QudsAlarmAudioService : Service() {
             mp.isLooping = false
             mp.setOnCompletionListener { player ->
                 var isCurrent = false
+                var pkg = ""
                 synchronized(playerLock) {
                     if (activePlayer === player) {
                         activeStopReason = "completed"
                         isCurrent = true
+                        pkg = activePackageId
                     }
                 }
                 if (useMediaStream && isCurrent) {
-                    // Release finished track cleanly while keeping the single silent media
-                    // notification steady for 3.5s so sequential tracks update in-place without spam!
                     releasePlayer()
+                    stopWidgetProgressPulse()
+                    if (pkg.isNotBlank()) {
+                        try {
+                            val interactiveWidgets = QudsHomeWidgetStore.getRecordsForPackage(applicationContext, pkg)
+                                .filter { it.hasInteractiveOverlay() }
+                            if (interactiveWidgets.isNotEmpty()) {
+                                QudsWidgetRenderManager.enqueueActionForPackage(
+                                    context = applicationContext,
+                                    packageId = pkg,
+                                    action = "media_completed",
+                                    payloadJson = "{}",
+                                )
+                            } else {
+                                notifyWidgetsImmediate(pkg)
+                            }
+                        } catch (_: Throwable) {}
+                    }
                     cancelPendingGraceStop()
                     val graceTask = Runnable {
                         val stillIdle = synchronized(playerLock) {
@@ -442,7 +557,7 @@ class QudsAlarmAudioService : Service() {
                         }
                     }
                     pendingGraceStop = graceTask
-                    mainHandler.postDelayed(graceTask, 3500L)
+                    mainHandler.postDelayed(graceTask, 4500L)
                 } else {
                     stopPlaybackAndSelf()
                 }
@@ -473,10 +588,12 @@ class QudsAlarmAudioService : Service() {
                     try {
                         val seekTarget: Int
                         val shouldPause: Boolean
+                        val pkg: String
                         synchronized(playerLock) {
                             if (activePlayer !== player) return@setOnPreparedListener
                             seekTarget = activeStartMs
                             shouldPause = activePaused
+                            pkg = activePackageId
                             if (seekTarget <= 0) {
                                 activePreparing = false
                             }
@@ -493,7 +610,9 @@ class QudsAlarmAudioService : Service() {
                                     if (!pauseNow) {
                                         seeked.start()
                                         applySpeedSafe(seeked, activeSpeed)
+                                        startWidgetProgressPulse()
                                     }
+                                    notifyWidgetsImmediate(pkg)
                                 } catch (_: Throwable) {
                                     stopPlaybackAndSelf()
                                 }
@@ -506,6 +625,10 @@ class QudsAlarmAudioService : Service() {
                         } else if (!shouldPause) {
                             player.start()
                             applySpeedSafe(player, activeSpeed)
+                            startWidgetProgressPulse()
+                            notifyWidgetsImmediate(pkg)
+                        } else {
+                            notifyWidgetsImmediate(pkg)
                         }
                     } catch (_: Throwable) {
                         synchronized(playerLock) {
@@ -548,6 +671,10 @@ class QudsAlarmAudioService : Service() {
                 activeStartMs = startMs
                 activeStopReason = "none"
                 activeTrackSeq += 1
+            }
+            if (useMediaStream) {
+                startWidgetProgressPulse()
+                notifyWidgetsImmediate(currentPackageId)
             }
         } catch (_: Throwable) {
             synchronized(playerLock) {
@@ -630,10 +757,15 @@ class QudsAlarmAudioService : Service() {
 
     private fun stopPlaybackAndSelf() {
         cancelPendingGraceStop()
+        stopWidgetProgressPulse()
+        val pkgToSync = currentPackageId
         isForegroundActive = false
         releasePlayer()
         releaseWakeLock()
         postFollowUpIfConfigured()
+        if (pkgToSync.isNotBlank() && currentTrackIsMedia) {
+            notifyWidgetsImmediate(pkgToSync)
+        }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -647,6 +779,7 @@ class QudsAlarmAudioService : Service() {
 
     override fun onDestroy() {
         cancelPendingGraceStop()
+        stopWidgetProgressPulse()
         isForegroundActive = false
         releasePlayer()
         releaseWakeLock()

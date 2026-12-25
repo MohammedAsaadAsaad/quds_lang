@@ -1,26 +1,84 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/quds_widget_container"
+    android:id="@+id/quds_widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@android:color/transparent">
+    android:background="@drawable/quds_widget_bg">
 
     <ImageView
         android:id="@+id/quds_widget_image"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:contentDescription="@string/quds_home_widget_label"
-        android:scaleType="fitXY" />
+        android:scaleType="fitXY"
+        android:contentDescription="@string/quds_home_widget_label" />
 
+    <!-- Generic transparent interactive overlay (shown only when a .qapp declares controls or seekEnabled) -->
+    <LinearLayout
+        android:id="@+id/quds_widget_interactive_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <!-- Top artwork / title region: tapping opens the bound .qapp -->
+        <FrameLayout
+            android:id="@+id/quds_widget_header_tap"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:background="@drawable/quds_widget_slot_ripple" />
+
+        <!-- Optional seekable progress strip (6 equal LTR segments aligned over Flutter's 24dp progress bar) -->
+        <LinearLayout
+            android:id="@+id/quds_widget_seek_row"
+            android:layout_width="match_parent"
+            android:layout_height="24dp"
+            android:orientation="horizontal"
+            android:layoutDirection="ltr"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:visibility="gone">
+
+            <FrameLayout android:id="@+id/quds_widget_seek_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:clickable="true" android:focusable="true" android:background="@drawable/quds_widget_slot_ripple" />
+            <FrameLayout android:id="@+id/quds_widget_seek_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:clickable="true" android:focusable="true" android:background="@drawable/quds_widget_slot_ripple" />
+            <FrameLayout android:id="@+id/quds_widget_seek_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:clickable="true" android:focusable="true" android:background="@drawable/quds_widget_slot_ripple" />
+            <FrameLayout android:id="@+id/quds_widget_seek_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:clickable="true" android:focusable="true" android:background="@drawable/quds_widget_slot_ripple" />
+            <FrameLayout android:id="@+id/quds_widget_seek_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:clickable="true" android:focusable="true" android:background="@drawable/quds_widget_slot_ripple" />
+            <FrameLayout android:id="@+id/quds_widget_seek_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:clickable="true" android:focusable="true" android:background="@drawable/quds_widget_slot_ripple" />
+        </LinearLayout>
+
+        <!-- Bottom interactive button dock (up to 5 equal-weight LTR slots aligned over Flutter's 48dp controls row) -->
+        <LinearLayout
+            android:id="@+id/quds_widget_controls_row"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:orientation="horizontal"
+            android:layoutDirection="ltr"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="4dp"
+            android:visibility="gone">
+
+            <FrameLayout android:id="@+id/quds_widget_ctrl_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:clickable="true" android:focusable="true" android:background="@drawable/quds_widget_slot_ripple" android:visibility="gone" />
+            <FrameLayout android:id="@+id/quds_widget_ctrl_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:clickable="true" android:focusable="true" android:background="@drawable/quds_widget_slot_ripple" android:visibility="gone" />
+            <FrameLayout android:id="@+id/quds_widget_ctrl_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:clickable="true" android:focusable="true" android:background="@drawable/quds_widget_slot_ripple" android:visibility="gone" />
+            <FrameLayout android:id="@+id/quds_widget_ctrl_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:clickable="true" android:focusable="true" android:background="@drawable/quds_widget_slot_ripple" android:visibility="gone" />
+            <FrameLayout android:id="@+id/quds_widget_ctrl_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:clickable="true" android:focusable="true" android:background="@drawable/quds_widget_slot_ripple" android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Subtle top-end manual refresh button -->
     <ImageButton
         android:id="@+id/quds_widget_refresh_btn"
         android:layout_width="28dp"
         android:layout_height="28dp"
-        android:layout_gravity="top|left"
+        android:layout_gravity="top|end"
         android:layout_margin="6dp"
         android:background="@android:color/transparent"
-        android:contentDescription="@string/quds_home_widget_refresh"
-        android:padding="5dp"
-        android:scaleType="fitCenter"
-        android:src="@drawable/ic_widget_refresh" />
+        android:padding="4dp"
+        android:src="@drawable/ic_widget_refresh"
+        android:alpha="0.55"
+        android:contentDescription="تحديث" />
 </FrameLayout>

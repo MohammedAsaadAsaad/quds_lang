@@ -800,6 +800,9 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                         val refreshMin = call.argument<Number>("refreshMinutes")?.toInt() ?: 15
                         val nextUpdateMs = call.argument<Number>("nextUpdateMs")?.toLong() ?: 0L
                         val pngBytes = call.argument<ByteArray>("pngBytes")
+                        val controlsJson = call.argument<String>("controlsJson")?.takeIf { it.isNotBlank() } ?: "[]"
+                        val seekEnabled = call.argument<Boolean>("seekEnabled") == true
+                        val hideRefreshButton = call.argument<Boolean>("hideRefreshButton") == true
 
                         if (wid > 0 && pkgId.isNotEmpty()) {
                             val record = QudsHomeWidgetStore.WidgetRecord(
@@ -814,6 +817,9 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                                 refreshMinutes = refreshMin.coerceIn(1, 720),
                                 nextUpdateMs = nextUpdateMs,
                                 lastUpdatedMs = System.currentTimeMillis(),
+                                controlsJson = controlsJson,
+                                seekEnabled = seekEnabled,
+                                hideRefreshButton = hideRefreshButton,
                             )
                             QudsHomeWidgetStore.save(this, record)
                             if (pngBytes != null && pngBytes.isNotEmpty()) {
@@ -1158,6 +1164,7 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                     result.success(QudsAlarmScheduler.listForPackage(applicationContext, packageId))
                 }
                 "playAlarmSound" -> {
+                    val pkgId = call.argument<String>("packageId") ?: ""
                     val soundPath = call.argument<String>("soundPath") ?: ""
                     val title = call.argument<String>("title") ?: "تشغيل صوت"
                     val body = call.argument<String>("body") ?: ""
@@ -1170,6 +1177,7 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                             body = body,
                             soundPath = soundPath,
                             stopLabel = stopLabel,
+                            packageId = pkgId,
                             mediaStream = true,
                             startMs = startMs
                         )
@@ -1198,10 +1206,10 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                     result.success(QudsAlarmAudioService.seekTo(posMs))
                 }
                 "pauseAudio" -> {
-                    result.success(QudsAlarmAudioService.pausePlayback())
+                    result.success(QudsAlarmAudioService.pausePlayback(applicationContext))
                 }
                 "resumeAudio" -> {
-                    result.success(QudsAlarmAudioService.resumePlayback())
+                    result.success(QudsAlarmAudioService.resumePlayback(applicationContext))
                 }
                 "setAudioSpeed" -> {
                     val spd = call.argument<Number>("speed")?.toFloat() ?: 1.0f

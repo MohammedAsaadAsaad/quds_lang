@@ -258,6 +258,9 @@ class _QudsWidgetConfigPageState extends State<QudsWidgetConfigPage>:
         saveArgs["refreshMinutes"] = refMin
         saveArgs["nextUpdateMs"] = rendered.nextUpdateMs
         saveArgs["pngBytes"] = rendered.pngBytes
+        saveArgs["controlsJson"] = jsonEncode(rendered.controls)
+        saveArgs["seekEnabled"] = rendered.seekEnabled
+        saveArgs["hideRefreshButton"] = rendered.hideRefreshButton
         await ch.invokeMethod<dynamic>("saveAndFinishWidgetConfig", saveArgs)
       catch e:
         if mounted:

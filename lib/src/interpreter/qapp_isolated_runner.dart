@@ -1117,6 +1117,24 @@ class QappIsolatedRunner {
     return _send({'cmd': 'home_widget_schema'});
   }
 
+  /// Dispatches an interactive Home Screen Widget button/seek action without
+  /// launching the full app by invoking `onHomeWidgetAction(state, widgetInfo,
+  /// action, payload)` and returning the updated widget UI tree in one pass.
+  Future<QappIsolatedResponse> dispatchHomeWidgetAction(
+    Map<String, Object?> state,
+    Map<String, Object?> widgetInfo,
+    String action, [
+    Map<String, Object?> payload = const {},
+  ]) {
+    return _send({
+      'cmd': 'home_widget_action',
+      'state': _sanitizeMap(state),
+      'widgetInfo': _sanitizeMap(widgetInfo),
+      'action': action,
+      'payload': _sanitizeMap(payload),
+    });
+  }
+
   /// Saves a persistent checkpoint (full VM bindings + UI state) to
   /// `<workDir>/.quds_checkpoint.qck`.
   Future<QappIsolatedResponse> saveCheckpoint(
@@ -2341,6 +2359,61 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
             'ok': true,
             'extra': val is Map ? _sanitizeMap(val) : <String, Object?>{},
           });
+        }
+      } else if (cmd == 'home_widget_action') {
+        final st = _sanitizeMap(
+          (raw['state'] as Map<Object?, Object?>?) ?? const {},
+        );
+        st['_workDir'] = workDir;
+        st['_appId'] = appId;
+        final wInfo = _sanitizeMap(
+          (raw['widgetInfo'] as Map<Object?, Object?>?) ?? const {},
+        );
+        final act = '${raw['action'] ?? ''}';
+        final pay = _sanitizeMap(
+          (raw['payload'] as Map<Object?, Object?>?) ?? const {},
+        );
+        activeSession.setVariable('__qp_state', st);
+        activeSession.setVariable('__qp_winfo', wInfo);
+        activeSession.setVariable('__qp_wact', act);
+        activeSession.setVariable('__qp_wpay', pay);
+        final actRes = await activeSession.run(
+          'onHomeWidgetAction(__qp_state, __qp_winfo, __qp_wact, __qp_wpay)',
+          file: '__qapp_isolated__#onHomeWidgetAction',
+        );
+        if (!actRes.succeeded) {
+          replyTo.send({'id': id, 'ok': false, 'error': '${actRes.error}'});
+        } else {
+          final actVal = await _unwrapAsyncResult(actRes.value);
+          final isDirectWidgetTree = actVal is Map &&
+              (actVal.containsKey('ui') || actVal.containsKey('type'));
+          if (isDirectWidgetTree) {
+            replyTo.send({
+              'id': id,
+              'ok': true,
+              'tree': _sanitizeValue(actVal),
+              'printed': actRes.printedLines,
+            });
+          } else {
+            if (actVal is Map) {
+              activeSession.setVariable('__qp_state', _sanitizeMap(actVal));
+            }
+            final renRes = await activeSession.run(
+              'renderHomeWidget(__qp_state, __qp_winfo)',
+              file: '__qapp_isolated__#renderHomeWidget',
+            );
+            if (!renRes.succeeded) {
+              replyTo.send({'id': id, 'ok': false, 'error': '${renRes.error}'});
+            } else {
+              final renVal = await _unwrapAsyncResult(renRes.value);
+              replyTo.send({
+                'id': id,
+                'ok': true,
+                'tree': _sanitizeValue(renVal),
+                'printed': [...actRes.printedLines, ...renRes.printedLines],
+              });
+            }
+          }
         }
       } else if (cmd == 'save_checkpoint') {
         final label = '${raw['label'] ?? 'manual'}';

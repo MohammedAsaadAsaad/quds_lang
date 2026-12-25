@@ -12,13 +12,15 @@ import android.os.Bundle
  * - Displays cached Flutter-rendered PNGs immediately on update/reboot.
  * - Detects resizes via [onAppWidgetOptionsChanged] and triggers an offscreen
  *   Flutter re-render at the exact new cell dimensions (`widthDp × heightDp`).
- * - Supports manual refresh taps, body taps to open the bound `.qapp`, and
- *   automatic updates on time/timezone/date changes & scheduled alarms.
+ * - Dispatches interactive button/seek taps ([ACTION_WIDGET_ACTION]) directly
+ *   to the `.qapp`'s `onHomeWidgetAction(...)` in background WITHOUT opening
+ *   the app or flashing any Activity!
  */
 class QudsHomeWidgetProvider : AppWidgetProvider() {
     companion object {
         const val ACTION_REFRESH_WIDGET = "dev.quds.quds_player.ACTION_REFRESH_HOME_WIDGET"
         const val ACTION_OPEN_WIDGET_APP = "dev.quds.quds_player.ACTION_OPEN_HOME_WIDGET_APP"
+        const val ACTION_WIDGET_ACTION = "dev.quds.quds_player.ACTION_HOME_WIDGET_ACTION"
     }
 
     override fun onUpdate(
@@ -69,6 +71,26 @@ class QudsHomeWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
         when (action) {
+            ACTION_WIDGET_ACTION -> {
+                val widgetId = intent.getIntExtra(
+                    AppWidgetManager.EXTRA_APPWIDGET_ID,
+                    AppWidgetManager.INVALID_APPWIDGET_ID,
+                )
+                val widgetAction = intent.getStringExtra("widgetAction")?.trim().orEmpty()
+                val payloadJson = intent.getStringExtra("widgetPayloadJson")?.trim().orEmpty()
+                if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID && widgetAction.isNotEmpty()) {
+                    val pr = goAsync()
+                    QudsWidgetRenderManager.enqueueAction(
+                        context = context,
+                        widgetId = widgetId,
+                        action = widgetAction,
+                        payloadJson = payloadJson.ifEmpty { "{}" },
+                        pendingResult = pr,
+                    )
+                }
+                return
+            }
+
             ACTION_REFRESH_WIDGET -> {
                 val widgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
                 val pr = goAsync()

@@ -51,6 +51,8 @@ export 'src/quds_home_widget_engine.dart'
         QudsRenderedHomeWidget,
         classifyQudsWidgetSize,
         computeSafeWidgetPixelRatio,
+        dispatchQappHomeWidgetAction,
+        handleNativeHomeWidgetAction,
         handleNativeHomeWidgetRenderBatch,
         inspectQappHomeWidgetSchema,
         qappBytesSupportHomeWidget,

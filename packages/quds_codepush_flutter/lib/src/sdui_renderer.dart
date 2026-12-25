@@ -2606,6 +2606,17 @@ class QudsSduiRenderer {
         'star_rounded' => Icons.star_rounded,
         'expand_more' => Icons.expand_more_rounded,
         'expand_less' => Icons.expand_less_rounded,
+        'skip_previous' => Icons.skip_previous_rounded,
+        'skip_next' => Icons.skip_next_rounded,
+        'play_arrow' => Icons.play_arrow_rounded,
+        'fast_rewind' => Icons.fast_rewind_rounded,
+        'fast_forward' => Icons.fast_forward_rounded,
+        'graphic_eq' => Icons.graphic_eq_rounded,
+        'record_voice_over' => Icons.record_voice_over_rounded,
+        'queue_music' => Icons.queue_music_rounded,
+        'speed' => Icons.speed_rounded,
+        'widgets' => Icons.widgets_rounded,
+        'hourglass_top' => Icons.hourglass_top_rounded,
         _ => Icons.circle_outlined,
       };
 }

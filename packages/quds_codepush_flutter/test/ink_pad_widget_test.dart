@@ -145,7 +145,10 @@ void main() {
           ),
         );
         await tester.pump();
-        await Future<void>.delayed(const Duration(milliseconds: 200));
+        for (var i = 0; i < 12; i++) {
+          if (events.any((e) => e.$1 == 'ink_exported')) break;
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
       });
       final exportEvt =
           events.where((e) => e.$1 == 'ink_exported').toList();
@@ -158,6 +161,77 @@ void main() {
       expect(pngBytes[1], 0x50);
       expect(pngBytes[2], 0x4E);
       expect(pngBytes[3], 0x47);
+    },
+  );
+
+  testWidgets(
+    'QudsInkPadWidget locks ancestor SingleChildScrollView against S-Pen vertical drags',
+    (tester) async {
+      final scrollCtrl = ScrollController();
+      var strokeCount = 0;
+      final renderer = QudsSduiRenderer.fromHandler(
+        onAction: (action, payload) async {
+          if (action == 'ink_changed') {
+            strokeCount = (payload['strokeCount'] as num?)?.toInt() ?? 0;
+          }
+        },
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              controller: scrollCtrl,
+              child: Column(
+                children: [
+                  const SizedBox(height: 80),
+                  Builder(
+                    builder: (ctx) => renderer.render(ctx, const <String, Object?>{
+                      'type': 'inkPad',
+                      'key': 'scroll_lock_pad',
+                      'docId': 'doc_scroll',
+                      'height': 420,
+                      'paper': 'lined',
+                      'tool': 'fountain',
+                      'stylusOnly': false,
+                      'onChange': 'ink_changed',
+                    }),
+                  ),
+                  const SizedBox(height: 1200),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(scrollCtrl.offset, 0.0);
+
+      final padBox = tester.getRect(find.byType(QudsInkPadWidget));
+      // Vertical S-Pen drag straight down/up on the canvas -> page MUST NOT scroll!
+      final spen = await tester.createGesture(kind: PointerDeviceKind.stylus);
+      await spen.down(padBox.center + const Offset(0, 80));
+      await tester.pump();
+      await spen.moveTo(padBox.center + const Offset(0, -100));
+      await tester.pump();
+      await spen.up();
+      await tester.pump();
+
+      expect(scrollCtrl.offset, 0.0);
+      expect(strokeCount, 1);
+
+      // Vertical finger drag when stylusOnly: false -> page MUST NOT scroll either!
+      final finger = await tester.createGesture(kind: PointerDeviceKind.touch);
+      await finger.down(padBox.center + const Offset(20, 90));
+      await tester.pump();
+      await finger.moveTo(padBox.center + const Offset(20, -90));
+      await tester.pump();
+      await finger.up();
+      await tester.pump();
+
+      expect(scrollCtrl.offset, 0.0);
+      expect(strokeCount, 2);
+      scrollCtrl.dispose();
     },
   );
 }

@@ -794,7 +794,10 @@ class _QudsInkPadWidgetState extends State<QudsInkPadWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final height = _d(widget.node['height'], 420.0).clamp(180.0, 1200.0);
+    final rawH = widget.node['height'];
+    final double? height = (rawH == 'fill' || (rawH is num && rawH <= 0))
+        ? null
+        : _d(rawH, 420.0).clamp(180.0, 1200.0);
     final radius = _d(widget.node['radius'], 16.0).clamp(0.0, 32.0);
     final borderColor = _parseColor(widget.node['borderColor']) ??
         (_paper == 'dark_board'
@@ -822,36 +825,59 @@ class _QudsInkPadWidgetState extends State<QudsInkPadWidget> {
           return Stack(
             children: [
               Positioned.fill(
-                child: Listener(
+                child: RawGestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onPointerDown: _onPointerDown,
-                  onPointerMove: _onPointerMove,
-                  onPointerUp: _onPointerUpOrCancel,
-                  onPointerCancel: _onPointerUpOrCancel,
-                  onPointerHover: _onPointerHover,
-                  onPointerSignal: (event) {
-                    if (event is PointerScrollEvent) {
-                      _zoomBy(event.scrollDelta.dy > 0 ? 0.90 : 1.11);
-                    }
+                  gestures: <Type, GestureRecognizerFactory>{
+                    _InkEagerArenaRecognizer:
+                        GestureRecognizerFactoryWithHandlers<
+                            _InkEagerArenaRecognizer>(
+                      () => _InkEagerArenaRecognizer(
+                        shouldClaim: (e) {
+                          if (_isStylus(e)) return true;
+                          if (!_stylusOnly) return true;
+                          return _touchPointers.isNotEmpty;
+                        },
+                      ),
+                      (_InkEagerArenaRecognizer inst) {
+                        inst.shouldClaim = (e) {
+                          if (_isStylus(e)) return true;
+                          if (!_stylusOnly) return true;
+                          return _touchPointers.isNotEmpty;
+                        };
+                      },
+                    ),
                   },
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      size: _viewportSize,
-                      painter: _QudsInkViewportPainter(
-                        scale: scale,
-                        origin: origin,
-                        docPainter: _QudsInkPainter(
-                          strokes: _strokes,
-                          activeStroke: _activeStroke,
-                          canvasWidth: _canvasWidth,
-                          canvasHeight: _canvasHeight,
-                          paper: _paper,
-                          paperBg: _paperBg,
-                          isRtl: _isRtl,
-                          hoverPos: _hoverCanvasPos,
-                          hoverRadius: math.max(5.0, _strokeWidth * 1.4),
-                          hoverColor: _strokeColor,
-                          hoverEraser: _hoverEraserMode,
+                  child: Listener(
+                    behavior: HitTestBehavior.opaque,
+                    onPointerDown: _onPointerDown,
+                    onPointerMove: _onPointerMove,
+                    onPointerUp: _onPointerUpOrCancel,
+                    onPointerCancel: _onPointerUpOrCancel,
+                    onPointerHover: _onPointerHover,
+                    onPointerSignal: (event) {
+                      if (event is PointerScrollEvent) {
+                        _zoomBy(event.scrollDelta.dy > 0 ? 0.90 : 1.11);
+                      }
+                    },
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        size: _viewportSize,
+                        painter: _QudsInkViewportPainter(
+                          scale: scale,
+                          origin: origin,
+                          docPainter: _QudsInkPainter(
+                            strokes: _strokes,
+                            activeStroke: _activeStroke,
+                            canvasWidth: _canvasWidth,
+                            canvasHeight: _canvasHeight,
+                            paper: _paper,
+                            paperBg: _paperBg,
+                            isRtl: _isRtl,
+                            hoverPos: _hoverCanvasPos,
+                            hoverRadius: math.max(5.0, _strokeWidth * 1.4),
+                            hoverColor: _strokeColor,
+                            hoverEraser: _hoverEraserMode,
+                          ),
                         ),
                       ),
                     ),
@@ -1399,4 +1425,33 @@ String _colorToHex(Color c) {
     return '#${r.toRadixString(16).padLeft(2, '0')}${g.toRadixString(16).padLeft(2, '0')}${b.toRadixString(16).padLeft(2, '0')}'.toUpperCase();
   }
   return '#${a.toRadixString(16).padLeft(2, '0')}${r.toRadixString(16).padLeft(2, '0')}${g.toRadixString(16).padLeft(2, '0')}${b.toRadixString(16).padLeft(2, '0')}'.toUpperCase();
+}
+
+/// Immediately claims the Flutter gesture arena for active drawing/S-Pen
+/// pointers so any ancestor [Scrollable] (e.g. `SingleChildScrollView`) cannot
+/// steal vertical/horizontal drags while the user is writing or sketching.
+class _InkEagerArenaRecognizer extends OneSequenceGestureRecognizer {
+  _InkEagerArenaRecognizer({required this.shouldClaim});
+
+  bool Function(PointerDownEvent event) shouldClaim;
+
+  @override
+  String get debugDescription => 'quds_ink_eager_arena';
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    if (!shouldClaim(event)) return;
+    startTrackingPointer(event.pointer, event.transform);
+    resolve(GestureDisposition.accepted);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      stopTrackingPointer(event.pointer);
+    }
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {}
 }

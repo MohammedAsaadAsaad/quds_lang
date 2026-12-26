@@ -335,6 +335,14 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
       setState(updOk)
 
   _handleAction(action: String, payload: Map<String, Object?>) async -> Future<void>:
+    if action == "_quds_maybe_pop" or action == "quds:maybePop":
+      if mounted:
+        await Navigator.of(context).maybePop()
+      return
+    if action == "_quds_pop" or action == "quds:pop":
+      if mounted and Navigator.of(context).canPop():
+        Navigator.of(context).pop()
+      return
     if runner == null or action.isEmpty:
       return
     if _actionBusy:
@@ -367,7 +375,21 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
           break
         nextSt = resp.state
         if nextSt != null:
+          wantPop = nextSt["_pop"] == true or nextSt["_exitApp"] == true
+          wantMaybePop = nextSt["_maybePop"] == true
+          if wantPop:
+            nextSt["_pop"] = false
+            nextSt["_exitApp"] = false
+          if wantMaybePop:
+            nextSt["_maybePop"] = false
           appState = nextSt
+          if wantPop:
+            if mounted and Navigator.of(context).canPop():
+              Navigator.of(context).pop()
+            break
+          if wantMaybePop:
+            if mounted:
+              Future<void>.microtask(() -> Navigator.of(context).maybePop())
         tree = resp.uiTree
         if tree != null:
           updOk = () -> :

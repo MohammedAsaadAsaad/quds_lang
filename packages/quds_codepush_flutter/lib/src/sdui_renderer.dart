@@ -98,6 +98,8 @@ class QudsSduiRenderer {
       case 'page':
       case 'scaffold':
         return _buildPage(context, node);
+      case 'popScope':
+        return _buildPopScope(context, node);
       case 'column':
         return _buildColumn(context, node);
       case 'row':
@@ -344,7 +346,68 @@ class QudsSduiRenderer {
         child: built,
       );
     }
-    return built;
+    return _wrapPopScope(
+      built,
+      canPopRaw: node['canPop'],
+      onBackRaw: node['onBack'] ?? node['onPop'] ?? node['onPopInvoked'],
+      payloadRaw: node['backPayload'],
+      dialogNode: node['dialog'] is Map<Object?, Object?>
+          ? node['dialog'] as Map<Object?, Object?>
+          : null,
+    );
+  }
+
+  Widget _buildPopScope(BuildContext context, Map<Object?, Object?> node) {
+    final child = _renderChild(context, node['child']);
+    return _wrapPopScope(
+      child,
+      canPopRaw: node['canPop'],
+      onBackRaw: node['onBack'] ?? node['onPop'] ?? node['onPopInvoked'],
+      payloadRaw: node['payload'] ?? node['backPayload'],
+    );
+  }
+
+  Widget _wrapPopScope(
+    Widget child, {
+    required Object? canPopRaw,
+    required Object? onBackRaw,
+    required Object? payloadRaw,
+    Map<Object?, Object?>? dialogNode,
+  }) {
+    // If an open declarative modal dialog is displayed with an onDismiss action,
+    // pressing system Back / Navigator.maybePop() dismisses the dialog first!
+    if (dialogNode != null && dialogNode['open'] != false) {
+      final dlgDismiss = dialogNode['onDismiss'] as String?;
+      if (dlgDismiss != null && dlgDismiss.isNotEmpty) {
+        final dlgPayload = _asStringMap(dialogNode['payload']);
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) {
+              onAction(dlgDismiss, dlgPayload);
+            }
+          },
+          child: child,
+        );
+      }
+    }
+
+    final onBack =
+        onBackRaw is String && onBackRaw.isNotEmpty ? onBackRaw : null;
+    if (canPopRaw == null && onBack == null) {
+      return child;
+    }
+    final canPop = canPopRaw is bool ? canPopRaw : (onBack == null);
+    final payload = _asStringMap(payloadRaw);
+    return PopScope(
+      canPop: canPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && onBack != null) {
+          onAction(onBack, payload);
+        }
+      },
+      child: child,
+    );
   }
 
   Widget _buildPageInner(BuildContext context, Map<Object?, Object?> node) {

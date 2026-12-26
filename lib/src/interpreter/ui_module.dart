@@ -134,20 +134,35 @@ QudsHostModule buildQudsUiModule({
         'dialog': named['dialog'],
         'bg': named['bg'],
         'theme': named['theme'],
+        'accentColor': named['accentColor'],
         'rtl': named['rtl'],
         'scroll': named['scroll'],
+        'canPop': named['canPop'],
+        'onBack': named['onBack'] ?? named['onPop'] ?? named['onPopInvoked'],
+        'backPayload': named['backPayload'],
       });
 
   b.function(
     'page',
     (pos, named, _) => buildPage(pos, named),
     documentation:
-        'Creates a top-level screen scaffold with optional title, body, actions, FAB, bottomBar, and modal dialog.',
+        'Creates a top-level screen scaffold with optional title, body, actions, FAB, bottomBar, modal dialog, and PopScope back navigation (canPop, onBack).',
   );
   b.function(
     'scaffold',
     (pos, named, _) => buildPage(pos, named),
     documentation: 'Alias for ui.page(...).',
+  );
+  b.function(
+    'popScope',
+    (pos, named, _) => node('popScope', {
+      'child': named['child'] ?? firstPos(pos),
+      'canPop': named['canPop'],
+      'onBack': named['onBack'] ?? named['onPop'] ?? named['onPopInvoked'],
+      'payload': named['payload'] ?? named['backPayload'],
+    }),
+    documentation:
+        'Intercepts system back gestures / Navigator.maybePop() so a Quds package can handle internal back navigation before exiting.',
   );
 
   // --- Layout Containers ---

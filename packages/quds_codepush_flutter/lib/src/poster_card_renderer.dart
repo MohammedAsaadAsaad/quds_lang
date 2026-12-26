@@ -9,6 +9,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -204,6 +205,13 @@ Future<Uint8List?> renderDeclarativePosterCardPng(
   Map<String, Object?> spec, {
   QudsPosterAssetLoader? assetLoader,
 }) async {
+  final rawB64 = '${spec['rawImageBase64'] ?? ''}'.trim();
+  if (rawB64.isNotEmpty) {
+    try {
+      final decoded = base64Decode(rawB64);
+      if (decoded.isNotEmpty) return decoded;
+    } catch (_) {}
+  }
   final rawTable = spec['table'];
   final hasTable = rawTable is Map &&
       rawTable['columns'] is List &&

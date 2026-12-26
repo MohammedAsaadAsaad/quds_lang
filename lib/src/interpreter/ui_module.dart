@@ -867,6 +867,41 @@ QudsHostModule buildQudsUiModule({
   );
 
   b.function(
+    'inkPad',
+    (pos, named, _) => node('inkPad', {
+      'key': named['key'],
+      'docId': named['docId'] ?? named['key'],
+      'height': named['height'] ?? 440,
+      'radius': named['radius'] ?? 16,
+      'bg': named['bg'],
+      'borderColor': named['borderColor'],
+      'paper': named['paper'] ?? 'lined',
+      'rtl': named['rtl'] ?? true,
+      'tool': named['tool'] ?? 'fountain',
+      'color': named['color'] ?? '#111827',
+      'strokeWidth': named['strokeWidth'] ?? 3.2,
+      'stylusOnly': named['stylusOnly'] ?? false,
+      'palmRejection': named['palmRejection'] ?? true,
+      'pressureSensitive': named['pressureSensitive'] ?? true,
+      'readOnly': named['readOnly'] ?? false,
+      'showControls': named['showControls'] ?? true,
+      'canvasWidth': named['canvasWidth'] ?? 1000,
+      'canvasHeight': named['canvasHeight'] ?? 1400,
+      'strokes': named['strokes'] ?? firstPos(pos) ?? const <Object?>[],
+      'syncNonce': named['syncNonce'] ?? 0,
+      'undoNonce': named['undoNonce'] ?? 0,
+      'redoNonce': named['redoNonce'] ?? 0,
+      'clearNonce': named['clearNonce'] ?? 0,
+      'exportNonce': named['exportNonce'] ?? 0,
+      'onChange': named['onChange'],
+      'onExport': named['onExport'],
+      'payload': named['payload'],
+    }),
+    documentation:
+        'General-purpose native 120 FPS Stylus/S-Pen and Touch Ink Drawing Canvas with hardware pressure, tilt, air hover preview, S-Pen side-button instant eraser, palm rejection, 2-finger pan/zoom, calligraphy/fountain/pencil/highlighter/smart-shape brushes, paper templates, undo/redo, and 2x PNG export.',
+  );
+
+  b.function(
     'drawPolyline',
     (pos, named, _) => node('polyline', {
       'kind': 'polyline',

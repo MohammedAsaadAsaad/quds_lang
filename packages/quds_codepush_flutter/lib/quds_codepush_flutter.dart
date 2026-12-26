@@ -31,6 +31,7 @@ export 'package:quds/interpreter.dart'
 export 'src/canvas_viewport_widgets.dart'
     show QudsInteractiveCanvasWidget, QudsInteractiveViewport3DWidget;
 export 'src/graph_board_widget.dart' show QudsGraphBoardWidget;
+export 'src/ink_pad_widget.dart' show QudsInkPadWidget;
 export 'src/controller.dart'
     show QudsCodePushConfig, QudsCodePushController, QudsHostActionHandler;
 export 'src/kernel_flutter.dart'

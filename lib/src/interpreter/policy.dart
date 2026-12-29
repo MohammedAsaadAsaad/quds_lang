@@ -313,6 +313,7 @@ class QudsExecutionPolicy {
       'quds:ui',
       'quds:storage',
       'quds:workdir',
+      'quds:lan',
       'dart:math',
       'dart:convert',
     },

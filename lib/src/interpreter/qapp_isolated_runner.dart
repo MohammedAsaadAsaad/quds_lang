@@ -1858,6 +1858,25 @@ void attachPerAppWorkDirModules(
       ]),
     );
   }
+
+  if (deniedCapabilities.contains('network.lan')) {
+    session.registerHostModule(
+      _buildDeniedCapabilityModule('quds:lan', 'network.lan', const [
+        'localIps',
+        'guessGateway',
+        'host',
+        'setMeta',
+        'scan',
+        'rooms',
+        'connect',
+        'send',
+        'broadcast',
+        'poll',
+        'status',
+        'stop',
+      ]),
+    );
+  }
 }
 
 Future<void> _qappWorkerEntry(Map<String, Object?> init) async {

@@ -7,14 +7,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
 
-import 'arcade_engine/arcade_engine.dart';
-import 'hand_engine/hand_engine.dart';
 import 'canvas_viewport_widgets.dart';
 import 'graph_board_widget.dart';
 import 'ink_pad_widget.dart';
 import 'kernel_flutter.dart';
-import 'serpent_engine/serpent_engine.dart';
-import 'space_engine/space_engine.dart';
 
 /// Dispatch callback passed into custom widgets and SDUI event handlers.
 typedef QudsSduiActionDispatcher = Future<void> Function(
@@ -256,42 +252,6 @@ class QudsSduiRenderer {
         );
       case 'inkPad':
         return QudsInkPadWidget(
-          key: node['key'] != null ? ValueKey(node['key']) : null,
-          node: node,
-          onAction: onAction,
-        );
-      case 'gridArcade':
-        return QudsGridArcadeWidget(
-          key: node['key'] != null ? ValueKey(node['key']) : null,
-          node: node,
-          onAction: onAction,
-        );
-      case 'gridEditor':
-        return QudsGridEditorWidget(
-          key: node['key'] != null ? ValueKey(node['key']) : null,
-          node: node,
-          onAction: onAction,
-        );
-      case 'spaceCombat':
-        return QudsSpaceCombatWidget(
-          key: node['key'] != null ? ValueKey(node['key']) : null,
-          node: node,
-          onAction: onAction,
-        );
-      case 'serpentWorld':
-        return QudsSerpentWorldWidget(
-          key: node['key'] != null ? ValueKey(node['key']) : null,
-          node: node,
-          onAction: onAction,
-        );
-      case 'serpentEditor':
-        return QudsSerpentEditorWidget(
-          key: node['key'] != null ? ValueKey(node['key']) : null,
-          node: node,
-          onAction: onAction,
-        );
-      case 'handTable':
-        return QudsHandTableWidget(
           key: node['key'] != null ? ValueKey(node['key']) : null,
           node: node,
           onAction: onAction,

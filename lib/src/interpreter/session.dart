@@ -32,6 +32,7 @@ import 'game_module.dart';
 import 'host_bridge.dart';
 import 'mcp_runtime.dart';
 import 'module_loader.dart';
+import 'lan_module.dart';
 import 'outputs.dart';
 import 'pen_module.dart';
 import 'physics_module.dart';
@@ -321,6 +322,8 @@ class QudsSession {
   /// Active multi-core worker isolate pool for `quds:workers`.
   QudsWorkerPool get workerPool => _workerPool;
 
+  QudsLanBackend? _lanBackend;
+
   /// Live capability audit trail & timed/one-time lease manager (if attached to policy).
   QudsCapabilityAuditLog? get auditLog => policy.auditLog;
 
@@ -599,6 +602,11 @@ class QudsSession {
   Future<void> dispose() async {
     stop();
     _workerPool.cancelAll();
+    final lan = _lanBackend;
+    _lanBackend = null;
+    if (lan != null) {
+      await lan.stop();
+    }
     _projectWorkspace?.removeBatchChangeListener(_onWorkspaceBatchChanged);
     await _events.close();
   }
@@ -743,6 +751,9 @@ class QudsSession {
         );
     _lazyBuiltInFactories['quds:storage'] = buildQudsStorageModule;
     _lazyBuiltInFactories['quds:workdir'] = buildQudsWorkDirModule;
+    _lazyBuiltInFactories['quds:lan'] = () => buildQudsLanModule(
+          backend: _lanBackend ??= createDefaultLanBackend(),
+        );
     _lazyBuiltInFactories['quds:replay'] = () => buildQudsReplayModule(
           () => _deterministic ??= QudsDeterministicController(seed: 1337),
         );

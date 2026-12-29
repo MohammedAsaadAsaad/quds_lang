@@ -27,6 +27,8 @@ export 'src/interpreter/assets_module.dart'
         generateQudsProceduralTextureBmp,
         resolveQudsTextureAsset;
 export 'src/interpreter/audio_module.dart' show buildQudsAudioModule;
+export 'src/interpreter/lan_module.dart'
+    show QudsLanBackend, buildQudsLanModule, createDefaultLanBackend;
 export 'src/interpreter/capability_catalog.dart'
     show
         QudsCapabilityCatalog,

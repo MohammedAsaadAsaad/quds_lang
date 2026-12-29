@@ -601,6 +601,7 @@ class QudsCapabilityCatalog {
       if (base == 'quds:storage') ids.add('storage');
       if (base == 'quds:workdir') ids.add('workdir');
       if (base == 'quds:http' || base == 'quds:net') ids.add('network');
+      if (base == 'quds:lan') ids.add('network.lan');
       if (base == 'quds:audio') ids.add('audio.background');
     }
 

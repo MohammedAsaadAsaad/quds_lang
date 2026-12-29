@@ -109,7 +109,10 @@ class ArcadePhysicsEngine {
   final Int32List _hashHead = Int32List(_hashCols * _hashRows);
   final Int32List _hashNext = Int32List(maxBalls);
 
-  // Typed Particle Pool
+  static const int maxWallFlashes = 16;
+  static const int maxBrickFlashes = 28;
+
+  // Typed Particle Pool (kind: 0 = tumbling shard, 1 = spark streak, 2 = smoke puff)
   final Float32List partX = Float32List(maxParticles);
   final Float32List partY = Float32List(maxParticles);
   final Float32List partVx = Float32List(maxParticles);
@@ -117,9 +120,30 @@ class ArcadePhysicsEngine {
   final Float32List partLife = Float32List(maxParticles);
   final Float32List partMaxLife = Float32List(maxParticles);
   final Float32List partSize = Float32List(maxParticles);
+  final Float32List partAngle = Float32List(maxParticles);
+  final Float32List partSpin = Float32List(maxParticles);
+  final Uint8List partKind = Uint8List(maxParticles);
   final Int32List partColor = Int32List(maxParticles);
   int _partCursor = 0;
   int activeParticleCount = 0;
+
+  // Ball elastic squash pulse on impacts (0..1)
+  final Float32List ballSquash = Float32List(maxBalls);
+
+  // Wall rail impact light-ripples (side: 0=left, 1=right, 2=top)
+  final Float32List wallFlashX = Float32List(maxWallFlashes);
+  final Float32List wallFlashY = Float32List(maxWallFlashes);
+  final Float32List wallFlashLife = Float32List(maxWallFlashes);
+  final Uint8List wallFlashSide = Uint8List(maxWallFlashes);
+  int _wallFlashCursor = 0;
+
+  // Live brick hit specular flashes (overlays cached ui.Picture without rebake!)
+  final Float32List hitFlashX = Float32List(maxBrickFlashes);
+  final Float32List hitFlashY = Float32List(maxBrickFlashes);
+  final Float32List hitFlashW = Float32List(maxBrickFlashes);
+  final Float32List hitFlashH = Float32List(maxBrickFlashes);
+  final Float32List hitFlashLife = Float32List(maxBrickFlashes);
+  int _hitFlashCursor = 0;
 
   // Typed Laser Pool
   final Uint8List laserActive = Uint8List(maxLasers);
@@ -143,12 +167,17 @@ class ArcadePhysicsEngine {
   final Int32List ringColor = Int32List(maxRings);
   int _ringCursor = 0;
 
-  // Paddle state
+  // Paddle state & physical spring recoil
   double paddleX = worldW * 0.5;
   double paddleTargetX = worldW * 0.5;
   double basePaddleW = 92.0;
   double paddleW = 92.0;
   double paddleSpeed = 860.0;
+  double paddleVelocityX = 0.0;
+  double paddleRecoilY = 0.0;
+  double paddleRecoilVy = 0.0;
+  double paddleImpactX = worldW * 0.5;
+  double paddleImpactFlash = 0.0;
   int keyMoveDir = 0; // -1 left, 0 idle, +1 right
 
   // Power-Up timers & cooldowns
@@ -252,10 +281,17 @@ class ArcadePhysicsEngine {
     ballActive.fillRange(0, maxBalls, 0);
     ballStuck.fillRange(0, maxBalls, 0);
     ballNoHitBounces.fillRange(0, maxBalls, 0);
+    ballSquash.fillRange(0, maxBalls, 0);
     partLife.fillRange(0, maxParticles, 0);
     laserActive.fillRange(0, maxLasers, 0);
     dropActive.fillRange(0, maxDrops, 0);
     ringLife.fillRange(0, maxRings, 0);
+    wallFlashLife.fillRange(0, maxWallFlashes, 0);
+    hitFlashLife.fillRange(0, maxBrickFlashes, 0);
+    paddleVelocityX = 0;
+    paddleRecoilY = 0;
+    paddleRecoilVy = 0;
+    paddleImpactFlash = 0;
     activePowerTimers.clear();
     powerCooldowns.clear();
 
@@ -674,6 +710,7 @@ class ArcadePhysicsEngine {
           .clamp(paddleW * 0.5 + 4, worldW - paddleW * 0.5 - 4);
     }
 
+    final prevX = paddleX;
     final halfW = paddleW * 0.5;
     final clampedTarget = paddleTargetX.clamp(halfW + 4.0, worldW - halfW - 4.0);
     final diff = clampedTarget - paddleX;
@@ -684,12 +721,31 @@ class ArcadePhysicsEngine {
       paddleX += diff.sign * maxStep;
     }
 
+    // Smooth lateral velocity for realistic thruster/banking sheen
+    final instVx = dt > 1e-6 ? (paddleX - prevX) / dt : 0.0;
+    paddleVelocityX = paddleVelocityX * 0.80 + instVx * 0.20;
+
+    // Damped spring recoil when a ball strikes the paddle
+    if (paddleRecoilY.abs() > 0.01 || paddleRecoilVy.abs() > 0.01) {
+      const springK = 340.0;
+      const damping = 22.0;
+      final acc = -springK * paddleRecoilY - damping * paddleRecoilVy;
+      paddleRecoilVy += acc * dt;
+      paddleRecoilY = (paddleRecoilY + paddleRecoilVy * dt).clamp(-2.0, 5.5);
+    } else {
+      paddleRecoilY = 0.0;
+      paddleRecoilVy = 0.0;
+    }
+    if (paddleImpactFlash > 0) {
+      paddleImpactFlash = math.max(0.0, paddleImpactFlash - dt * 4.8);
+    }
+
     // Move sticky balls smoothly with paddle
     for (var i = 0; i < maxBalls; i++) {
       if (ballActive[i] == 1 && ballStuck[i] == 1) {
         ballX[i] = (paddleX + ballStuckOffset[i])
             .clamp(ballR[i] + 4.0, worldW - ballR[i] - 4.0);
-        ballY[i] = paddleY - paddleH * 0.5 - ballR[i] - 1.5;
+        ballY[i] = paddleY + paddleRecoilY - paddleH * 0.5 - ballR[i] - 1.5;
       }
     }
   }
@@ -850,6 +906,9 @@ class ArcadePhysicsEngine {
       if (ballTpCooldown[i] > 0) {
         ballTpCooldown[i] = math.max(0.0, ballTpCooldown[i] - dt);
       }
+      if (ballSquash[i] > 0) {
+        ballSquash[i] = math.max(0.0, ballSquash[i] - dt * 9.5);
+      }
 
       var x = ballX[i];
       var y = ballY[i];
@@ -920,6 +979,11 @@ class ArcadePhysicsEngine {
         if (x - r < 4.0) {
           x = 4.0 + r;
           vx = vx.abs();
+          ballSquash[i] = 0.85;
+          _spawnWallFlash(4.0, y, 0);
+          if (activeBallCount < 50) {
+            _spawnParticles(4.0, y, 0xFFE2E8F0, 2, kind: 1);
+          }
           _guardTrajectory(i, vx, vy, (nvx, nvy) {
             vx = nvx;
             vy = nvy;
@@ -927,6 +991,11 @@ class ArcadePhysicsEngine {
         } else if (x + r > worldW - 4.0) {
           x = worldW - 4.0 - r;
           vx = -vx.abs();
+          ballSquash[i] = 0.85;
+          _spawnWallFlash(worldW - 4.0, y, 1);
+          if (activeBallCount < 50) {
+            _spawnParticles(worldW - 4.0, y, 0xFFE2E8F0, 2, kind: 1);
+          }
           _guardTrajectory(i, vx, vy, (nvx, nvy) {
             vx = nvx;
             vy = nvy;
@@ -935,6 +1004,11 @@ class ArcadePhysicsEngine {
         if (y - r < 4.0) {
           y = 4.0 + r;
           vy = vy.abs();
+          ballSquash[i] = 0.85;
+          _spawnWallFlash(x, 4.0, 2);
+          if (activeBallCount < 50) {
+            _spawnParticles(x, 4.0, 0xFFE2E8F0, 2, kind: 1);
+          }
           _guardTrajectory(i, vx, vy, (nvx, nvy) {
             vx = nvx;
             vy = nvy;
@@ -958,6 +1032,13 @@ class ArcadePhysicsEngine {
             vx = math.cos(bounceAngle) * curSpd;
             vy = math.sin(bounceAngle) * curSpd;
             ballNoHitBounces[i] = 0;
+            ballSquash[i] = 1.0;
+            paddleRecoilVy = 54.0;
+            paddleImpactX = x;
+            paddleImpactFlash = 1.0;
+            if (activeBallCount < 70) {
+              _spawnParticles(x, pTop, 0xFFF8FAFC, 3, kind: 1);
+            }
             audio?.playPaddleHit();
             if (magnetic) {
               ballStuck[i] = 1;
@@ -1105,6 +1186,7 @@ class ArcadePhysicsEngine {
             y += pushY;
             if (hitFlipX) vx = pushX >= 0 ? vx.abs() : -vx.abs();
             if (hitFlipY) vy = pushY >= 0 ? vy.abs() : -vy.abs();
+            ballSquash[i] = 0.72;
             _guardTrajectory(i, vx, vy, (nvx, nvy) {
               vx = nvx;
               vy = nvy;
@@ -1231,8 +1313,14 @@ class ArcadePhysicsEngine {
     if (t == BrickType.empty || t == BrickType.teleporter) return false;
     if (t == BrickType.steel) {
       brickFlash[idx] = 0.22;
+      _spawnHitFlash(
+        gridLeft + (idx % cols) * cellW,
+        gridTop + (idx ~/ cols) * cellH,
+        cellW,
+        cellH,
+      );
       audio?.playBrickHit(combo: combo, steel: true);
-      _spawnParticles(wx, wy, 0xFFCBD5E1, 2);
+      _spawnParticles(wx, wy, 0xFFE2E8F0, 3, kind: 1);
       return false;
     }
 
@@ -1240,9 +1328,16 @@ class ArcadePhysicsEngine {
     if (rem > 0) {
       brickHp[idx] = rem;
       brickFlash[idx] = 0.25;
+      _spawnHitFlash(
+        gridLeft + (idx % cols) * cellW,
+        gridTop + (idx ~/ cols) * cellH,
+        cellW,
+        cellH,
+      );
       bricksDirty = true;
       audio?.playBrickHit(combo: combo + 1);
-      _spawnParticles(wx, wy, _colorForBrick(t, brickColor[idx]), 2);
+      _spawnParticles(wx, wy, _colorForBrick(t, brickColor[idx]), 2, kind: 0);
+      _spawnParticles(wx, wy, 0xFFF8FAFC, 2, kind: 1);
       return true;
     }
 
@@ -1307,12 +1402,18 @@ class ArcadePhysicsEngine {
       starsEarned += 1;
     }
     audio?.playBrickHit(combo: combo);
-    _spawnParticles(wx, wy, colorArgb, 4);
+    _spawnParticles(wx, wy, colorArgb, 4, kind: 0);
+    if (activeBallCount < 90) {
+      _spawnParticles(wx, wy, 0xFFFFFBEB, 2, kind: 1);
+    }
   }
 
   void _explodeRadiusWorld(double cx, double cy, double radius, int colorArgb) {
     audio?.playExplosion();
     _spawnRing(cx, cy, radius, colorArgb);
+    _spawnRing(cx, cy, radius * 0.58, 0xFFFDE68A);
+    _spawnParticles(cx, cy, 0xFF94A3B8, 5, kind: 2);
+    _spawnParticles(cx, cy, 0xFFFDE047, 6, kind: 1);
     if (screenShakeEnabled) {
       shakeIntensity = math.min(10.0, shakeIntensity + 4.5);
     }
@@ -1413,7 +1514,32 @@ class ArcadePhysicsEngine {
     return found ? (bestX, bestY) : null;
   }
 
-  void _spawnParticles(double x, double y, int colorArgb, int desiredCount) {
+  void _spawnWallFlash(double x, double y, int side) {
+    final slot = _wallFlashCursor;
+    _wallFlashCursor = (_wallFlashCursor + 1) % maxWallFlashes;
+    wallFlashX[slot] = x;
+    wallFlashY[slot] = y;
+    wallFlashSide[slot] = side;
+    wallFlashLife[slot] = 0.28;
+  }
+
+  void _spawnHitFlash(double x, double y, double w, double h) {
+    final slot = _hitFlashCursor;
+    _hitFlashCursor = (_hitFlashCursor + 1) % maxBrickFlashes;
+    hitFlashX[slot] = x;
+    hitFlashY[slot] = y;
+    hitFlashW[slot] = w;
+    hitFlashH[slot] = h;
+    hitFlashLife[slot] = 0.16;
+  }
+
+  void _spawnParticles(
+    double x,
+    double y,
+    int colorArgb,
+    int desiredCount, {
+    int kind = 0,
+  }) {
     // Adaptive particle quality: throttle smoothly when 120+ balls are swarming!
     final count = activeBallCount > 240
         ? 1
@@ -1422,15 +1548,32 @@ class ArcadePhysicsEngine {
       final slot = _partCursor;
       _partCursor = (_partCursor + 1) % maxParticles;
       final ang = _rng.nextDouble() * math.pi * 2.0;
-      final spd = 45.0 + _rng.nextDouble() * 140.0;
+      final spd = kind == 2
+          ? (18.0 + _rng.nextDouble() * 48.0)
+          : (kind == 1
+              ? (95.0 + _rng.nextDouble() * 190.0)
+              : (55.0 + _rng.nextDouble() * 145.0));
       partX[slot] = x;
       partY[slot] = y;
       partVx[slot] = math.cos(ang) * spd;
-      partVy[slot] = math.sin(ang) * spd;
-      final life = 0.22 + _rng.nextDouble() * 0.24;
+      partVy[slot] = kind == 2
+          ? (-15.0 - _rng.nextDouble() * 35.0)
+          : (math.sin(ang) * spd - (kind == 0 ? 35.0 : 0.0));
+      final life = kind == 2
+          ? (0.34 + _rng.nextDouble() * 0.26)
+          : (kind == 1
+              ? (0.14 + _rng.nextDouble() * 0.16)
+              : (0.28 + _rng.nextDouble() * 0.28));
       partLife[slot] = life;
       partMaxLife[slot] = life;
-      partSize[slot] = 2.0 + _rng.nextDouble() * 2.4;
+      partSize[slot] = kind == 2
+          ? (8.0 + _rng.nextDouble() * 8.0)
+          : (kind == 1
+              ? (1.6 + _rng.nextDouble() * 1.4)
+              : (2.6 + _rng.nextDouble() * 2.8));
+      partAngle[slot] = _rng.nextDouble() * math.pi * 2.0;
+      partSpin[slot] = (_rng.nextDouble() - 0.5) * 16.0;
+      partKind[slot] = kind;
       partColor[slot] = colorArgb;
     }
   }
@@ -1454,9 +1597,20 @@ class ArcadePhysicsEngine {
       final next = l - dt;
       partLife[i] = next;
       if (next > 0) {
+        final k = partKind[i];
         partX[i] += partVx[i] * dt;
         partY[i] += partVy[i] * dt;
-        partVy[i] += 260.0 * dt;
+        if (k == 0) {
+          partVy[i] += 320.0 * dt;
+          partAngle[i] += partSpin[i] * dt;
+        } else if (k == 1) {
+          partVx[i] *= (1.0 - 2.2 * dt).clamp(0.5, 1.0);
+          partVy[i] = partVy[i] * (1.0 - 2.2 * dt).clamp(0.5, 1.0) + 120.0 * dt;
+        } else {
+          // Soft smoke expands and slows smoothly
+          partVx[i] *= (1.0 - 3.0 * dt).clamp(0.5, 1.0);
+          partVy[i] *= (1.0 - 2.4 * dt).clamp(0.5, 1.0);
+        }
         alive++;
       }
     }
@@ -1468,6 +1622,16 @@ class ArcadePhysicsEngine {
       if (ringLife[i] <= 0) continue;
       ringLife[i] -= dt;
       ringRadius[i] += (ringMaxRadius[i] - ringRadius[i]) * (dt * 11.0);
+    }
+    for (var i = 0; i < maxWallFlashes; i++) {
+      if (wallFlashLife[i] > 0) {
+        wallFlashLife[i] = math.max(0.0, wallFlashLife[i] - dt);
+      }
+    }
+    for (var i = 0; i < maxBrickFlashes; i++) {
+      if (hitFlashLife[i] > 0) {
+        hitFlashLife[i] = math.max(0.0, hitFlashLife[i] - dt);
+      }
     }
   }
 

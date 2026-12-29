@@ -12,6 +12,7 @@ import 'canvas_viewport_widgets.dart';
 import 'graph_board_widget.dart';
 import 'ink_pad_widget.dart';
 import 'kernel_flutter.dart';
+import 'space_engine/space_engine.dart';
 
 /// Dispatch callback passed into custom widgets and SDUI event handlers.
 typedef QudsSduiActionDispatcher = Future<void> Function(
@@ -265,6 +266,12 @@ class QudsSduiRenderer {
         );
       case 'gridEditor':
         return QudsGridEditorWidget(
+          key: node['key'] != null ? ValueKey(node['key']) : null,
+          node: node,
+          onAction: onAction,
+        );
+      case 'spaceCombat':
+        return QudsSpaceCombatWidget(
           key: node['key'] != null ? ValueKey(node['key']) : null,
           node: node,
           onAction: onAction,

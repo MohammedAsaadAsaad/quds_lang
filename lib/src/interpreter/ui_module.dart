@@ -941,6 +941,50 @@ QudsHostModule buildQudsUiModule({
   );
 
   b.function(
+    'spaceCombat',
+    (pos, named, _) => node('spaceCombat', {
+      'key': named['key'],
+      'mode': named['mode'] ?? 'campaign',
+      'missionId': named['missionId'] ?? 1,
+      'seed': named['seed'] ?? 20261229,
+      'sessionNonce': named['sessionNonce'] ?? 1,
+      'paused': named['paused'] ?? false,
+      'shipId': named['shipId'] ?? 'vanguard_mk1',
+      'primaryWeaponId': named['primaryWeaponId'] ?? 'plasma_twin',
+      'secondaryWeaponId': named['secondaryWeaponId'] ?? 'seeker_micro',
+      'freeMovement': named['freeMovement'] ?? true,
+      'autoFire': named['autoFire'] ?? true,
+      'shipUpgradeLvl': named['shipUpgradeLvl'] ?? 0,
+      'weaponUpgradeLvl': named['weaponUpgradeLvl'] ?? 0,
+      'shieldUpgradeLvl': named['shieldUpgradeLvl'] ?? 0,
+      'armorUpgradeLvl': named['armorUpgradeLvl'] ?? 0,
+      'engineUpgradeLvl': named['engineUpgradeLvl'] ?? 0,
+      'energyUpgradeLvl': named['energyUpgradeLvl'] ?? 0,
+      'droneUpgradeLvl': named['droneUpgradeLvl'] ?? 0,
+      'specialUpgradeLvl': named['specialUpgradeLvl'] ?? 0,
+      'techOffense': named['techOffense'] ?? 0,
+      'techDefense': named['techDefense'] ?? 0,
+      'techMobility': named['techMobility'] ?? 0,
+      'techTactical': named['techTactical'] ?? 0,
+      'graphicsQuality': named['graphicsQuality'] ?? 'high',
+      'showPerfOverlay': named['showPerfOverlay'] ?? false,
+      'sfx': named['sfx'] ?? true,
+      'music': named['music'] ?? false,
+      'haptics': named['haptics'] ?? true,
+      'masterVolume': named['masterVolume'] ?? 1.0,
+      'sfxVolume': named['sfxVolume'] ?? 0.85,
+      'musicVolume': named['musicVolume'] ?? 0.65,
+      'specialNonce': named['specialNonce'] ?? 0,
+      'restartNonce': named['restartNonce'] ?? 0,
+      'benchmarkNonce': named['benchmarkNonce'] ?? 0,
+      'radius': named['radius'] ?? 12,
+      'onEvent': named['onEvent'],
+    }),
+    documentation:
+        'High-performance 60/120 FPS 2.5D Space Combat Engine with 20 playable spacecraft, 25 weapons, 24 enemy archetypes, 20 multi-phase destructible bosses, 12 parallax cosmic regions, 150 campaign missions, 13 power-ups, spatial partitioning, and live telemetry.',
+  );
+
+  b.function(
     'gridEditor',
     (pos, named, _) => node('gridEditor', {
       'key': named['key'],

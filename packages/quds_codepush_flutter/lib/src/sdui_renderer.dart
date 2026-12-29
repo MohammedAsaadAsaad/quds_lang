@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
 
 import 'arcade_engine/arcade_engine.dart';
+import 'hand_engine/hand_engine.dart';
 import 'canvas_viewport_widgets.dart';
 import 'graph_board_widget.dart';
 import 'ink_pad_widget.dart';
@@ -285,6 +286,12 @@ class QudsSduiRenderer {
         );
       case 'serpentEditor':
         return QudsSerpentEditorWidget(
+          key: node['key'] != null ? ValueKey(node['key']) : null,
+          node: node,
+          onAction: onAction,
+        );
+      case 'handTable':
+        return QudsHandTableWidget(
           key: node['key'] != null ? ValueKey(node['key']) : null,
           node: node,
           onAction: onAction,

@@ -1057,6 +1057,27 @@ QudsHostModule buildQudsUiModule({
   );
 
   b.function(
+    'handTable',
+    (pos, named, _) => node('handTable', {
+      'key': named['key'],
+      'mode': named['mode'] ?? 'solo',
+      'playerName': named['playerName'] ?? '',
+      'roomName': named['roomName'] ?? '',
+      'playerCount': named['playerCount'] ?? 4,
+      'partnership': named['partnership'] ?? false,
+      'openThreshold': named['openThreshold'] ?? 51,
+      'totalRounds': named['totalRounds'] ?? 5,
+      'theme': named['theme'] ?? 'emerald',
+      'lang': named['lang'] ?? 'ar',
+      'sfx': named['sfx'] ?? true,
+      'haptics': named['haptics'] ?? true,
+      'onEvent': named['onEvent'],
+    }),
+    documentation:
+        'Offline Wi-Fi LAN & Mobile Hotspot multiplayer + Solo AI Arab/Levantine Hand (هاند) 108-card Rummy table with Host/Join lobbies, auto-discovery, Hotspot gateway quick-connect, anti-cheat private hands, multi-meld staging, Joker swap, smart hints, and live emotes.',
+  );
+
+  b.function(
     'gridEditor',
     (pos, named, _) => node('gridEditor', {
       'key': named['key'],

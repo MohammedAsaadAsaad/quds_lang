@@ -68,6 +68,7 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
     private var systemServiceChannel: MethodChannel? = null
     private var capabilitiesChannel: MethodChannel? = null
     private var homeWidgetsChannel: MethodChannel? = null
+    private var arcadeAudioEngine: QudsArcadeAudioEngine? = null
 
     // General-purpose lazy hardware orientation / magnetic compass state
     private var compassRequested: Boolean = false
@@ -185,6 +186,8 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
     }
 
     override fun onDestroy() {
+        arcadeAudioEngine?.release()
+        arcadeAudioEngine = null
         QudsWidgetRenderManager.detachForegroundChannel(homeWidgetsChannel)
         super.onDestroy()
     }
@@ -871,6 +874,26 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                 "listActiveWidgets" -> {
                     val list = QudsHomeWidgetStore.getAll(this).map { it.toFlutterRequestMap(this) }
                     result.success(list)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        val arcadeAudioCh = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "quds.runtime/arcade_audio")
+        arcadeAudioCh.setMethodCallHandler { call, result ->
+            val eng = arcadeAudioEngine ?: QudsArcadeAudioEngine(applicationContext).also { arcadeAudioEngine = it }
+            when (call.method) {
+                "playSfx" -> {
+                    val name = call.argument<String>("name") ?: "brick"
+                    val vol = (call.argument<Number>("volume")?.toFloat() ?: 0.6f)
+                    val pitch = (call.argument<Number>("pitch")?.toFloat() ?: 1.0f)
+                    eng.playSfx(name, vol, pitch)
+                    result.success(true)
+                }
+                "setBgm" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    eng.setBgm(enabled)
+                    result.success(true)
                 }
                 else -> result.notImplemented()
             }

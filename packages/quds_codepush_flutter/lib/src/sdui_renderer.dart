@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:quds/interpreter.dart';
 
+import 'arcade_engine/arcade_engine.dart';
 import 'canvas_viewport_widgets.dart';
 import 'graph_board_widget.dart';
 import 'ink_pad_widget.dart';
@@ -252,6 +253,18 @@ class QudsSduiRenderer {
         );
       case 'inkPad':
         return QudsInkPadWidget(
+          key: node['key'] != null ? ValueKey(node['key']) : null,
+          node: node,
+          onAction: onAction,
+        );
+      case 'gridArcade':
+        return QudsGridArcadeWidget(
+          key: node['key'] != null ? ValueKey(node['key']) : null,
+          node: node,
+          onAction: onAction,
+        );
+      case 'gridEditor':
+        return QudsGridEditorWidget(
           key: node['key'] != null ? ValueKey(node['key']) : null,
           node: node,
           onAction: onAction,

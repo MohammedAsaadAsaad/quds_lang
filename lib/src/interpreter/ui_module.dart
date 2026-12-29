@@ -902,6 +902,73 @@ QudsHostModule buildQudsUiModule({
   );
 
   b.function(
+    'gridArcade',
+    (pos, named, _) => node('gridArcade', {
+      'key': named['key'],
+      'mode': named['mode'] ?? 'campaign',
+      'levelId': named['levelId'] ?? 1,
+      'seed': named['seed'] ?? 20261229,
+      'customLevelJson': named['customLevelJson'] ?? '',
+      'sessionNonce': named['sessionNonce'] ?? 0,
+      'paused': named['paused'] ?? false,
+      'theme': named['theme'] ?? 'dark',
+      'paddleSkin': named['paddleSkin'] ?? 'neon',
+      'ballSkin': named['ballSkin'] ?? 'plasma',
+      'autoPaddle': named['autoPaddle'] ?? false,
+      'ballToBall': named['ballToBall'] ?? false,
+      'screenShake': named['screenShake'] ?? true,
+      'showPerfOverlay': named['showPerfOverlay'] ?? false,
+      'mouseFollow': named['mouseFollow'] ?? true,
+      'sfx': named['sfx'] ?? true,
+      'music': named['music'] ?? false,
+      'haptics': named['haptics'] ?? true,
+      'paddleSpeedLvl': named['paddleSpeedLvl'] ?? 0,
+      'paddleWidthLvl': named['paddleWidthLvl'] ?? 0,
+      'startBallsLvl': named['startBallsLvl'] ?? 0,
+      'scoreMultLvl': named['scoreMultLvl'] ?? 0,
+      'powerUpCmd': named['powerUpCmd'] ?? '',
+      'powerUpNonce': named['powerUpNonce'] ?? 0,
+      'restartNonce': named['restartNonce'] ?? 0,
+      'stressSpawnNonce': named['stressSpawnNonce'] ?? 0,
+      'stressBallTarget': named['stressBallTarget'] ?? 500,
+      'benchmarkNonce': named['benchmarkNonce'] ?? 0,
+      'radius': named['radius'] ?? 14,
+      'onEvent': named['onEvent'],
+    }),
+    documentation:
+        'High-performance 60/120 FPS 2D Tile-Grid & Multi-Body Arcade Engine supporting 10,000+ bricks, 500+ simultaneous balls, swept CCD physics, 10 brick types, 13 power-ups, 5 themes, touch/mouse/keyboard input, and live performance telemetry.',
+  );
+
+  b.function(
+    'gridEditor',
+    (pos, named, _) => node('gridEditor', {
+      'key': named['key'],
+      'cols': named['cols'] ?? 24,
+      'rows': named['rows'] ?? 24,
+      'theme': named['theme'] ?? 'dark',
+      'brickType': named['brickType'] ?? 1,
+      'colorIdx': named['colorIdx'] ?? 4,
+      'tool': named['tool'] ?? 'brush',
+      'symmetry': named['symmetry'] ?? 'none',
+      'levelName': named['levelName'] ?? 'Custom Level',
+      'startingBalls': named['startingBalls'] ?? 2,
+      'paddleWidthRatio': named['paddleWidthRatio'] ?? 0.22,
+      'initialJson': named['initialJson'] ?? '',
+      'importJson': named['importJson'] ?? '',
+      'undoNonce': named['undoNonce'] ?? 0,
+      'redoNonce': named['redoNonce'] ?? 0,
+      'clearNonce': named['clearNonce'] ?? 0,
+      'randomNonce': named['randomNonce'] ?? 0,
+      'importNonce': named['importNonce'] ?? 0,
+      'exportNonce': named['exportNonce'] ?? 0,
+      'testNonce': named['testNonce'] ?? 0,
+      'onEvent': named['onEvent'],
+    }),
+    documentation:
+        'Interactive 60 FPS Touch & Mouse Grid Level Editor with 10 brick types, 7 drawing tools (brush, line, rect, circle, polygon, fill, entrance), symmetry mirror, 50-step undo/redo, live BFS reachability validator, JSON export/import, and instant playtest.',
+  );
+
+  b.function(
     'drawPolyline',
     (pos, named, _) => node('polyline', {
       'kind': 'polyline',

@@ -867,10 +867,11 @@ QudsHostModule buildQudsUiModule({
       'legend': named['legend'],
       'onViewportChange': named['onViewportChange'],
       'onTap': named['onTap'],
+      'onDrag': named['onDrag'],
       'payload': named['payload'],
     }),
     documentation:
-        'General-purpose interactive 2D world-coordinate vector canvas with pan, pinch/wheel zoom, optional grid/axes, uniform aspect lock, native 60 FPS animation loop, trace cursor, and generic geometric/flow primitives.',
+        'General-purpose interactive 2D world-coordinate vector canvas with pan, pinch/wheel zoom, optional grid/axes, uniform aspect lock, native 60 FPS animation loop, trace cursor, direct world-space onTap/onDrag callbacks, and generic geometric/flow primitives.',
   );
 
   b.function(

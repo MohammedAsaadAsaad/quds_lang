@@ -438,6 +438,46 @@ class _QudsInteractiveCanvasWidgetState
                   child: canvasLayer,
                 ),
               );
+            } else {
+              final onTap = widget.node['onTap'] as String?;
+              final onDrag = widget.node['onDrag'] as String?;
+              if ((onTap != null && onTap.isNotEmpty) ||
+                  (onDrag != null && onDrag.isNotEmpty)) {
+                var lastDragMs = 0;
+                void emitWorld(String action, Offset pos, String phase) {
+                  final w = math.max(1.0, _lastSize.width);
+                  final h = math.max(1.0, _lastSize.height);
+                  final wx = _xMin + (pos.dx / w).clamp(0.0, 1.0) * (_xMax - _xMin);
+                  final wy = _yMax - (pos.dy / h).clamp(0.0, 1.0) * (_yMax - _yMin);
+                  widget.onAction(action, {'x': wx, 'y': wy, 'phase': phase});
+                }
+
+                canvasLayer = GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (onTap != null && onTap.isNotEmpty)
+                      ? (d) => emitWorld(onTap, d.localPosition, 'tap')
+                      : null,
+                  onPanDown: (onDrag != null && onDrag.isNotEmpty)
+                      ? (d) {
+                          lastDragMs = DateTime.now().millisecondsSinceEpoch;
+                          emitWorld(onDrag, d.localPosition, 'down');
+                        }
+                      : null,
+                  onPanUpdate: (onDrag != null && onDrag.isNotEmpty)
+                      ? (d) {
+                          final now = DateTime.now().millisecondsSinceEpoch;
+                          if (now - lastDragMs >= 28) {
+                            lastDragMs = now;
+                            emitWorld(onDrag, d.localPosition, 'move');
+                          }
+                        }
+                      : null,
+                  onPanEnd: (onDrag != null && onDrag.isNotEmpty)
+                      ? (_) => widget.onAction(onDrag, {'phase': 'up'})
+                      : null,
+                  child: canvasLayer,
+                );
+              }
             }
 
             return Stack(

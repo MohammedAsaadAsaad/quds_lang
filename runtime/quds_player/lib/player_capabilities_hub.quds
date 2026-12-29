@@ -560,7 +560,9 @@ _hostScanQr(prompt: String) async -> Future<Map<String, Object?>>:
   if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
     try:
       ch = MethodChannel("quds.runtime/capabilities")
-      res = await ch.invokeMethod<dynamic>("scanQr", {"prompt": prompt})
+      args = Map<String, Object?>()
+      args["prompt"] = prompt
+      res = await ch.invokeMethod<dynamic>("scanQr", args)
       if res is Map:
         out = Map<String, Object?>()
         rm = res as Map<dynamic, dynamic>
@@ -568,14 +570,23 @@ _hostScanQr(prompt: String) async -> Future<Map<String, Object?>>:
           out["{e.key}"] = e.value
         return out
     catch e:
-      return {"ok": false, "error": "{e}"}
-  return {"ok": false, "unsupported": true, "error": "QR scanner requires Android camera"}
+      errMap = Map<String, Object?>()
+      errMap["ok"] = false
+      errMap["error"] = "{e}"
+      return errMap
+  fallback = Map<String, Object?>()
+  fallback["ok"] = false
+  fallback["unsupported"] = true
+  fallback["error"] = "QR scanner requires Android camera"
+  return fallback
 
 _hostOpenSystemSettings(target: String) async -> Future<bool>:
   if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
     try:
       ch = MethodChannel("quds.runtime/capabilities")
-      res = await ch.invokeMethod<bool>("openSystemSettings", {"target": target})
+      args = Map<String, Object?>()
+      args["target"] = target
+      res = await ch.invokeMethod<bool>("openSystemSettings", args)
       return res == true
     catch e:
       return false

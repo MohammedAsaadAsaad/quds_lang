@@ -51,7 +51,7 @@ mixin _StatementEvalMixin on _QudsEvaluatorBase {
     bool hoistDeclarations = false,
   }) async {
     if (onBeforeStatement == null &&
-        onBeforeCall == null &&
+        (onBeforeCall == null || onBeforeCallRequiresCapabilityOnly) &&
         !statements.any((s) => s is DeferStatement)) {
       final res = _execBlockFast(
         statements,

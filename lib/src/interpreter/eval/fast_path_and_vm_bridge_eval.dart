@@ -312,7 +312,7 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
         maxHeapBytes == null &&
         allowMutation &&
         onBeforeStatement == null &&
-        onBeforeCall == null &&
+        (onBeforeCall == null || onBeforeCallRequiresCapabilityOnly) &&
         !hasTier1BlockingExtensionOperators &&
         meta.outerRefs.isNotEmpty) {
       if (_tryRunWhileTier1(stmt, meta, env)) {
@@ -1462,7 +1462,7 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
     QudsEnvironment env,
     SourceSpan span,
   ) {
-    if (onBeforeCall != null) {
+    if (onBeforeCall != null && !onBeforeCallRequiresCapabilityOnly) {
       return _evalCall(calleeExpr, arguments, env, span);
     }
 
@@ -1777,8 +1777,14 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
         stackFrames: stackFrames,
       );
     }
-    if (callee is QudsNativeFunction && callee.isSync) {
-      return vmInvokeSyncNative(callee, positional, span, named: named);
+    if (callee is QudsNativeFunction) {
+      final needsHook = onBeforeCall != null &&
+          (!onBeforeCallRequiresCapabilityOnly ||
+              callee.requiredCapability != null);
+      if (!needsHook) {
+        return vmInvokeSyncNative(callee, positional, span, named: named);
+      }
+      return invokeCallable(callee, positional, named, span);
     }
     if (callee is QudsUserFunction &&
         !callee.isAsync &&
@@ -1804,7 +1810,9 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
     return invokeCallable(callee, positional, named, span);
   }
 
-  /// Executes a synchronous [QudsNativeFunction] with zero closure allocation.
+  /// Executes a [QudsNativeFunction] synchronously with zero Future allocation
+  /// when the callback returns a non-Future value (and safely propagates
+  /// Futures when the callback is async).
   FutureOr<Object?> vmInvokeSyncNative(
     QudsNativeFunction callee,
     List<Object?> positional,
@@ -1835,8 +1843,17 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
           )
         : _pureCallContext;
     _callDepth++;
+    var isAsyncResult = false;
     try {
-      return callee.callback(positional, named, ctx);
+      final result = callee.callback(positional, named, ctx);
+      if (result is Future<Object?>) {
+        isAsyncResult = true;
+        return result.whenComplete(() {
+          _callDepth--;
+          _activeNativeSpan = prevSpan;
+        });
+      }
+      return result;
     } on QudsRuntimeException {
       rethrow;
     } on QudsThrownValue {
@@ -1844,8 +1861,10 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
     } catch (err) {
       throw QudsThrownValue(err, span, stackFrames);
     } finally {
-      _callDepth--;
-      _activeNativeSpan = prevSpan;
+      if (!isAsyncResult) {
+        _callDepth--;
+        _activeNativeSpan = prevSpan;
+      }
     }
   }
 
@@ -1876,7 +1895,7 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
     if (enableTier1Loops &&
         allowMutation &&
         onBeforeStatement == null &&
-        onBeforeCall == null &&
+        (onBeforeCall == null || onBeforeCallRequiresCapabilityOnly) &&
         profiler == null &&
         maxLoopIterations == null &&
         named.isEmpty &&
@@ -2238,6 +2257,50 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
   /// (used by bytecode VM typed `catch` handlers).
   bool vmMatchesType(Object? v, String type) => _matchesType(v, type);
 
+  /// Materializes a synchronous iterable (`List`, `Set`, `QudsRange`, `String`)
+  /// into an indexable `List` for bytecode `for-in` loops (zero-copy for `List`).
+  List<Object?> vmToListSync(Object? iterable, SourceSpan span) {
+    if (iterable is List) {
+      _checkCollectionSize(iterable.length, span);
+      return iterable;
+    }
+    if (iterable is QudsTypedBuffer) {
+      final out = iterable.elements.toList(growable: false);
+      _checkCollectionSize(out.length, span);
+      return out;
+    }
+    if (iterable is QudsRange) {
+      final out = iterable.toList(growable: false);
+      _checkCollectionSize(out.length, span);
+      return out;
+    }
+    if (iterable is Map) {
+      final out = iterable.entries.toList(growable: false);
+      _checkCollectionSize(out.length, span);
+      return out;
+    }
+    if (iterable is Iterable) {
+      final out = iterable.toList(growable: false);
+      _checkCollectionSize(out.length, span);
+      return out;
+    }
+    if (iterable is String) {
+      final out = List<Object?>.generate(
+        iterable.length,
+        (i) => iterable[i],
+        growable: false,
+      );
+      _checkCollectionSize(out.length, span);
+      return out;
+    }
+    throw QudsRuntimeException(
+      'Cannot iterate over value of type `${qudsTypeName(iterable)}`.',
+      span,
+      code: 'R305',
+      stackFrames: stackFrames,
+    );
+  }
+
   /// Whether field [name] on [cls] can be read directly from `instance.fields`
   /// via the bytecode VM's monomorphic inline cache (no hooks/decorators/getters).
   bool vmCanFastReadField(QudsClass cls, String name) =>
@@ -2556,6 +2619,84 @@ mixin _FastPathAndVmBridgeEvalMixin on _QudsEvaluatorBase {
         }
         if (name == 'pow' && positional.length == 1) {
           return receiver.pow(_expectInt(positional[0], span));
+        }
+      }
+      if (receiver is List) {
+        if (name == 'add' && positional.length == 1) {
+          if (!allowMutation) {
+            throw QudsPolicyViolationException(
+              QudsPolicyViolationKind.featureDisabled,
+              'Mutation is disallowed by policy.',
+              span,
+            );
+          }
+          _checkCollectionSize(receiver.length + 1, span, deltaBytes: 16);
+          receiver.add(positional[0]);
+          return null;
+        }
+        if (name == 'removeAt' && positional.length == 1) {
+          if (!allowMutation) {
+            throw QudsPolicyViolationException(
+              QudsPolicyViolationKind.featureDisabled,
+              'Mutation is disallowed by policy.',
+              span,
+            );
+          }
+          return receiver.removeAt(_expectInt(positional[0], span));
+        }
+        if (name == 'clear' && positional.isEmpty) {
+          if (!allowMutation) {
+            throw QudsPolicyViolationException(
+              QudsPolicyViolationKind.featureDisabled,
+              'Mutation is disallowed by policy.',
+              span,
+            );
+          }
+          receiver.clear();
+          return null;
+        }
+        if (name == 'contains' && positional.length == 1) {
+          return receiver.contains(positional[0]);
+        }
+        if (name == 'indexOf' && positional.length == 1) {
+          return receiver.indexOf(positional[0]);
+        }
+      }
+      if (receiver is Map) {
+        if (name == 'remove' && positional.length == 1) {
+          if (!allowMutation) {
+            throw QudsPolicyViolationException(
+              QudsPolicyViolationKind.featureDisabled,
+              'Mutation is disallowed by policy.',
+              span,
+            );
+          }
+          return receiver.remove(positional[0]);
+        }
+        if (name == 'containsKey' && positional.length == 1) {
+          return receiver.containsKey(positional[0]);
+        }
+      }
+      if (receiver is String) {
+        if (positional.isEmpty) {
+          switch (name) {
+            case 'trim':
+              return receiver.trim();
+            case 'toLowerCase':
+              return receiver.toLowerCase();
+            case 'toUpperCase':
+              return receiver.toUpperCase();
+          }
+        } else if (positional.length == 1 && positional[0] is String) {
+          final arg = positional[0] as String;
+          switch (name) {
+            case 'startsWith':
+              return receiver.startsWith(arg);
+            case 'endsWith':
+              return receiver.endsWith(arg);
+            case 'contains':
+              return receiver.contains(arg);
+          }
         }
       }
     }

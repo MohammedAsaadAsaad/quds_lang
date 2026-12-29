@@ -37,6 +37,7 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
   var lastHeight: double = 0.0
   var currentDeniedCaps: Set<String> = Set<String>()
   var _initialActionDispatched: bool = false
+  var _hasInitialRender: bool = false
   var _actionBusy: bool = false
   var _pendingActions: List<Map<String, Object?>> = List<Map<String, Object?>>.empty(growable: true)
   var _assetCache: Map<String, Uint8List?> = Map<String, Uint8List?>()
@@ -66,7 +67,7 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
     r = runner
     runner = null
     if r != null:
-      r.terminate(reason: "exit", state: appState)
+      r.terminate(reason: "exit")
     super.dispose()
 
   _onNotificationAction(act: String, payload: Map<String, Object?>) -> void:
@@ -242,37 +243,48 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
       return
     if stateName == "inactive" or stateName == "paused":
       if r.lifecycleState == QappLifecycleState.resumed:
-        resp = await r.dispatchLifecycle(QappLifecycleState.paused, state: appState, reason: "background")
+        resp = await r.dispatchLifecycle(QappLifecycleState.paused, reason: "background")
         st = resp.state
         if st != null:
           appState = st
       if stateName == "paused" and r.isAlive:
-        respStop = await r.dispatchLifecycle(QappLifecycleState.stopped, state: appState, reason: "background")
+        respStop = await r.dispatchLifecycle(QappLifecycleState.stopped, reason: "background")
         st2 = respStop.state
         if st2 != null:
           appState = st2
     else if stateName == "hidden":
       if r.lifecycleState == QappLifecycleState.resumed:
-        await r.dispatchLifecycle(QappLifecycleState.paused, state: appState, reason: "hidden")
+        respH = await r.dispatchLifecycle(QappLifecycleState.paused, reason: "hidden")
+        stH = respH.state
+        if stH != null:
+          appState = stH
       if r.isAlive and r.lifecycleState != QappLifecycleState.stopped:
-        await r.dispatchLifecycle(QappLifecycleState.stopped, state: appState, reason: "hidden")
+        respHS = await r.dispatchLifecycle(QappLifecycleState.stopped, reason: "hidden")
+        stHS = respHS.state
+        if stHS != null:
+          appState = stHS
     else if stateName == "resumed":
       if r.lifecycleState == QappLifecycleState.stopped:
-        await r.dispatchLifecycle(QappLifecycleState.started, state: appState, reason: "foreground")
+        await r.dispatchLifecycle(QappLifecycleState.started, reason: "foreground")
       if r.isAlive and r.lifecycleState != QappLifecycleState.resumed:
-        respRes = await r.dispatchLifecycle(QappLifecycleState.resumed, state: appState, reason: "foreground")
+        respRes = await r.dispatchLifecycle(QappLifecycleState.resumed, reason: "foreground")
         st3 = respRes.state
         if st3 != null:
           appState = st3
         await _renderTree()
     else if stateName == "detached":
-      await r.terminate(reason: "detached", state: appState)
+      await r.terminate(reason: "detached")
 
   _bootIsolated() async -> Future<void>:
     prev = runner
+    _hasInitialRender = false
+    _pendingActions.clear()
     if prev != null:
       runner = null
-      await prev.terminate(reason: "restart", state: appState)
+      if prev.isAlive:
+        liveSt = await prev.fetchState()
+        appState = liveSt
+      await prev.terminate(reason: "restart")
     if mounted:
       updStart = () -> :
         booting = true
@@ -307,32 +319,82 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
     r = runner
     if r == null:
       return
-    if lastWidth > 0.0:
-      appState["_width"] = lastWidth
-      appState["_height"] = lastHeight
-      appState["_isDesktop"] = lastWidth >= 740.0
-      appState["_isMobile"] = lastWidth < 740.0
-    appState["_workDir"] = widget.workDirPath
-    resp = await r.render(appState)
-    if not mounted:
+    var resp: QappIsolatedResponse? = null
+    if _hasInitialRender:
+      patch = Map<String, Object?>()
+      if lastWidth > 0.0:
+        patch["_width"] = lastWidth
+        patch["_height"] = lastHeight
+        patch["_isDesktop"] = lastWidth >= 740.0
+        patch["_isMobile"] = lastWidth < 740.0
+      patch["_workDir"] = widget.workDirPath
+      resp = await r.render(patch, mergeOnly: true)
+    else:
+      if lastWidth > 0.0:
+        appState["_width"] = lastWidth
+        appState["_height"] = lastHeight
+        appState["_isDesktop"] = lastWidth >= 740.0
+        appState["_isMobile"] = lastWidth < 740.0
+      appState["_workDir"] = widget.workDirPath
+      resp = await r.render(appState)
+    if not mounted or resp == null:
       return
     if not resp.ok:
       errMsg = resp.error ?? "Isolated app render failed"
+      isCrashed = resp.crashed or resp.timedOut
       QappRuntimeLogStore.record(widget.workspace.name, level: "error", message: "Render error: {errMsg}", workDirPath: widget.workDirPath)
       updErr = () -> :
         errorText = errMsg
-        crashed = resp.crashed or resp.timedOut
+        crashed = isCrashed
         booting = false
       setState(updErr)
       return
     tree = resp.uiTree
     if tree != null:
+      _hasInitialRender = true
       updOk = () -> :
         uiTree = tree
         errorText = null
         crashed = false
         booting = false
       setState(updOk)
+
+  _isTickAction(act: String) -> bool:
+    return act == "tick" or act == "game_tick" or act.endsWith("_tick")
+
+  _isInteractiveTouchPayload(payload: Map<String, Object?>) -> bool:
+    ph = payload["phase"]
+    return ph == "down" or ph == "move" or ph == "up" or ph == "tap"
+
+  _enqueuePendingAction(action: String, payload: Map<String, Object?>) -> void:
+    if _isTickAction(action):
+      return
+    if payload["phase"] == "move":
+      var idx: int = _pendingActions.length - 1
+      while idx >= 0:
+        existing = _pendingActions[idx]
+        if existing["action"] == action:
+          rawP = existing["payload"]
+          if rawP is Map<String, Object?>:
+            if rawP["phase"] == "move":
+              existing["payload"] = payload
+              return
+        idx = idx - 1
+    queued = Map<String, Object?>()
+    queued["action"] = action
+    queued["payload"] = payload
+    if _isInteractiveTouchPayload(payload):
+      var insertAt: int = 0
+      var j: int = 0
+      while j < _pendingActions.length:
+        rawPj = _pendingActions[j]["payload"]
+        if rawPj is Map<String, Object?>:
+          if _isInteractiveTouchPayload(rawPj):
+            insertAt = j + 1
+        j = j + 1
+      _pendingActions.insert(insertAt, queued)
+      return
+    _pendingActions.add(queued)
 
   _handleAction(action: String, payload: Map<String, Object?>) async -> Future<void>:
     if action == "_quds_maybe_pop" or action == "quds:maybePop":
@@ -346,12 +408,7 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
     if runner == null or action.isEmpty:
       return
     if _actionBusy:
-      if action == "tick":
-        return
-      queued = Map<String, Object?>()
-      queued["action"] = action
-      queued["payload"] = payload
-      _pendingActions.add(queued)
+      _enqueuePendingAction(action, payload)
       return
     _actionBusy = true
     try:
@@ -362,7 +419,7 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
         r = runner
         if r == null or not mounted:
           break
-        resp = await r.dispatchAction(curAction, appState, curPayload)
+        resp = await r.dispatchActionFast(curAction, curPayload)
         if not mounted:
           break
         if not resp.ok:
@@ -373,23 +430,15 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
             crashed = resp.crashed or resp.timedOut
           setState(updErr)
           break
-        nextSt = resp.state
-        if nextSt != null:
-          wantPop = nextSt["_pop"] == true or nextSt["_exitApp"] == true
-          wantMaybePop = nextSt["_maybePop"] == true
-          if wantPop:
-            nextSt["_pop"] = false
-            nextSt["_exitApp"] = false
-          if wantMaybePop:
-            nextSt["_maybePop"] = false
-          appState = nextSt
-          if wantPop:
-            if mounted and Navigator.of(context).canPop():
-              Navigator.of(context).pop()
-            break
-          if wantMaybePop:
-            if mounted:
-              Future<void>.microtask(() -> Navigator.of(context).maybePop())
+        wantPop = resp.extra["wantPop"] == true
+        wantMaybePop = resp.extra["wantMaybePop"] == true
+        if wantPop:
+          if mounted and Navigator.of(context).canPop():
+            Navigator.of(context).pop()
+          break
+        if wantMaybePop:
+          if mounted:
+            Future<void>.microtask(() -> Navigator.of(context).maybePop())
         tree = resp.uiTree
         if tree != null:
           updOk = () -> :
@@ -477,7 +526,9 @@ class _QudsUiAppPageState extends State<QudsUiAppPage>:
   _runAsyncSaveCk(r: QappIsolatedRunner?, onDone: (bool, String, Map<String, Object?>?) -> void) async -> Future<void>:
     if r == null:
       return
-    res = await r.saveCheckpoint(appState, label: "player_v2")
+    liveSt = await r.fetchState()
+    appState = liveSt
+    res = await r.saveCheckpoint(liveSt, label: "player_v2")
     if res.ok:
       sz = res.extra["bytes"] ?? 0
       snap = await r.fetchAuditSnapshot()

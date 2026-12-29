@@ -2346,7 +2346,7 @@ class QudsSduiRenderer {
 
   Widget _buildTicker(BuildContext context, Map<Object?, Object?> node) {
     final keyStr = node['key'] as String?;
-    final intervalMs = (_asInt(node['intervalMs']) ?? 2500).clamp(50, 60000);
+    final intervalMs = (_asInt(node['intervalMs']) ?? 2500).clamp(16, 60000);
     final running = node['running'] != false;
     final onTick = node['onTick'] as String?;
     final payload = _asStringMap(node['payload']);

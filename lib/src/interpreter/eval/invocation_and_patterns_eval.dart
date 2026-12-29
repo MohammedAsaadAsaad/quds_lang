@@ -230,7 +230,9 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
     }
 
     if (callee is QudsNativeFunction) {
-      if (onBeforeCall != null) {
+      if (onBeforeCall != null &&
+          (!onBeforeCallRequiresCapabilityOnly ||
+              callee.requiredCapability != null)) {
         await onBeforeCall!(
           callee.name,
           positional,
@@ -380,7 +382,7 @@ mixin _InvocationAndPatternsEvalMixin on _QudsEvaluatorBase {
     Map<String, Object?> named,
     SourceSpan span,
   ) async {
-    if (onBeforeCall != null) {
+    if (onBeforeCall != null && !onBeforeCallRequiresCapabilityOnly) {
       await onBeforeCall!(fn.name, positional, named, span, null);
     }
 

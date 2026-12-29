@@ -303,6 +303,7 @@ class QudsSession {
   String? _cachedProgramFile;
   Program? _cachedProgram;
   QudsUniversalChunk? _cachedUniversalChunk;
+  final Map<String, (Program, QudsUniversalChunk?)> _snippetCache = {};
   QudsBytecodeProgram? _cachedTier1Program;
   bool _cachedTier1Attempted = false;
   QudsEvaluator? _activeEvaluator;
@@ -1050,10 +1051,20 @@ class QudsSession {
     final outputs = <Object>[];
 
     Program program;
+    final snippetKey = '$file\u0000$source';
     if (_cachedProgram != null &&
         _cachedProgramSource == source &&
         _cachedProgramFile == file) {
       program = _cachedProgram!;
+    } else if (_snippetCache.containsKey(snippetKey)) {
+      final entry = _snippetCache[snippetKey]!;
+      program = entry.$1;
+      _cachedProgramSource = source;
+      _cachedProgramFile = file;
+      _cachedProgram = program;
+      _cachedUniversalChunk = entry.$2;
+      _cachedTier1Program = null;
+      _cachedTier1Attempted = true;
     } else {
       final cachedArtifact =
           (_projectWorkspace != null || _sharedCompileCache != null)
@@ -1077,6 +1088,9 @@ class QudsSession {
           _cachedUniversalChunk = null;
           _cachedTier1Program = null;
           _cachedTier1Attempted = false;
+          if (_snippetCache.length < 16 && source.length <= 256) {
+            _snippetCache[snippetKey] = (program, null);
+          }
         } catch (err) {
           stopwatch.stop();
           _events.add(QudsErrorEvent(err));
@@ -1099,10 +1113,11 @@ class QudsSession {
         _onBeforeStatement != null ||
         debugActive ||
         profilerActive;
-    final needsCallHook = policy.onCallIntercept != null ||
-        _onBeforeCall != null ||
-        policy.onPermissionCheck != null ||
-        policy.auditLog != null;
+    final needsGlobalCallHook =
+        policy.onCallIntercept != null || _onBeforeCall != null;
+    final needsCapabilityCallHook =
+        policy.onPermissionCheck != null || policy.auditLog != null;
+    final needsCallHook = needsGlobalCallHook || needsCapabilityCallHook;
 
     final canUseTier1FastPath = preferBytecode &&
         !needsStatementHook &&
@@ -1254,6 +1269,8 @@ class QudsSession {
               }
             }
           : null,
+      onBeforeCallRequiresCapabilityOnly:
+          !needsGlobalCallHook && needsCapabilityCallHook,
       checkCapabilitySync: (name, cap, span) {
         if (policy.findCapability(cap) == null) {
           throw QudsPolicyViolationException(
@@ -1289,7 +1306,7 @@ class QudsSession {
     }
     _activeEvaluator = evaluator;
     final useUniversalVm =
-        preferBytecode && !needsStatementHook && !needsCallHook;
+        preferBytecode && !needsStatementHook && !needsGlobalCallHook;
     final allowTier1 = policy.maxLoopIterations == null &&
         policy.maxHeapBytes == null &&
         policy.allowMutation;
@@ -1300,6 +1317,9 @@ class QudsSession {
       if (useUniversalVm) {
         final chunk = _cachedUniversalChunk ??= (() {
           final compiled = QudsUniversalCompiler.compile(program, name: file);
+          if (_snippetCache.containsKey(snippetKey)) {
+            _snippetCache[snippetKey] = (program, compiled);
+          }
           if (_sharedCompileCache != null) {
             _moduleLoader.cacheScriptArtifact(file, source, program, compiled);
           }

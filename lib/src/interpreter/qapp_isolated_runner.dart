@@ -1018,6 +1018,7 @@ class QappIsolatedRunner {
     String reason = '',
   }) async {
     final prev = _lifecycleState;
+    final useWorkerState = state == null;
     final effectiveState = state ?? _lastKnownState;
     final eventName = _lifecycleEventName(target);
     final hookName = _lifecycleHookName(target);
@@ -1032,7 +1033,8 @@ class QappIsolatedRunner {
         'event': eventName,
         'hook': hookName,
         'reason': reason,
-        'state': _sanitizeMap(effectiveState),
+        'useWorkerState': useWorkerState,
+        if (!useWorkerState) 'state': _sanitizeMap(effectiveState),
       },
       timeoutOverride: target == QappLifecycleState.destroyed
           ? const Duration(milliseconds: 1200)
@@ -1068,10 +1070,19 @@ class QappIsolatedRunner {
   }
 
   /// Renders the `quds:ui` tree by calling `render(state)` inside the isolated worker.
-  Future<QappIsolatedResponse> render(Map<String, Object?> state) {
-    _lastKnownState = Map<String, Object?>.from(state);
+  ///
+  /// When [mergeOnly] is true, [state] keys (e.g., viewport dimensions) are merged
+  /// into the worker's live resident state without overwriting app mutations.
+  Future<QappIsolatedResponse> render(
+    Map<String, Object?> state, {
+    bool mergeOnly = false,
+  }) {
+    if (!mergeOnly) {
+      _lastKnownState = Map<String, Object?>.from(state);
+    }
     return _send({
       'cmd': 'render',
+      'mergeOnly': mergeOnly,
       'state': _sanitizeMap(state),
     });
   }
@@ -1093,6 +1104,31 @@ class QappIsolatedRunner {
       _lastKnownState = Map<String, Object?>.from(resp.state!);
     }
     return resp;
+  }
+
+  /// Fast interactive action dispatch that reuses the worker isolate's
+  /// resident state directly (skipping Host->Worker and Worker->Host full
+  /// state deep-copy on every 60 FPS animation tick or touch-drag frame).
+  Future<QappIsolatedResponse> dispatchActionFast(
+    String action,
+    Map<String, Object?> payload,
+  ) {
+    return _send({
+      'cmd': 'action_fast',
+      'action': action,
+      'payload': _sanitizeMap(payload),
+    });
+  }
+
+  /// Fetches a sanitized snapshot of the worker isolate's authoritative state
+  /// (used before checkpoints, lifecycle pauses, or hot restarts).
+  Future<Map<String, Object?>> fetchState() async {
+    final resp = await _send({'cmd': 'get_state'});
+    if (resp.state != null) {
+      _lastKnownState = Map<String, Object?>.from(resp.state!);
+      return resp.state!;
+    }
+    return _lastKnownState;
   }
 
   /// Renders a responsive Home Screen Widget UI tree by calling
@@ -1231,7 +1267,7 @@ class QappIsolatedRunner {
       if (_lifecycleState == QappLifecycleState.resumed) {
         await dispatchLifecycle(
           QappLifecycleState.paused,
-          state: _lastKnownState,
+          state: state,
           reason: reason,
         );
       }
@@ -1240,14 +1276,14 @@ class QappIsolatedRunner {
               _lifecycleState == QappLifecycleState.paused)) {
         await dispatchLifecycle(
           QappLifecycleState.stopped,
-          state: _lastKnownState,
+          state: state,
           reason: reason,
         );
       }
       if (!_crashed && _lifecycleState != QappLifecycleState.destroyed) {
         await dispatchLifecycle(
           QappLifecycleState.destroyed,
-          state: _lastKnownState,
+          state: state,
           reason: reason,
         );
       }
@@ -1578,12 +1614,40 @@ Map<Object?, Object?> _sanitizeMap(Map<Object?, Object?> src) {
 }
 
 Object? _sanitizeValue(Object? v) {
-  if (v == null || v is num || v is bool || v is String) return v;
+  if (v == null || v is num || v is bool || v is String || v is Uint8List) {
+    return v;
+  }
   if (v is QudsHostHandle) return v.toMap();
   if (v is List) return [for (final x in v) _sanitizeValue(x)];
   if (v is Map) return _sanitizeMap(v);
   return '$v';
 }
+
+bool _isSendableValue(Object? v) {
+  if (v == null || v is num || v is bool || v is String || v is Uint8List) {
+    return true;
+  }
+  if (v is List) {
+    for (var i = 0; i < v.length; i++) {
+      if (!_isSendableValue(v[i])) return false;
+    }
+    return true;
+  }
+  if (v is Map) {
+    for (final e in v.entries) {
+      final k = e.key;
+      if (k != null && k is! String && k is! num && k is! bool) return false;
+      if (!_isSendableValue(e.value)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+/// Returns [v] directly with zero allocations when it is already a pure
+/// Isolate-sendable tree; falls back to [_sanitizeValue] otherwise.
+Object? _ensureSendable(Object? v) =>
+    _isSendableValue(v) ? v : _sanitizeValue(v);
 
 int? _resolveCallableArity(Object? fn) {
   if (fn is QudsUserFunction) return fn.parameters.length;
@@ -2147,6 +2211,10 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
   }
 
   final activeSession = session;
+  Map<Object?, Object?> workerState = <String, Object?>{
+    '_workDir': workDir,
+    '_appId': appId,
+  };
   await for (final dynamic raw in inbox) {
     if (raw is! Map<Object?, Object?>) continue;
     final cmd = raw['cmd'];
@@ -2179,9 +2247,12 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
         final eventName = '${raw['event'] ?? ''}';
         final hookName = '${raw['hook'] ?? ''}';
         final reason = '${raw['reason'] ?? ''}';
-        var st = _sanitizeMap(
-          (raw['state'] as Map<Object?, Object?>?) ?? const {},
-        );
+        final useWorkerState = raw['useWorkerState'] == true;
+        var st = (useWorkerState && workerState.isNotEmpty)
+            ? workerState
+            : _sanitizeMap(
+                (raw['state'] as Map<Object?, Object?>?) ?? const {},
+              );
         st['_workDir'] = workDir;
         st['_appId'] = appId;
         st['_lifecycle'] = eventName;
@@ -2263,6 +2334,7 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
         st['_workDir'] = workDir;
         st['_appId'] = appId;
         st['_lifecycle'] = eventName;
+        workerState = st;
         replyTo.send({
           'id': id,
           'ok': true,
@@ -2270,16 +2342,34 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
           'state': st,
           'printed': printed,
         });
+      } else if (cmd == 'get_state') {
+        replyTo.send({
+          'id': id,
+          'ok': true,
+          'state': _sanitizeMap(workerState),
+        });
       } else if (cmd == 'render') {
-        final st = _sanitizeMap(
-          (raw['state'] as Map<Object?, Object?>?) ?? const {},
-        );
+        final rawState = raw['state'] as Map<Object?, Object?>?;
+        final mergeOnly = raw['mergeOnly'] == true;
+        final Map<Object?, Object?> st;
+        if (mergeOnly && workerState.isNotEmpty) {
+          if (rawState != null) {
+            for (final e in rawState.entries) {
+              workerState[e.key] = e.value;
+            }
+          }
+          st = workerState;
+        } else {
+          st = _sanitizeMap(rawState ?? const {});
+          workerState = st;
+        }
         st['_workDir'] = workDir;
         st['_appId'] = appId;
         activeSession.setVariable('__qp_state', st);
         final r = await activeSession.run(
           'render(__qp_state)',
           file: '__qapp_isolated__#render',
+          resetVizQuota: false,
         );
         if (!r.succeeded) {
           replyTo.send({'id': id, 'ok': false, 'error': '${r.error}'});
@@ -2288,10 +2378,67 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
           replyTo.send({
             'id': id,
             'ok': true,
-            'tree': _sanitizeValue(renVal),
+            'tree': _ensureSendable(renVal),
             'printed': r.printedLines,
           });
         }
+      } else if (cmd == 'action_fast') {
+        final action = '${raw['action'] ?? ''}';
+        final st = workerState;
+        st['_workDir'] = workDir;
+        st['_appId'] = appId;
+        final rawPay = raw['payload'];
+        final payload = rawPay is Map<Object?, Object?>
+            ? rawPay
+            : <Object?, Object?>{};
+        activeSession.setVariable('__qp_action', action);
+        activeSession.setVariable('__qp_state', st);
+        activeSession.setVariable('__qp_payload', payload);
+        final actRes = await activeSession.run(
+          'onAction(__qp_action, __qp_state, __qp_payload)',
+          file: '__qapp_isolated__#onAction',
+          resetVizQuota: false,
+        );
+        if (!actRes.succeeded) {
+          replyTo.send({'id': id, 'ok': false, 'error': '${actRes.error}'});
+          continue;
+        }
+        final actVal = await _unwrapAsyncResult(actRes.value);
+        final nextState = actVal is Map<Object?, Object?> ? actVal : st;
+        nextState['_workDir'] = workDir;
+        nextState['_appId'] = appId;
+        final wantPop =
+            nextState['_pop'] == true || nextState['_exitApp'] == true;
+        final wantMaybePop = nextState['_maybePop'] == true;
+        if (wantPop) {
+          nextState['_pop'] = false;
+          nextState['_exitApp'] = false;
+        }
+        if (wantMaybePop) {
+          nextState['_maybePop'] = false;
+        }
+        workerState = nextState;
+        activeSession.setVariable('__qp_state', nextState);
+        final renRes = await activeSession.run(
+          'render(__qp_state)',
+          file: '__qapp_isolated__#render',
+          resetVizQuota: false,
+        );
+        if (!renRes.succeeded) {
+          replyTo.send({'id': id, 'ok': false, 'error': '${renRes.error}'});
+          continue;
+        }
+        final renVal = await _unwrapAsyncResult(renRes.value);
+        replyTo.send({
+          'id': id,
+          'ok': true,
+          'tree': _ensureSendable(renVal),
+          'extra': {
+            'wantPop': wantPop,
+            'wantMaybePop': wantMaybePop,
+          },
+          'printed': [...actRes.printedLines, ...renRes.printedLines],
+        });
       } else if (cmd == 'action') {
         final action = '${raw['action'] ?? ''}';
         final st = _sanitizeMap(
@@ -2308,6 +2455,7 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
         final actRes = await activeSession.run(
           'onAction(__qp_action, __qp_state, __qp_payload)',
           file: '__qapp_isolated__#onAction',
+          resetVizQuota: false,
         );
         if (!actRes.succeeded) {
           replyTo.send({'id': id, 'ok': false, 'error': '${actRes.error}'});
@@ -2317,10 +2465,12 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
         final nextState = actVal is Map ? _sanitizeMap(actVal) : st;
         nextState['_workDir'] = workDir;
         nextState['_appId'] = appId;
+        workerState = nextState;
         activeSession.setVariable('__qp_state', nextState);
         final renRes = await activeSession.run(
           'render(__qp_state)',
           file: '__qapp_isolated__#render',
+          resetVizQuota: false,
         );
         if (!renRes.succeeded) {
           replyTo.send({'id': id, 'ok': false, 'error': '${renRes.error}'});
@@ -2331,7 +2481,7 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
           'id': id,
           'ok': true,
           'state': nextState,
-          'tree': _sanitizeValue(renVal),
+          'tree': _ensureSendable(renVal),
           'printed': [...actRes.printedLines, ...renRes.printedLines],
         });
       } else if (cmd == 'render_home_widget') {
@@ -2492,6 +2642,7 @@ Future<void> _qappWorkerEntry(Map<String, Object?> init) async {
             : <Object?, Object?>{};
         restoredState['_workDir'] = workDir;
         restoredState['_appId'] = appId;
+        workerState = restoredState;
         activeSession.setVariable('__qp_state', restoredState);
         final renRes = await activeSession.run(
           'render(__qp_state)',

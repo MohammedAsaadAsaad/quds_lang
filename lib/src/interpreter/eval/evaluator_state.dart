@@ -83,6 +83,7 @@ abstract class _QudsEvaluatorBase {
     this.onStepProgress,
     this.onBeforeStatement,
     this.onBeforeCall,
+    this.onBeforeCallRequiresCapabilityOnly = false,
     this.checkCapabilitySync,
     this.trackFrameLocals = true,
     this.onImport,
@@ -115,6 +116,8 @@ abstract class _QudsEvaluatorBase {
   final StatementHook? onBeforeStatement;
 
   final CallHook? onBeforeCall;
+
+  final bool onBeforeCallRequiresCapabilityOnly;
 
   final void Function(String name, String capability, SourceSpan span)?
       checkCapabilitySync;

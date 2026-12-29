@@ -98,6 +98,8 @@ abstract final class QudsFnOp {
   static const int setThisField = 58;
   static const int loadThis = 59;
   static const int matchTable = 60;
+  static const int callNamed = 61;
+  static const int toList = 62;
 }
 
 class QudsFnMatchTableSpec {
@@ -205,6 +207,21 @@ class _FnMapConstKeysSpec {
   final int valStartReg;
 }
 
+class _FnNamedCallSpec {
+  const _FnNamedCallSpec(
+    this.memberName,
+    this.nullAware,
+    this.startReg,
+    this.posCount,
+    this.namedKeys,
+  );
+  final String? memberName;
+  final bool nullAware;
+  final int startReg;
+  final int posCount;
+  final List<String> namedKeys;
+}
+
 class _FnLoopPatch {
   _FnLoopPatch(this.continueTarget, {this.finallyDepth = 0});
   final int continueTarget;
@@ -258,6 +275,15 @@ class QudsCompiledUserFn {
           'na': c.nullAware,
           's': c.startReg,
           'a': c.argc,
+        });
+      } else if (c is _FnNamedCallSpec) {
+        encConsts.add({
+          't': 'ncall',
+          'm': c.memberName,
+          'na': c.nullAware,
+          's': c.startReg,
+          'p': c.posCount,
+          'nk': c.namedKeys,
         });
       } else if (c is _FnTypeTestSpec) {
         encConsts.add({'t': 'is', 'op': c.operator, 'ty': c.type});
@@ -331,6 +357,14 @@ class QudsCompiledUserFn {
             m['na'] as bool,
             (m['s'] as num).toInt(),
             (m['a'] as num).toInt(),
+          ));
+        case 'ncall':
+          constants.add(_FnNamedCallSpec(
+            m['m'] as String?,
+            m['na'] as bool,
+            (m['s'] as num).toInt(),
+            (m['p'] as num).toInt(),
+            List<String>.unmodifiable((m['nk'] as List).cast<String>()),
           ));
         case 'is':
           constants.add(_FnTypeTestSpec(m['op'] as String, m['ty'] as String));
@@ -504,10 +538,7 @@ class QudsFnBytecodeCompiler {
       return null;
     }
     for (final p in fn.parameters) {
-      if (p.variadic ||
-          p.defaultValue != null ||
-          p.isNamed ||
-          p.type.startsWith('Optional')) {
+      if (p.variadic || p.type.startsWith('Optional')) {
         return null;
       }
     }
@@ -682,6 +713,24 @@ class QudsFnBytecodeCompiler {
           for (final st in elseBody) {
             collectNamesInStmt(st, out);
           }
+        case IfCaseStatement(:final scrutinee, :final guard, :final body, :final elseBody):
+          collectNamesInExpr(scrutinee, out);
+          collectNamesInExpr(guard, out);
+          for (final st in body) {
+            collectNamesInStmt(st, out);
+          }
+          for (final st in elseBody) {
+            collectNamesInStmt(st, out);
+          }
+        case ForStatement(:final iterable, :final step, :final body, :final elseBody):
+          collectNamesInExpr(iterable, out);
+          collectNamesInExpr(step, out);
+          for (final st in body) {
+            collectNamesInStmt(st, out);
+          }
+          for (final st in elseBody) {
+            collectNamesInStmt(st, out);
+          }
         case WhenStatement(:final condition, :final body):
           collectNamesInExpr(condition, out);
           for (final st in body) {
@@ -816,6 +865,24 @@ class QudsFnBytecodeCompiler {
         case IfStatement(:final condition, :final thenBody, :final elseBody):
           scanForClosuresExpr(condition);
           for (final st in thenBody) {
+            scanForClosuresStmt(st);
+          }
+          for (final st in elseBody) {
+            scanForClosuresStmt(st);
+          }
+        case IfCaseStatement(:final scrutinee, :final guard, :final body, :final elseBody):
+          scanForClosuresExpr(scrutinee);
+          scanForClosuresExpr(guard);
+          for (final st in body) {
+            scanForClosuresStmt(st);
+          }
+          for (final st in elseBody) {
+            scanForClosuresStmt(st);
+          }
+        case ForStatement(:final iterable, :final step, :final body, :final elseBody):
+          scanForClosuresExpr(iterable);
+          scanForClosuresExpr(step);
+          for (final st in body) {
             scanForClosuresStmt(st);
           }
           for (final st in elseBody) {
@@ -1369,6 +1436,108 @@ class QudsFnBytecodeCompiler {
           _patchJump(jFalse, _code.length);
         }
 
+      case IfCaseStatement(
+          :final scrutinee,
+          :final pattern,
+          :final guard,
+          :final body,
+          :final elseBody
+        ):
+        if (guard != null || pattern is! TypedPattern) {
+          throw const _UnsupportedFnBytecode();
+        }
+        final savedTmp = _nextReg;
+        final valReg = _compileExpr(scrutinee);
+        final condReg = _allocReg();
+        final spec = _addConst(_FnTypeTestSpec('is', pattern.type));
+        _emit(QudsFnOp.typeTest, condReg, valReg, spec, stmt.span);
+        final jFalse = _emit(QudsFnOp.jumpIfFalse, condReg, 0, 0, stmt.span);
+        _scopes.add(<String, (int, bool, bool)>{});
+        if (pattern.name != null) {
+          final bindReg = _allocReg();
+          if (bindReg != valReg) {
+            _emit(QudsFnOp.move, bindReg, valReg, 0, pattern.span);
+          }
+          final boxed = _capturedNames.contains(pattern.name);
+          if (boxed) {
+            final kName = _addConst(pattern.name!);
+            _emit(QudsFnOp.boxLocal, bindReg, kName, 0, pattern.span);
+          }
+          _scopes.last[pattern.name!] = (bindReg, false, boxed);
+        }
+        for (final s in body) {
+          _compileStmt(s);
+        }
+        _scopes.removeLast();
+        _nextReg = savedTmp;
+        if (elseBody.isNotEmpty) {
+          final jEnd = _emit(QudsFnOp.jump, 0, 0, 0, stmt.span);
+          _patchJump(jFalse, _code.length);
+          _compileBlock(elseBody);
+          _patchJump(jEnd, _code.length);
+        } else {
+          _patchJump(jFalse, _code.length);
+        }
+
+      case ForStatement(
+          :final name,
+          :final iterable,
+          :final body,
+          :final awaiting,
+          :final index,
+          :final step,
+          :final elseBody
+        ):
+        if (awaiting ||
+            index != null ||
+            step != null ||
+            elseBody.isNotEmpty ||
+            _capturedNames.contains(name)) {
+          throw const _UnsupportedFnBytecode();
+        }
+        final savedOuter = _nextReg;
+        final iterReg = _compileExpr(iterable);
+        final listReg = _allocReg();
+        _emit(QudsFnOp.toList, listReg, iterReg, 0, stmt.span);
+        final lenReg = _allocReg();
+        _emit(QudsFnOp.getLength, lenReg, listReg, 0, stmt.span);
+        final idxReg = _allocReg();
+        _emit(QudsFnOp.loadConst, idxReg, _addConst(-1), 0, stmt.span);
+        final oneReg = _allocReg();
+        _emit(QudsFnOp.loadConst, oneReg, _addConst(1), 0, stmt.span);
+        final itemReg = _allocReg();
+        final condReg = _allocReg();
+
+        final loopStart = _code.length;
+        final loopPatch =
+            _FnLoopPatch(loopStart, finallyDepth: _activeFinallies.length);
+        _loops.add(loopPatch);
+
+        _emit(QudsFnOp.add, idxReg, idxReg, oneReg, stmt.span);
+        _emit(QudsFnOp.lt, condReg, idxReg, lenReg, stmt.span);
+        final jExit = _emit(QudsFnOp.jumpIfFalse, condReg, 0, 0, stmt.span);
+        _emit(QudsFnOp.getIndex, itemReg, listReg, idxReg, stmt.span);
+
+        final bodySaved = _nextReg;
+        _scopes.add(<String, (int, bool, bool)>{
+          name: (itemReg, false, false),
+        });
+        for (final s in body) {
+          _compileStmt(s);
+        }
+        _scopes.removeLast();
+        _nextReg = bodySaved;
+
+        final bodyOps = ((_code.length - loopStart) >> 2).clamp(1, 10000);
+        _emit(QudsFnOp.jumpBack, 0, loopStart, bodyOps, stmt.span);
+        final afterLoop = _code.length;
+        _patchJump(jExit, afterLoop);
+        for (final bj in loopPatch.breakJumps) {
+          _patchJump(bj, afterLoop);
+        }
+        _loops.removeLast();
+        _nextReg = savedOuter;
+
       case WhenStatement(:final condition, :final body):
         final savedTmp = _nextReg;
         final condReg = _compileExpr(condition);
@@ -1799,10 +1968,78 @@ class QudsFnBytecodeCompiler {
         return _compileLiteralMatchExpression(expr);
 
       case CallExpression(:final callee, :final arguments):
+        var hasNamedArgs = false;
         for (final a in arguments) {
-          if (a.name != null || a.value is SpreadElement) {
+          if (a.value is SpreadElement) {
             throw const _UnsupportedFnBytecode();
           }
+          if (a.name != null) hasNamedArgs = true;
+        }
+        if (hasNamedArgs) {
+          final posExprs = <Expression>[];
+          final namedKeys = <String>[];
+          final namedExprs = <Expression>[];
+          for (final a in arguments) {
+            if (a.name == null) {
+              posExprs.add(a.value);
+            } else {
+              namedKeys.add(a.name!);
+              namedExprs.add(a.value);
+            }
+          }
+          final totalArgs = posExprs.length + namedExprs.length;
+          if (callee is MemberAccess) {
+            final recvReg = _compileExpr(callee.object);
+            final start = _allocContiguous(totalArgs);
+            for (var i = 0; i < posExprs.length; i++) {
+              final r = _compileExpr(posExprs[i]);
+              if (r != start + i) {
+                _emit(QudsFnOp.move, start + i, r, 0, posExprs[i].span);
+              }
+            }
+            for (var i = 0; i < namedExprs.length; i++) {
+              final r = _compileExpr(namedExprs[i]);
+              final slot = start + posExprs.length + i;
+              if (r != slot) {
+                _emit(QudsFnOp.move, slot, r, 0, namedExprs[i].span);
+              }
+            }
+            final dst = _allocReg();
+            final spec = _addConst(_FnNamedCallSpec(
+              callee.name,
+              callee.nullAware,
+              start,
+              posExprs.length,
+              List<String>.unmodifiable(namedKeys),
+            ));
+            _emit(QudsFnOp.callNamed, dst, recvReg, spec, expr.span);
+            return dst;
+          }
+          final calleeReg = _compileExpr(callee);
+          final start = _allocContiguous(totalArgs);
+          for (var i = 0; i < posExprs.length; i++) {
+            final r = _compileExpr(posExprs[i]);
+            if (r != start + i) {
+              _emit(QudsFnOp.move, start + i, r, 0, posExprs[i].span);
+            }
+          }
+          for (var i = 0; i < namedExprs.length; i++) {
+            final r = _compileExpr(namedExprs[i]);
+            final slot = start + posExprs.length + i;
+            if (r != slot) {
+              _emit(QudsFnOp.move, slot, r, 0, namedExprs[i].span);
+            }
+          }
+          final dst = _allocReg();
+          final spec = _addConst(_FnNamedCallSpec(
+            null,
+            false,
+            start,
+            posExprs.length,
+            List<String>.unmodifiable(namedKeys),
+          ));
+          _emit(QudsFnOp.callNamed, dst, calleeReg, spec, expr.span);
+          return dst;
         }
         if (callee is MemberAccess) {
           if (!callee.nullAware) {
@@ -3233,6 +3470,47 @@ class QudsFnBytecodeVm {
                     res, dst, compiled, regs, outerSlots, runtime, pc);
               }
               regs[dst] = res;
+
+            case QudsFnOp.callNamed:
+              final spec = constants[b] as _FnNamedCallSpec;
+              final pos = spec.posCount == 0
+                  ? const <Object?>[]
+                  : List<Object?>.generate(
+                      spec.posCount,
+                      (i) => regs[spec.startReg + i],
+                      growable: false,
+                    );
+              final named = <String, Object?>{};
+              final namedBase = spec.startReg + spec.posCount;
+              for (var i = 0; i < spec.namedKeys.length; i++) {
+                named[spec.namedKeys[i]] = regs[namedBase + i];
+              }
+              final FutureOr<Object?> res;
+              if (spec.memberName != null) {
+                res = runtime.vmInvokeMemberCall(
+                  regs[a],
+                  spec.memberName!,
+                  spec.nullAware,
+                  pos,
+                  named,
+                  spans[spanIdx],
+                );
+              } else {
+                res = runtime.vmInvokeCallable(
+                  regs[a],
+                  pos,
+                  named,
+                  spans[spanIdx],
+                );
+              }
+              if (res is Future<Object?>) {
+                return _resumeAssign(
+                    res, dst, compiled, regs, outerSlots, runtime, pc);
+              }
+              regs[dst] = res;
+
+            case QudsFnOp.toList:
+              regs[dst] = runtime.vmToListSync(regs[a], spans[spanIdx]);
 
             case QudsFnOp.typeTest:
               final spec = constants[b] as _FnTypeTestSpec;

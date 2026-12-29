@@ -184,6 +184,8 @@ class _QudsInteractiveCanvasWidgetState
     }
   }
 
+  int _lastDragMs = 0;
+
   @override
   void initState() {
     super.initState();
@@ -443,7 +445,6 @@ class _QudsInteractiveCanvasWidgetState
               final onDrag = widget.node['onDrag'] as String?;
               if ((onTap != null && onTap.isNotEmpty) ||
                   (onDrag != null && onDrag.isNotEmpty)) {
-                var lastDragMs = 0;
                 void emitWorld(String action, Offset pos, String phase) {
                   final w = math.max(1.0, _lastSize.width);
                   final h = math.max(1.0, _lastSize.height);
@@ -459,21 +460,24 @@ class _QudsInteractiveCanvasWidgetState
                       : null,
                   onPanDown: (onDrag != null && onDrag.isNotEmpty)
                       ? (d) {
-                          lastDragMs = DateTime.now().millisecondsSinceEpoch;
+                          _lastDragMs = DateTime.now().millisecondsSinceEpoch;
                           emitWorld(onDrag, d.localPosition, 'down');
                         }
                       : null,
                   onPanUpdate: (onDrag != null && onDrag.isNotEmpty)
                       ? (d) {
                           final now = DateTime.now().millisecondsSinceEpoch;
-                          if (now - lastDragMs >= 28) {
-                            lastDragMs = now;
+                          if (now - _lastDragMs >= 16) {
+                            _lastDragMs = now;
                             emitWorld(onDrag, d.localPosition, 'move');
                           }
                         }
                       : null,
                   onPanEnd: (onDrag != null && onDrag.isNotEmpty)
                       ? (_) => widget.onAction(onDrag, {'phase': 'up'})
+                      : null,
+                  onPanCancel: (onDrag != null && onDrag.isNotEmpty)
+                      ? () => widget.onAction(onDrag, {'phase': 'up'})
                       : null,
                   child: canvasLayer,
                 );

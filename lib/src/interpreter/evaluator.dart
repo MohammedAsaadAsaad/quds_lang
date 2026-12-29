@@ -47,6 +47,7 @@ class QudsEvaluator extends _QudsEvaluatorBase
     super.onStepProgress,
     super.onBeforeStatement,
     super.onBeforeCall,
+    super.onBeforeCallRequiresCapabilityOnly = false,
     super.checkCapabilitySync,
     super.trackFrameLocals = true,
     super.onImport,

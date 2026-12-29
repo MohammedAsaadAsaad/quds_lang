@@ -2811,6 +2811,26 @@ class QudsSduiRenderer {
         'queue_music' => Icons.queue_music_rounded,
         'widgets' => Icons.widgets_rounded,
         'hourglass_top' => Icons.hourglass_top_rounded,
+        'arrow_back' => Icons.arrow_back_rounded,
+        'arrow_forward' => Icons.arrow_forward_rounded,
+        'lightbulb' || 'hint' => Icons.lightbulb_rounded,
+        'sort' => Icons.sort_rounded,
+        'undo' => Icons.undo_rounded,
+        'redo' => Icons.redo_rounded,
+        'north' || 'arrow_upward' => Icons.north_rounded,
+        'south' || 'arrow_downward' => Icons.south_rounded,
+        'delete_outline' => Icons.delete_outline_rounded,
+        'wifi' => Icons.wifi_rounded,
+        'wifi_tethering' || 'hotspot' => Icons.wifi_tethering_rounded,
+        'qr_code' => Icons.qr_code_rounded,
+        'qr_code_scanner' => Icons.qr_code_scanner_rounded,
+        'groups' => Icons.groups_rounded,
+        'person' => Icons.person_rounded,
+        'style' => Icons.style_rounded,
+        'chat' || 'chat_bubble' => Icons.chat_bubble_outline_rounded,
+        'bar_chart' || 'leaderboard' => Icons.leaderboard_rounded,
+        'emoji_emotions' => Icons.emoji_emotions_outlined,
+        'auto_awesome_mosaic' => Icons.auto_awesome_mosaic_rounded,
         _ => Icons.circle_outlined,
       };
 }
@@ -5046,6 +5066,8 @@ class _QudsReorderableRowWidgetState extends State<_QudsReorderableRowWidget> {
   String _dragMode = 'none'; // none | reorder | flick
   double _dragDx = 0.0;
   double _dragDy = 0.0;
+  double _lastStep = 28.0;
+  double _lastStartX = 4.0;
 
   @override
   void didUpdateWidget(covariant _QudsReorderableRowWidget oldWidget) {
@@ -5061,6 +5083,19 @@ class _QudsReorderableRowWidgetState extends State<_QudsReorderableRowWidget> {
     _dragMode = 'none';
     _dragDx = 0.0;
     _dragDy = 0.0;
+  }
+
+  int _hitIndex(double localX, int n) {
+    if (n <= 1) return 0;
+    // Later indices overlap earlier indices from left to right, so check top-most (n-1 down to 0)
+    for (var i = n - 1; i >= 0; i--) {
+      final left = _lastStartX + i * _lastStep;
+      if (localX >= left && localX <= left + widget.itemWidth) {
+        return i;
+      }
+    }
+    if (localX < _lastStartX) return 0;
+    return n - 1;
   }
 
   @override
@@ -5080,16 +5115,16 @@ class _QudsReorderableRowWidgetState extends State<_QudsReorderableRowWidget> {
                 ? constraints.maxWidth
                 : (n * (widget.itemWidth + widget.gap) + widget.padding * 2);
             final innerW = math.max(widget.itemWidth, maxW - widget.padding * 2);
-            final natStep = (widget.itemWidth + widget.gap).clamp(22.0, 200.0);
+            final natStep = (widget.itemWidth + widget.gap).clamp(14.0, 200.0);
             var step = natStep;
             var needsScroll = false;
 
             if (widget.fitWidth && n > 1) {
               final fitStep = (innerW - widget.itemWidth) / (n - 1);
-              if (fitStep >= 22.0) {
+              if (fitStep >= 14.0) {
                 step = math.min(natStep, fitStep);
               } else {
-                step = 22.0;
+                step = 14.0;
                 needsScroll = true;
               }
             } else if (n > 1) {
@@ -5104,6 +5139,9 @@ class _QudsReorderableRowWidgetState extends State<_QudsReorderableRowWidget> {
                 : math.max(widget.padding, (maxW - contentW) / 2.0);
             final canvasW =
                 needsScroll ? (contentW + widget.padding * 2) : maxW;
+
+            _lastStep = step;
+            _lastStartX = startX;
 
             Widget buildItemTile(int i, bool isDragged) {
               var visualSlot = i;
@@ -5128,127 +5166,61 @@ class _QudsReorderableRowWidgetState extends State<_QudsReorderableRowWidget> {
                   : baseLeft;
               final top = isDragged
                   ? (_dragMode == 'flick'
-                      ? _dragDy.clamp(-115.0, 8.0).toDouble()
-                      : -8.0)
+                      ? _dragDy.clamp(-120.0, 10.0).toDouble()
+                      : -12.0)
                   : 8.0;
 
               final flickReady = isDragged &&
                   _dragMode == 'flick' &&
                   (-_dragDy) >= widget.flickThreshold;
 
-              final childBody = GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onPanStart: (_) {
-                  if (widget.onReorder == null && widget.onFlickUp == null) {
-                    return;
-                  }
-                  setState(() {
-                    _dragIdx = i;
-                    _hoverIdx = i;
-                    _dragMode = 'none';
-                    _dragDx = 0.0;
-                    _dragDy = 0.0;
-                  });
-                },
-                onPanUpdate: (details) {
-                  if (_dragIdx != i) return;
-                  final nextDx = _dragDx + details.delta.dx;
-                  final nextDy = _dragDy + details.delta.dy;
-                  var mode = _dragMode;
-                  if (mode == 'none') {
-                    if (widget.onFlickUp != null &&
-                        nextDy < -14.0 &&
-                        nextDy.abs() > nextDx.abs() * 1.15) {
-                      mode = 'flick';
-                    } else if (widget.onReorder != null && nextDx.abs() > 10.0) {
-                      mode = 'reorder';
-                    }
-                  }
-                  var hover = _hoverIdx ?? i;
-                  if (mode == 'reorder' && n > 1) {
-                    final movedSlots = (nextDx / step).round();
-                    hover = (i + movedSlots).clamp(0, n - 1);
-                  }
-                  setState(() {
-                    _dragDx = nextDx;
-                    _dragDy = nextDy;
-                    _dragMode = mode;
-                    _hoverIdx = hover;
-                  });
-                },
-                onPanEnd: (_) {
-                  if (_dragIdx != i) return;
-                  final mode = _dragMode;
-                  final dy = _dragDy;
-                  final to = _hoverIdx ?? i;
-                  setState(_resetDrag);
-                  if (mode == 'flick' &&
-                      (-dy) >= widget.flickThreshold &&
-                      widget.onFlickUp != null) {
-                    widget.onFlickUp!(i);
-                  } else if (mode == 'reorder' &&
-                      to != i &&
-                      widget.onReorder != null) {
-                    widget.onReorder!(i, to);
-                  }
-                },
-                onPanCancel: () {
-                  if (_dragIdx == i) setState(_resetDrag);
-                },
-                child: SizedBox(
-                  width: widget.itemWidth,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    alignment: Alignment.topCenter,
-                    children: [
-                      Transform.scale(
-                        scale: isDragged ? 1.07 : 1.0,
-                        child: widget.children[i],
-                      ),
-                      if (flickReady && widget.flickLabel.isNotEmpty)
-                        Positioned(
-                          top: -26,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEAB308),
-                              borderRadius: BorderRadius.circular(8),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Color(0x66000000),
-                                  blurRadius: 6,
-                                ),
-                              ],
-                            ),
-                            child: Text(
-                              widget.flickLabel,
-                              style: const TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF1C1303),
+              final childBody = SizedBox(
+                width: widget.itemWidth,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.topCenter,
+                  children: [
+                    Transform.scale(
+                      scale: isDragged ? 1.09 : 1.0,
+                      child: widget.children[i],
+                    ),
+                    if (flickReady && widget.flickLabel.isNotEmpty)
+                      Positioned(
+                        top: -28,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEAB308),
+                            borderRadius: BorderRadius.circular(8),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x88000000),
+                                blurRadius: 8,
                               ),
+                            ],
+                          ),
+                          child: Text(
+                            widget.flickLabel,
+                            style: const TextStyle(
+                              fontSize: 9.8,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF1C1303),
                             ),
                           ),
                         ),
-                    ],
-                  ),
+                      ),
+                  ],
                 ),
               );
 
-              if (isDragged) {
-                return Positioned(
-                  key: ValueKey('drag_item_$i'),
-                  left: left,
-                  top: top,
-                  child: childBody,
-                );
-              }
               return AnimatedPositioned(
-                key: ValueKey('slot_item_$i'),
-                duration: const Duration(milliseconds: 150),
+                key: ValueKey('rr_item_$i'),
+                duration: isDragged
+                    ? Duration.zero
+                    : const Duration(milliseconds: 140),
                 curve: Curves.easeOutCubic,
                 left: left,
                 top: top,
@@ -5266,12 +5238,75 @@ class _QudsReorderableRowWidgetState extends State<_QudsReorderableRowWidget> {
               stackChildren.add(buildItemTile(_dragIdx!, true));
             }
 
-            final strip = SizedBox(
-              width: canvasW,
-              height: widget.height,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: stackChildren,
+            final strip = GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onPanStart: (details) {
+                if (widget.onReorder == null && widget.onFlickUp == null) {
+                  return;
+                }
+                final hit = _hitIndex(details.localPosition.dx, n);
+                setState(() {
+                  _dragIdx = hit;
+                  _hoverIdx = hit;
+                  _dragMode = 'none';
+                  _dragDx = 0.0;
+                  _dragDy = 0.0;
+                });
+              },
+              onPanUpdate: (details) {
+                final cur = _dragIdx;
+                if (cur == null) return;
+                final nextDx = _dragDx + details.delta.dx;
+                final nextDy = _dragDy + details.delta.dy;
+                var mode = _dragMode;
+                if (mode == 'none') {
+                  if (widget.onFlickUp != null &&
+                      nextDy < -12.0 &&
+                      nextDy.abs() > nextDx.abs() * 1.15) {
+                    mode = 'flick';
+                  } else if (widget.onReorder != null && nextDx.abs() > 6.0) {
+                    mode = 'reorder';
+                  }
+                }
+                var hover = _hoverIdx ?? cur;
+                if (mode == 'reorder' && n > 1) {
+                  final movedSlots = (nextDx / _lastStep).round();
+                  hover = (cur + movedSlots).clamp(0, n - 1);
+                }
+                setState(() {
+                  _dragDx = nextDx;
+                  _dragDy = nextDy;
+                  _dragMode = mode;
+                  _hoverIdx = hover;
+                });
+              },
+              onPanEnd: (_) {
+                final cur = _dragIdx;
+                if (cur == null) return;
+                final mode = _dragMode;
+                final dy = _dragDy;
+                final to = _hoverIdx ?? cur;
+                setState(_resetDrag);
+                if (mode == 'flick' &&
+                    (-dy) >= widget.flickThreshold &&
+                    widget.onFlickUp != null) {
+                  widget.onFlickUp!(cur);
+                } else if (mode == 'reorder' &&
+                    to != cur &&
+                    widget.onReorder != null) {
+                  widget.onReorder!(cur, to);
+                }
+              },
+              onPanCancel: () {
+                if (_dragIdx != null) setState(_resetDrag);
+              },
+              child: SizedBox(
+                width: canvasW,
+                height: widget.height,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: stackChildren,
+                ),
               ),
             );
 

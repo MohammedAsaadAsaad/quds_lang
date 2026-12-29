@@ -12,6 +12,7 @@ import 'canvas_viewport_widgets.dart';
 import 'graph_board_widget.dart';
 import 'ink_pad_widget.dart';
 import 'kernel_flutter.dart';
+import 'serpent_engine/serpent_engine.dart';
 import 'space_engine/space_engine.dart';
 
 /// Dispatch callback passed into custom widgets and SDUI event handlers.
@@ -272,6 +273,18 @@ class QudsSduiRenderer {
         );
       case 'spaceCombat':
         return QudsSpaceCombatWidget(
+          key: node['key'] != null ? ValueKey(node['key']) : null,
+          node: node,
+          onAction: onAction,
+        );
+      case 'serpentWorld':
+        return QudsSerpentWorldWidget(
+          key: node['key'] != null ? ValueKey(node['key']) : null,
+          node: node,
+          onAction: onAction,
+        );
+      case 'serpentEditor':
+        return QudsSerpentEditorWidget(
           key: node['key'] != null ? ValueKey(node['key']) : null,
           node: node,
           onAction: onAction,

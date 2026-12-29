@@ -985,6 +985,78 @@ QudsHostModule buildQudsUiModule({
   );
 
   b.function(
+    'serpentWorld',
+    (pos, named, _) => node('serpentWorld', {
+      'key': named['key'],
+      'mode': named['mode'] ?? 'campaign',
+      'missionId': named['missionId'] ?? 1,
+      'envId': named['envId'] ?? '',
+      'seed': named['seed'] ?? 20261229,
+      'sessionNonce': named['sessionNonce'] ?? 1,
+      'paused': named['paused'] ?? false,
+      'speciesId': named['speciesId'] ?? 'emerald_viper',
+      'relaxedMode': named['relaxedMode'] ?? false,
+      'customSkinPrimary': named['customSkinPrimary'],
+      'customSkinSecondary': named['customSkinSecondary'],
+      'customPattern': named['customPattern'] ?? '',
+      'customEyeColor': named['customEyeColor'],
+      'customAbility': named['customAbility'] ?? '',
+      'customTrail': named['customTrail'] ?? 'none',
+      'customWorldJson': named['customWorldJson'] ?? '',
+      'evoSpeed': named['evoSpeed'] ?? 0,
+      'evoHealth': named['evoHealth'] ?? 0,
+      'evoLength': named['evoLength'] ?? 0,
+      'evoThickness': named['evoThickness'] ?? 0,
+      'evoVenom': named['evoVenom'] ?? 0,
+      'evoBite': named['evoBite'] ?? 0,
+      'evoConstrict': named['evoConstrict'] ?? 0,
+      'evoCamo': named['evoCamo'] ?? 0,
+      'evoRegen': named['evoRegen'] ?? 0,
+      'evoSwim': named['evoSwim'] ?? 0,
+      'evoResist': named['evoResist'] ?? 0,
+      'evoSense': named['evoSense'] ?? 0,
+      'graphicsQuality': named['graphicsQuality'] ?? 'high',
+      'showPerfOverlay': named['showPerfOverlay'] ?? false,
+      'showTouchControls': named['showTouchControls'] ?? true,
+      'mouseSteer': named['mouseSteer'] ?? false,
+      'sfx': named['sfx'] ?? true,
+      'music': named['music'] ?? false,
+      'haptics': named['haptics'] ?? true,
+      'masterVolume': named['masterVolume'] ?? 1.0,
+      'sfxVolume': named['sfxVolume'] ?? 0.85,
+      'musicVolume': named['musicVolume'] ?? 0.55,
+      'abilityNonce': named['abilityNonce'] ?? 0,
+      'restartNonce': named['restartNonce'] ?? 0,
+      'benchmarkNonce': named['benchmarkNonce'] ?? 0,
+      'onEvent': named['onEvent'],
+    }),
+    documentation:
+        'High-performance 60/120 FPS 2.5D Organic Serpent Survival & Evolution Engine with 26 playable snake species, continuous spline body simulation up to 1,200 nodes, 15 ecosystems, day-night cycle, weather, wildlife AI, 10 special abilities, 11 game modes, and 200 missions.',
+  );
+
+  b.function(
+    'serpentEditor',
+    (pos, named, _) => node('serpentEditor', {
+      'key': named['key'],
+      'biomeId': named['biomeId'] ?? 'jungle',
+      'tool': named['tool'] ?? 'water',
+      'brushRadius': named['brushRadius'] ?? 48.0,
+      'initialJson': named['initialJson'] ?? '',
+      'importJson': named['importJson'] ?? '',
+      'undoNonce': named['undoNonce'] ?? 0,
+      'redoNonce': named['redoNonce'] ?? 0,
+      'clearNonce': named['clearNonce'] ?? 0,
+      'randomNonce': named['randomNonce'] ?? 0,
+      'exportNonce': named['exportNonce'] ?? 0,
+      'testNonce': named['testNonce'] ?? 0,
+      'importNonce': named['importNonce'] ?? 0,
+      'onEvent': named['onEvent'],
+    }),
+    documentation:
+        'Interactive 2D World & Level Editor for Serpent Evolution supporting terrain, vegetation, water, obstacles, hazards, shrines, prey spawns, predator zones, undo/redo, JSON export/import, validation, and instant playtest.',
+  );
+
+  b.function(
     'gridEditor',
     (pos, named, _) => node('gridEditor', {
       'key': named['key'],

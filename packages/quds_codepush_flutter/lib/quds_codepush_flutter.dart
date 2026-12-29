@@ -31,6 +31,7 @@ export 'package:quds/interpreter.dart'
 export 'src/canvas_viewport_widgets.dart'
     show QudsInteractiveCanvasWidget, QudsInteractiveViewport3DWidget;
 export 'src/arcade_engine/arcade_engine.dart';
+export 'src/serpent_engine/serpent_engine.dart';
 export 'src/space_engine/space_engine.dart';
 export 'src/graph_board_widget.dart' show QudsGraphBoardWidget;
 export 'src/ink_pad_widget.dart' show QudsInkPadWidget;

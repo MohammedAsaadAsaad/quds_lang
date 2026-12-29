@@ -530,7 +530,7 @@ class ArcadeLevelData {
     this.seed = 0,
     this.startingBalls = 1,
     this.paddleWidthRatio = 0.22,
-    this.baseSpeed = 520.0,
+    this.baseSpeed = 300.0,
     this.teleporters = const [],
     this.movingBricks = const [],
     this.difficulty = 1,
@@ -703,7 +703,7 @@ class ArcadeLevelData {
       startingBalls: ((map['startingBalls'] as num?)?.toInt() ?? 1).clamp(1, 50),
       paddleWidthRatio:
           ((map['paddleWidthRatio'] as num?)?.toDouble() ?? 0.22).clamp(0.10, 0.45),
-      baseSpeed: ((map['baseSpeed'] as num?)?.toDouble() ?? 520.0).clamp(260.0, 920.0),
+      baseSpeed: ((map['baseSpeed'] as num?)?.toDouble() ?? 300.0).clamp(160.0, 920.0),
       difficulty: (map['difficulty'] as num?)?.toInt() ?? 1,
       teleporters: tps,
     );

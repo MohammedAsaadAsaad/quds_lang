@@ -102,7 +102,7 @@ class ArcadeLevelGenerator {
       seed: seed,
       difficulty: (1 + (lv - 1) ~/ 10).clamp(1, 12),
       startingBalls: (worldIdx == 9 ? 5 : (1 + worldIdx ~/ 3)).clamp(1, 8),
-      baseSpeed: (490.0 + worldIdx * 18.0 + sub * 4.0).clamp(480.0, 740.0),
+      baseSpeed: (275.0 + worldIdx * 18.0 + sub * 2.5).clamp(270.0, 475.0),
     );
   }
 
@@ -168,7 +168,7 @@ class ArcadeLevelGenerator {
       seed: seed,
       startingBalls: 8,
       paddleWidthRatio: 0.28,
-      baseSpeed: 620.0,
+      baseSpeed: 380.0,
       difficulty: 12,
     );
     validateAndRepairReachability(level);
@@ -188,7 +188,7 @@ class ArcadeLevelGenerator {
       seed: dateSeed * 4999 + 13,
       difficulty: 6,
       startingBalls: 3,
-      baseSpeed: 560.0,
+      baseSpeed: 325.0,
     );
   }
 
@@ -206,7 +206,7 @@ class ArcadeLevelGenerator {
       seed: 880000 + w * 1337,
       difficulty: (1 + w ~/ 2).clamp(1, 12),
       startingBalls: (2 + w ~/ 4).clamp(2, 8),
-      baseSpeed: (510.0 + w * 12.0).clamp(510.0, 760.0),
+      baseSpeed: (285.0 + w * 8.0).clamp(285.0, 480.0),
     );
   }
 
@@ -221,7 +221,7 @@ class ArcadeLevelGenerator {
       seed: seed,
       difficulty: 5,
       startingBalls: 3,
-      baseSpeed: 540.0,
+      baseSpeed: 310.0,
     );
   }
 
@@ -235,7 +235,7 @@ class ArcadeLevelGenerator {
     required int seed,
     int difficulty = 3,
     int startingBalls = 1,
-    double baseSpeed = 520.0,
+    double baseSpeed = 300.0,
   }) {
     final rng = math.Random(seed);
     final n = cols * rows;
@@ -334,7 +334,7 @@ class ArcadeLevelGenerator {
           h: 0.022,
           minX: minX,
           maxX: maxX,
-          vx: (m.isEven ? 1.0 : -1.0) * (0.20 + difficulty * 0.018),
+          vx: (m.isEven ? 1.0 : -1.0) * (0.13 + difficulty * 0.012),
           hp: 2 + (difficulty ~/ 4),
           maxHp: 2 + (difficulty ~/ 4),
           colorIdx: (m * 2 + 4) & 7,

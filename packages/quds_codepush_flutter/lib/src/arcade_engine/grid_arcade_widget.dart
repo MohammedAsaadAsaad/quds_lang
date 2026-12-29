@@ -124,6 +124,7 @@ class _QudsGridArcadeWidgetState extends State<QudsGridArcadeWidget>
       autoPaddle: n['autoPaddle'] == true,
       ballToBallCollisions: n['ballToBall'] == true,
       screenShakeEnabled: n['screenShake'] != false,
+      speedScale: (_asDouble(n['speedScale']) ?? 1.0).clamp(0.55, 1.6),
       survivalMode: '${n['mode'] ?? ''}'.toLowerCase() == 'survival',
       paddleSpeedUpgrade: (_asInt(n['paddleSpeedLvl']) ?? 0).clamp(0, 10),
       paddleWidthUpgrade: (_asInt(n['paddleWidthLvl']) ?? 0).clamp(0, 10),
@@ -167,6 +168,7 @@ class _QudsGridArcadeWidgetState extends State<QudsGridArcadeWidget>
     _engine.autoPaddle = n['autoPaddle'] == true;
     _engine.ballToBallCollisions = n['ballToBall'] == true;
     _engine.screenShakeEnabled = n['screenShake'] != false;
+    _engine.speedScale = (_asDouble(n['speedScale']) ?? 1.0).clamp(0.55, 1.6);
     _engine.paused = n['paused'] == true;
 
     // Power-up activation command from HUD dock

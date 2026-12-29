@@ -917,6 +917,7 @@ QudsHostModule buildQudsUiModule({
       'autoPaddle': named['autoPaddle'] ?? false,
       'ballToBall': named['ballToBall'] ?? false,
       'screenShake': named['screenShake'] ?? true,
+      'speedScale': named['speedScale'] ?? 1.0,
       'showPerfOverlay': named['showPerfOverlay'] ?? false,
       'mouseFollow': named['mouseFollow'] ?? true,
       'sfx': named['sfx'] ?? true,

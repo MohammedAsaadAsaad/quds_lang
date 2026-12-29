@@ -23,6 +23,7 @@ class ArcadePhysicsEngine {
     this.autoPaddle = false,
     this.ballToBallCollisions = false,
     this.screenShakeEnabled = true,
+    this.speedScale = 1.0,
     this.survivalMode = false,
     this.paddleSpeedUpgrade = 0,
     this.paddleWidthUpgrade = 0,
@@ -61,6 +62,7 @@ class ArcadePhysicsEngine {
   bool autoPaddle;
   bool ballToBallCollisions;
   bool screenShakeEnabled;
+  double speedScale;
   bool survivalMode;
   int paddleSpeedUpgrade;
   int paddleWidthUpgrade;
@@ -241,8 +243,8 @@ class ArcadePhysicsEngine {
     paddleTargetX = paddleX;
 
     baseBallSpeed = lv.baseSpeed;
-    minBallSpeed = (lv.baseSpeed * 0.62).clamp(240.0, 420.0);
-    maxBallSpeed = (lv.baseSpeed * 1.65).clamp(680.0, 960.0);
+    minBallSpeed = (lv.baseSpeed * 0.52).clamp(130.0, 320.0);
+    maxBallSpeed = (lv.baseSpeed * 1.75).clamp(480.0, 920.0);
     // Automatically size balls proportionally so they fit narrow corridors on 100x100 grids!
     baseBallRadius = (math.min(cellW, cellH) * 0.42).clamp(3.0, 5.6);
 
@@ -276,6 +278,7 @@ class ArcadePhysicsEngine {
 
     final startCount =
         (lv.startingBalls + extraStartBallsUpgrade).clamp(1, 20);
+    final initSpd = _effectiveBallSpeed();
     for (var i = 0; i < startCount; i++) {
       final spread = startCount == 1
           ? 0.0
@@ -284,8 +287,8 @@ class ArcadePhysicsEngine {
       spawnBall(
         x: paddleX + spread * 18.0,
         y: paddleY - paddleH * 0.5 - baseBallRadius - 2.0,
-        vx: math.cos(angle) * baseBallSpeed,
-        vy: math.sin(angle) * baseBallSpeed,
+        vx: math.cos(angle) * initSpd,
+        vy: math.sin(angle) * initSpd,
         stuck: i == 0 && startCount == 1,
       );
     }
@@ -793,7 +796,7 @@ class ArcadePhysicsEngine {
         dropActive[i] = 1;
         dropX[i] = x;
         dropY[i] = y;
-        dropVy[i] = 155.0;
+        dropVy[i] = 115.0;
         dropPowerIdx[i] = _rng.nextInt(PowerUpId.all.length);
         return;
       }
@@ -821,8 +824,15 @@ class ArcadePhysicsEngine {
   }
 
   double _effectiveBallSpeed() {
+    // Warm-start curve: opens calmly at 84%, eases smoothly to 100% by 32s,
+    // and gently accelerates up to 112% during extended rallies.
+    final ramp = elapsedSec < 32.0
+        ? (0.84 + 0.16 * (elapsedSec / 32.0))
+        : (1.0 + math.min(0.12, (elapsedSec - 32.0) / 480.0));
     final slowFactor = isPowerActive(PowerUpId.slowMotion) ? 0.58 : 1.0;
-    return (baseBallSpeed * slowFactor).clamp(minBallSpeed * 0.55, maxBallSpeed);
+    final userScale = speedScale.clamp(0.55, 1.6);
+    return (baseBallSpeed * ramp * userScale * slowFactor)
+        .clamp(minBallSpeed * 0.55, maxBallSpeed);
   }
 
   void _updateBallsCcd(double dt) {

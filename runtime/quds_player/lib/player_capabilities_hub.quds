@@ -556,6 +556,31 @@ _hostRequestBatteryOpt() async -> Future<bool>:
       return false
   return true
 
+_hostScanQr(prompt: String) async -> Future<Map<String, Object?>>:
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      res = await ch.invokeMethod<dynamic>("scanQr", {"prompt": prompt})
+      if res is Map:
+        out = Map<String, Object?>()
+        rm = res as Map<dynamic, dynamic>
+        for e in rm.entries:
+          out["{e.key}"] = e.value
+        return out
+    catch e:
+      return {"ok": false, "error": "{e}"}
+  return {"ok": false, "unsupported": true, "error": "QR scanner requires Android camera"}
+
+_hostOpenSystemSettings(target: String) async -> Future<bool>:
+  if Platform.isAndroid and not Platform.environment.containsKey("FLUTTER_TEST"):
+    try:
+      ch = MethodChannel("quds.runtime/capabilities")
+      res = await ch.invokeMethod<bool>("openSystemSettings", {"target": target})
+      return res == true
+    catch e:
+      return false
+  return false
+
 _hostHaptic(style: String) async -> Future<bool>:
   if Platform.environment.containsKey("FLUTTER_TEST"):
     return true
@@ -753,7 +778,9 @@ installQudsPlayerCapabilityDelegate() -> void:
       onRefreshHomeWidgets: _hostRefreshHomeWidgets,
       onPinHomeWidget: _hostPinHomeWidget,
       onStartPackageService: _hostStartPackageService,
-      onStopPackageService: _hostStopPackageService
+      onStopPackageService: _hostStopPackageService,
+      onScanQr: _hostScanQr,
+      onOpenSystemSettings: _hostOpenSystemSettings
     )
   )
 

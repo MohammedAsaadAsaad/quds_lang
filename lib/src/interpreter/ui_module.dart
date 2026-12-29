@@ -325,6 +325,40 @@ QudsHostModule buildQudsUiModule({
   );
 
   b.function(
+    'reorderableRow',
+    (pos, named, _) => node('reorderableRow', {
+      'key': named['key'],
+      'children': named['children'] ?? firstPos(pos) ?? const <Object?>[],
+      'gap': named['gap'] ?? 6,
+      'itemWidth': named['itemWidth'] ?? 56,
+      'height': named['height'] ?? 96,
+      'fitWidth': named['fitWidth'] ?? true,
+      'onReorder': named['onReorder'],
+      'onFlickUp': named['onFlickUp'],
+      'flickThreshold': named['flickThreshold'] ?? 48,
+      'flickLabel': named['flickLabel'] ?? '',
+      'padding': named['padding'],
+    }),
+    documentation:
+        'General-purpose interactive horizontal strip supporting smooth drag-left/right reordering (`onReorder(oldIndex, newIndex)`) and optional upward flick/drag gesture (`onFlickUp(index)`).',
+  );
+
+  b.function(
+    'qrCode',
+    (pos, named, _) => node('qrCode', {
+      'data': '${named['data'] ?? (pos.isNotEmpty ? pos[0] : '')}',
+      'size': named['size'] ?? 180,
+      'fg': named['fg'] ?? '#0F172A',
+      'bg': named['bg'] ?? '#FFFFFF',
+      'padding': named['padding'] ?? 12,
+      'radius': named['radius'] ?? 14,
+      'ecc': '${named['ecc'] ?? 'M'}',
+    }),
+    documentation:
+        'General-purpose scannable ISO/IEC 18004 QR code renderer for sharing URLs, LAN endpoints, Wi-Fi payloads, or arbitrary strings.',
+  );
+
+  b.function(
     'center',
     (pos, named, _) => node('center', {
       'child': named['child'] ?? firstPos(pos),

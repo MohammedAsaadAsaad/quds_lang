@@ -56,6 +56,8 @@ class QappPlatformCapabilityDelegate {
     this.onPinHomeWidget,
     this.onStartPackageService,
     this.onStopPackageService,
+    this.onScanQr,
+    this.onOpenSystemSettings,
   });
 
   final Future<Map<String, Object?>> Function(
@@ -160,6 +162,8 @@ class QappPlatformCapabilityDelegate {
   )? onStartPackageService;
   final Future<bool> Function(String packageId, String instanceId)?
       onStopPackageService;
+  final Future<Map<String, Object?>> Function(String prompt)? onScanQr;
+  final Future<bool> Function(String target)? onOpenSystemSettings;
 }
 
 class _ActiveLocalServer {
@@ -1074,6 +1078,21 @@ class QappHostCapabilityBridge {
             return await _delegate.onPinHomeWidget!(packageId, payload);
           }
           return {'ok': false, 'supported': false};
+
+        case 'scan_qr':
+          final prompt = '${payload['prompt'] ?? 'Scan QR Code'}';
+          if (_delegate.onScanQr != null) {
+            return await _delegate.onScanQr!(prompt);
+          }
+          return {'ok': false, 'unsupported': true, 'error': 'QR scanner unavailable on this host'};
+
+        case 'open_system_settings':
+          final target = '${payload['target'] ?? 'wifi'}';
+          if (_delegate.onOpenSystemSettings != null) {
+            final ok = await _delegate.onOpenSystemSettings!(target);
+            return {'ok': ok, 'target': target};
+          }
+          return {'ok': false, 'target': target};
 
         // ── Local / LAN HTTP Server ────────────────────────────────────────
         case 'http_server_start':

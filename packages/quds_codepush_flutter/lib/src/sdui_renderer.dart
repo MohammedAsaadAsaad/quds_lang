@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:qr/qr.dart';
 import 'package:quds/interpreter.dart';
 
 import 'canvas_viewport_widgets.dart';
@@ -153,6 +154,10 @@ class QudsSduiRenderer {
         return _buildBox(context, node);
       case 'scrollRow':
         return _buildScrollRow(context, node);
+      case 'reorderableRow':
+        return _buildReorderableRow(context, node);
+      case 'qrCode':
+        return _buildQrCode(context, node);
       case 'center':
         return Center(child: _renderChild(context, node['child']));
       case 'padding':
@@ -864,6 +869,79 @@ class QudsSduiRenderer {
       scroller = SizedBox(height: h, child: scroller);
     }
     return scroller;
+  }
+
+  Widget _buildReorderableRow(
+    BuildContext context,
+    Map<Object?, Object?> node,
+  ) {
+    final keyStr = node['key'] as String?;
+    final items = _renderChildren(context, node['children']);
+    final gap = _asDouble(node['gap']) ?? 6.0;
+    final itemWidth = (_asDouble(node['itemWidth']) ?? 56.0).clamp(28.0, 180.0);
+    final height = (_asDouble(node['height']) ?? 96.0).clamp(44.0, 260.0);
+    final fitWidth = node['fitWidth'] != false;
+    final pad = _asDouble(node['padding']) ?? 4.0;
+    final onReorder = node['onReorder'] as String?;
+    final onFlickUp = node['onFlickUp'] as String?;
+    final flickThreshold =
+        (_asDouble(node['flickThreshold']) ?? 48.0).clamp(24.0, 140.0);
+    final flickLabel = '${node['flickLabel'] ?? ''}';
+
+    return _QudsReorderableRowWidget(
+      key: keyStr != null && keyStr.isNotEmpty ? ValueKey(keyStr) : null,
+      children: items,
+      gap: gap,
+      itemWidth: itemWidth,
+      height: height,
+      fitWidth: fitWidth,
+      padding: pad,
+      flickThreshold: flickThreshold,
+      flickLabel: flickLabel,
+      onReorder: onReorder != null && onReorder.isNotEmpty
+          ? (oldIdx, newIdx) => onAction(
+                onReorder,
+                {'oldIndex': oldIdx, 'newIndex': newIdx},
+              )
+          : null,
+      onFlickUp: onFlickUp != null && onFlickUp.isNotEmpty
+          ? (idx) => onAction(onFlickUp, {'index': idx})
+          : null,
+    );
+  }
+
+  Widget _buildQrCode(BuildContext context, Map<Object?, Object?> node) {
+    final data = '${node['data'] ?? ''}';
+    final size = (_asDouble(node['size']) ?? 180.0).clamp(64.0, 360.0);
+    final fg = _parseColor(node['fg']) ?? const Color(0xFF0F172A);
+    final bg = _parseColor(node['bg']) ?? Colors.white;
+    final pad = (_asDouble(node['padding']) ?? 12.0).clamp(4.0, 28.0);
+    final radius = (_asDouble(node['radius']) ?? 14.0).clamp(0.0, 32.0);
+    final eccStr = '${node['ecc'] ?? 'M'}'.toUpperCase();
+    final ecc = switch (eccStr) {
+      'L' => QrErrorCorrectLevel.L,
+      'Q' => QrErrorCorrectLevel.Q,
+      'H' => QrErrorCorrectLevel.H,
+      _ => QrErrorCorrectLevel.M,
+    };
+
+    return Container(
+      width: size,
+      height: size,
+      padding: EdgeInsets.all(pad),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      child: CustomPaint(
+        painter: _QudsQrPainter(
+          data: data.isEmpty ? 'quds' : data,
+          fg: fg,
+          bg: bg,
+          ecc: ecc,
+        ),
+      ),
+    );
   }
 
   Widget _buildBox(BuildContext context, Map<Object?, Object?> node) {
@@ -4867,3 +4945,348 @@ class _QudsBookPagerState extends State<_QudsBookPagerWidget>
     );
   }
 }
+
+/// General-purpose ISO/IEC 18004 QR code painter for `ui.qrCode(...)`.
+class _QudsQrPainter extends CustomPainter {
+  _QudsQrPainter({
+    required this.data,
+    required this.fg,
+    required this.bg,
+    required this.ecc,
+  });
+
+  final String data;
+  final Color fg;
+  final Color bg;
+  final int ecc;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bgPaint = Paint()..color = bg;
+    canvas.drawRect(Offset.zero & size, bgPaint);
+
+    late final QrImage img;
+    try {
+      final code = QrCode.fromData(data: data, errorCorrectLevel: ecc);
+      img = QrImage(code);
+    } catch (_) {
+      return;
+    }
+
+    final count = img.moduleCount;
+    if (count <= 0) return;
+    final cell = math.min(size.width, size.height) / count;
+    final offX = (size.width - cell * count) / 2.0;
+    final offY = (size.height - cell * count) / 2.0;
+    final fgPaint = Paint()
+      ..color = fg
+      ..isAntiAlias = false;
+
+    for (var r = 0; r < count; r++) {
+      for (var c = 0; c < count; c++) {
+        if (img.isDark(r, c)) {
+          canvas.drawRect(
+            Rect.fromLTWH(
+              offX + c * cell,
+              offY + r * cell,
+              cell + 0.35,
+              cell + 0.35,
+            ),
+            fgPaint,
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _QudsQrPainter oldDelegate) =>
+      oldDelegate.data != data ||
+      oldDelegate.fg != fg ||
+      oldDelegate.bg != bg ||
+      oldDelegate.ecc != ecc;
+}
+
+/// General-purpose interactive horizontal strip supporting smooth drag-to-reorder
+/// (`onReorder(oldIndex, newIndex)`) and optional drag-up/flick-up (`onFlickUp(index)`).
+class _QudsReorderableRowWidget extends StatefulWidget {
+  const _QudsReorderableRowWidget({
+    super.key,
+    required this.children,
+    required this.gap,
+    required this.itemWidth,
+    required this.height,
+    required this.fitWidth,
+    required this.padding,
+    required this.flickThreshold,
+    required this.flickLabel,
+    this.onReorder,
+    this.onFlickUp,
+  });
+
+  final List<Widget> children;
+  final double gap;
+  final double itemWidth;
+  final double height;
+  final bool fitWidth;
+  final double padding;
+  final double flickThreshold;
+  final String flickLabel;
+  final void Function(int oldIndex, int newIndex)? onReorder;
+  final void Function(int index)? onFlickUp;
+
+  @override
+  State<_QudsReorderableRowWidget> createState() =>
+      _QudsReorderableRowWidgetState();
+}
+
+class _QudsReorderableRowWidgetState extends State<_QudsReorderableRowWidget> {
+  int? _dragIdx;
+  int? _hoverIdx;
+  String _dragMode = 'none'; // none | reorder | flick
+  double _dragDx = 0.0;
+  double _dragDy = 0.0;
+
+  @override
+  void didUpdateWidget(covariant _QudsReorderableRowWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_dragIdx != null && _dragIdx! >= widget.children.length) {
+      _resetDrag();
+    }
+  }
+
+  void _resetDrag() {
+    _dragIdx = null;
+    _hoverIdx = null;
+    _dragMode = 'none';
+    _dragDx = 0.0;
+    _dragDy = 0.0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final n = widget.children.length;
+    if (n == 0) {
+      return SizedBox(height: widget.height);
+    }
+
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: SizedBox(
+        height: widget.height,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final maxW = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : (n * (widget.itemWidth + widget.gap) + widget.padding * 2);
+            final innerW = math.max(widget.itemWidth, maxW - widget.padding * 2);
+            final natStep = (widget.itemWidth + widget.gap).clamp(22.0, 200.0);
+            var step = natStep;
+            var needsScroll = false;
+
+            if (widget.fitWidth && n > 1) {
+              final fitStep = (innerW - widget.itemWidth) / (n - 1);
+              if (fitStep >= 22.0) {
+                step = math.min(natStep, fitStep);
+              } else {
+                step = 22.0;
+                needsScroll = true;
+              }
+            } else if (n > 1) {
+              final totalNat = widget.itemWidth + (n - 1) * natStep;
+              needsScroll = totalNat > innerW;
+            }
+
+            final contentW =
+                n == 1 ? widget.itemWidth : (widget.itemWidth + (n - 1) * step);
+            final startX = needsScroll
+                ? widget.padding
+                : math.max(widget.padding, (maxW - contentW) / 2.0);
+            final canvasW =
+                needsScroll ? (contentW + widget.padding * 2) : maxW;
+
+            Widget buildItemTile(int i, bool isDragged) {
+              var visualSlot = i;
+              if (_dragIdx != null &&
+                  _hoverIdx != null &&
+                  _dragMode == 'reorder' &&
+                  !isDragged) {
+                final from = _dragIdx!;
+                final to = _hoverIdx!;
+                if (from < to && i > from && i <= to) {
+                  visualSlot = i - 1;
+                } else if (from > to && i >= to && i < from) {
+                  visualSlot = i + 1;
+                }
+              }
+
+              final baseLeft = startX + visualSlot * step;
+              final left = isDragged && _dragMode == 'reorder'
+                  ? (baseLeft + _dragDx)
+                      .clamp(0.0, math.max(0.0, canvasW - widget.itemWidth))
+                      .toDouble()
+                  : baseLeft;
+              final top = isDragged
+                  ? (_dragMode == 'flick'
+                      ? _dragDy.clamp(-115.0, 8.0).toDouble()
+                      : -8.0)
+                  : 8.0;
+
+              final flickReady = isDragged &&
+                  _dragMode == 'flick' &&
+                  (-_dragDy) >= widget.flickThreshold;
+
+              final childBody = GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onPanStart: (_) {
+                  if (widget.onReorder == null && widget.onFlickUp == null) {
+                    return;
+                  }
+                  setState(() {
+                    _dragIdx = i;
+                    _hoverIdx = i;
+                    _dragMode = 'none';
+                    _dragDx = 0.0;
+                    _dragDy = 0.0;
+                  });
+                },
+                onPanUpdate: (details) {
+                  if (_dragIdx != i) return;
+                  final nextDx = _dragDx + details.delta.dx;
+                  final nextDy = _dragDy + details.delta.dy;
+                  var mode = _dragMode;
+                  if (mode == 'none') {
+                    if (widget.onFlickUp != null &&
+                        nextDy < -14.0 &&
+                        nextDy.abs() > nextDx.abs() * 1.15) {
+                      mode = 'flick';
+                    } else if (widget.onReorder != null && nextDx.abs() > 10.0) {
+                      mode = 'reorder';
+                    }
+                  }
+                  var hover = _hoverIdx ?? i;
+                  if (mode == 'reorder' && n > 1) {
+                    final movedSlots = (nextDx / step).round();
+                    hover = (i + movedSlots).clamp(0, n - 1);
+                  }
+                  setState(() {
+                    _dragDx = nextDx;
+                    _dragDy = nextDy;
+                    _dragMode = mode;
+                    _hoverIdx = hover;
+                  });
+                },
+                onPanEnd: (_) {
+                  if (_dragIdx != i) return;
+                  final mode = _dragMode;
+                  final dy = _dragDy;
+                  final to = _hoverIdx ?? i;
+                  setState(_resetDrag);
+                  if (mode == 'flick' &&
+                      (-dy) >= widget.flickThreshold &&
+                      widget.onFlickUp != null) {
+                    widget.onFlickUp!(i);
+                  } else if (mode == 'reorder' &&
+                      to != i &&
+                      widget.onReorder != null) {
+                    widget.onReorder!(i, to);
+                  }
+                },
+                onPanCancel: () {
+                  if (_dragIdx == i) setState(_resetDrag);
+                },
+                child: SizedBox(
+                  width: widget.itemWidth,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.topCenter,
+                    children: [
+                      Transform.scale(
+                        scale: isDragged ? 1.07 : 1.0,
+                        child: widget.children[i],
+                      ),
+                      if (flickReady && widget.flickLabel.isNotEmpty)
+                        Positioned(
+                          top: -26,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEAB308),
+                              borderRadius: BorderRadius.circular(8),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x66000000),
+                                  blurRadius: 6,
+                                ),
+                              ],
+                            ),
+                            child: Text(
+                              widget.flickLabel,
+                              style: const TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF1C1303),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+
+              if (isDragged) {
+                return Positioned(
+                  key: ValueKey('drag_item_$i'),
+                  left: left,
+                  top: top,
+                  child: childBody,
+                );
+              }
+              return AnimatedPositioned(
+                key: ValueKey('slot_item_$i'),
+                duration: const Duration(milliseconds: 150),
+                curve: Curves.easeOutCubic,
+                left: left,
+                top: top,
+                child: childBody,
+              );
+            }
+
+            final stackChildren = <Widget>[];
+            for (var i = 0; i < n; i++) {
+              if (_dragIdx != i) {
+                stackChildren.add(buildItemTile(i, false));
+              }
+            }
+            if (_dragIdx != null && _dragIdx! >= 0 && _dragIdx! < n) {
+              stackChildren.add(buildItemTile(_dragIdx!, true));
+            }
+
+            final strip = SizedBox(
+              width: canvasW,
+              height: widget.height,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: stackChildren,
+              ),
+            );
+
+            if (needsScroll) {
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                clipBehavior: Clip.none,
+                child: strip,
+              );
+            }
+            return strip;
+          },
+        ),
+      ),
+    );
+  }
+}
+

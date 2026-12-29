@@ -630,6 +630,26 @@ QudsHostModule buildQudsRuntimeModule({
     },
     signature: 'pinHomeWidget(config: Map = {}) -> Future<Map>',
   );
+  b.function(
+    'scanQr',
+    (pos, named, ctx) {
+      final prompt = pos.isNotEmpty
+          ? '${pos[0]}'
+          : '${named['prompt'] ?? 'Scan QR Code'}';
+      return callHost('', 'scan_qr', {'prompt': prompt});
+    },
+    signature: 'scanQr(prompt: String = "Scan QR Code") -> Future<Map>',
+  );
+  b.function(
+    'openSystemSettings',
+    (pos, named, ctx) {
+      final target = pos.isNotEmpty
+          ? '${pos[0]}'
+          : '${named['target'] ?? 'wifi'}';
+      return callHost('', 'open_system_settings', {'target': target});
+    },
+    signature: 'openSystemSettings(target: String = "wifi") -> Future<Map>',
+  );
 
   // ── Local / LAN HTTP Server ───────────────────────────────────────────────
   b.function(

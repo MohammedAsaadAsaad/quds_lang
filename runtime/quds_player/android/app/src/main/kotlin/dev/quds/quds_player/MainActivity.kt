@@ -56,6 +56,8 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
     private val pickQappRequestCode = 9412
     private val pickMultiQappRequestCode = 9413
     private val osPermRequestCode = 9420
+    private val scanQrRequestCode = 9425
+    private val scanQrPermRequestCode = 9426
     private var pendingQappPath: String? = null
     private var pendingOpenServicesManager: Boolean = false
     private var pendingOpenStorageManager: Boolean = false
@@ -63,6 +65,8 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingMultiPickResult: MethodChannel.Result? = null
     private var pendingOsPermResult: MethodChannel.Result? = null
+    private var pendingScanQrResult: MethodChannel.Result? = null
+    private var pendingScanQrPrompt: String = "Scan QR Code"
 
     private var methodChannel: MethodChannel? = null
     private var systemServiceChannel: MethodChannel? = null
@@ -463,6 +467,16 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                 copyUriToInbox(data.data!!, "batch_0")?.let { paths.add(it) }
             }
             cb.success(paths)
+        } else if (requestCode == scanQrRequestCode) {
+            val cb = pendingScanQrResult
+            pendingScanQrResult = null
+            if (cb == null) return
+            val scanned = data?.getStringExtra("SCAN_RESULT")
+            if (resultCode == Activity.RESULT_OK && !scanned.isNullOrEmpty()) {
+                cb.success(mapOf("ok" to true, "text" to scanned))
+            } else {
+                cb.success(mapOf("ok" to false, "cancelled" to true, "text" to ""))
+            }
         }
     }
 
@@ -1274,9 +1288,86 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
                         result.success(false)
                     }
                 }
+                "scanQr" -> {
+                    val prompt = call.argument<String>("prompt") ?: "Scan QR Code"
+                    pendingScanQrResult?.success(mapOf("ok" to false, "cancelled" to true, "text" to ""))
+                    pendingScanQrResult = result
+                    pendingScanQrPrompt = prompt
+                    val granted = ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        launchOfflineQrScanner(prompt)
+                    } else {
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(Manifest.permission.CAMERA),
+                            scanQrPermRequestCode
+                        )
+                    }
+                }
+                "openSystemSettings" -> {
+                    val target = (call.argument<String>("target") ?: "wifi").lowercase()
+                    result.success(openAndroidSystemSettings(target))
+                }
                 else -> result.notImplemented()
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchOfflineQrScanner(prompt: String) {
+        try {
+            val intent = Intent(this, com.journeyapps.barcodescanner.CaptureActivity::class.java).apply {
+                action = "com.google.zxing.client.android.SCAN"
+                putExtra("SCAN_FORMATS", "QR_CODE")
+                putExtra("PROMPT_MESSAGE", prompt)
+                putExtra("BEEP_ENABLED", true)
+                putExtra("BARCODE_IMAGE_ENABLED", false)
+                putExtra("SCAN_ORIENTATION_LOCKED", false)
+            }
+            startActivityForResult(intent, scanQrRequestCode)
+        } catch (e: Throwable) {
+            val cb = pendingScanQrResult
+            pendingScanQrResult = null
+            cb?.success(mapOf("ok" to false, "error" to (e.message ?: "QR scanner failed"), "text" to ""))
+        }
+    }
+
+    private fun openAndroidSystemSettings(target: String): Boolean {
+        val candidates = when (target) {
+            "hotspot", "tether" -> listOf(
+                Intent().apply {
+                    component = ComponentName(
+                        "com.android.settings",
+                        "com.android.settings.TetherSettings"
+                    )
+                },
+                Intent("android.settings.TETHER_SETTINGS"),
+                Intent(Settings.ACTION_WIRELESS_SETTINGS),
+                Intent(Settings.ACTION_WIFI_SETTINGS)
+            )
+            "wifi" -> buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    add(Intent(Settings.Panel.ACTION_WIFI))
+                }
+                add(Intent(Settings.ACTION_WIFI_SETTINGS))
+            }
+            else -> listOf(Intent(Settings.ACTION_SETTINGS))
+        }
+        for (intent in candidates) {
+            try {
+                if (intent.action != Settings.Panel.ACTION_WIFI) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+                return true
+            } catch (_: Throwable) {
+                // Try next fallback intent
+            }
+        }
+        return false
     }
 
     private fun androidPermissionForCapability(cap: String): String? {
@@ -1440,6 +1531,15 @@ open class MainActivity : FlutterActivity(), SensorEventListener {
             pendingOsPermResult = null
             val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
             cb?.success(granted)
+        } else if (requestCode == scanQrPermRequestCode) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                launchOfflineQrScanner(pendingScanQrPrompt)
+            } else {
+                val cb = pendingScanQrResult
+                pendingScanQrResult = null
+                cb?.success(mapOf("ok" to false, "denied" to true, "error" to "Camera permission denied", "text" to ""))
+            }
         }
     }
 }
